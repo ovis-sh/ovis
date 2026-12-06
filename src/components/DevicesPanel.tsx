@@ -34,15 +34,11 @@ const seenLately = (d: PairedDevice): boolean => !d.through_account && d.last_se
 const seenWhen = (d: PairedDevice): string => d.through_account && d.last_seen_at !== null
   ? new Date(d.last_seen_at).toLocaleDateString(currentLocale(), { timeZone: "UTC" }) : lastSeen(d.last_seen_at);
 /**
- * A device the account let in is last used on the latest day any PC of the account saw it, which the account keeps (this
- * PC's own day is one it reports), so a device used only on another PC is never "last seen never" here; null: no PC saw it.
- */
-/**
  * The older sign-ins of each device the account let in, by the row of its newest: rows of one name on one system (the
  * account's word for it, else the kind this PC recorded) are one device signed in again (a reinstall, a beta, cleared
  * data), so the newest stands and the others fold under it. The newest is this device's own row, else the one the
  * account numbered last (else the one that joined here last). Two devices of one model share a name too, which is why
- * nothing here is removed without a press.
+ * nothing here is removed without a press, and a row connected to this PC now is never folded away.
  */
 export function olderSignIns(devices: readonly PairedDevice[], accountRow: (d: PairedDevice) => Pick<RegisteredDevice, "no" | "os"> | null): Map<string, PairedDevice[]> {
   const groups = new Map<string, PairedDevice[]>();
@@ -58,12 +54,17 @@ export function olderSignIns(devices: readonly PairedDevice[], accountRow: (d: P
   const folds = new Map<string, PairedDevice[]>();
   for (const group of groups.values()) {
     if (group.length < 2) continue;
-    const [newest, ...older] = [...group].sort(newer);
-    folds.set(newest!.id, older);
+    const [newest, ...rest] = [...group].sort(newer);
+    const older = rest.filter((d) => d.connection === undefined);
+    if (older.length > 0) folds.set(newest!.id, older);
   }
   return folds;
 }
 
+/**
+ * A device the account let in is last used on the latest day any PC of the account saw it, which the account keeps (this
+ * PC's own day is one it reports), so a device used only on another PC is never "last seen never" here; null: no PC saw it.
+ */
 export function usedWhen(d: Pick<PairedDevice, "last_seen_at">, row: Pick<RegisteredDevice, "lastUse">): string | null {
   const day = [row.lastUse, d.last_seen_at?.slice(0, 10) ?? null].filter((each): each is string => each !== null).sort().at(-1);
   return day === undefined ? null : new Date(`${day}T00:00:00.000Z`).toLocaleDateString(currentLocale(), { timeZone: "UTC" });
@@ -289,38 +290,55 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, onD
     rereadAccount();
     await load();
   };
+  /** The older sign-ins this sign-in may remove from the account (then from every PC); the others go from this PC only. */
+  const everywhereRows = (older: readonly PairedDevice[]): PairedDevice[] => older.filter((d) => {
+    const row = accountRow(d);
+    return row !== null && account !== null && removableInAccount(row, account, canManage);
+  });
   /**
    * One press for a device's older sign-ins: each is removed as its own trash removes it, from the account where this
-   * sign-in may (then from this PC), from this PC alone where only an older device may; the PCs this one is connected
-   * to are asked to read the account once, after the last.
+   * sign-in may (then from this PC), from this PC alone otherwise; the PCs this one is connected to are asked to read the
+   * account once, after the last. A failure part-way says that some went, and leaves the dialog with the rest.
    */
   const removeOlder = async (newest: PairedDevice, older: readonly PairedDevice[]): Promise<void> => {
     const failed = new Error(t("{name} could not be removed. Try again.", { name: newest.label }));
-    const key = await indexedAccountStore.get("signin_key");
+    const inAccount = new Set(everywhereRows(older).map((d) => d.id));
+    const key = inAccount.size === 0 ? undefined : await indexedAccountStore.get("signin_key");
     const signs = account !== null && key !== undefined && key.account === account.session.account && key.sign_in_id === account.session.sign_in_id && key.no !== null && key.no === account.signerNo ? key : null;
-    let here = 0;
-    for (const d of older) {
-      const row = accountRow(d);
-      if (row !== null && account !== null && signs !== null && removableInAccount(row, account, canManage)) {
-        try { await blockAccountDevice(indexedAccountService.forSignIn(account.session), account.session.account, row, signs); }
-        catch (error) {
-          if (error instanceof AccountServiceError && (error.code === "reauth_required" || error.code === "session_not_fresh")) throw new Error(t("To remove it from your account, sign in again in Settings → Account → Manage account → My devices."));
-          if (error instanceof AccountServiceError && error.code === "two_step_required") throw new Error(t("Use a Google sign-in that confirms two-step verification to remove an older device."));
-          if (error instanceof AccountServiceError && (error.code === "older_device_removal_disabled" || error.code === "unknown_target" || error.code === "signer_not_member")) rereadAccount();
-          throw failed;
-        }
-        // the account let it go, which every PC follows: this PC's own revoke is only sooner (as removeEverywhere's)
-        await revokeDevice(d.id).catch((error: unknown) => { console.warn("Ovis: an older sign-in was removed from the account; this PC lets it go at its next read", error instanceof Error ? error.name : error); });
-        continue;
+    if (inAccount.size > 0 && (signs === null || account === null)) { rereadAccount(); throw failed; }
+    const done: PairedDevice[] = [];
+    let blocked = 0;
+    try {
+      for (const d of older) {
+        const row = accountRow(d);
+        if (inAccount.has(d.id) && row !== null && account !== null && signs !== null) {
+          try { await blockAccountDevice(indexedAccountService.forSignIn(account.session), account.session.account, row, signs); }
+          catch (error) {
+            if (error instanceof AccountServiceError && (error.code === "reauth_required" || error.code === "session_not_fresh")) throw new Error(t("To remove it from your account, sign in again in Settings → Account → Manage account → My devices."));
+            if (error instanceof AccountServiceError && error.code === "two_step_required") throw new Error(t("Use a Google sign-in that confirms two-step verification to remove an older device."));
+            if (error instanceof AccountServiceError && (error.code === "older_device_removal_disabled" || error.code === "unknown_target" || error.code === "signer_not_member")) rereadAccount();
+            throw failed;
+          }
+          blocked += 1;
+          // the account let it go, which every PC follows: this PC's own revoke is only sooner (as removeEverywhere's)
+          await revokeDevice(d.id).catch((error: unknown) => { console.warn("Ovis: an older sign-in was removed from the account; this PC lets it go at its next read", error instanceof Error ? error.name : error); });
+        } else await revokeDevice(d.id).catch((error: unknown) => { if (!(error instanceof ApiError && error.status === 404)) throw error; });
+        done.push(d);
       }
-      here += 1;
-      await revokeDevice(d.id).catch((error: unknown) => { if (!(error instanceof ApiError && error.status === 404)) throw error; });
+    } catch (error) {
+      if (done.length === 0) throw error;
+      if (blocked > 0) void refreshConnectedPcs();
+      setPruning({ newest, older: older.filter((d) => !done.includes(d)) });
+      rereadAccount();
+      void load();
+      throw new Error(`${t("Some of the older sign-ins were removed before one could not be.")} ${error instanceof Error ? error.message : ""}`.trim());
     }
-    if (here < older.length) void refreshConnectedPcs();
+    if (blocked > 0) void refreshConnectedPcs();
     setPruning(null);
     setRevokedAll(false);
-    setRemovedNote(here === 0 ? t("Removed {n} older sign-ins. Every PC of your account lets them go within 5 minutes.", { n: older.length })
-      : t("Removed {n} older sign-ins, {here} of them from this PC only: only an older device of your account can remove those from the account.", { n: older.length, here }));
+    setRemovedNote(blocked === older.length ? t("The older sign-ins were removed from your account. Every PC of your account lets them go within 5 minutes.")
+      : blocked === 0 ? t("The older sign-ins were removed from this PC only.")
+      : t("The older sign-ins were removed: {here} of them from this PC only.", { here: older.length - blocked }));
     rereadAccount();
     await load();
   };
@@ -447,6 +465,11 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, onD
   );
   const folds = devices === null ? new Map<string, PairedDevice[]>() : olderSignIns(devices, accountRow);
   const folded = new Set([...folds.values()].flat().map((d) => d.id));
+  // a device picked on the connection map that is an older sign-in opens its fold, so its row is there to see
+  const foldOfPicked = selectedDeviceId === null ? null : [...folds].find(([, older]) => older.some((d) => d.id === selectedDeviceId))?.[0] ?? null;
+  useEffect(() => {
+    if (foldOfPicked !== null) setOpenFolds((now) => now.has(foldOfPicked) ? now : new Set([...now, foldOfPicked]));
+  }, [foldOfPicked]);
   /** Under the newest sign-in of a device: how many older ones it has, which open on a press, and one press to remove them. */
   const foldOf = (d: PairedDevice) => {
     const older = folds.get(d.id);
@@ -510,8 +533,11 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, onD
               : t("It stays in your account and on your other PCs. To remove it everywhere, open Settings → Account → Manage account on a device signed in to your account.")}
             confirmLabel={t("Remove from this PC")} onClose={() => setLeaving(null)} onConfirm={() => removeHere(leaving)} />)(accountRow(leaving))}
       {pruning !== null && (
-        <ConfirmDialog title={t("Remove {n} older sign-ins of {name}?", { n: pruning.older.length, name: pruning.newest.label })}
-          body={t("Each is signed out and removed from every PC of your account. One only an older device of your account can remove is removed from this PC only.")}
+        <ConfirmDialog title={t("Remove the older sign-ins of {name}?", { name: pruning.newest.label })}
+          body={((everywhere) => everywhere === pruning.older.length ? t("Each is signed out and removed from every PC of your account.")
+            : everywhere > 0 ? t("{everywhere} of them are signed out and removed from every PC of your account, the others from this PC only: only an older device of your account can remove those from the account.", { everywhere })
+            : account !== null && account.signerNo !== null && canManage ? t("They are removed from this PC only and stay in your account and on your other PCs: only an older device of your account can remove them from the account.")
+            : t("They are removed from this PC only and stay in your account and on your other PCs. To remove them everywhere, open Settings → Account → Manage account on a device signed in to your account."))(everywhereRows(pruning.older).length)}
           confirmLabel={t("Remove")} onClose={() => setPruning(null)} onConfirm={() => removeOlder(pruning.newest, pruning.older)} />
       )}
       {removing !== null && (

@@ -38,6 +38,14 @@ describe("a device's older sign-ins", () => {
     expect([...olderSignIns(current, () => null)].map(([newest, older]) => [newest, older.map((d) => d.id)])).toEqual([["a1", ["a2", "a3"]]]);
   });
 
+  it("never folds away a row connected to this PC now: two phones of one model may both be in use", () => {
+    const connection = { route: "relay" as const, rtt_ms: 40, since: "2026-12-06T00:00:00.000Z" };
+    const live = phones.map((d) => d.id === "a1" ? { ...d, connection } : d);
+    expect([...olderSignIns(live, () => null)].map(([newest, older]) => [newest, older.map((d) => d.id)])).toEqual([["a2", ["a3"]]]);
+    const both = live.map((d) => d.id === "a3" ? { ...d, connection } : d);
+    expect(olderSignIns(both, () => null).size).toBe(0);
+  });
+
   it("does not fold two names, nor one name on two systems", () => {
     const two = [row("x", "Chrome (Linux)", "2026-12-01T00:00:00.000Z"), row("y", "Chrome (Linux)", "2026-12-02T00:00:00.000Z")];
     expect(olderSignIns(two, (d) => ({ no: d.id === "x" ? 1 : 2, os: d.id === "x" ? "linux" : "windows" })).size).toBe(0);
