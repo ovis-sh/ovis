@@ -145,6 +145,8 @@ export function useDesktopKeyPcs(on: boolean | "links", shown: boolean, load: ()
   const answeredChecks = useRef(new Map<string, number>());
   // PCs whose open retry came due while the list was hidden: checked once it is shown, past RECHECK_MS
   const dueRetries = useRef(new Set<string>());
+  // the minute's read is under way: the targets it lists are checked whatever the gate says
+  const minuteRead = useRef(false);
   const visible = useRef(shown);
   visible.current = shown;
   // Electron hides the window on Close (to the tray), and another app over it reads hidden too: the server drops its
@@ -242,14 +244,22 @@ export function useDesktopKeyPcs(on: boolean | "links", shown: boolean, load: ()
   useEffect(() => {
     if (!on || !shown) return;
     // a list left open reads the account's PCs again each minute in a shown window, and the read checks each PC again
-    // (RECHECK_MS apart): one that went off or came back is told within about a minute, as the phone's list is
-    const timer = setInterval(() => { if (!document.hidden) setReads((count) => count + 1); }, RECHECK_MS);
+    // past the RECHECK_MS gate, which a read faster than the one before would otherwise fall short of: one that went off
+    // or came back is told within about a minute, as the phone's list is
+    const timer = setInterval(() => {
+      if (document.hidden) return;
+      minuteRead.current = true;
+      setReads((count) => count + 1);
+    }, RECHECK_MS);
     return () => clearInterval(timer);
   }, [on, shown]);
 
   useEffect(() => {
     // a due retry waits for a shown window: the read its return starts lists the PCs to check
-    if (on && shown) for (const pc of targets) check(pc, !document.hidden && dueRetries.current.delete(pc.server_id));
+    if (!on || !shown) return;
+    const minute = minuteRead.current;
+    minuteRead.current = false;
+    for (const pc of targets) check(pc, (!document.hidden && dueRetries.current.delete(pc.server_id)) || minute);
   }, [on, targets, shown]);
 
   const findings = useRef({ targets, status, roster, listed });

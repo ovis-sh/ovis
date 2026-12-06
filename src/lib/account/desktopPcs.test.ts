@@ -523,11 +523,12 @@ it("reads the account's PCs and checks each again every minute while the list is
     await bounded(probed[0]!.promise, 5_000);
     expect(minute).toHaveLength(1);
     hidden = true;
-    now = RECHECK_MS + 1;
+    now = 30_000;
     await act(async () => { minute[0]!(); });
     expect(probes).toBe(1);
+    // the timer's tick comes a little before a whole minute past the first check (that read took longer): it checks anyway
     hidden = false;
-    now = 2 * RECHECK_MS;
+    now = RECHECK_MS - 1_000;
     await act(async () => { minute[0]!(); });
     await bounded(probed[1]!.promise, 5_000);
     expect(probes).toBe(2);

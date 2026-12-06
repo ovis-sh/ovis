@@ -318,10 +318,13 @@ export type PcShow = "all" | "on" | "off";
 /** My PCs past this many PCs offers a search by name (and on a wide screen the On and Off chips) */
 const SEARCH_PAST = 8;
 
-/** The rows of My PCs whose name holds `query`, in any case, and that `show` keeps; a row with no state word only under All. */
+/**
+ * The rows of My PCs whose name holds `query`, in any case, and that `show` keeps; a row with no state word only under All,
+ * as is one only Seen recently: On is what a check found, the account's word alone may be up to 15 minutes old.
+ */
 export function pcsShown<T extends { readonly name: string; readonly word?: string | undefined }>(rows: readonly T[], query: string, show: PcShow): T[] {
   const wanted = query.trim().toLowerCase();
-  const kept = (word: string | undefined): boolean => show === "all" || (show === "on" ? word === "online" || word === "seen" || word === "in-use" : word === "off");
+  const kept = (word: string | undefined): boolean => show === "all" || (show === "on" ? word === "online" || word === "in-use" : word === "off");
   return rows.filter((row) => (wanted === "" || row.name.toLowerCase().includes(wanted)) && kept(row.word));
 }
 
