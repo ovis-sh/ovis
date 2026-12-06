@@ -3461,6 +3461,12 @@ button {
     overscroll-behavior-y: auto;
   }
 
+  /* These boxes clip the theme preview and its name. Let swipes begun inside them reach
+     the strip, which still contains horizontal overscroll at its ends. */
+  .modal-scrim .theme-cards :is(.theme-card-art, .theme-card-name) {
+    overscroll-behavior: auto;
+  }
+
   .modal-scrim.is-leaving {
     pointer-events: none;
     animation: scrim-out var(--dur-sheet-out) var(--ease-out) forwards;
