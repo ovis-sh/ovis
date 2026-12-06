@@ -55,8 +55,9 @@ export type KeyPcsRead =
 export const ACCOUNT_OFF: PcFinding = { kind: "offline", reason: "pc" };
 
 /**
- * The account's word on each PC no check has found anything of yet (a check under way included): off where it has not
- * heard from the PC lately, nothing where it has. A check's own finding is never replaced.
+ * The account's word on each PC no check has found anything of yet (a check under way included, and one that reached no
+ * one who could say: the relay unreachable or turning this device away): off where it has not heard from the PC lately,
+ * nothing where it has. A check's own finding of the PC is never replaced.
  */
 function accountWord(current: ReadonlyMap<string, PcStatus>, targets: readonly AccountTarget[]): ReadonlyMap<string, PcStatus> {
   let next: Map<string, PcStatus> | null = null;
@@ -65,7 +66,8 @@ function accountWord(current: ReadonlyMap<string, PcStatus>, targets: readonly A
     const checking = now?.kind === "checking";
     const found = checking ? now.previous : now;
     const word = pc.off === true ? ACCOUNT_OFF : undefined;
-    if ((found !== undefined && found !== ACCOUNT_OFF) || found === word) continue;
+    const unsaid = found?.kind === "offline" && found.reason !== "pc";
+    if ((found !== undefined && found !== ACCOUNT_OFF && !unsaid) || found === word || (word === undefined && unsaid)) continue;
     next ??= new Map(current);
     if (checking) next.set(pc.server_id, word === undefined ? { kind: "checking" } : { kind: "checking", previous: word });
     else if (word === undefined) next.delete(pc.server_id);
@@ -168,7 +170,7 @@ export function useDesktopKeyPcs(on: boolean | "links", shown: boolean, load: ()
         // a check that reached no one who could say (the relay unreachable, or turning this device away) leaves a PC the
         // account calls off where it was
         const off = (findings.current.targets.find((target) => target.server_id === pc.server_id) ?? pc).off === true;
-        setStatus((current) => new Map(current).set(pc.server_id, off && found.kind === "offline" ? ACCOUNT_OFF : found));
+        setStatus((current) => new Map(current).set(pc.server_id, off && found.kind === "offline" && found.reason !== "pc" ? ACCOUNT_OFF : found));
       });
   };
 
