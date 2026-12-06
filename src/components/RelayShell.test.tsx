@@ -151,8 +151,9 @@ describe("the front page's account part", () => {
     expect(viewOf(html)).toBe("my-pcs");
     expect(titleOf(html)).toBe("Your PCs");
     expect(shownOf(html)).not.toContain("data-tab=");
-    expect(rowsOf(html)).toEqual([[`/s/${"a".repeat(32)}/`, "p620 Relay On"], [`/s/${"b".repeat(32)}/`, "nuc Relay Off"], [`/s/${"c".repeat(32)}/`, "desk Relay On"], [`/s/${"d".repeat(32)}/`, "attic Relay Off"], [`/s/${"f".repeat(32)}/`, "old-box Relay Update needed"]]);
-    // a PC this device is not let into yet is on or off like any other: its own page asks for the approval
+    // desk: the account never heard from it, so it has no word; only a check says On
+    expect(rowsOf(html)).toEqual([[`/s/${"a".repeat(32)}/`, "p620 Relay On"], [`/s/${"b".repeat(32)}/`, "nuc Relay Off"], [`/s/${"c".repeat(32)}/`, "desk Relay"], [`/s/${"d".repeat(32)}/`, "attic Relay Off"], [`/s/${"f".repeat(32)}/`, "old-box Relay Update needed"]]);
+    // a PC this device is not let into yet is said of like any other: its own page asks for the approval
     expect(html).not.toContain("Needs approval");
     // the old control page's address is the same front page
     (window.location as { hash: string }).hash = "#pcs";
@@ -167,7 +168,7 @@ describe("the front page's account part", () => {
     expect(html).not.toContain("Sign in to your Ovis account");
   });
 
-  it("says how each saved PC answered the latest check, with Check now above the list", () => {
+  it("says how each saved PC answered the latest check, with Check now on the title's line above the list", () => {
     const device = (server_id: string, name: string) => ({ server_id, server_public_key: "k", relay: "wss://relay.example", name, device_id: "0".repeat(16), label: "Phone" }) as unknown as Extract<RelayShellProps["state"], { kind: "list" }>["devices"][number];
     const pcStatus = new Map([
       ["a".repeat(32), { kind: "answered", route: "lan", rttMs: 9 }],
@@ -180,7 +181,8 @@ describe("the front page's account part", () => {
     expect(text).toContain("officeAnswers · Seoul relay · 148 ms");
     expect(html).toContain('<span class="connection-slow">148 ms</span>');
     expect(text).toContain("laptopMachine offlineThe relay answered, but the PC did not. Checked just now.");
-    expect(html.indexOf("Check now")).toBeLessThan(html.indexOf("home"));
+    // the title and the action on its list are one line's two ends; the list follows that line
+    expect(html).toMatch(/<div class="relay-shell-head"><h1[^>]*>Your PCs<\/h1><div class="relay-shell-check"><button [^>]*>Check now<\/button><\/div><\/div><ul class="relay-shell-pcs">/);
     expect(text).not.toContain("Connected");
   });
 
@@ -1559,9 +1561,10 @@ describe("the hosted front page", () => {
       expect(said()).toBe(1);
     });
 
-    it("never says Needs approval: an account PC this device is not let into yet is On or Off like any other", async () => {
+    it("never says Needs approval, nor On by the account's word alone: an account PC is Seen recently, Off or nothing like any other", async () => {
       await mount(signedIn(four()));
-      expect(rowTexts()).toEqual([["relay", "Desk PCRelayOn"], ["relay", "MacBookRelay"], ["relay", "Home serverRelayOff"], ["relay", "Mac miniRelayOn"]]);
+      // Desk PC pulled its mailbox a moment ago; Mac mini never did
+      expect(rowTexts()).toEqual([["relay", "Desk PCRelaySeen recently"], ["relay", "MacBookRelay"], ["relay", "Home serverRelayOff"], ["relay", "Mac miniRelay"]]);
       expect(textOf(document.body)).not.toContain("Needs approval");
     });
 
@@ -1885,7 +1888,7 @@ describe("the hosted front page", () => {
       const mac = pc(ids.mac, "hasang-uui-MacBookPro", "paired", { paired: false, linked: false, last_seen_at: new Date().toISOString(), join: { server_public_key: "k", relay: AP } });
       const page = (error: string | null) => ({ ...props({ kind: "empty", account: { kind: "signed-in", provider: "github", error, pcs: [mac] } }), scoped: false, onSignIn: none });
       await mount(page(null));
-      expect(rowTexts()).toEqual([["relay", "hasang-uui-MacBookProRelayOn"]]);
+      expect(rowTexts()).toEqual([["relay", "hasang-uui-MacBookProRelaySeen recently"]]);
       await browser.render(null);
       await mount(page("The account service could not be reached. The PCs this device is paired with still work."));
       expect(rowTexts()).toEqual([["relay", "hasang-uui-MacBookProRelay"]]);

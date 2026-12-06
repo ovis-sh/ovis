@@ -75,6 +75,19 @@ const RERACE_MARGIN_MS = 20;
  * a race also counts opening the socket, which could otherwise send the reconnect straight back.
  */
 const RERACE_HEAD_START_MS = 300;
+/**
+ * A change of the network's type (Wi-Fi joined or left: `navigator.connection`, which Android's WebView and Chrome have)
+ * re-probes the PC's direct carriers at once, at most this often: changes inside the wait probe once when it ends. A
+ * phone that walks onto the PC's Wi-Fi with the app open fires no `online` (it never went offline), and would otherwise
+ * stay on the relay until the next probe, five minutes or more away.
+ */
+export const NETWORK_REPROBE_MIN_MS = 10_000;
+
+interface NetworkInformationLike extends EventTarget { readonly type?: string }
+
+function networkInformation(): NetworkInformationLike | undefined {
+  return (globalThis.navigator as { connection?: NetworkInformationLike } | undefined)?.connection;
+}
 
 
 function deferred(): { readonly promise: Promise<void>; readonly resolve: () => void; readonly reject: (error: unknown) => void } {
@@ -201,8 +214,15 @@ export const RECONNECT_PC_ANSWER_MS = 25_000;
 export const RETRY_FIRST_MS = 250;
 export const RETRY_HIDDEN_FIRST_MS = 1_000;
 export const RETRY_AT_ONCE_AFTER_MS = 10_000;
-/** How long a carrier liveness probe waits for a mux PONG before treating an open carrier as half-open. */
+/**
+ * How long a carrier liveness probe waits for a mux PONG at most before treating an open carrier as half-open: it waits
+ * CARRIER_PROBE_RTTS of the carrier's measured round trips, and at least CARRIER_PROBE_MIN_MS, as a live carrier answers in
+ * about one, also on a phone whose radio just woke. A flat 3 s wait made every reopen on a dead socket (a Wi-Fi/cellular
+ * handoff, a NAT entry that expired, a short trip to the background) take over 3 s before its redial began.
+ */
 export const CARRIER_PROBE_MS = 3_000;
+export const CARRIER_PROBE_MIN_MS = 1_000;
+const CARRIER_PROBE_RTTS = 4;
 const RETRY_JITTER_FROM_MS = 2_000;
 const RETRY_MAX_MS = 30_000;
 /** the pause after an attempt the relay held for a PC that is away: that attempt was a wait, not a hammering */
@@ -291,6 +311,20 @@ export class RelayTransport implements Transport {
       void this.connect().catch((error: unknown) => this.failed(error));
     }
   };
+  private networkType: string | undefined;
+  private networkProbedAt = -Infinity;
+  private cancelNetworkProbe: (() => void) | undefined;
+  /** Only the type counts: the estimates beside it (effectiveType, downlink, rtt) change all the time on one network. */
+  private readonly networkChanged = (): void => {
+    const type = networkInformation()?.type;
+    if (this.stopped || type === this.networkType) return;
+    this.networkType = type;
+    if (this.cancelNetworkProbe) return;
+    const timers = this.options.clock ?? clock;
+    const probe = (): void => { this.cancelNetworkProbe = undefined; this.networkProbedAt = timers.now(); this.networkBack(); };
+    const wait = this.networkProbedAt + NETWORK_REPROBE_MIN_MS - timers.now();
+    if (wait <= 0) probe(); else this.cancelNetworkProbe = timers.setTimeout(probe, wait);
+  };
   private readonly networkBack = (): void => {
     // a network change may have brought the device back onto the PC's LAN or Tailscale: give direct its head start again
     this.relayWinners.delete(this.offer.server_id);
@@ -348,6 +382,9 @@ export class RelayTransport implements Transport {
     globalThis.addEventListener?.("online", this.networkBack);
     globalThis.addEventListener?.("pageshow", this.restored);
     if (typeof document !== "undefined") document.addEventListener("visibilitychange", this.wake);
+    const network = networkInformation();
+    this.networkType = network?.type;
+    network?.addEventListener?.("change", this.networkChanged);
   }
 
   private armWake(): void {
@@ -443,6 +480,8 @@ export class RelayTransport implements Transport {
     this.cancelRetry = undefined;
     this.delay = RETRY_FIRST_MS;
     this.upSince = (this.options.clock ?? clock).now();
+    // the round trip a later liveness probe scales its wait by (probeCarrier)
+    void channel.mux.measure();
     for (const waiting of this.renewing) {
       if (generation > waiting.after) { this.renewing.delete(waiting); waiting.up(); }
     }
@@ -960,9 +999,11 @@ export class RelayTransport implements Transport {
   resourceUrl(path: string, signal?: AbortSignal): Promise<string> { return relayResourceUrl(this, this.offer.server_id, path, signal); }
 
   /**
-   * Checks whether the active carrier still answers a mux PING within CARRIER_PROBE_MS.
-   * A live carrier answers and keeps every stream open; a half-open socket (Wi-Fi -> 5G handoff,
-   * NAT expiry, short backgrounding without a clock jump) times out and redials immediately.
+   * Checks whether the active carrier still answers a mux PING within a deadline scaled to its round trip (CARRIER_PROBE_MIN_MS
+   * to CARRIER_PROBE_MS). A live carrier answers and keeps every stream open; a half-open socket (Wi-Fi -> 5G handoff,
+   * NAT expiry, short backgrounding without a clock jump) times out and redials immediately. Frames that arrive meanwhile
+   * prove it alive too: the PONG queues behind what the PC sent before it (a backlog built while the page was hidden), so
+   * a deadline that passes while frames still come in waits another one.
    */
   probeCarrier(): void {
     const channel = this.channel;
@@ -980,14 +1021,20 @@ export class RelayTransport implements Transport {
       if (this.probingChannel === channel) this.stopCarrierProbe();
     };
     const timers = this.options.clock ?? clock;
-    this.cancelCarrierProbe = timers.setTimeout(() => {
-      if (this.probingChannel !== channel) return;
-      this.stopCarrierProbe();
-      if (this.stopped || this.channel !== channel) return;
-      this.wakeReconnect = true;
-      this.delay = RETRY_FIRST_MS;
-      channel.close();
-    }, CARRIER_PROBE_MS);
+    const deadline = Math.min(CARRIER_PROBE_MS, Math.max(CARRIER_PROBE_MIN_MS, CARRIER_PROBE_RTTS * (channel.mux.rttMs ?? 0)));
+    const wait = (framesBefore: bigint): void => {
+      this.cancelCarrierProbe = timers.setTimeout(() => {
+        if (this.probingChannel !== channel) return;
+        const frames = channel.mux.stats.receivedFrames;
+        if (frames !== framesBefore && this.channel === channel && !this.stopped) { wait(frames); return; }
+        this.stopCarrierProbe();
+        if (this.stopped || this.channel !== channel) return;
+        this.wakeReconnect = true;
+        this.delay = RETRY_FIRST_MS;
+        channel.close();
+      }, deadline);
+    };
+    wait(channel.mux.stats.receivedFrames);
     void channel.mux.measure().then((rtt) => {
       clear();
       if (rtt === undefined && !this.stopped && this.channel === channel && !channel.mux.active) {
@@ -1029,6 +1076,9 @@ export class RelayTransport implements Transport {
     this.options.signal?.removeEventListener("abort", this.aborted);
     globalThis.removeEventListener?.("online", this.networkBack);
     globalThis.removeEventListener?.("pageshow", this.restored);
+    networkInformation()?.removeEventListener?.("change", this.networkChanged);
+    this.cancelNetworkProbe?.();
+    this.cancelNetworkProbe = undefined;
     if (typeof document !== "undefined") document.removeEventListener("visibilitychange", this.wake);
   }
 }
