@@ -1214,8 +1214,8 @@ The values are the ones in `src/styles.css`.
   animation. At `<=640px` they are bottom sheets and move as an iPhone's do (Modal, above): what a
   finger drags follows the finger, and the rest rises and drops.
 - The voice recording waveform draws every frame only while
-  recording, driven by the live microphone level, transform-only (`scaleY` on 7 bars). The pill is
-  a state change, not a dialog, so the snap rule above does not apply to it.
+  recording, driven by the live microphone level, transform-only (`scaleY` on 7 bars). The pill
+  comes and goes with recording and is not a dialog, so the snap rule above does not apply to it.
 - `prefers-reduced-motion: reduce` removes pulses, drawer/control transitions, the chat's arrival fade,
   sheet rise and drop, smooth chat scrolling and settings toggle motion; a drag still follows the finger. State remains legible without animation.
   One exception: the sidebar's working dot keeps its stepped breath, opacity only and nothing moving,
@@ -1225,10 +1225,10 @@ The values are the ones in `src/styles.css`.
 - Performance note, measured (#5481, #5445; MacBook Air M1, Chrome 158, 300 s per run): Chrome on macOS
   does not composite a `transform` animation on an SVG element at a pixel ratio above 1, so it runs the
   main thread at every frame (the Wool's puffs as SVG elements: 65 main-thread frames/s and 33% Chrome
-  CPU, against 6/s and 24% for the dot); the same motion on HTML boxes ran 6/s. An animation that
-  repaints, such as a `background-position` sweep over text, paints every frame (#5445's shimmer with
-  the smooth Wool: about +2 W for the whole Mac). An endless animation stays cheap when it moves an HTML
-  box by `transform` or `opacity`.
+  CPU, against 6/s and 24% for the dot); the same stepped Wool on HTML boxes ran 6/s, as the dot does.
+  An animation that repaints, such as #5445's `background-position` sweep over text, paints every frame;
+  that sweep with the smooth SVG Wool cost about +2 W for the whole Mac over the dot. So an endless
+  animation is measured before it ships, and moves an HTML box by `transform` or `opacity` where it can.
 - The chat's working indicator moves on `transform` and `opacity`, and the words beside it
   never move. The mark stops while it is off screen or its pane is hidden (`src/lib/visibleAnimation.ts`),
   and under reduced motion every choice is its still drawing.
