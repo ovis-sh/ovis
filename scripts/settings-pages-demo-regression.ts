@@ -48,13 +48,16 @@ async function checkThemeSwipes(page: Page): Promise<void> {
     const distance = 121;
     for (const part of [".theme-card-art", ".theme-card-name"]) {
       const start = await strip.evaluate(async (el, { part, distance }) => {
-        el.scrollLeft = 0;
+        // the strip flings and snaps after the finger lifts: its scroll is read, and the next step taken, once it ends
+        const scrollEnd = (): Promise<void> => new Promise((done) => { el.addEventListener("scrollend", () => done(), { once: true }); setTimeout(done, 2000); });
+        if (el.scrollLeft !== 0) { const reset = scrollEnd(); el.scrollLeft = 0; await reset; }
         await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
         const edge = el.getBoundingClientRect();
         for (const node of el.querySelectorAll(part)) {
           const box = node.getBoundingClientRect();
           const x = Math.round(box.left + box.width / 2), y = Math.round(box.top + box.height / 2);
           if (x - distance <= edge.left || box.right >= edge.right || !node.contains(document.elementFromPoint(x, y))) continue;
+          (el as HTMLElement & { settled?: Promise<void> }).settled = scrollEnd();
           return { x, y, offset: el.scrollLeft };
         }
         throw new Error(`No visible ${part} with room for a swipe`);
@@ -64,7 +67,7 @@ async function checkThemeSwipes(page: Page): Promise<void> {
         await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: start.x - distance * step / 11, y: start.y }] });
       }
       await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-      const after = await strip.evaluate((el) => el.scrollLeft);
+      const after = await strip.evaluate((el) => (el as HTMLElement & { settled?: Promise<void> }).settled!.then(() => el.scrollLeft));
       assert.ok(after > start.offset + 50, `swiping from ${part} should scroll the theme strip, got ${start.offset} to ${after}`);
     }
   } finally {
