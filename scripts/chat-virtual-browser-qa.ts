@@ -682,6 +682,19 @@ try {
 
     // A screen reader or Firefox scrollbar can scroll without delivering input to ChatView.
     // On an unchanged transcript, even small steps stop following once they pass 48 px (#1902).
+    // Where the view is at every scroll and frame from here on, for a failure to say whether something
+    // took it back to the end between the steps (seen once in CI, run 47707272237, not in 60 VM runs).
+    await page.locator(".chat-view").evaluate((node) => {
+      const trace: number[][] = [];
+      const note = () => {
+        const row = [Math.round(performance.now()), Math.round(node.scrollTop), node.scrollHeight, Math.round(node.scrollHeight - node.clientHeight - node.scrollTop)];
+        if (trace.length === 0 || trace.at(-1)!.slice(1).join() !== row.slice(1).join()) trace.push(row);
+      };
+      node.addEventListener("scroll", note);
+      const frame = () => { note(); if (trace.length < 80) requestAnimationFrame(frame); };
+      frame();
+      (window as { qaSmallSteps?: number[][] }).qaSmallSteps = trace;
+    });
     await page.locator(".chat-view").evaluate(async (node) => {
       const delivered = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
       for (const step of [30, 30]) {
@@ -690,7 +703,10 @@ try {
         await delivered();
       }
     });
-    await page.getByRole("button", { name: "Jump to latest" }).waitFor();
+    await page.getByRole("button", { name: "Jump to latest" }).waitFor().catch(async (cause: unknown) => {
+      const trace = await page.evaluate(() => (window as { qaSmallSteps?: number[][] }).qaSmallSteps);
+      throw new Error(`two 30 px steps without input left the reader following; [ms, scrollTop, scrollHeight, from end]: ${JSON.stringify(trace)}`, { cause });
+    });
     revision++;
     await update(page);
     await page.getByText(`REVISION-${revision}`, { exact: true }).waitFor();
