@@ -242,11 +242,14 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, onD
         if (error.code === "reauth_required" || error.code === "session_not_fresh") throw new Error(t("To remove it from your account, sign in again in Settings → Account → Manage account → My devices."));
         if (error.code === "two_step_required") throw new Error(t("Use a Google sign-in that confirms two-step verification to remove an older device."));
         if (error.code === "method_settling" && error.until !== null) throw new Error(availableFrom(t, currentLocale(), error.until));
+        // the account's list as read here is stale (another device removed it, or the service's rules moved): read again
+        if (error.code === "older_device_removal_disabled" || error.code === "unknown_target" || error.code === "signer_not_member") rereadAccount();
       }
       throw failed;
     }
-    // a PC that read the account first has let the row go already
-    await revokeDevice(d.id).catch((error: unknown) => { if (!(error instanceof ApiError && error.status === 404)) throw error; });
+    // the account let it go, which every PC follows: this PC's own revoke is only sooner, so its failure (a PC that read
+    // the account first and dropped the row, a caller this PC lets revoke nothing) says nothing against the removal
+    await revokeDevice(d.id).catch((error: unknown) => { console.warn("Ovis: the device was removed from the account; this PC lets it go at its next read", error instanceof Error ? error.name : error); });
     void refreshConnectedPcs();
     setLeaving(null);
     setRevokedAll(false);
@@ -356,8 +359,9 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, onD
                     {d.connection
                       ? <ConnectionLine state={{ kind: "connected", here: true, route: d.connection.route, ...(d.connection.relay === undefined ? {} : { relay: d.connection.relay }), rttMs: d.connection.rtt_ms }} />
                       // a device the account let in may be connected to another PC of the account right now: no reason is guessed
-                      : accountRow(d) !== null && !watching && !guest
-                        ? <ConnectionLine state={{ kind: "offline", text: ((when) => when === null ? t("Not connected to this PC") : t("Not connected to this PC · last used {when}", { when }))(usedWhen(d, accountRow(d)!)) }} />
+                      // (the account's list is read again for a row it does not name yet: meanwhile its day here stands)
+                      : d.through_account && account !== null && !watching && !guest
+                        ? <ConnectionLine state={{ kind: "offline", text: ((when) => when === null ? t("Not connected to this PC") : t("Not connected to this PC · last used {when}", { when }))(usedWhen(d, accountRow(d) ?? { lastUse: null })) }} />
                       // a device with a relay key connects through an encrypted session, which the PC sees come and go; a browser's cookie does not
                       // a device that watches, or a Portal visitor, is not told how the others are connected: for them no row says offline
                       // nor one seen in the last minutes, which may be reaching this PC another way (its browser cookie)
