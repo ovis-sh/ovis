@@ -1306,7 +1306,7 @@ ol.markdown-list {
 
 /* Working indicator presets (Settings -> Appearance -> More -> Chat -> Working indicator,
    data-working-style on <html>). Default is "wool"; "spark", "minimal" and "dot" override below.
-   Stepped timing matches DESIGN.md's endless-motion rule so active indicators avoid 60Hz repaints. */
+   Both marks move HTML boxes by transform, which the compositor runs (DESIGN.md, Motion). */
 .work-block-wool,
 .chat-activity-wool {
   --work-wool-size: var(--icon-size-md);

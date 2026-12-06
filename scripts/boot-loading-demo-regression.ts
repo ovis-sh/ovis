@@ -91,7 +91,6 @@ await withDemoBrowser({ tempPrefix: "herdr-boot-loading-", serve }, async ({ new
       else {
         assert.notEqual(shown.spinner.animation, "none", `${item.name}: the spinner turns`);
         assert.equal(shown.spinner.iterations, "infinite", `${item.name}: the spinner turns until the app comes`);
-        assert.match(shown.spinner.timing, /^steps\(/, `${item.name}: the spinner turns in steps, not at every display refresh`);
       }
       if (evidence) {
         mkdirSync(evidence, { recursive: true });
