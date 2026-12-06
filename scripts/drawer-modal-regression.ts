@@ -266,6 +266,11 @@ try {
   });
   const rowBefore = await topRow();
   assert.ok(rowBefore !== null, "a turn is at the top of the chat before the turning stroke");
+  // the turning stroke's glide comes to rest after its touchend (the check below moves on before that)
+  await page.evaluate(() => {
+    const view = document.querySelector<HTMLElement>(".chat-view")!;
+    document.addEventListener("touchend", () => view.addEventListener("scrollend", () => Object.assign(window, { turningRested: true }), { once: true }), { capture: true, once: true });
+  });
   // A flat first move must not steal a later vertical scroll (maintainer review point 1).
   await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 170, y: 240 }] });
   for (const [x, y] of [[190, 242], [192, 300], [195, 360], [200, 430]] as const) {
@@ -283,6 +288,7 @@ try {
   assert.equal(await drawer.getAttribute("aria-modal"), null, "the turning stroke leaves the drawer closed");
   // A reply that grows the newest row as an upward stroke begins, before the stroke's first scroll reaches the
   // page, leaves the stroke to the reader: the view is never pulled down to the new end under it (seen on #5521's CI).
+  await page.waitForFunction(() => (window as { turningRested?: boolean }).turningRested === true).catch(named("the turning stroke's glide comes to rest"));
   await page.locator(".chat-view").evaluate((node) => { node.scrollTop = node.scrollHeight; });
   await page.waitForFunction(() => {
     const view = document.querySelector<HTMLElement>(".chat-view")!;
