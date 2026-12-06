@@ -1316,11 +1316,13 @@ async function besideOwnServer(socket: string, listen: string, held: string[], l
   readonly child?: boolean;
   /** a second client is connected and accepted too */
   readonly second?: boolean;
+  /** the TUI closes its connection once the server accepted it, and holds no other unix stream */
+  readonly dropped?: boolean;
 } = {}): Promise<number> {
   const bin = mkdtempSync(join(root, "launch-"));
   const child = Bun.spawn(["python3", "-c", [
     "import fcntl, json, os, signal, socket, sys",
-    "codex, listen, held, locked, path, child, second = sys.argv[1], sys.argv[2], json.loads(sys.argv[3]), json.loads(sys.argv[4]), sys.argv[5][len('unix://'):], sys.argv[6] == 'child', sys.argv[7] == 'second'",
+    "codex, listen, held, locked, path, child, second, dropped = sys.argv[1], sys.argv[2], json.loads(sys.argv[3]), json.loads(sys.argv[4]), sys.argv[5][len('unix://'):], sys.argv[6] == 'child', sys.argv[7] == 'second', sys.argv[8] == 'dropped'",
     "up, listening = os.pipe()",
     "ready, accepted = os.pipe()",
     "inodes, told = os.pipe()",
@@ -1353,6 +1355,10 @@ async function besideOwnServer(socket: string, listen: string, held: string[], l
     "  connection.connect(path)",
     "  os.write(told, b'c %d\\n' % os.fstat(connection.fileno()).st_ino)",
     "  if second: other = socket.socket(socket.AF_UNIX); other.connect(path)",
+    // its stdio, inherited from this fixture, are connected unix streams too (as Bun spawns): a TUI's are its pty
+    "  if dropped:",
+    "    connection.close()",
+    "    for fd in (0, 1, 2): os.dup2(os.open(os.devnull, os.O_RDWR), fd)",
     "  signal.pause()",
     "  os._exit(0)",
     "server = int(os.read(ready, 32))",
@@ -1366,7 +1372,7 @@ async function besideOwnServer(socket: string, listen: string, held: string[], l
     "print(tui, int(ends[b's']), int(ends[b'c']), flush=True)",
     "sys.stdin.read()",
     "stop()",
-  ].join("\n"), join(bin, "codex"), listen, JSON.stringify(held), JSON.stringify(locked), options.bound ?? listen, options.child ? "child" : "sibling", options.second ? "second" : "one"], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+  ].join("\n"), join(bin, "codex"), listen, JSON.stringify(held), JSON.stringify(locked), options.bound ?? listen, options.child ? "child" : "sibling", options.second ? "second" : "one", options.dropped ? "dropped" : "kept"], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
   children.push(child);
   const [tui = 0, accepted, peer] = (await firstLine(child.stdout)).trim().split(" ").map(Number);
   writeFileSync(join(bin, "ss"), `#!/bin/sh\n'${Bun.which("ss")}' "$@" | awk '$1 == "u_str" && $(NF-2) == ${accepted} && $NF == 0 { $NF = ${peer} } { print }'\n`, { mode: 0o755 });
@@ -1438,12 +1444,14 @@ describe("a Codex TUI on the app server its own launcher started (codex --remote
     finally { process.env.PATH = path; }
   });
 
-  /** Until the test ends, an `ss` first on the PATH that names no unix peer, as on a kernel built without CONFIG_UNIX_DIAG. */
-  const kernelWithoutUnixDiag = () => {
+  /** Until the test ends, the `ss` first on the PATH runs the one before it through `awk`. */
+  const ssThrough = (awk: string) => {
     const bin = mkdtempSync(join(root, "ss-"));
-    writeFileSync(join(bin, "ss"), `#!/bin/sh\n'${Bun.which("ss", { PATH: process.env.PATH })}' "$@" | awk '$1 == "u_str" { $NF = 0 } { print }'\n`, { mode: 0o755 });
+    writeFileSync(join(bin, "ss"), `#!/bin/sh\n'${Bun.which("ss", { PATH: process.env.PATH })}' "$@" | awk '${awk}'\n`, { mode: 0o755 });
     process.env.PATH = `${bin}:${process.env.PATH}`;
   };
+  /** an `ss` that names no unix peer, as on a kernel built without CONFIG_UNIX_DIAG */
+  const kernelWithoutUnixDiag = () => ssThrough(`$1 == "u_str" { $NF = 0 } { print }`);
   /** A folder as Ovis writes one for a Codex launch (approvals/codex.ts launch), which outlives an Ovis restart. */
   const launchFolder = () => {
     const dir = join(root, "ovis-codex-a1b2c3");
@@ -1469,6 +1477,28 @@ describe("a Codex TUI on the app server its own launcher started (codex --remote
     socket = launchFolder();
     await besideOwnServer(socket, `unix://${socket}`, [rollout, lock(served)], [lock(served)], { second: true });
     kernelWithoutUnixDiag();
+    expect(await resolve()).toBeNull();
+  });
+
+  launchIt("takes none on a kernel that names no unix peers when the TUI holds no connected stream", async () => {
+    socket = launchFolder();
+    await besideOwnServer(socket, `unix://${socket}`, [rollout, lock(served)], [lock(served)], { dropped: true });
+    kernelWithoutUnixDiag();
+    expect(await resolve()).toBeNull();
+  });
+
+  launchIt("takes none on a kernel that names no unix peers when it does not list the server's connection", async () => {
+    socket = launchFolder();
+    await besideOwnServer(socket, `unix://${socket}`, [rollout, lock(served)], [lock(served)]);
+    ssThrough(`$1 == "u_str" { $NF = 0 } !($1 == "u_str" && $(NF-3) == "${socket}") { print }`);
+    expect(await resolve()).toBeNull();
+  });
+
+  launchIt("takes none for a launched server whose one client the kernel names as another than the TUI", async () => {
+    socket = launchFolder();
+    await besideOwnServer(socket, `unix://${socket}`, [rollout, lock(served)], [lock(served)]);
+    // the kernel names peers: the server's connection has one, and it is not the TUI's socket
+    ssThrough(`$1 == "u_str" && $(NF-3) == "${socket}" { $NF = 1 } { print }`);
     expect(await resolve()).toBeNull();
   });
 
