@@ -230,6 +230,12 @@ export class FakeAccountService {
   /** Newer services distinguish a listed PC's snapshot opt-out from a hidden 404. */
   reportsStep2Off = false;
   /**
+   * A service with device management (account src/devices.ts GET /v1/devices, src/safety.ts POST /v1/devices/remove):
+   * GET /v1/devices says `device_removal` and which key is the caller's own (`current`), and a block of another device is
+   * sent to /v1/devices/remove. Off, the list reads as one from before device management.
+   */
+  deviceRemoval = false;
+  /**
    * account#57: each listing has its own ID; a PC's admission may name it (`with_listing_id`), and the PC, once bound,
    * records its add complete with a proof scoped to that account and listing (POST /v1/pc/complete). Off: an older service,
    * which a PC no longer binds to in one press.
@@ -877,9 +883,10 @@ export class FakeAccountService {
       // as the service: every key the account registered, with Step 2's word on it and without a block's freeze line
       // (rulings-migrate-3.md, its addendum on GET /v1/devices)
       const registry = this.registry(account);
-      return json({ methods_version: registry.methods_version, devices: [...registry.devices].sort(([, a], [, b]) => a.no - b.no).map(([key, device]) => ({
+      return json({ ...(this.deviceRemoval ? { device_removal: true } : {}), methods_version: registry.methods_version, devices: [...registry.devices].sort(([, a], [, b]) => a.no - b.no).map(([key, device]) => ({
         no: device.no, key, registered_at: this.iso(), signed_in: true, removed: device.removed, provider: "github", two_step_set: true,
         eligible: device.eligible && !device.removed,
+        ...(this.deviceRemoval ? { current: this.keyFamily.get(key) === session.family, last_used_day: null } : {}),
         // the name the app sent when its sign-in registered the key, only where it sent one
         ...(device.label === "" ? {} : { label: device.label }),
       })) });
@@ -1090,6 +1097,12 @@ export class FakeAccountService {
       return json({ queued: new Set(body.server_ids).size });
     }
     if (path === "/v1/safety-records" && request.method === "POST" && this.opensAll) return await this.safetyRecord(account, session.family, await request.json());
+    if (path === "/v1/devices/remove" && request.method === "POST" && this.opensAll && this.deviceRemoval) {
+      const body = await request.json() as { record?: unknown };
+      // as the service: a removal of another device is a block, committed as /v1/safety-records commits one
+      const kind = typeof body.record === "object" && body.record !== null && "kind" in body.record ? body.record.kind : undefined;
+      return kind === "block" ? await this.safetyRecord(account, session.family, body) : problem(400, "record_invalid", "Send a device removal");
+    }
     if (path === "/v1/admissions" && request.method === "GET") {
       // what the approving client checks the key PC X shows it against, before it signs an add
       const admissions = this.admissionList
