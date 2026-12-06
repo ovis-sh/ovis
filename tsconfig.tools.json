@@ -77,7 +77,6 @@
     "scripts/replay-clipboard-demo-regression.ts",
     "scripts/roster-bench.ts",
     "scripts/self-hosted-runner.test.ts",
-    "scripts/sent-waiting-phone-demo-regression.ts",
     "scripts/server-install.test.ts",
     "scripts/server-manifest.test.ts",
     "scripts/settings-pages-demo-regression.ts",
