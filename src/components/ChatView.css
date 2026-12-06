@@ -2606,10 +2606,6 @@ button.chat-turn-file-btn:focus-visible {
 
   .chat-user-row > .chat-turn-meta { height: var(--chip-h); }
 
-  /* the dim bubble of a message just sent has no time or copy to hold: the real message, which
-     has none here until tapped, would otherwise come out one row shorter and the view jump */
-  .chat-turn-waiting .chat-turn-meta:empty { display: none; }
-
   .chat-user-row .chat-copy,
   .chat-agent-meta .chat-meta-btn {
     margin-block: calc((var(--chip-h) - var(--touch-target)) / 2);
