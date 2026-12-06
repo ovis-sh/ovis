@@ -21,8 +21,8 @@ import { AccountServiceError, indexedAccountService, SIGN_IN_AGAIN_CODES, type A
 import { signInKey } from "./signInKey.ts";
 import { ACCOUNT_SESSION_EVENT, indexedAccountStore, type AccountSession, type AccountStore } from "./store.ts";
 
-/** A PC is checked again at most this often by a read; Check again asks at once. */
-const RECHECK_MS = 60_000;
+/** A PC is checked again at most this often by a read, and the list is read again this often while shown; Check again asks at once. */
+export const RECHECK_MS = 60_000;
 const REQUEST_MS = 10_000;
 /**
  * A failed open is checked and tried again after this, then twice as long each time up to RECHECK_MS, until it opens or
@@ -238,6 +238,14 @@ export function useDesktopKeyPcs(on: boolean | "links", shown: boolean, load: ()
     });
     return () => { live = false; };
   }, [on, reads, load]);
+
+  useEffect(() => {
+    if (!on || !shown) return;
+    // a list left open reads the account's PCs again each minute in a shown window, and the read checks each PC again
+    // (RECHECK_MS apart): one that went off or came back is told within about a minute, as the phone's list is
+    const timer = setInterval(() => { if (!document.hidden) setReads((count) => count + 1); }, RECHECK_MS);
+    return () => clearInterval(timer);
+  }, [on, shown]);
 
   useEffect(() => {
     // a due retry waits for a shown window: the read its return starts lists the PCs to check
