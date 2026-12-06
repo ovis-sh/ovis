@@ -104,6 +104,20 @@ describe("the desktop app's own key to the account's PCs", () => {
     expect(await read()).toEqual({ kind: "signed-out" });
   });
 
+  it("marks a PC the account has not heard from for 15 minutes off, and one heard from lately not", async () => {
+    const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+    const entry = (label: string, lastSeen: number) => {
+      const pair = generateKeyPair();
+      return { server_id: deriveServerId(pair.publicKey), label, added_at: ago(864e5), last_seen_at: ago(lastSeen), public_key: bytesToHex(pair.publicKey),
+        relay: "wss://relay.ovis.sh", new_until: null, admitted_at: ago(864e5), admitted_before_you: true };
+    };
+    const stale = entry("Stale", 20 * 60_000), fresh = entry("Fresh", 60_000);
+    const { deps } = await desktopSignedIn("desk-stale", "fresh", () => [stale, fresh]);
+    const read = await readKeyPcs({ ...deps, openable: accountOpenablePcs }, "Ovis Desktop (Mac)");
+    const pcs = read.kind === "listed" ? read.pcs : [];
+    expect(pcs.map((pc) => [pc.name, pc.off])).toEqual([["Fresh", undefined], ["Stale", true]]);
+  });
+
   it("signed out, nothing is asked", async () => {
     const { deps, registered } = await desktopSignedIn("desk-out", "fresh");
     await deps.store.set("session", undefined);
@@ -126,7 +140,7 @@ async function withDesktopLink(answer: (path: string, init: RequestInit | undefi
   readonly recheck: () => void;
   readonly setRoster: (roster: Roster) => Promise<void>;
   readonly setDirectory: (pcs: Parameters<KeyPcsDeps["check"]>[0][], event?: string) => Promise<void>;
-}) => Promise<void>, initialRoster: Roster = [], checkAnswer?: (check: number) => Promise<Awaited<ReturnType<KeyPcsDeps["check"]>>> | undefined, initialDirectory: Parameters<KeyPcsDeps["check"]>[0][] = [office]) {
+}) => Promise<void>, initialRoster: Roster = [], checkAnswer?: (check: number) => Promise<Awaited<ReturnType<KeyPcsDeps["check"]>>> | undefined, initialDirectory: ReturnType<KeyPcsDeps["openable"]> = [office]) {
   const { deps, store } = await desktopSignedIn("desk-driving", "fresh");
   requested.length = 0;
   const page = openPage();
@@ -344,6 +358,19 @@ it("keeps the own-page link when the server refuses to open an answered PC", asy
     expect(link.textContent).toBe("Office");
     expect(link.closest("li")?.getAttribute("data-pc-state")).toBe("on");
   });
+});
+
+it("keeps a PC the account calls off in the off fold while it is checked, never as a spinner, and moves it up once the check answers", async () => {
+  const started = Promise.withResolvers<void>();
+  await withDesktopLink(() => new Response(null, { status: 404 }), async ({ page, checked }) => {
+    await bounded(started.promise);
+    await act(async () => {});
+    const row = () => page.one(`a[href="/s/${office.server_id}/"]`).closest("li");
+    expect(row()?.getAttribute("data-pc-state")).toBe("off");
+    expect(row()?.querySelector('[data-state="checking"]')).toBeNull();
+    await act(async () => { checked.resolve(answered); });
+    expect(row()?.getAttribute("data-pc-state")).toBe("on");
+  }, [], () => { started.resolve(); return undefined; }, [{ ...office, off: true }]);
 });
 
 it.each(["a fresh answered check", "the conflicting roster row leaving"] as const)("retries a refused open on %s", async (trigger) => {

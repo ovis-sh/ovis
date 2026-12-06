@@ -9,6 +9,7 @@ import { isWindowPc, pcServerId, type Machine } from "../../../shared/machines.t
 import { sign } from "../../../shared/relay-device.ts";
 import { fromBase64Url } from "../../../shared/relay-pair-sas.ts";
 import { accountPcSigns, answerAccountPcSign, ApiError, closeAccountPc, openAccountPc } from "../api.ts";
+import type { AccountTarget } from "../relay/pcPick.ts";
 import type { PcStatus, ProbeTarget } from "../relay/pcStatus.ts";
 import type { RelayDevice } from "../relay/device.ts";
 import { thisDeviceLabel } from "../phone.ts";
@@ -48,7 +49,10 @@ export type KeyPcsRead =
   | { readonly kind: "signed-out" }
   /** the sign-in has no key of its own, and the service would not take one now */
   | { readonly kind: "no-key"; readonly session: AccountSession }
-  | { readonly kind: "listed"; readonly pcs: readonly ProbeTarget[]; readonly publicKey?: string };
+  | { readonly kind: "listed"; readonly pcs: readonly AccountTarget[]; readonly publicKey?: string };
+
+/** what an account PC the account has not heard from lately reads as: the relay had nobody for it, as a check would say */
+export const ACCOUNT_OFF: PcStatus = { kind: "offline", reason: "pc" };
 
 /** The sign-ins whose key the service refused in this page: refused once, not asked on every read. */
 const refused = new Set<string>();
@@ -105,7 +109,7 @@ type OpenAttempt =
  * `listed`: the window's roster; a PC refused as already listed there is offered again once it changes.
  */
 export function useDesktopKeyPcs(on: boolean | "links", shown: boolean, load: () => Promise<KeyPcsDeps> = loadDeps, listed: readonly Pick<Machine, "id" | "relay" | "server_id">[] = []): DesktopKeyPcs {
-  const [targets, setTargets] = useState<readonly ProbeTarget[]>([]);
+  const [targets, setTargets] = useState<readonly AccountTarget[]>([]);
   const [publicKey, setPublicKey] = useState<string | undefined>(undefined);
   const [signInAgain, setSignInAgain] = useState<AccountSession | null>(null);
   const [status, setStatus] = useState<ReadonlyMap<string, PcStatus>>(new Map());
@@ -198,6 +202,12 @@ export function useDesktopKeyPcs(on: boolean | "links", shown: boolean, load: ()
           return kept;
         });
       }
+      // a PC the account has not heard from lately waits in the off fold while it is checked, never as a spinner among
+      // the PCs that are on; a check that answers moves it up
+      setStatus((current) => {
+        const off = nextTargets.filter((pc) => pc.off === true && !current.has(pc.server_id));
+        return off.length === 0 ? current : new Map([...current, ...off.map((pc) => [pc.server_id, ACCOUNT_OFF] as const)]);
+      });
       setSignInAgain(read.kind === "no-key" ? read.session : null);
       setTargets(nextTargets);
     }).catch((error: unknown) => {
