@@ -340,40 +340,6 @@ test.each(["touch", "wheel", "layout"] as const)(
 
 const touchBox = (type: string, y: number) => box().dispatchEvent(new page.window.TouchEvent(type, { bubbles: true, touches: [new page.window.Touch({ identifier: 0, target: box() as never, clientY: y })] }) as unknown as Event);
 
-test("a tap's upward jitter holds off a growing newest row only until its window has passed", async () => {
-  scroller.scrollTop = scroller.scrollHeight;
-  await mountVirtualChat("tap-jitter");
-  await act(async () => { scroll(); });
-  expect(scroller.scrollTop).toBe(1242);
-
-  // the held follow's timer, run by hand once the clock has passed the input window
-  const realTimeout = globalThis.setTimeout;
-  const held: (() => void)[] = [];
-  const timers = spyOn(globalThis, "setTimeout").mockImplementation(((callback: () => void, wait?: number, ...rest: unknown[]) => {
-    if (wait !== undefined && wait > 0 && wait <= 500) { held.push(callback); return 0; }
-    return realTimeout(callback, wait, ...rest);
-  }) as unknown as typeof setTimeout);
-  try {
-    await act(async () => {
-      touchBox("touchstart", 200);
-      touchBox("touchmove", 202);
-      scroller.scrollHeight += 300;
-      measure(400);
-    });
-    expect(scroller.scrollTop).toBe(1242);
-    expect(held).toHaveLength(1);
-
-    // no scroll came: the end is followed when the window has passed
-    const passed = performance.now() + 1_000;
-    const clock = spyOn(performance, "now").mockImplementation(() => passed);
-    try {
-      await act(async () => { for (const follow of held.splice(0)) follow(); });
-    } finally { clock.mockRestore(); }
-    expect(scroller.scrollTop).toBe(1542);
-    expect(jumps()).toHaveLength(0);
-  } finally { timers.mockRestore(); }
-});
-
 test("a footer growing under an upward touch that has not scrolled yet leaves the view where it was", async () => {
   scroller.scrollTop = scroller.scrollHeight;
   await mountVirtualChat("footer-under-touch");
