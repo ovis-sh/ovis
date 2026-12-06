@@ -46,6 +46,14 @@ export function accountRowOf(device: Pick<PairedDevice, "through_account" | "acc
 }
 
 /**
+ * The account device keys of a PC's rows the account let in that the account's list as read here does not name: a
+ * device that signed in after the list was read. One string for the set, so a page reads the list again once for it.
+ */
+export function unlistedAccountKeys(devices: readonly Pick<PairedDevice, "through_account" | "account_device_key">[], rows: readonly RegisteredDevice[]): string {
+  return devices.flatMap((d) => d.through_account === true && d.account_device_key !== undefined && accountRowOf(d, rows) === null ? [d.account_device_key] : []).sort().join(" ");
+}
+
+/**
  * Removes `row` from the account with a block this sign-in's key signs. Every PC of the account drops the key at its next
  * read of the account and closes its sessions. A retry that finds the key already removed is done too.
  */

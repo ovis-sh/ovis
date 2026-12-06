@@ -12,7 +12,7 @@ import { desktopAccount } from "../lib/account/desktop.ts";
 import { shellAccountActions } from "../lib/account/hostedSignIn.ts";
 import { availableFrom } from "../lib/account/methodSettling.ts";
 import type { RegisteredDevice } from "../lib/account/registeredDevices.ts";
-import { accountRowOf, blockAccountDevice, refreshConnectedPcs, removableInAccount, useAccountDevices } from "../lib/account/removeDevice.ts";
+import { accountRowOf, blockAccountDevice, refreshConnectedPcs, removableInAccount, unlistedAccountKeys, useAccountDevices } from "../lib/account/removeDevice.ts";
 import { AccountServiceError, indexedAccountService } from "../lib/account/service.ts";
 import { indexedAccountStore } from "../lib/account/store.ts";
 import { methodName } from "../lib/portalAuth.ts";
@@ -87,6 +87,15 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, onD
   const { devices: account, reread: rereadAccount } = useAccountDevices(auth?.role !== "watch" && auth?.via !== "portal");
   const canManage = !!shellAccountActions() || desktopAccount() !== null;
   const accountRow = (d: PairedDevice): RegisteredDevice | null => account === null ? null : accountRowOf(d, account.rows);
+  // a row the account let in after its list was read here (a device that signed in since this page opened): the
+  // account's list is read again, once for each such set of keys, so the row is said of by the account's word too
+  const unknownKeys = account === null || devices === null ? "" : unlistedAccountKeys(devices, account.rows);
+  const askedFor = useRef("");
+  useEffect(() => {
+    if (unknownKeys === "" || unknownKeys === askedFor.current) return;
+    askedFor.current = unknownKeys;
+    rereadAccount();
+  }, [unknownKeys]);
   const offered = (tailnet?.nodes ?? []).filter((node) => !node.blocked && (node.rows.length > 0 || (node.seen_at !== null && Date.now() - Date.parse(node.seen_at) < TAILNET_RECENT_MS)));
   const known = useRef(new Set<string>());
   const loaded = useRef(false);
