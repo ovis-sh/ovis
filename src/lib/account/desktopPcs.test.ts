@@ -139,7 +139,7 @@ async function withDesktopLink(answer: (path: string, init: RequestInit | undefi
   readonly checks: () => number;
   readonly recheck: () => void;
   readonly setRoster: (roster: Roster) => Promise<void>;
-  readonly setDirectory: (pcs: Parameters<KeyPcsDeps["check"]>[0][], event?: string) => Promise<void>;
+  readonly setDirectory: (pcs: ReturnType<KeyPcsDeps["openable"]>, event?: string) => Promise<void>;
 }) => Promise<void>, initialRoster: Roster = [], checkAnswer?: (check: number) => Promise<Awaited<ReturnType<KeyPcsDeps["check"]>>> | undefined, initialDirectory: ReturnType<KeyPcsDeps["openable"]> = [office]) {
   const { deps, store } = await desktopSignedIn("desk-driving", "fresh");
   requested.length = 0;
@@ -159,7 +159,7 @@ async function withDesktopLink(answer: (path: string, init: RequestInit | undefi
     return createElement(ShellPcs, hook);
   }
   const setRoster = (roster: Roster) => page.render(createElement(SettingsProvider, null, createElement(Probe, { roster })));
-  const setDirectory = (pcs: Parameters<KeyPcsDeps["check"]>[0][], event = ACCOUNT_SESSION_EVENT) => act(async () => {
+  const setDirectory = (pcs: ReturnType<KeyPcsDeps["openable"]>, event = ACCOUNT_SESSION_EVENT) => act(async () => {
     directory = [...pcs];
     page.window.dispatchEvent(new page.window.Event(event));
   });
@@ -371,6 +371,33 @@ it("keeps a PC the account calls off in the off fold while it is checked, never 
     await act(async () => { checked.resolve(answered); });
     expect(row()?.getAttribute("data-pc-state")).toBe("on");
   }, [], () => { started.resolve(); return undefined; }, [{ ...office, off: true }]);
+});
+
+it("follows the account's word on a PC while its first check runs: off as the account stops hearing from it, checking again once it does", async () => {
+  const started = Promise.withResolvers<void>();
+  await withDesktopLink(() => new Response(null, { status: 404 }), async ({ page, checked, setDirectory }) => {
+    await bounded(started.promise);
+    await act(async () => {});
+    const row = () => page.one(`a[href="/s/${office.server_id}/"]`).closest("li");
+    expect(row()?.getAttribute("data-pc-state")).toBe("checking");
+    await setDirectory([{ ...office, off: true }], ACCOUNT_PCS_CHANGED_EVENT);
+    expect(row()?.getAttribute("data-pc-state")).toBe("off");
+    expect(row()?.querySelector('[data-state="checking"]')).toBeNull();
+    await setDirectory([office], ACCOUNT_PCS_CHANGED_EVENT);
+    expect(row()?.getAttribute("data-pc-state")).toBe("checking");
+    await act(async () => { checked.resolve(answered); });
+    expect(row()?.getAttribute("data-pc-state")).toBe("on");
+  }, [], () => { started.resolve(); return undefined; });
+});
+
+it.each(["relay", "refused"] as const)("keeps a PC the account calls off in the off fold when its check ends with %s, which says nothing of the PC", async (reason) => {
+  const ended = Promise.withResolvers<void>();
+  await withDesktopLink(() => new Response(null, { status: 404 }), async ({ page }) => {
+    await bounded(ended.promise);
+    await act(async () => {});
+    const row = page.one(`a[href="/s/${office.server_id}/"]`).closest("li");
+    expect(row?.getAttribute("data-pc-state")).toBe("off");
+  }, [], () => { const found = Promise.resolve({ kind: "offline", reason, at: 0 } as const); void found.then(() => ended.resolve()); return found; }, [{ ...office, off: true }]);
 });
 
 it.each(["a fresh answered check", "the conflicting roster row leaving"] as const)("retries a refused open on %s", async (trigger) => {
