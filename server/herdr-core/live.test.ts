@@ -337,14 +337,15 @@ describe.skipIf(!bin)("hc client against a real hc", () => {
       // a menu that takes a key as it is pressed, as Copilot's approval takes its row's number
       const record = await hc.call("terminal.run", { argv: ["bash", "-c", "stty -icanon -echo; echo 'menu>'; while IFS= read -rn1 key; do echo \"got:$key\"; done"] });
       let screen = "";
-      const attach = await hc.open("terminal.attach", { terminal: record.address, cols: 80, rows: 24 }, {
+      // watched only: this attach types nothing
+      const watch = await hc.open("terminal.attach", { terminal: record.address, cols: 80, rows: 24, observe: true }, {
         onData: (payload) => { screen += new TextDecoder().decode(payload); wake(); },
         onClose: () => {},
       });
       await until("the menu", () => screen.includes("menu>"));
-      await attach.channel.close();
       await paneSendText(record.address, "1", socket, undefined, undefined, true);
-      expect((await hc.call("terminal.read", { terminal: record.address, lines: 0 })).text).toContain("got:1");
+      await until("the menu taking the key", () => screen.includes("got:1"));
+      await watch.channel.close();
       // a typed key holds a send for up to a minute (hc's draft_wait) until Enter, Ctrl+C or Ctrl+U; an answer's never
       await hc.call("terminal.send", { terminal: record.address, text: "after-answer" }, WAIT_MS, AbortSignal.timeout(WAIT_MS));
       await hc.call("terminal.kill", { terminal: record.address });
