@@ -1198,7 +1198,7 @@ The values are the ones in `src/styles.css`.
 | Breathe | `--dur-breathe` | `2000ms` | The working dot of a sidebar row and of its tab, and the status badge's Working dot with it (`badge-breathe`, down to `--breathe-min-opacity`): full for 40% of the cycle, six steps down to that opacity (`0.68`), held, six steps back; every dot shares the document clock's phase, so several runs breathe together. It replaced a spinning arc that read as flicker beside the rows |
 | Wool | `--dur-wool` | `1800ms` | One billow of the Wool working indicator (Chat, above): each puff takes six steps up and six back, a quarter of the cycle ahead of the puff before it, so every step of the four falls on the same moment, about seven looks a second |
 | Spark | `--dur-spark` | `2400ms` | A fifth of a turn of the Spark working indicator in sixteen steps, swelling and dimming a little on the way; the sunburst looks the same again after it, so the loop never jumps |
-| Shimmer | `--dur-shimmer` | `2800ms` | One pass of the band across the working words (60% of the cycle, `ease-in-out`), then a rest |
+| Shimmer | `--dur-shimmer` | `2800ms` | One pass of the band across the working words in 24 steps (60% of the cycle, about 14 looks a second), then a rest |
 | Easing | `--ease-out` | `cubic-bezier(0.2, 0, 0, 1)` | Finite transitions |
 | Pulse easing | `--ease-pulse` | `steps(2, jump-none)` | Endless working and reconnecting dots: two looks a cycle, about one drawn frame a second |
 | Spring easing | `--ease-spring` | `cubic-bezier(0.32, 0.72, 0, 1)` | Voice recording pill enter (180ms, scale 0.96->1 + opacity, from the mic button) and exit (120ms); a phone's sheet rising and springing back |
