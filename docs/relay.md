@@ -1400,8 +1400,8 @@ encrypt end to end whichever relay passes the frames on, and each relay sees wha
 
 ## Direct on the same network
 
-Off unless the PC's owner turns on **Direct connection** (below): until then a connection through the
-relay stays on the relay, and the PC listens on none of the addresses here. While the relay and the
+On unless the PC's owner turns off **Direct connection** (below): while it is off a connection through
+the relay stays on the relay, and the PC listens on none of the addresses here. While the relay and the
 switch are both on, the PC also listens on its private IPv4 addresses (RFC 1918 and link-local,
 port 7319, or another one when that is taken): the one its default route leaves from first, then the
 others, leaving out container, VM and VPN adapters, at most four for the same channel without the relay
