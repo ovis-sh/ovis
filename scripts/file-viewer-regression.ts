@@ -1976,7 +1976,7 @@ try {
     const navigations: string[] = [];
     const noteNavigation = (what: string) => navigations.push(`${Date.now() - started} ${what}`);
     page.on("request", (request) => { if (request.isNavigationRequest() && request.frame() === page.mainFrame()) noteNavigation(`request ${request.url()}`); });
-    page.on("requestfailed", (request) => { if (request.isNavigationRequest()) noteNavigation(`failed ${request.url()} ${request.failure()?.errorText}`); });
+    page.on("requestfailed", (request) => { if (request.isNavigationRequest()) noteNavigation(`${request.frame() === page.mainFrame() ? "failed" : "frame failed"} ${request.url()} ${request.failure()?.errorText}`); });
     page.on("framenavigated", (frame) => { if (frame === page.mainFrame()) noteNavigation(`at ${frame.url()}`); });
     page.on("load", () => noteNavigation("load"));
     await page.addInitScript((fileOpen) => {
