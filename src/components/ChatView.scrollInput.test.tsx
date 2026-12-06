@@ -312,6 +312,32 @@ test.each(["wheel", "input-less"] as const)(
   },
 );
 
+test.each(["touch", "wheel", "layout"] as const)(
+  "a newest row growing under an upward %s that has not scrolled yet",
+  async (input) => {
+    scroller.scrollTop = scroller.scrollHeight;
+    await mountVirtualChat(`grows-under-${input}`);
+    await act(async () => { scroll(); });
+    expect(scroller.scrollTop).toBe(1242);
+
+    // The gesture is marked; the browser has not delivered the scroll it makes when the newest row grows.
+    await act(async () => {
+      const touch = (type: string, y: number) => box().dispatchEvent(new page.window.TouchEvent(type, { bubbles: true, touches: [new page.window.Touch({ identifier: 0, target: box() as never, clientY: y })] }) as unknown as Event);
+      if (input === "touch") { touch("touchstart", 200); touch("touchmove", 390); }
+      if (input === "wheel") box().dispatchEvent(new page.window.WheelEvent("wheel", { deltaY: -190, bubbles: true }) as unknown as Event);
+      scroller.scrollHeight += 300;
+      measure(400);
+    });
+    // a reader at the end who is not scrolling stays pinned to it as the row streams in
+    expect(scroller.scrollTop).toBe(input === "layout" ? 1542 : 1242);
+    if (input === "layout") return;
+
+    await act(async () => { scroller.scrollTop -= 190; scroll(); });
+    expect(scroller.scrollTop).toBe(1052);
+    expect(jumps()).toHaveLength(1);
+  },
+);
+
 test.each(["from the bottom", "clamped at the history start"] as const)(
   "pane PageUp %s leaves the reader away through a list measurement",
   async (start) => {
