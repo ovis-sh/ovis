@@ -117,7 +117,7 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, onD
   const [pruning, setPruning] = useState<{ readonly newest: PairedDevice; readonly older: readonly PairedDevice[] } | null>(null);
   const [removedNote, setRemovedNote] = useState<string | null>(null);
   // the account's own word on its devices, for this browser's sign-in: where a row is removed from, and when it was used
-  const { devices: account, reread: rereadAccount } = useAccountDevices(auth?.role !== "watch" && auth?.via !== "portal");
+  const { devices: account, reread: rereadAccount, settled: accountRead } = useAccountDevices(auth?.role !== "watch" && auth?.via !== "portal");
   const canManage = !!shellAccountActions() || desktopAccount() !== null;
   const accountRow = (d: PairedDevice): RegisteredDevice | null => account === null ? null : accountRowOf(d, account.rows);
   // a row the account let in after its list was read here (a device that signed in since this page opened): the
@@ -250,7 +250,8 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, onD
   };
   const revoke = async (id: string) => {
     const device = devices?.find((d) => d.id === id);
-    if (device?.through_account && !device.current) { setLeaving(device); return; }
+    // the dialog says where the device goes, which the account's read under way decides: it opens once that has landed
+    if (device?.through_account && !device.current) { await accountRead(); setLeaving(device); return; }
     // this PC's own window asks in a dialog that lists the Tailscale devices the removal keeps out
     if (offered.length > 0) { setAlsoBlock(new Set()); setRemoving({ id, label: devices?.find((d) => d.id === id)?.label ?? "" }); return; }
     if (confirming !== id) { setConfirming(id); window.setTimeout(() => setConfirming((c) => (c === id ? null : c)), 4000); return; }
@@ -481,7 +482,7 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, onD
           <ChevronRight aria-hidden="true" className="devices-older-chevron" />
           {older.length === 1 ? t("1 older sign-in of this device") : t("{n} older sign-ins of this device", { n: older.length })}
         </button>
-        {!guest && !watching && <button type="button" className="btn" onClick={() => setPruning({ newest: d, older })}>{t("Remove older sign-ins")}</button>}
+        {!guest && !watching && <button type="button" className="btn" onClick={() => { void accountRead().then(() => setPruning({ newest: d, older })); }}>{t("Remove older sign-ins")}</button>}
       </li>,
       ...(open ? older.map((each) => deviceRow(each, true)) : []),
     ];
