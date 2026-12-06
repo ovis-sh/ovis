@@ -1428,6 +1428,47 @@ ol.markdown-list {
   }
 }
 
+/* The shimmer: a soft band of the chat's own background slides across the working words, so it
+   fades the letters it passes and draws nothing on the empty page around them. The band is a box
+   as wide as the words, its light drawn in its middle, and only its transform moves, which the
+   compositor runs without the main thread; the words clip it (overflow: clip keeps their width). */
+:where(.work-block.is-live:not(.is-waiting)) .work-block-title-text,
+.chat-activity-text {
+  position: relative;
+  overflow: clip;
+}
+
+:where(.work-block.is-live:not(.is-waiting)) .work-block-title-text::after,
+.chat-activity-text::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent 36%, color-mix(in srgb, var(--surface-canvas) 72%, transparent) 50%, transparent 64%);
+  transform: translateX(-100%);
+  animation: work-shimmer var(--dur-shimmer) ease-in-out infinite;
+  animation-play-state: var(--visible-animation-state, running);
+  will-change: transform;
+  pointer-events: none;
+}
+
+@keyframes work-shimmer {
+  0% { transform: translateX(-100%); }
+  60%,
+  100% { transform: translateX(100%); }
+}
+
+:root[data-working-style="minimal"] .work-block-title-text::after,
+:root[data-working-style="minimal"] .chat-activity-text::after,
+:root[data-working-style="dot"] .work-block-title-text::after,
+:root[data-working-style="dot"] .chat-activity-text::after {
+  display: none;
+}
+
+@media (forced-colors: active) {
+  .work-block-title-text::after,
+  .chat-activity-text::after { display: none; }
+}
+
 .work-block.is-live .work-block-title::before {
   content: "";
   display: none;
@@ -2488,6 +2529,8 @@ button.chat-turn-file-btn:focus-visible {
 [hidden] .work-wool-p4,
 [hidden] .work-block-spark,
 [hidden] .chat-activity-spark,
+[hidden] .work-block-title-text::after,
+[hidden] .chat-activity-text::after,
 .pane-frame.is-hidden .chat-activity-dot,
 .pane-frame.is-hidden .work-row-spinner,
 .pane-frame.is-hidden .work-block.is-live .work-block-title::before,
@@ -2496,7 +2539,9 @@ button.chat-turn-file-btn:focus-visible {
 .pane-frame.is-hidden .work-wool-p3,
 .pane-frame.is-hidden .work-wool-p4,
 .pane-frame.is-hidden .work-block-spark,
-.pane-frame.is-hidden .chat-activity-spark {
+.pane-frame.is-hidden .chat-activity-spark,
+.pane-frame.is-hidden .work-block-title-text::after,
+.pane-frame.is-hidden .chat-activity-text::after {
   animation-play-state: paused;
 }
 
@@ -2680,6 +2725,8 @@ button.chat-turn-file-btn:focus-visible {
   .work-block-spark,
   .chat-activity-spark,
   .work-row-spinner { animation: none; }
+  .work-block-title-text::after,
+  .chat-activity-text::after { display: none; }
 }
 
 .todo-list ul {
