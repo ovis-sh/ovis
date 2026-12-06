@@ -621,7 +621,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     markScrollInput(direction);
     if (direction < 0) dropPendingListScroll(timeline.current);
   }, [markScrollInput]);
-  const readerScrollingUp = useCallback(() => performance.now() - scrollUpInputAt.current < SCROLL_INPUT_MS, []);
+  const scrollUpHeldFor = useCallback(() => Math.max(0, scrollUpInputAt.current + SCROLL_INPUT_MS - performance.now()), []);
   const pointerDragAt = useRef(-Infinity);
   const scrollInputRead = useRef(-Infinity);
   // A primary press on the transcript's scrollbar, while held: where it went down, and whether the
@@ -1942,7 +1942,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     following={stickToBottom}
     manualLayout={manualLayout}
     selecting={selecting}
-    readerScrollingUp={readerScrollingUp}
+    scrollUpHeldFor={scrollUpHeldFor}
     memories={rowMemories}
     header={header}
     footer={footer}
