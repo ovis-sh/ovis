@@ -464,7 +464,11 @@ export async function handlePaneRequest(request: Request, url: URL, pathname: st
           // a person types here, as through the chat or the terminal: an agent's FAP child in this pane is theirs from now on
           // (G9) and pending's omp start guard counts it, before the first key lands, so its parent's next call cannot slip in between
           if (text) personTyped(paneId);
-          await paneSendText(paneId, text);
+          // a line typed into a shell ends with the Enter a person presses (CR), as Ovis's own start lines do
+          // (shell-agent.ts): herdr-core holds a send for up to a minute while a typed line has no CR, Ctrl+C or Ctrl+U,
+          // so one ended with LF, which the shell runs all the same, would hold the chat of the agent it started (#5525).
+          // An agent's input keeps its bytes: LF there is Ctrl+J, a new line in its box
+          await paneSendText(paneId, agent === null ? text.replace(/\r?\n/g, "\r") : text);
           return jsonResponse({ ok: true });
         });
       } catch (error) {
