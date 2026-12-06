@@ -1481,9 +1481,9 @@ it("waits four of the carrier's round trips for a probe's PONG, at least CARRIER
     clock.advance(wait - 1);
     expect(opens).toBe(opened);
     clock.advance(1);
-    await bounded(connections[opened - 1]!.closed);
+    await bounded(connections[opened - 1]!.closed, 1_000);
     clock.advance(0);
-    await bounded(next);
+    await bounded(next, 1_000);
   };
 
   // 400 ms round trips: 1.6 s, not the old flat 3 s; 2 s round trips: capped at 3 s; none measured: the 1 s floor
@@ -1491,6 +1491,65 @@ it("waits four of the carrier's round trips for a probe's PONG, at least CARRIER
   await redialed(CARRIER_PROBE_MS);
   await redialed(CARRIER_PROBE_MIN_MS);
   expect(opens).toBe(4);
+  transport.close();
+  expect(clock.tasks.size).toBe(0);
+});
+
+it("keeps a probed carrier whose frames still arrive past the deadline, as its PONG queues behind them", async () => {
+  const shown = page("visible");
+  installWindowListeners(shown.window);
+  const app = relayFixture();
+  cleanups.push(() => app.close());
+  const device = await relayDevice(app);
+  const clock = new TestClock();
+  const offer = { v: 1 as const, server_id: "0123456789abcdef0123456789abcdef", server_public_key: "", relay: "wss://relay.example" };
+  let opens = 0;
+  let frames = 0n;
+  let closes = 0;
+  const reconnected = deferred<void>();
+  const connections: Awaited<ReturnType<typeof relayConnection>>[] = [];
+  const transport = await openRelayTransport(offer, {
+    clock,
+    openChannel: async (_offer, config = {}) => {
+      opens++;
+      const connection = await relayConnection(app, {});
+      connections.push(connection);
+      await connection.auth(device);
+      const notify = config.onClose ?? (() => {});
+      void connection.closed.then(() => notify(new TypeError("Carrier dropped")));
+      const mux = connection.mux;
+      // a carrier still delivering a backlog the PC sent before the PONG: frames counted, the PONG not in yet
+      const stats = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(mux), "stats")!.get!;
+      Object.defineProperty(mux, "stats", { get: () => ({ ...stats.call(mux), receivedFrames: frames }) });
+      mux.measure = () => new Promise<number | undefined>(() => {});
+      if (opens === 2) reconnected.resolve();
+      return {
+        carrierOpen: true,
+        mux, role: "drive", connectionId: "ef".repeat(16), sessionId: "ab".repeat(16),
+        server: { version: "0.4.20", relayProtocol: 1 },
+        device: { server_id: offer.server_id, device_id: device.id, private_key: device.keys.privateKey,
+          public_spki: device.publicKey, label: "Test", server_public_key: "", relay: offer.relay },
+        close: () => { closes++; connection.stop(); },
+      };
+    },
+  });
+  cleanups.push(() => transport.close());
+
+  transport.probeCarrier();
+  // frames keep coming through two deadlines: the carrier is kept
+  for (let window = 0; window < 2; window++) {
+    clock.advance(CARRIER_PROBE_MIN_MS - 1);
+    frames++;
+    clock.advance(1);
+    expect([opens, closes]).toEqual([1, 0]);
+  }
+  // a whole deadline with neither a frame nor the PONG: it is half-open after all, and redials at once
+  clock.advance(CARRIER_PROBE_MIN_MS);
+  expect(closes).toBe(1);
+  await bounded(connections[0]!.closed, 1_000);
+  clock.advance(0);
+  await bounded(reconnected.promise, 1_000);
+  expect(opens).toBe(2);
   transport.close();
   expect(clock.tasks.size).toBe(0);
 });

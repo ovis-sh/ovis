@@ -969,9 +969,11 @@ export class RelayTransport implements Transport {
   resourceUrl(path: string, signal?: AbortSignal): Promise<string> { return relayResourceUrl(this, this.offer.server_id, path, signal); }
 
   /**
-   * Checks whether the active carrier still answers a mux PING within its probe deadline (CARRIER_PROBE_MS).
-   * A live carrier answers and keeps every stream open; a half-open socket (Wi-Fi -> 5G handoff,
-   * NAT expiry, short backgrounding without a clock jump) times out and redials immediately.
+   * Checks whether the active carrier still answers a mux PING within a deadline scaled to its round trip (CARRIER_PROBE_MIN_MS
+   * to CARRIER_PROBE_MS). A live carrier answers and keeps every stream open; a half-open socket (Wi-Fi -> 5G handoff,
+   * NAT expiry, short backgrounding without a clock jump) times out and redials immediately. Frames that arrive meanwhile
+   * prove it alive too: the PONG queues behind what the PC sent before it (a backlog built while the page was hidden), so
+   * a deadline that passes while frames still come in waits another one.
    */
   probeCarrier(): void {
     const channel = this.channel;
@@ -990,14 +992,19 @@ export class RelayTransport implements Transport {
     };
     const timers = this.options.clock ?? clock;
     const deadline = Math.min(CARRIER_PROBE_MS, Math.max(CARRIER_PROBE_MIN_MS, CARRIER_PROBE_RTTS * (channel.mux.rttMs ?? 0)));
-    this.cancelCarrierProbe = timers.setTimeout(() => {
-      if (this.probingChannel !== channel) return;
-      this.stopCarrierProbe();
-      if (this.stopped || this.channel !== channel) return;
-      this.wakeReconnect = true;
-      this.delay = RETRY_FIRST_MS;
-      channel.close();
-    }, deadline);
+    const wait = (framesBefore: bigint): void => {
+      this.cancelCarrierProbe = timers.setTimeout(() => {
+        if (this.probingChannel !== channel) return;
+        const frames = channel.mux.stats.receivedFrames;
+        if (frames !== framesBefore && this.channel === channel && !this.stopped) { wait(frames); return; }
+        this.stopCarrierProbe();
+        if (this.stopped || this.channel !== channel) return;
+        this.wakeReconnect = true;
+        this.delay = RETRY_FIRST_MS;
+        channel.close();
+      }, deadline);
+    };
+    wait(channel.mux.stats.receivedFrames);
     void channel.mux.measure().then((rtt) => {
       clear();
       if (rtt === undefined && !this.stopped && this.channel === channel && !channel.mux.active) {
