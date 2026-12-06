@@ -1180,6 +1180,7 @@ ol.markdown-list {
 @media (hover: hover) {
   .work-block-head:hover,
   .work-row-head:hover {
+    --work-shimmer-surface: var(--bg-hover);
     background: var(--bg-hover);
     color: var(--text);
   }
@@ -1429,8 +1430,9 @@ ol.markdown-list {
   }
 }
 
-/* The shimmer: a soft band of the chat's own background slides across the working words, so it
-   fades the letters it passes and draws nothing on the empty page around them. The band is a box
+/* The shimmer: a soft band of the colour under the working words (the chat's background, or the
+   head's while a pointer hovers it) slides across them, so it fades the letters it passes and draws
+   nothing on the empty page around them. The band is a box
    as wide as the words, its light drawn in its middle, and only its transform moves, which the
    compositor runs without the main thread; the words clip it (overflow: clip keeps their width).
    The pass takes 24 steps, about 14 looks a second: smooth, the compositor drew at every refresh
@@ -1447,7 +1449,7 @@ ol.markdown-list {
   content: "";
   position: absolute;
   inset: 0;
-  background: linear-gradient(90deg, transparent 36%, color-mix(in srgb, var(--surface-canvas) 72%, transparent) 50%, transparent 64%);
+  background: linear-gradient(90deg, transparent 36%, color-mix(in srgb, var(--work-shimmer-surface, var(--surface-canvas)) 72%, transparent) 50%, transparent 64%);
   transform: translateX(-100%);
   animation: work-shimmer var(--dur-shimmer) steps(24, end) infinite;
   animation-play-state: var(--visible-animation-state, running);
@@ -2569,6 +2571,7 @@ button.chat-turn-file-btn:focus-visible {
 
 .work-block.is-pending .work-block-head,
 .work-block.is-pending .work-block-head:hover {
+  --work-shimmer-surface: var(--surface-canvas);
   background: transparent;
   cursor: default;
 }
