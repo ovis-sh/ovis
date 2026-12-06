@@ -322,4 +322,11 @@ export const DEVICES_ZH: Record<string, string> = {
   "{name} was removed from your account. Every PC of your account lets it go within 5 minutes.": "已将 {name} 从你的账号中移除。你账号的所有电脑会在 5 分钟内移除它。",
   "To remove it from your account, sign in again in Settings → Account → Manage account → My devices.": "要从账号中移除，请在 设置 → 账户 → 管理账号 → 我的设备 中重新登录。",
   "Remove {name} from your account and every PC?": "要从你的账号和所有电脑中移除 {name} 吗？",
+  "1 older sign-in of this device": "此设备的 1 个旧登录",
+  "{n} older sign-ins of this device": "此设备的 {n} 个旧登录",
+  "Remove older sign-ins": "移除旧登录",
+  "Remove {n} older sign-ins of {name}?": "要移除 {name} 的 {n} 个旧登录吗？",
+  "Each is signed out and removed from every PC of your account. One only an older device of your account can remove is removed from this PC only.": "每个都会退出登录，并从你账号的所有电脑中移除。只有更早登记的设备才能移除的，只会从此电脑移除。",
+  "Removed {n} older sign-ins. Every PC of your account lets them go within 5 minutes.": "已移除 {n} 个旧登录。你账号的所有电脑会在 5 分钟内移除它们。",
+  "Removed {n} older sign-ins, {here} of them from this PC only: only an older device of your account can remove those from the account.": "已移除 {n} 个旧登录，其中 {here} 个只从此电脑移除：只有更早登记的设备才能把它们从账号中移除。",
 };

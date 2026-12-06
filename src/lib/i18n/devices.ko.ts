@@ -322,4 +322,11 @@ export const DEVICES_KO: Record<string, string> = {
   "{name} was removed from your account. Every PC of your account lets it go within 5 minutes.": "{name} 기기를 계정에서 뺐어요. 계정의 모든 PC에서 5분 안에 빠집니다.",
   "To remove it from your account, sign in again in Settings → Account → Manage account → My devices.": "계정에서 빼려면 설정 → 계정 → 계정 관리 → 내 기기에서 다시 로그인하세요.",
   "Remove {name} from your account and every PC?": "{name} 기기를 계정과 모든 PC에서 뺄까요?",
+  "1 older sign-in of this device": "이 기기의 예전 로그인 1개",
+  "{n} older sign-ins of this device": "이 기기의 예전 로그인 {n}개",
+  "Remove older sign-ins": "예전 로그인 지우기",
+  "Remove {n} older sign-ins of {name}?": "{name} 기기의 예전 로그인 {n}개를 지울까요?",
+  "Each is signed out and removed from every PC of your account. One only an older device of your account can remove is removed from this PC only.": "각각 로그아웃되고 계정의 모든 PC에서 빠집니다. 더 먼저 등록한 기기만 지울 수 있는 것은 이 PC에서만 빠집니다.",
+  "Removed {n} older sign-ins. Every PC of your account lets them go within 5 minutes.": "예전 로그인 {n}개를 지웠어요. 계정의 모든 PC에서 5분 안에 빠집니다.",
+  "Removed {n} older sign-ins, {here} of them from this PC only: only an older device of your account can remove those from the account.": "예전 로그인 {n}개를 지웠어요. 그중 {here}개는 이 PC에서만 빠졌어요. 그것들은 더 먼저 등록한 기기만 계정에서 지울 수 있어요.",
 };

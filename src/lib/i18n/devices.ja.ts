@@ -322,4 +322,11 @@ export const DEVICES_JA: Record<string, string> = {
   "{name} was removed from your account. Every PC of your account lets it go within 5 minutes.": "{name} をアカウントから削除しました。アカウントのすべてのPCから5分以内に削除されます。",
   "To remove it from your account, sign in again in Settings → Account → Manage account → My devices.": "アカウントから削除するには、設定 → アカウント → アカウント管理 → 自分のデバイス でもう一度サインインしてください。",
   "Remove {name} from your account and every PC?": "{name} をアカウントとすべてのPCから削除しますか?",
+  "1 older sign-in of this device": "このデバイスの以前のサインイン 1件",
+  "{n} older sign-ins of this device": "このデバイスの以前のサインイン {n}件",
+  "Remove older sign-ins": "以前のサインインを削除",
+  "Remove {n} older sign-ins of {name}?": "{name} の以前のサインイン {n}件を削除しますか?",
+  "Each is signed out and removed from every PC of your account. One only an older device of your account can remove is removed from this PC only.": "それぞれサインアウトされ、アカウントのすべてのPCから削除されます。より前に登録したデバイスしか削除できないものは、このPCからだけ削除されます。",
+  "Removed {n} older sign-ins. Every PC of your account lets them go within 5 minutes.": "以前のサインイン {n}件を削除しました。アカウントのすべてのPCから5分以内に削除されます。",
+  "Removed {n} older sign-ins, {here} of them from this PC only: only an older device of your account can remove those from the account.": "以前のサインイン {n}件を削除しました。うち {here}件はこのPCからだけ削除されました。アカウントから削除できるのは、より前に登録したデバイスだけです。",
 };
