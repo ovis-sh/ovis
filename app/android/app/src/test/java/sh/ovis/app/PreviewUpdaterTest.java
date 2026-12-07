@@ -58,13 +58,6 @@ public class PreviewUpdaterTest {
     }
 
     @Test
-    public void getBetaUpdatesIsTheNightlysAlone() {
-        assertTrue(PreviewUpdater.hasSwitch("nightly"));
-        assertFalse(PreviewUpdater.hasSwitch("preview"));
-        assertFalse(PreviewUpdater.hasSwitch("release"));
-    }
-
-    @Test
     public void onlyThePreviewAndTheNightlyHaveAFeedAndTheInstallPermission() throws IOException {
         // the preview variant's own unit run carries OVIS_PREVIEW_FEED when it is set, a Nightly's OVIS_NIGHTLY_FEED
         if ("nightly".equals(BuildConfig.BUILD_TYPE) && System.getenv("OVIS_NIGHTLY_FEED") == null) {

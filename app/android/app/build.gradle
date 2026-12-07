@@ -196,7 +196,8 @@ androidComponents {
                 if (problems) throw new GradleException("The ${variant.name} build is the store app, which does not update itself: ${problems.join(' and ')}")
             }
         }
-        tasks.matching { it.name ==~ /(assemble|bundle|package|install)${variant.name.capitalize()}/ }.configureEach { dependsOn check }
+        // every task that makes the store app's APK or bundle, as the carried-shell check below names them
+        tasks.matching { it.name ==~ /(assemble|bundle|install|package|sign)${variant.name.capitalize()}(Bundle)?/ }.configureEach { dependsOn check }
     }
 }
 

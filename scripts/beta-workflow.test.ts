@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -271,12 +271,12 @@ test("android-publish names the checksum of this commit's APK already up, which 
   });
 });
 
-test("android-publish writes no version.json for an APK whose version code is not the one picked", async () => {
+test("android-publish puts nothing up for an APK whose version code is not the one picked", async () => {
   await withDir(async (dir) => {
-    const { code, output, held } = await publishNightly(dir, { apk: NEW_APK, bytes: "new apk", release: {}, versionCode: "5541" });
+    const { code, output, calls, held } = await publishNightly(dir, { apk: NEW_APK, bytes: "new apk", release: {}, versionCode: "5541" });
     expect(code).not.toBe(0);
     expect(output).toContain("is not the Nightly with version code 5541");
-    expect(held["version.json"]).toBeUndefined();
-    expect(existsSync(join(dir, "release", NEW_APK))).toBe(true);
+    expect(held).toEqual({});
+    expect(calls).toEqual([]);
   });
 });

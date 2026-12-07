@@ -509,6 +509,15 @@ jobs:
           cd "$RUNNER_TEMP/android"
           apk=$(ls Ovis-android-nightly-*.apk)
           sha256sum --check "$apk.sha256"
+          # what version.json says, read from the signed APK itself before anything goes up
+          badging=$("$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$apk")
+          package="^package: name='sh\.ovis\.app\.nightly' versionCode='\([0-9][0-9]*\)' versionName='\([^']*\)'.*"
+          code=$(sed -n "s/$package/\1/p" <<< "$badging")
+          version=$(sed -n "s/$package/\2/p" <<< "$badging")
+          if [ "$code" != "$NIGHTLY_VERSION_CODE" ] || [ -z "$version" ]; then
+            echo "::error::$apk is not the Nightly with version code $NIGHTLY_VERSION_CODE." >&2
+            exit 1
+          fi
           day=$(echo "$apk" | sed -n 's/^Ovis-android-nightly-\([0-9]\{4\}\)\([0-9]\{2\}\)\([0-9]\{2\}\)-.*/\1-\2-\3/p')
           notes=$(printf '%s\n' \
             "Not a store release: a test build of main for trying changes before they ship." \
@@ -542,16 +551,8 @@ jobs:
             gh release download android-nightly --pattern "$apk.sha256" --clobber
           fi
           # version.json (PreviewUpdater, the Nightly's own updates) goes up last, so it never names an APK that is not
-          # up yet; read from the signed APK itself
-          badging=$("$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$apk")
-          package="^package: name='sh\.ovis\.app\.nightly' versionCode='\([0-9][0-9]*\)' versionName='\([^']*\)'.*"
-          code=$(sed -n "s/$package/\1/p" <<< "$badging")
-          name=$(sed -n "s/$package/\2/p" <<< "$badging")
-          if [ "$code" != "$NIGHTLY_VERSION_CODE" ] || [ -z "$name" ]; then
-            echo "::error::$apk is not the Nightly with version code $NIGHTLY_VERSION_CODE." >&2
-            exit 1
-          fi
-          jq -n --argjson versionCode "$code" --arg versionName "$name" --arg apk "$apk" --arg sha256 "$(cut -d ' ' -f 1 "$apk.sha256")" \
+          # up yet
+          jq -n --argjson versionCode "$code" --arg versionName "$version" --arg apk "$apk" --arg sha256 "$(cut -d ' ' -f 1 "$apk.sha256")" \
             '{$versionCode, $versionName, $apk, $sha256}' > version.json
           gh release upload android-nightly version.json --clobber
           gh release edit android-nightly --prerelease --latest=false --title "Android nightly $day (${SHA:0:9})" --notes "$notes"
