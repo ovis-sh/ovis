@@ -195,10 +195,12 @@ The account service and the PC's roster report membership and trust. The browser
 unchanged, deleting local storage and session storage does not change which PC a launch opens, which
 key its page tries, or whether a declined sidebar link is requested again.
 
-| Previous browser key | What the shell uses instead |
+A tab can forget that it already launched if its navigation storage is cleared. That can change **whether** a later bare `/` visit launches, not which PCs are eligible or how they open. The list address itself needs no stored flag.
+
+| Browser key | Current behavior |
 | --- | --- |
 | `ovis-last-pc` | The account store remembers the last successfully opened PC. This orders eligible candidates; it cannot make an unfinished or introduced-only pairing eligible. The old hint is ignored. |
-| `ovis-launched`, `ovis-front-chosen` | The current browser history entry says whether this is a fresh launch or the list the person returned to. A new visit to the bare address is a new launch; Back and reload keep the entry's intent. |
+| `ovis-launched`, `ovis-front-chosen` | Navigation only: the first bare `/` visit in a tab may launch a saved PC. Another bare visit in that tab does not launch it again. My PCs uses `/#my-pcs`; reload and Back to the list open no PC, independently of storage. Neither marker selects a PC or a key. |
 | `ovis-launched-pc`, `ovis-launch-account`, `ovis-launch-tried` | The navigation to the PC and the return to the list carry the current launch's target and exclusions. A single-use account-store ticket claims that trip; a duplicated tab cannot replay the same open or resume. |
 | `ovis-launch-join` | An automatic join request is conveyed only by the one-use offer handoff. The bare join entry keeps a restriction: reloading it is not a press to open by account key. An old entry's restriction is imported, not its consent. |
 | `ovis-add-pc-sheet`, `ovis-typed-join`, `ovis-typed-code`, `ovis-confirmed-pc`, `ovis-pairing-return` | A short-lived, one-use account-store handoff binds the sheet, comparison mode and preceding action to the **exact offer digest** and the sign-in that confirmed it. Only a reference crosses in history state, not in a shareable URL. Old positive marks do not authorize pairing. |

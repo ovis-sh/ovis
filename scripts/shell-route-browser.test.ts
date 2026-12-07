@@ -34,6 +34,7 @@ test("the browser carries a shell command across reload and returns to the list 
     await page.locator('body[data-fragment="#join"]').waitFor({ timeout: 3000 });
     await page.goBack();
     await page.waitForFunction(() => location.pathname === "/" && history.state?.ovisRoute?.list === true, null, { timeout: 3000 });
+    expect(new URL(page.url()).hash).toBe("#my-pcs");
     await page.reload();
     await page.locator('body[data-path="/"]').waitFor({ timeout: 3000 });
     expect(await page.evaluate(() => history.state.ovisRoute)).toEqual({ visited: true, list: true });

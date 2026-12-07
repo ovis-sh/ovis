@@ -260,16 +260,13 @@ try {
            * page before is unloaded before the clock moves: a late redraw of it, once it reads the seeded pairings, would otherwise
            * check at the new minute, take it from this load, and go away before its socket opened.
            */
-          await page.addInitScript(() => {
-            if (location.hash === "#qa-my-pcs") history.replaceState({ ...history.state, ovisRoute: { visited: true, list: true } }, "", "/");
-          });
           let pageNow = PAGE_NOW;
           const toFront = async (entry: Entry): Promise<void> => {
             pageNow += CHECK_GAP_MS;
             await page.goto("about:blank");
             await page.clock.setFixedTime(pageNow);
             const checked = nextSocket(entry.server_id);
-            await page.goto(`${APP}/#qa-my-pcs`);
+            await page.goto(`${APP}/`);
             for (const each of entries) await link(each).waitFor({ timeout: LOAD_MS });
             await bounded(checked, 20_000);
           };

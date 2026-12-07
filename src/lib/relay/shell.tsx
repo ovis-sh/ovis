@@ -39,7 +39,7 @@ import { offerFromCode, shellRelayOf, TypedCodeError } from "./pairCode.ts";
 import { ADMISSION_WAIT_MS, ConsentChangedError, createAccountController } from "./accountController.ts";
 import { pairingSubject, endPairingSubject, withPairingConsent, prepareHandoff, takeHandoff, type PairingHandoff } from "./pairingHandoff.ts";
 import { importAdmissions, migratePageRestriction, readNewWindows } from "./legacyOpenPolicy.ts";
-import { issueLaunch, takeLaunch, goToShell, setShellRoute, shellRoute } from "./shellRoute.ts";
+import { PC_LIST_URL, firstTabVisit, markTabVisited, keepFrontChosen, frontChosen, issueLaunch, takeLaunch, goToShell, setShellRoute, shellRoute } from "./shellRoute.ts";
 import { keepShellAccount } from "../account/hostedSignIn.ts";
 import { AccountPcError } from "../account/join.ts";
 import { refusalOf } from "./firstLink.ts";
@@ -91,7 +91,6 @@ function launchJoinFor(serverId: string): boolean { return shellRoute().join ===
  * A launch whose saved PC turned out off on its own page goes on at the front page with the account's PCs, as it would
  * have had the check said so in time: the return command belongs to the following history entry.
  */
-function keepFrontChosen(chosen: boolean): void { setShellRoute({ list: chosen || undefined }); }
 function keepLaunchTried(tried: readonly string[]): void { setShellRoute({ tried }); }
 function launchTried(): readonly string[] { return shellRoute().tried ?? []; }
 
@@ -112,8 +111,8 @@ const LAUNCH_WAIT_MS = 4_000;
  */
 function launchOrder(devices: readonly RelayDevice[], opens: boolean, last: string | null, signedIn = false, resumed = false): RelayDevice[] | null {
   try {
-    const first = !shellRoute().visited;
-    if (first) setShellRoute({ visited: true });
+    const first = firstTabVisit();
+    markTabVisited();
     if (!(opens && (first || signedIn || resumed))) return null;
     const tried = resumed ? launchTried() : [];
     if (!resumed) keepLaunchTried([]);
@@ -218,8 +217,8 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
   if (restored !== null) window.removeEventListener("pageshow", restored);
   restored = (event: PageTransitionEvent) => { if (event.persisted && left) window.location.reload(); };
   window.addEventListener("pageshow", restored);
-  const firstOfTab = !incoming.visited;
-  if (scoped && firstOfTab) setShellRoute({ visited: true });
+  const firstOfTab = firstTabVisit();
+  if (scoped) markTabVisited();
   // this PC's page was opened by a launch, not by a person: if the PC turns out off, the launch goes on with the others.
   // So was the PC page the phone app reopens by itself as it starts (a new web view, a new tab session): nobody chose it now
   const launchedHere = scoped && (launchedPc === entry.serverId || (firstOfTab && inNativeApp() && !picked));
@@ -517,7 +516,7 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     // and so does a load of the front page later in the tab with nothing saved here, once its sign-in and the account's PCs
     // are read, unless the person chose the front page (#16): a page still reading or signing in keeps drawing the front page
     const readSignedIn = accountRead && account.state?.kind === "signed-in" && account.state.pcs !== null;
-    if (order !== null || ((signedInNow || (launching && devices.length === 0 && !shellRoute().list && readSignedIn)) && !accountTried && !left && !launchStays() && entries === 0)) accountLaunch = true;
+    if (order !== null || ((signedInNow || (launching && devices.length === 0 && !frontChosen() && readSignedIn)) && !accountTried && !left && !launchStays() && entries === 0)) accountLaunch = true;
     if (order !== null && order.length > 0) {
       launched = true;
       const loaded = entries, asking: RelayShellState = { kind: "connecting", name: order[0]?.name ?? null };
@@ -635,6 +634,9 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     const view = account.state;
     waitingPc = waitingPc && devices.length === 0 && view?.kind === "signed-in" && (view.pcs ?? []).some((row) => !row.paired);
     syncRelayHints(devices);
+    if (window.location.pathname === "/" && !window.location.hash && (devices.length > 0 || view?.kind === "signed-in")) {
+      window.history.replaceState(window.history.state, "", PC_LIST_URL);
+    }
     show({ ...(devices.length ? { kind: "list", devices } : { kind: "empty", ...(waitingPc ? { waitPc: true as const, ...(waitingPcName === null ? {} : { offPc: waitingPcName }) } : {}) }), account: account.state, ...(noneOnline ? { noneOnline: true as const } : {}) });
     const targets = [...devices, ...accountProbeTargets()];
     if (targets.length > 0) {
@@ -1585,7 +1587,10 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
   window.addEventListener("hashchange", () => {
     if (app !== null || window.location.hash === "") return;
     // an old control page address typed into an open tab lands on the app, as one the page loaded with does
-    if (!scoped && oldDashboardHash(window.location.hash)) { window.history.replaceState(window.history.state, "", "/"); return; }
+    if (!scoped && oldDashboardHash(window.location.hash)) {
+      const list = shown?.kind === "list" || (shown?.kind === "empty" && shown.account?.kind === "signed-in");
+      window.history.replaceState(window.history.state, "", list ? PC_LIST_URL : "/"); return;
+    }
     const next = shellEntry(takeEntryUrl(window));
     if (next.offer === null && !next.damaged) return;
     cancelAttempt();

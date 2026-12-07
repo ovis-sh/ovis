@@ -12,7 +12,7 @@ export function seedOpenCaches(local: Storage, tab: Storage, account: string, pc
     "ovis-pc-check-at": String(now), "ovis-pc-check-returned": `${now} ${now - 1}`, "ovis-pc-check-cursor": "7",
   })) local.setItem(key, value);
   for (const [key, value] of Object.entries({
-    "ovis-launched": "1", "ovis-front-chosen": "1", "ovis-launched-pc": pc, "ovis-launch-account": "1", "ovis-launch-tried": JSON.stringify([pc]),
+    "ovis-launched-pc": pc, "ovis-launch-account": "1", "ovis-launch-tried": JSON.stringify([pc]),
     "ovis-launch-join": pc, "ovis-confirmed-pc": pc, "ovis-typed-join": pc, "ovis-typed-code": pc, "ovis-device-only-pc": pc,
     "ovis-confirmed-sign-in": JSON.stringify({ server_id: pc, sign_in_id: "obsolete" }), "ovis-add-pc-sheet": JSON.stringify({ server_id: pc, mode: "new" }),
     "ovis-pairing-return": JSON.stringify({ server_id: pc }), [`ovis-unseen-retry:launch-test:${pc}`]: "1", [`ovis-relay-hint:${pc}`]: "wss://relay-eu.ovis.sh",

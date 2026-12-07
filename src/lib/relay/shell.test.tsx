@@ -1263,7 +1263,39 @@ describe("the hosted shell's front page", () => {
   });
 
   describe("a launch", () => {
-    const launch = (): void => { setShellRoute({ visited: undefined }); };
+    const launch = (): void => { sessionStorage.removeItem("ovis-launched"); setShellRoute({ visited: undefined }); };
+
+    it("list navigation: reloading the address written by the list opens no PC, even without stored navigation", async () => {
+      const [saved] = await pcs("a".repeat(32));
+      const store = deviceStore([saved!]), went: string[] = [];
+      const write = window.history.replaceState.bind(window.history);
+      window.history.replaceState = (data, title, url) => {
+        write(data, title, url);
+        if (url != null) {
+          const next = new URL(url, window.location.href);
+          Object.assign(window.location, { href: next.href, hash: next.hash, pathname: next.pathname });
+        }
+      };
+      const load = () => mountRelayShell(mountFor({ entryUrl: window.location.href, store, navigate: (path) => went.push(path), checkPc: answering() }));
+      await load(); // This tab is already past its launch; the shell itself draws the list.
+      expect(last().state.kind).toBe("list");
+      expect(window.location.href).toBe("https://app.ovis.sh/#my-pcs");
+      localStorage.clear(); sessionStorage.clear(); window.history.replaceState(null, "");
+      await load();
+      expect({ screen: last().state.kind, went }).toEqual({ screen: "list", went: [] });
+    });
+
+    it("list navigation: a second plain root visit in the same tab does not launch the saved PC again", async () => {
+      launch();
+      const id = "a".repeat(32), went: string[] = [], store = deviceStore(await pcs(id));
+      const load = () => mountRelayShell(mountFor({ store, checkPc: answering(), navigate: (path) => went.push(path) }));
+      await load();
+      expect(went).toEqual([`/s/${id}/`]);
+      window.history.replaceState(null, "", "/"); // A new entry, not a reload of the visited entry.
+      await load();
+      expect(went).toEqual([`/s/${id}/`]);
+      expect(last().state.kind).toBe("list");
+    });
 
     it("a copied launch history entry opens and resumes only once across two tabs", async () => {
       const first = keyFor(), next = keyFor(), [a, b] = await pcs(first.server_id, next.server_id);
@@ -1496,7 +1528,7 @@ describe("the hosted shell's front page", () => {
       for (const [nativeApp, expected] of [[true, ["/"]], [false, []]] as const) {
         const went: string[] = [];
         // a new web view, or a new tab, opened right on the PC's address: the first page of its session
-        setShellRoute({ visited: undefined });
+        sessionStorage.removeItem("ovis-launched"); setShellRoute({ visited: undefined });
         if (nativeApp) Object.defineProperty(globalThis, "Capacitor", { configurable: true, value: { isNativePlatform: () => true } });
         try {
           await mountRelayShell(mountFor({ entryUrl: `https://app.ovis.sh/s/${server_id}/`, store: deviceStore([{ ...saved!, server_public_key }]), navigate: (path) => { went.push(path); }, open: off }));
@@ -1513,7 +1545,7 @@ describe("the hosted shell's front page", () => {
       const [saved] = await pcs(server_id);
       const off = async (): Promise<never> => { throw new RelayPcOfflineError(); };
       const went: string[] = [];
-      setShellRoute({ visited: undefined });
+      sessionStorage.removeItem("ovis-launched"); setShellRoute({ visited: undefined });
       Object.defineProperty(globalThis, "Capacitor", { configurable: true, value: { isNativePlatform: () => true } });
       try {
         // app/web/connect.js opens a saved PC the person tapped with #picked: the first page of a new web view, but chosen
@@ -1669,7 +1701,7 @@ describe("the hosted shell's front page", () => {
       try {
         await mountRelayShell(mountFor({ store: deviceStore(await pcs("a".repeat(32))), entryUrl: "https://app.ovis.sh/#pcs", navigate: (path) => { went.push(path); }, checkPc: answering() }));
       } finally { Reflect.deleteProperty(globalThis, "Capacitor"); }
-      expect(replaced).toEqual(["/"]);
+      expect(replaced).toEqual(["/", "/#my-pcs"]);
       expect(went).toEqual([]);
     });
 
@@ -1690,14 +1722,20 @@ describe("the hosted shell's front page", () => {
       expect(last().state.kind).toBe("list");
     });
 
-    it("draws the front page again, not the launch's wait, when Back restores it whole from the browser's cache", async () => {
+    it("list navigation: Back from a PC restores the list without a second launch, including from the browser cache", async () => {
       const reloads: string[] = [];
       const location = window.location as unknown as { reload: () => void };
       location.reload = () => { reloads.push("reload"); };
       launch();
-      await mountRelayShell(mountFor({ store: deviceStore(await pcs("a".repeat(32))), navigate: () => {}, checkPc: answering() }));
+      const went: string[] = [];
+      const mount = mountFor({ store: deviceStore(await pcs("a".repeat(32))), navigate: (path) => went.push(path), checkPc: answering() });
+      await mountRelayShell(mount);
+      expect(went).toEqual([`/s/${"a".repeat(32)}/`]);
       window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
       expect(reloads).toEqual(["reload"]);
+      await mountRelayShell(mount);
+      expect(last().state.kind).toBe("list");
+      expect(went).toHaveLength(1);
     });
 
     // the page a sign-in returns to (#code=…) opens the saved PC once its sign-in is read, as the launch it continues would
@@ -2395,7 +2433,7 @@ describe("the hosted shell's front page", () => {
     const rows: RelayDevice[] = [{ ...offer, device_id: "introduced", private_key: key.privateKey, public_spki: "fixture", label: "Phone", introduced_at: Date.now() }];
     const store = deviceStore(rows);
     const launch = async (): Promise<string[]> => {
-      setShellRoute({ visited: undefined });
+      sessionStorage.removeItem("ovis-launched"); setShellRoute({ visited: undefined });
       const went: string[] = [];
       await mountRelayShell(mountFor({ store, navigate: (path) => { went.push(path); } }));
       return went;

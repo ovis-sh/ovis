@@ -640,7 +640,7 @@ async function legacyRelayShellQa(tree: RelayServerTree): Promise<void> {
       await a.getByRole("button", { name: "Pair", exact: true }).click();
       await pairedStraightIn(a);
       await inApp(a);
-      await visitPcList(a);
+      await a.goto(`${APP}/`);
       // signed out with a PC saved here, the front page is My PCs; the sign-in is on its Add a PC, which a wide screen keeps
       // open beside the list (no Add PC button there)
       await a.locator('main.relay-add-screen[data-account-state="signed-out"] [data-view="my-pcs"]').waitFor();
@@ -672,23 +672,20 @@ async function legacyRelayShellQa(tree: RelayServerTree): Promise<void> {
       seenDesk.last_seen_at = new Date(Date.now() - 5 * 60_000).toISOString();
       const seenFirst = pc1.lastSeen();
       assert.equal(seenFirst, seenDesk.last_seen_at, "Desk PC's last_seen_at is five minutes ago");
-      // signed in, the front page is My PCs, listing Desk PC
-      await visitPcList(a);
+      // A second bare visit in this tab is My PCs, not another launch.
+      await a.goto(`${APP}/`);
       await pcLink(a, "Desk PC").waitFor();
       await capture(a, "front-signed-in-1440-dark");
       // the old control page's address lands on the app as its bare address does: the hash dropped, the front page drawn
       await a.goto(`${APP}/#overview`);
       await pcLink(a, "Desk PC").waitFor();
-      await a.waitForFunction(() => location.hash === "" && location.pathname === "/");
-      // A fresh load of that bookmark launches Desk PC, without carrying the old fragment.
+      await a.waitForURL(`${APP}/#my-pcs`);
+      // Reload the old bookmark as a fresh entry in this same tab; the tab already launched.
       await a.evaluate(() => { history.replaceState(null, "", "/#overview"); });
       await a.reload();
-      await inApp(a);
-      const launched = new URL(a.url());
-      assert.deepEqual([launched.pathname, launched.hash], [`/s/${pc1.id}/`, ""], "the bookmark launched Desk PC without the old fragment");
-      await visitPcList(a);
       await pcLink(a, "Desk PC").waitFor();
-      log9(`account: PC joined ${ACCT}, mailbox pull -> last_seen_at ${seenFirst}; / lists Desk PC; opening #overview on the list stays at /; reloading that bookmark launches Desk PC without the fragment`);
+      await a.waitForURL(`${APP}/#my-pcs`);
+      log9(`account: PC joined ${ACCT}, mailbox pull -> last_seen_at ${seenFirst}; a second / visit, opening #overview on the list and reloading that bookmark all show My PCs at /#my-pcs`);
 
       await relay!.stop();
       relay = null;
@@ -1254,7 +1251,7 @@ async function legacyRelayShellQa(tree: RelayServerTree): Promise<void> {
       await page.waitForFunction(() => location.hash === "");
       await refused("pasted again");
       await seed(page, [{ server_id: ID, server_public_key: identity.server_public_key, name: "Desk PC" }]);
-      await visitPcList(page);
+      await page.goto(`${origin}/`);
       await state(page, "list").waitFor();
       await page.locator('[data-connection]:not([data-connection="checking"])').first().waitFor();
       const listed = bridge.sockets.length;
@@ -1310,8 +1307,17 @@ async function legacyRelayShellQa(tree: RelayServerTree): Promise<void> {
       await page.goto(`${origin}/`);
       await state(page, "empty").waitFor();
       await seed(page, [{ server_id: ID, server_public_key: identity.server_public_key, name: "Desk PC" }, { server_id: OTHER_ID, server_public_key: exportPublicKey(OTHER_KEY), name: "Laptop" }]);
-      await visitPcList(page);
+      const launches: string[] = [];
+      page.on("request", (request) => {
+        if (request.isNavigationRequest() && request.frame() === page.mainFrame() && new URL(request.url()).pathname.startsWith("/s/")) launches.push(request.url());
+      });
+      await page.reload();
       await state(page, "list").waitFor();
+      await page.waitForURL(`${origin}/#my-pcs`);
+      await page.evaluate(() => { sessionStorage.clear(); localStorage.clear(); });
+      await page.reload();
+      await state(page, "list").waitFor();
+      assert.deepEqual(launches, [], "reloading My PCs opened no PC");
       const rows = page.locator(".relay-shell-pc");
       assert.equal(await rows.count(), 2);
       // the list is in IndexedDB key order: the saved PCs' ids, not when they were saved
@@ -1321,7 +1327,11 @@ async function legacyRelayShellQa(tree: RelayServerTree): Promise<void> {
       await laptop.click();
       await page.waitForURL(scopeOf(OTHER_ID));
       await state(page, "connecting").waitFor();
-      note("list: two saved PCs listed; a row opens /s/<id>/, which starts connecting by itself");
+      await page.goBack();
+      await state(page, "list").waitFor();
+      await page.waitForURL(`${origin}/#my-pcs`);
+      assert.deepEqual(launches, [scopeOf(OTHER_ID)], "only the row click opened a PC; Back stayed on the list");
+      note("list: reload keeps both rows without launching; a click opens Laptop and Back shows the list without another launch");
       await closeMarked(context);
     }
 
