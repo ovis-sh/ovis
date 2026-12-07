@@ -32,6 +32,8 @@ const unanswered = new Map<string, { asked: string; ids: Set<string> }>();
 const oneByOne = new Set<string>();
 /** how many one-workspace questions such a PC is asked at once */
 const ONE_BY_ONE_AT_ONCE = 4;
+/** how often each PC was away and back with its answers kept: a question from before is asked again, and its failure is no failure now */
+const aways = new Map<string, number>();
 const NONE: ReadonlySet<string> = new Set();
 
 interface Asker {
@@ -73,12 +75,13 @@ function dropAnswers(machineId: string): void {
 /** Asks git about the PC's workspaces `ids`, none of them twice at once. */
 function ask(machineId: string, ids: readonly string[], api: Asker): void {
   const round = rounds.get(machineId) ?? 0;
-  const keyOf = (id: string): string => `${machineId}\n${round}\n${id}`;
+  const away = aways.get(machineId) ?? 0;
+  const keyOf = (id: string): string => `${machineId}\n${round}\n${away}\n${id}`;
   const fresh = ids.filter((id) => !asking.has(keyOf(id)));
   if (fresh.length === 0) return;
   const current = (): boolean => (rounds.get(machineId) ?? 0) === round;
   const unasked = (left: readonly string[]): void => {
-    if (current()) for (const id of left) unanswered.get(machineId)?.ids.add(id);
+    if (current() && (aways.get(machineId) ?? 0) === away) for (const id of left) unanswered.get(machineId)?.ids.add(id);
   };
   const answered = (id: string, refusal?: unknown): void => {
     if (!current()) return;
@@ -163,9 +166,14 @@ export function useRepositoryWorkspaces({ machineId, snapshot, online, watching,
   }, [machineId]);
   useEffect(() => {
     if (asked === null) {
-      // away with the same herdr: its answers stay, and what failed is asked again when it is back; else start over
-      if (!online && offered && !watching && lifetime !== undefined && lifetimes.get(machineId) === lifetime) unanswered.delete(machineId);
-      else dropAnswers(machineId);
+      // away with the same herdr: its answers stay, and what failed or was still out is asked again when it is back;
+      // else start over
+      if (!online && offered && !watching && lifetime !== undefined && lifetimes.get(machineId) === lifetime) {
+        aways.set(machineId, (aways.get(machineId) ?? 0) + 1);
+        unanswered.delete(machineId);
+      } else {
+        dropAnswers(machineId);
+      }
       told();
       return;
     }

@@ -126,6 +126,20 @@ describe("useRepositoryWorkspaces", () => {
     expect([...shown].sort()).toEqual(["w1", "w2"]);
   });
 
+  it("asks again, when the PC is back with the same herdr, what was still out when it left", async () => {
+    await page.render(<Reader online roster={herdr("a")} />);
+    expect(reads).toEqual([["w1", "w2"]]);
+    await page.render(<Reader online={false} roster={herdr("a")} />);
+    await page.render(<Reader online roster={herdr("a")} />);
+    expect(reads).toEqual([["w1", "w2"], ["w1", "w2"]]);
+    // the read from before it left fails late: no failure of the PC now, so it holds nothing back
+    const before = pending.slice(0, 2);
+    pending = pending.slice(2);
+    await act(async () => { for (const question of before) question.refuse(closed()); for (let turn = 0; turn < 10; turn++) await Promise.resolve(); });
+    await answerAll();
+    expect([...shown].sort()).toEqual(["w1", "w2"]);
+  });
+
   it("asks a PC without the inventory route one workspace at a time, four at once, and keeps knowing it has none", async () => {
     inventoryRoute = false;
     const ten = Array.from({ length: 10 }, (_, index) => unmarked(`w${index}`));
