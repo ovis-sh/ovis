@@ -8,6 +8,29 @@ import {
 } from "./conversationStream.ts";
 
 describe("conversationStream", () => {
+  it("hands identical replies on either side of a tool to their own recorded step", () => {
+    const user: ConversationTurn = { role: "user", ts: "1", parts: [{ kind: "text", text: "Check" }] };
+    const done = { kind: "text", text: "Done." } as const;
+    const stepOne: ConversationTurn = { role: "assistant", ts: "2", parts: [
+      done, { kind: "tool", name: "bash", input: "ls", output: "", summary: "ls" },
+    ] };
+    const before = { historyId: "h1", turnCount: 1, lastTurn: user };
+    const snapshot = { historyId: "h1", turns: [user, stepOne], liveStatus: true };
+    const frame = { type: "conversation-delta", pane_id: "p1" } as const;
+    const delta = { ...frame, kind: "text", delta: "Done." } as const;
+    const final = { ...frame, reset: true, final: true } as const;
+    const first = applyConversationDelta(null, { ...delta, item_id: "m1:t" }, before);
+    const firstEnd = applyConversationDelta(first, final, before);
+    // Neither message knew the first assistant record when its initial delta arrived.
+    const second = applyConversationDelta(firstEnd, { ...delta, item_id: "m2:t" }, before);
+    const secondEnd = applyConversationDelta(second, final, before);
+    const drawn = (overlay: typeof first) => mergeLiveStreamTail(stepOne, reconcileLiveStreamOverlay(overlay, snapshot), null).turn?.parts;
+    expect([drawn(first), drawn(firstEnd), drawn(second), drawn(secondEnd)]).toEqual([
+      stepOne.parts, stepOne.parts, [...stepOne.parts, done], [...stepOne.parts, done],
+    ]);
+    const recorded = { ...stepOne, parts: [...stepOne.parts, done] };
+    expect(reconcileLiveStreamOverlay(secondEnd, { ...snapshot, turns: [user, recorded] })).toBeNull();
+  });
   it.each(["text", "thinking"] as const)("does not repeat an item-ID %s suffix after a dropped delta", (kind) => {
     const partial: ConversationTurn = { role: "assistant", ts: null, parts: [{ kind, text: "First." }] };
     const ctx = { historyId: "h1", turnCount: 1, lastTurn: partial };
