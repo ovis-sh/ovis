@@ -18,6 +18,7 @@ import type { UpdateStep } from "../../../shared/update.ts";
 import type { RelayOffer } from "../../../shared/relay-offer.ts";
 import type { KnownPc } from "../account/knownPcs.ts";
 import type { MyPc } from "../account/myPcs.ts";
+import type { TelemetryOpenWay } from "../../../shared/telemetry.ts";
 import type { AccountProvider, AccountSession, SignInKey } from "../account/store.ts";
 import { inNativeApp, onIos } from "../nativeApp.ts";
 import { serverIdOfPath } from "../shellMode.ts";
@@ -234,6 +235,8 @@ export interface RelayShellMount {
   store?: ShellDeviceStore;
   pendingPush?: PendingPushStore;
   open?: typeof openRelayTransport;
+  /** counts how a PC this page opened was opened (usageCounters.countOpenWay on this page's own PC by default) */
+  countOpen?: (way: TelemetryOpenWay) => void;
   navigate?: (path: string) => void;
   /** a navigation that takes the current history entry's place (a PC's own page going on to its join); `navigate` when it is given */
   replace?: (path: string) => void;
@@ -286,12 +289,12 @@ export interface Attempt {
   readonly pairingRefused?: { readonly error: unknown; readonly attempt: Attempt };
   /** change 8: the account key was tried once after this pairing was turned down: it is not tried again */
   readonly accountTried?: true;
+  /** change 8: this pairing opened in place of the account key its PC turned down (pairingAfter): counted as saved_fallback */
+  readonly fellBack?: true;
   /** this attempt came back from a refusal that told it to come by the key from before: it is not sent round again */
   readonly retriedAccountOpen?: true;
   /** this attempt is the one more try after the PC could have read this device's sign-in from the account (D5) */
   readonly retriedUnseenKey?: true;
-  /** a PC new in the account that no device is in yet: a pairing it falls back to takes the number its screen shows */
-  readonly freshPc?: true;
   /**
    * the person's press on the join sheet of a PC inside its 24 hours in the account started this account sign-in: a
    * refusal goes on to the join that press asked for, with no second press, and a key the PC does not list is one more
@@ -353,4 +356,15 @@ export function markRemovedPc(serverId: string, mark: RemovedPcMark | null): voi
   if (mark === null) delete next[serverId]; else next[serverId] = mark;
   try { localStorage.setItem(REMOVED_PCS_KEY, JSON.stringify(next)); }
   catch { /* no storage: the row reads as the account lists it */ }
+}
+
+/**
+ * How the PC an attempt opened was opened, for the anonymous open-way count (usageCounters.countOpenWay), decided when
+ * the PC let it in: by the account's key; by a pairing saved here that took over from a key the PC turned down (change
+ * 8, `fellBack`); by a pairing saved here at once; or by a new pairing (a code, a join, one that never finished).
+ */
+export function openWayOf(attempt: Pick<Attempt, "accountOpen" | "fellBack" | "paired" | "fresh">): TelemetryOpenWay {
+  if (attempt.accountOpen !== undefined) return "account_key";
+  if (attempt.fellBack) return "saved_fallback";
+  return attempt.paired && attempt.fresh !== true ? "saved_pairing" : "join";
 }

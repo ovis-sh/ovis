@@ -649,14 +649,18 @@ describe("My PCs", () => {
 });
 
 describe("the account service's clock", () => {
-  /** The fake service, whose PC lists also say the service's time (`now`, in seconds) as `serviceAt` gives it, or none. */
+  /**
+   * The fake service, whose PC lists say the service's time (`now`, in seconds) as `serviceAt` gives it, or none, as a
+   * service from before account#102 answers.
+   */
   async function listedWith(serviceAt: (() => number) | null): Promise<AccountService> {
     const service = serviceWithSignIn();
     const { store } = await signIn(service);
     const fetch = async (input: Request | string | URL, init?: RequestInit): Promise<Response> => {
       const answer = await service.fetch(input, init);
-      if (serviceAt === null || new URL(String(input instanceof Request ? input.url : input)).pathname !== "/v1/pcs") return answer;
-      return Response.json({ ...(await answer.json()) as object, now: Math.floor(serviceAt() / 1000) }, { status: answer.status });
+      if (new URL(String(input instanceof Request ? input.url : input)).pathname !== "/v1/pcs") return answer;
+      const { now: _fakeNow, ...listed } = await answer.json() as { now?: number };
+      return Response.json(serviceAt === null ? listed : { ...listed, now: Math.floor(serviceAt() / 1000) }, { status: answer.status });
     };
     return new AccountService({ store, fetch });
   }
@@ -681,5 +685,35 @@ describe("the account service's clock", () => {
     const before = Date.now();
     const now = accountNow();
     expect(now >= before && now <= Date.now()).toBe(true);
+  });
+
+  it("keeps the clock of the newest list asked when an earlier one answers last", async () => {
+    const service = serviceWithSignIn();
+    const { store } = await signIn(service);
+    const asked = Promise.withResolvers<void>();
+    const held = Promise.withResolvers<void>();
+    let first = true;
+    const fetch = async (input: Request | string | URL, init?: RequestInit): Promise<Response> => {
+      const answer = await service.fetch(input, init);
+      if (new URL(String(input instanceof Request ? input.url : input)).pathname !== "/v1/pcs") return answer;
+      const body = await answer.json() as object;
+      if (!first) return Response.json({ ...body, now: Math.floor(Date.now() / 1000) });
+      // the earlier list says a time 20 minutes back, and answers only after the newer one did
+      first = false;
+      asked.resolve();
+      await held.promise;
+      return Response.json({ ...body, now: Math.floor((Date.now() - 20 * 60_000) / 1000) });
+    };
+    const client = new AccountService({ store, fetch, lock: memoryLock() });
+    try {
+      const earlier = client.listPcs();
+      await asked.promise;
+      await client.listPcs();
+      held.resolve();
+      await earlier;
+      expect(accountNow()).toBeGreaterThan(Date.now() - 60_000);
+    } finally {
+      await (await listedWith(null)).listPcs();
+    }
   });
 });

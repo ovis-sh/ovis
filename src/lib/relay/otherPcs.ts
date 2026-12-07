@@ -18,21 +18,21 @@ import { ACCOUNT_SESSION_EVENT } from "../account/store.ts";
 import { machineWithPaneStatus } from "../snapshot.ts";
 import { CarrierDownError, type EventSourceLike, type Transport, type WebSocketLike } from "../transport.ts";
 import { failureOf, type RelayFailure } from "./shellState.ts";
-import { PAGE_SLOTS as MAX_OPEN, PC_RECHECK_MS as ACCOUNT_REREAD_MS, pcOpenSlots, pcRetryDelay, reofferOnEvidence } from "./pcHub.ts";
-export { PAGE_SLOTS as MAX_OPEN, PC_RECHECK_MS as ACCOUNT_REREAD_MS, PAGE_RETRIES as RETRY_MS } from "./pcHub.ts";
+import { PAGE_SLOTS as MAX_OPEN, PC_RECHECK_MS as ACCOUNT_REREAD_MS, NO_ROSTER_MS, pcOpenSlots, pcRetryDelay, reofferOnEvidence, rosterUsable } from "./pcHub.ts";
+export { PAGE_SLOTS as MAX_OPEN, PC_RECHECK_MS as ACCOUNT_REREAD_MS, PAGE_RETRIES as RETRY_MS, NO_ROSTER_MS } from "./pcHub.ts";
 
 /** A folded PC's session ends this long after it was folded: unfolding it again meanwhile opens nothing. */
 export const FOLD_CLOSE_MS = 120_000;
 /**
- * A session open this long with no roster from its PC has failed, as one that did not open has: it is closed, its slot
+ * A session open NO_ROSTER_MS with no roster from its PC has failed, as one that did not open has: it is closed, its slot
  * given back, and tried again as RETRY_MS says, each try waiting one NO_ROSTER_MS longer (10, 20, 30 s), so a big
- * roster on a slow link still gets through on a later try. Only the first roster is waited for: a PC that sent one
+ * roster on a slow link still gets through on a later try. A roster whose own entry is not connected (herdr away or hung
+ * on the PC: rosterUsable) is no roster: it waits as none does, also when a good one turns so. A PC that sent a good one
  * stays greyed while its session reconnects. A PC that failed so answers its checks all the same: only Check again
  * (retry) offers it as a tree again, never a newer check or account read.
+ *
+ * NoRosterError: a session that opened but brought no roster within NO_ROSTER_MS: the PC answered and did not finish connecting.
  */
-export const NO_ROSTER_MS = 10_000;
-
-/** A session that opened but brought no roster within NO_ROSTER_MS: the PC answered and did not finish connecting. */
 class NoRosterError extends Error {
   constructor() { super("no roster within the deadline"); this.name = "NoRosterError"; }
 }
@@ -108,8 +108,11 @@ export interface OtherPcsDeps {
   readonly storage: Pick<Storage, "getItem" | "setItem"> | null;
   /** where folds are kept: one key per PC row, under the page's own PC */
   foldKey(machineId: string): string;
-  /** the account's PCs with no pairing here, read again by `read` (signed out: none) */
-  readonly account?: { rows(): readonly AccountOtherPc[]; read(): Promise<void> };
+  /**
+   * the account's PCs with no pairing here, read again by `read` (signed out: none); `read` says whether its answer is
+   * the one `rows` now holds (false: a newer read, or a sign-in change, overtook it and its answer was dropped)
+   */
+  readonly account?: { rows(): readonly AccountOtherPc[]; read(): Promise<boolean> };
 }
 
 interface Connection {
@@ -147,6 +150,9 @@ export class OtherPcs {
   private readonly pushListeners = new Set<(row: Machine) => void>();
   /** PCs whose open failed, with the check that was current then: offered again after a newer one that answered */
   private readonly failed = new Map<string, OtherPcCandidate["check"]>();
+  /** reads of the account started so far, and the count when each PC failed: only a read begun after its failure re-offers it */
+  private readsStarted = 0;
+  private readonly failedAtRead = new Map<string, number>();
   /** why each of them failed, as its link row says it (failures) */
   private failedWhy: ReadonlyMap<string, RelayFailure> = new Map();
   /** opens of a row that failed in a row, and the pending try after the last */
@@ -194,13 +200,18 @@ export class OtherPcs {
   readAccount(): Promise<void> {
     const account = this.deps.account;
     if (account === undefined) return Promise.resolve();
+    const started = ++this.readsStarted;
     const show = (retry: boolean): void => {
       // a read that ends after the list was disposed opens nothing again
       if (this.disposed) return;
       const rows = account.rows();
       // a newer read of the account is a newer look an account PC that failed to open gets, as a newer check that answered is
       let retried = false;
-      for (const row of rows) retried = (reofferOnEvidence("page", this.failedWhy.get(row.server_id), retry) && this.forgetFailure(row.server_id)) || retried;
+      // (one begun before the failure, or one a newer read overtook, whose rows are older ones, says nothing newer than it)
+      for (const row of rows) {
+        const newer = retry && started > (this.failedAtRead.get(row.server_id) ?? 0);
+        retried = (reofferOnEvidence("page", this.failedWhy.get(row.server_id), newer) && this.forgetFailure(row.server_id)) || retried;
+      }
       if (retried) this.reconcile();
       const before = this.accountShown, first = !this.accountRead;
       this.accountRead = true;
@@ -209,7 +220,7 @@ export class OtherPcs {
       for (const listener of this.listeners) listener();
     };
     // a read that failed still shows what the account's rows are now (none of an account signed out since)
-    return account.read().then(() => show(true), (error: unknown) => {
+    return account.read().then((applied) => show(applied), (error: unknown) => {
       console.warn("Ovis: the account's PCs could not be read for the sidebar", error instanceof Error ? error.name : error);
       show(false);
     });
@@ -360,6 +371,7 @@ export class OtherPcs {
       console.warn("Ovis: another PC could not be opened in the sidebar", error instanceof Error ? error.name : error);
       // its link row comes back with the reason, which opens its own page; a check newer than the one current now offers the tree again
       this.failed.set(serverId, this.candidates.find((candidate) => candidate.server_id === serverId)?.check);
+      this.failedAtRead.set(serverId, this.readsStarted);
       this.failedWhy = new Map([...this.failedWhy, [serverId, error instanceof NoRosterError ? "pc-unresponsive" : failureOf(error, { code: false, paired: true })]]);
       this.reconcile();
       for (const listener of this.listeners) listener();
@@ -368,13 +380,18 @@ export class OtherPcs {
       if (this.connections.get(machineId) !== connection) { transport.close(); return; }
       connection.transport = transport;
       // an open session the PC sends nothing over holds a slot for good: it fails as one that did not open
-      connection.cancelRoster = this.deps.setTimeout(() => {
-        connection.cancelRoster = null;
-        if (connection.self === null) failed(new NoRosterError(), false);
-      }, NO_ROSTER_MS * ((this.retries.get(machineId)?.count ?? 0) + 1));
+      const awaitRoster = () => {
+        connection.cancelRoster ??= this.deps.setTimeout(() => {
+          connection.cancelRoster = null;
+          if (this.connections.get(machineId) === connection && !rosterUsable(connection.self)) failed(new NoRosterError(), false);
+        }, NO_ROSTER_MS * ((this.retries.get(machineId)?.count ?? 0) + 1));
+      };
+      awaitRoster();
       void transport.fetch("/api/health").then(async (response) => {
-        if (!response.ok || this.connections.get(machineId) !== connection) return;
+        if (!response.ok) return;
         const health = (await response.json()) as { herdr?: HerdrIdentity; auth?: { role?: string } };
+        // asked once the body is in: a connection closed while it came (its row reopened) says nothing of the new one
+        if (this.connections.get(machineId) !== connection) return;
         if (health.auth?.role === "watch") this.watched.add(machineId); else this.watched.delete(machineId);
         const herdr = health.herdr;
         if (typeof herdr?.version === "string" && Number.isInteger(herdr.protocol)) this.herdrOf.set(machineId, herdr);
@@ -384,9 +401,11 @@ export class OtherPcs {
         machines: (machines) => {
           const self = machines.find((machine) => machine.id === "local");
           if (self === undefined || this.connections.get(machineId) !== connection) return;
-          connection.cancelRoster?.(); connection.cancelRoster = null;
-          // a session counts as opened once its PC's roster came, not when it merely opened: one that never sends one fails for good after RETRY_MS
-          this.retries.delete(machineId);
+          // a session counts as opened once its PC's good roster came, not when it merely opened: one that never sends one fails for good after RETRY_MS
+          if (rosterUsable(self)) {
+            connection.cancelRoster?.(); connection.cancelRoster = null;
+            this.retries.delete(machineId);
+          } else awaitRoster();
           connection.self = self;
           connection.fresh = true;
           this.lastSelf.set(machineId, self);
@@ -469,6 +488,7 @@ export class OtherPcs {
   /** Forgets that `serverId` failed (a newer check answered, the account was read again, Check again): whether it had. */
   private forgetFailure(serverId: string): boolean {
     if (!this.failed.delete(serverId)) return false;
+    this.failedAtRead.delete(serverId);
     const why = new Map(this.failedWhy);
     why.delete(serverId);
     this.failedWhy = why;

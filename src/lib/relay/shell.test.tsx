@@ -2178,6 +2178,37 @@ describe("the hosted shell's front page", () => {
       expect(attempts).toEqual([true]);
     });
 
+    it.each(["unconfirmed", "introduced_only"] as const)("new-PC launch: shows a press-only sheet without sending a join when %s", async (reason) => {
+      launch();
+      const row = accountRow({
+        new_until: new Date(Date.now() + 3_600_000).toISOString(),
+        ...(reason === "unconfirmed" ? { last_seen_at: null } : {}),
+      });
+      const [introduced] = reason === "introduced_only" ? await pcs(row.server_id) : [];
+      const store = deviceStore(introduced === undefined ? [] : [{
+        ...introduced, device_id: null, introduced_at: Date.now(),
+        server_public_key: exportPublicKey(Buffer.from(row.public_key, "hex")),
+      }]);
+      const destination = Promise.withResolvers<string>();
+      const signIn = await registeredSignIn();
+      const attempts: RelayTransportOptions[] = [];
+      const load = (entryUrl: string) => mountRelayShell(mountFor({
+        entryUrl, store, ...signIn, accountFetch: directoryOf([row]), checkPc: answering(),
+        navigate: destination.resolve,
+        open: async (_offer, options) => { attempts.push(options ?? {}); throw new Error("no open before a press"); },
+      }));
+      await load("https://app.ovis.sh/");
+      const path = await destination.promise;
+      expect(path.startsWith(`/s/${row.server_id}/#offer=`)).toBe(true);
+      expect(await pending()).toMatchObject({ sheet: { mode: "join", server_id: row.server_id } });
+      expect((await pending())?.confirmed).toBeUndefined();
+      expect(shellRoute().join).toBeUndefined();
+      await load(`https://app.ovis.sh${path}`);
+      expect(last().state.kind).toBe("confirm");
+      expect(last().sheetJoin).toMatchObject({ mode: "join", server_id: row.server_id });
+      expect(attempts).toEqual([]);
+    }, 5_000);
+
     it("C3: a launch never opens an account-listed PC that only an account introduction saved here", async () => {
       const row = accountRow();
       const [introduced] = await pcs(row.server_id);
