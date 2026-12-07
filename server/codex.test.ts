@@ -1460,6 +1460,10 @@ describe("a Codex pane whose last answer is shorter than 64 letters and digits (
     expect(footedShortTranscript(screen, [...candidates, { path: other, text: shortTurn("t2", prompt, "ok") }], both)).toBeNull();
     expect(footedShortTranscript(screen.replace(mark, "› Draft message"), candidates, owners)).toBeNull();
     expect(footedShortTranscript(screen.replace(rule, "Something else"), candidates, owners)).toBeNull();
+    // #5552: under the bordered composer the conversation's title wraps the model row too
+    const titled = screen.replace("  GPT-6-Luna low · /tmp/proj · Reply with one word", "  GPT-6-Luna low · /tmp/proj · Describe five mountain\n  hiking topics");
+    expect(titled).toContain("\n  hiking topics");
+    expect(footedShortTranscript(titled, candidates, owners)).toBe(path);
   });
 
   it("binds past a Stop hook's message between the answer and its footer", () => {
