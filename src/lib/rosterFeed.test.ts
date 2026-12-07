@@ -1,7 +1,7 @@
 import { beforeEach, expect, it } from "bun:test";
-import type { Machine } from "../../../shared/machines.ts";
-import type { EventSourceLike } from "../transport.ts";
-import { keepRosterFeed } from "./otherPcsShell.ts";
+import type { Machine } from "../../shared/machines.ts";
+import type { EventSourceLike } from "./transport.ts";
+import { keepStreamOrReads } from "./rosterFeed.ts";
 
 const desk = (name = "Desk"): Machine => ({ id: "local", name, kind: "local", enabled: true, state: "connected", error: null, snapshot: null });
 
@@ -20,7 +20,7 @@ const start = (use?: "sse" | "poll"): void => {
   source = { readyState: 0, onopen: null, onmessage: null, onerror: null, addEventListener: () => {}, close: () => {} };
   reads = []; said = []; rosters = []; tick = null; streams = 0; polling = [];
   let told: () => void = () => {};
-  stop = keepRosterFeed({
+  stop = keepStreamOrReads({
     openEventSource: () => { streams += 1; return source; },
     // each read waits for the test's answer, and the answer returns once the feed has acted on it
     fetch: (input) => new Promise<Response>((resolve) => {
