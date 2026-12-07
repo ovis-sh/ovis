@@ -9,7 +9,7 @@ export function pcOpenReasonText(t: Translate, reason: PcOpenReason, name: strin
   switch (reason) {
     case "paired_here":
     case "introduced_only": return null;
-    case "unfinished_pairing": return { title: t("Pairing not finished"), copy: t("This device started pairing with {name} and never finished. Finish pairing, or forget it on this device, and your account opens it.", { name }) };
+    case "unfinished_pairing": return { title: t("Pairing not finished"), copy: t("This device started pairing with {name} and never finished. Finish pairing, or forget it on this device, then your account can open it.", { name }) };
     case "no_key": return { title: t("Sign in again"), copy: t("This sign-in has no key for your account yet. Sign in again on this device to open {name} through your account.", { name }) };
     case "stale_read": return { title: t("Account not reachable"), copy: t("Your Ovis account could not be read just now, so {name} is not opened through it. Its own page still opens it.", { name }) };
     case "not_trusted": return { title: t("Not approved for this device"), copy: t("{name} does not take this device through your account yet. Open its page to ask it.", { name }) };

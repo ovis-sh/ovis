@@ -2,8 +2,7 @@ import { tally } from "../lib/usageCounters.ts";
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type FocusEvent, type KeyboardEvent, type ReactNode } from "react";
 import { ArrowDownAZ, ChevronDown, ChevronRight, Download, EyeOff, Pencil, Plug, Plus, RefreshCw, Search, Settings, Trash2, Unplug, X } from "lucide-react";
 import { ACCOUNT_PCS_CHANGED_EVENT } from "../lib/account/myPcs.ts";
-import { indexedDeviceStore } from "../lib/relay/device.ts";
-import { forgetSavedPc } from "../lib/relay/updateFlow.ts";
+import { forgetUnfinishedPairing } from "../lib/relay/updateFlow.ts";
 import { OWN_UPDATE_OFFER, pairedPc, type Machine, type MachineState, type MachineUpdate, type RemoteOvis } from "../../shared/machines.ts";
 import { copyText } from "../lib/clipboard.ts";
 import { AppLayoutContext, FULL_LAYOUT, MachineContext, type LayoutOffer } from "../lib/machineContext.tsx";
@@ -156,12 +155,9 @@ export function MachineSidebar(props: Props) {
   const accountReasons = useMemo(() => new Map(accountPcs.flatMap((pc) => pc.reason === undefined ? [] : [[pc.server_id, pc.reason] as const])), [accountPcs]);
   // a pairing here that never finished holds back the account's way: forgotten, the account's rule alone decides
   const forgetPairing = useCallback((serverId: string) => {
-    void (async () => {
-      // only a pairing still unfinished: one finished since (on its page) is not this row's to forget
-      if ((await indexedDeviceStore.get(serverId))?.device_id !== null) return;
-      await forgetSavedPc(serverId);
-      window.dispatchEvent(new Event(ACCOUNT_PCS_CHANGED_EVENT));
-    })();
+    // only a pairing still unfinished, in one write transaction: one finished since (its page in another tab) stands
+    void forgetUnfinishedPairing(serverId).then((forgot) => { if (forgot) window.dispatchEvent(new Event(ACCOUNT_PCS_CHANGED_EVENT)); },
+      (error: unknown) => { console.warn("Ovis: the unfinished pairing could not be forgotten", error instanceof Error ? error.name : error); });
   }, []);
   // the page lists these PCs itself: the PC-side add of the account's PCs (SidebarAccountPcs) leaves them to it, and
   // its rows being added never stand in for them

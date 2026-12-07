@@ -187,16 +187,17 @@ export function ShellPcs({ pcs, status, accountOff, recheck, tails, failures, re
               <span className="sidebar-mark" aria-hidden="true"><Monitor /></span>
               <span className="shell-pc-name">{name}</span>
               {tails?.get(`pc:${pc.server_id}`) !== undefined && <span className="machine-kind">· {tails.get(`pc:${pc.server_id}`)}</span>}
-              {reach.kind === "on" && failure === undefined && <StatusDot state="ready" size="inline" />}
+              {reach.kind === "on" && why === null && <StatusDot state="ready" size="inline" />}
               {spinning && <StatusDot state="checking" size="inline" />}
             </a>
             {(retry || why !== null) && (
               <span className="shell-pc-off">
-                {off && <span>{t("Off|pc state")}</span>}
-                {why !== null && <span className="shell-pc-reason" title={why.copy}>{why.title}</span>}
-                {(off || why !== null) && (retry || forgettable) && <span aria-hidden="true">·</span>}
-                {forgettable && <button type="button" className="btn shell-pc-check" data-action="forget-pairing" onClick={() => forget?.(pc.server_id)}>{t("Forget this PC")}</button>}
-                {retry && <button type="button" className="btn shell-pc-check" aria-busy={checking || undefined} onClick={() => recheck(pc.server_id)}>{t("Check again")}</button>}
+                {[
+                  off && <span key="off">{t("Off|pc state")}</span>,
+                  why !== null && <span key="why" className="shell-pc-reason" title={why.copy}>{why.title}</span>,
+                  forgettable && <button key="forget" type="button" className="btn shell-pc-check" data-action="forget-pairing" onClick={() => forget?.(pc.server_id)}>{t("Forget pairing")}</button>,
+                  retry && <button key="check" type="button" className="btn shell-pc-check" aria-busy={checking || undefined} onClick={() => recheck(pc.server_id)}>{t("Check again")}</button>,
+                ].filter((part) => part !== false).flatMap((part, index) => index === 0 ? [part] : [<span key={`dot-${index}`} aria-hidden="true">·</span>, part])}
               </span>
             )}
           </li>
