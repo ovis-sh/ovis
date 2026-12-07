@@ -603,3 +603,51 @@ it("drops queued directory probes and ignores late answers when the account sign
   expect(sweep.status.size).toBe(0);
   sweep.stop();
 });
+
+it("drops queued directory checkOne probes and ignores late answers after sign-out", async () => {
+  const { store } = await savedPcs(0);
+  const targets: ProbeTarget[] = Array.from({ length: 3 }, (_, index) => {
+    const pair = generateKeyPair();
+    return { server_id: deriveServerId(pair.publicKey), server_public_key: exportPublicKey(pair.publicKey), relay: "wss://relay-ap.ovis.sh", name: `Launch ${index}` };
+  });
+  let owner: string | null = "acct-a";
+  let listed = new Set(targets.map((target) => target.server_id));
+  const { pending, checked, arrived, probe } = heldProbe();
+  const sweep = createPcSweep(store, { active: () => true, redraw() {} }, { probe, extraOwner: () => owner });
+  const runs = targets.map((target) => sweep.checkOne(target.server_id, "back", target, { owner, stillListed: () => listed.has(target.server_id) }));
+  await arrived(2);
+  owner = null;
+  listed = new Set();
+  pending[0]!.resolve({ kind: "answered", route: "relay", rttMs: 12 });
+  pending[1]!.resolve({ kind: "offline", reason: "pc" });
+  await Promise.all(runs);
+  // third queued directory probe never started and none of the three entered status cache
+  expect(checked).toEqual([targets[0]!.server_id, targets[1]!.server_id]);
+  expect(sweep.status.size).toBe(0);
+  sweep.stop();
+});
+
+it("probes a verified joined directory PC when its local pairing is unfinished with matching key, but excludes identity mismatches", async () => {
+  const { devices } = await savedPcs(2);
+  const unfinishedMatch: RelayDevice = { ...devices[0]!, device_id: null };
+  const wrongKey = generateKeyPair();
+  const unfinishedMismatch: RelayDevice = { ...devices[1]!, device_id: null, server_public_key: exportPublicKey(wrongKey.publicKey) };
+  const store: RelayDeviceStore = {
+    list: async () => [unfinishedMatch, unfinishedMismatch],
+    get: async (id) => [unfinishedMatch, unfinishedMismatch].find((d) => d.server_id === id),
+    remove: async () => {},
+    update: async () => { throw new Error("sweep cannot change pairings"); },
+  };
+  const extras: ProbeTarget[] = [
+    { server_id: unfinishedMatch.server_id, server_public_key: unfinishedMatch.server_public_key, relay: "wss://relay-ap.ovis.sh", name: "Unfinished Match" },
+    { server_id: unfinishedMismatch.server_id, server_public_key: devices[1]!.server_public_key, relay: "wss://relay-ap.ovis.sh", name: "Unfinished Mismatch" },
+  ];
+  const probed: string[] = [];
+  const probe = async (target: ProbeTarget): Promise<Found> => { probed.push(target.server_id); return { kind: "answered", route: "relay", relay: target.relay, rttMs: 9 }; };
+  const sweep = createPcSweep(store, { active: () => true, redraw() {} }, { probe, extraTargets: () => extras, extraOwner: () => "acct-a" });
+  await sweep.check();
+  expect(probed).toEqual([unfinishedMatch.server_id]);
+  expect(sweep.status.get(unfinishedMatch.server_id)?.kind).toBe("answered");
+  expect(sweep.status.has(unfinishedMismatch.server_id)).toBe(false);
+  sweep.stop();
+});

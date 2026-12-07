@@ -56,6 +56,10 @@ import { addressBootId, addressOrigin, AddressPcError, AddressPcRefused, checkAd
 const RELAY_FOUND_MS = 10 * 60_000;
 /** the account service keeps an admission for 10 minutes: a key made for another PC of the account waits no longer */
 const ACCOUNT_PC_MS = 10 * 60_000;
+/** shared across every tab viewing this PC: cap automatic status checks well below the relay's 30 connections/min limit */
+export const ACCOUNT_PC_CHECK_WINDOW_MS = 60_000;
+export const ACCOUNT_PC_CHECKS_PER_WINDOW = 8;
+const ACCOUNT_PC_CHECK_CACHE_MAX = 128;
 const WINDOW_PC_GRACE_MS = 15_000;
 const WEB_FORWARDS_PER_MACHINE = 8;
 
@@ -476,6 +480,12 @@ export class MachineManager {
   private accountPcs = new Map<string, HeldAccountPc>();
   /** the random tickets only the asking window gets, each good for one comparison of the key it names */
   private accountPcTickets = new Map<string, HeldAccountPc>();
+  /** in-flight account PC support checks, coalesced across tabs by target tuple */
+  private readonly accountPcChecksInFlight = new Map<string, Promise<VouchedSupport>>();
+  /** short-lived support check results shared across tabs so duplicate retries do not reopen relay sockets */
+  private readonly accountPcCheckCache = new Map<string, { readonly state: VouchedSupport; readonly at: number }>();
+  /** timestamps of new relay probes started inside ACCOUNT_PC_CHECK_WINDOW_MS across all clients */
+  private readonly accountPcCheckStarts: number[] = [];
   private readonly openingWindowPcs = new Map<string, { readonly abort: AbortController; readonly opened: Promise<Machine> }>();
   /** each challenge with the window key it was issued for: only a signature by that key answers it */
   private readonly windowChallenges = new Map<string, { readonly challenge: WindowChallenge; readonly key: string; readonly nonce: Uint8Array; answer(signature: string): void }>();
@@ -2837,6 +2847,9 @@ export class MachineManager {
   private dropWindowPcs(): void {
     for (const { abort } of this.openingWindowPcs.values()) abort.abort();
     this.openingWindowPcs.clear();
+    this.accountPcChecksInFlight.clear();
+    this.accountPcCheckCache.clear();
+    this.accountPcCheckStarts.length = 0;
     let changed = false;
     for (const runtime of this.machines.values()) if (runtime.windowKey) {
       this.dropWindowPc(runtime);
@@ -2927,13 +2940,49 @@ export class MachineManager {
     return opened;
   }
 
+  private rememberAccountPcCheck(key: string, state: VouchedSupport): void {
+    if (this.stopped) return;
+    this.accountPcCheckCache.delete(key);
+    this.accountPcCheckCache.set(key, { state, at: this.now() });
+    while (this.accountPcCheckCache.size > ACCOUNT_PC_CHECK_CACHE_MAX) {
+      const oldest = this.accountPcCheckCache.keys().next().value;
+      if (oldest === undefined) break;
+      this.accountPcCheckCache.delete(oldest);
+    }
+  }
+
+  private checkAccountPc(offer: RelayOffer): Promise<VouchedSupport> {
+    const key = `${offer.server_id}\n${offer.server_public_key}\n${offer.relay}`;
+    const running = this.accountPcChecksInFlight.get(key);
+    if (running !== undefined) return running;
+    const now = this.now();
+    const cached = this.accountPcCheckCache.get(key);
+    if (cached !== undefined && now - cached.at < ACCOUNT_PC_CHECK_WINDOW_MS) {
+      return Promise.resolve(cached.state);
+    }
+    while (this.accountPcCheckStarts.length > 0 && now - this.accountPcCheckStarts[0]! >= ACCOUNT_PC_CHECK_WINDOW_MS) {
+      this.accountPcCheckStarts.shift();
+    }
+    if (this.accountPcCheckStarts.length >= ACCOUNT_PC_CHECKS_PER_WINDOW) {
+      return Promise.resolve(cached?.state ?? "unreachable");
+    }
+    this.accountPcCheckStarts.push(now);
+    const pending = vouchedSupport(offer, this.relaySocket ? { socket: this.relaySocket } : {}).then((state) => {
+      this.rememberAccountPcCheck(key, state);
+      return state;
+    }).finally(() => {
+      if (this.accountPcChecksInFlight.get(key) === pending) this.accountPcChecksInFlight.delete(key);
+    });
+    this.accountPcChecksInFlight.set(key, pending);
+    return pending;
+  }
+
   async checkAccountPcs(pcs: unknown): Promise<{ server_id: string; state: VouchedSupport }[]> {
     if (this.stopped) throw new Error("Server stopping");
     if (!Array.isArray(pcs) || pcs.length > 32) throw new AccountPcError("invalid", "Expected the account's PCs");
     const offers = pcs.map((pc) => this.accountPcOffer(pc).offer);
     // as long as a device waits for a PC (PC_ANSWER_MS): a busy PC answers late, and a PC that does not answer is not known to be off
-    return Promise.all(offers.map(async (offer) => ({ server_id: offer.server_id,
-      state: await vouchedSupport(offer, this.relaySocket ? { socket: this.relaySocket } : {}) })));
+    return Promise.all(offers.map(async (offer) => ({ server_id: offer.server_id, state: await this.checkAccountPc(offer) })));
   }
 
   /**
@@ -2947,6 +2996,7 @@ export class MachineManager {
     if (offer.server_id === this.serverId?.()) throw new AccountPcError("self", "That is this PC.");
     if (this.relayServerIds().has(offer.server_id)) throw new AccountPcError("added", "That PC is already added.");
     const support = await vouchedSupport(offer, this.relaySocket ? { socket: this.relaySocket } : {});
+    this.rememberAccountPcCheck(`${offer.server_id}\n${offer.server_public_key}\n${offer.relay}`, support);
     if (support === "outdated") throw new AccountPcError("outdated", "Update Ovis on that PC first.");
     if (support === "offline") throw new AccountPcError("offline", "That PC is not on the relay now.");
     if (support === "unreachable") throw new AccountPcError("offline", "That PC could not be reached just now. Try again.");
@@ -3093,6 +3143,9 @@ export class MachineManager {
     this.cancelWindowExpiry?.();
     for (const { abort } of this.openingWindowPcs.values()) abort.abort();
     this.openingWindowPcs.clear();
+    this.accountPcChecksInFlight.clear();
+    this.accountPcCheckCache.clear();
+    this.accountPcCheckStarts.length = 0;
     for (const id of this.jobs.keys()) this.cancelJob(id);
     this.installer.stop();
     for (const runtime of this.machines.values()) { runtime.ownJob?.abort.abort(); this.disconnect(runtime); }

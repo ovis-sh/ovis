@@ -143,3 +143,89 @@ it("bounds concurrency, coalesces rapid focus refreshes, and rotates excess offl
   for (const pc of pcs.slice(8, 11)) expect(secondBatch).toContain(pc.server_id);
   expect(new Set([...firstBatch, ...secondBatch]).size).toBe(11);
 });
+
+it("shares one automatic retry budget across multiple tabs viewing the same PC and syncs recovered state", async () => {
+  const pcs = Array.from({ length: 10 }, (_, index) => ({
+    server_id: (index + 1).toString(16).padStart(32, "0"),
+    server_public_key: "key",
+    relay: "wss://relay-ap.ovis.sh",
+    name: `Tab PC ${index}`,
+  }));
+  const source: AccountPcsSource = {
+    account: async () => "acct",
+    list: async () => ({ account: "acct", pcs }),
+    admit: async () => {},
+  };
+  const views: (AccountPcs | undefined)[] = [undefined, undefined, undefined, undefined];
+  function MultiTabHarness({ refresh }: { refresh: number }) {
+    views[0] = useAccountPcs({ machines: [LOCAL_MACHINE], source, enabled: true, expect: "acct", refresh, onAdded: () => {} });
+    views[1] = useAccountPcs({ machines: [LOCAL_MACHINE], source, enabled: true, expect: "acct", refresh, onAdded: () => {} });
+    views[2] = useAccountPcs({ machines: [LOCAL_MACHINE], source, enabled: true, expect: "acct", refresh, onAdded: () => {} });
+    views[3] = useAccountPcs({ machines: [LOCAL_MACHINE], source, enabled: true, expect: "acct", refresh, onAdded: () => {} });
+    return null;
+  }
+
+  await page.render(createElement(SettingsProvider, { children: createElement(MultiTabHarness, { refresh: 0 }) }));
+  await flush();
+  const initialCount = checked.length;
+  expect(views[0]?.stateOf(pcs[0]!.server_id)).toBe("offline");
+  expect(views[3]?.stateOf(pcs[0]!.server_id)).toBe("offline");
+
+  // After one cooldown window, all 4 tabs refreshing together share ONE 8-retry budget (not 4 * 8 = 32)
+  nextState = "ready";
+  jest.advanceTimersByTime(ACCOUNT_PC_RETRY_GAP_MS);
+  await page.render(createElement(SettingsProvider, { children: createElement(MultiTabHarness, { refresh: 1 }) }));
+  await flush();
+  expect(checked.length - initialCount).toBe(8);
+  // Sibling tabs receive the recovered ready state without sending duplicate requests
+  expect(views[0]?.stateOf(pcs[0]!.server_id)).toBe("ready");
+  expect(views[3]?.stateOf(pcs[0]!.server_id)).toBe("ready");
+});
+
+it("reconciles removed PCs out of the queue, discards late results, and checks re-added PCs fresh", async () => {
+  const pc1 = { server_id: "1".repeat(32), server_public_key: "key", relay: "wss://relay-ap.ovis.sh", name: "PC 1" };
+  const pc2 = { server_id: "2".repeat(32), server_public_key: "key", relay: "wss://relay-ap.ovis.sh", name: "PC 2" };
+  const pc3 = { server_id: "3".repeat(32), server_public_key: "key", relay: "wss://relay-ap.ovis.sh", name: "PC 3" };
+  const pc4 = { server_id: "4".repeat(32), server_public_key: "key", relay: "wss://relay-ap.ovis.sh", name: "PC 4" };
+  let listed = [pc1, pc2, pc3];
+  const source: AccountPcsSource = {
+    account: async () => "acct",
+    list: async () => ({ account: "acct", pcs: listed }),
+    admit: async () => {},
+  };
+
+  // Hold the first two in-flight checks (pc1, pc2) while pc3 waits in the queue
+  holdChecks = true;
+  nextState = "unreachable";
+  await page.render(createElement(SettingsProvider, { children: createElement(Harness, { source, refresh: 0 }) }));
+  await flush();
+  expect(checked).toEqual([pc1.server_id, pc2.server_id]);
+
+  // Remove pc1 (in flight) and pc3 (queued), replacing with pc4
+  listed = [pc2, pc4];
+  await page.render(createElement(SettingsProvider, { children: createElement(Harness, { source, refresh: 1 }) }));
+  await flush();
+
+  // Release the held checks: pc1's late result is discarded, pc3 is never probed, and pc4 runs instead
+  const firstTwo = held.splice(0);
+  holdChecks = false;
+  for (const done of firstTwo) done();
+  await flush();
+  expect(checked).toEqual([pc1.server_id, pc2.server_id, pc4.server_id]);
+  expect(latest?.stateOf(pc1.server_id)).toBeUndefined();
+  expect(latest?.stateOf(pc2.server_id)).toBe("unreachable");
+  expect(latest?.stateOf(pc4.server_id)).toBe("unreachable");
+
+  // Remove unreachable pc4, then re-add pc4: it must be checked fresh immediately instead of staying stuck on unreachable
+  listed = [pc2];
+  await page.render(createElement(SettingsProvider, { children: createElement(Harness, { source, refresh: 2 }) }));
+  await flush();
+  expect(latest?.stateOf(pc4.server_id)).toBeUndefined();
+
+  nextState = "ready";
+  listed = [pc2, pc4];
+  await page.render(createElement(SettingsProvider, { children: createElement(Harness, { source, refresh: 3 }) }));
+  await flush();
+  expect(checked).toEqual([pc1.server_id, pc2.server_id, pc4.server_id, pc4.server_id]);
+  expect(latest?.stateOf(pc4.server_id)).toBe("ready");
+});

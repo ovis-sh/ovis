@@ -38,7 +38,30 @@ function stampedAt(): number {
  */
 interface Ticket { readonly at: number; readonly before: number; cursor: number | null; opened: boolean; handedBack: boolean }
 
-interface QueuedCheck { readonly device: ProbeTarget; readonly before: PcFinding | undefined; readonly settled: ReturnType<typeof Promise.withResolvers<void>>; readonly ticket?: Ticket; readonly extra?: { readonly owner: string | null } }
+/** Ownership metadata for a directory-derived check passed to `checkOne`. */
+export interface CheckOneExtra {
+  readonly owner: string | null;
+  readonly stillListed?: () => boolean;
+}
+
+interface ExtraOwnership {
+  readonly owner: string | null;
+  readonly checkTargets: boolean;
+  readonly stillListed?: () => boolean;
+}
+
+/**
+ * Eligible Ovis directory relay hint for a saved pairing that has no authenticated AUTH_OK relay list yet.
+ * Returns undefined when `savedRelays` is already present, when either relay is self-hosted, or when the hint
+ * is already covered by `relayCandidates([savedRelay], undefined)`.
+ */
+export function directoryRelayHint(savedRelay: string, savedRelays: readonly string[] | undefined, directoryRelay: string | undefined): string | undefined {
+  if (directoryRelay === undefined || (savedRelays !== undefined && savedRelays.length > 0)) return undefined;
+  if (hintedRelays(savedRelay, [directoryRelay]) === undefined) return undefined;
+  return relayCandidates([savedRelay], undefined).includes(directoryRelay) ? undefined : directoryRelay;
+}
+
+interface QueuedCheck { readonly device: ProbeTarget; readonly before: PcFinding | undefined; readonly settled: ReturnType<typeof Promise.withResolvers<void>>; readonly ticket?: Ticket; readonly extra?: ExtraOwnership }
 
 function rotateTargets<T>(targets: readonly T[], cursor: number, max: number): T[] {
   if (max <= 0 || targets.length === 0) return [];
@@ -73,7 +96,7 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
   const redraw = (): void => { if (view.active()) view.redraw(); };
   const cursorNow = (): number => Number(localStorageGet(CHECK_CURSOR_KEY) ?? "0");
 
-  const enqueue = (device: ProbeTarget, where: "front" | "back", ticket?: Ticket, extra?: { readonly owner: string | null }): Promise<void> => {
+  const enqueue = (device: ProbeTarget, where: "front" | "back", ticket?: Ticket, extra?: ExtraOwnership): Promise<void> => {
     const shown = pcStatus.get(device.server_id);
     const before = shown?.kind === "checking" ? shown.previous : shown;
     const entry: QueuedCheck = { device, before, settled: Promise.withResolvers<void>(), ...(ticket ? { ticket } : {}), ...(extra ? { extra } : {}) };
@@ -86,11 +109,18 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
   };
   let stopped = false;
   const startsNow = (): boolean => !stopped && (options.pauseOutOfSight !== true || view.active());
-  /** Whether a queued directory-derived check still belongs to the signed-in account and current target list. */
+  /** Whether a queued directory-derived check still belongs to the signed-in account and current listing. */
   const extraStillLive = (entry: QueuedCheck): boolean => {
-    if (entry.extra === undefined) return true;
-    if (options.extraOwner !== undefined && options.extraOwner() !== entry.extra.owner) return false;
-    return (options.extraTargets?.() ?? []).some((target) => target.server_id === entry.device.server_id);
+    const extra = entry.extra;
+    if (extra === undefined) return true;
+    if (options.extraOwner !== undefined) {
+      const current = options.extraOwner();
+      if (current === null || current !== extra.owner) return false;
+    }
+    if (extra.checkTargets) {
+      return (options.extraTargets?.() ?? []).some((target) => target.server_id === entry.device.server_id);
+    }
+    return extra.stillListed ? extra.stillListed() : true;
   };
   const dropStaleExtra = (entry: QueuedCheck): void => {
     const serverId = entry.device.server_id;
@@ -178,26 +208,25 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
     await sweeping;
   };
   const withDirectoryRelay = (target: ProbeTarget, extra: ProbeTarget | undefined): ProbeTarget => {
-    // Never override an authenticated AUTH_OK relay list with an unauthenticated directory hint.
-    if (extra === undefined || (target.relays !== undefined && target.relays.length > 0)) return target;
-    // Append only an eligible Ovis directory relay onto the normal connection candidates so fallback is never suppressed
-    // and self-hosted relays are never traded.
-    const eligible = hintedRelays(target.relay, [extra.relay]);
-    if (eligible === undefined) return target;
-    const base = relayCandidates([target.relay], undefined);
-    return base.includes(extra.relay) ? target : { ...target, relays: [...base, extra.relay] };
+    const hint = directoryRelayHint(target.relay, target.relays, extra?.relay);
+    if (hint === undefined) return target;
+    return { ...target, relays: [...relayCandidates([target.relay], undefined), hint] };
   };
   const sweepPcs = async (ticket: Ticket): Promise<void> => {
     const devices = await store.list();
     if (stopped || ticket.handedBack) return;
     const owner = options.extraOwner?.() ?? null;
-    const extras = options.extraTargets?.() ?? [];
+    const extras = options.extraOwner !== undefined && owner === null ? [] : (options.extraTargets?.() ?? []);
     const extraById = new Map(extras.map((target) => [target.server_id, target]));
     const paired = sweepOf(devices, 0, devices.length).map((device) => ({ target: withDirectoryRelay(device, extraById.get(device.server_id)), isExtra: false }));
-    const pairedIds = new Set(devices.map((device) => device.server_id));
+    const savedById = new Map(devices.map((device) => [device.server_id, device]));
     const seenExtra = new Set<string>();
     const unpaired = extras.flatMap((target) => {
-      if (pairedIds.has(target.server_id) || seenExtra.has(target.server_id) || keyIdOf(target.server_public_key) !== target.server_id) return [];
+      const local = savedById.get(target.server_id);
+      // Allow a verified joined directory PC when a local record is unfinished (device_id: null) and its pinned key agrees;
+      // continue excluding finished pairings (already in `paired`) and any identity mismatch.
+      if ((local !== undefined && (local.device_id !== null || local.server_public_key !== target.server_public_key))
+        || seenExtra.has(target.server_id) || keyIdOf(target.server_public_key) !== target.server_id) return [];
       seenExtra.add(target.server_id);
       return [{ target, isExtra: true }];
     });
@@ -212,32 +241,70 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
       return;
     }
     ticket.cursor = cursor + turn;
-    const settled = picked.map((item) => enqueue(item.target, "back", ticket, item.isExtra ? { owner } : undefined));
+    const settled = picked.map((item) => enqueue(item.target, "back", ticket, item.isExtra ? { owner, checkTargets: true } : undefined));
     redraw();
     drain();
     await Promise.all(settled);
   };
   /**
    * `where`: ahead of the queue (a person's Check again), or after what is queued (a launch's checks, in its order).
-   * `known`: a PC this device has no saved pairing for (an account PC), checked by its directory row.
+   * `known`: a PC target already read by the caller (saved device or account directory row).
+   * `extra`: ownership for a directory-derived `known` target; revalidated before starting the probe and before caching.
    */
-  const checkOne = async (serverId: string, where: "front" | "back" = "front", known?: ProbeTarget): Promise<void> => {
+  const checkOne = async (serverId: string, where: "front" | "back" = "front", known?: ProbeTarget, extra?: CheckOneExtra): Promise<void> => {
     if (stopped) return;
+    if (extra !== undefined) {
+      if (options.extraOwner !== undefined && (extra.owner === null || options.extraOwner() !== extra.owner)) return;
+      if (extra.stillListed !== undefined && !extra.stillListed()) return;
+    }
     const waiting = queue.findIndex((entry) => entry.device.server_id === serverId);
     if (waiting >= 0) {
       const [entry] = queue.splice(waiting, 1);
-      // a launch's check keeps a queued one where it waits; a person's moves it to the front
-      if (entry) { queue.splice(where === "front" ? 0 : waiting, 0, entry); drain(); return entry.settled.promise; }
+      if (entry) {
+        if (!extraStillLive(entry)) dropStaleExtra(entry);
+        else {
+          // a launch's check keeps a queued one where it waits; a person's moves it to the front
+          queue.splice(where === "front" ? 0 : waiting, 0, entry);
+          drain();
+          return entry.settled.promise;
+        }
+      }
     }
     const under = running.get(serverId);
     if (under !== undefined) return under;
-    const owner = options.extraOwner?.() ?? null;
-    const extra = options.extraTargets?.().find((target) => target.server_id === serverId);
-    const saved = known ?? await store.get(serverId);
-    const isExtra = saved === undefined && extra !== undefined && keyIdOf(extra.server_public_key) === extra.server_id;
-    const device = saved !== undefined ? withDirectoryRelay(saved, extra) : isExtra ? extra : undefined;
+    let device: ProbeTarget | undefined;
+    let entryExtra: ExtraOwnership | undefined;
+    if (known !== undefined) {
+      if (extra !== undefined) {
+        if (keyIdOf(known.server_public_key) !== known.server_id) return;
+        device = known;
+        entryExtra = { owner: extra.owner, checkTargets: false, ...(extra.stillListed ? { stillListed: extra.stillListed } : {}) };
+      } else {
+        const hint = options.extraTargets?.().find((target) => target.server_id === serverId);
+        device = withDirectoryRelay(known, hint);
+      }
+    } else {
+      const owner = options.extraOwner?.() ?? null;
+      const foundExtra = options.extraOwner !== undefined && owner === null ? undefined : options.extraTargets?.().find((target) => target.server_id === serverId);
+      const saved = await store.get(serverId);
+      if (stopped) return;
+      if (saved !== undefined && saved.device_id !== null) {
+        device = withDirectoryRelay(saved, foundExtra);
+      } else if (foundExtra !== undefined && keyIdOf(foundExtra.server_public_key) === foundExtra.server_id
+        && (saved === undefined || saved.server_public_key === foundExtra.server_public_key)) {
+        device = foundExtra;
+        entryExtra = { owner, checkTargets: true };
+      } else if (saved !== undefined) {
+        device = saved;
+      }
+    }
     if (device === undefined || stopped) return;
-    const settled = enqueue(device, where, undefined, isExtra ? { owner } : undefined);
+    if (entryExtra !== undefined) {
+      if (options.extraOwner !== undefined && (entryExtra.owner === null || options.extraOwner() !== entryExtra.owner)) return;
+      if (entryExtra.checkTargets && !(options.extraTargets?.() ?? []).some((target) => target.server_id === device.server_id)) return;
+      if (entryExtra.stillListed !== undefined && !entryExtra.stillListed()) return;
+    }
+    const settled = enqueue(device, where, undefined, entryExtra);
     redraw();
     drain();
     await settled;

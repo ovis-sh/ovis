@@ -290,21 +290,55 @@ describe("deleting the account from the hosted shell", () => {
       expect(key?.no).toBe(7);
     });
 
-    it("still returns the installed fresh session when registering signin_key hits a storage error", async () => {
+    it("still returns the installed fresh session when registering signin_key hits a storage error, and retries bounded on later refreshes", async () => {
       let now = Date.now();
       Object.defineProperty(globalThis, "Capacitor", { configurable: true, value: { isNativePlatform: () => true, getPlatform: () => "ios", PluginHeaders: [{ name: "OvisAuth" }], nativePromise: async () => ({ idToken: "apple-id-token" }) } });
       const { fake, accountStore } = await signedInShell(() => now, "apple", undefined, undefined, true);
       const from = (await accountStore.get("session"))!;
+      // seed an older sign-in key so the old sign_in_id remains in storage when storing the new pending key fails
+      await accountStore.set("signin_key", { account: ACCOUNT, sign_in_id: from.sign_in_id!, key: await accountStore.key(), no: 3 });
       now += 11 * 60_000;
+      let failKeyWrites = 1;
       const origUpdateMany = accountStore.updateMany.bind(accountStore);
       accountStore.updateMany = async (names, change) => {
-        if (names.some((name) => name === "signin_key")) throw new DOMException("Quota exceeded", "QuotaExceededError");
+        if (names.some((name) => name === "signin_key") && failKeyWrites > 0) {
+          failKeyWrites -= 1;
+          throw new DOMException("Quota exceeded", "QuotaExceededError");
+        }
         return origUpdateMany(names, change);
       };
       globalThis.fetch = Object.assign(async () => Response.json({ access_token: fake.issueToken(ACCOUNT), refresh_token: "refresh-quota", expires_in: 3600, account: ACCOUNT, provider: "apple" }), { preconnect: savedFetch.preconnect });
       const again = await shellAccountActions()?.freshSignIn?.(from, () => {});
       expect(again?.refresh_token).toBe("refresh-quota");
       expect((await accountStore.get("session"))?.refresh_token).toBe("refresh-quota");
+      // old key still in store after the one-time quota error
+      expect((await accountStore.get("signin_key"))?.sign_in_id).toBe(from.sign_in_id);
+
+      // once storage recovers, the next directory refresh retries registration and restores the new sign-in key
+      await last().onRefreshAccount?.();
+      const recovered = await accountStore.get("signin_key");
+      expect(recovered?.sign_in_id).toBe(again!.sign_in_id);
+      expect(recovered?.no).toBe(7);
+
+      // if storage keeps failing persistently after another freshSignIn, retries stay bounded (at most 3) without failing refreshes
+      now += 11 * 60_000;
+      let keyWriteAttempts = 0;
+      failKeyWrites = 100;
+      accountStore.updateMany = async (names, change) => {
+        if (names.some((name) => name === "signin_key")) {
+          keyWriteAttempts += 1;
+          throw new DOMException("Quota exceeded", "QuotaExceededError");
+        }
+        return origUpdateMany(names, change);
+      };
+      globalThis.fetch = Object.assign(async () => Response.json({ access_token: fake.issueToken(ACCOUNT), refresh_token: "refresh-quota-2", expires_in: 3600, account: ACCOUNT, provider: "apple" }), { preconnect: savedFetch.preconnect });
+      const again2 = await shellAccountActions()?.freshSignIn?.(again!, () => {});
+      expect(again2?.refresh_token).toBe("refresh-quota-2");
+      expect(keyWriteAttempts).toBe(1);
+      for (let round = 0; round < 5; round += 1) await last().onRefreshAccount?.();
+      // 1 initial attempt during freshSignIn + 3 bounded retries on refresh = 4 total
+      expect(keyWriteAttempts).toBe(4);
+      expect(accountView()?.kind).toBe("signed-in");
     });
   });
 

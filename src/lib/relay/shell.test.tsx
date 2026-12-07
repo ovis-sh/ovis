@@ -2374,4 +2374,164 @@ describe("the hosted shell's front page", () => {
     await until(() => last().state.kind === "empty" && isPaired(false), "account row redrawn as unpaired after Forget");
     expect(isPaired(false)).toBe(true);
   });
+
+  it("drops queued directory launch probes and discards their results when signed out mid-launch", async () => {
+    const rows = Array.from({ length: 3 }, (_, index) => accountRow({ label: `Acct PC ${index}`, last_seen_at: new Date().toISOString() }));
+    const { accountStore } = await registeredSignIn();
+    const probed: string[] = [];
+    const pending: ReturnType<typeof Promise.withResolvers<Awaited<ReturnType<NonNullable<RelayShellMount["checkPc"]>>>>>[] = [];
+    const went: string[] = [];
+    const mounted = mountRelayShell(mountFor({
+      store: deviceStore([]),
+      accountStore,
+      accountService: SERVICE,
+      accountProviders: ["github"],
+      accountFetch: directoryOf(rows),
+      navigate: (path) => { went.push(path); },
+      checkPc: async (device) => {
+        probed.push(device.server_id);
+        const p = Promise.withResolvers<Awaited<ReturnType<NonNullable<RelayShellMount["checkPc"]>>>>();
+        pending.push(p);
+        return p.promise;
+      },
+    }));
+    await until(() => pending.length === 2, "first two launch directory probes in flight");
+    // Sign out while the first two directory probes are running and the third is queued
+    shellAccountActions()?.signOut();
+    pending[0]!.resolve({ kind: "offline", reason: "pc", at: Date.now() });
+    pending[1]!.resolve({ kind: "answered", route: "relay", relay: AP, rttMs: 11 });
+    await mounted;
+    await until(() => {
+      const s = last().state;
+      return s.kind === "empty" && s.account?.kind === "signed-out";
+    }, "signed-out empty page after mid-launch sign-out");
+    expect(probed).toHaveLength(2);
+    expect(last().pcStatus?.size ?? 0).toBe(0);
+    expect(went).toEqual([]);
+  });
+
+  it("passes an eligible Ovis directory relay hint from the front page and on direct scoped open without overriding authenticated or self-hosted relays", async () => {
+    browser.sessionStore.set("ovis-front-chosen", "1");
+    const row = accountRow({ label: "Seoul Box", relay: AP, last_seen_at: new Date().toISOString() });
+    const server_public_key = exportPublicKey(Uint8Array.from(row.public_key.match(/../g)!, (p) => parseInt(p, 16)));
+    const ec = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
+    const savedGlobal: RelayDevice = { server_id: row.server_id, server_public_key, name: row.label, relay: "wss://relay.ovis.sh", device_id: "paired", private_key: ec.privateKey, public_spki: "fixture", label: "Phone" };
+    const { accountStore } = await registeredSignIn();
+
+    // 1. Front page sweeps saved global pairing using Seoul directory hint and records the tab hint
+    await mountRelayShell(mountFor({
+      store: deviceStore([savedGlobal]),
+      accountStore,
+      accountService: SERVICE,
+      accountProviders: ["github"],
+      accountFetch: directoryOf([row]),
+      checkPc: async () => ({ kind: "answered", route: "relay", relay: AP, rttMs: 12 }),
+    }));
+    await until(() => last().pcStatus?.get(row.server_id)?.kind === "answered", "front page answered on Seoul");
+
+    // 2. Scoped open carries the eligible Ovis relay hint into openRelayTransport options
+    const seenExtra: (readonly string[] | undefined)[] = [];
+    await mountRelayShell(mountFor({
+      entryUrl: `https://app.ovis.sh/s/${row.server_id}/`,
+      store: deviceStore([savedGlobal]),
+      open: async (_offer, options) => { seenExtra.push(options?.extraRelays); throw new RelayPcOfflineError(); },
+    }));
+    expect(seenExtra).toEqual([[AP]]);
+
+    // 3. Direct scoped open in a fresh tab (no sessionStorage hint) falls back once to the signed-in directory hint
+    browser.sessionStore.clear();
+    const directCalls: (readonly string[] | undefined)[] = [];
+    await mountRelayShell(mountFor({
+      entryUrl: `https://app.ovis.sh/s/${row.server_id}/`,
+      store: deviceStore([savedGlobal]),
+      accountStore,
+      accountService: SERVICE,
+      accountProviders: ["github"],
+      accountFetch: directoryOf([row]),
+      open: async (_offer, options) => { directCalls.push(options?.extraRelays); throw new RelayPcOfflineError(); },
+    }));
+    expect(directCalls).toEqual([undefined, [AP]]);
+
+    // 4. Authenticated saved.relays is preserved and never overridden with a directory hint
+    browser.sessionStore.clear();
+    const authedSaved: RelayDevice = { ...savedGlobal, relays: ["wss://relay.ovis.sh"] };
+    const authedCalls: (readonly string[] | undefined)[] = [];
+    await mountRelayShell(mountFor({
+      entryUrl: `https://app.ovis.sh/s/${row.server_id}/`,
+      store: deviceStore([authedSaved]),
+      accountStore,
+      accountService: SERVICE,
+      accountProviders: ["github"],
+      accountFetch: directoryOf([row]),
+      open: async (_offer, options) => { authedCalls.push(options?.extraRelays); throw new RelayPcOfflineError(); },
+    }));
+    expect(authedCalls).toEqual([undefined]);
+
+    // 5. Self-hosted saved relay never gets an Ovis directory relay hint
+    browser.sessionStore.clear();
+    const selfSaved: RelayDevice = { ...savedGlobal, relay: "wss://self.example" };
+    const selfCalls: (readonly string[] | undefined)[] = [];
+    await mountRelayShell(mountFor({
+      entryUrl: `https://app.ovis.sh/s/${row.server_id}/`,
+      store: deviceStore([selfSaved]),
+      accountStore,
+      accountService: SERVICE,
+      accountProviders: ["github"],
+      accountFetch: directoryOf([row]),
+      open: async (_offer, options) => { selfCalls.push(options?.extraRelays); throw new RelayPcOfflineError(); },
+    }));
+    expect(selfCalls).toEqual([undefined]);
+  });
+
+  it("does not let an overlapping directory refresh restore paired: true after forgetSaved completes", async () => {
+    browser.sessionStore.set("ovis-front-chosen", "1");
+    const row = accountRow({ label: "Overlap Box", last_seen_at: new Date().toISOString() });
+    const server_public_key = exportPublicKey(Uint8Array.from(row.public_key.match(/../g)!, (p) => parseInt(p, 16)));
+    const ec = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
+    const saved: RelayDevice = { server_id: row.server_id, server_public_key, name: row.label, relay: row.relay, device_id: "paired", private_key: ec.privateKey, public_spki: "fixture", label: "Phone" };
+    const base = deviceStore([saved]);
+    let holdNextList = false;
+    const listEntered = Promise.withResolvers<void>();
+    const listGate = Promise.withResolvers<void>();
+    const store: ShellDeviceStore = {
+      ...base,
+      async list() {
+        const snapshot = await base.list();
+        if (holdNextList) {
+          holdNextList = false;
+          listEntered.resolve();
+          await listGate.promise;
+        }
+        return snapshot;
+      },
+    };
+    const { accountStore } = await registeredSignIn();
+    await mountRelayShell(mountFor({
+      store,
+      accountStore,
+      accountService: SERVICE,
+      accountProviders: ["github"],
+      accountFetch: directoryOf([row]),
+      checkPc: async () => ({ kind: "answered", route: "relay", relay: row.relay, rttMs: 10 }),
+    }));
+    const rowState = () => {
+      const s = last().state;
+      return (s.kind === "list" || s.kind === "empty") && s.account?.kind === "signed-in" ? s.account.pcs?.find((pc) => pc.server_id === row.server_id) : undefined;
+    };
+    await until(() => rowState()?.paired === true, "initial paired account row");
+
+    // Start an overlapping refresh that pauses right after capturing the pre-Forget store.list() snapshot
+    holdNextList = true;
+    const refreshing = last().onRefreshAccount?.();
+    await listEntered.promise;
+    // Forget the saved pairing while the refresh is holding the stale snapshot
+    last().onForgetSaved?.(row.server_id);
+    await until(() => rowState()?.paired === false, "redraw after forgetSaved shows unpaired row");
+    // Resume the overlapping refresh: it must re-read devices and keep paired: false
+    listGate.resolve();
+    await refreshing;
+    await drain();
+    expect(last().state.kind).toBe("empty");
+    expect(rowState()?.paired).toBe(false);
+  });
 });
