@@ -4,9 +4,13 @@ import { machineWithPaneStatus } from "./snapshot.ts";
 
 type PaneStatus = Extract<ServerMessage, { type: "pane-status" }>;
 
-/** What a roster changes: `over` the rows shown now gives the rows to show; `taken` names the PCs whose row it gave. */
+/**
+ * What a roster changes: `over` the rows shown now gives the rows to show; `rows` are the PCs' rows it gave, with the
+ * statuses replayed on them, and `taken` names those PCs.
+ */
 export interface RosterAnswer {
   readonly over: (current: readonly Machine[]) => Machine[];
+  readonly rows: readonly Machine[];
   readonly taken: ReadonlySet<string>;
 }
 
@@ -26,8 +30,10 @@ const NONE: ReadonlySet<string> = new Set();
 export class RosterLedger {
   private issued = 0;
   private readonly open = new Set<number>();
-  /** the ticket of the roster each PC's row came from, or of the roster that removed it */
+  /** the ticket of the roster each PC's row came from */
   private readonly applied = new Map<string, number>();
+  /** the ticket of the roster that removed a PC's row: an older roster never lists it again */
+  private readonly removed = new Map<string, number>();
   /** the pane statuses heard while a read was out, each with the newest ticket then */
   private heard: { at: number; machineId: string; message: PaneStatus }[] = [];
 
@@ -56,7 +62,7 @@ export class RosterLedger {
   answer(machines: readonly Machine[], ticket = this.begin(), kept: ReadonlySet<string> = NONE): RosterAnswer | null {
     this.open.delete(ticket);
     const newer = new Set<string>();
-    for (const [id, at] of this.applied) if (at > ticket) newer.add(id);
+    for (const marks of [this.applied, this.removed]) for (const [id, at] of marks) if (at > ticket) newer.add(id);
     const after = this.heard.filter((told) => told.at >= ticket);
     const listed = new Set(machines.map((machine) => machine.id));
     const rows = new Map<string, Machine>();
@@ -64,12 +70,15 @@ export class RosterLedger {
       if (kept.has(machine.id) || newer.has(machine.id)) continue;
       rows.set(machine.id, after.reduce((shown, told) => told.machineId === shown.id ? machineWithPaneStatus(shown, told.message) : shown, machine));
       this.applied.set(machine.id, ticket);
+      this.removed.delete(machine.id);
     }
-    const removes = [...this.applied.keys()].some((id) => !listed.has(id) && !newer.has(id));
-    for (const id of this.applied.keys()) if (!listed.has(id) && !newer.has(id)) this.applied.set(id, ticket);
+    const gone = [...this.applied.keys()].filter((id) => !listed.has(id) && !newer.has(id));
+    for (const id of gone) { this.applied.delete(id); this.removed.set(id, ticket); }
     this.prune();
-    if (rows.size === 0 && !removes && machines.every((machine) => !kept.has(machine.id))) return null;
+    // an empty roster is a roster: only one with rows, all of them older than the shown ones, changes nothing
+    if (rows.size === 0 && gone.length === 0 && kept.size === 0 && machines.length > 0) return null;
     return {
+      rows: [...rows.values()],
       taken: new Set(rows.keys()),
       over: (current) => {
         const byId = new Map(current.map((machine) => [machine.id, machine]));

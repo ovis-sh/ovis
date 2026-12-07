@@ -219,10 +219,11 @@ export function useRosterLoader({ locked, healthFailing, rosterIn, setMachines, 
       const next = await fetchMachines(undefined, full).then(pageRoster);
       const answer = ledger.current.answer(next, ticket);
       if (answer === null) return;
-      paneLifetimes.observe(next, displayPaneTitle);
-      pruneWaitingSends(next);
-      observePaneSessions(next, readAfter);
-      if (stream.current.localConnected && !localConnectedIn(next)) {
+      // only the rows this read gave: a PC whose newer row is shown says nothing through it
+      paneLifetimes.observe(answer.rows, displayPaneTitle);
+      pruneWaitingSends(answer.rows);
+      observePaneSessions(answer.rows, readAfter);
+      if (answer.taken.has("local") && stream.current.localConnected && !localConnectedIn(answer.rows)) {
         stream.current.localConnected = false;
         polling.current?.(false);
       }
@@ -451,14 +452,16 @@ export function useRosterEvents({ onPaneMoved, machineSessions, locked, onRoster
       if (payload.type === "device-removed") { setRemovedNotices((list) => withPairedNotice(list, payload)); return; }
       if (payload.type === "pending-redemptions") { setPendingKeys(payload.pending); return; }
       if (payload.type === "machines") {
-        const fresh = payload.machines.filter((machine) => !kept.has(machine.id));
-        for (const machine of fresh) recovery.current.delete(machine.id);
-        if (kept.size === 0 || fresh.length > 0) onRosterStream(payload.machines);
-        paneLifetimes.observe(payload.machines, displayPaneTitle);
-        pruneWaitingSends(payload.machines);
-        observePaneSessions(fresh);
-        onRoster(withOtherPcs(payload.machines));
-        reorderCoordinator.roster(withOtherPcs(payload.machines), { kind: "event" });
+        // the rows it gave, and the whole list as it will be shown: the statuses heard during its read on them
+        const rows = answer === undefined ? payload.machines.filter((machine) => !kept.has(machine.id)) : pageRoster([...answer.rows]);
+        const listed = answer === undefined ? payload.machines : pageRoster(answer.over(machinesRef.current));
+        for (const machine of rows) recovery.current.delete(machine.id);
+        if (kept.size === 0 || rows.length > 0) onRosterStream(listed);
+        paneLifetimes.observe(rows, displayPaneTitle);
+        pruneWaitingSends(rows);
+        observePaneSessions(rows);
+        onRoster(withOtherPcs(listed));
+        reorderCoordinator.roster(withOtherPcs(listed), { kind: "event" });
         setMachines((previous) => answer === undefined ? (sameData(previous, payload.machines) ? previous : payload.machines) : shownAfter(previous, answer));
         rosterIn();
         setMachineRosterLoaded(true);

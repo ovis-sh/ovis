@@ -40,8 +40,16 @@ it("leaves a row the roster could not give as shown, for a later read to give", 
   const full = ledger.begin();
   shown = ledger.answer([pc("local", "connected"), pc("away", "connected", "idle")], undefined, new Set(["away"]))!.over(shown);
   expect(view(shown)).toEqual(["local:connected:idle", "away:connected:working"]);
-  shown = ledger.answer([pc("local", "connected"), pc("away", "connected", "done")], full)!.over(shown);
+  const recovered = ledger.answer([pc("local", "disconnected"), pc("away", "connected", "done")], full)!;
+  shown = recovered.over(shown);
   expect(view(shown)).toEqual(["local:connected:idle", "away:connected:done"]);
+  // what the full read says goes on only for the row it gave: its older `local` row reaches nothing
+  expect(view([...recovered.rows])).toEqual(["away:connected:done"]);
+});
+
+it("shows an empty roster, which no row is newer than", () => {
+  const ledger = new RosterLedger();
+  expect(ledger.answer([])!.over([])).toEqual([]);
 });
 
 it("never lists again a row a newer roster removed, nor drops one a newer roster added", () => {
