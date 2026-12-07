@@ -20,7 +20,7 @@ import { loadChatTimeline, loadedChatTimeline, useChatTimeline } from "./chatTim
 import { ChatMinimap } from "./ChatMinimap.tsx";
 import { minimapTurns } from "../lib/chatMinimap.ts";
 import type { LegendListRef } from "@legendapp/list/react";
-import { continuesHistory, createChatRowSlots, growChatRowSlots, nextChatRowSlotKey, prependChatRowSlots, type ChatRowScope } from "../lib/chatRows.ts";
+import { answerBeforeWaitingCopy, continuesHistory, createChatRowSlots, growChatRowSlots, nextChatRowSlotKey, prependChatRowSlots, type ChatRowScope } from "../lib/chatRows.ts";
 import { applyConversationDelta, mergeLiveStreamTail, needsLiveStreamSync, reconcileLiveStreamOverlay, type ConversationDeltaFrame, type LiveStreamOverlay } from "../lib/conversationStream.ts";
 import { chatRowMemory, type ChatRowMemory } from "../lib/chatRowState.tsx";
 import { turnRevision } from "../lib/turnRevision.ts";
@@ -1627,11 +1627,10 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   const timelineRows = useMemo((): ChatRow[] => {
     const rows: ChatRow[] = syntheticKey === null ? transcriptRows
       : [...transcriptRows, { key: syntheticKey, turn: EMPTY_LIVE_TURN, index: shownTurns.length, outcome: null, beforeUser: false }];
-    // A waiting copy under the last answer is the user's turn that answer will stand before: the row is
-    // spaced so from the send on, and nothing above the copy moves when its turn is recorded.
-    const last = rows.at(-1);
-    if (!waitingShown || last?.turn?.role !== "assistant") return rows;
-    return [...rows.slice(0, -1), { ...last, beforeUser: true }];
+    // The answer a waiting copy's turn will be recorded after is spaced as before a user's turn from the send
+    // on, so nothing above the copy moves when that turn is recorded.
+    const answer = waitingShown ? answerBeforeWaitingCopy(rows, syntheticKey !== null) : -1;
+    return answer < 0 ? rows : rows.map((row, index) => index === answer ? { ...row, beforeUser: true } : row);
   }, [syntheticKey, shownTurns.length, transcriptRows, waitingShown]);
   const [liveTail] = useState(createLiveChatTail);
   const liveRowKey = syntheticKey ?? rowSlots[lastShownIndex]?.key;
