@@ -43,11 +43,9 @@ export function pcRowRank(pc: AccountFacts): number {
 function rowWord(facts: DisplayFacts, reach: PcReachability["reach"], firstCheck: boolean): PcRowWord {
   if (facts.removed) return "removed";
   if (facts.savedOutdated) return "update";
-  if (facts.pc?.outdated) {
-    const pairedHere = facts.pc.paired || facts.savedOutdated !== undefined;
-    const checkedPc = reach.kind === "on" || (reach.kind === "off" && reach.reason === "pc");
-    if (!pairedHere || !checkedPc) return "update";
-  }
+  // `pc.outdated` is this device's own record of a version it saw too old (shell.tsx), not the directory's word: it
+  // gives way only to a newer observation on the pairing itself (`savedOutdated` false) that the check confirms
+  if (facts.pc?.outdated && (facts.savedOutdated === undefined || reach.kind === "unknown" || (reach.kind === "off" && reach.reason === "account"))) return "update";
   switch (reach.kind) {
     case "on": return "on";
     case "off": return "off";
