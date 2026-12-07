@@ -115,12 +115,14 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
   /** the newest enqueued entry per server_id so a superseded stale probe never overwrites or clears a replacement */
   const latest = new Map<string, QueuedCheck>();
   /**
-   * Checks queued so far, and the count when each PC's last one was: a store read that began before a PC's newer check
-   * was queued says nothing over it (a Check again on its new route meanwhile), so what it read of that PC is dropped.
+   * Asks so far (a check asked for, or a store read begun for one), and the ask each PC's newest queued check came from:
+   * a store read answers only for PCs no later ask queued a check of while it read (a Check again on the PC's new route
+   * meanwhile). Its own checks count as its ask, not as the moment they were queued, so a read begun earlier that lands
+   * first never makes a later ask's read look stale.
    */
-  let queued = 0;
-  const queuedAt = new Map<string, number>();
-  const queuedSince = (serverId: string, mark: number): boolean => (queuedAt.get(serverId) ?? 0) > mark;
+  let asks = 0;
+  const askOf = new Map<string, number>();
+  const askedSince = (serverId: string, ask: number): boolean => (askOf.get(serverId) ?? 0) > ask;
   /** entries whose finalSettled has been chained to a same-owner replacement probe */
   const chainedFinal = new WeakSet<QueuedCheck>();
   /** all entries whose finalSettled has not yet resolved (ensures stop() always releases chained waiters) */
@@ -247,7 +249,7 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
       ...(extra ? { extra } : {}),
       ...(savedReplacementsLeft !== undefined ? { savedReplacementsLeft } : {}),
     };
-    queuedAt.set(device.server_id, ++queued);
+    askOf.set(device.server_id, ++asks);
     pendingEntries.add(entry);
     void entry.finalSettled.promise.then(() => { pendingEntries.delete(entry); });
     if (prevLatest !== undefined) chainFinal(prevLatest, entry);
@@ -460,7 +462,7 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
     return { ...target, relays: [...relayCandidates([target.relay], undefined), hint] };
   };
   const sweepPcs = async (ticket: Ticket): Promise<void> => {
-    const mark = queued;
+    const ask = ++asks;
     const devices = await store.list();
     if (stopped || ticket.handedBack) return;
     pruneStale();
@@ -485,7 +487,7 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
     const turn = CHECK_PCS - again.length;
     const picked = [...again, ...rotateTargets(pool, cursor, turn).filter((item) => !again.includes(item))]
       .filter((item) => {
-        if (queuedSince(item.target.server_id, mark)) return false;
+        if (askedSince(item.target.server_id, ask)) return false;
         if (pcStatus.get(item.target.server_id)?.kind !== "checking") return true;
         const active = running.get(item.target.server_id);
         return active !== undefined && (!extraStillLive(active) || targetRouteKey(active.device) !== targetRouteKey(item.target));
@@ -498,7 +500,9 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
     const settled = picked.map((item) => {
       const active = running.get(item.target.server_id);
       const replaced = active !== undefined && targetRouteKey(active.device) !== targetRouteKey(item.target);
-      return enqueue(item.target, "back", ticket, item.isExtra ? { owner, checkTargets: true } : undefined, replaced, item.baseDevice).settled.promise;
+      const entry = enqueue(item.target, "back", ticket, item.isExtra ? { owner, checkTargets: true } : undefined, replaced, item.baseDevice);
+      askOf.set(item.target.server_id, ask);
+      return entry.settled.promise;
     });
     redraw();
     drain();
@@ -574,6 +578,8 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
     let device: ProbeTarget | undefined;
     let baseDevice: ProbeTarget | undefined;
     let entryExtra: ExtraOwnership | undefined;
+    /** the ask of the pairing read below, when this check reads one */
+    let ask: number | undefined;
     if (resolvedKnown !== undefined) {
       if (extra !== undefined) {
         if (keyIdOf(resolvedKnown.server_public_key) !== resolvedKnown.server_id) { releaseSuperseded(); return; }
@@ -591,11 +597,17 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
     } else {
       const owner = options.extraOwner?.() ?? null;
       const foundExtra = options.extraOwner !== undefined && owner === null ? undefined : options.extraTargets?.().find((target) => target.server_id === serverId);
-      const mark = queued;
+      ask = ++asks;
       const saved = await store.get(serverId);
       if (stopped) { releaseSuperseded(); return; }
-      // a newer check of this PC was queued while the pairing was read: it is the one to wait for, not this read's
-      if (queuedSince(serverId, mark)) { releaseSuperseded(); return latest.get(serverId)?.finalSettled.promise; }
+      // a later ask queued a check of this PC while the pairing was read: that check is the one to wait for, for this
+      // caller and for one whose queued check this replaced (a launch's), not this read's
+      if (askedSince(serverId, ask)) {
+        const newer = latest.get(serverId);
+        if (supersededQueued !== undefined && newer !== undefined) chainFinal(supersededQueued, newer);
+        releaseSuperseded();
+        return newer?.finalSettled.promise;
+      }
       if (saved !== undefined && saved.device_id !== null) {
         baseDevice = saved;
         device = withDirectoryRelay(saved, foundExtra);
@@ -616,6 +628,7 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
     }
     const superseded = under !== undefined && targetRouteKey(under.device) !== targetRouteKey(device);
     const entry = enqueue(device, where, undefined, entryExtra, superseded, baseDevice);
+    if (ask !== undefined) askOf.set(serverId, ask);
     if (supersededQueued !== undefined) {
       chainFinal(supersededQueued, entry);
       if (!chainedFinal.has(supersededQueued)) supersededQueued.finalSettled.resolve();

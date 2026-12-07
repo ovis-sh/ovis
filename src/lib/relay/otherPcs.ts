@@ -108,8 +108,11 @@ export interface OtherPcsDeps {
   readonly storage: Pick<Storage, "getItem" | "setItem"> | null;
   /** where folds are kept: one key per PC row, under the page's own PC */
   foldKey(machineId: string): string;
-  /** the account's PCs with no pairing here, read again by `read` (signed out: none) */
-  readonly account?: { rows(): readonly AccountOtherPc[]; read(): Promise<void> };
+  /**
+   * the account's PCs with no pairing here, read again by `read` (signed out: none); `read` says whether its answer is
+   * the one `rows` now holds (false: a newer read, or a sign-in change, overtook it and its answer was dropped)
+   */
+  readonly account?: { rows(): readonly AccountOtherPc[]; read(): Promise<boolean> };
 }
 
 interface Connection {
@@ -204,7 +207,7 @@ export class OtherPcs {
       const rows = account.rows();
       // a newer read of the account is a newer look an account PC that failed to open gets, as a newer check that answered is
       let retried = false;
-      // (one begun before the failure, a superseded one that ends late, says nothing newer than it)
+      // (one begun before the failure, or one a newer read overtook, whose rows are older ones, says nothing newer than it)
       for (const row of rows) {
         const newer = retry && started > (this.failedAtRead.get(row.server_id) ?? 0);
         retried = (reofferOnEvidence("page", this.failedWhy.get(row.server_id), newer) && this.forgetFailure(row.server_id)) || retried;
@@ -217,7 +220,7 @@ export class OtherPcs {
       for (const listener of this.listeners) listener();
     };
     // a read that failed still shows what the account's rows are now (none of an account signed out since)
-    return account.read().then(() => show(true), (error: unknown) => {
+    return account.read().then((applied) => show(applied), (error: unknown) => {
       console.warn("Ovis: the account's PCs could not be read for the sidebar", error instanceof Error ? error.name : error);
       show(false);
     });

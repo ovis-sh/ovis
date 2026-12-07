@@ -171,7 +171,7 @@ it("tells its subscribers once the account's PCs were first read, an empty read 
       const pcs = new OtherPcs({
         open: async () => { throw new Error("no session in this test"); }, events: () => () => {}, hidden: () => false, onVisibility: () => () => {},
         setTimeout: () => () => {}, storage: null, foldKey: (machineId) => machineId,
-        account: { rows: () => [], read: async () => { if (fails) throw new Error("the account service did not answer"); } },
+        account: { rows: () => [], read: async () => { if (fails) throw new Error("the account service did not answer"); return true; } },
       });
       let told = 0;
       pcs.subscribe(() => { told += 1; });
@@ -190,12 +190,14 @@ const quietDeps = {
 } satisfies Omit<OtherPcsDeps, "account" | "open">;
 
 it("does not consume a new sidebar failure using an older directory read that was superseded", async () => {
-  const first = Promise.withResolvers<void>();
+  const first = Promise.withResolvers<boolean>();
   let readCount = 0;
+  // whether the adapter applies a read's answer (false: a newer read overtook it)
+  let applies = true;
   const opened = Promise.withResolvers<(error: Error) => void>();
   const pcs = new OtherPcs({
     ...quietDeps,
-    account: { rows: () => [officeRow], read: () => ++readCount === 1 ? first.promise : Promise.resolve() },
+    account: { rows: () => [officeRow], read: () => ++readCount === 1 ? first.promise : Promise.resolve(applies) },
     open: (_id, _signal, fatal) => { opened.resolve(fatal); return new Promise(() => {}); },
   });
   try {
@@ -206,10 +208,16 @@ it("does not consume a new sidebar failure using an older directory read that wa
     await pcs.readAccount();
     fail(new MuxProtocolError("auth_revoked", ""));
     expect(pcs.failure(officeRow.server_id)).toBe("revoked");
-    first.resolve();
+    // begun before the failure: its rows are older than the refusal, whether or not it was applied
+    first.resolve(true);
     await stale;
     expect(pcs.failure(officeRow.server_id)).toBe("revoked");
-    // a read begun after the failure is newer evidence, as before
+    // begun after it but overtaken by a newer read: its rows are the ones from before
+    applies = false;
+    await pcs.readAccount();
+    expect(pcs.failure(officeRow.server_id)).toBe("revoked");
+    // a read begun after the failure and applied is newer evidence, as before
+    applies = true;
     await pcs.readAccount();
     expect(pcs.failure(officeRow.server_id)).toBeUndefined();
   } finally {
