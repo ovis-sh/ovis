@@ -6,6 +6,7 @@ import { pcRow, type PcRow, type PcRowWord } from "../lib/relay/pcRow.ts";
 export function pcWordText(word: PcRowWord | "in-use", t: Translate): string {
   switch (word) {
     case "on": return t("On|pc state");
+    case "disconnected": return t("Disconnected");
     case "off": return t("Off|pc state");
     case "seen": return t("Seen recently|pc state");
     case "checking": return t("Checking…");

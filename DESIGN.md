@@ -1072,7 +1072,10 @@ Component-level implementation details live in `src/components/` and Git history
   beneath its name. **On** requires an answer or live session; a directory heartbeat alone says **Seen recently**.
   Lists, the sidebar tree, and the PC failure page use **Off** for the same finding. A held, unpaired PC says **New PC**
   before a successful check can label it On; Add is not offered while held. Pairing and route details are separate.
-  My PCs distinguishes PCs with the same name by their short relay IDs.
+  A PC away for a reason other than being off (unreachable, refused, or unresponsive) has a failed dot,
+  not the muted off dot; the quiet relay row keeps the actionable reason in its tooltip and accessible status.
+  A resting session or one disconnected by its owner says **Disconnected**, not Off. My PCs distinguishes
+  same-named PCs by their short relay IDs only when the IDs are known and different.
 - Each visible PC after the first, and the folded **n PCs off** row, opens with a `--border` hairline that takes
   no space of its own, so a PC's row reads as the head of its workspaces: a folded PC still meets the next with no
   gap, and an open PC's workspaces end with a `--space-2` gap (issue 2617, #5345).

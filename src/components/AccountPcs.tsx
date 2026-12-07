@@ -225,12 +225,14 @@ export function AccountPcList({ pcs, onJoin, status }: { readonly pcs: readonly 
       {pcs.map((pc) => {
         const probe = status?.get(pc.server_id);
         const row = pcRow({ pc, probe });
+        // Without a check this is the pairing mark, not evidence of a successful probe.
+        const dot = row.dot ?? (probe === undefined ? (pc.paired ? "ready" : "needs-you") : undefined);
         const body = (
           <span className="account-pc-text">
             <span className="relay-shell-pc-name">{pc.name}<NameTail tail={tails.get(pc.server_id)} /></span>
             {probe && row.word !== "update" && row.word !== "held"
               ? <PcStatusLine row={row} lastSeenAt={pc.last_seen_at} />
-              : <span className="account-pc-state">{row.dot && <StatusDot state={row.dot} size="inline" />}{accountPcStateText(pc, t, row)}</span>}
+              : <span className="account-pc-state">{dot && <StatusDot state={dot} size="inline" />}{accountPcStateText(pc, t, row)}</span>}
           </span>
         );
         return (

@@ -13,6 +13,7 @@ export const RELAY_JA: Record<string, string> = {
   "Checked {when}.": "確認: {when}。",
   "This device could not reach the relay. Check this device's network.": "このデバイスからリレーに接続できませんでした。このデバイスのネットワークを確認してください。",
   "New PC": "新しいPC",
+  "Disconnected": "切断済み",
   "On|pc state": "オン",
   "Seen recently|pc state": "最近接続あり",
   "Update needed|pc state": "更新が必要",

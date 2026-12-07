@@ -255,8 +255,9 @@ export function DirectoryPcRow({ pc, now, tail, prompt, onRemove }: { pc: Direct
   const t = useT();
   const offline = accountSilentSince(pc.last_seen_at ?? pc.added_at, now);
   const row = pcRow({ pc: { ...pc, offline, listed: true } });
+  const dot = row.dot ?? (row.word === "seen" ? "ready" : undefined);
   return <li className={prompt ? "account-manage-row account-manage-row-prompt" : "account-manage-row"} data-pc-id={pc.server_id}>
-    {row.dot && <StatusDot state={row.dot} />}
+    {dot && <StatusDot state={dot} />}
     <span className="visually-hidden">{pcWordText(row.word, t)}</span>
     <span className="account-manage-name account-manage-pc"><span>{pc.label}</span><NameTail tail={tail} /></span>
     {offline && onRemove && <button type="button" className="btn account-head-btn" data-action="remove-pc" onClick={onRemove}>{t("Remove")}</button>}

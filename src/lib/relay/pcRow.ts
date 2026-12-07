@@ -26,9 +26,11 @@ interface DisplayFacts {
 
 type GateFacts = DisplayFacts & { readonly pc: MyPc; readonly here: PcOpenHere };
 type DisplayOnly = DisplayFacts & { readonly here?: never };
-export type PcRowWord = "on" | "off" | "seen" | "checking" | "unknown" | "update" | "removed" | "connecting" | "reconnecting" | "failed" | "held";
+export type PcRowWord = "on" | "off" | "seen" | "checking" | "unknown" | "update" | "removed" | "connecting" | "reconnecting" | "failed" | "held" | "disconnected";
 
 export interface PcRow extends PcReachability {
+  /** The open failure still relevant to this row, not one superseded by a definitive off check. */
+  readonly failure: RelayFailure | undefined;
   readonly actions: { readonly add: boolean; readonly recheck: boolean };
   readonly word: PcRowWord;
   /** For the offline fold and candidate list: an update or removal label never changes the reach finding. */
@@ -42,7 +44,7 @@ export interface PcRow extends PcReachability {
 }
 
 const DOT: Readonly<Record<PcRowWord, PcRow["dot"]>> = {
-  held: "needs-you", connecting: "checking", reconnecting: "checking", failed: "failed",
+  disconnected: "offline", held: "needs-you", connecting: "checking", reconnecting: "checking", failed: "failed",
   on: "ready", off: "offline", checking: "checking", update: "needs-you", seen: undefined, unknown: undefined, removed: undefined,
 };
 
@@ -51,20 +53,20 @@ export function pcRowRank(pc: AccountFacts): number {
   return pc.outdated ? 1 : pc.offline ? 3 : pc.paired ? 0 : 2;
 }
 
-function rowWord(facts: DisplayFacts, reach: PcReachability["reach"], firstCheck: boolean): PcRowWord {
+function rowWord(facts: DisplayFacts, reach: PcReachability["reach"], firstCheck: boolean, failure: RelayFailure | undefined): PcRowWord {
   // Removed > update > held > failure > session > check/directory. None of these words grants admission.
   if (facts.removed) return "removed";
-  if (facts.savedOutdated || (!facts.openReason && facts.failure === "needs-update") || facts.session?.update || facts.accountCheck?.state === "outdated") return "update";
+  if (facts.savedOutdated || failure === "needs-update" || facts.session?.update || facts.accountCheck?.state === "outdated") return "update";
   // `pc.outdated` is this device's own record of a version it saw too old (shell.tsx), not the directory's word: it
   // gives way only to a newer observation on the pairing itself (`savedOutdated` false) that the check confirms
   if (facts.pc?.outdated && (facts.savedOutdated === undefined || reach.kind === "unknown" || (reach.kind === "off" && reach.reason === "account"))) return "update";
   if (!facts.pc?.paired && (facts.openReason === "new_pc" || (facts.pc && isNewAccountPc(facts.pc)))) return "held";
-  if (!facts.openReason && facts.failure) return facts.failure === "pc-offline" ? "off" : "failed";
+  if (failure) return failure === "pc-offline" ? "off" : "failed";
   if (facts.session) {
     if (facts.session.away) return facts.session.away === "off" ? "off" : "failed";
     switch (facts.session.state) {
       case "connected": return "on";
-      case "disconnected": return "off";
+      case "disconnected": return facts.session.resting || facts.session.disabled ? "disconnected" : "off";
       case "error": return "failed";
       case "connecting": case "reconnecting": return facts.session.state;
     }
@@ -82,6 +84,7 @@ function rowWord(facts: DisplayFacts, reach: PcReachability["reach"], firstCheck
     case "on": return "on";
     case "off": return "off";
     case "unknown":
+      if (reach.reason !== "unchecked") return "failed";
       if (!facts.unread && facts.pc?.listed && facts.pc.last_seen_at != null) return "seen";
       return firstCheck ? "checking" : "unknown";
     default: return reach satisfies never;
@@ -95,13 +98,16 @@ export function pcRow(facts: GateFacts | DisplayOnly): PcRow | (PcRow & { readon
   const status = pcReachability({ probe: facts.probe, accountOff: !facts.unread && facts.pc?.offline === true });
   const found = facts.probe?.kind === "checking" ? facts.probe.previous : facts.probe;
   const firstCheck = status.checking && status.reach.kind === "unknown" && status.reach.reason === "unchecked";
-  const word = rowWord(facts, status.reach, firstCheck);
+  // A check that reached the relay and found no PC supersedes a kept open failure; an account hint alone does not.
+  const failure = facts.openReason !== undefined || (status.reach.kind === "off" && status.reach.reason === "pc") ? undefined : facts.failure;
+  const word = rowWord(facts, status.reach, firstCheck, failure);
   const row: PcRow = {
+    failure,
     actions: {
       add: facts.canAdd === true && word === "on",
-      recheck: facts.canRecheck === true && (!facts.session || facts.session.away !== null) && (word === "off" || word === "failed" || word === "unknown"),
+      recheck: facts.canRecheck === true && (!facts.session || facts.session.away !== null) && (word === "off" || word === "failed" || word === "unknown" || (word === "update" && failure === "needs-update")),
     },
-    ...status, off: status.reach.kind === "off", firstCheck, word, dot: DOT[word] ?? (word === "unknown" && facts.pc?.paired !== undefined ? (facts.pc.paired ? "ready" : "needs-you") : undefined), check: found ?? facts.probe,
+    ...status, off: status.reach.kind === "off", firstCheck, word, dot: DOT[word], check: found ?? facts.probe,
     answer: found?.kind === "answered" ? found : undefined,
     checkedAt: found?.kind === "offline" ? found.at : undefined,
   };

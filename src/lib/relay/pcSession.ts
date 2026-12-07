@@ -1,4 +1,5 @@
 import type { Machine } from "../../../shared/machines.ts";
+import { otherPcServer } from "./otherPcs.ts";
 import { sshFailure } from "../userError.ts";
 
 type SessionMachine = Pick<Machine, "state"> & Partial<Pick<Machine, "kind" | "enabled" | "error" | "action_required" | "updating" | "herdr_profile_id">>;
@@ -30,6 +31,17 @@ export function machineAway(machine: SessionMachine): MachineAway | null {
   return reason === "refused" || reason === "timeout" || reason === "unreachable" ? "unreachable" : null;
 }
 
-export function pcSession(machine: SessionMachine) {
-  return { state: machine.state, away: machineAway(machine), update: machine.action_required === "update_bridge" };
+export function machineOnline(machine: Pick<Machine, "state">): boolean {
+  return machine.state === "connected";
+}
+
+/** No active session to supply panes or accept a pane-menu operation. */
+export function machineSessionEnded(machine: Pick<Machine, "state">): boolean {
+  return machine.state === "disconnected" || machine.state === "error";
+}
+
+export function pcSession(machine: SessionMachine & Pick<Machine, "id">) {
+  // An intentionally closed session has no observation about whether the PC itself is off.
+  const resting = machine.state === "disconnected" && otherPcServer(machine.id) !== null;
+  return { resting, disabled: machine.enabled === false, errorState: machine.state === "error", state: machine.state, away: machineAway(machine), update: machine.action_required === "update_bridge" };
 }

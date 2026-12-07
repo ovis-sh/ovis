@@ -40,6 +40,34 @@ export const other = (job: {state: string}) => job.state;`);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }, 30_000);
 
+const stateWordFixtures: [string, string, string][] = [
+  ["session adapter", "const word = pcSession(m).state;", "pcSession(m).state"],
+  ["machine-state table", "type Words = Record<State, string>;", "State"],
+  ["const-key lookup", 'const k = "state"; const word = m[k];', "m[k]"],
+  ["generic getter", 'const word = get(m, "state");', 'get(m, "state")'],
+  ["translated comparison", 'const word = m.state === "connected" ? t("Online") : t("Offline");', "m.state"],
+  ["indirect comparison", 'const up = m.state === "connected"; const word = up ? "Online" : "Offline";', "m.state"],
+  ["rendered comparison", 'const badge = m.state === "connected" ? <b>On</b> : <i>Off</i>;', "m.state"],
+];
+it.each(stateWordFixtures)("rejects a %s wording fixture even in a behaviour reader", (_, body, read) => {
+  const dir = mkdtempSync(join(repo, ".pc-rule-"));
+  const file = "src/components/MachineSidebar.tsx";
+  const parent = join(dir, "src/components");
+  try {
+    mkdirSync(parent, { recursive: true });
+    const from = (name: string) => relative(parent, join(repo, name)).replaceAll("\\", "/");
+    const preamble = [
+      `import type { Machine, MachineState as State } from "${from("shared/machines.ts")}";`,
+      `import { machineOnline, pcSession } from "${from("src/lib/relay/pcSession.ts")}";`,
+      "declare const m: Machine, t: (s: string) => string;",
+      "const get = <T, K extends keyof T>(obj: T, k: K) => obj[k];",
+      "const enabled = machineOnline(m);",
+    ];
+    writeFileSync(join(dir, file), [...preamble, body].join("\n"));
+    expect(pcRowOffenders([file], dir)).toEqual([`${file}:${preamble.length + 1}: ${read}`]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}, 30_000);
+
 describe("imports", () => {
   it("name relative modules with their extension and never use the @shared alias, nor a root path in browser code", () => {
     const offenders = SOURCES.flatMap((file) => specifiers(file)

@@ -49,7 +49,7 @@ import { machineOrderDropped, machineOrderMoved, setMachineOrder, useMachineOrde
 import { ExternalLink } from "../lib/externalLink.ts";
 import { MachineOffLine, retryDeadline, useRecheck } from "./MachineOffLine.tsx";
 import { ProgressLine } from "./ProgressBar.tsx";
-import { machineAway, pcSession } from "../lib/relay/pcSession.ts";
+import { machineAway, machineOnline, machineSessionEnded, pcSession } from "../lib/relay/pcSession.ts";
 import { pcRow } from "../lib/relay/pcRow.ts";
 import { carrierLostWords, pcWordText, machineStateText } from "./relayPcState.tsx";
 import { useUnreached } from "../lib/headerConnection.ts";
@@ -371,7 +371,7 @@ export function MachineSidebar(props: Props) {
   // so it also works while the inbox is shown): none while nothing on a connected PC is open, or the device only watches
   const openMachine = props.machines.find((machine) => machine.id === props.selectedMachineId);
   const openPane = (openMachine?.snapshot?.panes ?? []).find((pane) => pane.pane_id === props.selectedPaneId);
-  const newAgentBlocked = props.watching === true || openPane === undefined || openMachine?.state !== "connected" || openMachine.view_only === true;
+  const newAgentBlocked = props.watching === true || openPane === undefined || openMachine === undefined || !machineOnline(openMachine) || openMachine.view_only === true;
   // Agents alone keeps nothing when no agent matched, even if a workspace with no agent did (the open one stays shown)
   const keptNothing = agentsOnly ? props.machines.every((machine) => sidebarAgents(machine.snapshot).every((entry) => machineFilter(filter, machine.id)?.matchedPanes.has(entry.pane.pane_id) !== true)) : filter.matches === 0;
   const noMatchWords = useAnnouncedText(filter.active && keptNothing && props.machines.length > 0 ? `${t(agentsOnly ? (unanswered ? "No agents match on the PCs that answered" : "No agents match") : unanswered ? "No workspaces or agents match on the PCs that answered" : "No workspaces or agents match")}\n${t("Try other words, or clear the filter.")}` : null);
@@ -539,15 +539,15 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
   const [name, setName] = useState(machine.name);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const online = machine.state === "connected";
+  const online = machineOnline(machine);
+  const session = pcSession(machine);
   // another PC the hosted app opens on its own session (relay/otherPcs.ts): folded, it has none, and that is no fault
   const otherPc = otherPcServer(machine.id) !== null;
-  const resting = otherPc && machine.state === "disconnected";
+  const resting = session.resting;
   const noticed = Boolean(machine.action_required || machine.updating);
-  const session = pcSession(machine);
   const row = pcRow({ session, canRecheck: !props.watching && machine.kind !== "relay" });
   const words = pcWordText(row.word, t);
-  const stateWord = useAnnouncedText(noticed && row.word !== "update" ? null : words);
+  const stateWord = useAnnouncedText(noticed ? null : words);
   const ssh = !noticed && machine.kind === "ssh" && machine.error !== null ? sshFailure(machine.error) : null;
   const sshWords = ssh === null ? null : (() => {
     const where = ssh.host === null ? machine.name : ssh.port === null ? ssh.host : `${ssh.host}:${ssh.port}`;
@@ -595,6 +595,7 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
   // a PC of the relay (one of the account's) says where it is by the dot beside its name alone, its words a tooltip:
   // the server keeps trying it, so there is nothing to read or press under it
   const quiet = machine.kind === "relay" && !noticed;
+  const quietWords = awayReason ? `${words} · ${awayReason}` : words;
   const closeMenu = useCallback(() => setMenu(null), []);
   const endRename = (save: boolean) => {
     setRenaming(false);
@@ -683,7 +684,7 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
     data-drop={arrange?.drop} onDragOver={arrange?.onDragOver} onDragLeave={arrange?.onDragLeave} onDrop={arrange?.onDrop}>
     {!headerless && <MachineHeader machine={machine} folded={folded} onToggle={toggle} compact={compact || machine.own_window_drives === true} current={current} name={renameField} tail={tail} titleRef={titleButton}
       // connected with its roster read every few seconds (relay/otherPcs.ts polling): a ring, not the live stream's nothing
-      dot={online && machine.polling ? { state: "polling", title: t("{state} · updated every {seconds} s", { state: words, seconds: ROSTER_POLL_MS / 1000 }) } : online || resting || lostWords !== null ? null : { state: machineDotState(row, machine.action_required === "setup" || asksWhatToConnect(machine)), title: quiet ? words : stateWords }}
+      dot={online && machine.polling ? { state: "polling", title: t("{state} · updated every {seconds} s", { state: words, seconds: ROSTER_POLL_MS / 1000 }) } : online || resting || lostWords !== null ? null : { state: machineDotState(row, machine.action_required === "setup" || asksWhatToConnect(machine)), title: quiet ? quietWords : stateWords }}
       actions={lostWords !== null ? <button type="button" className="sidebar-row-action machine-lost" aria-label={lostWords.word} title={lostWords.word} aria-haspopup={sheet ? "dialog" : "menu"} aria-expanded={lostMenu !== null} onClick={(event) => setLostMenu(lostMenu === null ? event.currentTarget : null)}><span className="machine-dot is-error" aria-hidden="true" /></button> : null}
       menu={{ handlers: pressMenu, open: menu !== null, sheet, onOpen: (anchor) => setMenu({ anchor, point: undefined }) }}
       arrange={arrange === null ? undefined : { onDragStart: arrange.onDragStart, onDragEnd: arrange.onDragEnd, onMove: movePc }}
@@ -691,8 +692,8 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
     {noticed && <MachineActionNotice machine={machine} onSetup={props.onSetup} />}
     {lostWords !== null ? <p className="machine-state visually-hidden" role="status">{lostWords.word}</p>
     : away !== null && !quiet ? <MachineOffLine word={words} reason={awayReason} title={awayReason ?? machineErrorText(machine.error!, t)} retryAt={retryDeadline(machine, Date.now())} checking={recheck.checking} failure={recheck.failure} onCheck={row.actions.recheck ? recheck.check : undefined} returnFocus={() => titleButton.current} />
-    : quiet ? <p className="machine-state visually-hidden" role="status">{words}</p>
-    : <p className={`machine-state is-${session.state}${online || stateWord === null ? " visually-hidden" : ""}`} role={machine.state === "error" ? "alert" : "status"} title={noticed || machine.error === null ? undefined : machineErrorText(machine.error, t)}>
+    : quiet ? <p className="machine-state visually-hidden" role="status">{quietWords}</p>
+    : <p className={`machine-state is-${row.word === "failed" ? "error" : row.word}${online || stateWord === null ? " visually-hidden" : ""}`} role={session.errorState ? "alert" : "status"} title={noticed || machine.error === null ? undefined : machineErrorText(machine.error, t)}>
       <span className="machine-state-word">{stateWord}</span>
       {!noticed && machine.error && <span className="machine-state-detail">{sshWords ?? machineErrorText(machine.error, t)}</span>}
       {sshWords !== null && <code className="machine-state-raw">{machine.error}</code>}
@@ -712,7 +713,7 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
     {confirmRemove && <ConfirmDialog title={t("Remove PC {name}?", { name: tailedName(machine.name, tail) })} body={t(pairedPc(machine) ? "Removes this PC here. To end its access too, revoke it under Settings → PCs & devices on that PC." : "Removes this registration. Remote sessions keep running.")} confirmLabel={t("Remove PC")}
       onConfirm={async () => { await mutate("DELETE", undefined, true); setConfirmRemove(false); }} onClose={() => setConfirmRemove(false)} />}
     {error && <p className="machine-error" role="alert">{error}</p>}
-    {!quiet && !folded && !online && !machine.snapshot && (machine.state === "disconnected" || machine.state === "error") && <p className="tree-state machine-empty" role="status">{t("No saved sessions")}</p>}
+    {!quiet && !folded && !online && !machine.snapshot && machineSessionEnded(machine) && <p className="tree-state machine-empty" role="status">{t("No saved sessions")}</p>}
     {(!folded || filtered !== null) && (machine.snapshot !== null || online) && <div className={online ? "" : "machine-offline"} inert={!online} hidden={folded}>
       <MachineContext.Provider value={machine.id}><AppLayoutContext.Provider value={props.appLayout?.(machine.id) ?? FULL_LAYOUT}><Sidebar snapshot={machine.snapshot} online={online} selectedPaneId={props.selectedMachineId === machine.id ? props.selectedPaneId : null} actions={actions} watching={props.watching} agentOwnItems={agentOwnItems} /></AppLayoutContext.Provider></MachineContext.Provider>
     </div>}

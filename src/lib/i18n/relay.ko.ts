@@ -13,6 +13,7 @@ export const RELAY_KO: Record<string, string> = {
   "Checked {when}.": "{when} 확인했습니다.",
   "This device could not reach the relay. Check this device's network.": "이 기기에서 릴레이에 연결하지 못했습니다. 이 기기의 네트워크를 확인하세요.",
   "New PC": "새 PC",
+  "Disconnected": "연결 끊김",
   "On|pc state": "켜짐",
   "Seen recently|pc state": "최근 접속",
   "Update needed|pc state": "업데이트 필요",

@@ -1,3 +1,4 @@
+import { machineOnline } from "../lib/relay/pcSession.ts";
 import { machineStateText } from "./relayPcState.tsx";
 import { useRef, useState } from "react";
 import { ArrowLeftRight, ChevronDown, Monitor, Plus } from "lucide-react";
@@ -43,7 +44,7 @@ export function HeaderPcSwitch({ name, className, machines, selectedMachineId, l
     label: machine.name,
     icon: Monitor,
     ...(machine.id === selectedMachineId ? { checked: true } : {}),
-    ...(machine.state === "connected" ? {} : { hint: machineStateText(machine, t) }),
+    ...(machineOnline(machine) ? {} : { hint: machineStateText(machine, t) }),
     run: () => { if (machine.id !== selectedMachineId) onPick(machine.id, lastViewedPane("pc", machine.id, machine.id) ?? null); },
   }));
   if (exit !== null) items.push({ ...(exit === "shell" ? { id: "add-pc", label: t("Add PC"), icon: Plus } : { id: "other-pcs", label: t("Other PCs"), icon: ArrowLeftRight }), divider: items.length > 0, run: () => void openAddPc(exit) });

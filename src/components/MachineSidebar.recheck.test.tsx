@@ -180,8 +180,8 @@ it("offers no Check again for a connected PC or an off PC of the relay, and to a
   expect(recheckButtons()).toHaveLength(0);
   expect(page.container.querySelectorAll('[class="machine-off"]')).toHaveLength(0);
   // the relay took the connection and nothing answered in time: it cannot be reached, and may be off, no more
-  expect(page.one('[class^="machine-dot"]').getAttribute("title")).toBe("Off");
-  expect(page.one('[class="machine-state visually-hidden"]').textContent).toBe("Off");
+  expect(page.one('[class^="machine-dot"]').getAttribute("title")).toBe("Off · The relay answered, but the PC did not.");
+  expect(page.one('[class="machine-state visually-hidden"]').textContent).toBe("Off · The relay answered, but the PC did not.");
   await page.render(null);
   await mount([local, sshPc({})], true);
   expect(recheckButtons()).toHaveLength(0);

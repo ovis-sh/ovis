@@ -1911,7 +1911,7 @@ describe("the hosted front page", () => {
         await mount({ ...props({ kind: "list", devices: [device(ids.mac, "hasang-uui-MacBookPro", AP)], account: { kind: "signed-out", error: null } }), scoped: false, onSignIn: none, onForgetSaved: none });
         // the Mac once, by the relay's name, with no address (it opens by the relay); a PC saved with no ID stays its own
         // row, whatever its name
-        expect(rowTexts()).toEqual([["relay", "hasang-uui-MacBookPro · bbbbRelay · Tailscale"], ["tailscale", "hasang-uui-MacBookProTailscaledesk.tail1e211e.ts.net"]]);
+        expect(rowTexts()).toEqual([["relay", "hasang-uui-MacBookProRelay · Tailscale"], ["tailscale", "hasang-uui-MacBookProTailscaledesk.tail1e211e.ts.net"]]);
         // its Tailscale page loaded last in the app, and still the row is the relay's page
         expect(openers()[0]!.localName).toBe("a");
         expect(openers()[0]!.getAttribute("href")).toBe(`/s/${ids.mac}/`);
