@@ -61,6 +61,8 @@ export interface AccountOtherPc {
   readonly server_id: string;
   readonly name: string;
   readonly relay: string;
+  /** its relay key, the one its id names (myPcs `join`): what the sidebar's own check of it uses */
+  readonly server_public_key: string;
   readonly open: boolean;
   readonly off: boolean;
 }
@@ -171,7 +173,7 @@ export class OtherPcs {
       // a read that ends after the list was disposed opens nothing again
       if (this.disposed) return;
       const rows = account.rows();
-      // a newer read of the account is the newer look an account PC that failed to open gets (it has no check of its own)
+      // a newer read of the account is a newer look an account PC that failed to open gets, as a newer check that answered is
       let retried = false;
       if (retry) for (const row of rows) retried = this.failed.delete(row.server_id) || retried;
       if (retried) this.reconcile();
@@ -530,7 +532,7 @@ class LostSocket extends EventTarget {
 }
 
 function sameAccountPc(a: AccountOtherPc, b: AccountOtherPc): boolean {
-  return a.server_id === b.server_id && a.name === b.name && a.relay === b.relay && a.open === b.open && a.off === b.off;
+  return a.server_id === b.server_id && a.name === b.name && a.relay === b.relay && a.server_public_key === b.server_public_key && a.open === b.open && a.off === b.off;
 }
 
 function sameRow(a: Machine, b: Machine): boolean {
