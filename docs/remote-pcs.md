@@ -108,8 +108,8 @@ the same backoff as an SSH PC's and signs in with the saved key; nothing typed i
 
 The connection takes the best route it can, as the phone apps do ([Direct on the same
 network](relay.md#direct-on-the-same-network)): that PC's direct carriers first (addresses on its own
-network before Tailscale ones), then the relay. That PC names direct carriers only while its owner has
-turned its **Direct connection** on (off by default); with none named, the relay carries it. The carriers come from that PC inside the encrypted
+network before Tailscale ones), then the relay. That PC names direct carriers while its **Direct
+connection** is on (on by default); with none named, the relay carries it. The carriers come from that PC inside the encrypted
 channel on each sign-in (this server always offers `direct-tailnet`, so a Tailscale address is named
 too) and are kept with the key, so they follow it to another network. This server dials only those on
 a private network or Tailscale's, on the direct listener's port 7319: never link-local or another port,
@@ -146,7 +146,8 @@ that PC, once.
 
 Another PC whose Ovis answers at an https address (`tailscale serve`, a reverse proxy) can be added
 by that address, with no SSH and no relay. On that PC, start a pairing (**Settings → PCs & devices →
-Add a connection**) and type the six-digit code it shows here with its address. This PC's server sends that PC
+Add a connection**, under the **Ovis relay** tab — or **SSH** when the relay tab is not offered) and
+type the six-digit code it shows here with its address. This PC's server sends that PC
 only the code and the label `Ovis on <this PC's name>` (`POST /api/devices/pair`), and keeps the
 device token it answers in `<stateDir>/address-pcs/<pc id>.json` (mode `0600`), never in a PC list, a
 log or an answer. That PC lists it under Devices as one more paired device that **drives** it. The
@@ -389,7 +390,7 @@ starts an incompatible bridge during an update, setup reports a **Bridge connect
 instead of offering an automatic update loop. Update or disconnect the other app before retrying.
 The update path never takes over a terminal or stops herdr sessions.
 
-PC registrations and last snapshots persist in `<stateDir>/machines.json`; `OVIS_STATE_DIR` chooses the state directory. A disconnected PC retains its last roster with controls disabled. Retries back off from 1 second to 60 seconds. Other PCs keep working. Reconnection never changes a non-empty selection or sends held input. Composer drafts, held messages, terminal drafts, lenses, recent panes and notification identities include both machine and pane. Held messages have an explicit **Send now** action.
+PC registrations and last snapshots persist in `<stateDir>/machines.json`; `OVIS_STATE_DIR` chooses the state directory. A disconnected PC retains its last roster with controls disabled. Retries back off from 1 second to 60 seconds; while one waits, `GET /api/machines` gives the time left as the PC's `retry_in_ms` (as of that read, so no clock has to match), and the PC's row in the sidebar counts it down beside **Check again**. Other PCs keep working. Reconnection never changes a non-empty selection or sends held input. Composer drafts, held messages, terminal drafts, lenses, recent panes and notification identities include both machine and pane. Held messages have an explicit **Send now** action.
 
 `machines.json` and `herdr-profile-state.json` are replaced durably (a private temporary file,
 flushed, then renamed), and only when what they hold changed. If a crash still leaves one that is
@@ -476,7 +477,7 @@ The connection server first honors an explicit `OVIS_BUNDLE_MANIFEST`, then auto
 
 `.github/workflows/remote-bundles.yml` builds and smoke-tests Linux/macOS × x64/arm64 and Windows x64 (assembled on Linux, started on a Windows runner against herdr's own installer), plus a real SSH password-authentication job on Linux. A pull request builds and smoke-tests Linux x64 and Windows x64 there; `remote-bundles-platforms.yml` adds Linux arm64 and both macOS architectures when the pull request changes what differs between platforms (the bundle and PTY host builds, the lockfile, the integrations' installers, the server's PTY and macOS code). `scripts/windows-host-qa.ts` runs the whole Add PC flow against a real Windows PC (`WINDOWS_QA_HOST`, `WINDOWS_QA_PASSWORD`). Dispatching the workflow produces artifacts; pushing a `remote-vN` tag, where N is `REMOTE_BUNDLE_VERSION` in `shared/machines.ts`, publishes all five archives and the combined `manifest.json` after the checks pass. Raising `REMOTE_BUNDLE_VERSION` makes every connected PC's bridge incompatible until it is updated (**Update bridge…**), so publish the `remote-vN` release before the app release that carries the new number. Locally built bundles and manifests under `remote-bundles/` must be rebuilt too, since an older manifest there fails closed.
 
-The default manifest is `https://github.com/devswha/ovis/releases/download/remote-v<REMOTE_BUNDLE_VERSION>/manifest.json`, with the version from `shared/machines.ts`. Version and SHA-256 checks run on the connection server and SHA-256 is checked again on the remote PC before extraction. Each runtime contains its own version metadata: `bundle.json` and the bridge descriptor's `bundle_version` carry the bundle number, and the bridge's `/api/health` reports the app version compiled into its server. A malformed/incompatible manifest stops installation before a running bridge is stopped.
+The default manifest is `https://github.com/ovis-sh/ovis/releases/download/remote-v<REMOTE_BUNDLE_VERSION>/manifest.json`, with the version from `shared/machines.ts`. Version and SHA-256 checks run on the connection server and SHA-256 is checked again on the remote PC before extraction. Each runtime contains its own version metadata: `bundle.json` and the bridge descriptor's `bundle_version` carry the bundle number, and the bridge's `/api/health` reports the app version compiled into its server. A malformed/incompatible manifest stops installation before a running bridge is stopped.
 
 ## Verification
 

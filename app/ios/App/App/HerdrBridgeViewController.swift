@@ -861,6 +861,7 @@ class HerdrBridgeViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(OvisAuthPlugin())
         bridge?.registerPluginInstance(OvisClipboardPlugin())
         bridge?.registerPluginInstance(OvisDirectPlugin())
+        bridge?.registerPluginInstance(OvisLayoutPlugin())
         if OvisSsh.supported { bridge?.registerPluginInstance(OvisSshPlugin()) }
         // on the web view's own content controller (Capacitor puts its own in the configuration it is given), before
         // the first page loads

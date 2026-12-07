@@ -4,6 +4,7 @@ import * as fsPromises from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, win32 } from "node:path";
 import { AmbiguousClaudeStore, claudeAttachArgs, claudeAttachedJob, claudeAttachSession, claudeForegroundSession, claudeJobSession, claudeProcessSession, claudeRestoredPaste, claudeSessionTempDir, claudeStoreKey, claudeStoreOf, claudeProjectDir, claudeTranscriptFile, claudeRecordOnlyIn, configDirInPsLine, darwinProcess, forgetClaudeSessions, herdrLaunchSource, hintedClaudeConfigDir, isClaudeProcess, paneClaudeSource, processClaudeConfigDir, processClaudeSource, processLaunchSource, procArgsEnvironment, windowsShellClaude } from "./claude-store.ts";
+import * as claudeStore from "./claude-store.ts";
 import { procStartTime } from "./darwin-process.ts";
 import type { ProcessRow } from "./windows-processes.ts";
 
@@ -526,6 +527,25 @@ describe("claudeProjectDir", () => {
   });
 });
 
+describe("claudeProjectDirName", () => {
+  const CONFIG = "CLAUDE_CONFIG_DIR=/home/u/.claude";
+  it("takes the name Claude Code 2.1.336 takes: 1 to 64 of A-Z, a-z, 0-9, _ and -, no Windows device name", () => {
+    for (const name of ["my-project", "a", "A_b-9", "x".repeat(64), "console", "com", "lpt"]) {
+      expect(claudeStore.claudeProjectDirName([CONFIG, `CLAUDE_CODE_PROJECT_DIR_NAME=${name}`])).toBe(name);
+    }
+    for (const name of ["", "../x", "a b", "a/b", "a.b", " board", "board ", "x".repeat(65), "con", "PRN", "aux", "Nul", "com1", "LPT1", "lpt9", "문서"]) {
+      expect(claudeStore.claudeProjectDirName([CONFIG, `CLAUDE_CODE_PROJECT_DIR_NAME=${name}`])).toBeNull();
+    }
+  });
+
+  it("takes none without a CLAUDE_CONFIG_DIR of the process's own, or without the variable", () => {
+    expect(claudeStore.claudeProjectDirName(["CLAUDE_CODE_PROJECT_DIR_NAME=my-project"])).toBeNull();
+    expect(claudeStore.claudeProjectDirName(["CLAUDE_CONFIG_DIR=", "CLAUDE_CODE_PROJECT_DIR_NAME=my-project"])).toBeNull();
+    expect(claudeStore.claudeProjectDirName([CONFIG])).toBeNull();
+    expect(claudeStore.claudeProjectDirName([CONFIG, "NOTE=CLAUDE_CODE_PROJECT_DIR_NAME=my-project"])).toBeNull();
+  });
+});
+
 describe("claudeTranscriptFile", () => {
   const roots: string[] = [];
   afterEach(() => { forgetClaudeSessions(); for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -894,6 +914,20 @@ describe("claudeTranscriptFile", () => {
       expect(await claudeTranscriptFile(dir, CHILD, ["/w/project"], STORE(dir), OWN)).toBe(join(folder, `${CHILD}.jsonl`));
     });
 
+    it("reads the pane's own Claude from the folder CLAUDE_CODE_PROJECT_DIR_NAME named (regression: fails on main)", async () => {
+      const { home: dir, projects } = home();
+      const own = written(join(projects, "my-project"), OWN, "cli");
+      expect(await claudeTranscriptFile(dir, CHILD, ["/w/project"], STORE(dir), OWN, undefined, "my-project")).toBe(own);
+      // without the name the folder is another project's: never looked in
+      expect(await claudeTranscriptFile(dir, CHILD, ["/w/project"], STORE(dir), OWN)).toBeNull();
+    });
+
+    it("finds a reported session in a named folder by looking in every project, as before (control)", async () => {
+      const { home: dir, projects } = home();
+      const reported = written(join(projects, "my-project"), CHILD, "cli");
+      expect(await claudeTranscriptFile(dir, CHILD, ["/w/project"], STORE(dir))).toBe(reported);
+    });
+
     it("never takes the live session from another project", async () => {
       const { home: dir, projects } = home();
       written(join(projects, claudeProjectDir("/w/other")), OWN, "cli");
@@ -1115,6 +1149,18 @@ describe("a Claude process's store source", () => {
       if (saved === undefined) delete process.env["CLAUDE_CONFIG_DIR"];
       else process.env["CLAUDE_CONFIG_DIR"] = saved;
     }
+  });
+
+  it.skipIf(!NATIVE)("reads the project folder CLAUDE_CODE_PROJECT_DIR_NAME names beside an exported store", async () => {
+    const store = tempDir();
+    expect(await processClaudeSource(await standIn({ CLAUDE_CONFIG_DIR: store, CLAUDE_CODE_PROJECT_DIR_NAME: "my-project" })))
+      .toEqual({ state: "override", dir: store, project: "my-project" });
+    for (const name of ["../x", "a b", "x".repeat(65), "con", "LPT1"]) {
+      expect(await processClaudeSource(await standIn({ CLAUDE_CONFIG_DIR: store, CLAUDE_CODE_PROJECT_DIR_NAME: name }))).toEqual({ state: "override", dir: store });
+    }
+    // Claude Code reads the name only with a CLAUDE_CONFIG_DIR of its own
+    expect(await processClaudeSource(await standIn({ CLAUDE_CODE_PROJECT_DIR_NAME: "my-project" }))).toEqual({ state: "absent" });
+    expect(await processClaudeSource(await standIn({ CLAUDE_CONFIG_DIR: "", CLAUDE_CODE_PROJECT_DIR_NAME: "my-project" }))).toEqual({ state: "override", dir: "" });
   });
 
   it.skipIf(!NATIVE)("reads an exported store, an empty export and none exported as three sources", async () => {
@@ -1704,6 +1750,107 @@ describe.skipIf(process.platform !== "linux")("hintedClaudeConfigDir", () => {
       await expect(hintedClaudeConfigDir([{ pid: process.pid }], proc)).rejects.toBeInstanceOf(AmbiguousClaudeStore);
       expect(await hintedClaudeConfigDir([{ pid: gone.pid }], proc)).toBeNull();
     } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it("passes over a same-UID unreadable child of a hinted process, regardless of process order (#5103)", async () => {
+    const uid = process.getuid!();
+    const root = mkdtempSync(join(tmpdir(), "claude-hint-nondumpable-"));
+    const nono = Bun.spawn(["sleep", "60"], { stdin: "ignore" });
+    const environPath = join(root, "proc", String(nono.pid), "environ");
+    try {
+      const store = join(root, "store");
+      mkdirSync(store);
+      const proc = join(root, "proc");
+      const wrapper = 4_000_001;
+      const bwrap = 4_000_002;
+      for (const pid of [wrapper, bwrap]) {
+        mkdirSync(join(proc, String(pid)), { recursive: true });
+        writeFileSync(join(proc, String(pid), "environ"), `PATH=/usr/bin\0HERDR_AGENT=claude\0CLAUDE_CONFIG_DIR=${store}\0`);
+      }
+      mkdirSync(join(proc, String(nono.pid)), { recursive: true });
+      if (uid !== 0) {
+        // real EACCES, as PR_SET_DUMPABLE 0 produces on /proc/<pid>/environ
+        writeFileSync(environPath, "SECRET=1\0");
+        chmodSync(environPath, 0o000);
+      }
+      writeFileSync(join(proc, String(nono.pid), "status"), `Name:\tnono\nPid:\t${nono.pid}\nPPid:\t${bwrap}\nUid:\t${uid}\t${uid}\t${uid}\t${uid}\n`);
+
+      // parent before child and child before parent must both resolve the hinted store
+      expect(await hintedClaudeConfigDir([{ pid: wrapper }, { pid: bwrap }, { pid: nono.pid }], proc)).toBe(store);
+      expect(await hintedClaudeConfigDir([{ pid: nono.pid }, { pid: bwrap }, { pid: wrapper }], proc)).toBe(store);
+      expect(await hintedClaudeConfigDir([{ pid: nono.pid }, { pid: bwrap }], proc)).toBe(store);
+
+      // a hinted wrapper without CLAUDE_CONFIG_DIR still resolves cleanly (absent override, not AmbiguousClaudeStore)
+      writeFileSync(join(proc, String(bwrap), "environ"), "PATH=/usr/bin\0HERDR_AGENT=claude\0");
+      expect(await hintedClaudeConfigDir([{ pid: nono.pid }, { pid: bwrap }], proc)).toBeNull();
+      expect(await claudeStore.hintedClaudeSource([{ pid: nono.pid }, { pid: bwrap }], { proc })).toEqual({
+        source: { state: "absent" }, legacy: null, home: undefined, pids: [bwrap],
+      });
+    } finally {
+      if (uid !== 0) try { chmodSync(environPath, 0o600); } catch {}
+      nono.kill();
+      await nono.exited;
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("still refuses an unreadable process whose UIDs do not all match or whose PPid is not a read hinted process (#5103)", async () => {
+    const uid = process.getuid!();
+    const otherUid = uid === 0 ? 1 : 0;
+    const root = mkdtempSync(join(tmpdir(), "claude-hint-refuse-"));
+    const nono = Bun.spawn(["sleep", "60"], { stdin: "ignore" });
+    const other = Bun.spawn(["sleep", "60"], { stdin: "ignore" });
+    try {
+      const store = join(root, "store");
+      mkdirSync(store);
+      const proc = join(root, "proc");
+      const hinted = 4_000_010;
+      const unhinted = 4_000_011;
+      mkdirSync(join(proc, String(hinted)), { recursive: true });
+      writeFileSync(join(proc, String(hinted), "environ"), `PATH=/usr/bin\0HERDR_AGENT=claude\0CLAUDE_CONFIG_DIR=${store}\0`);
+      mkdirSync(join(proc, String(unhinted)), { recursive: true });
+      writeFileSync(join(proc, String(unhinted), "environ"), "PATH=/usr/bin\0");
+
+      const statusPath = (pid: number) => join(proc, String(pid), "status");
+      mkdirSync(join(proc, String(nono.pid)), { recursive: true });
+      mkdirSync(join(proc, String(other.pid)), { recursive: true });
+
+      // different UID in all four fields or any single UID field (e.g. setuid)
+      for (const uids of [
+        [otherUid, otherUid, otherUid, otherUid],
+        [otherUid, uid, uid, uid],
+        [uid, otherUid, uid, uid],
+        [uid, uid, otherUid, uid],
+        [uid, uid, uid, otherUid],
+      ]) {
+        writeFileSync(statusPath(nono.pid), `Name:\tother\nPPid:\t${hinted}\nUid:\t${uids.join("\t")}\n`);
+        await expect(hintedClaudeConfigDir([{ pid: hinted }, { pid: nono.pid }], proc)).rejects.toBeInstanceOf(AmbiguousClaudeStore);
+      }
+
+      // malformed status (fewer than 4 UIDs, missing PPid)
+      writeFileSync(statusPath(nono.pid), `Name:\tbad\nPPid:\t${hinted}\nUid:\t${uid}\t${uid}\t${uid}\n`);
+      await expect(hintedClaudeConfigDir([{ pid: hinted }, { pid: nono.pid }], proc)).rejects.toBeInstanceOf(AmbiguousClaudeStore);
+      writeFileSync(statusPath(nono.pid), `Name:\tbad\nUid:\t${uid}\t${uid}\t${uid}\t${uid}\n`);
+      await expect(hintedClaudeConfigDir([{ pid: hinted }, { pid: nono.pid }], proc)).rejects.toBeInstanceOf(AmbiguousClaudeStore);
+
+      // same UID, but PPid is not a read hinted process (unrelated PID, or readable unhinted process)
+      for (const ppid of [1, unhinted]) {
+        writeFileSync(statusPath(nono.pid), `Name:\tchild\nPPid:\t${ppid}\nUid:\t${uid}\t${uid}\t${uid}\t${uid}\n`);
+        await expect(hintedClaudeConfigDir([{ pid: hinted }, { pid: unhinted }, { pid: nono.pid }], proc)).rejects.toBeInstanceOf(AmbiguousClaudeStore);
+      }
+
+      // valid same-UID child beside another unreadable process (including its own unreadable grandchild) still throws
+      writeFileSync(statusPath(nono.pid), `Name:\tnono\nPPid:\t${hinted}\nUid:\t${uid}\t${uid}\t${uid}\t${uid}\n`);
+      writeFileSync(statusPath(other.pid), `Name:\tgrandchild\nPPid:\t${nono.pid}\nUid:\t${uid}\t${uid}\t${uid}\t${uid}\n`);
+      await expect(hintedClaudeConfigDir([{ pid: hinted }, { pid: nono.pid }, { pid: other.pid }], proc)).rejects.toBeInstanceOf(AmbiguousClaudeStore);
+      writeFileSync(statusPath(other.pid), `Name:\tforeign\nPPid:\t${hinted}\nUid:\t${otherUid}\t${otherUid}\t${otherUid}\t${otherUid}\n`);
+      await expect(hintedClaudeConfigDir([{ pid: nono.pid }, { pid: other.pid }, { pid: hinted }], proc)).rejects.toBeInstanceOf(AmbiguousClaudeStore);
+    } finally {
+      nono.kill();
+      other.kill();
+      await Promise.all([nono.exited, other.exited]);
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 

@@ -46,9 +46,9 @@ function pc(tools: Record<string, string> = {}): { home: string; bin: string; en
   return { home, bin, env: { HOME: home, PATH: `${bin}:${SYSTEM}`, OVIS_RUNTIME: "", XDG_CONFIG_HOME: "", OVIS_HC_BIN: "", HC_SESSION: "", HC_SOCKET: "" } };
 }
 
-function sh(call: string, env: Record<string, string>): { code: number; out: string; ms: number } {
+function sh(call: string, env: Record<string, string>, timeout = 20_000): { code: number; out: string; ms: number } {
   const started = performance.now();
-  const run = Bun.spawnSync(["/bin/sh", "-c", `set -eu\n${CONSTANTS}\n${FUNCTIONS}\n${call}`], { env, stdout: "pipe", stderr: "pipe", timeout: 20_000 });
+  const run = Bun.spawnSync(["/bin/sh", "-c", `set -eu\n${CONSTANTS}\n${FUNCTIONS}\n${call}`], { env, stdout: "pipe", stderr: "pipe", timeout });
   return { code: run.exitCode ?? -1, out: run.stdout.toString() + run.stderr.toString(), ms: performance.now() - started };
 }
 
@@ -65,10 +65,20 @@ describe("find_core", () => {
   it("passes over an hc that is another program, and one that hangs, within its bound", () => {
     const other = pc({ hc: `echo "hc 3.2 window manager client" >&2; echo "herbstclient 0.9"` });
     expect(sh(`find_core || echo NONE`, other.env).out).toContain("NONE");
-    const hung = pc({ hc: "exec sleep 60" });
-    const result = sh(`find_core || echo NONE`, hung.env);
-    expect(result.out).toContain("NONE");
-    expect(result.ms).toBeLessThan(15_000);
+    const hung = pc({ hc: `echo $$ > "$(dirname "$0")/pid"; exec sleep 60` });
+    const trace = join(hung.home, "trace");
+    const result = sh(`exec 2>"${trace}"; set -x; find_core || echo NONE`, hung.env, 15_000);
+    // an overrun says where the shell stood and what became of the hung probe (a T in its stat: stopped, not killed)
+    const probe = () => {
+      if (!existsSync(join(hung.bin, "pid"))) return "the probe never started";
+      const pid = readFileSync(join(hung.bin, "pid"), "utf8").trim();
+      return `the probe ${pid}: ${Bun.spawnSync(["ps", "-o", "pid=,ppid=,stat=,command=", "-p", pid]).stdout.toString().trim() || "gone"}`;
+    };
+    const overrun = result.out.includes("NONE") && result.ms < 15_000 ? "" : [
+      `after ${Math.round(result.ms)} ms, the trace ends:`, ...readFileSync(trace, "utf8").trimEnd().split("\n").slice(-12), probe(),
+    ].join("\n");
+    expect(result.out, overrun).toContain("NONE");
+    expect(result.ms, overrun).toBeLessThan(15_000);
   }, 20_000);
 
   it("takes hc when there is no herdr-core", () => {
@@ -132,7 +142,7 @@ describe("pick_runtime", () => {
   });
 
   it("refuses herdr-core where the herdr plugin already runs Ovis, and says where its runtime is set", () => {
-    const plugin = `[ "$1 $2" = "plugin list" ] && echo "- devswha.ovis (Ovis) enabled [github:devswha/ovis@v0.4.22]"; exit 0`;
+    const plugin = `[ "$1 $2" = "plugin list" ] && echo "- devswha.ovis (Ovis) enabled [github:ovis-sh/ovis@v0.4.22]"; exit 0`;
     const result = pick({ ...pc({ "herdr-core": CORE, herdr: plugin }).env, OVIS_RUNTIME: "herdr-core" });
     expect(result.code).toBe(1);
     expect(result.out).toContain("already runs here as a herdr plugin");

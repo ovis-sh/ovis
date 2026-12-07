@@ -1,29 +1,58 @@
-import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, jest, spyOn } from "bun:test";
+import { readFileSync } from "node:fs";
 import { act, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 import * as clipboard from "../lib/clipboard.ts";
+import * as diff from "../lib/diff.ts";
 
 import type { ConversationPart, ConversationTurn } from "../../shared/protocol.ts";
 import { ChatRowMemoryContext, type ChatRowMemory } from "../lib/chatRowState.tsx";
 import { SettingsProvider } from "../lib/settings.ts";
+import { VISIBLE_ANIMATION_VAR } from "../lib/visibleAnimation.ts";
 import { imageMention } from "../lib/compose.ts";
-import { ImageViewerContext } from "./ChatWork.tsx";
+import { ImageViewerContext, PendingWorkHead } from "./ChatWork.tsx";
 import { OpenFileContext } from "../lib/filePaths.ts";
 import { Turn } from "./ChatTurn.tsx";
+
+describe("live elapsed time", () => {
+  it("counts in the pending work header without adding the ticks to its live announcement", async () => {
+    const page = openPage();
+    jest.useFakeTimers();
+    let now = 0;
+    const clock = spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      await page.render(createElement(SettingsProvider, { children: createElement(PendingWorkHead, { title: "Working…" }) }));
+      const status = page.one('[role="status"]');
+      now = 2000;
+      await act(async () => { jest.advanceTimersByTime(1000); });
+      const elapsed = status.querySelector(".work-block-elapsed");
+      expect(elapsed?.textContent).toBe("· 2s");
+      expect(elapsed?.getAttribute("aria-hidden")).toBe("true");
+      expect(status.querySelector(".work-block-title")?.textContent).toBe("Working…");
+      now = 3000;
+      await act(async () => { jest.advanceTimersByTime(1000); });
+      expect(elapsed?.textContent).toBe("· 3s");
+    } finally {
+      clock.mockRestore();
+      jest.useRealTimers();
+      await page.close();
+    }
+  });
+});
 
 const text = (value: string): ConversationPart => ({ kind: "text", text: value });
 const tool = (command: string): ConversationPart => ({ kind: "tool", name: "Bash", summary: command, input: JSON.stringify({ command }), output: "" });
 
 type Folds = { showThinking?: boolean; expandThinking?: boolean; foldWork?: boolean; requestDetails?: boolean };
 
-const render = (parts: ConversationPart[], state: { live: boolean; waiting?: boolean }, role: ConversationTurn["role"] = "assistant", folds: Folds = {}, memory?: ChatRowMemory): string => {
+const render = (parts: ConversationPart[], state: { live: boolean; waiting?: boolean; arrived?: boolean }, role: ConversationTurn["role"] = "assistant", folds: Folds = {}, memory?: ChatRowMemory): string => {
   const turn: ConversationTurn = { role, ts: "2026-01-01T12:00:00Z", end_ts: "2026-01-01T12:01:00Z", parts };
   const languages = Object.getOwnPropertyDescriptor(navigator, "languages");
   Object.defineProperty(navigator, "languages", { configurable: true, value: ["en"] });
   try {
     const chat = createElement(SettingsProvider, { children: createElement(Turn, {
-      paneId: "w1:p1", turn, rowKey: "turn:1", live: state.live, waiting: state.waiting ?? false, showThinking: false, ...folds,
+      paneId: "w1:p1", turn, rowKey: "turn:1", live: state.live, waiting: state.waiting ?? false, arrived: state.arrived ?? false, showThinking: false, ...folds,
     }) });
     return renderToStaticMarkup(memory === undefined ? chat : createElement(ChatRowMemoryContext.Provider, { value: memory, children: chat }));
   } finally {
@@ -32,7 +61,7 @@ const render = (parts: ConversationPart[], state: { live: boolean; waiting?: boo
   }
 };
 
-const titles = (html: string) => [...html.matchAll(/class="work-block-title">([^<]*)</g)].map((match) => match[1]);
+const titles = (html: string) => [...html.matchAll(/class="work-block-title-text">([^<]*)</g)].map((match) => match[1]);
 const expanded = (html: string) => [...html.matchAll(/class="work-block-head" aria-expanded="(true|false)"/g)].map((match) => match[1] === "true");
 const thoughtsOpen = (html: string) => [...html.matchAll(/class="work-row work-row-thinking"><button type="button" class="work-row-head" aria-expanded="(true|false)"/g)].map((match) => match[1] === "true");
 const reasoning: ConversationPart = { kind: "thinking", text: "Weighing it." };
@@ -63,6 +92,8 @@ describe("an agent turn's work blocks", () => {
     for (const parts of [[], [text("\n\n")]]) {
       const html = render(parts, { live: true });
       expect(html).toContain("work-block is-live is-pending");
+      expect(html).toContain('class="work-block-wool"');
+      expect(html).toContain('class="work-block-spark"');
       expect(titles(html)).toEqual(["Working…"]);
       expect(titles(render(parts, { live: false }))).toEqual([]);
     }
@@ -102,13 +133,13 @@ describe("an agent turn's work blocks", () => {
 describe("the folds Settings → Chat starts a turn with", () => {
   const commentary = (value: string): ConversationPart => ({ kind: "text", text: value, phase: "commentary" });
 
-  it("starts every work block folded with Collapse work on, the running one included, but one that needs you (#2228)", () => {
+  it("starts every work block folded with Collapse work on, including running and waiting ones", () => {
     const parts = [tool("ls"), tool("cat a")];
     const running = render(parts, { live: true }, "assistant", { foldWork: true });
     expect(titles(running)).toEqual(["Working…"]);
     expect(expanded(running)).toEqual([false]);
     expect(running).toContain("2 commands");
-    expect(expanded(render(parts, { live: true, waiting: true }, "assistant", { foldWork: true }))).toEqual([true]);
+    expect(expanded(render(parts, { live: true, waiting: true }, "assistant", { foldWork: true }))).toEqual([false]);
     expect(expanded(render([...parts, commentary("Still looking.")], { live: false }, "assistant", { foldWork: true }))).toEqual([false]);
     expect(expanded(render(parts, { live: true }))).toEqual([true]);
     expect(expanded(render([...parts, commentary("Still looking.")], { live: false }))).toEqual([true]);
@@ -285,6 +316,14 @@ describe("an agent turn's folded work, drawn again", () => {
     expect(thoughtOpened()).toEqual(["false"]);
   });
 
+  it("keeps the rows of a block that waits on the user under the off-screen pause", async () => {
+    const pending: ConversationPart = { kind: "tool", name: "Bash", summary: "bun test", input: JSON.stringify({ command: "bun test" }), output: "", state: "pending" };
+    await page.render(createElement(SettingsProvider, { children: createElement(Turn, {
+      paneId: "w1:p1", turn: { role: "assistant", ts: "2026-01-01T12:00:00Z", parts: [pending] }, rowKey: "turn:1", live: true, waiting: true, showThinking: false,
+    }) }));
+    expect(page.one(".work-row-spinner").closest<HTMLElement>(".work-block")!.style.getPropertyValue(VISIBLE_ANIMATION_VAR)).toBe("running");
+  });
+
   beforeEach(() => {
     page = openPage();
     resizeObserver = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
@@ -356,6 +395,30 @@ describe("an agent turn's folded work, drawn again", () => {
     expect(opened()).toEqual(["false"]);
     await remount([tool("ls"), commentary("One shelf."), answer("Checking it.")]);
     expect(opened()).toEqual(["false"]);
+  });
+
+  it("marks an answer as arriving once: the row the list draws again is not marked", async () => {
+    const arrived = () => createElement(ChatRowMemoryContext.Provider, { value: memory, children: createElement(SettingsProvider, { children: createElement(Turn, {
+      paneId: "w1:p1", turn: { role: "assistant", ts: "2026-01-01T12:00:00Z", parts: [text("Done.")] }, rowKey: "turn:1", live: false, waiting: false, arrived: true, showThinking: false,
+    }) }) });
+    await page.render(arrived());
+    expect(page.one(".chat-turn-agent").getAttribute("data-fresh")).toBe("true");
+    await page.render(null);
+    await page.render(arrived());
+    expect(page.one(".chat-turn-agent").getAttribute("data-fresh")).toBeNull();
+  });
+
+  it("keeps a streaming reply the list draws again still until more of it streams in", async () => {
+    const streaming = (words: string) => createElement(ChatRowMemoryContext.Provider, { value: memory, children: createElement(SettingsProvider, { children: createElement(Turn, {
+      paneId: "w1:p1", turn: { role: "assistant", ts: "2026-01-01T12:00:00Z", parts: [text(words)] }, rowKey: "turn:1", live: true, waiting: false, arrived: true, showThinking: false,
+    }) }) });
+    await page.render(streaming("First words."));
+    expect(page.one(".markdown").getAttribute("data-streaming")).toBe("true");
+    await page.render(null);
+    await page.render(streaming("First words.\n\nWritten while the reader was away."));
+    expect(page.one(".markdown").getAttribute("data-streaming")).toBeNull();
+    await page.render(streaming("First words.\n\nWritten while the reader was away.\n\nWritten now."));
+    expect(page.one(".markdown").getAttribute("data-streaming")).toBe("true");
   });
 });
 
@@ -462,5 +525,169 @@ describe("a user message's images", () => {
         expect(copied).toHaveBeenCalledWith(`open @${shot}`);
       } finally { copied.mockRestore(); }
     });
+  });
+});
+
+describe("work log disclosure", () => {
+  let page: Page;
+  let resizeObserver: PropertyDescriptor | undefined;
+  beforeEach(() => {
+    page = openPage();
+    resizeObserver = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
+    Object.defineProperty(globalThis, "ResizeObserver", { configurable: true, value: page.window.ResizeObserver });
+  });
+  afterEach(async () => {
+    try { await page.close(); }
+    finally {
+      if (resizeObserver) Object.defineProperty(globalThis, "ResizeObserver", resizeObserver);
+      else Reflect.deleteProperty(globalThis, "ResizeObserver");
+    }
+  });
+
+  const notice: ConversationTurn = { role: "assistant", ts: null, parts: [{ kind: "notice", source: "async-result", text: "The build completed.\nSee the full output." }] };
+  const draw = (turn: ConversationTurn = notice) => page.render(createElement(SettingsProvider, { children: createElement("section", null,
+    createElement("p", { id: "outside" }, "Selected text outside the row"),
+    createElement(Turn, { paneId: "w1:p1", turn, rowKey: "work-log", live: false, waiting: false, showThinking: false }),
+  ) }));
+  const select = (selector: string) => {
+    const node = page.window.document.querySelector(selector);
+    if (!node) throw new Error(`No selection target: ${selector}`);
+    const selection = page.window.getSelection()!;
+    selection.selectAllChildren(node);
+    expect(selection.isCollapsed).toBe(false);
+  };
+  const click = (button: HTMLButtonElement, detail: number) => {
+    button.dispatchEvent(new page.window.MouseEvent("click", { bubbles: true, detail }) as unknown as Event);
+  };
+  const pointerDown = (button: HTMLButtonElement) => {
+    button.dispatchEvent(new page.window.PointerEvent("pointerdown", { bubbles: true }) as unknown as Event);
+  };
+
+  it("allows keyboard activation with an unrelated text selection", async () => {
+    await draw();
+    select("#outside");
+    const head = page.one<HTMLButtonElement>(".chat-notice > button");
+    head.focus();
+    await act(async () => { click(head, 0); });
+    expect(head.getAttribute("aria-expanded")).toBe("true");
+    expect(page.container.querySelector("pre")?.textContent).toContain("See the full output.");
+    await act(async () => { click(head, 0); });
+    expect(head.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("keeps a head drag selected but opens on the first pointer click with selection elsewhere", async () => {
+    await draw();
+    const head = page.one<HTMLButtonElement>(".chat-notice > button");
+    await act(async () => { pointerDown(head); select(".chat-task-result-title"); click(head, 1); });
+    expect(head.getAttribute("aria-expanded")).toBe("false");
+    expect(page.window.getSelection()?.toString()).toBe("Background result delivered");
+    select("#outside");
+    await act(async () => { pointerDown(head); page.window.getSelection()?.removeAllRanges(); click(head, 1); });
+    expect(head.getAttribute("aria-expanded")).toBe("true");
+  });
+  it("shows full task output on demand and reports a failed copy without losing the row", async () => {
+    const result = "Command exited with code 1.\nCommand output:\nFixture failure.\nMore details.";
+    const task: ConversationTurn = { role: "assistant", ts: null, parts: [{ kind: "task_result", tasks: [{
+      id: "copy", title: "bun test", result, status: "failed", agent: "command", duration_ms: 1000,
+      model: null, turns: null, tool_calls: null, tokens: null,
+    }] }] };
+    const write = spyOn(clipboard, "copyText").mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    try {
+      await draw(task);
+      const head = page.one<HTMLButtonElement>(".chat-task-result-head");
+      expect(head.textContent).toContain("Fixture failure.");
+      expect(page.container.textContent).not.toContain("More details.");
+      await act(async () => { click(head, 0); });
+      expect(head.getAttribute("aria-expanded")).toBe("true");
+      expect(page.container.querySelector("pre")?.textContent).toContain("More details.");
+      const copy = page.one<HTMLButtonElement>('[aria-label="Copy output"]');
+      await act(async () => { copy.click(); });
+      expect(write).toHaveBeenLastCalledWith(result);
+      expect(page.one('[role="alert"]').textContent).toContain("Couldn't copy");
+      await act(async () => { copy.click(); });
+      expect(page.container.querySelector('[role="alert"]')).toBeNull();
+      await act(async () => { click(head, 0); });
+      expect(head.getAttribute("aria-expanded")).toBe("false");
+    } finally { write.mockRestore(); }
+  });
+
+  it("shows a compact notice and teammate preview before their full delivery is opened", async () => {
+    await draw();
+    expect(page.one(".chat-notice .chat-task-result-preview").textContent).toBe("The build completed.");
+    expect(page.container.textContent).not.toContain("See the full output.");
+    await draw({ role: "user", ts: null, parts: [{ kind: "text", text: '<teammate-message teammate_id="reviewer" summary="Checked the build">Full teammate reply</teammate-message>' }] });
+    expect(page.one(".chat-teammate-preview").textContent).toBe("Checked the build");
+    expect(page.container.textContent).not.toContain("Full teammate reply");
+    await act(async () => { click(page.one(".chat-teammate-message > button"), 0); });
+    expect(page.one(".chat-teammate-message .markdown").textContent).toContain("Full teammate reply");
+  });
+});
+
+describe("completed background work", () => {
+  it("summarizes a mixed batch and previews a failed command without its boilerplate", () => {
+    const failed = {
+      id: "cmd", title: "bun test", agent: "command", status: "failed" as const,
+      result: "Command exited with code 1.\nCommand output:\nA regression failed.\nStack trace details.",
+      duration_ms: 1000, model: null, turns: null, tool_calls: null, tokens: null,
+    };
+    const done = { ...failed, id: "agent", title: "Review the diff", agent: "reviewer", status: "completed" as const, result: "Two checks passed.", duration_ms: 2000 };
+    const html = render([{ kind: "task_result", tasks: [failed, done] }], { live: false }).replaceAll("<!-- -->", "");
+    expect(html).toContain("A regression failed.");
+    expect(html).not.toContain("Stack trace details.");
+    expect(html).toContain("exit 1");
+    expect(html).toContain("1 done");
+    expect(html).toContain("1 failed");
+    expect(html).toContain("3s");
+  });
+});
+
+describe("turn changed-files summary and patch stats", () => {
+  it("avoids running lineDiff on live turns or turns without an answer, and computes it once settled", () => {
+    const editTool: ConversationPart = {
+      kind: "tool", name: "Edit", summary: "src/app.ts",
+      input: JSON.stringify({ file_path: "src/app.ts", old_string: "a\nb", new_string: "a\nc\nd" }),
+      output: "",
+    };
+    const spy = spyOn(diff, "lineDiff");
+    try {
+      render([editTool, text("Streaming…")], { live: true }, "assistant", { foldWork: true });
+      render([editTool], { live: false }, "assistant", { foldWork: true });
+      expect(spy).not.toHaveBeenCalled();
+
+      const settled = render([editTool, text("Done.")], { live: false }, "assistant", { foldWork: true });
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(settled).toContain("chat-turn-files-head");
+      expect(settled).toContain("+2");
+      expect(settled).toContain("-1");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("counts +++ and --- body lines inside PatchView diff cards", () => {
+    const patch = "*** Begin Patch\n*** Update File: src/x.ts\n@@\n-a\n---b\n----\n+a\n+++b\n++++\n*** End Patch";
+    const part: ConversationPart = { kind: "tool", name: "apply_patch", summary: "src/x.ts", input: patch, output: "" };
+    const memory: ChatRowMemory = { toggles: new Map([["tool:0", true]]), outputs: new Map(), runs: new Map(), dormant: new Map() };
+    const html = render([part], { live: true }, "assistant", {}, memory);
+    expect(html).toContain('<span class="diffstat-add">+3</span>');
+    expect(html).toContain('<span class="diffstat-del">-3</span>');
+  });
+
+  it("keeps .chat-turn-files-head at var(--touch-target) on coarse pointers", () => {
+    const css = readFileSync(new URL("./ChatView.css", import.meta.url), "utf8");
+    const coarseBlocks = [...css.matchAll(/@media\s*\(pointer:\s*coarse\)\s*\{([\s\S]*?\n)\}/g)].map((m) => m[1]!);
+    expect(coarseBlocks.some((block) => /\.chat-turn-files-head\b[^}]*min-height:\s*var\(--touch-target\)/.test(block))).toBe(true);
+  });
+
+  it("marks what is new to the reader, and leaves still what was there when the chat opened", () => {
+    // an answer that landed whole after the chat opened fades in as one; one that was there does not
+    expect(render([text("Done.")], { live: false, arrived: true })).toContain('data-fresh="true"');
+    expect(render([text("Done.")], { live: false })).not.toContain('data-fresh="true"');
+    // a reply still streaming fades block by block, never as a whole when it ends
+    const streaming = render([text("Working on it.")], { live: true, arrived: true });
+    expect(streaming).not.toContain('data-fresh="true"');
+    expect(streaming).toContain('data-streaming="true"');
+    // a chat opened mid-reply: the blocks already there stay still
+    expect(render([text("Working on it.")], { live: true })).not.toContain('data-streaming="true"');
   });
 });

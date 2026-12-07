@@ -29,7 +29,8 @@ import type { AgentStatus, ClientMessage, HerdrPane, PendingMessage, PendingRemo
 import { typingGuards } from "../input-guard.ts";
 import { claudeForegroundSession, isClaudeProcess } from "../claude-store.ts";
 import { HerdrError, type HerdrFailureView, paneGet, paneProcessInfo, paneRead, paneSendKeys, paneSendText, type ProcessInfo } from "../herdr/client.ts";
-import { bindCommandProcess, claudeHeldIsGrey, codexQuestionsCollapsed, isClaudeHeld, heldCandidate, noteSubmitted, parseInteractivePrompt, piRunsCommand, piListsTemplate, prepareCommandSend, shownInputBox } from "../prompt.ts";
+import { bindCommandProcess, claudeHeldIsGrey, codexQuestionsCollapsed, isClaudeHeld, heldCandidate, noteSubmitted, parseInteractivePrompt, piRunsCommand, piListsTemplate, prepareCommandSend, shownInputBox, waitingKindOf } from "../prompt.ts";
+import { capabilities } from "../runtime/capabilities.ts";
 import { agentPickerWaits, registry } from "../dialogs/registry.ts";
 import { codexOwnScreenOpen, CODEX_OWN_SCREEN_MESSAGE } from "../dialogs/codex.ts";
 import { secretPrompt } from "../../shared/secret-prompt.ts";
@@ -46,6 +47,7 @@ import { captureCodexDelivery, CodexDeliveries, type CodexDeliveryAnchor } from 
 import { codexConsumedReplay, rememberCodexConsumed } from "../codex-consumed.ts";
 import { codexOpenRollout, paneCodexHomePlaced } from "../codex.ts";
 import { RECEIPT_RESUME_ID } from "../../shared/receipt-resume.ts";
+import { WINDOWS_CTRL_ENTER } from "../../shared/herdr-input.ts";
 import { interruptCodexSteering } from "../codex-steering.ts";
 import type { OmoStatus } from "../omo-status.ts";
 import { heldOmoProcess } from "../omo.ts";
@@ -141,7 +143,7 @@ const LAUNCH_GONE = { code: "first_message_launch_ended", message: "The agent st
 const TYPED_WHILE_WAITING = { code: "typed_while_waiting", message: "Something was typed in this terminal while omp was starting. Check its input line there, then send this message" };
 const FIRST_MESSAGE_RECEIPTS = 8;
 
-export function createPendingDelivery({ options, clients, attachments, sight, serialize, lastTyped, typedInto = () => 0, submitText, authorizeSocket, clientSnapshot, omo, queueHeld = () => false, SUBMIT_DEADLINE_MS, SUBMIT_DELAY_MS, TYPED_SETTLE_MS }: {
+export function createPendingDelivery({ options, clients, attachments, sight, serialize, lastTyped, typedInto = () => 0, submitText, authorizeSocket, clientSnapshot, omo, queueHeld = () => false, cardWaiting = () => false, SUBMIT_DEADLINE_MS, SUBMIT_DELAY_MS, TYPED_SETTLE_MS }: {
   options: { acp?: Pick<AcpChildren, "forPane"> | null; pendingStartTimeoutMs?: number; piReceiptLimit?: number; submitDeadlineMs?: number; submitDelayMs?: number; ompReportPollMs?: number; ompStartupMs?: number; claudeDialogPollMs?: number; openCodeStateDir?: string; codexHome?: string;
     codexServers?: Pick<CodexServers, "steerTarget">; stateDir?: string; herdrFailure?: HerdrFailureView };
   clients: Set<Client>;
@@ -155,6 +157,7 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
   clientSnapshot: () => Promise<SessionSnapshot>;
   omo: Pick<OmoStatus, "sessionOf">;
   queueHeld?: (paneId: string, fresh: boolean) => boolean;
+  cardWaiting?: (paneId: string) => boolean;
   SUBMIT_DEADLINE_MS: number;
   SUBMIT_DELAY_MS: number;
   TYPED_SETTLE_MS: number;
@@ -620,12 +623,12 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
         const processPid = settled ? pid : (await pick(after)).pid;
         const processHeld = settled && held?.pid === pid && held.started !== null && held.started === processBirth ? held : null;
         const entry = after?.foreground_processes?.find((candidate) => candidate.pid === processPid);
-        // Windows names only the pane's shell in front, whatever runs in it, and has no foreground process group
-        // (windows-processes.ts): which program takes the pane's input cannot be told there, so no agent is recognized
-        // and a message for an agent alone is refused (#511, a known limit)
+        // Windows has no foreground process group (windows-processes.ts): the pane's shell itself, whatever it names,
+        // is no proof of what takes the input there. herdr does name the agent it found under that shell, as its own
+        // agent.prompt checks before an immediate send: that program is the agent, as on the other systems (#511)
         // only positive evidence of the agent's own program counts: a session holder record outlives an exec at its PID,
         // so an argv-silent OmO known by that record alone is refused (fail closed)
-        const recognized = process.platform !== "win32" && entry !== undefined && runsAgentProgram(entry, base.agent);
+        const recognized = entry !== undefined && runsAgentProgram(entry, base.agent) && (process.platform !== "win32" || entry.pid !== after?.shell_pid);
         return { pane, shellPid: after?.shell_pid ?? null, processes: after, held: processHeld, recognized, identity: {
           ...base, processPid, processBirth: settled ? processBirth : null,
           omoSession: omo.sessionOf(paneId)?.sessionId ?? null,
@@ -702,7 +705,7 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
     if (pinned?.agent && agentPickerWaits(pinned.agent, screen)) throw agentPickerRefusal();
     await sameStart(pinned);
   }
-  async function pendingContext(owner: Client, paneId: string, lease: PendingLease, identity?: PendingIdentity, pasted = false, agentOnly = false): Promise<{ pane: HerdrPane; identity: PendingIdentity; working: boolean; screen: string; processes: ProcessInfo | undefined; held: { pid: number; started: number | null } | null; collapsed: boolean; agentInFront: boolean }> {
+  async function pendingContext(owner: Client, paneId: string, lease: PendingLease, identity?: PendingIdentity, pasted = false, agentOnly = false, acceptWaitingCard = false): Promise<{ pane: HerdrPane; identity: PendingIdentity; working: boolean; screen: string; processes: ProcessInfo | undefined; held: { pid: number; started: number | null } | null; collapsed: boolean; agentInFront: boolean; cardBlocked: boolean }> {
     authorizePending(owner, paneId, lease);
     let { pane, identity: current, processes, held: holder, recognized } = await currentIdentity(paneId, identity?.processPid ?? null);
     // a Claude session known before and unknown now (its PID record or its job's state cannot be read) may be
@@ -727,7 +730,7 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
       authorizePending(owner, paneId, lease);
       if (pane.agent_status === "blocked") throw new HerdrError("agent_blocked", "Answer the approval card first");
       if (pane.agent_status === "unknown") throw new HerdrError("agent_not_ready", "The ACP agent is not ready");
-      return { pane, identity: current, working: pane.agent_status === "working", screen: "", processes, held: null, collapsed: false, agentInFront: true };
+      return { pane, identity: current, working: pane.agent_status === "working", screen: "", processes, held: null, collapsed: false, agentInFront: true, cardBlocked: false };
     }
     // the live screen, not the viewport: a pane scrolled into its history still draws its next
     // menu or password prompt at the bottom (server/prompt.ts liveScreen)
@@ -746,18 +749,24 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
     // One of Codex's own screens (a list, a field, a pager) has the input while herdr reports Codex at rest: as a menu
     // herdr does report, nothing is typed into it (codexScreenRefusal says as which of the two it is refused)
     const own = current.agent === "codex" ? codexScreenRefusal(screen, waits ? prompt : null, pane.agent_status === "blocked" ? "blocked" : "rest") : null;
-    if (own !== null) throw own;
-    if (current.agent && pane.agent_status !== "blocked" && agentPickerWaits(current.agent, screen)) throw agentPickerRefusal();
-    if (current.agent && (waits || registry.waits(current.agent, screen) || (pane.agent_status === "blocked" && !collapsed))) {
+    // When accepting a waiting row (hold, or queue on a herdr-core server where cards drive `blocked`), allow a
+    // drawn waiting card through to pending.enqueue without authorizing immediate typing; agent-reported `blocked`,
+    // masked prompts, user-opened screens and delivery-time checks still refuse with `agent_blocked`.
+    const waitingCard = acceptWaitingCard && pane.agent_status !== "blocked"
+      && waits && prompt !== null && waitingKindOf(prompt) !== undefined
+      && !(own instanceof CodexOwnScreenRefusal) && !registry.waits(current.agent ?? "", screen);
+    if (own !== null && !waitingCard) throw own;
+    if (current.agent && pane.agent_status !== "blocked" && !waitingCard && agentPickerWaits(current.agent, screen)) throw agentPickerRefusal();
+    if (current.agent && ((!waitingCard && waits) || registry.waits(current.agent, screen) || (pane.agent_status === "blocked" && !collapsed))) {
       throw new HerdrError("agent_blocked", "The agent is waiting for an answer in the terminal");
     }
-    if (current.agent && !["working", "idle", "done"].includes(pane.agent_status) && !collapsed) {
+    if (current.agent && !["working", "idle", "done"].includes(pane.agent_status) && !collapsed && !waitingCard) {
       throw new HerdrError("agent_not_ready", "The agent's current input state is not known");
     }
     await stillInFront(paneId, current.processPid, identity ?? null, agentOnly);
     authorizePending(owner, paneId, lease);
     const agentInFront = agentRuns(current, recognized);
-    return { pane, identity: current, working: current.agent !== null && (pane.agent_status === "working" || collapsed), screen, processes, held: holder, collapsed, agentInFront };
+    return { pane, identity: current, working: current.agent !== null && (pane.agent_status === "working" || collapsed), screen, processes, held: holder, collapsed, agentInFront, cardBlocked: waitingCard };
   }
 
   async function dispatchPendingText(owner: Client, paneId: string, text: string, lease: PendingLease, identity: PendingIdentity,
@@ -832,6 +841,9 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
       if ((automatic || (queued && waitedForOmp)) && (context.working || queueHeld(paneId, false))) {
         pending.observe(paneId, "working", mark);
         throw new HerdrError("pending_wait", "The agent is working again; this message still waits for its next turn");
+      }
+      if ((automatic || queued) && cardWaiting(paneId)) {
+        throw new HerdrError("pending_wait", "The agent is waiting for an answer in the terminal");
       }
       // a Codex on the server Ovis started for it takes plain text at rest as a turn of its thread (sendCodexTextAsData):
       // nothing joins what is typed in its own box, and the pane's next message waits for that turn's own end
@@ -990,6 +1002,7 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
       let enterMark = pending.mark(paneId);
       let beforeEnter = await pendingContext(owner, paneId, lease, identity, true, agentOnly).catch(enterRefused);
       if (automatic && (beforeEnter.working || queueHeld(paneId, false))) enterRefused(new HerdrError("pending_wait", "The agent started another turn before this queued message could be committed"));
+      if ((automatic || queued) && cardWaiting(paneId)) enterRefused(new HerdrError("pending_wait", "The agent is waiting for an answer in the terminal"));
       authorizePending(owner, paneId, lease);
       // Status is deliberately not evidence: Pi can report idle/done while its TUI is staging an automatic-compaction input.
       const beforeCapturePid = beforeEnter.identity.processPid;
@@ -998,6 +1011,7 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
         enterMark = pending.mark(paneId);
         beforeEnter = await pendingContext(owner, paneId, lease, identity, true, agentOnly).catch(enterRefused);
         if (automatic && (beforeEnter.working || queueHeld(paneId, false))) enterRefused(new HerdrError("pending_wait", "The agent started another turn before this queued message could be committed"));
+        if ((automatic || queued) && cardWaiting(paneId)) enterRefused(new HerdrError("pending_wait", "The agent is waiting for an answer in the terminal"));
         await stillInFront(paneId, beforeCapturePid, identity, agentOnly).catch(enterRefused);
       }
       // its Enter only into the agent it was pasted for, never once the shell is in front or Codex's queue collapsed
@@ -1015,14 +1029,18 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
       const steering = !automatic && beforeEnter.working;
       committing(steering, false, enterMark);
       // Claude Code queues what Enter commits during a turn; Ctrl+Enter sends it now (#737). herdr
-      // encodes the key as the pane asked, and as a plain CR for a program that asked for nothing.
+      // encodes the key as the pane asked, and as a plain CR for a program that asked for nothing. On a native Windows
+      // pane Claude asks for nothing, and herdr's key name carries no key record: the record of the real key goes as text.
       const sentAt = Date.now();
       // the connection to herdr is awaited, and a task may fire meanwhile: the hold is read once more once connected,
       // right before the key's own write. A key refused there was not sent, and its paste is not confirmed. Not seen: a
       // task whose fire Claude has not written by then (the entry reaches the transcript some tens of milliseconds
       // after the task fires), or that fires while herdr hands the key to the pane
       let refused = false;
-      await paneSendKeys(paneId, [steering && beforeEnter.identity.agent === "claude" ? "ctrl+enter" : "Enter"], undefined, () => allowed() && !(refused = resumed()))
+      const steeringClaude = steering && beforeEnter.identity.agent === "claude";
+      await (steeringClaude && lease.sighting.windows === true
+        ? paneSendText(paneId, WINDOWS_CTRL_ENTER, undefined, () => allowed() && !(refused = resumed()))
+        : paneSendKeys(paneId, [steeringClaude ? "ctrl+enter" : "Enter"], undefined, () => allowed() && !(refused = resumed())))
         .catch((error: unknown) => { if (refused) refuseResumed(); throw error; });
       // the screen after its Enter says whether Grok queued the message, also from a Grok read at rest: another client
       // can start a turn before the Enter, and in minimal mode herdr does not tell a running turn. Compared with the
@@ -1155,6 +1173,7 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
       if (bound === "wait") return;
       if (bound === "ended") { holdFor(item, LAUNCH_GONE); drainAgain.add(paneId); return; }
       if (await awaitsOmp(item)) return;
+      if (cardWaiting(paneId)) return;
       if (!pending.claim(item, true)) return;
       dispatched = true;
       await dispatchPending(item, true, arrivedAt, false, by);
@@ -1696,14 +1715,16 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
             if (child && options.acp?.forPane(message.pane_id) !== child) throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
             const text = pendingText(message.text);
             const mark = pending.mark(message.pane_id);
-            const context = await pendingContext(client, message.pane_id, lease!);
+            const acceptWaitingCard = capabilities().agents === "reported" || message.delivery === "hold" || cardWaiting(message.pane_id);
+            const context = await pendingContext(client, message.pane_id, lease!, undefined, false, false, acceptWaitingCard);
             if (child && context.identity.session !== `acp:${child.id}:${child.client.session}`) throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
             const noPiSession = await pinPiSession(message.pane_id, context.identity);
             if (Date.now() - arrivedAt > (options.submitDeadlineMs ?? SUBMIT_DEADLINE_MS)) throw new HerdrError("submit_timeout", "This pending message waited too long; nothing was typed");
             if (agentOnly && !context.agentInFront) throw new HerdrError(AGENT_NOT_READY.code, AGENT_NOT_READY.message);
             const held = queueHeld(message.pane_id, false);
+            const cardBlocked = context.cardBlocked || cardWaiting(message.pane_id);
             let waited = false;
-            if (!context.working && !held) {
+            if (!context.working && !held && !cardBlocked) {
               if (context.identity.agent === null) throw new HerdrError(AGENT_NOT_READY.code, AGENT_NOT_READY.message);
               // A request that raced the turn's finish still needs cancellable
               // paste + Enter; agent.prompt commits its key inside herdr.
@@ -1720,8 +1741,11 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
               }
             }
             if (!waited) pending.observe(message.pane_id, held && !context.working ? "working" : context.pane.agent_status, mark);
-            // hold: kept for the owner's Send now, never sent by the turn's end
-            const item = pending.enqueue(client, message.pane_id, message.id, text, lease!, context.identity, message.delivery === "hold", agentOnly, noPiSession);
+            // hold: kept for the owner's Send now, never sent by the turn's end. A queue request accepted over a
+            // waiting card while herdr already reports the agent at rest is also held so clearing the card cannot
+            // auto-type it into a turn resumed by answering the card (verified by verify-turn-gate).
+            const holdRow = message.delivery === "hold" || (cardBlocked && !context.working);
+            const item = pending.enqueue(client, message.pane_id, message.id, text, lease!, context.identity, holdRow, agentOnly, noPiSession);
             // the lease was last checked before the awaits above (pinPiSession, a send put off): a page that left the pane
             // meanwhile was held by holdPending before this row existed, so it is held now as that would have held it
             try { authorizePending(client, message.pane_id, lease!); } catch { pending.hold(client, message.pane_id); }

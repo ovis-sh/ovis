@@ -1,8 +1,16 @@
-import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type MouseEvent, type ReactNode } from "react";
-import { BookOpen, Check, ChevronDown, Circle, CircleAlert, CircleCheck, CircleQuestionMark, CircleSlash, CircleX, Copy, Hourglass, Layers, SquareTerminal, Target, type LucideProps } from "lucide-react";
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type MouseEvent, type ReactNode } from "react";
+import { Bell, BookOpen, Check, ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, CircleQuestionMark, Copy, FileDiff, Hourglass, GitBranch, SquareTerminal, Target, Users, type LucideProps } from "lucide-react";
 
+import "./TaskResults.css";
+
+import { AnimatedHeight } from "./AnimatedHeight.tsx";
+import { linkFilePaths } from "./FilePathLink.tsx";
+import { AgentMark } from "./AgentMark.tsx";
 import { InlineImagesContext, Markdown, type InlineImages } from "./Markdown.tsx";
 import { ChatDetails, ChatRowMemoryContext, useChatRowToggle } from "../lib/chatRowState.tsx";
+import { OpenFileContext } from "../lib/filePaths.ts";
+import { formatCompactCount, splitDisplayPath, turnChangedFiles } from "../lib/toolMeta.ts";
+import { toolPathLabel } from "../lib/workspacePath.ts";
 import { turnSkills } from "../lib/skillActivity.ts";
 import { copyText } from "../lib/clipboard.ts";
 import { plainText } from "../lib/plainText.ts";
@@ -10,15 +18,16 @@ import { answerItems, formatWorkDuration, runNames, splitTurn, turnSegments, typ
 import { formatGoalTime, goalWaitSources, goalWaitUntil, turnGoal, type GoalState, type GoalStatus } from "../lib/goals.ts";
 import { teammateMessageParts, type TeammateMessage } from "../lib/teammateMessage.ts";
 import { type SkillMatcher } from "../lib/skillMentions.ts";
-import { formatTokens } from "../lib/compose.ts";
+import { agentDisplayLabel, formatTokens } from "../lib/compose.ts";
 import { formatElapsed, taskResultMarkdown } from "../lib/omoTasks.ts";
+import { extractCommandExitCode, summarizeTaskBatch, workLogPreview } from "../lib/taskResultSummary.ts";
 import { shouldFoldUserMessage } from "../lib/userMessageFold.ts";
 import { outcomeChip, outcomeCommand, outcomeLabel, outcomeNote, outcomeResultText, type OutcomeState } from "../lib/outcomeChip.ts";
 import { typedTerminalCommand } from "../lib/compose.ts";
 import type { CommandOutcome, ConversationPart, ConversationTurn, OmoTaskResult, SlashCommand } from "../../shared/protocol.ts";
 import { TurnTime } from "./TurnTime.tsx";
 import { currentLocale, useT } from "../lib/i18n.ts";
-import { ImageGallery, turnWork, useUserImages, WorkBlockView } from "./ChatWork.tsx";
+import { ImageGallery, ToolPathRootContext, turnWork, useUserImages, WorkBlockView } from "./ChatWork.tsx";
 
 export const userText = (turn: ConversationTurn): string => turn.parts.filter((part): part is Extract<ConversationPart, { kind: "text" }> => part.kind === "text").map((part) => part.text).join("\n\n");
 
@@ -232,6 +241,7 @@ export function OutcomeRow({ outcome, actions, skills = null }: { outcome: Comma
 
 interface TurnProps {
   paneId: string;
+  agent?: string | null;
   turn: ConversationTurn;
   rowKey: string;
   live: boolean;
@@ -245,61 +255,176 @@ interface TurnProps {
   userSkills?: SkillMatcher | null;
   outcome?: CommandOutcome | null;
   outcomeActions?: OutcomeActions | null;
+  /** The row came after its chat was opened, so what it holds is new to the reader: it fades in as it is first drawn. */
+  arrived?: boolean;
 }
 
-const TASK_RESULT_ICONS: Record<OmoTaskResult["status"], ComponentType<LucideProps>> = { completed: CircleCheck, failed: CircleX, cancelled: CircleSlash };
+/** Ignore pointer gestures that select inside this head; keyboard activation is never a drag. */
+function useSelectionGuardedToggle(onToggle: () => void) {
+  const hadSelection = useRef(false);
+  const selectsHead = (head: HTMLButtonElement): boolean => {
+    const selection = head.ownerDocument.getSelection();
+    return selection !== null && !selection.isCollapsed &&
+      (head.contains(selection.anchorNode) || head.contains(selection.focusNode));
+  };
+  const onPointerDown = (event: React.PointerEvent<HTMLButtonElement>): void => {
+    hadSelection.current = selectsHead(event.currentTarget);
+  };
+  const onClick = (event: MouseEvent<HTMLButtonElement>): void => {
+    const blocked = event.detail > 0 && (hadSelection.current || selectsHead(event.currentTarget));
+    hadSelection.current = false;
+    if (!blocked) onToggle();
+  };
+  return { onPointerDown, onClick };
+}
 
-function TaskResultRow({ task }: { task: OmoTaskResult }) {
+function TaskResultRow({ task, onOpenChange }: { task: OmoTaskResult; onOpenChange?: (id: string, open: boolean) => void }) {
   const t = useT();
-  const Icon = TASK_RESULT_ICONS[task.status];
+  const openFile = useContext(OpenFileContext);
   const word: Record<OmoTaskResult["status"], string> = { completed: t("done"), failed: t("failed"), cancelled: t("cancelled") };
-  const meta = [
-    task.agent, task.model, task.duration_ms === null ? null : formatElapsed(task.duration_ms),
+  const details = [
+    task.model,
     task.turns === null ? null : t(task.turns === 1 ? "{n} turn" : "{n} turns", { n: task.turns }),
     task.tool_calls === null ? null : t(task.tool_calls === 1 ? "{n} tool call" : "{n} tool calls", { n: task.tool_calls }),
     task.tokens === null || task.tokens === 0 ? null : t("{n} tokens", { n: formatTokens(task.tokens) }),
-  ].filter((item) => item !== null).join(" · ");
-  const [opened, setOpened] = useChatRowToggle(`task-loaded:${task.id}`, false);
-  return <ChatDetails memoryKey={`task:${task.id}`} className={`chat-task-result is-${task.status}`} onToggle={(event) => { if (event.currentTarget.open) setOpened(true); }}>
-    <summary>
-      <Icon className="chat-task-result-icon" aria-hidden="true" />
+  ].filter((item) => item !== null);
+  const isCommand = task.agent === "command";
+  const inlineKind = details.length === 0 && task.agent !== null && !isCommand ? task.agent : null;
+  const meta = details.length > 0 ? [task.agent, ...details].filter((item) => item !== null).join(" · ") : "";
+  const elapsed = task.duration_ms === null ? null : formatElapsed(task.duration_ms);
+  const rightMeta = [inlineKind, elapsed].filter((item) => item !== null).join(" · ");
+  const exitCode = useMemo(() => extractCommandExitCode(task.result), [task.result]);
+  const showExitChip = exitCode !== null && exitCode !== 0;
+  const rawPreview = useMemo(() => workLogPreview(task.result), [task]);
+  const preview = rawPreview !== null && rawPreview !== task.title.trim() ? rawPreview : null;
+  const [chosen, setOpen] = useChatRowToggle(`task:${task.id}`, false);
+  const open = chosen === true;
+  const [copyFailed, setCopyFailed] = useState(false);
+  const titleRef = useRef<HTMLSpanElement>(null);
+  const [titleClipped, setTitleClipped] = useState(false);
+  const toggleHandlers = useSelectionGuardedToggle(() => {
+    if (!open && isCommand && titleRef.current !== null) {
+      setTitleClipped(titleRef.current.scrollWidth > titleRef.current.clientWidth);
+    }
+    const next = !open;
+    setOpen(next);
+    onOpenChange?.(task.id, next);
+  });
+  const showFullCmdHeader = isCommand && (titleClipped || task.title.includes("\n") || task.title.length > 72);
+  const icon = task.status === "failed" ? <CircleAlert aria-hidden="true" />
+    : isCommand ? <SquareTerminal aria-hidden="true" />
+      : <GitBranch aria-hidden="true" />;
+  return <div className={`chat-task-result is-${task.status}${isCommand ? " is-command" : ""}${open ? " is-open" : ""}`}>
+    <button type="button" className="chat-task-result-head" aria-expanded={open} title={task.title} {...toggleHandlers}>
+      <span className="chat-task-result-icon" aria-hidden="true">{icon}</span>
       <span className="chat-task-result-main">
-        <span className="chat-task-result-title">{task.title}</span>
+        <span ref={titleRef} className="chat-task-result-title">{task.title}</span>
+        {!open && preview !== null && <span className="chat-task-result-preview">{preview}</span>}
         {meta.length > 0 && <span className="chat-task-result-meta">{meta}</span>}
       </span>
-      <span className="chat-task-result-status">{word[task.status]}</span>
-      <ChevronDown className="chat-skill-caret" aria-hidden="true" />
-    </summary>
-    {opened && <div className="chat-task-result-body">
-      {task.result.length > 0 ? <Markdown>{taskResultMarkdown(task.result)}</Markdown> : <p className="chat-task-result-note">{t("The task reported no result")}</p>}
-      {task.result_cut === true && <p className="chat-task-result-note">{t("This is the first part of a longer result")}</p>}
-    </div>}
-  </ChatDetails>;
+      {showExitChip && <span className="chat-task-result-exit">{t("exit {code}", { code: exitCode })}</span>}
+      {task.status === "completed"
+        ? <span className="visually-hidden">{word[task.status]}</span>
+        : <span className="chat-task-result-status">{word[task.status]}</span>}
+      {rightMeta.length > 0 && <span className="chat-task-result-time">{rightMeta}</span>}
+      <ChevronRight className="chat-task-result-caret" aria-hidden="true" />
+    </button>
+    <AnimatedHeight open={open} animateContent={false}>
+      <div className="chat-task-result-body">
+        {showFullCmdHeader && <div className="chat-task-result-cmd">
+          <span className="chat-cmd-prompt" aria-hidden="true">$</span>
+          <pre className="chat-cmd-line">{linkFilePaths(task.title, openFile)}</pre>
+          <CopyButton className="icon-button chat-cmd-copy chat-task-result-copy" text={task.title} label={t("Copy command")} onResult={(ok) => setCopyFailed(!ok)} />
+        </div>}
+        {task.result.length > 0 ? <>
+          <div className="chat-task-result-body-head">
+            <span className="chat-task-result-body-label">{t(task.status === "failed" ? "Error" : "Output")}</span>
+            <CopyButton className="icon-button chat-cmd-copy chat-task-result-copy" text={task.result} label={t("Copy output")} onResult={(ok) => setCopyFailed(!ok)} />
+          </div>
+          {copyFailed && <p className="chat-copy-error" role="alert">{t("Couldn't copy. Select the text and copy it manually.")}</p>}
+          {isCommand
+            ? <pre className="chat-tool-io chat-task-result-output">{linkFilePaths(task.result, openFile)}</pre>
+            : <Markdown>{taskResultMarkdown(task.result)}</Markdown>}
+        </> : <>
+          {copyFailed && <p className="chat-copy-error" role="alert">{t("Couldn't copy. Select the text and copy it manually.")}</p>}
+          <p className="chat-task-result-note">{t("The task reported no result")}</p>
+        </>}
+        {task.result_cut === true && <p className="chat-task-result-note">{t("This is the first part of a longer result")}</p>}
+      </div>
+    </AnimatedHeight>
+  </div>;
+}
+
+function TaskResultsSection({ tasks, time, fresh }: { tasks: readonly OmoTaskResult[]; time: ReactNode; fresh: boolean }) {
+  const t = useT();
+  const memory = useContext(ChatRowMemoryContext);
+  const [openOverrides, setOpenOverrides] = useState<ReadonlyMap<string, boolean>>(() => new Map());
+  const handleOpenChange = useCallback((id: string, next: boolean) => {
+    setOpenOverrides((prev) => {
+      if (prev.get(id) === next) return prev;
+      const copy = new Map(prev);
+      copy.set(id, next);
+      return copy;
+    });
+  }, []);
+  const summary = useMemo(() => summarizeTaskBatch(tasks), [tasks]);
+  const heading = tasks.length === 1 ? t("Background task ended") : t("{n} background tasks ended", { n: tasks.length });
+  const allSucceeded = tasks.length > 0 && summary.completed === tasks.length;
+  const anyOpen = tasks.some((task) => openOverrides.get(task.id) ?? (memory?.toggles.get(`task:${task.id}`) === true));
+  const settled = allSucceeded && !anyOpen;
+  const totalElapsed = summary.totalDurationMs === null ? null : formatElapsed(summary.totalDurationMs);
+  const counts: { kind: string; label: string }[] = [];
+  if (tasks.length > 1 && summary.completed !== tasks.length) {
+    if (summary.completed > 0) counts.push({ kind: "done", label: t("{n} done", { n: summary.completed }) });
+    if (summary.failed > 0) counts.push({ kind: "failed", label: t("{n} failed", { n: summary.failed }) });
+    if (summary.cancelled > 0) counts.push({ kind: "cancelled", label: t("{n} cancelled", { n: summary.cancelled }) });
+  }
+  return <section className={`chat-task-results${settled ? " is-settled" : ""}`} data-fresh={fresh ? "true" : undefined} aria-label={heading}>
+    <p className="chat-task-results-head">
+      {counts.length === 0 ? <span>{heading}</span> : counts.map(({ kind, label }, index) =>
+        <span key={kind}>{index > 0 && " · "}<span className={`chat-task-results-${kind}`}>{label}</span></span>)}
+      {tasks.length > 1 && totalElapsed !== null && <> · <span className="chat-task-results-duration">{totalElapsed}</span></>}
+      {time !== null && <> · {time}</>}
+    </p>
+    {tasks.map((task) => <TaskResultRow key={task.id} task={task} onOpenChange={handleOpenChange} />)}
+  </section>;
 }
 
 /** A Claude agent team's teammate reporting back: who, and what it said on request. Idle is that it
  *  is free again, not a verdict on its task. */
 function TeammateMessageRow({ message, stateKey }: { message: TeammateMessage; stateKey: string }) {
   const t = useT();
-  const [opened, setOpened] = useChatRowToggle(`teammate-loaded:${stateKey}`, false);
-  return <ChatDetails memoryKey={`teammate:${stateKey}`} className="chat-task-results chat-task-result chat-teammate-message" onToggle={(event) => { if (event.currentTarget.open) setOpened(true); }}>
-    <summary>
-      <Layers className="chat-task-result-icon" aria-hidden="true" />
+  const [chosen, setOpen] = useChatRowToggle(`teammate:${stateKey}`, false);
+  const open = chosen === true;
+  const [copyFailed, setCopyFailed] = useState(false);
+  const toggleHandlers = useSelectionGuardedToggle(() => setOpen(!open));
+  const preview = useMemo(() => message.summary || workLogPreview(message.text) || "", [message.summary, message.text]);
+  const copyPayload = message.text || message.raw;
+  return <div className={`chat-task-result chat-teammate-message${message.status === "idle" ? " is-idle" : " is-completed"}${open ? " is-open" : ""}`}>
+    <button type="button" className="chat-task-result-head" aria-expanded={open} title={message.name} {...toggleHandlers}>
+      <span className="chat-task-result-icon" aria-hidden="true"><Users aria-hidden="true" /></span>
       <span className="chat-task-result-main">
         <span className="chat-task-result-title">{message.name}</span>
-        {message.summary && <span className="chat-task-result-meta chat-teammate-preview">{message.summary}</span>}
+        {!open && preview.length > 0 && <span className="chat-task-result-preview chat-teammate-preview">{preview}</span>}
       </span>
       <span className="chat-task-result-status">{message.status === "idle" ? t("Teammate idle") : t("Teammate message")}</span>
-      <ChevronDown className="chat-skill-caret" aria-hidden="true" />
-    </summary>
-    {opened && <div className="chat-task-result-body">
-      {message.text ? <Markdown>{message.text}</Markdown> : <p className="chat-task-result-note">{t("The teammate is available; no result was included")}</p>}
-      <ChatDetails memoryKey={`teammate-raw:${stateKey}`} className="chat-teammate-raw">
-        <summary>{t("Original delivery")}</summary>
-        <pre>{message.raw}</pre>
-      </ChatDetails>
-    </div>}
-  </ChatDetails>;
+      <ChevronRight className="chat-task-result-caret" aria-hidden="true" />
+    </button>
+    <AnimatedHeight open={open} animateContent={false}>
+      <div className="chat-task-result-body">
+        {copyPayload.length > 0 && <div className="chat-task-result-body-head">
+          <span className="chat-task-result-body-label">{t("Output")}</span>
+          <CopyButton className="icon-button chat-cmd-copy chat-task-result-copy" text={copyPayload} label={t("Copy output")} onResult={(ok) => setCopyFailed(!ok)} />
+        </div>}
+        {copyFailed && <p className="chat-copy-error" role="alert">{t("Couldn't copy. Select the text and copy it manually.")}</p>}
+        {message.text ? <Markdown>{message.text}</Markdown> : <p className="chat-task-result-note">{t("The teammate is available; no result was included")}</p>}
+        <ChatDetails memoryKey={`teammate-raw:${stateKey}`} className="chat-teammate-raw">
+          <summary>{t("Original delivery")}</summary>
+          <pre>{message.raw}</pre>
+        </ChatDetails>
+      </div>
+    </AnimatedHeight>
+  </div>;
 }
 
 function compactCounts(t: ReturnType<typeof useT>, part: Extract<ConversationPart, { kind: "compact" }>): string[] {
@@ -331,6 +456,55 @@ function noticeLabel(t: ReturnType<typeof useT>, notice: Extract<ConversationPar
   }
   const first = notice.text.split("\n").find((line) => line.trim().length > 0)?.trim() ?? notice.source;
   return first.length > 96 ? `${first.slice(0, 95)}…` : first;
+}
+
+function noticePreviewFor(notice: Extract<ConversationPart, { kind: "notice" }>, label: string): string | null {
+  const first = workLogPreview(notice.text);
+  if (first === null) return null;
+  const duplicatesLabel = first === label || (label.endsWith("…") && first.startsWith(label.slice(0, -1)));
+  if (!duplicatesLabel) return first;
+  const lines = notice.text.split(/\r?\n/);
+  const firstIndex = lines.findIndex((line) => line.trim().length > 0);
+  if (firstIndex < 0) return null;
+  const next = workLogPreview(lines.slice(firstIndex + 1).join("\n"));
+  return next !== null && next !== label ? next : null;
+}
+
+function NoticeRow({ notice, time, fresh }: { notice: Extract<ConversationPart, { kind: "notice" }>; time: ReactNode; fresh: boolean }) {
+  const t = useT();
+  const openFile = useContext(OpenFileContext);
+  const [chosen, setOpen] = useChatRowToggle("notice", false);
+  const open = chosen === true;
+  const [copyFailed, setCopyFailed] = useState(false);
+  const toggleHandlers = useSelectionGuardedToggle(() => setOpen(!open));
+  const isError = notice.source === "error";
+  const isShell = notice.source === "shell" || notice.source === "local-command";
+  const label = noticeLabel(t, notice);
+  const preview = useMemo(() => noticePreviewFor(notice, label), [notice, label]);
+  const icon = isError ? <CircleAlert aria-hidden="true" />
+    : isShell ? <SquareTerminal aria-hidden="true" />
+      : <Bell aria-hidden="true" />;
+  return <section className={`chat-task-result chat-notice${isError ? " is-failed is-error" : ""}${isShell ? " is-command" : ""}${open ? " is-open" : ""}`} data-fresh={fresh ? "true" : undefined} aria-label={label}>
+    <button type="button" className="chat-task-result-head" aria-expanded={open} title={label} {...toggleHandlers}>
+      <span className="chat-task-result-icon" aria-hidden="true">{icon}</span>
+      <span className="chat-task-result-main">
+        <span className="chat-task-result-title chat-notice-label">{label}</span>
+        {!open && preview !== null && <span className="chat-task-result-preview">{preview}</span>}
+      </span>
+      {time !== null && <span className="chat-task-result-time">{time}</span>}
+      <ChevronRight className="chat-task-result-caret" aria-hidden="true" />
+    </button>
+    <AnimatedHeight open={open} animateContent={false}>
+      <div className="chat-task-result-body">
+        {notice.text.length > 0 && <div className="chat-task-result-body-head">
+          <span className="chat-task-result-body-label">{t(isError ? "Error" : "Output")}</span>
+          <CopyButton className="icon-button chat-cmd-copy chat-task-result-copy" text={notice.text} label={t("Copy output")} onResult={(ok) => setCopyFailed(!ok)} />
+        </div>}
+        {copyFailed && <p className="chat-copy-error" role="alert">{t("Couldn't copy. Select the text and copy it manually.")}</p>}
+        <pre className="chat-tool-io chat-notice-text">{linkFilePaths(notice.text, openFile)}</pre>
+      </div>
+    </AnimatedHeight>
+  </section>;
 }
 
 type GoalWait = Extract<ConversationPart, { kind: "goal_wait" }>;
@@ -365,9 +539,93 @@ function GoalWaitRow({ wait }: { wait: GoalWait }) {
   return <p className="chat-goal-wait"><span><Hourglass aria-hidden="true" />{t("Goal waits on {what} · continues around {time}", { what, time })}</span></p>;
 }
 
-export const Turn = memo(function Turn({ paneId, turn, rowKey, live, waiting, showThinking, expandThinking = false, foldWork = false, requestDetails = false, skills = null, userSkills = null, outcome = null, outcomeActions = null }: TurnProps) {
+const TURN_FILES_PREVIEW_LIMIT = 3;
+
+function TurnFilesSummary({ parts }: { parts: readonly ConversationPart[] }) {
+  const t = useT();
+  const open = useContext(OpenFileContext);
+  const root = useContext(ToolPathRootContext);
+  const [chosen, setExpanded] = useChatRowToggle("turn-files", false);
+  const expanded = chosen === true;
+  const files = useMemo(() => turnChangedFiles(parts), [parts]);
+  if (files.length === 0) return null;
+  let totalAdded = 0;
+  let totalRemoved = 0;
+  let hasAnyStats = false;
+  for (const file of files) {
+    if (file.hasStats) {
+      hasAnyStats = true;
+      totalAdded += file.added;
+      totalRemoved += file.removed;
+    }
+  }
+  const heading = files.length === 1 ? t("{n} file changed", { n: 1 }) : t("{n} files changed", { n: files.length });
+  const preview = files.slice(0, TURN_FILES_PREVIEW_LIMIT);
+  const extra = files.length - preview.length;
+  return <section className={`chat-turn-files${expanded ? " is-open" : ""}`} aria-label={heading}>
+    <button type="button" className="chat-turn-files-head" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+      <FileDiff className="chat-turn-files-icon" aria-hidden="true" />
+      <span className="chat-turn-files-title">{heading}</span>
+      {!expanded && <span className="chat-turn-files-preview" aria-hidden="true">
+        {preview.map((file) => {
+          const statusLetter = file.action === "write" ? "A" : file.action === "delete" ? "D" : "M";
+          const { base } = splitDisplayPath(toolPathLabel(file.path, root));
+          return <span key={file.path} className="chat-turn-file-chip">
+            <span className={`chat-turn-file-status is-${file.action}`}>{statusLetter}</span>
+            <span>{base}</span>
+          </span>;
+        })}
+        {extra > 0 && <span className="chat-turn-file-more">+{extra}</span>}
+      </span>}
+      {hasAnyStats && (totalAdded > 0 || totalRemoved > 0) && <span className="work-row-diffstat" aria-hidden="true">
+        {totalAdded > 0 && <span className="diffstat-add">+{formatCompactCount(totalAdded)}</span>}
+        {totalRemoved > 0 && <span className="diffstat-del">-{formatCompactCount(totalRemoved)}</span>}
+      </span>}
+      <span className="chat-turn-files-caret" aria-hidden="true">{expanded ? <ChevronDown /> : <ChevronRight />}</span>
+    </button>
+    {expanded && <ul className="chat-turn-files-list">
+      {files.map((file) => {
+        const statusLetter = file.action === "write" ? "A" : file.action === "delete" ? "D" : "M";
+        const label = toolPathLabel(file.path, root);
+        const pathNode = <span className="chat-turn-file-path" data-raw-path={file.path}>{label}</span>;
+        const badge = file.hasStats && (file.added > 0 || file.removed > 0) && <span className="work-row-diffstat" aria-hidden="true">
+          {file.added > 0 && <span className="diffstat-add">+{formatCompactCount(file.added)}</span>}
+          {file.removed > 0 && <span className="diffstat-del">-{formatCompactCount(file.removed)}</span>}
+        </span>;
+        return <li key={file.path} className={`chat-turn-file is-${file.action}`}>
+          {open !== null ? (
+            <button type="button" className="chat-turn-file-btn" aria-label={t("Open {path}", { path: file.path })} title={t("Open {path}", { path: file.path })} onClick={() => open(file.path)}>
+              <span className={`chat-turn-file-status is-${file.action}`} aria-hidden="true">{statusLetter}</span>
+              {pathNode}
+              {badge}
+              <ChevronRight className="chat-turn-file-arrow" aria-hidden="true" />
+            </button>
+          ) : (
+            <span className="chat-turn-file-btn is-static" title={file.path}>
+              <span className={`chat-turn-file-status is-${file.action}`} aria-hidden="true">{statusLetter}</span>
+              {pathNode}
+              {badge}
+            </span>
+          )}
+        </li>;
+      })}
+    </ul>}
+  </section>;
+}
+
+export const Turn = memo(function Turn({ paneId, agent = null, turn, rowKey, live, waiting, showThinking, expandThinking = false, foldWork = false, requestDetails = false, skills = null, userSkills = null, outcome = null, outcomeActions = null, arrived = false }: TurnProps) {
   const t = useT();
   const memory = useContext(ChatRowMemoryContext);
+  // What the reader has seen stays still: a row that was there when the chat opened, and one the
+  // list took off the page as it scrolled away and draws again on the way back. What such a row
+  // draws after its first commit is new again.
+  const redrawn = useRef(memory?.drawn === true).current;
+  const seen = useRef(!arrived || redrawn);
+  useEffect(() => {
+    seen.current = false;
+    if (memory !== null) memory.drawn = true;
+  }, [memory]);
+  const arriving = arrived && !live && !redrawn;
   const named = useRef<{ runs: Map<number, string>; dormant: Map<number, string> } | null>(null);
   named.current = null;
   useLayoutEffect(() => {
@@ -393,22 +651,11 @@ export const Turn = memo(function Turn({ paneId, turn, rowKey, live, waiting, sh
     </ChatDetails>;
   }
   const ended = turn.parts.find((part): part is Extract<ConversationPart, { kind: "task_result" }> => part.kind === "task_result");
-  if (ended !== undefined) {
-    const heading = ended.tasks.length === 1 ? t("Background task ended") : t("{n} background tasks ended", { n: ended.tasks.length });
-    return <section className="chat-task-results" aria-label={heading}>
-      <p className="chat-task-results-head"><Layers aria-hidden="true" /><span>{heading}</span>{time !== null && <> · {time}</>}</p>
-      {ended.tasks.map((task) => <TaskResultRow key={task.id} task={task} />)}
-    </section>;
-  }
+  if (ended !== undefined) return <TaskResultsSection tasks={ended.tasks} time={time} fresh={arriving} />;
   const notice = turn.parts.find((part): part is Extract<ConversationPart, { kind: "notice" }> => part.kind === "notice");
   // a stop (Esc): a quiet line where the turn stopped, as Claude Code's own terminal draws it
   if (notice?.source === "stopped") return <p className="chat-goal-wait chat-stopped"><span>{t("Stopped|chat")}{time !== null && <> · {time}</>}</span></p>;
-  if (notice !== undefined) {
-    return <ChatDetails memoryKey="notice" className="chat-compact chat-notice">
-      <summary><span className="chat-notice-label">{noticeLabel(t, notice)}</span>{time !== null && <> · {time}</>}</summary>
-      <pre className="chat-compact-text chat-notice-text">{notice.text}</pre>
-    </ChatDetails>;
-  }
+  if (notice !== undefined) return <NoticeRow notice={notice} time={turn.ts === null ? null : <TurnTime ts={turn.ts} focusable={false} />} fresh={arriving} />;
   const shell = turn.parts.find((part): part is Extract<ConversationPart, { kind: "shell" }> => part.kind === "shell");
   if (shell !== undefined) {
     return <article className="chat-turn chat-turn-user chat-shell" {...metaTap}>
@@ -424,7 +671,7 @@ export const Turn = memo(function Turn({ paneId, turn, rowKey, live, waiting, sh
     const text = userText(turn);
     // a teammate's delivery is recorded as a user prompt, but nobody typed it here
     const teammateParts = teammateMessageParts(text);
-    if (teammateParts !== null) return <section className="chat-turn chat-teammate-messages" aria-label={t("Claude teammate messages")} {...metaTap}>
+    if (teammateParts !== null) return <section className="chat-turn chat-teammate-messages" data-fresh={arriving ? "true" : undefined} aria-label={t("Claude teammate messages")} {...metaTap}>
       {teammateParts.map((part, index) => part.kind === "teammate"
         ? <TeammateMessageRow key={index} message={part} stateKey={String(index)} />
         : <UserMessage key={index} text={part.text} skills={userSkills} />)}
@@ -462,15 +709,22 @@ export const Turn = memo(function Turn({ paneId, turn, rowKey, live, waiting, sh
       defaultOpen={workBlockStartsOpen({ live: live && isHead, waiting: waiting && isHead, last: run !== null && run === segments.at(-1) }, turn.parts, foldWork)}
       showThinking={showThinking} expandThinking={expandThinking} pendingHead={isHead && answer.length === 0} />;
   };
-  return <article className="chat-turn chat-turn-agent" {...metaTap}>
+  const agentName = agent ? agentDisplayLabel(agent) : null;
+  const hasTools = !live && answer.length > 0 && turn.parts.some((part) => part.kind === "tool" && part.error !== true);
+  return <article className={`chat-turn chat-turn-agent${live ? " is-live" : ""}`} data-fresh={arriving ? "true" : undefined} {...metaTap}>
+    {agentName !== null && <div className="chat-agent-head" aria-hidden="true">
+      <span className="chat-agent-avatar"><AgentMark agent={agent!} size={13} /></span>
+      <span className="chat-agent-name">{agentName}</span>
+    </div>}
     <SkillActivityList parts={turn.parts} />
     {goal !== null && <GoalActivity goal={goal} />}
     {/* the pending head stands only above no answer: one above words would leave a gap when the turn ends */}
     {head === undefined && live && answer.length === 0 && block(null)}
     {segments.map((segment) => segment.kind === "work" ? block(segment)
       : answerItems(segment.parts, requestDetails).map((item) => item.kind === "text"
-        ? <Markdown key={`answer:${work.at.get(item.part)}`} skills={skills} visualizations streaming={item.part === streaming}>{item.part.text}</Markdown>
+        ? <Markdown key={`answer:${work.at.get(item.part)}`} skills={skills} visualizations streaming={item.part === streaming} seen={seen.current}>{item.part.text}</Markdown>
         : <FailedRequests key={`failed:${work.at.get(item.parts[0]!)}`} at={work.at.get(item.parts[0]!)!} parts={item.parts} followed={work.at.get(item.parts.at(-1)!)! < turn.parts.length - 1} live={live} />))}
+    {hasTools && <TurnFilesSummary parts={turn.parts} />}
     {answerText.length > 0 && <div className="chat-turn-meta chat-agent-meta">
       {/* a mouse reads one copy glyph and the words "Plain text"; touch reads the two formats */}
       <CopyButton className="chat-meta-btn" text={answerText} label={t("Copy as markdown")} onResult={copied}><span className="chat-meta-fmt">MD</span></CopyButton>

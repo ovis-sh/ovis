@@ -5,6 +5,10 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
+  # a merge queue's run of the queued change on top of main: the checks branch protection requires report on it. It
+  # validates in full like a Release run (Detect changes skips nothing outside a pull request; the ratchets, which the
+  # pull request's own run compared, have no base here)
+  merge_group:
   workflow_dispatch:
     inputs:
       self_hosted_labels:
@@ -53,6 +57,7 @@ jobs:
       integration: ${{ steps.route.outputs.integration }}
       windows: ${{ steps.route.outputs.windows }}
       rust: ${{ steps.route.outputs.rust }}
+      hc: ${{ steps.route.outputs.hc }}
       ratchet_base: ${{ steps.ratchet.outputs.base }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -75,6 +80,9 @@ jobs:
           # only in ci.yml's own runs: a workflow that calls ci.yml (relay-deploy on a push to main, say) is named otherwise
           LINUX_LABELS: ${{ github.workflow == 'CI' && vars.CI_LINUX_SELF_HOSTED_LABELS || '' }}
           MAIN_LABELS: ${{ vars.CI_MAIN_SELF_HOSTED_LABELS }}
+          # "true" lets a merge queue run's Linux jobs take a same-repository pull request's route; unset keeps them
+          # GitHub-hosted (scripts/ci-runner-route.sh); in ci.yml's own runs only
+          QUEUE_SELF_HOSTED: ${{ github.workflow == 'CI' && vars.CI_QUEUE_SELF_HOSTED || '' }}
           FAST_LABELS: ${{ vars.CI_FAST_SELF_HOSTED_LABELS }}
           # the fastest machine's own labels for Integration tests while its queue is short (scripts/ci-runner-route.sh)
           INTEGRATION_LABELS: ${{ vars.CI_INTEGRATION_SELF_HOSTED_LABELS }}
@@ -82,6 +90,11 @@ jobs:
           # scripts/self-hosted-runner/rust-heartbeat.sh last saw one online (scripts/ci-runner-route.sh); ci.yml's own runs only
           VM_LABELS: ${{ github.workflow == 'CI' && vars.CI_VM_LABELS || '' }}
           VM_SEEN: ${{ vars.CI_VM_RUNNER_SEEN }}
+          # "true" sends the browser jobs and herdr-core live contract to the VM runners first, while few VM jobs run
+          # (scripts/ci-runner-route.sh); unset keeps the rule above; in ci.yml's own runs only
+          VM_FIRST: ${{ github.workflow == 'CI' && vars.CI_VM_FIRST || '' }}
+          # "<epoch> <online> <idle>" of the VM runners, written with CI_VM_RUNNER_SEEN: how many can take CI_VM_FIRST's jobs
+          VM_RUNNERS: ${{ vars.CI_VM_RUNNERS }}
           # winvm's runner, while it waits for a job (scripts/self-hosted-runner/winvm-runner.sh); in ci.yml's own runs only
           WINVM_READY: ${{ github.workflow == 'CI' && vars.CI_WINVM_READY || '' }}
           # a draft's Native Windows install fails at its first step: it must not take winvm's one round
@@ -326,9 +339,10 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true' && needs.changes.outputs.server != 'false'
     # GitHub-hosted: it runs there faster than on the self-hosted pool, where it took a slot of every run. The repository
-    # variable CI_HC_LIVE_LABELS (a self-hosted label list) moves it back; fork pull requests stay GitHub-hosted whatever
-    # it says (scripts/light-runner-workflow.test.ts)
-    runs-on: ${{ inputs.hosted_only && 'ubuntu-24.04' || github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON(vars.CI_HC_LIVE_LABELS || '"ubuntu-24.04"') }}
+    # variable CI_HC_LIVE_LABELS (a self-hosted label list) moves it back; without it the route's hc (the VM runners while
+    # CI_VM_FIRST is "true" and one is free, scripts/ci-runner-route.sh) or GitHub-hosted. Fork pull requests stay
+    # GitHub-hosted whatever either says (scripts/light-runner-workflow.test.ts)
+    runs-on: ${{ inputs.hosted_only && 'ubuntu-24.04' || github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON(vars.CI_HC_LIVE_LABELS || needs.changes.outputs.hc || '"ubuntu-24.04"') }}
     timeout-minutes: 10
     env:
       HERDR_TEST_MODE: unit
@@ -456,6 +470,7 @@ jobs:
           path: |
             .ci/report.json
             .ci/**/*.log
+            .ci/queue-flakes/*.json
             .ci/browser-evidence/**/*.png
             .ci/browser-evidence/**/*.json
             .ci/browser-evidence/**/*.zip
@@ -514,6 +529,7 @@ jobs:
           path: |
             .ci/report.json
             .ci/**/*.log
+            .ci/queue-flakes/*.json
             .ci/config/herdr/sessions/*/test-server.log
           include-hidden-files: true
           if-no-files-found: ignore
@@ -571,6 +587,7 @@ jobs:
           path: |
             .ci/report.json
             .ci/browser-logs/**
+            .ci/queue-flakes/*.json
             .ci/browser-evidence/**/*.png
             .ci/browser-evidence/**/*.json
             .ci/browser-evidence/**/*.zip
@@ -655,6 +672,7 @@ jobs:
           path: |
             .ci/report.json
             .ci/browser-logs/**
+            .ci/queue-flakes/*.json
           include-hidden-files: true
           if-no-files-found: ignore
       - name: Preserve browser logs and evidence
@@ -665,6 +683,7 @@ jobs:
           path: |
             .ci/report.json
             .ci/browser-logs/**
+            .ci/queue-flakes/*.json
             .ci/browser-evidence/**/*.png
             .ci/browser-evidence/**/*.json
             .ci/browser-evidence/**/*.zip

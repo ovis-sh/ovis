@@ -1,6 +1,6 @@
 /**
  * Japanese for the keys only the files files use:
- * components/Visualization.tsx, components/FileViewer.tsx, components/FilesDialog.tsx, components/FileReader.tsx,
+ * components/Visualization.tsx, components/FileViewer.tsx, components/PdfView.tsx, components/FilesDialog.tsx, components/FileReader.tsx,
  * components/TextFileView.tsx, components/TextFileEditor.tsx, components/FilePathLink.tsx, components/FilePanelResizer.tsx,
  * components/HighlightedCode.tsx, components/RepoDiffViewer.tsx, components/RepoChanges.tsx,
  * components/RepoDiff.tsx, lib/repoDiff.ts, lib/diffLineNotes.ts, components/WebPanel.tsx,
@@ -285,4 +285,17 @@ export const FILES_JA: Record<string, string> = {
   "Closing a tab": "タブを閉じています",
   "Show in {browser}": "{browser} で表示",
   "Could not show it": "表示できませんでした",
+  "Page {page} of {pages}": "{page}/{pages} ページ",
+  "Go to page {page}": "{page} ページへ移動",
+  "Hide test files": "テストファイルを隠す",
+  "Show test files": "テストファイルを表示",
+  "No test files in this comparison": "この比較にテストファイルはありません",
+  "Only test files changed here.": "変更されたのはテストファイルのみです。",
+  "{count} test file hidden": "テストファイル {count} 件を非表示",
+  "{count} test files hidden": "テストファイル {count} 件を非表示",
+  "{viewed} of {total} viewed": "{total} 件中 {viewed} 件を確認済み",
+  "Viewed": "確認済み",
+  "Mark as viewed": "確認済みにする",
+  "Mark {path} viewed": "{path} を確認済みにする",
+  "Mark {path} unviewed": "{path} の確認済みを解除",
 };

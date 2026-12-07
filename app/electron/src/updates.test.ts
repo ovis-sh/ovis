@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 // not the package itself: it sets up an updater for this platform as its exports are read, which needs Electron
 import { DebUpdater } from "electron-updater/out/DebUpdater";
-import { appUpdateState, BETA_FEED, checkFeeds, checkForUpdates, STABLE_FEED, debInstallCommand, downloadsUpdate, nextOffer, NO_OFFER, readUpdateNotices, stillHeld, UPDATE_CHECK_INTERVAL_MS, updateChannel, updateNotice, updatePlan, writeUpdateNotices, type AppCheck, type UpdateOffer } from "./updates.ts";
+import { stageFeed } from "../scripts/feed.ts";
+import { appUpdateState, BETA_FEED, channelSwitch, keepBetaChannel, checkFeeds, checkForUpdates, STABLE_FEED, debInstallCommand, downloadsUpdate, nextOffer, NO_OFFER, readUpdateNotices, stillHeld, UPDATE_CHECK_INTERVAL_MS, updateChannel, updateNotice, updatePlan, writeUpdateChannel, writeUpdateNotices, type AppCheck, type UpdateOffer } from "./updates.ts";
 
 const packaged = { packaged: true, platform: "darwin", builtWithFeed: true, env: {} };
 
@@ -187,6 +188,39 @@ describe("checkForUpdates", () => {
     }
   });
 
+  it("offers a staged release only to the share of installs its feed names, and tells the others it is rolling out unless it is paused", async () => {
+    const root = mkdtempSync(join(tmpdir(), "ovis-desktop-rollout-"));
+    try {
+      mkdirSync(join(root, "resources"));
+      const config = join(root, "resources", "app-update.yml");
+      writeFileSync(config, "provider: generic\nurl: https://updates.example/desktop\nupdaterCacheDirName: ovis-desktop-updater\n");
+      const released = "version: 0.5.4\nfiles:\n  - url: Ovis-linux-x64.deb\n    sha512: c2hhNTEy\n    size: 12\npath: Ovis-linux-x64.deb\nsha512: c2hhNTEy\n";
+      // electron-updater reads an install's place in the rollout from the last 4 bytes of the id it keeps in .updaterId
+      const outcome = async (place: string, feed: string, running = "0.5.3") => {
+        const userDataPath = join(root, place);
+        mkdirSync(userDataPath, { recursive: true });
+        writeFileSync(join(userDataPath, ".updaterId"), `00000000-0000-4000-8000-0000${place}`);
+        const app = { version: running, name: "Ovis", isPackaged: true, appUpdateConfigPath: config, userDataPath, baseCachePath: join(root, "cache"),
+          whenReady: () => Promise.resolve(), quit() {}, relaunch() {}, onQuit() {} };
+        const httpExecutor = { request: async () => feed, download: async () => { throw new Error("not downloaded here"); } };
+        const updater = Object.assign(new DebUpdater(null, app), { httpExecutor, logger: null, autoInstallOnAppQuit: false, autoDownload: false });
+        return checkForUpdates(updater, () => {}, () => false);
+      };
+      const early = "10000000"; // 6 % of the way
+      const late = "c0000000"; // 75 %
+      const quarter = stageFeed(released, "latest-linux.yml", 25);
+      expect(await outcome(early, quarter)).toEqual({ is: "skipped" });
+      expect(await outcome(late, quarter)).toEqual({ is: "rolling", version: "0.5.4" });
+      // an install already on the version is up to date, whatever its place
+      expect(await outcome(late, quarter, "0.5.4")).toEqual({ is: "latest" });
+      // paused: no install takes it, and none is told it comes later
+      expect(await outcome(early, stageFeed(released, "latest-linux.yml", 0))).toEqual({ is: "latest" });
+      expect(await outcome(late, stageFeed(released, "latest-linux.yml", 100))).toEqual({ is: "skipped" });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   const feed = (version: string | null) => {
     const asked = { checks: 0, downloads: 0 };
     const updater: Parameters<typeof checkForUpdates>[0] = {
@@ -196,6 +230,7 @@ describe("checkForUpdates", () => {
         return { isUpdateAvailable: version !== null, updateInfo, versionInfo: updateInfo };
       },
       downloadUpdate: async () => { asked.downloads += 1; return []; },
+      currentVersion: { compare: () => 0 },
     };
     return { updater, asked };
   };
@@ -203,7 +238,7 @@ describe("checkForUpdates", () => {
   it("logs a check that fails, and downloads nothing", async () => {
     const lines: string[] = [];
     let downloads = 0;
-    const outcome = await checkForUpdates({ checkForUpdates: () => Promise.reject(new Error("feed is down")), downloadUpdate: async () => { downloads += 1; return []; } }, (line) => lines.push(line));
+    const outcome = await checkForUpdates({ checkForUpdates: () => Promise.reject(new Error("feed is down")), downloadUpdate: async () => { downloads += 1; return []; }, currentVersion: { compare: () => 0 } }, (line) => lines.push(line));
     expect(outcome).toEqual({ is: "failed", error: "feed is down" });
     expect(lines).toEqual(["Update check failed: feed is down"]);
     expect(downloads).toBe(0);
@@ -251,10 +286,16 @@ describe("checkForUpdates", () => {
 
 describe("appUpdateState", () => {
   const v4 = { version: "0.5.4", file: "/cache/pending/Ovis-mac-arm64.zip" };
-  const phase = (enabled: boolean, check: AppCheck, offer: UpdateOffer) => appUpdateState("0.5.3", enabled, check, offer);
+  const phase = (enabled: boolean, check: AppCheck, offer: UpdateOffer) => appUpdateState("0.5.3", enabled, check, offer, "stable");
 
-  it("names the running version, and offers no check where the app does not update itself", () => {
-    expect(phase(false, { is: "latest" }, { staging: null, ready: v4 })).toEqual({ version: "0.5.3", phase: "off", update: null, percent: null, error: null });
+  it("names the running version, and offers no check or channel where the app does not update itself", () => {
+    expect(phase(false, { is: "latest" }, { staging: null, ready: v4 })).toEqual({ version: "0.5.3", phase: "off", update: null, percent: null, error: null, channel: null });
+  });
+
+  it("names the channel Get beta updates shows, or none where it has no choice", () => {
+    expect(phase(true, { is: "latest" }, NO_OFFER).channel).toBe("stable");
+    expect(appUpdateState("0.5.4-beta.2", true, { is: "checking" }, NO_OFFER, "beta")).toMatchObject({ phase: "checking", channel: "beta" });
+    expect(appUpdateState("0.5.3", true, { is: "latest" }, NO_OFFER, null).channel).toBeNull();
   });
 
   it("shows a check or a download under way before what the app holds", () => {
@@ -272,6 +313,7 @@ describe("appUpdateState", () => {
     expect(phase(true, { is: "failed", error: "feed is down" }, { staging: null, ready: v4 }).phase).toBe("ready");
     expect(phase(true, { is: "failed", error: "feed is down" }, NO_OFFER)).toMatchObject({ phase: "failed", error: "feed is down" });
     expect(phase(true, { is: "latest" }, NO_OFFER).phase).toBe("latest");
+    expect(phase(true, { is: "rolling", version: "0.5.4" }, NO_OFFER)).toMatchObject({ phase: "latest", update: "0.5.4" });
     expect(phase(true, { is: "idle" }, NO_OFFER).phase).toBe("idle");
   });
 });
@@ -386,13 +428,101 @@ describe("updateNotice", () => {
 });
 
 describe("updateChannel", () => {
-  it("reads OVIS_UPDATE_CHANNEL, then the server state dir's update-channel file, else stable", () => {
+  it("reads OVIS_UPDATE_CHANNEL, then the server state dir's update-channel file, else stable for a release build", () => {
     const stateDir = mkdtempSync(join(tmpdir(), "ovis-desktop-channel-"));
     try {
-      expect(updateChannel({}, stateDir)).toBe("stable");
+      expect(updateChannel({}, stateDir, "0.5.10")).toBe("stable");
       writeFileSync(join(stateDir, "update-channel"), "beta\n");
-      expect(updateChannel({}, stateDir)).toBe("beta");
-      expect(updateChannel({ OVIS_UPDATE_CHANNEL: "stable" }, stateDir)).toBe("stable");
+      expect(updateChannel({}, stateDir, "0.5.10")).toBe("beta");
+      expect(updateChannel({ OVIS_UPDATE_CHANNEL: "stable" }, stateDir, "0.5.10")).toBe("stable");
     } finally { rmSync(stateDir, { recursive: true, force: true }); }
+  });
+
+  it("follows the betas by default in a beta build, built with the stable feed, until the file or OVIS_UPDATE_CHANNEL says stable", () => {
+    const stateDir = mkdtempSync(join(tmpdir(), "ovis-desktop-channel-"));
+    try {
+      expect(updateChannel({}, stateDir, "0.5.11-beta.3")).toBe("beta");
+      // a version that only looks like a prerelease is not a beta build
+      expect(updateChannel({}, stateDir, "0.5.11-rc.1")).toBe("stable");
+      expect(updateChannel({ OVIS_UPDATE_CHANNEL: "stable" }, stateDir, "0.5.11-beta.3")).toBe("stable");
+      expect(updateChannel({ OVIS_UPDATE_CHANNEL: "beta" }, stateDir, "0.5.10")).toBe("beta");
+      writeFileSync(join(stateDir, "update-channel"), "stable\n");
+      expect(updateChannel({}, stateDir, "0.5.11-beta.3")).toBe("stable");
+      expect(updateChannel({ OVIS_UPDATE_CHANNEL: "beta" }, stateDir, "0.5.11-beta.3")).toBe("beta");
+      // a damaged file is no choice
+      writeFileSync(join(stateDir, "update-channel"), "nightly\n");
+      expect(updateChannel({}, stateDir, "0.5.11-beta.3")).toBe("beta");
+      expect(updateChannel({}, stateDir, "0.5.10")).toBe("stable");
+    } finally { rmSync(stateDir, { recursive: true, force: true }); }
+  });
+
+  it("plans a beta build's default channel from the beta feed, and stays on the stable feed on Windows", () => {
+    const stateDir = mkdtempSync(join(tmpdir(), "ovis-desktop-channel-"));
+    try {
+      const channel = updateChannel({}, stateDir, "0.5.11-beta.3");
+      expect(updatePlan({ ...packaged, channel })).toEqual({ enabled: true, feed: BETA_FEED, channel: "beta", installer: "default" });
+      expect(updatePlan({ ...packaged, platform: "win32", channel })).toEqual({ enabled: true, feed: null, channel: "stable", installer: "default" });
+    } finally { rmSync(stateDir, { recursive: true, force: true }); }
+  });
+});
+
+describe("writeUpdateChannel", () => {
+  it("writes the choice the next start and updateChannel read, into a state dir that may not exist yet", () => {
+    const root = mkdtempSync(join(tmpdir(), "ovis-desktop-channel-"));
+    try {
+      const stateDir = join(root, "server");
+      writeUpdateChannel(stateDir, "stable");
+      expect(updateChannel({}, stateDir, "0.5.11-beta.3")).toBe("stable");
+      writeUpdateChannel(stateDir, "beta");
+      expect(updateChannel({}, stateDir, "0.5.10")).toBe("beta");
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+});
+
+describe("keepBetaChannel", () => {
+  it("keeps a beta build on the betas through the release it updates to, which has no switch", () => {
+    const root = mkdtempSync(join(tmpdir(), "ovis-desktop-channel-"));
+    try {
+      const stateDir = join(root, "server");
+      expect(keepBetaChannel({}, stateDir, "0.5.11-beta.3")).toBe(true);
+      // the release 0.5.11 that replaces it reads the file
+      expect(updateChannel({}, stateDir, "0.5.11")).toBe("beta");
+      expect(keepBetaChannel({}, stateDir, "0.5.11-beta.3")).toBe(false);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it("leaves a channel already chosen, OVIS_UPDATE_CHANNEL, and a release build alone", () => {
+    const root = mkdtempSync(join(tmpdir(), "ovis-desktop-channel-"));
+    try {
+      const stateDir = join(root, "server");
+      expect(keepBetaChannel({}, stateDir, "0.5.10")).toBe(false);
+      expect(keepBetaChannel({ OVIS_UPDATE_CHANNEL: "stable" }, stateDir, "0.5.11-beta.3")).toBe(false);
+      expect(updateChannel({}, stateDir, "0.5.11")).toBe("stable");
+      // the switch turned off in the beta build: the release follows the releases
+      writeUpdateChannel(stateDir, "stable");
+      expect(keepBetaChannel({}, stateDir, "0.5.11-beta.3")).toBe(false);
+      expect(updateChannel({}, stateDir, "0.5.11")).toBe("stable");
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+});
+
+describe("channelSwitch", () => {
+  const on = (plan: ReturnType<typeof updatePlan>, options: Partial<Parameters<typeof channelSwitch>[1]> = {}) => channelSwitch(plan, { version: "0.5.11-beta.3", platform: "linux", staging: false, env: {}, ...options });
+
+  it("shows the channel a beta build follows", () => {
+    expect(on(updatePlan({ ...packaged, channel: "beta" }))).toBe("beta");
+    expect(on(updatePlan(packaged))).toBe("stable");
+  });
+
+  it("offers no switch in a release build, even one whose update-channel file says beta", () => {
+    expect(on(updatePlan(packaged), { version: "0.5.10" })).toBeNull();
+    expect(on(updatePlan({ ...packaged, channel: "beta" }), { version: "0.5.10" })).toBeNull();
+  });
+
+  it("offers no switch on Windows, in a staging build, under OVIS_UPDATE_CHANNEL, or in an app that does not update itself", () => {
+    expect(on(updatePlan({ ...packaged, platform: "win32", channel: "beta" }), { platform: "win32" })).toBeNull();
+    expect(on(updatePlan(packaged), { staging: true })).toBeNull();
+    expect(on(updatePlan(packaged), { env: { OVIS_UPDATE_CHANNEL: "stable" } })).toBeNull();
+    expect(on(updatePlan({ ...packaged, packaged: false }))).toBeNull();
   });
 });

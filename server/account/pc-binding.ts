@@ -16,19 +16,6 @@ import { writePrivateState } from "../private-state.ts";
 import { logAccess } from "../connection-diagnostics.ts";
 import { ADMISSION_FILE, type OriginFrom, type OriginHow, type RowOrigin } from "./admission-order.ts";
 
-/**
- * Whether the account file of `stateDir` was written by an Ovis that followed its account's signed list (PcDoc.v 2).
- * Read before anything else at a start, with no handle taken: such a PC reads that file whatever this start was told
- * of Step 2, so it fails closed (parsePcAccount) instead of going by the account service's word. A file that is not
- * there, or does not read, says no; what is wrong with it is said where it is opened.
- */
-export function signedListOnDisk(stateDir: string): boolean {
-  try {
-    const doc: unknown = JSON.parse(readFileSync(join(realFolder(stateDir), ADMISSION_FILE), "utf8"));
-    return typeof doc === "object" && doc !== null && (doc as { v?: unknown }).v === 2;
-  } catch { return false; }
-}
-
 /** `unlisted`: a PC bound on the account service's word that the account stopped listing (one press, docs/account.md) */
 export type ClearReason = "revoke_all" | "identity_reset" | "unlisted";
 /** How long a PC a device's link just brought into an account waits for that device to list it, before a missing listing counts as a removal. */
@@ -149,18 +136,6 @@ export function rowNumberProblem(path: string, next: number | null, rows: readon
     : highest >= next ? `${path} is behind the number ${highest} a row here carries` : null;
 }
 
-/** Project the binding merge without writing either folder. Pending links are not standing during a merge. */
-export function mergePcBinding(ownDoc: PcDoc | null, sibling: PcDoc) {
-  const clears = mergeClears(ownDoc?.clears ?? [], sibling.clears);
-  const kept = (binding: AccountBinding | null) => binding !== null && !clears.some(clear => clear.bind_id === binding.bind_id) ? binding : null;
-  const own = kept(ownDoc?.binding ?? null);
-  const other = kept(sibling.binding);
-  const standing = own?.pending ? null : own;
-  const inherited = other?.pending ? null : other;
-  return { clears, inherited, binding: standing ?? inherited, ownBinding: own, siblingBinding: other,
-    conflict: standing !== null && inherited !== null && standing.account !== inherited.account };
-}
-
 type Member = { readonly account?: string | undefined; readonly relay_public_key?: string | undefined };
 
 function settleLink(binding: AccountBinding | null, firstKey: string | null, rows: readonly Member[]): AccountBinding | null {
@@ -177,11 +152,18 @@ const LOCK_WAIT_MS = 500;
 /** The wall clock, whatever a test set `Date.now` to: a lock's age is real time. */
 const wallNow = (): number => performance.timeOrigin + performance.now();
 
-/** A lock as one look at it found it: which file it is (its inode and change time, to the nanosecond) and how old. */
+/**
+ * A lock as one look at it found it: which file it is (its inode, its change time to the nanosecond, and the process it
+ * names) and how old. The process counts too: where change times only move with the kernel's clock tick, a lock deleted
+ * and made again by another writer within one tick can have the inode and change time of the one before.
+ */
 function lockSeen(lock: string): { readonly id: string; readonly age: number } | null {
   try {
-    const stat = statSync(lock, { bigint: true });
-    return { id: `${stat.ino}-${stat.ctimeNs}`, age: wallNow() - Number(stat.mtimeMs) };
+    const stat = bindingFs.statSync(lock, { bigint: true });
+    // a lock that cannot be read names no process, and waits out its age
+    let holder = "";
+    try { holder = /^\d+$/.exec(readFileSync(lock, "utf8").trim())?.[0] ?? ""; } catch { /* named by inode and change time alone */ }
+    return { id: `${stat.ino}-${stat.ctimeNs}-${holder}`, age: wallNow() - Number(stat.mtimeMs) };
   } catch { return null; }
 }
 
@@ -254,8 +236,11 @@ export function withFileLock<T>(path: string, work: () => T): T {
   try { return work(); } finally { if (held) { try { bindingFs.unlinkSync(lock); } catch { /* already gone */ } } }
 }
 
-/** What the lock is made and deleted with and the file read with: one place, so a test can make a lock that will not go and a read that fails. */
-export const bindingFs = { openSync, unlinkSync, readFileSync };
+/**
+ * What the lock is made, looked at and deleted with and the file read with: one place, so a test can make a lock that
+ * will not go, a lock made again that looks like the one before, and a read that fails.
+ */
+export const bindingFs = { openSync, statSync, unlinkSync, readFileSync };
 
 /**
  * The document a file holds now; null only when there is no file. A file that is there and cannot be read, or does
@@ -579,15 +564,6 @@ export class PcAccountState {
   nextAdmission(): number { return this.doc.next_admit; }
 
   /** A denial or a policy change reached the disk (P14): a decision that noted the old gen does not commit. */
-  /** Whether this PC's removal evidence was on disk once (S19). */
-  evidenceWritten(): boolean { return this.doc.evidence_written === true; }
-
-  /** The removal evidence is on disk: from now on its file missing is damage (S19). Written once. */
-  noteEvidenceWritten(): void {
-    if (this.doc.evidence_written === true || this.problem !== null || this.fresh) return;
-    this.write({ ...this.doc, evidence_written: true });
-  }
-
   raiseGen(): void { this.write({ ...this.doc, gen: this.doc.gen + 1 }); }
 
   /** The first-device fact (T67): the key that bound the PC, and its proved sign-in key or null. */

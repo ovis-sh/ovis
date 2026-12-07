@@ -13,6 +13,7 @@ import type { HerdrSocket, SubmitDelivery, SubmitResult } from "./ws.ts";
 import { plainError } from "./paneTerminalShared.ts";
 import type { Translate } from "./i18n.ts";
 import type { MachineSession } from "./machineSession.ts";
+import { timingPaint } from "./deviceTimings.ts";
 
 export interface ComposerSendsDeps {
   agent: string | null;
@@ -82,6 +83,7 @@ export function useComposerSends(deps: ComposerSendsDeps) {
   const composerSend = useCallback(
     // `hold`: Alt+Enter, kept in the queued list for its Send now alone, whatever automatic sending or the agent's state says
     (text: string, clearDraft?: string, sendAnyway = false, agentOnly = false, now = false, hold = false): boolean | string | DraftRefusal | Promise<boolean | string | DraftRefusal> => {
+      const started = performance.now();
       const pane = paneRef.current;
       if (pane !== null && answerPending) return false;
       // Codex's queue open in the terminal holds the input: a message would become the answer
@@ -122,7 +124,7 @@ export function useComposerSends(deps: ComposerSendsDeps) {
       const listening = socketRef.current;
       const cardWaits = listening?.featuresListed?.() === true ? listening.typesArrows() : true;
       const settled = composerDelivery(agent, agentStatus, cardWaits);
-      const queued = settled === "queue" && inputAtRest?.() === true ? "immediate" : settled;
+      const queued = settled === "queue" && agentStatus === "working" && inputAtRest?.() === true ? "immediate" : settled;
       const delivery: SubmitDelivery = hold ? "hold" : queued === "queue" && !settings.autoSendQueued ? "hold" : queued;
       // Send anyway answered a box seen at once: an agent that started working since would queue it unchecked.
       // Send it too: queued, the draft's text could go again after the draft itself was sent in the terminal
@@ -154,7 +156,7 @@ export function useComposerSends(deps: ComposerSendsDeps) {
           if (paneRef.current === pane && socketRef.current === socket && sessionRef.current === session) {
             setChatLocalSend((current) => ({ key: current.key + 1, navigationGeneration: navigation }));
           }
-          if (pane !== null) rememberWaitingSend(waitingKey(machineId, pane), text, sentAt, stampedBaseline(sentAfter, answer.sendingAt, sentAt));
+          if (pane !== null) rememberWaitingSend(waitingKey(machineId, pane), text, sentAt, stampedBaseline(sentAfter, answer.sendingAt, sentAt), timingPaint("send", started));
         }
         if (pane !== null && typedNow) showSentCommand(pane, text, known, seen);
         if (now && !answer.replayed && answer.pending !== undefined) void sendNowRef.current(answer.pending.id);

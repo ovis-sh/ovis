@@ -32,13 +32,19 @@ export interface TerminalInputHost {
   cols(): number;
   rows(): number;
   cell(): { readonly width: number; readonly height: number };
+  // The cell in the pixels its size reports give the program, where they are not CSS pixels (device pixels).
+  pixelCell?(): { readonly width: number; readonly height: number };
   cursor(): { readonly x: number; readonly y: number } | null;
   cellWidth(x: number, y: number): number;
+  // The text the drawn screen shows in a cell ("" for a blank one).
+  cellText?(x: number, y: number): string;
   modes(): TerminalInputModes;
   font(): { readonly family: string; readonly size: number };
   // The alternate screen always has no scrollback. A normal screen can opt out too.
   hasScrollback?(): boolean;
   screenReaderMode?(): boolean;
+  // Whether a masked prompt (a password's) is up now: nothing typed there is drawn after it is sent.
+  secretUp?(): boolean;
   hasSelection?(): boolean;
   selectionText?(): string;
   selectAll?(): void;
@@ -84,7 +90,8 @@ export class TerminalInput {
   private readonly dataEvent = new InputEventEmitter<string>();
   private readonly binaryEvent = new InputEventEmitter<string>();
   private readonly keyEvent = new InputEventEmitter<TerminalKeyEvent>();
-  private readonly userInputEvent = new InputEventEmitter<void>();
+  /** true for a mouse report: the person's own input, but no typing */
+  private readonly userInputEvent = new InputEventEmitter<boolean>();
   private readonly focusEvent = new InputEventEmitter<void>();
   private readonly blurEvent = new InputEventEmitter<void>();
   private _customKeyEventHandler: ((event: KeyboardEvent) => boolean) | undefined;
@@ -119,19 +126,22 @@ export class TerminalInput {
       top: "0", width: "0", height: "0", zIndex: "-5", whiteSpace: "nowrap", overflow: "hidden", resize: "none",
     });
 
+    const viewStyle = { display: "none", position: "absolute", whiteSpace: "nowrap", zIndex: "1", justifyContent: "flex-end" };
     const view = doc.createElement("div");
     view.className = "composition-view";
-    Object.assign(view.style, {
-      background: "#000", color: "#fff", display: "none", position: "absolute", whiteSpace: "nowrap",
-      zIndex: "1", justifyContent: "flex-end",
-    });
-    this._composition = new CompositionHelper(textarea, view, host, this.platform,
-      (text) => this.triggerData(text, true), () => this.disableStdin);
-    this.container.append(textarea, view);
+    Object.assign(view.style, { background: "#000", color: "#fff", ...viewStyle });
+    // a commit waiting for the pty's echo (CompositionHelper.noteSent), in the colours of the text its echo draws
+    // (PaneTerminal.css), so nothing changes on the screen when the echo takes its place
+    const echo = doc.createElement("div");
+    echo.className = "composition-echo";
+    Object.assign(echo.style, viewStyle);
+    this._composition = new CompositionHelper(textarea, view, echo, host, this.platform,
+      (text, committed) => this.triggerData(text, true, committed), () => this.disableStdin);
+    this.container.append(textarea, view, echo);
     host.screen.append(this.container);
     this.bindEvents();
     this.mouse = new TerminalMouse(host, this.platform, () => this.focus(), (ev, force) => this.cancel(ev, force),
-      (text) => this.triggerData(text, true), (text) => this.triggerBinary(text),
+      (text) => this.triggerData(text, true, false, true), (text) => this.triggerBinary(text),
       (ev) => this.customWheelHandler?.(ev), this.listeners.signal);
     this.cursorMoved();
   }
@@ -143,7 +153,7 @@ export class TerminalInput {
   public onData(cb: (data: string) => void): InputSubscription { return this.dataEvent.subscribe(cb); }
   public onBinary(cb: (data: string) => void): InputSubscription { return this.binaryEvent.subscribe(cb); }
   public onKey(cb: (event: TerminalKeyEvent) => void): InputSubscription { return this.keyEvent.subscribe(cb); }
-  public onUserInput(cb: () => void): InputSubscription { return this.userInputEvent.subscribe(cb); }
+  public onUserInput(cb: (mouse: boolean) => void): InputSubscription { return this.userInputEvent.subscribe(cb); }
   public onFocus(cb: () => void): InputSubscription { return this.focusEvent.subscribe(cb); }
   public onBlur(cb: () => void): InputSubscription { return this.blurEvent.subscribe(cb); }
 
@@ -177,6 +187,13 @@ export class TerminalInput {
       this.textarea.style.zIndex = "-5";
       this._composition.updateTextareaPosition();
     }
+  }
+
+  // The host calls this once a frame is drawn: a commit whose echo it shows is no longer drawn here.
+  public drawn(): void {
+    if (this.listeners.signal.aborted) return;
+    this._composition.echoDrawn();
+    this.cursorMoved();
   }
 
   public input(data: string, wasUserInput = true): void {
@@ -224,17 +241,21 @@ export class TerminalInput {
     for (const emitter of [this.dataEvent, this.binaryEvent, this.keyEvent, this.userInputEvent, this.focusEvent, this.blurEvent]) emitter.clear();
   }
 
-  private triggerData(data: string, wasUserInput = false): void {
+  private triggerData(data: string, wasUserInput = false, committed = false, mouse = false): void {
     if (this.disableStdin || this.listeners.signal.aborted) return;
     if (wasUserInput) {
-      this.host.scrollOnUserInput?.();
-      this.userInputEvent.fire();
+      if (!mouse) this.host.scrollOnUserInput?.();
+      this._composition.noteSent(data, committed);
+      this.userInputEvent.fire(mouse);
     }
     this.dataEvent.fire(data);
   }
 
+  // only mouse reports come this way: the person's own input, as an SGR report through triggerData is
   private triggerBinary(data: string): void {
-    if (!this.disableStdin && !this.listeners.signal.aborted) this.binaryEvent.fire(data);
+    if (this.disableStdin || this.listeners.signal.aborted) return;
+    this.userInputEvent.fire(true);
+    this.binaryEvent.fire(data);
   }
 
   private bindEvents(): void {
@@ -259,7 +280,10 @@ export class TerminalInput {
     textarea.addEventListener("keyup", (ev) => this._keyUp(ev), capture);
     textarea.addEventListener("keydown", (ev) => this._keyDown(ev), capture);
     textarea.addEventListener("keypress", (ev) => this._keyPress(ev), capture);
-    textarea.addEventListener("compositionstart", () => this._composition.compositionstart(true), { signal });
+    textarea.addEventListener("compositionstart", () => {
+      if (!this.disableStdin) this.host.scrollOnUserInput?.();
+      this._composition.compositionstart(true);
+    }, { signal });
     textarea.addEventListener("compositionupdate", (ev) => this._composition.compositionupdate(ev), { signal });
     textarea.addEventListener("compositionend", () => this._composition.compositionend(), { signal });
     textarea.addEventListener("beforeinput", (ev: InputEvent) => {

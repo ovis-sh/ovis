@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 
+import type { ConversationTurn } from "../../shared/protocol.ts";
 import { ChatRowMemoryContext, chatRowMemory, type ChatRowMemory } from "../lib/chatRowState.tsx";
 import { layoutScroll } from "../lib/layoutScroll.ts";
 import { dropPendingListScroll, listEndPadded, unpaddedScrollHeight } from "../lib/followScroll.ts";
@@ -10,6 +11,45 @@ import { usePageVisible } from "../lib/visibility.ts";
 // ChatTimeline.css is imported by ChatView: the frame and the loading state need it before this chunk
 
 const FOOTER_KEY = "\u0000footer";
+const EMPTY_KEYS: string[] = [];
+const EMPTY_ALWAYS_RENDER = { keys: EMPTY_KEYS };
+
+const rowKey = (row: ChatTimelineRow): string => row.key;
+
+/**
+ * Buckets rows by shape and rough text size so LegendList estimates heights per category
+ * instead of averaging 1-line prompts with long tool turns.
+ */
+export function getItemType(row: ChatTimelineRow): string {
+  const turn = row.turn;
+  if (turn === undefined) return "default";
+  if (turn === null) return "outcome";
+  if (turn.role === "user") return "user";
+  let chars = 0;
+  let hasWork = false;
+  for (const part of turn.parts) {
+    if (part.kind === "text" || part.kind === "compact") chars += part.text.length;
+    else if (part.kind === "tool" || part.kind === "thinking" || part.kind === "skill") hasWork = true;
+  }
+  const sizeBucket = chars < 200 ? 0 : chars < 1200 ? 1 : 2;
+  return `agent:${sizeBucket}:${hasWork ? 1 : 0}`;
+}
+
+export function createChatItemTypes() {
+  const types = new Map<string, string>();
+  return {
+    get(row: ChatTimelineRow): string {
+      const cached = types.get(row.key);
+      if (cached !== undefined) return cached;
+      const type = getItemType(row);
+      types.set(row.key, type);
+      return type;
+    },
+    prune(positions: ReadonlyMap<string, number>): void {
+      for (const key of types.keys()) if (!positions.has(key)) types.delete(key);
+    },
+  };
+}
 
 /**
  * A point in the held words: a live range, which moves with them as the transcript changes, and
@@ -49,6 +89,7 @@ function markY(mark: Mark, scroller: HTMLElement): number | null {
 export interface ChatTimelineRow {
   readonly key: string;
   readonly beforeUser: boolean;
+  readonly turn?: ConversationTurn | null;
 }
 
 export interface ChatTimelineProps<Row extends ChatTimelineRow> {
@@ -60,6 +101,8 @@ export interface ChatTimelineProps<Row extends ChatTimelineRow> {
   following: RefObject<boolean>;
   manualLayout: RefObject<boolean>;
   selecting: RefObject<boolean>;
+  /** the reader's stroke (a finger down, a scroll it started still under way) or upward key holds off following the end */
+  followHeld: () => boolean;
   memories: Map<string, ChatRowMemory>;
   header: ReactNode;
   footer: ReactNode;
@@ -74,16 +117,24 @@ export function ChatTimeline<Row extends ChatTimelineRow>(given: ChatTimelinePro
   const visible = usePageVisible();
   const drawn = useRef(given);
   if (visible) drawn.current = given;
-  const { rows, scope, source, scroller, listRef, following, manualLayout, selecting, memories, header, footer, label, onScroll, onFollowed, onOpen, renderRow } = drawn.current;
+  const { rows, scope, source, scroller, listRef, following, manualLayout, selecting, followHeld, memories, header, footer, label, onScroll, onFollowed, onOpen, renderRow } = drawn.current;
   const [selectionKeys, setSelectionKeys] = useState<string[]>([]);
   const [focusKey, setFocusKey] = useState<string | null>(null);
   useLayoutEffect(() => {
-    setSelectionKeys([]);
+    setSelectionKeys((previous) => (previous.length === 0 ? previous : []));
     setFocusKey(null);
   }, [scope]);
   const rowKeys = useMemo(() => rows.map((row) => row.key), [rows]);
   const positions = useMemo(() => new Map(rowKeys.map((key, index) => [key, index])), [rowKeys]);
-  const pinned = useMemo(() => [...new Set(focusKey === null ? selectionKeys : [...selectionKeys, focusKey])], [selectionKeys, focusKey]);
+  const itemTypes = useMemo(createChatItemTypes, [scope]);
+  const pinned = useMemo(() => {
+    if (selectionKeys.length === 0 && focusKey === null) return EMPTY_KEYS;
+    return [...new Set(focusKey === null ? selectionKeys : [...selectionKeys, focusKey])];
+  }, [selectionKeys, focusKey]);
+  const alwaysRender = useMemo(
+    () => (pinned.length === 0 ? EMPTY_ALWAYS_RENDER : { keys: pinned }),
+    [pinned],
+  );
   const extraData = useMemo(() => ({ renderRow }), [renderRow]);
   const heardTop = useRef<number | null>(null);
   const openAtEnd = useRef(following.current);
@@ -97,7 +148,8 @@ export function ChatTimeline<Row extends ChatTimelineRow>(given: ChatTimelinePro
   useLayoutEffect(() => {
     manualLayout.current = false;
     for (const key of memories.keys()) if (!positions.has(key)) memories.delete(key);
-  }, [rows, memories, positions, manualLayout]);
+    itemTypes.prune(positions);
+  }, [rows, memories, positions, manualLayout, itemTypes]);
 
   useEffect(() => {
     const node = scroller.current;
@@ -200,6 +252,8 @@ export function ChatTimeline<Row extends ChatTimelineRow>(given: ChatTimelinePro
   const correction = useRef<{ readonly top: number; readonly applied: boolean } | null>(null);
   const scrolled = useRef(onScroll);
   scrolled.current = onScroll;
+  const followed = useRef(onFollowed);
+  followed.current = onFollowed;
   const heard = useCallback((listCorrected = false) => {
     heardTop.current = scroller.current?.scrollTop ?? null;
     scrolled.current(listCorrected);
@@ -224,14 +278,17 @@ export function ChatTimeline<Row extends ChatTimelineRow>(given: ChatTimelinePro
         heard(listCorrected);
         if (!following.current || manualLayout.current || selecting.current) return;
       }
+      // A row that grows after the reader's upward gesture began but before its scroll arrived must
+      // not pull them to the end: that scroll then lands from the end, and their stroke is undone.
+      if (followHeld()) return;
       const measured = list.getState().contentLength;
       const end = Math.max(0, Math.max(measured, unpaddedScrollHeight(node)) - node.clientHeight);
       if (Math.abs(node.scrollTop - end) <= 1) return;
       layoutScroll(node, () => { node.scrollTop = end; });
       heardTop.current = node.scrollTop;
-      onFollowed(node.scrollTop);
+      followed.current(node.scrollTop);
     });
-  }, [scroller, listRef, following, manualLayout, selecting, heard, onFollowed]);
+  }, [scroller, listRef, following, manualLayout, selecting, followHeld, heard]);
 
   const pressing = useRef<string | null>(null);
   const selectedKeys = useRef<readonly string[]>([]);
@@ -301,8 +358,8 @@ export function ChatTimeline<Row extends ChatTimelineRow>(given: ChatTimelinePro
     // go as far (at its top) leaves them where it stopped.
     held.y = Math.abs(node.scrollTop - target) < 1 ? y - back : markTop(held.mark) ?? y;
     held.top = node.scrollTop;
-    onFollowed(node.scrollTop);
-  }, [scroller, markTop, following, onFollowed, watchHeld]);
+    followed.current(node.scrollTop);
+  }, [scroller, markTop, following, watchHeld]);
   const keepQueued = useRef(false);
   const keepMeasured = useCallback(() => {
     if (keepQueued.current) return;
@@ -375,13 +432,13 @@ export function ChatTimeline<Row extends ChatTimelineRow>(given: ChatTimelinePro
       height = box.offsetHeight;
       const node = scroller.current;
       if (selecting.current) { keep(); return; }
-      if (!grew || node === null || !following.current || manualLayout.current) return;
+      if (!grew || node === null || !following.current || manualLayout.current || followHeld()) return;
       dropPendingListScroll(listRef.current);
       layoutScroll(node, () => { node.scrollTop = node.scrollHeight; });
     });
     observer.observe(box);
     return () => observer.disconnect();
-  }, [scroller, listRef, following, manualLayout, selecting, keep]);
+  }, [scroller, listRef, following, manualLayout, selecting, followHeld, keep]);
 
   useLayoutEffect(() => {
     const transcript = scroller.current?.querySelector<HTMLElement>(".chat-transcript");
@@ -397,6 +454,17 @@ export function ChatTimeline<Row extends ChatTimelineRow>(given: ChatTimelinePro
     </ChatRowMemoryContext.Provider>;
   }, [memories, renderRow]);
 
+  const headerElement = useMemo(() => <div className="chat-virtual-header">{header}</div>, [header]);
+  const footerElement = useMemo(() => <div ref={footerRef} className="chat-virtual-footer">{footer}</div>, [footer, footerRef]);
+  const handleScroll = useCallback(() => heard(), [heard]);
+  const handleLoad = useCallback(() => {
+    if (following.current) listRef.current?.scrollToEnd({ animated: false, layoutScroll: true });
+  }, [following, listRef]);
+  const handleItemSizeChanged = useCallback(() => {
+    if (selecting.current) keepMeasured();
+    else if (following.current && !manualLayout.current) followMeasured("measure");
+  }, [selecting, keepMeasured, following, manualLayout, followMeasured]);
+
   return <LegendList
     ref={attachList}
     className="chat-view chat-view-virtual"
@@ -410,21 +478,19 @@ export function ChatTimeline<Row extends ChatTimelineRow>(given: ChatTimelinePro
     dataKey={scope}
     data={rows}
     extraData={extraData}
-    keyExtractor={(row) => row.key}
+    keyExtractor={rowKey}
+    getItemType={itemTypes.get}
     renderItem={rendered}
     estimatedItemSize={120}
     drawDistance={400}
     recycleItems={false}
     initialScrollAtEnd={openAtEnd.current}
     maintainVisibleContentPosition
-    alwaysRender={{ keys: pinned }}
-    ListHeaderComponent={<div className="chat-virtual-header">{header}</div>}
-    ListFooterComponent={<div ref={footerRef} className="chat-virtual-footer">{footer}</div>}
-    onScroll={() => heard()}
-    onLoad={() => { if (following.current) listRef.current?.scrollToEnd({ animated: false, layoutScroll: true }); }}
-    onItemSizeChanged={() => {
-      if (selecting.current) keepMeasured();
-      else if (following.current && !manualLayout.current) followMeasured("measure");
-    }}
+    alwaysRender={alwaysRender}
+    ListHeaderComponent={headerElement}
+    ListFooterComponent={footerElement}
+    onScroll={handleScroll}
+    onLoad={handleLoad}
+    onItemSizeChanged={handleItemSizeChanged}
   />;
 }

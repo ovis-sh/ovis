@@ -13,7 +13,7 @@ import { SHARED_SETTING_KEYS } from "../../shared/preferences.ts";
 import { TELEMETRY_SETTINGS_KEYS, TELEMETRY_THEME_SIDE_KEYS, telemetrySettings } from "../../shared/telemetry.ts";
 import { NOTICE_VERSION } from "../../shared/telemetry-notice.ts";
 import { SETTING_SCOPE, telemetrySettingsSnapshot, alertPrefs, CHAT_FONT_MAX, CHAT_FONT_MIN, CHAT_LANE_MAX_REM, CHAT_LANE_MIN, CHAT_WIDTHS, chatFontSize, chatLaneLength, chatLaneWidth, DEFAULT_SETTINGS, QUICK_REPLIES_MAX, QUICK_REPLY_MAX_CHARS, quickReplyButtons, sanitizeSettings, terminalTheme, forgetPaneViews, DICTATION_LANGUAGES, VOICE_BUTTONS, VOICE_ENGINES, wantsVoiceInput } from "./settings.ts";
-import { applyToDocument, KEY_BAR_STORAGE_KEY, loadSettings, pcLoadOn, saveBootRows, saveSettings, secretFieldOn, TERMINAL_SECRET_FIELD_STORAGE_KEY } from "./settings.ts";
+import { applyToDocument, KEY_BAR_REVISION_STORAGE_KEY, KEY_BAR_STORAGE_KEY, loadSettings, pcLoadOn, saveBootRows, saveSettings, secretFieldOn, TERMINAL_SECRET_FIELD_STORAGE_KEY, WORKING_STYLE_STORAGE_KEY, WORKING_STYLES } from "./settings.ts";
 import { customRow, NO_CUSTOM_THEMES, readThemeFile, withTheme } from "./customThemes.ts";
 import { CUSTOM_ROWS_STORAGE_KEY, CUSTOM_THEMES_STORAGE_KEY } from "./themeBoot.ts";
 import { sanitizeSettings as oldSanitizeSettings, saveSettings as oldSaveSettings } from "./settings.legacy-fixture.ts";
@@ -112,6 +112,38 @@ describe("saved theme migration", () => {
     // that build writes the record with the fields it knows, and no other key of the key bar's
     window.localStorage.setItem(KEY_BAR_STORAGE_KEY, JSON.stringify({ items: DEFAULT_SETTINGS.keyBarItems, custom: null, history: true }));
     expect(loadSettings().keyBarOwnKeys).toEqual(own);
+  });
+
+  it("tracks keyBarRevision in its own key, defaults to 0 when absent or invalid, bumps only on key-bar writes, and survives older tabs", () => {
+    expect(loadSettings().keyBarRevision).toBe(0);
+    expect(sanitizeSettings({}).keyBarRevision).toBe(0);
+    for (const invalid of [-1, 1.5, Number.NaN, "3", null, {}]) expect(sanitizeSettings({ keyBarRevision: invalid }).keyBarRevision).toBe(0);
+    expect(SETTING_SCOPE.keyBarRevision).toBe("device");
+
+    // Unrelated saves leave keyBarRevision unchanged.
+    saveSettings(sanitizeSettings({ terminalFontSize: 18 }));
+    expect(loadSettings().keyBarRevision).toBe(0);
+    expect(JSON.parse(records.get(main) ?? "{}")).not.toHaveProperty("keyBarRevision");
+
+    // Key-bar writes bump monotonically even when returning to previous values.
+    const own: KeyBarItem[] = [{ type: "text", text: "git status", enter: true }];
+    saveSettings({ ...loadSettings(), keyBarOwnKeys: own });
+    expect(loadSettings().keyBarRevision).toBe(1);
+    saveSettings({ ...loadSettings(), keyBarOwnKeys: [] });
+    expect(loadSettings().keyBarRevision).toBe(2);
+    saveSettings({ ...loadSettings(), keyBarOwnKeys: own });
+    expect(loadSettings().keyBarRevision).toBe(3);
+
+    // Older tabs rewriting ovis:settings or ovis:key-bar whole cannot drop the revision.
+    oldSaveSettings({ ...readOld(), terminalFontSize: 20 });
+    window.localStorage.setItem(KEY_BAR_STORAGE_KEY, JSON.stringify({ items: DEFAULT_SETTINGS.keyBarItems, custom: null, history: true, controls: true }));
+    expect(loadSettings().keyBarRevision).toBe(3);
+
+    // Malformed revision falls back cleanly to 0.
+    records.set(KEY_BAR_REVISION_STORAGE_KEY, "not json");
+    expect(loadSettings().keyBarRevision).toBe(0);
+    records.set(KEY_BAR_REVISION_STORAGE_KEY, "-5");
+    expect(loadSettings().keyBarRevision).toBe(0);
   });
 
   it("keeps the style chosen for a Custom key bar through an older tab's whole-record save", () => {
@@ -336,6 +368,15 @@ describe("saved theme migration", () => {
     expect(sanitizeSettings({ agentGroups: "on", agentGroupSort: "oldest" })).toMatchObject({ agentGroups: false, agentGroupSort: "wait" });
   });
 
+  it("keeps the Agents list's header sort on this device, in a key of its own, out of an old tab's whole-record save", () => {
+    expect(loadSettings().agentSort).toEqual({ by: "order", reverse: false });
+    saveSettings(sanitizeSettings({ agentSort: { by: "name", reverse: true } }));
+    expect(JSON.parse(records.get(main) ?? "{}")).not.toHaveProperty("agentSort");
+    oldSaveSettings({ ...readOld(), terminalFontSize: 18 });
+    expect(loadSettings()).toMatchObject({ agentSort: { by: "name", reverse: true }, terminalFontSize: 18 });
+    expect(SETTING_SCOPE.agentSort).toBe("device");
+  });
+
   it("keeps the speech recognition in its own key, out of an old tab's whole-record save", () => {
     expect(loadSettings().voiceEngine).toBe("auto");
     saveSettings(sanitizeSettings({ voiceEngine: "browser" }));
@@ -491,21 +532,28 @@ describe("saved theme migration", () => {
     expect(loadSettings().composerPasteSend).toBe(false);
   });
 
-  it("keeps Expand thinking, Collapse work and Files beside the pane in keys of their own, out of an old tab's whole-record save", () => {
-    for (const [key, stored] of [["expandThinking", "ovis:expand-thinking"], ["foldWork", "ovis:fold-work"], ["filesPanel", "ovis:files-panel"]] as const) {
-      expect(loadSettings()[key]).toBe(false);
-      saveSettings(sanitizeSettings({ [key]: true }));
+  it("keeps device-only toggles in their own keys, out of an old tab's whole-record save", () => {
+    for (const [key, stored, initial] of [["expandThinking", "ovis:expand-thinking", false], ["foldWork", "ovis:fold-work", true], ["filesPanel", "ovis:files-panel", false], ["composerAttachLongPaste", "ovis:composer-attach-long-paste", true]] as const) {
+      expect(loadSettings()[key]).toBe(initial);
+      saveSettings(sanitizeSettings({ [key]: !initial }));
       expect(JSON.parse(records.get(main) ?? "{}")).not.toHaveProperty(key);
       oldSaveSettings({ ...readOld(), terminalFontSize: 18 });
-      expect(loadSettings()[key]).toBe(true);
+      expect(loadSettings()[key]).toBe(!initial);
       expect(loadSettings().terminalFontSize).toBe(18);
-      saveSettings({ ...loadSettings(), [key]: false });
-      expect(loadSettings()[key]).toBe(false);
-      records.set(stored, "\"true\"");
-      expect(loadSettings()[key]).toBe(false);
+      saveSettings({ ...loadSettings(), [key]: initial });
+      expect(loadSettings()[key]).toBe(initial);
+      records.set(stored, JSON.stringify(!initial ? "true" : "false"));
+      expect(loadSettings()[key]).toBe(initial);
       records.set(stored, "not json");
-      expect(loadSettings()[key]).toBe(false);
+      expect(loadSettings()[key]).toBe(initial);
     }
+  });
+
+  it("attaches long pastes on a device that never chose, and keeps an explicit off", () => {
+    expect(loadSettings().composerAttachLongPaste).toBe(true);
+    expect(sanitizeSettings({}).composerAttachLongPaste).toBe(true);
+    records.set("ovis:composer-attach-long-paste", "false");
+    expect(loadSettings().composerAttachLongPaste).toBe(false);
   });
 
   it("keeps Reuse tab for external links in its own key, out of an old tab's whole-record save", () => {
@@ -753,11 +801,11 @@ it("keeps the composer's Paste and send button off until this device turns it on
   expect(SETTING_SCOPE.composerPasteSend).toBe("device");
 });
 
-it("keeps the chat's folds as they always started until this device chooses Expand thinking or Collapse work, and keeps that choice its own", () => {
-  for (const key of ["expandThinking", "foldWork"] as const) {
-    expect(sanitizeSettings({})[key]).toBe(false);
-    expect(sanitizeSettings({ [key]: true })[key]).toBe(true);
-    expect(sanitizeSettings({ [key]: "true" })[key]).toBe(false);
+it("keeps the chat's folds at their defaults until this device chooses Expand thinking or Collapse work, and keeps that choice its own", () => {
+  for (const [key, initial] of [["expandThinking", false], ["foldWork", true]] as const) {
+    expect(sanitizeSettings({})[key]).toBe(initial);
+    expect(sanitizeSettings({ [key]: !initial })[key]).toBe(!initial);
+    expect(sanitizeSettings({ [key]: String(!initial) })[key]).toBe(initial);
     expect(SETTING_SCOPE[key]).toBe("device");
     expect(SHARED_SETTING_KEYS as readonly string[]).not.toContain(key);
   }
@@ -1311,9 +1359,15 @@ describe("alert choices", () => {
   });
 
   it("default to questions and long turns, and drop anything unknown to the default", () => {
-    expect(alertPrefs(DEFAULT_SETTINGS)).toEqual({ input: true, done: "long" });
-    expect(alertPrefs(sanitizeSettings({ alertInput: false, alertDone: "always" }))).toEqual({ input: false, done: "always" });
-    expect(alertPrefs(sanitizeSettings({ alertInput: "no", alertDone: "sometimes" }))).toEqual({ input: true, done: "long" });
+    expect(alertPrefs(sanitizeSettings({ language: "en" }))).toEqual({ input: true, done: "long", language: "en" });
+    expect(alertPrefs(sanitizeSettings({ language: "en", alertInput: false, alertDone: "always" }))).toEqual({ input: false, done: "always", language: "en" });
+    expect(alertPrefs(sanitizeSettings({ language: "en", alertInput: "no", alertDone: "sometimes" }))).toEqual({ input: true, done: "long", language: "en" });
+  });
+
+  it("say the language the app is shown in, so the server writes an alert's words in it", () => {
+    expect(alertPrefs(sanitizeSettings({ language: "ko" })).language).toBe("ko");
+    expect(alertPrefs(sanitizeSettings({ language: "ja" })).language).toBe("ja");
+    expect(alertPrefs(sanitizeSettings({ language: "system" }), "ko").language).toBe("ko");
   });
 });
 
@@ -1772,6 +1826,40 @@ describe("shared settings", () => {
     }
     for (const bad of [null, "", "Editorial", "classic", 1]) {
       expect(sanitizeSettings({ markdownStyle: bad }).markdownStyle).toBe("editorial");
+    }
+  });
+
+  it("defaults workingStyle to wool, sanitizes unknown values, and keeps it per-device in its own storage key", () => {
+    expect(DEFAULT_SETTINGS.workingStyle).toBe("wool");
+    expect(SETTING_SCOPE.workingStyle).toBe("device");
+    for (const style of WORKING_STYLES) {
+      expect(sanitizeSettings({ workingStyle: style }).workingStyle).toBe(style);
+    }
+    for (const bad of [null, "", "Wool", "pulse", 1]) {
+      expect(sanitizeSettings({ workingStyle: bad }).workingStyle).toBe("wool");
+    }
+    const records = new Map<string, string>();
+    const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      value: {
+        localStorage: {
+          getItem: (key: string) => records.get(key) ?? null,
+          setItem: (key: string, value: string) => { records.set(key, value); },
+          removeItem: (key: string) => { records.delete(key); },
+        },
+        matchMedia: () => ({ matches: false }),
+      },
+    });
+    try {
+      expect(loadSettings().workingStyle).toBe("wool");
+      saveSettings(sanitizeSettings({ workingStyle: "spark" }));
+      expect(JSON.parse(records.get("ovis:settings") ?? "{}")).not.toHaveProperty("workingStyle");
+      expect(JSON.parse(records.get(WORKING_STYLE_STORAGE_KEY) ?? "null")).toBe("spark");
+      expect(loadSettings().workingStyle).toBe("spark");
+    } finally {
+      if (originalWindow) Object.defineProperty(globalThis, "window", originalWindow);
+      else Reflect.deleteProperty(globalThis, "window");
     }
   });
 });

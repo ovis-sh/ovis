@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Check, Pencil, Trash2, X } from "lucide-react";
+import { Check, ChevronRight, Pencil, Trash2, X } from "lucide-react";
 
 import "./DevicesPanel.css";
 
@@ -8,6 +8,13 @@ import { ApiError, blockTailnetNodes, fetchDevices, renameDevice, revokeAllDevic
 import { useMachineSessions } from "../lib/machineSessionContext.tsx";
 import { useTailnetNodes } from "../lib/useTailnetNodes.ts";
 import { ownWindowHere } from "../lib/account/addThisPc.ts";
+import { desktopAccount } from "../lib/account/desktop.ts";
+import { shellAccountActions } from "../lib/account/hostedSignIn.ts";
+import { availableFrom } from "../lib/account/methodSettling.ts";
+import type { RegisteredDevice } from "../lib/account/registeredDevices.ts";
+import { accountRowOf, blockAccountDevice, refreshConnectedPcs, removableInAccount, unlistedAccountKeys, useAccountDevices } from "../lib/account/removeDevice.ts";
+import { AccountServiceError, indexedAccountService } from "../lib/account/service.ts";
+import { indexedAccountStore } from "../lib/account/store.ts";
 import { methodName } from "../lib/portalAuth.ts";
 import { DEVICES_CHANGED_EVENT, PAIRING_CODE_EVENT } from "../lib/useRelay.ts";
 import type { HealthAuth, PairedDevice, PairingCode } from "../../shared/protocol.ts";
@@ -26,6 +33,42 @@ const seenLately = (d: PairedDevice): boolean => !d.through_account && d.last_se
 /** a row the account let in is last seen by the day (its UTC day, as the PC keeps it), never as a time of day */
 const seenWhen = (d: PairedDevice): string => d.through_account && d.last_seen_at !== null
   ? new Date(d.last_seen_at).toLocaleDateString(currentLocale(), { timeZone: "UTC" }) : lastSeen(d.last_seen_at);
+/**
+ * The older sign-ins of each device the account let in, by the row of its newest: rows of one name on one system (the
+ * account's word for it, else the kind this PC recorded) are one device signed in again (a reinstall, a beta, cleared
+ * data), so the newest stands and the others fold under it. The newest is this device's own row, else the one the
+ * account numbered last (else the one that joined here last). Two devices of one model share a name too, which is why
+ * nothing here is removed without a press, and a row connected to this PC now is never folded away.
+ */
+export function olderSignIns(devices: readonly PairedDevice[], accountRow: (d: PairedDevice) => Pick<RegisteredDevice, "no" | "os"> | null): Map<string, PairedDevice[]> {
+  const groups = new Map<string, PairedDevice[]>();
+  for (const d of devices) {
+    if (d.through_account !== true) continue;
+    const key = `${d.label}\0${accountRow(d)?.os ?? d.kind ?? ""}`;
+    groups.set(key, [...(groups.get(key) ?? []), d]);
+  }
+  const newer = (a: PairedDevice, b: PairedDevice): number => {
+    const [first, second] = [accountRow(a), accountRow(b)];
+    return Number(b.current) - Number(a.current) || (first !== null && second !== null ? second.no - first.no : Date.parse(b.created_at) - Date.parse(a.created_at));
+  };
+  const folds = new Map<string, PairedDevice[]>();
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    const [newest, ...rest] = [...group].sort(newer);
+    const older = rest.filter((d) => d.connection === undefined);
+    if (older.length > 0) folds.set(newest!.id, older);
+  }
+  return folds;
+}
+
+/**
+ * A device the account let in is last used on the latest day any PC of the account saw it, which the account keeps (this
+ * PC's own day is one it reports), so a device used only on another PC is never "last seen never" here; null: no PC saw it.
+ */
+export function usedWhen(d: Pick<PairedDevice, "last_seen_at">, row: Pick<RegisteredDevice, "lastUse">): string | null {
+  const day = [row.lastUse, d.last_seen_at?.slice(0, 10) ?? null].filter((each): each is string => each !== null).sort().at(-1);
+  return day === undefined ? null : new Date(`${day}T00:00:00.000Z`).toLocaleDateString(currentLocale(), { timeZone: "UTC" });
+}
 const REFRESH_MS = 30_000;
 /** a Tailscale device of the owner's login seen this recently is offered in the removal dialog */
 const TAILNET_RECENT_MS = 30 * 24 * 60 * 60_000;
@@ -35,14 +78,23 @@ export interface DevicesPanelProps {
   auth: HealthAuth | null;
   onPaired?: () => void;
   onRevokedAll?: () => void;
+  /**
+   * each list this one reads that differs from the one before, for the connection map, which draws what this list says;
+   * an empty one when the first read fails, so the map does not wait for devices that are not coming
+   */
+  onDevices?: (devices: readonly PairedDevice[]) => void;
+  /** the device picked in the connection map: its row is drawn as picked */
+  selectedDeviceId?: string | null;
   kindOf?: (label: string) => string | null;
   currentAction?: ReactNode;
   more?: HTMLElement | null;
+  /** the end of this PC's own row (MyPcRows), where Check now sits beside the PC that asks every device again; without one, a line above the list */
+  checkSlot?: HTMLElement | null;
 }
 
 
 
-export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, kindOf, currentAction = null, more = null }: DevicesPanelProps) {
+export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, onDevices, selectedDeviceId = null, kindOf, currentAction = null, more = null, checkSlot = null }: DevicesPanelProps) {
   const t = useT();
   const [devices, setDevices] = useState<PairedDevice[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -58,6 +110,25 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, kin
   const tailnet = useTailnetNodes(ownWindowHere(auth) && auth?.role !== "watch", tailnetAgain, useMachineSessions() ?? undefined);
   const [removing, setRemoving] = useState<{ id: string | null; label: string } | null>(null);
   const [alsoBlock, setAlsoBlock] = useState<ReadonlySet<string>>(new Set());
+  // a device the account let in, asked about in a dialog that says where it is removed from: the account, or this PC
+  const [leaving, setLeaving] = useState<PairedDevice | null>(null);
+  // the devices whose older sign-ins are shown, and the older sign-ins one press is about to remove
+  const [openFolds, setOpenFolds] = useState<ReadonlySet<string>>(new Set());
+  const [pruning, setPruning] = useState<{ readonly newest: PairedDevice; readonly older: readonly PairedDevice[] } | null>(null);
+  const [removedNote, setRemovedNote] = useState<string | null>(null);
+  // the account's own word on its devices, for this browser's sign-in: where a row is removed from, and when it was used
+  const { devices: account, reread: rereadAccount, settled: accountRead } = useAccountDevices(auth?.role !== "watch" && auth?.via !== "portal");
+  const canManage = !!shellAccountActions() || desktopAccount() !== null;
+  const accountRow = (d: PairedDevice): RegisteredDevice | null => account === null ? null : accountRowOf(d, account.rows);
+  // a row the account let in after its list was read here (a device that signed in since this page opened): the
+  // account's list is read again, once for each such set of keys, so the row is said of by the account's word too
+  const unknownKeys = account === null || devices === null ? "" : unlistedAccountKeys(devices, account.rows);
+  const askedFor = useRef("");
+  useEffect(() => {
+    if (unknownKeys === "" || unknownKeys === askedFor.current) return;
+    askedFor.current = unknownKeys;
+    rereadAccount();
+  }, [unknownKeys]);
   const offered = (tailnet?.nodes ?? []).filter((node) => !node.blocked && (node.rows.length > 0 || (node.seen_at !== null && Date.now() - Date.parse(node.seen_at) < TAILNET_RECENT_MS)));
   const known = useRef(new Set<string>());
   const loaded = useRef(false);
@@ -65,6 +136,21 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, kin
   const pairingSelfLock = useRef(false);
   const reads = useRef({ started: 0, landed: 0 });
   const inFlight = useRef(0);
+  const tellDevices = useRef(onDevices);
+  tellDevices.current = onDevices;
+  const told = useRef<string | null>(null);
+  // a list that was read is shown here and, when it is not the one read before, told to the page: a poll that finds
+  // nothing new tells it nothing, and a read that failed leaves it with the last one that did not
+  const tell = useCallback((list: readonly PairedDevice[]) => {
+    const text = JSON.stringify(list);
+    if (text === told.current) return;
+    told.current = text;
+    tellDevices.current?.(list);
+  }, []);
+  const show = useCallback((list: PairedDevice[]) => {
+    setDevices(list);
+    tell(list);
+  }, [tell]);
 
   const load = useCallback(async ({ quiet = false, check = false } = {}) => {
     const started = generation.current;
@@ -75,7 +161,7 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, kin
       const list = await fetchDevices(check);
       if (stale()) return;
       reads.current.landed = read;
-      setDevices(list);
+      show(list);
       if (!quiet) setError(null);
       // a device the account's list let in spent no code here: the PC's own banner tells of it, and a code shown stays
       const fresh = list.filter((d) => !d.through_account && !known.current.has(d.id));
@@ -89,11 +175,13 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, kin
       if (quiet || stale()) return;
       reads.current.landed = read;
       setDevices([]);
+      // nothing was ever read: the page hears that there is none, as this list now shows
+      if (told.current === null) tell([]);
       setError(e instanceof ApiError && e.status === 404 ? t("Devices are managed on a real server.") : e instanceof Error ? e.message : String(e));
     } finally {
       inFlight.current--;
     }
-  }, [t, onDevicePaired]);
+  }, [t, onDevicePaired, show, tell]);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
     // never over a read still on its way: a later quiet read landing first would make a Check now's answer stale
@@ -141,14 +229,14 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, kin
     setError(null);
     try {
       const list = await pairThisBrowser();
-      setDevices(list);
+      show(list);
       known.current = new Set(list.map((device) => device.id));
       setJustPaired(list.find((device) => device.current)!.label);
       onPaired?.();
     } catch (e) {
       if (e instanceof UnconfirmedPairing) {
         setError(t("Could not confirm this browser is paired. Check that cookies are enabled, then try again."));
-        void fetchDevices().then((list) => { setDevices(list); known.current = new Set(list.map((device) => device.id)); }, () => undefined);
+        void fetchDevices().then((list) => { show(list); known.current = new Set(list.map((device) => device.id)); }, () => undefined);
       } else setError(e instanceof Error ? e.message : String(e));
     }
     finally {
@@ -161,12 +249,105 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, kin
     try { await renameDevice(renaming.id, renaming.label); setRenaming(null); await load(); } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
   const revoke = async (id: string) => {
+    const device = devices?.find((d) => d.id === id);
+    // the dialog says where the device goes, which the account's read under way decides: it opens once that has landed
+    if (device?.through_account && !device.current) { await accountRead(); setLeaving(device); return; }
     // this PC's own window asks in a dialog that lists the Tailscale devices the removal keeps out
     if (offered.length > 0) { setAlsoBlock(new Set()); setRemoving({ id, label: devices?.find((d) => d.id === id)?.label ?? "" }); return; }
     if (confirming !== id) { setConfirming(id); window.setTimeout(() => setConfirming((c) => (c === id ? null : c)), 4000); return; }
     setConfirming(null);
     setRevokedAll(false);
     try { await revokeDevice(id); await load(); } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  /**
+   * Removes a device the account let in from the account, with the gates My devices has (an older device's key, a fresh
+   * two-step sign-in), then here at once. Every other PC drops it and closes its sessions when it next reads the account:
+   * the PCs this one is connected to are asked to read it now, the others read it within five minutes.
+   */
+  const removeEverywhere = async (d: PairedDevice, row: RegisteredDevice): Promise<void> => {
+    const failed = new Error(t("{name} could not be removed. Try again.", { name: d.label }));
+    if (account === null) throw failed;
+    const { session } = account;
+    const key = await indexedAccountStore.get("signin_key");
+    if (!key || key.account !== session.account || key.sign_in_id !== session.sign_in_id || key.no === null || key.no !== account.signerNo) { rereadAccount(); throw failed; }
+    try { await blockAccountDevice(indexedAccountService.forSignIn(session), session.account, row, key); }
+    catch (error) {
+      if (error instanceof AccountServiceError) {
+        if (error.code === "reauth_required" || error.code === "session_not_fresh") throw new Error(t("To remove it from your account, sign in again in Settings → Account → Manage account → My devices."));
+        if (error.code === "two_step_required") throw new Error(t("Use a Google sign-in that confirms two-step verification to remove an older device."));
+        if (error.code === "method_settling" && error.until !== null) throw new Error(availableFrom(t, currentLocale(), error.until));
+        // the account's list as read here is stale (another device removed it, or the service's rules moved): read again
+        if (error.code === "older_device_removal_disabled" || error.code === "unknown_target" || error.code === "signer_not_member") rereadAccount();
+      }
+      throw failed;
+    }
+    // the account let it go, which every PC follows: this PC's own revoke is only sooner, so its failure (a PC that read
+    // the account first and dropped the row, a caller this PC lets revoke nothing) says nothing against the removal
+    await revokeDevice(d.id).catch((error: unknown) => { console.warn("Ovis: the device was removed from the account; this PC lets it go at its next read", error instanceof Error ? error.name : error); });
+    void refreshConnectedPcs();
+    setLeaving(null);
+    setRevokedAll(false);
+    setRemovedNote(t("{name} was removed from your account. Every PC of your account lets it go within 5 minutes.", { name: d.label }));
+    rereadAccount();
+    await load();
+  };
+  /** The older sign-ins this sign-in may remove from the account (then from every PC); the others go from this PC only. */
+  const everywhereRows = (older: readonly PairedDevice[]): PairedDevice[] => older.filter((d) => {
+    const row = accountRow(d);
+    return row !== null && account !== null && removableInAccount(row, account, canManage);
+  });
+  /**
+   * One press for a device's older sign-ins: each is removed as its own trash removes it, from the account where this
+   * sign-in may (then from this PC), from this PC alone otherwise; the PCs this one is connected to are asked to read the
+   * account once, after the last. A failure part-way says that some went, and leaves the dialog with the rest.
+   */
+  const removeOlder = async (newest: PairedDevice, older: readonly PairedDevice[]): Promise<void> => {
+    const failed = new Error(t("{name} could not be removed. Try again.", { name: newest.label }));
+    const inAccount = new Set(everywhereRows(older).map((d) => d.id));
+    const key = inAccount.size === 0 ? undefined : await indexedAccountStore.get("signin_key");
+    const signs = account !== null && key !== undefined && key.account === account.session.account && key.sign_in_id === account.session.sign_in_id && key.no !== null && key.no === account.signerNo ? key : null;
+    if (inAccount.size > 0 && (signs === null || account === null)) { rereadAccount(); throw failed; }
+    const done: PairedDevice[] = [];
+    let blocked = 0;
+    try {
+      for (const d of older) {
+        const row = accountRow(d);
+        if (inAccount.has(d.id) && row !== null && account !== null && signs !== null) {
+          try { await blockAccountDevice(indexedAccountService.forSignIn(account.session), account.session.account, row, signs); }
+          catch (error) {
+            if (error instanceof AccountServiceError && (error.code === "reauth_required" || error.code === "session_not_fresh")) throw new Error(t("To remove it from your account, sign in again in Settings → Account → Manage account → My devices."));
+            if (error instanceof AccountServiceError && error.code === "two_step_required") throw new Error(t("Use a Google sign-in that confirms two-step verification to remove an older device."));
+            if (error instanceof AccountServiceError && (error.code === "older_device_removal_disabled" || error.code === "unknown_target" || error.code === "signer_not_member")) rereadAccount();
+            throw failed;
+          }
+          blocked += 1;
+          // the account let it go, which every PC follows: this PC's own revoke is only sooner (as removeEverywhere's)
+          await revokeDevice(d.id).catch((error: unknown) => { console.warn("Ovis: an older sign-in was removed from the account; this PC lets it go at its next read", error instanceof Error ? error.name : error); });
+        } else await revokeDevice(d.id).catch((error: unknown) => { if (!(error instanceof ApiError && error.status === 404)) throw error; });
+        done.push(d);
+      }
+    } catch (error) {
+      if (done.length === 0) throw error;
+      if (blocked > 0) void refreshConnectedPcs();
+      setPruning({ newest, older: older.filter((d) => !done.includes(d)) });
+      rereadAccount();
+      void load();
+      throw new Error(`${t("Some of the older sign-ins were removed before one could not be.")} ${error instanceof Error ? error.message : ""}`.trim());
+    }
+    if (blocked > 0) void refreshConnectedPcs();
+    setPruning(null);
+    setRevokedAll(false);
+    setRemovedNote(blocked === older.length ? t("The older sign-ins were removed from your account. Every PC of your account lets them go within 5 minutes.")
+      : blocked === 0 ? t("The older sign-ins were removed from this PC only.")
+      : t("The older sign-ins were removed: {here} of them from this PC only.", { here: older.length - blocked }));
+    rereadAccount();
+    await load();
+  };
+  const removeHere = async (d: PairedDevice): Promise<void> => {
+    await revokeDevice(d.id);
+    setLeaving(null);
+    setRevokedAll(false);
+    await load();
   };
   const confirmRemoval = async (): Promise<void> => {
     if (removing === null) return;
@@ -202,7 +383,7 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, kin
     }
     generation.current += 1;
     setConfirmingAll(false);
-    setDevices([]);
+    show([]);
     known.current = new Set();
     setCode(null);
     setJustPaired(null);
@@ -240,6 +421,72 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, kin
   const check = devices !== null && devices.some((d) => d.via_relay) && !watching && !guest
     ? <button type="button" className="btn" onClick={() => void checkNow()} disabled={checking}>{checking ? t("Checking…") : t("Check now")}</button>
     : null;
+  /** One device's row; `older`: an older sign-in of the device above it, shown while its fold is open. */
+  const deviceRow = (d: PairedDevice, older = false) => (
+    <li key={d.id} data-device={d.id} {...(older ? { "data-older-signin": "" } : {})} className={`devices-row${!d.connection && d.via_relay && !watching && !guest && !seenLately(d) ? " is-away" : ""}${selectedDeviceId === d.id ? " is-orbit-selected" : ""}`}>
+      {renaming?.id === d.id ? (
+        <form className="devices-rename" onSubmit={(e) => { e.preventDefault(); void rename(); }}>
+          <input className="input" value={renaming.label} maxLength={48} autoFocus aria-label={t("Device name")} onChange={(e) => setRenaming({ id: d.id, label: e.target.value })} />
+          <button type="submit" className="icon-button" aria-label={t("Save name")}><Check /></button>
+          <button type="button" className="icon-button" aria-label={t("Cancel")} onClick={() => setRenaming(null)}><X /></button>
+        </form>
+      ) : (
+        <>
+          <div className="devices-name">
+            <span className="settings-label">{d.label}{kindOf?.(d.label) != null && <span className="devices-kind">{kindOf(d.label)}</span>}{d.through_account && <span className="devices-kind">{t("Through your account")}</span>}{d.current && <span className="devices-current">{t("This device now")}</span>}</span>
+            {d.connection
+              ? <ConnectionLine state={{ kind: "connected", here: true, route: d.connection.route, ...(d.connection.relay === undefined ? {} : { relay: d.connection.relay }), rttMs: d.connection.rtt_ms }} />
+              // a device the account let in may be connected to another PC of the account right now: no reason is guessed
+              // (the account's list is read again for a row it does not name yet: meanwhile its day here stands)
+              : d.through_account && account !== null && !watching && !guest
+                ? <ConnectionLine state={{ kind: "offline", text: ((when) => when === null ? t("Not connected to this PC") : t("Not connected to this PC · last used {when}", { when }))(usedWhen(d, accountRow(d) ?? { lastUse: null })) }} />
+              // a device with a relay key connects through an encrypted session, which the PC sees come and go; a browser's cookie does not
+              // a device that watches, or a Portal visitor, is not told how the others are connected: for them no row says offline
+              // nor one seen in the last minutes, which may be reaching this PC another way (its browser cookie)
+              : d.via_relay && !watching && !guest && !seenLately(d)
+                ? <ConnectionLine state={{ kind: "offline", text: t("Offline · last seen {when}", { when: seenWhen(d) }) }} reason={t("The app is closed, or its network is off.")} />
+                : <span className="settings-description">{t("Last seen {when}", { when: seenWhen(d) })}</span>}
+            {d.not_me_waiting && <span className="settings-description" role="status">{t("Not me is waiting. Revoke this device to stop its access now.")}</span>}
+          </div>
+          {/* this device's action rides with Rename and Revoke: on a narrow row the three drop below the name together */}
+          {((d.current && currentAction !== null) || !guest) && (
+            <div className="devices-actions">
+              {d.current && currentAction}
+              {!guest && <>
+                <button type="button" className="icon-button" aria-label={t("Rename {name}", { name: d.label })} onClick={() => setRenaming({ id: d.id, label: d.label })}><Pencil /></button>
+                <button type="button" className={confirming === d.id ? "btn btn-danger" : "icon-button"} aria-label={confirming === d.id ? undefined : d.through_account && !d.current ? t("Remove {name}", { name: d.label }) : t("Remove {name} from this PC", { name: d.label })} onClick={() => void revoke(d.id)}>
+                  <Trash2 aria-hidden="true" />{confirming === d.id && t("Remove from this PC?")}
+                </button>
+              </>}
+            </div>
+          )}
+        </>
+      )}
+    </li>
+  );
+  const folds = devices === null ? new Map<string, PairedDevice[]>() : olderSignIns(devices, accountRow);
+  const folded = new Set([...folds.values()].flat().map((d) => d.id));
+  // a device picked on the connection map that is an older sign-in opens its fold, so its row is there to see
+  const foldOfPicked = selectedDeviceId === null ? null : [...folds].find(([, older]) => older.some((d) => d.id === selectedDeviceId))?.[0] ?? null;
+  useEffect(() => {
+    if (foldOfPicked !== null) setOpenFolds((now) => now.has(foldOfPicked) ? now : new Set([...now, foldOfPicked]));
+  }, [foldOfPicked]);
+  /** Under the newest sign-in of a device: how many older ones it has, which open on a press, and one press to remove them. */
+  const foldOf = (d: PairedDevice) => {
+    const older = folds.get(d.id);
+    if (older === undefined) return [];
+    const open = openFolds.has(d.id);
+    return [
+      <li key={`${d.id}-older`} className="devices-row devices-older" data-older-of={d.id}>
+        <button type="button" className="btn btn-ghost devices-older-toggle" aria-expanded={open} onClick={() => setOpenFolds((now) => { const next = new Set(now); if (!next.delete(d.id)) next.add(d.id); return next; })}>
+          <ChevronRight aria-hidden="true" className="devices-older-chevron" />
+          {older.length === 1 ? t("1 older sign-in of this device") : t("{n} older sign-ins of this device", { n: older.length })}
+        </button>
+        {!guest && !watching && <button type="button" className="btn" onClick={() => { void accountRead().then(() => setPruning({ newest: d, older })); }}>{t("Remove older sign-ins")}</button>}
+      </li>,
+      ...(open ? older.map((each) => deviceRow(each, true)) : []),
+    ];
+  };
   return (
     <div className="devices-panel">
       {devices === null ? <p className="settings-hint" role="status">{t("Loading…")}</p> : devices.length === 0 ? (
@@ -247,50 +494,14 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, kin
         auth?.via === "open" ? null : <p className="settings-hint">{t("No devices paired yet.")}</p>
       ) : (
         <>
-        {check !== null && <div className="devices-check">{check}</div>}
+        {check !== null && (checkSlot !== null ? createPortal(check, checkSlot) : <div className="devices-check">{check}</div>)}
         <ul className="devices-list">
-          {[...devices].sort((a, b) => Number(b.current) - Number(a.current)).map((d) => (
-            <li key={d.id} className={!d.connection && d.via_relay && !watching && !guest && !seenLately(d) ? "devices-row is-away" : "devices-row"}>
-              {renaming?.id === d.id ? (
-                <form className="devices-rename" onSubmit={(e) => { e.preventDefault(); void rename(); }}>
-                  <input className="input" value={renaming.label} maxLength={48} autoFocus aria-label={t("Device name")} onChange={(e) => setRenaming({ id: d.id, label: e.target.value })} />
-                  <button type="submit" className="icon-button" aria-label={t("Save name")}><Check /></button>
-                  <button type="button" className="icon-button" aria-label={t("Cancel")} onClick={() => setRenaming(null)}><X /></button>
-                </form>
-              ) : (
-                <>
-                  <div className="devices-name">
-                    <span className="settings-label">{d.label}{kindOf?.(d.label) != null && <span className="devices-kind">{kindOf(d.label)}</span>}{d.through_account && <span className="devices-kind">{t("Through your account")}</span>}{d.current && <span className="devices-current">{t("This device now")}</span>}</span>
-                    {d.connection
-                      ? <ConnectionLine state={{ kind: "connected", route: d.connection.route, ...(d.connection.relay === undefined ? {} : { relay: d.connection.relay }), rttMs: d.connection.rtt_ms }} />
-                      // a device with a relay key connects through an encrypted session, which the PC sees come and go; a browser's cookie does not
-                      // a device that watches, or a Portal visitor, is not told how the others are connected: for them no row says offline
-                      // nor one seen in the last minutes, which may be reaching this PC another way (its browser cookie)
-                      : d.via_relay && !watching && !guest && !seenLately(d)
-                        ? <ConnectionLine state={{ kind: "offline", text: t("Offline · last seen {when}", { when: seenWhen(d) }) }} reason={t("The app is closed, or its network is off.")} />
-                        : <span className="settings-description">{t("Last seen {when}", { when: seenWhen(d) })}</span>}
-                    {d.not_me_waiting && <span className="settings-description" role="status">{t("Not me is waiting. Revoke this device to stop its access now.")}</span>}
-                  </div>
-                  {/* this device's action rides with Rename and Revoke: on a narrow row the three drop below the name together */}
-                  {((d.current && currentAction !== null) || !guest) && (
-                    <div className="devices-actions">
-                      {d.current && currentAction}
-                      {!guest && <>
-                        <button type="button" className="icon-button" aria-label={t("Rename {name}", { name: d.label })} onClick={() => setRenaming({ id: d.id, label: d.label })}><Pencil /></button>
-                        <button type="button" className={confirming === d.id ? "btn btn-danger" : "icon-button"} aria-label={confirming === d.id ? undefined : t("Revoke {name}", { name: d.label })} onClick={() => void revoke(d.id)}>
-                          <Trash2 aria-hidden="true" />{confirming === d.id && t("Revoke?")}
-                        </button>
-                      </>}
-                    </div>
-                  )}
-                </>
-              )}
-            </li>
-          ))}
+          {[...devices].sort((a, b) => Number(b.current) - Number(a.current)).filter((d) => !folded.has(d.id)).flatMap((d) => [deviceRow(d), ...foldOf(d)])}
         </ul>
         </>
       )}
       {justPaired !== null && <p className="settings-hint" role="status">{t("Paired: {name}.", { name: justPaired })}</p>}
+      {removedNote !== null && <p className="settings-hint" role="status">{removedNote}</p>}
       {currentAction !== null && devices !== null && !devices.some((d) => d.current) && (
         <div className="devices-row devices-self">
           <div className="devices-name"><span className="settings-label">{t("This device")}</span></div>
@@ -313,6 +524,22 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, kin
         <ConfirmDialog title={t("Revoke every paired device?")}
           body={t("Every paired device loses its pairing access, this one included, and needs a new code to get back in. Every Tailscale device this PC has seen is kept out too, until you allow it on this PC. The access token and this PC still get in.")}
           confirmLabel={t("Revoke all")} onClose={() => setConfirmingAll(false)} onConfirm={revokeAll} />
+      )}
+      {leaving !== null && ((row) => row !== null && account !== null && removableInAccount(row, account, canManage)
+        ? <ConfirmDialog title={t("Remove {name} from your account and every PC?", { name: leaving.label })} body={t("It is signed out and removed from every PC of your account.")}
+            confirmLabel={t("Remove")} onClose={() => setLeaving(null)} onConfirm={() => removeEverywhere(leaving, row)} />
+        : <ConfirmDialog title={t("Remove {name} from this PC?", { name: leaving.label })}
+            body={row !== null && account !== null && account.signerNo !== null && canManage
+              ? t("Only an older device of your account can remove it from the account. It stays in your account and on your other PCs.")
+              : t("It stays in your account and on your other PCs. To remove it everywhere, open Settings → Account → Manage account on a device signed in to your account.")}
+            confirmLabel={t("Remove from this PC")} onClose={() => setLeaving(null)} onConfirm={() => removeHere(leaving)} />)(accountRow(leaving))}
+      {pruning !== null && (
+        <ConfirmDialog title={t("Remove the older sign-ins of {name}?", { name: pruning.newest.label })}
+          body={((everywhere) => everywhere === pruning.older.length ? t("Each is signed out and removed from every PC of your account.")
+            : everywhere > 0 ? t("{everywhere} of them are signed out and removed from every PC of your account, the others from this PC only: only an older device of your account can remove those from the account.", { everywhere })
+            : account !== null && account.signerNo !== null && canManage ? t("They are removed from this PC only and stay in your account and on your other PCs: only an older device of your account can remove them from the account.")
+            : t("They are removed from this PC only and stay in your account and on your other PCs. To remove them everywhere, open Settings → Account → Manage account on a device signed in to your account."))(everywhereRows(pruning.older).length)}
+          confirmLabel={t("Remove")} onClose={() => setPruning(null)} onConfirm={() => removeOlder(pruning.newest, pruning.older)} />
       )}
       {removing !== null && (
         <ConfirmDialog title={removing.id === null ? t("Keep Tailscale devices out?") : t("Revoke {name}?", { name: removing.label })}

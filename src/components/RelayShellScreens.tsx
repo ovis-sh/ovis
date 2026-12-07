@@ -140,7 +140,7 @@ export function KeyIds({ mismatch, named }: { readonly mismatch: KeyMismatch; re
 }
 
 export const INSTALLER_COMMAND = "curl -fsSL https://ovis.sh/install.sh | sh";
-export const PLUGIN_COMMANDS = "herdr plugin install devswha/ovis\nherdr plugin action invoke devswha.ovis.stop\nherdr plugin action invoke devswha.ovis.start";
+export const PLUGIN_COMMANDS = "herdr plugin install ovis-sh/ovis\nherdr plugin action invoke devswha.ovis.stop\nherdr plugin action invoke devswha.ovis.start";
 
 function CopyableCommand({ command }: { readonly command: string }) {
   const t = useT();
@@ -244,8 +244,11 @@ export function RelayShellCardContent({ props, other = null }: RelayShellCardCon
       {state.kind === "ready" && onOpenPc && <ReadyCheckpoint open={onOpenPc} cancel={onCancel} state={state} retry={onRetry} />}
       {state.kind === "list" && account === null && (
         <>
-          <h1 className="relay-shell-title">{t("Your PCs")}</h1>
-          {onCheckPcs && <CheckPcsButton status={pcStatus ?? new Map()} onCheck={onCheckPcs} />}
+          {/* the action on the whole list sits on its title's own line, at the end */}
+          <div className="relay-shell-head">
+            <h1 className="relay-shell-title">{t("Your PCs")}</h1>
+            {onCheckPcs && <CheckPcsButton status={pcStatus ?? new Map()} onCheck={onCheckPcs} />}
+          </div>
           <ul className="relay-shell-pcs">
             {state.devices.map((device) => {
               const status = pcStatus?.get(device.server_id);

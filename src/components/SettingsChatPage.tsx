@@ -28,7 +28,7 @@ export function ChatPage() {
   return (
     <SettingsBare.Provider value="rows">
       <SettingsGroup title={t("Conversation")} section="conversation">
-        <SettingsRow icon={AppWindow} label={t("Panes open in")} description={t("Whether a pane first shows its chat or its terminal, on this device. A pane you switch yourself stays as you left it; changing this choice puts every pane back on it.")} wide reset={["defaultView"]} resetAlso={{ changed: false, restore: forgetPaneViews }}>
+        <SettingsRow icon={AppWindow} label={t("Panes open in")} description={t("Whether a pane first shows its chat or its terminal, on this device. Auto opens an agent pane in Chat on a touch screen and in Terminal otherwise; a shell pane always opens in Terminal. A pane you switch yourself stays as you left it; changing this choice puts every pane back on it.")} wide reset={["defaultView"]} resetAlso={{ changed: false, restore: forgetPaneViews }}>
           <Segmented label={t("Panes open in")} value={settings.defaultView} options={[{ value: "auto", label: t("Auto") }, { value: "chat", label: t("Chat") }, { value: "terminal", label: t("Terminal") }]} onChange={(defaultView) => {
             if (settings.defaultView === defaultView) return;
             forgetPaneViews();
@@ -61,6 +61,9 @@ export function ChatPage() {
             {chip(Layers, t("Artifacts (Claude Code)"), settings.composerArtifacts, (composerArtifacts) => update({ composerArtifacts }))}
             {touch && chip(Sparkles, t("Suggestion"), settings.suggestionChip, (suggestionChip) => update({ suggestionChip }))}
           </span>
+        </SettingsRow>
+        <SettingsRow icon={ClipboardPaste} label={t("Attach long pastes")} description={t("On this device, paste 1,500 or more characters or 25 or more lines as a text file. Paste as text puts it back in the message box.")} reset={["composerAttachLongPaste"]}>
+          <Toggle label={t("Attach long pastes")} checked={settings.composerAttachLongPaste} onChange={(composerAttachLongPaste) => update({ composerAttachLongPaste })} />
         </SettingsRow>
       </SettingsGroup>
 

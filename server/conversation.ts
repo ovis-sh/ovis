@@ -38,6 +38,7 @@ import { isKiroChatProcess, resolveKiroTranscript, kiroConversation, kiroToolOut
 import { authorizedTranscript } from "./transcript-store.ts";
 
 import type { ConversationMetadata, ConversationTurn, HerdrPane, SessionSnapshot } from "../shared/protocol.ts";
+import { OPENCODE_LAST_SEEN_SOURCE } from "../shared/opencode-session.ts";
 import { agentGet, herdrSocketPath, paneProcessInfo, paneRead, paneScrollInfo, sessionSnapshot, type ProcessInfo } from "./herdr/client.ts";
 import { resolveAgent } from "./pane-context.ts";
 import { followServedThread, servedStatus } from "./approvals/codex.ts";
@@ -45,7 +46,7 @@ import type { ServedThreadSettings } from "./approvals/codex-status.ts";
 import { codexFreshSession, codexHistorySegments, createCodexTranscriptParser, type HistorySegment, codexOutputText, codexTranscriptPath, defaultCodexHome, forgetAllCodexState, forgetCodexStateFor, paneCodexHomePlaced, paneCodexProcess, parseCodexTranscript, readRange, rolloutThread } from "./codex.ts";
 import { awaited, CODEX_IMAGE_REF, CODEX_TOOL_IMAGE_REF, codexOutputPicture, codexTranscriptImage, DataUrlPictureScan, finish, finishAsync, forgetOmpBlobTypes, InlinePictureScan, MAX_IMAGE_BYTES, ompBlobAnchor, ompBlobDigest, ompBlobPictureSteps, type Steps } from "./codex-images.ts";
 import { type Held, heldOpenPlatform, openHeldDirectory } from "./held-open.ts";
-import { AmbiguousClaudeStore, claudeAttachSession, claudeProcessSession, claudeTranscriptFile, darwinProcess, defaultClaudeConfigDir, forgetClaudeSessionFile, forgetClaudeSessions, hintedClaudeConfigDir, isClaudeProcess, jobClaude, processClaudeConfigDir, windowsShellClaude } from "./claude-store.ts";
+import { AmbiguousClaudeStore, claudeAttachSession, claudeProcessSession, claudeTranscriptFile, darwinProcess, defaultClaudeConfigDir, forgetClaudeSessionFile, forgetClaudeSessions, hintedClaudeSource, isClaudeProcess, jobClaude, processClaudeConfigDir, processClaudeProjectName, windowsShellClaude } from "./claude-store.ts";
 import { coreSocket } from "./herdr-core/core-socket.ts";
 import { coreAcp, coreSocketPath } from "./herdr-core/runtime.ts";
 import { capabilities } from "./runtime/capabilities.ts";
@@ -75,7 +76,7 @@ import { withinRetentionBudget } from "./retention-budget.ts";
 import { forgetAllPiIndexes, forgetPiIndex, piAbandonedTurns, piBranchRecords, piBranchSegments } from "./pi-tree.ts";
 import { COPILOT_IMAGE_REF, copilotImage, copilotOffsetOutput, copilotOutput, copilotRootRecord, parseCopilotTranscript } from "./copilot.ts";
 import { copilotApiTranscript, copilotExplicitResume, copilotHandoffSession, copilotTerminalOwner, copilotTranscriptFile, copilotUnwrittenSession, openCopilotFile, readCopilotProcessSession } from "./copilot-store.ts";
-import { copilotSelectionUnchanged, forgetCopilotForeground, readCopilotForeground } from "./copilot-foreground.ts";
+import { collapseCopilotLauncher, copilotSelectionUnchanged, forgetCopilotForeground, readCopilotForeground } from "./copilot-foreground.ts";
 import { claudeSetting, type MetadataFold, parseConversationMetadata } from "./conversation-metadata.ts";
 import { catalogVersion, piCatalogVersion } from "./pi-models.ts";
 import type { ToldMode, ToldSession } from "./approvals/hub.ts";
@@ -90,7 +91,7 @@ import { CLAUDE_IMAGE_REF, claudeImageType, claudeResultText, createClaudeTransc
 import { POLL_TOOL, REPL_TOOL, replDeliveries, replDispatched, replOutput, virtualCallOutput } from "./claude-code-mode.ts";
 import { forgetSubagents, lineNotifications, subagentDetails, type SubagentDetail } from "./claude-subagents.ts";
 import { launchedAgents } from "./launched-agents.ts";
-import { readsStartScreen, startScreenMetadata } from "./start-screen.ts";
+import { opencodeStartScreenUnused, readsStartScreen, startScreenMetadata } from "./start-screen.ts";
 import { commandTranscriptRecords, PI_EVIDENCE_TYPES, type CommandTranscriptRecord } from "./outcome.ts";
 import { type ClaudeBranch, claudeForks, followClaudeBranch, type PromptChain, turnStarts } from "./transcript-turns.ts";
 import { copilotSetAside } from "./copilot.ts";
@@ -1722,11 +1723,20 @@ async function claudeTranscriptPath(paneId: string, cwds: readonly (string | nul
   const processes = await claudeProcesses(paneId, facts);
   const only = processes.length === 1 ? processes[0] : undefined;
   let processDir: string | null = null;
+  // the folder under projects/ the process's CLAUDE_CODE_PROJECT_DIR_NAME names, read with its store
+  let projectName: string | null = null;
   try {
     // no Claude in the whole job herdr names: a wrapper's hint may name its store, and the session is then only the
     // one reported (#3931). herdr-core names the leader alone, and an empty jobClaude may be two Claudes: no hint there
-    processDir = only ? await processClaudeConfigDir(only.pid, only.argv ?? [only.argv0 ?? only.name ?? ""], home)
-      : processes.length === 0 && capabilities().foreground === "job" ? await hintedClaudeConfigDir(facts?.foreground_processes ?? []) : null;
+    if (only) {
+      const argv = only.argv ?? [only.argv0 ?? only.name ?? ""];
+      processDir = await processClaudeConfigDir(only.pid, argv, home);
+      projectName = await processClaudeProjectName(only.pid, argv, home);
+    } else if (processes.length === 0 && capabilities().foreground === "job") {
+      const hinted = await hintedClaudeSource(facts?.foreground_processes ?? []);
+      processDir = hinted?.legacy ?? null;
+      projectName = hinted?.source.state === "override" ? hinted.source.project ?? null : null;
+    }
   } catch (error) {
     // two stores claim the process: ~/.claude would be a guess, maybe another account's session (#586)
     if (error instanceof AmbiguousClaudeStore) throw new ConversationUnavailable("no_session_id");
@@ -1748,7 +1758,7 @@ async function claudeTranscriptPath(paneId: string, cwds: readonly (string | nul
     session = live;
   }
   if (typeof session !== "string" || !SESSION_ID.test(session)) throw new ConversationUnavailable("no_session_id");
-  const path = await claudeTranscriptFile(home, session, cwds, configDir, live, proofs);
+  const path = await claudeTranscriptFile(home, session, cwds, configDir, live, proofs, projectName);
   // Claude writes the file with its first message: until then the session it reports holds nothing
   if (!path) throw new ConversationNotStarted(session, "claude-transcript");
   return path;
@@ -1911,9 +1921,10 @@ async function copilotTranscriptPath(pane: HerdrPane, panes: readonly HerdrPane[
       const cached = peerInfo?.has(peer.pane_id) === true;
       const info = cached ? peerInfo!.get(peer.pane_id) : await paneProcessInfo(peer.pane_id).catch(() => null);
       peerInfo?.set(peer.pane_id, info ?? null);
-      const processes = agentProcesses(info?.foreground_processes ?? [], "copilot");
+      const raw = agentProcesses(info?.foreground_processes ?? [], "copilot");
       // A cached peer process that has exited may have been replaced by one we never asked about.
-      if (cached && processes.some((entry) => typeof entry.pid === "number" && !processAlive(entry.pid))) throw new ConversationUnavailable("no_session_path", undefined, "copilot_peer_process_replaced");
+      if (cached && raw.some((entry) => typeof entry.pid === "number" && !processAlive(entry.pid))) throw new ConversationUnavailable("no_session_path", undefined, "copilot_peer_process_replaced");
+      const processes = await collapseCopilotLauncher(raw);
       if (processes.length === 1 && typeof processes[0]?.pid === "number") {
         const api = await readCopilotForeground(processes[0].pid);
         if (api.state === "selected") {
@@ -1949,7 +1960,7 @@ async function copilotTranscriptPath(pane: HerdrPane, panes: readonly HerdrPane[
   const info = unread(first) ? await ask() : first;
   if (info === null) throw new ConversationUnavailable("no_session_path", undefined, "copilot_process_lookup_failed");
   if (unread(info)) throw new ConversationUnavailable("no_session_path", undefined, "copilot_process_set_unproved");
-  const processes = agentProcesses(info?.foreground_processes ?? [], "copilot");
+  const processes = await collapseCopilotLauncher(agentProcesses(info?.foreground_processes ?? [], "copilot"));
   const foreground = processes[0];
   if (process.platform !== "linux" || ![1, 2].includes(processes.length) || typeof foreground?.pid !== "number") {
     throw new ConversationUnavailable("no_session_path", undefined, "copilot_process_set_unproved");
@@ -2196,6 +2207,13 @@ async function resolveTranscript(pane: HerdrPane, cwd: string, codexHome?: strin
     if (agent === "opencode") {
       const session = opencodeSessionId(pane);
       if (session === null) throw new ConversationUnavailable("no_session_id");
+      // the session only last seen there, while the pane shows OpenCode's home screen (`/new` at rest): none (#5423). The
+      // visible screen is read as it is: herdr-core reports no scroll geometry, and history scrolled into view never ends
+      // in the home screen's empty composer
+      if (pane.agent_session?.source === OPENCODE_LAST_SEEN_SOURCE) {
+        const screen = await paneRead({ paneId: pane.pane_id, source: "visible", format: "text", timeoutMs: 2_000 }).then((read) => read.text, () => "");
+        if (opencodeStartScreenUnused(screen)) throw new ConversationUnavailable("no_session_id");
+      }
       const path = opencodeDb ?? opencodeDatabasePath();
       if (path === null) throw new ConversationUnavailable("no_session_path");
       return { source: "opencode-transcript", path, session };
@@ -2374,7 +2392,7 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
         if (fresh !== null) return await notBegun("agy-transcript", fresh, startScreenMetadata("agy-transcript", text));
       }
       // an OpenCode at its home screen, which herdr reports no session for until the first prompt (#3600)
-      if (pane.agent === "opencode" && pane.agent_session == null && error.message === "no_session_id" && page.before === undefined && page.since === undefined && page.from === undefined && pane.agent_status !== "working" && pane.agent_status !== "blocked") {
+      if (pane.agent === "opencode" && (pane.agent_session == null || pane.agent_session.source === OPENCODE_LAST_SEEN_SOURCE) && error.message === "no_session_id" && page.before === undefined && page.since === undefined && page.from === undefined && pane.agent_status !== "working" && pane.agent_status !== "blocked") {
         const fresh = await opencodeFreshSession(pane, await bottomViewport(paneId), opencodeDb ?? opencodeDatabasePath());
         if (fresh !== null) return await notBegun("opencode-transcript", fresh, { model: null, reasoning_effort: null }, true);
       }

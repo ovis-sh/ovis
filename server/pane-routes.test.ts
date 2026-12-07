@@ -12,9 +12,12 @@ import { registry } from "./dialogs/registry.ts";
 import { findLastIndex } from "./dialogs/shared.ts";
 import * as directories from "./directories.ts";
 import { handlePaneRequest } from "./pane-routes.ts";
+import { createServer } from "./index.ts";
 import { paneAgentOf, resolveAgent } from "./pane-context.ts";
 import { openCodeServiceOptions } from "./opencode-service.ts";
 import * as conversation from "./conversation.ts";
+import * as agentLaunch from "./agent-tools/launch.ts";
+import * as processStart from "./process-start.ts";
 import { requestIdContext } from "./http.ts";
 import { HERDR, HERDR_CORE, serveRuntime } from "./runtime/capabilities.ts";
 import { PANE_SUMMARY_DEADLINE_MS, PANE_SUMMARY_KEEP_MS, PANE_SUMMARY_MAX_IDS, PANE_SUMMARY_PANE_MS, type PaneSummaries } from "../shared/pane-summary.ts";
@@ -23,13 +26,15 @@ import type { ConversationResponse, ConversationTurn, PaneContext } from "../sha
 let root: string;
 let listener: ReturnType<typeof Bun.listen>;
 let socketBefore: string | undefined;
-let panes: Record<string, { agent?: string; session?: string; cwd?: string; process: { pid: number; argv: string[]; cwd: string }[] }>;
+let panes: Record<string, { agent?: string; status?: string; session?: string; agentSession?: { agent: string; source: string; kind: string; value: string }; cwd?: string; process: { pid: number; argv: string[]; cwd: string }[] }>;
 let integrations: { target: string; label: string; command: string; available: boolean; state: string }[] = [];
 
 const paneInfo = (id: string) => ({
   pane_id: id, workspace_id: "w", tab_id: "w:t1", terminal_id: id, cwd: panes[id]?.cwd ?? root, focused: false, revision: 0,
   ...(panes[id]?.agent ? { agent: panes[id]!.agent } : {}),
-  ...(panes[id]?.session ? { agent_session: { agent: "opencode", source: "herdr:opencode", kind: "id", value: panes[id]!.session } } : {}),
+  ...(panes[id]?.status ? { agent_status: panes[id]!.status } : {}),
+  ...(panes[id]?.agentSession ? { agent_session: panes[id]!.agentSession }
+    : panes[id]?.session ? { agent_session: { agent: "opencode", source: "herdr:opencode", kind: "id", value: panes[id]!.session } } : {}),
 });
 
 beforeEach(() => {
@@ -48,11 +53,16 @@ beforeEach(() => {
         if (!socket.data.buffer.includes("\n")) return;
         const request = JSON.parse(socket.data.buffer) as { id: string; method: string; params?: { pane_id?: string } };
         const id = request.params?.pane_id ?? "";
+        if (request.method === "events.subscribe") {
+          socket.write(`${JSON.stringify({ id: request.id, result: { type: "subscription_started" } })}\n`);
+          return;
+        }
         const result = request.method === "pane.get" ? { pane: paneInfo(id) }
           : request.method === "pane.process_info" ? { process_info: { foreground_processes: panes[id]?.process ?? [] } }
-          : request.method === "session.snapshot" ? { snapshot: { panes: Object.keys(panes).map(paneInfo), agents: [] } }
+          : request.method === "session.snapshot" ? { snapshot: { panes: Object.keys(panes).map(paneInfo), agents: [], layouts: [] } }
           : request.method === "agent.get" ? { agent: {} }
           : request.method === "integration.list" ? { integrations }
+          : request.method === "ping" ? { version: "0.9.5", protocol: 22 }
           : null;
         if (result === null) throw new Error(`unexpected RPC ${request.method}`);
         socket.end(`${JSON.stringify({ id: request.id, result })}\n`);
@@ -991,4 +1001,379 @@ it("answers a scroll read on herdr-core without asking it, as hc keeps no viewpo
     serveRuntime(null);
     herdr.herdrRpcCountingForTests(false);
   }
+});
+
+it("serializes POST /api/pane/input and POST /api/pane/keys through the pane input lane without blocking other panes", async () => {
+  const queues = new Map<string, Promise<unknown>>();
+  const queued = new Map<string, number>();
+  const serialize = <T>(paneId: string, task: () => Promise<T>): Promise<T> => {
+    queued.set(paneId, (queued.get(paneId) ?? 0) + 1);
+    const run = (queues.get(paneId) ?? Promise.resolve()).catch(() => {}).then(task);
+    queues.set(paneId, run);
+    run.catch(() => {}).finally(() => { if (queues.get(paneId) === run) queues.delete(paneId); });
+    return run;
+  };
+  const settled: string[] = [];
+  const settleAfterTyping = async (paneId: string) => { settled.push(paneId); };
+  const events: string[] = [];
+  const hold = Promise.withResolvers<void>();
+  const sendText = spyOn(herdr, "paneSendText").mockImplementation(async (paneId, text) => { events.push(`text:${paneId}:${text}`); });
+  const sendKeys = spyOn(herdr, "paneSendKeys").mockImplementation(async (paneId, keys) => { events.push(`keys:${paneId}:${keys.join(",")}`); });
+  const post = (pathname: "/api/pane/input" | "/api/pane/keys", body: unknown) =>
+    handlePaneRequest(
+      new Request(`http://x${pathname}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+      new URL(`http://x${pathname}`),
+      pathname,
+      { serialize, settleAfterTyping },
+    );
+  const waitQueued = async (paneId: string, count: number) => {
+    while ((queued.get(paneId) ?? 0) < count) await Promise.resolve();
+  };
+  try {
+    // An in-flight WebSocket/prompt task owns p1's lane.
+    const inFlight = serialize("w:p1", async () => {
+      events.push("lane:start");
+      await hold.promise;
+      events.push("lane:end");
+    });
+
+    const inputPromise = post("/api/pane/input", { pane_id: "w:p1", text: "hello" });
+    await waitQueued("w:p1", 2);
+    const keysPromise = post("/api/pane/keys", { pane_id: "w:p1", keys: ["Enter"] });
+    await waitQueued("w:p1", 3);
+
+    // A malformed payload on the busy pane fails 400 immediately without queuing behind inFlight.
+    const badInput = await post("/api/pane/input", { pane_id: "w:p1" });
+    const badKeys = await post("/api/pane/keys", { pane_id: "w:p1", keys: [123] });
+    expect([badInput!.status, badKeys!.status]).toEqual([400, 400]);
+
+    // A different pane proceeds immediately while p1 is held.
+    const otherPane = await post("/api/pane/input", { pane_id: "w:p2", text: "other" });
+    expect(otherPane!.status).toBe(200);
+    expect(events).toEqual(["lane:start", "text:w:p2:other"]);
+
+    hold.resolve();
+    const [inputRes, keysRes] = await Promise.all([inputPromise, keysPromise, inFlight]);
+    expect([inputRes!.status, keysRes!.status]).toEqual([200, 200]);
+    expect(events).toEqual(["lane:start", "text:w:p2:other", "lane:end", "text:w:p1:hello", "keys:w:p1:Enter"]);
+    expect(settled).toEqual(["w:p2", "w:p1", "w:p1"]);
+  } finally {
+    hold.resolve();
+    sendText.mockRestore();
+    sendKeys.mockRestore();
+  }
+});
+
+// herdr-core holds a chat send for up to a minute while a typed line waits for its Enter (CR): a line ended with LF,
+// which a shell runs, would keep it held as a person's draft after the agent it started took the pane (#5525)
+it("types each line end into a shell as the Enter a person presses (CR), and an agent's input as given", async () => {
+  const sent: string[] = [];
+  const sendText = spyOn(herdr, "paneSendText").mockImplementation(async (paneId, text) => { sent.push(`${paneId}:${JSON.stringify(text)}`); });
+  panes["w:codex"] = { agent: "codex", process: [] };
+  panes["w:sh"] = { process: [{ pid: 2147483645, argv: ["-bash"], cwd: root }] };
+  panes["w:ssh"] = { process: [{ pid: 2147483645, argv: ["ssh", "box"], cwd: root }] };
+  panes["w:unread"] = { process: [] };
+  const post = (body: unknown) => handlePaneRequest(
+    new Request("http://x/api/pane/input", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+    new URL("http://x/api/pane/input"),
+    "/api/pane/input",
+    { personTyped: () => {} },
+  );
+  try {
+    expect((await post({ pane_id: "w:sh", text: "codex --model x\n" }))!.status).toBe(200);
+    expect((await post({ pane_id: "w:sh", text: "cd a\r\nls\n" }))!.status).toBe(200);
+    // a newline inside an agent's input box (Ctrl+J), not its Enter: an agent herdr names, one it may not (behind
+    // ssh), or a pane whose front is not known
+    for (const pane of ["w:codex", "w:ssh", "w:unread"]) expect((await post({ pane_id: pane, text: "line one\nline two" }))!.status).toBe(200);
+    expect(sent).toEqual([`w:sh:"codex --model x\\r"`, `w:sh:"cd a\\rls\\r"`, ...["w:codex", "w:ssh", "w:unread"].map((pane) => `${pane}:"line one\\nline two"`)]);
+  } finally {
+    for (const pane of ["w:codex", "w:sh", "w:ssh", "w:unread"]) delete panes[pane];
+    sendText.mockRestore();
+  }
+});
+
+it("reports non-empty HTTP /api/pane/input and /api/pane/keys through options.personTyped before writing, and skips empty or refused requests", async () => {
+  const events: string[] = [];
+  const personTyped = (paneId: string) => { events.push(`typed:${paneId}`); };
+  const sendText = spyOn(herdr, "paneSendText").mockImplementation(async (paneId, text) => { events.push(`text:${paneId}:${text}`); });
+  const sendKeys = spyOn(herdr, "paneSendKeys").mockImplementation(async (paneId, keys) => { events.push(`keys:${paneId}:${keys.join(",")}`); });
+  const rewindScreen = readFileSync(join(import.meta.dir, "fixtures", "claude-rewind-2.1.304-confirm-apple-summarize-from-120.txt"), "utf8");
+  const readSpy = spyOn(herdr, "paneRead").mockResolvedValue({
+    pane_id: "w:claude", tab_id: "w:t1", workspace_id: "w", format: "text", source: "detection", text: rewindScreen, revision: 1, truncated: false,
+  });
+  const fallbackSpy = spyOn(agentLaunch, "personTypedInto").mockImplementation((paneId) => {
+    events.push(`fallback:${paneId}`);
+    return () => {};
+  });
+  panes["w:claude"] = { agent: "claude", process: [] };
+  const post = (pathname: "/api/pane/input" | "/api/pane/keys", body: unknown, stores: Parameters<typeof handlePaneRequest>[3]) =>
+    handlePaneRequest(
+      new Request(`http://x${pathname}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+      new URL(`http://x${pathname}`),
+      pathname,
+      stores,
+    );
+  try {
+    expect((await post("/api/pane/input", { pane_id: "w:p1", text: "hi" }, { personTyped }))!.status).toBe(200);
+    expect((await post("/api/pane/keys", { pane_id: "w:p1", keys: ["Enter"] }, { personTyped }))!.status).toBe(200);
+    expect((await post("/api/pane/input", { pane_id: "w:p1", text: "" }, { personTyped }))!.status).toBe(200);
+    expect((await post("/api/pane/keys", { pane_id: "w:p1", keys: [] }, { personTyped }))!.status).toBe(200);
+    expect((await post("/api/pane/input", { pane_id: "w:p1" }, { personTyped }))!.status).toBe(400);
+    expect((await post("/api/pane/keys", { pane_id: "w:p1", keys: [1] }, { personTyped }))!.status).toBe(400);
+    expect((await post("/api/pane/input", { pane_id: "w:claude", text: "blocked" }, { personTyped }))!.status).toBe(409);
+    expect((await post("/api/pane/input", { pane_id: "w:p2", text: "direct" }, {}))!.status).toBe(200);
+    expect(events).toEqual([
+      "typed:w:p1", "text:w:p1:hi",
+      "typed:w:p1", "keys:w:p1:Enter",
+      "text:w:p1:",
+      "keys:w:p1:",
+      "fallback:w:p2", "text:w:p2:direct",
+    ]);
+  } finally {
+    fallbackSpy.mockRestore();
+    readSpy.mockRestore();
+    sendText.mockRestore();
+    sendKeys.mockRestore();
+  }
+});
+
+it("wires HTTP /api/pane/input and /api/pane/keys through core.serialize and returns accurate HerdrError HTTP statuses", async () => {
+  const stateDir = join(root, "state");
+  mkdirSync(stateDir, { recursive: true });
+  const app = createServer({ port: 0, hostname: "127.0.0.1", stateDir, token: "", tailscaleOwner: null, machines: false, sidecar: false });
+  const base = `http://127.0.0.1:${app.port}`;
+  const order: string[] = [];
+  const holdLane = Promise.withResolvers<void>();
+  const holdText = Promise.withResolvers<void>();
+  const textStarted = Promise.withResolvers<void>();
+  let active = 0;
+  let maxActive = 0;
+  const sendText = spyOn(herdr, "paneSendText").mockImplementation(async (paneId, text) => {
+    if (text === "fail-params") throw new HerdrError("invalid_params", "bad params");
+    if (text === "fail-blocked") throw new HerdrError("agent_blocked", "blocked");
+    if (text === "fail-closed") throw new HerdrError("closed", "socket closed");
+    if (text === "fail-socket") throw new HerdrError("socket_error", "socket broke");
+    maxActive = Math.max(maxActive, ++active);
+    order.push(`http-text:start:${paneId}:${text}`);
+    textStarted.resolve();
+    await holdText.promise;
+    order.push(`http-text:end:${paneId}:${text}`);
+    active--;
+  });
+  const sendKeys = spyOn(herdr, "paneSendKeys").mockImplementation(async (paneId, keys) => {
+    if (keys[0] === "fail-cancelled") throw new HerdrError("cancelled", "cancelled");
+    maxActive = Math.max(maxActive, ++active);
+    order.push(`http-keys:${paneId}:${keys.join(",")}`);
+    active--;
+  });
+  const post = (pathname: string, body: unknown) =>
+    fetch(`${base}${pathname}`, {
+      method: "POST",
+      headers: { origin: base, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  const realSerialize = app.context.services.core.serialize;
+  let queuedCount = 0;
+  let onQueued = () => {};
+  const waitQueued = (target: number) => new Promise<void>((resolve) => {
+    const check = () => { if (queuedCount >= target) resolve(); else onQueued = check; };
+    check();
+  });
+  const serializeSpy = spyOn(app.context.services.core, "serialize").mockImplementation((paneId, task) => {
+    queuedCount++;
+    onQueued();
+    return realSerialize(paneId, task);
+  });
+  try {
+    const lane = app.context.services.core.serialize("w:p1", async () => {
+      maxActive = Math.max(maxActive, ++active);
+      order.push("core:start");
+      await holdLane.promise;
+      order.push("core:end");
+      active--;
+    });
+
+    const httpInput = post("/api/pane/input", { pane_id: "w:p1", text: "after-core" });
+    await Promise.race([waitQueued(2), httpInput]);
+    expect(queuedCount).toBe(2);
+    expect(order).toEqual(["core:start"]);
+
+    holdLane.resolve();
+    await textStarted.promise;
+    const httpKeys = post("/api/pane/keys", { pane_id: "w:p1", keys: ["Enter"] });
+    await Promise.race([waitQueued(3), httpKeys]);
+    expect(queuedCount).toBe(3);
+    expect(order).toEqual(["core:start", "core:end", "http-text:start:w:p1:after-core"]);
+
+    holdText.resolve();
+    const [resInput, resKeys] = await Promise.all([httpInput, httpKeys, lane]);
+    expect([resInput.status, resKeys.status]).toEqual([200, 200]);
+    expect(maxActive).toBe(1);
+    expect(order).toEqual(["core:start", "core:end", "http-text:start:w:p1:after-core", "http-text:end:w:p1:after-core", "http-keys:w:p1:Enter"]);
+
+    for (const [pathname, body, status, code] of [
+      ["/api/pane/input", { pane_id: "w:p1", text: "fail-params" }, 400, "invalid_params"],
+      ["/api/pane/input", { pane_id: "w:p1", text: "fail-blocked" }, 409, "agent_blocked"],
+      ["/api/pane/input", { pane_id: "w:p1", text: "fail-closed" }, 502, "closed"],
+      ["/api/pane/input", { pane_id: "w:p1", text: "fail-socket" }, 502, "socket_error"],
+      ["/api/pane/keys", { pane_id: "w:p1", keys: ["fail-cancelled"] }, 409, "cancelled"],
+    ] as const) {
+      const response = await post(pathname, body);
+      expect([code, response.status, ((await response.json()) as { error: { code: string } }).error.code]).toEqual([code, status, code]);
+    }
+  } finally {
+    holdLane.resolve();
+    holdText.resolve();
+    serializeSpy.mockRestore();
+    sendText.mockRestore();
+    sendKeys.mockRestore();
+    app.stop();
+  }
+});
+
+async function withStartingOmp(paneId: string, pid: number, run: (f: {
+  base: string;
+  typed: string[];
+  frames: Array<{ type: string; [key: string]: unknown }>;
+  ws: WebSocket;
+  waitFrame: (what: string, match: (frame: { type: string; [key: string]: unknown }) => boolean, from?: number) => Promise<{ type: string; [key: string]: unknown }>;
+}) => Promise<void>): Promise<void> {
+  panes[paneId] = {
+    agent: "omp",
+    status: "idle",
+    process: [{ pid, argv: ["omp", "-e", "/opt/herdr/herdr-omp-agent-state.ts"], cwd: root }],
+  };
+  const stateDir = join(root, `state-${paneId.replace(/[^a-z0-9_-]/gi, "_")}`);
+  mkdirSync(stateDir, { recursive: true });
+  const typed: string[] = [];
+  const startedAt = spyOn(processStart, "processStartedAt").mockImplementation(() => Date.now());
+  const startedAtAsync = spyOn(processStart, "processStartedAtAsync").mockResolvedValue(1000);
+  const readSpy = spyOn(herdr, "paneRead").mockResolvedValue({
+    pane_id: paneId, tab_id: "w:t1", workspace_id: "w", format: "text", source: "visible", text: "", revision: 1, truncated: false,
+  });
+  const sendText = spyOn(herdr, "paneSendText").mockImplementation(async (id, text) => { typed.push(`text:${id}:${text}`); });
+  const sendKeys = spyOn(herdr, "paneSendKeys").mockImplementation(async (id, keys) => { typed.push(`keys:${id}:${keys.join(",")}`); });
+  const app = createServer({
+    port: 0, hostname: "127.0.0.1", stateDir, token: "", tailscaleOwner: null,
+    machines: false, registerBridge: false, sidecar: false, terminalAttach: false, submitDelayMs: 0,
+  });
+  const base = `http://127.0.0.1:${app.port}`;
+  type WsFrame = { type: string; [key: string]: unknown };
+  type PendingRow = { state: string; waiting?: string; error?: { code: string } };
+  const frames: WsFrame[] = [];
+  const waiters: Array<{ from: number; timer: ReturnType<typeof setTimeout>; match: (frame: WsFrame) => boolean; resolve: (frame: WsFrame) => void }> = [];
+  const ws = new WebSocket(`ws://127.0.0.1:${app.port}/ws`);
+  ws.addEventListener("message", (event) => {
+    const frame = JSON.parse(String(event.data)) as WsFrame;
+    frames.push(frame);
+    for (let i = waiters.length - 1; i >= 0; i--) {
+      const waiter = waiters[i]!;
+      if (frames.length - 1 >= waiter.from && waiter.match(frame)) {
+        waiters.splice(i, 1);
+        clearTimeout(waiter.timer);
+        waiter.resolve(frame);
+      }
+    }
+  });
+  const waitFrame = (what: string, match: (frame: WsFrame) => boolean, from = 0): Promise<WsFrame> => {
+    const existing = frames.slice(from).find(match);
+    if (existing) return Promise.resolve(existing);
+    return new Promise((resolve, reject) => {
+      const entry = {
+        from,
+        timer: setTimeout(() => {
+          const idx = waiters.indexOf(entry);
+          if (idx >= 0) waiters.splice(idx, 1);
+          reject(new Error(`timed out waiting for ${what}; frames=${JSON.stringify(frames)} typed=${JSON.stringify(typed)}`));
+        }, 4_000),
+        match,
+        resolve,
+      };
+      waiters.push(entry);
+    });
+  };
+  try {
+    await app.statusReady;
+    const features = await waitFrame("features", (frame) => frame.type === "features" && typeof frame["connection"] === "string");
+    const connectionId = features["connection"] as string;
+    ws.send(JSON.stringify({ type: "attach", pane_id: paneId, cols: 80, rows: 24 }));
+    await waitFrame("input-ready", (frame) => frame.type === "input-ready" && frame["pane_id"] === paneId);
+
+    await app.queueFirstMessage(paneId, "first words", "omp", connectionId, pid);
+    await waitFrame("omp_starting wait", (frame) => frame.type === "pending-messages" && frame["pane_id"] === paneId
+      && ((frame["messages"] as PendingRow[] | undefined) ?? []).some((row) => row.state === "queued" && row.waiting === "omp_starting"));
+    expect(typed).toEqual([]);
+    await run({ base, typed, frames, ws, waitFrame });
+  } finally {
+    for (const waiter of waiters.splice(0)) clearTimeout(waiter.timer);
+    ws.close();
+    await app.stop();
+    sendText.mockRestore();
+    sendKeys.mockRestore();
+    readSpy.mockRestore();
+    startedAt.mockRestore();
+    startedAtAsync.mockRestore();
+  }
+}
+
+it.each([
+  ["POST /api/pane/input", "/api/pane/input", { pane_id: "w:omp", text: "manual line" }, "text:w:omp:manual line"],
+  ["POST /api/pane/keys", "/api/pane/keys", { pane_id: "w:omp", keys: ["Enter"] }, "keys:w:omp:Enter"],
+] as const)("counts %s as person-typed so the omp start guard holds a pending first message (#5437)", async (_label, pathname, body, expectedWrite) => {
+  type PendingRow = { state: string; error?: { code: string } };
+  await withStartingOmp("w:omp", 41001, async ({ base, typed, frames, ws, waitFrame }) => {
+    const afterWait = frames.length;
+    const response = await fetch(`${base}${pathname}`, {
+      method: "POST",
+      headers: { origin: base, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    expect(response.status).toBe(200);
+
+    // Let omp report its session: without counting HTTP input as person-typed, the guard lets "first words"
+    // drain right behind what HTTP just typed instead of holding it with typed_while_waiting.
+    panes["w:omp"]!.agentSession = { agent: "omp", kind: "path", source: "herdr:omp", value: "/fixture/session.jsonl" };
+    const settled = await waitFrame("held or drained first message", (frame) => {
+      if (frame.type !== "pending-messages" || frame["pane_id"] !== "w:omp") return false;
+      const rows = (frame["messages"] as PendingRow[] | undefined) ?? [];
+      return rows.length === 0 || rows.some((row) => row.state === "held");
+    }, afterWait);
+    expect((settled["messages"] as PendingRow[] | undefined) ?? []).toEqual([
+      expect.objectContaining({ state: "held", error: expect.objectContaining({ code: "typed_while_waiting" }) }),
+    ]);
+
+    // A follow-up immediate chat message is also held behind the HTTP typing instead of pasting after it.
+    ws.send(JSON.stringify({ type: "submit", id: 2, pane_id: "w:omp", text: "second words", payload: "second words", delivery: "immediate" }));
+    const followUp = await waitFrame("follow-up submit-result", (frame) => frame.type === "submit-result" && frame["id"] === 2);
+    expect(followUp).toMatchObject({ ok: true, pending: { state: "held", error: { code: "typed_while_waiting" } } });
+    expect(typed).toEqual([expectedWrite]);
+  });
+});
+
+it("does not trip the omp start guard for empty HTTP /api/pane/input or /api/pane/keys payloads (#5437)", async () => {
+  type PendingRow = { state: string };
+  await withStartingOmp("w:omp-empty", 41002, async ({ base, typed, frames, waitFrame }) => {
+    const afterWait = frames.length;
+    const emptyInput = await fetch(`${base}/api/pane/input`, {
+      method: "POST",
+      headers: { origin: base, "content-type": "application/json" },
+      body: JSON.stringify({ pane_id: "w:omp-empty", text: "" }),
+    });
+    const emptyKeys = await fetch(`${base}/api/pane/keys`, {
+      method: "POST",
+      headers: { origin: base, "content-type": "application/json" },
+      body: JSON.stringify({ pane_id: "w:omp-empty", keys: [] }),
+    });
+    expect([emptyInput.status, emptyKeys.status]).toEqual([200, 200]);
+
+    panes["w:omp-empty"]!.agentSession = { agent: "omp", kind: "path", source: "herdr:omp", value: "/fixture/session.jsonl" };
+    const settled = await waitFrame("sent first message", (frame) => {
+      if (frame.type !== "pending-messages" || frame["pane_id"] !== "w:omp-empty") return false;
+      const rows = (frame["messages"] as PendingRow[] | undefined) ?? [];
+      return rows.length === 0 || rows.some((row) => row.state === "held");
+    }, afterWait);
+    expect((settled["messages"] as PendingRow[] | undefined) ?? []).toEqual([]);
+    expect(typed).toContain("text:w:omp-empty:\u001b[200~first words\u001b[201~");
+    expect(typed).toContain("keys:w:omp-empty:Enter");
+  });
 });

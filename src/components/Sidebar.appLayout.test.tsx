@@ -1,17 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, jest, spyOn } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, createElement } from "react";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 
-import { HC_OTHER_WORKSPACE_ID } from "../../shared/machines.ts";
+import { HC_OTHER_WORKSPACE_ID, type Machine } from "../../shared/machines.ts";
 import type { SessionSnapshot, WorkspaceInfo } from "../../shared/protocol.ts";
 import type { AppActions } from "../lib/actions.ts";
 import { AppLayoutContext, appLayoutOf, type LayoutOffer, ReorderContext } from "../lib/machineContext.tsx";
+import { PanePressContext } from "../lib/paneSubmitContext.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { usageCounters } from "../lib/usageCounters.ts";
 import { inactiveSidebarFilter, type SidebarFilter } from "../lib/sidebarFilter.ts";
 import { SidebarFilterProvider } from "../lib/sidebarFilterContext.ts";
 import { currentSidebarPins, setSidebarPins } from "../lib/sidebarPins.ts";
 import { ReorderCoordinator } from "../lib/workspaceOrder.ts";
+import { MachineSidebar } from "./MachineSidebar.tsx";
 import { Sidebar } from "./Sidebar.tsx";
 
 const TUI = appLayoutOf({ version: "0.9.5", protocol: 22 });
@@ -59,11 +63,13 @@ describe("the sidebar on a PC the Herdr app lays out", () => {
     }
   });
 
-  async function draw(snapshot: SessionSnapshot, offer: LayoutOffer, online = false, given: { actions?: AppActions; watching?: boolean; filter?: SidebarFilter } = {}): Promise<ReorderCoordinator> {
+  async function draw(snapshot: SessionSnapshot, offer: LayoutOffer, online = false, given: { actions?: AppActions; watching?: boolean; filter?: SidebarFilter; selectedPaneId?: string | null; pressPane?: (machineId: string, paneId: string) => void } = {}): Promise<ReorderCoordinator> {
     const coordinator = new ReorderCoordinator();
+    const selectedPaneId = given.selectedPaneId !== undefined ? given.selectedPaneId : `${snapshot.workspaces[0]!.workspace_id}:p`;
+    const sidebar = createElement(Sidebar, { snapshot, online, selectedPaneId, actions: given.actions ?? actions, watching: given.watching });
+    const tree = given.pressPane ? createElement(PanePressContext.Provider, { value: given.pressPane }, sidebar) : sidebar;
     await page.render(createElement(SettingsProvider, null, createElement(SidebarFilterProvider, { value: { filter: given.filter ?? inactiveSidebarFilter(), reportBranches: () => {} } },
-        createElement(AppLayoutContext.Provider, { value: offer }, createElement(ReorderContext.Provider, { value: coordinator },
-          createElement(Sidebar, { snapshot, online, selectedPaneId: `${snapshot.workspaces[0]!.workspace_id}:p`, actions: given.actions ?? actions, watching: given.watching }))))));
+        createElement(AppLayoutContext.Provider, { value: offer }, createElement(ReorderContext.Provider, { value: coordinator }, tree)))));
     return coordinator;
   }
   const menuButtons = () => [...document.querySelectorAll<HTMLButtonElement>(".row-menu button[data-item]")];
@@ -350,6 +356,264 @@ describe("the sidebar on a PC the Herdr app lays out", () => {
     expect([row("root").getAttribute("aria-expanded"), agentsUnder("root")]).toEqual(["true", ["root:p"]]);
   });
 
+  const loadSidebarCss = () => {
+    const style = page.window.document.createElement("style");
+    style.textContent = `:root { --side-selected: rgb(42, 38, 33); --bg-hover: rgb(42, 38, 33); --bg-nav: rgb(18, 16, 14); }\n${readFileSync(join(import.meta.dir, "Sidebar.css"), "utf8")}`;
+    page.window.document.head.appendChild(style);
+  };
+
+  it("keeps the workspace header highlighted when a selected agent's workspace or repository row is folded (#3884)", async () => {
+    loadSidebarCss();
+    page.window.localStorage.setItem("ovis:sidebar-agent-tree", "true");
+    const fetch = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async () => Response.json({ error: "not_found" }, { status: 404 }), { preconnect: globalThis.fetch.preconnect }));
+    try {
+      const api = workspace("api");
+      const root = workspace("root", worktree(false));
+      const child = workspace("child", worktree(true));
+      const snapshot: SessionSnapshot = {
+        protocol: 22, version: "test", workspaces: [api, root, child], layouts: [], agents: [],
+        tabs: [
+          { tab_id: "api:t1", workspace_id: "api", label: "1", number: 1, pane_count: 1, focused: true, agent_status: "idle" },
+          { tab_id: "api:t2", workspace_id: "api", label: "2", number: 2, pane_count: 1, focused: false, agent_status: "idle" },
+          { tab_id: "root:t1", workspace_id: "root", label: "1", number: 1, pane_count: 1, focused: true, agent_status: "idle" },
+          { tab_id: "child:t1", workspace_id: "child", label: "1", number: 1, pane_count: 1, focused: true, agent_status: "idle" },
+        ],
+        panes: [
+          { pane_id: "api:claude", workspace_id: "api", tab_id: "api:t1", terminal_id: "t1", revision: 1, focused: true, agent: "claude", agent_status: "idle", title: "Claude" },
+          { pane_id: "api:codex", workspace_id: "api", tab_id: "api:t2", terminal_id: "t2", revision: 1, focused: false, agent: "codex", agent_status: "idle", title: "Codex" },
+          { pane_id: "root:claude", workspace_id: "root", tab_id: "root:t1", terminal_id: "t3", revision: 1, focused: true, agent: "claude", agent_status: "idle", title: "Root" },
+          { pane_id: "child:claude", workspace_id: "child", tab_id: "child:t1", terminal_id: "t4", revision: 1, focused: true, agent: "claude", agent_status: "idle", title: "Child" },
+        ],
+      };
+      const headerBg = (id: string) => window.getComputedStyle(page.one(`li[data-workspace="${id}"] > .workspace-header`)).backgroundColor;
+      const groupOf = (id: string) => page.one(`li[data-workspace="${id}"]`);
+
+      await draw(snapshot, TUI, true, { selectedPaneId: "api:claude" });
+      expect(groupOf("api").classList.contains("is-selected")).toBe(true);
+      expect(groupOf("api").classList.contains("has-selected-agent")).toBe(true);
+      expect(page.one('li[data-agent-pane="api:claude"]').classList.contains("is-selected")).toBe(true);
+      expect(headerBg("api")).toBe("transparent");
+
+      // folding hides the selected agent row, so the workspace header itself takes the selection fill
+      await act(async () => { page.one('li[data-workspace="api"] > .workspace-header .workspace-select').click(); });
+      expect(agentsUnder("api")).toEqual([]);
+      expect(groupOf("api").classList.contains("is-selected")).toBe(true);
+      expect(groupOf("api").classList.contains("has-selected-agent")).toBe(false);
+      expect(headerBg("api")).toBe("rgb(42, 38, 33)");
+
+      // unfolding gives the fill back to the visible agent row
+      await act(async () => { page.one('li[data-workspace="api"] > .workspace-header .workspace-select').click(); });
+      expect(agentsUnder("api")).toEqual(["api:claude", "api:codex"]);
+      expect(groupOf("api").classList.contains("has-selected-agent")).toBe(true);
+      expect(headerBg("api")).toBe("transparent");
+
+      // repository row with worktrees: folding while its own agent is selected highlights the repo header
+      await draw(snapshot, TUI, true, { selectedPaneId: "root:claude" });
+      expect(groupOf("root").classList.contains("has-selected-agent")).toBe(true);
+      expect(headerBg("root")).toBe("transparent");
+      await act(async () => { page.one('li[data-workspace="root"] > .workspace-header .workspace-select').click(); });
+      expect(agentsUnder("root")).toEqual([]);
+      expect(groupOf("root").classList.contains("is-selected")).toBe(true);
+      expect(groupOf("root").classList.contains("has-selected-agent")).toBe(false);
+      expect(headerBg("root")).toBe("rgb(42, 38, 33)");
+    } finally {
+      fetch.mockRestore();
+    }
+  });
+
+  for (const [mode, configure] of [
+    ["Agents under workspaces", () => { page.window.localStorage.setItem("ovis:sidebar-agent-tree", "true"); }],
+    ["the sidebar switch's Workspaces view", () => {
+      page.window.localStorage.setItem("ovis:sidebar-agent-tree", "false");
+      page.window.localStorage.setItem("ovis:sidebar-list-switch", "true");
+      page.window.localStorage.setItem("ovis:sidebar-lists", JSON.stringify("workspaces"));
+    }],
+  ] as const) {
+    it(`keeps non-agent shell panes reachable under foldable workspace rows in ${mode} (#3884)`, async () => {
+      loadSidebarCss();
+      configure();
+      const fetch = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async () => Response.json({ error: "not_found" }, { status: 404 }), { preconnect: globalThis.fetch.preconnect }));
+      try {
+        const api: WorkspaceInfo = { ...workspace("api"), active_tab_id: "api:t3", tab_count: 3, pane_count: 3 };
+        const ops = workspace("ops");
+        const root = workspace("root", worktree(false));
+        const child: WorkspaceInfo = { ...workspace("child", worktree(true)), tab_count: 2, pane_count: 2 };
+        const snapshot: SessionSnapshot = {
+          protocol: 22, version: "test", workspaces: [api, ops, root, child], layouts: [], agents: [],
+          tabs: [
+            { tab_id: "api:t1", workspace_id: "api", label: "1", number: 1, pane_count: 1, focused: false, agent_status: "idle" },
+            { tab_id: "api:t2", workspace_id: "api", label: "2", number: 2, pane_count: 1, focused: false, agent_status: "idle" },
+            { tab_id: "api:t3", workspace_id: "api", label: "shell", number: 3, pane_count: 1, focused: true, agent_status: "idle" },
+            { tab_id: "ops:t1", workspace_id: "ops", label: "1", number: 1, pane_count: 1, focused: true, agent_status: "idle" },
+            { tab_id: "root:t1", workspace_id: "root", label: "1", number: 1, pane_count: 1, focused: true, agent_status: "idle" },
+            { tab_id: "child:t1", workspace_id: "child", label: "1", number: 1, pane_count: 1, focused: true, agent_status: "idle" },
+            { tab_id: "child:t2", workspace_id: "child", label: "2", number: 2, pane_count: 1, focused: false, agent_status: "idle" },
+          ],
+          panes: [
+            { pane_id: "api:claude", workspace_id: "api", tab_id: "api:t1", terminal_id: "t1", revision: 1, focused: false, agent: "claude", agent_status: "idle", title: "Claude" },
+            { pane_id: "api:codex", workspace_id: "api", tab_id: "api:t2", terminal_id: "t2", revision: 1, focused: false, agent: "codex", agent_status: "idle", title: "Codex" },
+            { pane_id: "api:shell", workspace_id: "api", tab_id: "api:t3", terminal_id: "t3", revision: 1, focused: true, agent_status: "idle", title: "zsh" },
+            { pane_id: "ops:shell", workspace_id: "ops", tab_id: "ops:t1", terminal_id: "t4", revision: 1, focused: true, agent_status: "idle", title: "bash" },
+            { pane_id: "root:claude", workspace_id: "root", tab_id: "root:t1", terminal_id: "t5", revision: 1, focused: true, agent: "claude", agent_status: "idle", title: "Root" },
+            { pane_id: "child:claude", workspace_id: "child", tab_id: "child:t1", terminal_id: "t6", revision: 1, focused: true, agent: "claude", agent_status: "idle", title: "Child agent" },
+            { pane_id: "child:shell", workspace_id: "child", tab_id: "child:t2", terminal_id: "t7", revision: 1, focused: false, agent_status: "idle", title: "child-sh" },
+          ],
+        };
+        const selected: string[] = [];
+        const prefetched: string[] = [];
+        const spying = new Proxy({}, { get: (_, name) => name === "selectPane" ? (id: string) => selected.push(id) : () => {} }) as AppActions;
+        await draw(snapshot, TUI, true, { actions: spying, selectedPaneId: "ops:shell", pressPane: (_m, paneId) => prefetched.push(paneId) });
+
+        // shell-only workspace stays a direct leaf row with no child list
+        expect(agentsUnder("ops")).toEqual([]);
+        expect(page.one('li[data-workspace="ops"] > .workspace-header .workspace-select').getAttribute("aria-expanded")).toBeNull();
+        await act(async () => { page.one('li[data-workspace="ops"] > .workspace-header .workspace-select').click(); });
+        expect(selected).toEqual(["ops:shell"]);
+
+        // mixed workspace keeps click-to-fold on its header while listing its shell pane alongside its agents
+        expect(agentsUnder("api")).toEqual(["api:claude", "api:codex", "api:shell"]);
+        expect(agentsUnder("child")).toEqual(["child:claude", "child:shell"]);
+        const shellRow = page.one('li[data-agent-pane="api:shell"]');
+        const shellButton = page.one<HTMLButtonElement>('li[data-agent-pane="api:shell"] > .workspace-agent-select');
+        expect(shellRow.querySelector(".agent-mark")).toBeNull();
+        expect(shellRow.querySelector(".sidebar-status")).toBeNull();
+        await act(async () => {
+          shellButton.dispatchEvent(new window.Event("pointerdown", { bubbles: true }));
+          shellButton.click();
+        });
+        expect(prefetched).toEqual([]);
+        expect(selected).toEqual(["ops:shell", "api:shell"]);
+
+        // nested worktree's shell pane is also directly reachable
+        await act(async () => { page.one<HTMLButtonElement>('li[data-agent-pane="child:shell"] > .workspace-agent-select').click(); });
+        expect(selected).toEqual(["ops:shell", "api:shell", "child:shell"]);
+
+        // shell row's menu carries the tab actions without agent-only items
+        expect(await menuOf("zsh")).toEqual(["move-workspace", "new-agent-tab", "rename-tab", "close-tab"]);
+
+        // folding api puts all 3 child rows away without opening a pane, and highlights the header when api:shell is selected
+        await draw(snapshot, TUI, true, { actions: spying, selectedPaneId: "api:shell" });
+        const apiGroup = page.one('li[data-workspace="api"]');
+        const apiHeader = page.one('li[data-workspace="api"] > .workspace-header');
+        expect(apiGroup.classList.contains("has-selected-agent")).toBe(true);
+        expect(window.getComputedStyle(apiHeader).backgroundColor).toBe("transparent");
+        await act(async () => { page.one('li[data-workspace="api"] > .workspace-header .workspace-select').click(); });
+        expect(selected).toEqual(["ops:shell", "api:shell", "child:shell"]);
+        expect(agentsUnder("api")).toEqual([]);
+        expect(apiGroup.querySelector(".workspace-fold-count")?.textContent).toBe("+3");
+        expect(apiGroup.classList.contains("has-selected-agent")).toBe(false);
+        expect(window.getComputedStyle(apiHeader).backgroundColor).toBe("rgb(42, 38, 33)");
+
+        // filter matching only one agent does not leak unselected shell panes, while matching the workspace keeps them
+        const agentOnlyFilter: SidebarFilter = {
+          query: "claude", active: true, matches: 1,
+          machines: new Map([["local", { shown: true, matched: false, workspaces: new Set(["api"]), matchedWorkspaces: new Set<string>(), revealedWorkspaces: new Set(["api"]), panes: new Set(["api:claude"]), matchedPanes: new Set(["api:claude"]) }]]),
+        };
+        await draw(snapshot, TUI, true, { actions: spying, selectedPaneId: "api:claude", filter: agentOnlyFilter });
+        expect(agentsUnder("api")).toEqual(["api:claude"]);
+
+        const workspaceFilter: SidebarFilter = {
+          query: "api", active: true, matches: 1,
+          machines: new Map([["local", { shown: true, matched: false, workspaces: new Set(["api"]), matchedWorkspaces: new Set(["api"]), revealedWorkspaces: new Set(["api"]), panes: new Set(["api:claude", "api:codex", "api:shell"]), matchedPanes: new Set(["api:claude", "api:codex", "api:shell"]) }]]),
+        };
+        await draw(snapshot, TUI, true, { actions: spying, selectedPaneId: "api:claude", filter: workspaceFilter });
+        expect(agentsUnder("api")).toEqual(["api:claude", "api:codex", "api:shell"]);
+
+        // filter matching only a sibling shell pane still renders that shell row and unfolds its workspace (#5438)
+        page.window.localStorage.setItem("ovis:workspace-agents-folded:local", JSON.stringify(["api"]));
+        const shellOnlyMatchFilter: SidebarFilter = {
+          query: "zsh", active: true, matches: 1,
+          machines: new Map([["local", { shown: true, matched: false, workspaces: new Set(["api", "ops"]), matchedWorkspaces: new Set<string>(), revealedWorkspaces: new Set(["api"]), panes: new Set(["api:shell", "ops:shell"]), matchedPanes: new Set(["api:shell"]) }]]),
+        };
+        await draw(snapshot, TUI, true, { actions: spying, selectedPaneId: "ops:shell", filter: shellOnlyMatchFilter });
+        expect(agentsUnder("api")).toEqual(["api:shell"]);
+        expect(page.one('li[data-agent-pane="api:shell"]').classList.contains("is-filter-context")).toBe(false);
+        expect(agentsUnder("ops")).toEqual([]);
+      } finally {
+        fetch.mockRestore();
+      }
+    });
+  }
+
+  it("filters non-agent shell rows in MachineSidebar when the workspace tree is shown and excludes them otherwise (#5438)", async () => {
+    const fetch = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async () => Response.json({ error: "not_found" }, { status: 404 }), { preconnect: globalThis.fetch.preconnect }));
+    const activity = { seqs: () => new Map<string, number>(), status: () => undefined };
+    const api: WorkspaceInfo = { ...workspace("api"), label: "checkout-api", active_tab_id: "api:t2", tab_count: 2, pane_count: 2 };
+    const ops = workspace("ops");
+    const snapshot: SessionSnapshot = {
+      protocol: 22, version: "test", workspaces: [api, ops], layouts: [], agents: [],
+      tabs: [
+        { tab_id: "api:t1", workspace_id: "api", label: "1", number: 1, pane_count: 1, focused: false, agent_status: "idle" },
+        { tab_id: "api:t2", workspace_id: "api", label: "release", number: 2, pane_count: 1, focused: true, agent_status: "idle" },
+        { tab_id: "ops:t1", workspace_id: "ops", label: "ops-tab", number: 1, pane_count: 1, focused: true, agent_status: "idle" },
+      ],
+      panes: [
+        { pane_id: "api:claude", workspace_id: "api", tab_id: "api:t1", terminal_id: "t1", revision: 1, focused: false, agent: "claude", agent_status: "idle", label: "Idempotent payments" },
+        { pane_id: "api:shell", workspace_id: "api", tab_id: "api:t2", terminal_id: "t2", revision: 1, focused: true, agent_status: "idle", label: "Tag v1.4.0" },
+        { pane_id: "ops:shell", workspace_id: "ops", tab_id: "ops:t1", terminal_id: "t3", revision: 1, focused: true, agent_status: "idle", label: "Deploy scripts" },
+      ],
+    };
+    const machine = { id: "local", kind: "local", name: "Desk", enabled: true, state: "connected", snapshot, error: null, action_required: null, remote_ovis: null } as unknown as Machine;
+    const frames: FrameRequestCallback[] = [];
+    Object.defineProperty(page.window, "requestAnimationFrame", { configurable: true, value: (cb: FrameRequestCallback) => { frames.push(cb); return frames.length; } });
+    const mountSidebar = async (stored: Record<string, string>) => {
+      await page.render(null);
+      frames.length = 0;
+      page.window.localStorage.clear();
+      page.window.localStorage.setItem("ovis:sidebar-filter-shown", "true");
+      for (const [key, value] of Object.entries(stored)) page.window.localStorage.setItem(key, value);
+      await page.render(createElement(SettingsProvider, null, createElement(ReorderContext.Provider, { value: new ReorderCoordinator() },
+        createElement(MachineSidebar, {
+          machines: [machine], selectedMachineId: "local", selectedPaneId: "ops:shell", activity, actions,
+          appLayout: () => TUI, onSelect: () => {}, onNew: () => {}, onSetup: () => {}, onUsageLogin: () => {},
+        }))));
+      await act(async () => { for (const frame of frames.splice(0)) frame(0); });
+    };
+    const filterField = () => page.one<HTMLInputElement>(".sidebar-filter-input");
+    const emptyMessage = () => [...page.container.querySelectorAll(".sidebar-filter-empty")].map((el) => el.textContent?.trim()).filter(Boolean);
+    const suggestionValues = () => [...page.container.querySelectorAll<HTMLOptionElement>(".sidebar-filter datalist option")].map((option) => option.value);
+
+    try {
+      const treeConfigs: Record<string, string>[] = [
+        { "ovis:sidebar-agent-tree": "true" },
+        { "ovis:sidebar-agent-tree": "false", "ovis:sidebar-list-switch": "true", "ovis:sidebar-lists": JSON.stringify("workspaces") },
+      ];
+      for (const stored of treeConfigs) {
+        await mountSidebar(stored);
+        expect(suggestionValues()).toContain("Tag v1.4.0");
+        expect(suggestionValues()).not.toContain("Deploy scripts");
+
+        await page.type(filterField(), "Tag v1.4.0");
+        expect(agentsUnder("api")).toEqual(["api:shell"]);
+        expect(emptyMessage()).toEqual([]);
+
+        await page.type(filterField(), "release");
+        expect(agentsUnder("api")).toEqual(["api:shell"]);
+        expect(emptyMessage()).toEqual([]);
+
+        // shell-only workspace pane title stays unsearched even with the tree on
+        await page.type(filterField(), "Deploy scripts");
+        expect(agentsUnder("api")).toEqual([]);
+        expect(agentsUnder("ops")).toEqual([]);
+        expect(emptyMessage()[0]).toContain("No workspaces or agents match");
+      }
+
+      // Tree off: shell rows are not shown, so filtering by shell title or tab name reports no match.
+      await mountSidebar({ "ovis:sidebar-agent-tree": "false", "ovis:sidebar-list-switch": "false" });
+      expect(suggestionValues()).not.toContain("Tag v1.4.0");
+      await page.type(filterField(), "Tag v1.4.0");
+      expect(emptyMessage()[0]).toContain("No workspaces or agents match");
+
+      // Agents-only switch view hides the workspace tree even if sidebarAgentTree is on.
+      await mountSidebar({ "ovis:sidebar-agent-tree": "true", "ovis:sidebar-list-switch": "true", "ovis:sidebar-lists": JSON.stringify("agents") });
+      expect(suggestionValues()).not.toContain("Tag v1.4.0");
+      await page.type(filterField(), "Tag v1.4.0");
+      expect(emptyMessage()[0]).toContain("No agents match");
+    } finally {
+      fetch.mockRestore();
+    }
+  });
+
   it("lets a TUI PC's rows be dragged and moved with Alt+arrows", async () => {
     const coordinator = await draw(roster([workspace("a"), workspace("b")]), TUI);
     const reorder = spyOn(coordinator, "reorder").mockImplementation(async () => undefined);
@@ -450,5 +714,31 @@ describe("the sidebar on a PC the Herdr app lays out", () => {
       jest.useRealTimers();
       fetch.mockRestore();
     }
+  });
+
+  it("offers Sort workspaces by name in a PC's menu, the head of its workspaces, where Ovis arranges them and the device drives", async () => {
+    const activity = { seqs: () => new Map<string, number>(), status: () => undefined };
+    const sorted: string[] = [];
+    const pcMenu = async (offer: LayoutOffer, given: { watching?: boolean; sort?: AppActions["sortWorkspacesByName"]; workspaces?: number } = {}): Promise<(string | null)[]> => {
+      const shown = roster([workspace("a"), workspace("b")].slice(0, given.workspaces ?? 2));
+      const pc = (id: string, name: string) => ({ id, kind: id === "local" ? "local" : "ssh", name, enabled: true, state: "connected", snapshot: shown, error: null, action_required: null, remote_ovis: null }) as unknown as Machine;
+      const sorting = new Proxy({ sortWorkspacesByName: given.sort === undefined ? (machineId: string) => { sorted.push(machineId); } : given.sort }, { get: (own, key) => key in own ? own[key as keyof typeof own] : () => {} }) as unknown as AppActions;
+      await page.render(null);
+      await page.render(createElement(SettingsProvider, null, createElement(ReorderContext.Provider, { value: new ReorderCoordinator() },
+        createElement(MachineSidebar, {
+          machines: [pc("local", "Desk"), pc("far", "Far")], selectedMachineId: "local", selectedPaneId: null, activity, actions: sorting, watching: given.watching,
+          appLayout: () => offer, onSelect: () => {}, onNew: () => {}, onSetup: () => {}, onUsageLogin: () => {},
+        }))));
+      await act(async () => { page.one<HTMLButtonElement>('[aria-label="PC Far"] .machine-menu-reader').click(); });
+      return menuButtons().map((item) => item.getAttribute("data-item"));
+    };
+    expect(await pcMenu(TUI)).toContain("sort-workspaces");
+    await pressMenu("sort-workspaces");
+    expect(sorted).toEqual(["far"]);
+    expect(await pcMenu(OVIS_CORE)).toContain("sort-workspaces");
+    expect(await pcMenu(APP_CORE)).not.toContain("sort-workspaces");
+    expect(await pcMenu(TUI, { watching: true })).not.toContain("sort-workspaces");
+    expect(await pcMenu(TUI, { sort: null })).not.toContain("sort-workspaces");
+    expect(await pcMenu(TUI, { workspaces: 1 })).not.toContain("sort-workspaces");
   });
 });

@@ -1,6 +1,6 @@
 import { useContext, useEffect, useState } from "react";
-import { Download, Info, X } from "lucide-react";
-import { CHECKOUT_CHANGED_REASON, DESKTOP_APP_UPDATES, SUMMARY_GROUPS, type SummaryGroup, type UpdateNotes, type UpdateStatus } from "../../shared/update.ts";
+import { Download, FlaskConical, Info, X } from "lucide-react";
+import { CHECKOUT_CHANGED_REASON, DESKTOP_APP_UPDATES, SUMMARY_GROUPS, type SummaryGroup, type UpdateChannel, type UpdateNotes, type UpdateStatus } from "../../shared/update.ts";
 import { useHerdrUpdate } from "../lib/herdrUpdate.ts";
 import { runningAppVersion, runningHerdrVersion, staleClientVersion, versionLabel } from "../lib/runningVersion.ts";
 import { useSettings } from "../lib/settings.ts";
@@ -13,7 +13,7 @@ import { lazyChunkFailed, onLazyChunkFailure } from "../lib/lazyChunk.ts";
 import { Markdown } from "./Markdown.tsx";
 import { ProgressLine } from "./ProgressBar.tsx";
 import { RenderBoundary } from "./RenderBoundary.tsx";
-import { SettingsBare, SettingsRow } from "./SettingsControls.tsx";
+import { SettingsBare, SettingsRow, Toggle } from "./SettingsControls.tsx";
 import "./Machines.css";
 import "./UpdateControls.css";
 import { useLocale, useT, type Translate } from "../lib/i18n.ts";
@@ -37,10 +37,10 @@ export function blockedReasonWords(reason: string, t: Translate): string {
 
 declare const __APP_VERSION__: string;
 
-const CHANGELOG = "https://github.com/devswha/ovis/blob/main/CHANGELOG.md";
-const RESTART_HELP = "https://github.com/devswha/ovis/blob/main/docs/guide.md#updates";
+const CHANGELOG = "https://github.com/ovis-sh/ovis/blob/main/CHANGELOG.md";
+const RESTART_HELP = "https://github.com/ovis-sh/ovis/blob/main/docs/guide.md#updates";
 
-function ReleaseNotes({ notes, label }: { notes: Pick<UpdateNotes, "releases" | "omitted">; label: string }) {
+function ReleaseNotes({ notes, label }: { notes: Pick<UpdateNotes, "releases" | "omitted" | "truncated">; label: string }) {
   const t = useT();
   const { resolvedLanguage } = useSettings();
   const groups: Record<SummaryGroup, string> = { new: t("New features"), improved: t("Improvements"), fixed: t("Bug fixes") };
@@ -70,7 +70,7 @@ function ReleaseNotes({ notes, label }: { notes: Pick<UpdateNotes, "releases" | 
           </>}
         </section>;
       })}
-      {notes.omitted > 0 && <p className="settings-hint">{t("Earlier releases not shown here: {count}.", { count: notes.omitted })} <ExternalLink kind="link" href={CHANGELOG}>{t("Full changelog")}</ExternalLink></p>}
+      {(notes.omitted > 0 || notes.truncated) && <p className="settings-hint">{notes.omitted > 0 ? t("Earlier releases not shown here: {count}.", { count: notes.omitted }) : t("Some changes are not shown here.")} <ExternalLink kind="link" href={CHANGELOG}>{t("Full changelog")}</ExternalLink></p>}
     </div>
   </>;
 }
@@ -92,7 +92,7 @@ function AppUpdateRow({ app }: { app: DesktopAppUpdate }) {
       case "off": return t("This build of the app does not update itself.");
       case "idle": case "failed": return null;
       case "checking": return t("Checking for updates…");
-      case "latest": return t("Up to date.");
+      case "latest": return state.update === null ? t("Up to date.") : t("Up to date. Ovis {version} goes to some installs first and reaches this one later.", { version: state.update });
       case "downloading": return state.percent === null ? t("Downloading Ovis {version}…", { version: update }) : t("Downloading Ovis {version}… {percent}%", { version: update, percent: state.percent });
       case "ready": return t("Ovis {version} is ready.", { version: update });
     }
@@ -109,16 +109,30 @@ function AppUpdateRow({ app }: { app: DesktopAppUpdate }) {
   </>;
 }
 
-/** The phone's preview app itself, above the PC's own updates: shown only in the Android preview build */
+/**
+ * Get beta updates. Desktop app: also the beta builds made between releases; off downgrades nothing, the app waits for
+ * the next release. Android Nightly (`phone`): off, the app no longer checks for the next beta when it opens.
+ */
+function BetaUpdatesRow({ channel, setChannel, phone = false }: { channel: UpdateChannel; setChannel: (channel: UpdateChannel) => void; phone?: boolean }) {
+  const t = useT();
+  const label = t("Get beta updates");
+  return <SettingsRow label={label} description={phone ? t("When the app opens, it checks for the next beta and offers to install it.") : t("Also installs the beta builds made between releases, and checks for one at once.")} icon={FlaskConical}>
+    <Toggle label={label} checked={channel === "beta"} onChange={(on) => setChannel(on ? "beta" : "stable")} />
+    {!phone && <span className="settings-hint update-channel-note">{t("Turning it off keeps this version until the next stable release.")}</span>}
+  </SettingsRow>;
+}
+
+/** The phone's preview app or Nightly itself, above the PC's own updates: shown only in those Android builds */
 export function PreviewAppUpdate() {
   const t = useT();
   const preview = usePreviewAppUpdate();
   if (!preview) return null;
-  return <section className="settings-section settings-updates" data-section="preview-app-update" aria-label="Ovis Preview">
+  return <section className="settings-section settings-updates" data-section="preview-app-update" tabIndex={-1} aria-label={preview.name}>
     <div className="settings-card">
-      <SettingsRow label="Ovis Preview" description={t("This phone's preview app. A check downloads a newer preview, and Restart to Update installs it.")} icon={Info}>
+      <SettingsRow label={preview.name} description={t("This app on this phone. A check downloads a newer build, and Restart to Update installs it.")} icon={Info}>
         <AppUpdateRow app={preview} />
       </SettingsRow>
+      {preview.setChannel && preview.state.channel !== null && <BetaUpdatesRow channel={preview.state.channel} setChannel={preview.setChannel} phone />}
     </div>
   </section>;
 }
@@ -151,6 +165,7 @@ export function UpdateControls({ updates, bridgesFollow = false }: { updates: Up
             ? <button type="button" className="btn btn-primary" disabled={busy || offered === null} onClick={() => { if (offered) void request({ command: "install", expected_revision: offered }); }}>{t("Update and restart")}</button>
             : <button type="button" className="btn" disabled={busy} onClick={() => void request({ command: "check" })}>{t("Check for updates")}</button>)}
         </SettingsRow>}
+        {desktop?.setChannel && desktop.state.channel !== null && <BetaUpdatesRow channel={desktop.state.channel} setChannel={desktop.setChannel} />}
         {notes && <div className="settings-item"><ReleaseNotes notes={notes} label={t("What's new")} /></div>}
         {installed && installed.releases.length > 0 && <div className="settings-item"><ReleaseNotes notes={installed} label={t("What the last update brought")} /></div>}
       </div>
@@ -178,7 +193,7 @@ export function UpdateControls({ updates, bridgesFollow = false }: { updates: Up
       </div>
     </>}
     {status?.checked_at && <p className="settings-hint">{t("Last checked {when}", { when: new Date(status.checked_at).toLocaleString(locale) })}</p>}
-    {needsReload && reload !== "restart" && <p className="settings-hint">{reload === "updated" ? t("The server was updated. Save any unsent drafts, then") : t("Part of the app could not load. Save unsent drafts, then reload.")} <button type="button" className="btn" onClick={() => window.location.reload()}>{t("Reload app")}</button></p>}
+    {needsReload && reload !== "restart" && <p className="settings-hint">{reload === "updated" ? t("The server was updated. Save any unsent drafts, then") : t("Part of the app could not load. Save unsent drafts, then reload.")} <button type="button" className="btn" onClick={updates.reloadApp}>{t("Reload app")}</button></p>}
     </div></div>
   </section>;
 }
@@ -193,9 +208,9 @@ export function HerdrUpdateControls({ enabled, herdrVersion, showVersion = false
   const version = runningHerdrVersion(status, herdrVersion);
   const bare = useContext(SettingsBare);
   if (bare && !(status?.supported && ((status.stale && !!status.binary_version && !!status.server_version) || error || busy || status.output || status.phase === "error"))) {
-    return status?.supported || (showVersion && version) ? <section className="settings-section settings-herdr-update">
+    return status?.supported || (showVersion && version) ? <section className="settings-section settings-herdr-update" data-section="herdr-update" tabIndex={-1}>
       <div className="settings-card">
-        <SettingsRow label="herdr" description={t("Installs the newest herdr on the PC this app runs on and moves its running panes onto it. Panes and agents keep running, and open terminals reconnect.")} icon={Download}>
+        <SettingsRow label="herdr" keywords={status?.supported ? t("Update herdr") : undefined} description={t("Installs the newest herdr on the PC this app runs on and moves its running panes onto it. Panes and agents keep running, and open terminals reconnect.")} icon={Download}>
           {showVersion && version && <span className="settings-fact">{version}</span>}
           {status?.supported && <button type="button" className="btn" onClick={() => void request()}>{t("Update herdr")}</button>}
         </SettingsRow>
@@ -205,13 +220,13 @@ export function HerdrUpdateControls({ enabled, herdrVersion, showVersion = false
   // Windows, an older server, a herdr that does not answer: nothing to offer, and the version
   // the health check reported is still read here, since the sidebar no longer carries it
   if (!status?.supported) {
-    return version ? <section className="settings-section settings-herdr-update">
+    return version ? <section className="settings-section settings-herdr-update" data-section="herdr-update" tabIndex={-1}>
       <h3>herdr</h3>
       <div className="settings-card"><p className="settings-item settings-hint">{t("Running herdr {version}", { version })}</p></div>
     </section> : null;
   }
   const stale = status.stale && !!status.binary_version && !!status.server_version;
-  return <section className="settings-section settings-herdr-update">
+  return <section className="settings-section settings-herdr-update" data-section="herdr-update" tabIndex={-1}>
     <h3>herdr</h3>
     <div className="settings-card"><div className="settings-item">
     {version && <p className="settings-hint">{t("Running herdr {version}", { version })}</p>}
@@ -266,7 +281,7 @@ export function UpdateNotice({ updates, onOpen }: { updates: UpdatesModel; onOpe
     const text = reload === "updated" ? t("App updated. Save unsent drafts before reloading.") : t("Part of the app could not load. Save unsent drafts, then reload.");
     return <div className="update-notice is-line is-warning" role="status">
       <span>{text}</span>
-      <button type="button" className="btn" onClick={() => window.location.reload()}>{t("Reload app")}</button>
+      <button type="button" className="btn" onClick={updates.reloadApp}>{t("Reload app")}</button>
     </div>;
   }
   // a server that cannot install by revision is sent no install: the line says to restart it

@@ -275,7 +275,7 @@ describe("history scrolls by every wheel line while the view's own writes are sl
       onWriteParsed: (callback: () => void) => { written.push(callback); return { dispose() {} }; },
       onScroll: listener, onRender: listener, onResize: (callback: () => void) => { resized.push(callback); return { dispose() {} }; },
     } as unknown as GhosttyTerminal;
-    const lineScroll: { current: ((lines: number) => void) | null } = { current: null };
+    const lineScroll: { current: ((lines: number, source?: "touch") => void) | null } = { current: null };
     const pageScroll: { current: ((direction: -1 | 1) => void) | null } = { current: null };
     const errors: string[] = [];
     const programPages: number[] = [], programKeys: string[] = [];
@@ -299,6 +299,8 @@ describe("history scrolls by every wheel line while the view's own writes are sl
       /** moves the clock to `ms` after mounting, running the poll timers due on the way */
       at,
       wheel: (lines: number) => act(async () => { lineScroll.current!(lines); }),
+      /** the same from a finger's swipe */
+      touch: (lines: number) => act(async () => { lineScroll.current!(lines, "touch"); }),
       /** the same through the terminal's wheel event, as the browser sends it: the view also marks a gesture */
       wheelEvent: (lines: number) => act(async () => { for (const callback of wheeled) callback(); lineScroll.current!(lines); }),
       page: (direction: -1 | 1) => act(async () => { pageScroll.current!(direction); }),
@@ -370,6 +372,66 @@ describe("history scrolls by every wheel line while the view's own writes are sl
     await view.answerAll(3000);
     expect(herdr.offset).toBe(herdr.targets[0]! + 3);
     expect(view.programPages).toEqual([]);
+  });
+
+  for (const [input, moved] of [["touch", 3], ["wheel", 0]] as const) {
+    it(`${input === "touch" ? "applies" : "drops"} a ${input} held on stale metrics when the first read after it starts over a second later (#5318)`, async () => {
+      const herdr = fakeHerdr(300);
+      const view = await mount(herdr);
+      await view.answerReads();
+      // Given: a read in flight that began before new output, so its answer cannot release lines asked after it
+      await view.output();
+      await view.at(20);
+      await view.output();
+      // When: lines past the busy cadence, and that read answered only 1.5 s later, so the next one starts later still
+      await view.at(10 + SCROLL_POLL_BUSY_MS + 40);
+      await view[input](3);
+      expect(herdr.targets).toEqual([]);
+      await view.at(10 + SCROLL_POLL_BUSY_MS + 1540);
+      await view.answerAll(3000);
+      // Then: a swipe still moves the history it was meant for; a wheel keeps its expiry, as stale input for a program
+      expect(herdr.offset).toBe(moved);
+    });
+  }
+
+  it("adds a second swipe to one held past the hold, so the late read applies both (#5318)", async () => {
+    const herdr = fakeHerdr(300);
+    const view = await mount(herdr);
+    await view.answerReads();
+    // Given: a read in flight that began before new output
+    await view.output();
+    await view.at(20);
+    await view.output();
+    // When: a swipe, and a second one more than a second later, both before that read answers
+    await view.at(10 + SCROLL_POLL_BUSY_MS + 40);
+    await view.touch(3);
+    await view.at(10 + SCROLL_POLL_BUSY_MS + 1200);
+    await view.touch(3);
+    await view.at(10 + SCROLL_POLL_BUSY_MS + 2700);
+    await view.answerAll(4500);
+    // Then: the history moved by both swipes
+    expect(herdr.offset).toBe(6);
+  });
+
+  it("drops a held swipe that Jump to bottom supersedes, so a late read does not scroll away from the bottom (#5318)", async () => {
+    const herdr = fakeHerdr(300);
+    herdr.set({ offset: 10 });
+    const view = await mount(herdr);
+    await view.answerReads();
+    // Given: a read in flight that began before new output, and a swipe held on the stale metrics
+    await view.output();
+    await view.at(20);
+    await view.output();
+    await view.at(10 + SCROLL_POLL_BUSY_MS + 40);
+    await view.touch(3);
+    // When: Jump to bottom, and the first read after the swipe starts over a second later
+    await view.at(10 + SCROLL_POLL_BUSY_MS + 60);
+    await view.jumpToBottom();
+    await view.at(10 + SCROLL_POLL_BUSY_MS + 1540);
+    await view.answerAll(3000);
+    // Then: the view stays at the bottom
+    expect(herdr.targets).toEqual([0]);
+    expect(herdr.offset).toBe(0);
   });
 
   /** a page's write out, then the program entering its alternate screen, then PageUp past the busy cadence */
@@ -854,5 +916,80 @@ describe("the scroll poll's pace while output flows", () => {
   it("keeps the busy cadence while reads fail", async () => {
     const failing = await readsOver10s(async () => { throw new Error("offline"); });
     expect(failing).toBeGreaterThanOrEqual(10_000 / SCROLL_POLL_BUSY_MS / 2);
+  });
+
+  it("does not wake the scroll poll on touch or wheel gestures when the server keeps no scroll position", async () => {
+    answer = async () => null;
+    const disposable = { dispose() {} };
+    const terminalElement = page.window.document.createElement("div");
+    Object.defineProperty(terminalElement, "getClientRects", { configurable: true, value: () => [new page.window.DOMRect(0, 0, 800, 600)] });
+    const terminal = {
+      cols: 80, rows: ROWS, element: terminalElement,
+      buffer: { active: { viewportY: 0, baseY: 0, getLine: () => undefined } },
+      onWriteParsed: (listener: () => void) => { output = listener; return disposable; },
+      onScroll: () => disposable, onRender: () => disposable, onResize: () => disposable,
+    } as unknown as GhosttyTerminal;
+    await page.render(createElement(TerminalViewportTools, {
+      viewportIntent: new ViewportIntentGate(), terminal, paneId: "w1:p1",
+      enabled: true, interactive: true, search: null, onError: () => {},
+    }));
+    // Let the initial mount read (and its initial refresh effect timer) return null so noScroll = true.
+    await act(async () => {
+      jest.advanceTimersByTime(0);
+      for (let turn = 0; turn < 10; turn++) await Promise.resolve();
+    });
+    const afterInitial = reads;
+    // Dispatch repeated touchmove and wheel gestures over 900ms: none should wake the 250ms busy poll.
+    for (let i = 0; i < 9; i++) {
+      await act(async () => {
+        terminalElement.dispatchEvent(new page.window.Event("touchmove"));
+        terminalElement.dispatchEvent(new page.window.Event("wheel"));
+        jest.advanceTimersByTime(100);
+        for (let turn = 0; turn < 5; turn++) await Promise.resolve();
+      });
+    }
+    expect(reads).toBe(afterInitial);
+  });
+
+  it("jumps on a touch taken at its start, with the touchend left unhandled so a keyboard put away stays down", async () => {
+    const disposable = { dispose() {} };
+    const terminalElement = page.window.document.createElement("div");
+    const screen = page.window.document.createElement("div");
+    screen.className = "xterm-screen";
+    terminalElement.appendChild(screen);
+    Object.defineProperty(terminalElement, "getClientRects", { configurable: true, value: () => [new page.window.DOMRect(0, 0, 800, 600)] });
+    let jumps = 0;
+    const terminal = {
+      cols: 80, rows: ROWS, element: terminalElement,
+      // five rows of the terminal's own history are over the view
+      buffer: { active: { viewportY: 5, baseY: 10, getLine: () => undefined } },
+      scrollToBottom: () => { jumps++; },
+      onWriteParsed: () => disposable, onScroll: () => disposable, onRender: () => disposable, onResize: () => disposable,
+    } as unknown as GhosttyTerminal;
+    await page.render(createElement(TerminalViewportTools, {
+      viewportIntent: new ViewportIntentGate(), terminal, paneId: "w1:p1",
+      enabled: true, interactive: true, search: null, onError: () => {},
+    }));
+    await act(async () => {
+      jest.advanceTimersByTime(0);
+      for (let turn = 0; turn < 10; turn++) await Promise.resolve();
+    });
+    const jump = page.one<HTMLButtonElement>(".terminal-jump-bottom");
+
+    const start = new page.window.Event("touchstart", { bubbles: true, cancelable: true });
+    jump.dispatchEvent(start as unknown as Event);
+    expect(start.defaultPrevented).toBe(true);
+    const end = Object.assign(new page.window.Event("touchend", { bubbles: true, cancelable: true }), { changedTouches: [{ clientX: 0, clientY: 0 }] });
+    await act(async () => { jump.dispatchEvent(end as unknown as Event); });
+    expect(jumps).toBe(1);
+    expect(end.defaultPrevented).toBe(false);
+
+    // a touch that began during a fling cannot be taken: its end still jumps and is still left unhandled
+    const flung = new page.window.Event("touchstart", { bubbles: true, cancelable: false });
+    jump.dispatchEvent(flung as unknown as Event);
+    const lifted = Object.assign(new page.window.Event("touchend", { bubbles: true, cancelable: true }), { changedTouches: [{ clientX: 0, clientY: 0 }] });
+    await act(async () => { jump.dispatchEvent(lifted as unknown as Event); });
+    expect(jumps).toBe(2);
+    expect(lifted.defaultPrevented).toBe(false);
   });
 });

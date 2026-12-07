@@ -12,8 +12,8 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-666666?labelColor=333333" alt="MIT license"></a>
-  <a href="https://github.com/devswha/ovis/releases/latest"><img src="https://img.shields.io/github/v/release/devswha/ovis?label=release&labelColor=333333&color=666666" alt="Latest release"></a>
-  <a href="https://github.com/devswha/ovis/stargazers"><img src="https://img.shields.io/github/stars/devswha/ovis?labelColor=333333&color=666666&logo=github" alt="GitHub stars"></a>
+  <a href="https://github.com/ovis-sh/ovis/releases/latest"><img src="https://img.shields.io/github/v/release/ovis-sh/ovis?label=release&labelColor=333333&color=666666" alt="Latest release"></a>
+  <a href="https://github.com/ovis-sh/ovis/stargazers"><img src="https://img.shields.io/github/stars/ovis-sh/ovis?labelColor=333333&color=666666&logo=github" alt="GitHub stars"></a>
   <a href="https://github.com/herdrdev/herdr"><img src="https://img.shields.io/badge/herdr-0.9.0%2B-666666?labelColor=333333" alt="herdr 0.9.0+"></a>
 </p>
 
@@ -51,7 +51,7 @@ curl -fsSL https://ovis.sh/install.sh | sh
 irm https://ovis.sh/install.ps1 | iex
 ```
 
-**在手机上：** iPhone 应用已在 [App Store](https://apps.apple.com/app/id6824664162) 上架，Android 应用已在 [Google Play](https://play.google.com/store/apps/details?id=sh.ovis.app) 上架。打开应用就是 **连接电脑** 页面。[手机设置 →](docs/guide.md#on-your-phone)
+**在手机上：** iPhone 应用已在 [App Store](https://apps.apple.com/app/id6824664162) 上架，Android 应用已在 [Google Play](https://play.google.com/store/apps/details?id=sh.ovis.app) 上架（也可通过签名的 [GitHub APK / Obtainium](docs/guide.md#android-apk-without-google-play) 安装）。打开应用就是 **连接电脑** 页面。[手机设置 →](docs/guide.md#on-your-phone)
 
 <a href="https://apps.apple.com/app/id6824664162"><img src="ovis-site/assets/app-store/badge-zh.svg" alt="在 App Store 下载" height="48"></a> <a href="https://play.google.com/store/apps/details?id=sh.ovis.app"><img src="ovis-site/assets/google-play/badge-zh.svg" alt="去 Google Play 商店下载" height="48"></a>
 
@@ -61,7 +61,7 @@ irm https://ovis.sh/install.ps1 | iex
 
 - **添加电脑。** 在这台电脑上打开 **设置 → 电脑和设备 → 添加连接 → Ovis 中继**，登录并选择 **将此电脑添加到我的账号**（同时会开启中继）。
 - **添加手机或其他设备。** 在该设备上登录同一账户并打开电脑。无需批准，登录就是钥匙。丢失的设备可在 **设置 → 电脑和设备 → 管理账号 → 设备 → 断开连接** 中从所有电脑移除。
-- **不用账户。** 也可以用 Tailscale、同一 Wi-Fi 或 SSH：在手机上选 **连接电脑** 中的 **Tailscale** 或 **SSH** 标签，在桌面上选 **添加连接 → Tailscale** 或 **直接连接**。Android 应用可以自己通过 SSH 连接电脑，还能在那里安装 Ovis。[远程电脑 →](docs/remote-pcs.md)
+- **不用账户。** 也可以用 Tailscale、同一 Wi-Fi 或 SSH：在手机上选 **连接电脑** 中的 **Tailscale** 或 **SSH** 标签，在桌面上选 **添加连接 → Tailscale** 或 **SSH**。Android 应用可以自己通过 SSH 连接电脑，还能在那里安装 Ovis。[远程电脑 →](docs/remote-pcs.md)
 
 ## 功能
 

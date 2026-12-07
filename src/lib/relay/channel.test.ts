@@ -1,4 +1,5 @@
-import { afterEach, expect, it, jest } from "bun:test";
+import { afterAll, afterEach, beforeAll, expect, it, jest } from "bun:test";
+import { unitHerdrOnly } from "../../../scripts/test-herdr.ts";
 import { PENDING_MS } from "../../../server/account/pending.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -19,16 +20,20 @@ import { withAccountDevice } from "../account/accountDevice.ts";
 import type { RelayDevice, RelayDeviceStore } from "./device.ts";
 import { ACCOUNT_OPENS_ALL_FEATURE } from "../../../shared/relay-mux.ts";
 import { pairFingerprint, verifyPairProof } from "../../../shared/pair-fingerprint.ts";
-import { ADMISSION_MS, ASSIGNMENT_MS, openRelayChannel, PC_ANSWER_MS, RelayAdmissionTimeoutError, RelayNewSessionsRefusedError, RelayPcOfflineError, RelayUnreachableError } from "./channel.ts";
+import { ADMISSION_MS, ASSIGNMENT_MS, openRelayChannel, PC_ANSWER_MS, RelayAdmissionTimeoutError, RelayNewSessionsRefusedError, RelayPcOfflineError, RelayRefusedError, RelayUnreachableError } from "./channel.ts";
 import { probePc } from "../../../shared/relay-channel.ts";
 import { isFatalRelayError } from "./transport.ts";
-import { RELAY_NEW_SESSIONS_CLOSE, RELAY_NEW_SESSIONS_REFUSED } from "../../../shared/relay-pass.ts";
+import { RELAY_NEW_SESSIONS_CLOSE, RELAY_NEW_SESSIONS_REFUSED, RELAY_PENDING_FULL } from "../../../shared/relay-pass.ts";
 import type { RelaySocket } from "./channel.ts";
 import { failureOf, pairsAgainWithoutKey } from "./shellState.ts";
 import { base64url, getDevice } from "./device.ts";
 import { MemoryDeviceStore } from "./device.test.ts";
 import { GLOBAL_RELAY } from "../../../shared/relay-regions.ts";
 import { PING, relayStubs } from "./relayRace.fixture.ts";
+
+let restoreHerdr: (() => void) | undefined;
+beforeAll(() => { restoreHerdr = unitHerdrOnly(); });
+afterAll(() => { restoreHerdr?.(); restoreHerdr = undefined; });
 
 const cleanups: (() => void)[] = [];
 afterEach(() => { for (const cleanup of cleanups.splice(0)) cleanup(); jest.useRealTimers(); });
@@ -219,7 +224,7 @@ async function fixture(pairing: boolean, attack?: "welcome" | "nonce" | "ping" |
   const signingIn = !pairing && pc.wrap ? (await store.get(offer.server_id))! : undefined;
   const opening = openRelayChannel(offer, { ...channel, store: signingIn ? pc.wrap!(store, signingIn) : store, ...(onClose ? { onClose } : {}), socket: (url) => {
     if (pc.others && !url.startsWith(`${offer.relay}/`)) return pc.others(url);
-    expect(url).toBe(`${offer.relay}/v1/ws?server_id=${offer.server_id}&role=client&v=1`);
+    expect(url).toBe(`${offer.relay}/v1/ws?server_id=${offer.server_id}&role=client&v=1${channel.channel === "control" ? "&channel=control" : ""}`);
     queueMicrotask(() => socket.deliver(JSON.stringify(attack === "assigned" ? { type: "wrong" } : { type: "assigned", connection_id: "ef".repeat(16) })));
     return socket;
   } });
@@ -377,7 +382,7 @@ it("calls the PC offline when the relay assigned the connection but nothing answ
 });
 
 it("names the relay's refusal of a new device (4403), on a code and on compared digits alike, and tries no further", async () => {
-  const run = async (code: number) => {
+  const run = async (code: number, reason = code === RELAY_NEW_SESSIONS_CLOSE ? RELAY_NEW_SESSIONS_REFUSED : "") => {
     const socket = new SilentSocket();
     const created = Promise.withResolvers<void>();
     const offer = { v: 1 as const, server_id: "12".repeat(16), server_public_key: exportPublicKey(generateKeyPair().publicKey), relay: "wss://relay.example", code: "ABCD-EFGH" };
@@ -385,7 +390,7 @@ it("names the relay's refusal of a new device (4403), on a code and on compared 
     await created.promise;
     socket.deliver(JSON.stringify({ type: "assigned", connection_id: "ef".repeat(16) }));
     await socket.sent.promise;
-    socket.onclose?.(new CloseEvent("close", { code, reason: code === RELAY_NEW_SESSIONS_CLOSE ? RELAY_NEW_SESSIONS_REFUSED : "" }));
+    socket.onclose?.(new CloseEvent("close", { code, reason }));
     await flush();
     return outcome.get()?.error;
   };
@@ -415,6 +420,16 @@ it("names the relay's refusal of a new device (4403), on a code and on compared 
   expect(lost).toBeInstanceOf(MuxProtocolError);
   expect(failureOf(lost, { code: true, paired: false })).toBe("pc-offline");
   expect(isFatalRelayError(lost)).toBe(false);
+  // A 1013 close after assigned, before the PC has ever answered (e.g. pending-queue eviction or MAX_CLIENTS on first reply),
+  // is still a relay refusal so multi-relay fallback tries the next relay rather than reporting pc-offline.
+  const evicted = await run(1013, RELAY_PENDING_FULL);
+  expect(evicted).toBeInstanceOf(RelayRefusedError);
+  expect(failureOf(evicted, { code: false, paired: true })).toBe("relay-refused");
+  expect(isFatalRelayError(evicted)).toBe(false);
+  // The relay's own wait for the PC ending (1013 too) is not a refusal: the PC did not answer, as when the app's wait ends.
+  const unanswered = await run(1013, "the server did not answer in time");
+  expect(unanswered).toBeInstanceOf(MuxProtocolError);
+  expect(failureOf(unanswered, { code: true, paired: false })).toBe("pc-offline");
 });
 
 it("waits for the PC as long as pcAnswerMs says, for a reconnect behind the app", async () => {
@@ -602,6 +617,15 @@ it("races the PC's relays and signs in through the first one's pong, the other c
   expect(f.socket.pings).toBe(1);
   expect(f.trace.slice(0, 4)).toEqual(["client:HELLO", "server:WELCOME", "client:AUTH", "server:AUTH_OK"]);
   expect(await f.store.get(f.offer.server_id)).toMatchObject({ relay: REGIONAL, relays: [REGIONAL, GLOBAL_RELAY] });
+  channel.close();
+});
+
+it("keeps the control channel on the socket a relay race opened, so the relay does not meter it", async () => {
+  const others = relayStubs();
+  const f = await fixture(false, undefined, undefined, { relay: REGIONAL, hints: [REGIONAL, GLOBAL_RELAY], others: others.socket }, { race: true, channel: "control" });
+  f.allowAuth.resolve();
+  const channel = await f.opening;
+  expect(f.socket.pings).toBe(1);
   channel.close();
 });
 
@@ -899,4 +923,36 @@ it("stops waiting for the device store once the attempt is aborted, before any s
   controller.abort();
   expect(await bounded(opening.then(() => null, (error: unknown) => error), 2_000)).toMatchObject({ name: "AbortError" });
   expect(sockets).toBe(0);
+});
+
+it("leaves no handshake retry interval running when aborted before the PC answers", async () => {
+  const live = new Set<unknown>();
+  const { setInterval: realSet, clearInterval: realClear } = globalThis;
+  globalThis.setInterval = ((callback: () => void, ms?: number) => { const id = realSet(callback, ms); live.add(id); return id; }) as typeof setInterval;
+  globalThis.clearInterval = ((id: Parameters<typeof clearInterval>[0]) => { live.delete(id); realClear(id); }) as typeof clearInterval;
+  cleanups.push(() => { globalThis.setInterval = realSet; globalThis.clearInterval = realClear; for (const id of live) realClear(id as never); });
+  const keys = generateKeyPair();
+  const sent = Promise.withResolvers<void>();
+  // a socket whose close() does not fire onclose synchronously (as a browser WebSocket does): the handshake interval
+  // must still stop on abort rather than waiting for onclose
+  const socket: RelaySocket = {
+    binaryType: "arraybuffer", readyState: 1, onmessage: null, onclose: null, onerror: null,
+    send() { sent.resolve(); }, close() {},
+  };
+  const controller = new AbortController();
+  const opening = openRelayChannel(
+    { v: 1, server_id: "a".repeat(32), server_public_key: exportPublicKey(keys.publicKey), code: "123456", relay: "wss://relay.example" },
+    {
+      store: new MemoryDeviceStore(), signal: controller.signal,
+      socket: () => {
+        queueMicrotask(() => socket.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ type: "assigned", connection_id: "b".repeat(32) }) })));
+        return socket;
+      },
+    },
+  );
+  await bounded(sent.promise, 2_000);
+  expect(live.size).toBeGreaterThan(0);
+  controller.abort();
+  expect(await bounded(opening.then(() => null, (error: unknown) => error), 2_000)).toMatchObject({ name: "AbortError" });
+  expect(live.size).toBe(0);
 });

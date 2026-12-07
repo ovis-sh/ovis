@@ -29,7 +29,7 @@ import { rosterPanes } from "../lib/dagPane.ts";
 import { useSidebarActivity } from "../lib/sidebarActivity.tsx";
 import { filterWorkspaceGroups, machineFilter } from "../lib/sidebarFilter.ts";
 import { useSidebarFilter } from "../lib/sidebarFilterContext.ts";
-import { shownSidebarLists, useSettings } from "../lib/settings.ts";
+import { showsWorkspaceTree, useSettings } from "../lib/settings.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
 import { SHEET_QUERY } from "../lib/sheets.ts";
 import { useAnnouncedText } from "../lib/useAnnouncedText.ts";
@@ -251,7 +251,7 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
   const twoLine = settings.sidebarRows === "two";
   // Settings → Appearance → Agents under workspaces, and always with the sidebar switch's Workspaces: that list alone
   // would show no agent at all, where Better Sidebar's Spaces tab lists what runs under each space
-  const agentTree = settings.sidebarAgentTree || shownSidebarLists(settings) === "workspaces";
+  const agentTree = showsWorkspaceTree(settings);
   const machineId = useMachineId();
   const pressPane = useContext(PanePressContext);
   // what the PC's herdr answers for its workspaces (lib/machineContext.tsx): herdr-core has no worktrees, and
@@ -397,6 +397,9 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
   const roster = useMemo(() => rosterPanes(snapshot?.panes ?? [], selectedPaneId), [snapshot?.panes, selectedPaneId]);
   const agentRows = useMemo(() => sidebarAgents(snapshot), [snapshot]);
   const agentByPane = useMemo(() => new Map(agentRows.map((entry) => [entry.pane.pane_id, entry])), [agentRows]);
+  const tabById = useMemo(() => new Map((snapshot?.tabs ?? []).map((tab) => [tab.tab_id, tab])), [snapshot?.tabs]);
+  const tabOrder = useMemo(() => new Map((snapshot?.tabs ?? []).map((tab, index) => [tab.tab_id, index])), [snapshot?.tabs]);
+  const paneOrder = useMemo(() => new Map((snapshot?.panes ?? []).map((pane, index) => [pane.pane_id, index])), [snapshot?.panes]);
   const agentNames = useMemo(() => workspaceAgentLabels(agentRows), [agentRows]);
   const worktreeGroups = useMemo(() => groupWorktrees(orderedWorkspaces), [orderedWorkspaces]);
   const pins = useSyncExternalStore(subscribeSidebarPins, currentSidebarPins, currentSidebarPins);
@@ -478,6 +481,36 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
   const agentsTitle = (workspace: WorkspaceInfo): string | null => {
     const names = agentNames.get(workspace.workspace_id);
     return names ? t("Agents: {names}", { names: names.join(", ") }) : null;
+  };
+  // When a workspace row folds its agents (Agents under workspaces, or the sidebar switch's Workspaces view), clicking
+  // the row folds instead of selecting a pane, so non-agent shell panes in that workspace are listed beside its agents
+  // in tab/pane order to keep them reachable (#3884). A workspace without agents stays a direct-select leaf row.
+  const workspaceWorkers = (workspace: WorkspaceInfo, workspacePanes: readonly PaneInfo[]): SidebarAgent[] => {
+    if (!agentTree) return [];
+    const workspaceAgents = agentRows.filter((entry) => entry.pane.workspace_id === workspace.workspace_id);
+    if (workspaceAgents.length === 0) return [];
+    const agents = filtered === null ? workspaceAgents : workspaceAgents.filter((entry) => filtered.panes.has(entry.pane.pane_id));
+    const shells = workspacePanes.filter((candidate) => !agentByPane.has(candidate.pane_id) && (filtered === null || filtered.panes.has(candidate.pane_id)));
+    if (shells.length === 0) return agents;
+    const tabCount = snapshot?.tabs.length ?? 0;
+    const paneCount = snapshot?.panes.length ?? 0;
+    return [
+      ...agents,
+      ...shells.map((candidate): SidebarAgent => {
+        const tab = tabById.get(candidate.tab_id);
+        return {
+          pane: candidate,
+          workspace,
+          tab: tab?.workspace_id === candidate.workspace_id ? tab : null,
+          agent: null,
+          canonicalAgent: null,
+          agentLabel: null,
+        };
+      }),
+    ].sort((left, right) =>
+      (tabOrder.get(left.tab?.tab_id ?? "") ?? tabCount) - (tabOrder.get(right.tab?.tab_id ?? "") ?? tabCount)
+      || (paneOrder.get(left.pane.pane_id) ?? paneCount) - (paneOrder.get(right.pane.pane_id) ?? paneCount),
+    );
   };
 
   const closeMenu = useCallback(() => setMenu(null), []);
@@ -582,8 +615,8 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
     const rowWorktrees = [...visibleGroups.pinned, ...visibleGroups.rest].find((group) => group.workspace.workspace_id === workspace.workspace_id)?.children ?? [];
     const repoFold = repoKey !== undefined && rowWorktrees.length > 0;
     const folded = repoFold && worktreesFolded(repoKey, rowWorktrees);
-    const ownAgents = agentTree ? agentRows.filter((entry) => entry.pane.workspace_id === workspace.workspace_id && (filtered === null || filtered.panes.has(entry.pane.pane_id))) : [];
-    const agentsAway = ownAgents.length > 0 && agentsFolded(workspace.workspace_id, ownAgents);
+    const ownWorkers = workspaceWorkers(workspace, roster.filter((candidate) => candidate.workspace_id === workspace.workspace_id));
+    const agentsAway = ownWorkers.length > 0 && agentsFolded(workspace.workspace_id, ownWorkers);
     const pinned = pinnedIds.includes(workspace.workspace_id);
     return [
       pinned
@@ -603,7 +636,7 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
       ...(holdsLock(closes) ? [] : [{ ...closeItem, label: t(sameRepo.length > 0 ? "Close group" : "Close workspace"), divider: false }]),
       ...worktreeItems, ...deleteItems,
       ...(repoFold ? [{ id: "fold", label: t(folded ? "Expand" : "Collapse"), icon: folded ? ChevronRight : ChevronDown, run: () => toggleWorktrees(repoKey, folded) }] : []),
-      ...(!repoFold && ownAgents.length > 0 ? [{ id: "fold", label: t(agentsAway ? "Expand" : "Collapse"), icon: agentsAway ? ChevronRight : ChevronDown, run: () => toggleAgents(workspace.workspace_id, agentsAway) }] : []),
+      ...(!repoFold && ownWorkers.length > 0 ? [{ id: "fold", label: t(agentsAway ? "Expand" : "Collapse"), icon: agentsAway ? ChevronRight : ChevronDown, run: () => toggleAgents(workspace.workspace_id, agentsAway) }] : []),
     ];
   };
 
@@ -776,13 +809,14 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
 
   const renderAgentRow = (entry: SidebarAgent) => {
     const { pane, agent } = entry;
+    const isAgent = agentByPane.has(pane.pane_id);
     const selected = pane.pane_id === selectedPaneId;
     const title = pane.label?.trim() || agent?.title?.trim() || pane.title?.trim() || displayPaneTitle(pane);
     const tabName = agentTabName(entry.tab, snapshot?.tabs.filter((tab) => tab.workspace_id === pane.workspace_id) ?? [], t);
     const name = agent?.name?.trim() || null;
     const place = [...new Set([name, tabName])].filter((part): part is string => part !== null && part !== title).join(" · ") || null;
-    const kind = entry.agentLabel ?? entry.canonicalAgent;
-    const mark = paneMark(entry);
+    const kind = isAgent ? (entry.agentLabel ?? entry.canonicalAgent) : t("Shell");
+    const mark = paneMark(agentByPane.get(pane.pane_id));
     const context = filtered !== null && !filtered.matchedPanes.has(pane.pane_id);
     const agentMenuOpen = agentMenu?.paneId === pane.pane_id;
     const toggleAgentMenu = (anchor: HTMLElement, point?: { x: number; y: number }, previousFocus?: HTMLElement | null): void =>
@@ -811,7 +845,7 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
           <PlanBadge plan={online ? pane.plan : undefined} />
           <ContextBadge context={online && settings.sidebarContext ? pane.context : undefined} />
         </span>
-        <span className="sidebar-pane-meta">{online && pane.restore_error ? <RestoreErrorBadge reason={pane.restore_error} /> : <StatusBadge compact status={online ? activity.status(machineId, pane) : undefined} />}</span>
+        <span className="sidebar-pane-meta">{online && pane.restore_error ? <RestoreErrorBadge reason={pane.restore_error} /> : isAgent ? <StatusBadge compact status={online ? activity.status(machineId, pane) : undefined} /> : null}</span>
       </button>
       {online && <div className="workspace-agent-actions">
         <button type="button" className="sidebar-row-action row-menu-toggle" aria-label={t("More for {title}", { title })} aria-haspopup={sheet ? "dialog" : "menu"} aria-expanded={agentMenuOpen} onClick={(event) => toggleAgentMenu(event.currentTarget)}>
@@ -825,8 +859,7 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
     const panes = roster.filter((pane) => pane.workspace_id === workspace.workspace_id);
     if (panes.length === 0) return null;
     const pane = currentPane(workspace, panes);
-    const allWorkers = agentTree ? agentRows.filter((entry) => entry.pane.workspace_id === workspace.workspace_id && (filtered === null || filtered.panes.has(entry.pane.pane_id))) : [];
-    const workerSelected = allWorkers.some((entry) => entry.pane.pane_id === selectedPaneId);
+    const allWorkers = workspaceWorkers(workspace, panes);
     const selected = panes.some((candidate) => candidate.pane_id === selectedPaneId);
     const repoKey = workspace.worktree?.repo_key;
     const linked = workspace.worktree?.is_linked_worktree === true;
@@ -852,6 +885,9 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
       ? collapsed && (filtered === null || filterFolds.has(repoKey) || !allWorkers.some((entry) => filtered.matchedPanes.has(entry.pane.pane_id)))
       : agentsFolded(workspace.workspace_id, allWorkers));
     const workers = agentsAway ? [] : allWorkers;
+    // only drop the workspace header's selection fill when the selected child row is actually drawn under it (#3884)
+    const workerSelected = workers.some((entry) => entry.pane.pane_id === selectedPaneId);
+    const hasShellWorkers = workers.some((entry) => !agentByPane.has(entry.pane.pane_id));
     const toggleFold = (): void => { if (repoFold) toggleWorktrees(repoKey, collapsed); else toggleAgents(workspace.workspace_id, agentsAway); };
     // a folded group's parent stands for its worktrees too, as herdr's collapsed parent does:
     // a checkout that waits or has finished must not hide behind the fold
@@ -973,7 +1009,7 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
       </div>
       {inlineError?.workspaceId === workspace.workspace_id && <p className="sidebar-inline-error" role="alert">{inlineError.message}{inlineError.detail !== null && <><br /><code>{inlineError.detail}</code></>}</p>}
       {/* the worktrees drawn under it go on from the same branch: the last agent is a tee, not an elbow */}
-      {workers.length > 0 && <ul className="workspace-agents" aria-label={t("Agents in {name}", { name: rowTitle })} data-more={children.some((child) => !collapsed || roster.some((candidate) => candidate.workspace_id === child.workspace_id && candidate.pane_id === selectedPaneId)) ? "" : undefined}>{workers.map(renderAgentRow)}</ul>}
+      {workers.length > 0 && <ul className="workspace-agents" aria-label={hasShellWorkers ? t("Panes in {name}", { name: rowTitle }) : t("Agents in {name}", { name: rowTitle })} data-more={children.some((child) => !collapsed || roster.some((candidate) => candidate.workspace_id === child.workspace_id && candidate.pane_id === selectedPaneId)) ? "" : undefined}>{workers.map(renderAgentRow)}</ul>}
     </li>;
   };
 

@@ -111,7 +111,14 @@ class Socket {
     while (true) {
       const value = this.seen.slice(from).find(predicate);
       if (value) return value;
-      if (Date.now() >= deadline) throw new Error(`pending frame timeout: ${JSON.stringify(this.seen.slice(-5))}`);
+      // what came while it waited, by type, and the pane statuses: a status the server never told is told apart from a
+      // frame it told late (once on CI the Codex finish after `unknown` never came; ~90 runs on VMs did not repeat it)
+      if (Date.now() >= deadline) {
+        const types = new Map<string, number>();
+        for (const frame of this.seen.slice(from)) types.set(String(frame.type), (types.get(String(frame.type)) ?? 0) + 1);
+        const counted = [...types].map(([type, count]) => `${type}:${count}`).join(" ") || "nothing";
+        throw new Error(`pending frame timeout: ${JSON.stringify(this.seen.slice(-5))}; since the wait: ${counted}; pane statuses: ${JSON.stringify(this.seen.filter((frame) => frame.type === "pane-status").slice(-8))}`);
+      }
       await Bun.sleep(25);
     }
   }
@@ -782,8 +789,8 @@ describe("connection-owned pending input", () => {
     const f = await setup("queued-model", agent, "");
     const message = await f.queue(1476, text);
     const delivered = f.socket.event((frame) => frame.removed?.some((entry) => entry.id === message.id && entry.outcome === "sent") === true);
-    await f.state("idle");
-    // fs.watch can drop the recorder's last append (see record.cjs), so read the log until the Enter is in it
+    await herdrRpc("pane.report_agent", { pane_id: f.pane, source: "manual", agent, state: "idle" });
+    // The collector can learn idle from its first snapshot and drain the queue without a pane-status frame.
     await Promise.all([delivered, f.waitBytes("\r")]);
     expect(f.bytes()).toBe(`${paste(expected)}\r`);
   }, 20_000);

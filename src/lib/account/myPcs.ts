@@ -5,6 +5,7 @@
  */
 import type { RelayDevice } from "../relay/device.ts";
 import { enrollmentOf, type EnrollmentState } from "../relay/device.ts";
+import type { ProbeTarget } from "../relay/pcStatus.ts";
 import { exportPublicKey } from "../../../shared/relay-e2ee.ts";
 import { keyIdOf } from "../relay/shellState.ts";
 import type { DirectoryPc } from "./service.ts";
@@ -14,6 +15,22 @@ function joinRoute(pc: DirectoryPc): MyPc["join"] {
   const bytes = Uint8Array.from(pc.public_key.match(/../g) ?? [], (pair) => parseInt(pair, 16));
   const server_public_key = exportPublicKey(bytes);
   return keyIdOf(server_public_key) === pc.server_id ? { server_public_key, relay: pc.relay } : undefined;
+}
+
+/** Verified joined PCs from the account directory for live relay probing and Ovis relay hints. */
+export function directoryProbeTargets(directory: readonly DirectoryPc[]): ProbeTarget[] {
+  return directory.flatMap((pc) => {
+    if (pc.completed_at == null && pc.last_seen_at === null) return [];
+    const route = joinRoute(pc);
+    return route === undefined ? [] : [{ server_id: pc.server_id, server_public_key: route.server_public_key, relay: route.relay, name: pc.label }];
+  });
+}
+
+/** Whether a directory entry still carries the exact server_id, pinned public key, and relay of `target`. */
+export function matchesDirectoryTarget(pc: DirectoryPc, target: Pick<ProbeTarget, "server_id" | "server_public_key" | "relay">): boolean {
+  if (pc.server_id !== target.server_id) return false;
+  const route = joinRoute(pc);
+  return route !== undefined && route.server_public_key === target.server_public_key && route.relay === target.relay;
 }
 
 export const NEW_PC_MS = 10 * 60_000;
@@ -50,10 +67,6 @@ export interface MyPc {
   readonly new_until?: string | null;
   /** the directory gave a new window that does not parse: it may still be inside it */
   readonly new_until_unreadable?: true;
-  /** a PC this device is not paired with: when it was added in one press */
-  readonly admitted_at?: string;
-  /** added before this device joined, paired here or not (#29: told once in the main area, never tagged in the sidebar) */
-  readonly admitted_before_you?: true;
   readonly listed: boolean;
   /**
    * The PC took its place in the account: it completed its add (the directory's `completed_at`) or has pulled the
@@ -99,11 +112,11 @@ export function myPcs(directory: readonly DirectoryPc[], paired: readonly RelayD
     listed.delete(device.server_id);
     const lastSeen = entry?.last_seen_at ?? null;
     const enrollment = enrollmentOf(device, options.account);
-    rows.push({ server_id: device.server_id, name: device.name ?? device.server_id.slice(0, 8), state: stateOf(device.server_id, true, lastSeen), last_seen_at: lastSeen, added_at: entry?.added_at ?? null, ...(entry === undefined ? {} : { new_until: entry.new_until, ...(entry.new_until_unreadable ? { new_until_unreadable: true as const } : {}), ...(entry.admitted_before_you ? { admitted_before_you: true as const } : {}) }), listed: entry !== undefined, ...joinedOf(entry), paired: true, linked: enrollment !== "pending" && enrollment !== "failed" && entry !== undefined && device.public_spki === options.accountKey && device.account !== undefined && device.account === (options.account ?? device.account), ...(enrollment ? { enrollment } : {}) });
+    rows.push({ server_id: device.server_id, name: device.name ?? device.server_id.slice(0, 8), state: stateOf(device.server_id, true, lastSeen), last_seen_at: lastSeen, added_at: entry?.added_at ?? null, ...(entry === undefined ? {} : { new_until: entry.new_until, ...(entry.new_until_unreadable ? { new_until_unreadable: true as const } : {}) }), listed: entry !== undefined, ...joinedOf(entry), paired: true, linked: enrollment !== "pending" && enrollment !== "failed" && entry !== undefined && device.public_spki === options.accountKey && device.account !== undefined && device.account === (options.account ?? device.account), ...(enrollment ? { enrollment } : {}) });
   }
   for (const pc of listed.values()) {
     const join = joinRoute(pc);
-    rows.push({ server_id: pc.server_id, name: pc.label, state: stateOf(pc.server_id, false, pc.last_seen_at), last_seen_at: pc.last_seen_at, added_at: pc.added_at, ...(pc.invited_at === undefined ? {} : { invited_at: pc.invited_at }), new_until: pc.new_until, ...(pc.new_until_unreadable ? { new_until_unreadable: true as const } : {}), ...(pc.admitted_at == null ? {} : { admitted_at: pc.admitted_at }), ...(pc.admitted_before_you ? { admitted_before_you: true as const } : {}), listed: true, ...joinedOf(pc), paired: false, linked: false, ...(join ? { join, ...(options.registered ? { accountOpen: true as const } : {}) } : {}) });
+    rows.push({ server_id: pc.server_id, name: pc.label, state: stateOf(pc.server_id, false, pc.last_seen_at), last_seen_at: pc.last_seen_at, added_at: pc.added_at, ...(pc.invited_at === undefined ? {} : { invited_at: pc.invited_at }), new_until: pc.new_until, ...(pc.new_until_unreadable ? { new_until_unreadable: true as const } : {}), listed: true, ...joinedOf(pc), paired: false, linked: false, ...(join ? { join, ...(options.registered ? { accountOpen: true as const } : {}) } : {}) });
   }
   return rows.sort((a, b) => ORDER[a.state] - ORDER[b.state] || a.name.localeCompare(b.name));
 }

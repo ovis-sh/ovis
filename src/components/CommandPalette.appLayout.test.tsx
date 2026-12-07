@@ -30,7 +30,7 @@ const snapshot: SessionSnapshot = {
   }],
 };
 const machines: Machine[] = [{ id: "local", name: "Host", kind: "local", enabled: true, state: "connected", error: null, snapshot }];
-const actionsOf = (offer: LayoutOffer, own: Partial<AppActions> = {}) => new Proxy({ splitPane: offer.split ? () => {} : null, zoomPane: offer.arrange ? () => {} : null, enableNotifications: null, openFiles: null, lock: null, openLocalPage: null, closeTab: null, ...own }, { get: (own, key) => key in own ? own[key as keyof typeof own] : () => {} }) as unknown as AppActions;
+const actionsOf = (offer: LayoutOffer, own: Partial<AppActions> = {}) => new Proxy({ splitPane: offer.split ? () => {} : null, zoomPane: offer.arrange ? () => {} : null, enableNotifications: null, openFiles: null, reopenPanel: null, lock: null, openLocalPage: null, closeTab: null, ...own }, { get: (own, key) => key in own ? own[key as keyof typeof own] : () => {} }) as unknown as AppActions;
 const LAYOUT_ROWS = ["Rename tab", "Split pane right", "Split pane down", "Split pane right and open it", "Split pane down and open it", "Zoom pane"];
 
 describe("the command palette on a PC the Herdr app lays out", () => {
@@ -114,6 +114,20 @@ describe("the command palette on a PC the Herdr app lays out", () => {
     expect(listed).toContain("New workspace");
     expect(listed).toContain("New tab");
     expect(await rows(APP_CORE, "p3", ">move tab")).toEqual([]);
+  });
+
+  it("lists Sort workspaces by name on a connected PC whose workspaces Ovis arranges, for a device that drives", async () => {
+    const sorted: string[] = [];
+    const sorting = (offer: LayoutOffer) => actionsOf(offer, { sortWorkspacesByName: (machineId: string) => { sorted.push(machineId); } });
+    expect(await rows(TUI, "p1", ">sort workspaces", sorting(TUI), snapshot, true)).toEqual(["Sort workspaces by name"]);
+    expect(await rows(OVIS_CORE, "p1", ">sort workspaces", sorting(OVIS_CORE), snapshot, true)).toEqual(["Sort workspaces by name"]);
+    expect(await rows(APP_CORE, "p1", ">sort workspaces", sorting(APP_CORE), snapshot, true)).toEqual([]);
+    expect(await rows(TUI, "p1", ">sort workspaces", sorting(TUI), snapshot, false)).toEqual([]);
+    expect(await rows(TUI, "p1", ">sort workspaces", actionsOf(TUI, { sortWorkspacesByName: null }), snapshot, true)).toEqual([]);
+    expect(await rows(TUI, "p1", ">sort workspaces", sorting(TUI), { ...snapshot, workspaces: snapshot.workspaces.slice(0, 1) }, true)).toEqual([]);
+    await rows(TUI, "p1", ">sort workspaces", sorting(TUI), snapshot, true);
+    await act(async () => { page.one<HTMLElement>('[class="menu-item-main"]').closest("button")!.click(); });
+    expect(sorted).toEqual(["local"]);
   });
 
   it("lists a core PC's rename, split, zoom and move rows where Ovis keeps its layout", async () => {

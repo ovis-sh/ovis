@@ -148,6 +148,7 @@ export class HerdrSocket {
   private readonly handlers = new Set<Handler>();
   private readonly disconnectHandlers = new Set<() => void>();
   private readonly beforeReplayHandlers = new Set<() => void>();
+  private readonly resizeSentHandlers = new Set<(paneId: string, cols: number, rows: number) => void>();
   private featuresKnown = false;
   /** what the last feature list said of the account release, kept across reconnects (accountReleaseWithdrawn) */
   private accountOpensAllSaid: boolean | null = null;
@@ -799,6 +800,9 @@ export class HerdrSocket {
     this.endConnection();
     this.endedEarly.add(socket);
     socket.close();
+    // on a relay transport, the muxed socket closed above shares one carrier: probe that carrier so a
+    // half-open TCP drop tears down the carrier instead of re-opening WS_OPEN onto the same dead mux
+    getTransport().probeCarrier?.();
     if (this.reconnectTimer !== null) window.clearTimeout(this.reconnectTimer);
     this.reconnectTimer = null;
     // this attempt is the immediate first retry: one that fails waits the backoff's first step
@@ -947,6 +951,12 @@ export class HerdrSocket {
   onBeforeReplay(handler: () => void): () => void {
     this.beforeReplayHandlers.add(handler);
     return () => { this.beforeReplayHandlers.delete(handler); };
+  }
+
+  /** a size this tab asked of a pane went out: the program's redraw is coming (GhosttyTerminal.resizeSent) */
+  onResizeSent(handler: (paneId: string, cols: number, rows: number) => void): () => void {
+    this.resizeSentHandlers.add(handler);
+    return () => { this.resizeSentHandlers.delete(handler); };
   }
 
   /**
@@ -1122,6 +1132,7 @@ export class HerdrSocket {
     // skip only redundant resizes of OUR OWN geometry: a force resize re-asserts
     // it after another client resized the shared pty (see PaneTerminal refit)
     if (!force && !state.keepSize && state.cols === cols && state.rows === rows) return;
+    for (const handler of this.resizeSentHandlers) handler(paneId, cols, rows);
     if (state.fitOffered && state.keepSize && this.mode === "interact") {
       this.attach(paneId, cols, rows, false, true);
       return;
@@ -1596,5 +1607,6 @@ export class HerdrSocket {
     this.handlers.clear();
     this.disconnectHandlers.clear();
     this.beforeReplayHandlers.clear();
+    this.resizeSentHandlers.clear();
   }
 }

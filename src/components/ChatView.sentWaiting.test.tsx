@@ -101,7 +101,7 @@ test("a send with pasted tabs leaves no waiting copy once Pi's transcript record
 const backgroundLine = "Waiting for background tasks…";
 const activityLine = () => page.container.querySelector(".chat-virtual-footer .chat-activity")?.textContent ?? null;
 
-async function mountBackgroundChat(paneId: string, agent: "claude" | "agy", initial: Partial<ComponentProps<typeof ChatView>>) {
+async function mountBackgroundChat(paneId: string, agent: "claude" | "agy" | "pi", initial: Partial<ComponentProps<typeof ChatView>>) {
   const { promise, resolve } = Promise.withResolvers<void>();
   const render = (props: Partial<ComponentProps<typeof ChatView>>) =>
     page.render(createElement(SettingsProvider, null, createElement(ChatView, {
@@ -112,21 +112,41 @@ async function mountBackgroundChat(paneId: string, agent: "claude" | "agy", init
   return render;
 }
 
-test("the Chat wait line appears and clears as a resting pane's background wait changes", async () => {
+test("a resting pane waiting on background tasks shows no blocking activity line above the composer", async () => {
   answer = { source: "claude-transcript", turns: [{ role: "assistant", ts: "2026-11-09T11:36:00.000Z", parts: [{ kind: "text", text: "The build is running.", phase: "final_answer" }] }] };
   const render = await mountBackgroundChat("claude-background-wait", "claude", {});
   expect(activityLine()).toBeNull();
   await render({ backgroundWait: true });
-  expect(activityLine()).toBe(backgroundLine);
+  expect(activityLine()).toBeNull();
   await render({ backgroundWait: false });
   expect(activityLine()).toBeNull();
+});
+
+test("with no composer under the chat (an observed pane), the transcript's last line says the turn waits on background tasks, and clears with the wait", async () => {
+  answer = { source: "claude-transcript", turns: [{ role: "assistant", ts: "2026-11-09T11:36:00.000Z", parts: [{ kind: "text", text: "The build is running.", phase: "final_answer" }] }] };
+  const render = await mountBackgroundChat("claude-observed-wait", "claude", { backgroundWaitLine: true });
+  expect(activityLine()).toBeNull();
+  await render({ backgroundWait: true, backgroundWaitLine: true });
+  expect(activityLine()).toBe(backgroundLine);
+  expect(page.one(".chat-virtual-footer .chat-activity").getAttribute("role")).toBe("status");
+  await render({ backgroundWait: false, backgroundWaitLine: true });
+  expect(activityLine()).toBeNull();
+});
+
+test("a turn stays at work until the read that holds its answer, so the chat does not shrink under the sent message first", async () => {
+  // herdr's status rests before the answer's read, for any harness: the Working line under the message goes with the answer
+  answer = { source: "pi-transcript", turns: [{ role: "user", ts: "2026-11-09T11:36:00.000Z", parts: [{ kind: "text", text: "Check this" }] }] };
+  const render = await mountBackgroundChat("answer-wait", "pi", { agentStatus: "working" });
+  expect(activityLine()).toBe("Working…");
+  await render({ agentStatus: "done" });
+  expect(activityLine()).toBe("Working…");
 });
 
 test("a settled Antigravity turn waiting in the background no longer looks like foreground work", async () => {
   // A background command with no final answer can leave only the user turn and `working` in the read.
   answer = { source: "agy-transcript", activity: "working", turns: [{ role: "user", ts: "2026-11-09T11:36:00.000Z", parts: [{ kind: "text", text: "Run the build" }] }] };
   const render = await mountBackgroundChat("agy-background-wait", "agy", { backgroundWait: true });
-  expect(activityLine()).toBe(backgroundLine);
+  expect(activityLine()).toBeNull();
 
   await render({ backgroundWait: true, agentStatus: "working" });
   expect(activityLine()).toBe("Working…");
@@ -142,4 +162,16 @@ test("a disconnected empty Chat keeps its empty message even if the last pane sn
   await render({ backgroundWait: true, connected: false });
   expect(activityLine()).toBeNull();
   expect(page.one(".chat-empty").textContent).toBe("No conversation yet — say something below");
+});
+
+test.each([true, false])("native thinking shows elapsed in its status only without a work block (work block: %s)", async (withWork) => {
+  answer = { source: "claude-transcript", activity: "thinking", turns: [{ role: "assistant", ts: new Date(Date.now() - 5_000).toISOString(), parts: [
+    ...(withWork ? [{ kind: "tool" as const, name: "Bash", summary: "cat result.txt", input: "", output: "" }] : []),
+    { kind: "text", text: "A partial answer" },
+  ] }] };
+  await mountBackgroundChat(`live-elapsed-${withWork}`, "claude", { agentStatus: "working" });
+  const footer = page.one(".chat-virtual-footer .chat-activity-line");
+  expect(footer.querySelector(".chat-activity-text")?.textContent).toBe("Thinking…");
+  if (withWork) expect(footer.textContent).toBe("Thinking…");
+  else expect(footer.textContent).toMatch(/Thinking…· [1-9]\d*s/);
 });

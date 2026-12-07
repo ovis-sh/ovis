@@ -504,6 +504,22 @@ describe("the answer route moves between questions, one key at a time, each seen
     });
   });
 
+  test("omp: a call asked again once Other opened for typing takes none of the answer's text", async () => {
+    const rows = ["Red", "Blue", "Other (type your own)"];
+    const at = (cursor: number) => omp(0).replace(/│ [❯ ] ○ (Red|Blue|Other \(type your own\)) │/gu, (_, label: string) => `│ ${rows.indexOf(label) === cursor ? "❯" : " "} ○ ${label} │`);
+    await withPane("omp", at(0), async pane => {
+      let cursor = 0;
+      pane.onSent = (key) => {
+        if (key === "down") pane.screen = at(cursor = Math.min(rows.length - 1, cursor + 1));
+        if (key === "enter") pane.ompCall?.("asked-again");
+      };
+      const prompt = await card();
+      expect(prompt.custom_option_index).toBe(2);
+      expect(await move(prompt.id, { custom_text: "Teal" })).toEqual({ status: 409, code: "prompt_changed" });
+      expect(pane.sent).toEqual(["down", "down", "enter"]);
+    });
+  });
+
   test("omp: a call the screen does not draw neither binds the card nor changes its id", async () => {
     await withPane("omp", omp(0), async pane => {
       pane.ompCall?.("ahead", "question");
@@ -552,15 +568,15 @@ describe("the answer route moves between questions, one key at a time, each seen
     interface LookupSpy { mockRejectedValue: (error: Error) => void; mockResolvedValue: (value: { path: string; blobs: null }) => void }
     const formScreen = readFileSync(new URL("./fixtures/omp-form-19.1.0-radio-100.txt", import.meta.url), "utf8");
 
-    /** a pane showing the form, whose session holds its one open `{ html }` ask call */
+    /** a pane showing the form, whose session holds its one open ask call */
     async function withForm(
       run: (pane: Pane, lookup: LookupSpy, path: string) => Promise<void>,
-      { screen = formScreen, html = "<form></form>" } = {},
+      { screen = formScreen, html = "<form></form>", args }: { screen?: string; html?: string; args?: Record<string, unknown> } = {},
     ): Promise<void> {
       await withPane("omp", screen, async pane => {
         const root = mkdtempSync(join(tmpdir(), "question-steps-form-"));
         const path = join(root, "session.jsonl");
-        writeFileSync(path, JSON.stringify({ type: "message", message: { role: "assistant", content: [{ type: "toolCall", id: "form-call", name: "ask", arguments: { html } }] } }) + "\n");
+        writeFileSync(path, JSON.stringify({ type: "message", message: { role: "assistant", content: [{ type: "toolCall", id: "form-call", name: "ask", arguments: args ?? { html } }] } }) + "\n");
         const lookup = conversation.ompTranscriptPath as unknown as LookupSpy;
         lookup.mockResolvedValue({ path, blobs: null });
         try { await run(pane, lookup, path); } finally { rmSync(root, { recursive: true, force: true }); }
@@ -707,6 +723,90 @@ describe("the answer route moves between questions, one key at a time, each seen
         expect(await move(shown.id, { option_index: 1 })).toEqual({ status: 409, code: "prompt_changed" });
         expect(pane.sent).toEqual([]);
       });
+    });
+
+    const legacyForm = (name: string): string => readFileSync(new URL(`./fixtures/omp-form-19.4.5-legacy-${name}.txt`, import.meta.url), "utf8");
+
+    test("answers and steps through a one-question legacy ask form", async () => {
+      const firstScreen = legacyForm("one-radio-80");
+      const downScreen = legacyForm("one-radio-down-80");
+      const submitScreen = legacyForm("one-radio-submit-80");
+      const args = {
+        questions: [{
+          question: "Which route?",
+          options: [
+            { label: "Local", description: "Keeps the session on this PC." },
+            { label: "Remote", description: "Uses the remote endpoint." },
+          ],
+        }],
+      };
+      await withForm(async pane => {
+        let onSubmit = false;
+        let cursor = 0;
+        pane.onSent = key => {
+          if (key === "tab") { onSubmit = true; pane.screen = submitScreen; }
+          if (key === "shift+tab") { onSubmit = false; pane.screen = cursor === 0 ? firstScreen : downScreen; }
+          if (key === "down") { cursor += 1; pane.screen = downScreen; }
+          if (key === "enter") pane.screen = "";
+        };
+        const first = await card();
+        expect(first.options).toEqual([
+          { label: "Local", description: "Keeps the session on this PC." },
+          { label: "Remote", description: "Uses the remote endpoint." },
+        ]);
+        expect(await move(first.id, { step_next: true })).toEqual({ status: 200, code: undefined });
+        expect(onSubmit).toBe(true);
+        const review = await card();
+        expect(review.title).toBe("Review answers");
+        expect(await move(review.id, { step_back: true })).toEqual({ status: 200, code: undefined });
+        const back = await card();
+        expect(await move(back.id, { option_index: 1 })).toEqual({ status: 200, code: undefined });
+        expect(pane.sent).toEqual(["tab", "shift+tab", "down", "enter"]);
+      }, { screen: firstScreen, args });
+    });
+
+    test("submits a multiline draft on a one-question legacy textarea whose id is drawn as the label", async () => {
+      const emptyScreen = legacyForm("textarea-id-80");
+      const pastedScreen = legacyForm("textarea-id-pasted-80");
+      const paste = "text:\u001b[200~line one\nline two\u001b[201~";
+      const args = { questions: [{ id: "release_note", question: "Add release notes?", options: [] }] };
+      await withForm(async pane => {
+        pane.onSent = key => {
+          if (key === paste) pane.screen = pastedScreen;
+          if (key === "enter") pane.screen = "";
+        };
+        const shown = await card();
+        expect(await move(shown.id, { custom_text: "line one\nline two" })).toEqual({ status: 200, code: undefined });
+        expect(pane.sent).toEqual(["ctrl+k", "ctrl+u", paste, "enter"]);
+      }, { screen: emptyScreen, args });
+    });
+
+    test("selects a fixed legacy Other: checkbox option with Space and Enter instead of typing", async () => {
+      const frames = [
+        legacyForm("other-checkbox-80"),
+        legacyForm("other-checkbox-down1-80"),
+        legacyForm("other-checkbox-down2-80"),
+      ];
+      const checkedScreen = legacyForm("other-checkbox-checked-80");
+      const args = {
+        questions: [{
+          question: "Which routes?",
+          multi: true,
+          options: [{ label: "Local" }, { label: "Remote" }, { label: "Other: manual setup" }],
+        }],
+      };
+      await withForm(async pane => {
+        let cursor = 0;
+        pane.onSent = key => {
+          if (key === "down") { cursor += 1; pane.screen = frames[cursor]!; }
+          if (key === "space") pane.screen = checkedScreen;
+          if (key === "enter") pane.screen = "";
+        };
+        const shown = await card();
+        expect(shown.custom_option_index).toBeNull();
+        expect(await move(shown.id, { option_indices: [2] })).toEqual({ status: 200, code: undefined });
+        expect(pane.sent).toEqual(["down", "down", "space", "enter"]);
+      }, { screen: frames[0]!, args });
     });
   });
 

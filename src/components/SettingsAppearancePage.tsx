@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { ALargeSmall, ArrowDownUp, ChevronLeft, ChevronRight, CircleDot, FileText, Filter, Gauge, Languages, Layers, ListTree, MessageSquare, MousePointer2, Palette, PanelLeft, PanelTop, Rows3, Search, Shapes, Smartphone, SquareTerminal, SunMoon, Tag, Type } from "lucide-react";
+import { ALargeSmall, ArrowDownUp, ChevronLeft, ChevronRight, CircleDot, FileText, Filter, Gauge, Languages, Layers, ListTree, MessageSquare, MousePointer2, Palette, PanelLeft, PanelTop, Rows3, Search, Shapes, Smartphone, Sparkles, SquareTerminal, SunMoon, Tag, Type } from "lucide-react";
 
 import { Markdown } from "./Markdown.tsx";
-import { CHAT_FONT_MAX, CHAT_FONT_MIN, chatFontSize, DEFAULT_SETTINGS, MARKDOWN_STYLES, TERMINAL_FONT_MAX, TERMINAL_FONT_MIN, useSettings, uiFontSize, type MarkdownStyle } from "../lib/settings.ts";
+import { CHAT_FONT_MAX, CHAT_FONT_MIN, chatFontSize, DEFAULT_SETTINGS, MARKDOWN_STYLES, TERMINAL_FONT_MAX, TERMINAL_FONT_MIN, useSettings, uiFontSize, WORKING_STYLES, type MarkdownStyle, type WorkingStyle } from "../lib/settings.ts";
+import { WorkingSpark, WorkingWool } from "./WorkingSpark.tsx";
 import { isThemeId, pickTheme, rowFor, THEME_IDS, type Mode, type ThemeId } from "../lib/themes.ts";
 import { chosenTheme, customRow, customRowId, type CustomTheme } from "../lib/customThemes.ts";
 import { LANGUAGE_NAMES, LANGUAGE_SETTINGS, useT, type Translate } from "../lib/i18n.ts";
@@ -15,6 +16,7 @@ import { FONT_FAMILY_MAX_CHARS, sanitizeFontFamily } from "../lib/fontFamily.ts"
 import { UI_FONT_MAX, UI_FONT_MIN, UI_FONT_PRESET_FAMILY, uiFontPreset, type UiFontPreset } from "../lib/typography.ts";
 import { canListInstalledFonts, filterFamilies, isMonospaceFamily, queryInstalledFonts } from "../lib/installedFonts.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
+import { useVisibleAnimation } from "../lib/visibleAnimation.ts";
 
 const FONT_LIST_LIMIT = 150;
 const FONT_FAMILY_PLACEHOLDER = 'D2Coding, "Cascadia Mono"';
@@ -151,6 +153,27 @@ function SidebarRowsPreview({ rows }: { rows: "one" | "two" }) {
   );
 }
 
+function workingStyleName(t: Translate, style: WorkingStyle): string {
+  switch (style) {
+    case "wool": return t("Wool");
+    case "spark": return t("Spark");
+    case "minimal": return t("Minimal");
+    case "dot": return t("Dot");
+  }
+}
+
+function WorkingStylePreview({ style }: { style: WorkingStyle }) {
+  const visibleRef = useVisibleAnimation();
+  return (
+    <span ref={visibleRef} className={`working-style-preview is-${style}`}>
+      {style === "wool" && <WorkingWool className="working-style-preview-wool" />}
+      {style === "spark" && <WorkingSpark className="working-style-preview-spark" />}
+      {style === "dot" && <span className="working-style-preview-dot" />}
+      <span className="working-style-preview-bar" />
+    </span>
+  );
+}
+
 function ThemePicker() {
   const { settings, update } = useSettings();
   const t = useT();
@@ -242,14 +265,13 @@ function InterfaceFontRows() {
     setCustomOpen(next === "custom");
     if (next !== "custom") update({ uiFontFamily: UI_FONT_PRESET_FAMILY[next] });
   };
+  // the select's choices by the names they show: a search finds the row by them too
+  const fonts: { value: UiFontPreset | "custom"; name: string }[] = [{ value: "default", name: t("Default") }, { value: "system", name: t("System") }, { value: "noto", name: "Noto Sans" }, { value: "custom", name: t("Custom") }];
   return (
     <>
-      <SettingsRow icon={Type} label={t("Interface font")} description={interfaceFontDescription} htmlFor="settings-ui-font" reset={["uiFontFamily"]}>
+      <SettingsRow icon={Type} label={t("Interface font")} description={interfaceFontDescription} keywords={fonts.map(({ name }) => name).join(" ")} htmlFor="settings-ui-font" reset={["uiFontFamily"]}>
         <SettingsSelect id="settings-ui-font" value={custom ? "custom" : preset} onChange={(event) => choose(event.target.value as UiFontPreset | "custom")}>
-          <option value="default">{t("Default")}</option>
-          <option value="system">{t("System")}</option>
-          <option value="noto">Noto Sans</option>
-          <option value="custom">{t("Custom")}</option>
+          {fonts.map(({ value, name }) => <option key={value} value={value}>{name}</option>)}
         </SettingsSelect>
       </SettingsRow>
       {custom && (
@@ -294,9 +316,11 @@ export function AppearancePage() {
   const { settings, update } = useSettings();
   const t = useT();
   const phone = useTouchPhone();
+  // the Language select's choices by the names they show: a search finds the row by a language's own name too
+  const languages = LANGUAGE_SETTINGS.map((language) => ({ language, name: language === "system" ? t("System") : LANGUAGE_NAMES[language] }));
   return (
     <SettingsBare.Provider value={true}>
-    <SettingsGroup>
+    <SettingsGroup section="theme">
       <SettingsRow icon={SunMoon} label={t("Theme")} description={t("Dark and Light keep one look; System follows each device's own dark or light mode. The choice applies on every device.")} wide reset={["theme"]}>
         <Segmented label={t("Theme")} value={settings.theme} onChange={(theme) => update({ theme })} options={[{ value: "dark", label: t("Dark") }, { value: "light", label: t("Light") }, { value: "system", label: t("System") }]} />
       </SettingsRow>
@@ -323,7 +347,7 @@ export function AppearancePage() {
       </SettingsRow>
     </SettingsGroup>
 
-    <SettingsGroup>
+    <SettingsGroup section="interface">
       <SettingsRow icon={Rows3} label={t("Density")} description={t("On this device, Compact makes text one step smaller and rows shorter, so more fits on the screen. Comfortable is the roomier default.")} wide reset={["density"]}>
         <Segmented label={t("Density")} value={settings.density} onChange={(density) => update({ density })} options={[{ value: "comfortable", label: t("Comfortable") }, { value: "compact", label: t("Compact") }]} />
       </SettingsRow>
@@ -331,9 +355,9 @@ export function AppearancePage() {
       {phone && <SettingsRow icon={Smartphone} label={t("Tabs on a phone")} description={t("On this device, where a phone shows the open workspace's tabs. Under the header: a row of their own shows two or three tabs at once and takes a little height from the pane. In the header: the tabs take the title's place, so the pane keeps its height, but about one tab shows at a time; swipe the row, or tap the arrow beside it to list them all.")} keywords={t("tab row tab bar tabs header phone mobile")} wide reset={["phoneTabs"]}>
         <Segmented label={t("Tabs on a phone")} value={settings.phoneTabs} onChange={(phoneTabs) => update({ phoneTabs })} options={[{ value: "row", label: t("Under the header") }, { value: "header", label: t("In the header") }]} />
       </SettingsRow>}
-      <SettingsRow icon={Languages} label={t("Language")} description={t("The language of the app. System follows each browser's language; a language chosen here applies on every device.")} htmlFor="settings-language" reset={["language"]}>
+      <SettingsRow icon={Languages} label={t("Language")} description={t("The language of the app. System follows each browser's language; a language chosen here applies on every device.")} keywords={languages.map(({ name }) => name).join(" ")} htmlFor="settings-language" reset={["language"]}>
         <SettingsSelect id="settings-language" value={settings.language} onChange={(event) => update({ language: event.target.value as typeof settings.language })}>
-          {LANGUAGE_SETTINGS.map((language) => <option key={language} value={language}>{language === "system" ? t("System") : LANGUAGE_NAMES[language]}</option>)}
+          {languages.map(({ language, name }) => <option key={language} value={language}>{name}</option>)}
         </SettingsSelect>
       </SettingsRow>
     </SettingsGroup>
@@ -342,16 +366,17 @@ export function AppearancePage() {
       <SettingsRow icon={PanelLeft} preview={<SidebarRowsPreview rows={settings.sidebarRows} />} label={t("Sidebar rows")} description={t("One line gives each workspace and each agent in the sidebar a single line with its name; Two lines add a second line: under a workspace's name, what its pane is on, and in the Agents list, under an agent's task, its workspace. The choice applies on every device.")} wide reset={["sidebarRows"]}>
         <Segmented label={t("Sidebar rows")} value={settings.sidebarRows} onChange={(sidebarRows) => update({ sidebarRows })} options={[{ value: "one", label: t("One line") }, { value: "two", label: t("Two lines") }]} />
       </SettingsRow>
-      <SettingsRow icon={ArrowDownUp} label={t("Agents order")} description={t("The order of the Agents list. Waiting first puts the agents that need you on top and folds the resting ones; Workspaces keeps the workspaces' order; Activity puts an agent that needs you first, then the one that changed last; By state groups the agents by what they are doing.")} wide reset={["agentOrder", "agentGroups"]}>
+      <SettingsRow icon={ArrowDownUp} label={t("Agents order")} description={t("The order of the Agents list. Waiting first puts the agents that need you on top and folds the ready ones; Workspaces keeps the workspaces' order; Activity puts an agent that needs you first, then the one that changed last; By state groups the agents by what they are doing.")} wide reset={["agentOrder", "agentGroups", "agentSort"]}>
         {/* By state is this device's grouping (agentGroups); Workspaces and Activity are every browser's order (agentOrder), the grouping off */}
-        <Segmented label={t("Agents order")} value={settings.agentGroups ? "state" : settings.agentOrder} onChange={(order) => update(order === "state" ? { agentGroups: true } : { agentOrder: order, agentGroups: false })} options={[{ value: "waiting", label: t("Waiting first") }, { value: "workspace", label: t("Workspaces") }, { value: "activity", label: t("Activity") }, { value: "state", label: t("By state") }] as const} />
+        {/* Name is the Agents list head's sort (agentSort, this device's), offered here too so both show the same choices */}
+        <Segmented label={t("Agents order")} value={settings.agentGroups ? "state" : settings.agentSort.by === "name" ? "name" : settings.agentOrder} onChange={(order) => update(order === "state" ? { agentGroups: true } : order === "name" ? { agentGroups: false, agentSort: { ...settings.agentSort, by: "name" } } : { agentOrder: order, agentGroups: false, agentSort: { ...settings.agentSort, by: "order" } })} options={[{ value: "waiting", label: t("Waiting first") }, { value: "workspace", label: t("Workspaces") }, { value: "activity", label: t("Activity") }, { value: "name", label: t("Name") }, { value: "state", label: t("By state") }] as const} />
       </SettingsRow>
       {settings.agentGroups && <SettingsRow icon={ArrowDownUp} label={t("Within a state")} description={t("The order inside each state's group: the longest wait first, the latest change first, or by name.")} wide>
         <Segmented label={t("Within a state")} value={settings.agentGroupSort} onChange={(agentGroupSort) => update({ agentGroupSort })} options={[{ value: "wait", label: t("Longest wait") }, { value: "recent", label: t("Recent") }, { value: "name", label: t("Name") }]} />
       </SettingsRow>}
     </SettingsGroup>
 
-    <SettingsFold kind="more" keys={["autoTabNames", "sidebarFilter", ...(phone ? [] : ["sidebarPeek"] as const), "sidebarBackgroundWorkspaces", "sidebarContext", "sidebarAgentTree", ...(settings.sidebarAgentTree ? ["sidebarHideAgentsList"] as const : []), ...(settings.sidebarAgentTree && settings.sidebarHideAgentsList ? [] : ["sidebarListSwitch"] as const), "foldHelpers", "agentMarks", "statusIndicators", "fileFontSize"]}>
+    <SettingsFold kind="more" keys={["autoTabNames", "sidebarFilter", ...(phone ? [] : ["sidebarPeek"] as const), "sidebarBackgroundWorkspaces", "sidebarContext", "sidebarAgentTree", ...(settings.sidebarAgentTree ? ["sidebarHideAgentsList"] as const : []), ...(settings.sidebarAgentTree && settings.sidebarHideAgentsList ? [] : ["sidebarListSwitch"] as const), "foldHelpers", "agentMarks", "statusIndicators", "fileFontSize", "workingStyle"]}>
       <SettingsGroup title={t("Sidebar")} section="sidebar-more">
         <SettingsRow icon={Tag} label={t("Name tabs from the first message")} description={t("On every device, a tab that has only a number shows the first few words of the first message sent in it. A name you gave a tab is never replaced.")} reset={["autoTabNames"]}>
           <Toggle label={t("Name tabs from the first message")} checked={settings.autoTabNames} onChange={(autoTabNames) => update({ autoTabNames })} />
@@ -388,6 +413,11 @@ export function AppearancePage() {
       </SettingsGroup>
       <SettingsGroup title={t("Typography")} section="typography-more">
         <FileTextSizeRow />
+      </SettingsGroup>
+      <SettingsGroup title={t("Chat")} section="chat-more">
+        <SettingsRow icon={Sparkles} preview={<WorkingStylePreview style={settings.workingStyle} />} label={t("Working indicator")} description={t("How an active turn shows it is working in Chat, on this device. Wool uses a bouncy cloud-like fleece puff; Spark uses a turning sunburst; Minimal shows only the text, with nothing moving; Dot keeps the quiet blinking dot.")} keywords={t("working indicator animation wool fleece spark minimal dot progress motion")} wide reset={["workingStyle"]}>
+          <Segmented label={t("Working indicator")} value={settings.workingStyle} onChange={(workingStyle) => update({ workingStyle })} options={WORKING_STYLES.map((style) => ({ value: style, label: workingStyleName(t, style) }))} />
+        </SettingsRow>
       </SettingsGroup>
     </SettingsFold>
     </SettingsBare.Provider>

@@ -10,9 +10,9 @@ import { readUpdateChannel, type UpdateChannel } from "../../../shared/update.ts
 
 type Env = Record<string, string | undefined>;
 
-export const BETA_FEED = "https://github.com/devswha/ovis/releases/download/desktop-beta";
+export const BETA_FEED = "https://github.com/ovis-sh/ovis/releases/download/desktop-beta";
 /** What every release and beta build has in its app-update.yml (desktop.yml's UPDATE_FEED, beta.yml's STABLE_FEED) */
-export const STABLE_FEED = "https://github.com/devswha/ovis/releases/latest/download";
+export const STABLE_FEED = "https://github.com/ovis-sh/ovis/releases/latest/download";
 const CHANNEL_FILE = "update-channel";
 
 export type Installer = "default" | "appimage" | "deb";
@@ -33,11 +33,50 @@ export function debInstallCommand(file: string, prompted: boolean): string[] {
   return ["apt-get", "install", "-y", "--no-remove", file.replace(/'/g, prompted ? "\\'\\''" : "\\'")];
 }
 
-export function updateChannel(env: Env, stateDir: string): UpdateChannel {
+/** Whether the running version is a beta build's (X.Y.Z-beta.N, set by .github/workflows/beta.yml) */
+const betaBuild = (version: string) => /-beta\.\d+$/.test(version);
+
+/**
+ * The channel the app updates from: OVIS_UPDATE_CHANNEL, then the server state dir's update-channel
+ * file (About's Get beta updates writes it), else the running build's own. A beta build is built with
+ * the stable feed (beta.yml), so on stable it would never be offered the next beta.
+ */
+export function updateChannel(env: Env, stateDir: string, version: string): UpdateChannel {
   const set = readUpdateChannel(env["OVIS_UPDATE_CHANNEL"]);
   if (set) return set;
-  try { return readUpdateChannel(readFileSync(join(stateDir, CHANNEL_FILE), "utf8")) ?? "stable"; }
-  catch { return "stable"; }
+  const built: UpdateChannel = betaBuild(version) ? "beta" : "stable";
+  try { return readUpdateChannel(readFileSync(join(stateDir, CHANNEL_FILE), "utf8")) ?? built; }
+  catch { return built; }
+}
+
+/**
+ * A beta build writes the channel it follows (beta) to the update-channel file when the file names none, so the release
+ * it updates to on a release day keeps following the betas: a release build has no Get beta updates switch to turn them
+ * back on. A channel already there (the switch's, or one written by hand) and OVIS_UPDATE_CHANNEL are left alone.
+ */
+export function keepBetaChannel(env: Env, stateDir: string, version: string): boolean {
+  if (!betaBuild(version) || readUpdateChannel(env["OVIS_UPDATE_CHANNEL"])) return false;
+  try { if (readUpdateChannel(readFileSync(join(stateDir, CHANNEL_FILE), "utf8"))) return false; } catch {}
+  writeUpdateChannel(stateDir, "beta");
+  return true;
+}
+
+export function writeUpdateChannel(stateDir: string, channel: UpdateChannel): void {
+  mkdirSync(stateDir, { recursive: true });
+  const path = join(stateDir, CHANNEL_FILE);
+  writeFileSync(`${path}.tmp`, `${channel}\n`);
+  renameSync(`${path}.tmp`, path);
+}
+
+/**
+ * The channel About's Get beta updates shows, or null where it has nothing to change: a release build
+ * (it is offered in beta builds only; an update-channel file of beta still counts there), an app that
+ * does not update itself, Windows (no beta builds of the app), a staging build (only its own preview
+ * feed), and an OVIS_UPDATE_CHANNEL, which wins over the file the switch writes.
+ */
+export function channelSwitch(plan: UpdatePlan, options: { version: string; platform: string; staging: boolean; env: Env }): UpdateChannel | null {
+  if (!betaBuild(options.version) || !plan.enabled || options.platform === "win32" || options.staging || readUpdateChannel(options.env["OVIS_UPDATE_CHANNEL"])) return null;
+  return plan.channel;
 }
 
 export function updatePlan(options: { packaged: boolean; env: Env; platform: string; builtWithFeed: boolean; channel?: UpdateChannel; linuxPackage?: string | null; execPath?: string; writable?: (folder: string) => boolean }): UpdatePlan {
@@ -156,8 +195,12 @@ export function downloadsUpdate(check: { found: string; held: HeldUpdate | null;
   return check.failed || stillHeld(check.held, check.exists)?.version !== check.found;
 }
 
-/** How a check ended: nothing newer, a version not downloaded (held already, or the app quitting), downloaded, or failed. */
-export type CheckOutcome = { is: "latest" } | { is: "skipped" } | { is: "downloaded" } | { is: "failed"; error: string };
+/**
+ * How a check ended: nothing newer, a newer version still rolling out to other installs first
+ * (scripts/feed.ts ROLLOUT_START), a version not downloaded (held already, or the app quitting),
+ * downloaded, or failed.
+ */
+export type CheckOutcome = { is: "latest" } | { is: "rolling"; version: string } | { is: "skipped" } | { is: "downloaded" } | { is: "failed"; error: string };
 
 /**
  * The updater's error event already reports a failed download (a cancelled one is no error): the
@@ -165,7 +208,7 @@ export type CheckOutcome = { is: "latest" } | { is: "skipped" } | { is: "downloa
  * unhandled rejection (#2831). A download that fails before it begins (a feed that names a version
  * with no file for this app) throws instead, with no event, and is logged here.
  */
-export async function checkForUpdates(updater: Pick<AppUpdater, "checkForUpdates" | "downloadUpdate">, log: (line: string) => void, wanted: (version: string) => boolean = () => true): Promise<CheckOutcome> {
+export async function checkForUpdates(updater: Pick<AppUpdater, "checkForUpdates" | "downloadUpdate"> & { currentVersion: { compare(other: string): number } }, log: (line: string) => void, wanted: (version: string) => boolean = () => true): Promise<CheckOutcome> {
   const told = (error: unknown) => error instanceof Error ? error.message : String(error);
   let failure: string | null = null;
   const result = await updater.checkForUpdates().catch((error: unknown) => {
@@ -174,7 +217,13 @@ export async function checkForUpdates(updater: Pick<AppUpdater, "checkForUpdates
     return null;
   });
   if (failure !== null) return { is: "failed", error: failure };
-  if (!result?.isUpdateAvailable) return { is: "latest" };
+  if (!result) return { is: "latest" };
+  if (!result.isUpdateAvailable) {
+    // electron-updater says no to a newer version this install's number keeps out of the rollout; a
+    // paused one (0) may never come, so that is plain up to date
+    const { version, stagingPercentage } = result.updateInfo;
+    return stagingPercentage !== undefined && stagingPercentage > 0 && stagingPercentage < 100 && updater.currentVersion.compare(version) < 0 ? { is: "rolling", version } : { is: "latest" };
+  }
   if (!wanted(result.updateInfo.version)) return { is: "skipped" };
   let download: Promise<unknown>;
   try {
@@ -187,12 +236,13 @@ export async function checkForUpdates(updater: Pick<AppUpdater, "checkForUpdates
 }
 
 /** Where the app's own check stands, as main keeps it between checks */
-export type AppCheck = { is: "idle" } | { is: "checking" } | { is: "latest" } | { is: "downloading"; version: string; percent: number | null } | { is: "failed"; error: string };
+export type AppCheck = { is: "idle" } | { is: "checking" } | { is: "latest" } | { is: "rolling"; version: string } | { is: "downloading"; version: string; percent: number | null } | { is: "failed"; error: string };
 
 /**
  * What Settings → About shows of the app's own update (preload `ovisUpdate.state`): the running
  * version and one phase. A check or a download under way comes first; then an update the app holds
- * (a Mac's still staging in Squirrel counts as downloading); then how the last check ended.
+ * (a Mac's still staging in Squirrel counts as downloading); then how the last check ended. Up to
+ * date names the newer version that is still rolling out to other installs first, if there is one.
  */
 export interface AppUpdateState {
   version: string;
@@ -200,16 +250,19 @@ export interface AppUpdateState {
   update: string | null;
   percent: number | null;
   error: string | null;
+  /** what Get beta updates shows (channelSwitch); null hides it */
+  channel: UpdateChannel | null;
 }
 
-export function appUpdateState(version: string, enabled: boolean, check: AppCheck, offer: UpdateOffer): AppUpdateState {
-  const state = { version, update: null, percent: null, error: null };
+export function appUpdateState(version: string, enabled: boolean, check: AppCheck, offer: UpdateOffer, channel: UpdateChannel | null): AppUpdateState {
+  const state = { version, update: null, percent: null, error: null, channel: enabled ? channel : null };
   if (!enabled) return { ...state, phase: "off" };
   if (check.is === "checking") return { ...state, phase: "checking" };
   if (check.is === "downloading") return { ...state, phase: "downloading", update: check.version, percent: check.percent };
   if (offer.staging) return { ...state, phase: "downloading", update: offer.staging.version };
   if (offer.ready) return { ...state, phase: "ready", update: offer.ready.version };
   if (check.is === "failed") return { ...state, phase: "failed", error: check.error };
+  if (check.is === "rolling") return { ...state, phase: "latest", update: check.version };
   return { ...state, phase: check.is };
 }
 

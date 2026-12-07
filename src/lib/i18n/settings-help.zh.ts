@@ -3,6 +3,11 @@
  * shows on demand. Register and fixed terms follow ../i18n.zh.ts; "this device" is 此设备.
  */
 export const SETTINGS_HELP_ZH: Record<string, string> = {
+  "This device's speed": "此设备的响应速度",
+  "No timings recorded yet.": "还没有测量记录。",
+  "Recorded timings: {count}": "测量记录：{count} 条",
+  "First screen: {ms} ms median": "首屏：中位数 {ms} 毫秒",
+  "Couldn't copy. Try again.": "无法复制，请重试。",
   "Posts each alert to one more place: ntfy, Slack, Discord, Telegram, or any address that takes JSON. The address is saved on this PC, never shown in full again, and used whichever device set it.": "把每条提醒再发送到一个地方：ntfy、Slack、Discord、Telegram，或任何接收 JSON 的地址。地址保存在此 PC 上，之后不会再完整显示，无论在哪台设备上设置都同样生效。",
   "Also sends there when an agent asks you something. Chosen apart from this device's own alerts.": "Agent 向你提问时，也发送到那里。与此设备自己的提醒选择分开设置。",
   "Also sends there when an agent asks before it runs a command or changes a file.": "Agent 在运行命令或修改文件前请求许可时，也发送到那里。",
@@ -21,7 +26,7 @@ export const SETTINGS_HELP_ZH: Record<string, string> = {
   "On this device, Compact makes text one step smaller and rows shorter, so more fits on the screen. Comfortable is the roomier default.": "在此设备上，“紧凑”会把文字缩小一级、行高调低，让一屏显示更多内容。“宽松”是较为舒展的默认值。",
   "The language of the app. System follows each browser's language; a language chosen here applies on every device.": "应用的显示语言。“跟随系统”让每个浏览器跟随它自己的语言；在这里选定的语言会对所有设备生效。",
   "One line gives each workspace and each agent in the sidebar a single line with its name; Two lines add a second line: under a workspace's name, what its pane is on, and in the Agents list, under an agent's task, its workspace. The choice applies on every device.": "“单行”让侧边栏中的每个工作区和 Agent 各用一行显示名称；“双行”再加一行：工作区在名称下方显示其窗格正在做的事，Agent 列表中的 Agent 在所做的事下方显示工作区名称。这个选择对所有设备生效。",
-  "The order of the Agents list. Waiting first puts the agents that need you on top and folds the resting ones; Workspaces keeps the workspaces' order; Activity puts an agent that needs you first, then the one that changed last; By state groups the agents by what they are doing.": "Agent 列表的排序方式。“等待的优先”把需要你回应的 Agent 放在最上面，并折叠就绪的；“工作区顺序”沿用工作区的顺序；“按活动”把需要你回应的 Agent 排在最前，其余按最近变化排序；“按状态”按 Agent 正在做的事分组。",
+  "The order of the Agents list. Waiting first puts the agents that need you on top and folds the ready ones; Workspaces keeps the workspaces' order; Activity puts an agent that needs you first, then the one that changed last; By state groups the agents by what they are doing.": "Agent 列表的排序方式。“等待的优先”把需要你回应的 Agent 放在最上面，并折叠就绪的；“工作区顺序”沿用工作区的顺序；“按活动”把需要你回应的 Agent 排在最前，其余按最近变化排序；“按状态”按 Agent 正在做的事分组。",
   "The order inside each state's group: the longest wait first, the latest change first, or by name.": "每个状态分组内的排序：等待最久的在前、最近有变化的在前，或按名称。",
   "On every device, a tab that has only a number shows the first few words of the first message sent in it. A name you gave a tab is never replaced.": "在所有设备上，只有编号的标签页会用在其中发送的第一条消息的开头几个词作为名称。你自己起的标签页名称不会被替换。",
   "Keeps a Filter field above the sidebar's lists on this device, to narrow the workspaces and agents by name. When off, Filter workspaces and agents in the command palette still opens it while you use it.": "在此设备上，在侧边栏列表上方始终显示筛选框，可按名称筛选工作区和 Agent。关闭时，仍可从命令面板的“筛选工作区和 Agent”打开，在使用期间保持显示。",
@@ -31,7 +36,7 @@ export const SETTINGS_HELP_ZH: Record<string, string> = {
   "On this device, the PCs list shows each workspace's agents under it.": "在此设备的 PC 列表中，把每个工作区的 Agent 列在它下面。",
   "Color draws each agent's logo in its brand colors; Mono draws them without color. The choice applies on every device.": "“彩色”用品牌色绘制每个 Agent 的标志，“单色”则不带颜色。这个选择对所有设备生效。",
   "How an agent's state is marked in the sidebar and on tabs, on this device. In the sidebar, Classic leaves a ready agent unmarked, while Dots and Symbols mark every state, as herdr's own terminal app does.": "在此设备上，侧边栏和标签页中表示 Agent 状态的标记。在侧边栏中，“经典”不给就绪的 Agent 加标记，“圆点”和“符号”则像 herdr 自己的终端应用那样标出每一种状态。",
-  "Whether a pane first shows its chat or its terminal, on this device. A pane you switch yourself stays as you left it; changing this choice puts every pane back on it.": "在此设备上，窗格首次打开时显示聊天还是终端。你手动切换过的窗格会保持原样；更改这个选择后，所有窗格都会回到这个选择。",
+  "Whether a pane first shows its chat or its terminal, on this device. Auto opens an agent pane in Chat on a touch screen and in Terminal otherwise; a shell pane always opens in Terminal. A pane you switch yourself stays as you left it; changing this choice puts every pane back on it.": "在此设备上，窗格首次打开时显示聊天还是终端。“自动”在触摸屏上将 Agent 窗格打开为聊天，其他情况打开为终端；Shell 窗格始终打开为终端。你手动切换过的窗格会保持原样；更改这个选择后，所有窗格都会回到这个选择。",
   "The agent's reasoning in the chat: left out, folded to one line, or open. Hidden or shown applies on every device; folded or open is this device's own.": "聊天中 Agent 的思考过程：不显示、折叠成一行，或展开显示。是否显示对所有设备生效；折叠还是展开只对此设备生效。",
   "How wide the conversation and the message box may run on a large screen. A pane narrower than that is not affected.": "在大屏幕上，对话和消息输入框最多可以占用的宽度。比它更窄的窗格不受影响。",
   "On this device, the work an agent does in a reply (commands, file reads and edits) starts folded to one line, also while it is still running. Work that waits for your answer stays open.": "在此设备上，Agent 在一次回复中做的工作（运行命令、读取和修改文件）会折叠成一行显示，仍在运行时也是如此。等待你回答的工作保持展开。",

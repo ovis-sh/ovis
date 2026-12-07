@@ -6,9 +6,11 @@ import { join } from "node:path";
 import type { HerdrPane } from "../shared/protocol.ts";
 import * as herdr from "./herdr/client.ts";
 import { closeOpenCodeNative, onOpenCodePromptChange, openCodePaneService } from "./opencode-native.ts";
+import { onConversationDelta, resetConversationDeltasForTest, type ConversationDeltaMessage } from "./conversation-delta.ts";
 import { forgetOpenCodeService, openCodeServiceOptions } from "./opencode-service.ts";
 import recording from "./fixtures/opencode-permission-2.2.2.json";
 import forms from "./fixtures/opencode-form-2.2.2.json";
+import liveDeltas from "./fixtures/opencode-delta-events-2.4.5.json";
 
 /**
  * The permission and question form events of OpenCode 2.2.2's GET /api/event, replayed as recorded: two sessions of one
@@ -33,14 +35,14 @@ afterAll(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-function recordedService(name: string) {
+function recordedService(name: string, version = recording.opencode) {
   const dir = join(root, name);
   const encoder = new TextEncoder();
   let connected = Promise.withResolvers<ReadableStreamDefaultController<Uint8Array>>();
   const cancelled = Promise.withResolvers<void>();
   const server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, fetch(request) {
     const url = new URL(request.url);
-    if (url.pathname === "/api/info") return Response.json({ version: recording.opencode, pid: process.pid });
+    if (url.pathname === "/api/info") return Response.json({ version, pid: process.pid });
     if (url.pathname.startsWith("/api/session/")) return Response.json({ data: { id: decodeURIComponent(url.pathname.split("/").at(-1)!) } });
     if (url.pathname === "/api/event") {
       return new Response(new ReadableStream<Uint8Array>({
@@ -54,7 +56,7 @@ function recordedService(name: string) {
     return new Response(null, { status: 404 });
   } });
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "service.json"), JSON.stringify({ url: server.url.origin, pid: process.pid, password: "x", version: recording.opencode }));
+  writeFileSync(join(dir, "service.json"), JSON.stringify({ url: server.url.origin, pid: process.pid, password: "x", version }));
   return {
     dir, server,
     connection: () => connected.promise,
@@ -96,8 +98,8 @@ afterEach(() => {
   for (const service of services.splice(0)) service.server.stop(true);
 });
 
-async function verified(name: string) {
-  const service = recordedService(name);
+async function verified(name: string, version?: string) {
+  const service = recordedService(name, version);
   services.push(service);
   openCodeServiceOptions.stateDir = service.dir;
   forgetOpenCodeService();
@@ -200,5 +202,70 @@ describe("OpenCode 2.2.2 permission and question form events wake the prompt wat
     replaced.send(stream, recording.events.at(-1), recording.events[0]);
     await woken.reach(1);
     expect(woken.seen).toEqual(["p_first"]);
+  });
+
+  it("preserves buffered conversation deltas when reverifying the same session binding, and resets when the session changes", async () => {
+    const { service, stream } = await verified("reverify-deltas");
+    const deltas: ConversationDeltaMessage[] = [];
+    let arrived = Promise.withResolvers<void>();
+    const stopDeltas = onConversationDelta((frame) => {
+      if (frame.pane_id !== "p_first") return;
+      deltas.push(frame);
+      arrived.resolve();
+    });
+    listeners.push(() => {
+      stopDeltas();
+      resetConversationDeltasForTest();
+    });
+
+    service.send(stream, {
+      type: "message.part.delta",
+      data: { sessionID: first, field: "text", partID: "part_1", delta: "Streaming " },
+    });
+    // Reverify the identical pane/session/service/pid binding while the token is still buffered.
+    expect(await openCodePaneService(pane("p_first", first))).not.toBeNull();
+    service.send(stream, {
+      type: "message.part.delta",
+      data: { sessionID: first, field: "text", partID: "part_1", delta: "reply" },
+    });
+    await within(arrived.promise, "the coalesced delta frame");
+    expect(deltas).toEqual([
+      { type: "conversation-delta", pane_id: "p_first", kind: "text", delta: "Streaming reply", item_id: "part_1" },
+    ]);
+
+    deltas.length = 0;
+    arrived = Promise.withResolvers<void>();
+    // Switching the pane to a different session must emit a reset frame.
+    expect(await openCodePaneService(pane("p_first", second))).not.toBeNull();
+    await within(arrived.promise, "the session-change reset frame");
+    expect(deltas).toEqual([{ type: "conversation-delta", pane_id: "p_first", reset: true }]);
+  });
+});
+
+it("streams OpenCode 2.4.5 text and reasoning only to their pane, grouping fragments of the same part", async () => {
+  const { service, stream } = await verified("2.4.5-deltas", liveDeltas.opencode);
+  const frames: ConversationDeltaMessage[] = [];
+  const completed = Promise.withResolvers<void>();
+  let finals = 0;
+  const stop = onConversationDelta((frame) => {
+    frames.push(frame);
+    if (frame.final && ++finals === 3) completed.resolve();
+  });
+  listeners.push(() => { stop(); resetConversationDeltasForTest(); });
+  service.send(stream, ...liveDeltas.events.map((event) => ({ ...event, data: { ...event.data, sessionID: first } })));
+  await within(completed.promise, "the recorded execution-end resets");
+
+  const deltasByItem: Record<string, string> = {};
+  for (const frame of frames) {
+    expect(frame.pane_id).toBe("p_first");
+    if (frame.reset) continue;
+    const item = `${frame.kind}/${frame.item_id}`;
+    deltasByItem[item] = (deltasByItem[item] ?? "") + frame.delta;
+  }
+  expect(deltasByItem).toEqual({
+    "text/msg_short:0": "OPEN CODE SHORT",
+    "text/msg_math:0": "## Why the sum of the first 40 odd positive integers is a square\n\nThe first 40 odd positive integers are\n\n$$1, 3, 5, \\dots, 79$$\n\nsince the",
+    "thinking/msg_reasoning:0": "An odd number adds a new border. A square grows by that border.",
+    "text/msg_proof:0": "The square grows by adding a border. MATH REASONING DONE",
   });
 });

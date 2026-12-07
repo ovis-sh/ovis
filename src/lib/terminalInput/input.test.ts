@@ -14,6 +14,15 @@ for (const [bracketed, expected] of [[false, "a\rb\rc\r"], [true, "\x1b[200~a\rb
   });
 }
 
+test("an end marker inside a bracketed paste cannot end it early", () => {
+  const { term, modes, sent } = fixture();
+  try {
+    modes.bracketedPaste = true;
+    term.paste("safe\x1b[201~\recho unexpected\r");
+    expect(sent).toEqual(["\x1b[200~safe\recho unexpected\r\x1b[201~"]);
+  } finally { term.dispose(); }
+});
+
 test("focus reports are not user input, and blur clears the textarea", () => {
   const { term, modes } = fixture();
   const events: string[] = [];
@@ -100,5 +109,29 @@ test("a reply to the program leaves the textarea and the user's composition alon
     term.reply("\x1b[1;1R");
     expect(events).toEqual(["\x1b[1;1R"]);
     expect(term.textarea.value).toBe("한");
+  } finally { term.dispose(); }
+});
+
+test("scrollOnUserInput runs for typing, paste and IME compositionstart, not focus or replies", () => {
+  let scrolls = 0;
+  const { term, modes } = fixture({ scrollOnUserInput: () => { scrolls++; } });
+  try {
+    modes.sendFocus = true;
+    term.focus();
+    term.blur();
+    term.reply("\x1b[?62;c");
+    term.input("reply", false);
+    expect(scrolls).toBe(0);
+
+    term.input("a");
+    expect(scrolls).toBe(1);
+    term.paste("hi");
+    expect(scrolls).toBe(2);
+    dispatch(term.textarea, "compositionstart", {});
+    expect(scrolls).toBe(3);
+
+    term.disableStdin = true;
+    dispatch(term.textarea, "compositionstart", {});
+    expect(scrolls).toBe(3);
   } finally { term.dispose(); }
 });

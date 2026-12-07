@@ -10,11 +10,12 @@ import { isFile, processStartSync } from "../../../shared/desktop-process.ts";
 import { choosePort, coreEnv, coreSession, endLeftover, installCore, layout, openLog, processCommand, serverEnv, startCore, startServer, stopServer, writeSaved, type RunningServer } from "./children.ts";
 import { accountServiceOf, startLoopbackSignIn, type LoopbackSignIn } from "./accountSignIn.ts";
 import { awakeLabel, DESKTOP_ACTIVITY_FILE, holdAwake, readAwakeSettings, readWorking, writeAwakeSettings, type AwakeSettings } from "./awake.ts";
-import { appUpdateState, checkFeeds, checkForUpdates, debInstallCommand, downloadsUpdate, nextOffer, NO_OFFER, readUpdateNotices, stillHeld, UPDATE_CHECK_INTERVAL_MS, updateChannel, updateNotice, updatePlan, writeUpdateNotices, type AppCheck, type AppUpdateState, type CheckOutcome, type FeedSource, type HeldUpdate, type UpdateNotices, type UpdateOffer, type UpdaterEvent } from "./updates.ts";
+import { readUpdateChannel, type UpdateChannel } from "../../../shared/update.ts";
+import { appUpdateState, channelSwitch, checkFeeds, keepBetaChannel, checkForUpdates, debInstallCommand, downloadsUpdate, nextOffer, NO_OFFER, readUpdateNotices, stillHeld, UPDATE_CHECK_INTERVAL_MS, updateChannel, updateNotice, updatePlan, writeUpdateChannel, writeUpdateNotices, type AppCheck, type AppUpdateState, type CheckOutcome, type FeedSource, type HeldUpdate, type UpdateNotices, type UpdateOffer, type UpdaterEvent } from "./updates.ts";
 import { extractedAppDir, othersRunFrom } from "./appimage.ts";
 import { desktopLocale, desktopText } from "./text.ts";
 import { desktopIconPath, desktopIconTone, isTemplateTrayIcon, latestRefresh, parseWindowsSystemLightTheme, trayIconSize, type DesktopIconTone } from "./desktopIcon.ts";
-import { hideWindow } from "./windowClose.ts";
+import { hideWindow, windowClosePolicy } from "./windowClose.ts";
 import { rendererGone } from "./rendererGone.ts";
 import { desktopRelays, onPcPage, widenedHeaders } from "./relayPages.ts";
 import { argvLinkQuery, LINK_SCHEME, openLinkQuery, tellsLink } from "./openLink.ts";
@@ -22,8 +23,8 @@ import { openOutside } from "./openOutside.ts";
 import { choosableLinkBrowser, findBrowsers, linkBrowserChoices, linkBrowserFor, readLinkBrowser, webAddress, writeLinkBrowser, type FoundBrowsers, type LinkBrowser } from "./browsers.ts";
 import { BrowserTabs, type BrowserBounds } from "./browserTabs.ts";
 import { debuggingSwitch, readBrowserState, serverFrame, serverRequest } from "./browserState.ts";
-import { homedir, networkInterfaces } from "node:os";
-import { commandState, installCommand, READ_TERMINAL_PATH, SHELL_PATH_SCRIPT, shellPath, writeLauncher, type CommandHost } from "./terminalCommand.ts";
+import { homedir, networkInterfaces, userInfo } from "node:os";
+import { commandState, installCommand, READ_TERMINAL_PATH, readMacShellPath, SHELL_PATH_SCRIPT, shellPath, writeLauncher, type CommandHost } from "./terminalCommand.ts";
 import { BrowserCdpDoor, doorPath } from "./browserCdp.ts";
 import { grantedPanes } from "../../../shared/browser-cdp-door.ts";
 import { readStagingProfile } from "./stagingProfile.ts";
@@ -94,6 +95,7 @@ const refreshDesktopIcon = latestRefresh(readWindowsSystemLightTheme, (systemLig
 });
 
 let window: BrowserWindow | null = null;
+const closePolicy = windowClosePolicy(process.platform);
 let cancelHide: (() => void) | null = null;
 let tray: Tray | null = null;
 let server: RunningServer | null = null;
@@ -107,6 +109,9 @@ let installWaiters: (() => void)[] = [];
 /** the app's own check (Settings → About), and the check itself once updates are on */
 let appCheck: AppCheck = { is: "idle" };
 let checkNow: (() => Promise<void>) | null = null;
+/** About's Get beta updates: what it shows (updates.ts channelSwitch), and the switch, which checks the new channel at once */
+let appChannel: UpdateChannel | null = null;
+let switchChannel: ((channel: UpdateChannel) => Promise<void>) | null = null;
 const noticesPath = join(app.getPath("userData"), "update-notice.json");
 let notices = readUpdateNotices(noticesPath);
 /** held so its click still arrives: a notification nothing holds is collected, and its click with it */
@@ -175,17 +180,21 @@ function programOutput(program: string, args: readonly string[], timeoutMs: numb
   });
 }
 
-async function terminalPath(): Promise<string> {
+async function terminalPath(): Promise<string | null> {
   if (process.platform === "win32") {
     const { code, out } = await programOutput("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", READ_TERMINAL_PATH], 15_000);
-    return code === 0 ? out : process.env["PATH"] ?? "";
+    return code === 0 ? out : null;
+  }
+  if (process.platform === "darwin") {
+    try { return await readMacShellPath(process.env["SHELL"] || userInfo().shell || "/bin/sh"); }
+    catch { return null; } // keep the inherited PATH if the login shell cannot be resolved
   }
   const { out } = await programOutput(process.env["SHELL"] || "/bin/sh", ["-ilc", SHELL_PATH_SCRIPT], 5_000);
-  return shellPath(out) ?? process.env["PATH"] ?? "";
+  return shellPath(out);
 }
 
 function commandHost(launcher: string): CommandHost {
-  return { platform: process.platform, home: homedir(), shell: process.env["SHELL"] || "/bin/zsh", launcher, isFile, terminalPath, run: async (program, args, env) => (await programOutput(program, args, 60_000, env)).code };
+  return { platform: process.platform, home: homedir(), shell: process.env["SHELL"] || "/bin/zsh", launcher, isFile, terminalPath: async () => await terminalPath() ?? process.env["PATH"] ?? "", run: async (program, args, env) => (await programOutput(program, args, 60_000, env)).code };
 }
 
 function ours(url: string): boolean {
@@ -314,6 +323,8 @@ async function launch(): Promise<void> {
       setStatus({ core: "failed", detail: `This build has no bundled herdr-core and Ovis server in ${resources}. Build it with \`bun scripts/build.ts stage\` in app/electron.` });
       return;
     }
+    // Probe alongside core startup; a slow profile need not add its full wait to the server start.
+    const startupPath = process.platform === "darwin" ? terminalPath() : Promise.resolve(null);
     let hc: string;
     try {
       log = openLog(join(logs, "ovis.log"));
@@ -326,11 +337,13 @@ async function launch(): Promise<void> {
     }
     const saved = readSaved(savedPath);
     if (await endLeftover(saved.server)) await waitUntilEnded(saved.server!.pid, 10_000);
+    const path = await startupPath;
     const port = await choosePort(saved.port);
-    if (quitting) return;
     try {
+      const env = await serverEnv(process.env, { hc, stateDir, port, terminalPath: async () => path, windowSecret, ...(cdpFile === null ? {} : { browserDoor: cdpFile }), ...(commandLauncher === null ? {} : { commandDir }) });
+      if (quitting) return;
       // recorded as soon as it runs, so a crash of the app before it listens still leaves its pid behind
-      const running = await startServer(programs, { ...serverEnv(process.env, { hc, stateDir, port, windowSecret, ...(cdpFile === null ? {} : { browserDoor: cdpFile }), ...(commandLauncher === null ? {} : { commandDir }) }), OVIS_DESKTOP_COMMAND_RECORD: savedPath }, log, 60_000, (child) => {
+      const running = await startServer(programs, { ...env, OVIS_DESKTOP_COMMAND_RECORD: savedPath }, log, 60_000, (child) => {
         spawning = child;
         if (child.pid === undefined) return;
         writeSaved(savedPath, { port, server: { pid: child.pid, bun: programs.serverBinary, started: processStartSync(child.pid), ready: false } });
@@ -412,7 +425,7 @@ function createWindow(): void {
   keepMenuBarHidden(window);
   window.once("ready-to-show", () => window?.show());
   window.on("close", (event) => {
-    if (quitting) return;
+    if (quitting || closePolicy === "quit-on-last-close") return;
     event.preventDefault();
     cancelHide?.();
     cancelHide = window ? hideWindow(window, process.platform) : null;
@@ -450,7 +463,8 @@ function createWindow(): void {
     const wait = gone.gone(details);
     updateLog(`The window's page stopped (${details.reason}, exit code ${details.exitCode}): ${wait === null ? "a load of it already waits" : `it loads again${wait > 0 ? ` in ${Math.ceil(wait / 1000)} s` : ""}`}.`);
   });
-  void window.loadFile(connectPage);
+  if (server) void window.loadURL(server.url).catch((error: unknown) => console.error(`Opening ${server?.url} failed: ${message(error)}`));
+  else void window.loadFile(connectPage);
 }
 
 /**
@@ -693,7 +707,7 @@ function sendUpdateLine(): void {
 /** an update whose file is gone is not offered here either (heldUpdate), checked each time this is told */
 function appUpdate(): AppUpdateState {
   heldUpdate();
-  return appUpdateState(app.getVersion(), checkNow !== null, appCheck, offer);
+  return appUpdateState(app.getVersion(), checkNow !== null, appCheck, offer, appChannel);
 }
 
 /** to the server's own page alone, as About is drawn only there (tellBrowser) */
@@ -788,12 +802,17 @@ async function startUpdates(): Promise<void> {
   const writable = (folder: string) => {
     try { accessSync(folder, constants.W_OK | constants.X_OK); return true; } catch { return false; }
   };
-  const plan = updatePlan({ packaged: app.isPackaged, env: process.env, platform: process.platform, builtWithFeed: existsSync(join(process.resourcesPath, "app-update.yml")),
-    // a staging (preview) build reads only the preview feed it was built with: the beta channel would swap in the public beta feed
-    channel: staging ? "stable" : updateChannel(process.env, stateDir), linuxPackage, execPath: process.execPath, writable });
+  const options = { packaged: app.isPackaged, env: process.env, platform: process.platform, builtWithFeed: existsSync(join(process.resourcesPath, "app-update.yml")), linuxPackage, execPath: process.execPath, writable };
+  // a staging (preview) build reads only the preview feed it was built with: the beta channel would swap in the public beta feed
+  let plan = updatePlan({ ...options, channel: staging ? "stable" : updateChannel(process.env, stateDir, app.getVersion()) });
   if (!plan.enabled) {
     updateLog(`Updates are off: ${plan.reason}.`);
     return;
+  }
+  // a release build has no Get beta updates switch: a beta build records its channel so the release it updates to keeps it
+  if (!staging) {
+    try { if (keepBetaChannel(process.env, stateDir, app.getVersion())) updateLog("This beta build follows the betas: saved to update-channel."); }
+    catch (error) { updateLog(`Saving the update channel failed: ${message(error)}`); }
   }
   const updater = await import("electron-updater");
   // one privileged apt-get and nothing else. DebUpdater's own dpkg path follows any failure with
@@ -817,7 +836,8 @@ async function startUpdates(): Promise<void> {
     }
   }
   const autoUpdater = plan.installer === "deb" ? new OvisDebUpdater() : plan.installer === "appimage" ? new updater.AppImageUpdater() : updater.autoUpdater;
-  const feeds = checkFeeds(plan);
+  let feeds = checkFeeds(plan);
+  appChannel = channelSwitch(plan, { version: app.getVersion(), platform: process.platform, staging: staging !== null, env: process.env });
   const readFrom = (source: FeedSource) => {
     if (source.feed) autoUpdater.setFeedURL({ provider: "generic", url: source.feed });
     // beta-mac.yml and beta-linux.yml on beta, latest-*.yml otherwise; setting a channel allows downgrades, which stay off
@@ -875,9 +895,10 @@ async function startUpdates(): Promise<void> {
     checking ??= (async () => {
       setAppCheck({ is: "checking" });
       let outcome: CheckOutcome = { is: "latest" };
-      // the next feed only when this one has nothing newer (updates.ts checkFeeds)
-      for (const source of feeds) {
-        if (feeds.length > 1) readFrom(source);
+      // the next feed only when this one has nothing newer (updates.ts checkFeeds); the feeds this check began with, whatever a switch sets meanwhile
+      const sources = feeds;
+      for (const source of sources) {
+        if (sources.length > 1) readFrom(source);
         outcome = await checkForUpdates(autoUpdater, updateLog, (version) => {
           const wanted = !quitting && downloadsUpdate({ found: version, held: offer.staging ?? heldUpdate(), failed, exists: existsSync });
           if (wanted) setAppCheck({ is: "downloading", version, percent: null });
@@ -886,11 +907,37 @@ async function startUpdates(): Promise<void> {
         if (outcome.is !== "latest") break;
       }
       // a downloaded or held update is the offer's to show (updates.ts appUpdateState)
-      setAppCheck(outcome.is === "failed" ? { is: "failed", error: outcome.error } : outcome.is === "latest" ? { is: "latest" } : { is: "idle" });
+      setAppCheck(outcome.is === "failed" ? { is: "failed", error: outcome.error } : outcome.is === "latest" || outcome.is === "rolling" ? outcome : { is: "idle" });
     })().finally(() => { checking = null; });
     return checking;
   };
   checkNow = check;
+  // turning beta off never downgrades: allowDowngrade stays off, so the app waits for a release newer than what it runs
+  // (a download under way still finishes, and is offered: it is newer than what runs)
+  let switching: Promise<void> = Promise.resolve();
+  switchChannel = (channel) => {
+    try {
+      writeUpdateChannel(stateDir, channel);
+    } catch (error) {
+      updateLog(`Saving the update channel failed: ${message(error)}`);
+      throw error;
+    }
+    // the switch shows the choice at once, also while a check or a download under way holds the new feeds back
+    appChannel = channel;
+    sendAppUpdate();
+    // one switch at a time: a check under way ends on the feeds it began with, and the new channel's own check follows it
+    switching = switching.then(async () => {
+      while (checking) await checking;
+      const next = updatePlan({ ...options, channel });
+      if (!next.enabled) return;
+      plan = next;
+      feeds = checkFeeds(plan);
+      readFrom(feeds[0]!);
+      updateLog(`Updates: ${plan.channel} channel, chosen in Settings.`);
+      return check();
+    });
+    return switching;
+  };
   void check();
   setInterval(() => void check(), UPDATE_CHECK_INTERVAL_MS);
 }
@@ -933,6 +980,11 @@ if (!app.requestSingleInstanceLock()) {
   ipcMain.handle("ovis:update-state", (event) => serverPage(event.senderFrame) ? appUpdate() : null);
   ipcMain.handle("ovis:update-check", (event) => {
     if (serverPage(event.senderFrame)) void checkNow?.();
+  });
+  // Get beta updates: written to the state dir's update-channel file, then checked on the new channel
+  ipcMain.handle("ovis:update-channel", (event, name: unknown) => {
+    const channel = readUpdateChannel(typeof name === "string" ? name : null);
+    if (channel && appChannel !== null && serverPage(event.senderFrame)) return switchChannel?.(channel);
   });
   ipcMain.on("ovis:update-close", (event, version: unknown) => {
     if (!ownPage(event.senderFrame?.url) || !offer.ready || version !== offer.ready.version) return;
@@ -1069,7 +1121,9 @@ if (!app.requestSingleInstanceLock()) {
     });
   }
   app.on("activate", showWindow);
-  app.on("window-all-closed", () => {});
+  app.on("window-all-closed", () => {
+    if (closePolicy === "quit-on-last-close") app.quit();
+  });
   for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => app.quit());
   void app.whenReady().then(() => {
     text = desktopText(desktopLocale(app.getLocale()));

@@ -901,6 +901,91 @@ describe("AgentSidebar fold memory", () => {
     expect(all('[class="agent-list"]')).toHaveLength(0);
   });
 
+  it("holds a row under its state group's heading while the pointer is in the list, its own mark saying the new state, and moves it once the pointer leaves", async () => {
+    stored.set("ovis:agent-groups", "true");
+    const inState = (status: AgentStatus) => roster().map((machine) => ({
+      ...machine,
+      snapshot: machine.snapshot === null ? null : { ...machine.snapshot, panes: machine.snapshot.panes.map((pane) => pane.pane_id === paneId ? { ...pane, agent_status: status } : pane) },
+    }));
+    const drawn = (): string[] => [...one('[class="agent-list agent-list-grouped"]').children]
+      .map((child) => child.className === "agent-group-label" ? `# ${child.getAttribute("data-group")}` : `${child.getAttribute("data-pane")}${child.getAttribute("data-state-own") === "" ? " (own)" : ""}`);
+    await page.render(groupedList(inactive, inState("working")));
+    expect(drawn()).toEqual(["# blocked", "w1D:p1", "# working", paneId, "# idle", "w1E:p1", "w1F:p1"]);
+
+    await act(async () => { pointer(one("section"), "pointerover"); });
+    await page.render(groupedList(inactive, inState("blocked")));
+    expect(drawn()).toEqual(["# blocked", "w1D:p1", "# working", `${paneId} (own)`, "# idle", "w1E:p1", "w1F:p1"]);
+    await act(async () => { pointer(one("section"), "pointerout"); });
+    expect(drawn()).toEqual(["# blocked", paneId, "w1D:p1", "# idle", "w1E:p1", "w1F:p1"]);
+  });
+
+  it("shows a held row through its folded group while its new state's group is open, so a wait that began during the hold is seen", async () => {
+    stored.set("ovis:agent-groups", "true");
+    const inState = (status: AgentStatus) => roster().map((machine) => ({
+      ...machine,
+      snapshot: machine.snapshot === null ? null : { ...machine.snapshot, panes: machine.snapshot.panes.map((pane) => pane.pane_id === "w1E:p1" ? { ...pane, agent_status: status } : pane) },
+    }));
+    await page.render(groupedList(inactive, inState("idle")));
+    expect(foldedRows()).toEqual(["w1E:p1", "w1F:p1"]);
+
+    await act(async () => { pointer(one("section"), "pointerover"); });
+    await page.render(groupedList(inactive, inState("blocked")));
+    expect(foldedRows()).toEqual(["w1F:p1"]);
+    expect(rowOf("w1E:p1").getAttribute("data-state-own")).toBe("");
+    await page.render(groupedList(inactive, inState("idle")));
+    expect(foldedRows()).toEqual(["w1E:p1", "w1F:p1"]);
+  });
+
+  it("keeps a held family's rows hidden under its folded group when the pointer only comes in", async () => {
+    stored.set("ovis:agent-groups", "true");
+    stored.set("ovis:agent-state-folds", JSON.stringify(["working"]));
+    const family = roster().map((machine) => ({
+      ...machine,
+      snapshot: machine.snapshot === null ? null : { ...machine.snapshot, panes: machine.snapshot.panes.map((pane) => pane.pane_id === "w1F:p1" ? { ...pane, agent_status: "working" as const, parent_pane_id: "w1E:p1" } : pane) },
+    }));
+    await page.render(groupedList(inactive, family));
+    expect(foldedRows()).toEqual([paneId, "w1E:p1", "w1F:p1"]);
+    await act(async () => { pointer(one("section"), "pointerover"); });
+    await page.render(groupedList(inactive, family));
+    expect(foldedRows()).toEqual([paneId, "w1E:p1", "w1F:p1"]);
+  });
+
+  it("draws an agent back from Background during a hold just above its held helper, so the helper stays nested under it", async () => {
+    stored.set("ovis:agent-groups", "true");
+    stored.set("ovis:agents-background-collapsed", "0");
+    const family = (parent: AgentStatus) => roster().map((machine) => ({
+      ...machine,
+      snapshot: machine.snapshot === null ? null : { ...machine.snapshot, panes: machine.snapshot.panes.map((pane) =>
+        pane.pane_id === paneId ? { ...pane, tokens: { role: "background" }, agent_status: parent }
+        : pane.pane_id === "w1E:p1" ? { ...pane, agent_status: "blocked" as const, parent_pane_id: paneId } : pane) },
+    }));
+    const nested = () => all('li[data-pane]').map((node) => `${node.getAttribute("data-pane")}${node.getAttribute("data-depth") ? `>${node.getAttribute("data-depth")}` : ""}`);
+    await page.render(groupedList(inactive, family("working")));
+    await act(async () => { pointer(one("section"), "pointerover"); });
+    await page.render(groupedList(inactive, family("blocked")));
+    const drawn = nested();
+    expect(drawn.indexOf(paneId)).toBe(drawn.indexOf("w1E:p1>1") - 1);
+  });
+
+  it("holds the rows of a named group in their order while the pointer is in the list, and orders them by state once it leaves", async () => {
+    stored.set("ovis:agent-groups", "true");
+    const panes = ["w1C:p1", "w1D:p1", "w1E:p1", "w1F:p1"];
+    stored.set("ovis:settings", JSON.stringify({ agentNamedGroups: true, agentGroupNames: ["Tasks"], agentGroupOf: Object.fromEntries(panes.map((pane) => [`local:${pane}`, "Tasks"])) }));
+    const withBlocked = (pane: string | null) => roster().map((machine) => ({
+      ...machine,
+      snapshot: machine.snapshot === null ? null : { ...machine.snapshot, panes: machine.snapshot.panes.map((each) => each.pane_id === pane ? { ...each, agent_status: "blocked" as const } : each) },
+    }));
+    const order = () => all("li[data-pane]").map((node) => node.getAttribute("data-pane"));
+    await page.render(groupedList(inactive, withBlocked(null)));
+    expect(order()).toEqual(["w1D:p1", "w1C:p1", "w1E:p1", "w1F:p1"]);
+
+    await act(async () => { pointer(one("section"), "pointerover"); });
+    await page.render(groupedList(inactive, withBlocked("w1F:p1")));
+    expect(order()).toEqual(["w1D:p1", "w1C:p1", "w1E:p1", "w1F:p1"]);
+    await act(async () => { pointer(one("section"), "pointerout"); });
+    expect(order()).toEqual(["w1D:p1", "w1F:p1", "w1C:p1", "w1E:p1"]);
+  });
+
   it("keeps a row's own mark where its heading says another state than its own: BG under Working, a state nobody knows under Idle (#3505)", async () => {
     stored.set("ovis:agent-groups", "true");
     const machines = roster().map((machine) => ({
@@ -1026,6 +1111,79 @@ describe("AgentSidebar fold memory", () => {
     expect(await order("activity")).toEqual(await order("workspace"));
   });
 
+  it("sorts the list from its head: the Settings choices, Name A to Z or Z to A, and Activity either way, all kept as Settings keeps them", async () => {
+    stored.set("ovis:settings", JSON.stringify({ agentOrder: "workspace", sidebarRows: "two" }));
+    const seqs = new Map([["w1C:p1", 3], ["w1D:p1", 1], ["w1E:p1", 5], ["w1F:p1", 2]]);
+    const activity = { seqs: () => seqs, status: (_machineId: string, pane: { agent_status?: AgentStatus }) => pane.agent_status };
+    await page.render(<SettingsProvider><SidebarActivityProvider value={activity}>
+      <SidebarFilterProvider value={{ filter: inactive, reportBranches: () => {} }}>
+        <AgentSidebar machines={roster()} selectedMachineId="local" selectedPaneId={null} stateWord={(machine) => machine.state} onSelect={() => {}} />
+      </SidebarFilterProvider>
+    </SidebarActivityProvider></SettingsProvider>);
+    const order = () => all("li[data-pane]").map((node) => node.dataset.pane ?? "");
+    const sortButton = () => one(".agent-sort-toggle");
+    const items = () => all(".row-menu button[data-item]");
+    const choose = async (id: string) => {
+      await act(async () => { sortButton().click(); });
+      await act(async () => { one(`.row-menu button[data-item="${id}"]`).click(); });
+    };
+    expect(sortButton().getAttribute("aria-label")).toBe("Sort agents");
+    expect(sortButton().getAttribute("aria-expanded")).toBe("false");
+    await act(async () => { sortButton().click(); });
+    expect(sortButton().getAttribute("aria-expanded")).toBe("true");
+    expect(items().map((item) => item.getAttribute("data-item"))).toEqual(["order-waiting", "order-workspace", "order-activity", "order-name", "order-state"]);
+    expect(items().filter((item) => item.getAttribute("aria-checked") === "true").map((item) => item.getAttribute("data-item"))).toEqual(["order-workspace"]);
+    await act(async () => { sortButton().click(); });
+    const workspaceOrder = order();
+
+    // Name: the titles the rows draw, A to Z, then Z to A
+    await choose("order-name");
+    expect(order()).toEqual(["w1D:p1", "w1C:p1", "w1F:p1", "w1E:p1"]);
+    expect(JSON.parse(stored.get("ovis:agent-sort") ?? "null")).toEqual({ by: "name", reverse: false });
+    await act(async () => { sortButton().click(); });
+    expect(items().map((item) => item.getAttribute("data-item")).slice(-2)).toEqual(["way-forward", "way-reverse"]);
+    await act(async () => { one('.row-menu button[data-item="way-reverse"]').click(); });
+    expect(order()).toEqual(["w1E:p1", "w1F:p1", "w1C:p1", "w1D:p1"]);
+
+    // Activity: the agent that needs you (w1D) first either way, then the oldest change first, or the latest; the
+    // shared Agents order is what changes, and the way chosen for Name is kept
+    await choose("order-activity");
+    expect(JSON.parse(stored.get("ovis:settings") ?? "{}").agentOrder).toBe("activity");
+    expect(order()).toEqual(["w1D:p1", "w1F:p1", "w1C:p1", "w1E:p1"]);
+    await choose("way-forward");
+    expect(order()).toEqual(["w1D:p1", "w1E:p1", "w1C:p1", "w1F:p1"]);
+
+    // By state is Settings' own: Within a state's choices follow it, and Workspaces puts herdr's order back
+    await choose("order-state");
+    expect(stored.get("ovis:agent-groups")).toBe("true");
+    await act(async () => { sortButton().click(); });
+    expect(items().map((item) => item.getAttribute("data-item")).slice(-3)).toEqual(["within-wait", "within-recent", "within-name"]);
+    await act(async () => { one('.row-menu button[data-item="within-name"]').click(); });
+    expect(JSON.parse(stored.get("ovis:agent-group-sort") ?? "null")).toBe("name");
+    await choose("order-workspace");
+    expect(stored.get("ovis:agent-groups")).toBe("false");
+    expect(order()).toEqual(workspaceOrder);
+  });
+
+  it("applies a sort chosen from the list's head at once, though the pointer and the focus that chose it are in the list (#3439's hold)", async () => {
+    stored.set("ovis:settings", JSON.stringify({ agentOrder: "workspace", sidebarRows: "two" }));
+    await page.render(<SettingsProvider><SidebarFilterProvider value={{ filter: inactive, reportBranches: () => {} }}>
+      <AgentSidebar machines={roster()} selectedMachineId="local" selectedPaneId={null} stateWord={(machine) => machine.state} onSelect={() => {}} />
+    </SidebarFilterProvider></SettingsProvider>);
+    const order = () => all("li[data-pane]").map((node) => node.dataset.pane ?? "");
+    const sortButton = () => one(".agent-sort-toggle");
+    // a real click: the pointer is over the list and the menu hands the focus back to the sort button
+    await act(async () => { pointer(one("section"), "pointerover"); sortButton().focus(); });
+    const workspaceOrder = order();
+    await act(async () => { sortButton().click(); });
+    await act(async () => { one('.row-menu button[data-item="order-name"]').click(); });
+    await act(async () => { sortButton().focus(); });
+    expect(order()).toEqual(["w1D:p1", "w1C:p1", "w1F:p1", "w1E:p1"]);
+    await act(async () => { sortButton().click(); });
+    await act(async () => { one('.row-menu button[data-item="order-workspace"]').click(); });
+    expect(order()).toEqual(workspaceOrder);
+  });
+
   it("a resting row that starts to wait while the pointer or focus is in the list shows through the closed resting line in its place, and moves up once they leave (#3439)", async () => {
     stored.set("ovis:settings", JSON.stringify({ agentOrder: "waiting" }));
     const withStatuses = (overrides: Record<string, AgentStatus>) => roster().map((machine) => ({
@@ -1046,12 +1204,12 @@ describe("AgentSidebar fold memory", () => {
       .map((node) => node.getAttribute("data-pane") ?? "RESTING");
     const restingLabel = () => label(one('[class="agent-background-label agent-resting-label"] span'));
     expect(drawnEntries()).toEqual(["w1D:p1", "w1C:p1", "RESTING"]);
-    expect(restingLabel()).toBe("+2 resting");
+    expect(restingLabel()).toBe("+2 ready");
 
     await act(async () => { pointer(section(), "pointerover"); });
     await page.render(renderList(withStatuses({ "w1E:p1": "blocked" })));
     expect(drawnEntries()).toEqual(["w1D:p1", "w1C:p1", "RESTING", "w1E:p1"]);
-    expect(restingLabel()).toBe("+1 resting");
+    expect(restingLabel()).toBe("+1 ready");
     await act(async () => { pointer(section(), "pointerout"); });
     expect(drawnEntries()).toEqual(["w1D:p1", "w1E:p1", "w1C:p1", "RESTING"]);
 
@@ -1061,6 +1219,36 @@ describe("AgentSidebar fold memory", () => {
     expect(drawnEntries()).toEqual(["w1D:p1", "w1E:p1", "w1C:p1", "w1F:p1"]);
     await act(async () => { section().blur(); });
     expect(drawnEntries()).toEqual(["w1D:p1", "w1E:p1", "w1F:p1", "w1C:p1"]);
+  });
+
+  it("a resting row that starts to work while the pointer is in the list shows through the closed resting line, which no longer counts it as ready", async () => {
+    stored.set("ovis:settings", JSON.stringify({ agentOrder: "waiting" }));
+    const withStatuses = (overrides: Record<string, AgentStatus>) => roster().map((machine) => ({
+      ...machine,
+      snapshot: machine.snapshot === null ? null : {
+        ...machine.snapshot,
+        panes: machine.snapshot.panes.map((pane) => overrides[pane.pane_id] ? { ...pane, agent_status: overrides[pane.pane_id] } : pane),
+      },
+    }));
+    const renderList = (machines: Machine[]) => <SettingsProvider>
+      <SidebarFilterProvider value={{ filter: inactive, reportBranches: () => {} }}>
+        <AgentSidebar machines={machines} selectedMachineId="local" selectedPaneId={paneId} stateWord={(machine) => machine.state} onSelect={() => {}} />
+      </SidebarFilterProvider>
+    </SettingsProvider>;
+    await page.render(renderList(roster()));
+    const section = () => one("section");
+    const drawnEntries = () => all('li[data-pane]:not([hidden]), li[class="agent-background-label agent-resting-label"]:not([hidden])')
+      .map((node) => node.getAttribute("data-pane") ?? "RESTING");
+    const restingLabel = () => label(one('[class="agent-background-label agent-resting-label"] span'));
+    expect(drawnEntries()).toEqual(["w1D:p1", "w1C:p1", "RESTING"]);
+    expect(restingLabel()).toBe("+2 ready");
+
+    await act(async () => { pointer(section(), "pointerover"); });
+    await page.render(renderList(withStatuses({ "w1E:p1": "working" })));
+    expect(drawnEntries()).toEqual(["w1D:p1", "w1C:p1", "RESTING", "w1E:p1"]);
+    expect(restingLabel()).toBe("+1 ready");
+    await act(async () => { pointer(section(), "pointerout"); });
+    expect(drawnEntries().indexOf("w1E:p1")).toBeLessThan(drawnEntries().indexOf("RESTING"));
   });
 
   it("hands the resting line's focus to the row that takes its place when its last row starts to wait, so leaving the list still ends the hold (#3439)", async () => {
@@ -1114,19 +1302,19 @@ describe("AgentSidebar fold memory", () => {
       .map((node) => node.getAttribute("data-pane") ?? "RESTING");
     const restingLabel = () => label(one('[class="agent-background-label agent-resting-label"] span'));
     expect(drawnEntries()).toEqual(["w1D:p1", "w1C:p1", "RESTING"]);
-    expect(restingLabel()).toBe("+2 resting");
+    expect(restingLabel()).toBe("+2 ready");
 
     await act(async () => { pointer(section(), "pointerover"); section().focus(); });
     await page.render(renderList(withStatuses({ [paneId]: "idle", "w1D:p1": "idle" })));
     expect(drawnEntries()).toEqual(["w1D:p1", "w1C:p1", "RESTING"]);
-    expect(restingLabel()).toBe("+2 resting");
+    expect(restingLabel()).toBe("+2 ready");
 
     await act(async () => { pointer(section(), "pointerout"); });
     expect(drawnEntries()).toEqual(["w1D:p1", "w1C:p1", "RESTING"]);
 
     await act(async () => { section().blur(); });
     expect(drawnEntries()).toEqual(["RESTING", "w1C:p1"]);
-    expect(restingLabel()).toBe("+4 resting");
+    expect(restingLabel()).toBe("+4 ready");
   });
 
   it("keeps a helper with the agent that started it across the resting line, whichever of the two is resting", async () => {
@@ -1146,11 +1334,11 @@ describe("AgentSidebar fold memory", () => {
       .map((node) => [node.getAttribute("data-pane") ?? "RESTING", Number(node.getAttribute("data-depth"))]);
     const restingLabel = () => label(one('[class="agent-background-label agent-resting-label"] span'));
     expect(drawnEntries()).toEqual([["w1C:p1", 0], ["w1D:p1", 0], ["w1E:p1", 1], ["RESTING", 0]]);
-    expect(restingLabel()).toBe("+1 resting");
+    expect(restingLabel()).toBe("+1 ready");
 
     await page.render(renderList(family("idle", "working")));
     expect(drawnEntries()).toEqual([["w1C:p1", 0], ["w1D:p1", 0], ["w1E:p1", 1], ["RESTING", 0]]);
-    expect(restingLabel()).toBe("+1 resting");
+    expect(restingLabel()).toBe("+1 ready");
   });
 
   it("while the pointer is in the list, an agent kept above the resting line by its busy helper stays when the helper leaves, and a new helper stands with its agent", async () => {
@@ -1252,5 +1440,188 @@ describe("AgentSidebar fold memory", () => {
     await act(async () => { pointer(one("section"), "pointerover"); });
     await page.render(renderList(inactive));
     expect(drawnEntries()).toEqual(["w1D:p1", paneId, "RESTING"]);
+  });
+});
+
+describe("AgentSidebar picks agents to close together (#5545)", () => {
+  let closed: string[];
+  let refused: Set<string>;
+  let selected: string[];
+
+  beforeEach(() => {
+    installPage();
+    closed = [];
+    refused = new Set();
+    selected = [];
+    // every row in sight, in herdr's order
+    page.window.localStorage.setItem("ovis:settings", JSON.stringify({ agentOrder: "workspace", sidebarRows: "two" }));
+    Object.defineProperty(page.window, "matchMedia", { configurable: true, value: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) });
+    spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: string | URL | Request, init?: RequestInit) => {
+      const { pathname } = new URL(input instanceof Request ? input.url : String(input), "http://localhost/");
+      if (pathname !== "/api/pane/close" || init?.method !== "POST") return new Response(null, { status: 404 });
+      const { pane_id } = JSON.parse(String(init.body)) as { pane_id: string };
+      if (refused.has(pane_id)) return Response.json({ error: { code: "internal", message: "no" } }, { status: 500 });
+      closed.push(pane_id);
+      return Response.json({ ok: true });
+    }, { preconnect: globalThis.fetch.preconnect }));
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await act(async () => { setSidebarPins([]); });
+    await closePage();
+  });
+
+  const view = (watching = false, machines = roster()) => <SettingsProvider>
+    <AgentSidebar machines={machines} selectedMachineId="local" selectedPaneId={null} watching={watching} stateWord={(machine) => machine.state} onSelect={(_machine, pane) => { selected.push(pane); }} />
+  </SettingsProvider>;
+  const click = (pane: string, modifiers: { ctrlKey?: boolean; shiftKey?: boolean } = {}) => act(async () => {
+    rowOf(pane).querySelector(".agent-select")!.dispatchEvent(new page.window.MouseEvent("click", { bubbles: true, ...modifiers }));
+  });
+  const picked = () => all(".agent-item.is-picked").map((item) => item.getAttribute("data-pane"));
+  const said = () => all('.visually-hidden[role="status"]').map(label).filter(Boolean);
+  // the row's own menu, as a right-click opens it, and its Close of the pick
+  const rightClick = (pane: string) => act(async () => {
+    rowOf(pane).dispatchEvent(new page.window.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 12, clientY: 12 }));
+  });
+  const menuItems = () => all(".row-menu button[data-item]").map((item) => item.getAttribute("data-item"));
+  const closeFromMenu = async (pane: string) => {
+    await rightClick(pane);
+    await act(async () => { one('.row-menu button[data-item="close-picked"]').click(); });
+  };
+  const escape = () => act(async () => { page.window.dispatchEvent(new page.window.KeyboardEvent("keydown", { key: "Escape" })); });
+
+  it("Ctrl-click picks and unpicks a row without opening it, and a plain click opens the row and drops the pick", async () => {
+    await page.render(view());
+    await click("w1C:p1", { ctrlKey: true });
+    await click("w1E:p1", { ctrlKey: true });
+    expect(picked()).toEqual(["w1C:p1", "w1E:p1"]);
+    expect(selected).toEqual([]);
+    expect(said()).toContain("2 selected");
+    await click("w1C:p1", { ctrlKey: true });
+    expect(picked()).toEqual(["w1E:p1"]);
+    await click("w1D:p1");
+    expect(picked()).toEqual([]);
+    expect(said()).not.toContain("1 selected");
+    expect(selected).toEqual(["w1D:p1"]);
+  });
+
+  it("Shift-click picks every row drawn between the last picked one and the clicked one, passing over a pinned agent", async () => {
+    setSidebarPins(["local:w1E:p1"]);
+    await page.render(view());
+    const drawn = all(".agent-item:not([hidden])").map((item) => item.getAttribute("data-pane"));
+    expect(drawn).toEqual(["w1E:p1", "w1C:p1", "w1D:p1", "w1F:p1"]);
+    await click("w1C:p1", { ctrlKey: true });
+    await click("w1F:p1", { shiftKey: true });
+    expect(picked()).toEqual(["w1C:p1", "w1D:p1", "w1F:p1"]);
+    // a pinned agent joins when it is the row clicked
+    await click("w1E:p1", { shiftKey: true });
+    expect(picked()).toEqual(["w1E:p1", "w1C:p1", "w1D:p1", "w1F:p1"]);
+  });
+
+  it("asks once, then closes each picked pane through Close pane's call, and Escape drops the pick without asking", async () => {
+    await page.render(view());
+    await click("w1D:p1", { ctrlKey: true });
+    await click("w1F:p1", { ctrlKey: true });
+    await closeFromMenu("w1F:p1");
+    expect(label(one(".confirm-dialog .modal-title"))).toBe("Close 2 agents?");
+    expect(closed).toEqual([]);
+    await act(async () => { one(".confirm-dialog .btn-danger").click(); });
+    expect(closed).toEqual(["w1D:p1", "w1F:p1"]);
+    expect(all(".confirm-dialog")).toHaveLength(0);
+    expect(picked()).toEqual([]);
+
+    await click("w1C:p1", { ctrlKey: true });
+    await escape();
+    expect(picked()).toEqual([]);
+    expect(closed).toEqual(["w1D:p1", "w1F:p1"]);
+  });
+
+  it("keeps the agents that did not close picked and says so", async () => {
+    refused.add("w1F:p1");
+    await page.render(view());
+    await click("w1D:p1", { ctrlKey: true });
+    await click("w1F:p1", { ctrlKey: true });
+    await closeFromMenu("w1D:p1");
+    await act(async () => { one(".confirm-dialog .btn-danger").click(); });
+    expect(closed).toEqual(["w1D:p1"]);
+    expect(label(one(".confirm-error"))).toBe("Some agents were not closed. Try again.");
+    expect(picked()).toEqual(["w1F:p1"]);
+  });
+
+  it("drops the pick on Escape, and the Close pane shortcut asks to close the pick only while there is one", async () => {
+    const { closePickedAgents } = await import("../lib/agentPicks.ts");
+    await page.render(view());
+    expect(closePickedAgents()).toBe(false);
+    await click("w1C:p1", { ctrlKey: true });
+    await act(async () => { expect(closePickedAgents()).toBe(true); });
+    expect(label(one(".confirm-dialog .modal-title"))).toBe("Close 1 agent?");
+    await act(async () => { one(".confirm-dialog .btn:not(.btn-danger)").click(); });
+    await act(async () => { page.window.dispatchEvent(new page.window.KeyboardEvent("keydown", { key: "Escape" })); });
+    expect(picked()).toEqual([]);
+    expect(closePickedAgents()).toBe(false);
+  });
+
+  it("picks from the keyboard as from the pointer: Ctrl+Enter toggles the focused row, Shift+Enter picks up to it", async () => {
+    await page.render(view());
+    const key = (pane: string, modifiers: { ctrlKey?: boolean; shiftKey?: boolean }) => act(async () => {
+      rowOf(pane).querySelector(".agent-select")!.dispatchEvent(new page.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...modifiers }));
+    });
+    await key("w1C:p1", { ctrlKey: true });
+    expect(picked()).toEqual(["w1C:p1"]);
+    await key("w1F:p1", { shiftKey: true });
+    expect(picked()).toEqual(["w1C:p1", "w1D:p1", "w1E:p1", "w1F:p1"]);
+    await key("w1D:p1", { ctrlKey: true });
+    expect(picked()).toEqual(["w1C:p1", "w1E:p1", "w1F:p1"]);
+    expect(selected).toEqual([]);
+  });
+
+  it("says in the one question what a single close asks about apart: agents at work or waiting, and workspaces that close", async () => {
+    await page.render(view());
+    const body = async (panes: string[]) => {
+      for (const pane of panes) await click(pane, { ctrlKey: true });
+      await closeFromMenu(panes[0]!);
+      const asked = label(one(".confirm-dialog .confirm-body"));
+      await act(async () => { one(".confirm-dialog .btn:not(.btn-danger)").click(); });
+      await escape();
+      return asked;
+    };
+    // w1C works and w1D waits; every fixture workspace has the one pane
+    expect(await body(["w1C:p1", "w1D:p1", "w1E:p1"])).toBe("Their panes close and the terminals in them end. 2 of them are working or waiting for you. 3 workspaces close with them, as their last panes go.");
+    expect(await body(["w1E:p1"])).toBe("Their panes close and the terminals in them end. 1 workspace closes with them, as its last pane goes.");
+    const shared = roster().map((machine) => ({ ...machine, snapshot: machine.snapshot && { ...machine.snapshot,
+      panes: machine.snapshot.panes.map((pane) => ({ ...pane, workspace_id: "w1C" })) } }));
+    await page.render(view(false, shared));
+    expect(await body(["w1F:p1"])).toBe("Their panes close and the terminals in them end.");
+    expect(closed).toEqual([]);
+  });
+
+  it("picks nothing on a watching device or a PC this one only views: a modified click opens the row as before", async () => {
+    await page.render(view(true));
+    await click("w1C:p1", { ctrlKey: true });
+    expect(picked()).toEqual([]);
+    expect(selected).toEqual(["w1C:p1"]);
+    await page.render(view(false, roster().map((machine) => ({ ...machine, view_only: true }))));
+    await click("w1D:p1", { ctrlKey: true });
+    expect(picked()).toEqual([]);
+    await rightClick("w1D:p1");
+    expect(menuItems()).not.toContain("close-picked");
+  });
+
+  it("puts Close of the whole pick first in a picked row's right-click menu, and leaves the menu of a row outside the pick as it was", async () => {
+    await page.render(view());
+    await rightClick("w1E:p1");
+    const before = menuItems();
+    expect(before).not.toContain("close-picked");
+    await escape();
+    await click("w1D:p1", { ctrlKey: true });
+    await click("w1F:p1", { ctrlKey: true });
+    await rightClick("w1E:p1");
+    expect(menuItems()).toEqual(before);
+    await escape();
+    await rightClick("w1D:p1");
+    expect(menuItems()[0]).toBe("close-picked");
+    expect(label(one('.row-menu button[data-item="close-picked"]'))).toBe("Close 2 agents");
+    expect(picked()).toEqual(["w1D:p1", "w1F:p1"]);
   });
 });

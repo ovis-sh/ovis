@@ -103,6 +103,39 @@ describe("a wait on a card", () => {
     expect(told).toEqual([["t1", true], ["t1", false]]);
   });
 
+  it("does not end an answered wait on a pre-answer empty repaint that settles after delivery", async () => {
+    const preAnswer = Promise.withResolvers<CardRead>();
+    const told: [string, boolean][] = [];
+    let reads = 0;
+    const cards = new CardWaits(
+      async () => {
+        reads++;
+        if (reads === 1) return card("question");
+        if (reads === 2) return preAnswer.promise;
+        if (reads === 3) return card("question");
+        return null;
+      },
+      (paneId, waiting) => { told.push([paneId, waiting]); },
+    );
+    await cards.tick(listed(() => [pane("codex")]), all);
+    expect(cards.waiting("t1")).toBe(true);
+    const generation = cards.generation("t1")!;
+    // a read begins BEFORE the answer is delivered and captures an empty repaint
+    const inFlight = cards.tick(listed(() => [pane("codex")]), all);
+    cards.answer("t1", generation);
+    preAnswer.resolve(null);
+    await inFlight;
+    // the pre-answer empty read counts only as a single repaint, never ending the wait early
+    expect(cards.waiting("t1")).toBe(true);
+    expect(told).toEqual([["t1", true]]);
+    // a read begun after delivery still sees the card drawn, resetting empty count, then the next empty read ends it
+    await cards.tick(listed(() => [pane("codex")]), all);
+    expect(cards.waiting("t1")).toBe(true);
+    await cards.tick(listed(() => [pane("codex")]), all);
+    expect(cards.waiting("t1")).toBe(false);
+    expect(told).toEqual([["t1", true], ["t1", false]]);
+  });
+
   it("keeps a wait through reads that say nothing, and ends it after ten in a row rather than stay stuck", async () => {
     const { cards, told } = waits([card("question"), ...Array<CardRead>(9).fill(undefined), card("question"), ...Array<CardRead>(10).fill(undefined)]);
     for (let read = 0; read < 11; read++) await cards.tick(listed(() => [pane("codex")]), all);
@@ -253,5 +286,89 @@ describe("a wait on a card", () => {
     // a pane that waits is read whatever its agent says now, so that its wait can end
     await cards.tick(listed(() => [pane("codex", "idle")]), atRest);
     expect(read).toEqual(["t1", "t1"]);
+  });
+
+  it("suppresses a spurious wait when a pre-sighting answer matches the same asking, without affecting a later distinct asking in the same words", async () => {
+    const { cards, told } = waits([
+      { kind: "question", id: "q1", asking: "asking:1" },
+      { kind: "question", id: "q1", asking: "asking:2" },
+      null,
+      null,
+    ]);
+    // Answered before any tick sighted the card
+    cards.answer("t1", undefined, "asking:1", 0);
+    // Subsequent tick catching asking:1 still tearing down starts no wait
+    await cards.tick(listed(() => [pane("codex")]), all);
+    expect(cards.waiting("t1")).toBe(false);
+    expect(told).toEqual([]);
+    // A later new asking with identical content id (q1) but distinct asking identity starts a fresh wait
+    await cards.tick(listed(() => [pane("codex")]), all);
+    expect(cards.waiting("t1")).toBe(true);
+    expect(told).toEqual([["t1", true]]);
+    // One empty repaint does NOT end the new asking's wait
+    await cards.tick(listed(() => [pane("codex")]), all);
+    expect(cards.waiting("t1")).toBe(true);
+    // Second empty read ends it
+    await cards.tick(listed(() => [pane("codex")]), all);
+    expect(cards.waiting("t1")).toBe(false);
+    expect(told).toEqual([["t1", true], ["t1", false]]);
+  });
+
+  it("does not clear a remembered pre-sighting answer on a pre-answer empty read that settles after delivery", async () => {
+    const preAnswer = Promise.withResolvers<CardRead>();
+    const told: [string, boolean][] = [];
+    let reads = 0;
+    const cards = new CardWaits(
+      async () => {
+        reads++;
+        if (reads === 1) return preAnswer.promise;
+        if (reads === 2) return { kind: "question", id: "q1", asking: "asking:1" };
+        return null;
+      },
+      (paneId, waiting) => { told.push([paneId, waiting]); },
+    );
+    const inFlight = cards.tick(listed(() => [pane("codex")]), all);
+    cards.answer("t1", undefined, "asking:1", 0);
+    preAnswer.resolve(null);
+    await inFlight;
+    // The subsequent read catching asking:1 still tearing down must still recognize it as answered
+    await cards.tick(listed(() => [pane("codex")]), all);
+    expect(cards.waiting("t1")).toBe(false);
+    expect(told).toEqual([]);
+  });
+
+  it("discards a remembered pre-sighting answer when the pane changes lifetime, and matches an in-flight wait for the same asking", async () => {
+    // 1. Lifetime change invalidates the old answered asking
+    let lifetime = 0;
+    const seen: [string, boolean][] = [];
+    const cards = new CardWaits(async () => ({ kind: "question", id: "q1", asking: "asking:1" }), (paneId, waiting) => { seen.push([paneId, waiting]); });
+    cards.answer("t1", undefined, "asking:1", 0);
+    lifetime = 1;
+    await cards.tick(listed(() => [pane("codex")], () => lifetime), all);
+    expect(cards.waiting("t1")).toBe(true);
+    expect(seen).toEqual([["t1", true]]);
+
+    // 2. Wait begun while a pre-sighting answer was in flight is marked answered once delivery completes
+    const second = waits([{ kind: "question", id: "q1", asking: "asking:5" }, null]);
+    await second.cards.tick(listed(() => [pane("codex")]), all);
+    expect(second.cards.waiting("t1")).toBe(true);
+    second.cards.answer("t1", undefined, "asking:5", 0);
+    await second.cards.tick(listed(() => [pane("codex")]), all);
+    expect(second.cards.waiting("t1")).toBe(false);
+    expect(second.told).toEqual([["t1", true], ["t1", false]]);
+  });
+
+  it("ends a stale wait without starting a new one when a distinct unread replacement card was already answered", async () => {
+    const { cards, told } = waits([
+      { kind: "question", id: "q1", asking: "asking:1" },
+      { kind: "permission", id: "p2", asking: "asking:2" },
+    ]);
+    await cards.tick(listed(() => [pane("codex")]), all);
+    const gen = cards.generation("t1")!;
+    const beganAsking = cards.askingOf("t1");
+    cards.answer("t1", gen, "asking:2", 0, beganAsking);
+    await cards.tick(listed(() => [pane("codex")]), all);
+    expect(cards.waiting("t1")).toBe(false);
+    expect(told).toEqual([["t1", true], ["t1", false]]);
   });
 });

@@ -682,6 +682,22 @@ try {
 
     // A screen reader or Firefox scrollbar can scroll without delivering input to ChatView.
     // On an unchanged transcript, even small steps stop following once they pass 48 px (#1902).
+    // Where the view is at every scroll and frame until the button shows, for a failure to say whether
+    // something took it back to the end between the steps (seen once in CI, run 47707272237, not in 60 VM runs).
+    type SmallSteps = { trace: number[][]; stop: () => void };
+    await page.locator(".chat-view").evaluate((node) => {
+      const trace: number[][] = [];
+      let recording = true;
+      const note = () => {
+        const row = [Math.round(performance.now()), Math.round(node.scrollTop), node.scrollHeight, Math.round(node.scrollHeight - node.clientHeight - node.scrollTop)];
+        if (trace.length === 0 || trace.at(-1)!.slice(1).join() !== row.slice(1).join()) trace.push(row);
+      };
+      node.addEventListener("scroll", note);
+      const frame = () => { if (!recording) return; note(); requestAnimationFrame(frame); };
+      frame();
+      const stop = () => { recording = false; node.removeEventListener("scroll", note); };
+      (window as { qaSmallSteps?: SmallSteps }).qaSmallSteps = { trace, stop };
+    });
     await page.locator(".chat-view").evaluate(async (node) => {
       const delivered = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
       for (const step of [30, 30]) {
@@ -690,7 +706,16 @@ try {
         await delivered();
       }
     });
-    await page.getByRole("button", { name: "Jump to latest" }).waitFor();
+    const stopped = () => page.evaluate(() => {
+      const steps = (window as { qaSmallSteps?: SmallSteps }).qaSmallSteps;
+      steps?.stop();
+      return steps?.trace;
+    });
+    await page.getByRole("button", { name: "Jump to latest" }).waitFor().catch(async (cause: unknown) => {
+      const trace = await stopped().catch(() => "unreadable");
+      throw new Error(`two 30 px steps without input left the reader following; [ms, scrollTop, scrollHeight, from end]: ${JSON.stringify(trace)}`, { cause });
+    });
+    await stopped();
     revision++;
     await update(page);
     await page.getByText(`REVISION-${revision}`, { exact: true }).waitFor();
@@ -878,14 +903,17 @@ try {
     await focusButton.evaluate((button) => button.blur());
     await page.waitForFunction(() => document.querySelector(".chat-view")?.getAttribute("data-chat-pinned") === "0");
 
-    // Make the viewport need more containers than the spare pool, so this checks
-    // restoration after actual eviction rather than a cached offscreen DOM node.
-    await page.setViewportSize({ width, height: 5000 });
-    await page.evaluate(() => window.chatQa.resize(5000));
     await page.locator(".chat-view").evaluate((node) => {
       node.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -node.scrollTop }));
       node.scrollTop = 0;
     });
+    // Make the viewport need more containers than the spare pool, so this checks restoration
+    // after actual eviction rather than a cached offscreen DOM node. Grow it only after the top
+    // is drawn: growing it at the end first fills the pool with newer rows, and the top can then
+    // reuse those slots without evicting ROW-497.
+    await visibleMessage(page, "local E1 ROW--40");
+    await page.setViewportSize({ width, height: 5000 });
+    await page.evaluate(() => window.chatQa.resize(5000));
     await page.waitForFunction(() => ![...document.querySelectorAll("[data-chat-row]")].some((row) => row.textContent?.includes("local E1 ROW-497")));
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
     await page.evaluate((height) => window.chatQa.resize(height), width === 390 ? 844 : 900);

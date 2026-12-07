@@ -53,6 +53,9 @@ describe("parseMarkdown", () => {
 
   it("keeps fenced code and its language", () => {
     expect(parseMarkdown("```ts\nconst x = 1;\n```")).toEqual([{ type: "code", language: "ts", value: "const x = 1;" }]);
+    expect(parseMarkdown('```ts title="x.ts"\nconst x = 1;\n```')).toEqual([{ type: "code", language: 'ts title="x.ts"', value: "const x = 1;" }]);
+    const nested = parseMarkdown('- item\n    ```ts title="x.ts"\n    const x = 1;\n    ```');
+    expect(nested[0]).toMatchObject({ type: "list", items: [{ blocks: [{ type: "code", language: 'ts title="x.ts"', value: "const x = 1;" }] }] });
   });
 
   it("recognizes display math without parsing its contents as markdown", () => {
@@ -325,8 +328,9 @@ describe("inline markdown", () => {
     Object.defineProperty(navigator, "languages", { configurable: true, value: ["en"] });
     try {
       const html = renderToStaticMarkup(createElement(SettingsProvider, { children: createElement(Markdown, { children: '[docs](https://docs.dev "Read the docs") [plain](https://plain.dev)' }) }));
-      expect(html).toContain('<a href="https://docs.dev" target="_blank" rel="noopener noreferrer" title="Read the docs"><span>docs</span></a>');
-      expect(html).toContain('<a href="https://plain.dev" target="_blank" rel="noopener noreferrer"><span>plain</span></a>');
+      expect(html).toContain('<a href="https://docs.dev" target="_blank" rel="noopener noreferrer" class="markdown-ext-link is-web" title="Read the docs">');
+      expect(html).toContain('<a href="https://plain.dev" target="_blank" rel="noopener noreferrer" class="markdown-ext-link is-web">');
+      expect(html).not.toMatch(/href="https:\/\/plain\.dev"[^>]*title=/);
     } finally {
       if (languages) Object.defineProperty(navigator, "languages", languages);
       else Reflect.deleteProperty(navigator, "languages");
@@ -389,8 +393,8 @@ describe("autolinks", () => {
   const link = (href: string): InlineNode => ({ type: "link", href, children: [{ type: "text", value: href }] });
 
   it("links a bare http(s) URL and keeps the text around it", () => {
-    expect(parseInline("https://github.com/devswha/ovis/pull/36 이런거")).toEqual([
-      link("https://github.com/devswha/ovis/pull/36"),
+    expect(parseInline("https://github.com/ovis-sh/ovis/pull/36 이런거")).toEqual([
+      link("https://github.com/ovis-sh/ovis/pull/36"),
       { type: "text", value: " 이런거" },
     ]);
     expect(parseInline("see https://example.com/a에서 확인")).toEqual([
@@ -861,6 +865,62 @@ describe("numbered lists as agents write them", () => {
     expect(fenced[1]).toEqual({ type: "code", language: "sh", value: "bun test" });
   });
 
+  it("reads a fence indented under a nested item as that item's code, not as text", () => {
+    const source = "   - Two ways:\n     - **A**: run this:\n       ```bash\n       echo one\n       echo two\n       ```\n       (then reply)\n     - **B**: other";
+    const blocks = parseMarkdown(source);
+    expect(blocks.map((block) => block.type)).toEqual(["list"]);
+    const nested = (blocks[0] as ListBlock).items[0]!.blocks?.[0] as ListBlock;
+    expect(nested.items).toHaveLength(2);
+    expect(nested.items[0]?.blocks?.[0]).toEqual({ type: "code", language: "bash", value: "echo one\necho two" });
+    const html = render(source);
+    expect(html).not.toContain("```");
+    expect(html.indexOf("<pre")).toBeGreaterThan(html.indexOf("<li"));
+  });
+
+  it("closes a code fence with a run at least as long as its opener, at top level and under a nested item", () => {
+    expect(parseMarkdown("```ts\ncode\n````\nafter")).toEqual([
+      { type: "code", language: "ts", value: "code" },
+      { type: "paragraph", lines: [[{ type: "text", value: "after" }]] },
+    ]);
+    expect(parseMarkdown("```ts\n~~~~\n```\nafter")).toEqual([
+      { type: "code", language: "ts", value: "~~~~" },
+      { type: "paragraph", lines: [[{ type: "text", value: "after" }]] },
+    ]);
+    expect(parseMarkdown("````md\n```ts\nconst x = 1;\n```\n~~~~\n````ts\n`````\nafter")).toEqual([
+      { type: "code", language: "md", value: "```ts\nconst x = 1;\n```\n~~~~\n````ts" },
+      { type: "paragraph", lines: [[{ type: "text", value: "after" }]] },
+    ]);
+
+    const nestedLonger = parseMarkdown("   - Two ways:\n     - **A**: run this:\n       ```bash\n       echo one\n       ````\n       (then reply)\n     - **B**: other");
+    expect(nestedLonger.map((block) => block.type)).toEqual(["list"]);
+    const nestedA = (nestedLonger[0] as ListBlock).items[0]!.blocks?.[0] as ListBlock;
+    expect(nestedA.items).toHaveLength(2);
+    expect(nestedA.items[0]?.blocks).toEqual([
+      { type: "code", language: "bash", value: "echo one" },
+      { type: "paragraph", lines: [[{ type: "text", value: "(then reply)" }]] },
+    ]);
+
+    const nestedFour = parseMarkdown("   - Two ways:\n     - **A**: example:\n       ````md\n       ```sh\n       echo one\n       ```\n       ~~~~\n       ````sh\n       `````\n       (then reply)\n     - **B**: other");
+    expect(nestedFour.map((block) => block.type)).toEqual(["list"]);
+    const nestedB = (nestedFour[0] as ListBlock).items[0]!.blocks?.[0] as ListBlock;
+    expect(nestedB.items).toHaveLength(2);
+    expect(nestedB.items[0]?.blocks).toEqual([
+      { type: "code", language: "md", value: "```sh\necho one\n```\n~~~~\n````sh" },
+      { type: "paragraph", lines: [[{ type: "text", value: "(then reply)" }]] },
+    ]);
+
+    const nestedTilde = parseMarkdown("- item\n    ```sh\n    ~~~~\n    ```\n    after");
+    expect(nestedTilde).toEqual([
+      { type: "list", ordered: false, items: [{
+        content: [{ type: "text", value: "item" }],
+        blocks: [
+          { type: "code", language: "sh", value: "~~~~" },
+          { type: "paragraph", lines: [[{ type: "text", value: "after" }]] },
+        ],
+      }] },
+    ]);
+  });
+
   it("shows a table indented under an item as a table in that item, not as the item's text", () => {
     const blocks = parseMarkdown("1. **Two ways**\n   - Example:\n\n     | Way | Box |\n     |---|---|\n     | a | `[0,1]` |\n     | b | `[2,3]` |\n\n   - after it\n\n2. second");
     expect(lists("1. **Two ways**\n   - Example:\n\n     | Way | Box |\n     |---|---|\n     | a | `[0,1]` |\n\n   - after it\n\n2. second")).toEqual([{ start: 1, items: 2 }]);
@@ -874,7 +934,7 @@ describe("numbered lists as agents write them", () => {
     const source = "1. first\n\n   | a | b |\n   |---|---|\n   | 1 | 2 |\n\n1. second\n1. third";
     expect(lists(source)).toEqual([{ start: 1, items: 3 }]);
     const html = render(source);
-    expect(html).toContain('<ol class="markdown-list"><li><span>first</span><div class="markdown-table-wrap"><table>');
+    expect(html).toContain('<ol class="markdown-list"><li><span>first</span><div class="markdown-table-card"><div class="markdown-table-wrap"><table>');
     expect(html.match(/<ol/g)).toHaveLength(1);
   });
 
@@ -895,7 +955,7 @@ describe("numbered lists as agents write them", () => {
       { type: "paragraph", lines: [[{ value: "After the table." }], [{ value: "And more." }]] },
       { type: "paragraph", lines: [[{ value: "Another paragraph." }]] },
     ]);
-    expect(render(source)).toContain("</table></div><p>");
+    expect(render(source)).toMatch(/<\/table><\/div><div class="markdown-table-bar">.*<\/div><\/div><p>/);
   });
 
   it("ends the list at a quote after an item's table, as before tables nested", () => {
@@ -1066,6 +1126,36 @@ describe("a reply still streaming", () => {
       for (const mark of ["**", "~", "`", "](", "_"]) expect({ end, shown, has: shown.includes(mark) }).toEqual({ end, shown, has: false });
     }
     expect(healStreamingMarkdown(reply)).toBe(reply);
+  });
+
+  it("leaves a streaming nested-item code fence untouched, and resumes healing once a matching closer ends it", () => {
+    const beforeFence = "   - Two ways:\n     - **A**: run this:\n";
+    const head = `${beforeFence}       \`\`\`bash\n`;
+    expect(healStreamingMarkdown(`${head}       echo "**`)).toBe(`${head}       echo "**`);
+    expect(healStreamingMarkdown(`${head}       echo \`date`)).toBe(`${head}       echo \`date`);
+    const boldBlock = ((heal(`${head}       echo "**`)[0] as ListBlock).items[0]!.blocks?.[0] as ListBlock).items[0]!.blocks?.[0];
+    expect(boldBlock).toEqual({ type: "code", language: "bash", value: 'echo "**' });
+    const tickBlock = ((heal(`${head}       echo \`date`)[0] as ListBlock).items[0]!.blocks?.[0] as ListBlock).items[0]!.blocks?.[0];
+    expect(tickBlock).toEqual({ type: "code", language: "bash", value: "echo `date" });
+
+    // Opening and closing fence lines inside a nested list item, and a 4-space fence under a first-level item
+    expect(healStreamingMarkdown(`${beforeFence}       \`\``)).toBe(beforeFence);
+    expect(healStreamingMarkdown(`${beforeFence}       \`\`\`bash`)).toBe(`${beforeFence}       \`\`\`bash`);
+    expect(healStreamingMarkdown(`${head}       echo hi\n       \`\`\``)).toBe(`${head}       echo hi\n       \`\`\``);
+    expect(healStreamingMarkdown('- item\n    ```sh\n    echo "**')).toBe('- item\n    ```sh\n    echo "**');
+
+    // Longer closing fences end the block for streaming heal; shorter closers do not
+    expect(healStreamingMarkdown(`${head}       echo hi\n       \`\`\`\`\n       **after`)).toBe(`${head}       echo hi\n       \`\`\`\`\n       **after**`);
+    expect(healStreamingMarkdown("```ts\necho hi\n````\n**after")).toBe("```ts\necho hi\n````\n**after**");
+    expect(healStreamingMarkdown('````md\n```\necho "**')).toBe('````md\n```\necho "**');
+    expect(healStreamingMarkdown("````md\n```\n````\n**after")).toBe("````md\n```\n````\n**after**");
+    expect(healStreamingMarkdown(`${beforeFence}       \`\`\`\`md\n       \`\`\`\n       echo "**`)).toBe(`${beforeFence}       \`\`\`\`md\n       \`\`\`\n       echo "**`);
+    expect(healStreamingMarkdown(`${beforeFence}       \`\`\`\`md\n       \`\`\`\n       \`\`\`\`\`\n       **after`)).toBe(`${beforeFence}       \`\`\`\`md\n       \`\`\`\n       \`\`\`\`\`\n       **after**`);
+
+    // Nested-item fence inside a blockquote, and a 4-space backtick line outside any list
+    expect(healStreamingMarkdown('> - Two ways:\n>   - A:\n>     ```bash\n>     echo "**')).toBe('> - Two ways:\n>   - A:\n>     ```bash\n>     echo "**');
+    expect(healStreamingMarkdown("> - Two ways:\n>   - A:\n>     ```bash\n>     echo hi\n**outside")).toBe("> - Two ways:\n>   - A:\n>     ```bash\n>     echo hi\n**outside**");
+    expect(healStreamingMarkdown("Intro\n\n    ```not-a-fence\n\n**after")).toBe("Intro\n\n    ```not-a-fence\n\n**after**");
   });
 
 });

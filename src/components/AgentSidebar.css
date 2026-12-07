@@ -24,6 +24,15 @@
   cursor: pointer;
 }
 
+/* the list's sort stands at the end of its head, over the head's own button, which keeps its room for it */
+.agents-sidebar:has(> .agent-sort-toggle) { position: relative; }
+.agents-sidebar:has(> .agent-sort-toggle) > .agent-section-toggle { padding-right: var(--side-action); }
+.agents-sidebar > .agent-sort-toggle {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--side-gutter);
+}
+
 .agent-section-caret {
   flex: none;
   width: var(--space-4);
@@ -184,7 +193,7 @@
   position: relative;
   display: flex;
   align-items: center;
-  padding-right: var(--side-box);
+  padding-right: var(--space-6);
   border-radius: var(--radius-md);
   transition: background-color var(--dur-fast) var(--ease-out);
 }
@@ -362,15 +371,6 @@
   }
 }
 
-.agents-sidebar.is-one-line .agent-item { padding-right: var(--space-6); }
-
-.agents-sidebar.is-one-line .agent-row > .agent-row-state { width: var(--space-6); }
-
-.agents-sidebar.is-one-line .agent-row > .agent-row-state > .sidebar-status {
-  flex-basis: 100%;
-  width: 100%;
-}
-
 @media (hover: hover) and (pointer: fine) and (min-width: 769px) {
   .agents-sidebar.is-one-line .agent-item:not(:has(.context-count)) > .agent-actions {
     position: absolute;
@@ -486,7 +486,12 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: var(--side-box);
+  width: var(--space-6);
+}
+
+.agent-row > .agent-row-state > .sidebar-status {
+  flex-basis: 100%;
+  width: 100%;
 }
 
 .agent-item.is-offline { opacity: 0.5; }
@@ -614,3 +619,12 @@
 }
 
 .agents-sidebar:not(.is-one-line) .agent-item[data-state-own]:not([data-depth]) .agent-row > .agent-row-state { grid-area: state; }
+
+/* rows Cmd/Ctrl-click and Shift-click picked to close together (#5545): the tinted lift of a chosen key; a right-click
+   on one of them closes them all (AgentSidebar.tsx withPickItems) */
+.agent-item.is-picked { --row-fill: var(--accent-tint); background: var(--accent-tint); }
+.agent-item.is-picked .agent-title { color: var(--text-strong); }
+
+@media (forced-colors: active) {
+  .agent-item.is-picked { outline: var(--hairline) solid Highlight; outline-offset: calc(var(--hairline) * -1); }
+}

@@ -1,8 +1,7 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import type { DeviceConnection, PairedDevice } from "../../shared/protocol.ts";
 import { handleDeviceRequest } from "../devices.ts";
-import { relayConnection } from "../relay/test-helpers.ts";
-import { JOIN_HOLD_MS } from "./join-hold.ts";
+import { relayConnection, relayDevice } from "../relay/test-helpers.ts";
 import { createListedPc } from "./listed-pc.test-helpers.ts";
 import { ask } from "./pairing.test-helpers.ts";
 
@@ -43,18 +42,15 @@ test("GET /api/devices lists an account-joined row once, marked through_account,
 
 test("the account-joined row's own session sees itself as this device, and the PC's window sees its connection", async () => {
   const { fixture, device, member, serverId } = await listedPc();
-  const clock = spyOn(Date, "now").mockReturnValue(Date.now() + JOIN_HOLD_MS);
-  try {
-    const link = await relayConnection(fixture, { serverId });
-    await link.auth(device);
-    const answer = await ask(link, "/api/devices");
-    expect(answer.status).toBe(200);
-    const seen = (answer.body as unknown as { devices: PairedDevice[] }).devices;
-    expect(seen.find(row => row.id === device.id)).toMatchObject({ current: true, through_account: true, remote_revoke: "allowed" });
-    expect(seen.find(row => row.id === member.id)).toMatchObject({ current: false, remote_revoke: "older" });
-    expect(seen.filter(row => row.current)).toHaveLength(1);
-    expect((await ownList(fixture.app.port)).some(row => row.current)).toBe(false);
-  } finally { clock.mockRestore(); }
+  const link = await relayConnection(fixture, { serverId });
+  await link.auth(device);
+  const answer = await ask(link, "/api/devices");
+  expect(answer.status).toBe(200);
+  const seen = (answer.body as unknown as { devices: PairedDevice[] }).devices;
+  expect(seen.find(row => row.id === device.id)).toMatchObject({ current: true, through_account: true, remote_revoke: "allowed" });
+  expect(seen.find(row => row.id === member.id)).toMatchObject({ current: false, remote_revoke: "older" });
+  expect(seen.filter(row => row.current)).toHaveLength(1);
+  expect((await ownList(fixture.app.port)).some(row => row.current)).toBe(false);
 });
 
 test("the PC's own window sees how an account-joined row's session reaches it, by the row's id", async () => {
@@ -63,6 +59,32 @@ test("the PC's own window sees how an account-joined row's session reaches it, b
   const rows = await handlerList(pc, new Map([[pc.device.id, connection]]));
   expect(rows.find(row => row.id === pc.device.id)).toMatchObject({ through_account: true, connection });
   expect(rows.find(row => row.id === pc.member.id)?.connection).toBeUndefined();
+});
+
+test("only a caller that may manage devices is told an account-joined row's account device key", async () => {
+  const { fixture, device } = await listedPc();
+  expect((await ownList(fixture.app.port)).find(row => row.id === device.id)?.account_device_key).toBe(device.publicKey);
+  // a device that only watches reads the list without it
+  const watcher = await relayDevice(fixture, "watch");
+  const link = await relayConnection(fixture);
+  await link.auth(watcher);
+  const answer = await ask(link, "/api/devices");
+  expect(answer.status).toBe(200);
+  const seen = (answer.body as unknown as { devices: PairedDevice[] }).devices.find(row => row.id === device.id);
+  expect(seen?.through_account).toBe(true);
+  expect(seen?.account_device_key).toBeUndefined();
+});
+
+
+test("an account-joined row this PC never saw used is last seen on the day the account says another PC used it", async () => {
+  const { fixture, device, service } = await listedPc();
+  const rowOf = async () => (await ownList(fixture.app.port)).find(row => row.id === device.id);
+  expect((await rowOf())?.last_seen_at).toBeNull();
+  service.reportUsedDay("acct_1", device.publicKey, "2026-12-05");
+  expect(await fixture.app.context.services.accountMailbox.readSnapshot()).toMatchObject({ committed: true });
+  expect((await rowOf())?.last_seen_at).toBe("2026-12-05T00:00:00.000Z");
+  // the PC's own day this key last signed in stays its own, kept for its report to the account
+  expect(fixture.app.context.services.accountRows?.row(device.id)?.last_signin_day).toBeNull();
 });
 
 test("device list still shows a snapshot-admitted key after 61 days without use", async () => {

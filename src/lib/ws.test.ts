@@ -1004,6 +1004,27 @@ it("attaches a grid the chat lens covers without resizing the shared pty, on a r
   client.close();
 });
 
+it("tells its listeners each size it sends for a pane, and not one it skips", () => {
+  const client = new HerdrSocket("ws://test/ws");
+  client.connect();
+  FakeSocket.last.open();
+  const sent: string[] = [];
+  const off = client.onResizeSent((pane, cols, rows) => sent.push(`${pane} ${cols}x${rows}`));
+  try {
+    client.attach("w1:p1", 40, 20);
+    client.resize("w1:p1", 40, 20);
+    expect(sent).toEqual([]);
+    client.resize("w1:p1", 53, 33);
+    client.resize("w1:p1", 53, 33, true);
+    expect(sent).toEqual(["w1:p1 53x33", "w1:p1 53x33"]);
+    off();
+    client.resize("w1:p1", 70, 24, true);
+    expect(sent).toEqual(["w1:p1 53x33", "w1:p1 53x33"]);
+  } finally {
+    client.close();
+  }
+});
+
 it("offers the current local grid immediately before explicit Windows fit takeover", () => {
   const client = new HerdrSocket("ws://test/ws");
   client.connect();
@@ -3775,5 +3796,27 @@ it("T57: a PC's notice replay reaches listeners, and seen or answer frames go on
     ]);
   } finally {
     client.close();
+  }
+});
+
+it("notifies the active transport to probe its carrier when a liveness probe drops the socket", () => {
+  jest.useFakeTimers();
+  let carrierProbes = 0;
+  setTransport({
+    ...nativeTransport,
+    kind: "relay",
+    openSocket: (url) => new FakeSocket(url) as unknown as WebSocketLike,
+    probeCarrier: () => { carrierProbes++; },
+  });
+  const { client, socket } = liveClient(["submit", "ping"]);
+  try {
+    client.wake();
+    jest.advanceTimersByTime(6_000);
+    expect(socket.readyState).toBe(3);
+    expect(carrierProbes).toBe(1);
+  } finally {
+    client.close();
+    setTransport(nativeTransport);
+    jest.useRealTimers();
   }
 });

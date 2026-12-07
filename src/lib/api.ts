@@ -49,6 +49,7 @@ import type {
   SideQuestionAnswer,
   PaneBackgroundAgentDetail,
   OpenWorktreeRequest,
+  DeviceKind,
   PairedDevice,
   PairingCode,
   PaneDirection,
@@ -921,8 +922,8 @@ export async function authenticate(token: string): Promise<void> {
 }
 
 /** POST /api/devices/pair: the code shown on the PC, once; the server answers with this device's own HttpOnly cookie. */
-export async function pairDevice(code: string, label: string): Promise<void> {
-  const response = await apiFetch("/api/devices/pair", { method: "POST", headers: { "content-type": "application/json", "x-herdr-machine": "1" }, body: JSON.stringify({ code, label }) });
+export async function pairDevice(code: string, label: string, kind?: DeviceKind): Promise<void> {
+  const response = await apiFetch("/api/devices/pair", { method: "POST", headers: { "content-type": "application/json", "x-herdr-machine": "1" }, body: JSON.stringify({ code, label, ...(kind === undefined ? {} : { kind }) }) });
   if (!response.ok) throw await errorFrom("/api/devices/pair", response);
   resumeConnectionTraces();
 }
@@ -1651,6 +1652,13 @@ export function openAccountPc(pc: Omit<AccountPcEntry, "name"> & { readonly dire
   });
 }
 
+export function closeAccountPc(serverId: string, signal: AbortSignal): Promise<{ ok: true }> {
+  return getJson(`${ACCOUNT_PC_RELAY}/close`, {
+    method: "POST", headers: { "content-type": "application/json", "x-herdr-machine": "1" },
+    body: JSON.stringify({ server_id: serverId }), signal,
+  });
+}
+
 export type AccountPcSignLine = { readonly ready: true } | { readonly id: string; readonly server_id: string; readonly nonce: string };
 
 export async function* accountPcSigns(publicKey: string, signal: AbortSignal): AsyncGenerator<AccountPcSignLine> {
@@ -1695,7 +1703,7 @@ export async function answerAccountPcSign(id: string, signature: string, signal:
 
 /** `offline`: the relay said no PC answered; `unreachable`: anything else kept its answer away (server/relay-pc.ts VouchedSupport). */
 export type AccountPcState = "ready" | "outdated" | "offline" | "unreachable";
-export const checkAccountPcs = (pcs: readonly AccountPcEntry[]) => machineRequest<{ pcs: { server_id: string; state: AccountPcState }[] }>("/relay/account/check", "POST", { pcs });
+export const checkAccountPcs = (pcs: readonly AccountPcEntry[]) => machineRequest<{ pcs: { server_id: string; state: AccountPcState; retry_after_ms?: number }[] }>("/relay/account/check", "POST", { pcs });
 /** POST /api/machines/relay/account/start: the key this PC would hold for that PC, for the admission to name; ApiError `account_pc_outdated` for an older one. */
 export const startAccountPc = (pc: AccountPcEntry) => machineRequest<{ ticket: string; key: string; label: string }>("/relay/account/start", "POST", { pc });
 /**

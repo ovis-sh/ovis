@@ -20,10 +20,12 @@ env:
   STABLE_FEED: https://github.com/${{ github.repository }}/releases/latest/download
 jobs:
   pick:
+    # 1374928133 is this repository's id: it stays the same through a rename or a transfer (devswha/ovis to
+    # ovis-sh/ovis), and a fork has its own
     if: >-
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'schedule' && github.repository == 'devswha/ovis'))
+      (github.event_name == 'schedule' && github.repository_id == '1374928133'))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -216,10 +218,30 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
+      # Check out the beta tag (not the bare SHA) so `git tag --points-at HEAD` sees it during staging
+      # and vite.config.ts stamps the beta version into __APP_VERSION__ and dist/build.json while
+      # package.json stays at the base release (clean tree, and pty-sidecar.ts fetches that release's helpers).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.pick.outputs.sha }}
+          ref: refs/tags/${{ needs.pick.outputs.tag }}
           persist-credentials: false
+      - name: Require the beta tag's commit
+        env:
+          BETA_TAG: ${{ needs.pick.outputs.tag }}
+          BETA_VERSION: ${{ needs.pick.outputs.version }}
+          BETA_SHA: ${{ needs.pick.outputs.sha }}
+        run: |
+          if [[ ! "$BETA_TAG" =~ ^beta/v[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ ]]; then
+            echo "::error::'$BETA_TAG' is not a beta tag (beta/vX.Y.Z-beta.N)." >&2
+            exit 1
+          fi
+          if [ "$BETA_TAG" != "beta/v$BETA_VERSION" ]; then
+            echo "::error::'$BETA_TAG' does not match beta version '$BETA_VERSION'." >&2
+            exit 1
+          fi
+          tagged=$(git rev-parse --verify --quiet "refs/tags/$BETA_TAG^{commit}") || { echo "::error::$BETA_TAG is not a tag in this checkout." >&2; exit 1; }
+          test "$tagged" = "$BETA_SHA" || { echo "::error::$BETA_TAG points at $tagged, not the commit pick chose ($BETA_SHA)." >&2; exit 1; }
+          test "$(git rev-parse HEAD)" = "$BETA_SHA" || { echo "::error::The checkout is not the commit pick chose ($BETA_SHA)." >&2; exit 1; }
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.4
@@ -233,9 +255,31 @@ jobs:
       - name: Install the app's packages
         working-directory: app/electron
         run: bun install --frozen-lockfile
+      # Stage before editing package.json so the checkout stays clean (dirty: false in dist/build.json)
+      # and pty-sidecar.ts install fetches helpers for the base release package.json names.
       - name: Stage hc, Bun and the server
         working-directory: app/electron
         run: bun scripts/build.ts stage
+      - name: Require the staged beta stamp
+        env:
+          VERSION: ${{ needs.pick.outputs.version }}
+          SHA: ${{ needs.pick.outputs.sha }}
+        run: |
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ ]]; then
+            echo "::error::'$VERSION' is not a beta version (X.Y.Z-beta.N)." >&2
+            exit 1
+          fi
+          if [[ ! "$SHA" =~ ^[0-9a-f]{40,64}$ ]]; then
+            echo "::error::'$SHA' is not a commit SHA." >&2
+            exit 1
+          fi
+          build=app/electron/stage/server/dist/build.json
+          test -s "$build" || { echo "::error::Staging left no $build." >&2; exit 1; }
+          if ! jq -e --arg version "$VERSION" --arg sha "$SHA" \
+            'type == "object" and .version == $version and .revision == $sha and .dirty == false' "$build" >/dev/null; then
+            echo "::error::$build did not stamp version $VERSION at clean commit $SHA (got: $(tr '\n' ' ' < "$build"))." >&2
+            exit 1
+          fi
       # electron-builder names the feed files after the version's channel (beta-mac.yml, beta-linux.yml,
       # beta-linux-arm64.yml)
       - name: Set the app's beta version
@@ -387,7 +431,7 @@ jobs:
   # (docs/native-app.md), and the signed APK must carry the one Nightly certificate that installs over the last.
   android-sign:
     needs: [pick, android]
-    if: github.repository == 'devswha/ovis' && github.ref == 'refs/heads/main'
+    if: github.repository_id == '1374928133' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     environment: nightly-signing
     timeout-minutes: 10
@@ -459,11 +503,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           SHA: ${{ needs.pick.outputs.sha }}
+          NIGHTLY_VERSION_CODE: ${{ needs.pick.outputs.android_version_code }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           cd "$RUNNER_TEMP/android"
           apk=$(ls Ovis-android-nightly-*.apk)
           sha256sum --check "$apk.sha256"
+          # what version.json says, read from the signed APK itself before anything goes up
+          badging=$("$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$apk")
+          package="^package: name='sh\.ovis\.app\.nightly' versionCode='\([0-9][0-9]*\)' versionName='\([^']*\)'.*"
+          code=$(sed -n "s/$package/\1/p" <<< "$badging")
+          version=$(sed -n "s/$package/\2/p" <<< "$badging")
+          if [ "$code" != "$NIGHTLY_VERSION_CODE" ] || [ -z "$version" ]; then
+            echo "::error::$apk is not the Nightly with version code $NIGHTLY_VERSION_CODE." >&2
+            exit 1
+          fi
           day=$(echo "$apk" | sed -n 's/^Ovis-android-nightly-\([0-9]\{4\}\)\([0-9]\{2\}\)\([0-9]\{2\}\)-.*/\1-\2-\3/p')
           notes=$(printf '%s\n' \
             "Not a store release: a test build of main for trying changes before they ship." \
@@ -472,7 +526,7 @@ jobs:
             "- APK: \`$apk\`, its SHA-256 in \`$apk.sha256\`" \
             "- Built by: $RUN" \
             "" \
-            "It installs beside the store app as **Ovis Nightly** (\`sh.ovis.app.nightly\`) and does not update itself." \
+            "It installs beside the store app as **Ovis Nightly** (\`sh.ovis.app.nightly\`) and updates itself: when it opens, it checks this release's \`version.json\` and offers the next Nightly (Settings > About > Get beta updates turns that off)." \
             "New Nightly builds use the same Nightly-only signing key; install them over the previous signed Nightly to keep your data." \
             "If you still have an older debug-signed Nightly, uninstall that Nightly once before switching. Leave the store app installed.")
           if ! gh release view android-nightly >/dev/null 2>&1; then
@@ -492,7 +546,15 @@ jobs:
           # gets this APK with its own checksum. New names: the APK there now stays until this one is up
           if ! grep -qx "$apk" <<< "$assets" || ! grep -qx "$apk.sha256" <<< "$assets"; then
             gh release upload android-nightly "$apk" "$apk.sha256" --clobber
+          else
+            # the APK up there is an earlier run's signing of this commit: version.json names its checksum
+            gh release download android-nightly --pattern "$apk.sha256" --clobber
           fi
+          # version.json (PreviewUpdater, the Nightly's own updates) goes up last, so it never names an APK that is not
+          # up yet
+          jq -n --argjson versionCode "$code" --arg versionName "$version" --arg apk "$apk" --arg sha256 "$(cut -d ' ' -f 1 "$apk.sha256")" \
+            '{$versionCode, $versionName, $apk, $sha256}' > version.json
+          gh release upload android-nightly version.json --clobber
           gh release edit android-nightly --prerelease --latest=false --title "Android nightly $day (${SHA:0:9})" --notes "$notes"
           assets=$(gh release view android-nightly --json assets --jq '.assets[].name')
           while read -r name; do

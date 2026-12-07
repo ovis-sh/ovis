@@ -228,8 +228,6 @@ export interface DirectoryPc {
   readonly new_until_unreadable?: true;
   /** when the PC was added in one press (kept after its 24 hours), or null */
   readonly admitted_at: string | null;
-  /** the PC was added in one press under the first-PC exemption before this device joined: nobody was told of it */
-  readonly admitted_before_you: boolean;
   /**
    * PCL-1: listed by a device code (a PC's own sign-in), which anyone can type for any PC, and not confirmed by an app's own
    * sign-in since: only `listUnconfirmedPcs` returns such a row, and nothing opens or lists it as the account's.
@@ -313,7 +311,7 @@ function parsePc(value: unknown): DirectoryPc | null {
   const completed_at = "completed_at" in value ? (isIsoTime(value.completed_at) ? value.completed_at : null) : undefined;
   const asking_until = "asking_until" in value ? (typeof value.asking_until === "string" && !Number.isNaN(Date.parse(value.asking_until)) ? value.asking_until : null) : undefined;
   const last_seen_at = isIsoTime(value.last_seen_at) ? value.last_seen_at : null;
-  return { server_id: value.server_id, label: value.label, added_at: value.added_at, last_seen_at, public_key, relay, new_until, admitted_at, admitted_before_you: admitted_at !== null && value.admitted_before_you === true,
+  return { server_id: value.server_id, label: value.label, added_at: value.added_at, last_seen_at, public_key, relay, new_until, admitted_at,
     ...(listing_id === undefined ? {} : { listing_id }), ...(completed_at === undefined ? {} : { completed_at }), ...(invited_at === undefined ? {} : { invited_at }),
     ...(value.new_until != null && new_until === null ? { new_until_unreadable: true as const } : {}),
     ...(value.unconfirmed === true ? { unconfirmed: true as const } : {}),
@@ -860,21 +858,25 @@ export class AccountService {
    * the QR or digits path stays (G5). A sign-in registers one key; another key for it is refused (T40). `label` is
    * the name the account's lists and the PCs' notices show for the key; without one the service names it "Device {no}".
    */
-  async registerDeviceKey(key: { readonly private_key: CryptoKey; readonly public_spki: string }, label?: string): Promise<{ no: number; key: string } | null> {
+  async registerDeviceKey(key: { readonly private_key: CryptoKey; readonly public_spki: string }, label?: string, signal?: AbortSignal): Promise<{ no: number; key: string } | null> {
+    signal?.throwIfAborted();
     const started = await this.snapshot();
+    signal?.throwIfAborted();
     const account = this.forSnapshot(started);
     let issued: unknown;
-    try { issued = await account.call("POST", "/v1/devices/challenge", {}); }
+    try { issued = await account.call("POST", "/v1/devices/challenge", {}, signal); }
     catch (error) {
+      signal?.throwIfAborted();
       if (error instanceof AccountServiceError && error.status === 404) return null;
       throw error;
     }
     if (!isRecord(issued) || typeof issued.challenge_id !== "string" || typeof issued.challenge !== "string") throw new AccountServiceError(502, "invalid_answer", "The account service sent no challenge");
     const bytes = registerSigningBytes(started.session.account, key.public_spki, issued.challenge_id, issued.challenge);
     const signature = toBase64Url(new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key.private_key, bytes)));
+    signal?.throwIfAborted();
     const name = accountLabel(label ?? "");
     const os = issued.accepts_os === true && typeof navigator !== "undefined" ? deviceOs(navigator.userAgent, navigator.maxTouchPoints) : null;
-    const body = await account.call("POST", "/v1/devices", { challenge_id: issued.challenge_id, key: key.public_spki, signature, ...(name === "" ? {} : { label: name }), ...(os ? { os } : {}) });
+    const body = await account.call("POST", "/v1/devices", { challenge_id: issued.challenge_id, key: key.public_spki, signature, ...(name === "" ? {} : { label: name }), ...(os ? { os } : {}) }, signal);
     if (!isRecord(body) || !Number.isSafeInteger(body.no) || body.key !== key.public_spki) throw new AccountServiceError(502, "invalid_answer", "The account service answered for another key");
     return { no: body.no as number, key: key.public_spki };
   }

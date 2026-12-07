@@ -1,6 +1,6 @@
 /**
  * Korean for the keys only the files files use:
- * components/Visualization.tsx, components/FileViewer.tsx, components/FilesDialog.tsx, components/FileReader.tsx,
+ * components/Visualization.tsx, components/FileViewer.tsx, components/PdfView.tsx, components/FilesDialog.tsx, components/FileReader.tsx,
  * components/TextFileView.tsx, components/TextFileEditor.tsx, components/FilePathLink.tsx, components/FilePanelResizer.tsx,
  * components/HighlightedCode.tsx, components/RepoDiffViewer.tsx, components/RepoChanges.tsx,
  * components/RepoDiff.tsx, lib/repoDiff.ts, lib/diffLineNotes.ts, components/WebPanel.tsx,
@@ -285,4 +285,17 @@ export const FILES_KO: Record<string, string> = {
   "Closing a tab": "탭 닫는 중",
   "Show in {browser}": "{browser}에서 보기",
   "Could not show it": "보여 주지 못함",
+  "Page {page} of {pages}": "{page}/{pages}쪽",
+  "Go to page {page}": "{page}쪽으로 이동",
+  "Hide test files": "테스트 파일 숨기기",
+  "Show test files": "테스트 파일 보기",
+  "No test files in this comparison": "이 비교에는 테스트 파일이 없습니다",
+  "Only test files changed here.": "테스트 파일만 변경되었습니다.",
+  "{count} test file hidden": "테스트 파일 {count}개 숨김",
+  "{count} test files hidden": "테스트 파일 {count}개 숨김",
+  "{viewed} of {total} viewed": "{total}개 중 {viewed}개 확인됨",
+  "Viewed": "확인됨",
+  "Mark as viewed": "확인 완료로 표시",
+  "Mark {path} viewed": "{path} 확인 완료로 표시",
+  "Mark {path} unviewed": "{path} 확인 해제",
 };

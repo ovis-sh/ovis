@@ -630,10 +630,16 @@ const queueFronts = new Map<string, QueueFront & { rollout: string }>();
  */
 /**
  * `picked`: a Letta picker answered with its Enter (a model, a level), by what it says: Letta redraws a moment after
- * the key, and until a read shows anything else that drawing is the asking just answered, never a new one
+ * the key, and until a read shows anything else that drawing is the asking just answered, never a new one.
+ * `answered`: the waiting card this asking just answered (its raw content id, optional call ids, and when), cleared on
+ * any read that finds none or another asking, on `promptWaitEnded`, or after `FORM_SETTLE_MS`: lets a periodic
+ * `waitingCard` read that sees the answered card still tearing down recognize the same asking (`n`) without keeping
+ * `content` open to a duplicate POST /api/pane/prompt/answer.
  */
-interface Asking { content: string | null; n: number; queued: boolean; call?: string; gjcCall?: string; picked?: string }
+interface AnsweredAsking { readonly content: string; readonly altContent?: string; readonly call?: string; readonly gjcCall?: string; readonly at: number }
+interface Asking { content: string | null; n: number; queued: boolean; call?: string; gjcCall?: string; picked?: string; answered?: AnsweredAsking }
 const askings = new Map<string, Asking>();
+const askingByPublicPrompt = new WeakMap<InteractivePrompt, Asking>();
 let askingCount = 0;
 // A read begun before a redraw can finish after the refreshed approval has been shown.
 const appliedClaudeReads = new Map<string, number>();
@@ -653,7 +659,7 @@ function asked(paneId: string, prompt: InteractivePrompt | null, turns: number):
   if (!answersUnderWay.has(paneId) && (answerTurns.get(paneId) ?? 0) === turns) {
     if (asking) asking.picked = undefined;
     if (prompt === null) {
-      if (asking) asking.content = null;
+      if (asking) { asking.content = null; asking.answered = undefined; }
       return null;
     }
     const parsed = parsedByPublicPrompt.get(prompt);
@@ -670,6 +676,7 @@ function asked(paneId: string, prompt: InteractivePrompt | null, turns: number):
     if (call !== undefined) asking.call = call;
   }
   if (prompt === null) return null;
+  if (asking !== undefined) askingByPublicPrompt.set(prompt, asking);
   const gjcBound = parsedByPublicPrompt.get(prompt)?.gjcCall;
   prompt.id = createHash("sha256").update(JSON.stringify(
     gjcBound === undefined ? [prompt.id, SERVER_RUN, asking?.n ?? 0] : [prompt.id, SERVER_RUN, asking?.n ?? 0, gjcBound],
@@ -679,7 +686,82 @@ function asked(paneId: string, prompt: InteractivePrompt | null, turns: number):
 
 function askingEnded(paneId: string): void {
   const asking = askings.get(paneId);
-  if (asking) asking.content = null;
+  if (asking) { asking.content = null; asking.answered = undefined; }
+}
+
+function askingAnswered(paneId: string, asking: Asking | undefined, parsed: ParsedPrompt | undefined, altContent?: string): void {
+  askingEnded(paneId);
+  if (asking !== undefined && parsed !== undefined && askings.get(paneId) === asking) {
+    asking.answered = {
+      content: parsed.id,
+      ...(altContent !== undefined && altContent !== parsed.id ? { altContent } : {}),
+      ...(parsed.ompCall === undefined ? {} : { call: parsed.ompCall }),
+      ...(parsed.gjcCall === undefined ? {} : { gjcCall: parsed.gjcCall }),
+      at: Date.now(),
+    };
+  }
+}
+
+/** The pane ended or closed: its asking history belongs to no future pane that may reuse its id. */
+export function forgetPromptAsking(paneId: string): void {
+  askings.delete(paneId);
+}
+
+/** Whether `entry` describes the same card as `content`/`call`/`gjcCall` (mirroring `asked()`). */
+function sameAskingCard(
+  entry: { content: string | null; call?: string; gjcCall?: string } | undefined,
+  content: string,
+  call: string | undefined,
+  gjcCall: string | undefined,
+): boolean {
+  return entry !== undefined && entry.content === content
+    && (call === undefined || entry.call === undefined || entry.call === call)
+    && entry.gjcCall === gjcCall;
+}
+
+/** Stable per-asking identity carried from a matched prompt to `CardWaits` (`server/card-waits.ts`). */
+function promptAskingId(prompt: InteractivePrompt, parsed: ParsedPrompt | undefined): string | undefined {
+  if (parsed?.openCodePermission) return `opencode-permission:${parsed.openCodePermission.sessionID}:${parsed.openCodePermission.requestID}`;
+  if (parsed?.openCodeForm) return `opencode-form:${parsed.openCodeForm.sessionID}:${parsed.openCodeForm.formId}`;
+  const asking = askingByPublicPrompt.get(prompt);
+  return asking === undefined ? undefined : `asking:${asking.n}`;
+}
+
+function waitingAskingId(
+  paneId: string,
+  prompt: InteractivePrompt,
+  parsed: ParsedPrompt,
+  turns: number,
+  before: { asking: Asking; content: string | null; call?: string; gjcCall?: string } | undefined,
+): string | undefined {
+  if (parsed.openCodePermission) return `opencode-permission:${parsed.openCodePermission.sessionID}:${parsed.openCodePermission.requestID}`;
+  if (parsed.openCodeForm) return `opencode-form:${parsed.openCodeForm.sessionID}:${parsed.openCodeForm.formId}`;
+  const content = parsed.id;
+  const call = parsed.ompCall;
+  const gjcCall = parsed.gjcCall;
+  const settled = !answersUnderWay.has(paneId) && (answerTurns.get(paneId) ?? 0) === turns;
+  let asking = askings.get(paneId);
+  if (sameAskingCard(asking, content, call, gjcCall)) {
+    if (settled && call !== undefined) asking!.call = call;
+    return `asking:${asking!.n}`;
+  }
+  if (asking?.answered !== undefined) {
+    const fresh = Date.now() - asking.answered.at < FORM_SETTLE_MS;
+    if (fresh && (sameAskingCard(asking.answered, content, call, gjcCall)
+      || (asking.answered.altContent !== undefined && sameAskingCard({ ...asking.answered, content: asking.answered.altContent }, content, call, gjcCall)))) {
+      return `asking:${asking.n}`;
+    }
+    if (!fresh && settled) asking.answered = undefined;
+  }
+  if (!settled) {
+    if (before !== undefined && sameAskingCard(before, content, call, gjcCall) && (asking === undefined || asking === before.asking)) {
+      return `asking:${before.asking.n}`;
+    }
+    return undefined;
+  }
+  asking = { content, n: askingCount += 1, queued: prompt.queued !== undefined, ...(call === undefined ? {} : { call }), ...(gjcCall === undefined ? {} : { gjcCall }) };
+  askings.set(paneId, asking);
+  return `asking:${asking.n}`;
 }
 
 /**
@@ -697,6 +779,10 @@ function contentId(prompt: InteractivePrompt | null): string | undefined {
 }
 
 const formsAnswered = new Map<string, number>();
+function formAnswered(paneId: string): void {
+  formsAnswered.set(paneId, Date.now());
+  if (formsAnswered.size > 64) formsAnswered.delete(formsAnswered.keys().next().value!);
+}
 const FORM_SETTLE_MS = 3_000;
 /** each pane's folder trust last answered, and when: drawn a moment more after its keys, it is not asked again */
 const trustsAnswered = new Map<string, { content: string; at: number }>();
@@ -752,7 +838,7 @@ function claudeInputBoxEndsScreen(screen: string): boolean {
   return /^[❯!]/.test(content) && !/^❯\s*\d+\./.test(content);
 }
 
-export async function readPrompt(paneId: string, codexHome?: string, openCodeStateDir?: string, openCodeState = defaultOpenCodeState, signal?: AbortSignal): Promise<{ agent: string; status: string; prompt: InteractivePrompt | null; pane: HerdrPane; panes: HerdrPane[]; snapshot: SessionSnapshot; screen?: string; stale?: boolean; inputUnverified?: true }> {
+export async function readPrompt(paneId: string, codexHome?: string, openCodeStateDir?: string, openCodeState = defaultOpenCodeState, signal?: AbortSignal, settling?: (prompt: InteractivePrompt | null) => boolean): Promise<{ agent: string; status: string; prompt: InteractivePrompt | null; pane: HerdrPane; panes: HerdrPane[]; snapshot: SessionSnapshot; screen?: string; stale?: boolean; inputUnverified?: true }> {
   const before = openCodeState.checkpoint();
   const snapshot = await openCodeState.snapshot();
   const { panes } = snapshot;
@@ -790,11 +876,16 @@ export async function readPrompt(paneId: string, codexHome?: string, openCodeSta
   }
   if (!fallback) {
     fallbackLogged.delete(paneId);
-    return { agent, status, prompt: asked(paneId, known.prompt, turns), pane, panes, snapshot, screen: known.screen, inputUnverified: known.inputUnverified };
+    const prompt = settling?.(known.prompt) ? known.prompt : asked(paneId, known.prompt, turns);
+    return { agent, status, prompt, pane, panes, snapshot, screen: known.screen, inputUnverified: known.inputUnverified };
   }
   if (!fallback.prompt) {
     fallbackLogged.delete(paneId);
-    return { agent, status, prompt: asked(paneId, null, turns), pane, panes, snapshot, screen: fallback.screen };
+    const prompt = settling?.(null) ? null : asked(paneId, null, turns);
+    return { agent, status, prompt, pane, panes, snapshot, screen: fallback.screen };
+  }
+  if (settling?.(fallback.prompt)) {
+    return { agent, status, prompt: fallback.prompt, pane, panes, snapshot, screen: fallback.screen, inputUnverified: known.inputUnverified };
   }
   const prompt = asked(paneId, fallback.prompt, turns)!;
   if (!fallbackLogged.has(paneId) && fallbackLogged.size < FALLBACK_LOGGED_MAX) {
@@ -1070,6 +1161,7 @@ async function readKnownPrompt(
   // v1's own question prompt is read off the screen below (dialogs/opencode.ts, #1386), and the fallback card stands
   // for what no reader knows
   native: if (agent === "opencode") {
+    // a card answers the one request it shows, by its id: also for a session only last seen in the pane (#5423)
     const sessionID = opencodeSessionId(pane);
     if (!sessionID) break native;
     const state = openCodeState.begin(paneId, sessionID);
@@ -1547,7 +1639,7 @@ async function formMovedOn(paneId: string, still: (prompt: InteractivePrompt | n
   const deadlineAt = Date.now() + 1_000;
   for (let attempt = 0; attempt < 20 && Date.now() < deadlineAt; attempt += 1) {
     await Bun.sleep(50);
-    const read = await readPrompt(paneId, codexHome, openCodeStateDir).catch(() => undefined);
+    const read = await readPrompt(paneId, codexHome, openCodeStateDir, undefined, undefined, still).catch(() => undefined);
     if (read === undefined || read.stale) continue;
     if (!still(read.prompt)) return;
   }
@@ -1721,35 +1813,56 @@ export function waitingKindOf(prompt: InteractivePrompt): "permission" | "questi
 }
 
 /**
- * Whether the agent on a pane's screen waits for its user (server/card-waits.ts): the kind of the card a reader
- * returns for it now, null when no such card shows, undefined when the read says nothing (it raced a change, or
- * failed). OpenCode's form kept from a lookup that no longer answers is such a read: the card stays for its user,
- * but whether it is still asked is not known. Read with the caller's own OpenCode and omp state, so it starts and
- * ends no asking.
+ * Whether the agent on a pane's screen waits for its user (server/card-waits.ts): the kind, content id, and per-asking
+ * identity of the card a reader returns for it now, null when no such card shows, undefined when the read says nothing
+ * (it raced a change or an answer to another card, or failed). OpenCode's form kept from a lookup that no longer
+ * answers is such a read: the card stays for its user, but whether it is still asked is not known. Read with the
+ * caller's own OpenCode and omp state so it never overwrites the route's drafts, while sharing per-asking identity with
+ * `askings` (never clearing an active page asking on a null or non-waiting read).
  */
-export async function waitingCard(pane: HerdrPane, panes: HerdrPane[], options: { codexHome?: string; openCodeStateDir?: string; openCodeState: OpenCodePromptState; ompLookups: OmpLookups }): Promise<{ kind: "permission" | "question" | null; id: string } | null | undefined> {
+export async function waitingCard(pane: HerdrPane, panes: HerdrPane[], options: { codexHome?: string; openCodeStateDir?: string; openCodeState: OpenCodePromptState; ompLookups: OmpLookups }): Promise<{ kind: "permission" | "question" | null; id: string; asking?: string } | null | undefined> {
   const card = crossPcCards.shown(pane.pane_id);
-  if (card) return { kind: "permission", id: card.id };
+  if (card) return { kind: "permission", id: card.id, asking: card.id };
   const cmd = cmdPending(approvalHub, pane.pane_id);
-  if (cmd) return { kind: cmd.question ? "question" : "permission", id: cmd.id };
+  if (cmd) return { kind: cmd.question ? "question" : "permission", id: cmd.id, asking: cmd.id };
   const agent = pane.agent;
   if (!agent || agent === "pi") return undefined;
+  const turns = answerTurns.get(pane.pane_id) ?? 0;
+  const prior = askings.get(pane.pane_id);
+  const before = prior === undefined ? undefined : { asking: prior, content: prior.content, call: prior.call, gjcCall: prior.gjcCall };
   const known = await readKnownPrompt(pane.pane_id, pane, agent, options.codexHome, panes, options.openCodeStateDir, options.openCodeState, undefined, false, false, options.ompLookups).catch(() => undefined);
   if (known === undefined || known.stale || known.inputUnverified) return undefined;
-  if (!known.prompt) return null;
-  if (parsedByPublicPrompt.get(known.prompt)?.openCodeForm?.available === false) return undefined;
+  const clearAnswered = (): void => {
+    const current = askings.get(pane.pane_id);
+    if (current?.answered !== undefined && !answersUnderWay.has(pane.pane_id) && (answerTurns.get(pane.pane_id) ?? 0) === turns) {
+      current.answered = undefined;
+    }
+  };
+  if (!known.prompt) {
+    clearAnswered();
+    return null;
+  }
+  const parsed = parsedByPublicPrompt.get(known.prompt);
+  if (parsed?.openCodeForm?.available === false) return undefined;
   const kind = waitingKindOf(known.prompt);
   const id = contentId(known.prompt);
-  return kind === undefined || id === undefined ? null : { kind, id };
+  if (kind === undefined || id === undefined || parsed === undefined) {
+    clearAnswered();
+    return null;
+  }
+  const asking = waitingAskingId(pane.pane_id, known.prompt, parsed, turns, before);
+  if (asking === undefined) return undefined;
+  return { kind, id, asking };
 }
 
-type AnsweringListener = (paneId: string) => (delivered: boolean) => void;
+type AnsweringListener = (paneId: string) => (delivered: boolean, asking?: string) => void;
 const answeringListeners = new Set<AnsweringListener>();
 /**
  * Told the pane as an answer from a card's button begins (POST /api/pane/prompt/answer), before anything is read or
  * typed for it. What the listener gives back is told once that answer ended, whether it was delivered to a card the agent
- * waits on (`waitingKindOf`): never true for a picker the user opened or a fallback card. By then its form has settled
- * and the pane may show its next card, so what the answer was for is the listener's to note as it begins.
+ * waits on (`waitingKindOf`) and, when delivered, the per-asking identity that matched: never true for a picker the user
+ * opened or a fallback card. By then its form has settled and the pane may show its next card, so what the answer was
+ * for is the listener's to note as it begins.
  */
 export function onPromptAnswering(listener: AnsweringListener): () => void {
   answeringListeners.add(listener);
@@ -1856,13 +1969,13 @@ export async function confirmClaudeModelSwitch(
 async function answerPrompt(request: Pick<Request, "signal">, body: PromptAnswer, options: PromptRequestOptions): Promise<Response> {
   let answerLog: { paneId: string; matched: boolean; record?: RecordOutcome } | null = null;
   /** the answering listeners told of this answer, to be told its end */
-  const answering: ((delivered: boolean) => void)[] = [];
-  /** keys for this answer went to the pane: also where something after them failed */
-  let delivered = false;
+  const answering: ((delivered: boolean, asking?: string) => void)[] = [];
+  /** how the answer went to the agent once it was delivered, null before: also where something after it failed */
+  let delivered: AnswerWay | null = null;
   /** the card it matched is one the agent waits on */
   let waitedOn = false;
-  /** how the answer went to the agent, once delivered */
-  let way: AnswerWay = "screen";
+  /** per-asking identity of the waiting card that matched, carried to `CardWaits` once delivered */
+  let answeredAsking: string | undefined;
   let answerEnded: ((way: AnswerWay | null) => void) | undefined;
   /** tells the answer's end once */
   const endAnswer = (ended: AnswerWay | null): void => { const told = answerEnded; answerEnded = undefined; told?.(ended); };
@@ -1917,6 +2030,14 @@ async function answerPrompt(request: Pick<Request, "signal">, body: PromptAnswer
       waitedOn = waitingKindOf(prompt) !== undefined;
 
       const parsedPrompt = parsedByPublicPrompt.get(prompt);
+      const matchedEntry = askingByPublicPrompt.get(prompt);
+      answeredAsking = waitedOn ? promptAskingId(prompt, parsedPrompt) : undefined;
+      /** the answer went to the agent with no key: a command the chat sent that opened this card has that as its evidence */
+      const deliveredNatively = (): void => {
+        delivered = "native";
+        const sent = chatSent.get(body.pane_id)?.commands.at(-1);
+        if (sent?.dialogId === prompt.id) noteCommandEvidence(body.pane_id, sent.id, { kind: "native", at: Date.now() });
+      };
       // before each key: the look the key needs (beforeKey), then, for an omp card read under an open ask call, that
       // call is still the pane's one open call: omp asking again since the last read takes none of this card's keys
       const ompCall = agent === "omp" ? parsedPrompt?.ompCall : undefined;
@@ -1999,9 +2120,8 @@ async function answerPrompt(request: Pick<Request, "signal">, body: PromptAnswer
       const questionAnswer = heldQuestion !== undefined && showsHeldQuestion(prompt, heldQuestion) ? heldQuestionAnswer(prompt, body) : null;
       if (questionAnswer !== null) {
         if (request.signal.aborted || !options.approvals!.answerQuestion(body.pane_id, approvalDialog(prompt)!, heldId!, questionAnswer)) return promptChanged();
-        delivered = true;
-        way = "native";
-        askingEnded(body.pane_id);
+        delivered = "native";
+        askingAnswered(body.pane_id, matchedEntry, parsedPrompt);
         form.still = sameContent(contentId(prompt));
         return jsonResponse({ ok: true });
       }
@@ -2022,12 +2142,8 @@ async function answerPrompt(request: Pick<Request, "signal">, body: PromptAnswer
         if (!config) return jsonResponse({ error: { code: "service_unavailable", message: "OpenCode service is not available. Your answer has not been sent." } }, 502);
         const replied = await replyOpenCodePermission(config, sessionID, requestID, decision, deadline);
         if (replied.ok) {
-          delivered = true;
-          way = "native";
-          const sent = chatSent.get(body.pane_id)?.commands.at(-1);
-          if (sent?.dialogId === prompt.id) noteCommandEvidence(body.pane_id, sent.id, { kind: "native", at: Date.now() });
-          formsAnswered.set(body.pane_id, Date.now());
-          if (formsAnswered.size > 64) formsAnswered.delete(formsAnswered.keys().next().value!);
+          deliveredNatively();
+          formAnswered(body.pane_id);
           if (askings.get(body.pane_id) === asking) askingEnded(body.pane_id);
           // answered: no read listing it from before the reply shows it again
           const entry = openCodeState.entries.get(body.pane_id);
@@ -2155,18 +2271,14 @@ async function answerPrompt(request: Pick<Request, "signal">, body: PromptAnswer
         if (!(await stillBound())) return promptChanged();
         const replyResult = await replyOpenCodeForm(config, openCodeForm.sessionID, openCodeForm.formId, draft.answers, deadline);
         if (replyResult.ok) {
-          delivered = true;
-          way = "native";
-          const sent = chatSent.get(body.pane_id)?.commands.at(-1);
-          if (sent?.dialogId === prompt.id) noteCommandEvidence(body.pane_id, sent.id, { kind: "native", at: Date.now() });
+          deliveredNatively();
           // Only clean up this asking: another form/session may already have replaced it.
           if (openCodeState.entries.get(body.pane_id) === state && state.revision === openCodeForm.revision) {
             state.draft = undefined;
             state.form = null;
             state.listed = null;
             state.revision++;
-            formsAnswered.set(body.pane_id, Date.now());
-            if (formsAnswered.size > 64) formsAnswered.delete(formsAnswered.keys().next().value!);
+            formAnswered(body.pane_id);
             if (askings.get(body.pane_id) === asking) askingEnded(body.pane_id);
           }
           return jsonResponse({ ok: true });
@@ -2184,48 +2296,16 @@ async function answerPrompt(request: Pick<Request, "signal">, body: PromptAnswer
       }
 
       /**
-       * Once a key may have been pressed (its write went out, or its reply never came) the move ends this asking on
-       * whatever exit it takes, so an unchanged drawing reads as a new asking; a failure proven to come before the write
-       * (cancelled, unreachable) does not.
+       * A move to another of a form's questions, under an asking of its own, each key seen before the next. Once a key may
+       * have been pressed (its write went out, or its reply never came) the move ends this asking on whatever exit it
+       * takes, so an unchanged drawing reads as a new asking; a failure proven to come before the write (cancelled,
+       * unreachable) does not.
        */
-      const moveKeys = (active: () => boolean) => {
-        let pressed = false;
-        const left = (): number => Math.max(0, deadlineAt - Date.now());
-        return {
-          pressed: (): boolean => pressed,
-          send: async (key: string, from: (shown: ParsedPrompt) => boolean): Promise<void> => {
-            const inTime = (): boolean => active() && Date.now() < deadlineAt;
-            if (!inTime()) throw new MoveLapsed();
-            const { sending } = await verifyThenSend(deadline, deadlineAt, deadlineAt,
-              (shown) => shown !== null && from(shown) && inTime(),
-              () => ({ sending: paneSendKeys(body.pane_id, [key], undefined, inTime) })).catch((error: unknown) => {
-              throw error instanceof KeyRefused ? new MoveLapsed() : error;
-            });
-            sending.catch(() => undefined);
-            let sent: boolean;
-            try { sent = await Promise.race([sending.then(() => true), Bun.sleep(left()).then(() => false)]); }
-            catch (error) {
-              const before = error instanceof HerdrError && (error.code === "cancelled" || error.code === "connect_failed");
-              if (!before) pressed = true;
-              throw error instanceof HerdrError && error.code === "cancelled" ? new MoveLapsed() : error;
-            }
-            pressed = true;
-            if (!sent) throw new MoveLapsed();
-          },
-          read: async (): Promise<Awaited<ReturnType<typeof readPrompt>> | null> => {
-            if (!active()) return null;
-            const reading = readPrompt(body.pane_id, options.codexHome, options.openCodeStateDir, openCodeState, deadline);
-            reading.catch(() => undefined);
-            const live = await Promise.race([reading, Bun.sleep(left()).then(() => null)]);
-            return live && active() ? live : null;
-          },
-        };
-      };
-
-      if (parsedPrompt?.nativeSteps && (body.step_back === true || body.step_next === true || body.step_index !== undefined)) {
-        const target = nativeStepTarget(parsedPrompt, body);
-        if (typeof target === "string") return badRequest("invalid_answer", target);
-        if (!draftKept(parsedPrompt, body.draft)) return badRequest("invalid_answer", "Submit or clear edits before switching questions.");
+      const moveBetweenQuestions = async (navigate: (move: {
+        active: () => boolean;
+        send: (key: string, from: (shown: ParsedPrompt) => boolean) => Promise<void>;
+        read: () => Promise<Awaited<ReturnType<typeof readPrompt>> | null>;
+      }) => Promise<ParsedPrompt | null>): Promise<Response> => {
         const prior = askings.get(body.pane_id);
         if (!prior || prior.content === null) return promptChanged();
         const asking: Asking = { content: prior.content, n: askingCount += 1, queued: prior.queued };
@@ -2233,18 +2313,37 @@ async function answerPrompt(request: Pick<Request, "signal">, body: PromptAnswer
         const active = (): boolean => !deadline.aborted && askings.get(body.pane_id) === asking && asking.content !== null;
         answersUnderWay.add(body.pane_id);
         answerTurns.set(body.pane_id, (answerTurns.get(body.pane_id) ?? 0) + 1);
-        const keys = moveKeys(active);
+        let pressed = false;
+        const left = (): number => Math.max(0, deadlineAt - Date.now());
+        const send = async (key: string, from: (shown: ParsedPrompt) => boolean): Promise<void> => {
+          const inTime = (): boolean => active() && Date.now() < deadlineAt;
+          if (!inTime()) throw new MoveLapsed();
+          const { sending } = await verifyThenSend(deadline, deadlineAt, deadlineAt,
+            (shown) => shown !== null && from(shown) && inTime(),
+            () => ({ sending: paneSendKeys(body.pane_id, [key], undefined, inTime, undefined, true) })).catch((error: unknown) => {
+            throw error instanceof KeyRefused ? new MoveLapsed() : error;
+          });
+          sending.catch(() => undefined);
+          let sent: boolean;
+          try { sent = await Promise.race([sending.then(() => true), Bun.sleep(left()).then(() => false)]); }
+          catch (error) {
+            const before = error instanceof HerdrError && (error.code === "cancelled" || error.code === "connect_failed");
+            if (!before) pressed = true;
+            throw error instanceof HerdrError && error.code === "cancelled" ? new MoveLapsed() : error;
+          }
+          pressed = true;
+          if (!sent) throw new MoveLapsed();
+        };
+        const read = async (): Promise<Awaited<ReturnType<typeof readPrompt>> | null> => {
+          if (!active()) return null;
+          const reading = readPrompt(body.pane_id, options.codexHome, options.openCodeStateDir, openCodeState, deadline);
+          reading.catch(() => undefined);
+          const live = await Promise.race([reading, Bun.sleep(left()).then(() => null)]);
+          return live && active() ? live : null;
+        };
         let done = false;
         try {
-          const moved = await navigateNativeSteps(parsedPrompt, target, {
-            deadline: deadlineAt, active,
-            send: keys.send,
-            read: async () => {
-              const live = await keys.read();
-              const shown = live && !live.inputUnverified && live.prompt ? parsedByPublicPrompt.get(live.prompt) ?? null : null;
-              return shown?.agent === parsedPrompt.agent ? shown : null;
-            },
-          });
+          const moved = await navigate({ active, send, read });
           if (!moved) return promptChanged();
           done = true;
           if (askings.get(body.pane_id) === asking) asking.content = moved.id;
@@ -2255,20 +2354,30 @@ async function answerPrompt(request: Pick<Request, "signal">, body: PromptAnswer
         } finally {
           answersUnderWay.delete(body.pane_id);
           answerTurns.set(body.pane_id, (answerTurns.get(body.pane_id) ?? 0) + 1);
-          if (!done && keys.pressed()) askingEnded(body.pane_id);
+          if (!done && pressed) askingEnded(body.pane_id);
         }
+      };
+
+      if (parsedPrompt?.nativeSteps && (body.step_back === true || body.step_next === true || body.step_index !== undefined)) {
+        const target = nativeStepTarget(parsedPrompt, body);
+        if (typeof target === "string") return badRequest("invalid_answer", target);
+        if (!draftKept(parsedPrompt, body.draft)) return badRequest("invalid_answer", "Submit or clear edits before switching questions.");
+        return await moveBetweenQuestions(({ active, send, read }) => navigateNativeSteps(parsedPrompt, target, {
+          deadline: deadlineAt, active, send,
+          read: async () => {
+            const live = await read();
+            const shown = live && !live.inputUnverified && live.prompt ? parsedByPublicPrompt.get(live.prompt) ?? null : null;
+            return shown?.agent === parsedPrompt.agent ? shown : null;
+          },
+        }));
       }
 
       if (parsedPrompt?.responder === "pi-ask-user" && parsedPrompt.piAskUser) {
         const { response, answered } = await answerPiAskUser(body.pane_id, parsedPrompt, body, deadline);
         if (response.ok) askingEnded(body.pane_id);
         if (answered) {
-          delivered = true;
-          way = "native";
-          const sent = chatSent.get(body.pane_id)?.commands.at(-1);
-          if (sent?.dialogId === prompt.id) noteCommandEvidence(body.pane_id, sent.id, { kind: "native", at: Date.now() });
-          formsAnswered.set(body.pane_id, Date.now());
-          if (formsAnswered.size > 64) formsAnswered.delete(formsAnswered.keys().next().value!);
+          deliveredNatively();
+          formAnswered(body.pane_id);
         }
         return response;
       }
@@ -2297,39 +2406,16 @@ async function answerPrompt(request: Pick<Request, "signal">, body: PromptAnswer
             return badRequest("invalid_answer", "Submit or clear edits before switching questions.");
           }
         }
-        const prior = askings.get(body.pane_id);
-        if (!prior || prior.content === null) return promptChanged();
-        const asking: Asking = { content: prior.content, n: askingCount += 1, queued: prior.queued };
-        askings.set(body.pane_id, asking);
-        const active = (): boolean => !deadline.aborted && askings.get(body.pane_id) === asking && asking.content !== null;
-        answersUnderWay.add(body.pane_id);
-        answerTurns.set(body.pane_id, (answerTurns.get(body.pane_id) ?? 0) + 1);
-        const keys = moveKeys(active);
-        let done = false;
-        try {
-          const moved = await navigatePiAsk(parsedPrompt, target, {
-            deadline: deadlineAt, active,
-            send: keys.send,
-            read: async () => {
-              const live = await keys.read();
-              if (!live) return null;
-              const ours = claude ? live.agent === "claude"
-                : live.agent === "pi" && (live.status === "blocked" || live.status === "idle" && parsedPrompt.responder.startsWith("pi-questionnaire-"));
-              return !live.inputUnverified && ours && live.prompt ? parsedByPublicPrompt.get(live.prompt) ?? null : null;
-            },
-          }, claude ? (shown) => shown.claudeTabs : undefined);
-          if (!moved) return promptChanged();
-          done = true;
-          if (askings.get(body.pane_id) === asking) asking.content = moved.id;
-          return jsonResponse({ ok: true });
-        } catch (error) {
-          if (error instanceof KeyRefused) return promptChanged();
-          throw error;
-        } finally {
-          answersUnderWay.delete(body.pane_id);
-          answerTurns.set(body.pane_id, (answerTurns.get(body.pane_id) ?? 0) + 1);
-          if (!done && keys.pressed()) askingEnded(body.pane_id);
-        }
+        return await moveBetweenQuestions(({ active, send, read }) => navigatePiAsk(parsedPrompt, target, {
+          deadline: deadlineAt, active, send,
+          read: async () => {
+            const live = await read();
+            if (!live) return null;
+            const ours = claude ? live.agent === "claude"
+              : live.agent === "pi" && (live.status === "blocked" || live.status === "idle" && parsedPrompt.responder.startsWith("pi-questionnaire-"));
+            return !live.inputUnverified && ours && live.prompt ? parsedByPublicPrompt.get(live.prompt) ?? null : null;
+          },
+        }, claude ? (shown) => shown.claudeTabs : undefined));
       }
 
       // Yes or No on a card built on a held hook request is that request's answer, with no key. Any other option goes as
@@ -2339,9 +2425,8 @@ async function answerPrompt(request: Pick<Request, "signal">, body: PromptAnswer
       if (decision !== null && parsedPrompt !== undefined) {
         // the request left since the read: no key either, as the dialog now on the screen may be another command's
         if (!options.approvals!.answer(body.pane_id, approvalDialog(prompt)!, heldId!, decision)) return promptChanged();
-        delivered = true;
-        way = "native";
-        askingEnded(body.pane_id);
+        delivered = "native";
+        askingAnswered(body.pane_id, matchedEntry, parsedPrompt);
         form.still = parsedPrompt.responder === "claude-approval" ? claudeStepStill(parsedPrompt) : sameContent(contentId(prompt));
         return jsonResponse({ ok: true });
       }
@@ -2352,9 +2437,8 @@ async function answerPrompt(request: Pick<Request, "signal">, body: PromptAnswer
       const served = agent === "codex" && parsedPrompt !== undefined ? answerServed(body.pane_id, parsedPrompt, body) : null;
       if (served === "gone") return promptChanged();
       if (served === "sent") {
-        delivered = true;
-        way = "native";
-        askingEnded(body.pane_id);
+        delivered = "native";
+        askingAnswered(body.pane_id, matchedEntry, parsedPrompt);
         form.still = sameContent(contentId(prompt));
         return jsonResponse({ ok: true });
       }
@@ -2372,12 +2456,10 @@ async function answerPrompt(request: Pick<Request, "signal">, body: PromptAnswer
         const omoData = await answerOmoPending(await omoPaneSocket(pane), parsedPrompt, body, () => !deadline.aborted, deadlineAt);
         if (omoData === "gone") return promptChanged();
         if (omoData === "sent") {
-          delivered = true;
-          way = "native";
+          delivered = "native";
           // as the keys' answer marks it, so the widget closing is not read as an unknown screen meanwhile
-          formsAnswered.set(body.pane_id, Date.now());
-          if (formsAnswered.size > 64) formsAnswered.delete(formsAnswered.keys().next().value!);
-          askingEnded(body.pane_id);
+          formAnswered(body.pane_id);
+          askingAnswered(body.pane_id, matchedEntry, parsedPrompt);
           form.still = sameContent(contentId(prompt));
           return jsonResponse({ ok: true });
         }
@@ -2574,8 +2656,9 @@ async function answerPrompt(request: Pick<Request, "signal">, body: PromptAnswer
               return !confirmationRefused;
             } : undefined;
             try {
-              if (step.keys) await paneSendKeys(body.pane_id, step.keys, undefined, guard, confirm);
-              else if (step.text !== undefined) await paneSendText(body.pane_id, step.text, undefined, guard, confirm);
+              // the card's own keys: no draft of the person's for herdr-core to hold their next chat message for (#5518)
+              if (step.keys) await paneSendKeys(body.pane_id, step.keys, undefined, guard, confirm, true);
+              else if (step.text !== undefined) await paneSendText(body.pane_id, step.text, undefined, guard, confirm, true);
             } catch (error) {
               // herdr was never reached, or the write was cancelled, so nothing was pressed: the card is still to be answered
               if (first && error instanceof HerdrError && (error.code === "connect_failed" || error.code === "cancelled")) committed = false;
@@ -2774,8 +2857,7 @@ async function answerPrompt(request: Pick<Request, "signal">, body: PromptAnswer
           }
         }
         answered = true;
-        delivered = true;
-        way = readFromRecord(parsed) ? "record" : "screen";
+        delivered = readFromRecord(parsed) ? "record" : "screen";
         // a card showing its record's command: whether that request closed is looked at after the pane's turn
         if (committed && parsedPrompt?.record !== undefined) form.record = { agent, id: parsedPrompt.record.id };
         const sent = chatSent.get(body.pane_id)?.commands.at(-1);
@@ -2789,7 +2871,10 @@ async function answerPrompt(request: Pick<Request, "signal">, body: PromptAnswer
         answersUnderWay.delete(body.pane_id);
         answerTurns.set(body.pane_id, (answerTurns.get(body.pane_id) ?? 0) + 1);
         if (queueOpened && !answered) await closeOpenQuestion(body.pane_id).catch(() => undefined);
-        if (committed) askingEnded(body.pane_id);
+        if (committed) {
+          if (waitedOn && delivered !== null) askingAnswered(body.pane_id, matchedEntry, parsedPrompt, contentId(target));
+          else askingEnded(body.pane_id);
+        }
         const answeredCard = parsedByPublicPrompt.get(target);
         if (committed && (answeredCard?.responder === "letta-model" || answeredCard?.responder === "letta-effort") && body.option_index !== undefined
           && answeredCard.optionSteps?.[body.option_index]?.at(-1)?.keys?.[0] === KEY.enter) {
@@ -2812,8 +2897,7 @@ async function answerPrompt(request: Pick<Request, "signal">, body: PromptAnswer
       if (responder === "omo-question" || responder === "omo-review" || responder === "omo-typing" || responder === "omo-pending"
         || responder === "pi-ask-question" || responder === "pi-ask-submit"
         || responder === "pi-questionnaire-question" || responder === "pi-questionnaire-submit") {
-        formsAnswered.set(body.pane_id, Date.now());
-        if (formsAnswered.size > 64) formsAnswered.delete(formsAnswered.keys().next().value!);
+        formAnswered(body.pane_id);
       }
       // A model list closes, or opens its next list, a moment after its key: the same wait, so
       // the card's read right after the answer does not get the list just answered once more
@@ -2833,14 +2917,16 @@ async function answerPrompt(request: Pick<Request, "signal">, body: PromptAnswer
     const closing = form.record === undefined ? null : recordSettled(body.pane_id, form.record.agent, form.record.id);
     if (form.still !== undefined) await formMovedOn(body.pane_id, form.still, options.codexHome, options.openCodeStateDir);
     if (closing !== null) log.record = await closing;
-    endAnswer(response.ok && delivered ? way : null);
-    for (const told of answering.splice(0)) told(waitedOn && response.ok && delivered);
+    endAnswer(response.ok ? delivered : null);
+    const answered = waitedOn && response.ok && delivered !== null;
+    for (const told of answering.splice(0)) told(answered, answered ? answeredAsking : undefined);
     await logAnswer(log, response);
     return response;
   } catch (error) {
     // keys that reached the pane are an answer even when something after them failed
-    endAnswer(delivered ? way : null);
-    for (const told of answering.splice(0)) told(waitedOn && delivered);
+    endAnswer(delivered);
+    const answered = waitedOn && delivered !== null;
+    for (const told of answering.splice(0)) told(answered, answered ? answeredAsking : undefined);
     const response = errorResponse(error);
     if (answerLog !== null) await logAnswer(answerLog, response);
     return response;

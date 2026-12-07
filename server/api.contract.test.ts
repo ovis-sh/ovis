@@ -18,7 +18,8 @@ import { SUPPORTED_AGENT_KINDS } from "../shared/supported-agents.ts";
 import { HARNESS_TOOL_DEFAULT } from "../shared/harness-tool.ts";
 import { HerdrUpdater } from "./herdr-update.ts";
 import { PortalService } from "./portal.ts";
-import { noInstalledNotes, noUpdateNotes, unmanagedUpdateStatus, type HerdrUpdateStatus, type InstalledNotes, type UpdateNotes, type UpdateStatus } from "../shared/update.ts";
+import { noInstalledNotes, noUpdateNotes, readInstalledNotes, readUpdateNotes, unmanagedUpdateStatus, type HerdrUpdateStatus, type InstalledNotes, type UpdateNotes, type UpdateStatus } from "../shared/update.ts";
+import { connectUpdater } from "./update-api.ts";
 import { USAGE_PROVIDERS, UsageService } from "./usage.ts";
 import { VoiceService } from "./voice.ts";
 import { Telemetry } from "./telemetry.ts";
@@ -57,7 +58,7 @@ import { SLEEP } from "../scripts/fixtures/sleep.ts";
  * Every server here keeps its push state (VAPID key, subscriptions) in a temp dir: the
  * user's ~/.config/herdr-web-ui holds their real devices, which a test must never page.
  */
-let server: { port: number; stop: () => void };
+let server: ReturnType<typeof createServer>;
 const stateDir = mkdtempSync(join(tmpdir(), "ovis-contract-"));
 
 beforeAll(async () => {
@@ -795,11 +796,21 @@ describe("update API", () => {
     expect((await fetch(`${base()}/api/updates/notes`, { method: "POST", headers: { "x-herdr-update": "1" } })).status).toBe(405);
 
     const notes: UpdateNotes = { revision: "b".repeat(40), releases: [{ version: "9.9.9", date: "2026-10-07", notes: "### Added\n- A thing." }], omitted: 2 };
+    const cut: UpdateNotes = { revision: "b".repeat(40), releases: [{ version: "9.9.9", date: "2026-10-07", notes: "### Added\n- A thing.\n\n…" }], omitted: 0, truncated: true };
+    let deliver!: (message: unknown) => void;
+    const updates = connectUpdater({ send() {}, onMessage(listener) { deliver = listener; } });
     const managedState = mkdtempSync(join(tmpdir(), "herdr-update-notes-"));
-    const managed = createServer({ port: 0, stateDir: managedState,
-      updates: { status: () => ({ ...unmanagedUpdateStatus(), managed: true, available: true }), notes: () => notes, installed: noInstalledNotes, request() {} } });
+    const managed = createServer({ port: 0, stateDir: managedState, updates });
     try {
-      expect(await (await fetch(`http://localhost:${managed.port}/api/updates/notes`)).json()).toEqual(notes);
+      deliver({ type: "update-status", status: { ...unmanagedUpdateStatus(), managed: true, available: true }, notes, installed: noInstalledNotes() });
+      const fetched = await (await fetch(`http://localhost:${managed.port}/api/updates/notes`)).json();
+      expect(fetched).toEqual(notes);
+      expect(readUpdateNotes(fetched)).toEqual(notes);
+
+      deliver({ type: "update-status", status: { ...unmanagedUpdateStatus(), managed: true, available: true }, notes: cut, installed: noInstalledNotes() });
+      const fetchedCut = await (await fetch(`http://localhost:${managed.port}/api/updates/notes`)).json();
+      expect(fetchedCut).toEqual(cut);
+      expect(readUpdateNotes(fetchedCut)).toEqual(cut);
     } finally { managed.stop(); rmSync(managedState, { recursive: true, force: true }); }
   });
 
@@ -830,11 +841,21 @@ describe("update API", () => {
 
     const installed: InstalledNotes = { revision: "c".repeat(40), version: "9.9.9", previous_version: "9.9.8", installed_at: "2026-10-07T00:00:00.000Z",
       releases: [{ version: "9.9.9", date: "2026-10-07", notes: "### Added\n- A thing.", summary: { en: { new: ["A thing."] }, ko: { new: ["기능 하나."] } } }], omitted: 0 };
+    const installedCut: InstalledNotes = { ...installed, releases: [{ version: "9.9.9", date: "2026-10-07", notes: "### Added\n- A thing.\n\n…" }], truncated: true };
+    let deliver!: (message: unknown) => void;
+    const updates = connectUpdater({ send() {}, onMessage(listener) { deliver = listener; } });
     const managedState = mkdtempSync(join(tmpdir(), "herdr-update-installed-"));
-    const managed = createServer({ port: 0, stateDir: managedState,
-      updates: { status: () => ({ ...unmanagedUpdateStatus(), managed: true }), notes: () => ({ revision: null, releases: [], omitted: 0 }), installed: () => installed, request() {} } });
+    const managed = createServer({ port: 0, stateDir: managedState, updates });
     try {
-      expect(await (await fetch(`http://localhost:${managed.port}/api/updates/installed`)).json()).toEqual(installed);
+      deliver({ type: "update-status", status: { ...unmanagedUpdateStatus(), managed: true }, notes: noUpdateNotes(), installed });
+      const fetched = await (await fetch(`http://localhost:${managed.port}/api/updates/installed`)).json();
+      expect(fetched).toEqual(installed);
+      expect(readInstalledNotes(fetched)).toEqual(installed);
+
+      deliver({ type: "update-status", status: { ...unmanagedUpdateStatus(), managed: true }, notes: noUpdateNotes(), installed: installedCut });
+      const fetchedCut = await (await fetch(`http://localhost:${managed.port}/api/updates/installed`)).json();
+      expect(fetchedCut).toEqual(installedCut);
+      expect(readInstalledNotes(fetchedCut)).toEqual(installedCut);
     } finally { managed.stop(); rmSync(managedState, { recursive: true, force: true }); }
   });
 
@@ -1296,6 +1317,98 @@ describe("mutation body validation", () => {
       });
       expect(response.status).toBe(400);
       expect(((await response.json()) as ApiError).error.code).toBe(code);
+    }
+  });
+});
+
+describe("pane input serialization and HerdrError status codes", () => {
+  const post = (path: string, body: unknown) =>
+    fetch(`${base()}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
+  it("serializes POST /api/pane/input and POST /api/pane/keys behind in-flight pane lane work", async () => {
+    const owned = await workspaceCreate({ cwd: tmpdir(), label: "ovis-test-pane-input-serialize" });
+    const paneId = owned.root_pane.pane_id;
+    const holdLane = Promise.withResolvers<void>();
+    const holdInput = Promise.withResolvers<void>();
+    const inputStarted = Promise.withResolvers<void>();
+    const order: string[] = [];
+    const realText = herdrClient.paneSendText;
+    const realKeys = herdrClient.paneSendKeys;
+    const textSpy = spyOn(herdrClient, "paneSendText").mockImplementation(async (...args) => {
+      order.push(`input:start:${args[1]}`);
+      inputStarted.resolve();
+      await holdInput.promise;
+      await realText(...args);
+      order.push(`input:end:${args[1]}`);
+    });
+    const keysSpy = spyOn(herdrClient, "paneSendKeys").mockImplementation(async (...args) => {
+      order.push(`keys:${args[1].join(",")}`);
+      return realKeys(...args);
+    });
+    const realSerialize = server.context.services.core.serialize;
+    let queuedCount = 0;
+    let onQueued = () => {};
+    const waitQueued = (target: number) => new Promise<void>((resolve) => {
+      const check = () => { if (queuedCount >= target) resolve(); else onQueued = check; };
+      check();
+    });
+    const serializeSpy = spyOn(server.context.services.core, "serialize").mockImplementation((id, task) => {
+      if (id === paneId) { queuedCount++; onQueued(); }
+      return realSerialize(id, task);
+    });
+    try {
+      const held = server.context.services.core.serialize(paneId, async () => {
+        order.push("lane:start");
+        await holdLane.promise;
+        order.push("lane:end");
+      });
+
+      const inputReq = post("/api/pane/input", { pane_id: paneId, text: "echo OVIS_SERIALIZED_3947" });
+      await Promise.race([waitQueued(2), inputReq]);
+      expect(queuedCount).toBe(2);
+      expect(order).toEqual(["lane:start"]);
+
+      holdLane.resolve();
+      await inputStarted.promise;
+      const keysReq = post("/api/pane/keys", { pane_id: paneId, keys: ["Enter"] });
+      await Promise.race([waitQueued(3), keysReq]);
+      expect(queuedCount).toBe(3);
+      expect(order).toEqual(["lane:start", "lane:end", "input:start:echo OVIS_SERIALIZED_3947"]);
+
+      holdInput.resolve();
+      const [inputRes, keysRes] = await Promise.all([inputReq, keysReq, held]);
+      expect([inputRes.status, keysRes.status]).toEqual([200, 200]);
+      expect(order).toEqual(["lane:start", "lane:end", "input:start:echo OVIS_SERIALIZED_3947", "input:end:echo OVIS_SERIALIZED_3947", "keys:Enter"]);
+    } finally {
+      holdLane.resolve();
+      holdInput.resolve();
+      serializeSpy.mockRestore();
+      textSpy.mockRestore();
+      keysSpy.mockRestore();
+      await workspaceClose(owned.workspace.workspace_id);
+    }
+  });
+
+  it("maps HerdrError codes from HTTP pane routes to accurate HTTP statuses", async () => {
+    const missing = await post("/api/pane/input", { pane_id: "no-such-pane-3947", text: "hi" });
+    expect(missing.status).toBe(404);
+    expect(((await missing.json()) as ApiError).error.code).toBe("pane_not_found");
+
+    for (const [code, expectedStatus] of [
+      ["invalid_params", 400],
+      ["agent_blocked", 409],
+      ["cancelled", 409],
+      ["closed", 502],
+      ["socket_error", 502],
+      ["server_unavailable", 503],
+    ] as const) {
+      const spy = spyOn(herdrClient, "paneSendKeys").mockRejectedValueOnce(new HerdrError(code, `fixture ${code}`));
+      try {
+        const res = await post("/api/pane/keys", { pane_id: "w1:p1", keys: ["Enter"] });
+        expect([code, res.status, ((await res.json()) as ApiError).error.code]).toEqual([code, expectedStatus, code]);
+      } finally {
+        spy.mockRestore();
+      }
     }
   });
 });
@@ -4356,10 +4469,25 @@ describe("pairing and identity", () => {
     expect((await fetch(`${base()}/api/session`, { headers: proxied() })).status).toBe(401);
     expect(await auth()).toMatchObject({ authenticated: true, via: "local" });
     expect(await auth(proxied(OWNER))).toMatchObject({ authenticated: true, via: "tailscale" });
-    const list = (await (await fetch(`${base()}/api/devices`, { headers: { ...proxied(), cookie } })).json()) as { devices: Array<{ id: string; label: string; current: boolean }> };
-    expect(list.devices.map((d) => [d.label, d.current])).toEqual([["Test phone", true]]);
+    const list = (await (await fetch(`${base()}/api/devices`, { headers: { ...proxied(), cookie } })).json()) as { devices: Array<{ id: string; label: string; current: boolean; kind?: string }> };
+    expect(list.devices.map((d) => [d.label, d.current, d.kind])).toEqual([["Test phone", true, "phone"]]);
     deviceId = list.devices[0]!.id;
     expect(readFileSync(join(openState, "devices.json"), "utf8")).not.toContain(cookie.split("=")[1]);
+
+    // A second computer paired with a desktop User-Agent is recorded as kind: "computer" and keeps it across rename.
+    const { code: pcCode } = (await (await fetch(`${base()}/api/devices/pair/start`, { method: "POST", headers: guard })).json()) as { code: string };
+    const pcPair = await fetch(`${base()}/api/devices/pair`, {
+      method: "POST",
+      headers: { ...guard, ...proxied(), "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0" },
+      body: JSON.stringify({ code: pcCode, label: "Chrome on Windows" }),
+    });
+    expect(pcPair.status).toBe(204);
+    const pcList = (await (await fetch(`${base()}/api/devices`, { headers: { ...proxied(), cookie } })).json()) as { devices: Array<{ id: string; label: string; kind?: string }> };
+    const pcRow = pcList.devices.find((d) => d.label === "Chrome on Windows");
+    expect(pcRow?.kind).toBe("computer");
+    const renamedPc = (await (await fetch(`${base()}/api/devices/${pcRow!.id}`, { method: "PATCH", headers: guard, body: JSON.stringify({ label: "Desk" }) })).json()) as { label: string; kind?: string };
+    expect(renamedPc).toMatchObject({ label: "Desk", kind: "computer" });
+    expect((await fetch(`${base()}/api/devices/${pcRow!.id}`, { method: "DELETE", headers: guard })).status).toBe(204);
   });
 
   it("renames and revokes a device; signing out drops its cookie", async () => {
@@ -4851,7 +4979,7 @@ describe("repository diff of a pane's folder", () => {
     const created = await workspaceCreate({ cwd: join(root, "sub"), label: "ovis-test-repo-diff" });
     workspaceId = created.workspace.workspace_id;
     const pane = `pane_id=${encodeURIComponent(created.root_pane.pane_id)}`;
-    const expected: RepoDiffFileList["files"] = [{ path: "a.txt", old_path: null, status: "modified", additions: 1, deletions: 1, binary: false }];
+    const expected: RepoDiffFileList["files"] = [{ path: "a.txt", old_path: null, status: "modified", additions: 1, deletions: 1, binary: false, revision: expect.any(String) }];
     for (const url of [
       `${base()}/api/workspace/diff/files?${pane}`,
       `${base()}/api/machines/local/workspace/diff/files?${pane}`,

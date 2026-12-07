@@ -74,6 +74,12 @@ export interface Machine {
   enabled: boolean;
   state: MachineState;
   error: string | null;
+  /**
+   * While the server waits to try this PC again on its own (`reconnecting`), how long until it does, as of when the
+   * roster was read: a time left, not a time, since a device's clock need not match the server's. Absent while it is
+   * trying, once it is connected, for a PC it does not retry, and from an older server.
+   */
+  retry_in_ms?: number;
   /** Attention needed; windows_login retries, windows_start_failed waits for a startup decision. */
   action_required?: MachineAction | null;
   /** herdr daemons found on the PC before this bridge was started */
@@ -310,8 +316,8 @@ export const HC_OTHER_WORKSPACE_ID = "hc-other";
 export type RuntimeName = "herdr" | "herdr-core" | "alt-runtime";
 /** where this server's runtime came from: OVIS_RUNTIME, the choice saved from Settings, or what the PC has */
 export type RuntimeSource = "env" | "saved" | "detected";
-/** why Settings cannot switch the runtime: OVIS_RUNTIME decides, the server was not started by Ovis's launcher, or herdr-core is not served on this OS */
-export type RuntimeLock = "env" | "unmanaged" | "platform";
+/** why Settings cannot switch the runtime: the desktop app always serves its own herdr-core, OVIS_RUNTIME decides, the server was not started by Ovis's launcher, or herdr-core is not served on this OS */
+export type RuntimeLock = "desktop" | "env" | "unmanaged" | "platform";
 /**
  * Which runtime this server serves and what Settings may switch it to (GET /api/health, a driving
  * owner only). `switch_to`: the other runtime when this PC has it and nothing locks the choice.

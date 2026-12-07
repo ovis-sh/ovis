@@ -30,7 +30,7 @@ for (const [protocol, encoding, bytes] of cases) {
     const bin: string[] = [];
     e.term.onBinary((text) => bin.push(text));
     const user: string[] = [];
-    e.term.onUserInput(() => user.push("user"));
+    e.term.onUserInput((mouse) => user.push(mouse ? "mouse" : "typed"));
     const point = { clientX: 22, clientY: 57, ctrlKey: true };
     dispatch(element, "mousedown", { ...point, buttons: 1 });
     dispatch(e.page, "mousemove", { ...point, buttons: 1 });
@@ -40,15 +40,26 @@ for (const [protocol, encoding, bytes] of cases) {
     dispatch(element, "wheel", { ...point, deltaMode: 1, deltaY: 1 });
     expect(bin).toEqual(encoding === "default" ? [...bytes] : []);
     expect(e.sent).toEqual(encoding === "default" ? [] : [...bytes]);
-    expect(user).toHaveLength(e.sent.length);
+    // a report is the person's input, but no typing: it must not end a redraw's hold (GhosttyTerminal.noteTyping)
+    expect(user).toEqual(Array(bin.length + e.sent.length).fill("mouse"));
     expect(element.classList.contains("enable-mouse-events")).toBe(protocol !== "none");
   });
 }
 
-function disposableFixture() {
-  const e = fixture({ cell: { width: 10, height: 16 } });
+function disposableFixture(pixelCell?: { width: number; height: number }) {
+  const e = fixture({ cell: { width: 10, height: 16 }, ...(pixelCell ? { pixelCell } : {}) });
   return { ...e, [Symbol.dispose]: () => e.term.dispose() };
 }
+
+test("pixel reports use the pixels the program was told a cell has, not CSS pixels", () => {
+  // a 3x screen: the size reports say 30x48 pixels for a cell drawn 10x16 CSS pixels
+  using e = disposableFixture({ width: 30, height: 48 });
+  e.modes.mouseProtocol = "vt200";
+  e.modes.mouseEncoding = "sgrPixels";
+  dispatch(e.host.element, "mousedown", { clientX: 22, clientY: 57, buttons: 1 });
+  dispatch(e.page, "mouseup", { clientX: 22, clientY: 57 });
+  expect(e.sent).toEqual(["\x1b[<0;66;171M", "\x1b[<0;66;171m"]);
+});
 
 test("no-scrollback wheel accumulates pixels without the trackpad discount or Ctrl multiplier", () => {
   using e = disposableFixture();
@@ -100,4 +111,24 @@ test("read-only blocks both binary and SGR reports", () => {
   e.modes.mouseEncoding = "sgr";
   dispatch(element, "mousedown", { clientX: 22, clientY: 57, buttons: 1 });
   expect([binary, e.sent]).toEqual([[], []]);
+});
+
+test("mouse reports (SGR and X10 binary) do not trigger scrollOnUserInput", () => {
+  let scrolls = 0;
+  const e = fixture({ cell: { width: 10, height: 16 }, scrollOnUserInput: () => { scrolls++; } });
+  try {
+    const { element } = e.host;
+    e.modes.mouseProtocol = "vt200";
+    e.modes.mouseEncoding = "sgr";
+    dispatch(element, "mousedown", { clientX: 22, clientY: 57, buttons: 1 });
+    dispatch(e.page, "mouseup", { clientX: 22, clientY: 57 });
+    dispatch(element, "wheel", { clientX: 22, clientY: 57, deltaMode: 1, deltaY: -1 });
+    e.modes.mouseEncoding = "default";
+    dispatch(element, "mousedown", { clientX: 22, clientY: 57, buttons: 1 });
+    dispatch(e.page, "mouseup", { clientX: 22, clientY: 57 });
+    expect(scrolls).toBe(0);
+    // Confirm the hook is wired: genuine typed input still triggers scrollOnUserInput.
+    e.term.input("a");
+    expect(scrolls).toBe(1);
+  } finally { e.term.dispose(); }
 });

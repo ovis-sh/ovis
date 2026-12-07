@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { X } from "lucide-react";
-import { flickVelocity, onDroplet, type PressSample, type QueuedDroplet } from "../lib/droplet.ts";
+import { flickVelocity, onDismissBlockedDroplet, onDroplet, type PressSample, type QueuedDroplet } from "../lib/droplet.ts";
 import { useT } from "../lib/i18n.ts";
 import { useSettings } from "../lib/settings.ts";
 import { STATUS_WORD } from "../lib/status.ts";
@@ -44,7 +44,10 @@ export function Droplet({ onOpen }: { onOpen: (machineId: string, paneId: string
     const header = document.querySelector<HTMLElement>(".app-header");
     const measure = () => {
       const safeTop = Number.parseFloat(getComputedStyle(probe.current!).paddingTop) || 0;
-      setTop(Math.max(safeTop, header?.getBoundingClientRect().bottom ?? 0) + 12);
+      // the foldable iPhone's cover display stands the header up as a side column the screen's height
+      // (styles.css, data-fold-cover): the bar above the content there is the tab row the menu heads
+      const bar = document.documentElement.dataset.foldCover === undefined ? header : document.getElementById("drawer-toggle");
+      setTop(Math.max(safeTop, bar?.getBoundingClientRect().bottom ?? 0) + 12);
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -83,6 +86,7 @@ export function Droplet({ onOpen }: { onOpen: (machineId: string, paneId: string
       const next = pending.current;
       pending.current = null;
       setDrag(0);
+      currentRef.current = next;
       setCurrent(next);
       setPhase("in");
       phaseRef.current = "in";
@@ -96,6 +100,7 @@ export function Droplet({ onOpen }: { onOpen: (machineId: string, paneId: string
 
   useEffect(() => onDroplet((notice) => {
     if (!currentRef.current) {
+      currentRef.current = notice;
       setCurrent(notice);
       setPhase("in");
       phaseRef.current = "in";
@@ -103,6 +108,13 @@ export function Droplet({ onOpen }: { onOpen: (machineId: string, paneId: string
     }
     pending.current = notice;
     leave();
+  }), [leave]);
+
+  useEffect(() => onDismissBlockedDroplet((machineId, paneId) => {
+    const matches = (notice: QueuedDroplet | null) =>
+      notice?.kind === "blocked" && notice.machineId === machineId && notice.paneId === paneId;
+    if (matches(pending.current)) pending.current = null;
+    if (matches(currentRef.current)) leave();
   }), [leave]);
 
   useEffect(() => {

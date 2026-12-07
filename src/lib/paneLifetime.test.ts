@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import type { Machine } from "../../shared/machines.ts";
 import type { HerdrPane, SessionSnapshot } from "../../shared/protocol.ts";
 import { ComposerDraftStore } from "./composerDraft.ts";
-import { DRAFT_TTL_MS } from "./draft.ts";
+import { DRAFT_TTL_MS, HELD_RECORD_VERSION } from "./draft.ts";
 import { PaneLifetimes, UNSENT_UNDO_WINDOW_MS, type UndoTimers } from "./paneLifetime.ts";
 import { PendingMessageStore } from "./pendingMessages.ts";
 import { messageWithComments } from "./replyComments.ts";
@@ -121,7 +121,7 @@ describe("pane state per herdr lifetime", () => {
     first.observe([pc("local", "herdr-a")], title);
     first.paneStorage.setItem(DRAFT, "for the old pane");
     first.paneStorage.setItem("ovis:view:w1:p1", "chat");
-    first.paneStorage.setItem("ovis:terminal-draft:w1:p1", JSON.stringify({ text: "echo ", at: 1_000 }));
+    first.paneStorage.setItem("ovis:terminal-draft:w1:p1", JSON.stringify({ text: "echo ", at: 1_000, v: HELD_RECORD_VERSION }));
     first.paneStorage.setItem(`ovis:composer-sending:${DRAFT}`, JSON.stringify({ sent: "x", at: 1_000 }));
     storage.setItem("ovis:terminal-line:remote:pc2:w1%3Ap1", "another PC's line");
     const reloaded = page(storage);
@@ -185,7 +185,7 @@ describe("pane state per herdr lifetime", () => {
     leaving.observe([pc("local", undefined), pc("pc2", undefined)], title);
     leaving.paneStorage.setItem(DRAFT, "typed under an older bridge");
     leaving.paneStorage.setItem("ovis:terminal-line:w1:p1", "git status");
-    leaving.paneStorage.setItem(HELD, JSON.stringify({ text: "echo ", at: 1_000 }));
+    leaving.paneStorage.setItem(HELD, JSON.stringify({ text: "echo ", at: 1_000, v: HELD_RECORD_VERSION }));
     leaving.carry();
     expect(storage.getItem(DRAFT)).toBeNull();
 
@@ -303,7 +303,7 @@ describe("pane state per herdr lifetime", () => {
     const pending = new PendingMessageStore(() => lifetimes.paneStorage, lifetimes);
     lifetimes.onRetire((machineId) => pending.forget(machineId));
     lifetimes.observe([pc("local", "herdr-a")], title);
-    const kept = lifetimes.keep("local", "w1:p1", "pending", "yes");
+    const kept = lifetimes.keep("local", "w1:p1", "pending", "yes", false, false, "one");
     storage.refuse = "ovis:pending:";
     pending.accept("w1:p1", { id: "one", request_id: 1, text: "yes", state: "held", created_at: "2026-11-28T00:00:00Z" }, null);
     pending.accept("w1:p1", { id: "two", request_id: 2, text: "yes", state: "held", created_at: "2026-11-28T00:00:01Z" }, null);
@@ -314,13 +314,118 @@ describe("pane state per herdr lifetime", () => {
     expect(lifetimes.unsent().map(({ id }) => id)).toContain(kept!);
   });
 
+  it("keeps identical held messages from separate herdr lifetimes distinct on a reused pane ID (#4144)", () => {
+    const storage = new MemoryStorage();
+    const lifetimes = page(storage);
+    const pending = new PendingMessageStore(() => lifetimes.paneStorage, lifetimes);
+    lifetimes.onRetire((machineId) => pending.forget(machineId));
+    lifetimes.observe([pc("local", "herdr-a")], title);
+    pending.accept("w1:p1", { id: "msg-1", request_id: 1, text: "yes", state: "held", created_at: "2026-12-01T00:00:00Z" }, null);
+    lifetimes.observe([pc("local", "herdr-b")], title);
+    expect(lifetimes.unsent().map(({ kind, text }) => `${kind}:${text}`)).toEqual(["pending:yes"]);
+    const [first] = lifetimes.unsent();
+
+    pending.accept("w1:p1", { id: "msg-2", request_id: 2, text: "yes", state: "held", created_at: "2026-12-01T00:01:00Z" }, null);
+    lifetimes.observe([pc("local", "herdr-c")], title);
+    expect(lifetimes.unsent().map(({ kind, text }) => `${kind}:${text}`)).toEqual(["pending:yes", "pending:yes"]);
+    expect(lifetimes.unsent().map(({ id }) => id)).toContain(first!.id);
+    expect(lifetimes.unsent().map(({ message_id }) => message_id).sort()).toEqual(["msg-1", "msg-2"]);
+  });
+
+  it("keeps identical queued messages in ovis:queue from separate herdr lifetimes distinct on a reused pane ID (#4144)", () => {
+    const storage = new MemoryStorage();
+    const lifetimes = page(storage);
+    lifetimes.observe([pc("local", "herdr-a")], title);
+    lifetimes.paneStorage.setItem("ovis:queue:w1:p1", JSON.stringify({ version: 1, messages: [{ id: "q-1", text: "yes" }] }));
+    lifetimes.observe([pc("local", "herdr-b")], title);
+    lifetimes.paneStorage.setItem("ovis:queue:w1:p1", JSON.stringify({ version: 1, messages: [{ id: "q-2", text: "yes" }] }));
+    lifetimes.observe([pc("local", "herdr-c")], title);
+    expect(lifetimes.unsent().map(({ kind, text }) => `${kind}:${text}`)).toEqual(["pending:yes", "pending:yes"]);
+    expect(lifetimes.unsent().map(({ message_id }) => message_id).sort()).toEqual(["q-1", "q-2"]);
+  });
+
+  it("keeps identical held messages from separate herdr lifetimes distinct when storage refuses pending writes (#4144)", () => {
+    const storage = new MemoryStorage();
+    const lifetimes = page(storage);
+    const pending = new PendingMessageStore(() => lifetimes.paneStorage, lifetimes);
+    lifetimes.onRetire((machineId) => pending.forget(machineId));
+    lifetimes.observe([pc("local", "herdr-a")], title);
+    storage.refuse = "ovis:pending:";
+    pending.accept("w1:p1", { id: "msg-1", request_id: 1, text: "yes", state: "held", created_at: "2026-12-01T00:00:00Z" }, null);
+    lifetimes.observe([pc("local", "herdr-b")], title);
+    expect(lifetimes.unsent()).toHaveLength(1);
+
+    pending.accept("w1:p1", { id: "msg-2", request_id: 2, text: "yes", state: "held", created_at: "2026-12-01T00:01:00Z" }, null);
+    lifetimes.observe([pc("local", "herdr-c")], title);
+    expect(lifetimes.unsent().map(({ kind, text }) => `${kind}:${text}`)).toEqual(["pending:yes", "pending:yes"]);
+    expect(lifetimes.unsent().map(({ message_id }) => message_id).sort()).toEqual(["msg-1", "msg-2"]);
+  });
+
+  it("still deduplicates duplicate recovery deliveries of the same held message ID while keeping distinct lifetimes apart (#4144)", () => {
+    const storage = new MemoryStorage();
+    const firstTab = page(storage);
+    const secondTab = page(storage);
+    const firstPending = new PendingMessageStore(() => firstTab.paneStorage, firstTab);
+    const secondPending = new PendingMessageStore(() => secondTab.paneStorage, secondTab);
+    firstTab.onRetire((machineId) => firstPending.forget(machineId));
+    secondTab.onRetire((machineId) => secondPending.forget(machineId));
+    firstTab.observe([pc("local", "herdr-a")], title);
+    secondTab.observe([pc("local", "herdr-a")], title);
+    const sameRow = { id: "msg-1", request_id: 1, text: "yes", state: "held" as const, created_at: "2026-12-01T00:00:00Z" };
+    firstPending.accept("w1:p1", sameRow, null);
+    // Second tab holds an unsaved copy of the same message ID when herdr is replaced.
+    storage.refuse = "ovis:pending:";
+    secondPending.accept("w1:p1", sameRow, null);
+    storage.refuse = null;
+    firstTab.observe([pc("local", "herdr-b")], title);
+    secondTab.observe([pc("local", "herdr-b")], title);
+    expect(firstTab.unsent().map(({ kind, text, message_id }) => ({ kind, text, message_id }))).toEqual([
+      { kind: "pending", text: "yes", message_id: "msg-1" },
+    ]);
+
+    // A carried unconfirmed copy with the same words keeps its own record and dedupes on carry retirement without touching msg-1.
+    const leaving = page(storage);
+    const leavingPending = new PendingMessageStore(() => leaving.paneStorage, leaving);
+    leaving.observe([pc("local", undefined)], title);
+    leavingPending.keepUnconfirmed("w1:p1", "yes");
+    leaving.carry();
+    const back = page(storage);
+    back.observe([pc("local", undefined)], title);
+    expect(back.unsent().map(({ kind, text }) => `${kind}:${text}`)).toEqual(["pending:yes", "pending:yes"]);
+    expect(back.unsent().some((item) => item.message_id === "msg-1")).toBe(true);
+    expect(back.unsent().some((item) => item.message_id?.startsWith("unconfirmed:"))).toBe(true);
+  });
+
+  it("does not let a pre-existing recovery record without a message ID swallow held messages from later lifetimes, and preserves message_id across discard undo (#4144)", () => {
+    const storage = new MemoryStorage();
+    storage.setItem("ovis:unsent:legacy", JSON.stringify({ machine_id: "local", pane_id: "w1:p1", kind: "pending", text: "yes", at: 1 }));
+    const lifetimes = page(storage);
+    const pending = new PendingMessageStore(() => lifetimes.paneStorage, lifetimes);
+    lifetimes.onRetire((machineId) => pending.forget(machineId));
+    lifetimes.observe([pc("local", "herdr-a")], title);
+    pending.accept("w1:p1", { id: "msg-1", request_id: 1, text: "yes", state: "held", created_at: "2026-12-01T00:00:00Z" }, null);
+    lifetimes.observe([pc("local", "herdr-b")], title);
+    expect(lifetimes.unsent()).toHaveLength(2);
+
+    // Discarding and restoring via undo preserves message_id so a duplicate delivery still deduplicates.
+    const tagged = lifetimes.unsent().find((item) => item.message_id === "msg-1")!;
+    lifetimes.discard(tagged.id);
+    expect(lifetimes.restore(tagged.id)).toBe(true);
+    lifetimes.keepAll("local", "w1:p1", "pending", [
+      { text: "yes", agentOnly: false, messageId: "msg-1" },
+      { text: "yes", agentOnly: false, messageId: "msg-1" },
+    ]);
+    expect(lifetimes.unsent()).toHaveLength(2);
+    expect(lifetimes.unsent().find((item) => item.id === tagged.id)?.message_id).toBe("msg-1");
+  });
+
   it("keeps no held input past its age in the carry, when the page leaves or when the next one takes it", () => {
     const storage = new MemoryStorage();
     const carried = (): string => storage.getItem("ovis:pane-carried:") ?? "";
     const leaving = page(storage);
     leaving.observe([pc("local", undefined), pc("pc2", undefined)], title);
-    leaving.paneStorage.setItem("ovis:terminal-draft:w1:p1", JSON.stringify({ text: "typed a day ago", at: 1_000 - DRAFT_TTL_MS - 1 }));
-    leaving.paneStorage.setItem("ovis:terminal-draft:remote:pc2:w1%3Ap1", JSON.stringify({ text: "typed just now", at: 1_000 }));
+    leaving.paneStorage.setItem("ovis:terminal-draft:w1:p1", JSON.stringify({ text: "typed a day ago", at: 1_000 - DRAFT_TTL_MS - 1, v: HELD_RECORD_VERSION }));
+    leaving.paneStorage.setItem("ovis:terminal-draft:remote:pc2:w1%3Ap1", JSON.stringify({ text: "typed just now", at: 1_000, v: HELD_RECORD_VERSION }));
     leaving.carry();
     expect(carried()).not.toContain("typed a day ago");
     expect(carried()).toContain("typed just now");
@@ -487,7 +592,7 @@ describe("pane state per herdr lifetime", () => {
     expect(stale.unsent().map(({ text }) => text)).toEqual(["for herdr-b's pane"]);
   });
 
-  it("sends text an earlier release stored, for a herdr nothing proves, to recovery, and keeps its lenses", () => {
+  it("sends text an earlier release stored, for a herdr nothing proves, to recovery, but not its unstamped held input, and keeps its lenses", () => {
     const storage = new MemoryStorage();
     storage.setItem(DRAFT, "typed before this release");
     storage.setItem("ovis:view:w1:p1", "chat");
@@ -499,13 +604,14 @@ describe("pane state per herdr lifetime", () => {
     expect(storage.getItem(`ovis:composer-sending:${DRAFT}`)).toBeNull();
     expect(lifetimes.paneStorage.getItem("ovis:view:w1:p1")).toBe("chat");
     expect(storage.getItem("ovis:pane-lifetime:local")).toBe("herdr-a");
-    expect(lifetimes.unsent().map(({ kind, text }) => `${kind}:${text}`).sort()).toEqual(["held:echo ", "message:typed before this release"]);
+    // held input an earlier release stored may be a password typed at a masked prompt: it is not kept for recovery
+    expect(lifetimes.unsent().map(({ kind, text }) => `${kind}:${text}`).sort()).toEqual(["message:typed before this release"]);
     const reloaded = page(storage);
     reloaded.observe([pc("local", "herdr-a")], title);
     reloaded.paneStorage.setItem(DRAFT, "typed after");
     page(storage).observe([pc("local", "herdr-a")], title);
     expect(storage.getItem(DRAFT)).toBe("typed after");
-    expect(reloaded.unsent()).toHaveLength(2);
+    expect(reloaded.unsent()).toHaveLength(1);
   });
 
   it("gives the panes of a snapshot naming no herdr none of the stored state, gives the proven state back once that herdr is named again, and leaves what was typed meanwhile to recovery", () => {

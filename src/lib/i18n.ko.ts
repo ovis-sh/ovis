@@ -162,12 +162,9 @@ const BASE: Record<string, string> = {
   "Previous workspace": "이전 워크스페이스",
   "Next workspace": "다음 워크스페이스",
 
-  "READY": "준비됨",
-  "RUN": "작업 중",
-  "INPUT": "응답 필요",
-  "DONE": "완료",
-  "BG": "백그라운드",
-  "FAILED": "오류",
+  "Working": "작업 중",
+  "Background": "백그라운드",
+  "Failed|agent state": "오류",
   "—": "—",
 
   "Opening link…": "링크 여는 중…",
@@ -280,6 +277,7 @@ const BASE: Record<string, string> = {
   "Filter workspaces and agents": "워크스페이스와 에이전트 필터",
   "Connecting…": "연결 중…",
   "Connected": "연결됨",
+  "Connected to this PC now": "지금 이 PC에 연결됨",
   "Add a connection": "연결 추가",
   "Answers": "응답함",
   "Same Wi-Fi, direct": "같은 Wi-Fi 바로",
@@ -333,6 +331,7 @@ const BASE: Record<string, string> = {
   "Files": "파일",
   "This image is {size}; download it to view.": "이 이미지는 {size}입니다. 보려면 다운로드하세요.",
   "Download": "내려받기",
+  "Attached files": "첨부한 파일",
   "Saved to Downloads.": "다운로드 폴더에 저장했습니다.",
   "Open {path}": "{path} 열기",
 
@@ -403,6 +402,13 @@ const BASE: Record<string, string> = {
   "The unsent text is still not kept. Copy it or clear it, then reload.": "보내지 않은 글을 아직 보관하지 못했어요. 복사하거나 지운 뒤 새로 고치세요.",
   "Name": "이름",
   "Recent": "최근",
+  "Waiting first": "응답 필요 먼저",
+  "Workspaces": "워크스페이스순",
+  "Activity": "활동순",
+  "Within a state": "같은 상태 안에서",
+  "Longest wait": "오래 기다린 순",
+  "By state": "상태별",
+  "Sort workspaces by name": "워크스페이스 이름순 정렬",
   "Needs you": "응답 필요",
 
   "Copy": "복사",
@@ -643,6 +649,7 @@ const BASE: Record<string, string> = {
   "Machine offline": "머신 오프라인",
   "Could not reach this machine": "이 머신에 연결할 수 없음",
   "The PC is not answering": "PC가 응답하지 않습니다",
+  "Trying again in {n} s": "{n}초 뒤 다시 시도합니다",
   "{name} answered but did not finish connecting in time. It may be busy or restarting. Try again; if it keeps happening, restart Ovis on {name}.": "{name}에서 응답이 왔지만 제때 연결을 마치지 못했습니다. 바쁘거나 다시 시작하는 중일 수 있습니다. 다시 시도하고, 계속 그러면 {name}에서 Ovis를 다시 시작하세요.",
   "Account setup is incomplete.": "계정 설정이 완료되지 않았습니다.",
   "{name} is ready to open on this device.": "이제 이 기기에서 {name}에 연결할 준비가 됐습니다.",
@@ -730,6 +737,14 @@ const BASE: Record<string, string> = {
   "Memory|notes": "메모리",
   "Stopped by you. The agent that called it cannot give it new work.": "직접 멈춤 · 이 에이전트를 부른 에이전트는 새 일을 줄 수 없습니다.",
   "History": "기록",
+  "Paste": "붙여넣기",
+  "Not pasted: the terminal is not ready.": "붙여넣지\u00a0못했습니다: 터미널이\u00a0아직\u00a0준비되지\u00a0않았습니다.",
+  "The clipboard could not be read. Use the keyboard's own paste in the input line.": "클립보드를\u00a0읽지\u00a0못했습니다. 입력창에서\u00a0키보드의\u00a0붙여넣기를\u00a0쓰세요.",
+  "Not pasted: the line or the terminal changed meanwhile. Paste again.": "붙여넣지\u00a0못했습니다: 그\u00a0사이\u00a0입력창이나\u00a0터미널이\u00a0바뀌었습니다. 다시\u00a0붙여넣으세요.",
+  "Nothing to paste: the clipboard is empty.": "붙여넣을\u00a0내용이\u00a0없습니다: 클립보드가\u00a0비어\u00a0있습니다.",
+  "Reopen closed panel": "닫은 패널 다시 열기",
+  "Last seen {when}": "마지막 접속 {when}",
+  "Offline · last seen {when}": "오프라인 · 마지막 접속 {when}",
 };
 
 export const KO_PARTS: Record<string, Record<string, string>> = {

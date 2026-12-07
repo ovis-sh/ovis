@@ -1,7 +1,7 @@
 import { LOCAL_MACHINE, type Machine } from "../../shared/machines.ts";
 import type { HerdrPane } from "../../shared/protocol.ts";
 import { looksLikeKey } from "../../shared/secret-prompt.ts";
-import { restoreDraft } from "./draft.ts";
+import { HELD_RECORD_VERSION, restoreDraft } from "./draft.ts";
 import { serverIdOfPath } from "./shellMode.ts";
 
 /**
@@ -23,7 +23,8 @@ import { serverIdOfPath } from "./shellMode.ts";
  */
 export type UnsentKind = "message" | "line" | "held" | "pending";
 /** `agent_only`: a message box's draft that was for an agent alone (#511), which goes back into a box as one */
-export interface UnsentText { id: string; machine_id: string; pane_id: string; pane_title?: string; kind: UnsentKind; text: string; at: number; agent_only?: true }
+/** `v`: HELD_RECORD_VERSION on held input kept since the masked-prompt fix (lib/draft.ts); a held record without it reads as nothing */
+export interface UnsentText { id: string; machine_id: string; pane_id: string; pane_title?: string; kind: UnsentKind; text: string; at: number; agent_only?: true; message_id?: string; v?: number }
 
 export const CARD_TEXT_PREFIX = "ovis:card-text:";
 export const REPLY_COMMENTS_PREFIX = "ovis:reply-comments:";
@@ -45,7 +46,8 @@ const RETIRED_KEPT = 16;
 export const UNSENT_PREFIX = "ovis:unsent:";
 export const PAGE_LEAVING_EVENT = "ovis-page-leaving";
 /** the pane state a replaced page kept in memory, by key (carry); a relay PC's shares the hosted shell's origin, so it is its own */
-const carriedKey = (): string => `ovis:pane-carried:${typeof location === "undefined" ? "" : serverIdOfPath(location.pathname) ?? ""}`;
+const CARRIED_PREFIX = "ovis:pane-carried:";
+const carriedKey = (): string => `${CARRIED_PREFIX}${typeof location === "undefined" ? "" : serverIdOfPath(location.pathname) ?? ""}`;
 type PaneStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 export function paneStateKey(key: string): { machineId: string; paneId: string; kind: UnsentKind | null } | null {
@@ -72,10 +74,21 @@ function parseUnsent(id: string, raw: string | null): UnsentText | null {
   try {
     const value: unknown = JSON.parse(raw ?? "null");
     if (typeof value !== "object" || value === null) return null;
-    const { machine_id, pane_id, pane_title, kind, text, at, agent_only } = value as Partial<UnsentText>;
+    const { machine_id, pane_id, pane_title, kind, text, at, agent_only, message_id, v } = value as Partial<UnsentText>;
     if (typeof machine_id !== "string" || typeof pane_id !== "string" || typeof text !== "string" || typeof at !== "number"
-      || (kind !== "message" && kind !== "line" && kind !== "held" && kind !== "pending")) return null;
-    return { id, machine_id, pane_id, ...(typeof pane_title === "string" && pane_title ? { pane_title } : {}), kind, text, at, ...(agent_only === true ? { agent_only } : {}) };
+      || (kind !== "message" && kind !== "line" && kind !== "held" && kind !== "pending") || (kind === "held" && v !== HELD_RECORD_VERSION)) return null;
+    return {
+      id,
+      machine_id,
+      pane_id,
+      ...(typeof pane_title === "string" && pane_title ? { pane_title } : {}),
+      kind,
+      text,
+      at,
+      ...(agent_only === true ? { agent_only } : {}),
+      ...(typeof message_id === "string" && message_id ? { message_id } : {}),
+      ...(kind === "held" ? { v } : {}),
+    };
   } catch { return null; }
 }
 
@@ -88,7 +101,7 @@ function storedText(key: string, value: string | null): string | null {
   } catch { return null; }
 }
 
-interface Unsent { text: string; agentOnly: boolean }
+interface Unsent { text: string; agentOnly: boolean; messageId?: string }
 
 /**
  * The text a stored pane-state value holds: held input keeps only its printable text, a message list each
@@ -106,7 +119,12 @@ function texts(kind: UnsentKind, value: string | null, now: number, marked = fal
     const dismissed = new Set(Array.isArray(listed) ? listed as unknown[] : []);
     return messages.flatMap((message) => typeof message === "object" && message !== null && "text" in message && typeof message.text === "string"
       && !("id" in message && dismissed.has(message.id))
-      ? [{ text: message.text, agentOnly: "agent_only" in message && message.agent_only === true }] : []);
+      ? [{
+          text: message.text,
+          agentOnly: "agent_only" in message && message.agent_only === true,
+          ...("id" in message && typeof message.id === "string" && message.id ? { messageId: message.id } : {}),
+        }]
+      : []);
   } catch { return [{ text: value ?? "", agentOnly: false }]; }
 }
 
@@ -356,10 +374,10 @@ export class PaneLifetimes {
    * `own`: a record of its own, never one already kept for the same words, so whoever discards it
    * takes no other tab's or earlier page's copy with it.
    */
-  keep(machineId: string, paneId: string, kind: UnsentKind, text: string, own = false, agentOnly = false): string | null {
+  keep(machineId: string, paneId: string, kind: UnsentKind, text: string, own = false, agentOnly = false, messageId?: string): string | null {
     let storage: Storage | null = null;
     try { storage = this.storage(); } catch {}
-    const [id] = this.archive(storage, machineId, paneId, kind, [{ text, agentOnly }], this.titles.get(machineId) ?? new Map(), own);
+    const [id] = this.archive(storage, machineId, paneId, kind, [{ text, agentOnly, ...(messageId ? { messageId } : {}) }], this.titles.get(machineId) ?? new Map(), own);
     this.notify();
     return id ?? null;
   }
@@ -378,20 +396,35 @@ export class PaneLifetimes {
   private archive(storage: Storage | null, machineId: string, paneId: string, kind: UnsentKind, values: readonly Unsent[], titles: ReadonlyMap<string, string>, own = false): string[] {
     const title = titles.get(paneId);
     const ids: string[] = [];
-    // a record kept before this call stands for one of these texts at most: two messages with the same words keep two (#3990)
+    // a record kept before this call stands for one of these texts at most: two messages with the same words keep two (#3990).
+    // When a message carries its own ID, only a record with that same ID matches it, so identical text across herdr lifetimes stays distinct (#4144).
     const earlier = own ? [] : [...this.unsent()];
-    for (const { text, agentOnly } of values) {
+    for (const { text, agentOnly, messageId } of values) {
       if (text.trim() === "") continue;
       // the input line's key is never written down, by an earlier release's storage either (#2523)
       if (kind === "line" && looksLikeKey(text)) continue;
-      const same = earlier.findIndex((item) => item.machine_id === machineId && item.pane_id === paneId && item.kind === kind && item.text === text && (item.agent_only === true) === agentOnly);
-      if (same >= 0) { ids.push(earlier.splice(same, 1)[0]!.id); continue; }
-      const record: UnsentText = { id: this.newId(), machine_id: machineId, pane_id: paneId, ...(title && title !== paneId ? { pane_title: title } : {}), kind, text, at: this.now(), ...(agentOnly ? { agent_only: true as const } : {}) };
+      const msgId = messageId || undefined;
+      const same = earlier.findIndex((item) => item.machine_id === machineId && item.pane_id === paneId && item.kind === kind
+        && item.text === text && (item.agent_only === true) === agentOnly && (item.message_id ?? undefined) === msgId);
+      if (same >= 0) { ids.push(msgId === undefined ? earlier.splice(same, 1)[0]!.id : earlier[same]!.id); continue; }
+      const record: UnsentText = {
+        id: this.newId(),
+        machine_id: machineId,
+        pane_id: paneId,
+        ...(title && title !== paneId ? { pane_title: title } : {}),
+        kind,
+        text,
+        at: this.now(),
+        ...(agentOnly ? { agent_only: true as const } : {}),
+        ...(msgId ? { message_id: msgId } : {}),
+        ...(kind === "held" ? { v: HELD_RECORD_VERSION } : {}),
+      };
       const { id, ...stored } = record;
       try {
         if (storage === null) throw new Error("no storage");
         storage.setItem(UNSENT_PREFIX + id, JSON.stringify(stored));
       } catch { this.pageUnsent = [...this.pageUnsent, record]; }
+      if (!own && msgId !== undefined) earlier.push(record);
       this.unsentCache = null;
       ids.push(record.id);
     }
@@ -411,6 +444,44 @@ export class PaneLifetimes {
         const value = storage.getItem(key) ?? "";
         const line = key.startsWith(UNSENT_PREFIX) ? parseUnsent(key.slice(UNSENT_PREFIX.length), value) : null;
         if (line ? line.kind === "line" && looksLikeKey(line.text) : paneStateKey(key)?.kind === "line" && looksLikeKey(value)) storage.removeItem(key);
+      }
+    } catch {}
+    this.notify();
+  }
+
+  /**
+   * Held terminal input written without HELD_RECORD_VERSION (lib/draft.ts) comes from a release that could hold a password
+   * typed at a masked prompt on a tab watching its pane while idle, and nothing in it tells a password from other text:
+   * on every load it goes, its Recover unsent records and what a replaced page carried too. Every load, not once: a tab
+   * still open on such a release can write it back.
+   */
+  forgetUncheckedHeldInput(): void {
+    const heldRecord = (raw: string): boolean => {
+      try { return (JSON.parse(raw) as { kind?: unknown } | null)?.kind === "held"; } catch { return false; }
+    };
+    const unchecked = (raw: string): boolean => {
+      try {
+        const value: unknown = JSON.parse(raw);
+        return typeof value !== "object" || value === null || (value as { v?: unknown }).v !== HELD_RECORD_VERSION;
+      } catch { return true; }
+    };
+    try {
+      const storage = this.storage();
+      const keys: string[] = [];
+      for (let index = 0; index < storage.length; index++) {
+        const key = storage.key(index);
+        if (key !== null) keys.push(key);
+      }
+      for (const key of keys) {
+        const value = storage.getItem(key) ?? "";
+        if (key.startsWith(UNSENT_PREFIX)) {
+          if (heldRecord(value) && unchecked(value)) storage.removeItem(key);
+        } else if (key.startsWith(CARRIED_PREFIX)) {
+          const carried = Object.entries(readCarried(value));
+          const kept = carried.filter(([entry, held]) => paneStateKey(entry)?.kind !== "held" || !unchecked(held));
+          if (kept.length === 0) storage.removeItem(key);
+          else if (kept.length < carried.length) storage.setItem(key, JSON.stringify(Object.fromEntries(kept)));
+        } else if (paneStateKey(key)?.kind === "held" && unchecked(value)) storage.removeItem(key);
       }
     } catch {}
     this.notify();

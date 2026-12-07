@@ -9,12 +9,7 @@ import { accountDeviceId, signAccountRecord } from "../../shared/account-records
 import { ACCOUNT_DEVICES_FILE } from "./account-devices.ts";
 import { readFileSync } from "node:fs";
 import { AccountDeviceStore } from "./account-devices.ts";
-import { DeviceJournal } from "./device-journal.ts";
-import { listNotices } from "./list-notices.ts";
-import { JOIN_HOLD_MS } from "./join-hold.ts";
 import { PcAccountState } from "./pc-binding.ts";
-import { RemovalEvidence } from "./removal-evidence.ts";
-import { SafetyLog } from "./safety-log.ts";
 
 const ACCOUNT = "acct_1";
 const SERVER = "0123456789abcdef0123456789abcdef";
@@ -27,29 +22,21 @@ async function key(): Promise<Key> {
   return { keys, spki: await exportAccountKey(keys.publicKey) };
 }
 
-/** A PC in ACCOUNT with its real log, binding and journal, and the account rows attached to its device store. */
+/** A PC in ACCOUNT with its real binding, and the account rows attached to its device store. */
 function pc(dir = mkdtempSync(join(tmpdir(), "s2-25-signin-")), admits?: (key: string, account: string) => boolean) {
   if (!dirs.includes(dir)) dirs.push(dir);
-  const safety = SafetyLog.open(dir);
   const binding = PcAccountState.open(dir);
-  const journal = DeviceJournal.open(dir, () => safety.ensureFile());
-  const evidence = RemovalEvidence.open(dir, safety);
-  const devices = new DeviceStore(dir, null, null, { safety, pc: binding, removals: evidence, journal });
+  const devices = new DeviceStore(dir, null, null, { pc: binding });
   const clock = { now: Date.now() };
   const rows = new AccountDeviceStore(dir, SERVER, {
-    evidence,
-    ...listNotices(journal, evidence, (entry) => devices.publish(entry)),
     closeSessions: (id) => { devices.closeAccountSessions(id); },
     heldByDevicesJson: (candidate) => devices.hasKey(candidate),
-    admits: admits ?? ((key, account) => devices.admitsFromList(key, account)),
+    admits: admits ?? (key => devices.admitsFromList(key)),
     now: () => clock.now,
     admitOrigin: (at) => binding.admit("remote", "list", null, at),
-    publish: entry => journal.openListedRows([entry.row]),
-    firstDevice: { othersEver: () => binding.othersEver(), setOthersEver: () => binding.setOthersEver(), listKey: () => binding.first()?.list_key ?? null, otherRows: () => devices.list(null).length > 1 },
-    admitListedRows: write => devices.admitListedRows(write),
   });
   devices.attachAccountRows(rows);
-  return { devices, rows, clock, dir, evidence, journal, binding };
+  return { devices, rows, clock, dir, binding };
 }
 
 async function member(devices: DeviceStore): Promise<Key & { id: string }> {
@@ -70,16 +57,6 @@ async function signIn(devices: DeviceStore, id: string, signer: Key, serverId = 
   return devices.matchAccountRelay(id, nonce, signature, serverId);
 }
 
-test("T34: a list admission durably records its registering sign-in claims", async () => {
-  const { devices, rows, dir } = pc();
-  await member(devices);
-  const phone = await key();
-  const list = listed(phone);
-  rows.commitList({ ...list, devices: list.devices.map((device) => ({ ...device, provider: "google", two_step: "set" } as const)) });
-  const entry = DeviceJournal.open(dir).entries().find((record) => record.kind === "admit" && record.key === phone.spki);
-  expect(entry).toMatchObject({ how: "list", provider: "google", two_step: "set" });
-});
-
 describe("S2-25 an account-joined row signs in by relay AUTH (S21, S25, T35)", () => {
   test("a proved listed key signs in immediately, and a wrong key learns nothing", async () => {
     const { devices, rows } = pc();
@@ -91,16 +68,6 @@ describe("S2-25 an account-joined row signs in by relay AUTH (S21, S25, T35)", (
     expect(await signIn(devices, row!.id, await key())).toBeNull();
     expect(devices.sessionRow(row!.id)?.key).toBe(phone.spki);
     expect(devices.has(row!.id)).toBe(true);
-  });
-
-  test("T34, G6: standing evidence alone keeps a key off the list before its tombstone is materialized", async () => {
-    const { devices, rows, evidence } = pc();
-    await member(devices);
-    const phone = await key();
-    evidence.addRemoval(phone.spki, ACCOUNT, { id: newRecordId(), at: "2026-11-01T00:00:00.000Z" });
-    expect(devices.isTombstoned(phone.spki)).toBe(false);
-    expect(rows.commitList(listed(phone)).admitted).toEqual([]);
-    expect(rows.rowsByKey(phone.spki)).toEqual([]);
   });
 
   test("T35: a list drop reaches the row's revoke listeners through the device store, and the row is gone", async () => {
@@ -119,12 +86,11 @@ describe("S2-25 an account-joined row signs in by relay AUTH (S21, S25, T35)", (
   });
 
   test("a previously admitted listed signer keeps its own credential after restart", async () => {
-    const { devices, rows, clock, dir } = pc();
+    const { devices, rows, dir } = pc();
     await member(devices);
     const [signer, target] = [await key(), await key()];
     rows.commitList(listed(signer, target));
     expect(rows.rowsByKey(target.spki)).toHaveLength(1);
-    clock.now += JOIN_HOLD_MS;
     expect(rows.access(accountDeviceId(SERVER, signer.spki))).toEqual({ ok: true });
     const restarted = pc(dir);
     expect(restarted.devices.accountSigner(signer.spki, ACCOUNT, true)?.id).toBe(accountDeviceId(SERVER, signer.spki));
@@ -169,7 +135,6 @@ describe("S2-25 an account-joined row signs in by relay AUTH (S21, S25, T35)", (
     const leave = await signAccountRecord({ v: 1, kind: "remove", account: ACCOUNT, key: phone.spki, issued_at: new Date().toISOString(), id: newRecordId(), signer: phone.spki }, phone.keys.privateKey);
     const [outcome] = await applyAccountRecords(devices, [leave], SERVER);
     expect(outcome).toMatchObject({ outcome: "applied" });
-    expect(devices.isTombstoned(phone.spki)).toBe(true);
     expect(rows.rows()).toEqual([]);
     expect((JSON.parse(readFileSync(join(dir, ACCOUNT_DEVICES_FILE), "utf8")) as { devices: unknown[] }).devices).toEqual([]);
   });
@@ -186,12 +151,11 @@ describe("S2-25 an account-joined row signs in by relay AUTH (S21, S25, T35)", (
   });
 
   test("T53: once its hold is over, the row signs in as a drive principal", async () => {
-    const { devices, rows, clock } = pc();
+    const { devices, rows } = pc();
     await member(devices);
     const phone = await key();
     rows.commitList(listed(phone));
     const [row] = rows.rows();
-    clock.now += JOIN_HOLD_MS;
     expect(await signIn(devices, row!.id, phone)).toEqual({ match: { id: row!.id, label: "Device 0", role: "drive" } });
     expect(devices.sessionRow(row!.id)).toEqual({ role: "drive", key: phone.spki, provisional: false });
   });
@@ -203,7 +167,6 @@ describe("S2-25 an account-joined row signs in by relay AUTH (S21, S25, T35)", (
     await member(devices);
     const phone = await key();
     rows.commitList(listed(phone));
-    clock.now += JOIN_HOLD_MS;
     const [row] = rows.rows();
     expect(rows.usedReport()).toEqual([]);
     expect(await signIn(devices, row!.id, phone)).toMatchObject({ match: { id: row!.id } });

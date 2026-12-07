@@ -1,3 +1,4 @@
+import { inferDeviceKind, type DeviceKind } from "../../shared/access.ts";
 import { randomBytes } from "node:crypto";
 import { channelBinding } from "../../shared/relay-e2ee.ts";
 import type { SecureChannel } from "../../shared/relay-e2ee.ts";
@@ -79,13 +80,11 @@ function linkRequired(): Response {
 
 /**
  * Why a join approved on both sides ends with nobody let in, as SESSION_ERROR `auth_failed` says it in its message, when
- * this PC itself keeps the key out (join-verdict.ts). A block or the account's freeze says `list_held_here`, the code
- * every app since 0.5.10 reads as "this PC keeps that device out"; an app that knows none of the others says its
- * general refusal, as before.
+ * this PC itself keeps the key out (join-verdict.ts); an app that knows none of these says its general refusal, as
+ * before.
  */
 const KEPT_OUT_CAUSES: Readonly<Record<KeptOut, string>> = {
-  block: "list_held_here", freeze: "list_held_here", closed: "kept_out_closed", untrusted: "kept_out_untrusted", account_hold: "kept_out_account_hold",
-  account_removed: "kept_out_account_removed", revoked: "kept_out_revoked", locked: "kept_out_locked",
+  closed: "kept_out_closed", untrusted: "kept_out_untrusted", account_hold: "kept_out_account_hold", revoked: "kept_out_revoked",
 };
 
 export interface RelaySessionOptions {
@@ -118,6 +117,8 @@ export interface RelaySessionOptions {
    * nothing pairs (a code or a comparison), so pairing and its guesses stay on the relay.
    */
   readonly signInOnly?: boolean;
+  /** Refuse codeless SAS digit-comparison pairing while still allowing six-digit code pairing (direct carriers). */
+  readonly noSasPairing?: boolean;
   /**
    * Asked once a pairing on this carrier would make a device new to this PC (a code that holds, or a comparison both
    * people confirmed), before the device is made: true when its relay refuses new client sessions to this PC now
@@ -148,7 +149,7 @@ export class RelaySession {
   private proofChallenge?: { readonly id: string; readonly expected: string; readonly frame: string };
   private welcomed = false;
   private sas: {
-    label: string; publicKey: string; commitment: Uint8Array; pcNonce: Uint8Array; expiresAt: number;
+    label: string; kind?: DeviceKind; publicKey: string; commitment: Uint8Array; pcNonce: Uint8Array; expiresAt: number;
     phoneConfirmed: boolean; approved: boolean; approvedBy?: string; ended: boolean; membersOnly: boolean; localOnly: boolean; firstJoin: boolean; closes: number; withdraw?: () => void; cancelDeadline?: () => void; stopRevokeAll?: () => void; stopKey?: () => void; stopApprover?: () => void;
   } | undefined;
   private device: DeviceMatch | undefined;
@@ -348,12 +349,13 @@ export class RelaySession {
    * PAIR on a PC with screen proof: the code is checked and one use held for the named key, the PC then sends its
    * challenge, and the session waits (KEY_PROVE, then the screen) until the key is admitted or the pairing ends.
    */
-  private pairByProof(pairings: KeyProofPairings, pair: { code: string; label: string; public_key: string }): void {
+  private pairByProof(pairings: KeyProofPairings, pair: { code: string; label: string; kind?: DeviceKind; public_key: string }): void {
     // what a code pairing is held to before it makes a device holds before the proof too: a pairing paused for wrong
     // codes (throws, answered auth_failed), and a relay pass that lets in no new session (nothing is answered)
     this.options.services.devices.assertRelayPairing("code");
     if (!this.admitNewDevice()) return;
-    const started = pairings.pair({ code: pair.code, label: pair.label, publicKey: pair.public_key, how: "code", via: "relay", keyProof: this.keyProof && !this.options.signInOnly, serverId: this.options.serverId, canAdmit: this.admitNewDevice });
+    const kind = pair.kind ?? inferDeviceKind(pair.label);
+    const started = pairings.pair({ code: pair.code, label: pair.label, ...(kind === undefined ? {} : { kind }), publicKey: pair.public_key, how: "code", via: "relay", keyProof: this.keyProof && !this.options.signInOnly, serverId: this.options.serverId, canAdmit: this.admitNewDevice });
     if ("refuse" in started) { this.close(started.refuse); return; }
     this.keyProofSession = started.session;
     this.state = "key-proof";
@@ -386,7 +388,7 @@ export class RelaySession {
         if (this.state !== "hello") { this.close("protocol_error"); return; }
         if (!frame.payload.versions.includes(1)) { this.close("unsupported_version"); return; }
         // selected only where it can finish: a protected channel to bind the digits to
-        if (frame.payload.features.includes(PAIR_SAS_FEATURE) && !this.options.signInOnly) this.sasBinding = channelBinding(this.options.channel);
+        if (frame.payload.features.includes(PAIR_SAS_FEATURE) && !this.options.signInOnly && !this.options.noSasPairing) this.sasBinding = channelBinding(this.options.channel);
         this.hinting = this.options.relayHints !== undefined && frame.payload.features.includes(RELAY_HINTS);
         this.directing = this.options.directCarriers !== undefined && frame.payload.features.includes(DIRECT_CARRIER);
         this.tailnet = this.directing && frame.payload.features.includes(DIRECT_TAILNET);
@@ -433,7 +435,7 @@ export class RelaySession {
         this.keyProven = frame.type === FrameType.AUTH;
         const device = frame.type === FrameType.AUTH
           ? await devices.matchRelay(frame.payload.device_id, this.nonce, frame.payload.signature, this.options.serverId)
-          : devices.pairRelay(frame.payload.code, frame.payload.label, frame.payload.public_key, undefined, this.admitNewDevice)?.device;
+          : devices.pairRelay(frame.payload.code, frame.payload.label, frame.payload.public_key, undefined, this.admitNewDevice, frame.payload.kind ?? inferDeviceKind(frame.payload.label))?.device;
         // no auth_failed: the code held and was not spent, and the relay closes this client for the pass
         if (this.refused) return;
         if (frame.type === FrameType.AUTH && device === null && devices.opensAll()) {
@@ -471,8 +473,8 @@ export class RelaySession {
         return;
       }
       case FrameType.PAIR_REQUEST: {
-        // a direct carrier pairs nothing, whatever was offered: refused as a sign-in failure, before the binding is looked at
-        if (this.options.signInOnly) { this.close("auth_failed"); return; }
+        // a direct carrier refuses codeless digit-comparison pairing, whatever was offered: refused as a sign-in failure, before the binding is looked at
+        if (this.options.signInOnly || this.options.noSasPairing) { this.close("auth_failed"); return; }
         if (this.state !== "auth" || !this.sasBinding) { this.close("protocol_error"); return; }
         if (this.options.services.serveOnly) { this.close("auth_failed"); return; }
         // nobody asked for a link lately: refused before any prompt, and not counted, since no person was asked,
@@ -504,8 +506,9 @@ export class RelaySession {
         this.options.services.devices.assertRelayPairing(this.path);
         this.state = "pair-commit";
         // a card an app from 0.5.10 to 0.5.13 may send for a signed list is ignored, whatever form it has: no list feature was selected
+        const sasKind = this.intent === "vouched" ? "computer" as const : frame.payload.kind ?? inferDeviceKind(frame.payload.label);
         this.sas = {
-          label: frame.payload.label, publicKey: frame.payload.public_key, commitment: fromBase64Url(frame.payload.commitment),
+          label: frame.payload.label, ...(sasKind === undefined ? {} : { kind: sasKind }), publicKey: frame.payload.public_key, commitment: fromBase64Url(frame.payload.commitment),
           pcNonce: randomPairNonce(), expiresAt: Date.now() + PAIR_APPROVAL_MS, phoneConfirmed: false, approved: false, ended: false, membersOnly, localOnly, firstJoin, closes: this.options.services.relay.approvals.closes,
         };
         this.sas.cancelDeadline = this.clock.setTimeout(() => { if (this.pairing) this.close("timeout"); }, PAIR_APPROVAL_MS);
@@ -620,7 +623,7 @@ export class RelaySession {
       if (cause !== null) { this.endPairing(true); this.failJoin(cause); return; }
     }
     let device: DeviceMatch | undefined;
-    try { device = devices.pairRelayApproved(sas.label, sas.publicKey, { path: this.path, id, ...(sas.approvedBy === undefined ? {} : { addedBy: sas.approvedBy }) }, undefined, this.admitNewDevice)?.device; }
+    try { device = devices.pairRelayApproved(sas.label, sas.publicKey, { path: this.path, id, ...(sas.approvedBy === undefined ? {} : { addedBy: sas.approvedBy }), ...(sas.kind === undefined ? {} : { kind: sas.kind }) }, undefined, this.admitNewDevice)?.device; }
     catch (error) {
       if (error instanceof PairingRateLimitedError) { this.close("auth_failed"); return; }
       throw error;
@@ -778,9 +781,11 @@ export class RelaySession {
       // the id the answer named, which the app stamps on every stream it opens
       this.mux.authenticate(device.id);
       this.state = "ready";
+      // admission limits (8/PC) may refuse synchronously here before MuxEngine sends AUTH_OK on the wire
+      this.options.onAuthenticated?.(device.id);
+      if (!this.mux.active) return;
       logAccess({ event: "relay.session.accepted", origin: devices.accountOnly(device.id) ? "account" : "local-pairing",
         role: device.role, device_no: devices.deviceNumber(device.id) });
-      this.options.onAuthenticated?.(device.id);
     });
   }
 

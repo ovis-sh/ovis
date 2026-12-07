@@ -327,12 +327,14 @@ AcceptRefused ==
   /\ lane.m # "none" /\ lane.pc \in {"queue", "hold"}
   /\ Free /\ Still /\ UNCHANGED <<st, fl, lease, order, armed>>
 
-\* pending.enqueue, with the authorizePending right after it passing
+\* pending.enqueue, with the authorizePending right after it passing. A queue request accepted over a waiting card
+\* while herdr reports the agent at rest is also held (`holdRow`), never auto-drained.
 AcceptEnqueue ==
   /\ lane.m # "none" /\ lane.pc \in {"queue", "hold"} /\ Authorized(lane.by, laneLease)
-  /\ st' = [st EXCEPT !["Q"] = IF lane.pc = "queue" THEN "queued" ELSE "held"]
+  /\ \E row \in IF lane.pc = "queue" THEN {"queued", "held"} ELSE {"held"} :
+       /\ st' = [st EXCEPT !["Q"] = row]
+       /\ armed' = (row = "queued" /\ laneIntact)
   /\ lease' = laneLease /\ Accepted
-  /\ armed' = (lane.pc = "queue" /\ laneIntact)
   /\ Free /\ Still /\ UNCHANGED fl
 
 \* pending.enqueue after the lease was lost during the awaits since pendingContext's check (pinPiSession, a send put
@@ -538,7 +540,8 @@ FailedAfterPaste ==
   /\ lane.m # "none" /\ lane.pc \in {"pasted", "entered"}
   /\ Settle(IF BreakRetryAfterTyping /\ lane.pc = "pasted" /\ ~lane.direct THEN "retry" ELSE "uncertain") /\ Quiet
 
-\* paneSendKeys Enter with the guard `allowed`
+\* paneSendKeys Enter with the guard `allowed`; a Claude Send now on a native Windows pane types its Ctrl+Enter key record
+\* with paneSendText under the same guard, the same step
 Enter(ok) ==
   /\ SocketWrite("pasted", ok)
   /\ enters' = [enters EXCEPT ![lane.m] = Min(@ + 1, 2)]

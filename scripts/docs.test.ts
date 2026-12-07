@@ -19,8 +19,10 @@ const OWN_FOLDERS = new Set(OWN.flatMap((file) => file.split("/").slice(0, -1).m
 const DOCS = OWN.filter((file) => file.endsWith(".md") && !NOT_DOCS.test(file));
 const SITE_PAGES = OWN.filter((file) => file.startsWith("ovis-site/") && file.endsWith(".html"));
 
-/** Fenced blocks and code spans blanked out, line breaks kept so lines still count: a path in code is no link. */
-function prose(text: string): string {
+const CODE_SPAN = /(`+)(?!`)[^\n]*?(?<!`)\1(?!`)/g;
+
+/** Fenced blocks blanked out, line breaks kept so lines still count. */
+function unfenced(text: string): string {
   let fence: string | null = null;
   return text.split("\n").map((line) => {
     const marker = /^\s{0,3}(`{3,}|~{3,})/.exec(line)?.[1];
@@ -32,8 +34,13 @@ function prose(text: string): string {
       fence = marker;
       return "";
     }
-    return line.replace(/(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/g, (span) => " ".repeat(span.length));
+    return line;
   }).join("\n");
+}
+
+/** Fenced blocks and code spans blanked out, line breaks kept so lines still count: a path in code is no link. */
+function prose(text: string): string {
+  return unfenced(text).split("\n").map((line) => line.replace(CODE_SPAN, (span) => " ".repeat(span.length))).join("\n");
 }
 
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: "\"", rarr: "→", nbsp: " ", "#39": "'" };
@@ -156,11 +163,21 @@ describe("Settings paths in the docs", () => {
 
 /** GitHub's anchor for a heading (github-slugger over its text): lower case, punctuation gone, each space a hyphen. */
 function slug(heading: string): string {
-  const text = heading
+  // Keep code-span contents literal so `<tag>` or `*` inside backticks is not stripped as HTML/emphasis,
+  // while links wrapping a code span (`[`foo`](x.md)`) still unwrap to their label text.
+  const codes: string[] = [];
+  const held = heading.replace(CODE_SPAN, (span, ticks: string) => {
+    const inner = span.slice(ticks.length, -ticks.length);
+    const literal = inner.length >= 2 && inner.startsWith(" ") && inner.endsWith(" ") && /\S/.test(inner) ? inner.slice(1, -1) : inner;
+    codes.push(literal);
+    return `\u0000${codes.length - 1}\u0000`;
+  });
+  const text = held
     .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/<[^>]+>/g, "")
     .replace(/[`*]|~~/g, "")
+    .replace(/\u0000(\d+)\u0000/g, (_, index: string) => codes[Number(index)]!)
     .trim();
   return text.toLowerCase().replace(/[^\p{L}\p{M}\p{N}\p{Pc} -]/gu, "").replace(/ /g, "-");
 }
@@ -181,7 +198,7 @@ function anchorsOf(text: string): Set<string> {
     occurrences.set(name, 0);
     anchors.add(name);
   };
-  const lines = prose(text).split("\n");
+  const lines = unfenced(text).split("\n");
   // GitHub draws front matter as a table: its closing --- underlines nothing
   const frontMatter = lines[0] === "---" ? lines.indexOf("---", 1) : -1;
   lines.forEach((line, at) => {
@@ -244,7 +261,7 @@ const CODE = OWN.filter((file) => /^(?:server|src|shared|scripts|app)\//.test(fi
   && /\.(?:ts|tsx|js|mjs|swift|java|kt|rs|sh|ps1|cs|css|html|xml)$/.test(file)
   && !/\.test\.|(?:^|\/)(?:fixtures|tests?|androidTest)\/|Tests\//.test(file));
 
-const OWN_ADDRESS = /^https:\/\/github\.com\/devswha\/(?:ovis|herdr-web-ui)\/blob\/[^/]+\//;
+const OWN_ADDRESS = /^https:\/\/github\.com\/(?:ovis-sh\/ovis|devswha\/(?:ovis|herdr-web-ui))\/blob\/[^/]+\//;
 
 /**
  * The doc a citation names: one of this repository's GitHub addresses, a path from the repository's root, or a doc beside
@@ -257,7 +274,7 @@ function citedDoc(file: string, path: string): string | null {
   return order.find((doc) => OWN_FILES.has(doc)) ?? null;
 }
 
-const CITATION = /(?<![\w./-])((?:https:\/\/github\.com\/devswha\/(?:ovis|herdr-web-ui)\/blob\/[^/\s]+\/)?(?:[\w.-]+\/)*[\w.-]+\.md)#([\w%-]+)/g;
+const CITATION = /(?<![\w./-])((?:https:\/\/github\.com\/(?:ovis-sh\/ovis|devswha\/(?:ovis|herdr-web-ui))\/blob\/[^/\s]+\/)?(?:[\w.-]+\/)*[\w.-]+\.md)#([\w%-]+)/g;
 
 /** The `<doc>.md#anchor` citations of a source file that lead to a heading the doc lacks, or to a doc that is gone. */
 function brokenCitations(file: string, text: string): string[] {
@@ -293,12 +310,37 @@ describe("links in the docs", () => {
     expect(slug("Upstream findings and limits (2026-10-03)")).toBe("upstream-findings-and-limits-2026-10-03");
     expect(slug("The `ovis` command & its *flags*")).toBe("the-ovis-command--its-flags");
     expect(slug("Behind a [reverse proxy](x.md)")).toBe("behind-a-reverse-proxy");
-    expect([...anchorsOf("# A\n## Notes\n## Notes\n```\n# not a heading\n```\nWords\n---\n<a id=\"own\"></a>\n")]).toEqual(["a", "notes", "notes-1", "words", "own"]);
+    expect(slug("Behind a [`reverse-proxy`](x.md)")).toBe("behind-a-reverse-proxy");
+    expect([...anchorsOf([
+      "# A",
+      "## Notes",
+      "## Notes",
+      "### Copilot's own API (`--ui-server`)",
+      "## The `ovis-layout` document",
+      "## `<agent>/draft-*` for gjc",
+      "```",
+      "# not a heading",
+      "```",
+      "The `ovis` command",
+      "---",
+      "<a id=\"own\"></a>",
+      "",
+    ].join("\n"))]).toEqual([
+      "a",
+      "notes",
+      "notes-1",
+      "copilots-own-api---ui-server",
+      "the-ovis-layout-document",
+      "agentdraft--for-gjc",
+      "the-ovis-command",
+      "own",
+    ]);
   });
 
   it("knows a broken link from a good one, and a web address from a relative link", () => {
     const broken = (text: string) => brokenLinks("docs/guide.md", text).length;
-    expect(broken("[quick start](#quick-start) [install](../INSTALL.md#binary-or-source) [docs](../docs/)")).toBe(0);
+    expect(broken("[quick start](#quick-start) [install](../INSTALL.md#binary-or-source) [layout](herdr-core-layout.md#the-ovis-layout-document) [docs](../docs/)")).toBe(0);
+    expect(broken("[bad code-span anchor](herdr-core-layout.md#the---------------document)")).toBe(1);
     expect(broken("[nowhere](#no-such-heading-here)")).toBe(1);
     expect(broken("[gone](no-such-file.md)")).toBe(1);
     expect(broken("[ref]: ../no-such-file.md")).toBe(1);
@@ -308,7 +350,7 @@ describe("links in the docs", () => {
 
   it("knows a cited section the doc has from one it lacks", () => {
     expect(brokenCitations("src/x.ts", "// see docs/guide.md#quick-start").length).toBe(0);
-    expect(brokenCitations("src/x.ts", "const help = \"https://github.com/devswha/ovis/blob/main/docs/guide.md#no-such-section\";").length).toBe(1);
+    expect(brokenCitations("src/x.ts", "const help = \"https://github.com/ovis-sh/ovis/blob/main/docs/guide.md#no-such-section\";").length).toBe(1);
     expect(brokenCitations("src/x.ts", "// docs/no-such-doc.md#x").length).toBe(1);
     expect(brokenCitations("src/x.ts", "// https://github.com/someone/else/blob/main/README.md#their-own").length).toBe(0);
     expect(brokenCitations("telemetry/x.ts", "// INSTALL.md#binary-or-source, and the README beside it: README.md#deploy").length).toBe(0);
@@ -321,7 +363,7 @@ describe("links in the docs", () => {
 /** Links to lines of this repository's files: `…/blob/<ref>/server/x.ts#L10-L20`, or a relative `../server/x.ts#L10`. */
 function lineLinks(file: string, text: string): string[] {
   const body = file.endsWith(".md") ? prose(text) : text;
-  const addresses = [...body.matchAll(/https:\/\/github\.com\/devswha\/(?:ovis|herdr-web-ui)\/blob\/[^\s)"'#]+#L\d+[^\s)"']*/g)]
+  const addresses = [...body.matchAll(/https:\/\/github\.com\/(?:ovis-sh\/ovis|devswha\/(?:ovis|herdr-web-ui))\/blob\/[^\s)"'#]+#L\d+[^\s)"']*/g)]
     .map((match) => `${file}:${lineOf(body, match.index)}: ${match[0]}`);
   const relative = file.endsWith(".md")
     ? linksIn(text).filter(({ target }) => !isWebAddress(target) && /#L\d+/.test(target) && !/\.md(?:[?#]|$)/.test(target)).map(({ target, line }) => `${file}:${line}: ${target}`)
@@ -339,7 +381,7 @@ describe("links to lines of code", () => {
   it("knows a line link from a link to a file or a section", () => {
     const found = (text: string) => lineLinks("docs/x.md", text).length;
     expect(found("[guard](../server/dispatch.ts#L223-L243)")).toBe(1);
-    expect(found("see https://github.com/devswha/ovis/blob/main/server/dispatch.ts#L223")).toBe(1);
+    expect(found("see https://github.com/ovis-sh/ovis/blob/main/server/dispatch.ts#L223")).toBe(1);
     expect(found("[dispatch](../server/dispatch.ts) and [the guide](guide.md#quick-start)")).toBe(0);
     expect(found("[upstream](https://github.com/xtermjs/xterm.js/blob/master/src/x.ts#L10)")).toBe(0);
   });

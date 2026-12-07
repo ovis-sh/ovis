@@ -16,6 +16,8 @@ import { fromBase64Url, toBase64Url } from "./relay-pair-sas.ts";
 import { deriveServerId, proofKey, serverChallenge, verifyServerProof } from "./relay-server-proof.ts";
 import { RELAY_PASS_LIFETIME_S, RELAY_PASS_REFRESH_S, RELAY_PASS_SKEW_S, signRelayPass } from "./relay-pass.ts";
 import { isKeyOnCurve, verifyInviteRedeem } from "./pc-invite.ts";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 
 export const CHALLENGE_TTL_MS = 60_000;
 /** How long a PC's own leave (POST /v1/pcs/{server_id}/leave) keeps a PUT without its proof from listing it again. */
@@ -222,11 +224,23 @@ export class FakeAccountService {
   requestPlace: AccountPlace = { country: null, city: null };
   linkPageAcceptsLabelAndOs = true;
   private readonly registries = new Map<string, Registry>();
+  /** each key's last used day by `account\0key`, as account_devices.last_used_day keeps it */
+  private readonly usedDays = new Map<string, string>();
   private readonly snapshots = new Map<string, SnapshotState>();
   /** OVIS_ACCOUNT_OPENS_ALL at the service: off, the snapshot and safety-record routes do not exist. */
   opensAll = false;
   /** Newer services distinguish a listed PC's snapshot opt-out from a hidden 404. */
   reportsStep2Off = false;
+  /**
+   * A service with device management (account src/devices.ts GET /v1/devices, src/safety.ts POST /v1/devices/remove):
+   * GET /v1/devices says `device_removal` and which key is the caller's own (`current`), and a block of another device is
+   * sent to /v1/devices/remove. Off, the list reads as one from before device management.
+   */
+  deviceRemoval = false;
+  /** OVIS_OLDER_DEVICE_REMOVAL at the service: a device may remove one registered before it (with deviceRemoval). */
+  olderDeviceRemoval = false;
+  /** the ids of removals /v1/devices/remove committed, which a retry of the same record finds done */
+  private readonly removals = new Set<string>();
   /**
    * account#57: each listing has its own ID; a PC's admission may name it (`with_listing_id`), and the PC, once bound,
    * records its add complete with a proof scoped to that account and listing (POST /v1/pc/complete). Off: an older service,
@@ -238,6 +252,8 @@ export class FakeAccountService {
    * (`listing_admitted`). Off: a service from before the field, which omits it.
    */
   saysListingAdmitted = true;
+  /** A mailbox pull that asks `with_snapshot_version` gets one (account#100). Off: an older service, which names none. */
+  snapshotVersions = true;
   /**
    * The one-press admit asks a used account's sign-in for two-step (`two_step_required`), as the service did until
    * 2026-11-23. Off, the service since: such an admit is logged as exempt instead.
@@ -677,6 +693,12 @@ export class FakeAccountService {
     return no;
   }
 
+  /** As a PC's `used` report on page 0 would: the day any PC of the account last used `key`, which snapshots name. */
+  reportUsedDay(account: string, key: string, day: string): void {
+    const device = this.registry(account).devices.get(key);
+    if (device) this.usedDays.set(`${account}\0${key}`, day);
+  }
+
   /** Device table T36 (service effect): the key leaves the list and keeps its `no` in `removed`. */
   removeDevice(account: string, key: string): void {
     const device = this.registry(account).devices.get(key);
@@ -873,9 +895,10 @@ export class FakeAccountService {
       // as the service: every key the account registered, with Step 2's word on it and without a block's freeze line
       // (rulings-migrate-3.md, its addendum on GET /v1/devices)
       const registry = this.registry(account);
-      return json({ methods_version: registry.methods_version, devices: [...registry.devices].sort(([, a], [, b]) => a.no - b.no).map(([key, device]) => ({
+      return json({ ...(this.deviceRemoval ? { device_removal: true, ...(this.olderDeviceRemoval ? { older_device_removal: true } : {}) } : {}), methods_version: registry.methods_version, devices: [...registry.devices].sort(([, a], [, b]) => a.no - b.no).map(([key, device]) => ({
         no: device.no, key, registered_at: this.iso(), signed_in: true, removed: device.removed, provider: "github", two_step_set: true,
         eligible: device.eligible && !device.removed,
+        ...(this.deviceRemoval ? { current: this.keyFamily.get(key) === session.family, last_used_day: null } : {}),
         // the name the app sent when its sign-in registered the key, only where it sent one
         ...(device.label === "" ? {} : { label: device.label }),
       })) });
@@ -1086,6 +1109,7 @@ export class FakeAccountService {
       return json({ queued: new Set(body.server_ids).size });
     }
     if (path === "/v1/safety-records" && request.method === "POST" && this.opensAll) return await this.safetyRecord(account, session.family, await request.json());
+    if (path === "/v1/devices/remove" && request.method === "POST" && this.opensAll && this.deviceRemoval) return await this.deviceRemovalRecord(account, session.family, await request.json());
     if (path === "/v1/admissions" && request.method === "GET") {
       // what the approving client checks the key PC X shows it against, before it signs an add
       const admissions = this.admissionList
@@ -1443,9 +1467,23 @@ export class FakeAccountService {
         ? { listing_id: named, ...(this.saysListingAdmitted ? { listing_admitted: named !== null && entry?.admitted_at != null && taken?.taken === true && taken.listing === named } : {}) } : {};
       const context = body.with_approval_requests === true ? { approval_requests: this.waitingApprovals(body.account).filter(r => r.server_id === challenge.server_id).slice(0,100)
         .map(({ request, os, country, city, at }) => ({ request, os, country, city, created_at: at })) } : {};
-      return json({ ...listing, ...context, records: rest.slice(0, MAILBOX_PAGE).map(({ seq, record }) => ({ seq, record })), more: rest.length > MAILBOX_PAGE, admissions, quiet_admissions: quiet });
+      const version = this.snapshotVersions && body.with_snapshot_version === true ? { snapshot_version: this.snapshotVersion(challenge.server_id, body.account) } : {};
+      return json({ ...listing, ...context, ...version, records: rest.slice(0, MAILBOX_PAGE).map(({ seq, record }) => ({ seq, record })), more: rest.length > MAILBOX_PAGE, admissions, quiet_admissions: quiet });
     }
     return problem(404, "not_found", "Unknown request");
+  }
+
+  /**
+   * As the service's (account src/snapshot-state.ts): a digest of what this PC's snapshot read and listing check would
+   * see, so it moves whenever they would answer differently: the account's devices and records, the PC's listing but its
+   * pull stamp, its one-press admission, whether the account still exists, and Step 2.
+   */
+  private snapshotVersion(serverId: string, account: string): string {
+    const registry = this.registry(account);
+    const { last_seen_at: _pulled, ...listing } = this.directories.get(account)?.get(serverId) ?? {};
+    const seen = { opensAll: this.opensAll, gone: this.deletedAccounts.has(account), admission: this.pcAdmissions.get(box(serverId, account)) ?? null, listing,
+      registry: { ...registry, devices: [...registry.devices].sort(([, a], [, b]) => a.no - b.no) } };
+    return bytesToHex(sha256(utf8ToBytes(JSON.stringify(seen)))).slice(0, 32);
   }
 
   /**
@@ -1461,7 +1499,10 @@ export class FakeAccountService {
       const eligible = (device: { readonly no: number; readonly eligible: boolean; readonly removed: boolean }) => device.eligible && !device.removed && !this.frozen(registry, device.no);
       state = {
         snapshot: randomHex(16), account, server_id: serverId, version: registry.version, methods_version: registry.methods_version,
-        devices: entries.filter(([, d]) => !d.removed).map(([key, device]) => ({ key, no: device.no, eligible: eligible(device), label: device.label })),
+        devices: entries.filter(([, d]) => !d.removed).map(([key, device]) => {
+          const day = this.usedDays.get(`${account}\0${key}`);
+          return { key, no: device.no, eligible: eligible(device), label: device.label, ...(day === undefined ? {} : { last_used_day: day }) };
+        }),
         removed: entries.filter(([, d]) => d.removed).map(([key, { no }]) => ({ key, no })),
         blocks: [...registry.blocks], lifts: [...registry.lifts], freezes: [...registry.freezes],
       };
@@ -1490,6 +1531,38 @@ export class FakeAccountService {
    */
   private frozen(registry: { freezes: readonly SnapshotFreezeLine[] }, no: number): boolean {
     return registry.freezes.some((line) => no > line.after);
+  }
+
+  /**
+   * As the service's commitRemoval (account src/safety.ts, POST /v1/devices/remove): a block of another device marks it
+   * removed and ends its sign-in, and nothing more; no block record or freeze line reaches a PC. Only a device older
+   * than the target removes it unless older removal is on. (The fresh two-step sign-in an older target asks for is not
+   * modelled.)
+   */
+  private async deviceRemovalRecord(account: string, family: string, body: { record?: unknown }): Promise<Response> {
+    let record: SafetyRecord;
+    try { record = parseSafetyRecord(body.record); }
+    catch (error) {
+      if (error instanceof AccountRecordError) return problem(400, "record_invalid", error.message);
+      throw error;
+    }
+    if (!isDeviceSafetyRecord(record) || record.kind !== "block") return problem(400, "record_invalid", "Send a device removal");
+    if (!await verifySafetyRecord(record)) return problem(400, "signature_invalid", "The signature does not hold");
+    if (record.account !== account) return problem(403, "account_mismatch", "The record is for another account");
+    const registry = this.registry(account);
+    const signer = registry.devices.get(record.signer);
+    const registeredBy = this.keyFamily.get(record.signer);
+    if (!signer || signer.removed || signer.no !== record.signer_no || (registeredBy !== undefined && registeredBy !== family)) return problem(403, "signer_not_member", "The signer is not this sign-in's device");
+    const target = registry.devices.get(record.target);
+    if (!target || target.no !== record.target_no) return problem(403, "unknown_target", "The target is not where the block says");
+    if (record.signer_no > target.no && !this.olderDeviceRemoval) return problem(403, "older_device_removal_disabled", "Removing devices registered before this one is not enabled");
+    if (target.removed) return this.removals.has(record.id) ? json({ id: record.id }) : problem(409, "target_removed", "That device is already removed");
+    target.removed = true;
+    this.removals.add(record.id);
+    registry.version += 1;
+    const ended = this.keyFamily.get(record.target);
+    if (ended !== undefined) this.revokeFamily(ended);
+    return json({ id: record.id });
   }
 
   private async safetyRecord(account: string, family: string, body: { record?: unknown }): Promise<Response> {

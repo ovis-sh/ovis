@@ -26,6 +26,68 @@ const { createTerminalRegistry } = await import("./terminals.ts");
 
 afterEach(() => mock.restore());
 
+it("drops a failed conversation delta without closing the socket and resets the preview before the next delta", () => {
+  const frames: ServerMessage[] = [];
+  const closed: (number | undefined)[] = [];
+  let accept = true;
+  const client = {
+    data: connectionData({ deviceId: undefined, readOnly: true }), readyState: WebSocket.OPEN,
+    getBufferedAmount: () => 0,
+    send: (text: string) => {
+      if (!accept) return 0;
+      frames.push(JSON.parse(text));
+      return text.length;
+    },
+    close(code?: number) { closed.push(code); },
+  };
+  const registry = createTerminalRegistry({
+    options: {}, clients: new Set([client]), stopped: () => false, terminalAttach: async () => true,
+    holdFor: 0, heldRetry: 0, retryFor: 0, relookupFor: 0,
+    holdPending() {}, holdPendingPane() {}, attached() {}, inputReady() {}, end() {},
+  });
+  const pane = "watched";
+  client.data.conversationWatches.add(pane);
+  const delta = (text: string) => ({ type: "conversation-delta", pane_id: pane, kind: "text", delta: text } as const);
+  registry.notifyConversationDelta(delta("first"));
+  accept = false;
+  registry.notifyConversationDelta(delta("missed"));
+  accept = true;
+  registry.drainOutput(client);
+  expect(closed).toEqual([]);
+  expect(frames).toEqual([delta("first"), { type: "conversation-delta", pane_id: pane, reset: true, resync: true }]);
+  registry.notifyConversationDelta(delta("next"));
+  expect(frames.at(-1)).toEqual(delta("next"));
+});
+
+it("sights a pane whose attachment carries herdr's Windows control as a native Windows pane, though chat mode holds no control session", async () => {
+  const client = {
+    data: connectionData({ deviceId: undefined, readOnly: false }), readyState: WebSocket.OPEN,
+    getBufferedAmount: () => 0, send: () => 1, close() {},
+  };
+  const registry = createTerminalRegistry({
+    options: {}, clients: new Set([client]), stopped: () => false, terminalAttach: async () => true,
+    holdFor: 0, heldRetry: 0, retryFor: 0, relookupFor: 0,
+    holdPending() {}, holdPendingPane() {}, attached() {}, inputReady() {}, end() {},
+  });
+  const common = () => ({ ready: true, cols: 80, rows: 24, clients: new Set(), grids: new Map(), stalled: new Map(), replay: new ReplayBuffer(1024) });
+  const process = { exited: Promise.resolve(), pause() {}, resume() {}, resize() {}, winch() {}, kill() {}, write() {}, poke() {} };
+  const fit = () => ({ command: "herdr", terminal: "t", socket: "s", epoch: 0, blocked: new Map(), passiveMirrors: new Set() });
+  const sighted = async (made: object): Promise<boolean | undefined> => {
+    attachment = made as unknown as PaneAttachment;
+    await registry.terminalFrames.attach(client, { type: "attach", pane_id: "p", cols: 80, rows: 24, keep_size: true });
+    const windows = registry.sight(client, "p").windows;
+    registry.closeAttachment("p");
+    return windows;
+  };
+  try {
+    expect(await sighted({ ...common(), kind: "mirror", unscreened: new Set(), process, fit: fit() })).toBe(true);
+    expect(await sighted({ ...common(), kind: "mirror", unscreened: new Set(), process })).toBe(false);
+    expect(await sighted({ ...common(), kind: "pty", process })).toBe(false);
+  } finally {
+    registry.conversations.stop();
+  }
+});
+
 async function join({ readOnly = false, ready, recovering, times = 1, receiptResumeId, verifyResume, replayPrefix, retained = "retained screen" }: { readOnly?: boolean; ready: boolean; recovering?: boolean; times?: number; receiptResumeId?: string; verifyResume?: (id: string | undefined) => void; replayPrefix?: string; retained?: string }): Promise<ServerMessage[]> {
   const frames: ServerMessage[] = [];
   const client = {

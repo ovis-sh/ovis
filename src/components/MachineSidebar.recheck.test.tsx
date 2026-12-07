@@ -102,6 +102,23 @@ it("asks the server to try an off PC now on Check again, once per hold however o
   }
 });
 
+it("says on the off row how long until the server tries the PC again on its own, counting down, and nothing once the time has come", async () => {
+  jest.useFakeTimers();
+  const retryIn = () => page.container.querySelector(".machine-retry-in")?.textContent ?? null;
+  await mount([local, sshPc({ id: "count", retry_in_ms: 8_000 })]);
+  expect(retryIn()).toBe("Trying again in 8 s");
+  // read where the reader comes to it, not out loud each second from the row's status
+  expect(page.container.querySelector('[role="status"] .machine-retry-in')).toBeNull();
+  await act(async () => { jest.advanceTimersByTime(3_000); });
+  expect(retryIn()).toBe("Trying again in 5 s");
+  await act(async () => { jest.advanceTimersByTime(5_000); });
+  expect(retryIn()).toBeNull();
+  await page.render(null);
+  // a server that does not say (an older one, or one trying it right now) gets no count
+  await mount([local, sshPc({ id: "count" })]);
+  expect(retryIn()).toBeNull();
+});
+
 it("tells a failed ask on the off row, and drops it for good when the PC answers", async () => {
   const fetched = spyOn(globalThis, "fetch").mockImplementation((async (_input: RequestInfo | URL, _init?: RequestInit) =>
     new Response(JSON.stringify({ error: { code: "remote_unavailable", message: "Temporary gateway error" } }), { status: 502, headers: { "content-type": "application/json" } })) as typeof fetch);
@@ -254,4 +271,16 @@ it("opens a PC's menu on Ctrl+click, where no contextmenu comes, without folding
   await act(async () => { title.dispatchEvent(new page.window.MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true, button: 0, clientX: 10, clientY: 10 }) as unknown as Event); });
   expect(document.querySelector('[data-item="new"]')).not.toBeNull();
   expect(title.getAttribute("aria-expanded")).toBe(folded);
+});
+
+it("shows non-SSH timeout and permission errors on an SSH PC verbatim instead of SSH transport wording (#3439)", async () => {
+  for (const error of ["request timeout after 10s", "EACCES: permission denied, open '/tmp/foo'"]) {
+    await mount([local, sshPc({ id: "nonssh", name: "Box", state: "error", error })]);
+    const group = page.one('section[aria-label="PC Box"]');
+    expect(group.querySelector(".machine-off")).toBeNull();
+    expect(group.querySelector(".machine-state-detail")?.textContent).toBe(error);
+    expect(group.querySelector(".machine-state-raw")).toBeNull();
+    expect(group.querySelector(".machine-state-next")).toBeNull();
+    await page.render(null);
+  }
 });

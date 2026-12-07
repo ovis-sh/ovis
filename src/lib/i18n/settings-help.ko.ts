@@ -3,6 +3,11 @@
  * shows on demand. Register and fixed terms follow ../i18n.ko.ts; "this device" is 이 기기, "every device" 모든 기기.
  */
 export const SETTINGS_HELP_KO: Record<string, string> = {
+  "This device's speed": "이 기기의 응답 속도",
+  "No timings recorded yet.": "아직 측정 기록이 없습니다.",
+  "Recorded timings: {count}": "측정 기록 {count}건",
+  "First screen: {ms} ms median": "첫 화면: 중앙값 {ms}ms",
+  "Couldn't copy. Try again.": "복사하지 못했습니다. 다시 시도하세요.",
   "Posts each alert to one more place: ntfy, Slack, Discord, Telegram, or any address that takes JSON. The address is saved on this PC, never shown in full again, and used whichever device set it.": "알림을 ntfy, Slack, Discord, Telegram, 또는 JSON을 받는 주소 중 한 곳으로도 보냅니다. 주소는 이 PC에 저장되어 다시는 전체가 보이지 않으며, 어느 기기에서 정했든 똑같이 쓰입니다.",
   "Also sends there when an agent asks you something. Chosen apart from this device's own alerts.": "에이전트가 나에게 물을 때 그 앱으로도 보냅니다. 이 기기의 알림 선택과는 따로 정합니다.",
   "Also sends there when an agent asks before it runs a command or changes a file.": "에이전트가 명령 실행이나 파일 변경 전에 허락을 구할 때 그 앱으로도 보냅니다.",
@@ -21,7 +26,7 @@ export const SETTINGS_HELP_KO: Record<string, string> = {
   "On this device, Compact makes text one step smaller and rows shorter, so more fits on the screen. Comfortable is the roomier default.": "이 기기에서 촘촘은 글자를 한 단계 줄이고 행 높이를 낮춰 한 화면에 더 많이 보여 줍니다. 여유는 넉넉한 기본값입니다.",
   "The language of the app. System follows each browser's language; a language chosen here applies on every device.": "앱에 표시되는 언어입니다. 시스템은 브라우저마다 그 브라우저의 언어를 따르고, 여기서 언어를 고르면 모든 기기에 함께 적용됩니다.",
   "One line gives each workspace and each agent in the sidebar a single line with its name; Two lines add a second line: under a workspace's name, what its pane is on, and in the Agents list, under an agent's task, its workspace. The choice applies on every device.": "한 줄은 사이드바의 워크스페이스와 에이전트를 이름 한 줄로 보여 주고, 두 줄은 한 줄을 더 보여 줍니다. 워크스페이스는 이름 아래에 패널에서 하고 있는 일을, 에이전트 목록의 에이전트는 하고 있는 일 아래에 워크스페이스 이름을 보여 줍니다. 이 선택은 모든 기기에 함께 적용됩니다.",
-  "The order of the Agents list. Waiting first puts the agents that need you on top and folds the resting ones; Workspaces keeps the workspaces' order; Activity puts an agent that needs you first, then the one that changed last; By state groups the agents by what they are doing.": "에이전트 목록의 순서입니다. 응답 필요 먼저는 내 답을 기다리는 에이전트를 맨 위에 두고 준비된 에이전트는 접으며, 워크스페이스순은 워크스페이스 순서 그대로, 활동순은 내 답을 기다리는 에이전트 다음에 가장 최근에 바뀐 순서로, 상태별은 하고 있는 일에 따라 묶어서 보여 줍니다.",
+  "The order of the Agents list. Waiting first puts the agents that need you on top and folds the ready ones; Workspaces keeps the workspaces' order; Activity puts an agent that needs you first, then the one that changed last; By state groups the agents by what they are doing.": "에이전트 목록의 순서입니다. 응답 필요 먼저는 내 답을 기다리는 에이전트를 맨 위에 두고 준비된 에이전트는 접으며, 워크스페이스순은 워크스페이스 순서 그대로, 활동순은 내 답을 기다리는 에이전트 다음에 가장 최근에 바뀐 순서로, 상태별은 하고 있는 일에 따라 묶어서 보여 줍니다.",
   "The order inside each state's group: the longest wait first, the latest change first, or by name.": "상태별 묶음 안에서의 순서입니다. 가장 오래 기다린 순, 가장 최근에 바뀐 순, 이름순 중에서 고릅니다.",
   "On every device, a tab that has only a number shows the first few words of the first message sent in it. A name you gave a tab is never replaced.": "모든 기기에서, 번호만 있는 탭에 그 탭에서 처음 보낸 메시지의 앞 몇 단어를 이름으로 보여 줍니다. 직접 지은 탭 이름은 바꾸지 않습니다.",
   "Keeps a Filter field above the sidebar's lists on this device, to narrow the workspaces and agents by name. When off, Filter workspaces and agents in the command palette still opens it while you use it.": "이 기기에서 사이드바 목록 위에 필터 입력란을 항상 두어, 이름으로 워크스페이스와 에이전트를 추릴 수 있게 합니다. 꺼 두어도 명령 팔레트의 '워크스페이스와 에이전트 필터'로 쓰는 동안은 열립니다.",
@@ -31,7 +36,7 @@ export const SETTINGS_HELP_KO: Record<string, string> = {
   "On this device, the PCs list shows each workspace's agents under it.": "이 기기의 PC 목록에서 각 워크스페이스 아래에 그 안의 에이전트를 함께 보여 줍니다.",
   "Color draws each agent's logo in its brand colors; Mono draws them without color. The choice applies on every device.": "색상은 각 에이전트 로고를 브랜드 색으로, 단색은 색 없이 그립니다. 이 선택은 모든 기기에 함께 적용됩니다.",
   "How an agent's state is marked in the sidebar and on tabs, on this device. In the sidebar, Classic leaves a ready agent unmarked, while Dots and Symbols mark every state, as herdr's own terminal app does.": "이 기기에서 사이드바와 탭에 에이전트 상태를 나타내는 표시입니다. 사이드바에서 기본은 준비됨 상태의 에이전트에 아무 표시도 하지 않고, 점과 기호는 herdr의 터미널 앱처럼 모든 상태를 표시합니다.",
-  "Whether a pane first shows its chat or its terminal, on this device. A pane you switch yourself stays as you left it; changing this choice puts every pane back on it.": "이 기기에서 패널을 처음 열 때 채팅과 터미널 중 무엇을 보여 줄지 정합니다. 직접 바꾼 패널은 바꾼 그대로 유지되고, 이 선택을 바꾸면 모든 패널이 다시 이 선택을 따릅니다.",
+  "Whether a pane first shows its chat or its terminal, on this device. Auto opens an agent pane in Chat on a touch screen and in Terminal otherwise; a shell pane always opens in Terminal. A pane you switch yourself stays as you left it; changing this choice puts every pane back on it.": "이 기기에서 패널을 처음 열 때 채팅과 터미널 중 무엇을 보여 줄지 정합니다. 자동은 터치 화면에서 에이전트 패널을 채팅으로, 그 밖에는 터미널로 열며, 셸 패널은 항상 터미널로 엽니다. 직접 바꾼 패널은 바꾼 그대로 유지되고, 이 선택을 바꾸면 모든 패널이 다시 이 선택을 따릅니다.",
   "The agent's reasoning in the chat: left out, folded to one line, or open. Hidden or shown applies on every device; folded or open is this device's own.": "채팅에서 에이전트의 생각 과정을 빼거나, 한 줄로 접거나, 펼쳐서 보여 줍니다. 숨길지 여부는 모든 기기에 함께, 접을지 펼칠지는 이 기기에만 적용됩니다.",
   "How wide the conversation and the message box may run on a large screen. A pane narrower than that is not affected.": "큰 화면에서 대화와 메시지 입력창이 차지할 수 있는 최대 너비입니다. 패널이 그보다 좁으면 영향이 없습니다.",
   "On this device, the work an agent does in a reply (commands, file reads and edits) starts folded to one line, also while it is still running. Work that waits for your answer stays open.": "이 기기에서 에이전트가 답하면서 하는 작업(명령 실행, 파일 읽기·수정)을 한 줄로 접어 보여 줍니다. 아직 작업 중일 때도 접혀 있고, 내 답을 기다리는 작업은 펼쳐집니다.",

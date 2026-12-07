@@ -92,7 +92,7 @@ export function workStartsOpen(live: boolean, parts: ConversationPart[]): boolea
 }
 
 export function workBlockStartsOpen(block: { live: boolean; waiting: boolean; last: boolean }, parts: ConversationPart[], foldWork: boolean): boolean {
-  if (foldWork) return block.waiting;
+  if (foldWork) return false;
   return block.live || (block.last && workStartsOpen(false, parts));
 }
 
@@ -135,7 +135,10 @@ export function formatWorkDuration(startTs: string | null, endTs: string | null)
   if (startTs === null || endTs === null) return null;
   const ms = Date.parse(endTs) - Date.parse(startTs);
   if (!Number.isFinite(ms) || ms < 0) return null;
-  const seconds = Math.round(ms / 1000);
+  return formatWorkElapsed(Math.round(ms / 1000));
+}
+
+export function formatWorkElapsed(seconds: number): string {
   if (seconds < 60) return t("{s}s", { s: seconds });
   const minutes = Math.floor(seconds / 60);
   const rest = seconds % 60;

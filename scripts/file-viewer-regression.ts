@@ -48,6 +48,34 @@ import { runMoreItem } from "./header-more.ts";
 import type { Machine } from "../shared/protocol.ts";
 import { chromePath } from "./chrome-path.ts";
 import { routeDrained } from "./drained-route.ts";
+
+/**
+ * Two steps here timed out once each, in a merge queue run and under load (#5454), and did not repeat in ~50 runs:
+ * a Close file click that never saw its button stable, and a tap whose chat link never showed. Such a step fails
+ * with what the page held then, or says the page did not answer within 5 s: the button's
+ * box, visibility and what covers it, the open dialogs, running animations and the chat scroller.
+ */
+const pageStateOn = (page: Page, step: string, name: string) => async (error: unknown): Promise<never> => {
+  const snapshot = page.evaluate((wanted) => {
+    const view = document.querySelector<HTMLElement>(".chat-view");
+    const buttons = [...document.querySelectorAll("button")].filter((button) => (button.getAttribute("aria-label") ?? button.textContent ?? "").trim() === wanted);
+    return {
+      url: location.href, visibility: document.visibilityState, live: document.querySelector(".conn-live") !== null,
+      chat: view && { className: view.className, top: view.scrollTop, height: view.scrollHeight, client: view.clientHeight, hasText: view.innerText.includes(wanted) },
+      buttons: buttons.map((button) => {
+        const box = button.getBoundingClientRect();
+        const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+        return { box: [box.x, box.y, box.width, box.height].map(Math.round), visible: button.checkVisibility(), disabled: button.disabled,
+          covered: hit === null ? "nothing" : hit === button || button.contains(hit) ? null : `${hit.tagName}.${hit.className}` };
+      }),
+      dialogs: [...document.querySelectorAll("[role=dialog], .modal, .droplet")].map((node) => node.className).slice(0, 8),
+      animations: document.getAnimations().map((animation) => (animation as CSSAnimation).animationName ?? (animation as CSSTransition).transitionProperty ?? "animation").slice(0, 10),
+    };
+  }, name).catch((reason: unknown) => `no snapshot: ${String(reason)}`);
+  // a page that no longer answers still lets the original failure through
+  const state = await Promise.race([snapshot, Bun.sleep(5_000).then(() => "the page did not answer within 5 s")]);
+  throw new Error(`${step}: ${error instanceof Error ? error.message : String(error)}; page: ${JSON.stringify(state)}`, { cause: error });
+};
 process.env["OVIS_MACHINE_EVENTS_WS"] = "0";
 
 const openFiles = async (page: import("playwright-core").Page) => {
@@ -768,7 +796,7 @@ try {
   await page.reload();
   await insidePopup.getByText("Chosen inside the popup", { exact: true }).waitFor();
   assert.equal(await panel.count(), 0, "choosing text inside a popup keeps the popup across reload");
-  await insidePopup.getByRole("button", { name: "Close file", exact: true }).click();
+  await insidePopup.getByRole("button", { name: "Close file", exact: true }).click().catch(pageStateOn(page, "Close file on the popup chosen inside the folder, after reload", "Close file"));
   await insidePopup.waitFor({ state: "detached" });
   console.log("PASS late metadata corrects extensionless text and a dotted directory; choosing a file inside keeps the presentation");
 
@@ -1085,7 +1113,7 @@ try {
   assert.deepEqual(errors, []);
   console.log("PASS text preview survives reload; closed viewers leave normal Back navigation intact");
   await page.goto(`${origin}/?pane=${encodeURIComponent(pane)}`);
-  await page.getByRole("button", { name: "file URI notes", exact: true }).tap();
+  await page.getByRole("button", { name: "file URI notes", exact: true }).tap().catch(pageStateOn(page, "tap the chat's file URI link after a fresh load", "file URI notes"));
   await page.locator(".file-viewer-text").waitFor();
   assert.match(await page.locator(".file-viewer-text").innerText(), /File preview history regression/);
   console.log("PASS Chat file URI label opens file content through touch");
@@ -1617,7 +1645,7 @@ try {
   await shot.getByRole("button", { name: "Close file", exact: true }).click();
   await shot.waitFor({ state: "hidden" });
   console.log("PASS A file path in a tool's output opens the picture through touch");
-  await page.locator(".work-row-detail .chat-tool-io pre").getByRole("button", { name: "shots/report.html", exact: true }).first().tap();
+  await page.locator(".work-row-detail .chat-cmd-line").getByRole("button", { name: "shots/report.html", exact: true }).first().tap();
   const report = page.getByRole("dialog", { name: "report.html", exact: true });
   const frame = page.frameLocator(".file-viewer-page");
   // the page is drawn without its scripts first: the frame allows none, and the line above it offers them
@@ -1942,6 +1970,15 @@ try {
     const page = await context.newPage();
     page.setDefaultTimeout(10_000);
     page.on("pageerror", (error) => reportErrors.push(error.message));
+    // The page's own navigations, for a Back that times out to say where it went (one did in CI, run
+    // 47707272237: the app page hid and the report's load never came).
+    const started = Date.now();
+    const navigations: string[] = [];
+    const noteNavigation = (what: string) => navigations.push(`${Date.now() - started} ${what}`);
+    page.on("request", (request) => { if (request.isNavigationRequest() && request.frame() === page.mainFrame()) noteNavigation(`request ${request.url()}`); });
+    page.on("requestfailed", (request) => { if (request.isNavigationRequest()) noteNavigation(`${request.frame() === page.mainFrame() ? "failed" : "frame failed"} ${request.url()} ${request.failure()?.errorText}`); });
+    page.on("framenavigated", (frame) => { if (frame === page.mainFrame()) noteNavigation(`at ${frame.url()}`); });
+    page.on("load", () => noteNavigation("load"));
     await page.addInitScript((fileOpen) => {
       if (window.top !== window) return;
       const settings = JSON.parse(localStorage.getItem("ovis:settings") ?? "{}") as Record<string, unknown>;
@@ -1998,7 +2035,10 @@ try {
         await reaches(row.forward, "Forward");
       }
       for (const [back, expected] of row.backs.entries()) {
-        await page.goBack();
+        noteNavigation(`Back ${back + 1}`);
+        await page.goBack().catch((cause: unknown) => {
+          throw new Error(`${row.name}: Back ${back + 1} did not load; navigations: ${JSON.stringify(navigations)}`, { cause });
+        });
         await reaches(expected, `Back ${back + 1}`);
       }
       for (const [forward, expected] of (row.forwards ?? []).entries()) {

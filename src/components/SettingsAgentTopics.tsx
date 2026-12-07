@@ -81,7 +81,7 @@ export function PermissionsPage({ watching }: { watching: boolean }) {
       );
     }
     if (permission?.kind === "modes") return (
-      <SettingsRow key={id} mark={mark(id)} label={agent.name} keywords={permission.flag} wide resetAlso={reset}>
+      <SettingsRow key={id} mark={mark(id)} label={agent.name} keywords={[permission.flag, ...(permissionOptions(id, t) ?? []).map((option) => option.label)].join(" ")} wide resetAlso={reset}>
         <SettingsSelect aria-label={`${agent.name} ${permission.flag}`} value={value} onChange={(event) => choose(id, event.target.value)}>
           {(permissionOptions(id, t) ?? []).map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
         </SettingsSelect>
@@ -163,7 +163,13 @@ export function UsagePage({ watching }: { watching: boolean }) {
   const { settings } = useSettings();
   const usage = useUsage(settings.showUsage);
   const providers: readonly ShownUsage[] = settings.showUsage ? usage.report?.providers ?? [] : [];
-  const now = Date.now();
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!settings.showUsage) return;
+    setNow(Date.now());
+    const tick = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(tick);
+  }, [settings.showUsage]);
   return (
     <SettingsBare.Provider value="rows">
       <PlanLimits watching={watching} />

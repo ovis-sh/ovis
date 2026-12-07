@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, it, jest, setSystemTime } from "bun:test";
-import { closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { afterEach, describe, expect, it, jest, setSystemTime, spyOn } from "bun:test";
+import { Database } from "bun:sqlite";
+import { closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { HerdrError, herdrRpc, paneGet, paneProcessInfo, paneRead, paneSendKeys, paneSendText, sessionSnapshot, subscribeEvents, type EventFrame, paneClose, paneMoveBeside, paneMoveToNewTab, tabClose, tabCreate, tabMove, tabRename, workspaceClose, workspaceCreate, workspaceRename, agentManifests, agentPrompt, agentStart, ping, worktreeCreate, worktreeList, worktreeOpen, worktreeRemove } from "../herdr/client.ts";
@@ -7,7 +8,7 @@ import { AGENT_INPUT_DRAFT_MESSAGE } from "../../shared/submit-outcome.ts";
 import { claudeInputDraft, viewportShowsLive } from "../claude-input.ts";
 import { type AdapterOptions, DRAFT_HOLD_MS, paintedScreen, type SeenObserver, sessionLabeler, startHerdrCoreAdapter } from "./adapter.ts";
 import { SeenMarker } from "./seen-label.ts";
-import { encodeFrame, FRAME_CLOSE, FRAME_DATA, HcConnection, HcError, type HcTransport, makeFrameReader } from "./connection.ts";
+import { AUTOMATIC_INPUT_FEATURE, encodeFrame, FRAME_AUTOMATIC_INPUT, FRAME_CLOSE, FRAME_DATA, HcConnection, HcError, type HcTransport, makeFrameReader } from "./connection.ts";
 import { MachineScopedConnection } from "./machine-scope.ts";
 import { adapterAddress } from "./pipe.ts";
 import { parseCheckouts } from "./worktrees.ts";
@@ -16,6 +17,8 @@ import type { HerdrPane } from "../../shared/protocol.ts";
 import type { ProcessRow } from "../windows-processes.ts";
 import { type HcTerminal, LAYOUT_DOC } from "./snapshot.ts";
 import { hermesLauncherArgv } from "../fixtures/hermes-installed-launcher.ts";
+import { opencodeRootSessions, opencodeSessionsTitled } from "../opencode.ts";
+import { OPENCODE_LAST_SEEN_SOURCE } from "../../shared/opencode-session.ts";
 
 type Handler = (params: Record<string, unknown>) => unknown;
 
@@ -23,6 +26,7 @@ class FakeCore implements HcTransport {
   readonly readable: ReadableStream<Uint8Array>;
   readonly exited: Promise<unknown>;
   readonly typed: { channel: number; text: string }[] = [];
+  readonly automatic: { channel: number; text: string }[] = [];
   readonly closed: number[] = [];
   readonly calls: { id?: number; method: string; params: Record<string, unknown> }[] = [];
   replyTail: Uint8Array = new Uint8Array(0);
@@ -72,6 +76,7 @@ class FakeCore implements HcTransport {
   private onFrame(channel: number, kind: number, payload: Uint8Array): void {
     if (channel !== 0) {
       if (kind === FRAME_DATA) this.typed.push({ channel, text: new TextDecoder().decode(payload) });
+      if (kind === FRAME_AUTOMATIC_INPUT) this.automatic.push({ channel, text: new TextDecoder().decode(payload) });
       if (kind === FRAME_CLOSE) {
         this.closed.push(channel);
         // hc answers a viewer's CLOSE with its own
@@ -136,7 +141,7 @@ for (const method of ["call", "open"] as const) {
     }
   });
 }
-async function setup(terminals: HcTerminal[], extra: Record<string, Handler> = {}, observeSeen?: SeenObserver, machine?: string, pc: Pick<AdapterOptions, "platform" | "processTable" | "terminalEnv"> = {}) {
+async function setup(terminals: HcTerminal[], extra: Record<string, Handler> = {}, observeSeen?: SeenObserver, machine?: string, pc: Pick<AdapterOptions, "platform" | "processTable" | "terminalEnv" | "opencodeRoots" | "opencodeTitled"> = {}) {
   const dir = mkdtempSync(join(tmpdir(), "ovis-hc-"));
   const socket = join(dir, "herdr.sock");
   const cores: FakeCore[] = [];
@@ -502,6 +507,19 @@ describe("herdr-core adapter", () => {
   it("keeps a trailing space drawn in a color, as OpenCode draws the space Tab typed after a skill", () => {
     const paint = "\u001b[H\u001b[2J@effect\u001b[38;5;4m \u001b[48;5;0m  \u001b[0m\r\ntyped \u001b[0m\u001b[7m \u001b[0m\r\n\u001b[?9001l";
     expect(paintedScreen(paint, 3)).toBe("@effect\u001b[38;5;4m \u001b[48;5;0m  \u001b[0m\ntyped\u001b[0m\u001b[7m\u001b[0m");
+  });
+
+  it("types an answer's text and keys as automatic input, which hc holds as no person's draft, and anything else as typed (#5518)", async () => {
+    const { socket, cores } = await setup([terminal("t1")], {
+      hello: () => ({ features: [AUTOMATIC_INPUT_FEATURE] }),
+      "terminal.attach": () => ({ channel: cores.at(-1)!.channel(), terminal: terminal("t1"), automatic_input: true }),
+    });
+    await paneSendText("t1", "1", socket, undefined, undefined, true);
+    await paneSendKeys("t1", ["2", "Enter"], socket, undefined, undefined, true);
+    await paneSendText("t1", "half a thought", socket);
+    const core = cores[0]!;
+    expect(core.automatic.map((write) => write.text)).toEqual(["1", "2\r"]);
+    expect(core.typed.map((write) => write.text)).toEqual(["half a thought"]);
   });
 
   it("presses keys in order: typed runs together, runs of mode-dependent keys through hc's encoder", async () => {
@@ -871,6 +889,63 @@ it("asks for a fresh snapshot when a report's kind, message or progress changes,
     expect(await session()).toBeNull();
     t1.status = opencode("idle");
     expect(await session()).toBeNull();
+  });
+
+  // OpenCode 2.4.5 titles no session: its terminal title stays the plain "OpenCode" (recorded: fixtures/opencode-hc-2.4.5.json)
+  it("binds an OpenCode 2.4.5 pane under its plain title to the newest untitled top-level session its terminal named (#5423)", async () => {
+    const recorded = JSON.parse(readFileSync(join(import.meta.dir, "../fixtures/opencode-hc-2.4.5.json"), "utf8")) as {
+      session: { id: string; directory: string; time_created: number };
+      terminal: Pick<HcTerminal, "title" | "status" | "records">[];
+    };
+    const dir = mkdtempSync(join(tmpdir(), "ovis-opencode-245-"));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    const path = join(dir, "opencode.db");
+    const db = new Database(path);
+    db.run("CREATE TABLE session_v2 (id text PRIMARY KEY, project_id text NOT NULL, parent_id text, slug text NOT NULL, directory text NOT NULL, title text, version text NOT NULL, time_created integer NOT NULL, time_updated integer NOT NULL)");
+    const row = (id: string, title: string | null, parent: string | null = null) =>
+      db.run("INSERT INTO session_v2 VALUES (?, 'p', ?, ?, ?, ?, '2.4.5', ?, ?)", [id, parent, id, recorded.session.directory, title, recorded.session.time_created, recorded.session.time_created]);
+    const first = recorded.session.id;
+    row(first, null);
+    const [working, resting, asking, answered] = recorded.terminal as [HcTerminal, HcTerminal, HcTerminal, HcTerminal];
+    const t1 = terminal("t1", { ...working });
+    const { socket } = await setup([t1], {}, undefined, undefined, { opencodeRoots: (ids) => opencodeRootSessions(path, ids), opencodeTitled: (title) => opencodeSessionsTitled(path, title) });
+    const session = async () => {
+      const bound = (await sessionSnapshot(socket)).panes[0]!.agent_session;
+      return bound ? `${bound.value} ${bound.source}` : null;
+    };
+    const show = (state: HcTerminal) => { t1.title = state.title; t1.status = state.status; t1.records = state.records ?? {}; };
+    const busy = { app: "opencode", state: "working" };
+    // nothing proves an untitled session is the one on screen (a record names the family shown; at rest there is none):
+    // it is only the session last seen there, through work, rest, a permission ask and its answer. Chat reads the home
+    // screen over it, and no command is sent to it (opencode-last-seen.test.ts)
+    for (const state of [working, resting, asking, answered]) {
+      show(state);
+      expect(await session()).toBe(`${first} ${OPENCODE_LAST_SEEN_SOURCE}`);
+    }
+    // a second session in the same pane, untitled like every 2.4.5 session, while its first turn runs
+    row("ses_second", "New session - 2026-12-06T00:30:00.000Z");
+    t1.records = { ses_second: busy };
+    expect(await session()).toBe(`ses_second ${OPENCODE_LAST_SEEN_SOURCE}`);
+    // a subagent's session is never bound: the newest top-level one stays
+    row("ses_child", null, "ses_second");
+    t1.records = { ses_child: busy };
+    expect(await session()).toBe(`ses_second ${OPENCODE_LAST_SEEN_SOURCE}`);
+    // several records at once (OpenCode's tabs on) bind none, at work and at rest, until one alone is named again
+    t1.records = { [first]: busy, ses_second: busy };
+    expect(await session()).toBeNull();
+    t1.records = {};
+    expect(await session()).toBeNull();
+    t1.records = { ses_second: busy };
+    expect(await session()).toBe(`ses_second ${OPENCODE_LAST_SEEN_SOURCE}`);
+    // the newest one has a title of its own: were it on screen its title would show, so the plain title shows none of them
+    row("ses_titled", "Fix the build");
+    t1.records = { ses_titled: busy };
+    expect(await session()).toBeNull();
+    // and once its title shows, the titled rule binds it
+    t1.title = "OC | Fix the build";
+    t1.records = {};
+    expect(await session()).toBe("ses_titled herdr:opencode");
+    db.close();
   });
 
   it("keeps an OpenCode pane's named sessions in its label, so a pane resting through a restart of Ovis still shows its session", async () => {
@@ -2942,19 +3017,35 @@ describe("reads of the core at once", () => {
     let lists = 0;
     let hold: ReturnType<typeof Promise.withResolvers<void>> | null = null;
     const held = Promise.withResolvers<void>();
-    const { socket } = await setup([], {
-      "terminal.list": async () => {
-        lists++;
-        const seen = terminals;
-        if (hold !== null) {
-          const release = hold;
-          hold = null;
-          held.resolve();
-          await release.promise;
-        }
-        return { terminals: seen, hidden_finished: 0 };
+    // what the adapter's socket has read: a snapshot call joins the reads at once as its one line is read there
+    const listen = Bun.listen;
+    const lines = new WeakMap<object, string>();
+    let snapshots = 0;
+    const third = Promise.withResolvers<void>();
+    const watching = spyOn(Bun, "listen").mockImplementation(((options: Parameters<typeof listen>[0]) => listen({ ...options, socket: { ...options.socket,
+      data(connection, chunk) {
+        options.socket.data?.(connection, chunk);
+        const line = (lines.get(connection) ?? "") + new TextDecoder().decode(chunk);
+        lines.set(connection, line);
+        if (line.endsWith("\n") && line.includes('"session.snapshot"') && ++snapshots === 3) third.resolve();
       },
-    });
+    } })) as typeof listen);
+    let socket: string;
+    try {
+      ({ socket } = await setup([], {
+        "terminal.list": async () => {
+          lists++;
+          const seen = terminals;
+          if (hold !== null) {
+            const release = hold;
+            hold = null;
+            held.resolve();
+            await release.promise;
+          }
+          return { terminals: seen, hidden_finished: 0 };
+        },
+      }));
+    } finally { watching.mockRestore(); }
     const release = Promise.withResolvers<void>();
     hold = release;
     const before = lists;
@@ -2963,6 +3054,8 @@ describe("reads of the core at once", () => {
     // a pane opens while that read is under way: calls made now must see it
     terminals = [terminal("t1"), terminal("t2")];
     const later = [sessionSnapshot(socket), sessionSnapshot(socket)];
+    // the read ends only once the adapter has read both calls: each then waits for the next read
+    await third.promise;
     release.resolve();
     expect((await first).panes.map((pane) => pane.pane_id)).toEqual(["t1"]);
     for (const shown of await Promise.all(later)) expect(shown.panes.map((pane) => pane.pane_id)).toEqual(["t1", "t2"]);

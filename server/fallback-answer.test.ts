@@ -9,12 +9,13 @@ import { handlePromptRequest, parseFallbackPrompt } from "./prompt.ts";
 import * as recordCards from "./record-cards.ts";
 
 // `front`: the pane's foreground process when it is the terminal's first program (pid 4100, its own group's leader)
-interface Pane { agent: string; screen: string; sent: string[]; front?: string[]; onRead?: () => void }
+// `automatic`: per key or text write, whether it was asked as automatic input (no person's draft for herdr-core)
+interface Pane { agent: string; screen: string; sent: string[]; automatic: boolean[]; front?: string[]; onRead?: () => void }
 
 async function withPane(agent: string, status: string, screen: string, run: (pane: Pane) => Promise<void>): Promise<void> {
   const root = mkdtempSync(join(tmpdir(), "herdr-fallback-answer-"));
   const path = join(root, "herdr.sock");
-  const pane: Pane = { agent, screen, sent: [] };
+  const pane: Pane = { agent, screen, sent: [], automatic: [] };
   const sockets = new Set<Socket>();
   const server = createServer((socket) => {
     sockets.add(socket);
@@ -24,7 +25,7 @@ async function withPane(agent: string, status: string, screen: string, run: (pan
     socket.on("data", (chunk) => {
       input += chunk.toString();
       if (!input.includes("\n")) return;
-      const request = JSON.parse(input.split("\n")[0]!) as { id: string; method: string; params: { keys?: string[]; text?: string } };
+      const request = JSON.parse(input.split("\n")[0]!) as { id: string; method: string; params: { keys?: string[]; text?: string; automatic?: boolean } };
       const answer = (result: unknown) => socket.end(`${JSON.stringify({ id: request.id, result })}\n`);
       if (request.method === "session.snapshot") return answer({ snapshot: { panes: [{ pane_id: "p_1", agent: pane.agent, agent_status: status }], layouts: [] } });
       if (request.method === "pane.read") { pane.onRead?.(); return answer({ read: { text: pane.screen } }); }
@@ -33,6 +34,7 @@ async function withPane(agent: string, status: string, screen: string, run: (pan
       if (request.method === "agent.get") return answer({ agent: {} });
       if (request.method !== "pane.send_keys" && request.method !== "pane.send_text") throw new Error(`unexpected fixture RPC: ${request.method}`);
       pane.sent.push(...(request.params.keys ?? [`text:${request.params.text}`]));
+      pane.automatic.push(request.params.automatic === true);
       answer({});
     });
   });
@@ -76,7 +78,7 @@ test.each([false, true])("answers a Copilot option only while the same ask_user 
   try {
     await withPane("copilot", "blocked", screen, async pane => {
       const prompt = (await card())!;
-      expect(labels(prompt)).toEqual(["red", "blue", "Cancel"]);
+      expect(labels(prompt)).toEqual(["red", "blue", "Decline", "Cancel"]);
       pane.onRead = () => {
         if (pane.sent.includes("down")) {
           pane.screen = screen.replace(" ❯ red", "   red").replace("   blue", " ❯ blue");
@@ -96,8 +98,51 @@ test("cancels a Copilot question from its card with the panel's own Esc", async 
   try {
     await withPane("copilot", "blocked", screen, async pane => {
       const prompt = (await card())!;
-      expect((await answer(prompt.id, { option_index: 2 })).status).toBe(200);
+      expect((await answer(prompt.id, { option_index: 3 })).status).toBe(200);
       expect(pane.sent).toEqual(["esc"]);
+    });
+  } finally { calls.mockRestore(); }
+});
+
+// 1.0.121 draws the field's description under its title, above the choices (recorded with BYOK on a VM, #5431)
+test.each([
+  ["picks Blue", "Blue", ["down", "enter"]],
+  ["declines with ctrl+d", "Decline", ["ctrl+d"]],
+  ["cancels with Esc", "Cancel", ["esc"]],
+])("answers Copilot 1.0.121's question card: %s", async (_what, label, keys) => {
+  const screen = recorded("copilot-1.0.121-ask");
+  const calls = spyOn(recordCards, "recordRequest").mockImplementation(async (_pane, source) =>
+    source === "copilot-question" ? { id: "session\0ask", command: JSON.stringify(["Pick a color", ["Red", "Blue"]]), unchanged: () => true, stillForeground: async () => true, foregroundUnchanged: () => true } : null);
+  try {
+    await withPane("copilot", "blocked", screen, async pane => {
+      const prompt = (await card())!;
+      expect(prompt.fallback).toBeFalsy();
+      expect(prompt).toMatchObject({ title: "Pick a color", question: "Pick a color", body: "Choose Red or Blue, or type your own", custom_option_index: null });
+      expect(labels(prompt)).toEqual(["Red", "Blue", "Decline", "Cancel"]);
+      pane.onRead = () => {
+        if (pane.sent.includes("down")) pane.screen = screen.replace(" ❯ Red", "   Red").replace("   Blue", " ❯ Blue");
+      };
+      expect((await answer(prompt.id, { option_index: labels(prompt).indexOf(label) })).status).toBe(200);
+      expect(pane.sent).toEqual(keys);
+    });
+  } finally { calls.mockRestore(); }
+});
+
+// a field with a default marks it "✓ Red" once the cursor leaves it: the move to Blue is that redraw (recorded, 1.0.121)
+test("answers Copilot 1.0.121's question whose default is marked once the cursor leaves it", async () => {
+  const screen = recorded("copilot-1.0.121-ask-default");
+  const moved = recorded("copilot-1.0.121-ask-default-moved");
+  expect(moved).toContain(" ✓ Red\n ❯ Blue");
+  const calls = spyOn(recordCards, "recordRequest").mockImplementation(async (_pane, source) =>
+    source === "copilot-question" ? { id: "session\0ask", command: JSON.stringify(["Pick a color", ["Red", "Blue"]]), unchanged: () => true, stillForeground: async () => true, foregroundUnchanged: () => true } : null);
+  try {
+    await withPane("copilot", "blocked", moved, async pane => {
+      expect(labels((await card())!)).toEqual(["Red", "Blue", "Decline", "Cancel"]);
+      pane.screen = screen;
+      const prompt = (await card())!;
+      pane.onRead = () => { if (pane.sent.includes("down")) pane.screen = moved; };
+      expect((await answer(prompt.id, { option_index: 1 })).status).toBe(200);
+      expect(pane.sent).toEqual(["down", "enter"]);
     });
   } finally { calls.mockRestore(); }
 });
@@ -169,10 +214,10 @@ test.each(["", "Type your answer...", "half finished"])("leaves Copilot Other to
         } });
     try {
       const prompt = (await card())!;
-      expect(labels(prompt)).toEqual(["red", "blue", "Cancel"]);
+      expect(labels(prompt)).toEqual(["red", "blue", "Decline", "Cancel"]);
       expect(prompt.custom_option_index).toBeNull();
       expect((await answer(prompt.id, { custom_text: "violet" })).status).toBe(400);
-      expect((await answer(prompt.id, { option_index: 3 })).status).toBe(400);
+      expect((await answer(prompt.id, { option_index: 4 })).status).toBe(400);
       expect(confirmations).toBe(0);
       expect((await answer(prompt.id, { option_index: 0 })).status).toBe(409);
       expect(confirmations).toBe(1);
@@ -424,6 +469,24 @@ test.each([
   expect(parseFallbackPrompt(agent, after.replace(from, to)).id).not.toBe(parseFallbackPrompt(agent, before).id);
 });
 
+// OpenCode 2.4.5 turns the spinner of the tool call its permission dialog asks about above the dialog (#5423)
+test("keeps OpenCode's fallback card while its tool call's spinner turns, and not once the call changes", () => {
+  const [before, after] = ["a", "b"].map((frame) => recorded(`opencode-permission-2.4.5-${frame}`)) as [string, string];
+  expect(after).not.toBe(before);
+  expect(parseFallbackPrompt("opencode", after).id).toBe(parseFallbackPrompt("opencode", before).id);
+  expect(parseFallbackPrompt("opencode", after.replace("⠦ echo matrix", "⠦ rm -rf")).id).not.toBe(parseFallbackPrompt("opencode", before).id);
+});
+
+test("answers OpenCode's fallback card with Esc after its spinner turned (#5423)", async () => {
+  await withPane("opencode", "blocked", recorded("opencode-permission-2.4.5-a"), async (pane) => {
+    const prompt = (await card())!;
+    expect(labels(prompt)).toContain("Esc");
+    pane.screen = recorded("opencode-permission-2.4.5-b");
+    expect(await answer(prompt.id, { option_index: labels(prompt).indexOf("Esc") })).toEqual({ status: 200, code: undefined });
+    expect(pane.sent).toEqual(["esc"]);
+  });
+});
+
 // two tool calls at once draw two tool rows, each with its own spinner frame
 test.each([
   ["maki", "\u280f bash> List directory contents", "\u280b read> Read notes.txt"],
@@ -654,5 +717,7 @@ test.each([
     expect(labels(prompt)).toEqual([...rows, "Enter", "Esc"]);
     expect(await answer(prompt.id, { option_index: 0 })).toEqual({ status: 200, code: undefined });
     expect(pane.sent).toEqual(["text:1"]);
+    // the row's number Copilot took is no draft of the person's: herdr-core would hold the next chat send for it (#5518)
+    expect(pane.automatic).toEqual([true]);
   });
 });

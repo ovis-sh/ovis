@@ -1,8 +1,10 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType } from "react";
+import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType } from "react";
 import { createPortal } from "react-dom";
-import { ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, CircleDot, CircleSlash, type LucideProps } from "lucide-react";
+import { Brain, Check, ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, CircleDot, CircleSlash, Copy, FilePenLine, FilePlus2, FileText, GitBranch, Globe, ListChecks, LoaderCircle, Search, SquareTerminal, Wrench, type LucideProps } from "lucide-react";
 
 import { legacyEditText } from "../../shared/edit-output.ts";
+import { copyText } from "../lib/clipboard.ts";
+import { activeWorkStep, formatCompactCount, splitDisplayPath, toolDiffStats, toolIconKind, type DiffStats, type ToolIconKind } from "../lib/toolMeta.ts";
 import { AnimatedHeight } from "./AnimatedHeight.tsx";
 import { Markdown, ReservedImage, type InlineImages } from "./Markdown.tsx";
 import { ChatRowMemoryContext, useChatRowToggle, useRowFocus } from "../lib/chatRowState.tsx";
@@ -11,7 +13,7 @@ import type { GalleryImage } from "../lib/imageViewer.ts";
 import { imageMentionTokens, toolGalleryImage, userMessageImages } from "../lib/chatImages.ts";
 import { uploadedImagesChanged, uploadedImagesRevision } from "../lib/uploadedImages.ts";
 import { labelsUpload } from "../lib/imageLabels.ts";
-import { formatWorkDuration, todoGroups, visibleWorkParts, workFailed, workSummary, type TodoAttempt, type TodoGroup, type ToolPart as ToolPartType } from "../lib/workBlocks.ts";
+import { formatWorkElapsed, todoGroups, visibleWorkParts, workFailed, workSummary, type TodoAttempt, type TodoGroup, type ToolPart as ToolPartType } from "../lib/workBlocks.ts";
 import { phaseRows, planRows, taskRows, todoRows, type ChecklistRow } from "../lib/checklist.ts";
 import { isTodoTool, parseTodoAnswer, todoCallSummary, todoSnapshot, type TodoItem, type TodoStatus } from "../lib/todos.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
@@ -33,7 +35,10 @@ import { sendUserFileCall } from "../lib/sendUserFile.ts";
 import { LINE_IMAGES_SHOWN, LINE_IMAGES_SHOWN_TOUCH, lineImages, linePictures, previewPlace, workImages, type WorkImage } from "../lib/workImages.ts";
 import type { ConversationPart } from "../../shared/protocol.ts";
 import { useT } from "../lib/i18n.ts";
+import { useLiveElapsedRef } from "../lib/liveClock.ts";
+import { useVisibleAnimation } from "../lib/visibleAnimation.ts";
 import { useResourceUrl } from "../lib/useResourceUrl.ts";
+import { WorkingMark } from "./WorkingSpark.tsx";
 
 export const ChatPaneContext = createContext<string | null>(null);
 export const ChatHistoryContext = createContext("");
@@ -87,6 +92,12 @@ function ompEditLineClass(line: string): string | undefined {
   return undefined;
 }
 
+function SplitPathText({ text }: { text: string }) {
+  const { dir, base } = splitDisplayPath(text);
+  if (!dir) return <>{base}</>;
+  return <><span className="path-dir">{dir}</span><span className="path-base">{base}</span></>;
+}
+
 function ToolFile({ path, suffix }: { path: string; suffix?: string }) {
   const t = useT();
   const open = useContext(OpenFileContext);
@@ -95,29 +106,70 @@ function ToolFile({ path, suffix }: { path: string; suffix?: string }) {
   return <p className="chat-tool-file"><button type="button" className="chat-tool-file-link" title={t("Open {path}", { path })} data-raw-path={path} onClick={() => open(path)}>{shown}</button>{suffix}</p>;
 }
 
+const TOOL_ICONS: Record<ToolIconKind, ComponentType<LucideProps>> = {
+  read: FileText,
+  search: Search,
+  edit: FilePenLine,
+  write: FilePlus2,
+  run: SquareTerminal,
+  web: Globe,
+  task: GitBranch,
+  todo: ListChecks,
+  tool: Wrench,
+};
+
+function DiffStatBadge({ stats }: { stats: DiffStats }) {
+  return <span className="work-row-diffstat" aria-hidden="true">
+    {stats.added > 0 && <span className="diffstat-add">+{formatCompactCount(stats.added)}</span>}
+    {stats.removed > 0 && <span className="diffstat-del">-{formatCompactCount(stats.removed)}</span>}
+  </span>;
+}
+
+function CommandCopyButton({ command }: { command: string }) {
+  const t = useT();
+  const [copied, setCopied] = useState(false);
+  const copy = async (): Promise<void> => {
+    const ok = await copyText(command);
+    if (!ok) return;
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1500);
+  };
+  return <button type="button" className={`icon-button chat-cmd-copy${copied ? " is-copied" : ""}`} aria-label={t(copied ? "Copied" : "Copy command")} title={t(copied ? "Copied" : "Copy command")} onClick={() => void copy()}>
+    {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+  </button>;
+}
+
 function EditDiff({ before, after }: { before: string; after: string }) {
   const lines = useMemo(() => lineDiff(before, after), [before, after]);
   return <pre className="chat-diff">{lines.map((line, index) =>
-    <span key={index} className={line.kind === "add" ? "chat-diff-add" : line.kind === "del" ? "chat-diff-del" : undefined}>{line.kind === "add" ? "+ " : line.kind === "del" ? "- " : "  "}{line.text}{"\n"}</span>)}</pre>;
+    <span key={index} className={line.kind === "add" ? "chat-diff-line chat-diff-add" : line.kind === "del" ? "chat-diff-line chat-diff-del" : "chat-diff-line"}>{line.kind === "add" ? "+ " : line.kind === "del" ? "- " : "  "}{line.text}{"\n"}</span>)}</pre>;
 }
 
 function PatchView({ patch }: { patch: string }) {
   const sections = useMemo(() => {
-    const out: Array<{ file: string | null; action: string; lines: string[] }> = [];
+    const out: Array<{ file: string | null; action: string; lines: string[]; added: number; removed: number }> = [];
     for (const line of patch.split("\n")) {
       const file = /^\*\*\* (Update|Add|Delete) File: (.+)$/.exec(line);
-      if (file !== null) { out.push({ file: file[2]!.trim(), action: file[1]!, lines: [] }); continue; }
+      if (file !== null) { out.push({ file: file[2]!.trim(), action: file[1]!, lines: [], added: 0, removed: 0 }); continue; }
       if (/^\*\*\* (Begin|End) Patch/.test(line)) continue;
-      if (out.length === 0) out.push({ file: null, action: "", lines: [] });
-      out.at(-1)!.lines.push(line);
+      if (out.length === 0) out.push({ file: null, action: "", lines: [], added: 0, removed: 0 });
+      const current = out.at(-1)!;
+      if (line.startsWith("+")) current.added += 1;
+      else if (line.startsWith("-")) current.removed += 1;
+      current.lines.push(line);
     }
     for (const section of out) while (section.lines.at(-1)?.trim() === "") section.lines.pop();
     return out;
   }, [patch]);
-  const lineClass = (line: string): string | undefined =>
-    line.startsWith("@@") || line.startsWith("*** Move to:") ? "chat-diff-head" : line.startsWith("+") ? "chat-diff-add" : line.startsWith("-") ? "chat-diff-del" : undefined;
-  return <div className="chat-tool-io">{sections.map((section, index) => <div key={index}>
-    {section.file !== null && <ToolFile path={section.file} suffix={section.action === "Update" ? undefined : ` (${section.action.toLowerCase()})`} />}
+  const lineClass = (line: string): string =>
+    line.startsWith("@@") || line.startsWith("*** Move to:") ? "chat-diff-line chat-diff-head"
+      : line.startsWith("+") ? "chat-diff-line chat-diff-add"
+        : line.startsWith("-") ? "chat-diff-line chat-diff-del" : "chat-diff-line";
+  return <div className="chat-diff-cards">{sections.map((section, index) => <div key={index} className="chat-diff-card">
+    {section.file !== null && <div className="chat-diff-card-head">
+      <ToolFile path={section.file} suffix={section.action === "Update" ? undefined : ` (${section.action.toLowerCase()})`} />
+      {(section.added > 0 || section.removed > 0) && <DiffStatBadge stats={{ added: section.added, removed: section.removed }} />}
+    </div>}
     {section.lines.length > 0 && <pre className="chat-diff">{section.lines.map((line, at) => <span key={at} className={lineClass(line)}>{line}{"\n"}</span>)}</pre>}
   </div>)}</div>;
 }
@@ -125,9 +177,18 @@ function PatchView({ patch }: { patch: string }) {
 function ToolInputView({ part }: { part: ToolPartType }) {
   const open = useContext(OpenFileContext);
   const t = useT();
-  if (part.edits?.length) return <div className="chat-tool-io">{part.edits.map((edit, index) => <div key={index}>
-    <ToolFile path={edit.path} /><EditDiff before={edit.before} after={edit.after} />
-  </div>)}</div>;
+  if (part.edits?.length) return <div className="chat-diff-cards">{part.edits.map((edit, index) => {
+    const lines = lineDiff(edit.before, edit.after);
+    let added = 0, removed = 0;
+    for (const line of lines) { if (line.kind === "add") added += 1; else if (line.kind === "del") removed += 1; }
+    return <div key={index} className="chat-diff-card">
+      <div className="chat-diff-card-head">
+        <ToolFile path={edit.path} />
+        {(added > 0 || removed > 0) && <DiffStatBadge stats={{ added, removed }} />}
+      </div>
+      <EditDiff before={edit.before} after={edit.after} />
+    </div>;
+  })}</div>;
   if (part.arguments_omitted) return <pre className="chat-tool-io">{t("Arguments omitted (too large)")}</pre>;
   const after = isTodoTool(part.name) ? parseTodoAnswer(part.output) ?? todoSnapshot(part) : null;
   if (after !== null && after.length > 0) return <TodoList items={after} />;
@@ -157,14 +218,31 @@ function ToolInputView({ part }: { part: ToolPartType }) {
   const filePath = str("file_path") ?? str("path") ?? str("Path") ?? str("AbsolutePath") ?? str("TargetFile");
   const command = str("command") ?? str("cmd") ?? str("CommandLine");
   const commandMeta = str("cwd") ?? str("description") ?? str("toolSummary");
-  if (command !== undefined) return <div className="chat-tool-io"><pre>{linkFilePaths(command, open)}</pre>{commandMeta !== undefined && <p className="chat-tool-io-meta">{commandMeta}</p>}</div>;
+  if (command !== undefined) return <div className="chat-cmd-card">
+    <div className="chat-cmd-head">
+      <span className="chat-cmd-prompt" aria-hidden="true">$</span>
+      <pre className="chat-cmd-line">{linkFilePaths(command, open)}</pre>
+      <CommandCopyButton command={command} />
+    </div>
+    {commandMeta !== undefined && <p className="chat-cmd-meta">{commandMeta}</p>}
+  </div>;
   const oldString = str("old_string") ?? (str("Replacement") !== undefined ? str("Target") : undefined);
   const newString = str("new_string") ?? (str("Target") !== undefined ? str("Replacement") : undefined);
-  if (oldString !== undefined || newString !== undefined) return <div className="chat-tool-io">{filePath !== undefined && <ToolFile path={filePath} />}<EditDiff before={oldString ?? ""} after={newString ?? ""} /></div>;
+  if (oldString !== undefined || newString !== undefined) {
+    const stats = toolDiffStats(part);
+    return <div className="chat-diff-card">
+      {filePath !== undefined && <div className="chat-diff-card-head"><ToolFile path={filePath} />{stats !== null && <DiffStatBadge stats={stats} />}</div>}
+      <EditDiff before={oldString ?? ""} after={newString ?? ""} />
+    </div>;
+  }
   if (Array.isArray(parsed["edits"]) && parsed["edits"].every((item) => item !== null && typeof item === "object")) {
     const edits = parsed["edits"] as Array<Record<string, unknown>>;
-    return <div className="chat-tool-io">{filePath !== undefined && <ToolFile path={filePath} />}{edits.map((item, index) =>
-      <EditDiff key={index} before={typeof item["old_string"] === "string" ? item["old_string"] : ""} after={typeof item["new_string"] === "string" ? item["new_string"] : ""} />)}</div>;
+    const stats = toolDiffStats(part);
+    return <div className="chat-diff-card">
+      {filePath !== undefined && <div className="chat-diff-card-head"><ToolFile path={filePath} />{stats !== null && <DiffStatBadge stats={stats} />}</div>}
+      {edits.map((item, index) =>
+        <EditDiff key={index} before={typeof item["old_string"] === "string" ? item["old_string"] : ""} after={typeof item["new_string"] === "string" ? item["new_string"] : ""} />)}
+    </div>;
   }
   const sendUserFile = sendUserFileCall(parsed);
   if (sendUserFile !== null) return <div className="chat-tool-io">
@@ -233,7 +311,8 @@ function ImageThumb({ image, number, onOpen }: { image: GalleryImage; number?: n
 /** `numbered`: each thumbnail carries the number its chip in the message's words shows (useUserImages). */
 export function ImageGallery({ images, className, numbered = false }: { images: GalleryImage[]; className: string; numbered?: boolean }) {
   const openViewer = useContext(ImageViewerContext);
-  return <div className={className}>
+  const count = images.length === 1 ? "1" : images.length === 2 ? "2" : images.length === 3 ? "3" : images.length > 3 ? "many" : undefined;
+  return <div className={className} data-count={count}>
     {images.map((image, index) => <ImageThumb key={image.src} image={image} number={numbered ? index + 1 : undefined} onOpen={() => openViewer(images, index)} />)}
   </div>;
 }
@@ -292,20 +371,24 @@ function LinePreview({ image, tool, place, anchor }: { image: GalleryImage; tool
 }
 
 function LineThumb({ image, onOpen, onHover, onFocused, onFailed }: {
-  image: GalleryImage; onOpen: (target: HTMLElement) => void; onHover: (anchor: HTMLElement | null) => void; onFocused: (target: HTMLElement) => void; onFailed: () => void;
+  image: GalleryImage; onOpen: (target: HTMLElement) => void; onHover?: (anchor: HTMLElement | null) => void; onFocused?: (target: HTMLElement) => void; onFailed: () => void;
 }) {
   const src = useResourceUrl(image.src);
-  return <button type="button" className="work-image" aria-label={image.name}
+  // the strip holds a screenshot's shape for a picture that has not arrived (.work-image.is-loading);
+  // one the browser already holds is complete before `onLoad` can fire
+  const [arrived, setArrived] = useState<string | null>(null);
+  return <button type="button" className={`work-image${src !== null && arrived === src ? "" : " is-loading"}`} aria-label={image.name}
     onClick={(event) => onOpen(event.currentTarget)}
-    onPointerEnter={(event) => { if (event.pointerType !== "touch") onHover(event.currentTarget); }}
-    onPointerLeave={() => onHover(null)}
-    onFocus={(event) => { if (event.currentTarget.matches(":focus-visible")) onFocused(event.currentTarget); }}
-    onBlur={() => onHover(null)}>
-    <img src={src ?? undefined} alt="" loading="lazy" onError={onFailed} />
+    onPointerEnter={onHover ? (event) => { if (event.pointerType !== "touch") onHover(event.currentTarget); } : undefined}
+    onPointerLeave={onHover ? () => onHover(null) : undefined}
+    onFocus={onFocused ? (event) => { if (event.currentTarget.matches(":focus-visible")) onFocused(event.currentTarget); } : undefined}
+    onBlur={onHover ? () => onHover(null) : undefined}>
+    <img ref={(node) => { if (node !== null && src !== null && arrived !== src && node.complete && node.naturalWidth > 0) setArrived(src); }}
+      src={src ?? undefined} alt="" loading="lazy" onLoad={() => setArrived(src)} onError={onFailed} />
   </button>;
 }
 
-function LineImages({ paneId, images }: { paneId: string; images: readonly WorkImage[] }) {
+function LineImages({ paneId, images, strip = false }: { paneId: string; images: readonly WorkImage[]; strip?: boolean }) {
   const t = useT();
   const machineId = useMachineId();
   const openViewer = useContext(ImageViewerContext);
@@ -316,20 +399,26 @@ function LineImages({ paneId, images }: { paneId: string; images: readonly WorkI
   const usable = entries.filter((entry) => !failed.has(entry.image.src));
   if (usable.length === 0) return null;
   const gallery = usable.map((entry) => entry.image);
-  const { hidden, shown } = lineImages(usable, touch ? LINE_IMAGES_SHOWN_TOUCH : LINE_IMAGES_SHOWN);
+  const room = touch ? LINE_IMAGES_SHOWN_TOUCH : LINE_IMAGES_SHOWN;
+  // a strip's `+1` tile would take the very cell of the one picture it stands for
+  const { hidden, shown } = lineImages(usable, strip && usable.length === room + 1 ? usable.length : room);
   const open = (index: number, target: HTMLElement) => { setPreview(null); target.focus({ preventScroll: true }); openViewer(gallery, index); };
   // a thumbnail takes back only its own preview: leaving one must not close the next one's
   const hide = (src: string) => setPreview((current) => current?.src === src ? null : current);
-  const at = preview === null ? -1 : usable.findIndex((entry) => entry.image.src === preview.src);
+  const at = !strip && preview !== null ? usable.findIndex((entry) => entry.image.src === preview.src) : -1;
   const previewed = at >= hidden ? usable[at] : undefined;
-  return <div className="work-images" role="group" aria-label={t("Pictures from this work")}>
-    {hidden > 0 && <button type="button" className="work-image is-more" aria-label={t("All {count} pictures", { count: usable.length })} onClick={(event) => open(0, event.currentTarget)}>+{hidden}</button>}
+  const more = hidden > 0 ? <button type="button" className="work-image is-more" aria-label={t("All {count} pictures", { count: usable.length })} onClick={(event) => open(0, event.currentTarget)}>+{hidden}</button> : null;
+  const totalShown = shown.length + (hidden > 0 ? 1 : 0);
+  const count = totalShown === 1 ? "1" : totalShown === 2 ? "2" : totalShown === 3 ? "3" : totalShown > 3 ? "many" : undefined;
+  return <div className={strip ? "work-images is-strip" : "work-images"} data-count={strip ? count : undefined} role="group" aria-label={t("Pictures from this work")}>
+    {!strip && more}
     {shown.map(({ image }, offset) => <LineThumb key={image.src} image={image}
       onOpen={(target) => open(hidden + offset, target)}
-      onHover={(anchor) => anchor === null ? hide(image.src) : setPreview({ src: image.src, anchor })}
-      onFocused={(target) => setPreview({ src: image.src, anchor: target })}
+      onHover={strip ? undefined : (anchor) => anchor === null ? hide(image.src) : setPreview({ src: image.src, anchor })}
+      onFocused={strip ? undefined : (target) => setPreview({ src: image.src, anchor: target })}
       onFailed={() => { hide(image.src); setFailed((current) => new Set(current).add(image.src)); }} />)}
-    {preview !== null && previewed !== undefined && <LinePreview image={previewed.image} tool={previewed.tool} anchor={preview.anchor}
+    {strip && more}
+    {!strip && preview !== null && previewed !== undefined && <LinePreview image={previewed.image} tool={previewed.tool} anchor={preview.anchor}
       place={t("{n} of {count}", { n: at + 1, count: usable.length })} />}
   </div>;
 }
@@ -370,6 +459,20 @@ function ToolOutputText({ stateKey, output, whole }: { stateKey: string; output:
   </>;
 }
 
+function OutputCopyButton({ text }: { text: string }) {
+  const t = useT();
+  const [copied, setCopied] = useState(false);
+  const copy = async (): Promise<void> => {
+    const ok = await copyText(text);
+    if (!ok) return;
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1500);
+  };
+  return <button type="button" className={`icon-button chat-cmd-copy${copied ? " is-copied" : ""}`} aria-label={t(copied ? "Copied" : "Copy output")} title={t(copied ? "Copied" : "Copy output")} onClick={() => void copy()}>
+    {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+  </button>;
+}
+
 function WorkRow({ paneId, part, stateKey, state }: { paneId: string; part: ToolPartType; stateKey: string; state?: TodoAttempt["state"] }) {
   const t = useT();
   const [chosen, setOpen] = useChatRowToggle(stateKey, false);
@@ -390,26 +493,35 @@ function WorkRow({ paneId, part, stateKey, state }: { paneId: string; part: Tool
   const stateWord = state === undefined || part.error ? null
     : state === "ok" ? t("succeeded") : state === "pending" ? t("pending") : state === "error" ? t("failed") : t("outcome not recorded");
   const images = useMemo(() => linePictures([part]), [part]);
-  return <div className={`work-row${part.error ? " is-error" : ""}`}>
+  const iconKind = useMemo(() => toolIconKind(part.name, part.input), [part.name, part.input]);
+  const ToolIcon = TOOL_ICONS[iconKind];
+  const diffStats = useMemo(() => toolDiffStats(part), [part.name, part.input, part.edits]);
+  const running = !attempt && part.state === "pending" && !part.error;
+  const isPathSummary = !narration && (iconKind === "read" || iconKind === "edit" || iconKind === "write") && !summary.includes(" ");
+  const hasOutput = output.length > 0 || (clippedEdit && canLoad);
+  const unifiedCmd = !attempt && iconKind === "run";
+  return <div className={`work-row${part.error ? " is-error" : ""}${running ? " is-running" : ""}`}>
     <div className="work-row-line">
       <button type="button" className="work-row-head" aria-expanded={open} title={renamed ? (summary.length > 0 ? `${part.name} · ${summary}` : part.name) : undefined} onClick={() => setOpen(!open)} {...focus}>
-        <span className="work-row-caret" aria-hidden="true">{open ? <ChevronDown /> : <ChevronRight />}</span>
+        <span className={`work-row-icon is-${iconKind}`} aria-hidden="true">{running ? <LoaderCircle className="work-row-spinner" /> : <ToolIcon />}</span>
         {!narration && (verb !== null ? <span className="work-row-name is-verb">{t(verb)}</span> : <span className="work-row-name">{name}</span>)}
         {/* the spaces are for a screen reader: the row is read as words, not "Ranbun test" */}
         {!narration && part.error && verb === null && <>{" "}<span className="work-row-failed">{t("failed")}</span></>}
-        {summary.length > 0 && summary !== part.name && <>{" "}<span className="work-row-summary">{summary}</span></>}
+        {summary.length > 0 && summary !== part.name && <>{" "}<span className="work-row-summary">{isPathSummary ? <SplitPathText text={summary} /> : summary}</span></>}
+        {diffStats !== null && <DiffStatBadge stats={diffStats} />}
         {/* after a verb, or the agent's own sentence, the word follows it: "Ran pnpm test failed", not "Ran failed pnpm test" */}
         {part.error && (narration || verb !== null) && <>{" "}<span className="work-row-failed">{t("failed")}</span></>}
         {stateWord !== null && <>{" "}<span className={state === "error" ? "work-row-failed" : `work-row-state is-${state}`}>{stateWord}</span></>}
+        <span className="work-row-caret" aria-hidden="true">{open ? <ChevronDown /> : <ChevronRight />}</span>
       </button>
       {/* opened, the row shows its pictures larger in its detail */}
       {!open && <LineImages paneId={paneId} images={images} />}
     </div>
-    {open && <div className="work-row-detail">{(verb !== null || name !== part.name) && <p className="work-row-tool">{part.name}</p>}{attempt ? <RawToolInput part={part} /> : <ToolInputView part={part} />}<ToolImages paneId={paneId} part={part} />{(output.length > 0 || (clippedEdit && canLoad)) && <section className="chat-tool-output"><h4>{t(part.error ? "Error" : "Output")}</h4>{/* each whole output folds on its own, whatever the preview or an earlier one was: another element, another key */}
+    {open && <div className={`work-row-detail${unifiedCmd ? " is-cmd-shell" : ""}`}>{(verb !== null || name !== part.name) && <p className="work-row-tool">{part.name}</p>}{unifiedCmd ? <div className={`chat-cmd-shell${part.error ? " is-error" : ""}`}><ToolInputView part={part} /><ToolImages paneId={paneId} part={part} />{hasOutput && <section className="chat-tool-output is-integrated"><div className="chat-tool-output-head"><h4>{t(part.error ? "Error" : "Output")}</h4>{output.length > 0 && <OutputCopyButton text={output} />}</div>{output.length > 0 && <ToolOutputText key={whole.text !== null ? `whole:${part.output_ref ?? ""}` : "preview"} stateKey={`${stateKey}:${whole.text !== null ? `whole:${part.output_ref ?? ""}` : "output"}`} output={output} whole={whole.text !== null} />}{canLoad && <button type="button" className="btn btn-ghost chat-tool-more" disabled={whole.state === "loading"} onClick={whole.load}>{t(whole.state === "loading" ? "Loading the whole output…" : whole.state === "failed" ? "Couldn't load the whole output — retry" : "Show the whole output ({size} characters)", { size: formatTokens(part.output_size ?? 0) })}</button>}</section>}</div> : <>{attempt ? <RawToolInput part={part} /> : <ToolInputView part={part} />}<ToolImages paneId={paneId} part={part} />{hasOutput && <section className="chat-tool-output"><div className="chat-tool-output-head"><h4>{t(part.error ? "Error" : "Output")}</h4>{output.length > 0 && <OutputCopyButton text={output} />}</div>{/* each whole output folds on its own, whatever the preview or an earlier one was: another element, another key */}
       {output.length > 0 && <ToolOutputText key={whole.text !== null ? `whole:${part.output_ref ?? ""}` : "preview"} stateKey={`${stateKey}:${whole.text !== null ? `whole:${part.output_ref ?? ""}` : "output"}`} output={output} whole={whole.text !== null} />}
       {canLoad && <button type="button" className="btn btn-ghost chat-tool-more" disabled={whole.state === "loading"} onClick={whole.load}>
         {t(whole.state === "loading" ? "Loading the whole output…" : whole.state === "failed" ? "Couldn't load the whole output — retry" : "Show the whole output ({size} characters)", { size: formatTokens(part.output_size ?? 0) })}
-      </button>}</section>}</div>}
+      </button>}</section>}</>}</div>}
   </div>;
 }
 
@@ -433,12 +545,13 @@ function TodoGroupRow({ paneId, group, stateKeyOf }: { paneId: string; group: To
       : current.state === "ok" ? t("Current list") : t("Latest list. The transcript does not record whether this update succeeded.");
   return <div className="work-row work-todo-group" data-todo-group={group.id}>
     <button type="button" className="work-row-head" aria-expanded={open} onClick={() => setOpen(!open)} {...focus}>
-      <span className="work-row-caret" aria-hidden="true">{open ? <ChevronDown /> : <ChevronRight />}</span>
+      <span className="work-row-icon is-todo" aria-hidden="true"><ListChecks /></span>
       <span className="work-row-name is-verb">{t("Plan")}</span>
       {" "}<span className="work-row-summary">{t("{n} updates", { n: group.attempts.length })} · {status}</span>
       {/* the counts beside it are never the part a narrow row cuts */}
       {group.pending > 0 && <>{" "}<span className="work-row-state is-pending">{t("{n} pending", { n: group.pending })}</span></>}
       {group.failed > 0 && <>{" "}<span className="work-row-failed">{t("{n} failed", { n: group.failed })}</span></>}
+      <span className="work-row-caret" aria-hidden="true">{open ? <ChevronDown /> : <ChevronRight />}</span>
     </button>
     {open && <div className="work-row-detail work-todo-detail">
       <p className="work-todo-caption">{caption}</p>
@@ -455,18 +568,21 @@ function ThinkingRow({ text, stateKey, defaultOpen }: { text: string; stateKey: 
   const t = useT();
   const [chosen, setOpen] = useChatRowToggle(stateKey, null);
   const open = chosen ?? defaultOpen;
-  return <div className="work-row work-row-thinking">
-    <button type="button" className="work-row-head" aria-expanded={open} onClick={() => setOpen(!open)}>
-      <span className="work-row-caret" aria-hidden="true">{open ? <ChevronDown /> : <ChevronRight />}</span>
+  return <div className="work-row work-row-thinking"><button type="button" className="work-row-head" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <span className="work-row-icon is-thinking" aria-hidden="true"><Brain /></span>
       <span className="work-row-name">{t("thinking")}</span>
+      <span className="work-row-caret" aria-hidden="true">{open ? <ChevronDown /> : <ChevronRight />}</span>
     </button>
     {open && <div className="work-row-detail work-thinking-text">{text}</div>}
   </div>;
 }
 
-export function PendingWorkHead({ title, className = "", reserved = false }: { title: string; className?: string; reserved?: boolean }) {
-  return <div className={`work-block is-live is-pending ${className}`} role="status" aria-hidden={reserved || undefined}>
-    <div className="work-block-head"><span className="work-row-caret" aria-hidden="true" /><span className="work-block-title">{title}</span></div>
+export function PendingWorkHead({ title, className = "", reserved = false, startedAt = null }: { title: string; className?: string; reserved?: boolean; startedAt?: string | null }) {
+  const visibleRef = useVisibleAnimation(!reserved);
+  return <div ref={visibleRef} className={`work-block is-live is-pending ${className}`} role="status" aria-hidden={reserved || undefined}>
+    <div className="work-block-head"><span className="work-row-caret" aria-hidden="true" /><span className="work-block-title"><WorkingMark prefix="work-block" /><span className="work-block-title-text">{title}</span></span>
+      {!reserved && <ElapsedBadge startTs={startedAt} />}
+    </div>
   </div>;
 }
 
@@ -485,20 +601,19 @@ export function turnWork(parts: ConversationPart[], rowKey: string): TurnWork {
   };
 }
 
-function ElapsedBadge({ startTs }: { startTs: string | null }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (startTs === null) return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [startTs]);
-  const elapsed = startTs === null ? null : formatWorkDuration(startTs, new Date(now).toISOString());
-  return elapsed !== null ? <span className="work-block-elapsed">· {elapsed}</span> : null;
+const liveElapsedLabel = (ms: number): string => ms < 1000 ? "" : `· ${formatWorkElapsed(Math.round(ms / 1000))}`;
+
+export function ElapsedBadge({ startTs }: { startTs: string | null }) {
+  const [mountedAt] = useState(Date.now);
+  const parsed = startTs === null ? NaN : Date.parse(startTs);
+  const ref = useLiveElapsedRef(Number.isFinite(parsed) ? parsed : mountedAt, liveElapsedLabel);
+  // A per-second mutation must not change the live announcement or the disclosure button's name.
+  return <span ref={ref} className="work-block-elapsed" aria-hidden="true" />;
 }
 
 export function WorkBlockView({ paneId, parts, work, memoryKey, duration, startedAt = null, live, waiting, defaultOpen, showThinking, expandThinking, pendingHead }: { paneId: string; parts: ConversationPart[]; work: TurnWork; memoryKey: string; duration: string | null; startedAt?: string | null; live: boolean; waiting: boolean; defaultOpen: boolean; showThinking: boolean; expandThinking: boolean; pendingHead: boolean }) {
   const t = useT();
+  const visibleRef = useVisibleAnimation();
   const [chosenOpen, setOpen] = useChatRowToggle(memoryKey, null);
   const open = chosenOpen ?? defaultOpen;
   // reading or working inside the block is a choice to keep it: the fold at the end of the turn
@@ -507,24 +622,40 @@ export function WorkBlockView({ paneId, parts, work, memoryKey, duration, starte
   const { at, groups, grouped } = work;
   const toolKey = (part: ConversationPart) => `tool:${at.get(part)}`;
   const images = useMemo(() => linePictures(parts), [parts]);
+  const activeStep = useMemo(() => (live && !waiting && !open ? activeWorkStep(parts) : null), [live, waiting, open, parts]);
+  const activeStepText = useMemo(() => {
+    if (activeStep === null) return "";
+    const stepSummary = activeStep.arguments_omitted ? "" : todoCallSummary(activeStep) ?? activeStep.summary;
+    const { verb, narration } = workRowLabel({ name: activeStep.name, input: activeStep.input }, stepSummary);
+    const label = narration ? stepSummary : verb !== null ? `${t(verb)} ${stepSummary}` : stepSummary && stepSummary !== activeStep.name ? `${toolDisplayName(activeStep.name)} ${stepSummary}` : toolDisplayName(activeStep.name);
+    return label.trim();
+  }, [activeStep, t]);
+  const activeStepKind = activeStep === null ? null : toolIconKind(activeStep.name, activeStep.input);
+  const ActiveStepIcon = activeStepKind === null ? null : TOOL_ICONS[activeStepKind];
+  const activeStepRunning = activeStep !== null && activeStep.state === "pending" && !activeStep.error;
   const visible = visibleWorkParts(parts, showThinking);
-  if (visible.length === 0) return live && !waiting && pendingHead ? <PendingWorkHead title={t("Working…")} /> : null;
+  if (visible.length === 0) return live && !waiting && pendingHead ? <PendingWorkHead title={t("Working…")} startedAt={startedAt} /> : null;
   const summary = workSummary(parts);
   const failed = workFailed(parts);
   const title = waiting ? t("Needs you") : live ? t("Working…") : duration !== null ? t("Worked for {duration}", { duration }) : t("Worked");
-  return <section className={`work-block${live ? " is-live" : ""}${waiting ? " is-waiting" : ""}${open ? "" : " is-folded"}`}>
+  return <section ref={visibleRef} className={`work-block${live ? " is-live" : ""}${waiting ? " is-waiting" : ""}${open ? "" : " is-folded"}`}>
     <div className="work-block-line">
       <button type="button" className="work-block-head" aria-expanded={open} onClick={() => setOpen(!open)}>
         <span className="work-row-caret" aria-hidden="true">{open ? <ChevronDown /> : <ChevronRight />}</span>
-        <span className="work-block-title">{title}</span>
-        <ElapsedBadge startTs={live && !waiting ? startedAt : null} />
+        <span className="work-block-title">{live && !waiting && <WorkingMark prefix="work-block" />}<span className="work-block-title-text">{title}</span></span>
+        {activeStepText.length > 0 && activeStepKind !== null && ActiveStepIcon !== null && <span className="work-block-active-step">
+          <span className="work-block-sep" aria-hidden="true">·</span>
+          <span className={`work-block-active-icon is-${activeStepKind}`} aria-hidden="true">{activeStepRunning ? <LoaderCircle className="work-row-spinner" /> : <ActiveStepIcon />}</span>
+          <span className="work-block-active-text">{activeStepText}</span>
+        </span>}
+        {live && !waiting && <ElapsedBadge startTs={startedAt} />}
         {summary.length > 0 && <span className="work-block-summary">· {summary}</span>}
         {/* its own span: the counts before it are cut on a narrow screen, a failure never is */}
         {failed > 0 && <span className="work-block-failed">· {t("{n} failed", { n: failed })}</span>}
       </button>
-      {/* folded, the block's line carries its tools' pictures the browser keeps (linePictures); opened, each row carries its own */}
-      {!open && <LineImages paneId={paneId} images={images} />}
     </div>
+    {/* folded, the block promotes its tools' pictures (linePictures) into an inline media strip below the header; opened, each row carries its own */}
+    {!open && <LineImages paneId={paneId} images={images} strip />}
     {/* the rows open and fold at the block's measured height; folded and settled, they are not drawn */}
     <AnimatedHeight open={open} animateContent={false}>
       <div className="work-block-rows" onFocus={keepOpen} onPointerDown={keepOpen}>{visible.map((part) =>
