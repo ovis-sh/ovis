@@ -2040,7 +2040,7 @@ try {
       for (const [back, expected] of row.backs.entries()) {
         noteNavigation(`Back ${back + 1}`);
         await page.goBack().catch((cause: unknown) => {
-          // whether the report server saw the request, and how far the browser got with it (timing: -1 is not reached)
+          // whether the report server saw the request, and whether its response reached the browser (timing: all -1 until one does)
           const arrived = reportArrivals.filter(({ at }) => at >= started).map(({ at, what }) => `${at - started} ${what}`);
           throw new Error(`${row.name}: Back ${back + 1} did not load; navigations: ${JSON.stringify(navigations)}; the report server saw: ${JSON.stringify(arrived)}; the last request's timing: ${JSON.stringify(lastRequest?.timing())}`, { cause });
         });
