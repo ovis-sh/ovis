@@ -5,7 +5,7 @@ import { bounded } from "../../server/relay/test-helpers.ts";
 import { exportPublicKey, generateKeyPair } from "../../shared/relay-e2ee.ts";
 import { deriveServerId } from "../../shared/relay-server-proof.ts";
 import { useDesktopKeyPcs, type KeyPcsDeps } from "../lib/account/desktopPcs.ts";
-import { desktopSignedIn } from "../lib/account/desktopSignedIn.fixture.ts";
+import { desktopSignedIn } from "../lib/account/desktopSignedIn.test-helpers.ts";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 import type { RelayDeviceStore } from "../lib/relay/device.ts";
 import type { AccountOtherPc } from "../lib/relay/otherPcs.ts";

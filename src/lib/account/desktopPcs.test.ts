@@ -12,7 +12,7 @@ import { openPage } from "../page.fixture.ts";
 import { accountOpenablePcs } from "../relay/pcPick.ts";
 import { SettingsProvider } from "../settings.ts";
 import { AWAY_KEEP_MS, OPEN_RETRY_MS, RECHECK_MS, readKeyPcs, useDesktopKeyPcs, type DesktopKeyPcs, type KeyPcsDeps } from "./desktopPcs.ts";
-import { desktopSignedIn } from "./desktopSignedIn.fixture.ts";
+import { desktopSignedIn } from "./desktopSignedIn.test-helpers.ts";
 import { ACCOUNT_PCS_CHANGED_EVENT } from "./myPcs.ts";
 import { ACCOUNT_SESSION_EVENT, type AccountStore } from "./store.ts";
 
