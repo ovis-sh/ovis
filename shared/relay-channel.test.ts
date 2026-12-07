@@ -122,4 +122,24 @@ it("includes eligible extraRelays only when stored.relays is absent and the save
     socket: fakeSocket(nonRaceUrls),
   }).catch(() => {});
   expect(nonRaceUrls.every((url) => url.startsWith(GLOBAL_RELAY))).toBe(true);
+
+  // 7. When fallback's non-racing attempt revalidates against a narrowed relay list and opens the same carrier as
+  //    attempt 1, openRelayChannelWithFallback reports the actual live relay and omits `missed`.
+  let fallbackStep = 0;
+  const narrowed = await openRelayChannelWithFallback<Pick<RelayChannelOptions, "carrier" | "race" | "onRelay" | "extraRelays">>(
+    { v: 1, server_id, server_public_key, relay: SEOUL_RELAY },
+    {},
+    async (_offer, options) => {
+      fallbackStep += 1;
+      if (fallbackStep === 1) {
+        options.onRelay?.(SEOUL_RELAY, [SEOUL_RELAY, GLOBAL_RELAY]);
+        throw new RelayPcOfflineError();
+      }
+      // Carrier requested was GLOBAL_RELAY, but narrowed stored.relays selected SEOUL_RELAY
+      options.onRelay?.(SEOUL_RELAY, [SEOUL_RELAY]);
+      return fakeChannel;
+    },
+  );
+  expect(narrowed.relay).toBe(SEOUL_RELAY);
+  expect(narrowed.missed).toBeUndefined();
 });

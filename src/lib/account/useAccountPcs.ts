@@ -257,6 +257,36 @@ export function useAccountPcs({ machines, source, enabled = true, expect, refres
     asks.current.set(serverId, ask);
     return ask;
   };
+  const rearmDeferred = (round: Round, now: number): void => {
+    if (listed.current !== round) return;
+    if (round.deferred.size === 0) {
+      clearDeferredTimer(round);
+      return;
+    }
+    let earliest = Infinity;
+    for (const id of round.deferred) {
+      const at = round.retryAfter.get(id) ?? now + ACCOUNT_PC_RETRY_GAP_MS;
+      earliest = Math.min(earliest, at > now ? at : now + ACCOUNT_PC_RETRY_GAP_MS);
+    }
+    if (Number.isFinite(earliest)) scheduleDeferred(round, earliest);
+  };
+  const claimDeferredNow = (round: Round, now: number): void => {
+    const readyDeferred = [...round.deferred].filter((id) => (round.retryAfter.get(id) ?? -Infinity) <= now);
+    if (readyDeferred.length > 0) {
+      const due = claimSharedRetries(ownRef.current, now, readyDeferred);
+      if (due.length > 0) {
+        round.lastRetryAt = now;
+        for (const id of due) {
+          round.deferred.delete(id);
+          round.asked.delete(id);
+          round.failed.delete(id);
+          round.retryAfter.delete(id);
+        }
+        setDeferredTick((count) => count + 1);
+      }
+    }
+    rearmDeferred(round, now);
+  };
   const scheduleDeferred = (round: Round, runAt: number): void => {
     if (listed.current !== round) return;
     if (round.deferredTimer !== undefined && round.deferredAt <= runAt) return;
@@ -268,29 +298,22 @@ export function useAccountPcs({ machines, source, enabled = true, expect, refres
       round.deferredAt = Infinity;
       if (listed.current !== round) return;
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      const now = Date.now();
-      const readyDeferred = [...round.deferred].filter((id) => (round.retryAfter.get(id) ?? -Infinity) <= now);
-      if (readyDeferred.length > 0) {
-        const due = claimSharedRetries(ownRef.current, now, readyDeferred);
-        if (due.length > 0) {
-          round.lastRetryAt = now;
-          for (const id of due) {
-            round.deferred.delete(id);
-            round.asked.delete(id);
-            round.failed.delete(id);
-            round.retryAfter.delete(id);
-          }
-          setDeferredTick((count) => count + 1);
-        }
-      }
-      let earliest = Infinity;
-      for (const id of round.deferred) {
-        const at = round.retryAfter.get(id) ?? now + ACCOUNT_PC_RETRY_GAP_MS;
-        earliest = Math.min(earliest, at > now ? at : now + ACCOUNT_PC_RETRY_GAP_MS);
-      }
-      if (Number.isFinite(earliest)) scheduleDeferred(round, earliest);
+      claimDeferredNow(round, Date.now());
     }, delay);
   };
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const onVisible = (): void => {
+      if (document.visibilityState === "hidden") return;
+      const round = listed.current;
+      if (round.deferred.size === 0 || round.deferredTimer !== undefined) return;
+      const now = Date.now();
+      if (now - round.lastRetryAt >= ACCOUNT_PC_RETRY_GAP_MS) claimDeferredNow(round, now);
+      else rearmDeferred(round, now);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => { document.removeEventListener("visibilitychange", onVisible); };
+  }, []);
   useEffect(() => {
     const applyShared = (raw: unknown): void => {
       if (!isValidSharedUpdate(raw)) return;
@@ -412,6 +435,11 @@ export function useAccountPcs({ machines, source, enabled = true, expect, refres
               round.retryAfter.delete(id);
             }
           }
+        }
+        // Re-arm the deferred timer for any remaining deferred PCs (e.g. a timer fired while hidden, more deferred PCs
+        // remain than one retry batch, or another tab spent the shared retry budget).
+        if (typeof document === "undefined" || document.visibilityState !== "hidden") {
+          rearmDeferred(round, now);
         }
       }
       const round = listed.current;

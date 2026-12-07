@@ -710,3 +710,84 @@ it("never restores a completed answer from an older directory relay when the rep
   expect(sweep.status.has(server_id)).toBe(false);
   sweep.stop();
 });
+
+it("keeps checkOne waiting across replacement relay probes even when joining a background sweep entry", async () => {
+  const { store } = await savedPcs(0);
+  const pair = generateKeyPair();
+  const server_id = deriveServerId(pair.publicKey);
+  const server_public_key = exportPublicKey(pair.publicKey);
+  const globalTarget: ProbeTarget = { server_id, server_public_key, relay: "wss://relay.ovis.sh", name: "Moved Box" };
+  const seoulTarget: ProbeTarget = { server_id, server_public_key, relay: "wss://relay-ap.ovis.sh", name: "Moved Box" };
+  let extras: ProbeTarget[] = [globalTarget];
+  const probedRelays: string[] = [];
+  const pending: ReturnType<typeof Promise.withResolvers<Found>>[] = [];
+  const probe = async (target: ProbeTarget): Promise<Found> => {
+    probedRelays.push(target.relay);
+    const p = Promise.withResolvers<Found>();
+    pending.push(p);
+    return p.promise;
+  };
+  const sweep = createPcSweep(store, { active: () => true, redraw() {} }, { probe, extraTargets: () => extras, extraOwner: () => "acct-a" });
+  const swept = sweep.check();
+  for (let turn = 0; turn < 20 && pending.length < 1; turn += 1) await Promise.resolve();
+
+  // Launch calls checkOne while background sweep is probing global; checkOne joins that background entry
+  let checkOneDone = false;
+  const waited = sweep.checkOne(server_id, "back", globalTarget, {
+    owner: "acct-a",
+    stillListed: () => extras.some((t) => t.server_id === server_id && t.relay === globalTarget.relay),
+    replacement: () => extras.find((t) => t.server_id === server_id),
+  }).then(() => { checkOneDone = true; });
+
+  // Directory moves the PC to Seoul while the shared probe is in flight
+  extras = [seoulTarget];
+  pending[0]!.resolve({ kind: "answered", route: "relay", relay: "wss://relay.ovis.sh", rttMs: 12 });
+  await swept;
+  for (let turn = 0; turn < 20 && pending.length < 2; turn += 1) await Promise.resolve();
+
+  // Background sweep ticket settled, but checkOne MUST STILL wait until Seoul's replacement probe finishes!
+  expect(probedRelays).toEqual(["wss://relay.ovis.sh", "wss://relay-ap.ovis.sh"]);
+  expect(checkOneDone).toBe(false);
+  expect(sweep.status.get(server_id)?.kind).toBe("checking");
+
+  pending[1]!.resolve({ kind: "offline", reason: "pc", at: Date.now() });
+  await waited;
+  expect(checkOneDone).toBe(true);
+  expect(sweep.status.get(server_id)).toMatchObject({ kind: "offline", reason: "pc" });
+  sweep.stop();
+});
+
+it("immediately prunes completed statuses when a directory relay moves during cooldown or a saved pairing gains a new relay hint", async () => {
+  const { store, devices } = await savedPcs(1);
+  const saved = devices[0]!;
+  const dirPair = generateKeyPair();
+  const dirId = deriveServerId(dirPair.publicKey);
+  const dirKey = exportPublicKey(dirPair.publicKey);
+  const dirGlobal: ProbeTarget = { server_id: dirId, server_public_key: dirKey, relay: "wss://relay.ovis.sh", name: "Dir Box" };
+  const dirSeoul: ProbeTarget = { server_id: dirId, server_public_key: dirKey, relay: "wss://relay-ap.ovis.sh", name: "Dir Box" };
+  let extras: ProbeTarget[] = [dirGlobal];
+  let nextSavedResult: Found = { kind: "offline", reason: "pc", at: Date.now() };
+  const probe = async (target: ProbeTarget): Promise<Found> =>
+    target.server_id === saved.server_id ? nextSavedResult : { kind: "offline", reason: "pc", at: Date.now() };
+  const sweep = createPcSweep(store, { active: () => true, redraw() {} }, { probe, extraTargets: () => extras, extraOwner: () => "acct-a" });
+  await sweep.check();
+  expect(sweep.status.get(dirId)).toMatchObject({ kind: "offline", reason: "pc" });
+  expect(sweep.status.get(saved.server_id)).toMatchObject({ kind: "offline", reason: "pc" });
+
+  // During the cooldown (no new sweep starts):
+  // 1. Directory PC moves relays -> old offline result disappears immediately from sweep.status
+  // 2. Saved pairing gains a regional relay hint -> old global-only offline result disappears immediately
+  extras = [
+    dirSeoul,
+    { server_id: saved.server_id, server_public_key: saved.server_public_key, relay: "wss://relay-ap.ovis.sh", name: saved.name },
+  ];
+  await sweep.checkIfDue();
+  expect(sweep.status.has(dirId)).toBe(false);
+  expect(sweep.status.has(saved.server_id)).toBe(false);
+
+  // 3. When the saved pairing's hinted check gets a refusal, the old global-only offline result must NOT be restored
+  nextSavedResult = { kind: "offline", reason: "refused", at: Date.now() };
+  await sweep.checkOne(saved.server_id);
+  expect(sweep.status.has(saved.server_id)).toBe(false);
+  sweep.stop();
+});

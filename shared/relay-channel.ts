@@ -845,6 +845,21 @@ export async function openRelayChannelWithFallback<O extends Pick<RelayChannelOp
       : tried.relay === null ? null : tried.candidates.find((relay) => relay !== tried.relay);
     if (!next) throw error;
     const missed = tried?.relay ?? first;
-    return { channel: await attempt(next, { ...options, race: false }), relay: next, candidates: tried?.candidates ?? [first, next], missed };
+    let fallbackTold: { readonly relay: string | null; readonly candidates: readonly string[] } | undefined;
+    const channel = await attempt(next, {
+      ...options,
+      race: false,
+      onRelay: (chosen: string | null, candidates: readonly string[]) => {
+        fallbackTold = { relay: chosen, candidates };
+        options.onRelay?.(chosen, candidates);
+      },
+    });
+    const used = fallbackTold?.relay ?? next;
+    return {
+      channel,
+      relay: used,
+      candidates: tried?.candidates ?? [first, used],
+      ...(used === missed ? {} : { missed }),
+    };
   }
 }

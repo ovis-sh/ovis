@@ -339,3 +339,63 @@ it("re-checks outdated PCs after the cooldown so an upgraded PC recovers", async
   await flush();
   expect(latest?.stateOf(OTHER_ID)).toBe("ready");
 });
+
+it("re-arms remaining deferred PCs on foreground return when the deferred timer fired while hidden", async () => {
+  // 17 online PCs: 8 checked immediately, 9 deferred by server retry_after_ms (more than one 8-PC batch)
+  const pcs = Array.from({ length: 17 }, (_, index) => ({
+    server_id: (index + 1).toString(16).padStart(32, "0"),
+    server_public_key: "key",
+    relay: "wss://relay-ap.ovis.sh",
+    name: `Online ${index + 1}`,
+  }));
+  let budgetCount = 0;
+  let windowStart = Date.now();
+  customCheck = (batch) => batch.map((pc) => {
+    const now = Date.now();
+    if (now - windowStart >= ACCOUNT_PC_RETRY_GAP_MS) {
+      budgetCount = 0;
+      windowStart = now;
+    }
+    if (budgetCount >= 8) {
+      return { server_id: pc.server_id, state: "unreachable", retry_after_ms: ACCOUNT_PC_RETRY_GAP_MS - (now - windowStart) };
+    }
+    budgetCount += 1;
+    return { server_id: pc.server_id, state: "ready" };
+  });
+  const source: AccountPcsSource = {
+    account: async () => "acct",
+    list: async () => ({ account: "acct", pcs }),
+    admit: async () => {},
+  };
+
+  let visibility: DocumentVisibilityState = "visible";
+  const origDesc = Object.getOwnPropertyDescriptor(page.window.document, "visibilityState");
+  Object.defineProperty(page.window.document, "visibilityState", { configurable: true, get: () => visibility });
+  try {
+    await page.render(createElement(SettingsProvider, { children: createElement(Harness, { source, refresh: 0 }) }));
+    await flush();
+    expect(pcs.filter((pc) => latest?.stateOf(pc.server_id) === "ready")).toHaveLength(8);
+    expect(pcs.filter((pc) => latest?.stateOf(pc.server_id) === undefined)).toHaveLength(9);
+
+    // Hide the tab through the deferred deadline so the timer fires and clears itself while hidden
+    visibility = "hidden";
+    act(() => { jest.advanceTimersByTime(ACCOUNT_PC_RETRY_GAP_MS); });
+    await flush();
+    expect(pcs.filter((pc) => latest?.stateOf(pc.server_id) === "ready")).toHaveLength(8);
+
+    // Bring the tab back to foreground ONCE: focus refresh claims the next batch AND re-arms a timer for the remainder
+    visibility = "visible";
+    await page.render(createElement(SettingsProvider, { children: createElement(Harness, { source, refresh: 1 }) }));
+    await flush();
+    expect(pcs.filter((pc) => latest?.stateOf(pc.server_id) === "ready")).toHaveLength(16);
+    expect(latest?.stateOf(pcs[16]!.server_id)).toBeUndefined();
+
+    // Without leaving the page or refreshing again, the re-armed timer checks the 17th PC once the next window opens
+    act(() => { jest.advanceTimersByTime(ACCOUNT_PC_RETRY_GAP_MS); });
+    await flush();
+    expect(latest?.stateOf(pcs[16]!.server_id)).toBe("ready");
+  } finally {
+    if (origDesc) Object.defineProperty(page.window.document, "visibilityState", origDesc);
+    else delete (page.window.document as unknown as Record<string, unknown>).visibilityState;
+  }
+});

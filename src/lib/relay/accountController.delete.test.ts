@@ -3,10 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, jest } from "bun:test";
 import type { ReactElement } from "react";
 
 import { FakeAccountService } from "../../../shared/account-service-fake.ts";
+import { exportPublicKey, generateKeyPair, importPublicKey } from "../../../shared/relay-e2ee.ts";
+import { deriveServerId } from "../../../shared/relay-server-proof.ts";
 import { RelayShell, type RelayShellProps } from "../../components/RelayShell.tsx";
 import { memoryAccountStore } from "../account/store.ts";
 import type { ShellDeviceStore } from "./device.ts";
-import { FRESH_KEY_WAIT_MS } from "./accountController.ts";
+import { ADMISSION_WAIT_MS, FRESH_KEY_WAIT_MS } from "./accountController.ts";
 import { mountRelayShell, type RelayShellMount } from "./shell.tsx";
 import { shellAccountActions } from "../account/hostedSignIn.ts";
 
@@ -644,6 +646,115 @@ describe("deleting the account from the hosted shell", () => {
       const recovered = await accountStore.get("signin_key");
       expect(recovered?.sign_in_id).toBe(secondFresh!.sign_in_id);
       expect(recovered?.no).toBe(7);
+    });
+
+    it("coalesces stalled key registration so directory refresh publishes immediately, upgrades on late completion, and aborts hung challenges", async () => {
+      browser.sessionStore.set("ovis-front-chosen", "1");
+      let now = Date.now();
+      Object.defineProperty(globalThis, "Capacitor", { configurable: true, value: { isNativePlatform: () => true, getPlatform: () => "ios", PluginHeaders: [{ name: "OvisAuth" }], nativePromise: async () => ({ idToken: "apple-id-token" }) } });
+      const fake = new FakeAccountService(() => now);
+      const accountStore = memoryAccountStore();
+      await accountStore.set("session", {
+        service: SERVICE, account: ACCOUNT, provider: "apple",
+        access_token: fake.issueToken(ACCOUNT), refresh_token: "refresh-0", expires_at: now + 3_600_000,
+      });
+      const boxPair = generateKeyPair();
+      const boxServerId = deriveServerId(boxPair.publicKey);
+      const boxPubHex = Array.from(importPublicKey(exportPublicKey(boxPair.publicKey)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+      const dirRow = {
+        server_id: boxServerId, label: "Desk", public_key: boxPubHex, relay: "wss://relay-ap.ovis.sh",
+        added_at: new Date(now - 2 * 864e5).toISOString(), last_seen_at: new Date(now - 60_000).toISOString(),
+        new_until: null,
+      };
+
+      let challengeCalls = 0;
+      let holdNextChallenge = false;
+      const held: { gate: ReturnType<typeof Promise.withResolvers<Response>> | null; signal: AbortSignal | undefined } = { gate: null, signal: undefined };
+      await mountRelayShell({
+        container: {} as HTMLElement, entryUrl: "https://app.ovis.sh/", shellVersion: "0.0.0-test", label: "Test phone",
+        renderApp: () => { throw new Error("the app is not expected here"); },
+        createRoot: () => ({ render(element: ReactElement) { rendered.push(element); }, unmount() {} }),
+        navigate: () => {},
+        open: () => Promise.reject(new Error("no connection is expected here")),
+        checkPc: async () => ({ kind: "offline", reason: "relay" }),
+        reload: async () => {},
+        accountService: SERVICE, accountProviders: ["github", "apple"], accountStore, store: noDevices,
+        accountFetch: async (input, init) => {
+          const req = new Request(input, init);
+          const path = new URL(req.url).pathname;
+          if (path === "/v1/pcs" && req.method === "GET") return Response.json({ pcs: [dirRow] });
+          if (path === "/v1/devices/challenge" && req.method === "POST") {
+            challengeCalls += 1;
+            if (holdNextChallenge) {
+              const gate = Promise.withResolvers<Response>();
+              held.gate = gate;
+              held.signal = init?.signal ?? undefined;
+              init?.signal?.addEventListener("abort", () => gate.reject(init.signal?.reason ?? new DOMException("Aborted", "AbortError")), { once: true });
+              return gate.promise;
+            }
+            return Response.json({ challenge_id: "12".repeat(16), challenge: "register-this-sign-in" });
+          }
+          if (path === "/v1/devices" && req.method === "POST") {
+            const { key } = JSON.parse(String(init?.body)) as { key: string };
+            return Response.json({ no: 9, key });
+          }
+          return fake.fetch(input, init);
+        },
+      });
+      await until(() => { const v = accountView(); return v?.kind === "signed-in" && v.pcs !== null; }, "initial signed-in view");
+      const base = (await accountStore.get("session"))!;
+
+      // 1. Hold /v1/devices/challenge open: freshSignIn returns after FRESH_KEY_WAIT_MS while the single challenge stays open.
+      holdNextChallenge = true;
+      now += 11 * 60_000;
+      globalThis.fetch = Object.assign(async () => Response.json({ access_token: fake.issueToken(ACCOUNT), refresh_token: "refresh-stalled-1", expires_in: 3600, account: ACCOUNT, provider: "apple" }), { preconnect: savedFetch.preconnect });
+      jest.useFakeTimers();
+      try {
+        const runningFresh = shellAccountActions()!.freshSignIn!(base, () => {});
+        for (let turn = 0; turn < 200 && held.gate === null; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(challengeCalls).toBe(1);
+        jest.advanceTimersByTime(FRESH_KEY_WAIT_MS);
+        const fresh = await runningFresh;
+        expect(fresh?.refresh_token).toBe("refresh-stalled-1");
+
+        // 2. While that challenge is still stalled, directory refreshes publish immediately without starting a second challenge!
+        await last().onRefreshAccount?.();
+        await last().onRefreshAccount?.();
+        expect(challengeCalls).toBe(1);
+        const viewWhilePending = accountView();
+        expect(viewWhilePending?.kind === "signed-in" && viewWhilePending.pcs?.length).toBe(1);
+        expect(viewWhilePending?.kind === "signed-in" ? viewWhilePending.pcs?.[0]?.accountOpen : null).toBeUndefined();
+
+        // 3. When that coalesced challenge eventually succeeds before ADMISSION_WAIT_MS, accountOpen upgrades live!
+        held.gate!.resolve(Response.json({ challenge_id: "12".repeat(16), challenge: "register-this-sign-in" }));
+        for (let turn = 0; turn < 200; turn += 1) {
+          const v = accountView();
+          if (v?.kind === "signed-in" && v.pcs?.[0]?.accountOpen === true) break;
+          await new Promise<void>((resolve) => setImmediate(resolve));
+        }
+        const upgraded = accountView();
+        expect(upgraded?.kind === "signed-in" && upgraded.pcs?.[0]?.accountOpen).toBe(true);
+        expect((await accountStore.get("signin_key"))?.no).toBe(9);
+
+        // 4. If a challenge stays hung past ADMISSION_WAIT_MS, its AbortSignal is aborted cleanly.
+        const resetHeld = (): void => { held.gate = null; held.signal = undefined; };
+        const signalNow = (): AbortSignal | undefined => held.signal;
+        resetHeld();
+        now += 11 * 60_000;
+        globalThis.fetch = Object.assign(async () => Response.json({ access_token: fake.issueToken(ACCOUNT), refresh_token: "refresh-stalled-2", expires_in: 3600, account: ACCOUNT, provider: "apple" }), { preconnect: savedFetch.preconnect });
+        const runningSecond = shellAccountActions()!.freshSignIn!(fresh!, () => {});
+        for (let turn = 0; turn < 200 && held.gate === null; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(challengeCalls).toBe(2);
+        expect(signalNow()?.aborted).toBe(false);
+        jest.advanceTimersByTime(FRESH_KEY_WAIT_MS);
+        await runningSecond;
+        expect(signalNow()?.aborted).toBe(false);
+        jest.advanceTimersByTime(ADMISSION_WAIT_MS);
+        for (let turn = 0; turn < 200 && !signalNow()?.aborted; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(signalNow()?.aborted).toBe(true);
+      } finally {
+        jest.useRealTimers();
+      }
     });
   });
 
