@@ -1124,3 +1124,55 @@ it("lets a launch follow its PC's replacements across a second Check again that 
   await Promise.all([...others, launch, first, toB, second]);
   expect(await seen).toBe("answered");
 });
+
+it("lets a launch follow its PC's newest check when a Check again gives up its own stale route", async () => {
+  const target = (relay: string, pair = generateKeyPair()): ProbeTarget =>
+    ({ server_id: deriveServerId(pair.publicKey), server_public_key: exportPublicKey(pair.publicKey), relay });
+  const pair = generateKeyPair();
+  const [a, b, c, d] = ["wss://a.example", "wss://b.example", "wss://c.example", "wss://d.example"].map((relay) => target(relay, pair)) as [ProbeTarget, ProbeTarget, ProbeTarget, ProbeTarget];
+  const busy = [target("wss://busy.example"), target("wss://busy.example")];
+  const workersFree = Promise.withResolvers<void>();
+  const dAnswer = Promise.withResolvers<Found>();
+  const listAsked = Promise.withResolvers<void>(), listed = Promise.withResolvers<RelayDevice[]>();
+  const gets = [Promise.withResolvers<RelayDevice | undefined>(), Promise.withResolvers<RelayDevice | undefined>()];
+  const getsAsked = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  let reads = 0;
+  const store: RelayDeviceStore = {
+    list: () => { listAsked.resolve(); return listed.promise; },
+    get: () => { const read = reads++; getsAsked[read]!.resolve(); return gets[read]!.promise; },
+    remove: async () => {},
+    update: async () => { throw new Error("probe cannot replace a pairing"); },
+  };
+  let route = a;
+  const sweep = createPcSweep(store, { active: () => true, redraw: () => {} }, {
+    extraOwner: () => "account", extraTargets: () => [route],
+    probe: async (device) => {
+      if (device.relay === "wss://busy.example") { await workersFree.promise; return { kind: "offline", reason: "pc" }; }
+      // the PC's current route answers once the test says so
+      return device.relay === d.relay ? dAnswer.promise : { kind: "offline", reason: "pc" };
+    },
+  });
+  const others = busy.map((pc) => sweep.checkOne(pc.server_id, "back", pc, { owner: "account" }));
+  const launch = sweep.checkOne(a.server_id, "back", a, { owner: "account", stillListed: () => route === a });
+  // moved to b: Check again X drops the launch's check and reads the pairing; b's check is queued meanwhile
+  route = b;
+  const first = sweep.checkOne(a.server_id);
+  await getsAsked[0]!.promise;
+  const toB = sweep.checkOne(b.server_id, "back", b, { owner: "account", stillListed: () => route === b });
+  // a sweep starts reading the pairings; moved to c: Check again Y drops b's check and reads the pairing for c
+  const sweeping = sweep.check();
+  await listAsked.promise;
+  route = c;
+  const second = sweep.checkOne(a.server_id);
+  await getsAsked[1]!.promise;
+  const seen = launch.then(() => sweep.status.get(a.server_id)?.kind);
+  // X gives way to b's check; moved to d, the sweep queues d's check; Y's c is no longer the account's route
+  gets[0]!.resolve(undefined);
+  route = d;
+  listed.resolve([]);
+  gets[1]!.resolve(undefined);
+  workersFree.resolve();
+  dAnswer.resolve({ kind: "answered", route: "relay", relay: d.relay, rttMs: 1 });
+  await Promise.all([...others, launch, first, toB, second, sweeping]);
+  expect(await seen).toBe("answered");
+});

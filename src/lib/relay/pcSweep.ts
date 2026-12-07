@@ -582,8 +582,15 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
       }
       return under.finalSettled.promise;
     }
+    /** the PC's newest check: the one queued last, else the newest ask's, though a later Check again took it off the queue */
+    const newestCheck = (): QueuedCheck | undefined => latest.get(serverId) ?? askOf.get(serverId)?.entry;
+    // whatever ends this check, a check it took off the queue (a launch's) goes on waiting for the PC's newest check of the
+    // same owner (chainFinal), which hands its waiters on to its own replacement; only with none is it let go
     const releaseSuperseded = (): void => {
-      if (supersededQueued !== undefined && !chainedFinal.has(supersededQueued)) supersededQueued.finalSettled.resolve();
+      if (supersededQueued === undefined) return;
+      const newest = newestCheck();
+      if (newest !== undefined) chainFinal(supersededQueued, newest);
+      if (!chainedFinal.has(supersededQueued)) supersededQueued.finalSettled.resolve();
     };
     let device: ProbeTarget | undefined;
     let baseDevice: ProbeTarget | undefined;
@@ -613,11 +620,8 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
       // a later ask queued a check of this PC while the pairing was read: that check is the one to wait for, for this
       // caller and for one whose queued check this replaced (a launch's), not this read's
       if (askedSince(serverId, ask)) {
-        // that check, though a later Check again took it off the queue meanwhile: it hands its waiters on to its replacement
-        const newer = askOf.get(serverId)?.entry;
-        if (supersededQueued !== undefined && newer !== undefined) chainFinal(supersededQueued, newer);
         releaseSuperseded();
-        return newer?.finalSettled.promise;
+        return newestCheck()?.finalSettled.promise;
       }
       if (saved !== undefined && saved.device_id !== null) {
         baseDevice = saved;
