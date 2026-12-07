@@ -658,6 +658,41 @@ test("hiding ChatView discards an active live-stream overlay so a missed final r
   }
 });
 
+test("draws an OMP reply before its first transcript exists and hands that mounted row to the record", async () => {
+  await loadChatTimeline();
+  const raf = (cb: FrameRequestCallback) => { cb(0); return 1; };
+  Object.defineProperty(page.window, "requestAnimationFrame", { configurable: true, value: raf });
+  Object.defineProperty(globalThis, "requestAnimationFrame", { configurable: true, writable: true, value: raf });
+  const paneId = "omp-first-reply";
+  let deliver: ((frame: ConversationDeltaFrame) => void) | null = null;
+  const listen = (cb: typeof deliver) => { deliver = cb; };
+  let recorded = false;
+  fetchSpy.mockImplementation(Object.assign(async (input: RequestInfo | URL) => {
+    if (!String(input).includes("pane/conversation")) return Response.json({ commands: [], prompt: null, outcomes: [] });
+    return Response.json(recorded ? { source: "omp-transcript", history_id: "first-session", turns: [
+      { role: "user", ts: "1", parts: [{ kind: "text", text: "Check" }] },
+      { role: "assistant", ts: "2", parts: [{ kind: "text", phase: "final_answer", text: "Answer on disk" }] },
+    ] } : { source: "scrollback", turns: [], unavailable: "not_found" });
+  }, { preconnect: globalThis.fetch.preconnect }));
+  const render = (refreshKey: number) => page.render(createElement(SettingsProvider, null, createElement(ChatView, {
+    paneId, refreshKey, connected: true, ended: false, agent: "omp", agentStatus: "working", onConversationDelta: listen,
+  })));
+  await render(0);
+  const chunk = (delta: string) => act(async () => { deliver?.({ type: "conversation-delta", pane_id: paneId, kind: "text", item_id: "m1:t", delta }); });
+  await chunk("Ans");
+  const answer = () => page.container.querySelector(".chat-turn-agent")?.closest("[data-chat-row]");
+  expect(answer()?.textContent).toContain("Ans");
+  const first = answer();
+  await chunk("wer");
+  expect(first?.textContent).toContain("Answer");
+  await act(async () => { deliver?.({ type: "conversation-delta", pane_id: paneId, reset: true, final: true }); });
+  recorded = true;
+  await render(1);
+  expect(answer() === first).toBe(true);
+  expect(first?.textContent).toContain("Answer on disk");
+  expect(page.container.querySelectorAll(".chat-turn-agent")).toHaveLength(1);
+});
+
 test("retires a settling pre-tool overlay even when the authoritative HTTP snapshot landed before final reset and follow-up returns 304", async () => {
   const prevWindowRaf = page.window.requestAnimationFrame;
   const prevGlobalRaf = globalThis.requestAnimationFrame;

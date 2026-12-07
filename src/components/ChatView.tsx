@@ -495,7 +495,9 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
    *  an authoritative turn claiming it, `nextSlot` advances and LegendList (recycleItems=false)
    *  never sees a removed key re-added later. */
   const syntheticSlotRef = useRef<{ scope: ChatRowScope; slot: number } | null>(null);
+  const firstReplyKey = useRef<string | null>(null);
   const burnUnclaimedSyntheticSlot = (): void => {
+    firstReplyKey.current = null;
     const used = syntheticSlotRef.current;
     if (used === null) return;
     syntheticSlotRef.current = null;
@@ -680,6 +682,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   const seenInvalidation = useRef({ pane: paneId, key: invalidationKey });
 
   const dropOlder = (): void => {
+    firstReplyKey.current = null;
     olderGeneration.current += 1; loadingOlder.current = false;
     heldFrom.current = null; olderCount.current = 0; setOlder([]); setOlderCursor(undefined); setOlderState("idle");
     incarnation.current += 1;
@@ -700,7 +703,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     setStale(false);
     if (next.source === "conversation") {
       const count = olderCount.current + next.turns.length;
-      if (slotsHistory.current !== (history.current ?? null) || lastAnswer.current?.source === "scrollback") {
+      if (slotsHistory.current !== (history.current ?? null) || (lastAnswer.current?.source === "scrollback" && firstReplyKey.current === null)) {
         slots.current = createChatRowSlots({ machineId, paneId, historyId: history.current ?? null, incarnation: ++incarnation.current }, count);
         slotsHistory.current = history.current ?? null;
       } else if (count > slots.current.rows.length) {
@@ -709,6 +712,11 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
         slots.current = growChatRowSlots(slots.current, olderCount.current - moved.length, shown, moved, next.turns);
       } else if (count < slots.current.rows.length) {
         slots.current = { ...slots.current, rows: slots.current.rows.slice(0, count) };
+      }
+      // The first read can insert a user turn before the already mounted reply.
+      if (firstReplyKey.current !== null && next.turns.at(-1)?.role === "assistant") {
+        slots.current = { ...slots.current, rows: [...slots.current.rows.slice(0, -1), { key: firstReplyKey.current }] };
+        firstReplyKey.current = null;
       }
     }
     const reconcileLiveStream = (turns: readonly ConversationTurn[], activity: ChatState["activity"]) => {
@@ -862,7 +870,14 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
           // where they read stay, so it is no navigation.
           const continued = olderCount.current === 0 && history.current !== undefined && conversation.history_id !== undefined
             && continuesHistory(lastAnswer.current, conversation);
-          if (continued) {
+          if (history.current === undefined && firstReplyKey.current !== null && liveStreamRef.current !== null
+            && conversation.source !== "scrollback" && conversation.turns.length <= 2
+            && !conversation.cursor && (conversation.turns.length < 2 || conversation.turns[0]?.role === "user")) {
+            // Binding an anonymous first reply to its first file is not a navigation.
+            slotsHistory.current = conversation.history_id ?? null;
+            liveStreamRef.current = { ...liveStreamRef.current, historyId: conversation.history_id };
+            setLiveStream(liveStreamRef.current);
+          } else if (continued) {
             slotsHistory.current = conversation.history_id ?? null;
             olderGeneration.current += 1; loadingOlder.current = false; setOlderState("idle");
             const storageId = paneStorageId(machineId, paneId);
@@ -1648,9 +1663,12 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   heldPage.current = state.turns;
   const finishedBeforeSend = sentOver !== null && sentOver.page === state.turns ? sentOver.turn : null;
   const lastTranscriptTurn = state.source === "conversation" ? shownTurns.at(-1) : undefined;
+  const beforeFirstRecord = historyId === undefined && shownTurns.length === 0 && agent !== null
+    && (state.source === "conversation" || state.unavailable === "not_found");
+  const drawTranscript = state.source === "conversation" || (beforeFirstRecord && liveStreamActive);
   const { turn: lastShownTurn, syntheticAssistant } = useMemo(() =>
-    mergeLiveStreamTail(lastTranscriptTurn, state.source === "conversation" ? liveStream : null, finishedBeforeSend),
-  [state.source, lastTranscriptTurn, liveStream, finishedBeforeSend]);
+    mergeLiveStreamTail(lastTranscriptTurn, drawTranscript ? liveStream : null, finishedBeforeSend),
+  [drawTranscript, lastTranscriptTurn, liveStream, finishedBeforeSend]);
   const lastShownIndex = shownTurns.length - (syntheticAssistant ? 0 : 1);
   const liveTurn = lastShownTurn !== lastTranscriptTurn ? lastShownTurn : undefined;
   const stats = useMemo(() => loaded && state.source === "conversation" ? sessionStats(shownTurns, olderCursor === null, transcriptBytes) : null,
@@ -1715,7 +1733,8 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     return afterMove(outcomes, historyMove, moveMade.current, shownTurns);
   }, [outcomes, historyMove, historyId, shownTurns]);
   const withOutcomes = useMemo(() => outcomeRows(shownTurns, shownOutcomes, { restored: hiddenSend, beginningLoaded: olderCursor === null }), [shownTurns, shownOutcomes, hiddenSend, olderCursor]);
-  const syntheticKey = syntheticAssistant ? nextChatRowSlotKey(slots.current) : null;
+  const syntheticKey = syntheticAssistant ? firstReplyKey.current
+    ?? `${beforeFirstRecord ? "first:" : ""}${nextChatRowSlotKey(slots.current)}` : null;
   const syntheticScope = slots.current.scope;
   const syntheticSlot = slots.current.nextSlot;
   // A message this browser sent that the pane has not written as a turn yet: Claude records the user
@@ -1749,8 +1768,9 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   // propagate context through the list, and a stale overlay must not paint on a new row.
   useLayoutEffect(() => {
     if (syntheticKey !== null) syntheticSlotRef.current = { scope: syntheticScope, slot: syntheticSlot };
+    if (beforeFirstRecord && syntheticKey !== null) firstReplyKey.current = syntheticKey;
     liveTail.publish(liveRowKey, liveTurn);
-  }, [liveTail, liveRowKey, liveTurn, syntheticKey, syntheticScope, syntheticSlot]);
+  }, [liveTail, liveRowKey, liveTurn, syntheticKey, syntheticScope, syntheticSlot, beforeFirstRecord]);
   const timelineRowByKey = useMemo(() => new Map(timelineRows.map((row) => [row.key, row])), [timelineRows]);
   const placeRow = (list: LegendListRef, node: HTMLDivElement, position: { readonly index: number; readonly offset: number; readonly layoutScroll?: boolean }): void => {
     const { index, offset, layoutScroll } = position;
@@ -2096,7 +2116,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
       && readPresentation === presentationKey && (state.source === "conversation" ? ChatTimeline !== null : agent === null) ? presentationKey : undefined}>
     <div className="chat-frame-body">
     <p className="visually-hidden chat-announcement" aria-live={canAnnounce ? "polite" : "off"} aria-atomic="true">{replyWords && <span key={replyAnnouncement?.key}>{replyWords}</span>}</p>
-    {state.source === "conversation" ? ChatTimeline === null
+    {drawTranscript ? ChatTimeline === null
       ? <div className="chat-view chat-view-virtual" role="log" aria-live="off" aria-label={logLabel}>
         <div className="chat-transcript chat-transcript-virtual">
           <div className="chat-virtual-header">{header}</div>
