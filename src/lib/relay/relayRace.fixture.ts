@@ -4,7 +4,8 @@ export const PING = '{"type":"ping"}';
 export const PONG = '{"type":"pong"}';
 
 /**
- * One relay of a race, as a client socket sees it: it assigns the socket (unless `assign` is false), answers the
+ * One relay of a race, as a client socket sees it: it assigns the socket (unless `assign` is false; an object is added
+ * to its `assigned` frame, as `{ pc_online: false }`), answers the
  * relay's ping only when the test calls `pong()`, and keeps everything it was sent, so a test can tell that nothing but
  * the ping reached it.
  */
@@ -18,8 +19,8 @@ export class RelayStub implements RelaySocket {
   readonly pinged = Promise.withResolvers<void>();
   readonly shut = Promise.withResolvers<number>();
 
-  constructor(readonly url: string, readonly log: string[] = [], assign = true) {
-    if (assign) queueMicrotask(() => this.deliver(JSON.stringify({ type: "assigned", connection_id: "ab".repeat(16) })));
+  constructor(readonly url: string, readonly log: string[] = [], assign: boolean | Record<string, unknown> = true) {
+    if (assign) queueMicrotask(() => this.deliver(JSON.stringify({ type: "assigned", connection_id: "ab".repeat(16), ...(assign === true ? {} : assign) })));
   }
 
   get origin(): string { return new URL(this.url).origin; }
@@ -54,7 +55,7 @@ export class RelayStub implements RelaySocket {
   }
 }
 
-export function relayStubs(log: string[] = [], assign: (origin: string) => boolean = () => true) {
+export function relayStubs(log: string[] = [], assign: (origin: string) => boolean | Record<string, unknown> = () => true) {
   const made = new Map<string, RelayStub>();
   const socket = (url: string): RelayStub => {
     const stub = new RelayStub(url, log, assign(new URL(url).origin));
