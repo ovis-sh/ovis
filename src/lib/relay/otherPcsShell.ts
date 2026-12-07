@@ -2,13 +2,13 @@ import type { Machine } from "../../../shared/machines.ts";
 import { collapsedKey } from "../../components/MachineHeader.tsx";
 import { accountDevice, withAccountDevice } from "../account/accountDevice.ts";
 import type { SignInKey } from "../account/store.ts";
-import { keepEventStream } from "../eventStream.ts";
+import { keepEventStream, type EventStreamHandlers } from "../eventStream.ts";
 import { keepMachineEvents } from "../machineEventStream.ts";
 import { currentSurface } from "../telemetrySurface.ts";
 import { HerdrSocket } from "../ws.ts";
 import type { RelaySocket } from "./channel.ts";
 import { indexedDeviceStore } from "./device.ts";
-import { OtherPcs, type AccountOtherPc, type OtherPcsDeps } from "./otherPcs.ts";
+import { OtherPcs, type AccountOtherPc, type OtherPcsDeps, type OtherPcTransport } from "./otherPcs.ts";
 import { accountOpenablePcs } from "./pcPick.ts";
 import type { ProbeTarget } from "./pcStatus.ts";
 import { offerOf, type AccountView } from "./shellState.ts";
@@ -64,7 +64,7 @@ export function shellOtherPcs({ label, directSocket, directTailnet, account }: {
             if (read !== null && taken === begun) machines(read);
           }).catch(() => undefined);
         },
-      }, (callbacks) => keepEventStream("/api/machines/events?compact_agents=1", callbacks, (url) => transport.openEventSource(url)));
+      }, (callbacks) => keepRosterFeed(transport, callbacks));
       return () => { stop(); socket.close(); };
     },
     hidden: () => document.visibilityState === "hidden",
@@ -106,6 +106,51 @@ export function shellOtherPcs({ label, directSocket, directTailnet, account }: {
     }),
   };
   return new OtherPcs(deps);
+}
+
+/** How often a row reads its PC's roster while the PC turns its event stream away (keepRosterFeed). */
+export const ROSTER_POLL_MS = 5_000;
+
+/**
+ * The machine event stream of another PC's row, or its roster read in its place: a PC ends the socket's machine events once
+ * its roster outgrows what it queues for a slow carrier, and refuses the stream to a device the account let in
+ * (local_only, server/account/dispatch-rights.ts), whose one roster read there is GET /api/machines. From the stream's
+ * first failure until it opens, that read is made every ROSTER_POLL_MS and told as the stream's roster.
+ */
+export function keepRosterFeed(transport: Pick<OtherPcTransport, "fetch" | "openEventSource">, handlers: EventStreamHandlers,
+  every = ROSTER_POLL_MS, schedule = (run: () => void, ms: number): (() => void) => { const timer = setInterval(run, ms); return () => clearInterval(timer); }): () => void {
+  let stopped = false;
+  let stopPoll: (() => void) | undefined;
+  let reading = false;
+  // the reads stand in for the stream: what they found is what the row is told, not each failed retry of the stream
+  let read = false;
+  const poll = async (): Promise<void> => {
+    if (reading) return;
+    reading = true;
+    try {
+      const response = await transport.fetch("/api/machines?compact_agents=1");
+      const roster = response.ok ? (await response.json()) as { machines?: unknown } : null;
+      if (stopped || !stopPoll) return;
+      if (!Array.isArray(roster?.machines)) throw new Error("no roster");
+      if (!read) { read = true; handlers.opened(); }
+      handlers.message(new MessageEvent("message", { data: JSON.stringify({ type: "machines", machines: roster.machines }) }));
+    } catch {
+      if (read && !stopped && stopPoll) { read = false; handlers.lost(); }
+    } finally { reading = false; }
+  };
+  const endPoll = (): void => { stopPoll?.(); stopPoll = undefined; read = false; };
+  const stopStream = keepEventStream("/api/machines/events?compact_agents=1", {
+    ...handlers,
+    opened: () => { endPoll(); handlers.opened(); },
+    lost: () => { if (!read) handlers.lost(); },
+    closed: () => {
+      if (!read) handlers.closed();
+      if (stopPoll || stopped) return;
+      stopPoll = schedule(() => { void poll(); }, every);
+      void poll();
+    },
+  }, (url) => transport.openEventSource(url));
+  return () => { stopped = true; endPoll(); stopStream(); };
 }
 
 /** What the list reads of the shell's account controller (accountController.ts). */
