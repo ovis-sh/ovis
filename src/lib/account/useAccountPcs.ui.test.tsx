@@ -503,7 +503,8 @@ it("starts no sidebar PC link until a press, which starts and completes exactly 
 it("keeps manual Add but never auto-links another PC with unreadable denials", async () => {
   const rows = [OTHER_ID, "c".repeat(32)].map((server_id) => ({ server_id, server_public_key: "key", relay: "wss://relay-ap.ovis.sh", name: server_id }));
   const db = memoryAccountStore();
-  const source: AccountPcsSource = { store: { ...db, get: async () => { throw new Error("unreadable"); } }, account: async () => "acct", list: async () => ({ account: "acct", pcs: rows }), admit: async () => {} };
+  const reading = Promise.withResolvers<never>();
+  const source: AccountPcsSource = { store: { ...db, get: () => reading.promise }, account: async () => "acct", list: async () => ({ account: "acct", pcs: rows }), admit: async () => {} };
   autoLink = true; nextState = "ready";
   const starts: string[] = [];
   customStart = async ({ server_id }) => { starts.push(server_id); throw new Api.ApiError("/start", 403, "denied", "account_pc_declined"); };
@@ -511,6 +512,9 @@ it("keeps manual Add but never auto-links another PC with unreadable denials", a
   globalThis.fetch = Object.assign(async () => Response.json({ account: "acct" }), { preconnect: savedFetch.preconnect });
   try {
     await page.render(createElement(SettingsProvider, { children: createElement(SidebarAccountPcs, { machines: [LOCAL_MACHINE], source, onAdded: () => {} }) }));
+    expect(page.container.querySelectorAll("[data-pc-state=ready]").length).toBe(2);
+    expect(page.container.querySelector("[data-pc-state=ready] button")).toBeNull();
+    await act(async () => { reading.reject(new Error("unreadable")); });
     expect(starts).toEqual([]);
     const manual = page.container.querySelectorAll<HTMLButtonElement>("[data-pc-state=ready] button");
     expect(manual.length).toBe(2);

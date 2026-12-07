@@ -1,5 +1,5 @@
 import { signInIdOf } from "../account/service.ts";
-import type { PendingConsent, RelayDeviceStore, ShellDeviceStore } from "./device.ts";
+import type { PendingConsent, RelayDeviceStore, SavedDevice, ShellDeviceStore } from "./device.ts";
 import type { AccountStore, PairingHandoff, AccountSession } from "../account/store.ts";
 import type { RelayOffer } from "../../../shared/relay-offer.ts";
 import { offerDigest } from "./shellState.ts";
@@ -49,12 +49,15 @@ export async function keepPairingSubject(store: AccountStore, serverId: string, 
 
 /** AUTH_OK writes the pairing and the exact consent in the same transaction. A reconnect of
  * that transport uses the committed row rather than reinstalling a consumed choice. */
-export function withPairingConsent(store: ShellDeviceStore, consent: PendingConsent): RelayDeviceStore {
+export function withPairingConsent(store: ShellDeviceStore, consent: PendingConsent | undefined): RelayDeviceStore {
   let first = true;
   return { ...store, update: async (id, change, source) => {
     const saved = await store.update(id, (current) => {
-      const row = change(current);
-      return first ? { ...row, pending_consent: consent } : row;
+      const row: SavedDevice = change(current);
+      if (!first) return row;
+      // A new admission supersedes the previous one, including a sheet join with no consent to keep.
+      const { pending_consent: _previous, ...admitted } = row;
+      return consent ? { ...admitted, pending_consent: consent } : admitted;
     }, source);
     first = false;
     return saved;

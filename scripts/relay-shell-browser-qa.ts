@@ -680,13 +680,15 @@ async function legacyRelayShellQa(tree: RelayServerTree): Promise<void> {
       await a.goto(`${APP}/#overview`);
       await pcLink(a, "Desk PC").waitFor();
       await a.waitForFunction(() => location.hash === "" && location.pathname === "/");
-      // so does a load of its own, as a link or bookmark opened from elsewhere (the address set without a hashchange)
+      // A fresh load of that bookmark launches Desk PC, without carrying the old fragment.
       await a.evaluate(() => { history.replaceState(null, "", "/#overview"); });
       await a.reload();
       await inApp(a);
+      const launched = new URL(a.url());
+      assert.deepEqual([launched.pathname, launched.hash], [`/s/${pc1.id}/`, ""], "the bookmark launched Desk PC without the old fragment");
       await visitPcList(a);
       await pcLink(a, "Desk PC").waitFor();
-      log9(`account: PC joined ${ACCT}, mailbox pull -> last_seen_at ${seenFirst}; / lists Desk PC; /#overview lands on the same front page at /`);
+      log9(`account: PC joined ${ACCT}, mailbox pull -> last_seen_at ${seenFirst}; / lists Desk PC; opening #overview on the list stays at /; reloading that bookmark launches Desk PC without the fragment`);
 
       await relay!.stop();
       relay = null;

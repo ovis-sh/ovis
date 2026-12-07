@@ -778,6 +778,7 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     if (pc !== undefined && await joinAtOnce(pc)) return;
     const loaded = entries;
     if (await issueLaunch(decisions, { resume: true }, () => entries === loaded)) { keepFrontChosen(false); navigate("/"); }
+    else if (entries === loaded) toFront();
   };
   /** Check again on the line that says to turn a PC on: the sign-in's launch once more, over the account's PCs as read now. */
   const waitAgain = async (): Promise<void> => {
@@ -938,6 +939,7 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     if (bareRefusal && attempt.accountOpen !== undefined && !attempt.pressed) {
       try {
         if (!await admissionsRead) throw new Error("Admission history is unavailable");
+        await importAdmissions(decisions, attempt.accountOpen.account);
         seen = (await decisions.get("admitted_pcs"))?.[attempt.accountOpen.account]?.includes(endpointOf(attempt.offer)) === true;
       } catch {
         if (last === attempt) show({ kind: "failed", failure: "account-unreachable", name: attempt.offer.name ?? null, detail: null });
@@ -1141,10 +1143,10 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
         else markedPairings.delete(attempt.offer.server_id);
       }
       if (!attempt.paired && (attempt.accountless || attempt.signIn)) {
-        attempt.consent = { id: crypto.randomUUID(), offer: offerDigest(attempt.offer), owner: !attempt.accountless && attempt.signIn?.sign_in_id ? { account: attempt.signIn.account, sign_in_id: attempt.signIn.sign_in_id } : null };
+        attempt.consent = { id: `${offerDigest(attempt.offer)}:${crypto.randomUUID()}`, owner: !attempt.accountless && attempt.signIn?.sign_in_id ? { account: attempt.signIn.account, sign_in_id: attempt.signIn.sign_in_id } : null };
       }
       opened = await open(attempt.offer, {
-        store: !attempt.paired && attempt.consent ? withPairingConsent(store, attempt.consent) : store, label, signal: controller.signal,
+        store: !attempt.paired ? withPairingConsent(store, attempt.consent) : store, label, signal: controller.signal,
         ...prepared,
         ...(attempt.extraRelays ? { extraRelays: attempt.extraRelays } : {}),
         handOffSavedRefusals: attempt.paired,

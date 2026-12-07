@@ -9,8 +9,8 @@ export interface ObservedVersion { readonly version: string; readonly outdated: 
 export type EnrollmentState = "pending" | "complete" | "failed";
 /** Confirmation for this exact admission, until its app first opens. No code or token. */
 export interface PendingConsent {
+  /** Exact offer digest and a nonce: even two admissions with the same offer are distinct. */
   readonly id: string;
-  readonly offer: string;
   readonly owner: { readonly account: string; readonly sign_in_id: string } | null;
 }
 export type SavedDevice = RelayDevice & { readonly pending_consent?: PendingConsent; readonly relay_hint?: string; readonly observed_version?: ObservedVersion; readonly account_enrollment?: { readonly account: string; readonly state: EnrollmentState } };

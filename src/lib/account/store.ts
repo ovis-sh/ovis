@@ -93,12 +93,11 @@ export interface PairingHandoff {
   readonly back?: { readonly at: number; readonly refused: string | null; readonly provider: AccountProvider | null };
 }
 
-const KEEP_ON_CLEAR = ["leaving", "declined_links", "new_windows", "window_imports", "admitted_pcs", "admissions_imported", "last_pc", "pairing_subjects"] as const;
+const KEEP_ON_CLEAR = ["leaving", "declined_links", "new_windows", "window_imports", "admitted_pcs", "last_pc", "pairing_subjects"] as const;
 
 interface Records {
   launch_commands: Readonly<Record<string, string>>;
   window_imports: Readonly<Record<string, number>>;
-  admissions_imported: true;
   pairing_handoffs: Readonly<Record<string, PairingHandoff>>;
   pairing_subjects: Readonly<Record<string, { readonly server_id: string; readonly sign_in_id: string | null }>>;
   /** Device-local open policy, not admission credentials. A decline binds the account, asking PC and listing. */

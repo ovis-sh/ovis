@@ -287,6 +287,21 @@ it.each(["legacy", "signed out"] as const)("keeps a prior admission as a restric
   expect(run.navigations).toEqual([]);
 }, 5000);
 
+it("shows removed when an older tab records admission after the new page starts opening", async () => {
+  const waiting = Promise.withResolvers<void>(), refuse = Promise.withResolvers<void>();
+  const run = await accountPc({ open: async () => { waiting.resolve(); await refuse.promise; throw new MuxProtocolError("auth_failed", ""); } });
+  const opening = run.openPage();
+  await waiting.promise;
+  // The old tab records its completed session while the new tab is waiting for the PC's reply.
+  localStorage.setItem("ovis:seen-pcs:acct_1", JSON.stringify({ v: 1, account: "acct_1", pcs: { [run.endpoint]: { since: 1, last: 2, how: "paired" } } }));
+  refuse.resolve(); await opening;
+  expect(run.current().state).toMatchObject({ kind: "failed", failure: "revoked" });
+  expect(run.navigations).toEqual([]);
+  localStorage.clear();
+  await run.openPage();
+  expect(run.current().state).toMatchObject({ kind: "failed", failure: "revoked" });
+}, 5000);
+
 it("records an admission for the account that opened the channel, not a later sign-in", async () => {
   const recorded = Promise.withResolvers<void>();
   const run = await accountPc({ open: async (offer, options) => {

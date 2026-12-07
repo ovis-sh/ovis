@@ -85,7 +85,7 @@ function JoinedAccountPcs({ account, reads, machines, onAdded, onListed, onRows,
   // something new. A read of the list that failed changes nothing.
   const targetSig = (pc: ListedAccountPc): string => `${pc.server_public_key}\n${pc.relay}\n${pc.new_until ?? ""}`;
   const [tried, setTried] = useState<ReadonlyMap<string, string>>(new Map());
-  const [denials, setDenials] = useState<Readonly<Record<string, string>> | null>(null);
+  const [denials, setDenials] = useState<Readonly<Record<string, string>> | null>();
   const passing = useRef(new Set<string>());
   const retried = useRef(new Set<string>());
   // a Deny is to the PC that asked: the hosted app and the phone app keep one storage for every PC's page
@@ -94,6 +94,7 @@ function JoinedAccountPcs({ account, reads, machines, onAdded, onListed, onRows,
   const declineKey = (serverId: string): string => `${account}:${asking}:${serverId}`;
   useEffect(() => {
     let live = true;
+    setDenials(undefined);
     const read = async () => {
       const old: Record<string, string> = {}, prefix = "ovis:declined-pc:";
       for (let i = 0; i < window.localStorage.length; i++) {
@@ -124,7 +125,7 @@ function JoinedAccountPcs({ account, reads, machines, onAdded, onListed, onRows,
     const pc = accountPcs.pcs?.find((entry) => entry.server_id === failure.server_id);
     if (pc === undefined) return;
     const key = declineKey(pc.server_id), listing = pc.new_until ?? "";
-    setDenials((current) => (current === null ? null : { ...current, [key]: listing }));
+    setDenials((current) => (current == null ? current : { ...current, [key]: listing }));
     void decisions.update("declined_links", (current) => ({ ...current, [key]: listing })).catch(() => setDenials(null));
   }, [failure]);
   // a PC asked nothing because this page was not signed in to the account says so only until it is again: a sign-in
@@ -190,7 +191,7 @@ function JoinedAccountPcs({ account, reads, machines, onAdded, onListed, onRows,
   }, [joined]);
   // only a PC being added stands in for this device's own link to it (ShellPcs.tsx): one that is outdated, off,
   // declined or failed leaves that link where it was, so an update never costs a phone the way to a PC it drives
-  const readyToAdd = (pc: ListedAccountPc) => denials !== null && tried.get(pc.server_id) !== targetSig(pc) && !declined(pc);
+  const readyToAdd = (pc: ListedAccountPc) => denials != null && tried.get(pc.server_id) !== targetSig(pc) && !declined(pc);
   const adding = waiting.filter((pc) => accountPcs.stateOf(pc.server_id) === "ready" && (accountPcs.pairing?.server_id === pc.server_id || (autoLink && readyToAdd(pc))));
   const listed = adding.map((pc) => pc.server_id).join("\n");
   useEffect(() => {
@@ -235,7 +236,7 @@ function JoinedAccountPcs({ account, reads, machines, onAdded, onListed, onRows,
     });
     void accountPcs.add(pc);
   };
-  return <>{waiting.map((pc) => <AccountPcRow key={pc.server_id} pc={pc} tail={tails?.get(`pc:${pc.server_id}`)} pcs={accountPcs} declined={declined(pc)} failedWith={failures.get(pc.server_id)} hidden={hidden} opens={openable?.has(pc.server_id) === true} onAdd={joined && (!autoLink || denials === null) ? () => add(pc) : undefined} />)}</>;
+  return <>{waiting.map((pc) => <AccountPcRow key={pc.server_id} pc={pc} tail={tails?.get(`pc:${pc.server_id}`)} pcs={accountPcs} declined={declined(pc)} failedWith={failures.get(pc.server_id)} hidden={hidden} opens={openable?.has(pc.server_id) === true} onAdd={joined && denials !== undefined && (!autoLink || denials === null) ? () => add(pc) : undefined} />)}</>;
 }
 
 /**

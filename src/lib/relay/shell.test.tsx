@@ -2479,6 +2479,43 @@ describe("the hosted shell's front page", () => {
     expect(paths).toEqual([]);
   });
 
+  it("returns to the chosen list if Ask again cannot save its restart ticket", async () => {
+    const identity = keyFor(), [row] = await pcs(identity.server_id);
+    const base = memoryAccountStore(), paths: string[] = [];
+    const accountStore: AccountStore = { ...base, async update(name, change) {
+      if (name === "launch_commands") throw new Error("store unavailable");
+      return base.update(name, change);
+    } };
+    await mountRelayShell(mountFor({ accountStore, store: deviceStore([{ ...row!, ...identity }]),
+      entryUrl: `https://app.ovis.sh/s/${identity.server_id}/`, navigate: (path) => paths.push(path),
+      open: async () => { throw new MuxProtocolError("auth_revoked", ""); },
+    }));
+    expect(last().state).toMatchObject({ kind: "failed", failure: "revoked" });
+    await last().onAskAgain?.();
+    expect(paths).toEqual(["/"]);
+    expect(shellRoute()).toMatchObject({ list: true });
+    expect(shellRoute().resume).toBeUndefined();
+  }, 5000);
+
+  it("a new sheet pairing replaces the previous admission's unused consent", async () => {
+    const identity = keyFor(), offer = { v: 1 as const, ...identity, relay: AP, name: "Desk" };
+    const [row] = await pcs(identity.server_id);
+    const before = { ...row!, ...identity, pending_consent: { id: "earlier-confirm", owner: null } };
+    const store = deviceStore([before]), saved = Promise.withResolvers<void>();
+    setShellRoute({ handoff: await prepareHandoff(browser.accountStore, offer, { sheet: { mode: "join", server_id: identity.server_id } }) });
+    await mountRelayShell(mountFor({ entryUrl: encodeOffer(offer, "https://app.ovis.sh"), store,
+      open: async (_offer, options) => {
+        // AUTH_OK preserves the current row's key and changes its admitted device id.
+        await options!.store!.update(identity.server_id, (current) => ({ ...current!, device_id: "new-admission" }));
+        saved.resolve(); throw new Error("Stop after admission");
+      },
+    }));
+    last().onPair(); await saved.promise;
+    const admitted = await store.get(identity.server_id);
+    expect(admitted?.device_id).toBe("new-admission");
+    expect(admitted?.pending_consent).toBeUndefined();
+  }, 5000);
+
   it("clearing every cache preserves a sheet handoff for the exact offer, once", async () => {
     const pc = keyFor();
     const other = keyFor();

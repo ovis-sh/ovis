@@ -51,21 +51,32 @@ export async function migratePageRestriction(store: AccountStore, pc: string): P
   }
 }
 
-/** Import history only as a restriction on a bare refusal; it cannot authorize an open. */
-export async function importAdmissions(store: AccountStore): Promise<void> {
-  if (await store.get("admissions_imported")) return;
-  const old: Record<string, string[]> = {};
-  const prefix = "ovis:seen-pcs:";
-  for (let i = 0; i < localStorage.length; i++) {
-    const key = localStorage.key(i);
-    if (!key?.startsWith(prefix)) continue;
-    const account = key.slice(prefix.length);
-    old[account] = Object.entries(readSeenPcs(account).pcs).filter(([, row]) => row.since !== undefined).map(([endpoint]) => endpoint);
+/** Keep old admitted endpoints as restrictions. Scan all accounts at startup; at a bare refusal,
+ * read that account again in case a still-open old tab has since recorded a session. */
+export async function importAdmissions(store: AccountStore, onlyAccount?: string): Promise<void> {
+  const accounts: string[] = [];
+  if (onlyAccount !== undefined) accounts.push(onlyAccount);
+  else {
+    const prefix = "ovis:seen-pcs:";
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (key?.startsWith(prefix)) accounts.push(key.slice(prefix.length));
+      }
+    } catch { /* blocked legacy storage: the account-store admission history still applies */ }
   }
-  await store.updateMany(["admitted_pcs", "admissions_imported"], (current) => {
-    if (current.admissions_imported) return current;
-    const admitted = { ...current.admitted_pcs };
-    for (const [account, peers] of Object.entries(old)) admitted[account] = [...new Set([...(admitted[account] ?? []), ...peers])];
-    return { admitted_pcs: admitted, admissions_imported: true };
+  const old = accounts.flatMap((account) => {
+    const peers = Object.entries(readSeenPcs(account).pcs).filter(([, row]) => row.since !== undefined).map(([endpoint]) => endpoint);
+    return peers.length ? [{ account, peers }] : [];
+  });
+  if (!old.length) return;
+  await store.update("admitted_pcs", (current) => {
+    let merged = current;
+    for (const { account, peers } of old) {
+      const kept = current && Object.hasOwn(current, account) ? current[account] ?? [] : [];
+      const added = peers.filter((peer) => !kept.includes(peer));
+      if (added.length) merged = { ...merged, [account]: [...kept, ...added] };
+    }
+    return merged;
   });
 }
