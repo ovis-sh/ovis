@@ -419,6 +419,11 @@ function hasFresherWindowThan(candidate: PeerSnapshot, reference: PeerSnapshot, 
   return false;
 }
 
+function advancesObservation(candidate: PeerSnapshot, previous: PeerSnapshot, now: number): boolean {
+  return candidate.obsId !== previous.obsId &&
+    (candidate.readAt > previous.readAt || hasFresherWindowThan(candidate, previous, now));
+}
+
 /**
  * Merges windows across a primary source (`primaryWindows` at `primaryAt`) and all eligible alternative sources
  * by `(kind, scope)` and effective observation time, ensuring a newer parent timestamp never overrides a fresher
@@ -715,7 +720,7 @@ export class PeerUsageSync {
       bySource = new Map();
     } else {
       const existing = bySource.get(sourceKey);
-      if (existing !== undefined && (existing.obsId === snapshot.obsId || (existing.readAt >= snapshot.readAt && !hasFresherWindowThan(snapshot, existing, now)))) {
+      if (existing !== undefined && !advancesObservation(snapshot, existing, now)) {
         // Touch MRU position for an already-retained active key.
         this.received.delete(keyHash);
         this.received.set(keyHash, bySource);
@@ -803,7 +808,7 @@ export class PeerUsageSync {
     const snapshot = this.buildAcceptedSnapshot(keyHash, id, obs, peerId, originBootId, now, localOwnObsId, peerId, fromWindowOnly);
     if (snapshot === null) return;
     const existing = target.get(keyHash);
-    if (existing !== undefined && (existing.obsId === snapshot.obsId || existing.readAt >= snapshot.readAt)) return;
+    if (existing !== undefined && !advancesObservation(snapshot, existing, now)) return;
     target.set(keyHash, snapshot);
   }
 

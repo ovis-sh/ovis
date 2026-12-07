@@ -1368,6 +1368,25 @@ describe("PeerUsageSync", () => {
     });
   });
 
+  it("accepts a fresher window on the next pull even when the same peer's parent time falls back", async () => {
+    let now = START;
+    const report = (at: number, windows: UsageWindow[]): UsageReport => ({
+      providers: [account({ checked_at: new Date(at).toISOString(), windows })],
+    });
+    let remote = report(START, [win(20, "day", null, null, START - MINUTE)]);
+    const peer: UsagePeer = { id: "peer", name: "Peer", endpoint: { url: "https://peer.test", token: "tok" }, windowOnly: false };
+    const receiver = new PeerUsageSync({ peers: () => [], localName: () => "Peer", now: () => now });
+    const client = new PeerUsageSync({
+      peers: () => [peer], localName: () => "Local", now: () => now,
+      fetch: directFetch({ [peer.endpoint.url]: { sync: receiver, senderId: "bridge", isEnabled: () => true, report: () => remote } }),
+    });
+    const local = report(START - 2 * MINUTE, [win(5, "day")]);
+    expect((await client.merge(local)).providers[0]?.windows[0]?.used_percent).toBe(20);
+    now += PEER_POLL_MS;
+    remote = report(START - 1_000, [win(85, "day")]);
+    expect((await client.merge(local)).providers[0]?.windows[0]?.used_percent).toBe(85);
+  });
+
   it("merges fresher individual windows across local and peer snapshots in both parent-timestamp directions", async () => {
     const hash = usageAccountHash("claude:acct-1");
     const peer: UsagePeer = { id: "peer-win", name: "Peer", endpoint: { url: "http://127.0.0.1:41066", token: "tok-w" }, windowOnly: false };
