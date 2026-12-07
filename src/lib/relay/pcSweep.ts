@@ -1,6 +1,6 @@
 /** Probe results never imply account or version state. A sweep a minute while the list is shown, at most CHECK_PCS PCs each. */
 import { hintedRelays, relayCandidates } from "../../../shared/relay-regions.ts";
-import { checkPc, sweepOf } from "./pcStatus.ts";
+import { checkPc, sweepOf, targetRouteKey } from "./pcStatus.ts";
 import type { PcFinding, PcStatus, ProbeTarget } from "./pcStatus.ts";
 import type { RelayDeviceStore } from "./device.ts";
 import type { RelaySocket } from "./channel.ts";
@@ -59,12 +59,6 @@ interface ExtraOwnership {
 const sameDirectoryTarget = (a: ProbeTarget, b: ProbeTarget): boolean =>
   a.server_id === b.server_id && a.server_public_key === b.server_public_key && a.relay === b.relay;
 
-function targetRouteKey(device: ProbeTarget): string {
-  const candidates = relayCandidates([device.relay], device.relays);
-  const direct = device.direct?.join(",") ?? "";
-  return `${device.server_id}\0${device.server_public_key}\0${candidates.join(",")}\0${direct}`;
-}
-
 type StatusOrigin =
   | { readonly kind: "saved"; readonly baseDevice: ProbeTarget; readonly routeKey: string; readonly probedRelays: readonly string[] }
   | { readonly kind: "directory"; readonly owner: string | null; readonly routeKey: string; readonly device: ProbeTarget; readonly checkTargets: boolean; readonly stillListed?: () => boolean };
@@ -120,6 +114,13 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
   const running = new Map<string, QueuedCheck>();
   /** the newest enqueued entry per server_id so a superseded stale probe never overwrites or clears a replacement */
   const latest = new Map<string, QueuedCheck>();
+  /**
+   * Checks queued so far, and the count when each PC's last one was: a store read that began before a PC's newer check
+   * was queued says nothing over it (a Check again on its new route meanwhile), so what it read of that PC is dropped.
+   */
+  let queued = 0;
+  const queuedAt = new Map<string, number>();
+  const queuedSince = (serverId: string, mark: number): boolean => (queuedAt.get(serverId) ?? 0) > mark;
   /** entries whose finalSettled has been chained to a same-owner replacement probe */
   const chainedFinal = new WeakSet<QueuedCheck>();
   /** all entries whose finalSettled has not yet resolved (ensures stop() always releases chained waiters) */
@@ -246,6 +247,7 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
       ...(extra ? { extra } : {}),
       ...(savedReplacementsLeft !== undefined ? { savedReplacementsLeft } : {}),
     };
+    queuedAt.set(device.server_id, ++queued);
     pendingEntries.add(entry);
     void entry.finalSettled.promise.then(() => { pendingEntries.delete(entry); });
     if (prevLatest !== undefined) chainFinal(prevLatest, entry);
@@ -458,6 +460,7 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
     return { ...target, relays: [...relayCandidates([target.relay], undefined), hint] };
   };
   const sweepPcs = async (ticket: Ticket): Promise<void> => {
+    const mark = queued;
     const devices = await store.list();
     if (stopped || ticket.handedBack) return;
     pruneStale();
@@ -482,6 +485,7 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
     const turn = CHECK_PCS - again.length;
     const picked = [...again, ...rotateTargets(pool, cursor, turn).filter((item) => !again.includes(item))]
       .filter((item) => {
+        if (queuedSince(item.target.server_id, mark)) return false;
         if (pcStatus.get(item.target.server_id)?.kind !== "checking") return true;
         const active = running.get(item.target.server_id);
         return active !== undefined && (!extraStillLive(active) || targetRouteKey(active.device) !== targetRouteKey(item.target));
@@ -587,8 +591,11 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
     } else {
       const owner = options.extraOwner?.() ?? null;
       const foundExtra = options.extraOwner !== undefined && owner === null ? undefined : options.extraTargets?.().find((target) => target.server_id === serverId);
+      const mark = queued;
       const saved = await store.get(serverId);
       if (stopped) { releaseSuperseded(); return; }
+      // a newer check of this PC was queued while the pairing was read: it is the one to wait for, not this read's
+      if (queuedSince(serverId, mark)) { releaseSuperseded(); return latest.get(serverId)?.finalSettled.promise; }
       if (saved !== undefined && saved.device_id !== null) {
         baseDevice = saved;
         device = withDirectoryRelay(saved, foundExtra);

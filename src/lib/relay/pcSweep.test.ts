@@ -928,3 +928,33 @@ it("retains a conclusive saved-pairing offline/pc result when a regional hint is
   expect(sweep.status.has(saved.server_id)).toBe(false);
   sweep.stop();
 });
+
+it.each(["sweep list", "single pairing read"])("does not replace a newer Check again result after the old %s resolves", async (source) => {
+  const signing = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
+  const pair = generateKeyPair();
+  const old: RelayDevice = {
+    server_id: deriveServerId(pair.publicKey), server_public_key: exportPublicKey(pair.publicKey),
+    relay: "wss://old.example", device_id: "old", private_key: signing.privateKey, public_spki: "fixture", label: "Test",
+  };
+  const next = { ...old, relay: "wss://new.example", device_id: "new" };
+  const requested = Promise.withResolvers<void>();
+  const oldRead = Promise.withResolvers<RelayDevice>();
+  const store: RelayDeviceStore = {
+    get: () => { requested.resolve(); return oldRead.promise; },
+    list: () => { requested.resolve(); return oldRead.promise.then((device) => [device]); },
+    remove: async () => {},
+    update: async () => { throw new Error("probe cannot replace a pairing"); },
+  };
+  const sweep = createPcSweep(store, { active: () => true, redraw: () => {} }, {
+    probe: async (device) => device.relay === next.relay
+      ? { kind: "answered", route: "relay", relay: device.relay, rttMs: 1 }
+      : { kind: "offline", reason: "pc" },
+  });
+  const pending = source === "sweep list" ? sweep.check() : sweep.checkOne(old.server_id);
+  await requested.promise;
+  await sweep.checkOne(next.server_id, "front", next);
+  expect(sweep.status.get(next.server_id)?.kind).toBe("answered");
+  oldRead.resolve(old);
+  await pending;
+  expect(sweep.status.get(next.server_id)?.kind).toBe("answered");
+});

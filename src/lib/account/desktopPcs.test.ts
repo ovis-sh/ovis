@@ -10,10 +10,12 @@ import { bounded } from "../../../server/relay/test-helpers.ts";
 import { ShellPcs } from "../../components/ShellPcs.tsx";
 import { openPage } from "../page.fixture.ts";
 import { accountOpenablePcs } from "../relay/pcPick.ts";
+import type { PcFinding } from "../relay/pcStatus.ts";
 import { SettingsProvider } from "../settings.ts";
 import { AWAY_KEEP_MS, OPEN_RETRY_MS, RECHECK_MS, readKeyPcs, useDesktopKeyPcs, type DesktopKeyPcs, type KeyPcsDeps } from "./desktopPcs.ts";
 import { desktopSignedIn } from "./desktopSignedIn.test-helpers.ts";
 import { ACCOUNT_PCS_CHANGED_EVENT } from "./myPcs.ts";
+import { SignedOutError } from "./service.ts";
 import { ACCOUNT_SESSION_EVENT, type AccountStore } from "./store.ts";
 
 describe("the desktop app's own key to the account's PCs", () => {
@@ -774,4 +776,71 @@ it("closes a window PC still in the server roster when the account no longer lis
     await setRoster([{ id: `account-${office.server_id}`, relay: { server_id: office.server_id, relay: office.relay } }, { id: "local" }]);
     expect(closes).toEqual([{ server_id: office.server_id }]);
   }, [{ id: `account-${office.server_id}`, relay: { server_id: office.server_id, relay: office.relay } }], undefined, []);
+});
+
+it("does not return signed-in desktop directory state after sign-out during the pairing read", async () => {
+  const { deps, store } = await desktopSignedIn("list-owner", "fresh", () => []);
+  await readKeyPcs(deps, "Desktop"); // Register the fixture's sign-in key.
+  const pairings = Promise.withResolvers<[]>();
+  // Await the real listPcs through its own commit, not merely receipt of its HTTP headers.
+  const listed = Promise.withResolvers<void>();
+  const session = await deps.service.session();
+  if (session === undefined) throw new Error("expected a signed-in fixture");
+  const scoped = deps.service.forSignIn(session);
+  const read = scoped.listPcs.bind(scoped);
+  scoped.listPcs = async () => {
+    const result = await read();
+    listed.resolve();
+    return result;
+  };
+  deps.service.forSignIn = () => scoped;
+  const old = readKeyPcs({ ...deps, devices: () => pairings.promise }, "Desktop");
+  const outcome = old.catch((error: unknown) => {
+    if (error instanceof SignedOutError) return { kind: "signed-out" };
+    throw error;
+  });
+  await listed.promise;
+  await store.set("session", undefined);
+  pairings.resolve([]);
+  expect((await outcome).kind).toBe("signed-out");
+});
+
+it("does not mark a moved desktop PC offline using a check of its old relay", async () => {
+  const { deps } = await desktopSignedIn("route-owner", "fresh");
+  await readKeyPcs(deps, "Desktop");
+  const page = openPage();
+  const pc = { server_id: "b".repeat(32), name: "Desk", server_public_key: "fixture", relay: "wss://old.example" };
+  let directory = pc;
+  const old = Promise.withResolvers<PcFinding>();
+  const asked = Promise.withResolvers<void>();
+  const next = Promise.withResolvers<void>();
+  let hook: DesktopKeyPcs | undefined;
+  const load = async (): Promise<KeyPcsDeps> => ({
+    ...deps, openable: () => [{ ...directory }],
+    check: (target) => {
+      if (target.relay === pc.relay) { asked.resolve(); return old.promise; }
+      next.resolve();
+      return Promise.resolve({ kind: "answered", route: "relay", relay: target.relay, rttMs: 1 });
+    },
+  });
+  function Probe() {
+    hook = useDesktopKeyPcs("links", true, load);
+    return null;
+  }
+  try {
+    await page.render(createElement(Probe));
+    await act(async () => { await asked.promise; });
+    await act(async () => {
+      directory = { ...pc, name: "Moved desk", relay: "wss://new.example" };
+      page.window.dispatchEvent(new page.window.Event(ACCOUNT_PCS_CHANGED_EVENT));
+    });
+    expect(hook?.pcs[0]?.name).toBe("Moved desk");
+    await act(async () => { old.resolve({ kind: "offline", reason: "pc" }); await old.promise; });
+    const afterOld = hook?.status.get(pc.server_id)?.kind;
+    await act(async () => { hook?.recheck(pc.server_id); await next.promise; });
+    expect(hook?.status.get(pc.server_id)?.kind).toBe("answered");
+    expect(afterOld).not.toBe("offline");
+  } finally {
+    await page.close();
+  }
 });
