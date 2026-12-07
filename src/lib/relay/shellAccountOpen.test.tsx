@@ -642,6 +642,18 @@ it.each([
     .toEqual({ ways: ["account key", null], apps: 1, navigations: [], failed: false });
 });
 
+it.each(["timeout", "resource_exhausted"] as const)("change 8: a session the account key could not finish (%s) is no refusal: the pairing here that never finished does not take over", async (code) => {
+  const ways: (string | null | undefined)[] = [];
+  const run = await accountPc({ saved: "unfinished", open: async (offer, options) => {
+    const accountKey = options?.accountOpensAll === true;
+    ways.push(accountKey ? "account key" : (await options?.store?.get(offer.server_id))?.device_id);
+    throw accountKey ? new MuxProtocolError(code, "") : new RangeError("the pairing must not be tried");
+  } });
+  await run.openPage();
+  await run.settled(() => run.apps() > 0 || run.navigations.length > 0 || run.current().state.kind === "failed" || ways.length > 1);
+  expect(ways.filter((way) => way !== "account key")).toEqual([]);
+});
+
 it("change 8: a PC inside its 24 hours in the account goes on with the pairing here that never finished, never the account key", async () => {
   expect(await waysTried("unfinished", { newUntil: inADay() })).toEqual({ ways: [null], apps: 1, navigations: [], failed: false });
 });
@@ -655,6 +667,8 @@ it.each([
   ["no longer knows (an old saved pairing)", "auth_failed"],
   ["took back", "auth_revoked"],
   ["holds", "held"],
+  ["does not list", "not_listed"],
+  ["has not admitted", "admission"],
 ] as const)("change 8: a finished pairing here that its PC %s tries the account key once before the page says why", async (_case, code) => {
   expect(await waysTried("finished", { refuse: (accountKey) => (accountKey ? null : new MuxProtocolError(code, "")) }))
     .toEqual({ ways: ["paired-row", "account key"], apps: 1, navigations: [], failed: false });

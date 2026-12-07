@@ -1649,15 +1649,20 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
   const accountFirst = async (saved: RelayDevice, pairing: Attempt): Promise<Attempt | null> => {
     if (!account.enabled) return null;
     show({ kind: "connecting", name: saved.name ?? null });
-    await readAccountWithin();
+    if (!await readAccountWithin()) return null;
     const way = accountWayNow(saved.server_id, saved);
     return way === null ? null : { ...way, pairingAfter: pairing };
   };
-  /** A read of the account, waited for at most ACCOUNT_READ_WAIT_MS (fixed wait: see there): a hung read leaves what was read. */
-  const readAccountWithin = async (): Promise<void> => {
+  /**
+   * A read of the account made now and answered, waited for at most ACCOUNT_READ_WAIT_MS (fixed wait: see there): true
+   * once it ended. reread waits out a read already under way and then reads again, so the rows the one rule is asked
+   * about next are this read's, whose failure they carry (`stale_read`), never an earlier snapshot a read in flight was
+   * about to replace. False for a read that hung or threw: nothing then opens by the account key.
+   */
+  const readAccountWithin = async (): Promise<boolean> => {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<void>((resolve) => { timer = setTimeout(resolve, ACCOUNT_READ_WAIT_MS); });
-    try { await Promise.race([account.load(null), late]); } finally { clearTimeout(timer); }
+    const late = new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), ACCOUNT_READ_WAIT_MS); });
+    try { return await Promise.race([account.reread().then(() => true, () => false), late]); } finally { clearTimeout(timer); }
   };
   /**
    * change 8: the account's own way into a PC whose finished pairing here it just turned down, from a read of the account
@@ -1665,8 +1670,7 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
    * rule does not open it by the account key.
    */
   const accountAfterRefusal = async (serverId: string): Promise<Attempt | null> => {
-    if (!account.enabled) return null;
-    await readAccountWithin();
+    if (!account.enabled || !await readAccountWithin()) return null;
     return accountWayNow(serverId, await store.get(serverId));
   };
   /**
