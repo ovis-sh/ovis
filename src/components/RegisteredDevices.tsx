@@ -54,7 +54,9 @@ export function RegisteredDevices({ account, pcHere, settling, legacy, onSignedO
       // this sign-in ended (this device was removed from the account, or signed out elsewhere): the page says so
       // rather than keep a list it can no longer read
       if (error instanceof SignedOutError && signedOut.current) signedOut.current();
-      else setList("failed");
+      // a re-read that failed (no network a moment, the service down) keeps the list it read last, and an open Remove
+      // with it; the next read tries again
+      else setList((current) => typeof current === "object" ? current : "failed");
     }
   }, [account]);
   const visible = usePageVisible();
