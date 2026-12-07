@@ -2847,9 +2847,6 @@ export class MachineManager {
   private dropWindowPcs(): void {
     for (const { abort } of this.openingWindowPcs.values()) abort.abort();
     this.openingWindowPcs.clear();
-    this.accountPcChecksInFlight.clear();
-    this.accountPcCheckCache.clear();
-    this.accountPcCheckStarts.length = 0;
     let changed = false;
     for (const runtime of this.machines.values()) if (runtime.windowKey) {
       this.dropWindowPc(runtime);
@@ -2957,14 +2954,16 @@ export class MachineManager {
     if (running !== undefined) return running;
     const now = this.now();
     const cached = this.accountPcCheckCache.get(key);
-    if (cached !== undefined && now - cached.at < ACCOUNT_PC_CHECK_WINDOW_MS) {
-      return Promise.resolve(cached.state);
+    if (cached !== undefined) {
+      if (now - cached.at < ACCOUNT_PC_CHECK_WINDOW_MS) return Promise.resolve(cached.state);
+      // Expired: drop it so a throttled check never turns a stale state (e.g. outdated) into a fresh final answer.
+      this.accountPcCheckCache.delete(key);
     }
     while (this.accountPcCheckStarts.length > 0 && now - this.accountPcCheckStarts[0]! >= ACCOUNT_PC_CHECK_WINDOW_MS) {
       this.accountPcCheckStarts.shift();
     }
     if (this.accountPcCheckStarts.length >= ACCOUNT_PC_CHECKS_PER_WINDOW) {
-      return Promise.resolve(cached?.state ?? "unreachable");
+      return Promise.resolve("unreachable");
     }
     this.accountPcCheckStarts.push(now);
     const pending = vouchedSupport(offer, this.relaySocket ? { socket: this.relaySocket } : {}).then((state) => {
@@ -2995,8 +2994,7 @@ export class MachineManager {
     const { offer, name } = this.accountPcOffer(pc);
     if (offer.server_id === this.serverId?.()) throw new AccountPcError("self", "That is this PC.");
     if (this.relayServerIds().has(offer.server_id)) throw new AccountPcError("added", "That PC is already added.");
-    const support = await vouchedSupport(offer, this.relaySocket ? { socket: this.relaySocket } : {});
-    this.rememberAccountPcCheck(`${offer.server_id}\n${offer.server_public_key}\n${offer.relay}`, support);
+    const support = await this.checkAccountPc(offer);
     if (support === "outdated") throw new AccountPcError("outdated", "Update Ovis on that PC first.");
     if (support === "offline") throw new AccountPcError("offline", "That PC is not on the relay now.");
     if (support === "unreachable") throw new AccountPcError("offline", "That PC could not be reached just now. Try again.");

@@ -156,6 +156,7 @@ export function createAccountController(mount: RelayShellMount, view: {
     // another sign-in took this read's place: the rows kept from the earlier one are not its to draw, not even
     // when its own read then fails, so it starts from its heading alone, drawn now, and is read again
     const replacedBy = async (next: AccountSession): Promise<void> => {
+      if (pendingFreshRegistration !== null && !sameSignIn(pendingFreshRegistration.session, next)) pendingFreshRegistration = null;
       directory = [];
       listedFor = undefined;
       accountView = { kind: "signed-in", provider: next.provider, pcs: null, error: null };
@@ -186,30 +187,33 @@ export function createAccountController(mount: RelayShellMount, view: {
         readFor = session;
         const listed = await account.forSignIn(session).listPcs();
         const kept = await accountStore.get("signin_key");
-        if (pendingFreshRegistration !== null && !sameSignIn(pendingFreshRegistration.session, session)) pendingFreshRegistration = null;
+        // Never clear pendingFreshRegistration for another session here: an older refresh paused across freshSignIn
+        // must not erase the new session's pending retry before checking `still = await account.session()` below.
+        const matchesPending = pendingFreshRegistration !== null && sameSignIn(pendingFreshRegistration.session, session);
         const keptMatches = kept !== undefined && kept.account === session.account && kept.sign_in_id === session.sign_in_id;
         const canRegister = live() && registrationJustTried !== "skip" && (registrationJustTried === undefined || !sameSignIn(registrationJustTried, session));
-        let openKey: SignInKey | null;
+        let openKey: SignInKey | null = null;
         if (keptMatches && kept.no !== null) {
           openKey = kept;
-          if (pendingFreshRegistration !== null && sameSignIn(pendingFreshRegistration.session, session)) pendingFreshRegistration = null;
-        } else if (keptMatches && canRegister) {
-          openKey = await registerSignIn(session).catch((error: unknown) => {
-            console.warn("Ovis: the sign-in key could not be registered", error instanceof Error ? error.name : error);
-            return null;
-          });
-          if (openKey !== null && pendingFreshRegistration !== null && sameSignIn(pendingFreshRegistration.session, session)) pendingFreshRegistration = null;
-        } else if (!keptMatches && canRegister && pendingFreshRegistration !== null && sameSignIn(pendingFreshRegistration.session, session)) {
-          const retry = pendingFreshRegistration;
-          retry.attempts += 1;
-          if (retry.attempts >= FRESH_REGISTRATION_MAX_RETRIES) pendingFreshRegistration = null;
-          openKey = await registerSignIn(session).catch((error: unknown) => {
-            console.warn("Ovis: the sign-in key could not be registered on retry", error instanceof Error ? error.name : error);
-            return null;
-          });
-          if (openKey !== null && pendingFreshRegistration === retry) pendingFreshRegistration = null;
-        } else {
-          openKey = null;
+          if (matchesPending) pendingFreshRegistration = null;
+        } else if (canRegister && (matchesPending || keptMatches)) {
+          if (matchesPending) {
+            // Cap retries for BOTH pre-pending and post-pending storage failures of a freshSignIn session.
+            const retry = pendingFreshRegistration!;
+            if (retry.attempts < FRESH_REGISTRATION_MAX_RETRIES) {
+              retry.attempts += 1;
+              openKey = await registerSignIn(session).catch((error: unknown) => {
+                console.warn("Ovis: the sign-in key could not be registered on retry", error instanceof Error ? error.name : error);
+                return null;
+              });
+              if (openKey !== null && pendingFreshRegistration === retry) pendingFreshRegistration = null;
+            }
+          } else {
+            openKey = await registerSignIn(session).catch((error: unknown) => {
+              console.warn("Ovis: the sign-in key could not be registered", error instanceof Error ? error.name : error);
+              return null;
+            });
+          }
         }
         let devGen = deviceGeneration;
         let devices = await store.list();
@@ -231,6 +235,8 @@ export function createAccountController(mount: RelayShellMount, view: {
           if (!sameSignIn(still, session)) { await replacedBy(still); return; }
         }
         if (!live()) return;
+        // Now verified that `session` is still the current stored session: any stale retry for an older session can go.
+        if (pendingFreshRegistration !== null && !sameSignIn(pendingFreshRegistration.session, still)) pendingFreshRegistration = null;
         directory = listed;
         const at = Date.now();
         const projection = { accountKey: key.public_spki, account: session.account, registered: openKey !== null };

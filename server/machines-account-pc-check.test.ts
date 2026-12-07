@@ -107,3 +107,61 @@ it("coalesces concurrent checks across tabs, reuses cached states within a minut
   await manager.checkAccountPcs([pcs[ACCOUNT_PC_CHECKS_PER_WINDOW]!]);
   expect(opened).toHaveLength(ACCOUNT_PC_CHECKS_PER_WINDOW + 1);
 });
+
+it("keeps the probe budget and in-flight coalescing across window signer changes, reuses cached support in startAccountPc, and never returns expired states when throttled", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ovis-account-pc-r3-"));
+  let now = 2_000_000;
+  const opened: string[] = [];
+  const held: (() => void)[] = [];
+  let holdNext = true;
+  const manager = new MachineManager(dir, {} as PushService, {} as CompletionTracker, async () => { throw new Error("local offline"); }, {
+    now: () => now,
+    relaySocket: (url) => {
+      opened.push(url);
+      const socket = new SilentRelay();
+      const finish = () => { socket.onclose?.(new CloseEvent("close", { code: 1006 })); };
+      if (holdNext) held.push(finish);
+      else queueMicrotask(finish);
+      return socket as unknown as RelaySocket;
+    },
+  });
+  ends.push(() => { manager.stop(); rmSync(dir, { recursive: true, force: true }); });
+  const makePc = (index: number) => {
+    const key = generateKeyPair().publicKey;
+    return { server_id: deriveServerId(importPublicKey(exportPublicKey(key))), server_public_key: exportPublicKey(key), relay: "wss://relay.example", name: `PC ${index}` };
+  };
+  const batch = Array.from({ length: ACCOUNT_PC_CHECKS_PER_WINDOW }, (_, index) => makePc(index));
+
+  // 1. Start 8 in-flight checks, then switch the window signer: must NOT clear in-flight coalescing or rolling budget
+  const firstSigner = manager.watchWindowSigns({ send() {}, close() {} }, "a".repeat(122));
+  const pendingFirst = manager.checkAccountPcs(batch);
+  for (let turn = 0; turn < 20 && held.length < ACCOUNT_PC_CHECKS_PER_WINDOW; turn++) await Promise.resolve();
+  expect(opened).toHaveLength(ACCOUNT_PC_CHECKS_PER_WINDOW);
+  // Switching signer triggers dropWindowPcs(); requesting the same 8 PCs again must open 0 new sockets
+  const secondSigner = manager.watchWindowSigns({ send() {}, close() {} }, "b".repeat(122));
+  const pendingSecond = manager.checkAccountPcs(batch);
+  expect(opened).toHaveLength(ACCOUNT_PC_CHECKS_PER_WINDOW);
+  held.splice(0).forEach((resolve) => resolve());
+  await Promise.all([pendingFirst, pendingSecond]);
+  firstSigner();
+  secondSigner();
+
+  // 2. Concurrent startAccountPc calls while cached / budget spent open 0 extra sockets
+  holdNext = false;
+  const startCalls = await Promise.allSettled([
+    manager.startAccountPc(batch[0]!),
+    manager.startAccountPc(batch[0]!),
+    manager.startAccountPc(batch[0]!),
+    manager.startAccountPc(batch[0]!),
+  ]);
+  expect(startCalls.every((result) => result.status === "rejected")).toBe(true);
+  expect(opened).toHaveLength(ACCOUNT_PC_CHECKS_PER_WINDOW);
+
+  // 3. Expired cache entry ("outdated") must NOT be returned as fresh when budget is exhausted
+  const outdatedPc = makePc(99);
+  const outdatedKey = `${outdatedPc.server_id}\n${outdatedPc.server_public_key}\n${outdatedPc.relay}`;
+  (manager as unknown as { accountPcCheckCache: Map<string, { state: string; at: number }> }).accountPcCheckCache.set(outdatedKey, { state: "outdated", at: now - ACCOUNT_PC_CHECK_WINDOW_MS - 1_000 });
+  const throttled = await manager.checkAccountPcs([outdatedPc]);
+  expect(throttled).toEqual([{ server_id: outdatedPc.server_id, state: "unreachable" }]);
+  expect(opened).toHaveLength(ACCOUNT_PC_CHECKS_PER_WINDOW);
+});

@@ -229,3 +229,45 @@ it("reconciles removed PCs out of the queue, discards late results, and checks r
   expect(checked).toEqual([pc1.server_id, pc2.server_id, pc4.server_id, pc4.server_id]);
   expect(latest?.stateOf(pc4.server_id)).toBe("ready");
 });
+
+it("rejects delayed or mismatched shared tab updates after a PC is removed and re-added", async () => {
+  const pc = { server_id: OTHER_ID, server_public_key: "key-v1", relay: "wss://relay-ap.ovis.sh", name: "Desk" };
+  let listed = [pc];
+  const source: AccountPcsSource = {
+    account: async () => "acct",
+    list: async () => ({ account: "acct", pcs: listed }),
+    admit: async () => {},
+  };
+  const oldStartedAt = Date.now();
+  nextState = "offline";
+  await page.render(createElement(SettingsProvider, { children: createElement(Harness, { source, refresh: 0 }) }));
+  await flush();
+  expect(latest?.stateOf(OTHER_ID)).toBe("offline");
+
+  // Remove and re-add the same PC later, obtaining a fresh "ready" result
+  jest.advanceTimersByTime(5_000);
+  listed = [];
+  await page.render(createElement(SettingsProvider, { children: createElement(Harness, { source, refresh: 1 }) }));
+  await flush();
+
+  jest.advanceTimersByTime(5_000);
+  nextState = "ready";
+  listed = [pc];
+  await page.render(createElement(SettingsProvider, { children: createElement(Harness, { source, refresh: 2 }) }));
+  await flush();
+  expect(latest?.stateOf(OTHER_ID)).toBe("ready");
+
+  // Deliver a delayed older "outdated" result (started before removal/re-add) AND one with a mismatched relay
+  const scope = `${OWN_ID}\nacct`;
+  await act(async () => {
+    page.window.dispatchEvent(new page.window.CustomEvent("ovis:account-pc-state", {
+      detail: { scope, server_id: OTHER_ID, server_public_key: pc.server_public_key, relay: pc.relay, state: "outdated", startedAt: oldStartedAt, at: Date.now() },
+    }));
+    page.window.dispatchEvent(new page.window.CustomEvent("ovis:account-pc-state", {
+      detail: { scope, server_id: OTHER_ID, server_public_key: pc.server_public_key, relay: "wss://relay.ovis.sh", state: "outdated", startedAt: Date.now() + 1_000, at: Date.now() + 1_000 },
+    }));
+  });
+  await flush();
+  // Neither stale nor mismatched shared update may overwrite the fresh "ready" status
+  expect(latest?.stateOf(OTHER_ID)).toBe("ready");
+});

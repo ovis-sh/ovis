@@ -50,6 +50,8 @@ const HOLD_RETRY_MIN_MS = 1_000;
 const HOLD_RETRY_MAX_MS = 30_000;
 /** How long a confirm waits for the account service before it stops saying "checking": a service that never answers must not hold the Pair button. */
 export const ACCOUNT_READ_WAIT_MS = 8_000;
+/** How long a failed saved-PC open waits at most for an optional directory relay hint before showing failure or failing over. */
+export const DIRECTORY_HINT_WAIT_MS = 2_000;
 /** How long a fresh account pairing waits for its link and sign-in before the PC opens anyway: a PC slow to answer must not hold the app. */
 export const ACCOUNT_STEPS_WAIT_MS = 15_000;
 
@@ -270,7 +272,7 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
   document.addEventListener("click", pressedJoin, true);
   const iosTab = iosBrowserTab({ userAgent: navigator.userAgent, maxTouchPoints: navigator.maxTouchPoints ?? 0, standalone: "standalone" in navigator && navigator.standalone === true });
   let shell: Root | null = null, app: Root | null = null, transport: RelayTransport | null = null;
-  let last: Attempt | null = null, opening: AbortController | null = null;
+  let last: Attempt | null = null, opening: AbortController | null = null, hintAbort: AbortController | null = null;
   let holdTimer: ReturnType<typeof setTimeout> | undefined;
   let shown: RelayShellState | null = null, sheetJoin: SheetJoin | null = null, codeOffer: RelayOffer | null = null;
   /** `alone`, `approveOn`: what a join into the account's list keeps on screen around the press it waits for */
@@ -563,7 +565,8 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
         show(asking);
         const found = await reachable(opens);
         if (entries !== loaded || shown !== asking) return;
-        if (found !== null && account.signedInAs?.account === opensOwner && !launchStays()) { leaveFor(found); return; }
+        const chosen = found === null ? undefined : opens.find((item) => item.server_id === found);
+        if (chosen !== undefined && directoryTargetLive(chosen) && !launchStays()) { leaveFor(chosen.server_id); return; }
         if (found === null && account.signedInAs?.account === opensOwner) noneOnline = true;
       }
       // a PC this launch's own check just found off is no join card's either, whatever the account's last read of it says
@@ -578,16 +581,18 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
         // #16: only one that is on is asked; with none on, the front page says to turn one on
         const loaded = entries, asking: RelayShellState = { kind: "connecting", name: order[0]?.name ?? null };
         show(asking);
-        const on = await reachable(order.map((row): LaunchTarget => ({
+        const joinTargets = order.map((row): LaunchTarget => ({
           server_id: row.server_id,
           target: { server_id: row.server_id, server_public_key: row.join.server_public_key, relay: row.join.relay, name: row.name },
           source: "directory",
           owner: joinOwner,
-        })));
+        }));
+        const on = await reachable(joinTargets);
         if (entries !== loaded || shown !== asking || left) return;
         // an address taken meanwhile (a fragment, Back) wins over the launch, as for the probes above: no join, the front page
+        const picked = on === null ? undefined : joinTargets.find((item) => item.server_id === on);
         moved = launchStays() || account.signedInAs?.account !== joinOwner;
-        if (!moved) pc = order.find((row) => row.server_id === on) ?? null;
+        if (!moved && picked !== undefined && directoryTargetLive(picked)) pc = order.find((row) => row.server_id === picked.server_id) ?? null;
       }
       // a PC new in the account that this device may sign in to by the account's key gets its sheet and is asked nothing:
       // the person's one press opens it that way (pressedAccountOpen), where a join asked by itself would wait, on a PC no
@@ -621,6 +626,12 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
   type LaunchTarget =
     | { readonly server_id: string; readonly target: ProbeTarget; readonly source: "saved" }
     | { readonly server_id: string; readonly target: ProbeTarget; readonly source: "directory"; readonly owner: string };
+  /** Whether a launch/failover candidate is still owned by the signed-in account and present in its directory. */
+  const directoryTargetLive = (item: LaunchTarget): boolean =>
+    item.source !== "directory"
+    || (account.signedInAs?.account === item.owner
+      && account.state?.kind === "signed-in"
+      && account.directory.some((pc) => pc.server_id === item.server_id));
   /**
    * The first of `order` that its check does not find off, in that order: only a relay that had nobody for a PC (offline,
    * `pc`) passes it over. One that answers, a check the relay turned away or could not finish, and one still running once
@@ -636,7 +647,7 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     for (const [index, off] of checks.entries()) {
       if (!await Promise.race([off, late])) {
         const item = order[index];
-        if (item === undefined || (item.source === "directory" && account.signedInAs?.account !== item.owner)) continue;
+        if (item === undefined || !directoryTargetLive(item)) continue;
         found = item.server_id;
         break;
       }
@@ -651,10 +662,10 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
   const checksOf = (order: readonly LaunchTarget[], so: (now: PcFinding) => boolean, onDropped: boolean): Promise<boolean>[] => order.map((item) => {
     const before = sweep.status.get(item.server_id), prior = before?.kind === "checking" ? before.previous : before;
     const extra = item.source === "directory"
-      ? { owner: item.owner, stillListed: () => account.state?.kind === "signed-in" && account.directory.some((pc) => pc.server_id === item.server_id) }
+      ? { owner: item.owner, stillListed: () => directoryTargetLive(item) }
       : undefined;
     return sweep.checkOne(item.server_id, "back", item.target, extra).then(() => {
-      if (item.source === "directory" && account.signedInAs?.account !== item.owner) return onDropped;
+      if (!directoryTargetLive(item)) return onDropped;
       const now = sweep.status.get(item.server_id);
       return now !== undefined && now.kind !== "checking" && now !== prior && so(now);
     });
@@ -664,7 +675,7 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     for (const [index, on] of checksOf(order, (now) => now.kind === "answered", false).entries()) {
       if (await on) {
         const item = order[index];
-        if (item === undefined || (item.source === "directory" && account.signedInAs?.account !== item.owner)) continue;
+        if (item === undefined || !directoryTargetLive(item)) continue;
         return item.server_id;
       }
     }
@@ -710,7 +721,8 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     finally { window.removeEventListener("hashchange", move); window.removeEventListener("popstate", move); }
     // a Cancel meanwhile owns the page
     if (entries !== loaded || shown !== asking) return;
-    if (pc !== null && !moved) { syncRelayHints(devices); leaveFor(pc); return; }
+    const chosen = pc === null ? undefined : order.find((item) => item.server_id === pc);
+    if (chosen !== undefined && directoryTargetLive(chosen) && !moved) { syncRelayHints(devices); leaveFor(chosen.server_id); return; }
     await showFront();
   };
   /**
@@ -950,7 +962,8 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     const mismatch = error instanceof ServerIdentityChangedError && error.saved !== undefined && error.offered !== undefined
       ? keyMismatch(attempt.offer.server_id, [{ key: error.saved, from: "saved" }, { key: error.offered, from: "link" }]) : null;
     // A saved Ovis-relay pairing without an authenticated relay list yet may have moved to another Ovis relay listed in
-    // the account directory; consult the directory once before declaring it offline when no tab hint was carried in.
+    // the account directory; consult the directory once under a strict deadline tied to attempt cancellation so a
+    // stalled directory never blocks failure display or launch failover.
     if (attempt.paired && attempt.fresh !== true && attempt.accountOpen === undefined && attempt.extraRelays === undefined
       && attempt.retriedDirectoryHint !== true && account.enabled && refused === undefined
       && (error instanceof RelayPcOfflineError || error instanceof RelayUnreachableError)
@@ -959,14 +972,35 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
       if (last !== attempt) return;
       if (saved !== undefined && (saved.relays === undefined || saved.relays.length === 0) && await account.stored() !== undefined) {
         if (last !== attempt) return;
-        await account.load(null).catch(() => undefined);
-        if (last !== attempt) return;
-        const target = accountProbeTargets().find((row) => row.server_id === saved.server_id);
-        const hint = directoryRelayHint(saved.relay, saved.relays, target?.relay);
-        if (hint !== undefined) {
-          keepRelayHint(saved.server_id, hint);
-          await connect({ ...attempt, extraRelays: [hint], retriedDirectoryHint: true });
-          return;
+        const waitHint = new AbortController();
+        hintAbort?.abort();
+        hintAbort = waitHint;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let settled = false;
+        const loadedInTime = await new Promise<boolean>((resolve) => {
+          const done = (ok: boolean): void => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            waitHint.signal.removeEventListener("abort", onAbort);
+            resolve(ok);
+          };
+          const onAbort = (): void => done(false);
+          if (waitHint.signal.aborted) { done(false); return; }
+          waitHint.signal.addEventListener("abort", onAbort, { once: true });
+          timer = setTimeout(() => done(false), DIRECTORY_HINT_WAIT_MS);
+          void account.load(null).then(() => done(true), () => done(false));
+        });
+        if (hintAbort === waitHint) hintAbort = null;
+        if (last !== attempt || waitHint.signal.aborted) return;
+        if (loadedInTime) {
+          const target = accountProbeTargets().find((row) => row.server_id === saved.server_id);
+          const hint = directoryRelayHint(saved.relay, saved.relays, target?.relay);
+          if (hint !== undefined) {
+            keepRelayHint(saved.server_id, hint);
+            await connect({ ...attempt, extraRelays: [hint], retriedDirectoryHint: true });
+            return;
+          }
         }
       }
     }
@@ -1317,7 +1351,7 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     entry = { ...entry, offer: kept.offer, damaged: false };
     arrived();
   };
-  const cancelAttempt = (): void => { signInFor = null; press++; confirming = false; comparison = null; last = null; clearTimeout(holdTimer); opening?.abort(); opening = null; frontSteps?.abort(); frontSteps = null; updates.cancel(); if (transport && !enrolling.has(transport)) transport.close(); transport = null; };
+  const cancelAttempt = (): void => { signInFor = null; press++; confirming = false; comparison = null; last = null; clearTimeout(holdTimer); opening?.abort(); opening = null; hintAbort?.abort(); hintAbort = null; frontSteps?.abort(); frontSteps = null; updates.cancel(); if (transport && !enrolling.has(transport)) transport.close(); transport = null; };
   const retry = (): void => {
     if (shown?.kind === "ready" && shown.enrollment === "failed" && transport && last) { show({ ...shown, enrollment: "pending" }); enroll(transport, last); return; }
     if (last === null || !(shown?.kind === "failed" || shown?.kind === "outdated" || shown?.kind === "compare" && shown.wrong)) return;

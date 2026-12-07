@@ -340,6 +340,98 @@ describe("deleting the account from the hosted shell", () => {
       expect(keyWriteAttempts).toBe(4);
       expect(accountView()?.kind).toBe("signed-in");
     });
+
+    it("does not let an older paused refresh erase a new freshSignIn registration retry, and caps retries even after the pending key is saved", async () => {
+      let now = Date.now();
+      Object.defineProperty(globalThis, "Capacitor", { configurable: true, value: { isNativePlatform: () => true, getPlatform: () => "ios", PluginHeaders: [{ name: "OvisAuth" }], nativePromise: async () => ({ idToken: "apple-id-token" }) } });
+      let holdNextPcs: ReturnType<typeof Promise.withResolvers<void>> | null = null;
+      let pcsEntered: ReturnType<typeof Promise.withResolvers<void>> | null = null;
+      const fake = new FakeAccountService(() => now);
+      const accountStore = memoryAccountStore();
+      await accountStore.set("session", { service: SERVICE, account: ACCOUNT, provider: "apple", access_token: fake.issueToken(ACCOUNT), refresh_token: "refresh-old", expires_at: now + 3_600_000 });
+      let devicePosts = 0;
+      const postedKeys: string[] = [];
+      await mountRelayShell({
+        container: {} as HTMLElement, entryUrl: "https://app.ovis.sh/", shellVersion: "0.0.0-test", label: "Test phone",
+        renderApp: () => { throw new Error("the app is not expected here"); },
+        createRoot: () => ({ render(element: ReactElement) { rendered.push(element); }, unmount() {} }),
+        open: () => Promise.reject(new Error("no connection is expected here")),
+        checkPc: async () => ({ kind: "offline", reason: "relay" }),
+        reload: async () => {},
+        accountService: SERVICE, accountProviders: ["github", "apple"], accountStore, store: noDevices,
+        accountFetch: async (input, init) => {
+          const req = new Request(input, init);
+          const path = new URL(req.url).pathname;
+          if (path === "/v1/pcs" && holdNextPcs !== null) {
+            const gate = holdNextPcs; holdNextPcs = null;
+            pcsEntered?.resolve();
+            await gate.promise;
+          }
+          if (path === "/v1/devices/challenge" && req.method === "POST") return Response.json({ challenge_id: "12".repeat(16), challenge: "register-this-sign-in" });
+          if (path === "/v1/devices" && req.method === "POST") {
+            devicePosts += 1;
+            const { key } = JSON.parse(String(init?.body)) as { key: string };
+            postedKeys.push(key);
+            return Response.json({ no: 7, key });
+          }
+          return fake.fetch(input, init);
+        },
+      });
+      await until(() => accountView()?.kind === "signed-in", "initial signed-in front page");
+      const from = (await accountStore.get("session"))!;
+      await accountStore.set("signin_key", { account: ACCOUNT, sign_in_id: from.sign_in_id!, key: await accountStore.key(), no: 2 });
+
+      // 1. Pause a refresh for the OLD session, then complete freshSignIn with a one-time pre-pending quota error
+      const pcsGate = Promise.withResolvers<void>();
+      holdNextPcs = pcsGate;
+      pcsEntered = Promise.withResolvers<void>();
+      const oldRefresh = last().onRefreshAccount?.();
+      await pcsEntered.promise;
+
+      now += 11 * 60_000;
+      const origUpdateMany = accountStore.updateMany.bind(accountStore);
+      let failPendingSave = 1;
+      accountStore.updateMany = async (names, change) => {
+        if (names.some((name) => name === "signin_key") && failPendingSave > 0) {
+          failPendingSave -= 1;
+          throw new DOMException("Quota exceeded", "QuotaExceededError");
+        }
+        return origUpdateMany(names, change);
+      };
+      globalThis.fetch = Object.assign(async () => Response.json({ access_token: fake.issueToken(ACCOUNT), refresh_token: "refresh-new", expires_in: 3600, account: ACCOUNT, provider: "apple" }), { preconnect: savedFetch.preconnect });
+      const again = await shellAccountActions()?.freshSignIn?.(from, () => {});
+      expect(again?.refresh_token).toBe("refresh-new");
+      expect((await accountStore.get("signin_key"))?.sign_in_id).toBe(from.sign_in_id);
+
+      // Resume the OLD refresh: it must NOT erase the new session's pending retry, and its replacement refresh registers the new key
+      pcsGate.resolve();
+      await oldRefresh;
+      const recovered = await accountStore.get("signin_key");
+      expect(recovered?.sign_in_id).toBe(again!.sign_in_id);
+      expect(recovered?.no).toBe(7);
+
+      // 2. When storing the returned key number (`update("signin_key")`) fails AFTER the pending key was saved,
+      // retries stay capped at 3 and keep reusing the same pending key.
+      now += 11 * 60_000;
+      devicePosts = 0;
+      postedKeys.length = 0;
+      const origUpdate = accountStore.update.bind(accountStore);
+      accountStore.update = async (name, change) => {
+        if (name === "signin_key") throw new DOMException("Quota exceeded", "QuotaExceededError");
+        return origUpdate(name, change);
+      };
+      globalThis.fetch = Object.assign(async () => Response.json({ access_token: fake.issueToken(ACCOUNT), refresh_token: "refresh-post-pending", expires_in: 3600, account: ACCOUNT, provider: "apple" }), { preconnect: savedFetch.preconnect });
+      const again2 = await shellAccountActions()?.freshSignIn?.(again!, () => {});
+      expect(again2?.refresh_token).toBe("refresh-post-pending");
+      const pendingKey = await accountStore.get("signin_key");
+      expect(pendingKey?.sign_in_id).toBe(again2!.sign_in_id);
+      expect(pendingKey?.no).toBeNull();
+      expect(devicePosts).toBe(1);
+      for (let round = 0; round < 6; round += 1) await last().onRefreshAccount?.();
+      // 1 initial attempt + at most 3 bounded retries = 4 total, all registering the exact same pending key
+      expect(devicePosts).toBe(4);
+      expect(new Set(postedKeys).size).toBe(1);
+    });
   });
 
   it("says to cancel a subscription that still renews first", async () => {

@@ -69,8 +69,29 @@ interface RetryWindow {
 interface SharedPcStateUpdate {
   readonly scope: string;
   readonly server_id: string;
+  readonly server_public_key: string;
+  readonly relay: string;
   readonly state: AccountPcState;
+  readonly startedAt: number;
   readonly at: number;
+}
+
+const VALID_ACCOUNT_PC_STATES = new Set<AccountPcState>(["ready", "outdated", "offline", "unreachable"]);
+
+function targetTuple(pc: Pick<AccountPcEntry, "server_public_key" | "relay">): string {
+  return `${pc.server_public_key}\n${pc.relay}`;
+}
+
+function isValidSharedUpdate(value: unknown): value is SharedPcStateUpdate {
+  if (typeof value !== "object" || value === null) return false;
+  const candidate = value as Record<string, unknown>;
+  return typeof candidate.scope === "string"
+    && typeof candidate.server_id === "string"
+    && typeof candidate.server_public_key === "string"
+    && typeof candidate.relay === "string"
+    && typeof candidate.startedAt === "number" && Number.isFinite(candidate.startedAt)
+    && typeof candidate.at === "number" && Number.isFinite(candidate.at)
+    && typeof candidate.state === "string" && VALID_ACCOUNT_PC_STATES.has(candidate.state as AccountPcState);
 }
 
 function retryStorage(): Storage | null {
@@ -138,9 +159,10 @@ function publishSharedState(update: SharedPcStateUpdate): void {
   }
 }
 
-/** one listing of one account on this PC: the PCs asked so far, those this PC cannot use, and bounded retry state */
+/** one listing of one account on this PC: the PCs asked so far, target freshness guards, invalid PCs, and bounded retry state */
 type Round = {
   asked: Set<string>;
+  targets: Map<string, { readonly tuple: string; readonly minStartedAt: number; lastAcceptedStartedAt: number }>;
   invalid: Set<string>;
   failed: Set<string>;
   retryAfter: Map<string, number>;
@@ -151,7 +173,7 @@ type Round = {
 };
 
 const emptyRound = (scope: string | null = null): Round => ({
-  asked: new Set(), invalid: new Set(), failed: new Set(), retryAfter: new Map(),
+  asked: new Set(), targets: new Map(), invalid: new Set(), failed: new Set(), retryAfter: new Map(),
   lastRetryAt: -Infinity, queue: [], running: 0, scope,
 });
 
@@ -221,10 +243,16 @@ export function useAccountPcs({ machines, source, enabled = true, expect, refres
     return ask;
   };
   useEffect(() => {
-    const applyShared = (update: SharedPcStateUpdate | undefined): void => {
-      if (update === undefined) return;
+    const applyShared = (raw: unknown): void => {
+      if (!isValidSharedUpdate(raw)) return;
+      const update = raw;
       const round = listed.current;
       if (round.scope !== update.scope || !round.asked.has(update.server_id)) return;
+      const target = round.targets.get(update.server_id);
+      if (target === undefined || target.tuple !== targetTuple(update)) return;
+      // Reject delayed shared results started at or before this tab listed/re-added the target or accepted a newer check.
+      if (update.startedAt <= target.minStartedAt || update.startedAt <= target.lastAcceptedStartedAt) return;
+      target.lastAcceptedStartedAt = update.startedAt;
       if (update.state === "offline" || update.state === "unreachable") {
         // Re-insert at the end so failed PCs rotate evenly across tabs.
         round.failed.delete(update.server_id);
@@ -236,13 +264,13 @@ export function useAccountPcs({ machines, source, enabled = true, expect, refres
       }
       setStates((current) => current.get(update.server_id) === update.state ? current : new Map(current).set(update.server_id, update.state));
     };
-    const onWindow = (event: Event): void => applyShared((event as CustomEvent<SharedPcStateUpdate>).detail);
+    const onWindow = (event: Event): void => applyShared((event as CustomEvent<unknown>).detail);
     window.addEventListener(ACCOUNT_PC_STATE_EVENT, onWindow);
     let channel: BroadcastChannel | null = null;
     if (typeof BroadcastChannel === "function") {
       try {
         channel = new BroadcastChannel(ACCOUNT_PC_STATE_CHANNEL);
-        channel.onmessage = (event: MessageEvent<SharedPcStateUpdate>) => applyShared(event.data);
+        channel.onmessage = (event: MessageEvent<unknown>) => applyShared(event.data);
       } catch { channel = null; }
     }
     return () => {
@@ -268,30 +296,51 @@ export function useAccountPcs({ machines, source, enabled = true, expect, refres
       // a refresh of the same account keeps what each PC said and asks only the ones newly listed; another account,
       // or the list coming back after it was off, starts over
       const scope = `${own}\n${read.account}`;
+      const now = Date.now();
+      const visible = read.pcs.filter((pc) => pc.server_id !== own);
       if (listed.current.scope !== scope) {
         asks.current.clear();
-        listed.current = emptyRound(scope);
+        const fresh = emptyRound(scope);
+        for (const pc of visible) fresh.targets.set(pc.server_id, { tuple: targetTuple(pc), minStartedAt: now, lastAcceptedStartedAt: -Infinity });
+        listed.current = fresh;
         setStates(new Map());
       } else {
         const round = listed.current;
-        const present = new Set(read.pcs.filter((pc) => pc.server_id !== own).map((pc) => pc.server_id));
+        const present = new Set(visible.map((pc) => pc.server_id));
+        const resetIds = new Set<string>();
         // Reconcile all per-PC state against the current listing so removed PCs drop out of the queue, discard late
         // answers, and get a fresh check if re-added later.
         round.queue = round.queue.filter((pc) => present.has(pc.server_id));
         for (const id of [...round.asked]) if (!present.has(id)) round.asked.delete(id);
+        for (const id of [...round.targets.keys()]) if (!present.has(id)) round.targets.delete(id);
         for (const id of [...round.invalid]) if (!present.has(id)) round.invalid.delete(id);
         for (const id of [...round.failed]) if (!present.has(id)) { round.failed.delete(id); round.retryAfter.delete(id); }
         for (const id of [...asks.current.keys()]) if (!present.has(id)) asks.current.delete(id);
+        for (const pc of visible) {
+          const tuple = targetTuple(pc);
+          const existing = round.targets.get(pc.server_id);
+          if (existing === undefined || existing.tuple !== tuple) {
+            if (existing !== undefined) {
+              round.queue = round.queue.filter((entry) => entry.server_id !== pc.server_id);
+              round.asked.delete(pc.server_id);
+              round.invalid.delete(pc.server_id);
+              round.failed.delete(pc.server_id);
+              round.retryAfter.delete(pc.server_id);
+              asks.current.delete(pc.server_id);
+              resetIds.add(pc.server_id);
+            }
+            round.targets.set(pc.server_id, { tuple, minStartedAt: now, lastAcceptedStartedAt: -Infinity });
+          }
+        }
         setStates((current) => {
           let pruned = false;
-          for (const id of current.keys()) if (!present.has(id)) { pruned = true; break; }
+          for (const id of current.keys()) if (!present.has(id) || resetIds.has(id)) { pruned = true; break; }
           if (!pruned) return current;
           const next = new Map(current);
-          for (const id of next.keys()) if (!present.has(id)) next.delete(id);
+          for (const id of next.keys()) if (!present.has(id) || resetIds.has(id)) next.delete(id);
           return next;
         });
         // Bounded focus retry: share the minute budget across tabs viewing the same PC and rotate due offline/unreachable PCs.
-        const now = Date.now();
         if (now - round.lastRetryAt >= ACCOUNT_PC_RETRY_GAP_MS) {
           const candidates = [...round.failed].filter((id) => (round.retryAfter.get(id) ?? -Infinity) <= now);
           const due = claimSharedRetries(own, now, candidates);
@@ -306,7 +355,7 @@ export function useAccountPcs({ machines, source, enabled = true, expect, refres
         }
       }
       const round = listed.current;
-      setPcs(read.pcs.filter((pc) => pc.server_id !== own && !round.invalid.has(pc.server_id)));
+      setPcs(visible.filter((pc) => !round.invalid.has(pc.server_id)));
     }).catch((error: unknown) => {
       console.warn("Ovis: the account's PCs could not be read", error instanceof Error ? error.name : error);
       if (live) setPcs(null);
@@ -317,11 +366,16 @@ export function useAccountPcs({ machines, source, enabled = true, expect, refres
     while (listed.current === round && round.running < MAX_CHECKS_AT_ONCE && round.queue.length > 0) {
       const pc = round.queue.shift()!;
       if (!round.asked.has(pc.server_id)) continue;
+      const tuple = targetTuple(pc);
+      const startedAt = Date.now();
       round.running += 1;
       const ask = nextAsk(pc.server_id);
       checkAccountPcs([pc]).then(({ pcs: [checked] }) => {
         if (listed.current !== round || asks.current.get(pc.server_id) !== ask || checked === undefined) return;
+        const target = round.targets.get(pc.server_id);
+        if (target === undefined || target.tuple !== tuple || startedAt < target.lastAcceptedStartedAt) return;
         const at = Date.now();
+        target.lastAcceptedStartedAt = startedAt;
         if (checked.state === "offline" || checked.state === "unreachable") {
           round.failed.delete(pc.server_id);
           round.failed.add(pc.server_id);
@@ -331,10 +385,12 @@ export function useAccountPcs({ machines, source, enabled = true, expect, refres
           round.retryAfter.delete(pc.server_id);
         }
         setStates((current) => new Map(current).set(checked.server_id, checked.state));
-        if (round.scope !== null) publishSharedState({ scope: round.scope, server_id: checked.server_id, state: checked.state, at });
+        if (round.scope !== null) publishSharedState({ scope: round.scope, server_id: checked.server_id, server_public_key: pc.server_public_key, relay: pc.relay, state: checked.state, startedAt, at });
       }, (error: unknown) => {
         // a newer ask of this PC (a later look) has the say: an older one failing changes nothing
         if (listed.current !== round || asks.current.get(pc.server_id) !== ask) return;
+        const target = round.targets.get(pc.server_id);
+        if (target === undefined || target.tuple !== tuple || startedAt < target.lastAcceptedStartedAt) return;
         // an entry this PC cannot use (its relay not a wss: origin, its ID not its key's) stays out of this round's list, also after a refresh reads it again
         if (error instanceof ApiError && error.code === "account_pc_invalid") {
           round.invalid.add(pc.server_id);
@@ -352,11 +408,12 @@ export function useAccountPcs({ machines, source, enabled = true, expect, refres
         // anything else kept that PC's answer away (nothing says it is off): its row says so, and the others stay. It is
         // asked again on a later cooled-down refresh, never because the roster changed
         const at = Date.now();
+        target.lastAcceptedStartedAt = startedAt;
         round.failed.delete(pc.server_id);
         round.failed.add(pc.server_id);
         round.retryAfter.set(pc.server_id, at + ACCOUNT_PC_RETRY_GAP_MS);
         setStates((current) => new Map(current).set(pc.server_id, "unreachable"));
-        if (round.scope !== null) publishSharedState({ scope: round.scope, server_id: pc.server_id, state: "unreachable", at });
+        if (round.scope !== null) publishSharedState({ scope: round.scope, server_id: pc.server_id, server_public_key: pc.server_public_key, relay: pc.relay, state: "unreachable", startedAt, at });
       }).finally(() => {
         round.running -= 1;
         drainChecks(round);

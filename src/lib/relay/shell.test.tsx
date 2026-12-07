@@ -10,7 +10,7 @@ import { beginSignIn } from "../account/signin.ts";
 import { memoryAccountStore, newKey, type AccountStore } from "../account/store.ts";
 import { nativeTransport, setTransport } from "../transport.ts";
 import type { RelayDevice, ShellDeviceStore } from "./device.ts";
-import { ACCOUNT_READ_WAIT_MS, ACCOUNT_STEPS_WAIT_MS, mountRelayShell, type RelayShellMount } from "./shell.tsx";
+import { ACCOUNT_READ_WAIT_MS, ACCOUNT_STEPS_WAIT_MS, DIRECTORY_HINT_WAIT_MS, mountRelayShell, type RelayShellMount } from "./shell.tsx";
 import { pcHeld, setPcNewness } from "./newPcHere.ts";
 import { RelayTransport, type RelayTransportOptions } from "./transport.ts";
 import { RelayAdmissionTimeoutError, RelayPcOfflineError } from "./channel.ts";
@@ -2533,5 +2533,126 @@ describe("the hosted shell's front page", () => {
     await drain();
     expect(last().state.kind).toBe("empty");
     expect(rowState()?.paired).toBe(false);
+  });
+
+  it("times out or cancels a stalled directory hint lookup on scoped open so failure and launch failover are never blocked", async () => {
+    const row = accountRow({ label: "Stalled Dir Box", relay: AP, last_seen_at: new Date().toISOString() });
+    const server_public_key = exportPublicKey(Uint8Array.from(row.public_key.match(/../g)!, (p) => parseInt(p, 16)));
+    const ec = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
+    const savedGlobal: RelayDevice = { server_id: row.server_id, server_public_key, name: row.label, relay: "wss://relay.ovis.sh", device_id: "paired", private_key: ec.privateKey, public_spki: "fixture", label: "Phone" };
+    const { accountStore } = await registeredSignIn();
+    const stalled = Promise.withResolvers<Response>();
+    const went: string[] = [];
+    let openCalls = 0;
+    let dirAsked = false;
+    // Simulate a launch landing on the saved PC page while GET /v1/pcs hangs indefinitely
+    browser.sessionStore.set("ovis-launched-pc", row.server_id);
+    jest.useFakeTimers();
+    try {
+      const mounted = mountRelayShell(mountFor({
+        entryUrl: `https://app.ovis.sh/s/${row.server_id}/`,
+        store: deviceStore([savedGlobal]),
+        accountStore,
+        accountService: SERVICE,
+        accountProviders: ["github"],
+        navigate: (path) => { went.push(path); },
+        accountFetch: async () => { dirAsked = true; return stalled.promise; },
+        open: async () => { openCalls += 1; throw new RelayPcOfflineError(); },
+      }));
+      await until(() => dirAsked, "directory hint lookup started");
+      expect(went).toEqual([]);
+      // Advancing past DIRECTORY_HINT_WAIT_MS unblocks launch failover instead of stalling on Connecting
+      jest.advanceTimersByTime(DIRECTORY_HINT_WAIT_MS);
+      await mounted;
+      expect(went).toEqual(["/"]);
+      expect(openCalls).toBe(1);
+      // Late directory resolution after timeout must not retry or touch the page
+      stalled.resolve(Response.json({ pcs: [row] }));
+      await drain();
+      expect(openCalls).toBe(1);
+    } finally {
+      jest.useRealTimers();
+    }
+
+    // Cancelling during a stalled hint lookup aborts immediately without waiting for DIRECTORY_HINT_WAIT_MS
+    const stalledCancel = Promise.withResolvers<Response>();
+    let cancelOpenCalls = 0;
+    let cancelDirAsked = false;
+    const cancelNav: string[] = [];
+    const mountedCancel = mountRelayShell(mountFor({
+      entryUrl: `https://app.ovis.sh/s/${row.server_id}/`,
+      store: deviceStore([savedGlobal]),
+      accountStore,
+      accountService: SERVICE,
+      accountProviders: ["github"],
+      navigate: (path) => { cancelNav.push(path); },
+      accountFetch: async () => { cancelDirAsked = true; return stalledCancel.promise; },
+      open: async () => { cancelOpenCalls += 1; throw new RelayPcOfflineError(); },
+    }));
+    await until(() => cancelDirAsked, "cancel test directory hint lookup started");
+    last().onCancel();
+    await mountedCancel;
+    expect(cancelNav).toEqual(["/"]);
+    stalledCancel.resolve(Response.json({ pcs: [row] }));
+    await drain();
+    expect(cancelOpenCalls).toBe(1);
+  });
+
+  it("skips a directory candidate removed during Check again instead of navigating to its scoped URL", async () => {
+    browser.sessionStore.set("ovis-front-chosen", "1");
+    const removedRow = accountRow({ label: "Soon Removed", relay: AP, last_seen_at: new Date().toISOString() });
+    const keptRow = accountRow({ label: "Still Listed", relay: AP, last_seen_at: new Date().toISOString() });
+    let holdNextPcs: ReturnType<typeof Promise.withResolvers<Response>> | null = null;
+    let pcsHeld = false;
+    const { accountStore } = await registeredSignIn();
+    const probes = new Map<string, ReturnType<typeof Promise.withResolvers<Awaited<ReturnType<NonNullable<RelayShellMount["checkPc"]>>>>>>();
+    let probeInitial = true;
+    const went: string[] = [];
+    await mountRelayShell(mountFor({
+      store: deviceStore([]),
+      accountStore,
+      accountService: SERVICE,
+      accountProviders: ["github"],
+      accountFetch: async (input) => {
+        const path = new URL(String(input)).pathname;
+        if (path === "/v1/pcs") {
+          if (holdNextPcs !== null) {
+            const gate = holdNextPcs;
+            holdNextPcs = null;
+            pcsHeld = true;
+            return gate.promise;
+          }
+          return Response.json({ pcs: [removedRow, keptRow] });
+        }
+        return Response.json({ error: { code: "not_found" } }, { status: 404 });
+      },
+      navigate: (path) => { went.push(path); },
+      checkPc: async (device) => {
+        if (probeInitial) return { kind: "offline", reason: "pc", at: Date.now() };
+        const p = Promise.withResolvers<Awaited<ReturnType<NonNullable<RelayShellMount["checkPc"]>>>>();
+        probes.set(device.server_id, p);
+        return p.promise;
+      },
+    }));
+    await until(() => last().pcStatus?.get(removedRow.server_id)?.kind === "offline", "initial sweep finished");
+
+    // Start a pending directory refresh while on the front page, then press Check again
+    const pcsGate = Promise.withResolvers<Response>();
+    holdNextPcs = pcsGate;
+    const refreshing = last().onRefreshAccount?.();
+    await until(() => pcsHeld, "pending directory refresh started");
+
+    probeInitial = false;
+    last().onFindPc?.();
+    await until(() => probes.has(removedRow.server_id) && probes.has(keptRow.server_id), "both Check again probes running");
+
+    // Complete the pending directory refresh removing the first candidate, then settle both probes
+    pcsGate.resolve(Response.json({ pcs: [keptRow] }));
+    await refreshing;
+    probes.get(removedRow.server_id)!.resolve({ kind: "answered", route: "relay", relay: AP, rttMs: 10 });
+    probes.get(keptRow.server_id)!.resolve({ kind: "answered", route: "relay", relay: AP, rttMs: 12 });
+    await until(() => went.length > 0, "navigated to remaining candidate");
+    // Must skip the removed PC and navigate to the still-listed candidate instead
+    expect(went).toEqual([`/s/${keptRow.server_id}/`]);
   });
 });
