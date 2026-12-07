@@ -136,6 +136,8 @@ export class OtherPcs {
   private readonly messageListeners = new Set<MachineMessageListener>();
   private shown: readonly Machine[] = [];
   private accountShown: readonly AccountOtherPc[] = [];
+  /** the account's PCs were read once (a read that failed too: it shows what the account controller holds) */
+  private accountRead = false;
   private disposed = false;
   private readonly stopVisibility: () => void;
 
@@ -165,6 +167,9 @@ export class OtherPcs {
   /** The account's PCs this device has no pairing for, as last read (readAccount). */
   accountPcs = (): readonly AccountOtherPc[] => this.accountShown;
 
+  /** Whether accountPcs is the account's word yet: read once, or there is no account to read. */
+  accountSettled = (): boolean => this.deps.account === undefined || this.accountRead;
+
   /** Reads the account's PCs again, then tells the subscribers if they changed; settles once that is done (a failed read changes nothing). */
   readAccount(): Promise<void> {
     const account = this.deps.account;
@@ -177,8 +182,9 @@ export class OtherPcs {
       let retried = false;
       if (retry) for (const row of rows) retried = this.failed.delete(row.server_id) || retried;
       if (retried) this.reconcile();
-      const before = this.accountShown;
-      if (rows.length === before.length && rows.every((row, index) => sameAccountPc(row, before[index]!))) return;
+      const before = this.accountShown, first = !this.accountRead;
+      this.accountRead = true;
+      if (!first && rows.length === before.length && rows.every((row, index) => sameAccountPc(row, before[index]!))) return;
       this.accountShown = rows;
       for (const listener of this.listeners) listener();
     };
@@ -529,6 +535,11 @@ class LostSocket extends EventTarget {
   }
   send(): void { throw new DOMException("The socket is not open", "InvalidStateError"); }
   close(): void { this.readyState = this.closed; }
+}
+
+/** Whether the list's account PCs were read yet (OtherPcs.accountSettled): until then an empty list is not the account's word. */
+export function useAccountPcsSettled(pcs: OtherPcs | null): boolean {
+  return useSyncExternalStore(pcs?.subscribe ?? noSubscription, pcs?.accountSettled ?? (() => false));
 }
 
 function sameAccountPc(a: AccountOtherPc, b: AccountOtherPc): boolean {

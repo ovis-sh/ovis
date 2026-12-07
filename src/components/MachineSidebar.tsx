@@ -21,7 +21,7 @@ import { SidebarFilterProvider, useSidebarFilter } from "../lib/sidebarFilterCon
 import { UsageMeters } from "./UsageMeters.tsx";
 import { SidebarAccountPcs } from "./SidebarAccountPcs.tsx";
 import { otherPcRows, rowReach, ShellPcs, shownOf, unlistedShellPcs, useShellPcs } from "./ShellPcs.tsx";
-import { currentOtherPcs, otherPcServer, useAccountOtherPcs } from "../lib/relay/otherPcs.ts";
+import { currentOtherPcs, otherPcServer, useAccountOtherPcs, useAccountPcsSettled } from "../lib/relay/otherPcs.ts";
 import { DesktopSignInAgain } from "./DesktopSignInAgain.tsx";
 import type { DesktopKeyPcs } from "../lib/account/desktopPcs.ts";
 import { nameTails, tailedName } from "../lib/pcNames.ts";
@@ -144,7 +144,8 @@ export function MachineSidebar(props: Props) {
   // the account's PCs this device has no pairing for, after its own pairings: opened by the account key where it holds,
   // links otherwise, checked as the pairings are, and off where no check found them and the account has not heard from them lately
   const accountPcs = useAccountOtherPcs(relayPage ? others : null, listShown);
-  const pagePcs = useShellPcs(relayPage, listShown, undefined, accountPcs);
+  const accountSettled = useAccountPcsSettled(relayPage ? others : null);
+  const pagePcs = useShellPcs(relayPage, listShown, undefined, accountSettled ? accountPcs : null);
   const accountLinks = new Set(accountPcs.flatMap((pc) => pc.open ? [] : [pc.server_id]));
   // the page lists these PCs itself: the PC-side add of the account's PCs (SidebarAccountPcs) leaves them to it, and
   // its rows being added never stand in for them

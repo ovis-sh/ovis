@@ -7,7 +7,7 @@ import { deriveServerId } from "../../shared/relay-server-proof.ts";
 import { useDesktopKeyPcs, type KeyPcsDeps } from "../lib/account/desktopPcs.ts";
 import { desktopSignedIn } from "../lib/account/desktopSignedIn.test-helpers.ts";
 import { openPage, type Page } from "../lib/page.fixture.ts";
-import type { RelayDeviceStore } from "../lib/relay/device.ts";
+import type { RelayDevice, RelayDeviceStore } from "../lib/relay/device.ts";
 import type { AccountOtherPc } from "../lib/relay/otherPcs.ts";
 import type { PcFinding, ProbeTarget } from "../lib/relay/pcStatus.ts";
 import { createPcSweep } from "../lib/relay/pcSweep.ts";
@@ -52,20 +52,25 @@ async function desktopList(held: Held, off: boolean): Promise<void> {
   await page!.render(createElement(SettingsProvider, null, createElement(Desktop)));
 }
 
-/** The hosted app's list on a PC's page: the account's rows as OtherPcs read them, checked by the sidebar's own sweep. */
-async function hostedList(held: Held, off: boolean): Promise<void> {
+/** The sidebar's own pairings (none here) and sweep, its checks answered by `check`. */
+function hostedLoad(check: (target: ProbeTarget) => Promise<PcFinding>): () => Promise<ShellPcsDeps> {
   const nothingSaved: RelayDeviceStore = {
     list: async () => [], get: async () => undefined,
     remove: async () => {}, update: async () => { throw new Error("the list cannot change pairings"); },
   };
-  const load = async (): Promise<ShellPcsDeps> => ({
-    store: nothingSaved,
-    createPcSweep: (store, view, options) => createPcSweep(store, view, { ...options, probe: async (target) => held.check(target) }),
-    keyIdOf,
-  });
-  const rows: readonly AccountOtherPc[] = [{ server_id: office.server_id, server_public_key: office.server_public_key, name: office.name, relay: office.relay, open: false, off }];
+  return async () => ({ store: nothingSaved, createPcSweep: (store, view, options) => createPcSweep(store, view, { ...options, probe: check }), keyIdOf });
+}
+
+const accountRow = (pc: typeof office, off: boolean): AccountOtherPc => ({ server_id: pc.server_id, server_public_key: pc.server_public_key, name: pc.name, relay: pc.relay, open: false, off });
+
+/** The hosted app's list on a PC's page: the account's rows as OtherPcs read them (null: not read yet), checked by the sidebar's own sweep. */
+async function renderHosted(load: () => Promise<ShellPcsDeps>, rows: readonly AccountOtherPc[] | null): Promise<void> {
   function Hosted() { return createElement(ShellPcs, useShellPcs(true, true, load, rows)); }
   await page!.render(createElement(SettingsProvider, null, createElement(Hosted)));
+}
+
+async function hostedList(held: Held, off: boolean): Promise<void> {
+  await renderHosted(hostedLoad(async (target) => held.check(target)), [accountRow(office, off)]);
 }
 
 const surfaces = { desktop: desktopList, hosted: hostedList } as const;
@@ -106,4 +111,46 @@ it.each(Object.entries(surfaces))("the %s list checks an account PC again on Che
   await act(async () => { held.answer({ kind: "answered", route: "relay", rttMs: 3 }); });
   await act(async () => {});
   expect(said()).toEqual({ state: "on", checkAgain: false });
+});
+
+it("never checks the PC whose page this is, which the page is connecting to", async () => {
+  const other = generateKeyPair();
+  const studio = { server_id: deriveServerId(other.publicKey), server_public_key: exportPublicKey(other.publicKey), relay: office.relay, name: "Studio" };
+  page = openPage(`http://localhost/s/${office.server_id}/`);
+  const checked: string[] = [];
+  const asked = Promise.withResolvers<void>();
+  await renderHosted(hostedLoad(async (target) => { checked.push(target.server_id); asked.resolve(); return { kind: "answered", route: "relay", rttMs: 3 }; }), [accountRow(office, false), accountRow(studio, false)]);
+  await bounded(asked.promise, 3_000);
+  await act(async () => {});
+  expect(checked).toEqual([studio.server_id]);
+});
+
+it("starts its first sweep once the account's PCs are read, so they share its minute with this device's pairings", async () => {
+  page = openPage();
+  const own = generateKeyPair();
+  const signing = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
+  const home: RelayDevice = { server_id: deriveServerId(own.publicKey), device_id: "1", private_key: signing.privateKey, public_spki: "fixture", label: "Phone", server_public_key: exportPublicKey(own.publicKey), relay: office.relay, name: "Home" };
+  const store: RelayDeviceStore = {
+    list: async () => [home], get: async (id) => (id === home.server_id ? home : undefined),
+    remove: async () => {}, update: async () => { throw new Error("the list cannot change pairings"); },
+  };
+  const checked: string[] = [];
+  const both = Promise.withResolvers<void>();
+  const loaded = Promise.withResolvers<void>();
+  const load = async (): Promise<ShellPcsDeps> => {
+    loaded.resolve();
+    return { store, keyIdOf, createPcSweep: (s, view, options) => createPcSweep(s, view, { ...options, probe: async (target) => {
+      checked.push(target.server_id);
+      if (checked.includes(home.server_id) && checked.includes(office.server_id)) both.resolve();
+      return { kind: "answered", route: "relay", rttMs: 3 };
+    } }) };
+  };
+  await renderHosted(load, null);
+  await bounded(loaded.promise, 3_000);
+  await act(async () => {});
+  expect(checked).toEqual([]);
+  await renderHosted(load, [accountRow(office, false)]);
+  await bounded(both.promise, 3_000);
+  await act(async () => {});
+  expect([...checked].sort()).toEqual([home.server_id, office.server_id].sort());
 });

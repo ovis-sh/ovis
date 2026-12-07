@@ -74,10 +74,12 @@ export function otherPcRows<T extends { readonly server_id: string }>(saved: rea
  * with the account's key, as a tap on it in the front page's list did. They are checked by the front page's own sweep
  * (pcSweep.ts: a minute apart across every tab of the app, a few at a time, so the relay never turns a real connection
  * away for them), the account's PCs by the keys and relays their rows carry, and only while the list is in sight
- * (`shown`). An account PC this sweep has not checked yet is checked as it is listed, as the desktop app's list checks
- * each PC it reads. `on`: only the hosted app on a PC's page has such a list.
+ * (`shown`). `account` is null until the account's PCs were read once: the first sweep waits for them, so it takes them
+ * in its minute too. Never the PC of this page, which the page is connecting to. `on`: only the hosted app on a PC's
+ * page has such a list.
  */
-export function useShellPcs(on: boolean, shown: boolean, load: () => Promise<ShellPcsDeps> = loadDeps, account: readonly AccountOtherPc[] = NO_ACCOUNT_PCS): ShellPcsView {
+export function useShellPcs(on: boolean, shown: boolean, load: () => Promise<ShellPcsDeps> = loadDeps, account: readonly AccountOtherPc[] | null = NO_ACCOUNT_PCS): ShellPcsView {
+  const [here] = useState(() => serverIdOfPath(window.location.pathname));
   const [saved, setSaved] = useState<readonly ShellPc[]>([]);
   const [ready, setReady] = useState(false);
   const [, redraw] = useState(0);
@@ -86,14 +88,12 @@ export function useShellPcs(on: boolean, shown: boolean, load: () => Promise<She
   visible.current = shown;
   const forget = useRef<(serverId: string) => Promise<boolean>>(async () => false);
   // a pairing here lists its PC already
-  const fromAccount = useMemo(() => account.filter((pc) => !saved.some((own) => own.server_id === pc.server_id)), [account, saved]);
+  const fromAccount = useMemo(() => (account ?? NO_ACCOUNT_PCS).filter((pc) => pc.server_id !== here && !saved.some((own) => own.server_id === pc.server_id)), [account, saved, here]);
   const accountTargets = useRef<readonly ProbeTarget[]>([]);
   accountTargets.current = fromAccount.map((pc) => ({ server_id: pc.server_id, server_public_key: pc.server_public_key, relay: pc.relay, name: pc.name }));
-  const asked = useRef(new Set<string>());
   useEffect(() => {
     if (!on) return;
     let gone = false;
-    const here = serverIdOfPath(window.location.pathname);
     void load().then(async ({ store, createPcSweep, keyIdOf }) => {
       const others = { ...store, list: async () => shellPcRows(await store.list(), here, keyIdOf) };
       const devices = await others.list();
@@ -107,21 +107,14 @@ export function useShellPcs(on: boolean, shown: boolean, load: () => Promise<She
         return true;
       };
       setReady(true);
-      if (visible.current) void sweep.current.check();
     }).catch((error: unknown) => { console.warn("Ovis: this device's other PCs could not be read", error); });
-    return () => { gone = true; sweep.current?.stop(); sweep.current = null; asked.current.clear(); setReady(false); };
-  }, [on, load]);
-  useEffect(() => { if (shown) void sweep.current?.check(); }, [shown]);
+    return () => { gone = true; sweep.current?.stop(); sweep.current = null; setReady(false); };
+  }, [on, load, here]);
+  // shown, read, and the account's word in: a sweep, or the next one where this minute's is taken (a PC the account
+  // lists since included)
+  const accountRead = account !== null;
   const accountIds = fromAccount.map((pc) => pc.server_id).join(" ");
-  useEffect(() => {
-    const current = sweep.current;
-    if (current === null || !shown) return;
-    for (const pc of accountTargets.current) {
-      if (asked.current.has(pc.server_id) || current.status.has(pc.server_id)) continue;
-      asked.current.add(pc.server_id);
-      void current.checkOne(pc.server_id, "back");
-    }
-  }, [accountIds, shown, ready]);
+  useEffect(() => { if (shown && ready && accountRead) void sweep.current?.check(); }, [shown, ready, accountRead, accountIds]);
   const accountOff = useMemo(() => new Set(fromAccount.flatMap((pc) => pc.off ? [pc.server_id] : [])), [fromAccount]);
   const pcs = useMemo(() => [...saved, ...fromAccount.map((pc) => ({ server_id: pc.server_id, name: pc.name, relay: pc.relay }))], [saved, fromAccount]);
   return {
