@@ -202,7 +202,7 @@ export function PcStatusLine({ row, lastSeenAt = null }: { readonly row: PcRow; 
 
 export function CheckPcsButton({ status, onCheck }: { readonly status: ReadonlyMap<string, PcStatus>; readonly onCheck: () => void }) {
   const t = useT();
-  const checking = [...status.values()].some((one) => one.kind === "checking");
+  const checking = [...status.values()].some((probe) => pcRow({ probe }).checking);
   return (
     <div className="relay-shell-check">
       <button

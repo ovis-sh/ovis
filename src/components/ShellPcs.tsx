@@ -140,11 +140,6 @@ export function useShellPcs(on: boolean, shown: boolean, load: () => Promise<She
   };
 }
 
-/** What a row says of its PC: a re-check keeps what the last one found, so Check again stays where the focus is. */
-export function shownOf(status: PcStatus | undefined): PcStatus | undefined {
-  return status?.kind === "checking" ? status.previous ?? status : status;
-}
-
 /** What a row of `view` says of its PC: this device's check of it and the account's word, as every list says it. */
 export function rowReach(view: Pick<ShellPcsView, "status" | "accountOff">, serverId: string): PcRow {
   return pcRow({ probe: view.status.get(serverId), pc: { offline: view.accountOff.has(serverId) } });

@@ -24,7 +24,8 @@ export interface PcRow extends PcReachability {
   /** For the offline fold and candidate list: an update or removal label never changes the reach finding. */
   readonly off: boolean;
   readonly dot: "ready" | "offline" | "checking" | "needs-you" | undefined;
-  readonly rank: number;
+  /** Evidence forwarded to a candidate: retain the last finding while rechecking, or the first pending check. */
+  readonly check: PcStatus | undefined;
   readonly answer: Extract<PcFinding, { kind: "answered" }> | undefined;
   readonly checkedAt: number | undefined;
   readonly firstCheck: boolean;
@@ -42,7 +43,11 @@ export function pcRowRank(pc: AccountFacts): number {
 function rowWord(facts: DisplayFacts, reach: PcReachability["reach"], firstCheck: boolean): PcRowWord {
   if (facts.removed) return "removed";
   if (facts.savedOutdated) return "update";
-  if (facts.pc?.outdated && (facts.savedOutdated === undefined || reach.kind === "unknown" || (reach.kind === "off" && reach.reason === "account"))) return "update";
+  if (facts.pc?.outdated) {
+    const pairedHere = facts.pc.paired || facts.savedOutdated !== undefined;
+    const checkedPc = reach.kind === "on" || (reach.kind === "off" && reach.reason === "pc");
+    if (!pairedHere || !checkedPc) return "update";
+  }
   switch (reach.kind) {
     case "on": return "on";
     case "off": return "off";
@@ -62,7 +67,7 @@ export function pcRow(facts: GateFacts | DisplayOnly): PcRow | (PcRow & { readon
   const firstCheck = status.checking && status.reach.kind === "unknown" && status.reach.reason === "unchecked";
   const word = rowWord(facts, status.reach, firstCheck);
   const row: PcRow = {
-    ...status, off: status.reach.kind === "off", firstCheck, word, dot: DOT[word], rank: pcRowRank(facts.pc ?? {}),
+    ...status, off: status.reach.kind === "off", firstCheck, word, dot: DOT[word], check: found ?? facts.probe,
     answer: found?.kind === "answered" ? found : undefined,
     checkedAt: found?.kind === "offline" ? found.at : undefined,
   };

@@ -14,7 +14,7 @@ export function outOfReachReason(row: Pick<PcRow, "reach" | "checkedAt">, seen: 
   switch (reach.kind) {
     case "off": return said(reach.reason === "pc" ? t("The relay answered, but the PC did not.") : null, checked,
       seen === null ? null : t("Last seen {when}.", { when: lastSeen(seen, now) }));
-    case "unknown":
+    case "unknown": {
       const reason = reach.reason;
       switch (reason) {
         case "unchecked": return checked;
@@ -22,6 +22,7 @@ export function outOfReachReason(row: Pick<PcRow, "reach" | "checkedAt">, seen: 
         case "relay": return said(t("This device could not reach the relay. Check this device's network."), checked);
         default: return reason satisfies never;
       }
+    }
     case "on": return null;
     default: return reach satisfies never;
   }

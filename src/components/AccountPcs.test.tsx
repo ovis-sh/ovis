@@ -147,6 +147,14 @@ const pc = (facts: Partial<MyPc> = {}): MyPc => ({
 });
 
 describe("AccountPcList", () => {
+  it("renders the live answer when a paired row's directory version and heartbeat are stale", () => {
+    const desk = pc({ paired: true, offline: true, outdated: true });
+    const status = new Map<string, PcStatus>([[desk.server_id, { kind: "answered", route: "lan", rttMs: 8 }]]);
+    const html = render(createElement(AccountPcList, { pcs: [desk], status }));
+    expect(html).toContain('data-connection="answered"');
+    expect(html).not.toContain("Update Ovis on it");
+  });
+
   it("renders the shared StatusDot inline glyph for each PC state instead of a custom dot span", () => {
     const html = render(
       createElement(AccountPcList, {

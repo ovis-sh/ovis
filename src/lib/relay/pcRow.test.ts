@@ -30,3 +30,11 @@ it("prefers this pairing's version and check to its older directory row", () => 
   expect(pcRow({ pc, savedOutdated: true, probe }).word).toBe("update");
   expect(pcRow({ pc, savedOutdated: false, probe: { kind: "offline", reason: "relay" } }).word).toBe("update");
 });
+
+it("a paired PC's live finding outranks outdated and offline flags from the directory alone", () => {
+  const pc = { paired: true, outdated: true, offline: true };
+  const probe = { kind: "answered", route: "lan", rttMs: 8 } as const;
+  expect(pcRow({ pc, probe })).toMatchObject({ word: "on", dot: "ready", off: false });
+  expect(pcRow({ pc, probe: { kind: "offline", reason: "pc" } }).word).toBe("off");
+  expect(pcRow({ pc, probe: { kind: "offline", reason: "relay" } }).word).toBe("update");
+});

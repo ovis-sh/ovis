@@ -22,7 +22,7 @@ import { filterSuggestions, machineFilter, sidebarFilter, type SidebarBranchLabe
 import { SidebarFilterProvider, useSidebarFilter } from "../lib/sidebarFilterContext.ts";
 import { UsageMeters } from "./UsageMeters.tsx";
 import { SidebarAccountPcs } from "./SidebarAccountPcs.tsx";
-import { otherPcRows, rowReach, ShellPcs, shownOf, unlistedShellPcs, useShellPcs } from "./ShellPcs.tsx";
+import { otherPcRows, rowReach, ShellPcs, unlistedShellPcs, useShellPcs } from "./ShellPcs.tsx";
 import { currentOtherPcs, otherPcServer, ROSTER_POLL_MS, useAccountOtherPcs, useAccountPcsSettled, useOtherPcFailures } from "../lib/relay/otherPcs.ts";
 import { DesktopSignInAgain } from "./DesktopSignInAgain.tsx";
 import type { DesktopKeyPcs } from "../lib/account/desktopPcs.ts";
@@ -166,8 +166,8 @@ export function MachineSidebar(props: Props) {
   useEffect(() => {
     if (!relayPage) return;
     others?.setCandidates(unlistedShellPcs(pagePcs.pcs, ownListed, listedHere).flatMap((pc) => {
-      const check = shownOf(pagePcs.status.get(pc.server_id));
-      return pc.relay === undefined || rowReach(pagePcs, pc.server_id).off || accountLinks.has(pc.server_id) ? [] : [{ server_id: pc.server_id, name: pc.name, relay: pc.relay, check }];
+      const { check, off } = rowReach(pagePcs, pc.server_id);
+      return pc.relay === undefined || off || accountLinks.has(pc.server_id) ? [] : [{ server_id: pc.server_id, name: pc.name, relay: pc.relay, check }];
     }));
   });
   const [accountShown, setAccountShown] = useState<readonly { readonly server_id: string; readonly name: string }[]>([]);

@@ -1,29 +1,30 @@
 import { expect, it } from "bun:test";
-import { renderToStaticMarkup } from "react-dom/server";
-import { generateKeyPair } from "../../shared/relay-e2ee.ts";
 import { deriveServerId } from "../../shared/relay-server-proof.ts";
-import { myPcs } from "../lib/account/myPcs.ts";
+import { exportPublicKey, generateKeyPair } from "../../shared/relay-e2ee.ts";
+import { openPage } from "../lib/page.fixture.ts";
 import type { PcStatus } from "../lib/relay/pcStatus.ts";
 import { SettingsProvider } from "../lib/settings.ts";
-import { AccountPcList } from "./AccountPcs.tsx";
+import { RelayShell } from "./RelayShell.tsx";
 import { ShellPcs } from "./ShellPcs.tsx";
 
-it("a check that found no PC marks an unpaired account row off in both lists", () => {
+it("the accountless saved-PC list and the sidebar both keep the last answer during a recheck", async () => {
   const { publicKey } = generateKeyPair();
   const server_id = deriveServerId(publicKey);
-  const pcs = myPcs([{ server_id, label: "Desk", public_key: Buffer.from(publicKey).toString("hex"), relay: "wss://relay.example",
-    last_seen_at: "2026-12-01T00:00:00Z", added_at: "2026-11-01", new_until: null, admitted_at: null }], [], { now: Date.parse("2026-12-01T00:01:00Z") });
-  const status = new Map<string, PcStatus>([[server_id, { kind: "offline", reason: "pc" }]]);
-  const languages = Object.getOwnPropertyDescriptor(navigator, "languages");
-  Object.defineProperty(navigator, "languages", { configurable: true, value: ["en"] });
+  const key = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
+  const device = { server_id, server_public_key: exportPublicKey(publicKey), name: "Desk", relay: "wss://relay.example",
+    device_id: "paired", private_key: key.privateKey, public_spki: "fixture", label: "Phone" };
+  const status = new Map<string, PcStatus>([[server_id, { kind: "checking", previous: { kind: "answered", route: "lan", rttMs: 8 } }]]);
+  const noop = () => {};
+  const page = openPage("https://app.ovis.sh/");
   try {
-    const account = renderToStaticMarkup(<SettingsProvider><AccountPcList pcs={pcs} status={status} /></SettingsProvider>);
-    const sidebar = renderToStaticMarkup(<SettingsProvider><ShellPcs pcs={[{ server_id, name: "Desk" }]} status={status} accountOff={new Set()} recheck={() => {}} /></SettingsProvider>);
-    const code = (html: string) => /data-pc-state="([^"]+)"/.exec(html)?.[1];
-    expect([code(account), code(sidebar)]).toEqual(["off", "off"]);
-    expect(account).toContain('data-connection="offline"');
+    await page.render(<SettingsProvider><RelayShell state={{ kind: "list", devices: [device] }} scoped={false} iosTab={false} pcStatus={status}
+      onPair={noop} onRetry={noop} onCancel={noop} onBack={noop} onForget={noop} onUpdate={noop} onMatch={noop}
+      onCodeStart={noop} onCodeSubmit={noop} onCodeMatch={noop} /></SettingsProvider>);
+    const glyph = `a[href="/s/${server_id}/"] .status-dot`;
+    const saved = page.one(glyph).getAttribute("data-state");
+    await page.render(<SettingsProvider><ShellPcs pcs={[{ server_id, name: device.name }]} status={status} accountOff={new Set()} recheck={noop} /></SettingsProvider>);
+    expect({ saved, sidebar: page.one(glyph).getAttribute("data-state") }).toEqual({ saved: "ready", sidebar: "ready" });
   } finally {
-    if (languages) Object.defineProperty(navigator, "languages", languages);
-    else Reflect.deleteProperty(navigator, "languages");
+    await page.close();
   }
 });
