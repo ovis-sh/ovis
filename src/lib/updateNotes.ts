@@ -2,16 +2,20 @@ import type { InstalledNotes, ReleaseHighlights, ReleaseNote, SummaryLanguage, U
 import { ApiError } from "./api.ts";
 
 export type ReloadReason = "updated" | "restart" | "incomplete";
-/** `bundled`: the app's own copy of the client (lib/appShell.ts), which a reload only brings back: no commit is compared. */
+/**
+ * `shellCopy`: a client the PC does not serve, which a reload only brings back, so no commit is compared: the app's own
+ * copy (lib/appShell.ts), or the hosted shell's page for a PC reached through the relay (lib/shellMode.ts: app.ovis.sh,
+ * an older store app that loads it, the desktop app's window on a PC), which is the shell's release whatever the PC runs.
+ */
 export function reloadReason(
   appRevision: string | null,
   status: Pick<UpdateStatus, "current_revision" | "served_revision"> | null,
   busy: boolean,
   chunkFailed: boolean,
-  bundled = false,
+  shellCopy = false,
 ): ReloadReason | null {
   if (busy) return null;
-  if (!bundled && appRevision && status?.current_revision && appRevision !== status.current_revision) {
+  if (!shellCopy && appRevision && status?.current_revision && appRevision !== status.current_revision) {
     if (appRevision !== status.served_revision) return "updated";
     return chunkFailed ? "incomplete" : "restart";
   }
