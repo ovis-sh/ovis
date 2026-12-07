@@ -250,9 +250,12 @@ describe("the hosted shell's front page", () => {
   });
 
   it.each([
-    ["inside its window on this device's clock", 3_600_000],
-    ["past its window on this device's clock (a clock running fast)", -60_000],
-  ] as const)("#16, C3 pin 1: a PC kept in this browser as new in the account opens with its sessions held from any selection made without a tap, whatever this device's clock says (%s)", async (_case, newFor) => {
+    ["signed in, inside its window on this device's clock", 3_600_000, "signed-in", true],
+    ["signed in, past its window on this device's clock (a clock running fast): only the account ends it", -60_000, "signed-in", true],
+    ["with no account service, inside its window", 3_600_000, "none", true],
+    ["with no account service, past its window: nothing could answer, so its time ends it", -60_000, "none", false],
+    ["signed out, past its window: nothing could answer, so its time ends it", -60_000, "signed-out", false],
+  ] as const)("#16, C3 pin 1: a PC kept in this browser as new in the account opens with its sessions held from any selection made without a tap (%s)", async (_case, newFor, here, held) => {
     const { server_id, server_public_key } = keyFor();
     const key = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
     const saved: RelayDevice = { server_id, server_public_key, relay: AP, device_id: "paired", private_key: key.privateKey, public_spki: "fixture", label: "Phone" };
@@ -263,15 +266,25 @@ describe("the hosted shell's front page", () => {
     setPcNewness(null);
     // the window the launch's join kept for it (shell.tsx keepNewPc)
     localStorage.setItem(`ovis-new-pc:${server_id}`, String(Date.now() + newFor));
+    // signed in, the account's PCs cannot be read (the kept window is all there is); signed out, the service answers
+    // there is no sign-in
+    let reads = 0;
+    const account = here === "signed-in" ? { ...await registeredSignIn(), accountFetch: async (input: RequestInfo | URL) => { if (new URL(String(input)).pathname === "/v1/pcs") reads++; return new Response(null, { status: 503 }); } }
+      : here === "signed-out" ? { accountStore: memoryAccountStore(), accountService: SERVICE, accountProviders: ["github" as const] } : {};
     try {
       await mountRelayShell(mountFor({
         entryUrl: `https://app.ovis.sh/s/${server_id}/`, store: deviceStore([saved]), shellVersion: "1.0.0",
         open: async (offer) => new Admitted(offer),
         renderApp: () => { apps++; return { render() {}, unmount() {} }; },
         pendingPush: { get: async () => undefined, clear: async () => {} },
+        ...account,
       }));
       await until(() => apps === 1, "the app");
-      expect(pcHeld()).toBe(true);
+      // signed in, the read of the account's PCs the held PC asks for has failed before the hold is judged
+      if (here === "signed-in") for (let round = 0; round < 50 && reads === 0; round++) await settleSigned();
+      for (let round = 0; round < 50 && pcHeld() !== held; round++) await settleSigned();
+      expect(here !== "signed-in" || reads > 0).toBe(true);
+      expect(pcHeld()).toBe(held);
     } finally { setPcNewness(null); }
   });
 

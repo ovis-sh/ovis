@@ -91,8 +91,8 @@ function launchJoinFor(serverId: string): boolean {
 /**
  * A PC's new window (new_until, in ms) as this browser last read it from the account's PCs, by PC: a load that opens the PC
  * before it reads them (a launch reopening it) still holds its sessions from any selection made without a tap (#16, C3).
- * Only a read of the account's PCs that answered ends it (newnessOf), never this device's clock. An older build kept
- * `:before-you` after the time, which the read leaves aside.
+ * Signed in, only a read of the account's PCs that answered ends it (newnessOf), never this device's clock; with no
+ * sign-in to ask, its time does, as before. An older build kept `:before-you` after the time, which the read leaves aside.
  */
 const NEW_PC = "ovis-new-pc:";
 function keepNewPc(serverId: string, known: { readonly until: number } | null): void {
@@ -1148,6 +1148,8 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
           transport = null;
           app?.unmount();
           app = null;
+          // nothing of the PC is shown any more: its hold, and the read of the account it would ask for, go with it
+          setPcNewness(null);
           installOtherPcs(null);
           updates.cancel();
           void failed(error, last);
@@ -1205,8 +1207,11 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
       keepNewPc(serverId, known);
       return known;
     }
-    // kept until a read answers, whatever this device's clock says of its time (fails closed)
-    return keptNewPc(serverId);
+    const kept = keptNewPc(serverId);
+    // signed in (or not known yet), only a read that answers ends it, whatever this device's clock says of its time (fails
+    // closed). With no sign-in to ask (signed out, or no account service here) nothing could answer: it ends by its time
+    if (kept === null || (account.enabled && account.state?.kind !== "signed-out")) return kept;
+    return kept.until > Date.now() ? kept : null;
   };
   /**
    * What the opened PC's page holds (C3 pin 1, #16): its new window as read or kept, and "unknown" while a sign-in's PCs are

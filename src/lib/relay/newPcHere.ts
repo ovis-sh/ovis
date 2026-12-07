@@ -22,13 +22,15 @@ const listeners = new Set<() => void>();
 
 /**
  * `recheck`: asks the account's PCs again (and sets the newness they say); called once when a known window ends on this
- * device's clock, never sooner than NEWNESS_RECHECK_MS. Each call replaces the one before.
+ * device's clock, never sooner than NEWNESS_RECHECK_MS, or NEWNESS_RECHECK_MS on while it is not known yet. Each call
+ * replaces the one before; null (nothing held, or the app gone) asks nothing.
  */
 export function setPcNewness(next: PcNewness, recheck?: () => void): void {
   clearTimeout(recheckTimer);
   recheckTimer = undefined;
-  if (recheck !== undefined && next !== null && next !== "unknown") {
-    recheckTimer = setTimeout(recheck, Math.min(Math.max(next.until - Date.now(), NEWNESS_RECHECK_MS), NEWNESS_RECHECK_MAX_MS));
+  if (recheck !== undefined && next !== null) {
+    const left = next === "unknown" ? NEWNESS_RECHECK_MS : next.until - Date.now();
+    recheckTimer = setTimeout(recheck, Number.isFinite(left) ? Math.min(Math.max(left, NEWNESS_RECHECK_MS), NEWNESS_RECHECK_MAX_MS) : NEWNESS_RECHECK_MAX_MS);
   }
   if (next === current || (next !== null && current !== null && next !== "unknown" && current !== "unknown" && next.until === current.until)) return;
   current = next;

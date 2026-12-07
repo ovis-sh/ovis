@@ -48,6 +48,27 @@ describe("the hold on a PC new in the account (security-triage C3 pin 1) reads t
     expect(pcHeld()).toBe(true);
   });
 
+  it("asks again a minute on while the account has not said yet (a read that failed)", () => {
+    jest.useFakeTimers();
+    let asked = 0;
+    setPcNewness("unknown", () => { asked++; });
+    jest.advanceTimersByTime(NEWNESS_RECHECK_MS - 1);
+    expect(asked).toBe(0);
+    jest.advanceTimersByTime(1);
+    expect(asked).toBe(1);
+    expect(pcHeld()).toBe(true);
+  });
+
+  it("never asks in a loop for a window that is not a time: after the longest a window lasts", () => {
+    jest.useFakeTimers();
+    let asked = 0;
+    setPcNewness({ until: Number.NaN }, () => { asked++; });
+    jest.advanceTimersByTime(NEWNESS_RECHECK_MS);
+    expect(asked).toBe(0);
+    jest.advanceTimersByTime(24 * HOUR);
+    expect(asked).toBe(1);
+  });
+
   it("asks nothing once the PC is no longer held", () => {
     jest.useFakeTimers();
     let asked = 0;
