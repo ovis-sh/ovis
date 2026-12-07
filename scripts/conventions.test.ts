@@ -23,11 +23,11 @@ const specifiersIn = (code: string): { specifier: string; line: number }[] =>
 const specifiers = (file: string): { specifier: string; at: string }[] =>
   specifiersIn(stripComments(read(file))).map(({ specifier, line }) => ({ specifier, at: `${file}:${line}: ${specifier}` }));
 
-it("PC lists render pcRow and the shell uses pcOpenability instead of deciding account admission", () => {
-  fail(pcRowOffenders(), "Render pcRow's word, dot and open result in components. In the shell, use pcOpenability instead of inspecting MyPc.accountOpen directly.");
+it("PC lists render pcRow and browser modules do not inspect account admission flags", () => {
+  fail(pcRowOffenders(), "Render pcRow's word, dot and open result in components. Use pcOpenability instead of inspecting MyPc.accountOpen directly.");
 }, 30_000);
 
-it("reports a direct MyPc.accountOpen read in a component but not the key on an Attempt", () => {
+it("reports direct and computed MyPc.accountOpen reads but not a chosen Attempt key or row write", () => {
   const dir = mkdtempSync(join(tmpdir(), "ovis-pc-row-"));
   const file = join(dir, "PcRowFixture.tsx");
   const imported = (path: string): string => JSON.stringify(join(repo, path).replaceAll("\\", "/"));
@@ -37,8 +37,12 @@ it("reports a direct MyPc.accountOpen read in a component but not the key on an 
       `import type { Attempt } from ${imported("src/lib/relay/shellState.ts")};`,
       "export const bypass = (pc: MyPc) => pc.accountOpen === true;",
       "export const chosenKey = (attempt: Attempt) => attempt.accountOpen;",
+      'const key: "accountOpen" = "accountOpen";',
+      "export const computed = (pc: MyPc) => pc[key];",
+      "export const computedChosenKey = (attempt: Attempt) => attempt[key];",
+      "export const row = { accountOpen: true };",
     ].join("\n"));
-    expect(pcRowOffenders([file])).toEqual([`${file}:3: pc.accountOpen`]);
+    expect(pcRowOffenders([file])).toEqual([`${file}:3: pc.accountOpen`, `${file}:6: pc[key]`]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

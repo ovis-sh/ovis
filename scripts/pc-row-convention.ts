@@ -11,11 +11,10 @@ const READERS = new Map<string, string | null>([
 ]);
 const FIELDS = new Set(["kind", "reason", "previous"]);
 const GATES = new Set(["pcReachability", "pcOpenability", "accountOpenablePcs", "accountOtherRows"]);
-const SHELL = "src/lib/relay/shell.tsx";
-const pcSurfaces = (): string[] => [
-  ...files("src/components/**/*.{ts,tsx}").filter((file) => !file.includes(".test.")).map((file) => file.replaceAll("\\", "/")),
-  SHELL,
-];
+const ACCOUNT_ROW = "src/lib/account/myPcs.ts";
+const ACCOUNT_READERS = new Set([ACCOUNT_ROW, "src/lib/relay/pcOpenability.ts"]);
+const pcSurfaces = (): string[] => files("{src/components,src/lib/relay,src/lib/account}/**/*.{ts,tsx}")
+  .filter((file) => !file.includes(".test.")).map((file) => file.replaceAll("\\", "/"));
 
 /** Inspect the read, not how its result gets compared: this also covers switches, includes and destructuring. */
 export function pcRowOffenders(surfaces: readonly string[] = pcSurfaces()): string[] {
@@ -26,7 +25,7 @@ export function pcRowOffenders(surfaces: readonly string[] = pcSurfaces()): stri
   const checker = program.getTypeChecker();
   const offenders: string[] = [];
   for (const file of surfaces) {
-    const component = file !== SHELL;
+    const component = file.startsWith("src/components/");
     const source = program.getSourceFile(resolve(repo, file));
     if (!source) throw new Error(`Missing PC surface source: ${file}`);
     const report = (node: ts.Node) => {
@@ -41,17 +40,25 @@ export function pcRowOffenders(surfaces: readonly string[] = pcSurfaces()): stri
       const forbidden = (type.isUnion() ? type.types : [type]).some((part) => part.getProperty(name)?.declarations?.some((decl) => {
         const owner = relative(repo, decl.getSourceFile().fileName).replaceAll("\\", "/");
         // The shell legitimately reads Attempt.accountOpen, a key already chosen by the gate, not MyPc.accountOpen.
-        if (name === "accountOpen") return owner === "src/lib/account/myPcs.ts";
+        if (name === "accountOpen") return owner === ACCOUNT_ROW && !ACCOUNT_READERS.has(file);
         return READERS.has(owner) && READERS.get(owner) !== file;
       }));
       if (forbidden) report(node);
     };
+    const elementField = (receiver: ts.Node, key: ts.Expression, node: ts.Node): void => {
+      if (ts.isStringLiteralLike(key)) { field(receiver, key.text, node); return; }
+      const type = checker.getTypeAtLocation(key);
+      if ((type.isUnion() ? type.types : [type]).some((part) => part.isStringLiteral() && part.value === "accountOpen")) {
+        field(receiver, "accountOpen", node);
+      }
+    };
     function visit(node: ts.Node): void {
       if (ts.isPropertyAccessExpression(node)) field(node.expression, node.name.text, node);
-      else if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) field(node.expression, node.argumentExpression.text, node);
+      else if (ts.isElementAccessExpression(node)) elementField(node.expression, node.argumentExpression, node);
       else if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent)) {
         const key = node.propertyName ?? node.name;
         if (ts.isIdentifier(key) || ts.isStringLiteralLike(key)) field(node.parent, key.text, node);
+        else if (ts.isComputedPropertyName(key)) elementField(node.parent, key.expression, node);
       }
       if (component && ts.isImportSpecifier(node) && !node.isTypeOnly && !node.parent.parent.isTypeOnly && GATES.has((node.propertyName ?? node.name).text)) report(node);
       if (component && ts.isCallExpression(node) && ts.isIdentifier(node.expression) && GATES.has(node.expression.text)) report(node.expression);

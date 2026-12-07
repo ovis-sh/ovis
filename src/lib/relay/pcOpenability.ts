@@ -30,8 +30,8 @@ export type AccountTarget = ProbeTarget & { readonly off?: true };
  * - `no_key`: this sign-in has no account key registered;
  * - `stale_read`: the account's last read failed, so these are the rows kept from before: none opens by them;
  * - `not_trusted`: the PC does not take the account's device list for this key (`accountOpen`), or no key its id names;
- * - `unconfirmed`: the PC never pulled this account's mailbox with its server proof (`last_seen_at`), since anyone can
- *   list any PC in their directory;
+ * - `unconfirmed`: the PC has no authenticated mailbox pull (`last_seen_at`); for a press on a new PC, its proved
+ *   add completion also confirms it. A directory listing or an admission alone is neither proof;
  * - `new_pc`: inside its 24 hours in the account, as the account service says (`new_until`), or a window that does not
  *   parse (fails closed).
  */
@@ -73,8 +73,11 @@ export function pcOpenability(pc: MyPc, here: PcOpenHere, intent: AccountOpenInt
   // a PC this device is not paired with carries its route as `join`, one it is paired with as `accountRoute` (myPcs)
   const route = trustedAccountRoute(pc);
   if (route === undefined) return { open: false, reason: "not_trusted" };
-  if (pc.last_seen_at === null) return { open: false, reason: "unconfirmed" };
-  if (isNewAccountPc(pc)) {
+  const newPc = isNewAccountPc(pc);
+  // A PC can prove its add complete before its first mailbox pull. Only a press in its new window uses that proof.
+  const completedNewPcPress = intent === "new_pc_press" && newPc && pc.joined === true;
+  if (pc.last_seen_at === null && !completedNewPcPress) return { open: false, reason: "unconfirmed" };
+  if (newPc) {
     if (intent !== "new_pc_press") return { open: false, reason: "new_pc" };
   } else if (intent === "new_pc_press") return null;
   // checked by the key and relay its row carries, which myPcs kept only when the key is the one its id names

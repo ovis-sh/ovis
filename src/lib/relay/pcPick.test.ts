@@ -46,7 +46,7 @@ describe("pcOpenability: the one rule for opening an account PC by the account k
     ["the account's last read failed (its rows are the ones kept from before)", async () => ({ pc: accountPc(), devices: [], fresh: false }), "stale_read"],
     ["the PC does not take the account's devices for this key", async () => ({ pc: accountPc({ accountOpen: undefined }), devices: [] }), "not_trusted"],
     ["the row has no key its id vouches for", async () => ({ pc: accountPc({ join: undefined }), devices: [] }), "not_trusted"],
-    ["the PC never pulled this account's mailbox (listing unconfirmed)", async () => ({ pc: accountPc({ last_seen_at: null }), devices: [] }), "unconfirmed"],
+    ["the PC has no mailbox pull, even if it completed its add", async () => ({ pc: accountPc({ last_seen_at: null }), devices: [] }), "unconfirmed"],
     ["the PC is inside its 24 hours in the account", async () => ({ pc: accountPc({ new_until: new Date(Date.now() + 3_600_000).toISOString() }), devices: [] }), "new_pc"],
     ["its new window does not read as a time", async () => ({ pc: accountPc({ new_until: null, new_until_unreadable: true }), devices: [] }), "new_pc"],
   ])("refuses when %s", async (_case, make, reason) => {
@@ -59,7 +59,7 @@ describe("pcOpenability: the one rule for opening an account PC by the account k
     ["no_key", {}, { keyed: false }],
     ["stale_read", {}, { fresh: false }],
     ["not_trusted", { accountOpen: undefined }, {}],
-    ["unconfirmed", { last_seen_at: null }, {}],
+    ["unconfirmed", { last_seen_at: null, joined: undefined }, {}],
   ])("new-PC press: still refuses %s inside the new window", async (reason, pc, here) => {
     const devices = reason === "introduced_only" ? [await saved({ introduced_at: Date.now() })] : [];
     const row = accountPc({ new_until: new Date(Date.now() + 3_600_000).toISOString(), ...pc });
