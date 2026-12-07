@@ -15,7 +15,7 @@
 import { useEffect } from "react";
 import { LOCAL_MACHINE } from "../../shared/machines.ts";
 import { COUNTS_ON } from "../../shared/telemetry-notice.ts";
-import { harnessOf, type TelemetryAction, type TelemetryActionSource, type TelemetryCounter, type TelemetryCountsChange, type TelemetryShown, type TelemetryStatus, type TelemetryViewSource, type TelemetryWidth } from "../../shared/telemetry.ts";
+import { harnessOf, type TelemetryAction, type TelemetryActionSource, type TelemetryCounter, type TelemetryCountsChange, type TelemetryOpenWay, type TelemetryShown, type TelemetryStatus, type TelemetryViewSource, type TelemetryWidth } from "../../shared/telemetry.ts";
 import type { PaneView } from "./actions.ts";
 import { changeTelemetry, fetchTelemetry, onTelemetryStatus } from "./api.ts";
 import { SHEET_QUERY } from "./sheets.ts";
@@ -163,6 +163,10 @@ export function createUsageCounters(options: UsageCountersOptions) {
     /** a use on a pane of `machineId`: counted only on this PC's own panes */
     paneUse(name: TelemetryCounter, machineId: string): void {
       if (machineId === LOCAL_MACHINE) this.count(name);
+    },
+    /** Count a successful open only on the PC this counter instance sends to. */
+    countOpenWay(way: TelemetryOpenWay, machineId: string): void {
+      if (machineId === LOCAL_MACHINE) tally(() => this.count(`open_by_${way}`));
     },
     flush,
   };

@@ -34,6 +34,14 @@ OS or agent kinds: join `active` on the day and install. The first message for a
 name the Worker does not know is dropped while the rest of the row is kept. No row for a day the
 install was active means its counts are unknown (an older app, the notice not seen, or not sent yet:
 the Worker takes a day up to `COUNTS_LATE_DAYS`, 14, back).
+The same `narrow` and `wide` maps accept one bucket per successful PC open way:
+`open_by_account_key`, `open_by_saved_pairing`, `open_by_saved_fallback` (the saved pairing
+worked after the PC refused the account key), or `open_by_join` (a new pairing). There are no
+extra identifiers or database columns. For a later removal decision, check both widths in
+`counts` for versions that actually record these ways, after the Worker accepts them. A legacy
+way must show zero measured use before removal; missing rows or an app that did not record
+the ways are not evidence of zero.
+
 A day's row is what the PC had when it sent the day: five minutes (`COUNTS_SETTLE_MS`) after the day's
 UTC midnight, or at the first start or visit after that, longer than a page holds its counts (a minute).
 A batch held past that, by a tab frozen across midnight, is kept on the PC but not sent while the same
