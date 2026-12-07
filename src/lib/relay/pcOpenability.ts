@@ -39,6 +39,8 @@ export type PcOpenReason = "introduced_only" | "no_key" | "stale_read" | "not_tr
 
 export type PcOpenability = { readonly open: true; readonly target: AccountTarget } | { readonly open: false; readonly reason: PcOpenReason };
 
+export type AccountOpenIntent = "automatic" | "new_pc_press";
+
 /** Keep the launch hint used by older directories: an update observation took precedence over a stale heartbeat. */
 export function accountLaunchOff(pc: Pick<MyPc, "offline" | "outdated">): boolean {
   return pc.offline && !pc.outdated;
@@ -48,9 +50,12 @@ export function accountLaunchOff(pc: Pick<MyPc, "offline" | "outdated">): boolea
  * THE rule for opening one of the account's PCs by the account key, as a PC's own page does (security-triage t13r,
  * ruling b): every list and launch asks this, never conditions of its own. `fresh`: the rows come from a read of the
  * account that answered; `keyed`: this sign-in has an account key. A PC added before this device joined
- * (`admitted_before_you`) is no exception: no notice is left that could hold it back.
+ * (`admitted_before_you`) is no exception: no notice is left that could hold it back. A press on the new PC's own
+ * sheet can override only `new_pc`; it is not an account-key shortcut on an ordinary PC's join sheet.
  */
-export function pcOpenability(pc: MyPc, here: PcOpenHere): PcOpenability {
+export function pcOpenability(pc: MyPc, here: PcOpenHere): PcOpenability;
+export function pcOpenability(pc: MyPc, here: PcOpenHere, intent: AccountOpenIntent): PcOpenability | null;
+export function pcOpenability(pc: MyPc, here: PcOpenHere, intent: AccountOpenIntent = "automatic"): PcOpenability | null {
   const saved = here.devices.find((device) => device.server_id === pc.server_id);
   if (saved !== undefined && saved.introduced_at !== undefined) return { open: false, reason: "introduced_only" };
   if (!here.keyed) return { open: false, reason: "no_key" };
@@ -59,7 +64,9 @@ export function pcOpenability(pc: MyPc, here: PcOpenHere): PcOpenability {
   const route = pc.join ?? pc.accountRoute;
   if (route === undefined || pc.accountOpen !== true) return { open: false, reason: "not_trusted" };
   if (pc.last_seen_at === null) return { open: false, reason: "unconfirmed" };
-  if (isNewAccountPc(pc)) return { open: false, reason: "new_pc" };
+  if (isNewAccountPc(pc)) {
+    if (intent !== "new_pc_press") return { open: false, reason: "new_pc" };
+  } else if (intent === "new_pc_press") return null;
   // checked by the key and relay its row carries, which myPcs kept only when the key is the one its id names
   return { open: true, target: { server_id: pc.server_id, server_public_key: route.server_public_key, relay: route.relay, name: pc.name, ...(accountLaunchOff(pc) ? { off: true as const } : {}) } };
 }

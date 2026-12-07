@@ -23,8 +23,8 @@ const specifiersIn = (code: string): { specifier: string; line: number }[] =>
 const specifiers = (file: string): { specifier: string; at: string }[] =>
   specifiersIn(stripComments(read(file))).map(({ specifier, line }) => ({ specifier, at: `${file}:${line}: ${specifier}` }));
 
-it("PC lists render pcRow instead of interpreting a probe or deciding admission", () => {
-  fail(pcRowOffenders(), "Pass the PC facts to pcRow in src/lib/relay/pcRow.ts. Render its word, dot and open result; do not interpret PcStatus or call the reach/open gates in a component.");
+it("PC lists render pcRow and the shell uses pcOpenability instead of deciding account admission", () => {
+  fail(pcRowOffenders(), "Render pcRow's word, dot and open result in components. In the shell, use pcOpenability instead of inspecting MyPc.accountOpen directly.");
 }, 30_000);
 
 describe("imports", () => {
