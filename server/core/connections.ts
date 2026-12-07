@@ -89,15 +89,15 @@ export function connectionOf(client: Client): Readonly<Pick<ConnectionState, "cl
   return stateOf(client);
 }
 
-/**
- * `notify`: the client reads the roster itself (GET /api/machines) when told its revision, so a roster too big for a
- * slow carrier's queue never ends the subscription; the other documents still come whole.
- */
 /** The socket drained: a roster notice it refused (setMachineEvents' notify) goes out now, with the newest revision. */
 export function drainMachineEvents(client: Client): void {
   stateOf(client).pendingNotice?.();
 }
 
+/**
+ * `notify`: the client reads the roster itself (GET /api/machines) when told its revision, so a roster too big for a
+ * slow carrier's queue never ends the subscription; the other documents still come whole.
+ */
 export function setMachineEvents(client: Client, enabled: boolean, compactAgents = false, notify = false): void {
   const state = stateOf(client);
   if (!enabled) { state.stopMachineEvents?.(); state.stopMachineEvents = undefined; return; }

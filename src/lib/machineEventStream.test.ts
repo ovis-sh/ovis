@@ -131,3 +131,59 @@ it("asks a PC that offers no notice for the roster itself, as before", () => {
   expect(subscriptions).toEqual([[true, false]]);
   stop();
 });
+
+/** A PC that offers notice, whose socket the test drops and brings back, its roster reads held until the test answers them. */
+function noticeSocket() {
+  const listeners = new Set<(message: ServerMessage) => void>();
+  const disconnects = new Set<() => void>();
+  let available: boolean | null = true;
+  const socket: MachineEventSocket = {
+    get machineEventsAvailable() { return available; }, machineEventsNotify: true, outputStopped: false, connect: () => {},
+    setMachineEvents: () => {},
+    on: (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    onDisconnect: (listener) => { disconnects.add(listener); return () => { disconnects.delete(listener); }; },
+  };
+  const tell = (message: ServerMessage): void => { for (const listener of [...listeners]) listener(message); };
+  const reads: ((machines: unknown) => void)[] = [];
+  const shown: string[][] = [];
+  const timers: (() => void)[] = [];
+  const noop = (): void => {};
+  const stop = keepMachineEvents(socket, {
+    opened: noop, lost: noop, closed: noop, previous: () => undefined, unreadable: noop,
+    message: (event) => { if (event.type === "machines") shown.push(event.machines.map((machine) => machine.name)); },
+    read: () => new Promise((resolve) => { reads.push(resolve); }),
+  }, () => () => {}, (run) => { timers.push(run); return () => { const at = timers.indexOf(run); if (at >= 0) timers.splice(at, 1); }; });
+  return {
+    tell, reads, shown, timers, stop,
+    reconnect: () => { available = null; for (const disconnect of [...disconnects]) disconnect(); available = true; tell({ type: "features", features: ["machine-events", "machine-events-notify"] } as unknown as ServerMessage); },
+  };
+}
+const desk = (name: string) => [{ id: "local", name, kind: "local", enabled: true, state: "connected", error: null, snapshot: null }];
+const settled = async (): Promise<void> => { await Promise.resolve(); await Promise.resolve(); };
+
+it("drops a roster read begun before the socket was lost and came back", async () => {
+  const pc = noticeSocket();
+  pc.tell({ type: "machines-changed", revision: 1 } as ServerMessage);
+  expect(pc.reads.length).toBe(1);
+  pc.reconnect();
+  pc.reads[0]!(desk("Before"));
+  await settled();
+  expect(pc.shown).toEqual([]);
+  pc.stop();
+});
+
+it("reads the roster again a while after a read that failed, until one works", async () => {
+  const pc = noticeSocket();
+  pc.tell({ type: "machines-changed", revision: 1 } as ServerMessage);
+  pc.reads[0]!(undefined);
+  await settled();
+  // an idle PC may send no notice for good: the read is tried again on the feed's own timer
+  expect({ reads: pc.reads.length, timers: pc.timers.length, shown: pc.shown }).toEqual({ reads: 1, timers: 1, shown: [] });
+  // the timer fires, and is gone
+  pc.timers.shift()!();
+  expect(pc.reads.length).toBe(2);
+  pc.reads[1]!(desk("Desk"));
+  await settled();
+  expect({ shown: pc.shown, timers: pc.timers.length }).toEqual({ shown: [["Desk"]], timers: 0 });
+  pc.stop();
+});

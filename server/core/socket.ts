@@ -180,8 +180,9 @@ export function createSocket({ clients, present, stopped, admit, setRole, watcha
     backpressureLimit: OUTPUT_HARD_BYTES + LARGE_REPLY_BYTES,
     closeOnBackpressureLimit: true,
     drain(client) {
-      drainOutput(client);
+      // the roster's notice first: a few bytes, where terminal output may fill the queue again at once
       drainMachineEvents(client);
+      drainOutput(client);
     },
     async open(client) {
       if (!admit(client)) return;

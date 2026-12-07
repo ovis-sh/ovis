@@ -491,6 +491,20 @@ it("keeps a notice a full socket refused and sends the newest revision once the 
   expect(sent).toEqual([{ type: "machines-changed", revision: 3 }, { type: "machines-changed", revision: 4 }]);
 });
 
+it("drops a refused roster notice when the subscription ends: a later drain sends nothing", () => {
+  let roster: ((rows: Machine[]) => void) | undefined;
+  const { client } = harness({ localRoster: (tell) => { roster = tell; return () => {}; } });
+  const sent: unknown[] = [];
+  let full = true;
+  Object.assign(client, { send: (raw: string) => { if (full) return 0; sent.push(JSON.parse(raw)); return raw.length; } });
+  setMachineEvents(client, true, true, true);
+  roster!([{ id: "local", name: "PC", kind: "local", enabled: true, state: "connected", error: null, snapshot: null }]);
+  setMachineEvents(client, false);
+  full = false;
+  drainMachineEvents(client);
+  expect(sent).toEqual([]);
+});
+
 it("names the roster read to turn to when it ends machine events: GET /api/machines for an account's device, the event stream for the rest", () => {
   const roster: MachineEvent = { type: "machines", machines: [{ id: "local", name: "PC", kind: "local", enabled: true, state: "connected", error: null, snapshot: null }] };
   const ended = (fields: { machineEvents?: MachineEventDocument; localRoster?: SocketData["localRoster"] }) => {

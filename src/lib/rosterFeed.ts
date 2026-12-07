@@ -1,10 +1,10 @@
 import type { MachineEventsFallback } from "../../shared/protocol.ts";
 import { keepEventStream, type EventStreamHandlers } from "./eventStream.ts";
-import { keepMachineEvents, type MachineEventHandlers, type MachineEventSocket } from "./machineEventStream.ts";
+import { keepMachineEvents, ROSTER_POLL_MS, type MachineEventHandlers, type MachineEventSocket } from "./machineEventStream.ts";
+
+export { ROSTER_POLL_MS };
 import type { Transport } from "./transport.ts";
 
-/** How often a roster is read while its PC's socket and stream do not carry it (keepStreamOrReads). */
-export const ROSTER_POLL_MS = 5_000;
 
 /** Where a roster's stream and its reads go: the page's own transport, or another PC's session. */
 export type RosterSource = Pick<Transport, "fetch" | "openEventSource">;

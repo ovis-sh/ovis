@@ -131,7 +131,8 @@ it("tells a client that asks for notice the roster's revision in place of the ro
     expect(client.frames.some((frame) => frame.type === "machine-event" && frame.event.type === "machines")).toBe(false);
     const read = await fetch(base + "/api/machines?compact_agents=1", { headers: { authorization: "Bearer test-token" } });
     expect(read.status).toBe(200);
-    expect(((await read.json()) as { machines: unknown[] }).machines.length).toBeGreaterThan(0);
+    const legacy = (await (await fetch(base + "/api/machines", { headers: { authorization: "Bearer test-token" } })).json()).machines as Machine[];
+    expect(((await read.json()) as { machines: WireMachine[] }).machines.map(expandMachine)).toEqual(legacy);
   } finally { client?.socket.close(); server.stop(); rmSync(stateDir, { recursive: true, force: true }); }
 });
 
