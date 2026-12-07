@@ -47,7 +47,7 @@ export function usePagePcRow() {
   return (id: string | undefined, facts: PcRowFacts): PcRow & { retryOpen?: () => void } => {
     const failure = id === undefined ? undefined : page.failures.get(id);
     if (id === undefined || failure === undefined) return pcRow(facts);
-    const row = pcRow({ ...facts, probe: page.status.get(id) ?? facts.probe, openReason: page.reasons.get(id), failure, canRecheck: true });
+    const row = pcRow({ ...facts, probe: page.status.get(id) ?? facts.probe, openReason: page.reasons.get(id), failure, canRecheck: facts.canRecheck ?? true });
     return !page.reasons.has(id) && row.actions.recheck ? { ...row, retryOpen: () => page.recheck(id) } : row;
   };
 }

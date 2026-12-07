@@ -527,7 +527,7 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
   const noticed = Boolean(machine.action_required || machine.updating);
   const pageRow = usePagePcRow();
   const canAskServer = !props.watching && !otherPc && (machine.kind !== "relay" || (session.away !== null && session.away !== "off"));
-  const row = pageRow(machine.relay?.server_id ?? machine.server_id, { session, canRecheck: canAskServer });
+  const row = pageRow(machine.relay?.server_id ?? machine.server_id, { session, ...(props.watching || canAskServer ? { canRecheck: canAskServer } : {}) });
   const words = pcWordText(row.word, t);
   const stateWord = useAnnouncedText(noticed ? null : words);
   const ssh = !noticed && machine.kind === "ssh" && machine.error !== null ? sshFailure(machine.error) : null;

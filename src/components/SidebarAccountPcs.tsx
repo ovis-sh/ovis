@@ -10,6 +10,7 @@ import { ACCOUNT_SESSION_EVENT } from "../lib/account/store.ts";
 import { apiFetch } from "../lib/api-request-id.ts";
 import { fetchRelay } from "../lib/api.ts";
 import { CheckOpenAgain, usePagePcRow } from "./PagePcs.tsx";
+import { StatusDot } from "./StatusDot.tsx";
 import { pcWordText } from "./relayPcState.tsx";
 import { useT } from "../lib/i18n.ts";
 import type { AccountPcEntry } from "../lib/api.ts";
@@ -248,7 +249,7 @@ export function AccountPcRow({ pc, tail, hidden, declined, failedWith, opens, on
           {opens ? <a className="machine-name" title={pc.name} href={serverScopePath(pc.server_id)}>{pc.name}</a>
             : <span className="machine-name" title={pc.name}>{pc.name}</span>}
           {tail !== undefined && <span className="machine-kind">· {tail}</span>}
-          <span className={`machine-dot is-${row.dot === "failed" ? "error" : away ? "disconnected" : row.dot === "ready" ? "connected" : "connecting"}`} title={words} aria-hidden="true" />
+          {row.dot && <span className="account-pc-dot" title={words}><StatusDot state={row.dot} size="inline" /></span>}
         </div>
       </header>
       <p className={row.retryOpen ? "machine-state" : "machine-state visually-hidden"} role={failed ? "alert" : "status"}>{words}</p>

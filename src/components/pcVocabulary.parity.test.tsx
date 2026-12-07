@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, spyOn } from "bun:test";
+import { readFileSync } from "node:fs";
 import { act, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Machine } from "../../shared/machines.ts";
@@ -40,7 +41,7 @@ afterEach(() => page.close());
 
 const machine: Machine = { id, server_id: id, kind: "relay", name: "Desk", state: "connected", enabled: true, error: null, snapshot: null };
 const actions = new Proxy({}, { get: () => noop }) as AppActions;
-const tree = (machines: Machine[]) => <MachineSidebar machines={machines} actions={actions} selectedMachineId={id} selectedPaneId={null}
+const tree = (machines: Machine[], watching = false) => <MachineSidebar watching={watching} machines={machines} actions={actions} selectedMachineId={id} selectedPaneId={null}
   activity={{ seqs: () => new Map(), status: () => undefined }} onSelect={noop} onNew={noop} onSetup={noop} onUsageLogin={noop} />;
 const view = (node: ReactNode) => page.render(<SettingsProvider>{node}</SettingsProvider>);
 function markup(node: ReactNode) {
@@ -306,4 +307,46 @@ it("keeps a disconnected SSH session visible and folds only the PC the relay fou
   expect(group.closest("[hidden]")).toBeNull();
   expect(group.querySelector(".machine-state:not(.visually-hidden) .machine-state-word")?.textContent).toBe("Disconnected");
   expect(page.one('[aria-label="PC Office"]').closest("[hidden]")).not.toBeNull();
+});
+
+it("keeps the account retry above its own row separator, outside the link", async () => {
+  const style = document.createElement("style");
+  style.textContent = readFileSync(new URL("./RelayShell.css", import.meta.url), "utf8") + readFileSync(new URL("./AccountPcs.css", import.meta.url), "utf8");
+  document.head.append(style);
+  page.container.style.setProperty("--hairline", "1px");
+  page.container.style.setProperty("--border", "black");
+  const pc = { ...desk, paired: true };
+  await view(<PagePcs shown desktop={{ pcs: [pc], status: new Map(), failures: new Map([[id, "pc-unresponsive"]]), accountOff: new Set(), signInAgain: null, recheck: noop }}>
+    <AccountPcList pcs={[pc]} />
+  </PagePcs>);
+  const retry = page.one("button.shell-pc-check");
+  const li = page.one("li");
+  const link = page.one("a");
+  expect(li.contains(retry) && !link.contains(retry)).toBe(true);
+  expect(getComputedStyle(li).borderBottomStyle).toBe("solid");
+  expect(getComputedStyle(link).borderBottomStyle).not.toBe("solid");
+});
+
+it("draws distinct account sidebar glyphs for held, off, failed and on PCs", () => {
+  const glyph = (state: AccountPcState, held = false) => markup(<Sidebar.AccountPcRow
+    pc={{ server_id: id, name: "Desk", ...desk.join!, new_until: held ? seen : null }} tail={undefined} hidden={false} declined={false} failedWith={undefined} opens={false} onAdd={noop}
+    pcs={{ pcs: [], added: () => undefined, stateOf: () => state, pairing: null, failure: null, add: async () => {} }} />)
+    .querySelector(".machine-title .status-dot")?.getAttribute("data-state");
+  expect([glyph("ready", true), glyph("offline"), glyph("unreachable"), glyph("ready")]).toEqual(["needs-you", "offline", "failed", "ready"]);
+});
+
+it("keeps a failed tree readable without offering a watching viewer Check again", async () => {
+  const lab: Machine = { ...machine, state: "reconnecting", error: "The PC did not finish the connection" };
+  const draw = (watching: boolean) => view(<PagePcs shown desktop={{ pcs: [desk], failures: new Map([[id, "pc-unresponsive"]]), status: new Map(), accountOff: new Set(), signInAgain: null, recheck: noop }}>{tree([lab], watching)}</PagePcs>);
+  await draw(false);
+  expect(page.one(".machine-recheck").textContent).toBe("Check again");
+  await draw(true);
+  expect(page.one(".machine-state-word").textContent).toBe("Could not reach this machine");
+  expect(page.container.querySelector(".machine-recheck") === null).toBe(true);
+});
+
+it("keeps a connected Settings PC's version and online styling when its bridge needs an update", () => {
+  const pc: Machine = { ...machine, action_required: "update_bridge", runtime: "herdr-core", herdr: { protocol: 1, version: "1.2.3" } };
+  const host = markup(<MyPcRow machine={pc} outside={false} items={[]} />);
+  expect([host.querySelector(".devices-row")?.classList.contains("is-away"), host.querySelector(".settings-description")?.textContent]).toEqual([false, "herdr-core 1.2.3"]);
 });
