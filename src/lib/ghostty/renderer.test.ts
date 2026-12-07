@@ -520,14 +520,14 @@ test("the cursor stays on its row while a legacy view scrolled back still shows 
   }
 });
 
-test("a picture is placed and sized in CSS pixels on a HiDPI screen, from the engine's device-pixel placement", () => {
+test("a picture is placed and sized in CSS pixels from the engine's placement in the pixels of the cell it was given", () => {
   Object.defineProperty(globalThis, "document", { configurable: true, value: { createElement: (tag: string) => makeElement(tag) } });
   const hadWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
   Object.defineProperty(globalThis, "window", { configurable: true, value: { devicePixelRatio: 2 } });
   try {
     const screen = makeElement("div");
-    // the engine is given the cell in device pixels (16x32 at devicePixelRatio 2 for a CSS cell of 8x16): a picture two
-    // columns wide and one row tall, 4 device pixels into its cell, is 32x32 there
+    // a CSS cell of 7.5x16 whose engine cell is 16x32 (a HiDPI screen, rounded): a picture two columns wide and one row
+    // tall, 4x8 engine pixels into its cell, is 32x32 there
     const image = { id: 1, generation: 1, layer: 1, z: 0, col: 1, row: 1, offsetX: 4, offsetY: 8, width: 32, height: 32, source: { x: 0, y: 0, width: 0, height: 0 } };
     const vt = {
       setColors() {},
@@ -537,13 +537,13 @@ test("a picture is placed and sized in CSS pixels on a HiDPI screen, from the en
       imagePixels() { return { width: 2, height: 2, rgba: new Uint8ClampedArray(16) }; },
     } as unknown as GhosttyVt;
     const renderer = createRowsRenderer(screen as unknown as HTMLElement, vt, () => ({ fontFamily: "monospace", fontSize: 13, minimumContrastRatio: 4.5 }));
-    renderer.fit(10, 4, 8, 16);
+    renderer.fit(10, 4, 7.5, 16, { width: 16, height: 32 });
     renderer.draw(() => null, true, false);
     const below = screen.children[0]!.children[0]!;
     expect(below.children).toHaveLength(1);
     const canvas = below.children[0]! as unknown as FakeElement & { width: number; height: number };
     expect({ left: canvas.style["left"], top: canvas.style["top"], width: canvas.style["width"], height: canvas.style["height"] })
-      .toEqual({ left: "10px", top: "20px", width: "16px", height: "16px" });
+      .toEqual({ left: "9.375px", top: "20px", width: "15px", height: "16px" });
     expect({ width: canvas.width, height: canvas.height }).toEqual({ width: 32, height: 32 });
     renderer.dispose();
   } finally {
