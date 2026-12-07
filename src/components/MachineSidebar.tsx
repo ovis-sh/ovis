@@ -21,7 +21,7 @@ import { SidebarFilterProvider, useSidebarFilter } from "../lib/sidebarFilterCon
 import { UsageMeters } from "./UsageMeters.tsx";
 import { SidebarAccountPcs } from "./SidebarAccountPcs.tsx";
 import { otherPcRows, rowReach, ShellPcs, shownOf, unlistedShellPcs, useShellPcs } from "./ShellPcs.tsx";
-import { currentOtherPcs, otherPcServer, useAccountOtherPcs, useAccountPcsSettled, useOtherPcFailures } from "../lib/relay/otherPcs.ts";
+import { currentOtherPcs, otherPcServer, ROSTER_POLL_MS, useAccountOtherPcs, useAccountPcsSettled, useOtherPcFailures } from "../lib/relay/otherPcs.ts";
 import { DesktopSignInAgain } from "./DesktopSignInAgain.tsx";
 import type { DesktopKeyPcs } from "../lib/account/desktopPcs.ts";
 import { nameTails, tailedName } from "../lib/pcNames.ts";
@@ -701,7 +701,7 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
     data-drop={arrange?.drop} onDragOver={arrange?.onDragOver} onDragLeave={arrange?.onDragLeave} onDrop={arrange?.onDrop}>
     {!headerless && <MachineHeader machine={machine} folded={folded} onToggle={toggle} compact={compact || machine.own_window_drives === true} current={current} name={renameField} tail={tail} titleRef={titleButton}
       // connected with its roster read every few seconds (relay/otherPcs.ts polling): a ring, not the live stream's nothing
-      dot={online && machine.polling ? { state: "polling", title: t("Connected · updated every 5 s") } : online || resting || lostWords !== null ? null : { state: machineDotState(machine), title: quiet ? dotWords : stateWords }}
+      dot={online && machine.polling ? { state: "polling", title: t("Connected · updated every {seconds} s", { seconds: ROSTER_POLL_MS / 1000 }) } : online || resting || lostWords !== null ? null : { state: machineDotState(machine), title: quiet ? dotWords : stateWords }}
       actions={lostWords !== null ? <button type="button" className="sidebar-row-action machine-lost" aria-label={lostWords.word} title={lostWords.word} aria-haspopup={sheet ? "dialog" : "menu"} aria-expanded={lostMenu !== null} onClick={(event) => setLostMenu(lostMenu === null ? event.currentTarget : null)}><span className="machine-dot is-error" aria-hidden="true" /></button> : null}
       menu={{ handlers: pressMenu, open: menu !== null, sheet, onOpen: (anchor) => setMenu({ anchor, point: undefined }) }}
       arrange={arrange === null ? undefined : { onDragStart: arrange.onDragStart, onDragEnd: arrange.onDragEnd, onMove: movePc }}

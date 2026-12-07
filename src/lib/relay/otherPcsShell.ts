@@ -9,7 +9,7 @@ import { currentSurface } from "../telemetrySurface.ts";
 import { HerdrSocket } from "../ws.ts";
 import type { RelaySocket } from "./channel.ts";
 import { indexedDeviceStore } from "./device.ts";
-import { OtherPcs, type AccountOtherPc, type OtherPcsDeps, type OtherPcTransport } from "./otherPcs.ts";
+import { OtherPcs, ROSTER_POLL_MS, type AccountOtherPc, type OtherPcsDeps, type OtherPcTransport } from "./otherPcs.ts";
 import { accountOpenablePcs } from "./pcPick.ts";
 import type { ProbeTarget } from "./pcStatus.ts";
 import { offerOf, type AccountView } from "./shellState.ts";
@@ -109,8 +109,6 @@ export function shellOtherPcs({ label, directSocket, directTailnet, account }: {
   return new OtherPcs(deps);
 }
 
-/** How often a row reads its PC's roster while the PC turns its event stream away (keepRosterFeed). */
-export const ROSTER_POLL_MS = 5_000;
 
 /**
  * The machine event stream of another PC's row, or its roster read in its place: a PC ends the socket's machine events once

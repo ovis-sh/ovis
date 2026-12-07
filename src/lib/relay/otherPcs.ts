@@ -28,10 +28,14 @@ export const ACCOUNT_REREAD_MS = 60_000;
 export const RETRY_MS = [2_000, 6_000] as const;
 /**
  * A session open this long with no roster from its PC has failed, as one that did not open has: it is closed, its slot
- * given back, and tried again as RETRY_MS says. Only the first roster is waited for: a PC that sent one stays greyed
- * while its session reconnects.
+ * given back, and tried again as RETRY_MS says, each try waiting one NO_ROSTER_MS longer (10, 20, 30 s), so a big
+ * roster on a slow link still gets through on a later try. Only the first roster is waited for: a PC that sent one
+ * stays greyed while its session reconnects. A PC that failed so answers its checks all the same: only Check again
+ * (retry) offers it as a tree again, never a newer check or account read.
  */
 export const NO_ROSTER_MS = 10_000;
+/** How often a row reads its PC's roster while the PC turns its event stream away (otherPcsShell.ts keepRosterFeed). */
+export const ROSTER_POLL_MS = 5_000;
 
 /** A session that opened but brought no roster within NO_ROSTER_MS: the PC answered and did not finish connecting. */
 class NoRosterError extends Error {
@@ -199,7 +203,7 @@ export class OtherPcs {
       const rows = account.rows();
       // a newer read of the account is a newer look an account PC that failed to open gets, as a newer check that answered is
       let retried = false;
-      if (retry) for (const row of rows) retried = this.forgetFailure(row.server_id) || retried;
+      if (retry) for (const row of rows) retried = (this.failedWhy.get(row.server_id) !== "pc-unresponsive" && this.forgetFailure(row.server_id)) || retried;
       if (retried) this.reconcile();
       const before = this.accountShown, first = !this.accountRead;
       this.accountRead = true;
@@ -276,7 +280,8 @@ export class OtherPcs {
   setCandidates(candidates: readonly OtherPcCandidate[]): void {
     for (const [serverId, check] of this.failed) {
       const now = candidates.find((candidate) => candidate.server_id === serverId)?.check;
-      if (now !== undefined && now !== check && now.kind === "answered") this.forgetFailure(serverId);
+      // a PC that sent no roster answers its checks all the same: only Check again offers it again
+      if (now !== undefined && now !== check && now.kind === "answered" && this.failedWhy.get(serverId) !== "pc-unresponsive") this.forgetFailure(serverId);
     }
     this.candidates = candidates;
     // a fold kept from an earlier page is read before anything is connected for it
@@ -326,6 +331,8 @@ export class OtherPcs {
     // an unfolded row past the limit (unfolded longest ago, or the one in use took its place) folds: an unfolded row
     // always has its session
     if (!hidden) for (const id of [...this.unfolded]) if (this.listed(id) && !wanted.has(id)) this.keepFold(id, true);
+    // a try left waiting for a row no longer wanted (folded, hidden, gone) is called off: a later want starts from the first try
+    for (const [id, retry] of [...this.retries]) if (!wanted.has(id) && !this.connections.has(id)) { retry.cancel?.(); this.retries.delete(id); }
     const lingering: string[] = [];
     for (const [id, connection] of this.connections) {
       if (wanted.has(id)) { connection.cancelClose?.(); connection.cancelClose = null; continue; }
@@ -372,7 +379,7 @@ export class OtherPcs {
       connection.cancelRoster = this.deps.setTimeout(() => {
         connection.cancelRoster = null;
         if (connection.self === null) failed(new NoRosterError(), false);
-      }, NO_ROSTER_MS);
+      }, NO_ROSTER_MS * ((this.retries.get(machineId)?.count ?? 0) + 1));
       void transport.fetch("/api/health").then(async (response) => {
         if (!response.ok || this.connections.get(machineId) !== connection) return;
         const health = (await response.json()) as { herdr?: HerdrIdentity; auth?: { role?: string } };
