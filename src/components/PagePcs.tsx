@@ -16,12 +16,14 @@ interface PagePcsView extends Pick<ShellPcsView, "status" | "accountOff" | "rech
   readonly hosted: ShellPcsView;
   readonly failures: ReadonlyMap<string, RelayFailure>;
   readonly reasons: ReadonlyMap<string, PcOpenReason>;
+  /** a device that only watches: it may read why a PC failed, and is offered no retry of it anywhere */
+  readonly watching: boolean;
 }
 const empty: ShellPcsView = { pcs: [], status: new Map(), accountOff: new Set(), recheck: () => {} };
-const PageContext = createContext<PagePcsView>({ ...empty, relayPage: false, hosted: empty, others: null, account: [], failures: new Map(), reasons: new Map() });
+const PageContext = createContext<PagePcsView>({ ...empty, relayPage: false, hosted: empty, others: null, account: [], failures: new Map(), reasons: new Map(), watching: false });
 
 /** The PC page's existing owners. Settings and the sidebar share one sweep and retry the session that actually failed. */
-export function PagePcs({ desktop, shown, children }: { desktop?: DesktopKeyPcs | undefined; shown: boolean; children: ReactNode }) {
+export function PagePcs({ desktop, shown, watching = false, children }: { desktop?: DesktopKeyPcs | undefined; shown: boolean; watching?: boolean; children: ReactNode }) {
   const [relayPage] = useState(() => shellMode() === "relay" && serverIdOfPath(window.location.pathname) !== null);
   const [others] = useState(() => relayPage ? currentOtherPcs() : null);
   const account = useAccountOtherPcs(others, shown);
@@ -35,7 +37,7 @@ export function PagePcs({ desktop, shown, children }: { desktop?: DesktopKeyPcs 
     others?.retry(id);
     hosted.recheck(id);
   };
-  return <PageContext.Provider value={{ desktop, relayPage, others, account, hosted, failures, reasons, recheck,
+  return <PageContext.Provider value={{ desktop, relayPage, others, account, hosted, failures, reasons, recheck, watching,
     status: new Map([...(desktop?.status ?? []), ...hosted.status]), accountOff: new Set([...(desktop?.accountOff ?? []), ...hosted.accountOff]) }}>{children}</PageContext.Provider>;
 }
 
@@ -47,7 +49,7 @@ export function usePagePcRow() {
   return (id: string | undefined, facts: PcRowFacts): PcRow & { retryOpen?: () => void } => {
     const failure = id === undefined ? undefined : page.failures.get(id);
     if (id === undefined || failure === undefined) return pcRow(facts);
-    const row = pcRow({ ...facts, probe: page.status.get(id) ?? facts.probe, openReason: page.reasons.get(id), failure, canRecheck: facts.canRecheck ?? true });
+    const row = pcRow({ ...facts, probe: page.status.get(id) ?? facts.probe, openReason: page.reasons.get(id), failure, canRecheck: !page.watching && (facts.canRecheck ?? true) });
     return !page.reasons.has(id) && row.actions.recheck ? { ...row, retryOpen: () => page.recheck(id) } : row;
   };
 }

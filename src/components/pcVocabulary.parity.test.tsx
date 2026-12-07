@@ -345,6 +345,24 @@ it("keeps a failed tree readable without offering a watching viewer Check again"
   expect(page.container.querySelector(".machine-recheck") === null).toBe(true);
 });
 
+it("offers a watching viewer no retry of a failed open in Settings or the PC switch, and still says why", async () => {
+  page.window.happyDOM.setViewport({ width: 390, height: 844 });
+  const lab: Machine = { ...machine, name: "Lab" };
+  const draw = (watching: boolean) => view(<PagePcs shown watching={watching} desktop={{ pcs: [desk], failures: new Map([[id, "pc-unresponsive"]]), status: new Map(), accountOff: new Set(), signInAgain: null, recheck: noop }}>
+    <ul><MyPcRow machine={lab} outside={false} items={[]} /></ul>
+    <HeaderPcSwitch name="Here" className="test" machines={[{ ...machine, id: "here", name: "Here" }, lab]} selectedMachineId="here" onPick={noop} />
+  </PagePcs>);
+  for (const watching of [false, true]) {
+    await draw(watching);
+    expect(page.one(".devices-row .settings-description").textContent).toBe("Could not reach this machine");
+    expect(page.container.querySelector(".devices-row .shell-pc-check") !== null).toBe(!watching);
+    await act(async () => page.one<HTMLButtonElement>(".pc-switch").click());
+    expect(document.querySelector(`[data-item="pc:${id}"] .row-sheet-hint`)?.textContent).toBe("Could not reach this machine");
+    expect(document.querySelector('button[aria-label="Check again"]') !== null).toBe(!watching);
+    await act(async () => page.one<HTMLButtonElement>(".pc-switch").click());
+  }
+});
+
 it("keeps a connected Settings PC's version and online styling when its bridge needs an update", () => {
   const pc: Machine = { ...machine, action_required: "update_bridge", runtime: "herdr-core", herdr: { protocol: 1, version: "1.2.3" } };
   const host = markup(<MyPcRow machine={pc} outside={false} items={[]} />);

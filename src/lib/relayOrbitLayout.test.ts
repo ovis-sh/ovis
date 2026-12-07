@@ -270,7 +270,8 @@ describe("buildOrbitModel", () => {
 
     const words = Object.fromEntries(model.nodes.map((node) => [node.targetId, node.subtitle]));
     expect(words).toMatchObject({ starting: "Connecting…", retry: "Reconnecting…", refused: "Could not reach this machine",
-      broken: "Could not reach this machine", off: "Off", "old-bridge": "Update needed", signin: "Reconnecting…", conflict: "Off", saved: "Off", setup: "Off" });
+      // a session that merely ended says nothing of the PC: Disconnected, as its list row says, never Off
+      broken: "Could not reach this machine", off: "Disconnected", "old-bridge": "Update needed", signin: "Reconnecting…", conflict: "Disconnected", saved: "Disconnected", setup: "Disconnected" });
     expect([words["ok"], words["core"], words["legacy"]]).toEqual(["SSH", "On", "On"]);
 
     const byId = (id: string) => model.nodes.find((node) => node.targetId === id)!;

@@ -544,7 +544,13 @@ it("draws each PC in the state its row of the list shows", async () => {
   const inMap = Object.fromEntries(pcs.map((pc) => [pc.id, dialog()?.querySelector(`[data-orbit-node="machine:${pc.id}"] .relay-orbit-status`)?.getAttribute("data-state")]));
   expect(inMap).toEqual(inList);
   expect(inMap).toMatchObject({ refused: "failed", off: "offline" });
-  for (const [id, word] of [["refused", "Could not reach this machine"], ["old-bridge", "Update needed"], ["off", "Off"], ["manual", "Disconnected"]]) {
+  // the map names each PC's state with the word its list row says, one word per fact (a connected PC is named by its way)
+  for (const pc of pcs.filter((pc) => pc.state !== "connected")) {
+    const listWord = document.querySelector(`li[data-machine="${pc.id}"] .settings-description`)?.textContent;
+    expect(dialog()?.querySelector(`[data-orbit-node="machine:${pc.id}"]`)?.getAttribute("aria-label")).toBe(`${pc.id}, ${listWord}`);
+  }
+  // a session that merely ended is not a PC found off
+  for (const [id, word] of [["refused", "Could not reach this machine"], ["old-bridge", "Update needed"], ["off", "Disconnected"], ["manual", "Disconnected"]]) {
     expect(dialog()?.querySelector(`[data-orbit-node="machine:${id}"]`)?.getAttribute("aria-label")).toBe(`${id}, ${word}`);
   }
   // the rows are not all in one state, so the comparison above covers each dot the list draws
