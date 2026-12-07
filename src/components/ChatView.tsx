@@ -711,12 +711,13 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
         slots.current = { ...slots.current, rows: slots.current.rows.slice(0, count) };
       }
     }
-    if (!fromCache && liveStreamRef.current !== null) {
+    const reconcileLiveStream = (turns: readonly ConversationTurn[], activity: ChatState["activity"]) => {
+      if (liveStreamRef.current === null) return;
       const liveNow = workStatusRef.current === "working" || workStatusRef.current === "waiting"
-        || next.activity === "thinking" || next.activity === "working";
+        || activity === "thinking" || activity === "working";
       const reconciled = reconcileLiveStreamOverlay(liveStreamRef.current, {
         historyId: history.current,
-        turns: next.turns,
+        turns,
         liveStatus: liveNow,
       });
       if (reconciled !== liveStreamRef.current) {
@@ -724,7 +725,8 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
         liveStreamRef.current = reconciled;
         setLiveStream(reconciled);
       }
-    }
+    };
+    if (!fromCache) reconcileLiveStream(next.turns, next.activity);
     const compared = sameChatState(renderedState.current, next);
     if (!compared.same) {
       if (renderedState.current !== null && !stickToBottom.current) setNewMessages(true);
@@ -891,6 +893,20 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
           restoring.current = null; pagingAway.current = false; stickToBottom.current = true; setAway(false);
         }
         if (conversation === lastAnswer.current) {
+          if (liveStreamRef.current !== null && conversation.source !== "scrollback") {
+            const liveNow = workStatusRef.current === "working" || workStatusRef.current === "waiting"
+              || renderedState.current?.activity === "thinking" || renderedState.current?.activity === "working";
+            const reconciled = reconcileLiveStreamOverlay(liveStreamRef.current, {
+              historyId: history.current,
+              turns: conversation.turns,
+              liveStatus: liveNow,
+            });
+            if (reconciled !== liveStreamRef.current) {
+              if (reconciled === null) burnUnclaimedSyntheticSlot();
+              liveStreamRef.current = reconciled;
+              setLiveStream(reconciled);
+            }
+          }
           if (canAnnounceRef.current && conversation.source !== "scrollback") setReplyRead(true);
           setStale(false); setError(null); setErrorStatus(null); setFailures(0); setReadPresentation(proved ? readKey : undefined);
           return;
@@ -989,11 +1005,22 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     }
     onConversationDelta((frame) => {
       const currentTurns = renderedState.current?.turns ?? [];
-      const next = applyConversationDelta(liveStreamRef.current, frame, {
+      let next = applyConversationDelta(liveStreamRef.current, frame, {
         historyId: history.current,
         turnCount: currentTurns.length,
         lastTurn: currentTurns.at(-1),
       });
+      // If the authoritative transcript already arrived before the final reset, reconcile
+      // immediately so a cached 304 response never strands a settling overlay.
+      if (next !== null && next.settling && renderedState.current?.source === "conversation") {
+        const liveNow = workStatusRef.current === "working" || workStatusRef.current === "waiting"
+          || renderedState.current.activity === "thinking" || renderedState.current.activity === "working";
+        next = reconcileLiveStreamOverlay(next, {
+          historyId: history.current,
+          turns: currentTurns,
+          liveStatus: liveNow,
+        });
+      }
       if (next === null || frame.resync === true) burnUnclaimedSyntheticSlot();
       if (next !== liveStreamRef.current && frame.reset !== true) conversationRefresh.noteDelta();
       liveStreamRef.current = next;

@@ -6,6 +6,7 @@ export type ConversationDeltaFrame = Extract<ServerMessage, { type: "conversatio
 export interface LiveStreamOverlay {
   readonly historyId: string | undefined;
   readonly baseTurnCount: number;
+  readonly baseAssistantPartCount?: number;
   readonly baseAssistantText?: string;
   readonly baseAssistantThinking?: string;
   readonly baseLastEnded?: boolean;
@@ -18,6 +19,19 @@ export interface LiveStreamOverlay {
   readonly settling: boolean;
   readonly recoverText?: boolean;
   readonly recoverThinking?: boolean;
+}
+
+function baseContextOf(lastTurn: ConversationTurn | undefined) {
+  const baseAssistant = lastTurn?.role === "assistant" ? lastTurn : undefined;
+  if (baseAssistant === undefined) return {};
+  return {
+    baseAssistantPartCount: baseAssistant.parts.length,
+    baseAssistantText: assistantTailText(baseAssistant, "text"),
+    baseAssistantThinking: assistantTailText(baseAssistant, "thinking"),
+    baseLastEnded: endedOnAnswer(baseAssistant),
+    baseLastTs: baseAssistant.ts,
+    ...(baseAssistant.end_ts !== undefined ? { baseLastEndTs: baseAssistant.end_ts } : {}),
+  };
 }
 
 export function applyConversationDelta(
@@ -34,6 +48,7 @@ export function applyConversationDelta(
     // until a snapshot supplies its prefix; a normal lifecycle reset still clears it.
     if (frame.resync === true) return {
       historyId: context.historyId, baseTurnCount: context.turnCount,
+      ...baseContextOf(context.lastTurn),
       text: "", thinking: "", settling: false, recoverText: true, recoverThinking: true,
     };
     if (current === null) return null;
@@ -53,17 +68,10 @@ export function applyConversationDelta(
   if (typeof delta !== "string" || delta === "" || (kind !== "text" && kind !== "thinking")) return current;
 
   if (current === null || current.settling || current.historyId !== context.historyId) {
-    const baseAssistant = context.lastTurn?.role === "assistant" ? context.lastTurn : undefined;
     return {
       historyId: context.historyId,
       baseTurnCount: context.turnCount,
-      ...(baseAssistant !== undefined ? {
-        baseAssistantText: assistantTailText(baseAssistant, "text"),
-        baseAssistantThinking: assistantTailText(baseAssistant, "thinking"),
-        baseLastEnded: endedOnAnswer(baseAssistant),
-        baseLastTs: baseAssistant.ts,
-        ...(baseAssistant.end_ts !== undefined ? { baseLastEndTs: baseAssistant.end_ts } : {}),
-      } : {}),
+      ...baseContextOf(context.lastTurn),
       text: kind === "text" ? delta : "",
       thinking: kind === "thinking" ? delta : "",
       ...(kind === "text" && frame.item_id !== undefined ? { textItemId: frame.item_id } : {}),
@@ -91,18 +99,66 @@ export function applyConversationDelta(
 
 function assistantTailText(turn: ConversationTurn | undefined, kind: "text" | "thinking"): string {
   if (turn?.role !== "assistant") return "";
+  const collected: string[] = [];
   for (let i = turn.parts.length - 1; i >= 0; i -= 1) {
     const part = turn.parts[i];
-    if (part?.kind === kind) return part.text;
-    if (kind === "text" && part?.kind === "tool") return "";
+    if (part?.kind === "tool") break;
+    if (part?.kind === kind) collected.push(part.text);
   }
-  return "";
+  return collected.length <= 1 ? (collected[0] ?? "") : collected.reverse().join("\n\n");
 }
 
 function textCovers(authoritative: string, streamed: string): boolean {
   if (streamed === "") return true;
   if (authoritative === "") return false;
   return authoritative === streamed || authoritative.startsWith(streamed) || authoritative.endsWith(streamed);
+}
+
+/**
+ * True when an assistant turn has already committed this streamed part before a subsequent tool
+ * call in the same turn (at or after `minIndex`, so an earlier step's identical text cannot match).
+ */
+function settledBeforeTool(
+  turn: ConversationTurn | undefined,
+  kind: "text" | "thinking",
+  streamed: string,
+  minIndex: number,
+): boolean {
+  if (streamed === "") return true;
+  if (turn?.role !== "assistant") return false;
+  let lastTool = -1;
+  for (let i = turn.parts.length - 1; i >= minIndex; i -= 1) {
+    if (turn.parts[i]?.kind === "tool") {
+      lastTool = i;
+      break;
+    }
+  }
+  if (lastTool < 0) return false;
+  const collected: string[] = [];
+  for (let i = minIndex; i < lastTool; i += 1) {
+    const part = turn.parts[i];
+    if (part?.kind === kind) {
+      if (textCovers(part.text, streamed)) return true;
+      collected.push(part.text);
+    }
+  }
+  return collected.length > 1 && textCovers(collected.join("\n\n"), streamed);
+}
+
+function hasToolAtOrAfter(turn: ConversationTurn | undefined, minIndex: number): boolean {
+  if (turn?.role !== "assistant") return false;
+  for (let i = turn.parts.length - 1; i >= minIndex; i -= 1) {
+    if (turn.parts[i]?.kind === "tool") return true;
+  }
+  return false;
+}
+
+function hasPartAtOrAfter(turn: ConversationTurn | undefined, kind: "text" | "thinking", minIndex: number): boolean {
+  if (turn?.role !== "assistant") return false;
+  for (let i = turn.parts.length - 1; i >= minIndex; i -= 1) {
+    if (turn.parts[i]?.kind === kind) return true;
+  }
+  return false;
 }
 
 /**
@@ -162,6 +218,24 @@ export function reconcileLiveStreamOverlay(
   if (overlay.settling) {
     if (freshAssistant && textCaughtUp && thinkingCaughtUp) {
       return null;
+    }
+    const isNewAssistantTurn = newAssistantLanded
+      || overlay.baseLastEnded === true
+      || (overlay.baseLastTs !== undefined && last?.ts !== overlay.baseLastTs);
+    const minPartIndex = isNewAssistantTurn ? 0 : (overlay.baseAssistantPartCount ?? 0);
+    // When a finalized pre-tool message lands in the transcript as [thinking?, text?, tool],
+    // retire the settling overlay so it is never duplicated below the tool card—even if the
+    // persisted transcript redacted or omitted thinking. Never run this while !overlay.settling
+    // so trailing coalesced deltas or overlapping step prefixes cannot be misclassified.
+    if (freshAssistant && last.parts.length > minPartIndex && hasToolAtOrAfter(last, minPartIndex)) {
+      if (overlay.text !== "") {
+        if (settledBeforeTool(last, "text", overlay.text, minPartIndex)) return null;
+      } else if (overlay.thinking !== "") {
+        if (settledBeforeTool(last, "thinking", overlay.thinking, minPartIndex)
+          || !hasPartAtOrAfter(last, "thinking", minPartIndex)) {
+          return null;
+        }
+      }
     }
     if (confirmedCompletion && !partialPrefix) {
       return null;
