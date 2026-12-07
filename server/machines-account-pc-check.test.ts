@@ -2,13 +2,18 @@ import { afterEach, expect, it, jest } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { startBunRelay } from "../relay/bun.ts";
 import { exportPublicKey, generateKeyPair, importPublicKey } from "../shared/relay-e2ee.ts";
 import type { RelaySocket } from "../shared/relay-channel.ts";
 import { PC_ANSWER_MS } from "../shared/relay-channel.ts";
 import { deriveServerId } from "../shared/relay-server-proof.ts";
 import type { CompletionTracker } from "./completion.ts";
+import { handleMachineRequest } from "./machine-api.ts";
 import { ACCOUNT_PC_CHECK_WINDOW_MS, ACCOUNT_PC_CHECKS_PER_WINDOW, MachineManager } from "./machines.ts";
 import type { PushService } from "./push.ts";
+import { loadRelayIdentity } from "./relay/identity.ts";
+import { RelayService } from "./relay/service.ts";
+import { bounded, deferred, relayFixture } from "./relay/test-helpers.ts";
 
 const ends: (() => void)[] = [];
 afterEach(() => { jest.useRealTimers(); for (const end of ends.splice(0).reverse()) end(); });
@@ -52,6 +57,71 @@ it("waits as long for another PC of the account to answer as a device does, befo
   expect(answer).toEqual([{ server_id: pc.server_id, state: "offline" }]);
 });
 
+for (const action of ["status check after one second", "manual Add immediately"] as const) {
+  it(`recovers an offline account PC through ${action}`, async () => {
+    const source = mkdtempSync(join(tmpdir(), "ovis-account-pc-source-"));
+    const target = mkdtempSync(join(tmpdir(), "ovis-account-pc-target-"));
+    const relay = startBunRelay({ port: 0 });
+    const origin = "wss://relay.test";
+    const dial = (url: string): WebSocket => {
+      const endpoint = new URL(url);
+      return new WebSocket(`ws://127.0.0.1:${relay.port}${endpoint.pathname}${endpoint.search}`);
+    };
+    const synced = deferred<void>();
+    const service = new RelayService({ stateDir: target, relay: origin, connect: (url) => {
+      const socket = dial(url);
+      socket.addEventListener("message", (event) => {
+        if (typeof event.data === "string" && JSON.parse(event.data).type === "sync") synced.resolve();
+      });
+      return socket;
+    }, direct: { addresses: () => [] } });
+    const fixture = relayFixture(false, { stateDir: target, relay: service, accountOpensAll: true });
+    const { server_id, public_key: server_public_key } = loadRelayIdentity(target);
+    const pc = { server_id, server_public_key, relay: origin, name: "Desk" };
+    const assigned = deferred<void>();
+    let online = false;
+    let now = 1_000_000;
+    const manager = new MachineManager(source, {} as PushService, {} as CompletionTracker, async () => { throw new Error("local offline"); }, {
+      now: () => now,
+      relaySocket(url) {
+        if (online) return dial(url);
+        const socket: RelaySocket = {
+          binaryType: "arraybuffer", readyState: 1, onclose: null, onerror: null, onmessage: null, close() {}, send() {},
+        };
+        queueMicrotask(() => {
+          socket.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ type: "assigned", connection_id: "ef".repeat(16) }) }));
+          assigned.resolve();
+        });
+        return socket;
+      },
+    });
+    ends.push(() => {
+      manager.stop();
+      service.shutdown();
+      fixture.close();
+      relay.stop();
+      rmSync(source, { recursive: true, force: true });
+    });
+
+    jest.useFakeTimers();
+    const coldCheck = manager.checkAccountPcs([pc]);
+    await assigned.promise;
+    jest.advanceTimersByTime(PC_ANSWER_MS + 1);
+    expect(await coldCheck).toEqual([{ server_id, state: "offline" }]);
+    jest.useRealTimers();
+    service.start();
+    await bounded(synced.promise);
+    online = true;
+
+    if (action === "status check after one second") {
+      now += 1_000;
+      expect(await manager.checkAccountPcs([pc])).toEqual([{ server_id, state: "ready" }]);
+    } else {
+      expect(await manager.startAccountPc(pc)).toMatchObject({ ticket: expect.any(String) });
+    }
+  });
+}
+
 it("coalesces concurrent checks across tabs, reuses cached states within a minute, and caps relay probes per minute", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ovis-account-pc-budget-"));
   let now = 1_000_000;
@@ -89,7 +159,7 @@ it("coalesces concurrent checks across tabs, reuses cached states within a minut
   const results = await concurrent;
   for (const result of results) expect(result).toEqual([{ server_id: pcs[0]!.server_id, state: "unreachable" }]);
 
-  // repeating the same PC inside the 60s window returns the cached result without opening a relay socket
+  // immediately repeating the same PC returns the cached result without opening a relay socket
   holdNext = false;
   const cached = await manager.checkAccountPcs([pcs[0]!]);
   expect(cached).toEqual([{ server_id: pcs[0]!.server_id, state: "unreachable" }]);
@@ -146,15 +216,17 @@ it("keeps the probe budget and in-flight coalescing across window signer changes
   firstSigner();
   secondSigner();
 
-  // 2. Concurrent startAccountPc calls while cached / budget spent open 0 extra sockets
+  // 2. A cached failure must not hide the exhausted budget from concurrent manual Adds.
   holdNext = false;
-  const startCalls = await Promise.allSettled([
-    manager.startAccountPc(batch[0]!),
-    manager.startAccountPc(batch[0]!),
-    manager.startAccountPc(batch[0]!),
-    manager.startAccountPc(batch[0]!),
-  ]);
-  expect(startCalls.every((result) => result.status === "rejected")).toBe(true);
+  const add = () => handleMachineRequest(new Request("https://app.example/api/machines/relay/account/start", {
+    method: "POST", headers: { origin: "https://app.example", "x-herdr-machine": "1", "x-herdr-update": "1", "content-type": "application/json" },
+    body: JSON.stringify({ pc: batch[0] }),
+  }), manager, undefined, undefined, false, undefined, undefined, undefined, undefined, true);
+  for (const response of await Promise.all([add(), add(), add(), add()])) {
+    expect(response.status).toBe(429);
+    expect(response.headers.get("retry-after")).toBe("60");
+    expect(await response.json()).toMatchObject({ error: { code: "account_pc_throttled" } });
+  }
   expect(opened).toHaveLength(ACCOUNT_PC_CHECKS_PER_WINDOW);
 
   // 3. Expired cache entry ("outdated") must NOT be returned as fresh when budget is exhausted,

@@ -59,6 +59,7 @@ const ACCOUNT_PC_MS = 10 * 60_000;
 /** shared across every tab viewing this PC: cap automatic status checks well below the relay's 30 connections/min limit */
 export const ACCOUNT_PC_CHECK_WINDOW_MS = 60_000;
 export const ACCOUNT_PC_CHECKS_PER_WINDOW = 8;
+const ACCOUNT_PC_NEGATIVE_CACHE_MS = 1_000;
 const ACCOUNT_PC_CHECK_CACHE_MAX = 128;
 const WINDOW_PC_GRACE_MS = 15_000;
 const WEB_FORWARDS_PER_MACHINE = 8;
@@ -2950,16 +2951,18 @@ export class MachineManager {
     }
   }
 
-  private checkAccountPc(offer: RelayOffer): Promise<{ readonly state: VouchedSupport; readonly retry_after_ms?: number }> {
+  private checkAccountPc(offer: RelayOffer, mode: "status" | "add" = "status"): Promise<{ readonly state: VouchedSupport; readonly retry_after_ms?: number }> {
     const key = `${offer.server_id}\n${offer.server_public_key}\n${offer.relay}`;
     const running = this.accountPcChecksInFlight.get(key);
     if (running !== undefined) return running.then((state) => ({ state }));
     const now = this.now();
     const cached = this.accountPcCheckCache.get(key);
     if (cached !== undefined) {
-      if (now - cached.at < ACCOUNT_PC_CHECK_WINDOW_MS) return Promise.resolve({ state: cached.state });
-      // Expired: drop it so a throttled check never turns a stale state (e.g. outdated) into a fresh final answer.
-      this.accountPcCheckCache.delete(key);
+      const negative = cached.state === "offline" || cached.state === "unreachable";
+      const maxAge = negative ? ACCOUNT_PC_NEGATIVE_CACHE_MS : ACCOUNT_PC_CHECK_WINDOW_MS;
+      if (now - cached.at >= maxAge) this.accountPcCheckCache.delete(key);
+      // An explicit Add checks again after a failed probe, but still shares the in-flight check and rate limit.
+      else if (!negative || mode === "status") return Promise.resolve({ state: cached.state });
     }
     while (this.accountPcCheckStarts.length > 0 && now - this.accountPcCheckStarts[0]! >= ACCOUNT_PC_CHECK_WINDOW_MS) {
       this.accountPcCheckStarts.shift();
@@ -3001,7 +3004,7 @@ export class MachineManager {
     const { offer, name } = this.accountPcOffer(pc);
     if (offer.server_id === this.serverId?.()) throw new AccountPcError("self", "That is this PC.");
     if (this.relayServerIds().has(offer.server_id)) throw new AccountPcError("added", "That PC is already added.");
-    const { state: support, retry_after_ms: retryAfterMs } = await this.checkAccountPc(offer);
+    const { state: support, retry_after_ms: retryAfterMs } = await this.checkAccountPc(offer, "add");
     if (retryAfterMs !== undefined) throw new AccountPcError("throttled", "Too many checks right now. Try again shortly.", { retryAfterMs });
     if (support === "outdated") throw new AccountPcError("outdated", "Update Ovis on that PC first.");
     if (support === "offline") throw new AccountPcError("offline", "That PC is not on the relay now.");
