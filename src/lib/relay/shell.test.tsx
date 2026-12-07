@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, jest } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, jest, setSystemTime } from "bun:test";
 import type { ReactElement } from "react";
 
 import { exportPublicKey, generateKeyPair } from "../../../shared/relay-e2ee.ts";
@@ -250,9 +250,9 @@ describe("the hosted shell's front page", () => {
   });
 
   it.each([
-    ["inside its 24 hours", 3_600_000, true],
-    ["past its 24 hours", -60_000, false],
-  ] as const)("#16, C3 pin 1: a PC %s in the account, as this browser last read it, opens with its sessions held from any selection made without a tap: %p", async (_case, newFor, held) => {
+    ["inside its window on this device's clock", 3_600_000],
+    ["past its window on this device's clock (a clock running fast)", -60_000],
+  ] as const)("#16, C3 pin 1: a PC kept in this browser as new in the account opens with its sessions held from any selection made without a tap, whatever this device's clock says (%s)", async (_case, newFor) => {
     const { server_id, server_public_key } = keyFor();
     const key = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
     const saved: RelayDevice = { server_id, server_public_key, relay: AP, device_id: "paired", private_key: key.privateKey, public_spki: "fixture", label: "Phone" };
@@ -271,13 +271,43 @@ describe("the hosted shell's front page", () => {
         pendingPush: { get: async () => undefined, clear: async () => {} },
       }));
       await until(() => apps === 1, "the app");
-      expect(pcHeld()).toBe(held);
+      expect(pcHeld()).toBe(true);
+    } finally { setPcNewness(null); }
+  });
+
+  it("#16, C3 pin 1: a window kept in this browser is released by a read of the account's PCs that no longer lists the PC as new, and by nothing else", async () => {
+    const { server_id, server_public_key } = keyFor();
+    const key = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
+    const saved: RelayDevice = { server_id, server_public_key, relay: AP, device_id: "paired", private_key: key.privateKey, public_spki: "fixture", label: "Phone" };
+    class Admitted extends RelayTransport {
+      override get server() { return { version: "1.0.0", relayProtocol: RELAY_PROTOCOL }; }
+    }
+    let apps = 0;
+    const directory = Promise.withResolvers<Response>();
+    setPcNewness(null);
+    localStorage.setItem(`ovis-new-pc:${server_id}`, String(Date.now() + 3_600_000));
+    try {
+      await mountRelayShell(mountFor({
+        entryUrl: `https://app.ovis.sh/s/${server_id}/`, store: deviceStore([saved]), shellVersion: "1.0.0",
+        open: async (offer) => new Admitted(offer),
+        renderApp: () => { apps++; return { render() {}, unmount() {} }; },
+        pendingPush: { get: async () => undefined, clear: async () => {} },
+        ...await registeredSignIn(),
+        accountFetch: async (input) => new URL(String(input)).pathname === "/v1/pcs" ? directory.promise : new Response(null, { status: 404 }),
+      }));
+      await until(() => apps === 1, "the app");
+      expect(pcHeld()).toBe(true);
+      directory.resolve(Response.json({ pcs: [{ server_id, label: "Mac", added_at: new Date(Date.now() - 2 * 864e5).toISOString(), last_seen_at: new Date().toISOString(), public_key: null, relay: null, new_until: null, admitted_at: new Date(Date.now() - 2 * 864e5).toISOString() }] }));
+      for (let round = 0; round < 50 && pcHeld(); round++) await settleSigned();
+      expect(pcHeld()).toBe(false);
+      expect(localStorage.getItem(`ovis-new-pc:${server_id}`)).toBeNull();
     } finally { setPcNewness(null); }
   });
 
   it.each([
     ["inside its 24 hours", 3_600_000, true],
-    ["past its 24 hours", -60_000, false],
+    ["past its 24 hours (the account sends no window for it any more)", null, false],
+    ["the account still lists as new while this device's clock is past its window (a clock running fast)", -60_000, true],
   ] as const)("#16, C3 pin 1: an approved device signed in again opens a PC %s with its sessions held until the account's PCs are read, then as they say: %p", async (_case, newFor, held) => {
     const { server_id, server_public_key } = keyFor();
     const key = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
@@ -301,7 +331,7 @@ describe("the hosted shell's front page", () => {
       }));
       await until(() => apps === 1, "the app");
       expect(pcHeld()).toBe(true);
-      directory.resolve(Response.json({ pcs: [{ server_id, label: "Mac", added_at: new Date(Date.now() - 3_600_000).toISOString(), last_seen_at: new Date().toISOString(), public_key: null, relay: null, new_until: new Date(Date.now() + newFor).toISOString(), admitted_at: new Date(Date.now() - 3_600_000).toISOString() }] }));
+      directory.resolve(Response.json({ pcs: [{ server_id, label: "Mac", added_at: new Date(Date.now() - 3_600_000).toISOString(), last_seen_at: new Date().toISOString(), public_key: null, relay: null, new_until: newFor === null ? null : new Date(Date.now() + newFor).toISOString(), admitted_at: new Date(Date.now() - 3_600_000).toISOString() }] }));
       for (let round = 0; round < 50 && pcHeld() !== held; round++) await settleSigned();
       expect(pcHeld()).toBe(held);
     } finally { setPcNewness(null); }
@@ -1953,7 +1983,7 @@ describe("the hosted shell's front page", () => {
 
     it("puts up no join card for an account-only PC the launch's own check just found off", async () => {
       launch();
-      const row = accountRow({ new_until: new Date(Date.now() - 60_000).toISOString() });
+      const row = accountRow();
       const went: string[] = [], asked: string[] = [];
       await mountRelayShell(mountFor({ store: deviceStore([]), navigate: (path) => { went.push(path); }, ...await registeredSignIn(), accountFetch: directoryOf([row]),
         checkPc: async (device) => { asked.push(device.server_id); return { kind: "offline", reason: "pc" }; } }));
@@ -1963,7 +1993,7 @@ describe("the hosted shell's front page", () => {
     });
 
     it("t13r: a launch opens an account-only PC whose listing is confirmed and whose new window has passed, through its own page", async () => {
-      const row = accountRow({ new_until: new Date(Date.now() - 60_000).toISOString() });
+      const row = accountRow();
       const { went, asked } = await accountOnlyLaunch(row);
       // its own page, which opens it through the account key: never the join card a press would need
       expect([went, asked]).toEqual([[`/s/${row.server_id}/`], [row.server_id]]);
@@ -1980,6 +2010,16 @@ describe("the hosted shell's front page", () => {
       // #16: it may be asked to let this device in (its join, on its own page), never opened by the account's key
       expect(went).not.toContain(bare);
       expect(went.every((path) => path.startsWith(`${bare}#offer=`))).toBe(true);
+    });
+
+    it("C3: a launch never opens an account-only PC the account still lists inside its new window, with this device's clock 48 hours ahead", async () => {
+      const row = accountRow({ new_until: new Date(Date.now() + 3_600_000).toISOString(), admitted_at: new Date().toISOString() });
+      setSystemTime(new Date(Date.now() + 48 * 3_600_000));
+      try {
+        const { went, bare } = await accountOnlyLaunch(row);
+        expect(went).not.toContain(bare);
+        expect(went.every((path) => path.startsWith(`${bare}#offer=`))).toBe(true);
+      } finally { setSystemTime(); }
     });
 
     it("puts up the sheet of a new PC this device may sign in to by the account's key and asks it nothing; one press there opens it by that key", async () => {
