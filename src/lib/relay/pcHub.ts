@@ -34,13 +34,21 @@ export function pcOpenOrder<S extends Identified, A extends Identified>(saved: r
   });
 }
 
+/** The PC's answers that turn a sign-in key down, as opposed to a session that failed (a timeout, an exhausted resource). */
+const KEY_REFUSALS: ReadonlySet<string> = new Set(["auth_failed", "auth_revoked", "held", "not_listed", "admission"]);
+
 /**
  * change 8: whether a finished pairing here takes over an open the account key made first, once: the PC turned the account
  * key down (an old PC without the account's way, or a refusal at sign-in), so it opens the way it opened before. A PC
- * that could not be reached is not that: the account key's own retry goes on.
+ * that could not be reached, or a session that failed, is not that: the account key's own retry goes on.
  */
 export function pairingTakesOver(error: unknown): boolean {
-  return error instanceof AccountOpenUnsupportedError || error instanceof MuxProtocolError;
+  return error instanceof AccountOpenUnsupportedError || keyRefused(error);
+}
+
+/** Whether the PC turned a sign-in key down (KEY_REFUSALS), whichever way the key came. */
+export function keyRefused(error: unknown): boolean {
+  return error instanceof MuxProtocolError && KEY_REFUSALS.has(error.code);
 }
 
 export function accountOpenablePcs(pcs: readonly MyPc[], here: Omit<PcOpenHere, "keyed"> & { readonly account: string }): AccountTarget[] {

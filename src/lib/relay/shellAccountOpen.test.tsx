@@ -57,8 +57,11 @@ async function accountPc({ release = true, loseRegistrationReply = false, newUnt
     device_id: saved === "finished" ? "paired-row" : null,
     private_key: (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"])).privateKey,
   };
+  // the rows of the saved pairing this page forgot, as [PC, row]
+  const forgotten: [string, string | null][] = [];
   const pcStore: ShellDeviceStore = pairing === undefined ? store : {
     ...store, get: async (id) => (id === serverId ? pairing : undefined), list: async () => [pairing],
+    removeRow: async (id, row) => { forgotten.push([id, row]); return true; },
   };
   const accountStore = memoryAccountStore();
   const service = new FakeAccountService();
@@ -159,7 +162,7 @@ async function accountPc({ release = true, loseRegistrationReply = false, newUnt
   };
   /** The join sheet on screen once this page read the account's PCs: what a press acts on, as on the page the PC's own load put it up on. */
   const sheetRead = (): Promise<void> => settled(() => props?.state.kind === "confirm" && props.state.account === "listed");
-  return { accountStore, serverId, endpoint: entry.public_key, requests, registrationKeys, registrationLabels, navigations, navigated: navigated.promise, appOpened: appOpened.promise, current, action, apps: () => apps, settled, sheetRead, land, holdDirectory, reload: () => mountAt(`${APP}/`), openPage: () => mountAt(`${APP}/s/${serverId}/`), follow: (path: string) => mountAt(`${APP}${path}`) };
+  return { accountStore, serverId, forgotten, endpoint: entry.public_key, requests, registrationKeys, registrationLabels, navigations, navigated: navigated.promise, appOpened: appOpened.promise, current, action, apps: () => apps, settled, sheetRead, land, holdDirectory, reload: () => mountAt(`${APP}/`), openPage: () => mountAt(`${APP}/s/${serverId}/`), follow: (path: string) => mountAt(`${APP}${path}`) };
 }
 
 class Admitted extends RelayTransport {
@@ -660,6 +663,63 @@ it.each([
 it("change 8: a finished pairing turned down whose PC turns the account key down too shows the pairing's own refusal, after one try of each", async () => {
   expect(await waysTried("finished", { refuse: (accountKey) => (accountKey ? new AccountOpenUnsupportedError() : new MuxProtocolError("auth_revoked", "")) }))
     .toEqual({ ways: ["paired-row", "account key"], apps: 0, navigations: [], failed: true });
+});
+
+/** Runs every pending microtask chain this page started (a forget is a store write the open does not wait for). */
+const drained = async (): Promise<void> => { for (let turn = 0; turn < 500; turn++) await Promise.resolve(); };
+
+it.each([
+  ["took back", "auth_revoked", true],
+  ["holds", "held", false],
+] as const)("change 8: a finished pairing its PC %s, then opened by the account key, is forgotten only when that refusal ended it", async (_case, code, forgets) => {
+  const ways: (string | null | undefined)[] = [];
+  const run = await accountPc({ saved: "finished", open: async (offer, options) => {
+    const accountKey = options?.accountOpensAll === true;
+    ways.push(accountKey ? "account key" : (await options?.store?.get(offer.server_id))?.device_id);
+    if (accountKey) return new Admitted(offer);
+    throw new MuxProtocolError(code, "");
+  } });
+  await run.openPage();
+  await run.appOpened;
+  await drained();
+  // the PC let this device in by the account key: it is not marked removed, whatever its pairing met
+  expect({ ways, forgotten: run.forgotten, removed: removedPcs()[run.serverId] })
+    .toEqual({ ways: ["paired-row", "account key"], forgotten: forgets ? [[run.serverId, "paired-row"]] : [], removed: undefined });
+});
+
+it("change 8: a session the account key opened in place of a pairing that never finished, ended by the PC, never goes back to that pairing", async () => {
+  let fatal: ((error: Error) => void) | undefined;
+  const ways: string[] = [];
+  const run = await accountPc({ saved: "unfinished", open: async (offer, options) => {
+    const accountKey = options?.accountOpensAll === true;
+    ways.push(accountKey ? "account key" : "pairing");
+    if (accountKey) fatal = options?.onFatal;
+    return new Admitted(offer);
+  } });
+  await run.openPage();
+  await run.appOpened;
+  if (fatal === undefined) throw new TypeError("the open session was given no way to end");
+  fatal(new MuxProtocolError("auth_revoked", ""));
+  await run.settled(() => run.current().state.kind === "failed" || run.apps() > 1);
+  await drained();
+  expect({ ways, apps: run.apps() }).toEqual({ ways: ["account key"], apps: 1 });
+});
+
+it("change 8: a session the account key opened after a pairing was turned down, ended by the PC, says its own end, never that pairing's refusal again", async () => {
+  let fatal: ((error: Error) => void) | undefined;
+  const run = await accountPc({ saved: "finished", open: async (offer, options) => {
+    if (options?.accountOpensAll !== true) throw new MuxProtocolError("auth_failed", "");
+    fatal = options.onFatal;
+    return new Admitted(offer);
+  } });
+  await run.openPage();
+  await run.appOpened;
+  if (fatal === undefined) throw new TypeError("the open session was given no way to end");
+  // a session lost, not a refusal: nothing about it says this device was removed
+  fatal(new MuxProtocolError("timeout", ""));
+  await run.settled(() => run.current().state.kind === "failed" || run.apps() > 1);
+  await drained();
+  expect(removedPcs()[run.serverId]).toBeUndefined();
 });
 
 it("change 8: a finished pairing turned down by a PC inside its 24 hours in the account never tries the account key", async () => {

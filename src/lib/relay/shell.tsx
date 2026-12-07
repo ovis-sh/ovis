@@ -40,7 +40,7 @@ import { refusalOf } from "./firstLink.ts";
 import { CHECK_GAP_MS, createPcSweep, directoryRelayHint } from "./pcSweep.ts";
 import type { PcFinding, ProbeTarget } from "./pcStatus.ts";
 import { accountLaunchOff } from "./pcOpenability.ts";
-import { pairingTakesOver } from "./pcHub.ts";
+import { keyRefused, pairingTakesOver } from "./pcHub.ts";
 import { accountOpenablePcs, keepLaunchTried, lastFirst, launchTried, openablePcs, pcOpenability } from "./pcPick.ts";
 import { PAGE_LEAVING_EVENT } from "../paneLifetime.ts";
 import { createUpdateFlow, loadObservedVersions, observedVersions, reloadPage, freshShellNext, forgetSavedPc } from "./updateFlow.ts";
@@ -778,8 +778,8 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
   const accountTargets = (devices: readonly RelayDevice[], skip: readonly string[]): ProbeTarget[] => {
     const view = account.state, signIn = account.signedInAs;
     if (view?.kind !== "signed-in" || view.pcs === null || signIn === undefined) return [];
-    // rows a failed read kept open nothing by the account key (pcOpenability `stale_read`). A PC saved here goes as a saved
-    // one does: its own page opens it by the account key first (change 8)
+    // rows a failed read kept open nothing by the account key (pcOpenability `stale_read`). A PC saved here, its pairing
+    // finished or not, is left to the saved path as before: a launch never opens one whose pairing never finished
     return accountOpenablePcs(view.pcs, { account: signIn.account, devices, fresh: view.error === null })
       .filter((pc) => !skip.includes(pc.server_id) && !devices.some((device) => device.server_id === pc.server_id));
   };
@@ -980,8 +980,7 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     // change 8: a finished pairing here that its PC turns down (an old saved pairing it no longer knows, one it took back,
     // or holds) tries the account key once, when the one rule opens the PC by it, before the page says why
     if (attempt.paired && attempt.accountOpen === undefined && attempt.code === false && attempt.fresh !== true && attempt.accountTried !== true
-      && attempt.accountless !== true && attempt.signIn === undefined
-      && error instanceof MuxProtocolError && (error.code === "auth_failed" || error.code === "auth_revoked" || error.code === "held")) {
+      && attempt.accountless !== true && attempt.signIn === undefined && keyRefused(error)) {
       const byKey = await accountAfterRefusal(attempt.offer.server_id);
       if (last !== attempt) return;
       if (byKey !== null) {
@@ -1240,6 +1239,12 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     opening = null;
     comparison = null;
     markRemovedPc(attempt.offer.server_id, null);
+    // change 8: the account key opened a PC that had turned this device's pairing down as revoked: that pairing is
+    // forgotten, as the refusal would have done; the PC is not marked removed, it just let this device in
+    const refusedBefore = attempt.pairingRefused;
+    if (refusedBefore !== undefined && forgetsDevice(failureOf(refusedBefore.error, { code: false, paired: true, compared: false, codeless: false }))) {
+      void forgetRow(refusedBefore.attempt).catch(() => undefined);
+    }
     // the PC admitted this phone: a pairing code is spent, and every later attempt (Try again on
     // the update screen included) signs with the saved device key instead of pairing again
     const { code, ...saved } = attempt.offer;
@@ -1644,9 +1649,15 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
   const accountFirst = async (saved: RelayDevice, pairing: Attempt): Promise<Attempt | null> => {
     if (!account.enabled) return null;
     show({ kind: "connecting", name: saved.name ?? null });
-    await account.load(null);
+    await readAccountWithin();
     const way = accountWayNow(saved.server_id, saved);
     return way === null ? null : { ...way, pairingAfter: pairing };
+  };
+  /** A read of the account, waited for at most ACCOUNT_READ_WAIT_MS (fixed wait: see there): a hung read leaves what was read. */
+  const readAccountWithin = async (): Promise<void> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<void>((resolve) => { timer = setTimeout(resolve, ACCOUNT_READ_WAIT_MS); });
+    try { await Promise.race([account.load(null), late]); } finally { clearTimeout(timer); }
   };
   /**
    * change 8: the account's own way into a PC whose finished pairing here it just turned down, from a read of the account
@@ -1655,9 +1666,7 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
    */
   const accountAfterRefusal = async (serverId: string): Promise<Attempt | null> => {
     if (!account.enabled) return null;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<void>((resolve) => { timer = setTimeout(resolve, ACCOUNT_READ_WAIT_MS); });
-    try { await Promise.race([account.load(null), late]); } finally { clearTimeout(timer); }
+    await readAccountWithin();
     return accountWayNow(serverId, await store.get(serverId));
   };
   /**

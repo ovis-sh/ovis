@@ -52,7 +52,7 @@ export function accountLaunchOff(pc: Pick<MyPc, "offline" | "outdated">): boolea
  */
 export function pcOpenability(pc: MyPc, here: PcOpenHere): PcOpenability {
   const saved = here.devices.find((device) => device.server_id === pc.server_id);
-  if (saved !== undefined && saved.device_id !== null && saved.introduced_at !== undefined) return { open: false, reason: "introduced_only" };
+  if (saved !== undefined && saved.introduced_at !== undefined) return { open: false, reason: "introduced_only" };
   if (!here.keyed) return { open: false, reason: "no_key" };
   if (!here.fresh) return { open: false, reason: "stale_read" };
   // a PC this device is not paired with carries its route as `join`, one it is paired with as `accountRoute` (myPcs)
