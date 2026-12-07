@@ -90,8 +90,12 @@ const pcHeader = (page: Page, pc: string) => page.evaluate((pc) => {
   const titleBox = title.getBoundingClientRect();
   const way = header.querySelector(".machine-kind[data-way]");
   return {
-    // the header counts nothing: no number is painted or read out in it
-    number: /\d/.test(header.textContent ?? ""),
+    // the header counts nothing: past the PC's name, its relay ID tail and its labels, no number is painted or read out
+    number: (() => {
+      const rest = header.cloneNode(true) as HTMLElement;
+      for (const named of rest.querySelectorAll(".machine-name, .machine-kind, .machine-menu-reader")) named.remove();
+      return /\d/.test(rest.textContent ?? "");
+    })(),
     plusBox: box(header.querySelector(".machine-new")),
     // every control in the header: only the title is one now, its menu opens on the header itself
     controls: [...header.querySelectorAll(":is(button, a[href], input, select, [role='button'], [tabindex]):not(.visually-hidden)")].map((element) => element.classList[0] ?? element.tagName),
