@@ -25,7 +25,7 @@ async function until(holds: () => boolean, what: string): Promise<void> {
 describe("deleting the account from the hosted shell", () => {
   let browser: ReturnType<typeof createShellTestPage>;
   let rendered: ReactElement[];
-  beforeEach(() => { browser = createShellTestPage(); rendered = []; });
+  beforeEach(() => { browser = createShellTestPage(); rendered = []; drew = undefined; });
   afterEach(() => { browser.dispose(); });
 
   const noDevices: ShellDeviceStore = {
@@ -39,6 +39,15 @@ describe("deleting the account from the hosted shell", () => {
   };
   const last = (): RelayShellProps => shellProps(rendered.at(-1)!);
   const accountView = () => { const { state } = last(); return state.kind === "list" || state.kind === "empty" ? state.account ?? null : null; };
+  // each shell draws into the list of the test that mounted it: a shell whose work outlives its test (a key registration
+  // ending late) never lands in a later test's list, where last() would hand that test the earlier shell
+  let drew: (() => void) | undefined;
+  const root = () => { const mine = rendered; return { render(element: ReactElement) { mine.push(element); if (mine === rendered) drew?.(); }, unmount() {} }; };
+  /** The draw after which `holds`: the state itself, never a count of event-loop turns (WebCrypto ends on another thread). */
+  const drawnWhen = (holds: () => boolean): Promise<void> => new Promise((resolve) => {
+    if (holds()) { resolve(); return; }
+    drew = () => { if (holds()) { drew = undefined; resolve(); } };
+  });
 
   async function signedInShell(clock: () => number = Date.now, provider: "github" | "apple" = "github", onDelete?: (store: ReturnType<typeof memoryAccountStore>, fake: FakeAccountService) => Promise<void>, beforeDelete?: () => Promise<void>, registerDevices = false) {
     const fake = new FakeAccountService(clock);
@@ -47,7 +56,7 @@ describe("deleting the account from the hosted shell", () => {
     const mount: RelayShellMount = {
       container: {} as HTMLElement, entryUrl: "https://app.ovis.sh/", shellVersion: "0.0.0-test", label: "Test phone",
       renderApp: () => { throw new Error("the app is not expected here"); },
-      createRoot: () => ({ render(element: ReactElement) { rendered.push(element); }, unmount() {} }),
+      createRoot: root,
       open: () => Promise.reject(new Error("no connection is expected here")),
       checkPc: async () => ({ kind: "offline", reason: "relay" }),
       reload: async () => {},
@@ -359,7 +368,7 @@ describe("deleting the account from the hosted shell", () => {
       await mountRelayShell({
         container: {} as HTMLElement, entryUrl: "https://app.ovis.sh/", shellVersion: "0.0.0-test", label: "Test phone",
         renderApp: () => { throw new Error("the app is not expected here"); },
-        createRoot: () => ({ render(element: ReactElement) { rendered.push(element); }, unmount() {} }),
+        createRoot: root,
         open: () => Promise.reject(new Error("no connection is expected here")),
         checkPc: async () => ({ kind: "offline", reason: "relay" }),
         reload: async () => {},
@@ -452,7 +461,7 @@ describe("deleting the account from the hosted shell", () => {
       await mountRelayShell({
         container: {} as HTMLElement, entryUrl: "https://app.ovis.sh/", shellVersion: "0.0.0-test", label: "Test phone",
         renderApp: () => { throw new Error("the app is not expected here"); },
-        createRoot: () => ({ render(element: ReactElement) { rendered.push(element); }, unmount() {} }),
+        createRoot: root,
         open: () => Promise.reject(new Error("no connection is expected here")),
         checkPc: async () => ({ kind: "offline", reason: "relay" }),
         reload: async () => {},
@@ -576,11 +585,11 @@ describe("deleting the account from the hosted shell", () => {
       const accountStore = memoryAccountStore();
       await accountStore.set("session", { service: SERVICE, account: ACCOUNT, provider: "apple", access_token: fake.issueToken(ACCOUNT), refresh_token: "refresh-base", expires_at: now + 3_600_000 });
       let holdChallenge: ReturnType<typeof Promise.withResolvers<Response>> | null = null;
-      let challengeHeld = false;
+      const challengeHeld = Promise.withResolvers<void>();
       await mountRelayShell({
         container: {} as HTMLElement, entryUrl: "https://app.ovis.sh/", shellVersion: "0.0.0-test", label: "Test phone",
         renderApp: () => { throw new Error("the app is not expected here"); },
-        createRoot: () => ({ render(element: ReactElement) { rendered.push(element); }, unmount() {} }),
+        createRoot: root,
         open: () => Promise.reject(new Error("no connection is expected here")),
         checkPc: async () => ({ kind: "offline", reason: "relay" }),
         reload: async () => {},
@@ -590,7 +599,7 @@ describe("deleting the account from the hosted shell", () => {
           const path = new URL(req.url).pathname;
           if (path === "/v1/devices/challenge" && req.method === "POST") {
             if (holdChallenge !== null) {
-              const gate = holdChallenge; holdChallenge = null; challengeHeld = true;
+              const gate = holdChallenge; holdChallenge = null; challengeHeld.resolve();
               return gate.promise;
             }
             return Response.json({ challenge_id: "12".repeat(16), challenge: "register-this-sign-in" });
@@ -614,8 +623,7 @@ describe("deleting the account from the hosted shell", () => {
       let firstFresh: typeof base | null = null;
       try {
         const runningFirst = shellAccountActions()!.freshSignIn!(base, () => {});
-        for (let turn = 0; turn < 200 && !challengeHeld; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
-        expect(challengeHeld).toBe(true);
+        await challengeHeld.promise;
         jest.advanceTimersByTime(FRESH_KEY_WAIT_MS);
         firstFresh = await runningFirst;
       } finally {
@@ -671,11 +679,11 @@ describe("deleting the account from the hosted shell", () => {
 
       let challengeCalls = 0;
       let holdNextChallenge = false;
-      const held: { gate: ReturnType<typeof Promise.withResolvers<Response>> | null; signal: AbortSignal | undefined } = { gate: null, signal: undefined };
+      const held: { gate: ReturnType<typeof Promise.withResolvers<Response>> | null; signal: AbortSignal | undefined; issued: ReturnType<typeof Promise.withResolvers<void>> } = { gate: null, signal: undefined, issued: Promise.withResolvers<void>() };
       await mountRelayShell({
         container: {} as HTMLElement, entryUrl: "https://app.ovis.sh/", shellVersion: "0.0.0-test", label: "Test phone",
         renderApp: () => { throw new Error("the app is not expected here"); },
-        createRoot: () => ({ render(element: ReactElement) { rendered.push(element); }, unmount() {} }),
+        createRoot: root,
         navigate: () => {},
         open: () => Promise.reject(new Error("no connection is expected here")),
         checkPc: async () => ({ kind: "offline", reason: "pc", at: now }),
@@ -692,6 +700,7 @@ describe("deleting the account from the hosted shell", () => {
               held.gate = gate;
               held.signal = init?.signal ?? undefined;
               init?.signal?.addEventListener("abort", () => gate.reject(init.signal?.reason ?? new DOMException("Aborted", "AbortError")), { once: true });
+              held.issued.resolve();
               return gate.promise;
             }
             return Response.json({ challenge_id: "12".repeat(16), challenge: "register-this-sign-in" });
@@ -713,7 +722,7 @@ describe("deleting the account from the hosted shell", () => {
       jest.useFakeTimers();
       try {
         const runningFresh = shellAccountActions()!.freshSignIn!(base, () => {});
-        for (let turn = 0; turn < 200 && held.gate === null; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
+        await held.issued.promise;
         expect(challengeCalls).toBe(1);
         jest.advanceTimersByTime(FRESH_KEY_WAIT_MS);
         const fresh = await runningFresh;
@@ -729,30 +738,27 @@ describe("deleting the account from the hosted shell", () => {
 
         // 3. When that coalesced challenge eventually succeeds before ADMISSION_WAIT_MS, accountOpen upgrades live!
         held.gate!.resolve(Response.json({ challenge_id: "12".repeat(16), challenge: "register-this-sign-in" }));
-        for (let turn = 0; turn < 200; turn += 1) {
-          const v = accountView();
-          if (v?.kind === "signed-in" && v.pcs?.[0]?.accountOpen === true) break;
-          await new Promise<void>((resolve) => setImmediate(resolve));
-        }
+        await drawnWhen(() => { const v = accountView(); return v?.kind === "signed-in" && v.pcs?.[0]?.accountOpen === true; });
         const upgraded = accountView();
         expect(upgraded?.kind === "signed-in" && upgraded.pcs?.[0]?.accountOpen).toBe(true);
         expect((await accountStore.get("signin_key"))?.no).toBe(9);
 
         // 4. If a challenge stays hung past ADMISSION_WAIT_MS, its AbortSignal is aborted cleanly.
-        const resetHeld = (): void => { held.gate = null; held.signal = undefined; };
+        const resetHeld = (): void => { held.gate = null; held.signal = undefined; held.issued = Promise.withResolvers<void>(); };
         const signalNow = (): AbortSignal | undefined => held.signal;
         resetHeld();
         now += 11 * 60_000;
         globalThis.fetch = Object.assign(async () => Response.json({ access_token: fake.issueToken(ACCOUNT), refresh_token: "refresh-stalled-2", expires_in: 3600, account: ACCOUNT, provider: "apple" }), { preconnect: savedFetch.preconnect });
         const runningSecond = shellAccountActions()!.freshSignIn!(fresh!, () => {});
-        for (let turn = 0; turn < 200 && held.gate === null; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
+        await held.issued.promise;
         expect(challengeCalls).toBe(2);
         expect(signalNow()?.aborted).toBe(false);
         jest.advanceTimersByTime(FRESH_KEY_WAIT_MS);
         await runningSecond;
         expect(signalNow()?.aborted).toBe(false);
         jest.advanceTimersByTime(ADMISSION_WAIT_MS);
-        for (let turn = 0; turn < 200 && !signalNow()?.aborted; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
+        // the held challenge is refused exactly when its signal aborts
+        await held.gate!.promise.then(() => undefined, () => undefined);
         expect(signalNow()?.aborted).toBe(true);
       } finally {
         jest.useRealTimers();
@@ -780,14 +786,14 @@ describe("deleting the account from the hosted shell", () => {
 
       let holdFirstKeyRead = false;
       const stalledReadGate = Promise.withResolvers<undefined>();
-      let stalledReadCaptured = false;
+      const stalledReadCaptured = Promise.withResolvers<void>();
       let trackSessionReads = false;
-      let sessionReadsAfterSwap = 0;
+      const sessionReadAfterSwap = Promise.withResolvers<void>();
       const origGet = accountStore.get.bind(accountStore);
       accountStore.get = (async (name: Parameters<typeof origGet>[0]) => {
         if (name === "signin_key" && holdFirstKeyRead) {
           holdFirstKeyRead = false;
-          stalledReadCaptured = true;
+          stalledReadCaptured.resolve();
           return stalledReadGate.promise;
         }
         return origGet(name);
@@ -795,19 +801,19 @@ describe("deleting the account from the hosted shell", () => {
       const origUpdate = accountStore.update.bind(accountStore);
       accountStore.update = (async (name: Parameters<typeof origUpdate>[0], change: Parameters<typeof origUpdate>[1]) => {
         const value = await origUpdate(name, change);
-        if (name === "session" && trackSessionReads) sessionReadsAfterSwap += 1;
+        if (name === "session" && trackSessionReads) sessionReadAfterSwap.resolve();
         return value;
       }) as typeof accountStore.update;
 
       let holdStoreList = false;
       const storeListGate = Promise.withResolvers<void>();
-      let storeListHeld = false;
+      const storeListHeld = Promise.withResolvers<void>();
       const gatedDevices: ShellDeviceStore = {
         ...noDevices,
         async list() {
           if (holdStoreList) {
             holdStoreList = false;
-            storeListHeld = true;
+            storeListHeld.resolve();
             await storeListGate.promise;
           }
           return [];
@@ -815,12 +821,12 @@ describe("deleting the account from the hosted shell", () => {
       };
 
       let challengeCalls = 0;
-      const heldChallenge: { gate: ReturnType<typeof Promise.withResolvers<Response>> | null } = { gate: null };
+      const heldChallenge: { gate: ReturnType<typeof Promise.withResolvers<Response>> | null; issued: ReturnType<typeof Promise.withResolvers<void>> } = { gate: null, issued: Promise.withResolvers<void>() };
       let holdNextChallenge = false;
       await mountRelayShell({
         container: {} as HTMLElement, entryUrl: "https://app.ovis.sh/", shellVersion: "0.0.0-test", label: "Test phone",
         renderApp: () => { throw new Error("the app is not expected here"); },
-        createRoot: () => ({ render(element: ReactElement) { rendered.push(element); }, unmount() {} }),
+        createRoot: root,
         navigate: () => {},
         open: () => Promise.reject(new Error("no connection is expected here")),
         checkPc: async () => ({ kind: "offline", reason: "relay" }),
@@ -835,6 +841,7 @@ describe("deleting the account from the hosted shell", () => {
             if (holdNextChallenge) {
               const gate = Promise.withResolvers<Response>();
               heldChallenge.gate = gate;
+              heldChallenge.issued.resolve();
               return gate.promise;
             }
             return Response.json({ challenge_id: "12".repeat(16), challenge: "register-this-sign-in" });
@@ -857,8 +864,7 @@ describe("deleting the account from the hosted shell", () => {
       jest.useFakeTimers();
       try {
         const runningFresh = shellAccountActions()!.freshSignIn!(base, () => {});
-        for (let turn = 0; turn < 200 && !stalledReadCaptured; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
-        expect(stalledReadCaptured).toBe(true);
+        await stalledReadCaptured.promise;
         jest.advanceTimersByTime(FRESH_KEY_WAIT_MS);
         const fresh = await runningFresh;
         expect(fresh?.refresh_token).toBe("refresh-storage-1");
@@ -884,7 +890,7 @@ describe("deleting the account from the hosted shell", () => {
         now += 11 * 60_000;
         globalThis.fetch = Object.assign(async () => Response.json({ access_token: fake.issueToken(ACCOUNT), refresh_token: "refresh-swap-a", expires_in: 3600, account: ACCOUNT, provider: "apple" }), { preconnect: savedFetch.preconnect });
         const runningA = shellAccountActions()!.freshSignIn!(fresh!, () => {});
-        for (let turn = 0; turn < 200 && heldChallenge.gate === null; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
+        await heldChallenge.issued.promise;
         jest.advanceTimersByTime(FRESH_KEY_WAIT_MS);
         await runningA;
 
@@ -896,8 +902,7 @@ describe("deleting the account from the hosted shell", () => {
         // Pause applyRegisteredKey right inside store.list()
         holdStoreList = true;
         heldChallenge.gate!.resolve(Response.json({ challenge_id: "12".repeat(16), challenge: "register-this-sign-in" }));
-        for (let turn = 0; turn < 200 && !storeListHeld; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
-        expect(storeListHeld).toBe(true);
+        await storeListHeld.promise;
 
         // Another tab replaces stored session with account B while applyRegisteredKey awaits store.list()
         await accountStore.set("session", {
@@ -907,8 +912,7 @@ describe("deleting the account from the hosted shell", () => {
         trackSessionReads = true;
         storeListGate.resolve();
         // Wait until applyRegisteredKey performs its post-store.list session revalidation and discards the upgrade
-        for (let turn = 0; turn < 200 && sessionReadsAfterSwap === 0; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
-        expect(sessionReadsAfterSwap).toBeGreaterThan(0);
+        await sessionReadAfterSwap.promise;
 
         // A's row MUST NOT have been upgraded to accountOpen=true!
         const afterSwap = accountView();
@@ -932,12 +936,12 @@ describe("deleting the account from the hosted shell", () => {
       let challengeCount = 0;
       let pauseNextSessionReread = false;
       const post404Gate = Promise.withResolvers<void>();
-      let post404Paused = false;
+      const post404Paused = Promise.withResolvers<void>();
       const origUpdateMany = accountStore.updateMany.bind(accountStore);
       accountStore.updateMany = (async (names: Parameters<typeof origUpdateMany>[0], change: Parameters<typeof origUpdateMany>[1]) => {
         if (names.includes("session") && pauseNextSessionReread) {
           pauseNextSessionReread = false;
-          post404Paused = true;
+          post404Paused.resolve();
           await post404Gate.promise;
         }
         return origUpdateMany(names, change);
@@ -967,8 +971,7 @@ describe("deleting the account from the hosted shell", () => {
       // 1. Start attempt 1 (gets 404, pauses during session reread), abort it, then start attempt 2 for the SAME sign-in
       const abort1 = new AbortController();
       const attempt1 = trySignInKey(accountStore, service, session, "Test phone", abort1.signal);
-      for (let turn = 0; turn < 200 && !post404Paused; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
-      expect(post404Paused).toBe(true);
+      await post404Paused.promise;
       abort1.abort(new DOMException("Timed out", "AbortError"));
 
       // Resume attempt 1 right as attempt 2 runs: attempt 1 MUST NOT delete the pending signin_key!
@@ -1021,12 +1024,12 @@ describe("deleting the account from the hosted shell", () => {
       // Stall the VERY FIRST signin_key read inside ordinary signIn() past ADMISSION_WAIT_MS
       let holdFirstKeyRead = true;
       const stalledGate = Promise.withResolvers<undefined>();
-      let stalledCaptured = false;
+      const stalledCaptured = Promise.withResolvers<void>();
       const origGet = accountStore.get.bind(accountStore);
       accountStore.get = (async (name: Parameters<typeof origGet>[0]) => {
         if (name === "signin_key" && holdFirstKeyRead) {
           holdFirstKeyRead = false;
-          stalledCaptured = true;
+          stalledCaptured.resolve();
           return stalledGate.promise;
         }
         return origGet(name);
@@ -1037,7 +1040,7 @@ describe("deleting the account from the hosted shell", () => {
       await mountRelayShell({
         container: {} as HTMLElement, entryUrl: "https://app.ovis.sh/", shellVersion: "0.0.0-test", label: "Test phone",
         renderApp: () => { throw new Error("the app is not expected here"); },
-        createRoot: () => ({ render(element: ReactElement) { rendered.push(element); }, unmount() {} }),
+        createRoot: root,
         navigate: () => {},
         open: () => Promise.reject(new Error("no connection is expected here")),
         checkPc: async () => ({ kind: "offline", reason: "pc", at: now }),
@@ -1063,16 +1066,11 @@ describe("deleting the account from the hosted shell", () => {
       jest.useFakeTimers();
       try {
         last().onSignIn?.("apple");
-        for (let turn = 0; turn < 200 && !stalledCaptured; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
-        expect(stalledCaptured).toBe(true);
+        await stalledCaptured.promise;
 
         // Expire the ordinary sign-in's registration deadline before signin_key was stored
         jest.advanceTimersByTime(ADMISSION_WAIT_MS);
-        for (let turn = 0; turn < 200; turn += 1) {
-          const v = accountView();
-          if (v?.kind === "signed-in" && v.pcs !== null) break;
-          await new Promise<void>((resolve) => setImmediate(resolve));
-        }
+        await drawnWhen(() => { const v = accountView(); return v?.kind === "signed-in" && v.pcs !== null; });
         expect(challenges).toBe(0);
         expect(await accountStore.get("signin_key")).toBeUndefined();
 
