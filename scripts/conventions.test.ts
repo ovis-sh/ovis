@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, posix } from "node:path";
+import { join, posix, relative } from "node:path";
 import { demoLaunchCounts, demoLaunches, directContextCounts, directContexts } from "./direct-contexts.ts";
 import { fixedSleepCounts, fixedSleeps, markedWaitCounts, markedWaits, turnWaitCounts, turnWaitFiles, turnWaits } from "./fixed-sleeps.ts";
 import { pcRowOffenders } from "./pc-row-convention.ts";
@@ -24,7 +24,20 @@ const specifiers = (file: string): { specifier: string; at: string }[] =>
   specifiersIn(stripComments(read(file))).map(({ specifier, line }) => ({ specifier, at: `${file}:${line}: ${specifier}` }));
 
 it("PC lists render pcRow instead of interpreting a probe or deciding admission", () => {
-  fail(pcRowOffenders(), "Pass the PC facts to pcRow in src/lib/relay/pcRow.ts. Render its word, dot and open result; do not interpret PcStatus or call the reach/open gates in a component.");
+  fail(pcRowOffenders(), "Pass the PC facts to pcRow in src/lib/relay/pcRow.ts. Render its word, dot and open result; do not word Machine.state, interpret PcStatus or call the reach/open gates in a component.");
+}, 30_000);
+
+it("rejects a component wording a picked machine state while allowing an unrelated state", () => {
+  const dir = mkdtempSync(join(tmpdir(), "pc-word-"));
+  const fixture = join(dir, "screen.tsx");
+  try {
+    const file = relative(repo, fixture).replaceAll("\\", "/");
+    const machines = relative(dir, join(repo, "shared/machines.ts")).replaceAll("\\", "/");
+    writeFileSync(fixture, `import type { Machine } from "./${machines}";
+export const text = (pc: Pick<Machine, "state">) => pc.state === "connected" ? "Online" : "Offline";
+export const other = (job: {state: string}) => job.state;`);
+    expect(pcRowOffenders([file])).toEqual([`${file}:2: pc.state`]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 }, 30_000);
 
 describe("imports", () => {

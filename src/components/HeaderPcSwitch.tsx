@@ -1,3 +1,4 @@
+import { machineStateText } from "./relayPcState.tsx";
 import { useRef, useState } from "react";
 import { ArrowLeftRight, ChevronDown, Monitor, Plus } from "lucide-react";
 import type { Machine } from "../../shared/machines.ts";
@@ -8,7 +9,7 @@ import { inNativeApp } from "../lib/nativeApp.ts";
 import { shellMode } from "../lib/shellMode.ts";
 import { SHEET_QUERY } from "../lib/sheets.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
-import { addPcExit, openAddPc, STATE_WORD } from "./MachineSidebar.tsx";
+import { addPcExit, openAddPc } from "./MachineSidebar.tsx";
 import { logoutWarningText, MachineLogoutMark } from "./MachineLogoutMark.tsx";
 import { RowMenu, type RowMenuItem } from "./RowMenu.tsx";
 
@@ -42,7 +43,7 @@ export function HeaderPcSwitch({ name, className, machines, selectedMachineId, l
     label: machine.name,
     icon: Monitor,
     ...(machine.id === selectedMachineId ? { checked: true } : {}),
-    ...(machine.state === "connected" ? {} : { hint: t(STATE_WORD[machine.state]) }),
+    ...(machine.state === "connected" ? {} : { hint: machineStateText(machine, t) }),
     run: () => { if (machine.id !== selectedMachineId) onPick(machine.id, lastViewedPane("pc", machine.id, machine.id) ?? null); },
   }));
   if (exit !== null) items.push({ ...(exit === "shell" ? { id: "add-pc", label: t("Add PC"), icon: Plus } : { id: "other-pcs", label: t("Other PCs"), icon: ArrowLeftRight }), divider: items.length > 0, run: () => void openAddPc(exit) });

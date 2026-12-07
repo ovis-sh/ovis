@@ -1,3 +1,4 @@
+import { machineStateText } from "./relayPcState.tsx";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Download, EyeOff, Pencil, Plug, Plus, RefreshCw, Trash2, Unplug } from "lucide-react";
 
@@ -31,7 +32,7 @@ import { HostedAccountGroup } from "./AccountHead.tsx";
 import { useHostedSignIn } from "../lib/account/hostedSignIn.ts";
 import { AccountPcRows, NameTail, NoAccountPcHint } from "./AccountPcs.tsx";
 import { nameTails, tailedName } from "../lib/pcNames.ts";
-import { machineStatusDot, manageActions, STATE_WORD } from "./MachineSidebar.tsx";
+import { machineStatusDot, manageActions } from "./MachineSidebar.tsx";
 import { RowMenu, type RowMenuItem } from "./RowMenu.tsx";
 import { StatusDot } from "./StatusDot.tsx";
 import { pcWay, usePcWayWord } from "../lib/pcWay.ts";
@@ -407,7 +408,7 @@ export function MyPcRow({ machine, outside, items, rename = null, tail, selected
             onBlur={() => rename(null)} />
           : <span className="settings-label">{machine.name}<NameTail tail={tail} /><span className="devices-kind">{way === null ? "PC" : wayWord(way)}</span>
             {outside && <button type="button" className="devices-kind is-outside" aria-expanded={why} onClick={() => setWhy(!why)}>{t("Outside the account")}</button>}</span>}
-        <span className="settings-description">{runtime ?? t(STATE_WORD[machine.state])}</span>
+        <span className="settings-description">{runtime ?? machineStateText(machine, t)}</span>
         {why && <span className="settings-description devices-outside-why">{t("Sign in to this account in that PC's own Ovis, and it is reached through the relay instead.")}</span>}
       </div>
       {managed && <div className="devices-actions">

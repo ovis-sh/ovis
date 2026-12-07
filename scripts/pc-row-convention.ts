@@ -9,12 +9,13 @@ const READERS = new Map<string, string | null>([
   ["src/components/ConnectionLine.tsx", "src/components/ConnectionLine.tsx"],
   ["src/lib/relay/pcReachability.ts", "src/components/relayPcState.tsx"],
 ]);
+const MACHINE_BEHAVIOUR = new Set(["AgentSidebar", "MachineSidebar", "HeaderPcSwitch", "SettingsDevicesPage", "MachineStats",
+  "BackgroundAgentAnnouncer", "CommandPalette", "RelayOrbitMap"].map((name) => `src/components/${name}.tsx`));
 const FIELDS = new Set(["kind", "reason", "previous"]);
 const GATES = new Set(["pcReachability", "pcOpenability", "accountOpenablePcs", "accountOtherRows"]);
 
 /** Inspect the read, not how its result gets compared: this also covers switches, includes and destructuring. */
-export function pcRowOffenders(): string[] {
-  const components = files("src/components/**/*.{ts,tsx}").filter((file) => !file.includes(".test.")).map((file) => file.replaceAll("\\", "/"));
+export function pcRowOffenders(components = files("src/components/**/*.{ts,tsx}").filter((file) => !file.includes(".test.")).map((file) => file.replaceAll("\\", "/"))): string[] {
   const program = ts.createProgram(components.map((file) => join(repo, file)), {
     target: ts.ScriptTarget.Latest, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler,
     jsx: ts.JsxEmit.ReactJSX, strict: true, noEmit: true, skipLibCheck: true,
@@ -31,11 +32,21 @@ export function pcRowOffenders(): string[] {
     const field = (receiver: ts.Node, name: string, node: ts.Node) => {
       // Includes a gate taken from a namespace or destructured under another name.
       if (GATES.has(name)) { report(node); return; }
-      if (!FIELDS.has(name)) return;
+      if (name !== "state" && !FIELDS.has(name)) return;
       const type = checker.getNonNullableType(checker.getTypeAtLocation(receiver));
       const forbidden = (type.isUnion() ? type.types : [type]).some((part) => part.getProperty(name)?.declarations?.some((decl) => {
         const owner = relative(repo, decl.getSourceFile().fileName).replaceAll("\\", "/");
-        return READERS.has(owner) && READERS.get(owner) !== file;
+        if (name === "state" && owner === "shared/machines.ts" && ts.isInterfaceDeclaration(decl.parent) && decl.parent.name.text === "Machine") {
+          // The existing connected checks enable operations or choose a layout, not a state label.
+          if (MACHINE_BEHAVIOUR.has(file) && ts.isBinaryExpression(node.parent) && node.parent.left === node
+            && [ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken].includes(node.parent.operatorToken.kind)
+            && ts.isStringLiteral(node.parent.right)) return false;
+          // The stats retry key invalidates a fetch; it is never shown.
+          if (file === "src/components/MachineStats.tsx" && ts.isTemplateSpan(node.parent) && ts.isConditionalExpression(node.parent.parent.parent)
+            && ts.isVariableDeclaration(node.parent.parent.parent.parent) && node.parent.parent.parent.parent.name.getText(source) === "retryKey") return false;
+          return true;
+        }
+        return FIELDS.has(name) && READERS.has(owner) && READERS.get(owner) !== file;
       }));
       if (forbidden) report(node);
     };

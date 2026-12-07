@@ -1,7 +1,7 @@
 import { tally } from "../lib/usageCounters.ts";
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type FocusEvent, type KeyboardEvent, type ReactNode } from "react";
 import { ArrowDownAZ, ChevronDown, ChevronRight, Download, EyeOff, Pencil, Plug, Plus, RefreshCw, Search, Settings, Trash2, Unplug, X } from "lucide-react";
-import { OWN_UPDATE_OFFER, pairedPc, type Machine, type MachineState, type MachineUpdate, type RemoteOvis } from "../../shared/machines.ts";
+import { OWN_UPDATE_OFFER, pairedPc, type Machine, type MachineUpdate, type RemoteOvis } from "../../shared/machines.ts";
 import { copyText } from "../lib/clipboard.ts";
 import { AppLayoutContext, FULL_LAYOUT, MachineContext, type LayoutOffer } from "../lib/machineContext.tsx";
 import { answerMachineSetup, askMachineRetry, machineRequest } from "../lib/api.ts";
@@ -49,7 +49,9 @@ import { machineOrderDropped, machineOrderMoved, setMachineOrder, useMachineOrde
 import { ExternalLink } from "../lib/externalLink.ts";
 import { MachineOffLine, retryDeadline, useRecheck } from "./MachineOffLine.tsx";
 import { ProgressLine } from "./ProgressBar.tsx";
-import { carrierLostWords } from "./relayPcState.tsx";
+import { machineAway, pcSession } from "../lib/relay/pcSession.ts";
+import { pcRow } from "../lib/relay/pcRow.ts";
+import { carrierLostWords, pcWordText, machineStateText } from "./relayPcState.tsx";
 import { useUnreached } from "../lib/headerConnection.ts";
 
 export const DRAWER_QUERY = "(max-width: 768px)";
@@ -96,14 +98,6 @@ export async function openAddPc(exit: "app" | "shell"): Promise<void> {
 function asksWhatToConnect(machine: Machine): boolean {
   return machine.action_required === "choose_herdr" && asksChoice(machine.error, machine.found_herdr_sessions ?? [], machine.found_ovis ?? []);
 }
-
-export const STATE_WORD: Readonly<Record<MachineState, string>> = {
-  connecting: "Connecting…",
-  connected: "Connected",
-  reconnecting: "Reconnecting…",
-  disconnected: "Disconnected",
-  error: "Connection error",
-};
 
 interface Props { machines: Machine[]; footerStart?: ReactNode; afterPcs?: ReactNode; allMachines?: Machine[]; selectedMachineId: string; selectedPaneId: string | null; activity: SidebarActivity; actions: AppActions; watching?: boolean; appLayout?: (machineId: string) => LayoutOffer; drawerOpen?: boolean; filterRequest?: number; onSelect(machineId: string, paneId: string | null): void; onNew(machineId: string): void; onSetup(machine: Machine, update?: boolean): void; onUsageLogin(paneId: string): void;
   /** the roster's reads failed on a relay carrier that stayed down (useRosterError): told beside this PC's own row */
@@ -409,7 +403,7 @@ export function MachineSidebar(props: Props) {
     </button>,
   ];
   const listChoices = [["all", t("All")], ["workspaces", t("Workspaces|sidebar lists")], ["agents", t("Agents")]] as const;
-  const agentList = <AgentSidebar key="agents" foldRequest={agentsFold} listId={agentsListId} machines={props.machines} selectedMachineId={props.selectedMachineId} selectedPaneId={props.selectedPaneId} stateWord={(machine) => t(STATE_WORD[machine.state])} watching={props.watching} onSelect={props.onSelect} tabActions={props.actions} appLayout={props.appLayout} alone={agentsOnly} />;
+  const agentList = <AgentSidebar key="agents" foldRequest={agentsFold} listId={agentsListId} machines={props.machines} selectedMachineId={props.selectedMachineId} selectedPaneId={props.selectedPaneId} stateWord={(machine) => machineStateText(machine, t)} watching={props.watching} onSelect={props.onSelect} tabActions={props.actions} appLayout={props.appLayout} alone={agentsOnly} />;
   return <SidebarActivityProvider value={activity}><SidebarFilterProvider value={filterView}><div ref={shell} className={`sidebar-shell${agentsOnly ? " is-agents-only" : workspacesOnly ? " is-workspaces-only" : order === "agents" ? " is-agents-first" : ""}${hideAgentsList ? " is-agents-list-hidden" : ""}`} onBlur={onSidebarBlur} onKeyDown={stepRows}>
     {lists !== null && <div className="sidebar-lists">
       <div className="sidebar-lists-options" role="group" aria-label={t("Sidebar lists")}>
@@ -470,42 +464,24 @@ function splitPcRows<T>(rows: readonly T[], off: (row: T) => boolean): [off: T[]
   return [away, other];
 }
 
-// the server's words for a relay PC's failed connection (shared/relay-channel.ts, server/relay-pc.ts)
-const RELAY_UNREACHABLE = /^(The relay (could not be reached|connection failed|closed the connection|did not answer)|Relay carrier lost during admission)/;
-const RELAY_PC_SILENT = /^The PC did not answer through the relay/;
+export { machineAway, type MachineAway } from "../lib/relay/pcSession.ts";
 
-export type MachineAway = "off" | "unreachable" | "refused" | "unresponsive";
-
-/**
- * Whether a PC this server added keeps failing to connect for a reason a later try may clear (it retries on its
- * own: `reconnecting` with the last failure), and which: the relay had nobody for it (`off`, as #4230's PCs list
- * says it), the relay or ssh could not reach it (`unreachable`: ssh's refusal or silence does not prove it off),
- * the relay turned this server away (`refused`), or it answered and did not finish connecting (`unresponsive`).
- * Null for a failure that does not say which (a lost connection, until the next try's), anything a later try cannot
- * clear (a refusal for good, a sign-in, a setup, an update), and a PC herdr or herdr-core manages.
- */
-export function machineAway(machine: Pick<Machine, "kind" | "enabled" | "state" | "error" | "action_required" | "updating" | "herdr_profile_id">): MachineAway | null {
-  if (!machine.enabled || machine.state !== "reconnecting" || machine.error === null || machine.action_required || machine.updating || machine.herdr_profile_id) return null;
-  if (machine.kind === "relay") {
-    if (machine.error.startsWith("The relay turned this device away")) return "refused";
-    if (machine.error.startsWith("The PC did not finish the connection")) return "unresponsive";
-    if (RELAY_UNREACHABLE.test(machine.error)) return "unreachable";
-    return RELAY_PC_SILENT.test(machine.error) ? "off" : null;
+/** The legacy header styles have separate animation classes for a first connection and a reconnect. */
+function machineDotState(row: ReturnType<typeof pcRow>, setup: boolean): string {
+  if (setup) return "setup";
+  switch (row.dot) {
+    case "ready": return "connected";
+    case "checking": return row.word === "reconnecting" ? "reconnecting" : "connecting";
+    case "needs-you": return "setup";
+    case "failed": return "error";
+    default: return "disconnected";
   }
-  if (machine.kind !== "ssh" || !/connect to host/i.test(machine.error)) return null;
-  const reason = sshFailure(machine.error)?.reason;
-  return reason === "refused" || reason === "timeout" || reason === "unreachable" ? "unreachable" : null;
 }
 
-export function machineDotState(machine: Machine): string {
-  if (machine.action_required === "setup" || asksWhatToConnect(machine)) return "setup";
-  return machineAway(machine) !== null ? "disconnected" : machine.state;
-}
-
-/** That state as the dot of Settings → PCs & devices draws it: on the PC's row, and on its node of the connection map. */
+/** Settings and the map use the same dot as the tree; setup is an outstanding action, not reach. */
 export function machineStatusDot(machine: Machine): StatusDotState {
-  const state = machineDotState(machine);
-  return state === "connected" ? "ready" : state === "setup" ? "needs-you" : state === "connecting" || state === "reconnecting" ? "checking" : state === "error" ? "failed" : "offline";
+  if (machine.action_required === "setup" || asksWhatToConnect(machine)) return "needs-you";
+  return pcRow({ session: pcSession(machine) }).dot ?? "offline";
 }
 
 export type ManageAction = "rename" | "toggle" | "setup" | "update" | "hide" | "remove";
@@ -568,7 +544,10 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
   const otherPc = otherPcServer(machine.id) !== null;
   const resting = otherPc && machine.state === "disconnected";
   const noticed = Boolean(machine.action_required || machine.updating);
-  const stateWord = useAnnouncedText(noticed ? null : t(STATE_WORD[machine.state]));
+  const session = pcSession(machine);
+  const row = pcRow({ session, canRecheck: !props.watching && machine.kind !== "relay" });
+  const words = pcWordText(row.word, t);
+  const stateWord = useAnnouncedText(noticed && row.word !== "update" ? null : words);
   const ssh = !noticed && machine.kind === "ssh" && machine.error !== null ? sshFailure(machine.error) : null;
   const sshWords = ssh === null ? null : (() => {
     const where = ssh.host === null ? machine.name : ssh.port === null ? ssh.host : `${ssh.host}:${ssh.port}`;
@@ -580,7 +559,7 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
       case "auth": return t("{where} did not accept this web server's SSH key or password.", { where });
     }
   })();
-  const away = machineAway(machine);
+  const away = session.away;
   const awayReason = away === null ? null
     : machine.kind === "ssh" ? sshWords
     : away === "unresponsive" ? t("{name} answered but did not finish connecting in time. It may be busy or restarting. Try again; if it keeps happening, restart Ovis on {name}.", { name: machine.name })
@@ -616,14 +595,13 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
   // a PC of the relay (one of the account's) says where it is by the dot beside its name alone, its words a tooltip:
   // the server keeps trying it, so there is nothing to read or press under it
   const quiet = machine.kind === "relay" && !noticed;
-  const dotWords = away === "off" ? t("The PC is not answering") : away !== null ? awayReason ?? machineErrorText(machine.error!, t) : t(STATE_WORD[machine.state]);
   const closeMenu = useCallback(() => setMenu(null), []);
   const endRename = (save: boolean) => {
     setRenaming(false);
     const typed = name.trim();
     if (save && typed !== "" && typed !== machine.name) void mutate("PATCH", { name: typed });
   };
-  const stateWords = machine.action_required === "setup" ? t("Setup needed") : asksWhatToConnect(machine) ? t("Choose what to connect to") : t(STATE_WORD[machine.state]);
+  const stateWords = machine.action_required === "setup" ? t("Setup needed") : asksWhatToConnect(machine) ? t("Choose what to connect to") : words;
   const wayLine = machine.kind === "relay" ? machine.route !== "direct" ? t("through the relay") : machine.direct_via === "tailscale" ? t("Tailscale, direct") : machine.direct_via === "lan" ? t("Same Wi-Fi, direct") : t("Direct connection")
     : machine.kind === "address" ? t("by its address") : t("over SSH");
   const stateLine = machine.kind === "hc" || machine.kind === "local" ? stateWords : `${stateWords} · ${wayLine}`;
@@ -705,16 +683,16 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
     data-drop={arrange?.drop} onDragOver={arrange?.onDragOver} onDragLeave={arrange?.onDragLeave} onDrop={arrange?.onDrop}>
     {!headerless && <MachineHeader machine={machine} folded={folded} onToggle={toggle} compact={compact || machine.own_window_drives === true} current={current} name={renameField} tail={tail} titleRef={titleButton}
       // connected with its roster read every few seconds (relay/otherPcs.ts polling): a ring, not the live stream's nothing
-      dot={online && machine.polling ? { state: "polling", title: t("Connected · updated every {seconds} s", { seconds: ROSTER_POLL_MS / 1000 }) } : online || resting || lostWords !== null ? null : { state: machineDotState(machine), title: quiet ? dotWords : stateWords }}
+      dot={online && machine.polling ? { state: "polling", title: t("{state} · updated every {seconds} s", { state: words, seconds: ROSTER_POLL_MS / 1000 }) } : online || resting || lostWords !== null ? null : { state: machineDotState(row, machine.action_required === "setup" || asksWhatToConnect(machine)), title: quiet ? words : stateWords }}
       actions={lostWords !== null ? <button type="button" className="sidebar-row-action machine-lost" aria-label={lostWords.word} title={lostWords.word} aria-haspopup={sheet ? "dialog" : "menu"} aria-expanded={lostMenu !== null} onClick={(event) => setLostMenu(lostMenu === null ? event.currentTarget : null)}><span className="machine-dot is-error" aria-hidden="true" /></button> : null}
       menu={{ handlers: pressMenu, open: menu !== null, sheet, onOpen: (anchor) => setMenu({ anchor, point: undefined }) }}
       arrange={arrange === null ? undefined : { onDragStart: arrange.onDragStart, onDragEnd: arrange.onDragEnd, onMove: movePc }}
       onNew={renameField === undefined ? newHere : undefined} />}
     {noticed && <MachineActionNotice machine={machine} onSetup={props.onSetup} />}
     {lostWords !== null ? <p className="machine-state visually-hidden" role="status">{lostWords.word}</p>
-    : away !== null && !quiet ? <MachineOffLine state={away === "off" ? "off" : "unreachable"} reason={awayReason} title={awayReason ?? machineErrorText(machine.error!, t)} retryAt={retryDeadline(machine, Date.now())} checking={recheck.checking} failure={recheck.failure} onCheck={props.watching || machine.kind === "relay" ? undefined : recheck.check} returnFocus={() => titleButton.current} />
-    : quiet ? <p className="machine-state visually-hidden" role="status">{online ? null : dotWords}</p>
-    : <p className={`machine-state is-${machine.state}${online || stateWord === null ? " visually-hidden" : ""}`} role={machine.state === "error" ? "alert" : "status"} title={noticed || machine.error === null ? undefined : machineErrorText(machine.error, t)}>
+    : away !== null && !quiet ? <MachineOffLine word={words} reason={awayReason} title={awayReason ?? machineErrorText(machine.error!, t)} retryAt={retryDeadline(machine, Date.now())} checking={recheck.checking} failure={recheck.failure} onCheck={row.actions.recheck ? recheck.check : undefined} returnFocus={() => titleButton.current} />
+    : quiet ? <p className="machine-state visually-hidden" role="status">{words}</p>
+    : <p className={`machine-state is-${session.state}${online || stateWord === null ? " visually-hidden" : ""}`} role={machine.state === "error" ? "alert" : "status"} title={noticed || machine.error === null ? undefined : machineErrorText(machine.error, t)}>
       <span className="machine-state-word">{stateWord}</span>
       {!noticed && machine.error && <span className="machine-state-detail">{sshWords ?? machineErrorText(machine.error, t)}</span>}
       {sshWords !== null && <code className="machine-state-raw">{machine.error}</code>}
