@@ -2741,10 +2741,9 @@ describe("the hosted shell's front page", () => {
     expect(went).toEqual([`/s/${keptRow.server_id}/`]);
   });
 
-  it("invalidates a Check again directory probe whose relay changed in flight", async () => {
+  it("re-probes the replacement relay when a Check again directory PC moves relays mid-flight", async () => {
     const { accountStore } = await registeredSignIn();
     const movedRow = accountRow({ label: "Relay Moved", relay: "wss://relay.ovis.sh", last_seen_at: new Date().toISOString() });
-    const otherRow = accountRow({ label: "Stable Row", relay: AP, last_seen_at: new Date().toISOString() });
     let holdMovedPcs: ReturnType<typeof Promise.withResolvers<Response>> | null = null;
     let movedPcsHeld = false;
     const movedProbes = new Map<string, ReturnType<typeof Promise.withResolvers<Awaited<ReturnType<NonNullable<RelayShellMount["checkPc"]>>>>>>();
@@ -2763,7 +2762,7 @@ describe("the hosted shell's front page", () => {
             const gate = holdMovedPcs; holdMovedPcs = null; movedPcsHeld = true;
             return gate.promise;
           }
-          return Response.json({ pcs: [movedRow, otherRow] });
+          return Response.json({ pcs: [movedRow] });
         }
         return Response.json({ error: { code: "not_found" } }, { status: 404 });
       },
@@ -2782,13 +2781,16 @@ describe("the hosted shell's front page", () => {
     await until(() => movedPcsHeld, "pending relay-move refresh started");
     movedInitial = false;
     last().onFindPc?.();
-    await until(() => movedProbes.has(`${movedRow.server_id}@wss://relay.ovis.sh`) && movedProbes.has(`${otherRow.server_id}@${AP}`), "both probes started on initial relays");
-    // Directory moves movedRow from global to Seoul before its global probe settles
-    movedGate.resolve(Response.json({ pcs: [{ ...movedRow, relay: AP }, otherRow] }));
+    await until(() => movedProbes.has(`${movedRow.server_id}@wss://relay.ovis.sh`), "initial global probe started");
+    // Directory moves the single reachable PC from global to Seoul before its global probe settles
+    movedGate.resolve(Response.json({ pcs: [{ ...movedRow, relay: AP }] }));
     await movedRefresh;
-    movedProbes.get(`${movedRow.server_id}@wss://relay.ovis.sh`)!.resolve({ kind: "answered", route: "relay", relay: "wss://relay.ovis.sh", rttMs: 10 });
-    movedProbes.get(`${otherRow.server_id}@${AP}`)!.resolve({ kind: "answered", route: "relay", relay: AP, rttMs: 12 });
-    await until(() => movedWent.length > 0, "navigated to non-stale candidate");
-    expect(movedWent).toEqual([`/s/${otherRow.server_id}/`]);
+    movedProbes.get(`${movedRow.server_id}@wss://relay.ovis.sh`)!.resolve({ kind: "offline", reason: "pc", at: Date.now() });
+    // Stale global offline result must be discarded and a replacement Seoul probe started automatically
+    await until(() => movedProbes.has(`${movedRow.server_id}@${AP}`), "replacement Seoul probe started");
+    expect(movedWent).toEqual([]);
+    movedProbes.get(`${movedRow.server_id}@${AP}`)!.resolve({ kind: "answered", route: "relay", relay: AP, rttMs: 11 });
+    await until(() => movedWent.length > 0, "navigated to moved PC after replacement Seoul probe answered");
+    expect(movedWent).toEqual([`/s/${movedRow.server_id}/`]);
   });
 });

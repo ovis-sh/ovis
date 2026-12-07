@@ -157,11 +157,12 @@ it("keeps the probe budget and in-flight coalescing across window signer changes
   expect(startCalls.every((result) => result.status === "rejected")).toBe(true);
   expect(opened).toHaveLength(ACCOUNT_PC_CHECKS_PER_WINDOW);
 
-  // 3. Expired cache entry ("outdated") must NOT be returned as fresh when budget is exhausted
+  // 3. Expired cache entry ("outdated") must NOT be returned as fresh when budget is exhausted,
+  // and deferred responses include retry_after_ms so clients schedule automatic recovery when capacity returns.
   const outdatedPc = makePc(99);
   const outdatedKey = `${outdatedPc.server_id}\n${outdatedPc.server_public_key}\n${outdatedPc.relay}`;
   (manager as unknown as { accountPcCheckCache: Map<string, { state: string; at: number }> }).accountPcCheckCache.set(outdatedKey, { state: "outdated", at: now - ACCOUNT_PC_CHECK_WINDOW_MS - 1_000 });
   const throttled = await manager.checkAccountPcs([outdatedPc]);
-  expect(throttled).toEqual([{ server_id: outdatedPc.server_id, state: "unreachable" }]);
+  expect(throttled).toEqual([{ server_id: outdatedPc.server_id, state: "unreachable", retry_after_ms: ACCOUNT_PC_CHECK_WINDOW_MS }]);
   expect(opened).toHaveLength(ACCOUNT_PC_CHECKS_PER_WINDOW);
 });

@@ -7,7 +7,8 @@ import { openPage, type Page } from "../page.fixture.ts";
 import { SettingsProvider } from "../settings.ts";
 import type { AccountPcs, AccountPcsSource } from "./useAccountPcs.ts";
 
-let nextState: "offline" | "unreachable" | "ready" = "offline";
+let nextState: "offline" | "unreachable" | "outdated" | "ready" = "offline";
+let customCheck: ((pcs: readonly { server_id: string }[]) => { server_id: string; state: "offline" | "unreachable" | "outdated" | "ready"; retry_after_ms?: number }[]) | null = null;
 const checked: string[] = [];
 let inFlight = 0;
 let maxInFlight = 0;
@@ -22,7 +23,7 @@ await mock.module("../api.ts", () => ({
     for (const pc of pcs) checked.push(pc.server_id);
     if (holdChecks) await new Promise<void>((resolve) => { held.push(resolve); });
     inFlight -= 1;
-    return { pcs: pcs.map((pc) => ({ server_id: pc.server_id, state: nextState })) };
+    return { pcs: customCheck ? customCheck(pcs) : pcs.map((pc) => ({ server_id: pc.server_id, state: nextState })) };
   },
 }));
 
@@ -48,6 +49,7 @@ beforeEach(() => {
   page = openPage();
   checked.length = 0;
   nextState = "offline";
+  customCheck = null;
   inFlight = 0;
   maxInFlight = 0;
   holdChecks = false;
@@ -269,5 +271,71 @@ it("rejects delayed or mismatched shared tab updates after a PC is removed and r
   });
   await flush();
   // Neither stale nor mismatched shared update may overwrite the fresh "ready" status
+  expect(latest?.stateOf(OTHER_ID)).toBe("ready");
+});
+
+it("automatically re-checks deferred PCs once server retry_after_ms elapses without leaving the page", async () => {
+  const pcs = Array.from({ length: 9 }, (_, index) => ({
+    server_id: (index + 1).toString(16).padStart(32, "0"),
+    server_public_key: "key",
+    relay: "wss://relay-ap.ovis.sh",
+    name: `Online ${index + 1}`,
+  }));
+  const ninthId = pcs[8]!.server_id;
+  let budgetCount = 0;
+  let windowStart = Date.now();
+  customCheck = (batch) => batch.map((pc) => {
+    const now = Date.now();
+    if (now - windowStart >= ACCOUNT_PC_RETRY_GAP_MS) {
+      budgetCount = 0;
+      windowStart = now;
+    }
+    if (budgetCount >= 8) {
+      return { server_id: pc.server_id, state: "unreachable", retry_after_ms: ACCOUNT_PC_RETRY_GAP_MS - (now - windowStart) };
+    }
+    budgetCount += 1;
+    return { server_id: pc.server_id, state: "ready" };
+  });
+  const source: AccountPcsSource = {
+    account: async () => "acct",
+    list: async () => ({ account: "acct", pcs }),
+    admit: async () => {},
+  };
+
+  await page.render(createElement(SettingsProvider, { children: createElement(Harness, { source, refresh: 0 }) }));
+  await flush();
+  // First 8 PCs are ready immediately; 9th was deferred without falsely marking it unreachable
+  for (const pc of pcs.slice(0, 8)) expect(latest?.stateOf(pc.server_id)).toBe("ready");
+  expect(latest?.stateOf(ninthId)).toBeUndefined();
+
+  // Staying on the same page (no refresh bump): once the server window elapses, the scheduled timer checks the 9th PC
+  act(() => {
+    jest.advanceTimersByTime(ACCOUNT_PC_RETRY_GAP_MS);
+  });
+  await flush();
+  expect(latest?.stateOf(ninthId)).toBe("ready");
+});
+
+it("re-checks outdated PCs after the cooldown so an upgraded PC recovers", async () => {
+  const pc = {
+    server_id: OTHER_ID,
+    server_public_key: "key",
+    relay: "wss://relay-ap.ovis.sh",
+    name: "Upgraded PC",
+  };
+  nextState = "outdated";
+  const source: AccountPcsSource = {
+    account: async () => "acct",
+    list: async () => ({ account: "acct", pcs: [pc] }),
+    admit: async () => {},
+  };
+  await page.render(createElement(SettingsProvider, { children: createElement(Harness, { source, refresh: 0 }) }));
+  await flush();
+  expect(latest?.stateOf(OTHER_ID)).toBe("outdated");
+
+  nextState = "ready";
+  jest.advanceTimersByTime(ACCOUNT_PC_RETRY_GAP_MS);
+  await page.render(createElement(SettingsProvider, { children: createElement(Harness, { source, refresh: 1 }) }));
+  await flush();
   expect(latest?.stateOf(OTHER_ID)).toBe("ready");
 });

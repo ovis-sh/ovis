@@ -165,7 +165,10 @@ type Round = {
   targets: Map<string, { readonly tuple: string; readonly minStartedAt: number; lastAcceptedStartedAt: number }>;
   invalid: Set<string>;
   failed: Set<string>;
+  deferred: Set<string>;
   retryAfter: Map<string, number>;
+  deferredTimer: ReturnType<typeof setTimeout> | undefined;
+  deferredAt: number;
   lastRetryAt: number;
   queue: AccountPcEntry[];
   running: number;
@@ -173,9 +176,18 @@ type Round = {
 };
 
 const emptyRound = (scope: string | null = null): Round => ({
-  asked: new Set(), targets: new Map(), invalid: new Set(), failed: new Set(), retryAfter: new Map(),
+  asked: new Set(), targets: new Map(), invalid: new Set(), failed: new Set(), deferred: new Set(),
+  retryAfter: new Map(), deferredTimer: undefined, deferredAt: Infinity,
   lastRetryAt: -Infinity, queue: [], running: 0, scope,
 });
+
+function clearDeferredTimer(round: Round): void {
+  if (round.deferredTimer !== undefined) {
+    clearTimeout(round.deferredTimer);
+    round.deferredTimer = undefined;
+    round.deferredAt = Infinity;
+  }
+}
 
 /** an Add under way: `waiting` once that PC took the request and waits for a member's approval on another device */
 export type Pairing = { server_id: string; waiting: boolean; abort: AbortController };
@@ -221,6 +233,7 @@ export function useAccountPcs({ machines, source, enabled = true, expect, refres
   account.current ??= source ?? signedInAccount();
   const [pcs, setPcs] = useState<readonly AccountPcRow[] | null>(null);
   const [changes, setChanges] = useState(0);
+  const [deferredTick, setDeferredTick] = useState(0);
   useEffect(() => {
     const changed = () => setChanges((count) => count + 1);
     window.addEventListener(ACCOUNT_PCS_CHANGED_EVENT, changed);
@@ -230,6 +243,8 @@ export function useAccountPcs({ machines, source, enabled = true, expect, refres
   const [pairing, setPairing] = useState<Pairing | null>(null);
   const [failure, setFailure] = useState<AccountPcFailure | null>(null);
   const own = machines.find((machine) => machine.kind === "local")?.server_id;
+  const ownRef = useRef(own);
+  ownRef.current = own;
   const added = (serverId: string): Machine | undefined => machines.find((machine) => machine.kind !== "local" && (machine.relay?.server_id ?? machine.server_id) === serverId);
   const listed = useRef<Round>(emptyRound());
   // closing the list cancels a comparison under way: that PC's server ends it, and nothing is kept
@@ -242,6 +257,40 @@ export function useAccountPcs({ machines, source, enabled = true, expect, refres
     asks.current.set(serverId, ask);
     return ask;
   };
+  const scheduleDeferred = (round: Round, runAt: number): void => {
+    if (listed.current !== round) return;
+    if (round.deferredTimer !== undefined && round.deferredAt <= runAt) return;
+    clearDeferredTimer(round);
+    const delay = Math.max(1, Math.min(ACCOUNT_PC_RETRY_GAP_MS, runAt - Date.now()));
+    round.deferredAt = Date.now() + delay;
+    round.deferredTimer = setTimeout(() => {
+      round.deferredTimer = undefined;
+      round.deferredAt = Infinity;
+      if (listed.current !== round) return;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      const now = Date.now();
+      const readyDeferred = [...round.deferred].filter((id) => (round.retryAfter.get(id) ?? -Infinity) <= now);
+      if (readyDeferred.length > 0) {
+        const due = claimSharedRetries(ownRef.current, now, readyDeferred);
+        if (due.length > 0) {
+          round.lastRetryAt = now;
+          for (const id of due) {
+            round.deferred.delete(id);
+            round.asked.delete(id);
+            round.failed.delete(id);
+            round.retryAfter.delete(id);
+          }
+          setDeferredTick((count) => count + 1);
+        }
+      }
+      let earliest = Infinity;
+      for (const id of round.deferred) {
+        const at = round.retryAfter.get(id) ?? now + ACCOUNT_PC_RETRY_GAP_MS;
+        earliest = Math.min(earliest, at > now ? at : now + ACCOUNT_PC_RETRY_GAP_MS);
+      }
+      if (Number.isFinite(earliest)) scheduleDeferred(round, earliest);
+    }, delay);
+  };
   useEffect(() => {
     const applyShared = (raw: unknown): void => {
       if (!isValidSharedUpdate(raw)) return;
@@ -253,8 +302,10 @@ export function useAccountPcs({ machines, source, enabled = true, expect, refres
       // Reject delayed shared results started at or before this tab listed/re-added the target or accepted a newer check.
       if (update.startedAt <= target.minStartedAt || update.startedAt <= target.lastAcceptedStartedAt) return;
       target.lastAcceptedStartedAt = update.startedAt;
-      if (update.state === "offline" || update.state === "unreachable") {
-        // Re-insert at the end so failed PCs rotate evenly across tabs.
+      round.deferred.delete(update.server_id);
+      if (round.deferred.size === 0) clearDeferredTimer(round);
+      if (update.state !== "ready") {
+        // Re-insert at the end so non-ready PCs (offline, unreachable, outdated) rotate evenly across tabs.
         round.failed.delete(update.server_id);
         round.failed.add(update.server_id);
         round.retryAfter.set(update.server_id, update.at + ACCOUNT_PC_RETRY_GAP_MS);
@@ -284,6 +335,7 @@ export function useAccountPcs({ machines, source, enabled = true, expect, refres
       setPairing(null);
       setPcs(null);
       asks.current.clear();
+      clearDeferredTimer(listed.current);
       listed.current = emptyRound();
       return;
     }
@@ -300,6 +352,7 @@ export function useAccountPcs({ machines, source, enabled = true, expect, refres
       const visible = read.pcs.filter((pc) => pc.server_id !== own);
       if (listed.current.scope !== scope) {
         asks.current.clear();
+        clearDeferredTimer(listed.current);
         const fresh = emptyRound(scope);
         for (const pc of visible) fresh.targets.set(pc.server_id, { tuple: targetTuple(pc), minStartedAt: now, lastAcceptedStartedAt: -Infinity });
         listed.current = fresh;
@@ -314,6 +367,7 @@ export function useAccountPcs({ machines, source, enabled = true, expect, refres
         for (const id of [...round.asked]) if (!present.has(id)) round.asked.delete(id);
         for (const id of [...round.targets.keys()]) if (!present.has(id)) round.targets.delete(id);
         for (const id of [...round.invalid]) if (!present.has(id)) round.invalid.delete(id);
+        for (const id of [...round.deferred]) if (!present.has(id)) round.deferred.delete(id);
         for (const id of [...round.failed]) if (!present.has(id)) { round.failed.delete(id); round.retryAfter.delete(id); }
         for (const id of [...asks.current.keys()]) if (!present.has(id)) asks.current.delete(id);
         for (const pc of visible) {
@@ -324,6 +378,7 @@ export function useAccountPcs({ machines, source, enabled = true, expect, refres
               round.queue = round.queue.filter((entry) => entry.server_id !== pc.server_id);
               round.asked.delete(pc.server_id);
               round.invalid.delete(pc.server_id);
+              round.deferred.delete(pc.server_id);
               round.failed.delete(pc.server_id);
               round.retryAfter.delete(pc.server_id);
               asks.current.delete(pc.server_id);
@@ -332,6 +387,7 @@ export function useAccountPcs({ machines, source, enabled = true, expect, refres
             round.targets.set(pc.server_id, { tuple, minStartedAt: now, lastAcceptedStartedAt: -Infinity });
           }
         }
+        if (round.deferred.size === 0) clearDeferredTimer(round);
         setStates((current) => {
           let pruned = false;
           for (const id of current.keys()) if (!present.has(id) || resetIds.has(id)) { pruned = true; break; }
@@ -340,13 +396,17 @@ export function useAccountPcs({ machines, source, enabled = true, expect, refres
           for (const id of next.keys()) if (!present.has(id) || resetIds.has(id)) next.delete(id);
           return next;
         });
-        // Bounded focus retry: share the minute budget across tabs viewing the same PC and rotate due offline/unreachable PCs.
+        // Bounded focus retry: prioritize never-probed deferred PCs before already-probed non-ready PCs, sharing the minute budget across tabs.
         if (now - round.lastRetryAt >= ACCOUNT_PC_RETRY_GAP_MS) {
-          const candidates = [...round.failed].filter((id) => (round.retryAfter.get(id) ?? -Infinity) <= now);
+          const candidates = [
+            ...[...round.deferred].filter((id) => (round.retryAfter.get(id) ?? -Infinity) <= now),
+            ...[...round.failed].filter((id) => !round.deferred.has(id) && (round.retryAfter.get(id) ?? -Infinity) <= now),
+          ];
           const due = claimSharedRetries(own, now, candidates);
           if (due.length > 0) {
             round.lastRetryAt = now;
             for (const id of due) {
+              round.deferred.delete(id);
               round.asked.delete(id);
               round.failed.delete(id);
               round.retryAfter.delete(id);
@@ -375,8 +435,20 @@ export function useAccountPcs({ machines, source, enabled = true, expect, refres
         const target = round.targets.get(pc.server_id);
         if (target === undefined || target.tuple !== tuple || startedAt < target.lastAcceptedStartedAt) return;
         const at = Date.now();
+        if (typeof checked.retry_after_ms === "number" && Number.isFinite(checked.retry_after_ms) && checked.retry_after_ms > 0) {
+          // Server deferred this check because its per-minute relay budget is full: schedule automatic retry once
+          // a slot reopens instead of falsely stranding an online PC on unreachable.
+          const retryAt = at + Math.min(ACCOUNT_PC_RETRY_GAP_MS, Math.max(1, checked.retry_after_ms));
+          round.deferred.add(pc.server_id);
+          round.failed.delete(pc.server_id);
+          round.failed.add(pc.server_id);
+          round.retryAfter.set(pc.server_id, retryAt);
+          scheduleDeferred(round, retryAt);
+          return;
+        }
+        round.deferred.delete(pc.server_id);
         target.lastAcceptedStartedAt = startedAt;
-        if (checked.state === "offline" || checked.state === "unreachable") {
+        if (checked.state !== "ready") {
           round.failed.delete(pc.server_id);
           round.failed.add(pc.server_id);
           round.retryAfter.set(pc.server_id, at + ACCOUNT_PC_RETRY_GAP_MS);
@@ -401,6 +473,7 @@ export function useAccountPcs({ machines, source, enabled = true, expect, refres
         // a window this PC will not answer (owner_only, read_only) gets no list rather than rows that say Checking… for good
         if (error instanceof ApiError && (error.code === "owner_only" || error.code === "read_only")) {
           asks.current.clear();
+          clearDeferredTimer(listed.current);
           listed.current = emptyRound();
           setPcs(null);
           return;
@@ -408,6 +481,7 @@ export function useAccountPcs({ machines, source, enabled = true, expect, refres
         // anything else kept that PC's answer away (nothing says it is off): its row says so, and the others stay. It is
         // asked again on a later cooled-down refresh, never because the roster changed
         const at = Date.now();
+        round.deferred.delete(pc.server_id);
         target.lastAcceptedStartedAt = startedAt;
         round.failed.delete(pc.server_id);
         round.failed.add(pc.server_id);
@@ -430,8 +504,8 @@ export function useAccountPcs({ machines, source, enabled = true, expect, refres
     const round = listed.current;
     // A signed PC still finishing its first Add cannot pair yet, even if its relay is reachable.
     for (const pc of pcs) if (added(pc.server_id) === undefined && !round.asked.has(pc.server_id)) check(pc, round);
-  }, [pcs, machines]);
-  useEffect(() => () => { listed.current = emptyRound(); }, []);
+  }, [pcs, machines, deferredTick]);
+  useEffect(() => () => { clearDeferredTimer(listed.current); listed.current = emptyRound(); }, []);
   useEffect(() => () => running.current?.abort(), []);
   /** this page is still signed in to the account the list was read for */
   const stillOurs = async (): Promise<boolean> => expect === undefined || await account.current!.account() === expect;
@@ -462,7 +536,13 @@ export function useAccountPcs({ machines, source, enabled = true, expect, refres
       // another window's sidebar is adding that PC now: nothing failed here, and the
       // roster shows it added once that one ends
       if (error instanceof ApiError && error.code === "account_pc_busy") return;
-      if (error instanceof ApiError && error.code === "account_pc_outdated") setStates((current) => new Map(current).set(pc.server_id, "outdated"));
+      if (error instanceof ApiError && error.code === "account_pc_outdated") {
+        const round = listed.current;
+        round.failed.delete(pc.server_id);
+        round.failed.add(pc.server_id);
+        round.retryAfter.set(pc.server_id, Date.now() + ACCOUNT_PC_RETRY_GAP_MS);
+        setStates((current) => new Map(current).set(pc.server_id, "outdated"));
+      }
       // the page's sign-in went (or is another account's) on the way: the row asks to sign in again, and is tried once it is
       if (error instanceof SignedOutError) { setFailure({ server_id: pc.server_id, message: t("Sign in again"), signIn: true }); return; }
       setFailure({ server_id: pc.server_id, message: failureWords(error, t), ...(error instanceof ApiError && error.code !== null ? { code: error.code } : {}) });

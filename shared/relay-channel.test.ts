@@ -94,4 +94,32 @@ it("includes eligible extraRelays only when stored.relays is absent and the save
   );
   expect(tried).toEqual([GLOBAL_RELAY, SEOUL_RELAY]);
   expect(opened.relay).toBe(SEOUL_RELAY);
+
+  // 5. Storage timeout before onRelay must NEVER allow extraRelays to override authenticated stored.relays
+  let getCalls = 0;
+  const flakyStore: RelayDeviceStore = {
+    async get(id) {
+      getCalls += 1;
+      if (getCalls === 1) throw new DOMException("Timed out", "TimeoutError");
+      return id === server_id ? baseDevice(GLOBAL_RELAY, [GLOBAL_RELAY]) : undefined;
+    },
+    async list() { return [baseDevice(GLOBAL_RELAY, [GLOBAL_RELAY])]; },
+    async remove() {},
+    async update(_id, change) { return change(baseDevice(GLOBAL_RELAY, [GLOBAL_RELAY])); },
+  };
+  const timeoutUrls: string[] = [];
+  await openRelayChannelWithFallback(
+    { v: 1, server_id, server_public_key, relay: GLOBAL_RELAY },
+    { store: flakyStore, label: "Phone", extraRelays: [SEOUL_RELAY], socket: fakeSocket(timeoutUrls) },
+    openRelayChannel,
+  ).catch(() => {});
+  expect(timeoutUrls.some((url) => url.startsWith(SEOUL_RELAY))).toBe(false);
+
+  // 6. Direct non-racing fallback carrier (race: false) also respects authenticated stored.relays
+  const nonRaceUrls: string[] = [];
+  await openRelayChannel({ v: 1, server_id, server_public_key, relay: GLOBAL_RELAY }, {
+    store: makeStore(baseDevice(GLOBAL_RELAY, [GLOBAL_RELAY])), label: "Phone", race: false, carrier: SEOUL_RELAY,
+    socket: fakeSocket(nonRaceUrls),
+  }).catch(() => {});
+  expect(nonRaceUrls.every((url) => url.startsWith(GLOBAL_RELAY))).toBe(true);
 });

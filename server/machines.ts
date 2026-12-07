@@ -2948,14 +2948,14 @@ export class MachineManager {
     }
   }
 
-  private checkAccountPc(offer: RelayOffer): Promise<VouchedSupport> {
+  private checkAccountPc(offer: RelayOffer): Promise<{ readonly state: VouchedSupport; readonly retry_after_ms?: number }> {
     const key = `${offer.server_id}\n${offer.server_public_key}\n${offer.relay}`;
     const running = this.accountPcChecksInFlight.get(key);
-    if (running !== undefined) return running;
+    if (running !== undefined) return running.then((state) => ({ state }));
     const now = this.now();
     const cached = this.accountPcCheckCache.get(key);
     if (cached !== undefined) {
-      if (now - cached.at < ACCOUNT_PC_CHECK_WINDOW_MS) return Promise.resolve(cached.state);
+      if (now - cached.at < ACCOUNT_PC_CHECK_WINDOW_MS) return Promise.resolve({ state: cached.state });
       // Expired: drop it so a throttled check never turns a stale state (e.g. outdated) into a fresh final answer.
       this.accountPcCheckCache.delete(key);
     }
@@ -2963,7 +2963,9 @@ export class MachineManager {
       this.accountPcCheckStarts.shift();
     }
     if (this.accountPcCheckStarts.length >= ACCOUNT_PC_CHECKS_PER_WINDOW) {
-      return Promise.resolve("unreachable");
+      const oldest = this.accountPcCheckStarts[0]!;
+      const retry_after_ms = Math.max(1, ACCOUNT_PC_CHECK_WINDOW_MS - (now - oldest));
+      return Promise.resolve({ state: "unreachable", retry_after_ms });
     }
     this.accountPcCheckStarts.push(now);
     const pending = vouchedSupport(offer, this.relaySocket ? { socket: this.relaySocket } : {}).then((state) => {
@@ -2973,15 +2975,18 @@ export class MachineManager {
       if (this.accountPcChecksInFlight.get(key) === pending) this.accountPcChecksInFlight.delete(key);
     });
     this.accountPcChecksInFlight.set(key, pending);
-    return pending;
+    return pending.then((state) => ({ state }));
   }
 
-  async checkAccountPcs(pcs: unknown): Promise<{ server_id: string; state: VouchedSupport }[]> {
+  async checkAccountPcs(pcs: unknown): Promise<{ server_id: string; state: VouchedSupport; retry_after_ms?: number }[]> {
     if (this.stopped) throw new Error("Server stopping");
     if (!Array.isArray(pcs) || pcs.length > 32) throw new AccountPcError("invalid", "Expected the account's PCs");
     const offers = pcs.map((pc) => this.accountPcOffer(pc).offer);
     // as long as a device waits for a PC (PC_ANSWER_MS): a busy PC answers late, and a PC that does not answer is not known to be off
-    return Promise.all(offers.map(async (offer) => ({ server_id: offer.server_id, state: await this.checkAccountPc(offer) })));
+    return Promise.all(offers.map(async (offer) => {
+      const result = await this.checkAccountPc(offer);
+      return { server_id: offer.server_id, state: result.state, ...(result.retry_after_ms === undefined ? {} : { retry_after_ms: result.retry_after_ms }) };
+    }));
   }
 
   /**
@@ -2994,7 +2999,7 @@ export class MachineManager {
     const { offer, name } = this.accountPcOffer(pc);
     if (offer.server_id === this.serverId?.()) throw new AccountPcError("self", "That is this PC.");
     if (this.relayServerIds().has(offer.server_id)) throw new AccountPcError("added", "That PC is already added.");
-    const support = await this.checkAccountPc(offer);
+    const { state: support } = await this.checkAccountPc(offer);
     if (support === "outdated") throw new AccountPcError("outdated", "Update Ovis on that PC first.");
     if (support === "offline") throw new AccountPcError("offline", "That PC is not on the relay now.");
     if (support === "unreachable") throw new AccountPcError("offline", "That PC could not be reached just now. Try again.");

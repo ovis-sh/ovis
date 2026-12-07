@@ -559,14 +559,14 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
       // an account PC this device may open by itself (accountOpenablePcs) goes as a saved one does, on its own page
       const opensOwner = account.signedInAs?.account ?? null;
       const opens = opensOwner === null ? [] : lastFirst(accountTargets(devices, launchResumed ? launchTried() : []), lastPc()).slice(0, LAUNCH_PCS)
-        .map((target): LaunchTarget => ({ server_id: target.server_id, target, source: "directory", owner: opensOwner }));
+        .map((target): LaunchTarget => ({ server_id: target.server_id, target, source: "directory", owner: opensOwner, openable: true }));
       if (opens.length > 0) {
         const loaded = entries, asking: RelayShellState = { kind: "connecting", name: opens[0]?.target.name ?? null };
         show(asking);
         const found = await reachable(opens);
         if (entries !== loaded || shown !== asking) return;
         const chosen = found === null ? undefined : opens.find((item) => item.server_id === found);
-        if (chosen !== undefined && directoryTargetLive(chosen) && !launchStays()) { leaveFor(chosen.server_id); return; }
+        if (chosen !== undefined && directoryRowEligible(chosen) && !launchStays()) { leaveFor(chosen.server_id); return; }
         if (found === null && account.signedInAs?.account === opensOwner) noneOnline = true;
       }
       // a PC this launch's own check just found off is no join card's either, whatever the account's last read of it says
@@ -592,7 +592,10 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
         // an address taken meanwhile (a fragment, Back) wins over the launch, as for the probes above: no join, the front page
         const picked = on === null ? undefined : joinTargets.find((item) => item.server_id === on);
         moved = launchStays() || account.signedInAs?.account !== joinOwner;
-        if (!moved && picked !== undefined && directoryTargetLive(picked)) pc = order.find((row) => row.server_id === picked.server_id) ?? null;
+        if (!moved && picked !== undefined && directoryRowEligible(picked)) {
+          const freshPcs = account.state?.kind === "signed-in" ? account.state.pcs ?? [] : [];
+          pc = freshPcs.find((row) => row.server_id === picked.server_id && !row.paired && row.join !== undefined) ?? null;
+        }
       }
       // a PC new in the account that this device may sign in to by the account's key gets its sheet and is asked nothing:
       // the person's one press opens it that way (pressedAccountOpen), where a join asked by itself would wait, on a PC no
@@ -625,13 +628,26 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
   };
   type LaunchTarget =
     | { readonly server_id: string; readonly target: ProbeTarget; readonly source: "saved" }
-    | { readonly server_id: string; readonly target: ProbeTarget; readonly source: "directory"; readonly owner: string };
-  /** Whether a launch/failover candidate is still owned by the signed-in account with the same key and relay in its directory. */
+    | { readonly server_id: string; readonly target: ProbeTarget; readonly source: "directory"; readonly owner: string; readonly openable?: true };
+  /** Current eligible directory probe target for `item` under `item.owner`, if still listed with a verified route. */
+  const currentDirectoryTarget = (item: Extract<LaunchTarget, { source: "directory" }>): ProbeTarget | undefined => {
+    const view = account.state;
+    if (account.signedInAs?.account !== item.owner || view?.kind !== "signed-in") return undefined;
+    const row = view.pcs?.find((pc) => pc.server_id === item.server_id && !pc.paired && pc.join !== undefined);
+    if (row?.join === undefined) return undefined;
+    if (item.openable && (row.accountOpen !== true || row.last_seen_at === null || isNewAccountPc(row, Date.now()))) return undefined;
+    const candidate: ProbeTarget = { server_id: row.server_id, server_public_key: row.join.server_public_key, relay: row.join.relay, name: row.name };
+    return account.directory.some((pc) => matchesDirectoryTarget(pc, candidate)) ? candidate : undefined;
+  };
+  /** Whether a launch/failover candidate is still owned by the signed-in account with the exact key and relay of `item.target`. */
   const directoryTargetLive = (item: LaunchTarget): boolean =>
     item.source !== "directory"
     || (account.signedInAs?.account === item.owner
       && account.state?.kind === "signed-in"
       && account.directory.some((pc) => matchesDirectoryTarget(pc, item.target)));
+  /** Whether a launch/failover candidate is still eligible under `item.owner` (allowing a mid-flight directory relay move). */
+  const directoryRowEligible = (item: LaunchTarget): boolean =>
+    item.source !== "directory" || currentDirectoryTarget(item) !== undefined;
   /**
    * The first of `order` that its check does not find off, in that order: only a relay that had nobody for a PC (offline,
    * `pc`) passes it over. One that answers, a check the relay turned away or could not finish, and one still running once
@@ -647,7 +663,7 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     for (const [index, off] of checks.entries()) {
       if (!await Promise.race([off, late])) {
         const item = order[index];
-        if (item === undefined || !directoryTargetLive(item)) continue;
+        if (item === undefined || !directoryRowEligible(item)) continue;
         found = item.server_id;
         break;
       }
@@ -662,10 +678,10 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
   const checksOf = (order: readonly LaunchTarget[], so: (now: PcFinding) => boolean, onDropped: boolean): Promise<boolean>[] => order.map((item) => {
     const before = sweep.status.get(item.server_id), prior = before?.kind === "checking" ? before.previous : before;
     const extra = item.source === "directory"
-      ? { owner: item.owner, stillListed: () => directoryTargetLive(item) }
+      ? { owner: item.owner, stillListed: () => directoryTargetLive(item), replacement: () => currentDirectoryTarget(item) }
       : undefined;
     return sweep.checkOne(item.server_id, "back", item.target, extra).then(() => {
-      if (!directoryTargetLive(item)) return onDropped;
+      if (!directoryRowEligible(item)) return onDropped;
       const now = sweep.status.get(item.server_id);
       return now !== undefined && now.kind !== "checking" && now !== prior && so(now);
     });
@@ -675,7 +691,7 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     for (const [index, on] of checksOf(order, (now) => now.kind === "answered", false).entries()) {
       if (await on) {
         const item = order[index];
-        if (item === undefined || !directoryTargetLive(item)) continue;
+        if (item === undefined || !directoryRowEligible(item)) continue;
         return item.server_id;
       }
     }
@@ -695,7 +711,7 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     const owner = account.signedInAs?.account ?? null;
     return lastFirst([
       ...openablePcs(devices).map((device): LaunchTarget => ({ server_id: device.server_id, target: device, source: "saved" })),
-      ...(owner === null ? [] : accountTargets(devices, []).map((target): LaunchTarget => ({ server_id: target.server_id, target, source: "directory", owner }))),
+      ...(owner === null ? [] : accountTargets(devices, []).map((target): LaunchTarget => ({ server_id: target.server_id, target, source: "directory", owner, openable: true }))),
     ], lastPc());
   };
   // a PC of the account with no saved pairing opens on its own page through the account key (the page's load, below)
@@ -722,7 +738,7 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     // a Cancel meanwhile owns the page
     if (entries !== loaded || shown !== asking) return;
     const chosen = pc === null ? undefined : order.find((item) => item.server_id === pc);
-    if (chosen !== undefined && directoryTargetLive(chosen) && !moved) { syncRelayHints(devices); leaveFor(chosen.server_id); return; }
+    if (chosen !== undefined && directoryRowEligible(chosen) && !moved) { syncRelayHints(devices); leaveFor(chosen.server_id); return; }
     await showFront();
   };
   /**

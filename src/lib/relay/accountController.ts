@@ -40,6 +40,8 @@ const LINK_SENDS = 5;
 export const LINK_RETRY_MAX_MS = 15_000;
 /** Bounded registration retries on later directory refreshes when fresh in-place sign-in hit a transient key-storage failure. */
 const FRESH_REGISTRATION_MAX_RETRIES = 3;
+/** How long freshSignIn waits at most for optional device-key registration before letting authorized PC removal proceed. */
+export const FRESH_KEY_WAIT_MS = 2_000;
 /**
  * `consent`: whose account the pairing was confirmed for. `signal`: the pairing in front of the person was cancelled.
  * From then on the enrollment sends nothing more to the PC or the account service and writes nothing: every step
@@ -495,24 +497,30 @@ export function createAccountController(mount: RelayShellMount, view: {
   const freshSignIn = accountService !== null && signsInInPlace()
     ? (from: AccountSession, _blocked: (link: string) => void, purpose?: SignInPurpose): Promise<AccountSession | null> => signInAgainInPlace(from, accountService, () => true, new SignedOutError(), purpose)
       .then(async (again) => {
-        let trackPending = false;
-        const registered = await registerSignIn(again).catch((error: unknown) => {
-          trackPending = true;
-          console.warn("Ovis: the sign-in key could not be registered after signing in again", error instanceof Error ? error.name : error);
-          return null;
-        });
-        if (registered !== null) {
-          if (pendingFreshRegistration !== null && sameSignIn(pendingFreshRegistration.session, again)) pendingFreshRegistration = null;
-        } else if (again.sign_in_id !== undefined) {
-          // Also cap subsequent retries when an initial transient service error left an unregistered pending key in store.
-          if (!trackPending) {
-            const kept = await accountStore.get("signin_key").catch(() => { trackPending = true; return undefined; });
-            if (kept !== undefined && kept.account === again.account && kept.sign_in_id === again.sign_in_id && kept.no === null) {
-              trackPending = true;
-            }
+        // Assign retry ownership BEFORE awaiting registration so an overlapping older attempt settling late can never
+        // overwrite a newer sign-in's retry, and an unfinished registration carries over cleanly after FRESH_KEY_WAIT_MS.
+        const retry = again.sign_in_id !== undefined ? { session: again, attempts: 0 } : null;
+        if (retry !== null) pendingFreshRegistration = retry;
+        const reg = registerSignIn(again).then(async (registered) => {
+          if (retry === null || pendingFreshRegistration !== retry) return;
+          if (registered !== null) {
+            pendingFreshRegistration = null;
+            return;
           }
-          if (trackPending) pendingFreshRegistration = { session: again, attempts: 0 };
-        }
+          // Only clear retry ownership if registration returned null without leaving a pending key (e.g. G5 server
+          // without device keys or SignedOutError). Preserve it when a pending key (no: null) remains or storage fails.
+          let keepRetry = false;
+          const kept = await accountStore.get("signin_key").catch(() => { keepRetry = true; return undefined; });
+          if (pendingFreshRegistration !== retry) return;
+          if (!keepRetry && !(kept !== undefined && kept.account === again.account && kept.sign_in_id === again.sign_in_id && kept.no === null)) {
+            pendingFreshRegistration = null;
+          }
+        }, (error: unknown) => {
+          console.warn("Ovis: the sign-in key could not be registered after signing in again", error instanceof Error ? error.name : error);
+        });
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([reg, new Promise<void>((resolve) => { timer = setTimeout(resolve, FRESH_KEY_WAIT_MS); })]);
+        clearTimeout(timer);
         return again;
       })
       .catch((error: unknown) => error instanceof SignedOutError || error instanceof AnotherAccountError ? null : Promise.reject(error))

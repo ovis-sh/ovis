@@ -1,11 +1,12 @@
 import { createShellTestPage } from "./shell.test.tsx";
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, jest } from "bun:test";
 import type { ReactElement } from "react";
 
 import { FakeAccountService } from "../../../shared/account-service-fake.ts";
 import { RelayShell, type RelayShellProps } from "../../components/RelayShell.tsx";
 import { memoryAccountStore } from "../account/store.ts";
 import type { ShellDeviceStore } from "./device.ts";
+import { FRESH_KEY_WAIT_MS } from "./accountController.ts";
 import { mountRelayShell, type RelayShellMount } from "./shell.tsx";
 import { shellAccountActions } from "../account/hostedSignIn.ts";
 
@@ -562,6 +563,87 @@ describe("deleting the account from the hosted shell", () => {
       for (let round = 0; round < 6; round += 1) await last().onRefreshAccount?.();
       expect(devicePosts).toBe(3);
       expect(new Set(postedKeys).size).toBe(1);
+    });
+
+    it("bounds initial key registration wait during freshSignIn and prevents an older registration failure from erasing a newer sign-in's retry", async () => {
+      let now = Date.now();
+      Object.defineProperty(globalThis, "Capacitor", { configurable: true, value: { isNativePlatform: () => true, getPlatform: () => "ios", PluginHeaders: [{ name: "OvisAuth" }], nativePromise: async () => ({ idToken: "apple-id-token" }) } });
+      const fake = new FakeAccountService(() => now);
+      const accountStore = memoryAccountStore();
+      await accountStore.set("session", { service: SERVICE, account: ACCOUNT, provider: "apple", access_token: fake.issueToken(ACCOUNT), refresh_token: "refresh-base", expires_at: now + 3_600_000 });
+      let holdChallenge: ReturnType<typeof Promise.withResolvers<Response>> | null = null;
+      let challengeHeld = false;
+      await mountRelayShell({
+        container: {} as HTMLElement, entryUrl: "https://app.ovis.sh/", shellVersion: "0.0.0-test", label: "Test phone",
+        renderApp: () => { throw new Error("the app is not expected here"); },
+        createRoot: () => ({ render(element: ReactElement) { rendered.push(element); }, unmount() {} }),
+        open: () => Promise.reject(new Error("no connection is expected here")),
+        checkPc: async () => ({ kind: "offline", reason: "relay" }),
+        reload: async () => {},
+        accountService: SERVICE, accountProviders: ["github", "apple"], accountStore, store: noDevices,
+        accountFetch: async (input, init) => {
+          const req = new Request(input, init);
+          const path = new URL(req.url).pathname;
+          if (path === "/v1/devices/challenge" && req.method === "POST") {
+            if (holdChallenge !== null) {
+              const gate = holdChallenge; holdChallenge = null; challengeHeld = true;
+              return gate.promise;
+            }
+            return Response.json({ challenge_id: "12".repeat(16), challenge: "register-this-sign-in" });
+          }
+          if (path === "/v1/devices" && req.method === "POST") {
+            const { key } = JSON.parse(String(init?.body)) as { key: string };
+            return Response.json({ no: 7, key });
+          }
+          return fake.fetch(input, init);
+        },
+      });
+      await until(() => accountView()?.kind === "signed-in", "initial signed-in front page");
+      const base = (await accountStore.get("session"))!;
+
+      // 1. Stalled device-key challenge must NOT stall freshSignIn past FRESH_KEY_WAIT_MS
+      const stalledGate = Promise.withResolvers<Response>();
+      holdChallenge = stalledGate;
+      now += 11 * 60_000;
+      globalThis.fetch = Object.assign(async () => Response.json({ access_token: fake.issueToken(ACCOUNT), refresh_token: "refresh-slow-1", expires_in: 3600, account: ACCOUNT, provider: "apple" }), { preconnect: savedFetch.preconnect });
+      jest.useFakeTimers();
+      let firstFresh: typeof base | null = null;
+      try {
+        const runningFirst = shellAccountActions()!.freshSignIn!(base, () => {});
+        for (let turn = 0; turn < 200 && !challengeHeld; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(challengeHeld).toBe(true);
+        jest.advanceTimersByTime(FRESH_KEY_WAIT_MS);
+        firstFresh = await runningFirst;
+      } finally {
+        jest.useRealTimers();
+      }
+      expect(firstFresh?.refresh_token).toBe("refresh-slow-1");
+
+      // 2. Second freshSignIn installs a newer session with a one-time key-write error while the first's challenge is STILL pending
+      now += 11 * 60_000;
+      const origUpdateMany = accountStore.updateMany.bind(accountStore);
+      let failNewKeyWrite = 1;
+      accountStore.updateMany = async (names, change) => {
+        if (names.some((name) => name === "signin_key") && failNewKeyWrite > 0) {
+          failNewKeyWrite -= 1;
+          throw new DOMException("Quota exceeded", "QuotaExceededError");
+        }
+        return origUpdateMany(names, change);
+      };
+      globalThis.fetch = Object.assign(async () => Response.json({ access_token: fake.issueToken(ACCOUNT), refresh_token: "refresh-newer-2", expires_in: 3600, account: ACCOUNT, provider: "apple" }), { preconnect: savedFetch.preconnect });
+      const secondFresh = await shellAccountActions()!.freshSignIn!(firstFresh!, () => {});
+      expect(secondFresh?.refresh_token).toBe("refresh-newer-2");
+
+      // Now fail the FIRST attempt's late challenge: it must NOT erase the SECOND session's pending retry!
+      stalledGate.reject(new TypeError("late network failure"));
+      await Promise.resolve();
+      await Promise.resolve();
+
+      // Storage has recovered; the next directory refresh must register the SECOND session's sign-in key
+      await last().onRefreshAccount?.();
+      const recovered = await accountStore.get("signin_key");
+      expect(recovered?.sign_in_id).toBe(secondFresh!.sign_in_id);
+      expect(recovered?.no).toBe(7);
     });
   });
 

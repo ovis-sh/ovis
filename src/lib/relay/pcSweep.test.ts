@@ -687,3 +687,26 @@ it("discards a stale directory relay probe when the row's relay changes in fligh
   expect(sweep.status.get(server_id)).toEqual({ kind: "answered", route: "relay", relay: "wss://relay-ap.ovis.sh", rttMs: 11 });
   sweep.stop();
 });
+
+it("never restores a completed answer from an older directory relay when the replacement relay probe is refused", async () => {
+  const { store } = await savedPcs(0);
+  const pair = generateKeyPair();
+  const server_id = deriveServerId(pair.publicKey);
+  const server_public_key = exportPublicKey(pair.publicKey);
+  const globalTarget: ProbeTarget = { server_id, server_public_key, relay: "wss://relay.ovis.sh", name: "Moved Box" };
+  const seoulTarget: ProbeTarget = { server_id, server_public_key, relay: "wss://relay-ap.ovis.sh", name: "Moved Box" };
+  let extras: ProbeTarget[] = [globalTarget];
+  const probe = async (target: ProbeTarget): Promise<Found> =>
+    target.relay === "wss://relay.ovis.sh"
+      ? { kind: "answered", route: "relay", relay: target.relay, rttMs: 10 }
+      : { kind: "offline", reason: "refused", at: Date.now() };
+  const sweep = createPcSweep(store, { active: () => true, redraw() {} }, { probe, extraTargets: () => extras, extraOwner: () => "acct-a" });
+  await sweep.check();
+  expect(sweep.status.get(server_id)?.kind).toBe("answered");
+
+  // Directory moves the PC from global to Seoul; Seoul refuses the probe: global's old answer must NOT survive
+  extras = [seoulTarget];
+  await sweep.checkOne(server_id);
+  expect(sweep.status.has(server_id)).toBe(false);
+  sweep.stop();
+});

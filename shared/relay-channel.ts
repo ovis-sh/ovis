@@ -271,9 +271,10 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
   options.signal?.throwIfAborted();
   const socketFor = options.socket ?? ((address: string) => new WebSocket(address));
   const first = options.carrier ?? offer.relay;
-  const candidates = direct === undefined && options.race === true
-    ? relayCandidates([first, offer.relay, ...(options.extraRelays ?? [])], stored.relays)
+  const allowed = direct === undefined
+    ? relayCandidates([first, offer.relay, ...(options.race === true ? (options.extraRelays ?? []) : [])], stored.relays)
     : [first];
+  const candidates = direct === undefined && options.race === true ? allowed : [allowed[0] ?? first];
   let raced: RacedRelay | undefined;
   if (candidates.length > 1) {
     try { raced = await raceRelays(offer.server_id, candidates, socketFor, ASSIGNMENT_MS, options.signal, options.raceHeadStartMs, options.channel); }
@@ -838,8 +839,7 @@ export async function openRelayChannelWithFallback<O extends Pick<RelayChannelOp
     return told?.relay ? { channel, relay: told.relay, candidates: told.candidates } : { channel, relay: first, candidates: [first] };
   } catch (error) {
     if (!(error instanceof RelayUnreachableError || error instanceof RelayPcOfflineError) || !mayFallBack()) throw error;
-    const fallback = relayFallback(offer.relay)
-      ?? (options.extraRelays ? relayCandidates([first, offer.relay, ...options.extraRelays], undefined).find((relay) => relay !== first) ?? null : null);
+    const fallback = relayFallback(offer.relay);
     const tried = told;
     const next = tried === undefined ? fallback && (first === fallback ? offer.relay : fallback)
       : tried.relay === null ? null : tried.candidates.find((relay) => relay !== tried.relay);
