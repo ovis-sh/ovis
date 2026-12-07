@@ -480,11 +480,16 @@ describe("writeUpdateChannel", () => {
 });
 
 describe("channelSwitch", () => {
-  const on = (plan: ReturnType<typeof updatePlan>, options: Partial<Parameters<typeof channelSwitch>[1]> = {}) => channelSwitch(plan, { platform: "linux", staging: false, env: {}, ...options });
+  const on = (plan: ReturnType<typeof updatePlan>, options: Partial<Parameters<typeof channelSwitch>[1]> = {}) => channelSwitch(plan, { version: "0.5.11-beta.3", platform: "linux", staging: false, env: {}, ...options });
 
-  it("shows the channel the app follows", () => {
+  it("shows the channel a beta build follows", () => {
     expect(on(updatePlan({ ...packaged, channel: "beta" }))).toBe("beta");
     expect(on(updatePlan(packaged))).toBe("stable");
+  });
+
+  it("offers no switch in a release build, even one whose update-channel file says beta", () => {
+    expect(on(updatePlan(packaged), { version: "0.5.10" })).toBeNull();
+    expect(on(updatePlan({ ...packaged, channel: "beta" }), { version: "0.5.10" })).toBeNull();
   });
 
   it("offers no switch on Windows, in a staging build, under OVIS_UPDATE_CHANNEL, or in an app that does not update itself", () => {

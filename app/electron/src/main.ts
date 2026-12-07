@@ -832,7 +832,7 @@ async function startUpdates(): Promise<void> {
   }
   const autoUpdater = plan.installer === "deb" ? new OvisDebUpdater() : plan.installer === "appimage" ? new updater.AppImageUpdater() : updater.autoUpdater;
   let feeds = checkFeeds(plan);
-  appChannel = channelSwitch(plan, { platform: process.platform, staging: staging !== null, env: process.env });
+  appChannel = channelSwitch(plan, { version: app.getVersion(), platform: process.platform, staging: staging !== null, env: process.env });
   const readFrom = (source: FeedSource) => {
     if (source.feed) autoUpdater.setFeedURL({ provider: "generic", url: source.feed });
     // beta-mac.yml and beta-linux.yml on beta, latest-*.yml otherwise; setting a channel allows downgrades, which stay off
