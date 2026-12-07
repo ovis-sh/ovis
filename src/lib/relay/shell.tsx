@@ -93,6 +93,20 @@ function keepLaunchJoin(serverId: string | null): boolean {
 function launchJoinFor(serverId: string): boolean {
   try { return sessionStorage.getItem(LAUNCH_JOIN) === serverId; } catch { return false; }
 }
+/**
+ * The one more try a PC gets for a sign-in it has not read yet (D5), spent once per sign-in and PC in this tab: a key the
+ * PC will never let in (one the account does not count as eligible) waits once, and every later open goes on to the join
+ * at once. A mark that cannot be kept spends nothing, so the try is never repeated by a lost mark either way: false.
+ */
+const UNSEEN_RETRY = "ovis-unseen-retry:";
+function spendUnseenRetry(signInId: string, serverId: string): boolean {
+  try {
+    const key = `${UNSEEN_RETRY}${signInId}:${serverId}`;
+    if (sessionStorage.getItem(key) !== null) return false;
+    sessionStorage.setItem(key, "1");
+    return true;
+  } catch { return false; }
+}
 
 /**
  * A PC's new window (new_until, in ms) as this browser last read it from the account's PCs, by PC: a load that opens the PC
@@ -953,10 +967,12 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     // the account's, such as a sign-in without two-step): only one that did says it removed this device
     const unlisted = error instanceof MuxProtocolError && error.code === "auth_failed"
       && (attempt.pressed === true || (attempt.accountOpen !== undefined && !letInBefore(attempt.accountOpen.account, attempt.offer)));
-    // a key the account service confirmed as this device's (its number) that the PC has not read yet gets the same bare
-    // auth_failed: tried once more after the PC's next read of the account can have happened, saying so meanwhile; the
-    // join follows as below if that try is refused too. A press asked for the join, so it goes on at once
-    if (unlisted && attempt.pressed !== true && attempt.accountOpen !== undefined && attempt.accountOpen.no !== null && attempt.retriedUnseenKey !== true) {
+    // this device's account key (every open key is one the service confirmed) that the PC has not read yet gets the same
+    // bare auth_failed as a key it will never let in: tried once more per sign-in and PC after the PC's next read of the
+    // account can have happened, saying so meanwhile; the join follows as below if that try is refused too. A press asked
+    // for the join, so it goes on at once
+    if (unlisted && attempt.pressed !== true && attempt.accountOpen !== undefined && attempt.retriedUnseenKey !== true
+      && spendUnseenRetry(attempt.accountOpen.sign_in_id, attempt.offer.server_id)) {
       show({ kind: "connecting", name: attempt.offer.name ?? null, waiting: true, unseenRetryAt: Date.now() + UNSEEN_KEY_RETRY_MS });
       holdTimer = setTimeout(() => { if (last === attempt) void connect({ ...attempt, retriedUnseenKey: true }); }, UNSEEN_KEY_RETRY_MS);
       return;

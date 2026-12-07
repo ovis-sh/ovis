@@ -18,5 +18,5 @@ export function JoinWait({ pc, retryAt }: { readonly pc: string; readonly retryA
   }, [retryAt]);
   if (retryAt === undefined) return <div className="join-wait" role="status">{t("Waiting for {pc}…", { pc })}</div>;
   const seconds = Math.max(0, Math.ceil((retryAt - now) / 1_000));
-  return <div className="join-wait" role="status">{t("{pc} has not seen your sign-in yet. Trying again in {seconds} s.", { pc, seconds })}</div>;
+  return <div className="join-wait" role="status">{t("{pc} may not have seen your sign-in yet. Trying again in {seconds} s.", { pc, seconds })}</div>;
 }
