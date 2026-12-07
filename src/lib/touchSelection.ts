@@ -95,9 +95,9 @@ export function edgeScrollDelta(
 export function extractNativeSelectText(
   screen: Pick<ScreenRows, "length" | "getLine">,
   cols: number,
-  options: { agent?: boolean; assistantTexts?: readonly string[]; maxLines?: number } = {},
+  options: { agent?: boolean; assistantTexts?: readonly string[]; maxLines?: number; endRow?: number } = {},
 ): string {
-  const total = screen.length;
+  const total = Math.min(screen.length, (options.endRow ?? screen.length - 1) + 1);
   if (total <= 0) return "";
   const maxLines = options.maxLines ?? DEFAULT_NATIVE_SELECT_LINES;
   const start = Math.max(0, total - maxLines);

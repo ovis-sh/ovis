@@ -10,6 +10,8 @@ import { getTransport } from "./transport.ts";
  */
 export type ClipboardPlatform = "ios-app" | "android-app" | "ios-web" | "android-web" | "desktop-web";
 
+const MAX_CLIPBOARD_TEXT_UNITS = 2 * 1024 * 1024;
+
 export type ClipboardContent = { text: string } | { image: Blob };
 
 export function clipboardPlatform(env?: { userAgent: string; maxTouchPoints: number }): ClipboardPlatform {
@@ -112,6 +114,7 @@ export function selectContents(node: HTMLElement): void {
  * Returns whether the text is on the clipboard.
  */
 export async function copyText(text: string, fallback?: HTMLElement | null): Promise<boolean> {
+  if (text.length > MAX_CLIPBOARD_TEXT_UNITS) return false;
   const initiator = document.activeElement;
   if (await writeNativeText(text)) return true;
   try {

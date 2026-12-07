@@ -58,4 +58,10 @@ describe("touchSelection", () => {
     const screen = { length: lines.length, getLine: (y: number) => lines[y] };
     expect(extractNativeSelectText(screen, 80)).toBe("$ echo hello\nhello world");
   });
+
+  it("opens the bounded selection sheet at the chosen rows in older history", () => {
+    const screen = { length: 1000, getLine: (y: number) => fakeLine(`row ${y}`) };
+    expect(extractNativeSelectText(screen, 80, { endRow: 100, maxLines: 3 }))
+      .toBe("row 98\nrow 99\nrow 100");
+  });
 });

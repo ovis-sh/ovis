@@ -535,8 +535,8 @@
 .terminal-selection-handle {
   position: absolute;
   z-index: var(--z-banner);
-  width: 36px;
-  height: 36px;
+  width: var(--touch-target);
+  height: var(--touch-target);
   margin: 0;
   padding: 0;
   border: 0;
@@ -546,7 +546,7 @@
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  transform: translate(-50%, -4px);
+  transform: translate(-50%, calc(-1 * var(--space-1)));
 }
 
 .terminal-selection-handle::before {

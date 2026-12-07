@@ -96,6 +96,15 @@ describe("clipboardPlatform", () => {
 });
 
 describe("copyText", () => {
+  it("never retries oversized text through a different clipboard writer", async () => {
+    let writes = 0;
+    clipboardApi({ writeText: async () => { writes++; } });
+    installNativeClipboard("android", async () => { writes++; throw new Error("too_large"); });
+    expect(await copyText("x".repeat(2 * 1024 * 1024 + 1))).toBe(false);
+    expect(writes).toBe(0);
+    expect(dom.fields).toEqual([]);
+  });
+
   it("copies with the browser's copy command where there is no clipboard API (plain HTTP)", async () => {
     clipboardApi(undefined);
     const button = new FakeElement();

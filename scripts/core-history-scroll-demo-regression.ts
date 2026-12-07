@@ -439,6 +439,9 @@ await withDemoBrowser({ tempPrefix: "herdr-core-history-demo-", afterTransport: 
     try {
       await context.grantPermissions(["clipboard-read", "clipboard-write"]);
       const page = await context.newPage();
+      await page.addInitScript(() => localStorage.setItem("ovis:settings", JSON.stringify({
+        language: "en", terminalInputMode: "direct", keyBarItems: [{ type: "control", control: "paste" }],
+      })));
       await page.goto(`${baseUrl}?pane=${encodeURIComponent(panes.shell)}&view=terminal&server=core&copy=off`);
       await page.locator(".conn-live").waitFor();
       await appFaces(page);
@@ -479,9 +482,12 @@ await withDemoBrowser({ tempPrefix: "herdr-core-history-demo-", afterTransport: 
       await page.waitForFunction(async () => await navigator.clipboard.readText() === "HIST", undefined, { timeout: 5000 });
       // Open the frozen native browser selection overlay and verify OS-style DOM selection + Copy
       const selectText = page.locator(".pane-frame.is-current").getByRole("button", { name: "Select text", exact: true });
+      const pasteKey = page.locator('.pane-frame.is-current .key-bar [data-key="paste"]');
+      assert.ok(await pasteKey.isEnabled(), "the live pane accepts a paste before the sheet opens");
       await selectText.tap();
       const overlay = page.locator(".pane-frame.is-current .terminal-select-overlay");
       await overlay.waitFor({ timeout: 5000 });
+      assert.ok(await pasteKey.isDisabled(), "the read-only selection sheet disables the terminal paste key");
       const selectable = await overlay.locator(".terminal-select-text").evaluate((el) => ({
         userSelect: getComputedStyle(el).userSelect,
         hasRow: (el.textContent ?? "").includes("HIST-300"),

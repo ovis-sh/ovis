@@ -659,6 +659,7 @@ export function PaneTerminal({
   const touchHandleDragRef = useRef<((edge: "start" | "end", phase: "start" | "move" | "end" | "cancel", point?: { clientX: number; clientY: number }) => void) | null>(null);
   const captureNativeSelectTextRef = useRef<(() => string) | null>(null);
   const [nativeSelectText, setNativeSelectText] = useState<string | null>(null);
+  const selectionSheetGeneration = useRef(0);
   useLayoutEffect(() => { setNativeSelectText(null); setTouchHandles(null); }, [paneId, chatView]);
   const [chatRefresh, setChatRefresh] = useState(0);
   const [chatInvalidation, setChatInvalidation] = useState(0);
@@ -814,7 +815,7 @@ export function PaneTerminal({
     const pane = paneRef.current;
     // a pane put out of sight (another pane picked in the split) is no longer where the user pastes
     if (!socket || pane === null || !socket.connected || !activeRef.current || !presentedRef.current || secretRef.current !== null || observeRef.current || heldRef.current || endedRef.current || releasedRef.current || inputLineRef.current !== line) return null;
-    return `${paneStorageId(machineId, pane)}:${socket.inputLease(pane)}`;
+    return `${paneStorageId(machineId, pane)}:${socket.inputLease(pane)}:${selectionSheetGeneration.current}`;
   }, [machineId]);
   const pasteTarget = useCallback(() => inputTarget(true), [inputTarget]);
   // the key bar's Attach files: what the tap found must still hold when the files are stored, or nothing is typed
@@ -1404,7 +1405,11 @@ export function PaneTerminal({
                 onClick={() => {
                   const snapshot = captureNativeSelectTextRef.current?.() ?? "";
                   cancelTouchRef.current();
-                  if (snapshot) setNativeSelectText(snapshot);
+                  if (snapshot) {
+                    // Invalidate a paste still reading, even if the sheet closes before it answers.
+                    selectionSheetGeneration.current++;
+                    setNativeSelectText(snapshot);
+                  }
                 }}>
                 <TextSelect aria-hidden="true" />
                 {t("Select text")}
@@ -1682,7 +1687,7 @@ export function PaneTerminal({
         {secretInput ?? (!chatView && lineSlot && !secretActive && <TerminalInput key={paneId} ref={lineRef} active={active} owner={paneStorageId(machineId, paneId)} onComposing={setLineComposing} secretUp={secretUp} connected={connected && !held} onSend={sendLine} onEnter={pressEnter} onInsert={insertLine} pasteTarget={pasteTarget} onPasting={setLinePasting} uploadFile={uploadImage} attach={settings.terminalAttachButton} onFocus={reassertGrid} keyboardHeld={keyboardHeld}
           {...(foldKeys ? { keyControls: <LineKeysButton open={keysOpen} onToggle={() => setKeysOpen((open) => !open)} /> } : {})} />)}
       </div>}
-      {terminalKeyBarShown && <KeyBar disabled={!connected || !inputReady || held || ended || viewOnly} onKey={pressKey}
+      {terminalKeyBarShown && <KeyBar disabled={nativeSelectText !== null || !connected || !inputReady || held || ended || viewOnly} onKey={pressKey}
         holdScope={`${paneStorageId(machineId, paneId)}:${view}`}
         onKeyHoldEnd={consumeModifiers}
         modifiers={modifiers} lockedModifiers={lockedModifiers} onToggleModifier={toggleModifier} items={settings.keyBarItems}

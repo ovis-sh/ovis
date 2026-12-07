@@ -2262,8 +2262,12 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         }
         handleFixedAnchor = null;
       };
-      captureNativeSelectTextRef.current = () =>
-        extractNativeSelectText(terminalScreen(term), term.cols, { agent: agentRef.current !== null, assistantTexts: saidNow() });
+      captureNativeSelectTextRef.current = () => {
+        const screen = terminalScreen(term);
+        // The sheet opens at its bottom. Keep the selected viewport there, not the live tail below it.
+        const endRow = Math.max(touchRange?.end.row ?? 0, screen.viewportY + term.rows - 1);
+        return extractNativeSelectText(screen, term.cols, { endRow, agent: agentRef.current !== null, assistantTexts: saidNow() });
+      };
       const stopTouchScroll = (): void => {
         touchFling.cancel();
         delete host.dataset.touchFling;
