@@ -49,6 +49,18 @@ export function updateChannel(env: Env, stateDir: string, version: string): Upda
   catch { return built; }
 }
 
+/**
+ * A beta build writes the channel it follows (beta) to the update-channel file when the file names none, so the release
+ * it updates to on a release day keeps following the betas: a release build has no Get beta updates switch to turn them
+ * back on. A channel already there (the switch's, or one written by hand) and OVIS_UPDATE_CHANNEL are left alone.
+ */
+export function keepBetaChannel(env: Env, stateDir: string, version: string): boolean {
+  if (!betaBuild(version) || readUpdateChannel(env["OVIS_UPDATE_CHANNEL"])) return false;
+  try { if (readUpdateChannel(readFileSync(join(stateDir, CHANNEL_FILE), "utf8"))) return false; } catch {}
+  writeUpdateChannel(stateDir, "beta");
+  return true;
+}
+
 export function writeUpdateChannel(stateDir: string, channel: UpdateChannel): void {
   mkdirSync(stateDir, { recursive: true });
   const path = join(stateDir, CHANNEL_FILE);

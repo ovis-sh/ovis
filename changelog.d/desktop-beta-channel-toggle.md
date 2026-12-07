@@ -7,3 +7,5 @@
 ### Fixed
 - A beta build of the desktop app is offered the next beta: it followed only the stable releases
   unless an `update-channel` file said otherwise, so Check for updates found nothing.
+- A beta build of the desktop app keeps following the betas after it updates to a release, unless Get
+  beta updates was turned off.
