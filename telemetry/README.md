@@ -43,8 +43,9 @@ both widths in `counts` for versions that actually record these ways, after the 
 them. A legacy way must show zero measured use before removal; missing rows or an app that did not
 record the ways are not evidence of zero. The fallback (`open_by_saved_fallback`) happens mostly on
 old PCs, which drop these names or send no counts at all, so its zero alone never allows removing
-it: the installs below the version that takes the account key (`account-opens-all`, 0.5.7 to
-0.5.9) must also be gone from `active`.
+it: installs below the first version that takes the account key (`account-opens-all`, below
+0.5.7) must also be gone from `active`, knowing that an old install with its counts turned off
+never shows there at all.
 
 A day's row is what the PC had when it sent the day: five minutes (`COUNTS_SETTLE_MS`) after the day's
 UTC midnight, or at the first start or visit after that, longer than a page holds its counts (a minute).
