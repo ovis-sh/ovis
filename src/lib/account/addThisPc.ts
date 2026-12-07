@@ -9,6 +9,7 @@ import { importPublicKey } from "../../../shared/relay-e2ee.ts";
 import { decodeOffer, type RelayOffer } from "../../../shared/relay-offer.ts";
 import { closeRelayLink, fetchHealth, requestRelayLink } from "../api.ts";
 import { apiFetch } from "../api-request-id.ts";
+import { tailedName } from "../pcNames.ts";
 import { deviceOs, isLoopbackHost } from "../phone.ts";
 import { serverIdOfPath } from "../shellMode.ts";
 import { pcAccountStatus, within } from "./join.ts";
@@ -196,7 +197,29 @@ export interface ListedAs {
  * when the account stored at that read is another one or none, or the attempt was given up. A listing whose
  * wait or attempt ended while its entry was being written does not tell the PC the account either.
  */
-export async function listThisPc(service: AccountService, options: { relistMs: number; for?: ListedFor; as?: ListedAs; opened?: (windowId: string) => void }): Promise<ListedPc> {
+/**
+ * Another PC of the account goes by the name this PC would be listed under (compared as pcNames.ts compares names): the
+ * person names this one, and nothing is listed until then (`taken`: that name).
+ */
+export class PcNameTaken extends Error {
+  constructor(readonly taken: string) {
+    super("Another PC of the account already has this name");
+    this.name = "PcNameTaken";
+  }
+}
+
+/** Whether a PC of the account other than `serverId` is listed as `label`. */
+export function labelTaken(label: string, serverId: string, listed: readonly { readonly server_id: string; readonly label: string }[]): boolean {
+  const wanted = label.trim().toLowerCase();
+  return listed.some((pc) => pc.server_id !== serverId && pc.label.trim().toLowerCase() === wanted);
+}
+
+/**
+ * `name`: the name the person gave this PC, in place of the one its pairing link says (its host name). Without one, a
+ * name another PC of the account has throws PcNameTaken before anything is written. A wait's own listing again (`for`)
+ * keeps the name it was listed under and asks nothing.
+ */
+export async function listThisPc(service: AccountService, options: { relistMs: number; for?: ListedFor; as?: ListedAs; opened?: (windowId: string) => void; name?: string }): Promise<ListedPc> {
   const wait = options.for;
   const as = options.as;
   // asked before the window: one is never opened on another PC than the wait's
@@ -217,8 +240,9 @@ export async function listThisPc(service: AccountService, options: { relistMs: n
   const directory = session === undefined ? service : service.forSignIn(session);
   const runs = (): boolean => (wait === undefined || wait.running()) && (as === undefined || as.running());
   const running = (): void => { if (!runs()) throw new AddPcWaitOver("ended"); as?.writing?.(); };
-  const listed = (await directory.listPcs()).find((pc) => pc.server_id === offer.server_id);
-  const name = (offer.name ?? offer.server_id.slice(0, 8)).slice(0, 48);
+  const listing = await directory.listPcs();
+  const listed = listing.find((pc) => pc.server_id === offer.server_id);
+  const name = (options.name ?? offer.name ?? offer.server_id.slice(0, 8)).slice(0, 48);
   const result = { name, serverId: offer.server_id, account: session?.account ?? null };
   const readMembership = async (): Promise<ListedPc["membership"]> => {
     if (!runs()) throw new AddPcWaitOver("ended");
@@ -229,6 +253,7 @@ export async function listThisPc(service: AccountService, options: { relistMs: n
   // A first link or one-press bind can finish while the listing is being read. A refresh must not remove it.
   const membership = await readMembership();
   if (membership !== undefined) return { ...result, membership };
+  if (wait === undefined && labelTaken(name, offer.server_id, listing)) throw new PcNameTaken(name);
   // only an old service omits the ID; a row with an unusable one is a malformed answer, whatever its age: nothing is written for it
   if (listed?.listing_id === null) throw new AccountServiceError(502, "invalid_answer", "The account service sent an unusable listing ID");
   let refreshed = false;
@@ -353,7 +378,11 @@ export async function listOfferedPc(service: AccountService, offer: RelayOffer, 
   const session = await service.session();
   if (session?.account !== account) throw new AddPcWaitOver("sign-in");
   const directory = service.forSignIn(session);
-  if ((await directory.listPcs()).some((pc) => pc.server_id === offer.server_id)) return;
+  const listing = await directory.listPcs();
+  if (listing.some((pc) => pc.server_id === offer.server_id)) return;
   const publicKey = Array.from(importPublicKey(offer.server_public_key), (byte) => byte.toString(16).padStart(2, "0")).join("");
-  await directory.putPc(offer.server_id, { label: (offer.name ?? offer.server_id.slice(0, 8)).slice(0, 48), public_key: publicKey, relay: offer.relay, ...listingOs() }, undefined, undefined, { prove: true });
+  // beside a code nobody is asked for a name: one another PC of the account has gets the start of this PC's id
+  const name = (offer.name ?? offer.server_id.slice(0, 8)).slice(0, 48);
+  const label = labelTaken(name, offer.server_id, listing) ? tailedName(name.slice(0, 41), offer.server_id.slice(0, 4)) : name;
+  await directory.putPc(offer.server_id, { label, public_key: publicKey, relay: offer.relay, ...listingOs() }, undefined, undefined, { prove: true });
 }
