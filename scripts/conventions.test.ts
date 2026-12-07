@@ -23,20 +23,42 @@ const specifiersIn = (code: string): { specifier: string; line: number }[] =>
 const specifiers = (file: string): { specifier: string; at: string }[] =>
   specifiersIn(stripComments(read(file))).map(({ specifier, line }) => ({ specifier, at: `${file}:${line}: ${specifier}` }));
 
-it("PC lists render pcRow instead of interpreting a probe or deciding admission", () => {
-  fail(pcRowOffenders(), "Pass the PC facts to pcRow in src/lib/relay/pcRow.ts. Render its word, dot and open result; do not word Machine.state, interpret PcStatus or call the reach/open gates in a component.");
+it("PC lists render pcRow and browser modules do not inspect account admission flags", () => {
+  fail(pcRowOffenders(), "Render pcRow's word, dot and open result in components; do not word Machine.state or interpret PcStatus. Use pcOpenability instead of inspecting MyPc.accountOpen directly.");
+}, 30_000);
+
+it("reports direct and computed MyPc.accountOpen reads but not a chosen Attempt key or row write", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ovis-pc-row-"));
+  const file = join(dir, "PcRowFixture.tsx");
+  const imported = (path: string): string => JSON.stringify(join(repo, path).replaceAll("\\", "/"));
+  try {
+    writeFileSync(file, [
+      `import type { MyPc } from ${imported("src/lib/account/myPcs.ts")};`,
+      `import type { Attempt } from ${imported("src/lib/relay/shellState.ts")};`,
+      "export const bypass = (pc: MyPc) => pc.accountOpen === true;",
+      "export const chosenKey = (attempt: Attempt) => attempt.accountOpen;",
+      'const key: "accountOpen" = "accountOpen";',
+      "export const computed = (pc: MyPc) => pc[key];",
+      "export const computedChosenKey = (attempt: Attempt) => attempt[key];",
+      "export const row = { accountOpen: true };",
+    ].join("\n"));
+    expect(pcRowOffenders([file])).toEqual([`${file}:3: pc.accountOpen`, `${file}:6: pc[key]`]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }, 30_000);
 
 it("rejects a component wording a picked machine state while allowing an unrelated state", () => {
-  const dir = mkdtempSync(join(tmpdir(), "pc-word-"));
-  const fixture = join(dir, "screen.tsx");
+  const dir = mkdtempSync(join(repo, ".pc-word-"));
+  const file = "src/components/Screen.tsx";
+  const parent = join(dir, "src/components");
   try {
-    const file = relative(repo, fixture).replaceAll("\\", "/");
-    const machines = relative(dir, join(repo, "shared/machines.ts")).replaceAll("\\", "/");
-    writeFileSync(fixture, `import type { Machine } from "./${machines}";
+    mkdirSync(parent, { recursive: true });
+    const machines = relative(parent, join(repo, "shared/machines.ts")).replaceAll("\\", "/");
+    writeFileSync(join(dir, file), `import type { Machine } from "./${machines}";
 export const text = (pc: Pick<Machine, "state">) => pc.state === "connected" ? "Online" : "Offline";
 export const other = (job: {state: string}) => job.state;`);
-    expect(pcRowOffenders([file])).toEqual([`${file}:2: pc.state`]);
+    expect(pcRowOffenders([file], dir)).toEqual([`${file}:2: pc.state`]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }, 30_000);
 
