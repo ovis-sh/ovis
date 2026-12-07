@@ -900,3 +900,31 @@ it("chains a saved-pairing replacement probe when a new regional directory hint 
   expect(sweep.status.get(saved.server_id)).toEqual({ kind: "answered", route: "relay", relay: "wss://relay-ap.ovis.sh", rttMs: 14 });
   sweep.stop();
 });
+
+it("retains a conclusive saved-pairing offline/pc result when a regional hint is withdrawn mid-flight, and clears saved status on forget", async () => {
+  const { store, devices } = await savedPcs(1);
+  const saved = devices[0]!;
+  let extras: ProbeTarget[] = [{ server_id: saved.server_id, server_public_key: saved.server_public_key, relay: "wss://relay-ap.ovis.sh", name: saved.name }];
+  const pending: ReturnType<typeof Promise.withResolvers<Found>>[] = [];
+  const probe = async (): Promise<Found> => {
+    const p = Promise.withResolvers<Found>();
+    pending.push(p);
+    return p.promise;
+  };
+  const sweep = createPcSweep(store, { active: () => true, redraw() {} }, { probe, extraTargets: () => extras, extraOwner: () => "acct-a" });
+
+  // 1. Saved probe starts covering [global, seoul]; Seoul hint is withdrawn while the probe runs
+  const checking = sweep.checkOne(saved.server_id, "front", saved);
+  for (let turn = 0; turn < 20 && pending.length < 1; turn += 1) await Promise.resolve();
+  extras = [];
+
+  // 2. Probe finishes offline/pc (every relay including global was silent): conclusive offline result MUST survive pruning!
+  pending[0]!.resolve({ kind: "offline", reason: "pc", at: Date.now() });
+  await checking;
+  expect(sweep.status.get(saved.server_id)).toMatchObject({ kind: "offline", reason: "pc" });
+
+  // 3. Forgetting the saved pairing immediately clears the old saved status so a directory row won't inherit it
+  sweep.forget(saved.server_id);
+  expect(sweep.status.has(saved.server_id)).toBe(false);
+  sweep.stop();
+});

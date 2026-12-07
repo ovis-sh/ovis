@@ -678,7 +678,7 @@ describe("deleting the account from the hosted shell", () => {
         createRoot: () => ({ render(element: ReactElement) { rendered.push(element); }, unmount() {} }),
         navigate: () => {},
         open: () => Promise.reject(new Error("no connection is expected here")),
-        checkPc: async () => ({ kind: "offline", reason: "relay" }),
+        checkPc: async () => ({ kind: "offline", reason: "pc", at: now }),
         reload: async () => {},
         accountService: SERVICE, accountProviders: ["github", "apple"], accountStore, store: noDevices,
         accountFetch: async (input, init) => {
@@ -1001,6 +1001,91 @@ describe("deleting the account from the hosted shell", () => {
       const wipedResult = await signInKey(accountStore, serviceWiped, session, "Test phone");
       expect(wipedResult).toBeNull();
       expect(await accountStore.get("signin_key")).toBeUndefined();
+    });
+
+    it("recovers device-key registration on a later refresh when an ordinary native sign-in times out before saving signin_key", async () => {
+      browser.sessionStore.set("ovis-front-chosen", "1");
+      const now = Date.now();
+      Object.defineProperty(globalThis, "Capacitor", { configurable: true, value: { isNativePlatform: () => true, getPlatform: () => "ios", PluginHeaders: [{ name: "OvisAuth" }], nativePromise: async () => ({ idToken: "apple-id-token" }) } });
+      const fake = new FakeAccountService(() => now);
+      const accountStore = memoryAccountStore();
+      const boxPair = generateKeyPair();
+      const boxServerId = deriveServerId(boxPair.publicKey);
+      const boxPubHex = Array.from(importPublicKey(exportPublicKey(boxPair.publicKey)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+      const dirRow = {
+        server_id: boxServerId, label: "Desk", public_key: boxPubHex, relay: "wss://relay-ap.ovis.sh",
+        added_at: new Date(now - 2 * 864e5).toISOString(), last_seen_at: new Date(now - 60_000).toISOString(),
+        new_until: null,
+      };
+
+      // Stall the VERY FIRST signin_key read inside ordinary signIn() past ADMISSION_WAIT_MS
+      let holdFirstKeyRead = true;
+      const stalledGate = Promise.withResolvers<undefined>();
+      let stalledCaptured = false;
+      const origGet = accountStore.get.bind(accountStore);
+      accountStore.get = (async (name: Parameters<typeof origGet>[0]) => {
+        if (name === "signin_key" && holdFirstKeyRead) {
+          holdFirstKeyRead = false;
+          stalledCaptured = true;
+          return stalledGate.promise;
+        }
+        return origGet(name);
+      }) as typeof accountStore.get;
+
+      let challenges = 0;
+      globalThis.fetch = Object.assign(async () => Response.json({ access_token: fake.issueToken(ACCOUNT), refresh_token: "refresh-ordinary", expires_in: 3600, account: ACCOUNT, provider: "apple" }), { preconnect: savedFetch.preconnect });
+      await mountRelayShell({
+        container: {} as HTMLElement, entryUrl: "https://app.ovis.sh/", shellVersion: "0.0.0-test", label: "Test phone",
+        renderApp: () => { throw new Error("the app is not expected here"); },
+        createRoot: () => ({ render(element: ReactElement) { rendered.push(element); }, unmount() {} }),
+        navigate: () => {},
+        open: () => Promise.reject(new Error("no connection is expected here")),
+        checkPc: async () => ({ kind: "offline", reason: "pc", at: now }),
+        reload: async () => {},
+        accountService: SERVICE, accountProviders: ["github", "apple"], accountStore, store: noDevices,
+        accountFetch: async (input, init) => {
+          const req = new Request(input, init);
+          const path = new URL(req.url).pathname;
+          if (path === "/v1/pcs" && req.method === "GET") return Response.json({ pcs: [dirRow] });
+          if (path === "/v1/devices/challenge" && req.method === "POST") {
+            challenges += 1;
+            return Response.json({ challenge_id: "78".repeat(16), challenge: "ordinary-recovery" });
+          }
+          if (path === "/v1/devices" && req.method === "POST") {
+            const { key } = JSON.parse(String(init?.body)) as { key: string };
+            return Response.json({ no: 14, key });
+          }
+          return fake.fetch(input, init);
+        },
+      });
+      await until(() => accountView()?.kind === "signed-out", "signed-out front page");
+
+      jest.useFakeTimers();
+      try {
+        last().onSignIn?.("apple");
+        for (let turn = 0; turn < 200 && !stalledCaptured; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(stalledCaptured).toBe(true);
+
+        // Expire the ordinary sign-in's registration deadline before signin_key was stored
+        jest.advanceTimersByTime(ADMISSION_WAIT_MS);
+        for (let turn = 0; turn < 200; turn += 1) {
+          const v = accountView();
+          if (v?.kind === "signed-in" && v.pcs !== null) break;
+          await new Promise<void>((resolve) => setImmediate(resolve));
+        }
+        expect(challenges).toBe(0);
+        expect(await accountStore.get("signin_key")).toBeUndefined();
+
+        // Next directory refresh MUST retry and register the ordinary sign-in's key (enabling accountOpen)
+        stalledGate.resolve(undefined);
+        await last().onRefreshAccount?.();
+        expect(challenges).toBe(1);
+        expect((await accountStore.get("signin_key"))?.no).toBe(14);
+        const afterRefresh = accountView();
+        expect(afterRefresh?.kind === "signed-in" && afterRefresh.pcs?.[0]?.accountOpen).toBe(true);
+      } finally {
+        jest.useRealTimers();
+      }
     });
   });
 

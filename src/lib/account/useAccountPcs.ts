@@ -541,6 +541,7 @@ export function useAccountPcs({ machines, source, enabled = true, expect, refres
   const add = async (pc: AccountPcEntry): Promise<void> => {
     const startedRound = listed.current;
     const startedTuple = targetTuple(pc);
+    const startedTarget = startedRound.targets.get(pc.server_id);
     const addStartedAt = Date.now();
     const abort = new AbortController();
     running.current = abort;
@@ -567,19 +568,18 @@ export function useAccountPcs({ machines, source, enabled = true, expect, refres
       // another window's sidebar is adding that PC now: nothing failed here, and the
       // roster shows it added once that one ends
       if (error instanceof ApiError && error.code === "account_pc_busy") return;
+      // Require the exact target object captured at Add start so a late error after the row was removed and re-added
+      // (even with the same tuple) or changed relays never corrupts the new row's status or failure message.
+      const currentTarget = listed.current === startedRound ? startedRound.targets.get(pc.server_id) : undefined;
+      const sameTarget = startedTarget !== undefined && currentTarget === startedTarget && currentTarget.tuple === startedTuple;
       if (error instanceof ApiError && error.code === "account_pc_throttled") {
-        // The server's per-minute probe budget was full when Add re-checked an expired support entry: defer back to
-        // Checking… and schedule an automatic retry once capacity returns instead of reporting an online PC as offline.
-        // Only apply if this round and target tuple are still active, and advance freshness so older shared or in-flight
-        // results cannot clear the deferred retry.
-        const target = listed.current === startedRound ? startedRound.targets.get(pc.server_id) : undefined;
-        if (target !== undefined && target.tuple === startedTuple) {
+        if (sameTarget) {
           const now = Date.now();
           const waitMs = error.retryAfterMs !== null && Number.isFinite(error.retryAfterMs) && error.retryAfterMs > 0
             ? error.retryAfterMs
             : ACCOUNT_PC_RETRY_GAP_MS;
           const retryAt = now + Math.min(ACCOUNT_PC_RETRY_GAP_MS, Math.max(1, waitMs));
-          target.lastAcceptedStartedAt = Math.max(target.lastAcceptedStartedAt, addStartedAt, now);
+          currentTarget.lastAcceptedStartedAt = Math.max(currentTarget.lastAcceptedStartedAt, addStartedAt, now);
           nextAsk(pc.server_id);
           startedRound.asked.add(pc.server_id);
           startedRound.deferred.add(pc.server_id);
@@ -596,11 +596,11 @@ export function useAccountPcs({ machines, source, enabled = true, expect, refres
         }
         return;
       }
+      if (!sameTarget && startedTarget !== undefined) return;
       if (error instanceof ApiError && error.code === "account_pc_outdated") {
-        const target = listed.current === startedRound ? startedRound.targets.get(pc.server_id) : undefined;
-        if (target !== undefined && target.tuple === startedTuple) {
+        if (sameTarget) {
           const now = Date.now();
-          target.lastAcceptedStartedAt = Math.max(target.lastAcceptedStartedAt, addStartedAt, now);
+          currentTarget.lastAcceptedStartedAt = Math.max(currentTarget.lastAcceptedStartedAt, addStartedAt, now);
           nextAsk(pc.server_id);
           startedRound.deferred.delete(pc.server_id);
           startedRound.failed.delete(pc.server_id);

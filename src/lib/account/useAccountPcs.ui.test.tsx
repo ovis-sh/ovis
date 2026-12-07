@@ -520,3 +520,93 @@ it("keeps a throttled SidebarAccountPcs Add retry alive even when a delayed pre-
     customPair = null;
   }
 });
+
+it("retries SidebarAccountPcs Add on a moved relay after a stale Add on the old relay settles, and ignores late Add errors after remove+re-add", async () => {
+  const relayA = "wss://relay.ovis.sh";
+  const relayB = "wss://relay-ap.ovis.sh";
+  let listed = [{ server_id: OTHER_ID, server_public_key: "key", relay: relayA, name: "Moved Box" }];
+  nextState = "ready";
+  const startedRelays: string[] = [];
+  const holdFirstAdd = Promise.withResolvers<never>();
+  const addedMachines: Machine[] = [];
+  customStart = async (pc: { server_id: string; relay?: string }) => {
+    startedRelays.push((pc as { relay: string }).relay);
+    if (startedRelays.length === 1) return holdFirstAdd.promise;
+    return { ticket: "ticket-b", key: "key-b", label: "This PC" };
+  };
+  customPair = async () => ({ id: "remote-b", kind: "remote", name: "Moved Box", server_id: OTHER_ID } as unknown as Machine);
+  const savedFetch = globalThis.fetch;
+  globalThis.fetch = Object.assign(async () => Response.json({ account: "acct" }), { preconnect: savedFetch.preconnect });
+  const source: AccountPcsSource = {
+    account: async () => "acct",
+    list: async () => ({ account: "acct", pcs: listed }),
+    admit: async () => {},
+  };
+  try {
+    // 1. Hold Add on relay A, move the row to relay B, let B check ready, then reject A with 429 throttled
+    await page.render(createElement(SettingsProvider, {
+      children: createElement(SidebarAccountPcs, {
+        machines: [LOCAL_MACHINE],
+        source,
+        onAdded: (machine) => { addedMachines.push(machine); },
+      }),
+    }));
+    await flush();
+    expect(startedRelays).toEqual([relayA]);
+
+    listed = [{ server_id: OTHER_ID, server_public_key: "key", relay: relayB, name: "Moved Box" }];
+    await act(async () => { page.window.dispatchEvent(new page.window.Event("ovis:account-pcs-changed")); });
+    await flush();
+
+    holdFirstAdd.reject(new Api.ApiError("/api/machines/relay/account/start", 429, "Too many checks right now.", "account_pc_throttled", ACCOUNT_PC_RETRY_GAP_MS));
+    await flush();
+
+    // Sidebar MUST release the old relay A tried mark and automatically start Add on relay B!
+    expect(startedRelays).toEqual([relayA, relayB]);
+    expect(addedMachines[0]?.server_id).toBe(OTHER_ID);
+  } finally {
+    globalThis.fetch = savedFetch;
+    customStart = null;
+    customPair = null;
+  }
+});
+
+it("discards a late Add account_pc_outdated error when the PC was removed and re-added with the same tuple while Add was pending", async () => {
+  const pc = { server_id: OTHER_ID, server_public_key: "key", relay: "wss://relay-ap.ovis.sh", name: "Re-added Box" };
+  let listed = [pc];
+  nextState = "ready";
+  const holdAdd = Promise.withResolvers<never>();
+  customStart = async () => holdAdd.promise;
+  const source: AccountPcsSource = {
+    account: async () => "acct",
+    list: async () => ({ account: "acct", pcs: listed }),
+    admit: async () => {},
+  };
+  try {
+    await page.render(createElement(SettingsProvider, { children: createElement(Harness, { source, refresh: 0 }) }));
+    await flush();
+    expect(latest?.stateOf(OTHER_ID)).toBe("ready");
+
+    // Start Add on the original target entry and hold it in flight
+    const pendingAdd = latest!.add(pc);
+    await flush();
+
+    // Remove the PC from the directory, then re-add it with the EXACT same tuple -> fresh check returns ready
+    listed = [];
+    await page.render(createElement(SettingsProvider, { children: createElement(Harness, { source, refresh: 1 }) }));
+    await flush();
+    listed = [pc];
+    await page.render(createElement(SettingsProvider, { children: createElement(Harness, { source, refresh: 2 }) }));
+    await flush();
+    expect(latest?.stateOf(OTHER_ID)).toBe("ready");
+
+    // Now the stale original Add rejects with account_pc_outdated: it MUST NOT overwrite the re-added row's ready state or failure!
+    holdAdd.reject(new Api.ApiError("/api/machines/relay/account/start", 409, "Update Ovis on that PC first.", "account_pc_outdated"));
+    await act(async () => { await pendingAdd; });
+    await flush();
+    expect(latest?.stateOf(OTHER_ID)).toBe("ready");
+    expect(latest?.failure).toBeNull();
+  } finally {
+    customStart = null;
+  }
+});

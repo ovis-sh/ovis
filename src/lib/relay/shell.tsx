@@ -485,11 +485,17 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     for (const device of devices) {
       const status = statuses.get(device.server_id);
       const answeredRelay = status?.kind === "answered" && status.route === "relay" ? status.relay : undefined;
-      const hint = directoryRelayHint(device.relay, device.relays, answeredRelay ?? extras.get(device.server_id)?.relay);
+      // Evaluate the answered relay and the directory relay separately so answering on the global relay never erases
+      // an eligible regional fallback hint from the directory.
+      const answeredHint = directoryRelayHint(device.relay, device.relays, answeredRelay);
+      const directoryHint = directoryRelayHint(device.relay, device.relays, extras.get(device.server_id)?.relay);
+      const hint = answeredHint ?? directoryHint;
       if (hint !== undefined) keepRelayHint(device.server_id, hint);
-      else if ((device.relays !== undefined && device.relays.length > 0) || answeredRelay !== undefined || directoryKnown) keepRelayHint(device.server_id, null);
+      else if ((device.relays !== undefined && device.relays.length > 0) || directoryKnown) keepRelayHint(device.server_id, null);
     }
   };
+  /** Saved PCs that cold launch found offline before the initial directory read supplied any regional relay hint. */
+  let launchOfflineSaved: readonly RelayDevice[] = [];
   const sweep = createPcSweep(store, { active: frontUp, redraw: () => { if (shown?.kind === "list") syncRelayHints(shown.devices); if (shown) show(shown); } }, { ...(mount.checkPc ? { probe: mount.checkPc } : {}), ...(directSocket ? { directSocket: (url: string) => directSocket(url, false) } : {}), extraTargets: accountProbeTargets, extraOwner: () => account.signedInAs?.account ?? null, deferOnVisible: () => account.state?.kind === "signed-in" });
   const toFront = (): void => {
     entries++;
@@ -541,17 +547,26 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     if (order !== null && order.length > 0) {
       launched = true;
       const loaded = entries, asking: RelayShellState = { kind: "connecting", name: order[0]?.name ?? null };
+      const initialExtras = new Map(accountProbeTargets().map((target) => [target.server_id, target]));
+      const hadHintBefore = new Set(order
+        .filter((device) => directoryRelayHint(device.relay, device.relays, initialExtras.get(device.server_id)?.relay) !== undefined)
+        .map((device) => device.server_id));
       show(asking);
       const pc = await reachable(order.map((device): LaunchTarget => ({ server_id: device.server_id, target: device, source: "saved" })));
       // a Cancel or a link meanwhile owns the page
-      if (entries !== loaded || shown !== asking) { accountLaunch = false; return; }
+      if (entries !== loaded || shown !== asking) { accountLaunch = false; launchOfflineSaved = []; return; }
       // an address taken meanwhile (the dashboard's, Back) wins over the launch: the front page draws it
       if (pc !== null && !launchStays()) { syncRelayHints(devices); leaveFor(pc); }
       noneOnline = pc === null;
+      // Remember saved PCs that lacked a regional hint when launch probed them so once the directory arrives with a
+      // newly eligible hint, cold launch reconsiders them before finalizing "No PC online".
+      if (pc === null && account.enabled) {
+        launchOfflineSaved = order.filter((device) => !hadHintBefore.has(device.server_id));
+      }
     } else if (order !== null && launchResumed) noneOnline = true;
     if (left) return;
     launched = launched || order !== null;
-    if (accountLaunch && (launchStays() || entries !== 0)) accountLaunch = false;
+    if (accountLaunch && (launchStays() || entries !== 0)) { accountLaunch = false; launchOfflineSaved = []; }
     if (accountLaunch) {
       const view = account.state;
       // the stored sign-in is not read yet, or its directory: the launch waits on its card until they are (#16: a slow read
@@ -567,6 +582,27 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
       if (view?.kind === "signed-in") accountTried = true;
       // signed in and the directory not read yet: the launch waits for it on its card (accountChanged draws this again)
       accountLaunch = false; launchCard = null;
+      // Reconsider any saved PCs that cold launch found offline before the directory arrived with a new regional hint.
+      const pendingSaved = launchOfflineSaved;
+      launchOfflineSaved = [];
+      if (pendingSaved.length > 0 && view?.kind === "signed-in") {
+        const extrasById = new Map(accountProbeTargets().map((target) => [target.server_id, target]));
+        const liveById = new Map(devices.map((device) => [device.server_id, device]));
+        const reconciled = sweep.status;
+        const hintedSaved = pendingSaved
+          .map((device) => liveById.get(device.server_id))
+          .filter((device): device is RelayDevice =>
+            device !== undefined
+            && !reconciled.has(device.server_id)
+            && directoryRelayHint(device.relay, device.relays, extrasById.get(device.server_id)?.relay) !== undefined);
+        if (hintedSaved.length > 0) {
+          const loaded = entries, asking: RelayShellState = { kind: "connecting", name: hintedSaved[0]?.name ?? null };
+          show(asking);
+          const foundSaved = await reachable(hintedSaved.map((device): LaunchTarget => ({ server_id: device.server_id, target: device, source: "saved" })));
+          if (entries !== loaded || shown !== asking) return;
+          if (foundSaved !== null && !launchStays()) { syncRelayHints(devices); leaveFor(foundSaved); return; }
+        }
+      }
       // an account PC this device may open by itself (accountOpenablePcs) goes as a saved one does, on its own page
       const opensOwner = account.signedInAs?.account ?? null;
       const opens = opensOwner === null ? [] : lastFirst(accountTargets(devices, launchResumed ? launchTried() : []), lastPc()).slice(0, LAUNCH_PCS)
@@ -1414,7 +1450,7 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
   const cancel = (): void => {
     if (entry.serverId !== null && launchJoinFor(entry.serverId)) keepLaunchJoin(null);
     // whatever this page's own load is still waiting for (its saved pairing, the account, a launch) is no longer wanted
-    entries++; accountLaunch = false; launchCard = null;
+    entries++; accountLaunch = false; launchCard = null; launchOfflineSaved = [];
     keepFrontChosen(true);
     if (shown?.kind === "ready") { toFront(); return; }
     cancelAttempt(); keepTypedJoin(null); codeOffer = null;
@@ -1427,14 +1463,23 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     if (serverId !== null && deviceOnlyPc() === serverId) keepDeviceOnlyPc(null);
     if (serverId !== null && confirmedSignIn()?.server_id === serverId) keepConfirmedSignIn(null);
     if (serverId !== null) keepRelayHint(serverId, null);
-    void (async () => { if (serverId !== null) { account.cancelEnrollment(serverId); await forgetSavedPc(serverId, store); await settleKept(); } show({ kind: "forgotten", name }); })();
+    void (async () => { if (serverId !== null) { sweep.forget(serverId); account.cancelEnrollment(serverId); await forgetSavedPc(serverId, store); sweep.forget(serverId); await settleKept(); } show({ kind: "forgotten", name }); })();
   };
   // one of this phone's pairings forgotten from the front page's list: as Forget this PC does, then redraw account rows
   const forgetSaved = (serverId: string): void => {
     if (deviceOnlyPc() === serverId) keepDeviceOnlyPc(null);
     if (confirmedSignIn()?.server_id === serverId) keepConfirmedSignIn(null);
     keepRelayHint(serverId, null);
-    void (async () => { account.cancelEnrollment(serverId); await forgetSavedPc(serverId, store); await settleKept(); await account.redraw(); })();
+    void (async () => {
+      sweep.forget(serverId);
+      account.cancelEnrollment(serverId);
+      await forgetSavedPc(serverId, store);
+      sweep.forget(serverId);
+      await settleKept();
+      await account.redraw();
+      // If the forgotten PC remains listed as an unpaired account directory row, probe its own directory route now.
+      if (accountProbeTargets().some((target) => target.server_id === serverId)) void sweep.checkOne(serverId);
+    })();
   };
   const arrived = (): boolean => {
     const confirmedPc = takeConfirmedPc();

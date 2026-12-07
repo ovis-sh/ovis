@@ -524,11 +524,7 @@ export function createAccountController(mount: RelayShellMount, view: {
   const freshSignIn = accountService !== null && signsInInPlace()
     ? (from: AccountSession, _blocked: (link: string) => void, purpose?: SignInPurpose): Promise<AccountSession | null> => signInAgainInPlace(from, accountService, () => true, new SignedOutError(), purpose)
       .then(async (again) => {
-        // Assign retry ownership BEFORE awaiting registration so an overlapping older attempt settling late can never
-        // overwrite a newer sign-in's retry, and an unfinished registration carries over cleanly after FRESH_KEY_WAIT_MS.
-        const retry = again.sign_in_id !== undefined ? { session: again, attempts: 0 } : undefined;
-        if (retry !== undefined) pendingFreshRegistration = retry;
-        const { promise: reg } = startRegistration(again, retry);
+        const reg = registerSignIn(again);
         let timer: ReturnType<typeof setTimeout> | undefined;
         await Promise.race([reg, new Promise<void>((resolve) => { timer = setTimeout(resolve, FRESH_KEY_WAIT_MS); })]);
         clearTimeout(timer);
@@ -689,7 +685,15 @@ export function createAccountController(mount: RelayShellMount, view: {
     });
     return { promise: done.promise, coalesced: false };
   };
-  const registerSignIn = (session: AccountSession): Promise<SignInKey | null> => startRegistration(session).promise;
+  /**
+   * Registers this sign-in's device key with a bounded, sign-in-owned retry record assigned BEFORE awaiting so
+   * ordinary sign-ins (native, desktop, OAuth) and freshSignIn recover identically after a pre-storage timeout or error.
+   */
+  const registerSignIn = (session: AccountSession): Promise<SignInKey | null> => {
+    const retry = session.sign_in_id !== undefined ? { session, attempts: 0 } : undefined;
+    if (retry !== undefined) pendingFreshRegistration = retry;
+    return startRegistration(session, retry).promise;
+  };
   const openSignIn = mount.openSignIn ?? ((url: string) => window.location.assign(url));
   const methods = accountMethods(account, {
     store: accountStore, service: accountService, open: openSignIn, changed, refresh: reread, register: registerSignIn,

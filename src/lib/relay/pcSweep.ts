@@ -66,7 +66,7 @@ function targetRouteKey(device: ProbeTarget): string {
 }
 
 type StatusOrigin =
-  | { readonly kind: "saved"; readonly baseDevice: ProbeTarget; readonly routeKey: string }
+  | { readonly kind: "saved"; readonly baseDevice: ProbeTarget; readonly routeKey: string; readonly probedRelays: readonly string[] }
   | { readonly kind: "directory"; readonly owner: string | null; readonly routeKey: string; readonly device: ProbeTarget; readonly checkTargets: boolean; readonly stillListed?: () => boolean };
 
 /**
@@ -172,13 +172,22 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
     const hint = targetsFor(serverId)?.[0];
     const effective = withDirectoryRelay(origin.baseDevice, hint);
     if (targetRouteKey(effective) === origin.routeKey) return true;
-    // A changed relay hint invalidates prior offline/refused findings, but a positive `answered` result remains valid
-    // when the route that answered (direct, or a relay still in the new candidate set) is still valid for the pairing.
+    const nextRelays = relayCandidates([effective.relay], effective.relays);
     const shown = pcStatus.get(serverId);
-    const answered = shown?.kind === "answered" ? shown : shown?.kind === "checking" && shown.previous?.kind === "answered" ? shown.previous : undefined;
-    if (answered === undefined) return false;
-    if (answered.route !== "relay" || answered.relay === undefined) return true;
-    return relayCandidates([effective.relay], effective.relays).includes(answered.relay);
+    const finding = shown?.kind === "checking" ? shown.previous : shown;
+    if (finding === undefined) return false;
+    // A positive `answered` result remains valid when the route that answered (direct, or a relay still in the new
+    // candidate set) is still valid for the pairing.
+    if (finding.kind === "answered") {
+      if (finding.route !== "relay" || finding.relay === undefined) return true;
+      return nextRelays.includes(finding.relay);
+    }
+    // A conclusive `offline` ("pc") result remains valid when the new route set is a subset of the relays already
+    // probed (e.g. a regional hint was withdrawn after every relay, including global, returned silent).
+    if (finding.kind === "offline" && finding.reason === "pc") {
+      return nextRelays.every((relay) => origin.probedRelays.includes(relay));
+    }
+    return false;
   };
   /** Reconciles completed statuses and refusals against the current owner, directory targets, and relay hints. */
   const pruneStale = (): void => {
@@ -369,6 +378,7 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
           kind: "saved",
           baseDevice: next.baseDevice ?? next.device,
           routeKey: targetRouteKey(next.device),
+          probedRelays: relayCandidates([next.device.relay], next.device.relays),
         };
       // a relay that turned this device away, or that it could not reach, said nothing of the PC: the row keeps what it said
       // until a second such check in a row
@@ -661,6 +671,30 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
     for (const entry of [...pendingEntries]) settleEntry(entry);
   };
 
+  /** Invalidates completed, queued, and in-flight saved-pairing statuses for `serverId` (e.g. after Forget). */
+  const forget = (serverId: string): void => {
+    for (let index = queue.length - 1; index >= 0; index -= 1) {
+      const queued = queue[index]!;
+      if (queued.device.server_id === serverId && queued.extra === undefined) {
+        queue.splice(index, 1);
+        settleEntry(queued);
+      }
+    }
+    const active = latest.get(serverId);
+    if (active !== undefined && active.extra === undefined) {
+      latest.delete(serverId);
+      if (running.get(serverId) === active) running.delete(serverId);
+      settleEntry(active);
+      pcStatus.delete(serverId);
+    }
+    const origin = statusOrigin.get(serverId);
+    if (origin?.kind === "saved") {
+      statusOrigin.delete(serverId);
+      refused.delete(serverId);
+      if (latest.get(serverId) === undefined) pcStatus.delete(serverId);
+    }
+  };
+
   const arm = (): void => {
     if (!stopped) later(CHECK_GAP_MS);
   };
@@ -671,6 +705,7 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
     checkIfDue: () => checkPcs(true),
     arm,
     checkOne,
+    forget,
     stop,
   };
 }

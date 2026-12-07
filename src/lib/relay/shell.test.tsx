@@ -2793,4 +2793,93 @@ describe("the hosted shell's front page", () => {
     await until(() => movedWent.length > 0, "navigated to moved PC after replacement Seoul probe answered");
     expect(movedWent).toEqual([`/s/${movedRow.server_id}/`]);
   });
+
+  it("reconsiders an initially offline saved PC on cold launch once directory supplies a Seoul hint, keeps regional fallback after a global answer, and re-probes directory route after Forget", async () => {
+    const row = accountRow({ label: "Seoul Box", relay: AP, last_seen_at: new Date().toISOString() });
+    const server_public_key = exportPublicKey(Uint8Array.from(row.public_key.match(/../g)!, (p) => parseInt(p, 16)));
+    const ec = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
+    const savedGlobal: RelayDevice = { server_id: row.server_id, server_public_key, name: row.label, relay: "wss://relay.ovis.sh", device_id: "paired", private_key: ec.privateKey, public_spki: "fixture", label: "Phone" };
+    const { accountStore } = await registeredSignIn();
+
+    // 1. Cold launch: saved global check finishes offline BEFORE directory resolves with Seoul hint.
+    //    Once directory resolves, cold launch MUST re-probe on Seoul and navigate into the PC instead of showing noneOnline!
+    browser.sessionStore.clear();
+    const dirGate = Promise.withResolvers<Response>();
+    const went: string[] = [];
+    const seenRelays: (readonly string[] | undefined)[] = [];
+    let dirRequested = false;
+    const coldMount = mountRelayShell(mountFor({
+      store: deviceStore([savedGlobal]),
+      accountStore,
+      accountService: SERVICE,
+      accountProviders: ["github"],
+      accountFetch: async (input) => {
+        const path = new URL(String(input)).pathname;
+        if (path === "/v1/pcs") { dirRequested = true; return dirGate.promise; }
+        return new Response(null, { status: 404 });
+      },
+      navigate: (path) => { went.push(path); },
+      checkPc: async (device) => {
+        seenRelays.push(device.relays);
+        if (device.relays?.includes(AP)) return { kind: "answered", route: "relay", relay: AP, rttMs: 11 };
+        return { kind: "offline", reason: "pc", at: Date.now() };
+      },
+    }));
+    await until(() => dirRequested && seenRelays.length === 1 && last().state.kind === "connecting", "cold launch waiting on directory after global offline");
+    expect(seenRelays).toEqual([undefined]);
+    dirGate.resolve(Response.json({ pcs: [row] }));
+    await coldMount;
+    await until(() => went.length === 1, "cold launch navigated after directory Seoul hint");
+    expect(seenRelays).toEqual([undefined, ["wss://relay.ovis.sh", AP]]);
+    expect(went).toEqual([`/s/${row.server_id}/`]);
+
+    // 2. Answering on global MUST NOT erase the eligible Seoul fallback hint from the directory
+    localStorage.clear();
+    browser.sessionStore.clear();
+    browser.sessionStore.set("ovis-launched", "1");
+    browser.sessionStore.set("ovis-front-chosen", "1");
+    rendered = [];
+    await mountRelayShell(mountFor({
+      store: deviceStore([savedGlobal]),
+      accountStore,
+      accountService: SERVICE,
+      accountProviders: ["github"],
+      accountFetch: directoryOf([row]),
+      checkPc: async () => ({ kind: "answered", route: "relay", relay: "wss://relay.ovis.sh", rttMs: 15 }),
+    }));
+    await until(() => last().pcStatus?.get(row.server_id)?.kind === "answered", "answered on global relay");
+    const extraOnOpen: (readonly string[] | undefined)[] = [];
+    await mountRelayShell(mountFor({
+      entryUrl: `https://app.ovis.sh/s/${row.server_id}/`,
+      store: deviceStore([savedGlobal]),
+      open: async (_offer, options) => { extraOnOpen.push(options?.extraRelays); throw new RelayPcOfflineError(); },
+    }));
+    expect(extraOnOpen).toEqual([[AP]]);
+
+    // 3. Forgetting an offline saved global-only pairing MUST clear its saved status and probe the remaining Seoul directory row
+    localStorage.clear();
+    browser.sessionStore.clear();
+    browser.sessionStore.set("ovis-launched", "1");
+    browser.sessionStore.set("ovis-front-chosen", "1");
+    rendered = [];
+    const savedGlobalOnly: RelayDevice = { ...savedGlobal, relays: ["wss://relay.ovis.sh"] };
+    const store = deviceStore([savedGlobalOnly]);
+    const forgetProbed: string[] = [];
+    await mountRelayShell(mountFor({
+      store,
+      accountStore,
+      accountService: SERVICE,
+      accountProviders: ["github"],
+      accountFetch: directoryOf([row]),
+      checkPc: async (device) => {
+        forgetProbed.push(device.relay);
+        if (device.relay === AP) return { kind: "answered", route: "relay", relay: AP, rttMs: 9 };
+        return { kind: "offline", reason: "pc", at: Date.now() };
+      },
+    }));
+    await until(() => last().pcStatus?.get(row.server_id)?.kind === "offline", "initial saved global-only offline");
+    last().onForgetSaved?.(row.server_id);
+    await until(() => last().pcStatus?.get(row.server_id)?.kind === "answered", "directory Seoul row answered after Forget");
+    expect(forgetProbed).toEqual(["wss://relay.ovis.sh", AP]);
+  });
 });
