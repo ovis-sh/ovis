@@ -8,7 +8,7 @@ import type { PcFinding, PcStatus } from "./pcStatus.ts";
 
 type AccountFacts = Partial<Pick<MyPc, "paired" | "offline" | "outdated" | "listed" | "last_seen_at" | "new_until" | "new_until_unreadable">>;
 
-interface DisplayFacts {
+export interface PcRowFacts {
   readonly pc?: AccountFacts | undefined;
   readonly session?: ReturnType<typeof pcSession>;
   readonly failure?: RelayFailure | undefined;
@@ -24,8 +24,8 @@ interface DisplayFacts {
   readonly unread?: boolean;
 }
 
-type GateFacts = DisplayFacts & { readonly pc: MyPc; readonly here: PcOpenHere };
-type DisplayOnly = DisplayFacts & { readonly here?: never };
+type GateFacts = PcRowFacts & { readonly pc: MyPc; readonly here: PcOpenHere };
+type DisplayOnly = PcRowFacts & { readonly here?: never };
 export type PcRowWord = "on" | "off" | "seen" | "checking" | "unknown" | "update" | "removed" | "connecting" | "reconnecting" | "failed" | "held" | "disconnected";
 
 export interface PcRow extends PcReachability {
@@ -53,7 +53,7 @@ export function pcRowRank(pc: AccountFacts): number {
   return pc.outdated ? 1 : pc.offline ? 3 : pc.paired ? 0 : 2;
 }
 
-function rowWord(facts: DisplayFacts, reach: PcReachability["reach"], firstCheck: boolean, failure: RelayFailure | undefined): PcRowWord {
+function rowWord(facts: PcRowFacts, reach: PcReachability["reach"], firstCheck: boolean, failure: RelayFailure | undefined): PcRowWord {
   // Removed > update > held > failure > session > check/directory. None of these words grants admission.
   if (facts.removed) return "removed";
   if (facts.savedOutdated || failure === "needs-update" || facts.session?.update || facts.accountCheck?.state === "outdated") return "update";
@@ -61,7 +61,10 @@ function rowWord(facts: DisplayFacts, reach: PcReachability["reach"], firstCheck
   // gives way only to a newer observation on the pairing itself (`savedOutdated` false) that the check confirms
   if (facts.pc?.outdated && (facts.savedOutdated === undefined || reach.kind === "unknown" || (reach.kind === "off" && reach.reason === "account"))) return "update";
   if (!facts.pc?.paired && (facts.openReason === "new_pc" || (facts.pc && isNewAccountPc(facts.pc)))) return "held";
-  if (failure) return failure === "pc-offline" ? "off" : "failed";
+  if (facts.failure && !facts.openReason) {
+    // A newer definitive off check can replace the open failure even when a stale roster still says connected.
+    return failure === undefined || failure === "pc-offline" ? "off" : "failed";
+  }
   if (facts.session) {
     if (facts.session.away) return facts.session.away === "off" ? "off" : "failed";
     switch (facts.session.state) {
@@ -105,7 +108,7 @@ export function pcRow(facts: GateFacts | DisplayOnly): PcRow | (PcRow & { readon
     failure,
     actions: {
       add: facts.canAdd === true && word === "on",
-      recheck: facts.canRecheck === true && (!facts.session || facts.session.away !== null) && (word === "off" || word === "failed" || word === "unknown" || (word === "update" && failure === "needs-update")),
+      recheck: facts.canRecheck === true && ((facts.failure !== undefined && facts.openReason === undefined) || !facts.session || facts.session.away !== null) && (word === "off" || word === "failed" || word === "unknown" || (word === "update" && failure === "needs-update")),
     },
     ...status, off: status.reach.kind === "off", firstCheck, word, dot: DOT[word], check: found ?? facts.probe,
     answer: found?.kind === "answered" ? found : undefined,

@@ -1072,6 +1072,8 @@ Component-level implementation details live in `src/components/` and Git history
   beneath its name. **On** requires an answer or live session; a directory heartbeat alone says **Seen recently**.
   Lists, the sidebar tree, and the PC failure page use **Off** for the same finding. A held, unpaired PC says **New PC**
   before a successful check can label it On; Add is not offered while held. Pairing and route details are separate.
+  A list on a page that holds no session to a PC words only what its check found; it does not inherit another page’s failed open.
+  Only rows whose word is **Off** go under **n PCs off**. A failed PC stays visible with its reason and Check again.
   A PC away for a reason other than being off (unreachable, refused, or unresponsive) has a failed dot,
   not the muted off dot; the quiet relay row keeps the actionable reason in its tooltip and accessible status.
   A resting session or one disconnected by its owner says **Disconnected**, not Off. My PCs distinguishes

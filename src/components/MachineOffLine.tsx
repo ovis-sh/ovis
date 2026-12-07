@@ -88,7 +88,7 @@ export function MachineOffLine({ word, reason, title, retryAt, checking, failure
     <div className="machine-off-words">
       <p className="machine-state is-off" role="status" title={title}>
         <span className="machine-state-word">{word}</span>
-        {reason !== null && <span className="machine-state-detail">{reason}</span>}
+        {reason !== null && <span className="machine-state-detail"><span className="visually-hidden"> · </span>{reason}</span>}
       </p>
       {/* outside the status: read when the reader comes to it, not out loud every second */}
       {retryIn !== null && <p className="machine-state-detail machine-retry-in">{t("Trying again in {n} s", { n: retryIn })}</p>}

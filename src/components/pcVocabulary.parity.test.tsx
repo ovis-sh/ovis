@@ -21,6 +21,8 @@ import { OtherPcs, installOtherPcs } from "../lib/relay/otherPcs.ts";
 import { MyPcs, relayTabPcs } from "./ConnectStart.tsx";
 import { MachineSidebar } from "./MachineSidebar.tsx";
 import { RelayShellCardContent } from "./RelayShellScreens.tsx";
+import { PagePcs } from "./PagePcs.tsx";
+import { RelayAdmissionTimeoutError } from "../../shared/relay-channel.ts";
 import { ShellPcs } from "./ShellPcs.tsx";
 import * as Sidebar from "./SidebarAccountPcs.tsx";
 
@@ -197,11 +199,99 @@ it("keeps a held account twin as a New PC link next to its namesake tree", async
   await others.readAccount();
   installOtherPcs(others);
   try {
-    await view(tree([machine]));
+    await view(<PagePcs shown>{tree([machine])}</PagePcs>);
     expect(page.one(".machine-group .machine-kind:not([data-way])").textContent).toContain("aaaa");
     const link = page.one(`a[href="/s/${twin}/"]`).closest("li")!;
     expect(link.textContent).toContain("bbbb");
     expect(link.querySelector(".shell-pc-reason")?.textContent).toBe("New PC");
     expect(link.querySelector("button")).toBeNull();
   } finally { await page.render(null); installOtherPcs(null); probe.mockRestore(); saved.mockRestore(); }
+});
+
+it("all PC-page lists show a failed desktop open over an answer and retry the same PC", async () => {
+  const calls: string[] = [];
+  const status = new Map<string, PcStatus>([[id, answered]]);
+  const draw = (failures: Map<string, RelayFailure>) => view(<PagePcs shown desktop={{ pcs: [desk], failures, status, accountOff: new Set(), signInAgain: null, recheck: key => calls.push(key) }}>
+    <ul><MyPcRow machine={machine} outside={false} items={[]} /><AccountPcRows pcs={[desk]} onChanged={noop} /></ul>
+    <AccountPcList pcs={[desk]} status={status} />
+    <Sidebar.AccountPcRow pc={{ server_id: id, name: "Desk", ...desk.join! }} tail={undefined} hidden={false} declined={false} failedWith={undefined} opens={false} onAdd={noop}
+      pcs={{ pcs: [], added: () => undefined, stateOf: () => "ready", pairing: null, failure: null, add: async () => {} }} />
+  </PagePcs>);
+  await draw(new Map([[id, "pc-unresponsive"]]));
+  const words = () => [...page.container.querySelectorAll(".settings-description,.connection-text,.account-pc-group .machine-state")].map(el => el.textContent);
+  expect(words()).toEqual(Array(4).fill("Could not reach this machine"));
+  const retries = [...page.container.querySelectorAll<HTMLButtonElement>("button")].filter(button => button.textContent === "Check again");
+  expect(retries).toHaveLength(4);
+  for (const button of retries) await act(async () => button.click());
+  expect(calls).toEqual([id, id, id, id]);
+  // A later definitive off probe supersedes the stored failure in every list, even with an older connected roster.
+  status.set(id, off);
+  await draw(new Map([[id, "pc-unresponsive"]]));
+  expect(words().map(text => text?.split(" · ")[0])).toEqual(["Off", "Off", "Off", "Off"]);
+  expect([...page.container.querySelectorAll("button")].filter(button => button.textContent === "Check again")).toHaveLength(4);
+  status.set(id, answered);
+  await draw(new Map());
+  expect(words()).toEqual(["On", "Seen recently · In your account", "On · Same Wi-Fi, direct · 3 ms", "On"]);
+  expect(page.container.textContent).not.toContain("Check again");
+});
+
+it("the hosted account row subscribes to the open failure and reoffers its session on Check again", async () => {
+  page.window.history.replaceState({}, "", `/s/${"c".repeat(32)}/`);
+  document.head.insertAdjacentHTML("beforeend", '<meta name="ovis-shell" content="relay">');
+  const saved = spyOn(indexedDeviceStore, "list").mockResolvedValue([]);
+  const lookup = spyOn(indexedDeviceStore, "get").mockResolvedValue(undefined);
+  const attempts: string[] = [];
+  const others = new OtherPcs({ hidden: () => false, onVisibility: () => noop, setTimeout: () => noop, storage: null, foldKey: key => key,
+    open: (key, _signal, fatal) => { attempts.push(key); if (attempts.length === 1) fatal(new RelayAdmissionTimeoutError("welcome")); return new Promise(() => {}); }, events: () => noop });
+  installOtherPcs(others);
+  try {
+    await view(<PagePcs shown={false}><AccountPcList pcs={[desk]} status={new Map([[id, answered]])} /></PagePcs>);
+    expect(page.one(".connection-text").textContent).toStartWith("On ·");
+    await act(async () => { others.setCandidates([{ server_id: id, name: "Desk", relay: "wss://relay.example", check: answered }]); others.setInUse(`shell-pc-${id}`); });
+    expect(page.one(".connection-text").textContent).toBe("Could not reach this machine");
+    await act(async () => page.one<HTMLButtonElement>("li button").click());
+    expect(attempts).toEqual([id, id]);
+    expect(page.one(".connection-text").textContent).toStartWith("On ·");
+  } finally { await page.render(null); installOtherPcs(null); lookup.mockRestore(); saved.mockRestore(); }
+});
+
+it("the closed off fold contains Office but leaves the failed Lab tree and its retry visible", async () => {
+  const lab: Machine = { ...machine, name: "Lab", state: "reconnecting", error: "The PC did not finish the connection (welcome)" };
+  const office: Machine = { ...machine, id: "office", name: "Office", state: "reconnecting", error: "The PC did not answer through the relay" };
+  await view(tree([lab, office]));
+  expect(page.one(".machine-offline-toggle").textContent).toBe("1 PC off");
+  expect(page.one('[aria-label="PC Office"]').hidden).toBe(true);
+  const group = page.one('[aria-label="PC Lab"]');
+  expect(group.hidden).toBe(false);
+  expect(group.textContent).toContain("Lab answered but did not finish connecting");
+  expect([...group.querySelectorAll("button")].some(button => button.textContent === "Check again")).toBe(true);
+});
+
+it("a failed link does not enter the off fold on an account off hint", async () => {
+  const office = "bbbb".repeat(8);
+  const checked: string[] = [];
+  await view(<PagePcs shown desktop={{ pcs: [{ server_id: id, name: "Lab" }, { server_id: office, name: "Office" }],
+    status: new Map(), accountOff: new Set([id, office]), failures: new Map([[id, "pc-unresponsive"]]), signInAgain: null, recheck: key => checked.push(key) }}>{tree([])}</PagePcs>);
+  expect(page.one(".machine-offline-toggle").textContent).toBe("1 PC off");
+  const lab = page.one(`a[href="/s/${id}/"]`).closest("li")!;
+  expect(lab.closest("[hidden]")).toBeNull();
+  expect(lab.querySelector(".shell-pc-reason")?.textContent).toBe("Could not reach this machine");
+  await act(async () => lab.querySelector("button")!.click());
+  expect(checked).toEqual([id]);
+  expect(page.one(`a[href="/s/${office}/"]`).closest("[hidden]")).not.toBeNull();
+});
+
+it("the PC switch retries the held failure instead of selecting the stale connected roster entry", async () => {
+  page.window.happyDOM.setViewport({ width: 390, height: 844 });
+  const checked: string[] = [];
+  await view(<PagePcs shown desktop={{ pcs: [desk], status: new Map([[id, answered]]), failures: new Map([[id, "pc-unresponsive"]]),
+    accountOff: new Set(), signInAgain: null, recheck: key => checked.push(key) }}>
+    <HeaderPcSwitch name="Here" className="test" machines={[{ ...machine, id: "here", name: "Here" }, machine]} selectedMachineId="here" onPick={() => { throw Error("Check again must not switch PC"); }} />
+  </PagePcs>);
+  await act(async () => page.one<HTMLButtonElement>(".pc-switch").click());
+  expect(document.querySelector(`[data-item="pc:${id}"] .row-sheet-hint`)?.textContent).toBe("Could not reach this machine");
+  const retry = document.querySelector<HTMLButtonElement>('button[aria-label="Check again"]');
+  expect(retry).not.toBeNull();
+  await act(async () => retry!.click());
+  expect(checked).toEqual([id]);
 });

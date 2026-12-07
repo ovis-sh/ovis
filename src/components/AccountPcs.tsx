@@ -13,6 +13,7 @@ import { pcRow, type PcRow } from "../lib/relay/pcRow.ts";
 import type { PcStatus } from "../lib/relay/pcStatus.ts";
 import { serverScopePath } from "../lib/shellMode.ts";
 import { ConnectionLine } from "./ConnectionLine.tsx";
+import { CheckOpenAgain, usePagePcRow } from "./PagePcs.tsx";
 import { outOfReachReason, pcWordText } from "./relayPcState.tsx";
 import { StatusDot } from "./StatusDot.tsx";
 
@@ -168,6 +169,7 @@ export function NameTail({ tail }: { readonly tail: string | undefined }) {
 /** The account's PCs in a PC's own Settings list, one row each; an offline one is removed in Manage account. `tails`: by relay ID. */
 export function AccountPcRows({ pcs, onChanged, tails }: { readonly pcs: readonly MyPc[]; readonly onChanged: () => void; readonly tails?: ReadonlyMap<string, string> }) {
   const t = useT();
+  const pageRow = usePagePcRow();
   const refresh = useEffectEvent(onChanged);
   useEffect(() => {
     const changed = () => refresh();
@@ -175,12 +177,13 @@ export function AccountPcRows({ pcs, onChanged, tails }: { readonly pcs: readonl
     return () => window.removeEventListener(ACCOUNT_PCS_CHANGED_EVENT, changed);
   }, []);
   return pcs.map((pc) => {
-    const row = pcRow({ pc });
-    return <li key={pc.server_id} className={row.word === "off" || row.word === "update" ? "devices-row is-away" : "devices-row"} data-pc-state={row.word}>
+    const row = pageRow(pc.server_id, { pc });
+    return <li key={pc.server_id} className={row.word === "off" || row.word === "update" || row.word === "failed" ? "devices-row is-away" : "devices-row"} data-pc-state={row.word}>
       <div className="devices-name">
         <span className="settings-label">{pc.name}<NameTail tail={tails?.get(pc.server_id)} /><span className="devices-kind">PC</span></span>
         <span className="settings-description">{listedPcStateText(pc, t, row)}</span>
       </div>
+      <CheckOpenAgain retry={row.retryOpen} />
     </li>;
   });
 }
@@ -218,13 +221,14 @@ export function CheckPcsButton({ status, onCheck }: { readonly status: ReadonlyM
 
 export function AccountPcList({ pcs, onJoin, status }: { readonly pcs: readonly MyPc[]; readonly onJoin?: (pc: MyPc) => void; readonly status?: ReadonlyMap<string, PcStatus> }) {
   const t = useT();
+  const pageRow = usePagePcRow();
   // two PCs of one name are told apart by the start of their relay IDs (lib/pcNames.ts)
   const tails = nameTails(pcs.map((pc) => ({ key: pc.server_id, name: pc.name, serverId: pc.server_id })));
   return (
     <ul className="relay-shell-pcs">
       {pcs.map((pc) => {
         const probe = status?.get(pc.server_id);
-        const row = pcRow({ pc, probe });
+        const row = pageRow(pc.server_id, { pc, probe });
         // Without a check this is the pairing mark, not evidence of a successful probe.
         const dot = row.dot ?? (probe === undefined ? (pc.paired ? "ready" : "needs-you") : undefined);
         const body = (
@@ -242,6 +246,7 @@ export function AccountPcList({ pcs, onJoin, status }: { readonly pcs: readonly 
               : pc.join && onJoin
                 ? <button type="button" className="relay-shell-pc account-pc-join" onClick={() => onJoin(pc)}>{body}<ChevronRight className="relay-shell-pc-glyph" aria-hidden="true" /></button>
                 : <div className="relay-shell-pc account-pc-waiting">{body}</div>}
+            <CheckOpenAgain retry={row.retryOpen} />
           </li>
         );
       })}

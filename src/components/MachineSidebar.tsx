@@ -20,11 +20,12 @@ import { filterSuggestions, machineFilter, sidebarFilter, type SidebarBranchLabe
 import { SidebarFilterProvider, useSidebarFilter } from "../lib/sidebarFilterContext.ts";
 import { UsageMeters } from "./UsageMeters.tsx";
 import { SidebarAccountPcs } from "./SidebarAccountPcs.tsx";
-import { otherPcRows, rowReach, ShellPcs, unlistedShellPcs, useShellPcs } from "./ShellPcs.tsx";
-import { currentOtherPcs, otherPcServer, useAccountOtherPcs, useAccountPcsSettled, useOtherPcFailures } from "../lib/relay/otherPcs.ts";
+import { otherPcRows, rowReach, ShellPcs, unlistedShellPcs } from "./ShellPcs.tsx";
+import { otherPcServer } from "../lib/relay/otherPcs.ts";
 import { ROSTER_POLL_MS } from "../lib/rosterFeed.ts";
 import { DesktopSignInAgain } from "./DesktopSignInAgain.tsx";
-import type { DesktopKeyPcs } from "../lib/account/desktopPcs.ts";
+import { usePagePcs, usePagePcRow } from "./PagePcs.tsx";
+import { relayFailureText } from "./relayFailureText.ts";
 import { nameTails, tailedName } from "../lib/pcNames.ts";
 import { RowMenu, rowMenuAnchor, type RowMenuItem } from "./RowMenu.tsx";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
@@ -49,7 +50,7 @@ import { machineOrderDropped, machineOrderMoved, setMachineOrder, useMachineOrde
 import { ExternalLink } from "../lib/externalLink.ts";
 import { MachineOffLine, retryDeadline, useRecheck } from "./MachineOffLine.tsx";
 import { ProgressLine } from "./ProgressBar.tsx";
-import { machineAway, machineOnline, machineSessionEnded, pcSession } from "../lib/relay/pcSession.ts";
+import { machineOnline, machineSessionEnded, pcSession } from "../lib/relay/pcSession.ts";
 import { pcRow } from "../lib/relay/pcRow.ts";
 import { carrierLostWords, pcWordText, machineStateText } from "./relayPcState.tsx";
 import { useUnreached } from "../lib/headerConnection.ts";
@@ -102,7 +103,6 @@ function asksWhatToConnect(machine: Machine): boolean {
 interface Props { machines: Machine[]; footerStart?: ReactNode; afterPcs?: ReactNode; allMachines?: Machine[]; selectedMachineId: string; selectedPaneId: string | null; activity: SidebarActivity; actions: AppActions; watching?: boolean; appLayout?: (machineId: string) => LayoutOffer; drawerOpen?: boolean; filterRequest?: number; onSelect(machineId: string, paneId: string | null): void; onNew(machineId: string): void; onSetup(machine: Machine, update?: boolean): void; onUsageLogin(paneId: string): void;
   /** the roster's reads failed on a relay carrier that stayed down (useRosterError): told beside this PC's own row */
   carrierLost?: { at: number; retry(): void } | null;
-  desktopKeyPcs?: DesktopKeyPcs | undefined;
   /** closes the phone's drawer, whose step off the history a page left from it waits for (sheetHistory.ts leavePageFromSheet) */
   closeDrawer?: () => void }
 export function MachineSidebar(props: Props) {
@@ -125,28 +125,15 @@ export function MachineSidebar(props: Props) {
   }), []);
   const loneHost = props.machines.length === 1 && props.machines[0]!.kind === "local" ? props.machines[0]!.id : null;
 
-  const drawerWidth = useMediaQuery(DRAWER_QUERY);
-  const listShown = drawerWidth ? props.drawerOpen === true : true;
-  // a PC's page of the hosted app, in a browser or inside the phone apps: the other PCs this device is paired with are its own
-  const relayPage = useMemo(() => shellMode() === "relay" && serverIdOfPath(window.location.pathname) !== null, []);
   const [addExit] = useState(() => addPcExit({ nativeApp: inNativeApp(), relayShell: shellMode() === "relay", pathname: window.location.pathname }));
-  const keyPcs = props.desktopKeyPcs;
+  const page = usePagePcs();
+  const { relayPage, desktop: keyPcs, account: accountPcs, others, hosted: pagePcs, failures, reasons: accountReasons } = page;
+  const pageRow = usePagePcRow();
   const listedPcs = props.allMachines ?? props.machines;
   // the PCs this page's PC lists itself, without the other PCs this page opens on their own sessions
   const ownListed = useMemo(() => listedPcs.filter((machine) => otherPcServer(machine.id) === null), [listedPcs]);
   const [accountRows, setAccountRows] = useState<readonly string[]>([]);
-  const [others] = useState(currentOtherPcs);
-  // the account's PCs this device has no pairing for, after its own pairings: opened by the account key where it holds,
-  // links otherwise, checked as the pairings are, and off where no check found them and the account has not heard from them lately
-  const accountPcs = useAccountOtherPcs(relayPage ? others : null, listShown);
-  const accountSettled = useAccountPcsSettled(relayPage ? others : null);
-  const pagePcs = useShellPcs(relayPage, listShown, undefined, accountSettled ? accountPcs : null);
-  // the PCs the list could not open as trees, and why: their link rows say it
-  const pageFailures = useOtherPcFailures(relayPage ? others : null);
-  const failures = relayPage ? pageFailures : keyPcs?.failures;
   const accountLinks = new Set(accountPcs.flatMap((pc) => pc.open ? [] : [pc.server_id]));
-  // why each of those does not open by the account key (pcOpenability): its link row says it
-  const accountReasons = useMemo(() => new Map(accountPcs.flatMap((pc) => pc.reason === undefined ? [] : [[pc.server_id, pc.reason] as const])), [accountPcs]);
   // the page lists these PCs itself: the PC-side add of the account's PCs (SidebarAccountPcs) leaves them to it, and
   // its rows being added never stand in for them
   const listedHere = relayPage ? [] : accountRows;
@@ -163,17 +150,10 @@ export function MachineSidebar(props: Props) {
   const ownWays = new Set([...byKey, ...(relayPage ? pagePcs.pcs.map((pc) => pc.server_id) : [])]);
   const shellPcs = {
     pcs: otherPcRows(pagePcs.pcs, keyPcs?.pcs ?? [], listedPcs, listedHere, serverIdOfPath(window.location.pathname)),
-    status: new Map([...(keyPcs?.status ?? []), ...pagePcs.status]),
-    accountOff: new Set([...(keyPcs?.accountOff ?? []), ...pagePcs.accountOff]),
-    recheck: (serverId: string) => {
-      if (keyPcs && byKey.has(serverId)) { keyPcs.recheck(serverId); return; }
-      // a PC whose tree failed is offered as one again, its check run anew beside it
-      others?.retry(serverId);
-      pagePcs.recheck(serverId);
-    },
+    status: page.status, accountOff: page.accountOff, recheck: page.recheck,
   };
-  const [offMachines, otherMachines] = splitPcRows(props.machines, (machine) => machineAway(machine) !== null);
-  const [offLinks, otherLinks] = splitPcRows(shellPcs.pcs, (pc) => rowReach(shellPcs, pc.server_id).off);
+  const [offMachines, otherMachines] = splitPcRows(props.machines, machine => pageRow(machine.relay?.server_id ?? machine.server_id, { session: pcSession(machine) }).word === "off");
+  const [offLinks, otherLinks] = splitPcRows(shellPcs.pcs, pc => rowReach(shellPcs, pc.server_id, failures.get(pc.server_id), accountReasons.get(pc.server_id)).word === "off");
   const offCount = offMachines.length + offLinks.length;
   const [offOpen, setOffOpen] = useState(false);
   // the account's rows stand in for this device's own links while those PCs are added: they open them as the links do
@@ -479,9 +459,9 @@ function machineDotState(row: ReturnType<typeof pcRow>, setup: boolean): string 
 }
 
 /** Settings and the map use the same dot as the tree; setup is an outstanding action, not reach. */
-export function machineStatusDot(machine: Machine): StatusDotState {
+export function machineStatusDot(machine: Machine, row = pcRow({ session: pcSession(machine) })): StatusDotState {
   if (machine.action_required === "setup" || asksWhatToConnect(machine)) return "needs-you";
-  return pcRow({ session: pcSession(machine) }).dot ?? "offline";
+  return row.dot ?? "offline";
 }
 
 export type ManageAction = "rename" | "toggle" | "setup" | "update" | "hide" | "remove";
@@ -545,7 +525,9 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
   const otherPc = otherPcServer(machine.id) !== null;
   const resting = session.resting;
   const noticed = Boolean(machine.action_required || machine.updating);
-  const row = pcRow({ session, canRecheck: !props.watching && machine.kind !== "relay" });
+  const pageRow = usePagePcRow();
+  const canAskServer = !props.watching && !otherPc && (machine.kind !== "relay" || (session.away !== null && session.away !== "off"));
+  const row = pageRow(machine.relay?.server_id ?? machine.server_id, { session, canRecheck: canAskServer });
   const words = pcWordText(row.word, t);
   const stateWord = useAnnouncedText(noticed ? null : words);
   const ssh = !noticed && machine.kind === "ssh" && machine.error !== null ? sshFailure(machine.error) : null;
@@ -560,7 +542,7 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
     }
   })();
   const away = session.away;
-  const awayReason = away === null ? null
+  const awayReason = row.failure ? relayFailureText(t, row.failure, machine.name).copy : away === null ? null
     : machine.kind === "ssh" ? sshWords
     : away === "unresponsive" ? t("{name} answered but did not finish connecting in time. It may be busy or restarting. Try again; if it keeps happening, restart Ovis on {name}.", { name: machine.name })
     // the relay said it had nobody for this PC (RELAY_PC_SILENT)
@@ -591,10 +573,10 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
     }
     finally { inFlight.current = false; setBusy(false); }
   };
-  const recheck = useRecheck(machine.id, () => askMachineRetry(machine.id), away !== null);
-  // a PC of the relay (one of the account's) says where it is by the dot beside its name alone, its words a tooltip:
-  // the server keeps trying it, so there is nothing to read or press under it
+  const recheck = useRecheck(machine.id, async () => { if (row.retryOpen) row.retryOpen(); else await askMachineRetry(machine.id); }, away !== null || row.retryOpen !== undefined);
+  // A relay tree normally uses its dot alone. A failed open stays visible with its reason and retry.
   const quiet = machine.kind === "relay" && !noticed;
+  const showRecheckLine = (away !== null && (!quiet || row.word === "failed")) || row.retryOpen !== undefined;
   const quietWords = awayReason ? `${words} · ${awayReason}` : words;
   const closeMenu = useCallback(() => setMenu(null), []);
   const endRename = (save: boolean) => {
@@ -684,14 +666,14 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
     data-drop={arrange?.drop} onDragOver={arrange?.onDragOver} onDragLeave={arrange?.onDragLeave} onDrop={arrange?.onDrop}>
     {!headerless && <MachineHeader machine={machine} folded={folded} onToggle={toggle} compact={compact || machine.own_window_drives === true} current={current} name={renameField} tail={tail} titleRef={titleButton}
       // connected with its roster read every few seconds (relay/otherPcs.ts polling): a ring, not the live stream's nothing
-      dot={online && machine.polling ? { state: "polling", title: t("{state} · updated every {seconds} s", { state: words, seconds: ROSTER_POLL_MS / 1000 }) } : online || resting || lostWords !== null ? null : { state: machineDotState(row, machine.action_required === "setup" || asksWhatToConnect(machine)), title: quiet ? quietWords : stateWords }}
+      dot={online && !row.retryOpen && machine.polling ? { state: "polling", title: t("{state} · updated every {seconds} s", { state: words, seconds: ROSTER_POLL_MS / 1000 }) } : ((online || resting) && !row.retryOpen) || lostWords !== null ? null : { state: machineDotState(row, machine.action_required === "setup" || asksWhatToConnect(machine)), title: quiet ? quietWords : stateWords }}
       actions={lostWords !== null ? <button type="button" className="sidebar-row-action machine-lost" aria-label={lostWords.word} title={lostWords.word} aria-haspopup={sheet ? "dialog" : "menu"} aria-expanded={lostMenu !== null} onClick={(event) => setLostMenu(lostMenu === null ? event.currentTarget : null)}><span className="machine-dot is-error" aria-hidden="true" /></button> : null}
       menu={{ handlers: pressMenu, open: menu !== null, sheet, onOpen: (anchor) => setMenu({ anchor, point: undefined }) }}
       arrange={arrange === null ? undefined : { onDragStart: arrange.onDragStart, onDragEnd: arrange.onDragEnd, onMove: movePc }}
       onNew={renameField === undefined ? newHere : undefined} />}
     {noticed && <MachineActionNotice machine={machine} onSetup={props.onSetup} />}
     {lostWords !== null ? <p className="machine-state visually-hidden" role="status">{lostWords.word}</p>
-    : away !== null && !quiet ? <MachineOffLine word={words} reason={awayReason} title={awayReason ?? machineErrorText(machine.error!, t)} retryAt={retryDeadline(machine, Date.now())} checking={recheck.checking} failure={recheck.failure} onCheck={row.actions.recheck ? recheck.check : undefined} returnFocus={() => titleButton.current} />
+    : showRecheckLine ? <MachineOffLine word={words} reason={awayReason} title={awayReason ?? words} retryAt={retryDeadline(machine, Date.now())} checking={recheck.checking} failure={recheck.failure} onCheck={row.actions.recheck ? recheck.check : undefined} returnFocus={() => titleButton.current} />
     : quiet ? <p className="machine-state visually-hidden" role="status">{quietWords}</p>
     : <p className={`machine-state is-${row.word === "failed" ? "error" : row.word}${online || stateWord === null ? " visually-hidden" : ""}`} role={session.errorState ? "alert" : "status"} title={noticed || machine.error === null ? undefined : machineErrorText(machine.error, t)}>
       <span className="machine-state-word">{stateWord}</span>

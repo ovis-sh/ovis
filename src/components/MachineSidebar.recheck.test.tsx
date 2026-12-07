@@ -5,6 +5,7 @@ import { openPage, type Page } from "../lib/page.fixture.ts";
 import type { Machine } from "../../shared/machines.ts";
 import type { AppActions } from "../lib/actions.ts";
 import { SettingsProvider } from "../lib/settings.ts";
+import { PagePcs } from "./PagePcs.tsx";
 import { MachineSidebar } from "./MachineSidebar.tsx";
 import { RECHECK_HOLD_MS } from "./MachineOffLine.tsx";
 import { getTransport, setTransport } from "../lib/transport.ts";
@@ -284,10 +285,10 @@ it("says on the desktop's link row why an account PC that answers could not be o
     pcs: [{ server_id: officeId, name: "Office" }], status: new Map([[officeId, { kind: "answered", route: "relay", rttMs: 3 } as const]]),
     failures, accountOff: new Set(), recheck: (serverId) => { asked.push(serverId); }, signInAgain: null,
   });
-  const draw = (failures: DesktopKeyPcs["failures"]) => page.render(createElement(SettingsProvider, null, createElement(MachineSidebar, {
+  const draw = (failures: DesktopKeyPcs["failures"]) => page.render(<SettingsProvider><PagePcs shown desktop={keyPcs(failures)}>{createElement(MachineSidebar, {
     machines: [local], selectedMachineId: "local", selectedPaneId: null, activity, actions,
-    onSelect: () => {}, onNew: () => {}, onSetup: () => {}, onUsageLogin: () => {}, desktopKeyPcs: keyPcs(failures),
-  })));
+    onSelect: () => {}, onNew: () => {}, onSetup: () => {}, onUsageLogin: () => {},
+  })}</PagePcs></SettingsProvider>);
   const row = () => page.container.querySelector(`a[href="/s/${officeId}/"]`)?.closest("li") ?? null;
   const said = () => ({ state: row()?.getAttribute("data-pc-state") ?? null, reason: row()?.querySelector(".shell-pc-reason")?.textContent ?? null,
     checkAgain: row()?.querySelector("button.shell-pc-check")?.textContent ?? null });

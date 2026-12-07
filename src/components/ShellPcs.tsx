@@ -142,8 +142,8 @@ export function useShellPcs(on: boolean, shown: boolean, load: () => Promise<She
 }
 
 /** What a row of `view` says of its PC: this device's check of it and the account's word, as every list says it. */
-export function rowReach(view: Pick<ShellPcsView, "status" | "accountOff">, serverId: string): PcRow {
-  return pcRow({ probe: view.status.get(serverId), pc: { offline: view.accountOff.has(serverId) } });
+export function rowReach(view: Pick<ShellPcsView, "status" | "accountOff">, serverId: string, failure?: RelayFailure, openReason?: PcOpenReason): PcRow {
+  return pcRow({ probe: view.status.get(serverId), pc: { offline: view.accountOff.has(serverId) }, failure, openReason, canRecheck: true });
 }
 
 /**
@@ -163,8 +163,7 @@ export function ShellPcs({ pcs, status, accountOff, recheck, tails, failures, re
     <ul className="shell-pcs" aria-label={t("Other PCs")}>
       {pcs.map((pc) => {
         const held = reasons?.get(pc.server_id);
-        const { word, dot, checking, actions, failure } = pcRow({ pc: { offline: accountOff.has(pc.server_id) },
-          probe: status.get(pc.server_id), failure: failures?.get(pc.server_id), openReason: held, canRecheck: true });
+        const { word, dot, checking, actions, failure } = rowReach({ status, accountOff }, pc.server_id, failures?.get(pc.server_id), held);
         const name = pc.name ?? t("Unnamed PC");
         const text = pcWordText(word, t);
         const why = held !== undefined ? pcOpenReasonText(t, held, name) : failure ? relayFailureText(t, failure, name) : null;
