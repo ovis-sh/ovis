@@ -95,17 +95,14 @@ function JoinedAccountPcs({ account, reads, machines, onAdded, onListed, onRows,
   useEffect(() => {
     let live = true;
     const read = async () => {
-      const saved = await decisions.get("declined_links");
-      if (saved !== undefined) return saved;
-      // Import old refusals once before permitting any link. An empty string is a valid listing.
-      const old: Record<string, string> = {};
-      const prefix = "ovis:declined-pc:";
+      const old: Record<string, string> = {}, prefix = "ovis:declined-pc:";
       for (let i = 0; i < window.localStorage.length; i++) {
         const key = window.localStorage.key(i);
         if (key?.startsWith(prefix)) old[key.slice(prefix.length)] = window.localStorage.getItem(key) ?? "";
       }
-      let result: Readonly<Record<string, string>> = old;
-      await decisions.update("declined_links", (current) => result = current ?? old);
+      if (!Object.keys(old).length) return await decisions.get("declined_links") ?? {};
+      let result: Readonly<Record<string, string>> = {};
+      await decisions.update("declined_links", (current) => result = { ...old, ...current });
       return result;
     };
     void read().then((rows) => { if (live) setDenials(rows); }, () => { if (live) setDenials(null); });
@@ -127,7 +124,7 @@ function JoinedAccountPcs({ account, reads, machines, onAdded, onListed, onRows,
     const pc = accountPcs.pcs?.find((entry) => entry.server_id === failure.server_id);
     if (pc === undefined) return;
     const key = declineKey(pc.server_id), listing = pc.new_until ?? "";
-    setDenials((current) => ({ ...current, [key]: listing }));
+    setDenials((current) => (current === null ? null : { ...current, [key]: listing }));
     void decisions.update("declined_links", (current) => ({ ...current, [key]: listing })).catch(() => setDenials(null));
   }, [failure]);
   // a PC asked nothing because this page was not signed in to the account says so only until it is again: a sign-in
@@ -238,7 +235,7 @@ function JoinedAccountPcs({ account, reads, machines, onAdded, onListed, onRows,
     });
     void accountPcs.add(pc);
   };
-  return <>{waiting.map((pc) => <AccountPcRow key={pc.server_id} pc={pc} tail={tails?.get(`pc:${pc.server_id}`)} pcs={accountPcs} declined={declined(pc)} failedWith={failures.get(pc.server_id)} hidden={hidden} opens={openable?.has(pc.server_id) === true} onAdd={joined && denials !== null && !autoLink ? () => add(pc) : undefined} />)}</>;
+  return <>{waiting.map((pc) => <AccountPcRow key={pc.server_id} pc={pc} tail={tails?.get(`pc:${pc.server_id}`)} pcs={accountPcs} declined={declined(pc)} failedWith={failures.get(pc.server_id)} hidden={hidden} opens={openable?.has(pc.server_id) === true} onAdd={joined && (!autoLink || denials === null) ? () => add(pc) : undefined} />)}</>;
 }
 
 /**

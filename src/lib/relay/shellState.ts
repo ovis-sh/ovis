@@ -24,7 +24,7 @@ import { serverIdOfPath } from "../shellMode.ts";
 import { RelayAdmissionTimeoutError, RelayNewSessionsRefusedError, RelayRefusedError, RelayUnreachableError, UnsafeRelayDestinationError } from "./channel.ts";
 import { ServerIdentityChangedError } from "./device.ts";
 import type { TypedCodeFailure } from "./pairCode.ts";
-import type { RelayDevice } from "./device.ts";
+import type { PendingConsent, RelayDevice } from "./device.ts";
 
 export type KeySource = "link" | "saved";
 
@@ -255,6 +255,9 @@ export interface RelayShellMount {
 
 
 export interface Attempt {
+  consent?: PendingConsent;
+  /** Only an explicit press on the pairing confirm may create a missing directory listing. */
+  addIfMissing?: true;
   offer: RelayOffer;
   typed?: boolean;
   code: boolean;
@@ -317,13 +320,7 @@ export interface Attempt {
 }
 
 
-/** Non-secret navigation context only; no labels, offers, keys or input values cross the load here. */
-export interface SheetJoin {
-  readonly mode: "new" | "join";
-  readonly server_id: string;
-  /** the join a PC's own page started for itself: drawn alone, with no list behind it */
-  readonly alone?: true;
-}
+export type { SheetJoin } from "../account/store.ts";
 /**
  * An address of the control page the hosted app had before 0.5.10 (`#overview`, `#pcs`, `#devices`, `#relay`,
  * `#settings`, with a query, or an older `#relay-dash-*` anchor; `#my-machines` of 0.5.6 to 0.5.9): the page is gone, and such a link or bookmark lands

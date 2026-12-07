@@ -1,4 +1,5 @@
-import { shellRoute, setShellRoute } from "./shellRoute.ts";
+import { seedOpenCaches } from "./openCaches.fixture.ts";
+import { issueLaunch, shellRoute, setShellRoute } from "./shellRoute.ts";
 import { afterEach, beforeEach, describe, expect, it, jest, setSystemTime } from "bun:test";
 import type { ReactElement } from "react";
 
@@ -623,7 +624,7 @@ describe("the hosted shell's front page", () => {
       renderApp: () => { apps++; return { render() {}, unmount() {} }; }, pendingPush: { get: async () => undefined, clear: async () => {} },
       open: async (_offer, options = {}) => {
         prepared.push(options);
-        if (devices.length === 0) devices.push({ ...offer, device_id: "12".repeat(8), private_key: {} as CryptoKey, public_spki: "device-key", label: "Test phone" });
+        if (devices.length === 0) await options.store!.update(offer.server_id, () => ({ ...offer, device_id: "12".repeat(8), private_key: {} as CryptoKey, public_spki: "device-key", label: "Test phone" }));
         const opened = new Newer(offer); transports.push(opened); return opened;
       },
       ...over,
@@ -949,7 +950,7 @@ describe("the hosted shell's front page", () => {
           renderApp: () => { apps++; return { render() {}, unmount() {} }; }, pendingPush: { get: async () => undefined, clear: async () => {} },
           open: async (_offer, options = {}) => {
             prepared.push(options);
-            if (devices.length === 0) devices.push({ ...offer, device_id: "12".repeat(8), private_key: {} as CryptoKey, public_spki: "device-key", label: "Test phone" });
+            if (devices.length === 0) await options.store!.update(offer.server_id, () => ({ ...offer, device_id: "12".repeat(8), private_key: {} as CryptoKey, public_spki: "device-key", label: "Test phone" }));
             const opened = new Newer(offer); transports.push(opened); return opened;
           },
         }));
@@ -960,8 +961,8 @@ describe("the hosted shell's front page", () => {
         expect(apps).toBe(0);
         expect(prepared[0]?.accountKey).toBeDefined();
         // what crosses the reload names the sign-in, and holds none of its tokens
-        expect(JSON.stringify(await accountStore.get("pairing_subjects"))).toContain("sign-in-a");
-        expect(JSON.stringify(await accountStore.get("pairing_subjects"))).not.toMatch(/refresh-a|"a"/);
+        expect(JSON.stringify((await store.get(offer.server_id))?.pending_consent)).toContain("sign-in-a");
+        expect(JSON.stringify((await store.get(offer.server_id))?.pending_consent)).not.toMatch(/refresh-a|access_token|refresh_token/);
         const before = { written: written.length, asked };
         await page(`https://app.ovis.sh/s/${offer.server_id}/`);
         await until(() => apps === 1, "the app");
@@ -981,8 +982,21 @@ describe("the hosted shell's front page", () => {
       });
     }
 
+    it("a fresh destination never consumes confirmation for a different sign-in", async () => {
+      const offer = { v: 1 as const, ...keyFor(), relay: AP, code: "123456" };
+      const db = memoryAccountStore();
+      await db.set("session", sessionOf("a"));
+      const handoff = await prepareHandoff(db, offer, { confirmed: true, codeTyped: true });
+      await db.set("session", sessionOf("b"));
+      setShellRoute({ handoff });
+      const attempts: string[] = [];
+      await mountRelayShell(mountFor({ entryUrl: encodeOffer(offer, "https://app.ovis.sh"), accountStore: db, accountService: SERVICE, accountFetch: directoryOf([]), store: deviceStore([]), open: async (pc) => { attempts.push(pc.server_id); throw new Error("not confirmed"); } }));
+      expect(last().state.kind).toBe("confirm");
+      expect(attempts).toEqual([]);
+    }, 5000);
+
     for (const confirm of ["a sign-in", "a key of the device's own"] as const) {
-      it(`adds the PC to no account when the reloaded page is itself interrupted while it connects, and another sign-in is stored by the load after it (the confirm named ${confirm})`, async () => {
+      it(`adds the PC to no account after Back, another sign-in and a new visit to the saved PC (the confirm named ${confirm})`, async () => {
         browser.setVisibility("hidden");
         (window as unknown as { sessionStorage: Storage }).sessionStorage = sessionStorage;
         const offer = { v: 1 as const, ...keyFor(), relay: AP, name: "Desk PC" };
@@ -1011,7 +1025,7 @@ describe("the hosted shell's front page", () => {
           open: async (_offer, options = {}) => {
             if (hang) { hangs++; return new Promise<RelayTransport>(() => {}); }
             prepared.push(options);
-            if (devices.length === 0) devices.push({ ...offer, device_id: "12".repeat(8), private_key: {} as CryptoKey, public_spki: "device-key", label: "Test phone" });
+            if (devices.length === 0) await options.store!.update(offer.server_id, () => ({ ...offer, device_id: "12".repeat(8), private_key: {} as CryptoKey, public_spki: "device-key", label: "Test phone" }));
             const opened = new Newer(offer); transports.push(opened); return opened;
           },
         }));
@@ -1023,18 +1037,25 @@ describe("the hosted shell's front page", () => {
         const before = { written: written.length, asked };
         void page(`https://app.ovis.sh/s/${offer.server_id}/`, true);
         await until(() => hangs === 1, "the connecting that never ends");
+        // Back reaches the list; selecting the saved PC creates a new history entry.
+        window.history.replaceState({ ovisRoute: { list: true, visited: true } }, "", "/");
+        await accountStore.clear();
         await accountStore.set("session", sessionOf("b"));
+        await page("https://app.ovis.sh/");
+        const list = last().state;
+        if (list.kind !== "list") throw new Error("Back did not return to the PC list");
+        expect(list.devices.map((device) => device.server_id)).toEqual([offer.server_id]);
+        window.history.replaceState(null, "", `/s/${list.devices[0]!.server_id}/`);
         await page(`https://app.ovis.sh/s/${offer.server_id}/`);
         await until(() => apps === 1, "the app");
-        await settleSigned();
+
         expect(prepared).toHaveLength(2);
         expect(prepared[1]?.accountKey).toBeUndefined();
         expect(asked).toBe(before.asked);
         expect(written.slice(before.written)).toEqual([]);
-        expect((shellRoute().subject !== undefined)).toBe(false);
-        expect((shellRoute().subject !== undefined)).toBe(false);
+        expect(shellRoute().subject).toBeUndefined();
         for (const transport of transports) transport.close();
-      });
+      }, 5000);
     }
 
     it("opens a signed-in fresh pairing's PC once the update it needed is installed", async () => {
@@ -1244,22 +1265,48 @@ describe("the hosted shell's front page", () => {
   describe("a launch", () => {
     const launch = (): void => { setShellRoute({ visited: undefined }); };
 
+    it("a copied launch history entry opens and resumes only once across two tabs", async () => {
+      const first = keyFor(), next = keyFor(), [a, b] = await pcs(first.server_id, next.server_id);
+      const store = deviceStore([{ ...a!, ...first }, { ...b!, ...next }]);
+      const accountStore = memoryAccountStore(), paths: string[] = [], opened: string[] = [];
+      const page = (entryUrl: string) => mountRelayShell(mountFor({ store, accountStore, entryUrl,
+        checkPc: answering(), navigate: (path) => paths.push(path), open: async (pc) => { opened.push(pc.server_id); throw new RelayPcOfflineError(); } }));
+      const tab = (state: unknown): void => {
+        browser.dispose(); browser = createShellTestPage();
+        window.history.replaceState(structuredClone(state), "");
+      };
+      launch();
+      const front = "https://app.ovis.sh/";
+      await page(front);
+      expect(paths).toEqual([`/s/${first.server_id}/`]);
+      const scope = new URL(paths[0]!, front).href, start = structuredClone(window.history.state);
+      tab(start); await page(scope);
+      expect(paths.at(-1)).toBe("/");
+      const resume = structuredClone(window.history.state);
+      tab(start); await page(scope);
+      expect(opened).toEqual([first.server_id]);
+      paths.length = 0;
+      tab(resume); await page(front);
+      tab(resume); await page(front);
+      expect(paths).toEqual([`/s/${next.server_id}/`]);
+    }, 5000);
+
     it("clearing every cache leaves a fresh launch's PC and pairing unchanged", async () => {
       const a = keyFor(), b = keyFor(), introduced = keyFor();
       const rows = await pcs(a.server_id, b.server_id, introduced.server_id);
-      const store = deviceStore([{ ...rows[2]!, ...introduced, introduced_at: Date.now() }, { ...rows[0]!, ...a }, { ...rows[1]!, ...b }]);
-      const signed = await registeredSignIn(), listed = accountRow();
+      const base = await registeredSignIn(), listed = accountRow(), introducedAt = Date.now();
       const accountFetch = directoryOf([listed]);
       const results: string[][] = [];
       for (const clear of [false, true]) {
         browser.dispose();
         browser = createShellTestPage();
         launch();
+        const store = deviceStore([{ ...rows[2]!, ...introduced, introduced_at: introducedAt }, { ...rows[1]!, ...b }, { ...rows[0]!, ...a }]);
+        const signed = { ...base, accountStore: { ...memoryAccountStore(), key: () => base.accountStore.key() } };
+        await signed.accountStore.set("session", await base.accountStore.get("session"));
+        await signed.accountStore.set("signin_key", await base.accountStore.get("signin_key"));
         await signed.accountStore.set("last_pc", a.server_id);
-        localStorage.setItem("ovis-last-pc", b.server_id);
-        sessionStorage.setItem("ovis-launched", "1");
-        sessionStorage.setItem("ovis-front-chosen", "1");
-        sessionStorage.setItem("ovis-launch-tried", JSON.stringify([a.server_id]));
+        seedOpenCaches(localStorage, sessionStorage, "acct-test", b.server_id, listed.public_key);
         if (clear) { localStorage.clear(); sessionStorage.clear(); }
         const trace: string[] = [];
         const mounted = mountFor({ store, ...signed, accountFetch, checkPc: answering(), navigate: (path) => trace.push(path) });
@@ -1369,10 +1416,10 @@ describe("the hosted shell's front page", () => {
       const off = async (): Promise<never> => { throw new RelayPcOfflineError(); };
       for (const [launched, expected] of [[true, ["/"]], [false, []]] as const) {
         const went: string[] = [];
-        if (launched) setShellRoute({ launchedPc: server_id });
+        if (launched) await issueLaunch(browser.accountStore, { launchedPc: server_id });
         await mountRelayShell(mountFor({ entryUrl: scope, store: deviceStore([{ ...saved!, server_public_key }]), navigate: (path) => { went.push(path); }, open: off }));
         // the launch goes on at the front page with the account's PCs; a PC a person opened leaves nothing behind
-        expect((shellRoute().resume ? "1" : undefined)).toBe(launched ? "1" : undefined);
+        expect(shellRoute().resume).toBe(launched || undefined);
         expect(shellRoute().tried).toEqual(launched ? [server_id] : undefined);
         setShellRoute({ resume: undefined });
         setShellRoute({ tried: undefined });
@@ -1384,7 +1431,7 @@ describe("the hosted shell's front page", () => {
 
     it("goes on with the saved PCs it did not try when the PC a launch opened turned out off on its own page", async () => {
       const [a, b, c] = ["a".repeat(32), "b".repeat(32), "c".repeat(32)];
-      setShellRoute({ resume: true });
+      await issueLaunch(browser.accountStore, { resume: true });
       setShellRoute({ tried: [a] });
       await browser.accountStore.set("last_pc", a);
       const went: string[] = [];
@@ -1434,7 +1481,7 @@ describe("the hosted shell's front page", () => {
 
     it("says no PC is online when a launch that went on finds every saved PC tried", async () => {
       const a = "a".repeat(32);
-      setShellRoute({ resume: true });
+      await issueLaunch(browser.accountStore, { resume: true });
       setShellRoute({ tried: [a] });
       const went: string[] = [];
       await mountRelayShell(mountFor({ store: deviceStore(await pcs(a)), navigate: (path) => { went.push(path); }, checkPc: answering() }));
@@ -1481,7 +1528,7 @@ describe("the hosted shell's front page", () => {
       const { server_id, server_public_key } = keyFor();
       const [saved] = await pcs(server_id);
       const went: string[] = [];
-      setShellRoute({ launchedPc: server_id });
+      await issueLaunch(browser.accountStore, { launchedPc: server_id });
       await mountRelayShell(mountFor({ entryUrl: `https://app.ovis.sh/s/${server_id}/`, store: deviceStore([{ ...saved!, server_public_key }]), navigate: (path) => { went.push(path); },
         open: async () => { throw new RelayAdmissionTimeoutError("welcome"); } }));
       await until(() => rendered.length > 0 && last().state.kind === "failed", "the PC's failure card");
@@ -1492,7 +1539,7 @@ describe("the hosted shell's front page", () => {
       const { server_id, server_public_key } = keyFor();
       const [saved] = await pcs(server_id);
       const went: string[] = [];
-      setShellRoute({ launchedPc: server_id });
+      await issueLaunch(browser.accountStore, { launchedPc: server_id });
       await mountRelayShell(mountFor({ entryUrl: `https://app.ovis.sh/s/${server_id}/`, store: deviceStore([{ ...saved!, server_public_key }]), navigate: (path) => { went.push(path); },
         open: async () => { throw new MuxProtocolError(code, "the PC refused"); } }));
       await until(() => rendered.length > 0 && last().state.kind === "failed", "the PC's failure card");
@@ -1511,7 +1558,7 @@ describe("the hosted shell's front page", () => {
       const store = deviceStore([{ ...saved!, server_public_key, name: "Desk" }]);
       const went: string[] = [];
       const keys: (CryptoKey | undefined)[] = [];
-      if (launched) setShellRoute({ launchedPc: server_id });
+      if (launched) await issueLaunch(browser.accountStore, { launchedPc: server_id });
       await mountRelayShell(mountFor({ entryUrl: `https://app.ovis.sh/s/${server_id}/`, store, navigate: (path) => { went.push(path); },
         open: async (_offer, options) => {
           expect(options?.accountOpensAll).not.toBe(true);
@@ -1586,7 +1633,7 @@ describe("the hosted shell's front page", () => {
     });
 
     it("drops a launch's mark on a front page that comes back first, so a PC opened by a person later keeps its card", async () => {
-      setShellRoute({ launchedPc: "a".repeat(32) });
+      await issueLaunch(browser.accountStore, { launchedPc: "a".repeat(32) });
       await mountRelayShell(mountFor({ store: deviceStore([]), navigate: () => {} }));
       expect((shellRoute().launchedPc !== undefined)).toBe(false);
     });
@@ -1735,7 +1782,7 @@ describe("the hosted shell's front page", () => {
       await returned(deviceStore([]), went, [fresh]);
       await until(() => went.length > 0, "the account's PC opened");
       expect(went).toEqual([expect.stringMatching(new RegExp(`^/s/${fresh.server_id}/#offer=`))]);
-      expect(((await pending())?.confirmed ? (await pending())?.sheet?.server_id : undefined)).toBe(fresh.server_id);
+      expect(await pending()).toMatchObject({ confirmed: true, sheet: { server_id: fresh.server_id } });
       expect(shellRoute().join).toBe(fresh.server_id);
       // its window, kept for its own page, which holds its sessions from any selection made without a tap (C3 pin 1)
       expect((await lastStore.get("new_windows"))?.[fresh.server_id]).toBe(Date.parse(fresh.new_until));
@@ -1752,7 +1799,7 @@ describe("the hosted shell's front page", () => {
       await returned(deviceStore([]), went, [mac]);
       await until(() => went.length > 0, "the Mac's own page");
       expect(went).toEqual([expect.stringMatching(new RegExp(`^/s/${mac.server_id}/#offer=`))]);
-      expect(((await pending())?.confirmed ? (await pending())?.sheet?.server_id : undefined)).toBe(mac.server_id);
+      expect(await pending()).toMatchObject({ confirmed: true, sheet: { server_id: mac.server_id } });
       // no connect tabs, list or banner were left on screen for it: the front page was never drawn signed in
       expect(rendered.map((element) => shellProps(element).state).some((state) => (state.kind === "list" || state.kind === "empty") && state.account?.kind === "signed-in")).toBe(false);
     });
@@ -1839,7 +1886,7 @@ describe("the hosted shell's front page", () => {
       await until(() => went.length > 0, "the account's PC opened");
       expect(went).toEqual([expect.stringMatching(new RegExp(`^/s/${recent.server_id}/#offer=`))]);
       // #16: its join is asked at once, with no press; only its approval lets this device in
-      expect(((await pending())?.confirmed ? (await pending())?.sheet?.server_id : undefined)).toBe(recent.server_id);
+      expect(await pending()).toMatchObject({ confirmed: true, sheet: { server_id: recent.server_id } });
     });
 
     it("opens the account's PC on a cold launch with a stored sign-in and nothing saved here, once both are read", async () => {
@@ -1905,12 +1952,12 @@ describe("the hosted shell's front page", () => {
 
     it("goes on to an account PC's join card when the saved PC a launch opened turned out off on its own page", async () => {
       // the tab's launch is past (ovis-launched): only the mark the off PC's page left sends the front page on
-      setShellRoute({ resume: true });
       setShellRoute({ tried: ["a".repeat(32)] });
       const went: string[] = [];
       const pair = generateKeyPair();
       const listed = { server_id: deriveServerId(pair.publicKey), label: "Office", added_at: new Date(Date.now() - 864e5).toISOString(), last_seen_at: new Date(Date.now() - 60_000).toISOString(), public_key: Buffer.from(pair.publicKey).toString("hex"), relay: AP };
       const accountStore = memoryAccountStore();
+      await issueLaunch(accountStore, { resume: true });
       await accountStore.set("session", { service: SERVICE, account: "acct-test", provider: "github", access_token: "access", refresh_token: "refresh", expires_at: Date.now() + 3_600_000 });
       await mountRelayShell(mountFor({
         store: deviceStore(await pcs("a".repeat(32))), navigate: (path) => { went.push(path); },
@@ -2661,7 +2708,7 @@ describe("the hosted shell's front page", () => {
     let openCalls = 0;
     let dirAsked = false;
     // Simulate a launch landing on the saved PC page while GET /v1/pcs hangs indefinitely
-    setShellRoute({ launchedPc: row.server_id });
+    await issueLaunch(accountStore, { launchedPc: row.server_id });
     jest.useFakeTimers();
     try {
       const mounted = mountRelayShell(mountFor({

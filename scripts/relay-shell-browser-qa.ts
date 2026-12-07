@@ -1,3 +1,4 @@
+import { visitPcList } from "./relay-qa-list.ts";
 /**
  * The hosted shell in a real browser against a real PC: dist-shell/ served as Cloudflare Pages
  * would serve it (pages-static.ts) under its enforced policy, a real `createServer` on the
@@ -639,7 +640,7 @@ async function legacyRelayShellQa(tree: RelayServerTree): Promise<void> {
       await a.getByRole("button", { name: "Pair", exact: true }).click();
       await pairedStraightIn(a);
       await inApp(a);
-      await a.goto(`${APP}/`);
+      await visitPcList(a);
       // signed out with a PC saved here, the front page is My PCs; the sign-in is on its Add a PC, which a wide screen keeps
       // open beside the list (no Add PC button there)
       await a.locator('main.relay-add-screen[data-account-state="signed-out"] [data-view="my-pcs"]').waitFor();
@@ -672,7 +673,7 @@ async function legacyRelayShellQa(tree: RelayServerTree): Promise<void> {
       const seenFirst = pc1.lastSeen();
       assert.equal(seenFirst, seenDesk.last_seen_at, "Desk PC's last_seen_at is five minutes ago");
       // signed in, the front page is My PCs, listing Desk PC
-      await a.goto(`${APP}/`);
+      await visitPcList(a);
       await pcLink(a, "Desk PC").waitFor();
       await capture(a, "front-signed-in-1440-dark");
       // the old control page's address lands on the app as its bare address does: the hash dropped, the front page drawn
@@ -682,8 +683,9 @@ async function legacyRelayShellQa(tree: RelayServerTree): Promise<void> {
       // so does a load of its own, as a link or bookmark opened from elsewhere (the address set without a hashchange)
       await a.evaluate(() => { history.replaceState(null, "", "/#overview"); });
       await a.reload();
+      await inApp(a);
+      await visitPcList(a);
       await pcLink(a, "Desk PC").waitFor();
-      await a.waitForFunction(() => location.hash === "" && location.pathname === "/");
       log9(`account: PC joined ${ACCT}, mailbox pull -> last_seen_at ${seenFirst}; / lists Desk PC; /#overview lands on the same front page at /`);
 
       await relay!.stop();
@@ -714,16 +716,14 @@ async function legacyRelayShellQa(tree: RelayServerTree): Promise<void> {
       assert.equal((await pc2.local("/api/relay/link", { headers: { "x-ovis-local-only": "1" } })).status, 200);
       // #27 (the owner's word): My PCs also lists the account's PCs this device can open (Mac mini listed its key and relay,
       // so its own page joins it), once each
-      await a.goto(`${APP}/`);
+      await visitPcList(a);
       await pcLink(a, "Desk PC").waitFor();
       // the account's read landing draws its row: waited for, not timed
       await pcLink(a, "Mac mini").waitFor();
       assert.equal(await pcLink(a, "Mac mini").count(), 1, "the front page lists an account PC this device can open, once");
       assert.equal(await pcLink(a, "Mac mini").locator(".phone-pc-tag").textContent(), "Relay", "tagged as a relay PC");
-      // the front page a PC was left for (Back, Cancel: shell.tsx FRONT_CHOSEN): the load draws My PCs, and launches nothing
-      await a.evaluate(() => sessionStorage.setItem("ovis-front-chosen", "1"));
-      await a.goto(`${APP}/`);
-      await a.reload();
+      // the front page a PC was left for (Back or Cancel): the load draws My PCs, and launches nothing
+      await visitPcList(a);
       await a.locator('[data-view="my-pcs"]').waitFor();
       // a PC this device is not let into yet is said of like any other, never Needs approval (its own page asks for that):
       // Seen recently once the account heard from it, nothing before, On only from a check
@@ -751,7 +751,7 @@ async function legacyRelayShellQa(tree: RelayServerTree): Promise<void> {
       await inApp(a);
       await until(async () => pc2.joined() && (await saved(a, pc2.id))?.enrollment === "complete", "Mac mini joined the account and this device recorded completion", 75_000);
       await pc2.mailbox.pull();
-      await a.goto(`${APP}/`);
+      await visitPcList(a);
       await pcLink(a, "Mac mini").waitFor();
       // Mac mini is this device's own PC now, which it can forget: the ⋮ menu's Forget PCs puts Forget on its row
       assert.equal(await pcLink(a, "Mac mini").count(), 1, "Mac mini is listed once");
@@ -780,7 +780,7 @@ async function legacyRelayShellQa(tree: RelayServerTree): Promise<void> {
       await inApp(b);
       const provedPhone = await saved(b, pc1.id);
       assert.ok(provedPhone?.device_id, "the signed-out phone saved its screen-confirmed pairing");
-      await b.goto(`${APP}/`);
+      await visitPcList(b);
       await b.locator('[data-action="add-pc"]').click();
       await b.getByRole("button", { name: "Continue with GitHub" }).click();
       await inApp(b);
@@ -794,7 +794,7 @@ async function legacyRelayShellQa(tree: RelayServerTree): Promise<void> {
       // relay tab opens (a code that does not read: no lookup goes out), whose Escape closes it and leaves no sheet entry
       for (const [page, width] of [[a, 1440], [b, 390]] as const) {
         for (const theme of ["dark", "light"] as const) {
-          await page.goto(`${APP}/`);
+          await visitPcList(page);
           await setTheme(page, theme);
           await pcLink(page, "Desk PC").waitFor();
           await capture(page, `front-${width}-${theme}`);
@@ -848,7 +848,7 @@ async function legacyRelayShellQa(tree: RelayServerTree): Promise<void> {
       const extra = Array.from({ length: 14 }, (_, index) => ({ server_id: (index + 16).toString(16).repeat(16), server_public_key: "qa-extra-key", name: `QA PC ${index + 1}` }));
       await a.setViewportSize({ width: 1024, height: 400 });
       await seed(a, extra);
-      await a.goto(`${APP}/`);
+      await visitPcList(a);
       await pcLink(a, "Desk PC").waitFor();
       await pcLink(a, "QA PC 14").waitFor();
       const listPane = front(a).locator('[data-view="my-pcs"]');

@@ -1,3 +1,5 @@
+import { decodeOffer } from "../../../shared/relay-offer.ts";
+import { prepareHandoff } from "./pairingHandoff.ts";
 import { shellRoute, setShellRoute } from "./shellRoute.ts";
 import { afterEach, beforeEach, expect, it, jest } from "bun:test";
 import { createElement, isValidElement, type ReactNode } from "react";
@@ -35,8 +37,8 @@ let browser: ReturnType<typeof createShellTestPage>;
 beforeEach(() => { browser = createShellTestPage(); browser.setVisibility("hidden"); });
 afterEach(() => { jest.useRealTimers(); setTransport(nativeTransport); browser.dispose(); });
 
-async function accountPc({ release = true, loseRegistrationReply = false, newUntil = null, seen = true, label, phoneSheet = false, admits = false, saved, open }: {
-  release?: boolean; loseRegistrationReply?: boolean; seen?: boolean;
+async function accountPc({ release = true, loseRegistrationReply = false, newUntil = null, seen = true, label, phoneSheet = false, admits = false, saved, legacyAdmission = false, open }: {
+  legacyAdmission?: boolean; release?: boolean; loseRegistrationReply?: boolean; seen?: boolean;
   /** a pairing with the PC saved on this device: one that finished (its device id), or one that never did */
   saved?: "finished" | "unfinished";
   /** the account service takes this device's join of the PC (POST /v1/admissions), so the join asks for the account */
@@ -152,6 +154,7 @@ async function accountPc({ release = true, loseRegistrationReply = false, newUnt
     Object.assign(window.location, { href: url.href, pathname: url.pathname, search: url.search, hash: url.hash });
     for (const { load, listener } of fragmentListeners) if (load === loads) listener(new Event("hashchange"));
   };
+  if (legacyAdmission) localStorage.setItem("ovis:seen-pcs:acct_1", JSON.stringify({ v: 1, account: "acct_1", pcs: { [entry.public_key]: { since: 1, last: 1, how: "none" } } }));
   await mountAt(`${APP}/${new URL(returned).hash}`);
   const current = (): RelayShellProps => { if (props === undefined) throw new TypeError("Missing shell props"); return props; };
   // what the account's row lets this device do with the PC: open it by the account's key, or ask to join it
@@ -240,11 +243,19 @@ it("a launch's join card for a new PC asks the PC by a join and never by the acc
     asked.resolve();
     throw new RangeError("Stop at the join");
   } });
-  // The launch requested a join (not account-key open); its own history entry resumes asking the PC.
-  setShellRoute({ join: run.serverId, requestJoin: true });
+  // The request itself is the one-use handoff; the history field only keeps account open off.
+  setShellRoute({ join: run.serverId });
   await run.openPage();
-  await run.follow(run.navigations[0]!);
+  const path = run.navigations[0]!, offer = decodeOffer(new URL(path, APP).href);
+  if (!offer) throw new Error("Missing join offer");
+  const ticket = await prepareHandoff(run.accountStore, offer, { sheet: { mode: "join", server_id: run.serverId, alone: true }, confirmed: true });
+  setShellRoute({ handoff: ticket });
+  const copy = structuredClone(window.history.state);
+  await run.follow(path);
   await asked.promise;
+  window.history.replaceState(copy, "");
+  await run.follow(path);
+  expect(run.current().state.kind).toBe("confirm");
   expect({ attempts, apps: run.apps() }).toEqual({ attempts: [false], apps: 0 });
 });
 
@@ -260,6 +271,35 @@ it("clearing every cache leaves an imported join restriction waiting for a press
     expect(run.current().state.kind).toBe("confirm");
     expect(attempts).toEqual([]);
   }
+}, 5000);
+
+it.each(["legacy", "signed out"] as const)("keeps a prior admission as a restriction on refusal (%s)", async (source) => {
+  const run = await accountPc({ legacyAdmission: source === "legacy", open: async () => { throw new MuxProtocolError("auth_failed", ""); } });
+  if (source === "legacy") localStorage.clear();
+  else {
+    const session = await run.accountStore.get("session"), key = await run.accountStore.get("signin_key");
+    await run.accountStore.set("admitted_pcs", { acct_1: [run.endpoint] });
+    await run.accountStore.clear();
+    await run.accountStore.set("session", session); await run.accountStore.set("signin_key", key);
+  }
+  await run.openPage();
+  expect(run.current().state).toMatchObject({ kind: "failed", failure: "revoked" });
+  expect(run.navigations).toEqual([]);
+}, 5000);
+
+it("records an admission for the account that opened the channel, not a later sign-in", async () => {
+  const recorded = Promise.withResolvers<void>();
+  const run = await accountPc({ open: async (offer, options) => {
+    expect(options?.accountOpensAll).toBe(true);
+    const session = await run.accountStore.get("session");
+    if (!session) throw new Error("Missing sign-in");
+    await run.accountStore.set("session", { ...session, account: "another", sign_in_id: "another-sign-in" });
+    return new Admitted(offer);
+  } });
+  const update = run.accountStore.update.bind(run.accountStore);
+  run.accountStore.update = async (name, change) => { await update(name, change); if (name === "admitted_pcs") recorded.resolve(); };
+  await run.openPage(); await recorded.promise;
+  expect(await run.accountStore.get("admitted_pcs")).toEqual({ acct_1: [run.endpoint] });
 }, 5000);
 
 const refusals = [

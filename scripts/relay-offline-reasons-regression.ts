@@ -1,3 +1,4 @@
+import { visitPcList } from "./relay-qa-list.ts";
 /**
  * Machine offline and Could not reach this machine, where they belong (measurement nc0, step S2: every PC off, the phone's
  * list still read "pc-a · Open · Ready"). Two real PCs the account heard from five minutes ago, so the account alone calls
@@ -259,13 +260,16 @@ try {
            * page before is unloaded before the clock moves: a late redraw of it, once it reads the seeded pairings, would otherwise
            * check at the new minute, take it from this load, and go away before its socket opened.
            */
+          await page.addInitScript(() => {
+            if (location.hash === "#qa-my-pcs") history.replaceState({ ...history.state, ovisRoute: { visited: true, list: true } }, "", "/");
+          });
           let pageNow = PAGE_NOW;
           const toFront = async (entry: Entry): Promise<void> => {
             pageNow += CHECK_GAP_MS;
             await page.goto("about:blank");
             await page.clock.setFixedTime(pageNow);
             const checked = nextSocket(entry.server_id);
-            await page.goto(`${APP}/`);
+            await page.goto(`${APP}/#qa-my-pcs`);
             for (const each of entries) await link(each).waitFor({ timeout: LOAD_MS });
             await bounded(checked, 20_000);
           };
@@ -285,8 +289,7 @@ try {
           // a sign-in lands on My PCs, or on the join an account PC its launch picked asks by itself (#16)
           await page.locator('main.relay-add-screen[data-account-state="signed-in"] [data-view="my-pcs"], [data-add-pc-mode], [data-approval-wait]').first().waitFor({ timeout: LOAD_MS });
           // the person goes to the front page (as Cancel or Back would): it stays My PCs, launching nothing (#16)
-          await page.evaluate(() => sessionStorage.setItem("ovis-front-chosen", "1"));
-          await page.goto(`${APP}/`);
+          await visitPcList(page);
           await page.locator('main.relay-add-screen[data-account-state="signed-in"] [data-view="my-pcs"]').waitFor({ timeout: LOAD_MS });
           await seed(page, entries);
           await step("precondition: both rows", () => toFront(a));
