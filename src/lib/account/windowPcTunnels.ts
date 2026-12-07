@@ -198,6 +198,7 @@ export function useWindowPcTunnels({ enabled, publicKey, store, reread }: Window
               for (const id of retained) {
                 attempts.set(id, { state: "opened" });
                 previouslyOffered.add(id);
+                rostered.add(id); // resuming an existing tunnel, not waiting for a new open's first roster
               }
               retained.clear();
               const { targets: pcs, status: found, roster: listedNow, listed: machinesNow } = findings.current;
