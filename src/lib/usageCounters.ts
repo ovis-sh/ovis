@@ -83,7 +83,8 @@ export function createUsageCounters(options: UsageCountersOptions) {
     // another tab turned the counts off (and maybe on again): what this page kept from before is not sent, and the
     // off cleared the PC's day, so a control still drawn is told as shown again
     if (status?.counts_generation !== undefined && status.counts_generation !== generation) {
-      if (generation !== undefined) { drop(); toldShownByDayAndWidth.clear(); renewed = true; }
+      // an open held from before the off goes with the rest: nothing captured before an off is told after it
+      if (generation !== undefined) { drop(); heldOpens = []; toldShownByDayAndWidth.clear(); renewed = true; }
       generation = status.counts_generation;
     }
     allowed = countingAllowed(status);

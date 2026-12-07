@@ -75,6 +75,34 @@ test("drops a PC open made before the server's word when that word is that count
   expect(sent).toEqual([]);
 });
 
+// a batch lost on its way leaves the page not knowing again; counting turned off and on meanwhile (a new generation)
+// means what was held from before is never told
+test("drops a PC open held across counting turned off and on, as the rest of what was kept", async () => {
+  const sent: TelemetryCountsChange[] = [];
+  let failNext = true;
+  const counters = createUsageCounters({
+    on: true,
+    status: () => new Promise<TelemetryStatus | null>(() => {}),
+    send: (batch) => {
+      if (failNext) { failNext = false; return Promise.reject(Object.assign(new Error("lost"), { status: 502 })); }
+      sent.push(batch);
+      return Promise.resolve(null);
+    },
+    narrow: () => false,
+    now: () => Date.parse(day),
+    setTimer: () => () => {},
+  });
+  counters.heard(allowed);
+  counters.paneUse("chat_send", LOCAL_MACHINE);
+  counters.flush(false);
+  // the lost batch's answer comes back: the page does not know whether its PC counts any more
+  for (let turn = 0; turn < 10; turn++) await Promise.resolve();
+  counters.countOpenWay("saved_fallback", LOCAL_MACHINE);
+  counters.heard({ ...allowed, counts_generation: 4 });
+  counters.flush(false);
+  expect(sent).toEqual([]);
+});
+
 test("batches one count per PC open on the counted PC and none for a different PC", () => {
   const { counters, sent } = counterWithStatus(allowed);
   counters.countOpenWay("account_key", LOCAL_MACHINE);

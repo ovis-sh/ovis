@@ -1332,7 +1332,7 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     keepConfirmedSignIn(null);
     keepRelayHint(attempt.offer.server_id, null);
     // the sidebar's other PCs, each on a session of its own (otherPcs.ts): their requests leave this PC's carrier
-    const others = shellOtherPcs({ label, directSocket, directTailnet, account, open });
+    const others = shellOtherPcs({ label, directSocket, directTailnet, account, open, countOpen });
     installOtherPcs(others);
     setTransport(routedTransport(opened, others));
     if (openedBy !== null) { countOpen(openedBy); openedBy = null; }

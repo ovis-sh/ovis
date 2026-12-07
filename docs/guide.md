@@ -1345,7 +1345,8 @@ Once a UTC day on which the app was used has ended, a counts message goes out on
 The daily counts format also supports how a PC was successfully opened: by the account's sign-in
 key (`open_by_account_key`), by a pairing saved on this device (`open_by_saved_pairing`), by that
 saved pairing after the PC refused the account key (`open_by_saved_fallback`), or by making a new
-pairing (`open_by_join`). These use the same ranges and opt-out. The counter adds no account, PC or
+pairing (`open_by_join`), counted per session opened, on the PC whose page opened it. These use the
+same ranges and opt-out, and counting never delays the open. The counter adds no account, PC or
 pairing identifier to the existing message.
 
 The snapshot is the last one a browser reported to this server, not a list of devices or a complete picture of a person. Changing a setting updates that local snapshot but does not send another telemetry event. Before a browser reports, `settings` is `null`. The receiver ([`telemetry/`](../telemetry/README.md)) keeps the event fields, the day and the country the message came from (two letters, such as `KR`, worked out by its host from the connection), and never stores your IP address or anything finer than the country. The random install ID and settings can link events from an installation; they do not guarantee anonymity.
