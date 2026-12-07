@@ -73,7 +73,7 @@ class WindowSignatureTimeout extends Error {
 }
 
 interface WindowChallenge { readonly id: string; readonly server_id: string; readonly nonce: string }
-interface WindowSigner { send(challenge: WindowChallenge): void; close(): void }
+interface WindowSigner { send(line: WindowChallenge | { ready: true; retained?: string[] }): void; close(): void }
 
 export class MachineForwardError extends Error {
   constructor(readonly code: "machine_not_found" | "forward_not_ssh" | "machine_offline" | "forward_busy" | "forward_cancelled" | "forward_failed", message: string) {
@@ -2811,6 +2811,10 @@ export class MachineManager {
     this.cancelWindowExpiry?.();
     this.cancelWindowExpiry = undefined;
     previous?.close();
+    // Only these tunnels survived for this key. A roster from before a key change or expiry is not proof of an offer.
+    const retained = [...this.machines.values()].flatMap(({ machine, windowKey }) =>
+      windowKey?.publicSpki === publicKey && machine.relay ? [machine.relay.server_id] : []);
+    signer.send(retained.length ? { ready: true, retained } : { ready: true });
     for (const { challenge, key } of this.windowChallenges.values()) if (key === this.windowPublicKey) signer.send(challenge);
     return () => {
       if (this.windowSigner !== signer) return;

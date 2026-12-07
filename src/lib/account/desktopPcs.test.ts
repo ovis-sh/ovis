@@ -133,14 +133,15 @@ async function withDesktopLink(answer: (path: string, init: RequestInit | undefi
   readonly recheck: () => void;
   readonly setRoster: (roster: Roster) => Promise<void>;
   readonly setDirectory: (pcs: ReturnType<KeyPcsDeps["openable"]>, event?: string) => Promise<void>;
-}) => Promise<void>, initialRoster: Roster = [], checkAnswer?: (check: number) => Promise<Awaited<ReturnType<KeyPcsDeps["check"]>>> | undefined, initialDirectory: ReturnType<KeyPcsDeps["openable"]> = [office]) {
+}) => Promise<void>, initialRoster: Roster = [], checkAnswer?: (check: number) => Promise<Awaited<ReturnType<KeyPcsDeps["check"]>>> | undefined, initialDirectory: ReturnType<KeyPcsDeps["openable"]> = [office], reading?: Promise<void>) {
   const { deps, store } = await desktopSignedIn("desk-driving", "fresh");
+  if (reading) await readKeyPcs(deps, "Desktop"); // a reload already holds its registered key
   requested.length = 0;
   const page = openPage();
   const checked = Promise.withResolvers<Awaited<ReturnType<KeyPcsDeps["check"]>>>();
   let checks = 0;
   let directory = [...initialDirectory];
-  const load = async (): Promise<KeyPcsDeps> => ({ ...deps, openable: () => [...directory], check: () => { checks++; return checkAnswer?.(checks) ?? checked.promise; } });
+  const load = async (): Promise<KeyPcsDeps> => ({ ...deps, devices: async () => { await reading; return []; }, openable: () => [...directory], check: () => { checks++; return checkAnswer?.(checks) ?? checked.promise; } });
   // answered by path; the sign stream's query (its key) is kept for the tests that read it
   const fetched = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
     requested.push(String(input));
@@ -173,6 +174,40 @@ function signs(lines: (tell: (line: object) => void) => void): Response {
 }
 
 const answered = { kind: "answered", route: "relay", rttMs: 1 } as const;
+
+it("a reloaded window keeps its signer during the directory read and resumes its listed tree without a probe or another open", async () => {
+  const directory = Promise.withResolvers<void>(), stream = Promise.withResolvers<void>(), signed = Promise.withResolvers<void>();
+  const removed = "a".repeat(32);
+  const actions: string[] = [];
+  try {
+    await withDesktopLink((path, init) => {
+      if (path === `${relayApi}/signs`) return signs((send) => {
+        send({ ready: true, retained: [office.server_id, removed] });
+        send({ id: "removed", server_id: removed, nonce: base64url(new Uint8Array(32)) });
+        send({ id: "resume", server_id: office.server_id, nonce: base64url(new Uint8Array(32)) });
+        stream.resolve();
+      });
+      if (path === `${relayApi}/sign`) {
+        actions.push(JSON.parse(String(init?.body)).id);
+        signed.resolve();
+        return new Response(null, { status: 204 });
+      }
+      if (path === `${relayApi}/close`) {
+        actions.push(`close:${JSON.parse(String(init?.body)).server_id}`);
+        return Response.json({ ok: true });
+      }
+      actions.push(path);
+      return Response.json({ ok: true });
+    }, async ({ checked }) => {
+      await bounded(stream.promise, 1500);
+      expect(actions).toEqual([]);
+      await act(async () => { directory.resolve(); });
+      await bounded(signed.promise, 1500);
+      await act(async () => { checked.resolve(answered); });
+      expect(actions).toEqual([`close:${removed}`, "resume"]);
+    }, [{ id: `account-${office.server_id}`, server_id: office.server_id }], undefined, [office], directory.promise);
+  } finally { directory.resolve(); }
+});
 
 it("keeps the signs stream through a short trip to another app, closes it once hidden for AWAY_KEEP_MS, and re-offers its PC when shown", async () => {
   const streams: AbortSignal[] = [];

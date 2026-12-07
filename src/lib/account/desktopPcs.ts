@@ -39,7 +39,7 @@ export type KeyPcsRead =
 /** The sign-ins whose key the service refused in this page: refused once, not asked on every read. */
 const refused = new Set<string>();
 
-export async function readKeyPcs(deps: Omit<KeyPcsDeps, "check">, label: string): Promise<KeyPcsRead> {
+export async function readKeyPcs(deps: Omit<KeyPcsDeps, "check">, label: string, keyReady?: (publicKey: string) => void): Promise<KeyPcsRead> {
   const session = await deps.service.session();
   if (session === undefined || session.sign_in_id === undefined) return { kind: "signed-out" };
   let key = await deps.store.get("signin_key");
@@ -58,6 +58,9 @@ export async function readKeyPcs(deps: Omit<KeyPcsDeps, "check">, label: string)
       return { kind: "no-key", session };
     }
   }
+  // Renew this key's signs stream before a slow directory read can cost the server its live tunnels.
+  // The stream alone authorizes no opens or signatures.
+  keyReady?.(key.key.public_spki);
   const [listed, devices] = await Promise.all([deps.service.forSignIn(session).listPcs(), deps.devices()]);
   // a sign-out (or another sign-in) while the pairings were read: this sign-in's list is no longer the one to show
   const stored = await deps.service.session();
@@ -159,10 +162,15 @@ export function useDesktopKeyPcs(on: boolean | "links", shown: boolean, load: ()
     if (!on) return;
     let live = true;
     void load().then(async (loaded) => {
-      const read = await readKeyPcs(loaded, thisDeviceLabel());
+      const read = await readKeyPcs(loaded, thisDeviceLabel(), (key) => {
+        if (!live) return;
+        deps.current = loaded;
+        setPublicKey(key);
+      });
       if (!live) return;
       deps.current = loaded;
       const next = read.kind === "listed" ? read.publicKey : undefined;
+      setPublicKey(next);
       const nextTargets = read.kind === "listed" ? read.pcs : [];
       const routeWas = routes.current;
       routes.current = new Map(nextTargets.map((pc) => [pc.server_id, targetRouteKey(pc)]));
@@ -172,7 +180,6 @@ export function useDesktopKeyPcs(on: boolean | "links", shown: boolean, load: ()
         checkedAt.current.clear();
         answeredChecks.current.clear();
         setStatus(new Map());
-        setPublicKey(next);
       } else {
         const listedIds = new Set(nextTargets.map((pc) => pc.server_id));
         // a PC listed on the route it was keeps its checks; one that moved loses them as an unlisted one does (a check of
@@ -225,7 +232,7 @@ export function useDesktopKeyPcs(on: boolean | "links", shown: boolean, load: ()
     if (!deps.current) return [];
     const read = await readKeyPcs(deps.current, thisDeviceLabel());
     return read.kind === "listed" && read.publicKey === publicKey ? read.pcs : [];
-  } }, { targets, status, listed }, {
+  } }, { targets, status, listed, directoryReady: publicKey !== undefined && readKey.current === publicKey }, {
     answered: answeredChecks.current, due: dueRetries.current,
     retry: (pc) => {
       if (probeInSight(visible.current, document.hidden)) check(pc, true);
