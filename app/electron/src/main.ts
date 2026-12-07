@@ -10,7 +10,8 @@ import { isFile, processStartSync } from "../../../shared/desktop-process.ts";
 import { choosePort, coreEnv, coreSession, endLeftover, installCore, layout, openLog, processCommand, serverEnv, startCore, startServer, stopServer, writeSaved, type RunningServer } from "./children.ts";
 import { accountServiceOf, startLoopbackSignIn, type LoopbackSignIn } from "./accountSignIn.ts";
 import { awakeLabel, DESKTOP_ACTIVITY_FILE, holdAwake, readAwakeSettings, readWorking, writeAwakeSettings, type AwakeSettings } from "./awake.ts";
-import { appUpdateState, checkFeeds, checkForUpdates, debInstallCommand, downloadsUpdate, nextOffer, NO_OFFER, readUpdateNotices, stillHeld, UPDATE_CHECK_INTERVAL_MS, updateChannel, updateNotice, updatePlan, writeUpdateNotices, type AppCheck, type AppUpdateState, type CheckOutcome, type FeedSource, type HeldUpdate, type UpdateNotices, type UpdateOffer, type UpdaterEvent } from "./updates.ts";
+import { readUpdateChannel, type UpdateChannel } from "../../../shared/update.ts";
+import { appUpdateState, channelSwitch, checkFeeds, checkForUpdates, debInstallCommand, downloadsUpdate, nextOffer, NO_OFFER, readUpdateNotices, stillHeld, UPDATE_CHECK_INTERVAL_MS, updateChannel, updateNotice, updatePlan, writeUpdateChannel, writeUpdateNotices, type AppCheck, type AppUpdateState, type CheckOutcome, type FeedSource, type HeldUpdate, type UpdateNotices, type UpdateOffer, type UpdaterEvent } from "./updates.ts";
 import { extractedAppDir, othersRunFrom } from "./appimage.ts";
 import { desktopLocale, desktopText } from "./text.ts";
 import { desktopIconPath, desktopIconTone, isTemplateTrayIcon, latestRefresh, parseWindowsSystemLightTheme, trayIconSize, type DesktopIconTone } from "./desktopIcon.ts";
@@ -108,6 +109,9 @@ let installWaiters: (() => void)[] = [];
 /** the app's own check (Settings → About), and the check itself once updates are on */
 let appCheck: AppCheck = { is: "idle" };
 let checkNow: (() => Promise<void>) | null = null;
+/** About's Get beta updates: what it shows (updates.ts channelSwitch), and the switch, which checks the new channel at once */
+let appChannel: UpdateChannel | null = null;
+let switchChannel: ((channel: UpdateChannel) => Promise<void>) | null = null;
 const noticesPath = join(app.getPath("userData"), "update-notice.json");
 let notices = readUpdateNotices(noticesPath);
 /** held so its click still arrives: a notification nothing holds is collected, and its click with it */
@@ -703,7 +707,7 @@ function sendUpdateLine(): void {
 /** an update whose file is gone is not offered here either (heldUpdate), checked each time this is told */
 function appUpdate(): AppUpdateState {
   heldUpdate();
-  return appUpdateState(app.getVersion(), checkNow !== null, appCheck, offer);
+  return appUpdateState(app.getVersion(), checkNow !== null, appCheck, offer, appChannel);
 }
 
 /** to the server's own page alone, as About is drawn only there (tellBrowser) */
@@ -798,9 +802,9 @@ async function startUpdates(): Promise<void> {
   const writable = (folder: string) => {
     try { accessSync(folder, constants.W_OK | constants.X_OK); return true; } catch { return false; }
   };
-  const plan = updatePlan({ packaged: app.isPackaged, env: process.env, platform: process.platform, builtWithFeed: existsSync(join(process.resourcesPath, "app-update.yml")),
-    // a staging (preview) build reads only the preview feed it was built with: the beta channel would swap in the public beta feed
-    channel: staging ? "stable" : updateChannel(process.env, stateDir), linuxPackage, execPath: process.execPath, writable });
+  const options = { packaged: app.isPackaged, env: process.env, platform: process.platform, builtWithFeed: existsSync(join(process.resourcesPath, "app-update.yml")), linuxPackage, execPath: process.execPath, writable };
+  // a staging (preview) build reads only the preview feed it was built with: the beta channel would swap in the public beta feed
+  let plan = updatePlan({ ...options, channel: staging ? "stable" : updateChannel(process.env, stateDir, app.getVersion()) });
   if (!plan.enabled) {
     updateLog(`Updates are off: ${plan.reason}.`);
     return;
@@ -827,7 +831,8 @@ async function startUpdates(): Promise<void> {
     }
   }
   const autoUpdater = plan.installer === "deb" ? new OvisDebUpdater() : plan.installer === "appimage" ? new updater.AppImageUpdater() : updater.autoUpdater;
-  const feeds = checkFeeds(plan);
+  let feeds = checkFeeds(plan);
+  appChannel = channelSwitch(plan, { platform: process.platform, staging: staging !== null, env: process.env });
   const readFrom = (source: FeedSource) => {
     if (source.feed) autoUpdater.setFeedURL({ provider: "generic", url: source.feed });
     // beta-mac.yml and beta-linux.yml on beta, latest-*.yml otherwise; setting a channel allows downgrades, which stay off
@@ -901,6 +906,21 @@ async function startUpdates(): Promise<void> {
     return checking;
   };
   checkNow = check;
+  // turning beta off never downgrades: allowDowngrade stays off, so the app waits for a release newer than what it runs
+  switchChannel = async (channel) => {
+    writeUpdateChannel(stateDir, channel);
+    // a check under way ends on the feeds it began with, and the new channel's own check follows it
+    await checking;
+    const next = updatePlan({ ...options, channel });
+    if (!next.enabled) return;
+    plan = next;
+    feeds = checkFeeds(plan);
+    readFrom(feeds[0]!);
+    appChannel = channelSwitch(plan, { platform: process.platform, staging: false, env: process.env });
+    updateLog(`Updates: ${plan.channel} channel, chosen in Settings.`);
+    sendAppUpdate();
+    return check();
+  };
   void check();
   setInterval(() => void check(), UPDATE_CHECK_INTERVAL_MS);
 }
@@ -943,6 +963,11 @@ if (!app.requestSingleInstanceLock()) {
   ipcMain.handle("ovis:update-state", (event) => serverPage(event.senderFrame) ? appUpdate() : null);
   ipcMain.handle("ovis:update-check", (event) => {
     if (serverPage(event.senderFrame)) void checkNow?.();
+  });
+  // Get beta updates: written to the state dir's update-channel file, then checked on the new channel
+  ipcMain.handle("ovis:update-channel", (event, name: unknown) => {
+    const channel = readUpdateChannel(typeof name === "string" ? name : null);
+    if (channel && appChannel !== null && serverPage(event.senderFrame)) return switchChannel?.(channel);
   });
   ipcMain.on("ovis:update-close", (event, version: unknown) => {
     if (!ownPage(event.senderFrame?.url) || !offer.ready || version !== offer.ready.version) return;
