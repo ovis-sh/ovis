@@ -2,18 +2,19 @@ import { expect, it } from "bun:test";
 
 import { nativeProcessRows, type WindowsProcessApi } from "./windows-processes.ts";
 
-interface FakeProcess { pid: number; parent: number; started: number; commandLine: string }
+interface FakeProcess { pid: number; parent: number; started: number; commandLine: string | null; listedParent?: number }
 
 /** A Windows PC whose processes the test sets, counting the command lines it is asked for (#5555). */
 function fakeWindows(processes: FakeProcess[]): { api: WindowsProcessApi; reads: number[] } {
   const reads: number[] = [];
   const api: WindowsProcessApi = {
-    list: () => processes.map(({ pid, parent }) => ({ pid, parent })),
+    list: () => processes.map(({ pid, parent, listedParent }) => ({ pid, parent: listedParent ?? parent })),
     open: (pid) => {
       const found = processes.find((entry) => entry.pid === pid);
       if (!found) return null;
       return {
         started: () => found.started,
+        parent: () => found.parent,
         path: () => `C:\\bin\\${found.pid}.exe`,
         commandLine: () => { reads.push(found.pid); return found.commandLine; },
         close: () => {},
@@ -46,6 +47,26 @@ it("reads the command line of a process that started since the last scan", () =>
   const rows = nativeProcessRows(api, known);
   expect(reads).toEqual([900]);
   expect(rows?.find((row) => row.pid === 900)).toEqual({ pid: 900, parent: 101, path: "C:\\bin\\900.exe", commandLine: "omo.exe --resume", started: 5_000 });
+});
+
+it("takes the parent from the process it opened, when Windows handed the number on after the list was taken", () => {
+  const processes = panes(3);
+  const { api } = fakeWindows(processes);
+  processes.push({ pid: 900, parent: 88, listedParent: 101, started: 9_000, commandLine: "gjc.exe" });
+  expect(nativeProcessRows(api, new Map())?.find((row) => row.pid === 900)?.parent).toBe(88);
+});
+
+it("reads again a command line that could not be read, and only that one", () => {
+  const processes = panes(3);
+  const { api, reads } = fakeWindows(processes);
+  const known = new Map();
+  processes[2] = { ...processes[2]!, commandLine: null };
+  nativeProcessRows(api, known);
+  reads.length = 0;
+  processes[2] = { ...processes[2]!, commandLine: "omo.exe" };
+  const rows = nativeProcessRows(api, known);
+  expect(reads).toEqual([102]);
+  expect(rows?.find((row) => row.pid === 102)?.commandLine).toBe("omo.exe");
 });
 
 it("reads again a number Windows handed on to a new process", () => {

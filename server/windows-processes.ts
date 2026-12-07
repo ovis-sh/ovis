@@ -73,7 +73,7 @@ const TABLE_SCRIPT = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-Cim
 
 /** What the process table is read from: kernel32 and ntdll on a Windows PC, a stand-in in tests. */
 export interface WindowsProcessApi {
-  /** every process's number and its parent's (Toolhelp32), or null when the snapshot fails */
+  /** every process's number and its parent's (Toolhelp32), or null when the snapshot fails or ends early */
   list(): { pid: number; parent: number }[] | null;
   /** null when this user cannot open the process */
   open(pid: number): WindowsProcessHandle | null;
@@ -81,17 +81,23 @@ export interface WindowsProcessApi {
 
 export interface WindowsProcessHandle {
   started(): number | undefined;
+  /** the parent this process records, which the list's can differ from when the number was handed on since */
+  parent(): number | undefined;
   path(): string | null;
   commandLine(): string | null;
   close(): void;
 }
 
-const knownProcesses = new Map<number, { started: number; path: string | null; commandLine: string | null }>();
+interface KnownProcess { started: number; parent: number | undefined; path: string | null; commandLine: string | null }
+
+const knownProcesses = new Map<number, KnownProcess>();
 
 /**
  * The process table without WMI (#5555): a full `Win32_Process` query with command lines took ~1.3 s of WmiPrvSE per
- * read. A process's path and command line never change, so they are read once per number and start time; a number
- * Windows handed on to a new process starts again.
+ * read. A process's parent, path and command line never change, so they are read once per number and start time (one
+ * that could not be read is tried again next time); a number Windows handed on to a new process starts again. Every
+ * detail of a row comes from the one handle, so a number handed on between the list and the open never mixes two
+ * processes.
  */
 export function nativeProcessRows(api: WindowsProcessApi, known = knownProcesses): ProcessRow[] | null {
   const listed = api.list();
@@ -106,14 +112,18 @@ export function nativeProcessRows(api: WindowsProcessApi, known = knownProcesses
       const started = handle.started();
       if (started === undefined) {
         known.delete(pid);
-        return { pid, parent, path: handle.path(), commandLine: handle.commandLine() };
+        return { pid, parent: handle.parent() ?? parent, path: handle.path(), commandLine: handle.commandLine() };
       }
       let details = known.get(pid);
       if (details?.started !== started) {
-        details = { started, path: handle.path(), commandLine: handle.commandLine() };
+        details = { started, parent: handle.parent(), path: handle.path(), commandLine: handle.commandLine() };
         known.set(pid, details);
+      } else {
+        details.parent ??= handle.parent();
+        details.path ??= handle.path();
+        details.commandLine ??= handle.commandLine();
       }
-      return { pid, parent, path: details.path, commandLine: details.commandLine, started };
+      return { pid, parent: details.parent ?? parent, path: details.path, commandLine: details.commandLine, started };
     } finally { handle.close(); }
   });
   const listedPids = new Set(listed.map((entry) => entry.pid));
@@ -135,6 +145,7 @@ function windowsProcessApi(): WindowsProcessApi | null {
     GetProcessTimes: { args: [FFIType.i64, FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
     QueryFullProcessImageNameW: { args: [FFIType.i64, FFIType.u32, FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
     CloseHandle: { args: [FFIType.i64], returns: FFIType.i32 },
+    GetLastError: { args: [], returns: FFIType.u32 },
   }).symbols;
   const nt = dlopen(join(system32, "ntdll.dll"), {
     NtQueryInformationProcess: { args: [FFIType.i64, FFIType.u32, FFIType.ptr, FFIType.u32, FFIType.ptr], returns: FFIType.i32 },
@@ -143,6 +154,8 @@ function windowsProcessApi(): WindowsProcessApi | null {
   const entry = Buffer.alloc(568);
   entry.writeUInt32LE(entry.length, 0);
   const times = Buffer.alloc(32);
+  // PROCESS_BASIC_INFORMATION on 64-bit Windows: InheritedFromUniqueProcessId at 40
+  const basic = Buffer.alloc(48);
   const image = Buffer.alloc(32_768 * 2);
   const imageLength = Buffer.alloc(4);
   // a UNICODE_STRING (16 bytes) and then the longest command line Windows allows, 32767 UTF-16 units
@@ -158,7 +171,8 @@ function windowsProcessApi(): WindowsProcessApi | null {
         for (let more = kernel.Process32FirstW(snapshot, entry) !== 0; more; more = kernel.Process32NextW(snapshot, entry) !== 0) {
           found.push({ pid: entry.readUInt32LE(8), parent: entry.readUInt32LE(32) });
         }
-        return found;
+        // ERROR_NO_MORE_FILES: the walk reached the end; any other failure leaves a partial list
+        return kernel.GetLastError() === 18 ? found : null;
       } finally { kernel.CloseHandle(snapshot); }
     },
     open: (pid) => {
@@ -168,6 +182,8 @@ function windowsProcessApi(): WindowsProcessApi | null {
       return {
         started: () => kernel.GetProcessTimes(handle, times, times.subarray(8), times.subarray(16), times.subarray(24)) !== 0
           ? Number(times.readBigUInt64LE(0) / 10_000n - FILETIME_EPOCH_MS) : undefined,
+        // ProcessBasicInformation
+        parent: () => nt.NtQueryInformationProcess(handle, 0, basic, basic.length, null) >= 0 ? Number(basic.readBigUInt64LE(40)) : undefined,
         path: () => {
           imageLength.writeUInt32LE(image.length / 2, 0);
           return kernel.QueryFullProcessImageNameW(handle, 0, image, imageLength) !== 0 ? image.toString("utf16le", 0, imageLength.readUInt32LE(0) * 2) : null;
