@@ -32,6 +32,7 @@ const dom = {
 const names = ["document", "window", "HTMLElement", "HTMLInputElement", "HTMLTextAreaElement", "Capacitor"] as const;
 const saved = new Map(names.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
 const savedClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+const savedActivation = Object.getOwnPropertyDescriptor(navigator, "userActivation");
 
 function stand(name: string, value: unknown): void {
   Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
@@ -79,6 +80,8 @@ afterEach(() => {
   }
   if (savedClipboard) Object.defineProperty(navigator, "clipboard", savedClipboard);
   else delete (navigator as { clipboard?: unknown }).clipboard;
+  if (savedActivation) Object.defineProperty(navigator, "userActivation", savedActivation);
+  else Reflect.deleteProperty(navigator, "userActivation");
 });
 
 describe("clipboardPlatform", () => {
@@ -161,7 +164,17 @@ describe("copyText", () => {
 });
 
 describe("native clipboard reads and OSC 52", () => {
+  it("does not start either native paste reader outside a user gesture", async () => {
+    const calls: string[] = [];
+    installNativeClipboard("ios", async (_plugin, method) => { calls.push(method); return { text: "fixture" }; });
+    Object.defineProperty(navigator, "userActivation", { configurable: true, value: { isActive: false } });
+    await expect(readClipboardText()).rejects.toThrow();
+    await expect(readClipboardContent(true)).rejects.toThrow();
+    expect(calls).toEqual([]);
+  });
+
   it("reads text and base64 images via OvisClipboard on native apps", async () => {
+    Object.defineProperty(navigator, "userActivation", { configurable: true, value: { isActive: true } });
     clipboardApi(undefined);
     const pngBase64 = btoa("\x89PNG");
     installNativeClipboard("android", async (_plugin, method) => {

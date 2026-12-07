@@ -518,6 +518,45 @@ await withDemoBrowser({ tempPrefix: "herdr-core-history-demo-", afterTransport: 
       await context.close();
     }
   }
+  {
+    const context = await newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    try {
+      const page = await context.newPage();
+      await page.addInitScript(() => {
+        localStorage.setItem("ovis:terminal-double-tap-paste", "true");
+        localStorage.setItem("ovis:settings", JSON.stringify({ terminalInputMode: "direct", keyBarItems: [{ type: "control", control: "paste" }] }));
+        const reads: string[] = [];
+        Object.assign(window, {
+          nativeClipboardReads: reads,
+          Capacitor: {
+            isNativePlatform: () => true, getPlatform: () => "android",
+            PluginHeaders: [{ name: "OvisClipboard", methods: [{ name: "readText" }, { name: "read" }] }],
+            nativePromise: async (plugin: string, method: string) => {
+              if (plugin === "OvisClipboard") reads.push(method);
+              return { text: "gesture-fixture" };
+            },
+          },
+        });
+      });
+      await page.goto(`${baseUrl}?pane=${encodeURIComponent(panes.shell)}&view=terminal&server=core`);
+      await showsNewest(page);
+      const reads = () => page.evaluate(() => Reflect.get(window, "nativeClipboardReads") as string[]);
+      await page.evaluate(() => window.historyFixture.output("\x1b]52;c;?\x07"));
+      await settled(page);
+      assert.deepEqual(await reads(), [], "mount and terminal clipboard queries never read");
+      await page.locator('.pane-frame.is-current [data-key="paste"]').tap();
+      assert.deepEqual(await reads(), ["readText"]);
+      const row = await page.locator(".pane-frame.is-current .ghostty-row", { hasText: "HIST-300" }).boundingBox();
+      assert.ok(row);
+      await page.touchscreen.tap(row.x + 10, row.y + row.height / 2);
+      assert.deepEqual(await reads(), ["readText"], "a single terminal tap does not paste");
+      await page.touchscreen.tap(row.x + 10, row.y + row.height / 2);
+      assert.deepEqual(await reads(), ["readText", "readText"], "the completed double-tap reads once");
+      console.log("PASS only Paste and the completed terminal double-tap reach the native clipboard reader");
+    } finally {
+      await context.close();
+    }
+  }
   for (const theme of ["dark", "light"] as const) {
     const context = await newContext({ viewport: { width: 1440, height: 900 }, colorScheme: theme });
     try {

@@ -187,6 +187,7 @@ export function canReadClipboardFiles(): boolean {
 
 export async function readClipboardText(): Promise<string> {
   if (hasNativeClipboardReadText()) {
+    requirePasteGesture();
     const answer = await callNative<{ text?: unknown }>(CLIPBOARD_PLUGIN, "readText");
     return typeof answer?.text === "string" ? answer.text : "";
   }
@@ -198,6 +199,7 @@ export async function readClipboardText(): Promise<string> {
 
 export async function readClipboardContent(includeImage: boolean): Promise<ClipboardContent> {
   if (includeImage && hasNativeClipboardRead()) {
+    requirePasteGesture();
     const answer = await callNative<{ text?: unknown; image?: { type?: unknown; data?: unknown } }>(CLIPBOARD_PLUGIN, "read");
     if (typeof answer?.text === "string" && answer.text.length > 0) return { text: answer.text };
     if (answer?.image && typeof answer.image.type === "string" && typeof answer.image.data === "string") {
@@ -225,4 +227,10 @@ export async function readClipboardContent(includeImage: boolean): Promise<Clipb
     return { text: await clipboard.readText() };
   }
   throw new Error("clipboard read unavailable");
+}
+
+// Both the Paste key and the terminal double-tap start the read synchronously in their handler.
+// This protects the bundled client; a PC serving its own JS is checked by the native plugin.
+function requirePasteGesture(): void {
+  if (!navigator.userActivation?.isActive) throw new Error("Paste requires a user gesture");
 }

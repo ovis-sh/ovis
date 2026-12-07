@@ -1,5 +1,6 @@
 package sh.ovis.app;
 
+import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipDescription;
 import android.content.ClipboardManager;
@@ -15,6 +16,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Locale;
 
 /**
  * Native Android clipboard bridge for the terminal and input line (src/lib/clipboard.ts).
@@ -24,6 +26,7 @@ import java.io.InputStream;
  */
 @CapacitorPlugin(name = "OvisClipboard")
 public class OvisClipboardPlugin extends Plugin {
+    private AlertDialog confirmation;
     static final int MAX_TEXT_CHARS = 2 * 1024 * 1024;
     static final int MAX_IMAGE_BYTES = SavedImage.MAX_BYTES;
 
@@ -48,44 +51,90 @@ public class OvisClipboardPlugin extends Plugin {
 
     @PluginMethod
     public void readText(PluginCall call) {
-        getActivity().runOnUiThread(() -> {
-            ClipboardManager clipboard = getContext().getSystemService(ClipboardManager.class);
-            String text = extractClipText(clipboard == null ? null : clipboard.getPrimaryClip(), getContext());
-            JSObject result = new JSObject();
-            result.put("text", text);
-            call.resolve(result);
-        });
+        paste(call, false);
     }
 
     @PluginMethod
     public void read(PluginCall call) {
+        paste(call, true);
+    }
+
+    enum Read { DENY, ALLOW, CONFIRM }
+
+    static Read readPolicy(String sender, String visible, String bundled) {
+        if (!PCStore.sameOrigin(sender, visible)) return Read.DENY;
+        return PCStore.sameOrigin(sender, bundled) ? Read.ALLOW : Read.CONFIRM;
+    }
+
+    private void paste(PluginCall call, boolean includeImage) {
+        // The listener accepts main-frame calls only. Use the origin fixed when this bridge was
+        // created, not a page-provided label or the WebView's possibly already changing address.
+        if (!OvisDirectPlugin.listenerBridge(bridge)) {
+            call.reject("Clipboard read is unavailable", "not_allowed");
+            return;
+        }
+        String server = bridge.getServerUrl();
+        String sender = server != null ? PCStore.origin(server) : bridge.getScheme() + "://" + bridge.getHost();
+        String bundled = BuildConfig.SHELL_BUNDLED && server != null ? BuildConfig.APP_ORIGIN : null;
         getActivity().runOnUiThread(() -> {
-            ClipboardManager clipboard = getContext().getSystemService(ClipboardManager.class);
-            ClipData clip = clipboard == null ? null : clipboard.getPrimaryClip();
-            String text = extractClipText(clip, getContext());
-            if (!text.isEmpty()) {
-                JSObject result = new JSObject();
-                result.put("text", text);
-                call.resolve(result);
+            if (getActivity().isFinishing() || getActivity().isDestroyed()) {
+                call.reject("Clipboard read is unavailable", "not_allowed");
                 return;
             }
-            Uri uri = clip != null && clip.getItemCount() > 0 ? clip.getItemAt(0).getUri() : null;
-            if (uri == null) {
-                JSObject empty = new JSObject();
-                empty.put("text", "");
-                call.resolve(empty);
-                return;
+            switch (readPolicy(sender, bridge.getWebView().getUrl(), bundled)) {
+                case DENY:
+                    call.reject("The requesting page changed", "not_allowed");
+                    return;
+                case ALLOW:
+                    readBoard(call, includeImage);
+                    return;
+                case CONFIRM:
+                    if (confirmation != null) {
+                        call.reject("Another paste is pending", "not_allowed");
+                        return;
+                    }
+                    boolean ko = Locale.getDefault().getLanguage().equals("ko");
+                    confirmation = new AlertDialog.Builder(getActivity())
+                        .setTitle(ko ? "클립보드 붙여넣기" : "Paste clipboard?")
+                        .setMessage(ko ? sender + "에 붙여넣을까요?" : "Paste into " + sender + "?")
+                        .setNegativeButton(android.R.string.cancel, (dialog, which) -> call.reject("Paste cancelled", "cancelled"))
+                        .setOnCancelListener(dialog -> call.reject("Paste cancelled", "cancelled"))
+                        .setPositiveButton(android.R.string.paste, (dialog, which) -> {
+                            if (readPolicy(sender, bridge.getWebView().getUrl(), bundled) == Read.CONFIRM) readBoard(call, includeImage);
+                            else call.reject("The requesting page changed", "not_allowed");
+                        }).create();
+                    confirmation.setOnDismissListener(dialog -> confirmation = null);
+                    confirmation.show();
             }
-            ContentResolver resolver = getContext().getContentResolver();
-            String mime = resolver.getType(uri);
-            if (!SavedImage.isImageType(mime)) {
-                JSObject empty = new JSObject();
-                empty.put("text", "");
-                call.resolve(empty);
-                return;
-            }
-            new Thread(() -> readImageUri(resolver, uri, mime, call), "ovis-clipboard-read").start();
         });
+    }
+
+    private void readBoard(PluginCall call, boolean includeImage) {
+        ClipboardManager clipboard = getContext().getSystemService(ClipboardManager.class);
+        ClipData clip = clipboard == null ? null : clipboard.getPrimaryClip();
+        String text = extractClipText(clip, getContext());
+        if (!includeImage || !text.isEmpty()) {
+            JSObject result = new JSObject();
+            result.put("text", text);
+            call.resolve(result);
+            return;
+        }
+        Uri uri = clip != null && clip.getItemCount() > 0 ? clip.getItemAt(0).getUri() : null;
+        if (uri == null) {
+            JSObject empty = new JSObject();
+            empty.put("text", "");
+            call.resolve(empty);
+            return;
+        }
+        ContentResolver resolver = getContext().getContentResolver();
+        String mime = resolver.getType(uri);
+        if (!SavedImage.isImageType(mime)) {
+            JSObject empty = new JSObject();
+            empty.put("text", "");
+            call.resolve(empty);
+            return;
+        }
+        new Thread(() -> readImageUri(resolver, uri, mime, call), "ovis-clipboard-read").start();
     }
 
     private static void readImageUri(ContentResolver resolver, Uri uri, String mime, PluginCall call) {

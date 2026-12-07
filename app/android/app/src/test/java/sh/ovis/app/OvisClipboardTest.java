@@ -2,6 +2,7 @@ package sh.ovis.app;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -9,6 +10,16 @@ import java.io.ByteArrayInputStream;
 import org.junit.Test;
 
 public class OvisClipboardTest {
+    @Test
+    public void onlyBundledContentCanReadWithoutAnOriginBoundConfirmation() {
+        String home = "https://app.ovis.sh", pc = "http://desk.invalid:8080";
+        assertEquals(OvisClipboardPlugin.Read.ALLOW, OvisClipboardPlugin.readPolicy(home, home, home));
+        assertEquals(OvisClipboardPlugin.Read.CONFIRM, OvisClipboardPlugin.readPolicy(pc, pc, home));
+        assertEquals(OvisClipboardPlugin.Read.CONFIRM, OvisClipboardPlugin.readPolicy(home, home, null));
+        assertEquals(OvisClipboardPlugin.Read.DENY, OvisClipboardPlugin.readPolicy(pc, home, home));
+        assertEquals(OvisClipboardPlugin.Read.DENY, OvisClipboardPlugin.readPolicy(pc, "http://desk.invalid", home));
+        assertEquals(OvisClipboardPlugin.Read.DENY, OvisClipboardPlugin.readPolicy(null, home, home));
+    }
     @Test
     public void validatesTextLengthAndPresence() {
         assertFalse(OvisClipboardPlugin.isValidText(null));
