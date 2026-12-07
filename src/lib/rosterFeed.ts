@@ -9,6 +9,14 @@ export const ROSTER_POLL_MS = 5_000;
 /** Where a roster's stream and its reads go: the page's own transport, or another PC's session. */
 export type RosterSource = Pick<Transport, "fetch" | "openEventSource">;
 
+/** The roster read (compact): its rows, or undefined when it failed or was refused. */
+export async function readRoster(source: RosterSource): Promise<unknown> {
+  try {
+    const response = await source.fetch("/api/machines?compact_agents=1");
+    return response.ok ? ((await response.json()) as { machines?: unknown }).machines : undefined;
+  } catch { return undefined; }
+}
+
 /** The timers a feed runs on: the page's window's, so a test can run them. */
 export interface RosterFeedTimers {
   readonly schedule?: (run: () => void, ms: number) => () => void;
@@ -30,7 +38,7 @@ export interface RosterReadPause {
  */
 export function keepRosterFeed(socket: MachineEventSocket, source: RosterSource, handlers: MachineEventHandlers & { polling?(on: boolean): void },
   timers: RosterFeedTimers = {}): () => void {
-  return keepMachineEvents(socket, handlers,
+  return keepMachineEvents(socket, { read: () => readRoster(source), ...handlers },
     (callbacks, use) => keepStreamOrReads(source, { ...callbacks, ...(handlers.polling ? { polling: handlers.polling } : {}) }, use, ROSTER_POLL_MS, timers.schedule, timers.pause),
     timers.wait);
 }
@@ -61,11 +69,8 @@ export function keepStreamOrReads(source: RosterSource, handlers: EventStreamHan
     const mine = round;
     if (reading === mine) return;
     reading = mine;
-    let machines: unknown;
-    try {
-      const response = await source.fetch("/api/machines?compact_agents=1");
-      if (response.ok) machines = ((await response.json()) as { machines?: unknown }).machines;
-    } catch { machines = undefined; } finally { if (reading === mine) reading = undefined; }
+    const machines = await readRoster(source);
+    if (reading === mine) reading = undefined;
     if (mine !== round) return;
     if (!Array.isArray(machines)) { if (read) { reads(false); handlers.lost(); } return; }
     if (!read) { reads(true); handlers.opened(); }
