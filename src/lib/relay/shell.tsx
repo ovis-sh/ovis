@@ -8,6 +8,7 @@ import { MuxProtocolError, type PairApprover } from "../../../shared/relay-mux.t
 import { RelayShell } from "../../components/RelayShell.tsx";
 import { accountDevice, withAccountDevice } from "../account/accountDevice.ts";
 import { nextOpenStep, openRefusalOf } from "../account/openPc.ts";
+import { accountLaunchOff } from "./pcOpenability.ts";
 import { directoryProbeTargets, isNewAccountPc, matchesDirectoryTarget, newPcs, type MyPc } from "../account/myPcs.ts";
 import { noteSession, readSeenPcs } from "../account/seenPcs.ts";
 import { importPublicKey } from "../../../shared/relay-e2ee.ts";
@@ -200,7 +201,7 @@ function launchOrder(devices: readonly RelayDevice[], opens: boolean, signedIn =
  * this device may sign in to by the account's key is not asked: its sheet waits for the press that opens it that way.
  */
 export function accountLaunchPcs(pcs: readonly MyPc[]): (MyPc & { readonly join: NonNullable<MyPc["join"]> })[] {
-  const open = pcs.filter((pc): pc is MyPc & { readonly join: NonNullable<MyPc["join"]> } => !pc.paired && pc.join !== undefined && pc.state !== "offline");
+  const open = pcs.filter((pc): pc is MyPc & { readonly join: NonNullable<MyPc["join"]> } => !pc.paired && pc.join !== undefined && !accountLaunchOff(pc));
   const last = lastPc();
   const seen = (pc: MyPc): number => pc.last_seen_at === null ? 0 : Date.parse(pc.last_seen_at);
   return [...open].sort((a, b) => Number(b.server_id === last) - Number(a.server_id === last) || seen(b) - seen(a));

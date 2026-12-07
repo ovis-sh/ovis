@@ -22,6 +22,20 @@ const specifiersIn = (code: string): { specifier: string; line: number }[] =>
 const specifiers = (file: string): { specifier: string; at: string }[] =>
   specifiersIn(stripComments(read(file))).map(({ specifier, line }) => ({ specifier, at: `${file}:${line}: ${specifier}` }));
 
+it("PC lists render pcRow instead of interpreting a probe or deciding admission", () => {
+  const offenders = files("src/components/**/*.{ts,tsx}").filter((file) => !file.includes(".test.")).flatMap((file) => {
+    const code = stripComments(read(file));
+    const forbidden = /\b(?:pcReachability|pcOpenability|accountOpenablePcs)\s*(?:\(|as\b|[,}])|(?:\w+\??\.)?(?:kind\s*[!=]==?\s*["'](?:answered|offline)["']|reason\s*[!=]==?\s*["']pc["'])|\w+\??\.reason\s*[!=]==?\s*["'](?:refused|relay)["']|\bcase\s*["']answered["']\s*:/g;
+    return [...code.matchAll(forbidden)].flatMap((hit) => {
+      // ConnectionLine renders its LineState, not a probe. The reason formatter translates an already-built PcReach.
+      if (file === "src/components/ConnectionLine.tsx" && /^state\.kind === "(?:answered|offline)"$/.test(hit[0])) return [];
+      if (file === "src/components/relayPcState.tsx" && hit[0] === 'reach.reason === "pc"') return [];
+      return [`${file}:${lineOf(code, hit.index)}: ${hit[0]}`];
+    });
+  });
+  fail(offenders, "Pass the PC facts to pcRow in src/lib/relay/pcRow.ts. Render its word, reach, dot and open result; do not interpret PcStatus or call the reach/open gates in a component.");
+});
+
 describe("imports", () => {
   it("name relative modules with their extension and never use the @shared alias, nor a root path in browser code", () => {
     const offenders = SOURCES.flatMap((file) => specifiers(file)
