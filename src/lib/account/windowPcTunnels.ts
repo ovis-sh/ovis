@@ -4,7 +4,7 @@ import { isWindowPc, pcServerId, type Machine } from "../../../shared/machines.t
 import { sign } from "../../../shared/relay-device.ts";
 import { fromBase64Url } from "../../../shared/relay-pair-sas.ts";
 import { accountPcSigns, answerAccountPcSign, ApiError, closeAccountPc, openAccountPc } from "../api.ts";
-import { pcOpenSlots, pcRetryDelay, windowCanOffer, type WindowOffer } from "../relay/pcHub.ts";
+import { NO_ROSTER_MS, pcOpenSlots, pcRetryDelay, rosterUsable, windowCanOffer, type WindowOffer } from "../relay/pcHub.ts";
 import type { AccountTarget } from "../relay/pcPick.ts";
 import { pcRow } from "../relay/pcRow.ts";
 import type { PcStatus } from "../relay/pcStatus.ts";
@@ -33,7 +33,7 @@ interface WindowSignIn {
 interface WindowList {
   readonly targets: readonly AccountTarget[];
   readonly status: ReadonlyMap<string, PcStatus>;
-  readonly listed: readonly Pick<Machine, "id" | "relay" | "server_id">[];
+  readonly listed: readonly Pick<Machine, "id" | "relay" | "server_id" | "state">[];
 }
 interface WindowChecks {
   readonly answered: ReadonlyMap<string, number>;
@@ -41,19 +41,35 @@ interface WindowChecks {
   readonly retry: (pc: AccountTarget) => void;
 }
 
-export function useWindowPcTunnels({ enabled, publicKey, store }: WindowSignIn, { targets, status, listed }: WindowList, checks: WindowChecks): ReadonlyMap<string, RelayFailure> {
+export interface WindowPcTunnels {
+  readonly failures: ReadonlyMap<string, RelayFailure>;
+  /** Check again on a PC whose roster did not come: offered once more, as the page's retry does */
+  readonly retry: (serverId: string) => void;
+}
+
+/** The window PC the server lists for `serverId`, by the roster the window shows. */
+function listedWindowPc(listed: WindowList["listed"], serverId: string): WindowList["listed"][number] | undefined {
+  return listed.find((machine) => isWindowPc(machine.id) && pcServerId(machine) === serverId);
+}
+
+export function useWindowPcTunnels({ enabled, publicKey, store }: WindowSignIn, { targets, status, listed }: WindowList, checks: WindowChecks): WindowPcTunnels {
   const [failureReasons, setFailureReasons] = useState<ReadonlyMap<string, RelayFailure>>(new Map());
+  const pressed = useRef<((serverId: string) => void) | null>(null);
   // Electron hides the window on Close (to the tray), and another app over it reads hidden too: the server drops its
   // PCs once the page has been hidden for AWAY_KEEP_MS
   const pageShown = usePageVisible(AWAY_KEEP_MS);
   const roster = listed.map((machine) => `${machine.id}:${machine.relay?.server_id ?? machine.server_id ?? ""}`).sort().join(" ");
+  // which window PCs bring a good roster: an opened PC that does not within NO_ROSTER_MS has failed
+  const usable = listed.flatMap((machine) => isWindowPc(machine.id) && rosterUsable(machine) ? [machine.id] : []).sort().join(" ");
 
   const findings = useRef({ targets, status, roster, listed });
   const offerAnswered = useRef<(() => void) | null>(null);
+  const rosterSeen = useRef<(() => void) | null>(null);
   useEffect(() => {
     findings.current = { targets, status, roster, listed };
     offerAnswered.current?.();
-  }, [targets, status, roster]);
+    rosterSeen.current?.();
+  }, [targets, status, roster, usable]);
   useEffect(() => {
     if (!enabled || !pageShown || publicKey === undefined || store === undefined) return;
     const lifetime = new AbortController();
@@ -80,6 +96,30 @@ export function useWindowPcTunnels({ enabled, publicKey, store }: WindowSignIn, 
         return next;
       });
       const openRetries = new Map<string, ReturnType<typeof setTimeout>>();
+      // an opened PC's roster deadline: a window PC with no good roster (its herdr away or hung, or none listed) by then
+      // fails as `pc-unresponsive`, is closed on the server, and waits for Check again (pcHub windowCanOffer)
+      const rosterDeadlines = new Map<string, ReturnType<typeof setTimeout>>();
+      const rosterCame = (serverId: string): boolean => rosterUsable(listedWindowPc(findings.current.listed, serverId));
+      const awaitRoster = (): void => {
+        for (const [serverId, attempt] of attempts) {
+          const waiting = rosterDeadlines.get(serverId);
+          if (attempt.state !== "opened" || rosterCame(serverId)) {
+            clearTimeout(waiting);
+            rosterDeadlines.delete(serverId);
+            continue;
+          }
+          if (waiting !== undefined) continue;
+          rosterDeadlines.set(serverId, setTimeout(() => {
+            rosterDeadlines.delete(serverId);
+            if (signal.aborted || attempts.get(serverId)?.state !== "opened" || rosterCame(serverId)) return;
+            attempts.set(serverId, { state: "failed", answered: checks.answered.get(serverId) ?? 0, reason: "pc-unresponsive", roster: true });
+            reasonFor(serverId, "pc-unresponsive");
+            void closeAccountPc(serverId, requestSignal()).catch(() => {
+              // an older server without /close keeps it listed: its group stays, the link row says why all the same
+            });
+          }, NO_ROSTER_MS));
+        }
+      };
       const retried = (serverId: string): void => {
         reasonFor(serverId);
         failures.delete(serverId);
@@ -160,6 +200,7 @@ export function useWindowPcTunnels({ enabled, publicKey, store }: WindowSignIn, 
                     }
                     attempts.set(pc.server_id, { state: "opened" });
                     retried(pc.server_id);
+                    awaitRoster();
                   },
                   (error: unknown) => {
                     if (signal.aborted || attempts.get(pc.server_id) !== attempt) return;
@@ -178,6 +219,13 @@ export function useWindowPcTunnels({ enabled, publicKey, store }: WindowSignIn, 
                   },
                 );
               }
+            };
+            rosterSeen.current = awaitRoster;
+            pressed.current = (serverId) => {
+              if (attempts.get(serverId)?.state !== "failed") return;
+              attempts.delete(serverId);
+              retried(serverId);
+              offerAnswered.current?.();
             };
             offerAnswered.current();
             continue;
@@ -199,6 +247,9 @@ export function useWindowPcTunnels({ enabled, publicKey, store }: WindowSignIn, 
         if (error instanceof ApiError && (error.status === 403 || error.status === 404)) return;
       } finally {
         connection.abort();
+        for (const timer of rosterDeadlines.values()) clearTimeout(timer);
+        rosterSeen.current = null;
+        pressed.current = null;
         if (!lifetime.signal.aborted) setFailureReasons(new Map());
         // a retry the stream's end cut short is checked when the list is read again (a sign-in, the window shown again)
         for (const [serverId, timer] of openRetries) { clearTimeout(timer); checks.due.add(serverId); }
@@ -215,5 +266,5 @@ export function useWindowPcTunnels({ enabled, publicKey, store }: WindowSignIn, 
     };
   }, [enabled, pageShown, publicKey, store]);
 
-  return failureReasons;
+  return { failures: failureReasons, retry: (serverId) => pressed.current?.(serverId) };
 }
