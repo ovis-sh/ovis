@@ -43,6 +43,38 @@ test.each([
   expect(sent).toEqual([]);
 });
 
+/** A counter whose server has not answered yet: its status is told by the test (`heard`), as the page's first ask would. */
+function counterNotHeardYet() {
+  const sent: TelemetryCountsChange[] = [];
+  const counters = createUsageCounters({
+    on: true,
+    status: () => new Promise<TelemetryStatus | null>(() => {}),
+    send: (batch) => { sent.push(batch); return Promise.resolve(null); },
+    narrow: () => false,
+    now: () => Date.parse(day),
+    setTimer: () => () => {},
+  });
+  return { counters, sent };
+}
+
+// a PC's page opens the PC before it hears whether that PC counts: the open is kept until it does
+test("keeps a PC open made before the server's word and counts it once counting is allowed", () => {
+  const { counters, sent } = counterNotHeardYet();
+  counters.countOpenWay("saved_fallback", LOCAL_MACHINE);
+  counters.heard(allowed);
+  counters.flush(false);
+  expect(sent).toEqual([{ width: "wide", day, generation: 3, shown: [], add: { open_by_saved_fallback: 1 } }]);
+});
+
+test("drops a PC open made before the server's word when that word is that counting is off", () => {
+  const { counters, sent } = counterNotHeardYet();
+  counters.countOpenWay("account_key", LOCAL_MACHINE);
+  counters.heard({ ...allowed, enabled: false });
+  counters.heard(allowed);
+  counters.flush(false);
+  expect(sent).toEqual([]);
+});
+
 test("batches one count per PC open on the counted PC and none for a different PC", () => {
   const { counters, sent } = counterWithStatus(allowed);
   counters.countOpenWay("account_key", LOCAL_MACHINE);

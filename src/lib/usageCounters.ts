@@ -64,6 +64,16 @@ export function createUsageCounters(options: UsageCountersOptions) {
   const drawn = new Map<TelemetryShown, number>();
   const forget = (keys: readonly string[]): void => { for (const key of keys) toldShownByDayAndWidth.delete(key); };
   let cancelTimer: (() => void) | null = null;
+  /**
+   * PC opens made before this page heard whether its PC counts (a PC's page counts how it was opened as its app
+   * starts, before the first answer): told once counting is allowed, dropped when it is not
+   */
+  let heldOpens: TelemetryOpenWay[] = [];
+  const add = (name: TelemetryCounter): void => {
+    const batch = batchFor(options.narrow() ? "narrow" : "wide");
+    batch.add[name] = (batch.add[name] ?? 0) + 1;
+    schedule();
+  };
 
   const heard = (status: TelemetryStatus | null): void => {
     // a late answer from before an off (an older generation) says nothing about now: it neither turns counting on nor back
@@ -77,8 +87,13 @@ export function createUsageCounters(options: UsageCountersOptions) {
       generation = status.counts_generation;
     }
     allowed = countingAllowed(status);
+    const opens = heldOpens;
+    heldOpens = [];
     if (!allowed) drop();
-    else if (was !== true || renewed) reshow();
+    else {
+      if (was !== true || renewed) reshow();
+      if (!refused) for (const way of opens) add(`open_by_${way}`);
+    }
   };
   const ask = (): void => {
     if (asking || allowed !== null) return;
@@ -133,10 +148,7 @@ export function createUsageCounters(options: UsageCountersOptions) {
   return {
     heard,
     count(name: TelemetryCounter): void {
-      if (!ready()) return;
-      const batch = batchFor(options.narrow() ? "narrow" : "wide");
-      batch.add[name] = (batch.add[name] ?? 0) + 1;
-      schedule();
+      if (ready()) add(name);
     },
     shown(name: TelemetryShown): void {
       if (ready()) markShown(name);
@@ -164,9 +176,14 @@ export function createUsageCounters(options: UsageCountersOptions) {
     paneUse(name: TelemetryCounter, machineId: string): void {
       if (machineId === LOCAL_MACHINE) this.count(name);
     },
-    /** Count a successful open only on the PC this counter instance sends to. */
+    /** Count a successful open only on the PC this counter instance sends to; one made before its word is kept (heldOpens). */
     countOpenWay(way: TelemetryOpenWay, machineId: string): void {
-      if (machineId === LOCAL_MACHINE) tally(() => this.count(`open_by_${way}`));
+      if (machineId !== LOCAL_MACHINE) return;
+      tally(() => {
+        // no read of its own: the app's (TelemetryNotice, onTelemetryStatus) tells `heard`, with no request added to the PC
+        if (options.on && !refused && allowed === null) { heldOpens.push(way); return; }
+        this.count(`open_by_${way}`);
+      });
     },
     flush,
   };
