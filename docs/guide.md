@@ -149,6 +149,17 @@ pane with `herdr pane report-metadata <pane_id> --source <id> --token role=backg
 moves up with the others until it is answered, and a pinned one stays in the pinned card. Panes
 without the tag stay where they are.
 
+To close several agents at once, Cmd-click (Ctrl-click off a Mac) their rows in the **Agents** list,
+or Shift-click to pick every row between two; a pinned agent joins only when it is clicked itself.
+From the keyboard, Cmd+Enter (Ctrl+Enter off a Mac) on a focused row picks or unpicks it, and
+Shift+Enter picks every row up to it.
+Right-click one of the picked rows and choose **Close N agents**: it asks once, then closes each
+agent's pane as its own Close pane does, saying first how many are still working or waiting for you
+and which workspaces close with their last pane. A right-click on a row outside the pick opens that
+row's menu as before, and Esc drops the pick. With a pick, your Close pane shortcut closes the picked
+agents instead. A watching device, a PC you only view and a locked agent
+cannot be picked.
+
 Workspaces can be set apart the same way: tag each one a tool opens for its workers with
 `herdr workspace report-metadata <workspace_id> --source <id> --token role=background`, and turn on
 **Settings > Appearance > Background workspaces apart** (off by default). The sidebar then lists those
@@ -595,13 +606,14 @@ On an iPhone or iPad the app needs iOS 16 or later (Safari 16 or later on a Mac)
 Signed Android APKs built from `main` are published on the [android-nightly](https://github.com/ovis-sh/ovis/releases/tag/android-nightly) GitHub prerelease (`Ovis-android-nightly-<YYYYMMDD>-<commit>.apk` with its `.sha256` checksum):
 
 - **Installs beside the store app.** The APK uses package ID `sh.ovis.app.nightly` (**Ovis Nightly**), signed with a dedicated Nightly-only certificate (`SHA-256: 8c785c533cc4fd1593330726d19e9197542363edc9857858400b057a4eb62bdb`), so newer builds install over the previous signed Nightly without losing your paired PCs or app data.
+- **Updates itself.** When Ovis Nightly opens, it checks the android-nightly prerelease (at most every half hour), downloads a newer Nightly, checks its SHA-256 and offers to install it; **Settings → About** shows the running Nightly with **Check for updates** and **Restart to Update**. Android asks once to let Ovis Nightly install apps. **Settings → About → Get beta updates** (on by default) turns the check when the app opens off; Check for updates still works by hand. The store app never updates itself this way.
 - **Obtainium.** To track updates in [Obtainium](https://obtainium.imranr.dev/) without depending on GitHub's recent-releases page limit, add the app with:
   - **App Source URL:** `https://github.com/ovis-sh/ovis/releases/expanded_assets/android-nightly`
   - **Override Source:** `HTML`
   - **Custom APK link filter by regular expression:** `Ovis-android-nightly-\d{8}-[0-9a-f]{9}\.apk$`
   - **Version string extraction regular expression:** `Ovis-android-nightly-(\d{8}-[0-9a-f]{9})\.apk$`, with **Match group to use** set to `1`
 
-  The app reports the same version name in every Nightly, so Obtainium turns off its version detection after the first install and tracks the version taken from the APK's name.
+  The app's version name (`1.0.12-nightly.5540`) does not match the version taken from the APK's name, so Obtainium turns off its version detection after the first install and tracks the version taken from the APK's name.
 - **Without Google Play Services.** Connecting over the Ovis relay, Tailscale, Wi-Fi and SSH works without Google Play Services. Push alerts don't: the app's alerts go through Firebase Cloud Messaging, which needs Google Play Services.
 
 ### Through the Ovis relay
@@ -1294,14 +1306,17 @@ did not is never offered one. To opt in, write `beta` to the `update-channel` fi
 next check, within 5 minutes, offers the newest beta, and it installs like a release. To leave,
 remove the file or write `stable`: nothing is downgraded, and the PC waits for the next release.
 
-The desktop app has a switch for it: **Settings → About → Get beta updates** (Mac and Linux; there are
-no beta builds of the Windows app). It writes `beta` or `stable` to the app's own state dir
+A beta build of the desktop app has a switch for it: **Settings → About → Get beta updates** (Mac and
+Linux; there are no beta builds of the Windows app). A release build does not show it: to get the
+betas there, install a beta build of the app from the
+[desktop-beta](https://github.com/ovis-sh/ovis/releases/tag/desktop-beta) release, which then
+follows the betas by itself: when it starts and the `update-channel` file below names no channel, it
+writes `beta` there, so the releases it updates to keep following the betas too. The switch writes `beta` or `stable` to the app's own state dir
 (`server/update-channel` in the app's data folder) and checks at once. On beta the app updates from
 the beta builds of the app, or from a release that is newer than the last beta (a release day, before
-the next beta is made). Turning it off downgrades nothing: the app keeps the version it runs until a
-newer release. A beta build of the app follows the betas by itself until the switch is turned off; a
-release build follows releases until it is turned on. `OVIS_UPDATE_CHANNEL` wins over the switch,
-which is then not shown.
+the next beta is made). Turning it off downgrades nothing: the app keeps the beta it runs, with the
+switch, until a newer release, which then follows the releases and has no switch. `OVIS_UPDATE_CHANNEL`
+wins over the switch, which is then not shown.
 
 ### Updating herdr
 

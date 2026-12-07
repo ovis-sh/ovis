@@ -24,6 +24,15 @@
   cursor: pointer;
 }
 
+/* the list's sort stands at the end of its head, over the head's own button, which keeps its room for it */
+.agents-sidebar:has(> .agent-sort-toggle) { position: relative; }
+.agents-sidebar:has(> .agent-sort-toggle) > .agent-section-toggle { padding-right: var(--side-action); }
+.agents-sidebar > .agent-sort-toggle {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--side-gutter);
+}
+
 .agent-section-caret {
   flex: none;
   width: var(--space-4);
@@ -610,3 +619,12 @@
 }
 
 .agents-sidebar:not(.is-one-line) .agent-item[data-state-own]:not([data-depth]) .agent-row > .agent-row-state { grid-area: state; }
+
+/* rows Cmd/Ctrl-click and Shift-click picked to close together (#5545): the tinted lift of a chosen key; a right-click
+   on one of them closes them all (AgentSidebar.tsx withPickItems) */
+.agent-item.is-picked { --row-fill: var(--accent-tint); background: var(--accent-tint); }
+.agent-item.is-picked .agent-title { color: var(--text-strong); }
+
+@media (forced-colors: active) {
+  .agent-item.is-picked { outline: var(--hairline) solid Highlight; outline-offset: calc(var(--hairline) * -1); }
+}
