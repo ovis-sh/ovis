@@ -890,9 +890,10 @@ async function startUpdates(): Promise<void> {
     checking ??= (async () => {
       setAppCheck({ is: "checking" });
       let outcome: CheckOutcome = { is: "latest" };
-      // the next feed only when this one has nothing newer (updates.ts checkFeeds)
-      for (const source of feeds) {
-        if (feeds.length > 1) readFrom(source);
+      // the next feed only when this one has nothing newer (updates.ts checkFeeds); the feeds this check began with, whatever a switch sets meanwhile
+      const sources = feeds;
+      for (const source of sources) {
+        if (sources.length > 1) readFrom(source);
         outcome = await checkForUpdates(autoUpdater, updateLog, (version) => {
           const wanted = !quitting && downloadsUpdate({ found: version, held: offer.staging ?? heldUpdate(), failed, exists: existsSync });
           if (wanted) setAppCheck({ is: "downloading", version, percent: null });
@@ -907,19 +908,30 @@ async function startUpdates(): Promise<void> {
   };
   checkNow = check;
   // turning beta off never downgrades: allowDowngrade stays off, so the app waits for a release newer than what it runs
-  switchChannel = async (channel) => {
-    writeUpdateChannel(stateDir, channel);
-    // a check under way ends on the feeds it began with, and the new channel's own check follows it
-    await checking;
-    const next = updatePlan({ ...options, channel });
-    if (!next.enabled) return;
-    plan = next;
-    feeds = checkFeeds(plan);
-    readFrom(feeds[0]!);
-    appChannel = channelSwitch(plan, { platform: process.platform, staging: false, env: process.env });
-    updateLog(`Updates: ${plan.channel} channel, chosen in Settings.`);
+  // (a download under way still finishes, and is offered: it is newer than what runs)
+  let switching: Promise<void> = Promise.resolve();
+  switchChannel = (channel) => {
+    try {
+      writeUpdateChannel(stateDir, channel);
+    } catch (error) {
+      updateLog(`Saving the update channel failed: ${message(error)}`);
+      throw error;
+    }
+    // the switch shows the choice at once, also while a check or a download under way holds the new feeds back
+    appChannel = channel;
     sendAppUpdate();
-    return check();
+    // one switch at a time: a check under way ends on the feeds it began with, and the new channel's own check follows it
+    switching = switching.then(async () => {
+      while (checking) await checking;
+      const next = updatePlan({ ...options, channel });
+      if (!next.enabled) return;
+      plan = next;
+      feeds = checkFeeds(plan);
+      readFrom(feeds[0]!);
+      updateLog(`Updates: ${plan.channel} channel, chosen in Settings.`);
+      return check();
+    });
+    return switching;
   };
   void check();
   setInterval(() => void check(), UPDATE_CHECK_INTERVAL_MS);

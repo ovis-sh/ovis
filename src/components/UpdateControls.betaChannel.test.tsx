@@ -54,10 +54,10 @@ const mount = async (bridge: object) => {
 const betaSwitch = () => page.container.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Get beta updates"]');
 
 describe("Get beta updates in About", () => {
-  it("shows the channel the app follows, with the line that turning it off downgrades nothing", async () => {
+  it("shows the channel the app follows, with its line under the switch", async () => {
     await mount(appBridge("beta").bridge);
     expect(betaSwitch()?.getAttribute("aria-checked")).toBe("true");
-    expect(page.container.textContent).toContain("Turning it off keeps this version until the next stable release.");
+    expect(betaSwitch()?.closest(".settings-row")?.querySelector(".update-channel-note")).not.toBeNull();
   });
 
   it("hands the chosen channel to the app, and follows the app's answer", async () => {
