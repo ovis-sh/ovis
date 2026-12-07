@@ -1254,7 +1254,7 @@ async function legacyRelayShellQa(tree: RelayServerTree): Promise<void> {
       await page.waitForFunction(() => location.hash === "");
       await refused("pasted again");
       await seed(page, [{ server_id: ID, server_public_key: identity.server_public_key, name: "Desk PC" }]);
-      await page.goto(`${origin}/`);
+      await visitPcList(page);
       await state(page, "list").waitFor();
       await page.locator('[data-connection]:not([data-connection="checking"])').first().waitFor();
       const listed = bridge.sockets.length;
@@ -1310,7 +1310,7 @@ async function legacyRelayShellQa(tree: RelayServerTree): Promise<void> {
       await page.goto(`${origin}/`);
       await state(page, "empty").waitFor();
       await seed(page, [{ server_id: ID, server_public_key: identity.server_public_key, name: "Desk PC" }, { server_id: OTHER_ID, server_public_key: exportPublicKey(OTHER_KEY), name: "Laptop" }]);
-      await page.reload();
+      await visitPcList(page);
       await state(page, "list").waitFor();
       const rows = page.locator(".relay-shell-pc");
       assert.equal(await rows.count(), 2);
