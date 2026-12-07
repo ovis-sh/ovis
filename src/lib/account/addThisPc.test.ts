@@ -493,3 +493,10 @@ test("a QR code's listing beside the code, which asks nothing, tells this PC fro
     expect(listing.labels).toEqual([`desk · ${listing.serverId.slice(0, 4)}`]);
   } finally { listing.restore(); }
 });
+
+test("Add this PC takes a name another PC of the account shows the same, a direction mark or doubled space aside, for taken", async () => {
+  const listing = await namedListing(() => [{ server_id: elsewhere, label: "de\u202Esk" }]);
+  try {
+    await expect(listThisPc(listing.service, { relistMs: 540_000 })).rejects.toMatchObject({ name: "PcNameTaken" });
+  } finally { listing.restore(); }
+});

@@ -651,6 +651,8 @@ describe("the account service's clock", () => {
     const row = { server_id: PC_A, label: "nuc", added_at: pulled, last_seen_at: pulled, new_until: null, admitted_at: null, public_key: null, relay: null };
     expect(myPcs([row], [], { now: Date.now() })[0]?.state).toBe("offline");
     expect(myPcs([row], [], { now: accountNow() })[0]?.state).toBe("needs-approval");
+    // the offset is the page's: a list from a service that tells no time puts this device's clock back for what follows
+    await (await listedWith(null)).listPcs();
   });
 
   it("goes back to this device's clock when a list from a service that tells no time comes", async () => {

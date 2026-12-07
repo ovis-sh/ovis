@@ -4,7 +4,7 @@
  * pairing window whose comparisons only this PC approves. A device already in the account then
  * adds it with one approval: it types the number this PC shows, and the owner approves here.
  */
-import type { AccountOs } from "../../../shared/account-asker.ts";
+import { accountLabel, type AccountOs } from "../../../shared/account-asker.ts";
 import { importPublicKey } from "../../../shared/relay-e2ee.ts";
 import { decodeOffer, type RelayOffer } from "../../../shared/relay-offer.ts";
 import { closeRelayLink, fetchHealth, requestRelayLink } from "../api.ts";
@@ -185,20 +185,7 @@ export interface ListedAs {
 }
 
 /**
- * Lists this PC in the account's directory and opens its approve-here pairing window; the PC as
- * listed. An invitation that would expire before the next relist (`RELIST_MS`) is refreshed in place if
- * the service supports it, so the card lasts as long as this screen waits. Only an old service needs a relist.
- *
- * Every directory call is made as the sign-in stored when the listing began (`forSignIn`): one made meanwhile
- * (another tab signed out and in) is never written to. Listing again `for` a wait writes nothing, and throws
- * `AddPcWaitOver`, when the PC that answers or the stored account is not the wait's, or the wait no longer runs;
- * which PC answers is read first from its health (`pcAnswers`), so no window is opened on another PC either.
- * Listing `as` a sign-in that just finished (no press was made) writes nothing either, and throws the same,
- * when the account stored at that read is another one or none, or the attempt was given up. A listing whose
- * wait or attempt ended while its entry was being written does not tell the PC the account either.
- */
-/**
- * Another PC of the account goes by the name this PC would be listed under (compared as pcNames.ts compares names): the
+ * Another PC of the account goes by the name this PC would be listed under (labelTaken): the
  * person names this one, and nothing is listed until then (`taken`: that name).
  */
 export class PcNameTaken extends Error {
@@ -210,14 +197,28 @@ export class PcNameTaken extends Error {
 
 /** Whether a PC of the account other than `serverId` is listed as `label`. */
 export function labelTaken(label: string, serverId: string, listed: readonly { readonly server_id: string; readonly label: string }[]): boolean {
-  const wanted = label.trim().toLowerCase();
-  return listed.some((pc) => pc.server_id !== serverId && pc.label.trim().toLowerCase() === wanted);
+  // compared as a device shows a label (accountLabel: control and direction marks gone, runs of space one), any case
+  const shown = (name: string): string => accountLabel(name).toLowerCase();
+  const wanted = shown(label);
+  return listed.some((pc) => pc.server_id !== serverId && shown(pc.label) === wanted);
 }
 
 /**
- * `name`: the name the person gave this PC, in place of the one its pairing link says (its host name). Without one, a
- * name another PC of the account has throws PcNameTaken before anything is written. A wait's own listing again (`for`)
- * keeps the name it was listed under and asks nothing.
+ * Lists this PC in the account's directory and opens its approve-here pairing window; the PC as
+ * listed. An invitation that would expire before the next relist (`RELIST_MS`) is refreshed in place if
+ * the service supports it, so the card lasts as long as this screen waits. Only an old service needs a relist.
+ *
+ * Every directory call is made as the sign-in stored when the listing began (`forSignIn`): one made meanwhile
+ * (another tab signed out and in) is never written to. Listing again `for` a wait writes nothing, and throws
+ * `AddPcWaitOver`, when the PC that answers or the stored account is not the wait's, or the wait no longer runs;
+ * which PC answers is read first from its health (`pcAnswers`), so no window is opened on another PC either.
+ * Listing `as` a sign-in that just finished (no press was made) writes nothing either, and throws the same,
+ * when the account stored at that read is another one or none, or the attempt was given up. A listing whose
+ * wait or attempt ended while its entry was being written does not tell the PC the account either.
+ *
+ * `name`: the name the person gave this PC, in place of the one its pairing link says (its host name). A name another
+ * PC of the account has, the given one too, throws PcNameTaken before anything is written. A wait's own listing again
+ * (`for`) keeps the name it was listed under and asks nothing.
  */
 export async function listThisPc(service: AccountService, options: { relistMs: number; for?: ListedFor; as?: ListedAs; opened?: (windowId: string) => void; name?: string }): Promise<ListedPc> {
   const wait = options.for;

@@ -134,10 +134,6 @@ export const PC_ADD_FRESH_MS = 9 * 60_000;
 interface PcAddProof { readonly challenge_id: string; readonly signature: string }
 
 /**
- * `retryAfterMs`: the wait the answer's `retry-after` named (a 429's), or null without one. `reason`: the one word the
- * refusal adds to its code, where it has one, never its message.
- */
-/**
  * The account service's clock against this device's, in ms to add to Date.now(), as its last PC list said (`now`,
  * seconds, the clock that decides its rows' times); null while the last list came from a service that tells none.
  */
@@ -157,6 +153,10 @@ export function accountNow(): number {
   return Date.now() + (serviceClockOffset ?? 0);
 }
 
+/**
+ * `retryAfterMs`: the wait the answer's `retry-after` named (a 429's), or null without one. `reason`: the one word the
+ * refusal adds to its code, where it has one, never its message.
+ */
 export class AccountServiceError extends Error {
   /** When a `403 method_settling` ends (ISO): the way in this sign-in used was just added, and may then reshape the account. */
   until: string | null = null;
