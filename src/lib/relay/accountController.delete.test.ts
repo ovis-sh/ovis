@@ -6,6 +6,8 @@ import { FakeAccountService } from "../../../shared/account-service-fake.ts";
 import { exportPublicKey, generateKeyPair, importPublicKey } from "../../../shared/relay-e2ee.ts";
 import { deriveServerId } from "../../../shared/relay-server-proof.ts";
 import { RelayShell, type RelayShellProps } from "../../components/RelayShell.tsx";
+import { AccountService } from "../account/service.ts";
+import { signInKey, trySignInKey } from "../account/signInKey.ts";
 import { memoryAccountStore } from "../account/store.ts";
 import type { ShellDeviceStore } from "./device.ts";
 import { ADMISSION_WAIT_MS, FRESH_KEY_WAIT_MS } from "./accountController.ts";
@@ -914,6 +916,91 @@ describe("deleting the account from the hosted shell", () => {
       } finally {
         jest.useRealTimers();
       }
+    });
+
+    it("never lets an aborted 404 signInKey attempt delete a same-sign-in retry's stored key, and verifies key retention before returning success", async () => {
+      const now = Date.now();
+      const fake = new FakeAccountService(() => now);
+      const accountStore = memoryAccountStore();
+      const session = {
+        service: SERVICE, account: ACCOUNT, provider: "apple" as const, sign_in_id: "sign-in-overlap-404",
+        access_token: fake.issueToken(ACCOUNT), refresh_token: "refresh-overlap", expires_at: now + 3_600_000,
+      };
+      await accountStore.set("session", session);
+
+      // Pause the first attempt during AccountService's post-404 session reread (updateMany(["session", "generation"]))
+      let challengeCount = 0;
+      let pauseNextSessionReread = false;
+      const post404Gate = Promise.withResolvers<void>();
+      let post404Paused = false;
+      const origUpdateMany = accountStore.updateMany.bind(accountStore);
+      accountStore.updateMany = (async (names: Parameters<typeof origUpdateMany>[0], change: Parameters<typeof origUpdateMany>[1]) => {
+        if (names.includes("session") && pauseNextSessionReread) {
+          pauseNextSessionReread = false;
+          post404Paused = true;
+          await post404Gate.promise;
+        }
+        return origUpdateMany(names, change);
+      }) as typeof accountStore.updateMany;
+
+      const service = new AccountService({
+        store: accountStore,
+        fetch: async (input, init) => {
+          const req = new Request(input, init);
+          const path = new URL(req.url).pathname;
+          if (path === "/v1/devices/challenge" && req.method === "POST") {
+            challengeCount += 1;
+            if (challengeCount === 1) {
+              pauseNextSessionReread = true;
+              return new Response(JSON.stringify({ error: { code: "not_found", message: "no release" } }), { status: 404, headers: { "content-type": "application/json" } });
+            }
+            return Response.json({ challenge_id: "34".repeat(16), challenge: "register-retry" });
+          }
+          if (path === "/v1/devices" && req.method === "POST") {
+            const { key } = JSON.parse(String(init?.body)) as { key: string };
+            return Response.json({ no: 9, key });
+          }
+          return fake.fetch(input, init);
+        },
+      });
+
+      // 1. Start attempt 1 (gets 404, pauses during session reread), abort it, then start attempt 2 for the SAME sign-in
+      const abort1 = new AbortController();
+      const attempt1 = trySignInKey(accountStore, service, session, "Test phone", abort1.signal);
+      for (let turn = 0; turn < 200 && !post404Paused; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(post404Paused).toBe(true);
+      abort1.abort(new DOMException("Timed out", "AbortError"));
+
+      // Resume attempt 1 right as attempt 2 runs: attempt 1 MUST NOT delete the pending signin_key!
+      const attempt2 = signInKey(accountStore, service, session, "Test phone");
+      post404Gate.resolve();
+      const [res1, res2] = await Promise.all([attempt1, attempt2]);
+      expect(res1).toBeNull();
+      expect(res2?.no).toBe(9);
+      const stored = await accountStore.get("signin_key");
+      expect(stored?.sign_in_id).toBe(session.sign_in_id);
+      expect(stored?.no).toBe(9);
+      expect(stored?.key.public_spki).toBe(res2?.key.public_spki);
+
+      // 2. If signin_key is removed externally before numbering completes, signInKey returns null (never claims success without storing the key)
+      await accountStore.update("signin_key", () => undefined);
+      const serviceWiped = new AccountService({
+        store: accountStore,
+        fetch: async (input, init) => {
+          const req = new Request(input, init);
+          const path = new URL(req.url).pathname;
+          if (path === "/v1/devices/challenge" && req.method === "POST") return Response.json({ challenge_id: "56".repeat(16), challenge: "wipe-mid-flight" });
+          if (path === "/v1/devices" && req.method === "POST") {
+            await accountStore.update("signin_key", () => undefined);
+            const { key } = JSON.parse(String(init?.body)) as { key: string };
+            return Response.json({ no: 10, key });
+          }
+          return fake.fetch(input, init);
+        },
+      });
+      const wipedResult = await signInKey(accountStore, serviceWiped, session, "Test phone");
+      expect(wipedResult).toBeNull();
+      expect(await accountStore.get("signin_key")).toBeUndefined();
     });
   });
 

@@ -85,10 +85,12 @@ interface QueuedCheck {
   readonly baseDevice?: ProbeTarget;
   readonly before: PcFinding | undefined;
   readonly settled: ReturnType<typeof Promise.withResolvers<void>>;
-  /** Resolves only after this probe and any chained directory replacement probes finish (awaited by checkOne). */
+  /** Resolves only after this probe and any chained directory or saved-hint replacement probes finish (awaited by checkOne). */
   readonly finalSettled: ReturnType<typeof Promise.withResolvers<void>>;
   readonly ticket?: Ticket;
   readonly extra?: ExtraOwnership;
+  /** Remaining replacement probes for a saved pairing when the directory supplies a new relay hint mid-flight. */
+  readonly savedReplacementsLeft?: number;
 }
 
 function rotateTargets<T>(targets: readonly T[], cursor: number, max: number): T[] {
@@ -140,7 +142,7 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
     return prev.extra !== undefined && next.extra !== undefined && prev.extra.owner === next.extra.owner;
   };
   const chainFinal = (prev: QueuedCheck, next: QueuedCheck): void => {
-    if (prev === next || !pendingEntries.has(prev) || !sameWaiterOwner(prev, next)) return;
+    if (prev === next || chainedFinal.has(prev) || !pendingEntries.has(prev) || !sameWaiterOwner(prev, next)) return;
     chainedFinal.add(prev);
     void next.finalSettled.promise.then(() => prev.finalSettled.resolve());
   };
@@ -215,7 +217,7 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
     }
   };
 
-  const enqueue = (device: ProbeTarget, where: "front" | "back", ticket?: Ticket, extra?: ExtraOwnership, resetBefore = false, baseDevice?: ProbeTarget): QueuedCheck => {
+  const enqueue = (device: ProbeTarget, where: "front" | "back", ticket?: Ticket, extra?: ExtraOwnership, resetBefore = false, baseDevice?: ProbeTarget, savedReplacementsLeft?: number): QueuedCheck => {
     pruneStale();
     const prevLatest = latest.get(device.server_id);
     const preserve = !resetBefore && sameStatusOrigin(device.server_id, device, extra);
@@ -233,6 +235,7 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
       finalSettled: Promise.withResolvers<void>(),
       ...(ticket ? { ticket } : {}),
       ...(extra ? { extra } : {}),
+      ...(savedReplacementsLeft !== undefined ? { savedReplacementsLeft } : {}),
     };
     pendingEntries.add(entry);
     void entry.finalSettled.promise.then(() => { pendingEntries.delete(entry); });
@@ -305,6 +308,29 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
     if (owned) redraw();
     settleEntry(entry, true);
   };
+  /** Returns an updated saved-pairing target if the directory supplied a newly eligible relay not covered by `entry`. */
+  const savedRelayReplacement = (entry: QueuedCheck): ProbeTarget | undefined => {
+    if (entry.extra !== undefined || entry.baseDevice === undefined || options.extraTargets === undefined) return undefined;
+    const owner = options.extraOwner?.() ?? null;
+    const hint = options.extraOwner !== undefined && owner === null
+      ? undefined
+      : options.extraTargets().find((target) => target.server_id === entry.device.server_id);
+    const updated = withDirectoryRelay(entry.baseDevice, hint);
+    const prevRelays = new Set(relayCandidates([entry.device.relay], entry.device.relays));
+    const nextRelays = relayCandidates([updated.relay], updated.relays);
+    return nextRelays.some((relay) => !prevRelays.has(relay)) ? updated : undefined;
+  };
+  const replaceSavedProbe = (entry: QueuedCheck, updated: ProbeTarget): boolean => {
+    const left = entry.savedReplacementsLeft ?? MAX_DIR_REPLACEMENTS;
+    if (stopped || left <= 0 || latest.get(entry.device.server_id) !== entry) return false;
+    const nextEntry = enqueue(updated, entry.ticket ? "back" : "front", undefined, undefined, true, entry.baseDevice, left - 1);
+    redraw();
+    drain();
+    chainFinal(entry, nextEntry);
+    if (entry.ticket !== undefined) entry.settled.resolve();
+    else void nextEntry.finalSettled.promise.then(() => entry.settled.resolve());
+    return true;
+  };
   /** the timers that let an answer lapse, let go with the sweep */
   const expiries = new Set<ReturnType<typeof setTimeout>>();
   const probeNext = async (): Promise<void> => {
@@ -312,12 +338,23 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
     for (let next = startsNow() ? queue.shift() : undefined; next; next = startsNow() ? queue.shift() : undefined) {
       if (latest.get(next.device.server_id) !== next) { settleEntry(next, true); continue; }
       if (!extraStillLive(next)) { dropStaleExtra(next); continue; }
+      const preUpdated = savedRelayReplacement(next);
+      if (preUpdated !== undefined) {
+        if (next.ticket) spend(next.ticket);
+        if (replaceSavedProbe(next, preUpdated)) continue;
+      }
       if (next.ticket) spend(next.ticket);
       const found = await probe(next.device, sockets).catch((): PcStatus => ({ kind: "offline", reason: "relay", at: Date.now() }));
       // stopped while this check ran, superseded by a newer check, or its account changed / updated this directory PC: discard
       if (stopped) { settleEntry(next); return; }
       if (latest.get(next.device.server_id) !== next) { settleEntry(next, true); continue; }
       if (!extraStillLive(next)) { dropStaleExtra(next); continue; }
+      // If a saved pairing gained a newly listed Ovis relay hint while a negative probe ran, probe the updated route
+      // instead of settling with an obsolete failure that pruning immediately discards.
+      if (found.kind !== "answered") {
+        const postUpdated = savedRelayReplacement(next);
+        if (postUpdated !== undefined && replaceSavedProbe(next, postUpdated)) continue;
+      }
       const serverId = next.device.server_id;
       const origin: StatusOrigin = next.extra !== undefined
         ? {

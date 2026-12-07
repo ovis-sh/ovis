@@ -862,3 +862,41 @@ it("reads extraTargets only once per sweep.status prune pass across multiple com
   expect(targetReads).toBe(1);
   sweep.stop();
 });
+
+it("chains a saved-pairing replacement probe when a new regional directory hint arrives while a negative probe is in flight", async () => {
+  const { store, devices } = await savedPcs(1);
+  const saved = devices[0]!;
+  let extras: ProbeTarget[] = [];
+  const seenRelays: (readonly string[] | undefined)[] = [];
+  const pending: ReturnType<typeof Promise.withResolvers<Found>>[] = [];
+  const probe = async (target: ProbeTarget): Promise<Found> => {
+    seenRelays.push(target.relays);
+    const p = Promise.withResolvers<Found>();
+    pending.push(p);
+    return p.promise;
+  };
+  const sweep = createPcSweep(store, { active: () => true, redraw() {} }, { probe, extraTargets: () => extras, extraOwner: () => "acct-a" });
+
+  // 1. checkOne starts probing saved pairing on global relay alone (no directory hint yet)
+  let checkDone = false;
+  const checking = sweep.checkOne(saved.server_id, "front", saved).then(() => { checkDone = true; });
+  for (let turn = 0; turn < 20 && pending.length < 1; turn += 1) await Promise.resolve();
+  expect(seenRelays).toEqual([undefined]);
+
+  // 2. Directory loads a Seoul relay hint while the global-only probe is running
+  extras = [{ server_id: saved.server_id, server_public_key: saved.server_public_key, relay: "wss://relay-ap.ovis.sh", name: saved.name }];
+
+  // 3. Global-only probe finishes offline: sweep MUST enqueue a replacement probe with Seoul and keep checkOne waiting
+  pending[0]!.resolve({ kind: "offline", reason: "pc", at: Date.now() });
+  for (let turn = 0; turn < 20 && pending.length < 2; turn += 1) await Promise.resolve();
+  expect(seenRelays).toEqual([undefined, ["wss://relay.ovis.sh", "wss://relay-ap.ovis.sh"]]);
+  expect(checkDone).toBe(false);
+  expect(sweep.status.get(saved.server_id)?.kind).toBe("checking");
+
+  // 4. Replacement probe answers on Seoul: checkOne resolves with answered status!
+  pending[1]!.resolve({ kind: "answered", route: "relay", relay: "wss://relay-ap.ovis.sh", rttMs: 14 });
+  await checking;
+  expect(checkDone).toBe(true);
+  expect(sweep.status.get(saved.server_id)).toEqual({ kind: "answered", route: "relay", relay: "wss://relay-ap.ovis.sh", rttMs: 14 });
+  sweep.stop();
+});

@@ -866,6 +866,7 @@ export class AccountService {
     let issued: unknown;
     try { issued = await account.call("POST", "/v1/devices/challenge", {}, signal); }
     catch (error) {
+      signal?.throwIfAborted();
       if (error instanceof AccountServiceError && error.status === 404) return null;
       throw error;
     }

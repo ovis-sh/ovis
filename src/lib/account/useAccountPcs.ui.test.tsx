@@ -10,6 +10,7 @@ import type { AccountPcs, AccountPcsSource } from "./useAccountPcs.ts";
 let nextState: "offline" | "unreachable" | "outdated" | "ready" = "offline";
 let customCheck: ((pcs: readonly { server_id: string }[]) => { server_id: string; state: "offline" | "unreachable" | "outdated" | "ready"; retry_after_ms?: number }[]) | null = null;
 let customStart: ((pc: { server_id: string }) => Promise<{ ticket: string; key: string; label: string }>) | null = null;
+let customPair: ((ticket: string) => Promise<Machine>) | null = null;
 const checked: string[] = [];
 let inFlight = 0;
 let maxInFlight = 0;
@@ -18,6 +19,7 @@ const held: (() => void)[] = [];
 
 await mock.module("../api.ts", () => ({
   ...Api,
+  fetchRelay: async () => ({ phase: "online", blocked: null }),
   checkAccountPcs: async (pcs: readonly { server_id: string }[]) => {
     inFlight += 1;
     maxInFlight = Math.max(maxInFlight, inFlight);
@@ -30,9 +32,14 @@ await mock.module("../api.ts", () => ({
     if (customStart) return customStart(pc);
     return { ticket: "ticket", key: "key", label: "This PC" };
   },
+  pairAccountPc: async (ticket: string) => {
+    if (customPair) return customPair(ticket);
+    return { id: "remote-1", kind: "remote", name: "Online PC", server_id: OTHER_ID } as unknown as Machine;
+  },
 }));
 
 const { ACCOUNT_PC_RETRY_GAP_MS, useAccountPcs } = await import("./useAccountPcs.ts");
+const { SidebarAccountPcs } = await import("../../components/SidebarAccountPcs.tsx");
 
 const OWN_ID = "a".repeat(32);
 const OTHER_ID = "b".repeat(32);
@@ -440,5 +447,76 @@ it("defers Add cleanly when startAccountPc is throttled instead of reporting an 
     expect(latest?.stateOf(OTHER_ID)).toBe("ready");
   } finally {
     customStart = null;
+  }
+});
+
+it("keeps a throttled SidebarAccountPcs Add retry alive even when a delayed pre-Add tab update arrives during Retry-After", async () => {
+  const pc = {
+    server_id: OTHER_ID,
+    server_public_key: "key",
+    relay: "wss://relay-ap.ovis.sh",
+    name: "Online PC",
+  };
+  nextState = "ready";
+  let startCalls = 0;
+  const addedMachines: Machine[] = [];
+  customStart = async () => {
+    startCalls += 1;
+    if (startCalls === 1) {
+      throw new Api.ApiError("/api/machines/relay/account/start", 429, "Too many checks right now.", "account_pc_throttled", ACCOUNT_PC_RETRY_GAP_MS);
+    }
+    return { ticket: "ticket-2", key: "key-2", label: "This PC" };
+  };
+  customPair = async () => ({ id: "remote-1", kind: "remote", name: "Online PC", server_id: OTHER_ID } as unknown as Machine);
+  const savedFetch = globalThis.fetch;
+  globalThis.fetch = Object.assign(async () => Response.json({ account: "acct" }), { preconnect: savedFetch.preconnect });
+  const source: AccountPcsSource = {
+    account: async () => "acct",
+    list: async () => ({ account: "acct", pcs: [pc] }),
+    admit: async () => {},
+  };
+  try {
+    const preAddStartedAt = Date.now() - 1;
+    await page.render(createElement(SettingsProvider, {
+      children: createElement(SidebarAccountPcs, {
+        machines: [LOCAL_MACHINE],
+        source,
+        onAdded: (machine) => { addedMachines.push(machine); },
+      }),
+    }));
+    await flush();
+    // Initial check ran and first Add hit 429 throttled -> deferred back to Checking…
+    expect(checked).toEqual([OTHER_ID]);
+    expect(startCalls).toBe(1);
+    expect(page.window.document.querySelector("[data-pc-state]")?.getAttribute("data-pc-state")).toBe("checking");
+
+    // Deliver a delayed shared tab update from BEFORE Add started during Retry-After: it MUST be ignored
+    const scope = `${OWN_ID}\nacct`;
+    await act(async () => {
+      page.window.dispatchEvent(new page.window.CustomEvent("ovis:account-pc-state", {
+        detail: {
+          scope,
+          server_id: OTHER_ID,
+          server_public_key: pc.server_public_key,
+          relay: pc.relay,
+          state: "unreachable",
+          startedAt: preAddStartedAt,
+          at: Date.now(),
+        },
+      }));
+    });
+    await flush();
+    expect(page.window.document.querySelector("[data-pc-state]")?.getAttribute("data-pc-state")).toBe("checking");
+
+    // Once Retry-After elapses, the deferred check runs AND SidebarAccountPcs automatically retries Add and succeeds!
+    act(() => { jest.advanceTimersByTime(ACCOUNT_PC_RETRY_GAP_MS); });
+    await flush();
+    expect(checked).toEqual([OTHER_ID, OTHER_ID]);
+    expect(startCalls).toBe(2);
+    expect(addedMachines[0]?.server_id).toBe(OTHER_ID);
+  } finally {
+    globalThis.fetch = savedFetch;
+    customStart = null;
+    customPair = null;
   }
 });

@@ -24,23 +24,35 @@ export async function signInKey(store: AccountStore, service: AccountService, ex
   signal?.throwIfAborted();
   let pending: SignInKey | undefined;
   await store.updateMany(["session", "signin_key"], (current) => {
+    if (signal?.aborted) return current;
     if (current.session === undefined || !sameSignIn(current.session, session)) return current;
     pending = ours(current.signin_key) ? current.signin_key : candidate;
     return { ...current, signin_key: pending };
   });
+  signal?.throwIfAborted();
   if (pending === undefined) throw new SignedOutError();
   const registered = await service.forSignIn(session).registerDeviceKey(pending.key, label, signal);
+  signal?.throwIfAborted();
   if (registered === null) {
-    await store.update("signin_key", (current) => ours(current) && current.no === null ? undefined : current);
+    await store.update("signin_key", (current) => {
+      if (signal?.aborted) return current;
+      return ours(current) && current.key.public_spki === pending!.key.public_spki && current.no === null ? undefined : current;
+    });
     return null;
   }
   const done = { ...pending, no: registered.no };
   let numbered = false;
+  let retained = false;
   await store.update("signin_key", (current) => {
-    if (!ours(current) || current.key.public_spki !== done.key.public_spki || current.no === done.no) return current;
+    if (signal?.aborted) return current;
+    if (!ours(current) || current.key.public_spki !== done.key.public_spki) return current;
+    retained = true;
+    if (current.no === done.no) return current;
     numbered = true;
     return done;
   });
+  signal?.throwIfAborted();
+  if (!retained) return null;
   // told with the window's own Event where it has one (a page another document made), else the global one
   const target = globalThis.window as (Window & { Event?: typeof Event }) | undefined;
   if (numbered && target?.dispatchEvent) target.dispatchEvent(new (target.Event ?? Event)(SIGN_IN_KEY_REGISTERED_EVENT));
