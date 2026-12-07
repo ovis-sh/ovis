@@ -74,9 +74,8 @@ export async function readKeyPcs(deps: Omit<KeyPcsDeps, "check">, label: string)
     }
   }
   const [listed, devices] = await Promise.all([deps.service.forSignIn(session).listPcs(), deps.devices()]);
-  // the off word is judged by the service's clock; the new-PC window by nothing it may skew (pcPick.ts, condition 3)
-  const now = Date.now();
-  return { kind: "listed", publicKey: key.key.public_spki, pcs: deps.openable(myPcs(listed, devices, { now: accountNow(), account: session.account, registered: true }), { account: session.account, devices, now }) };
+  // the off word is judged by the service's clock; the new-PC window takes no clock at all (pcPick.ts, condition 3)
+  return { kind: "listed", publicKey: key.key.public_spki, pcs: deps.openable(myPcs(listed, devices, { now: accountNow(), account: session.account, registered: true }), { account: session.account, devices }) };
 }
 
 const loadDeps = async (): Promise<KeyPcsDeps> => {
