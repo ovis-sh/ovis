@@ -10,7 +10,7 @@ import { demoBuild } from "./demo.ts";
 import { AttachmentTooLargeError, assertAttachable, fetchPaneConversation, fetchPaneScroll, fetchPaneSelection, scrollPane } from "./api.ts";
 import { parseOsc52 } from "./osc52.ts";
 import { reserveOsc52Copy, type Osc52Reservation } from "./osc52Clipboard.ts";
-import { copyText } from "./clipboard.ts";
+import { copyText, hasNativeClipboardWrite, writeOsc52Clipboard } from "./clipboard.ts";
 import { unwrapAgentRows } from "./agentCopy.ts";
 import { paneStorageId } from "../../shared/machines.ts";
 import { createSecretScreen, throttledReads } from "./secretScreen.ts";
@@ -35,6 +35,7 @@ import { createTouchFling, createVelocityTracker, FLING_SLOP_PX, TOUCH_GLIDE_STE
 import { createTouchWheelPacer } from "./touchWheelPacer.ts";
 import { layoutScroll } from "./layoutScroll.ts";
 import { terminalTouchSelections, TOUCH_STROKE_CLAIMED } from "./touchClaim.ts";
+import { computeHandleRects, edgeScrollDelta, extractNativeSelectText, normalizeTouchRange, touchSelectionLength, type TouchSelectionHandles, type TouchSelectionRange } from "./touchSelection.ts";
 import { attachTerminalWheel, canPanTerminalGrid } from "./terminalWheel.ts";
 import { createTerminalFold, wideGridKey, wideGrids } from "./terminalFold.ts";
 import { screenRows, terminalScreen, viewRows } from "./terminalScreen.ts";
@@ -164,6 +165,9 @@ export interface TerminalMountDeps {
   setReleased: (next: boolean) => void;
   setSecret: Dispatch<SetStateAction<{ pane: string; prompt: string; unchecked: boolean } | null>>;
   setSelectionQuote: Dispatch<SetStateAction<TerminalSelectionOffer | null>>;
+  setTouchHandles: Dispatch<SetStateAction<TouchSelectionHandles | null>>;
+  touchHandleDragRef: RefObject<((edge: "start" | "end", phase: "start" | "move" | "end" | "cancel", point?: { clientX: number; clientY: number }) => void) | null>;
+  captureNativeSelectTextRef: RefObject<(() => string) | null>;
   setTerminal: Dispatch<SetStateAction<GhosttyTerminal | null>>;
   setUnsupported: Dispatch<SetStateAction<boolean>>;
   setWatching: (next: boolean) => void;
@@ -198,7 +202,7 @@ const USER_EVENTS = ["keydown", "beforeinput", "paste", "compositionstart", "com
 
 export function useTerminalMount(deps: TerminalMountDeps): void {
   const roster = useContext(MachineRosterContext);
-  const { setTerminalHistory, typeAheadRef, activeRef, agentRef, barKeyRef, baseFontRef, pinchingRef, cachedRef, watchedRef, cachedReleaseRef, cancelLeaveRef, cancelTouchRef, chatMountedRef, chatOutputRef, chatViewRef, clearModifiers, clipboardTimerRef, coarseRef, commitPendingText, composingRef, compositionCommitPendingRef, consumeModifiers, deferAttachRef, draftHeldForRef, draftPaneRef, endedRef, findOpenRef, fitRef, fittedRef, fixedGridRef, followCursorRef, followRef, frameGateRef, heldRef, hostRef, hyperlinksRef, keyboardHoldsRef, keyboardToggleFocusRef, leaveRef, lineScroll, machineId, machineSessions, mirroredRef, mirrorWrapRef, modifiersRef, modifyOtherKeysRef, noteClipboard, observeRef, onChatSuggestion, onInputRowFrameRef, onRoleAckRef, onServerMessageRef, openFileRef, openWebRef, reuseExternalLinkTabRef, osc52AllowedRef, codexDragRef, outputTargetRef, colors, paneRef, pendingEpochRef, pendingScopeRef, pendingSubmissionsRef, pinchBadgeRef, pinchStatusRef, presentationRef, presentedRef, reassertIfStaleRef, reattachRef, redrawGreeting, releaseAwayRef, idleReleaseRef, setIdleView, releaseRef, releasedRef, retireOutputRef, secretRef, secretNowRef, sessionRef, setChatInvalidation, setChatRefresh, setChatSent, setComposing, setConnected, setConnectedBefore, setConversationPushes, setDraft, setEnded, setHeld, setInputError, setInputReady, setObserving, setOutputError, setOutputReady, setParsedTarget, setReleased, setSecret, setSelectionQuote, setTerminal, setUnsupported, setViewHeld, setWatching, sharedGridRef, shortcutSettings, shownRef, sizesPty, socketRef, stackRef, stalledRef, stopKeyRef, submitRetention, t, tRef, termRef, terminalFontSize, updateSettings, uploadFileRef, attachFilesRef, watchingRef, wheelStateRef } = deps;
+  const { setTerminalHistory, typeAheadRef, activeRef, agentRef, barKeyRef, baseFontRef, pinchingRef, cachedRef, watchedRef, cachedReleaseRef, cancelLeaveRef, cancelTouchRef, chatMountedRef, chatOutputRef, chatViewRef, clearModifiers, clipboardTimerRef, coarseRef, commitPendingText, composingRef, compositionCommitPendingRef, consumeModifiers, deferAttachRef, draftHeldForRef, draftPaneRef, endedRef, findOpenRef, fitRef, fittedRef, fixedGridRef, followCursorRef, followRef, frameGateRef, heldRef, hostRef, hyperlinksRef, keyboardHoldsRef, keyboardToggleFocusRef, leaveRef, lineScroll, machineId, machineSessions, mirroredRef, mirrorWrapRef, modifiersRef, modifyOtherKeysRef, noteClipboard, observeRef, onChatSuggestion, onInputRowFrameRef, onRoleAckRef, onServerMessageRef, openFileRef, openWebRef, reuseExternalLinkTabRef, osc52AllowedRef, codexDragRef, outputTargetRef, colors, paneRef, pendingEpochRef, pendingScopeRef, pendingSubmissionsRef, pinchBadgeRef, pinchStatusRef, presentationRef, presentedRef, reassertIfStaleRef, reattachRef, redrawGreeting, releaseAwayRef, idleReleaseRef, setIdleView, releaseRef, releasedRef, retireOutputRef, secretRef, secretNowRef, sessionRef, setChatInvalidation, setChatRefresh, setChatSent, setComposing, setConnected, setConnectedBefore, setConversationPushes, setDraft, setEnded, setHeld, setInputError, setInputReady, setObserving, setOutputError, setOutputReady, setParsedTarget, setReleased, setSecret, setSelectionQuote, setTouchHandles, touchHandleDragRef, captureNativeSelectTextRef, setTerminal, setUnsupported, setViewHeld, setWatching, sharedGridRef, shortcutSettings, shownRef, sizesPty, socketRef, stackRef, stalledRef, stopKeyRef, submitRetention, t, tRef, termRef, terminalFontSize, updateSettings, uploadFileRef, attachFilesRef, watchingRef, wheelStateRef } = deps;
 
     // Where this terminal is: its pane, and whether it is active, presented, shown and not the chat view.
     // Counted on every commit that changes it: an explicit copy still waiting for herdr's text is
@@ -616,6 +620,12 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       const copySelection = (): void => {
         const text = copiedText ?? visibleSelection();
         if (!text) return;
+        if (hasNativeClipboardWrite()) {
+          void copyText(text).then((copied) => {
+            if (!disposed) noteClipboard(copied ? "copied to clipboard" : "clipboard write blocked by the browser");
+          });
+          return;
+        }
         reserveAwaitedText();
         // Native copy still works in a user gesture when a Chromium/PWA site has
         // denied the async clipboard permission, or plain HTTP has no clipboard API.
@@ -639,6 +649,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
           copiedText = null;
           selectionGeneration++;
           setSelectionQuote(null);
+          clearTouchHandles();
         }
       });
 
@@ -972,7 +983,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         if (copy) copyReservation = { pane, owner: outputOwner, after: framesReceived, copy };
       };
       /** whether a click on the terminal now reaches a program that may copy for it */
-      const mayReserveCopy = (): boolean => osc52AllowedRef.current && !observeRef.current && !heldRef.current
+      const mayReserveCopy = (): boolean => !hasNativeClipboardWrite() && osc52AllowedRef.current && !observeRef.current && !heldRef.current
         && !term.options.disableStdin && !terminalScreen(term).hasSelection();
       /** the reservation this live copy may fill: still waiting, same pane and output, output from after the click */
       const takeCopy = (origin: number): Osc52Reservation | null => {
@@ -1124,7 +1135,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
           if (text !== null) {
             // a reserved write that fails is not tried again later: that would be a write outside the click
             const reserved = takeCopy(origin);
-            const written = reserved ? reserved.fulfil(text) : navigator.clipboard?.writeText(text).then(() => true, () => false);
+            const written = writeOsc52Clipboard(text, reserved);
             void written?.then((copied) => noteClipboard(copied ? "copied to clipboard" : "clipboard write blocked by the browser"));
           }
         }
@@ -2022,6 +2033,31 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       let touchMode = "";
       let selectionHold: number | null = null;
       let touchAnchor: Cell | null = null;
+      let touchRange: TouchSelectionRange | null = null;
+      let handleFixedAnchor: Cell | null = null;
+      let lastTouchPoint: { clientX: number; clientY: number } | null = null;
+      let edgeScrollTimer: number | null = null;
+      let edgeScrollStep = 0;
+      const stopEdgeScroll = (): void => {
+        if (edgeScrollTimer !== null) window.clearInterval(edgeScrollTimer);
+        edgeScrollTimer = null;
+        edgeScrollStep = 0;
+      };
+      const clearTouchHandles = (): void => {
+        touchRange = null;
+        handleFixedAnchor = null;
+        stopEdgeScroll();
+        setTouchHandles(null);
+      };
+      const syncTouchHandles = (): void => {
+        const surface = host.parentElement;
+        if (!surface || !terminalScreen(term).hasSelection()) {
+          setTouchHandles(null);
+          return;
+        }
+        const boxes = Array.from(host.querySelectorAll<HTMLElement>(".xterm-selection div"), (node) => node.getBoundingClientRect());
+        setTouchHandles(computeHandleRects(boxes, surface.getBoundingClientRect()));
+      };
       const selectionCurrent = (): boolean => !disposed && !chatViewRef.current && !fold.active
         && viewRef.current.changes === touchView && outputGeneration === touchGeneration;
       const stopSelectionHold = (): void => {
@@ -2037,11 +2073,84 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         const col = cell.col > 0 && screen.getLine(row)?.getCell(cell.col)?.getWidth() === 0 ? cell.col - 1 : cell.col;
         return { row, col };
       };
-      const paintTouchSelection = (anchor: Cell, point: { clientX: number; clientY: number }): void => {
-        const [from, to] = ordered(anchor, touchCellAt(point));
-        const width = terminalScreen(term).getLine(to.row)?.getCell(to.col)?.getWidth() === 2 ? 2 : 1;
-        term.select(from.col, from.row, (to.row - from.row) * term.cols + to.col - from.col + width);
+      const paintTouchRange = (range: TouchSelectionRange): void => {
+        touchRange = range;
+        const width = terminalScreen(term).getLine(range.end.row)?.getCell(range.end.col)?.getWidth() === 2 ? 2 : 1;
+        term.select(range.start.col, range.start.row, touchSelectionLength(range, term.cols, width));
+        syncTouchHandles();
       };
+      const paintTouchSelection = (anchor: Cell, point: { clientX: number; clientY: number }): void => {
+        paintTouchRange(normalizeTouchRange(anchor, touchCellAt(point)));
+      };
+      const updateEdgeScroll = (clientY: number, onStep: () => void): void => {
+        const delta = scrollsOwnHistory() ? edgeScrollDelta(clientY, host.getBoundingClientRect(), cellHeight()) : 0;
+        if (delta === 0) {
+          stopEdgeScroll();
+          return;
+        }
+        edgeScrollStep = delta;
+        if (edgeScrollTimer !== null) return;
+        edgeScrollTimer = window.setInterval(() => {
+          if (!selectionCurrent() || !scrollsOwnHistory() || edgeScrollStep === 0) {
+            stopEdgeScroll();
+            return;
+          }
+          term.scrollPixels(edgeScrollStep);
+          onStep();
+        }, 60);
+      };
+      const commitTouchSelection = (): void => {
+        const text = visibleSelection();
+        if (!text) {
+          clearTouchHandles();
+          setSelectionQuote(null);
+          return;
+        }
+        copiedText = text;
+        syncTouchHandles();
+        if (!copyOnSelect()) {
+          if (touchPane !== null) setSelectionQuote({ pane: touchPane, text, range: null, action: "copy" });
+          return;
+        }
+        const view = touchView;
+        void copyText(text).then((copied) => {
+          if (!disposed && viewRef.current.changes === view) {
+            noteClipboard(copied ? "copied to clipboard" : "clipboard write blocked by the browser");
+          }
+        });
+      };
+      touchHandleDragRef.current = (edge, phase, point) => {
+        if (phase === "start") {
+          if (!touchRange || !selectionCurrent()) return;
+          stopTouchScroll();
+          stopSelectionHold();
+          handleFixedAnchor = edge === "start" ? touchRange.end : touchRange.start;
+          terminalTouchSelections.set(host, "selecting");
+          return;
+        }
+        if (phase === "move") {
+          if (!handleFixedAnchor || !point || !selectionCurrent()) {
+            stopEdgeScroll();
+            return;
+          }
+          lastTouchPoint = point;
+          paintTouchSelection(handleFixedAnchor, point);
+          updateEdgeScroll(point.clientY, () => {
+            if (handleFixedAnchor && lastTouchPoint && selectionCurrent()) paintTouchSelection(handleFixedAnchor, lastTouchPoint);
+          });
+          return;
+        }
+        stopEdgeScroll();
+        terminalTouchSelections.delete(host);
+        if (phase === "end" && handleFixedAnchor && selectionCurrent()) {
+          handleFixedAnchor = null;
+          commitTouchSelection();
+          return;
+        }
+        handleFixedAnchor = null;
+      };
+      captureNativeSelectTextRef.current = () =>
+        extractNativeSelectText(terminalScreen(term), term.cols, { agent: agentRef.current !== null, assistantTexts: saidNow() });
       const stopTouchScroll = (): void => {
         touchFling.cancel();
         delete host.dataset.touchFling;
@@ -2050,8 +2159,10 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       cancelTouchRef.current = () => {
         stopTouchScroll();
         stopSelectionHold();
-        if (touchAnchor !== null) term.clearSelection();
+        const hadSelection = touchAnchor !== null || touchRange !== null;
         touchAnchor = null;
+        clearTouchHandles();
+        if (hadSelection) term.clearSelection();
         terminalTouchSelections.delete(host);
         touchPixels = 0;
         tracking = false;
@@ -2217,8 +2328,13 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         if (event.touches.length !== 1 || !first) return;
         if (touchAnchor !== null) {
           claimTerminalTouch(event);
-          if (selectionCurrent()) paintTouchSelection(touchAnchor, first);
-          else cancelTouchRef.current();
+          if (selectionCurrent()) {
+            lastTouchPoint = { clientX: first.clientX, clientY: first.clientY };
+            paintTouchSelection(touchAnchor, first);
+            updateEdgeScroll(first.clientY, () => {
+              if (touchAnchor && lastTouchPoint && selectionCurrent()) paintTouchSelection(touchAnchor, lastTouchPoint);
+            });
+          } else cancelTouchRef.current();
           return;
         }
         if (!tracking) return;
@@ -2303,25 +2419,14 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         stopSelectionHold();
         if (touchAnchor !== null) {
           claimTerminalTouch(event);
+          stopEdgeScroll();
           if (event.type !== "touchend" || !selectionCurrent()) {
             cancelTouchRef.current();
             return;
           }
           touchAnchor = null;
           terminalTouchSelections.delete(host);
-          const text = visibleSelection();
-          if (!text) return;
-          copiedText = text;
-          if (!copyOnSelect()) {
-            if (touchPane !== null) setSelectionQuote({ pane: touchPane, text, range: null, action: "copy" });
-            return;
-          }
-          const view = touchView;
-          void copyText(text).then((copied) => {
-            if (!disposed && viewRef.current.changes === view) {
-              noteClipboard(copied ? "copied to clipboard" : "clipboard write blocked by the browser");
-            }
-          });
+          commitTouchSelection();
           return;
         }
         // the tap that stops a glide only stops it, as on a native scroll view: no click, focus or mouse report
@@ -2391,6 +2496,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       // a finger landing anywhere else on the page (a second one beside the swipe too) never reaches
       // the host's listener: it ends the swipe all the same
       const onPageTouchStart = (event: TouchEvent): void => {
+        if (event.target instanceof Element && event.target.closest(".terminal-selection-handle, .terminal-quote, .terminal-select-trigger")) return;
         if (event.touches.length > 1 || !(event.target instanceof Node && host.contains(event.target))) cancelTouchRef.current();
       };
       document.addEventListener("touchstart", onPageTouchStart, { capture: true, passive: true });
@@ -2881,6 +2987,9 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         parsingCurrentPtyOutput = false;
         replayOscOpen = false;
         retireOutputRef.current = () => {};
+        touchHandleDragRef.current = null;
+        captureNativeSelectTextRef.current = null;
+        clearTouchHandles();
         secretNowRef.current = () => secretRef.current;
         osc52.dispose();
         cancelCopy();
