@@ -427,6 +427,18 @@ try {
           await until(page, "lab.held.length === 1");
           await page.locator(".chat-view").evaluate(async (node, [by, scrolledFirst]) => {
             if (!(node instanceof HTMLElement)) throw new Error("Missing chat scroller");
+            // what moved the view after the drag, told when it ended at the end (once on a hosted runner, gap 0)
+            const trace: string[] = (window as unknown as { thumbTrace: string[] }).thumbTrace = [];
+            const start = performance.now();
+            const note = (what: string): void => {
+              const padding = node.querySelector<HTMLElement>(".chat-transcript-virtual")?.style.paddingBottom ?? "";
+              trace.push(`${Math.round(performance.now() - start)}ms ${what} top=${Math.round(node.scrollTop)} height=${node.scrollHeight} gap=${Math.round(node.scrollHeight - node.clientHeight - node.scrollTop)}${padding ? ` padded=${padding}` : ""}`);
+            };
+            node.addEventListener("scroll", () => note("scroll"));
+            let sampled = 0;
+            const sample = (): void => { note(`frame ${sampled}`); if (++sampled < 40) requestAnimationFrame(sample); };
+            requestAnimationFrame(sample);
+            note("before");
             node.dispatchEvent(new Event("scroll"));
             const bar = node.getBoundingClientRect();
             const pressed = { clientX: bar.left + node.clientWidth, clientY: bar.bottom - 20 };
@@ -442,6 +454,12 @@ try {
           }, [distance, scrollFirst] as const);
           await frames(page);
           const chosen = await geometry(page);
+          if (chosen.gap <= 1) {
+            // the 40 sampled frames, then what each scroll and frame showed since the drag
+            await page.waitForFunction(() => ((window as unknown as { thumbTrace?: string[] }).thumbTrace?.filter((line) => line.includes(" frame ")).length ?? 0) >= 40, undefined, WAIT).catch(() => undefined);
+            const trace = await page.evaluate(() => (window as unknown as { thumbTrace?: string[] }).thumbTrace ?? []);
+            assert.fail(`${label}: the drag left the end (gap ${chosen.gap}); since the drag: ${trace.join(" | ")}`);
+          }
           assert.ok(chosen.gap > 1, `${label}: the drag left the end (gap ${chosen.gap})`);
           await lab(page, (l) => { l.holdReceipts = false; return l.releaseReceipts(); });
           await lab(page, (l) => l.releaseReads());
