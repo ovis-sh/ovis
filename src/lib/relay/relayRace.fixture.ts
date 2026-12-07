@@ -57,12 +57,17 @@ export class RelayStub implements RelaySocket {
 
 export function relayStubs(log: string[] = [], assign: (origin: string) => boolean | Record<string, unknown> = () => true) {
   const made = new Map<string, RelayStub>();
+  const created = new Map<string, ReturnType<typeof Promise.withResolvers<RelayStub>>>();
+  const awaited = (origin: string) => created.get(origin) ?? created.set(origin, Promise.withResolvers<RelayStub>()).get(origin)!;
   const socket = (url: string): RelayStub => {
     const stub = new RelayStub(url, log, assign(new URL(url).origin));
     made.set(stub.origin, stub);
+    awaited(stub.origin).resolve(stub);
     return stub;
   };
-  return { socket, made, log, at: (origin: string): RelayStub => {
+  /** resolves once a socket to `origin` is opened */
+  const opened = (origin: string): Promise<RelayStub> => awaited(origin).promise;
+  return { socket, made, log, opened, at: (origin: string): RelayStub => {
     const stub = made.get(origin);
     if (!stub) throw new Error(`No socket to ${origin}`);
     return stub;

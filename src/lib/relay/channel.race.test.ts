@@ -131,6 +131,16 @@ it("lets a relay that says the PC is not connected win the race only when no oth
   none.at(SEOUL_RELAY).pong();
   expect((await first).relay).toBe(SEOUL_RELAY);
   expect(none.at(GLOBAL_RELAY).closed).toBe(4000);
+
+  // a relay kept aside whose socket has since closed is no way in at all
+  const dropped = relayStubs([], (origin) => origin === SEOUL_RELAY ? away : false);
+  const gone = raceRelays(PC, [SEOUL_RELAY, GLOBAL_RELAY], dropped.socket, 10_000);
+  await dropped.at(SEOUL_RELAY).pinged.promise;
+  dropped.at(SEOUL_RELAY).pong();
+  await Promise.resolve();
+  dropped.at(SEOUL_RELAY).end(1006);
+  dropped.at(GLOBAL_RELAY).end(1006);
+  expect(await gone.catch((caught: unknown) => caught)).toBeInstanceOf(RelayUnreachableError);
 });
 
 it("ends a race on its time with the relay that has no PC rather than none, and opens the rest at once when the first has none", async () => {
@@ -140,8 +150,7 @@ it("ends a race on its time with the relay that has no PC rather than none, and 
   await relays.at(SEOUL_RELAY).pinged.promise;
   relays.at(SEOUL_RELAY).pong();
   // no head start is waited out for a relay that already said the PC is not there
-  for (let i = 0; i < 5 && !relays.made.has(GLOBAL_RELAY); i++) await Promise.resolve();
-  await relays.at(GLOBAL_RELAY).pinged.promise;
+  await (await relays.opened(GLOBAL_RELAY)).pinged.promise;
   jest.advanceTimersByTime(5_000);
   expect((await race).relay).toBe(SEOUL_RELAY);
   expect(relays.at(GLOBAL_RELAY).closed).toBe(4000);

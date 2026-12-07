@@ -552,7 +552,7 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
           throw new MuxProtocolError("protocol_error", "Invalid relay assignment");
         }
         connectionId = assigned.connection_id;
-        if (direct === undefined && !heardPc && "pc_online" in assigned && assigned.pc_online === false && options.leavePcOffline?.() === true) {
+        if (direct === undefined && "pc_online" in assigned && assigned.pc_online === false && options.leavePcOffline?.() === true) {
           throw new RelayPcOfflineError();
         }
         phase = "welcome";
@@ -686,7 +686,9 @@ export function raceRelays(serverId: string, relays: readonly string[], socketFo
     const failures = new Map<number, unknown>();
     // relays that answered but have no PC, by their place in `relays`: the way in only when no other relay is
     const away = new Map<number, RacedRelay>();
-    const fallback = (): RacedRelay | undefined => away.get(Math.min(...away.keys()));
+    // the first listed of them whose socket is still open: one the relay has closed since is no way in
+    const fallback = (): RacedRelay | undefined => [...away.entries()].sort(([a], [b]) => a - b)
+      .find(([, raced]) => raced.socket.readyState === OPEN)?.[1];
     const finish = (winner: RacedRelay | undefined, error?: unknown): void => {
       if (settled) return;
       settled = true;
@@ -701,7 +703,7 @@ export function raceRelays(serverId: string, relays: readonly string[], socketFo
       const ping = pingRelay(serverId, relays[index]!, socketFor, undefined, channel);
       pings[index] = ping;
       const ended = (): void => {
-        if (failures.size + away.size === relays.length) finish(fallback(), failures.get(0));
+        if (failures.size + away.size === relays.length) finish(fallback(), failures.get(0) ?? new RelayUnreachableError(null));
         else if (index === 0) rest();
       };
       ping.answer.then((raced) => {
@@ -874,7 +876,8 @@ export async function openRelayChannelWithFallback<O extends Pick<RelayChannelOp
       options.onRelay?.(chosen, candidates);
     },
     // a relay with no PC is left at once while there is another to try: the last one keeps its full wait, so a phone
-    // waiting for its PC opens about two relay sockets a minute (transport.ts RECONNECT_PC_ANSWER_MS)
+    // waiting for its PC opens a few relay sockets a minute (transport.ts RECONNECT_PC_ANSWER_MS), far under the relay's
+    // per-address limit (relay/bun-limits.ts)
     leavePcOffline: () => mayFallBack() && Boolean(nextAfter(told)) });
     return told?.relay ? { channel, relay: told.relay, candidates: told.candidates } : { channel, relay: first, candidates: [first] };
   } catch (error) {
