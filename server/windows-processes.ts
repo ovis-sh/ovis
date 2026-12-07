@@ -130,6 +130,19 @@ export function terminateWindowsTree(pid: number, started?: number): { status: n
 }
 
 const SHARED_TABLE_RECENT_MS = 5_000;
+
+/**
+ * How long one shared table read serves before the next starts: `OVIS_PROCESS_SCAN_MIN_MS`, else 5 s. Each snapshot
+ * asks it for every pane (an OmO, gjc or Codex below the shell), and each read starts a PowerShell that has WMI list
+ * every process, so a PC with many panes may want fewer, and sees a newly started program that much later. Read at
+ * each lookup; a value that is not a whole number of ms above 0 keeps 5 s.
+ */
+export function sharedTableRecentMs(env: Record<string, string | undefined> = process.env): number {
+  const value = env["OVIS_PROCESS_SCAN_MIN_MS"]?.trim() ?? "";
+  const ms = /^\d+$/.test(value) ? Number(value) : 0;
+  return Number.isSafeInteger(ms) && ms > 0 ? ms : SHARED_TABLE_RECENT_MS;
+}
+
 let sharedReads = 0;
 let sharedRecentFloor = 0;
 let sharedRecent: { at: number; started: number; settled: boolean; rows: Promise<ProcessRow[] | null> } | null = null;
@@ -150,7 +163,7 @@ export function recentWindowsProcessTable(
   now = Date.now(),
   shared = true,
 ): { rows: Promise<ProcessRow[] | null>; cached: boolean; started: number } {
-  if (shared && sharedRecent && now - sharedRecent.at < SHARED_TABLE_RECENT_MS) {
+  if (shared && sharedRecent && now - sharedRecent.at < sharedTableRecentMs()) {
     return { rows: sharedRecent.rows, cached: sharedRecent.settled, started: sharedRecent.started };
   }
   const entry = { at: now, started: ++sharedReads, settled: false, rows: Promise.resolve().then(read) };
