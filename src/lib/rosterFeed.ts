@@ -13,6 +13,14 @@ export type RosterSource = Pick<Transport, "fetch" | "openEventSource">;
 export interface RosterFeedTimers {
   readonly schedule?: (run: () => void, ms: number) => () => void;
   readonly wait?: (run: () => void, ms: number) => () => void;
+  /** a page that pauses its reads while hidden, and reads at once when shown (keepStreamOrReads) */
+  readonly pause?: RosterReadPause;
+}
+
+/** When the reads wait: while `hidden` says so; `onShown` tells when to read again at once. */
+export interface RosterReadPause {
+  hidden(): boolean;
+  onShown(run: () => void): () => void;
 }
 
 /**
@@ -23,7 +31,7 @@ export interface RosterFeedTimers {
 export function keepRosterFeed(socket: MachineEventSocket, source: RosterSource, handlers: MachineEventHandlers & { polling?(on: boolean): void },
   timers: RosterFeedTimers = {}): () => void {
   return keepMachineEvents(socket, handlers,
-    (callbacks, use) => keepStreamOrReads(source, { ...callbacks, ...(handlers.polling ? { polling: handlers.polling } : {}) }, use, ROSTER_POLL_MS, timers.schedule),
+    (callbacks, use) => keepStreamOrReads(source, { ...callbacks, ...(handlers.polling ? { polling: handlers.polling } : {}) }, use, ROSTER_POLL_MS, timers.schedule, timers.pause),
     timers.wait);
 }
 
@@ -37,7 +45,8 @@ export function keepRosterFeed(socket: MachineEventSocket, source: RosterSource,
  */
 export function keepStreamOrReads(source: RosterSource, handlers: EventStreamHandlers & { polling?(on: boolean): void },
   // never optional: a caller that drops what the PC named would knock on the refused stream again
-  use: MachineEventsFallback | undefined, every = ROSTER_POLL_MS, schedule = (run: () => void, ms: number): (() => void) => { const timer = setInterval(run, ms); return () => clearInterval(timer); }): () => void {
+  use: MachineEventsFallback | undefined, every = ROSTER_POLL_MS, schedule = (run: () => void, ms: number): (() => void) => { const timer = setInterval(run, ms); return () => clearInterval(timer); },
+  pause?: RosterReadPause): () => void {
   let stopped = false;
   let stopPoll: (() => void) | undefined;
   // each run of reads, from a refusal of the stream to its opening or the end: a read answered after its run is dropped
@@ -47,6 +56,8 @@ export function keepStreamOrReads(source: RosterSource, handlers: EventStreamHan
   let read = false;
   const reads = (on: boolean): void => { if (read === on) return; read = on; handlers.polling?.(on); };
   const poll = async (): Promise<void> => {
+    // a hidden page reads nothing; it reads at once when shown (onShown below)
+    if (pause?.hidden() === true) return;
     const mine = round;
     if (reading === mine) return;
     reading = mine;
@@ -61,10 +72,12 @@ export function keepStreamOrReads(source: RosterSource, handlers: EventStreamHan
     handlers.message(new MessageEvent("message", { data: JSON.stringify({ type: "machines", machines }) }));
   };
   const endPoll = (): void => { stopPoll?.(); stopPoll = undefined; reads(false); round += 1; };
+  // shown again while the reads stand in for the stream: one at once, as the page's own poll does
+  const stopShown = pause?.onShown(() => { if (stopPoll) void poll(); });
   if (use === "poll") {
     stopPoll = schedule(() => { void poll(); }, every);
     void poll();
-    return () => { stopped = true; endPoll(); };
+    return () => { stopped = true; endPoll(); stopShown?.(); };
   }
   const stopStream = keepEventStream("/api/machines/events?compact_agents=1", {
     ...handlers,
@@ -77,6 +90,6 @@ export function keepStreamOrReads(source: RosterSource, handlers: EventStreamHan
       void poll();
     },
   }, (url) => source.openEventSource(url));
-  return () => { stopped = true; endPoll(); stopStream(); };
+  return () => { stopped = true; endPoll(); stopStream(); stopShown?.(); };
 }
 

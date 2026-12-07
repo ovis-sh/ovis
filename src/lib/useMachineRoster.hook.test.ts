@@ -629,6 +629,21 @@ describe("roster and health polling beside the event stream", () => {
     expect(counts()).toEqual([1, 1, 1]);
   });
 
+  it("reads nothing through the feed while hidden either, and reads at once when shown", async () => {
+    await healthyStream();
+    reads.length = 0;
+    visibility = "hidden";
+    await act(async () => { page.window.document.dispatchEvent(new page.window.Event("visibilitychange")); });
+    // the stream is refused while the page is hidden: the reads that stand in for it wait for the page too
+    await stream("closed");
+    await advance(60_000);
+    expect(counts()).toEqual([0, 0, 0]);
+    visibility = "visible";
+    await act(async () => { page.window.document.dispatchEvent(new page.window.Event("visibilitychange")); });
+    // the page's own catch-up and the feed's first read
+    expect(counts()).toEqual([2, 1, 1]);
+  });
+
   it("polls nothing hidden, catches up once on return and removes its timer on unmount", async () => {
     await healthyStream();
     visibility = "hidden";

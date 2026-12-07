@@ -562,7 +562,18 @@ export function useRosterEvents({ onPaneMoved, machineSessions, locked, onRoster
         for (const id of machineIds) if (!waiting.has(id)) waiting.set(id, { entered: told.get(id) ?? 0, dropped: 0, held: [] });
         scheduleRefetch(true);
       },
-    }, { schedule: (run, ms) => { const timer = window.setInterval(run, ms); return () => window.clearInterval(timer); } });
+    }, {
+      schedule: (run, ms) => { const timer = window.setInterval(run, ms); return () => window.clearInterval(timer); },
+      // the reads that stand in for the stream pause with the page's own polls, and catch up when it is shown
+      pause: {
+        hidden: pageHidden,
+        onShown: (run) => {
+          const shown = (): void => { if (!pageHidden()) run(); };
+          document.addEventListener("visibilitychange", shown);
+          return () => document.removeEventListener("visibilitychange", shown);
+        },
+      },
+    });
     return () => {
       document.removeEventListener("visibilitychange", onVisibilityChange);
       flushPaneStatuses();
