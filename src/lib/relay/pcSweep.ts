@@ -50,6 +50,9 @@ interface ExtraOwnership {
   readonly stillListed?: () => boolean;
 }
 
+const sameDirectoryTarget = (a: ProbeTarget, b: ProbeTarget): boolean =>
+  a.server_id === b.server_id && a.server_public_key === b.server_public_key && a.relay === b.relay;
+
 /**
  * Eligible Ovis directory relay hint for a saved pairing that has no authenticated AUTH_OK relay list yet.
  * Returns undefined when `savedRelays` is already present, when either relay is self-hosted, or when the hint
@@ -86,8 +89,10 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
   let deferred: ReturnType<typeof setTimeout> | undefined;
   let sweeping: Promise<void> | undefined;
   const queue: QueuedCheck[] = [];
-  /** each PC's check queued or under way, until it settles: a check asked for meanwhile waits for that one */
-  const running = new Map<string, Promise<void>>();
+  /** each PC's latest check queued or under way, until it settles: a matching check asked for meanwhile waits for that one */
+  const running = new Map<string, QueuedCheck>();
+  /** the newest enqueued entry per server_id so a superseded stale probe never overwrites or clears a replacement */
+  const latest = new Map<string, QueuedCheck>();
   let workers = 0;
   /** PCs whose last check the relay turned away (a 429, a dropped socket): the next sweep checks them first */
   const refused = new Set<string>();
@@ -96,20 +101,21 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
   const redraw = (): void => { if (view.active()) view.redraw(); };
   const cursorNow = (): number => Number(localStorageGet(CHECK_CURSOR_KEY) ?? "0");
 
-  const enqueue = (device: ProbeTarget, where: "front" | "back", ticket?: Ticket, extra?: ExtraOwnership): Promise<void> => {
-    const shown = pcStatus.get(device.server_id);
+  const enqueue = (device: ProbeTarget, where: "front" | "back", ticket?: Ticket, extra?: ExtraOwnership, resetBefore = false): Promise<void> => {
+    const shown = resetBefore ? undefined : pcStatus.get(device.server_id);
     const before = shown?.kind === "checking" ? shown.previous : shown;
     const entry: QueuedCheck = { device, before, settled: Promise.withResolvers<void>(), ...(ticket ? { ticket } : {}), ...(extra ? { extra } : {}) };
+    latest.set(device.server_id, entry);
     // a re-check keeps what the last one found on screen until it finishes: an off PC must not read Ready meanwhile
     pcStatus.set(device.server_id, before === undefined ? { kind: "checking" } : { kind: "checking", previous: before });
     if (where === "front") queue.unshift(entry); else queue.push(entry);
-    running.set(device.server_id, entry.settled.promise);
-    void entry.settled.promise.then(() => { if (running.get(device.server_id) === entry.settled.promise) running.delete(device.server_id); });
+    running.set(device.server_id, entry);
+    void entry.settled.promise.then(() => { if (running.get(device.server_id) === entry) running.delete(device.server_id); });
     return entry.settled.promise;
   };
   let stopped = false;
   const startsNow = (): boolean => !stopped && (options.pauseOutOfSight !== true || view.active());
-  /** Whether a queued directory-derived check still belongs to the signed-in account and current listing. */
+  /** Whether a queued directory-derived check still belongs to the signed-in account and current target tuple (id, key, relay). */
   const extraStillLive = (entry: QueuedCheck): boolean => {
     const extra = entry.extra;
     if (extra === undefined) return true;
@@ -118,15 +124,33 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
       if (current === null || current !== extra.owner) return false;
     }
     if (extra.checkTargets) {
-      return (options.extraTargets?.() ?? []).some((target) => target.server_id === entry.device.server_id);
+      return (options.extraTargets?.() ?? []).some((target) => sameDirectoryTarget(target, entry.device));
     }
     return extra.stillListed ? extra.stillListed() : true;
   };
   const dropStaleExtra = (entry: QueuedCheck): void => {
     const serverId = entry.device.server_id;
-    refused.delete(serverId);
-    pcStatus.delete(serverId);
-    redraw();
+    const owned = latest.get(serverId) === entry;
+    if (owned) {
+      latest.delete(serverId);
+      refused.delete(serverId);
+      pcStatus.delete(serverId);
+    }
+    if (owned && !stopped && entry.extra?.checkTargets === true
+      && (options.extraOwner === undefined || (options.extraOwner() !== null && options.extraOwner() === entry.extra.owner))) {
+      // Directory updated this PC's relay/key while the old probe ran: schedule a check for the replacement target instead.
+      const replacement = (options.extraTargets?.() ?? []).find(
+        (target) => target.server_id === serverId && keyIdOf(target.server_public_key) === target.server_id && !sameDirectoryTarget(target, entry.device),
+      );
+      if (replacement !== undefined) {
+        void enqueue(replacement, "back", undefined, { owner: entry.extra.owner, checkTargets: true }, true);
+        redraw();
+        drain();
+        entry.settled.resolve();
+        return;
+      }
+    }
+    if (owned) redraw();
     entry.settled.resolve();
   };
   /** the timers that let an answer lapse, let go with the sweep */
@@ -134,11 +158,13 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
   const probeNext = async (): Promise<void> => {
     // a view out of sight starts no new check: what is queued waits for the next time it is shown
     for (let next = startsNow() ? queue.shift() : undefined; next; next = startsNow() ? queue.shift() : undefined) {
+      if (latest.get(next.device.server_id) !== next) { next.settled.resolve(); continue; }
       if (!extraStillLive(next)) { dropStaleExtra(next); continue; }
       if (next.ticket) spend(next.ticket);
       const found = await probe(next.device, sockets).catch((): PcStatus => ({ kind: "offline", reason: "relay", at: Date.now() }));
-      // stopped while this check ran, or its account changed / dropped this directory PC: its answer goes nowhere
+      // stopped while this check ran, superseded by a newer check, or its account changed / updated this directory PC: discard
       if (stopped) { next.settled.resolve(); return; }
+      if (latest.get(next.device.server_id) !== next) { next.settled.resolve(); continue; }
       if (!extraStillLive(next)) { dropStaleExtra(next); continue; }
       const serverId = next.device.server_id;
       // a relay that turned this device away, or that it could not reach, said nothing of the PC: the row keeps what it said
@@ -235,13 +261,21 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
     const again = pool.filter((item) => refused.has(item.target.server_id)).slice(0, CHECK_PCS);
     const turn = CHECK_PCS - again.length;
     const picked = [...again, ...rotateTargets(pool, cursor, turn).filter((item) => !again.includes(item))]
-      .filter((item) => pcStatus.get(item.target.server_id)?.kind !== "checking");
+      .filter((item) => {
+        if (pcStatus.get(item.target.server_id)?.kind !== "checking") return true;
+        const active = running.get(item.target.server_id);
+        return active !== undefined && (!extraStillLive(active) || !sameDirectoryTarget(active.device, item.target));
+      });
     if (picked.length === 0) {
       if (unused === ticket) handBack();
       return;
     }
     ticket.cursor = cursor + turn;
-    const settled = picked.map((item) => enqueue(item.target, "back", ticket, item.isExtra ? { owner, checkTargets: true } : undefined));
+    const settled = picked.map((item) => {
+      const active = running.get(item.target.server_id);
+      const replaced = active !== undefined && !sameDirectoryTarget(active.device, item.target);
+      return enqueue(item.target, "back", ticket, item.isExtra ? { owner, checkTargets: true } : undefined, replaced);
+    });
     redraw();
     drain();
     await Promise.all(settled);
@@ -261,8 +295,11 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
     if (waiting >= 0) {
       const [entry] = queue.splice(waiting, 1);
       if (entry) {
-        if (!extraStillLive(entry)) dropStaleExtra(entry);
-        else {
+        const matchesKnown = known === undefined || sameDirectoryTarget(entry.device, known);
+        if (!extraStillLive(entry) || !matchesKnown) {
+          if (latest.get(serverId) === entry) { latest.delete(serverId); refused.delete(serverId); pcStatus.delete(serverId); }
+          entry.settled.resolve();
+        } else {
           // a launch's check keeps a queued one where it waits; a person's moves it to the front
           queue.splice(where === "front" ? 0 : waiting, 0, entry);
           drain();
@@ -271,7 +308,9 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
       }
     }
     const under = running.get(serverId);
-    if (under !== undefined) return under;
+    if (under !== undefined && extraStillLive(under) && (known === undefined || sameDirectoryTarget(under.device, known))) {
+      return under.settled.promise;
+    }
     let device: ProbeTarget | undefined;
     let entryExtra: ExtraOwnership | undefined;
     if (known !== undefined) {
@@ -301,10 +340,11 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
     if (device === undefined || stopped) return;
     if (entryExtra !== undefined) {
       if (options.extraOwner !== undefined && (entryExtra.owner === null || options.extraOwner() !== entryExtra.owner)) return;
-      if (entryExtra.checkTargets && !(options.extraTargets?.() ?? []).some((target) => target.server_id === device.server_id)) return;
+      if (entryExtra.checkTargets && !(options.extraTargets?.() ?? []).some((target) => sameDirectoryTarget(target, device))) return;
       if (entryExtra.stillListed !== undefined && !entryExtra.stillListed()) return;
     }
-    const settled = enqueue(device, where, undefined, entryExtra);
+    const superseded = under !== undefined && !sameDirectoryTarget(under.device, device);
+    const settled = enqueue(device, where, undefined, entryExtra, superseded);
     redraw();
     drain();
     await settled;
@@ -338,8 +378,11 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
     if (lastCheck === ticket.at) lastCheck = -Infinity;
     for (const entry of queue.filter((queued) => queued.ticket === ticket)) {
       queue.splice(queue.indexOf(entry), 1);
-      // the row says again what it said, unless that answer lapsed meanwhile
-      if (entry.before === undefined || lapsed.has(entry.before)) pcStatus.delete(entry.device.server_id); else pcStatus.set(entry.device.server_id, entry.before);
+      if (latest.get(entry.device.server_id) === entry) {
+        latest.delete(entry.device.server_id);
+        // the row says again what it said, unless that answer lapsed meanwhile
+        if (entry.before === undefined || lapsed.has(entry.before)) pcStatus.delete(entry.device.server_id); else pcStatus.set(entry.device.server_id, entry.before);
+      }
       entry.settled.resolve();
     }
     redraw();
@@ -354,6 +397,7 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
     deferred = undefined;
     for (const expiry of expiries) clearTimeout(expiry);
     expiries.clear();
+    latest.clear();
     for (const entry of queue.splice(0)) entry.settled.resolve();
   };
 

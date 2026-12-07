@@ -432,6 +432,137 @@ describe("deleting the account from the hosted shell", () => {
       expect(devicePosts).toBe(4);
       expect(new Set(postedKeys).size).toBe(1);
     });
+
+    it("preserves freshSignIn retry when an old SignedOutError refresh fails to reread storage, and caps retries after an initial service failure", async () => {
+      let now = Date.now();
+      Object.defineProperty(globalThis, "Capacitor", { configurable: true, value: { isNativePlatform: () => true, getPlatform: () => "ios", PluginHeaders: [{ name: "OvisAuth" }], nativePromise: async () => ({ idToken: "apple-id-token" }) } });
+      const fake = new FakeAccountService(() => now);
+      const accountStore = memoryAccountStore();
+      await accountStore.set("session", { service: SERVICE, account: ACCOUNT, provider: "apple", access_token: fake.issueToken(ACCOUNT), refresh_token: "refresh-1", expires_at: now + 3_600_000 });
+      let holdPcs: ReturnType<typeof Promise.withResolvers<Response>> | null = null;
+      let pcsEntered: ReturnType<typeof Promise.withResolvers<void>> | null = null;
+      let failChallenge = 0;
+      let devicePosts = 0;
+      const postedKeys: string[] = [];
+      await mountRelayShell({
+        container: {} as HTMLElement, entryUrl: "https://app.ovis.sh/", shellVersion: "0.0.0-test", label: "Test phone",
+        renderApp: () => { throw new Error("the app is not expected here"); },
+        createRoot: () => ({ render(element: ReactElement) { rendered.push(element); }, unmount() {} }),
+        open: () => Promise.reject(new Error("no connection is expected here")),
+        checkPc: async () => ({ kind: "offline", reason: "relay" }),
+        reload: async () => {},
+        accountService: SERVICE, accountProviders: ["github", "apple"], accountStore, store: noDevices,
+        accountFetch: async (input, init) => {
+          const req = new Request(input, init);
+          const path = new URL(req.url).pathname;
+          if (path === "/v1/pcs" && holdPcs !== null) {
+            const gate = holdPcs; holdPcs = null;
+            pcsEntered?.resolve();
+            return gate.promise;
+          }
+          if (path === "/v1/devices/challenge" && req.method === "POST") {
+            if (failChallenge > 0) {
+              failChallenge -= 1;
+              return Response.json({ error: { code: "unavailable", message: "Try later" } }, { status: 503 });
+            }
+            return Response.json({ challenge_id: "12".repeat(16), challenge: "register-this-sign-in" });
+          }
+          if (path === "/v1/devices" && req.method === "POST") {
+            devicePosts += 1;
+            const { key } = JSON.parse(String(init?.body)) as { key: string };
+            postedKeys.push(key);
+            return Response.json({ no: 7, key });
+          }
+          return fake.fetch(input, init);
+        },
+      });
+      await until(() => accountView()?.kind === "signed-in", "initial signed-in front page");
+      const from = (await accountStore.get("session"))!;
+      await accountStore.set("signin_key", { account: ACCOUNT, sign_in_id: from.sign_in_id!, key: await accountStore.key(), no: 2 });
+
+      // 1. Pause an old refresh, install freshSignIn with a one-time key-write failure, then make the old refresh
+      // hit SignedOutError while session storage temporarily fails to read: retry and signed-in view must survive.
+      const pcsGate = Promise.withResolvers<Response>();
+      holdPcs = pcsGate;
+      pcsEntered = Promise.withResolvers<void>();
+      const oldRefresh = last().onRefreshAccount?.();
+      await pcsEntered.promise;
+
+      now += 11 * 60_000;
+      const origUpdateMany = accountStore.updateMany.bind(accountStore);
+      const origGet = accountStore.get.bind(accountStore);
+      let failPendingSave = 1;
+      accountStore.updateMany = async (names, change) => {
+        if (names.some((name) => name === "signin_key") && failPendingSave > 0) {
+          failPendingSave -= 1;
+          throw new DOMException("Quota exceeded", "QuotaExceededError");
+        }
+        return origUpdateMany(names, change);
+      };
+      globalThis.fetch = Object.assign(async () => Response.json({ access_token: fake.issueToken(ACCOUNT), refresh_token: "refresh-2", expires_in: 3600, account: ACCOUNT, provider: "apple" }), { preconnect: savedFetch.preconnect });
+      const again = await shellAccountActions()?.freshSignIn?.(from, () => {});
+      expect(again?.refresh_token).toBe("refresh-2");
+
+      // Inject a transient storage error on BOTH update("session") and get("session") for the session reread
+      // inside the old refresh's SignedOutError handler (after listPcs's own current() check throws SignedOutError).
+      const origUpdate = accountStore.update.bind(accountStore);
+      let sessionUpdateCalls = 0;
+      let failRereadGet = 0;
+      accountStore.update = (async (name: Parameters<typeof origUpdate>[0], change: Parameters<typeof origUpdate>[1]) => {
+        if (name === "session") {
+          sessionUpdateCalls += 1;
+          // 1st call: AccountService.current() detects freshSignIn replaced the session and throws SignedOutError.
+          // 2nd call: accountController's SignedOutError handler rereads account.session() -> fail both update and fallback get.
+          if (sessionUpdateCalls === 2) {
+            failRereadGet = 1;
+            throw new DOMException("Storage temporarily locked", "InvalidStateError");
+          }
+        }
+        return origUpdate(name, change);
+      }) as typeof origUpdate;
+      accountStore.get = (async (name: Parameters<typeof origGet>[0]) => {
+        if (name === "session" && failRereadGet > 0) {
+          failRereadGet -= 1;
+          throw new DOMException("Storage temporarily locked", "InvalidStateError");
+        }
+        return origGet(name);
+      }) as typeof origGet;
+      pcsGate.resolve(Response.json({ error: { code: "unauthorized", message: "Revoked" } }, { status: 401 }));
+      await oldRefresh;
+      expect(sessionUpdateCalls).toBe(2);
+      expect(failRereadGet).toBe(0);
+      expect(accountView()?.kind).toBe("signed-in");
+      // The old refresh hit the storage-error fallback without signing out or erasing the pending retry
+      expect((await accountStore.get("signin_key"))?.sign_in_id).toBe(from.sign_in_id);
+
+      // Once storage recovers, the next refresh picks up the fresh session and completes registration
+      accountStore.update = origUpdate;
+      accountStore.get = origGet;
+      await last().onRefreshAccount?.();
+      const recovered = await accountStore.get("signin_key");
+      expect(recovered?.sign_in_id).toBe(again!.sign_in_id);
+      expect(recovered?.no).toBe(7);
+
+      // 2. Initial transient service failure (503 on challenge) leaves a pending key, followed by persistent
+      // key-number write errors: retries must stay capped at 3 and keep reusing the same pending key.
+      now += 11 * 60_000;
+      failChallenge = 1;
+      devicePosts = 0;
+      postedKeys.length = 0;
+      accountStore.update = async (name, change) => {
+        if (name === "signin_key") throw new DOMException("Quota exceeded", "QuotaExceededError");
+        return origUpdate(name, change);
+      };
+      globalThis.fetch = Object.assign(async () => Response.json({ access_token: fake.issueToken(ACCOUNT), refresh_token: "refresh-3", expires_in: 3600, account: ACCOUNT, provider: "apple" }), { preconnect: savedFetch.preconnect });
+      const again2 = await shellAccountActions()?.freshSignIn?.(again!, () => {});
+      expect(again2?.refresh_token).toBe("refresh-3");
+      expect(devicePosts).toBe(0);
+      expect((await accountStore.get("signin_key"))?.sign_in_id).toBe(again2!.sign_in_id);
+      expect((await accountStore.get("signin_key"))?.no).toBeNull();
+      for (let round = 0; round < 6; round += 1) await last().onRefreshAccount?.();
+      expect(devicePosts).toBe(3);
+      expect(new Set(postedKeys).size).toBe(1);
+    });
   });
 
   it("says to cancel a subscription that still renews first", async () => {

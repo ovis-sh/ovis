@@ -2596,6 +2596,91 @@ describe("the hosted shell's front page", () => {
     stalledCancel.resolve(Response.json({ pcs: [row] }));
     await drain();
     expect(cancelOpenCalls).toBe(1);
+
+    // 3. Stalling or rejecting store.get inside the hint lookup is also bounded by DIRECTORY_HINT_WAIT_MS and never rejects mount
+    let getCalls = 0;
+    const baseStore = deviceStore([savedGlobal]);
+    const stalledGetStore: ShellDeviceStore = {
+      ...baseStore,
+      async get(id) {
+        getCalls += 1;
+        // 1st get is scoped entry load, 2nd is connect() row lookup, 3rd is failed() hint lookup
+        if (getCalls === 3) return new Promise(() => {});
+        return baseStore.get(id);
+      },
+    };
+    jest.useFakeTimers();
+    try {
+      const mountedStalledGet = mountRelayShell(mountFor({
+        entryUrl: `https://app.ovis.sh/s/${row.server_id}/`,
+        store: stalledGetStore,
+        accountStore,
+        accountService: SERVICE,
+        accountProviders: ["github"],
+        open: async () => { throw new RelayPcOfflineError(); },
+      }));
+      await until(() => getCalls === 3, "hint lookup store.get reached");
+      jest.advanceTimersByTime(DIRECTORY_HINT_WAIT_MS);
+      await mountedStalledGet;
+      expect(last().state.kind).toBe("failed");
+    } finally {
+      jest.useRealTimers();
+    }
+
+    let rejectGetCalls = 0;
+    const rejectingGetStore: ShellDeviceStore = {
+      ...baseStore,
+      async get(id) {
+        rejectGetCalls += 1;
+        if (rejectGetCalls === 3) throw new DOMException("IDB error", "UnknownError");
+        return baseStore.get(id);
+      },
+    };
+    await mountRelayShell(mountFor({
+      entryUrl: `https://app.ovis.sh/s/${row.server_id}/`,
+      store: rejectingGetStore,
+      accountStore,
+      accountService: SERVICE,
+      accountProviders: ["github"],
+      open: async () => { throw new RelayPcOfflineError(); },
+    }));
+    expect(last().state.kind).toBe("failed");
+
+    // 4. After a stalled directory GET times out and aborts its signal, pressing Retry issues a fresh directory GET
+    const signals: (AbortSignal | undefined)[] = [];
+    let dirCalls = 0;
+    const seenRetryExtra: (readonly string[] | undefined)[] = [];
+    jest.useFakeTimers();
+    try {
+      const mountedRetry = mountRelayShell(mountFor({
+        entryUrl: `https://app.ovis.sh/s/${row.server_id}/`,
+        store: deviceStore([savedGlobal]),
+        accountStore,
+        accountService: SERVICE,
+        accountProviders: ["github"],
+        accountFetch: async (_input, init) => {
+          dirCalls += 1;
+          signals.push(init?.signal ?? undefined);
+          if (dirCalls === 1) return new Promise(() => {});
+          return Response.json({ pcs: [row] });
+        },
+        open: async (_offer, options) => {
+          seenRetryExtra.push(options?.extraRelays);
+          throw new RelayPcOfflineError();
+        },
+      }));
+      await until(() => dirCalls === 1, "first stalled directory GET issued");
+      jest.advanceTimersByTime(DIRECTORY_HINT_WAIT_MS);
+      await mountedRetry;
+      expect(signals[0]?.aborted).toBe(true);
+      expect(last().state.kind).toBe("failed");
+    } finally {
+      jest.useRealTimers();
+    }
+    last().onRetry();
+    await until(() => seenRetryExtra.length === 3, "Retry issued fresh directory GET and retried with Seoul hint");
+    expect(dirCalls).toBe(2);
+    expect(seenRetryExtra).toEqual([undefined, undefined, [AP]]);
   });
 
   it("skips a directory candidate removed during Check again instead of navigating to its scoped URL", async () => {
@@ -2654,5 +2739,56 @@ describe("the hosted shell's front page", () => {
     await until(() => went.length > 0, "navigated to remaining candidate");
     // Must skip the removed PC and navigate to the still-listed candidate instead
     expect(went).toEqual([`/s/${keptRow.server_id}/`]);
+  });
+
+  it("invalidates a Check again directory probe whose relay changed in flight", async () => {
+    const { accountStore } = await registeredSignIn();
+    const movedRow = accountRow({ label: "Relay Moved", relay: "wss://relay.ovis.sh", last_seen_at: new Date().toISOString() });
+    const otherRow = accountRow({ label: "Stable Row", relay: AP, last_seen_at: new Date().toISOString() });
+    let holdMovedPcs: ReturnType<typeof Promise.withResolvers<Response>> | null = null;
+    let movedPcsHeld = false;
+    const movedProbes = new Map<string, ReturnType<typeof Promise.withResolvers<Awaited<ReturnType<NonNullable<RelayShellMount["checkPc"]>>>>>>();
+    let movedInitial = true;
+    const movedWent: string[] = [];
+    browser.sessionStore.set("ovis-front-chosen", "1");
+    await mountRelayShell(mountFor({
+      store: deviceStore([]),
+      accountStore,
+      accountService: SERVICE,
+      accountProviders: ["github"],
+      accountFetch: async (input) => {
+        const path = new URL(String(input)).pathname;
+        if (path === "/v1/pcs") {
+          if (holdMovedPcs !== null) {
+            const gate = holdMovedPcs; holdMovedPcs = null; movedPcsHeld = true;
+            return gate.promise;
+          }
+          return Response.json({ pcs: [movedRow, otherRow] });
+        }
+        return Response.json({ error: { code: "not_found" } }, { status: 404 });
+      },
+      navigate: (path) => { movedWent.push(path); },
+      checkPc: async (device) => {
+        if (movedInitial) return { kind: "offline", reason: "pc", at: Date.now() };
+        const p = Promise.withResolvers<Awaited<ReturnType<NonNullable<RelayShellMount["checkPc"]>>>>();
+        movedProbes.set(`${device.server_id}@${device.relay}`, p);
+        return p.promise;
+      },
+    }));
+    await until(() => last().pcStatus?.get(movedRow.server_id)?.kind === "offline", "movedRow initial sweep finished");
+    const movedGate = Promise.withResolvers<Response>();
+    holdMovedPcs = movedGate;
+    const movedRefresh = last().onRefreshAccount?.();
+    await until(() => movedPcsHeld, "pending relay-move refresh started");
+    movedInitial = false;
+    last().onFindPc?.();
+    await until(() => movedProbes.has(`${movedRow.server_id}@wss://relay.ovis.sh`) && movedProbes.has(`${otherRow.server_id}@${AP}`), "both probes started on initial relays");
+    // Directory moves movedRow from global to Seoul before its global probe settles
+    movedGate.resolve(Response.json({ pcs: [{ ...movedRow, relay: AP }, otherRow] }));
+    await movedRefresh;
+    movedProbes.get(`${movedRow.server_id}@wss://relay.ovis.sh`)!.resolve({ kind: "answered", route: "relay", relay: "wss://relay.ovis.sh", rttMs: 10 });
+    movedProbes.get(`${otherRow.server_id}@${AP}`)!.resolve({ kind: "answered", route: "relay", relay: AP, rttMs: 12 });
+    await until(() => movedWent.length > 0, "navigated to non-stale candidate");
+    expect(movedWent).toEqual([`/s/${otherRow.server_id}/`]);
   });
 });

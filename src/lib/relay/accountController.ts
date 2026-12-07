@@ -246,11 +246,25 @@ export function createAccountController(mount: RelayShellMount, view: {
         sendQueuedAdds({ service: account, store: accountStore, account: session.account }).catch((error: unknown) => console.warn("Ovis: kept adds could not be sent", error instanceof Error ? error.name : error));
       } catch (error) {
         if (!live()) return;
-        const next = error instanceof SignedOutError ? await account.session().catch(() => undefined) : undefined;
-        if (next !== undefined) { if (live()) await replacedBy(next); return; }
-        if (!live()) return;
-        if (error instanceof SignedOutError) { pendingFreshRegistration = null; directory = []; dropKnownPcs(); accountView = { kind: "signed-out", error: t("Your sign-in ended. Sign in again to see every PC of your account.") }; }
-        else {
+        if (error instanceof SignedOutError) {
+          let readOk = true;
+          const next = await account.session().catch(() => { readOk = false; return undefined; });
+          if (!live()) return;
+          if (next !== undefined) { await replacedBy(next); return; }
+          if (readOk) {
+            pendingFreshRegistration = null;
+            directory = [];
+            dropKnownPcs();
+            accountView = { kind: "signed-out", error: t("Your sign-in ended. Sign in again to see every PC of your account.") };
+          } else {
+            // Storage read failed while checking whether another session replaced this one: preserve any pending
+            // fresh-sign-in retry and keep the signed-in view so the next refresh can recover once storage answers.
+            console.warn("Ovis: could not confirm whether the sign-in ended because session storage could not be read");
+            if (accountView?.kind === "signed-in") {
+              accountView = { ...accountView, error: t("The account service could not be reached. The PCs this device is paired with still work.") };
+            }
+          }
+        } else {
           console.warn("Ovis: the account's PCs could not be read", error instanceof Error ? error.name : error);
           let devGen = deviceGeneration;
           let devices = await store.list();
@@ -481,16 +495,23 @@ export function createAccountController(mount: RelayShellMount, view: {
   const freshSignIn = accountService !== null && signsInInPlace()
     ? (from: AccountSession, _blocked: (link: string) => void, purpose?: SignInPurpose): Promise<AccountSession | null> => signInAgainInPlace(from, accountService, () => true, new SignedOutError(), purpose)
       .then(async (again) => {
-        let storageFailed = false;
+        let trackPending = false;
         const registered = await registerSignIn(again).catch((error: unknown) => {
-          storageFailed = true;
+          trackPending = true;
           console.warn("Ovis: the sign-in key could not be registered after signing in again", error instanceof Error ? error.name : error);
           return null;
         });
         if (registered !== null) {
           if (pendingFreshRegistration !== null && sameSignIn(pendingFreshRegistration.session, again)) pendingFreshRegistration = null;
-        } else if (storageFailed && again.sign_in_id !== undefined) {
-          pendingFreshRegistration = { session: again, attempts: 0 };
+        } else if (again.sign_in_id !== undefined) {
+          // Also cap subsequent retries when an initial transient service error left an unregistered pending key in store.
+          if (!trackPending) {
+            const kept = await accountStore.get("signin_key").catch(() => { trackPending = true; return undefined; });
+            if (kept !== undefined && kept.account === again.account && kept.sign_in_id === again.sign_in_id && kept.no === null) {
+              trackPending = true;
+            }
+          }
+          if (trackPending) pendingFreshRegistration = { session: again, attempts: 0 };
         }
         return again;
       })
@@ -542,7 +563,9 @@ export function createAccountController(mount: RelayShellMount, view: {
       console.warn("Ovis: the account was not deleted", error instanceof AccountServiceError ? error.code : error instanceof Error ? error.name : error);
       if (error instanceof SignedOutError || error instanceof AnotherAccountError) await refresh(true);
       if (!current()) return;
-      if (error instanceof SignedOutError && await account.session().catch(() => undefined) === undefined) {
+      let sessionReadOk = true;
+      const afterDeleteSession = error instanceof SignedOutError ? await account.session().catch(() => { sessionReadOk = false; return undefined; }) : undefined;
+      if (error instanceof SignedOutError && sessionReadOk && afterDeleteSession === undefined) {
         // nothing is stored any more: the signed-out page. Whether the account went with it is not known here (a delete whose
         // answer was lost, then a refused sign-in, looks the same as a sign-in ended some other way), so the device keeps
         // its account key and records: a key kept too long costs nothing, a live account's key wiped costs its identity
@@ -1006,11 +1029,18 @@ export function createAccountController(mount: RelayShellMount, view: {
     }
   };
 
-  /**
-   * The sign-in stored now, read for nothing but to tell whether it is the one a confirm before a reload named
-   * (shell.tsx): none without an account service, or when the store cannot be read.
-   */
+  /** The sign-in stored now, read for nothing but to tell whether it is the one a confirm before a reload named (shell.tsx). */
   const stored = async (): Promise<AccountSession | undefined> => accountService === null ? undefined : await account.session().catch(() => undefined);
+  /**
+   * One-shot, cancellable directory lookup for a saved-PC relay hint: forwards `signal` straight to `listPcs(signal)`
+   * without occupying the controller's `reading` slot so a stalled hint lookup never blocks Retry or refresh.
+   */
+  const lookupDirectory = async (signal: AbortSignal): Promise<readonly DirectoryPc[]> => {
+    if (accountService === null || signal.aborted) return [];
+    const session = await account.session();
+    if (session === undefined || signal.aborted) return [];
+    return account.forSignIn(session).listPcs(signal);
+  };
   /** The account of the sign-in stored now, read only: unlike `stored`, it names no sign-in and writes nothing. */
   const storedAccount = async (): Promise<string | undefined> => accountService === null ? undefined : (await accountStore.get("session").catch(() => undefined))?.account;
   /** The providers the account service offers now (`GET /v1/providers`), read once; the build's list when it does not answer. */
@@ -1022,7 +1052,7 @@ export function createAccountController(mount: RelayShellMount, view: {
   const listedNow = (): Promise<readonly AccountProvider[]> => answered().then((said) => said.listed);
   return { dispose, get state() { return accountView; }, get directory() { return directory; },
     get openKey() { return accountView?.kind === "signed-in" && listedFor?.epoch === generation ? listedFor.openKey : null; },
-     get signedInAs() { return accountView?.kind === "signed-in" ? shownFor : undefined; }, /** a tapped ring of the account is answered on this page (account/doorbell.ts) */ get ringing() { return ringing; }, enabled: accountService !== null, providers, offered: offeredNow, listed: listedNow, load, refresh, refreshNow, redraw, reread, stored, storedAccount, signIn, signInAgain, signOut, leave, deleteAccount, signOutEverywhere, freshSignIn, prepare, enroll, cancelEnrollment, armRefresh,
+     get signedInAs() { return accountView?.kind === "signed-in" ? shownFor : undefined; }, /** a tapped ring of the account is answered on this page (account/doorbell.ts) */ get ringing() { return ringing; }, enabled: accountService !== null, providers, offered: offeredNow, listed: listedNow, load, refresh, refreshNow, redraw, reread, lookupDirectory, stored, storedAccount, signIn, signInAgain, signOut, leave, deleteAccount, signOutEverywhere, freshSignIn, prepare, enroll, cancelEnrollment, armRefresh,
     methods: methods.methods, addMethod: (provider: AccountProvider, shown: AccountSession, pc?: string) => methods.addMethod(provider, shown, pc === undefined ? undefined : { pc }), removeMethod: methods.removeMethod, signInAgainForMethod: methods.signInAgain,
     get methodsChange() { return methods.last; } };
 }

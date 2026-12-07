@@ -651,3 +651,39 @@ it("probes a verified joined directory PC when its local pairing is unfinished w
   expect(sweep.status.has(unfinishedMismatch.server_id)).toBe(false);
   sweep.stop();
 });
+
+it("discards a stale directory relay probe when the row's relay changes in flight and probes the replacement relay", async () => {
+  const { store } = await savedPcs(0);
+  const pair = generateKeyPair();
+  const server_id = deriveServerId(pair.publicKey);
+  const server_public_key = exportPublicKey(pair.publicKey);
+  const globalTarget: ProbeTarget = { server_id, server_public_key, relay: "wss://relay.ovis.sh", name: "Moved Box" };
+  const seoulTarget: ProbeTarget = { server_id, server_public_key, relay: "wss://relay-ap.ovis.sh", name: "Moved Box" };
+  let extras: ProbeTarget[] = [globalTarget];
+  const probedRelays: string[] = [];
+  const pending: ReturnType<typeof Promise.withResolvers<Found>>[] = [];
+  const probe = async (target: ProbeTarget): Promise<Found> => {
+    probedRelays.push(target.relay);
+    const p = Promise.withResolvers<Found>();
+    pending.push(p);
+    return p.promise;
+  };
+  const sweep = createPcSweep(store, { active: () => true, redraw() {} }, { probe, extraTargets: () => extras, extraOwner: () => "acct-a" });
+  const swept = sweep.check();
+  for (let turn = 0; turn < 20 && pending.length < 1; turn += 1) await Promise.resolve();
+  expect(probedRelays).toEqual(["wss://relay.ovis.sh"]);
+
+  // Directory moves this PC from global to Seoul while the global probe is in flight
+  extras = [seoulTarget];
+  pending[0]!.resolve({ kind: "offline", reason: "pc", at: Date.now() });
+  await swept;
+
+  // Global's offline answer must NOT be published; instead a replacement probe on Seoul starts automatically
+  for (let turn = 0; turn < 20 && pending.length < 2; turn += 1) await Promise.resolve();
+  expect(probedRelays).toEqual(["wss://relay.ovis.sh", "wss://relay-ap.ovis.sh"]);
+  expect(sweep.status.get(server_id)?.kind).toBe("checking");
+  pending[1]!.resolve({ kind: "answered", route: "relay", relay: "wss://relay-ap.ovis.sh", rttMs: 11 });
+  for (let turn = 0; turn < 20 && sweep.status.get(server_id)?.kind !== "answered"; turn += 1) await Promise.resolve();
+  expect(sweep.status.get(server_id)).toEqual({ kind: "answered", route: "relay", relay: "wss://relay-ap.ovis.sh", rttMs: 11 });
+  sweep.stop();
+});

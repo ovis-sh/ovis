@@ -8,7 +8,7 @@ import { MuxProtocolError, type PairApprover } from "../../../shared/relay-mux.t
 import { RelayShell } from "../../components/RelayShell.tsx";
 import { accountDevice, withAccountDevice } from "../account/accountDevice.ts";
 import { nextOpenStep, openRefusalOf } from "../account/openPc.ts";
-import { directoryProbeTargets, isNewAccountPc, newPcs, type MyPc } from "../account/myPcs.ts";
+import { directoryProbeTargets, isNewAccountPc, matchesDirectoryTarget, newPcs, type MyPc } from "../account/myPcs.ts";
 import { noteSession, readSeenPcs } from "../account/seenPcs.ts";
 import { importPublicKey } from "../../../shared/relay-e2ee.ts";
 import { sameSignIn, SignedOutError } from "../account/service.ts";
@@ -626,12 +626,12 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
   type LaunchTarget =
     | { readonly server_id: string; readonly target: ProbeTarget; readonly source: "saved" }
     | { readonly server_id: string; readonly target: ProbeTarget; readonly source: "directory"; readonly owner: string };
-  /** Whether a launch/failover candidate is still owned by the signed-in account and present in its directory. */
+  /** Whether a launch/failover candidate is still owned by the signed-in account with the same key and relay in its directory. */
   const directoryTargetLive = (item: LaunchTarget): boolean =>
     item.source !== "directory"
     || (account.signedInAs?.account === item.owner
       && account.state?.kind === "signed-in"
-      && account.directory.some((pc) => pc.server_id === item.server_id));
+      && account.directory.some((pc) => matchesDirectoryTarget(pc, item.target)));
   /**
    * The first of `order` that its check does not find off, in that order: only a relay that had nobody for a PC (offline,
    * `pc`) passes it over. One that answers, a check the relay turned away or could not finish, and one still running once
@@ -962,46 +962,45 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     const mismatch = error instanceof ServerIdentityChangedError && error.saved !== undefined && error.offered !== undefined
       ? keyMismatch(attempt.offer.server_id, [{ key: error.saved, from: "saved" }, { key: error.offered, from: "link" }]) : null;
     // A saved Ovis-relay pairing without an authenticated relay list yet may have moved to another Ovis relay listed in
-    // the account directory; consult the directory once under a strict deadline tied to attempt cancellation so a
-    // stalled directory never blocks failure display or launch failover.
+    // the account directory; consult the directory once under a strict deadline covering both storage and HTTP reads,
+    // with an attempt-owned AbortSignal passed straight to listPcs so timeout/Cancel aborts it and Retry starts fresh.
     if (attempt.paired && attempt.fresh !== true && attempt.accountOpen === undefined && attempt.extraRelays === undefined
       && attempt.retriedDirectoryHint !== true && account.enabled && refused === undefined
       && (error instanceof RelayPcOfflineError || error instanceof RelayUnreachableError)
       && hintedRelays(attempt.offer.relay, [attempt.offer.relay]) !== undefined) {
-      const saved = await store.get(attempt.offer.server_id);
+      const waitHint = new AbortController();
+      hintAbort?.abort();
+      hintAbort = waitHint;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let settled = false;
+      const hint = await new Promise<string | undefined>((resolve) => {
+        const done = (found: string | undefined): void => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          waitHint.signal.removeEventListener("abort", onAbort);
+          resolve(found);
+        };
+        const onAbort = (): void => done(undefined);
+        if (waitHint.signal.aborted) { done(undefined); return; }
+        waitHint.signal.addEventListener("abort", onAbort, { once: true });
+        timer = setTimeout(() => { waitHint.abort(); done(undefined); }, DIRECTORY_HINT_WAIT_MS);
+        void (async (): Promise<string | undefined> => {
+          const saved = await store.get(attempt.offer.server_id);
+          if (waitHint.signal.aborted || last !== attempt) return undefined;
+          if (saved === undefined || (saved.relays !== undefined && saved.relays.length > 0)) return undefined;
+          const listed = await account.lookupDirectory(waitHint.signal);
+          if (waitHint.signal.aborted || last !== attempt) return undefined;
+          const target = directoryProbeTargets(listed).find((row) => row.server_id === saved.server_id);
+          return directoryRelayHint(saved.relay, saved.relays, target?.relay);
+        })().then(done, () => done(undefined));
+      });
+      if (hintAbort === waitHint) hintAbort = null;
       if (last !== attempt) return;
-      if (saved !== undefined && (saved.relays === undefined || saved.relays.length === 0) && await account.stored() !== undefined) {
-        if (last !== attempt) return;
-        const waitHint = new AbortController();
-        hintAbort?.abort();
-        hintAbort = waitHint;
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        let settled = false;
-        const loadedInTime = await new Promise<boolean>((resolve) => {
-          const done = (ok: boolean): void => {
-            if (settled) return;
-            settled = true;
-            clearTimeout(timer);
-            waitHint.signal.removeEventListener("abort", onAbort);
-            resolve(ok);
-          };
-          const onAbort = (): void => done(false);
-          if (waitHint.signal.aborted) { done(false); return; }
-          waitHint.signal.addEventListener("abort", onAbort, { once: true });
-          timer = setTimeout(() => done(false), DIRECTORY_HINT_WAIT_MS);
-          void account.load(null).then(() => done(true), () => done(false));
-        });
-        if (hintAbort === waitHint) hintAbort = null;
-        if (last !== attempt || waitHint.signal.aborted) return;
-        if (loadedInTime) {
-          const target = accountProbeTargets().find((row) => row.server_id === saved.server_id);
-          const hint = directoryRelayHint(saved.relay, saved.relays, target?.relay);
-          if (hint !== undefined) {
-            keepRelayHint(saved.server_id, hint);
-            await connect({ ...attempt, extraRelays: [hint], retriedDirectoryHint: true });
-            return;
-          }
-        }
+      if (hint !== undefined) {
+        keepRelayHint(attempt.offer.server_id, hint);
+        await connect({ ...attempt, extraRelays: [hint], retriedDirectoryHint: true });
+        return;
       }
     }
     // the PC a launch opened before its check could say it is off: the relay now says nobody answered (timeout: a PC that

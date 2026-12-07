@@ -26,6 +26,13 @@ export function directoryProbeTargets(directory: readonly DirectoryPc[]): ProbeT
   });
 }
 
+/** Whether a directory entry still carries the exact server_id, pinned public key, and relay of `target`. */
+export function matchesDirectoryTarget(pc: DirectoryPc, target: Pick<ProbeTarget, "server_id" | "server_public_key" | "relay">): boolean {
+  if (pc.server_id !== target.server_id) return false;
+  const route = joinRoute(pc);
+  return route !== undefined && route.server_public_key === target.server_public_key && route.relay === target.relay;
+}
+
 export const NEW_PC_MS = 10 * 60_000;
 export const ACCOUNT_PCS_CHANGED_EVENT = "ovis:account-pcs-changed";
 
