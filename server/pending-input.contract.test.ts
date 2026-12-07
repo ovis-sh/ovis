@@ -214,11 +214,14 @@ async function setup(label: string, agent = "claude", screen = "› Message\n", 
       : { pane_id: pane, source: "manual", agent, state: value });
     await reader.wait((frame) => frame.type === "pane-status" && frame.pane_id === pane && (value === "idle" || value === "unknown" ? ["idle", "done"].includes(frame.agent_status) : frame.agent_status === value), from)
       .catch(async (error: unknown) => {
-        // herdr's own view of the pane when its status never came: a report herdr dropped (an agent it has not taken as the
-        // pane's yet, once after a replaced process on CI) is told apart from a status the server did not pass on
-        const told = await herdrRpc("pane.get", { pane_id: pane }).catch((failure: unknown) => String(failure));
-        const front = (await herdrClient.paneProcessInfo(pane).catch(() => null))?.foreground_processes?.map((entry) => ({ pid: entry.pid, argv: entry.argv?.map((arg) => basename(arg)) }));
-        throw new Error(`${error instanceof Error ? error.message : String(error)}; reported ${value} as ${agent}; herdr's pane: ${JSON.stringify(told)}; in front: ${JSON.stringify(front)}`);
+        // herdr's own view of the pane when its status never came (once on CI, after a replaced process): it tells a report
+        // herdr may have dropped from a status herdr took and the server did not pass on; both reads end within the test's limit
+        const [told, info] = await Promise.all([
+          herdrClient.paneGet(pane, undefined, 3_000).catch((failure: unknown) => String(failure)),
+          herdrClient.paneProcessInfo(pane).catch(() => null),
+        ]);
+        const front = info?.foreground_processes?.map((entry) => ({ pid: entry.pid, argv: entry.argv?.map((arg) => basename(arg)) }));
+        throw new Error(`${error instanceof Error ? error.message : String(error)}; reported ${value} as ${agent}; herdr's pane: ${JSON.stringify(told)}; in front: ${JSON.stringify(front)}`, { cause: error });
       });
   };
   const showScreen = async (text: string, ending = text) => {
