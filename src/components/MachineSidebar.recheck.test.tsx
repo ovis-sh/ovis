@@ -9,7 +9,7 @@ import { MachineSidebar } from "./MachineSidebar.tsx";
 import { RECHECK_HOLD_MS } from "./MachineOffLine.tsx";
 import { getTransport, setTransport } from "../lib/transport.ts";
 import type { DesktopKeyPcs } from "../lib/account/desktopPcs.ts";
-import { exportPublicKey, generateKeyPair } from "../../shared/relay-e2ee.ts";
+import { generateKeyPair } from "../../shared/relay-e2ee.ts";
 import { deriveServerId } from "../../shared/relay-server-proof.ts";
 
 const actions = new Proxy({}, { get: () => () => {} }) as AppActions;
