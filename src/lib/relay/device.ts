@@ -7,7 +7,7 @@ export type { RelayDevice } from "../../../shared/relay-device.ts";
 
 export interface ObservedVersion { readonly version: string; readonly outdated: boolean }
 export type EnrollmentState = "pending" | "complete" | "failed";
-export type SavedDevice = RelayDevice & { readonly observed_version?: ObservedVersion; readonly account_enrollment?: { readonly account: string; readonly state: EnrollmentState } };
+export type SavedDevice = RelayDevice & { readonly relay_hint?: string; readonly observed_version?: ObservedVersion; readonly account_enrollment?: { readonly account: string; readonly state: EnrollmentState } };
 
 export interface RelayDeviceStore extends SharedRelayDeviceStore {
   /** Reads and checks `source` in the target's write transaction before applying `change`. */
