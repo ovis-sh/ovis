@@ -121,24 +121,26 @@ export function keepRosterFeed(transport: Pick<OtherPcTransport, "fetch" | "open
   every = ROSTER_POLL_MS, schedule = (run: () => void, ms: number): (() => void) => { const timer = setInterval(run, ms); return () => clearInterval(timer); }): () => void {
   let stopped = false;
   let stopPoll: (() => void) | undefined;
-  let reading = false;
+  // each run of reads, from a refusal of the stream to its opening or the end: a read answered after its run is dropped
+  let round = 0;
+  let reading: number | undefined;
   // the reads stand in for the stream: what they found is what the row is told, not each failed retry of the stream
   let read = false;
   const poll = async (): Promise<void> => {
-    if (reading) return;
-    reading = true;
+    const mine = round;
+    if (reading === mine) return;
+    reading = mine;
+    let machines: unknown;
     try {
       const response = await transport.fetch("/api/machines?compact_agents=1");
-      const roster = response.ok ? (await response.json()) as { machines?: unknown } : null;
-      if (stopped || !stopPoll) return;
-      if (!Array.isArray(roster?.machines)) throw new Error("no roster");
-      if (!read) { read = true; handlers.opened(); }
-      handlers.message(new MessageEvent("message", { data: JSON.stringify({ type: "machines", machines: roster.machines }) }));
-    } catch {
-      if (read && !stopped && stopPoll) { read = false; handlers.lost(); }
-    } finally { reading = false; }
+      if (response.ok) machines = ((await response.json()) as { machines?: unknown }).machines;
+    } catch { machines = undefined; } finally { if (reading === mine) reading = undefined; }
+    if (mine !== round) return;
+    if (!Array.isArray(machines)) { if (read) { read = false; handlers.lost(); } return; }
+    if (!read) { read = true; handlers.opened(); }
+    handlers.message(new MessageEvent("message", { data: JSON.stringify({ type: "machines", machines }) }));
   };
-  const endPoll = (): void => { stopPoll?.(); stopPoll = undefined; read = false; };
+  const endPoll = (): void => { stopPoll?.(); stopPoll = undefined; read = false; round += 1; };
   const stopStream = keepEventStream("/api/machines/events?compact_agents=1", {
     ...handlers,
     opened: () => { endPoll(); handlers.opened(); },
