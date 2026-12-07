@@ -59,6 +59,8 @@ function legacyDictationLanguage(language: DictationLanguage): TelemetrySettings
 export type DefaultView = "auto" | "chat" | "terminal";
 export const WORKING_STYLES = ["wool", "spark", "minimal", "dot"] as const;
 export type WorkingStyle = (typeof WORKING_STYLES)[number];
+export type ReplyAnimation = "fade" | "word";
+const replyAnimationOf = (value: unknown): ReplyAnimation => value === "word" ? "word" : "fade";
 export interface FileFontBase { size: number; chat: number; ui: number }
 import { sanitizeShortcutOverrides, type ShortcutOverrides } from "./shortcutBindings.ts";
 import type { StatusIndicators } from "./status.ts";
@@ -139,6 +141,7 @@ export interface Settings {
   statusIndicators: StatusIndicators;
   /** Settings -> Appearance -> More -> Chat -> Working indicator: how a running turn animates in Chat (data-working-style on <html>) */
   workingStyle: WorkingStyle;
+  replyAnimation: ReplyAnimation;
   palette: Palette;
   paletteLight: Palette;
   paletteDark: Palette;
@@ -289,7 +292,7 @@ type TelemetrySourceSettings = Omit<Settings,
   | "agentHarnessTool" | "piApprovals" | "agentPermissions" | "agentModels"
   | "followHerdrFocus" | "sidebarPeek" | "sidebarBackgroundWorkspaces" | "codexDrag" | "memoryNotes" | "composerArtifacts" | "composerPasteSend" | "composerAttachLongPaste" | "composerBtw" | "terminalMirrorWrap" | "sidebarFilter" | "sidebarContext" | "sidebarAgentTree" | "sidebarHideAgentsList" | "sidebarListSwitch" | "sidebarLists" | "foldHelpers" | "pcLoad"
   | "expandThinking" | "foldWork" | "customThemes" | "markdownStyle" | "autoTabNames" | "voiceEngine" | "agentGroups" | "agentGroupSort" | "terminalImages" | "terminalAttachButton"
-  | "terminalKeyboardOnRequest" | "terminalFoldKeyBar" | "chatKeyRow" | "terminalDoubleTapPaste" | "keyBarHaptics" | "terminalSecretField" | "fileFontSize" | "fileFontBase" | "editTextFiles" | "reopenFileOnReturn" | "phoneTabs" | "workingStyle">;
+  | "terminalKeyboardOnRequest" | "terminalFoldKeyBar" | "chatKeyRow" | "terminalDoubleTapPaste" | "keyBarHaptics" | "terminalSecretField" | "fileFontSize" | "fileFontBase" | "editTextFiles" | "reopenFileOnReturn" | "phoneTabs" | "workingStyle" | "replyAnimation">;
 
 function differsFromDefault(value: unknown, defaultValue: unknown): boolean {
   return JSON.stringify(value) !== JSON.stringify(defaultValue);
@@ -394,7 +397,7 @@ export const SETTING_SCOPE = {
   pcLoad: "device",
   agentGroups: "device", agentGroupSort: "device",
   keepScreenOn: "device", alertsOn: "device", alertInput: "device", alertDone: "device", alertSound: "device",
-  paletteLight: "device", paletteDark: "device", statusIndicators: "device", workingStyle: "device",
+  paletteLight: "device", paletteDark: "device", statusIndicators: "device", workingStyle: "device", replyAnimation: "device",
   voiceInput: "device", voiceLanguage: "device", voiceEngine: "device", voicePolishChat: "device", voicePolishTerminal: "device",
   wrapCode: "device", editTextFiles: "device", reopenFileOnReturn: "device", diffStyle: "device", fileOpen: "device", filesPanel: "device", webLinks: "device", reuseExternalLinkTab: "device",
   claudeLaunchMode: "shared", codexLaunchMode: "shared",
@@ -449,6 +452,7 @@ export const DEFAULT_SETTINGS: Settings = {
   agentGroupOf: {},
   statusIndicators: "classic",
   workingStyle: "wool",
+  replyAnimation: "fade",
   palette: DEFAULT_THEME,
   paletteLight: DEFAULT_THEME,
   paletteDark: DEFAULT_THEME,
@@ -678,6 +682,7 @@ export function sanitizeSettings(raw: unknown): Settings {
     phoneTabs: record["phoneTabs"] === "row" || record["phoneTabs"] === "header" ? record["phoneTabs"] : DEFAULT_SETTINGS.phoneTabs,
     statusIndicators: record["statusIndicators"] === "classic" || record["statusIndicators"] === "dots" || record["statusIndicators"] === "symbols" ? record["statusIndicators"] : DEFAULT_SETTINGS.statusIndicators,
     workingStyle: WORKING_STYLES.includes(record["workingStyle"] as WorkingStyle) ? record["workingStyle"] as WorkingStyle : DEFAULT_SETTINGS.workingStyle,
+    replyAnimation: replyAnimationOf(record["replyAnimation"]),
     darkTheme,
     lightTheme,
     customThemes: sanitizeCustomThemes(record["customThemes"]),
@@ -792,6 +797,7 @@ export const AGENT_GROUPS_STORAGE_KEY = "ovis:agent-groups";
 export const AGENT_GROUP_SORT_STORAGE_KEY = "ovis:agent-group-sort";
 export const PHONE_TABS_STORAGE_KEY = "ovis:phone-tabs";
 export const WORKING_STYLE_STORAGE_KEY = "ovis:working-style";
+export const REPLY_ANIMATION_STORAGE_KEY = "ovis:reply-animation";
 /** Settings → Voice input → Speech recognition, in a key of its own: an older tab's whole-record save would put it back on Auto. */
 export const VOICE_ENGINE_STORAGE_KEY = "ovis:voice-engine";
 /** An old tab can mirror a supported choice, but cannot erase the locale this version picked. */
@@ -932,6 +938,7 @@ const SEPARATE_STORAGE_KEYS: readonly (readonly [keyof Settings, string])[] = [
   ["voiceEngine", VOICE_ENGINE_STORAGE_KEY],
   ["phoneTabs", PHONE_TABS_STORAGE_KEY],
   ["workingStyle", WORKING_STYLE_STORAGE_KEY],
+  ["replyAnimation", REPLY_ANIMATION_STORAGE_KEY],
   ["uiFontFamily", UI_FONT_STORAGE_KEY],
   ["terminalMirrorWrap", MIRROR_WRAP_STORAGE_KEY],
   ["sidebarFilter", SIDEBAR_FILTER_STORAGE_KEY],
@@ -1007,6 +1014,7 @@ export function loadSettings(): Settings {
     pcLoad: readChosen(PC_LOAD_STORAGE_KEY),
     phoneTabs,
     workingStyle,
+    replyAnimation: replyAnimationOf(readStorageJson(REPLY_ANIMATION_STORAGE_KEY)),
     voiceEngine,
     voiceLanguage: isDictationLanguage(voiceLanguage) ? voiceLanguage : merged.voiceLanguage,
     agentGroups,
@@ -1181,18 +1189,18 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const onStorage = (event: StorageEvent): void => {
-      if (event.storageArea !== window.localStorage || (event.key !== SETTINGS_STORAGE_KEY && event.key !== ENTER_SENDS_STORAGE_KEY && event.key !== VOICE_ENGINE_STORAGE_KEY && event.key !== VOICE_LANGUAGE_STORAGE_KEY && event.key !== PHONE_TABS_STORAGE_KEY && event.key !== WORKING_STYLE_STORAGE_KEY && event.key !== TERMINAL_SECRET_FIELD_STORAGE_KEY && event.key !== KEY_BAR_STORAGE_KEY && event.key !== KEY_BAR_OWN_STORAGE_KEY && event.key !== KEY_BAR_REVISION_STORAGE_KEY && event.key !== KEY_BAR_CUSTOM_STYLE_STORAGE_KEY && event.key !== SIDEBAR_LISTS_STORAGE_KEY && event.key !== SIDEBAR_LIST_SWITCH_STORAGE_KEY && event.key !== COMPOSER_ATTACH_LONG_PASTE_STORAGE_KEY && event.key !== null)) return;
+      if (event.storageArea !== window.localStorage || (event.key !== SETTINGS_STORAGE_KEY && event.key !== ENTER_SENDS_STORAGE_KEY && event.key !== VOICE_ENGINE_STORAGE_KEY && event.key !== VOICE_LANGUAGE_STORAGE_KEY && event.key !== PHONE_TABS_STORAGE_KEY && event.key !== WORKING_STYLE_STORAGE_KEY && event.key !== REPLY_ANIMATION_STORAGE_KEY && event.key !== TERMINAL_SECRET_FIELD_STORAGE_KEY && event.key !== KEY_BAR_STORAGE_KEY && event.key !== KEY_BAR_OWN_STORAGE_KEY && event.key !== KEY_BAR_REVISION_STORAGE_KEY && event.key !== KEY_BAR_CUSTOM_STYLE_STORAGE_KEY && event.key !== SIDEBAR_LISTS_STORAGE_KEY && event.key !== SIDEBAR_LIST_SWITCH_STORAGE_KEY && event.key !== COMPOSER_ATTACH_LONG_PASTE_STORAGE_KEY && event.key !== null)) return;
       // the recognition another tab chose: audio must not keep going where this tab last sent it; the phone's tab
       // placement is the device's, so a tab still open moves its row with the one that changed it; so does where a
       // password is typed. The key bar is the device's as well: a tab still open draws the bar another tab
       // arranged, in the style it chose, and an edit made here is never made on a bar that tab has since changed; the
       // sidebar switch and its lists too, so a tab still open never keeps a choice it would not open with
       const loaded = loadSettings();
-      const { shortcutOverrides, enterSends, voiceEngine, voiceLanguage, phoneTabs, workingStyle, terminalSecretField, keyBarCustomStyle, keyBarRevision, sidebarLists, sidebarListSwitch, composerAttachLongPaste } = loaded;
+      const { shortcutOverrides, enterSends, voiceEngine, voiceLanguage, phoneTabs, workingStyle, replyAnimation, terminalSecretField, keyBarCustomStyle, keyBarRevision, sidebarLists, sidebarListSwitch, composerAttachLongPaste } = loaded;
       // the arrays this tab holds stay the same ones while their keys are the same: an unrelated save redraws no bar
       const bar = <K extends "keyBarItems" | "keyBarCustomItems" | "keyBarOwnKeys">(key: K): Settings[K] =>
         JSON.stringify(loaded[key]) === JSON.stringify(held.current[key]) ? held.current[key] : loaded[key];
-      const taken = { shortcutOverrides, enterSends, voiceEngine, voiceLanguage, phoneTabs, workingStyle, terminalSecretField, keyBarCustomStyle, keyBarRevision, sidebarLists, sidebarListSwitch, composerAttachLongPaste, keyBarItems: bar("keyBarItems"), keyBarCustomItems: bar("keyBarCustomItems"), keyBarOwnKeys: bar("keyBarOwnKeys") };
+      const taken = { shortcutOverrides, enterSends, voiceEngine, voiceLanguage, phoneTabs, workingStyle, replyAnimation, terminalSecretField, keyBarCustomStyle, keyBarRevision, sidebarLists, sidebarListSwitch, composerAttachLongPaste, keyBarItems: bar("keyBarItems"), keyBarCustomItems: bar("keyBarCustomItems"), keyBarOwnKeys: bar("keyBarOwnKeys") };
       stored.current = { ...stored.current, ...taken };
       advance({ ...held.current, ...taken });
     };

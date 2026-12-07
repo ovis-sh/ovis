@@ -16,6 +16,12 @@
   }
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  [data-chat-word-fade] { animation: chat-word-fade 250ms ease backwards; }
+}
+
+@keyframes chat-word-fade { from { opacity: 0; } }
+
 @media (prefers-reduced-motion: reduce) {
   .markdown[data-streaming="true"] > *,
   .chat-turn-agent[data-fresh="true"] > .markdown {

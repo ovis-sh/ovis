@@ -358,6 +358,19 @@ describe("saved theme migration", () => {
     expect(loadSettings().terminalSecretField).toBeNull();
   });
 
+  it("keeps reply animation in its own key when an older tab saves", () => {
+    expect(loadSettings().replyAnimation).toBe("fade");
+    expect(SETTING_SCOPE.replyAnimation).toBe("device");
+    const olderTab = readOld();
+    expect(saveSettings({ ...loadSettings(), replyAnimation: "word" })).toBe(true);
+    expect(JSON.parse(records.get(main) ?? "{}")).not.toHaveProperty("replyAnimation");
+    oldSaveSettings({ ...olderTab, terminalFontSize: 18 });
+    expect(loadSettings()).toMatchObject({ replyAnimation: "word", terminalFontSize: 18 });
+    expect(saveSettings({ ...loadSettings(), replyAnimation: "fade" })).toBe(true);
+    expect(loadSettings().replyAnimation).toBe("fade");
+    expect(sanitizeSettings({ replyAnimation: "unknown" }).replyAnimation).toBe("fade");
+  });
+
   it("keeps the agent groups off until chosen, in keys of their own, out of an old tab's whole-record save", () => {
     expect(loadSettings()).toMatchObject({ agentGroups: false, agentGroupSort: "wait" });
     saveSettings(sanitizeSettings({ agentGroups: true, agentGroupSort: "name" }));

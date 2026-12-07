@@ -1221,7 +1221,9 @@ The values are the ones in `src/styles.css`.
   end. Only what is new to the reader fades, as it is first drawn (`@starting-style`): a reply that
   ends fades nothing, and what was there when the chat opened, a pane switched to and a row the
   list draws again as the reader scrolls back stay still. A browser without `@starting-style` shows
-  the content at once.
+  the content at once. The default is Fade. The Word by word choice staggers new assistant text in
+  reading order, including a reply that arrives whole. It still lays out the text immediately and
+  leaves the user's own messages alone.
 - From `641px` dialogs and their scrims snap open and closed; they have no entrance or exit
   animation. At `<=640px` they are bottom sheets and move as an iPhone's do (Modal, above): what a
   finger drags follows the finger, and the rest rises and drops.
