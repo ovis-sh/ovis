@@ -120,7 +120,8 @@ export const ROSTER_POLL_MS = 5_000;
  * that read when it ended the events (`use: "poll"`) is never asked for the stream: the reads begin at once.
  */
 export function keepRosterFeed(transport: Pick<OtherPcTransport, "fetch" | "openEventSource">, handlers: EventStreamHandlers,
-  use?: MachineEventsFallback, every = ROSTER_POLL_MS, schedule = (run: () => void, ms: number): (() => void) => { const timer = setInterval(run, ms); return () => clearInterval(timer); }): () => void {
+  // never optional: a caller that drops what the PC named would knock on the refused stream again
+  use: MachineEventsFallback | undefined, every = ROSTER_POLL_MS, schedule = (run: () => void, ms: number): (() => void) => { const timer = setInterval(run, ms); return () => clearInterval(timer); }): () => void {
   let stopped = false;
   let stopPoll: (() => void) | undefined;
   // each run of reads, from a refusal of the stream to its opening or the end: a read answered after its run is dropped
