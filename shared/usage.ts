@@ -13,6 +13,7 @@ export type UsageProviderId = typeof USAGE_PROVIDER_IDS[number];
  */
 export function isSharedUsageKey(usage: Pick<ProviderUsage, "id" | "key">): boolean {
   if (!usage.key.startsWith(`${usage.id}:`) || usage.key.startsWith(`${usage.id}:cliproxy:`)) return false;
+  if (usage.id === "devin") return /^devin:[0-9a-f]{64}:.+$/u.test(usage.key);
   if (usage.id === "codex") {
     const rest = usage.key.slice("codex:".length);
     const sep = rest.indexOf("__");

@@ -61,6 +61,8 @@ export interface UsageContext {
 export interface UsageAccount {
   id: string;
   label: string | null;
+  /** Previous identifier for matching hidden/removed preferences after an identity becomes issuer-scoped. */
+  legacyId?: string;
   /** When true, key by credential place (`id@hash`) so workspace-only or ambiguous claims stay local. */
   localOnly?: true;
 }
@@ -1039,7 +1041,7 @@ function devinSignIn(source: string | null): SignIn | null {
   const credentials = record(parsed);
   const token = text(credentials["windsurf_api_key"]);
   if (!token) return null;
-  if (!Object.hasOwn(credentials, "api_server_url")) return { token, expiresAt: null };
+  if (!Object.hasOwn(credentials, "api_server_url")) return { token, expiresAt: null, devinServer: DEVIN_API_SERVER };
   const base = text(credentials["api_server_url"]);
   // URL parsing alone treats https:///tenant as a host, not a missing authority.
   if (base === null || !/^https:\/\/[^/\\?#\s]/i.test(base)) return null;
@@ -1065,10 +1067,15 @@ function devinWindow(planStatus: Json, remainingKey: string, resetKey: string, s
  * The account a GetUserStatus answer names: the user id keys the row (it survives an email change),
  * the email labels it.
  */
-function devinAccount(user: Json): Account | null {
+function devinAccount(user: Json, issuer: string | undefined): Account | null {
   const email = text(user["email"]);
-  const id = text(user["userId"]) ?? email;
-  return id === null ? null : { id, label: email ?? text(user["name"]) };
+  const userId = text(user["userId"]);
+  const legacyId = userId ?? email;
+  if (legacyId === null) return null;
+  const label = email ?? text(user["name"]);
+  if (!issuer || !userId) return { id: legacyId, legacyId, label, localOnly: true };
+  const scope = createHash("sha256").update(issuer).digest("hex");
+  return { id: `${scope}:${userId}`, legacyId, label };
 }
 
 const devin: UsageProvider = {
@@ -1111,7 +1118,7 @@ const devin: UsageProvider = {
     return {
       plan: text(planInfo["planName"]), windows,
       credits: micros === null ? null : { kind: "balance", balance: micros / 1_000_000, unlimited: false, currency: "USD" },
-      account: devinAccount(user),
+      account: devinAccount(user, signIn.devinServer),
     };
   },
 };
@@ -1542,7 +1549,7 @@ export class UsageService {
       // while preserving prior identity, reading, and holder across a temporarily locked keychain.
       const reuseEntry = !hidden && (sameHolder || lockedSamePlace);
       const next = await this.read(provider, signIn, reuseEntry ? entry.usage : null, reuseEntry ? entry.askedAt : null, now, forced, lockedSamePlace ? entry.holder : undefined);
-      const nextLegacy = legacy ?? (lockedSamePlace ? entry?.legacyKey : undefined);
+      const nextLegacy = legacy ?? (next.usage ? this.aliases.get(next.usage.key) : undefined) ?? (lockedSamePlace ? entry?.legacyKey : undefined);
       return [source, nextLegacy !== undefined ? { ...next, legacyKey: nextLegacy } : next];
     }));
     // only a search that completed drops the places it did not find, a hidden one kept past invalidate (no search) included;
@@ -1577,7 +1584,9 @@ export class UsageService {
     // the key reaches the browser, the credential's path must not)
     const identity = (account: Account | null | undefined) => {
       const known = account ?? found.account ?? null;
-      return { key: accountKey(provider.id, known, found.source), account: known?.label ?? null };
+      const key = accountKey(provider.id, known, found.source);
+      if (known?.legacyId) this.aliases.set(key, `${provider.id}:${known.legacyId}`);
+      return { key, account: known?.label ?? null };
     };
     // the last numbers stay, named by what went wrong since - unless the place now holds another
     // account's sign-in: those numbers and that name were someone else's
@@ -1718,7 +1727,9 @@ function standingIn(own: ProviderUsage, record: RecordedUsage): ProviderUsage {
 /** Whose sign-in a place holds: the account it names, else its token, hashed (kept in memory only, never reported). */
 function holderOf(found: Found): string {
   if (found.account && !found.account.localOnly) return `account:${found.account.id}`;
-  return "locked" in found ? "locked" : `token:${createHash("sha256").update(found.token).digest("hex")}`;
+  if ("locked" in found) return "locked";
+  const credential = found.devinServer ? JSON.stringify([found.devinServer, found.token]) : found.token;
+  return `token:${createHash("sha256").update(credential).digest("hex")}`;
 }
 
 /** The key an account is listed by: its id, or, for a sign-in that names none (or is local-only), where it was found, hashed. */

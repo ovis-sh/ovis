@@ -1569,6 +1569,7 @@ describe("providers", () => {
   // Devin CLI keeps one sign-in in credentials.toml, with a Windsurf-family key the
   // seat-management endpoint takes inside the request's metadata envelope.
   const DEVIN_STATUS = "https://server.codeium.com/exa.seat_management_pb.SeatManagementService/GetUserStatus";
+  const devinPublicKey = `devin:${createHash("sha256").update("https://server.codeium.com").digest("hex")}:user-1`;
 
   function signInDevin(extra = "", dir = join(home, ".local", "share", "devin")) {
     write(join(dir, "credentials.toml"), `windsurf_api_key = "devin-session-token$test"\n${extra}`);
@@ -1588,7 +1589,7 @@ describe("providers", () => {
     }));
     const [usage] = (await new UsageService(context("linux"), only("devin")).report()).providers;
     expect(usage).toEqual({
-      id: "devin", key: "devin:user-1", account: "me@example.com", plan: "Pro", problem: null,
+      id: "devin", key: devinPublicKey, account: "me@example.com", plan: "Pro", problem: null,
       windows: [
         { kind: "day", scope: null, used_percent: 32, resets_at: "2026-11-27T08:00:00.000Z", starts_at: "2026-11-26T08:00:00.000Z" },
         { kind: "week", scope: null, used_percent: 89, resets_at: "2026-11-29T08:00:00.000Z", starts_at: "2026-11-22T08:00:00.000Z" },
@@ -1613,6 +1614,30 @@ describe("providers", () => {
     replies.set("https://seat.example.com/tenant/api/exa.seat_management_pb.SeatManagementService/GetUserStatus", devinReply({ weeklyQuotaRemainingPercent: 50 }));
     const [usage] = (await new UsageService(context("linux"), only("devin")).report()).providers;
     expect(usage).toMatchObject({ id: "devin", windows: [{ kind: "week", used_percent: 50 }] });
+  });
+
+  it("names Devin accounts by both issuer path and user across credential locations", async () => {
+    const readTenant = async (tenant: string, location: string) => {
+      const issuer = `https://seat.example.com/${tenant}`;
+      const data = join(home, location);
+      signInDevin(`api_server_url = "${issuer}/"`, join(data, "devin"));
+      replies.set(`${issuer}/exa.seat_management_pb.SeatManagementService/GetUserStatus`, devinReply({}));
+      const service = new UsageService({ ...context("linux"), env: { XDG_DATA_HOME: data } }, only("devin"));
+      const [row] = (await service.report()).providers;
+      return row!.key;
+    };
+    const first = await readTenant("one", "first");
+    expect(await readTenant("two", "second")).not.toBe(first);
+    expect(await readTenant("one", "third")).toBe(first);
+  });
+
+  it("keeps Devin's email-only identity local and honors its previous removal key", async () => {
+    signInDevin();
+    replies.set(DEVIN_STATUS, devinReply({}, { userId: null }));
+    const service = new UsageService(context("linux"), only("devin"));
+    const [row] = (await service.report()).providers;
+    expect(row?.key).toMatch(/^devin@[0-9a-f]{12}$/);
+    expect(service.legacyAliases().get(row!.key)).toBe("devin:me@example.com");
   });
 
   it.each(['"http://seat.example.com"', '"garbage"', '""', '"https://"', '"https:///tenant"', "123"])("never sends the Devin key with an unusable configured endpoint: %s", async (endpoint) => {
@@ -1707,7 +1732,7 @@ describe("providers", () => {
     signInDevin();
     replies.set(DEVIN_STATUS, devinReply({ planInfo: { planName: "Pro" } }));
     const [usage] = (await new UsageService(context("linux"), only("devin")).report()).providers;
-    expect(usage).toMatchObject({ id: "devin", key: "devin:user-1", account: "me@example.com", plan: "Pro", windows: [], problem: null });
+    expect(usage).toMatchObject({ id: "devin", key: devinPublicKey, account: "me@example.com", plan: "Pro", windows: [], problem: null });
   });
 
   it("lists no Devin account without a key, whatever else the credentials file says", async () => {
