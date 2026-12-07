@@ -529,14 +529,15 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
     for (const image of [...images].sort((a, b) => a.z - b.z)) {
       const source = picture(image);
       if (!source || image.width === 0 || image.height === 0) continue;
+      // the engine places pictures in the device pixels its cell was given (terminal.ts pixelCell), the grid is in CSS pixels
       const scale = window.devicePixelRatio || 1;
       const canvas = document.createElement("canvas");
       canvas.className = "ghostty-image";
-      canvas.width = Math.max(1, Math.round(image.width * scale));
-      canvas.height = Math.max(1, Math.round(image.height * scale));
+      canvas.width = Math.max(1, Math.round(image.width));
+      canvas.height = Math.max(1, Math.round(image.height));
       Object.assign(canvas.style, {
-        left: `${image.col * cellW + image.offsetX}px`, top: `${image.row * cellH + image.offsetY}px`,
-        width: `${image.width}px`, height: `${image.height}px`,
+        left: `${image.col * cellW + image.offsetX / scale}px`, top: `${image.row * cellH + image.offsetY / scale}px`,
+        width: `${image.width / scale}px`, height: `${image.height / scale}px`,
       });
       const { x, y, width, height } = image.source;
       canvas.getContext("2d")?.drawImage(source, x, y, width || source.width, height || source.height, 0, 0, canvas.width, canvas.height);
