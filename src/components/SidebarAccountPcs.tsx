@@ -94,7 +94,6 @@ function JoinedAccountPcs({ account, reads, machines, onAdded, onListed, onRows,
   const declineKey = (serverId: string): string => `${account}:${asking}:${serverId}`;
   useEffect(() => {
     let live = true;
-    setDenials(undefined);
     const read = async () => {
       const old: Record<string, string> = {}, prefix = "ovis:declined-pc:";
       for (let i = 0; i < window.localStorage.length; i++) {

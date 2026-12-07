@@ -1,4 +1,4 @@
-import { readSeenPcs } from "../account/seenPcs.ts";
+import { readSeenPcs, SEEN_PCS_MAX } from "../account/seenPcs.ts";
 import type { AccountStore } from "../account/store.ts";
 import { keepPairingSubject } from "./pairingHandoff.ts";
 import { setShellRoute } from "./shellRoute.ts";
@@ -67,16 +67,20 @@ export async function importAdmissions(store: AccountStore, onlyAccount?: string
   }
   const old = accounts.flatMap((account) => {
     const peers = Object.entries(readSeenPcs(account).pcs).filter(([, row]) => row.since !== undefined).map(([endpoint]) => endpoint);
-    return peers.length ? [{ account, peers }] : [];
+    return peers.length ? [{ account, peers: new Set(peers.slice(-SEEN_PCS_MAX)) }] : [];
   });
   if (!old.length) return;
-  await store.update("admitted_pcs", (current) => {
+  const merge = (current: Readonly<Record<string, readonly string[]>> | undefined) => {
     let merged = current;
     for (const { account, peers } of old) {
       const kept = current && Object.hasOwn(current, account) ? current[account] ?? [] : [];
-      const added = peers.filter((peer) => !kept.includes(peer));
-      if (added.length) merged = { ...merged, [account]: [...kept, ...added] };
+      if (kept.length <= SEEN_PCS_MAX && [...peers].every((peer) => kept.includes(peer))) continue;
+      // Keep this import together: evicting one of its peers would re-import it on every refusal.
+      merged = { ...merged, [account]: [...kept.filter((peer) => !peers.has(peer)), ...peers].slice(-SEEN_PCS_MAX) };
     }
     return merged;
-  });
+  };
+  const current = await store.get("admitted_pcs");
+  // Start no write transaction on a repeat; merge again inside the write so a concurrent admission survives.
+  if (merge(current) !== current) await store.update("admitted_pcs", merge);
 }

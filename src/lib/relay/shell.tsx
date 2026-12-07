@@ -9,7 +9,7 @@ import { RelayShell } from "../../components/RelayShell.tsx";
 import { accountDevice, withAccountDevice } from "../account/accountDevice.ts";
 import { nextOpenStep, openRefusalOf } from "../account/openPc.ts";
 import { directoryProbeTargets, isNewAccountPc, matchesDirectoryTarget, newPcs, type MyPc } from "../account/myPcs.ts";
-import { noteSession } from "../account/seenPcs.ts";
+import { noteSession, SEEN_PCS_MAX } from "../account/seenPcs.ts";
 import { importPublicKey } from "../../../shared/relay-e2ee.ts";
 import { sameSignIn, SignedOutError } from "../account/service.ts";
 import { indexedAccountStore, type AccountProvider, type AccountSession, type PendingPairing } from "../account/store.ts";
@@ -873,7 +873,7 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
       const made = !attempt.paired || attempt.fresh === true;
       // a code that carries the account's mark (`admission: 1`): one without it pairs with the PC alone
       const scanned = attempt.code && attempt.offer.admission === 1 && attempt.codeTyped !== true && attempt.accountEnrollment === true && !attempt.accountless;
-      await decisions.update("admitted_pcs", (all) => ({ ...all, [signedIn]: [...(all?.[signedIn] ?? []).filter((key) => key !== endpoint), endpoint].slice(-256) }));
+      await decisions.update("admitted_pcs", (all) => ({ ...all, [signedIn]: [...(all?.[signedIn] ?? []).filter((key) => key !== endpoint), endpoint].slice(-SEEN_PCS_MAX) }));
       await noteSession(signedIn, endpoint, !made ? "none" : scanned ? "added" : "paired");
     } catch (error) {
       console.warn("Ovis: this session was not written to the device's record of its PCs", error instanceof Error ? error.name : error);

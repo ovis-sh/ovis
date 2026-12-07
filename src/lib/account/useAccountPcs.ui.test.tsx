@@ -503,8 +503,9 @@ it("starts no sidebar PC link until a press, which starts and completes exactly 
 it("keeps manual Add but never auto-links another PC with unreadable denials", async () => {
   const rows = [OTHER_ID, "c".repeat(32)].map((server_id) => ({ server_id, server_public_key: "key", relay: "wss://relay-ap.ovis.sh", name: server_id }));
   const db = memoryAccountStore();
-  const reading = Promise.withResolvers<never>();
-  const source: AccountPcsSource = { store: { ...db, get: () => reading.promise }, account: async () => "acct", list: async () => ({ account: "acct", pcs: rows }), admit: async () => {} };
+  const reading = Promise.withResolvers<never>(), refresh = Promise.withResolvers<never>();
+  let reads = 0;
+  const source: AccountPcsSource = { store: { ...db, get: () => (++reads === 1 ? reading : refresh).promise }, account: async () => "acct", list: async () => ({ account: "acct", pcs: rows }), admit: async () => {} };
   autoLink = true; nextState = "ready";
   const starts: string[] = [];
   customStart = async ({ server_id }) => { starts.push(server_id); throw new Api.ApiError("/start", 403, "denied", "account_pc_declined"); };
@@ -515,6 +516,14 @@ it("keeps manual Add but never auto-links another PC with unreadable denials", a
     expect(page.container.querySelectorAll("[data-pc-state=ready]").length).toBe(2);
     expect(page.container.querySelector("[data-pc-state=ready] button")).toBeNull();
     await act(async () => { reading.reject(new Error("unreadable")); });
+    expect(page.container.querySelectorAll("[data-pc-state=ready] button").length).toBe(2);
+    await act(async () => {
+      page.window.dispatchEvent(new page.window.Event("blur"));
+      page.window.dispatchEvent(new page.window.Event("focus"));
+    });
+    expect(reads).toBe(2);
+    expect(page.container.querySelectorAll("[data-pc-state=ready] button").length).toBe(2);
+    await act(async () => { refresh.reject(new Error("still unreadable")); });
     expect(starts).toEqual([]);
     const manual = page.container.querySelectorAll<HTMLButtonElement>("[data-pc-state=ready] button");
     expect(manual.length).toBe(2);
