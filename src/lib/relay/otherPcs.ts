@@ -35,7 +35,6 @@ export const RETRY_MS = [2_000, 6_000] as const;
  */
 export const NO_ROSTER_MS = 10_000;
 
-
 /** A session that opened but brought no roster within NO_ROSTER_MS: the PC answered and did not finish connecting. */
 class NoRosterError extends Error {
   constructor() { super("no roster within the deadline"); this.name = "NoRosterError"; }

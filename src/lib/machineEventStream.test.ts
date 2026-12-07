@@ -51,3 +51,31 @@ it("stays on the roster reads a PC named across its socket's reconnects: no new 
   stop();
   expect(stops).toBe(1);
 });
+
+it("subscribes again after a reconnect when the PC named the stream, or nothing (a PC from before the roster read was named)", () => {
+  for (const ended of [{ type: "machine-events-ended", use: "sse" }, { type: "machine-events-ended" }] as ServerMessage[]) {
+    const listeners = new Set<(message: ServerMessage) => void>();
+    const disconnects = new Set<() => void>();
+    let available: boolean | null = true;
+    const subscriptions: boolean[] = [];
+    let stops = 0;
+    const noop = (): void => {};
+    const socket: MachineEventSocket = {
+      get machineEventsAvailable() { return available; }, outputStopped: false, connect: noop,
+      setMachineEvents: (enabled) => { subscriptions.push(enabled); },
+      on: (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+      onDisconnect: (listener) => { disconnects.add(listener); return () => { disconnects.delete(listener); }; },
+    };
+    const tell = (message: ServerMessage): void => { for (const listener of [...listeners]) listener(message); };
+    const stop = keepMachineEvents(socket, { opened: noop, lost: noop, closed: noop, message: noop, previous: () => undefined, unreadable: noop },
+      () => () => { stops += 1; });
+    tell(ended);
+    available = null;
+    for (const disconnect of [...disconnects]) disconnect();
+    available = true;
+    tell({ type: "features", features: ["machine-events"] } as unknown as ServerMessage);
+    // the socket carries the events again, in place of the fallback the end had opened
+    expect({ subscriptions, stops }).toEqual({ subscriptions: [true, true], stops: 1 });
+    stop();
+  }
+});

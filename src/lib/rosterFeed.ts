@@ -92,4 +92,3 @@ export function keepStreamOrReads(source: RosterSource, handlers: EventStreamHan
   }, (url) => source.openEventSource(url));
   return () => { stopped = true; endPoll(); stopStream(); stopShown?.(); };
 }
-
