@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { FakeAccountService, WEB_REDIRECT } from "../../../shared/account-service-fake.ts";
 import type { HoldState } from "../../../shared/account-devices-api.ts";
 import { accountDeviceId } from "../../../shared/account-records.ts";
-import { generateKeyPair } from "../../../shared/relay-e2ee.ts";
+import { exportPublicKey, generateKeyPair } from "../../../shared/relay-e2ee.ts";
 import { ACCOUNT_OPENS_ALL_FEATURE, encodeFrame, FrameType, MuxProtocolError, RELAY_PROTOCOL } from "../../../shared/relay-mux.ts";
 import { deriveServerId } from "../../../shared/relay-server-proof.ts";
 import { RelayShell, type RelayShellProps } from "../../components/RelayShell.tsx";
@@ -34,8 +34,10 @@ let browser: ReturnType<typeof createShellTestPage>;
 beforeEach(() => { browser = createShellTestPage(); browser.setVisibility("hidden"); });
 afterEach(() => { jest.useRealTimers(); setTransport(nativeTransport); browser.dispose(); });
 
-async function accountPc({ release = true, loseRegistrationReply = false, newUntil = null, seen = true, label, phoneSheet = false, admits = false, open }: {
+async function accountPc({ release = true, loseRegistrationReply = false, newUntil = null, seen = true, label, phoneSheet = false, admits = false, saved, open }: {
   release?: boolean; loseRegistrationReply?: boolean; seen?: boolean;
+  /** a pairing with the PC saved on this device: one that finished (its device id), or one that never did */
+  saved?: "finished" | "unfinished";
   /** the account service takes this device's join of the PC (POST /v1/admissions), so the join asks for the account */
   admits?: boolean;
   newUntil?: string | null; label?: string;
@@ -50,6 +52,14 @@ async function accountPc({ release = true, loseRegistrationReply = false, newUnt
   const identity = generateKeyPair();
   const serverId = deriveServerId(identity.publicKey);
   const entry = { server_id: serverId, label: "Desk", public_key: Buffer.from(identity.publicKey).toString("hex"), relay: RELAY, added_at: new Date().toISOString(), last_seen_at: seen ? new Date().toISOString() : null, new_until: newUntil };
+  const pairing = saved === undefined ? undefined : {
+    server_id: serverId, server_public_key: exportPublicKey(identity.publicKey), relay: RELAY, name: "Desk", label: "Phone", public_spki: "fixture",
+    device_id: saved === "finished" ? "paired-row" : null,
+    private_key: (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"])).privateKey,
+  };
+  const pcStore: ShellDeviceStore = pairing === undefined ? store : {
+    ...store, get: async (id) => (id === serverId ? pairing : undefined), list: async () => [pairing],
+  };
   const accountStore = memoryAccountStore();
   const service = new FakeAccountService();
   service.signInAs("github", "acct_1");
@@ -96,7 +106,7 @@ async function accountPc({ release = true, loseRegistrationReply = false, newUnt
     listen(type, listener, options);
   }) as typeof window.addEventListener;
   const mountAt = (entryUrl: string) => { loads++; return mountRelayShell({
-    container: Object.create(null), entryUrl, shellVersion: "1.0.0", store, accountStore, ...(label === undefined ? {} : { label }),
+    container: Object.create(null), entryUrl, shellVersion: "1.0.0", store: pcStore, accountStore, ...(label === undefined ? {} : { label }),
     // these read the account's rows on the front page: a launch that leaves it for the PC (shell.test.tsx) does not run
     ...(new URL(entryUrl).pathname === "/" ? { navigatedSinceEntry: () => true } : {}),
     accountService: SERVICE, accountFetch: async (input, init) => {
@@ -591,6 +601,70 @@ it("a just-added PC that does not take the account's way in falls back to the ne
   expect(run.navigations).toEqual([expect.stringContaining(`/s/${run.serverId}/#offer=`)]);
   expect(JSON.parse(browser.sessionStore.get("ovis-add-pc-sheet") ?? "null")).toMatchObject({ mode: "new", server_id: run.serverId, alone: true });
   expect(browser.sessionStore.get("ovis-typed-join")).toBe(run.serverId);
+});
+
+/**
+ * A PC's own page with a pairing saved here: each way it tried, in order (`account key`, or the saved pairing's own row),
+ * once the page opened the app, put up a join or said why it failed (`failed`). `refuse` turns a way down by the error a PC would answer with.
+ */
+async function waysTried(saved: "finished" | "unfinished", { refuse, newUntil = null }: { refuse?: (accountKey: boolean) => Error | null; newUntil?: string | null } = {}) {
+  const ways: (string | null | undefined)[] = [];
+  const run = await accountPc({ saved, newUntil, open: async (offer, options) => {
+    const accountKey = options?.accountOpensAll === true;
+    ways.push(accountKey ? "account key" : (await options?.store?.get(offer.server_id))?.device_id);
+    const refusal = refuse?.(accountKey) ?? null;
+    if (refusal !== null) throw refusal;
+    return new Admitted(offer);
+  } });
+  await run.openPage();
+  await run.settled(() => run.apps() > 0 || run.navigations.length > 0 || run.current().state.kind === "failed");
+  return { ways, apps: run.apps(), navigations: run.navigations, failed: run.current().state.kind === "failed" };
+}
+
+// change 8: the account key first for a PC of the account; a pairing here that never finished no longer holds it back
+it("change 8: a pairing here that never finished no longer keeps the account key from opening the PC on its page", async () => {
+  expect(await waysTried("unfinished")).toEqual({ ways: ["account key"], apps: 1, navigations: [], failed: false });
+});
+
+it("change 8: an old PC that does not take the account's way goes on with the pairing here that never finished, one try each", async () => {
+  expect(await waysTried("unfinished", { refuse: (accountKey) => (accountKey ? new AccountOpenUnsupportedError() : null) }))
+    .toEqual({ ways: ["account key", null], apps: 1, navigations: [], failed: false });
+});
+
+it.each([
+  ["does not list this device's account key", "auth_failed"],
+  ["says the account key was taken back", "auth_revoked"],
+] as const)("change 8: a PC that %s goes on with the pairing here that never finished, with no wait, removal or join", async (_case, code) => {
+  expect(await waysTried("unfinished", { refuse: (accountKey) => (accountKey ? new MuxProtocolError(code, "") : null) }))
+    .toEqual({ ways: ["account key", null], apps: 1, navigations: [], failed: false });
+});
+
+it("change 8: a PC inside its 24 hours in the account goes on with the pairing here that never finished, never the account key", async () => {
+  expect(await waysTried("unfinished", { newUntil: inADay() })).toEqual({ ways: [null], apps: 1, navigations: [], failed: false });
+});
+
+// #16, C3 pin 1: a PC's own page opens by a finished pairing at once; it never waits on the account to pick a way
+it("change 8: a PC's own page opens by its finished pairing here at once, without the account's read", async () => {
+  expect(await waysTried("finished")).toEqual({ ways: ["paired-row"], apps: 1, navigations: [], failed: false });
+});
+
+it.each([
+  ["no longer knows (an old saved pairing)", "auth_failed"],
+  ["took back", "auth_revoked"],
+  ["holds", "held"],
+] as const)("change 8: a finished pairing here that its PC %s tries the account key once before the page says why", async (_case, code) => {
+  expect(await waysTried("finished", { refuse: (accountKey) => (accountKey ? null : new MuxProtocolError(code, "")) }))
+    .toEqual({ ways: ["paired-row", "account key"], apps: 1, navigations: [], failed: false });
+});
+
+it("change 8: a finished pairing turned down whose PC turns the account key down too shows the pairing's own refusal, after one try of each", async () => {
+  expect(await waysTried("finished", { refuse: (accountKey) => (accountKey ? new AccountOpenUnsupportedError() : new MuxProtocolError("auth_revoked", "")) }))
+    .toEqual({ ways: ["paired-row", "account key"], apps: 0, navigations: [], failed: true });
+});
+
+it("change 8: a finished pairing turned down by a PC inside its 24 hours in the account never tries the account key", async () => {
+  expect(await waysTried("finished", { newUntil: inADay(), refuse: (accountKey) => (accountKey ? null : new MuxProtocolError("auth_revoked", "")) }))
+    .toEqual({ ways: ["paired-row"], apps: 0, navigations: [], failed: true });
 });
 
 it("P18: an account service without the release only receives the challenge probe and still offers Join", async () => {
