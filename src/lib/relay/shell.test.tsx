@@ -2335,4 +2335,43 @@ describe("the hosted shell's front page", () => {
     expect((await arriveWith({ mode: "add", server_id: pc.server_id })).sheetJoin).toBeNull();
     expect((await arriveWith("{not json")).sheetJoin).toBeNull();
   });
+
+  it("sweeps joined account PCs on the front page even with no local pairings, and redraws account rows immediately after Forget", async () => {
+    browser.sessionStore.set("ovis-front-chosen", "1");
+    const row = accountRow({ label: "Cursor Box", last_seen_at: new Date().toISOString() });
+    const asked: string[] = [];
+    const { accountStore } = await registeredSignIn();
+    await mountRelayShell(mountFor({
+      store: deviceStore([]),
+      accountStore,
+      accountService: SERVICE,
+      accountProviders: ["github"],
+      accountFetch: directoryOf([row]),
+      checkPc: async (device) => { asked.push(device.server_id); return { kind: "answered", route: "relay", relay: device.relay, rttMs: 14 }; },
+    }));
+    await until(() => last().pcStatus?.get(row.server_id)?.kind === "answered", "account PC probed on front page");
+    expect(asked).toEqual([row.server_id]);
+
+    // forgetting a locally paired PC that is still in the account redraws paired: false right away instead of hiding it until refresh
+    const key = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
+    const saved: RelayDevice = { server_id: row.server_id, server_public_key: exportPublicKey(Uint8Array.from(row.public_key.match(/../g)!, (p) => parseInt(p, 16))), name: row.label, relay: row.relay, device_id: "paired", private_key: key.privateKey, public_spki: "fixture", label: "Phone" };
+    const store = deviceStore([saved]);
+    rendered = [];
+    await mountRelayShell(mountFor({
+      store,
+      accountStore,
+      accountService: SERVICE,
+      accountProviders: ["github"],
+      accountFetch: directoryOf([row]),
+      checkPc: async (device) => ({ kind: "answered", route: "relay", relay: device.relay, rttMs: 14 }),
+    }));
+    const isPaired = (want: boolean): boolean => {
+      const s = last().state;
+      return (s.kind === "list" || s.kind === "empty") && s.account?.kind === "signed-in" && s.account.pcs?.some((pc) => pc.server_id === row.server_id && pc.paired === want) === true;
+    };
+    await until(() => last().state.kind === "list" && isPaired(true), "paired account PC drawn");
+    last().onForgetSaved?.(row.server_id);
+    await until(() => last().state.kind === "empty" && isPaired(false), "account row redrawn as unpaired after Forget");
+    expect(isPaired(false)).toBe(true);
+  });
 });

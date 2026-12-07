@@ -7,7 +7,7 @@ import { MuxProtocolError, type PairApprover } from "../../../shared/relay-mux.t
 import { RelayShell } from "../../components/RelayShell.tsx";
 import { accountDevice, withAccountDevice } from "../account/accountDevice.ts";
 import { nextOpenStep, openRefusalOf } from "../account/openPc.ts";
-import { isNewAccountPc, newPcs, type MyPc } from "../account/myPcs.ts";
+import { directoryProbeTargets, isNewAccountPc, newPcs, type MyPc } from "../account/myPcs.ts";
 import { noteSession, readSeenPcs } from "../account/seenPcs.ts";
 import { importPublicKey } from "../../../shared/relay-e2ee.ts";
 import { sameSignIn, SignedOutError } from "../account/service.ts";
@@ -437,7 +437,8 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
       after(now);
     });
   };
-  const sweep = createPcSweep(store, { active: frontUp, redraw: () => { if (shown) show(shown); } }, { ...(mount.checkPc ? { probe: mount.checkPc } : {}), ...(directSocket ? { directSocket: (url: string) => directSocket(url, false) } : {}) });
+  const accountProbeTargets = (): readonly ProbeTarget[] => account.state?.kind === "signed-in" ? directoryProbeTargets(account.directory) : [];
+  const sweep = createPcSweep(store, { active: frontUp, redraw: () => { if (shown) show(shown); } }, { ...(mount.checkPc ? { probe: mount.checkPc } : {}), ...(directSocket ? { directSocket: (url: string) => directSocket(url, false) } : {}), extraTargets: accountProbeTargets, deferOnVisible: () => account.state?.kind === "signed-in" });
   const toFront = (): void => {
     entries++;
     keepFrontChosen(true);
@@ -558,7 +559,16 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     const view = account.state;
     waitingPc = waitingPc && devices.length === 0 && view?.kind === "signed-in" && (view.pcs ?? []).some((row) => !row.paired);
     show({ ...(devices.length ? { kind: "list", devices } : { kind: "empty", ...(waitingPc ? { waitPc: true as const, ...(waitingPcName === null ? {} : { offPc: waitingPcName }) } : {}) }), account: account.state, ...(noneOnline ? { noneOnline: true as const } : {}) });
-    if (devices.length && !checked) { checked = true; void sweep.check(); }
+    const targets = [...devices, ...accountProbeTargets()];
+    if (targets.length > 0) {
+      if (!checked) {
+        checked = true;
+        if (targets.some((pc) => !sweep.status.has(pc.server_id))) void sweep.check();
+        else sweep.arm();
+      } else if (globalThis.document?.visibilityState !== "hidden") {
+        void sweep.checkIfDue();
+      }
+    }
   };
   /**
    * The first of `order` that its check does not find off, in that order: only a relay that had nobody for a PC (offline,
@@ -1258,11 +1268,11 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     if (serverId !== null && confirmedSignIn()?.server_id === serverId) keepConfirmedSignIn(null);
     void (async () => { if (serverId !== null) { account.cancelEnrollment(serverId); await forgetSavedPc(serverId, store); await settleKept(); } show({ kind: "forgotten", name }); })();
   };
-  // one of this phone's pairings forgotten from the front page's list: as Forget this PC does, then the list again
+  // one of this phone's pairings forgotten from the front page's list: as Forget this PC does, then redraw account rows
   const forgetSaved = (serverId: string): void => {
     if (deviceOnlyPc() === serverId) keepDeviceOnlyPc(null);
     if (confirmedSignIn()?.server_id === serverId) keepConfirmedSignIn(null);
-    void (async () => { account.cancelEnrollment(serverId); await forgetSavedPc(serverId, store); await settleKept(); await showFront(); })();
+    void (async () => { account.cancelEnrollment(serverId); await forgetSavedPc(serverId, store); await settleKept(); await account.redraw(); })();
   };
   const arrived = (): boolean => {
     const confirmedPc = takeConfirmedPc();

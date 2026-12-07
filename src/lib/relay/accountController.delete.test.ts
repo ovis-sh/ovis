@@ -35,7 +35,7 @@ describe("deleting the account from the hosted shell", () => {
   const last = (): RelayShellProps => shellProps(rendered.at(-1)!);
   const accountView = () => { const { state } = last(); return state.kind === "list" || state.kind === "empty" ? state.account ?? null : null; };
 
-  async function signedInShell(clock: () => number = Date.now, provider: "github" | "apple" = "github", onDelete?: (store: ReturnType<typeof memoryAccountStore>, fake: FakeAccountService) => Promise<void>, beforeDelete?: () => Promise<void>) {
+  async function signedInShell(clock: () => number = Date.now, provider: "github" | "apple" = "github", onDelete?: (store: ReturnType<typeof memoryAccountStore>, fake: FakeAccountService) => Promise<void>, beforeDelete?: () => Promise<void>, registerDevices = false) {
     const fake = new FakeAccountService(clock);
     const accountStore = memoryAccountStore();
     await accountStore.set("session", { service: SERVICE, account: ACCOUNT, provider, access_token: fake.issueToken(ACCOUNT), refresh_token: "refresh", expires_at: clock() + 3_600_000 });
@@ -48,9 +48,16 @@ describe("deleting the account from the hosted shell", () => {
       reload: async () => {},
       accountService: SERVICE, accountProviders: ["github", "apple"], accountStore, store: noDevices,
       accountFetch: async (input, init) => {
-        if (beforeDelete !== undefined && new Request(input, init).method === "DELETE") await beforeDelete();
+        const req = new Request(input, init);
+        const path = new URL(req.url).pathname;
+        if (registerDevices && path === "/v1/devices/challenge" && req.method === "POST") return Response.json({ challenge_id: "12".repeat(16), challenge: "register-this-sign-in" });
+        if (registerDevices && path === "/v1/devices" && req.method === "POST") {
+          const { key } = JSON.parse(String(init?.body)) as { key: string };
+          return Response.json({ no: 7, key });
+        }
+        if (beforeDelete !== undefined && req.method === "DELETE") await beforeDelete();
         const answer = await fake.fetch(input, init);
-        if (onDelete !== undefined && new Request(input, init).method === "DELETE") await onDelete(accountStore, fake);
+        if (onDelete !== undefined && req.method === "DELETE") await onDelete(accountStore, fake);
         return answer;
       },
     };
@@ -265,6 +272,22 @@ describe("deleting the account from the hosted shell", () => {
       expect(fake.deleted(ACCOUNT)).toBe(false);
       expect(fake.deleted("acct-other")).toBe(false);
       expect(accountView()).toMatchObject({ error: null, deleteError: "You signed in to another account. Nothing was deleted." });
+    });
+
+    it("registers a sign-in key for the new sign-in after in-place freshSignIn so account PC access stays alive", async () => {
+      let now = Date.now();
+      Object.defineProperty(globalThis, "Capacitor", { configurable: true, value: { isNativePlatform: () => true, getPlatform: () => "ios", PluginHeaders: [{ name: "OvisAuth" }], nativePromise: async () => ({ idToken: "apple-id-token" }) } });
+      const { fake, accountStore } = await signedInShell(() => now, "apple", undefined, undefined, true);
+      const from = (await accountStore.get("session"))!;
+      now += 11 * 60_000;
+      globalThis.fetch = Object.assign(async () => Response.json({ access_token: fake.issueToken(ACCOUNT), refresh_token: "refresh-fresh", expires_in: 3600, account: ACCOUNT, provider: "apple" }), { preconnect: savedFetch.preconnect });
+      const again = await shellAccountActions()?.freshSignIn?.(from, () => {});
+      expect(again?.sign_in_id).toBeDefined();
+      expect(again?.sign_in_id).not.toBe(from.sign_in_id);
+      const key = await accountStore.get("signin_key");
+      expect(key?.account).toBe(ACCOUNT);
+      expect(key?.sign_in_id).toBe(again!.sign_in_id);
+      expect(key?.no).toBe(7);
     });
   });
 

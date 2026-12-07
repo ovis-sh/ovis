@@ -487,3 +487,72 @@ it("lets a check asked for while that PC's check is under way settle with that o
   expect([checked.length, sweep.status.get(id)?.kind]).toEqual([1, "answered"]);
   sweep.stop();
 });
+
+it("sweeps immediately on visibilitychange back to visible once CHECK_GAP_MS has passed, unless deferred", async () => {
+  jest.useFakeTimers();
+  const listeners = new Set<() => void>();
+  const page = {
+    visibilityState: "visible",
+    addEventListener: (name: string, fn: () => void) => { if (name === "visibilitychange") listeners.add(fn); },
+    removeEventListener: (name: string, fn: () => void) => { if (name === "visibilitychange") listeners.delete(fn); },
+  };
+  Object.defineProperty(globalThis, "document", { configurable: true, value: page });
+  try {
+    const { store } = await savedPcs(1);
+    const { pending, checked, arrived, probe } = heldProbe();
+    let defer = false;
+    const sweep = createPcSweep(store, { active: () => true, redraw() {} }, { probe, deferOnVisible: () => defer });
+    const first = sweep.check();
+    await arrived(1);
+    pending[0]!.resolve({ kind: "answered", route: "relay", rttMs: 20 });
+    await first;
+    page.visibilityState = "hidden";
+    jest.advanceTimersByTime(90_000);
+    for (let turn = 0; turn < 50; turn++) await Promise.resolve();
+    expect(checked).toHaveLength(1);
+    defer = true;
+    page.visibilityState = "visible";
+    for (const fn of listeners) fn();
+    for (let turn = 0; turn < 50; turn++) await Promise.resolve();
+    expect(checked).toHaveLength(1);
+    defer = false;
+    for (const fn of listeners) fn();
+    await arrived(2);
+    pending[1]!.resolve({ kind: "offline", reason: "pc" });
+    expect(checked).toHaveLength(2);
+    sweep.stop();
+    expect(listeners.size).toBe(0);
+  } finally { Reflect.deleteProperty(globalThis, "document"); }
+});
+
+it("sweeps verified unpaired account targets, merges Ovis directory relay hints onto saved pairings, and hands back empty sweeps", async () => {
+  jest.useFakeTimers();
+  const { devices, store } = await savedPcs(1);
+  const pair = generateKeyPair();
+  const accountPc: ProbeTarget = { server_id: deriveServerId(pair.publicKey), server_public_key: exportPublicKey(pair.publicKey), relay: "wss://relay-ap.ovis.sh", name: "Account PC" };
+  const forged: ProbeTarget = { server_id: "f".repeat(32), server_public_key: exportPublicKey(generateKeyPair().publicKey), relay: "wss://relay-ap.ovis.sh", name: "Forged" };
+  let extras: ProbeTarget[] = [];
+  const seenTargets: ProbeTarget[] = [];
+  const emptyStore: RelayDeviceStore = { ...store, list: async () => [] };
+  const probe = async (target: ProbeTarget): Promise<Found> => { seenTargets.push(target); return { kind: "answered", route: "relay", relay: target.relay, rttMs: 12 }; };
+
+  const emptySweep = createPcSweep(emptyStore, { active: () => true, redraw() {} }, { probe, extraTargets: () => extras });
+  await emptySweep.check();
+  expect(seenTargets).toEqual([]);
+  extras = [accountPc, forged];
+  await emptySweep.check();
+  expect(seenTargets.map((target) => target.server_id)).toEqual([accountPc.server_id]);
+  emptySweep.stop();
+
+  seenTargets.length = 0;
+  localStorage.removeItem("ovis-pc-check-at");
+  localStorage.removeItem("ovis-pc-check-returned");
+  const savedDirectoryHint: ProbeTarget = { server_id: devices[0]!.server_id, server_public_key: devices[0]!.server_public_key, relay: "wss://relay-ap.ovis.sh", name: "Desk" };
+  const sweep = createPcSweep(store, { active: () => true, redraw() {} }, { probe, extraTargets: () => [savedDirectoryHint, accountPc] });
+  await sweep.check();
+  expect(seenTargets).toHaveLength(2);
+  expect(seenTargets[0]!.server_id).toBe(devices[0]!.server_id);
+  expect(seenTargets[0]!.relays).toEqual(["wss://relay.ovis.sh", "wss://relay-ap.ovis.sh"]);
+  expect(seenTargets[1]!.server_id).toBe(accountPc.server_id);
+  sweep.stop();
+});

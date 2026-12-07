@@ -157,7 +157,9 @@ export function useAccountPcs({ machines, source, enabled = true, expect, refres
     round.asked.add(pc.server_id);
     const ask = nextAsk(pc.server_id);
     checkAccountPcs([pc]).then(({ pcs: [checked] }) => {
-      if (listed.current === round && asks.current.get(pc.server_id) === ask && checked !== undefined) setStates((current) => new Map(current).set(checked.server_id, checked.state));
+      if (listed.current !== round || asks.current.get(pc.server_id) !== ask || checked === undefined) return;
+      if (checked.state === "offline") round.failed.add(pc.server_id);
+      setStates((current) => new Map(current).set(checked.server_id, checked.state));
     }, (error: unknown) => {
       // a newer ask of this PC (a later look) has the say: an older one failing changes nothing
       if (listed.current !== round || asks.current.get(pc.server_id) !== ask) return;

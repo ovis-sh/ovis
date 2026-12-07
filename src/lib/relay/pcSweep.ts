@@ -1,9 +1,11 @@
 /** Probe results never imply account or version state. A sweep a minute while the list is shown, at most CHECK_PCS PCs each. */
+import { hintedRelays } from "../../../shared/relay-regions.ts";
 import { checkPc, sweepOf } from "./pcStatus.ts";
 import type { PcFinding, PcStatus, ProbeTarget } from "./pcStatus.ts";
 import type { RelayDeviceStore } from "./device.ts";
 import type { RelaySocket } from "./channel.ts";
 import { OFFLINE_AFTER_MS } from "../account/myPcs.ts";
+import { keyIdOf } from "./shellState.ts";
 
 const CHECK_PCS = 8;
 const CHECK_AT_ONCE = 2;
@@ -38,11 +40,18 @@ interface Ticket { readonly at: number; readonly before: number; cursor: number 
 
 interface QueuedCheck { readonly device: ProbeTarget; readonly before: PcFinding | undefined; readonly settled: ReturnType<typeof Promise.withResolvers<void>>; readonly ticket?: Ticket }
 
+function rotateTargets<T>(targets: readonly T[], cursor: number, max: number): T[] {
+  if (max <= 0 || targets.length === 0) return [];
+  const start = targets.length > max && Number.isSafeInteger(cursor) && cursor >= 0 ? cursor % targets.length : 0;
+  return [...targets.slice(start), ...targets.slice(0, start)].slice(0, max);
+}
+
 /**
  * `pauseOutOfSight`: a view that is out of sight starts no queued check (the sidebar's list, ShellPcs.tsx) and goes on
  * from its queue on its next check; the front page's list keeps draining its queue while another screen is up, as before.
+ * `extraTargets`: verified account PCs not paired on this device (and directory relay hints for saved Ovis-relay pairings).
  */
-export function createPcSweep(store: RelayDeviceStore, view: { readonly active: () => boolean; readonly redraw: () => void }, options: { readonly probe?: typeof checkPc; readonly directSocket?: (url: string) => RelaySocket; readonly pauseOutOfSight?: boolean } = {}) {
+export function createPcSweep(store: RelayDeviceStore, view: { readonly active: () => boolean; readonly redraw: () => void }, options: { readonly probe?: typeof checkPc; readonly directSocket?: (url: string) => RelaySocket; readonly pauseOutOfSight?: boolean; readonly extraTargets?: () => readonly ProbeTarget[]; readonly deferOnVisible?: () => boolean } = {}) {
   const pcStatus = new Map<string, PcStatus>();
   const probe = options.probe ?? checkPc;
   const directSocket = options.directSocket;
@@ -127,16 +136,16 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
       if (view.active() && globalThis.document?.visibilityState !== "hidden") void checkPcs(); else later(CHECK_GAP_MS);
     }, wait);
   };
-  const checkPcs = async (): Promise<void> => {
+  const checkPcs = async (quiet = false): Promise<void> => {
     if (stopped) return;
     // a sweep that paused while its view was out of sight goes on from its queue, before any wait on it
     drain();
-    if (sweeping) { void sweeping.then(checkPcs); return; }
+    if (sweeping) { void sweeping.then(() => checkPcs(quiet)); return; }
     const stored = stampedAt();
     const wait = CHECK_GAP_MS - (Date.now() - Math.max(lastCheck, stored));
     if (wait > 0) {
       later(wait);
-      redraw();
+      if (!quiet) redraw();
       return;
     }
     // the work starts here, so the page is asked here: a timer or a sweep waited on may come due after it was hidden
@@ -146,20 +155,42 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
     localStorageSet(CHECK_KEY, String(lastCheck));
     if (unused === null) globalThis.addEventListener?.("pagehide", handBack);
     unused = ticket;
+    clearTimeout(deferred);
+    deferred = undefined;
     later(CHECK_GAP_MS);
     sweeping = sweepPcs(ticket).finally(() => { sweeping = undefined; });
     await sweeping;
   };
+  const withDirectoryRelay = (target: ProbeTarget, extra: ProbeTarget | undefined): ProbeTarget => {
+    if (extra === undefined || extra.relay === target.relay) return target;
+    const merged = hintedRelays(target.relay, [...(target.relays ?? []), target.relay, extra.relay]);
+    return merged === undefined ? target : { ...target, relays: merged };
+  };
   const sweepPcs = async (ticket: Ticket): Promise<void> => {
     const devices = await store.list();
     if (stopped || ticket.handedBack) return;
+    const extras = options.extraTargets?.() ?? [];
+    const extraById = new Map(extras.map((target) => [target.server_id, target]));
+    const paired = sweepOf(devices, 0, devices.length).map((device) => withDirectoryRelay(device, extraById.get(device.server_id)));
+    const pairedIds = new Set(devices.map((device) => device.server_id));
+    const seenExtra = new Set<string>();
+    const unpaired = extras.filter((target) => {
+      if (pairedIds.has(target.server_id) || seenExtra.has(target.server_id) || keyIdOf(target.server_public_key) !== target.server_id) return false;
+      seenExtra.add(target.server_id);
+      return true;
+    });
+    const pool: ProbeTarget[] = [...paired, ...unpaired];
     const cursor = cursorNow();
-    const again = sweepOf(devices, 0, devices.length).filter((device) => refused.has(device.server_id)).slice(0, CHECK_PCS);
+    const again = pool.filter((target) => refused.has(target.server_id)).slice(0, CHECK_PCS);
     const turn = CHECK_PCS - again.length;
-    const saved = [...again, ...sweepOf(devices, cursor, turn).filter((device) => !again.includes(device))]
-      .filter((device) => pcStatus.get(device.server_id)?.kind !== "checking");
+    const picked = [...again, ...rotateTargets(pool, cursor, turn).filter((target) => !again.includes(target))]
+      .filter((target) => pcStatus.get(target.server_id)?.kind !== "checking");
+    if (picked.length === 0) {
+      if (unused === ticket) handBack();
+      return;
+    }
     ticket.cursor = cursor + turn;
-    const settled = saved.map((device) => enqueue(device, "back", ticket));
+    const settled = picked.map((target) => enqueue(target, "back", ticket));
     redraw();
     drain();
     await Promise.all(settled);
@@ -178,13 +209,23 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
     }
     const under = running.get(serverId);
     if (under !== undefined) return under;
-    const device = known ?? await store.get(serverId);
+    const extra = options.extraTargets?.().find((target) => target.server_id === serverId);
+    const saved = known ?? await store.get(serverId);
+    const device = saved !== undefined ? withDirectoryRelay(saved, extra)
+      : extra !== undefined && keyIdOf(extra.server_public_key) === extra.server_id ? extra : undefined;
     if (device === undefined || stopped) return;
     const settled = enqueue(device, where);
     redraw();
     drain();
     await settled;
   };
+
+  const visibilityDoc = globalThis.document;
+  const onVisibility = (): void => {
+    if (stopped || globalThis.document?.visibilityState === "hidden" || !view.active() || options.deferOnVisible?.()) return;
+    if (deferred !== undefined || queue.length > 0) void checkPcs(true);
+  };
+  visibilityDoc?.addEventListener?.("visibilitychange", onVisibility);
 
   const letGo = (): void => {
     unused = null;
@@ -218,6 +259,7 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
   const stop = (): void => {
     handBack();
     stopped = true;
+    visibilityDoc?.removeEventListener?.("visibilitychange", onVisibility);
     clearTimeout(deferred);
     deferred = undefined;
     for (const expiry of expiries) clearTimeout(expiry);
@@ -225,5 +267,9 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
     for (const entry of queue.splice(0)) entry.settled.resolve();
   };
 
-  return { status: pcStatus, check: checkPcs, checkOne, stop };
+  const arm = (): void => {
+    if (!stopped) later(CHECK_GAP_MS);
+  };
+
+  return { status: pcStatus, check: () => checkPcs(false), checkIfDue: () => checkPcs(true), arm, checkOne, stop };
 }
