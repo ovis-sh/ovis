@@ -138,12 +138,14 @@ export function useUpdates(enabled: boolean) {
     const storage = deviceStorage();
     try { return storage === null ? [] : reloadedPairs(storage); } catch (error) { console.warn("Ovis: the reloads this device asked for could not be read", error); return []; }
   });
-  const reload = reason === "restart" || pair === null || !reloaded.includes(pair) ? reason : null;
+  // only "updated" is remembered: a part that failed to load is asked again each time, as no revision says it is fixed
+  const remembered = reason === "updated" && pair !== null && reloaded.includes(pair);
+  const reload = remembered ? (chunkFailed ? "incomplete" : null) : reason;
   const reloadApp = useCallback(() => {
     const storage = deviceStorage();
-    try { if (storage !== null && pair !== null) rememberReload(storage, pair); } catch (error) { console.warn("Ovis: the reload was not remembered, so its line may come back", error); }
+    try { if (storage !== null && pair !== null && reload === "updated") rememberReload(storage, pair); } catch (error) { console.warn("Ovis: the reload was not remembered, so its line may come back", error); }
     window.location.reload();
-  }, [pair]);
+  }, [pair, reload]);
   const needsReload = reload !== null;
   return { status, error, busy, needsReload, reload, reloadApp, notes, installed, request, failure, offered: offeredRevision(status) };
 }

@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import type { UpdateStatus } from "../../shared/update.ts";
 import { UpdateNotice } from "../components/UpdateControls.tsx";
 import * as api from "./api.ts";
+import * as lazyChunk from "./lazyChunk.ts";
 import { openPage, type Page } from "./page.fixture.ts";
 import { SettingsProvider } from "./settings.ts";
 import { useUpdates } from "./updates.ts";
@@ -93,5 +94,22 @@ describe("the reload line for a PC that runs another release than this page", ()
     kept = await reloadFromLine(updated);
     await open("http://localhost/", { kept });
     expect(hook.reload).toBeNull();
+  });
+
+  it("keeps asking to reload a part that failed to load, after its reload and under a remembered pair", async () => {
+    const chunk = spyOn(lazyChunk, "lazyChunkFailed").mockReturnValue(true);
+    try {
+      pcRelease = PAGE_BUILD;
+      let kept = await reloadFromLine(await open("http://localhost/"));
+      await open("http://localhost/", { kept });
+      expect(hook.reload).toBe("incomplete");
+
+      chunk.mockReturnValue(false);
+      pcRelease = PC_RELEASE;
+      kept = await reloadFromLine(await open("http://localhost/", { kept }));
+      chunk.mockReturnValue(true);
+      await open("http://localhost/", { kept });
+      expect(hook.reload).toBe("incomplete");
+    } finally { chunk.mockRestore(); }
   });
 });
