@@ -97,13 +97,22 @@ export function useWindowPcTunnels({ enabled, publicKey, store }: WindowSignIn, 
       });
       const openRetries = new Map<string, ReturnType<typeof setTimeout>>();
       // an opened PC's roster deadline: a window PC with no good roster (its herdr away or hung, or none listed) by then
-      // fails as `pc-unresponsive`, is closed on the server, and waits for Check again (pcHub windowCanOffer)
+      // fails as `pc-unresponsive`, is closed on the server, and waits for Check again (pcHub windowCanOffer). Only each
+      // open's first roster is waited for: after it, the window PC's state is the server's connection to the PC (a
+      // laptop waking, the PC restarting Ovis), which the server reconnects on its own (`rostered`)
       const rosterDeadlines = new Map<string, ReturnType<typeof setTimeout>>();
+      const rostered = new Set<string>();
       const rosterCame = (serverId: string): boolean => rosterUsable(listedWindowPc(findings.current.listed, serverId));
+      const forgetRoster = (serverId: string): void => {
+        clearTimeout(rosterDeadlines.get(serverId));
+        rosterDeadlines.delete(serverId);
+        rostered.delete(serverId);
+      };
       const awaitRoster = (): void => {
         for (const [serverId, attempt] of attempts) {
           const waiting = rosterDeadlines.get(serverId);
-          if (attempt.state !== "opened" || rosterCame(serverId)) {
+          if (attempt.state === "opened" && rosterCame(serverId)) rostered.add(serverId);
+          if (attempt.state !== "opened" || rostered.has(serverId)) {
             clearTimeout(waiting);
             rosterDeadlines.delete(serverId);
             continue;
@@ -119,6 +128,12 @@ export function useWindowPcTunnels({ enabled, publicKey, store }: WindowSignIn, 
             });
           }, NO_ROSTER_MS));
         }
+      };
+      const press = (serverId: string): void => {
+        if (attempts.get(serverId)?.state !== "failed") return;
+        attempts.delete(serverId);
+        retried(serverId);
+        offerAnswered.current?.();
       };
       const retried = (serverId: string): void => {
         reasonFor(serverId);
@@ -168,6 +183,7 @@ export function useWindowPcTunnels({ enabled, publicKey, store }: WindowSignIn, 
                 const last = attempts.get(serverId);
                 if (last?.state === "pending") last.abort.abort();
                 attempts.delete(serverId);
+                forgetRoster(serverId);
                 previouslyOffered.delete(serverId);
                 retried(serverId);
                 if ((last?.state !== "refused" || listedWindowIds.has(serverId)) && !closed.has(serverId)) {
@@ -187,6 +203,7 @@ export function useWindowPcTunnels({ enabled, publicKey, store }: WindowSignIn, 
                 const openAbort = new AbortController();
                 const attempt: OpenAttempt = { state: "pending", abort: openAbort };
                 attempts.set(pc.server_id, attempt);
+                forgetRoster(pc.server_id);
                 previouslyOffered.add(pc.server_id);
                 // The roster alone replaces a link: a refusal or failed request leaves the link in place until a retry opens it.
                 void openAccountPc(pc, publicKey, requestSignal(openAbort.signal)).then(
@@ -221,12 +238,7 @@ export function useWindowPcTunnels({ enabled, publicKey, store }: WindowSignIn, 
               }
             };
             rosterSeen.current = awaitRoster;
-            pressed.current = (serverId) => {
-              if (attempts.get(serverId)?.state !== "failed") return;
-              attempts.delete(serverId);
-              retried(serverId);
-              offerAnswered.current?.();
-            };
+            pressed.current = press;
             offerAnswered.current();
             continue;
           }
@@ -248,8 +260,9 @@ export function useWindowPcTunnels({ enabled, publicKey, store }: WindowSignIn, 
       } finally {
         connection.abort();
         for (const timer of rosterDeadlines.values()) clearTimeout(timer);
-        rosterSeen.current = null;
-        pressed.current = null;
+        // a newer stream may be ready already (the effect ran again): only this stream's own callbacks go
+        if (rosterSeen.current === awaitRoster) rosterSeen.current = null;
+        if (pressed.current === press) pressed.current = null;
         if (!lifetime.signal.aborted) setFailureReasons(new Map());
         // a retry the stream's end cut short is checked when the list is read again (a sign-in, the window shown again)
         for (const [serverId, timer] of openRetries) { clearTimeout(timer); checks.due.add(serverId); }

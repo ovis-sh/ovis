@@ -773,7 +773,7 @@ it("aborts an in-flight open and closes on the server when the PC leaves the acc
   });
 });
 
-it("fails an opened PC whose roster brings no good entry in time (its herdr away), closes it, says why on its link, and opens it again on Check again", async () => {
+it("fails an opened PC whose first roster brings no good entry in time (its herdr away), closes it, says why on its link, opens it again on Check again, and leaves a reconnect after a good roster to the server", async () => {
   // the roster deadline's timers, run by the test; every other timer runs as it would
   const deadlines = new Map<number, () => void>();
   let nextTimer = 2e9;
@@ -791,6 +791,7 @@ it("fails an opened PC whose roster brings no good entry in time (its herdr away
   const opens = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
   let openCount = 0;
   const closed = Promise.withResolvers<unknown>();
+  let closes = 0;
   const window = { id: `account-${office.server_id}`, relay: { server_id: office.server_id, relay: office.relay } };
   await withDesktopLink((path, init) => {
     if (path === `${relayApi}/signs`) return signs((send) => send({ ready: true }));
@@ -799,6 +800,7 @@ it("fails an opened PC whose roster brings no good entry in time (its herdr away
       return Response.json({ machine: { id: window.id } });
     }
     if (path === `${relayApi}/close` && init?.method === "POST") {
+      closes++;
       closed.resolve(JSON.parse(String(init.body)));
       return Response.json({ ok: true });
     }
@@ -809,19 +811,22 @@ it("fails an opened PC whose roster brings no good entry in time (its herdr away
     // the server lists the PC, but its herdr is away: its own entry carries the error, never a good roster
     await setRoster([{ ...window, state: "reconnecting" }, { id: "local", state: "connected" }]);
     await bounded(armed[0]!.promise, 5_000);
-    // a good roster in time keeps it: the deadline is called off, and a later error starts a new one
-    await setRoster([{ ...window, state: "connected" }, { id: "local", state: "connected" }]);
-    expect(deadlines.size).toBe(0);
-    await setRoster([{ ...window, state: "error" }, { id: "local", state: "connected" }]);
-    await bounded(armed[1]!.promise, 5_000);
     await deadlineComes();
     expect(await bounded(closed.promise, 5_000)).toEqual({ server_id: office.server_id });
     expect(link()).toBe("failed");
     expect(openCount).toBe(1);
-    // Check again offers it once more
+    // Check again offers it once more; this time its first roster is good, which ends the wait for it
+    await setRoster([{ id: "local", state: "connected" }]);
     await act(async () => { recheck(); });
     await bounded(opens[1]!.promise, 5_000);
     expect(openCount).toBe(2);
+    await bounded(armed[1]!.promise, 5_000);
+    await setRoster([{ ...window, state: "connected" }, { id: "local", state: "connected" }]);
+    expect({ deadlines: deadlines.size, link: link() }).toEqual({ deadlines: 0, link: "on" });
+    // past it, the window PC's state is the server's connection to the PC (a laptop waking): the server reconnects it
+    await setRoster([{ ...window, state: "reconnecting" }, { id: "local", state: "connected" }]);
+    await deadlineComes();
+    expect({ deadlines: deadlines.size, armed: armedCount, closes }).toEqual({ deadlines: 0, armed: 2, closes: 1 });
   }, [], () => Promise.resolve(answered)).finally(() => { timers.mockRestore(); clears.mockRestore(); });
 });
 
