@@ -392,6 +392,19 @@ it("keeps a PC its check found off in the fold after the account hears from it a
   }, [], () => { const found = Promise.resolve({ kind: "offline", reason: "pc", at: 0 } as const); void found.then(() => ended.resolve()); return found; }, [{ ...office, off: true }]);
 });
 
+it("keeps a PC's check result and asks no new check when the account changes only its off word, on the same route", async () => {
+  const ended = Promise.withResolvers<void>();
+  await withDesktopLink(() => new Response(null, { status: 404 }), async ({ page, checks, setDirectory }) => {
+    await bounded(ended.promise);
+    await act(async () => {});
+    const row = () => page.one(`a[href="/s/${office.server_id}/"]`).closest("li");
+    expect(row()?.getAttribute("data-pc-state")).toBe("off");
+    // the account's word alone changes (a seed): the check's finding stays, and its route is not checked again
+    await setDirectory([office], ACCOUNT_PCS_CHANGED_EVENT);
+    expect({ state: row()?.getAttribute("data-pc-state"), checks: checks() }).toEqual({ state: "off", checks: 1 });
+  }, [], () => { const found = Promise.resolve({ kind: "offline", reason: "pc", at: 0 } as const); void found.then(() => ended.resolve()); return found; }, [{ ...office, off: true }]);
+});
+
 it.each(["relay", "refused"] as const)("folds a PC whose check ended with %s once the account calls it off", async (reason) => {
   const ended = Promise.withResolvers<void>();
   await withDesktopLink(() => new Response(null, { status: 404 }), async ({ page, setDirectory }) => {

@@ -115,14 +115,25 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
   /** the newest enqueued entry per server_id so a superseded stale probe never overwrites or clears a replacement */
   const latest = new Map<string, QueuedCheck>();
   /**
-   * Asks so far (a check asked for, or a store read begun for one), and the ask each PC's newest queued check came from:
+   * Asks so far (a check asked for, or a store read begun for one), and each PC's newest ask with the check it queued:
    * a store read answers only for PCs no later ask queued a check of while it read (a Check again on the PC's new route
-   * meanwhile). Its own checks count as its ask, not as the moment they were queued, so a read begun earlier that lands
-   * first never makes a later ask's read look stale.
+   * meanwhile), and a caller it gives way to follows that check (and what replaces it) instead. A check counts as the
+   * ask it came from, not as the moment it was queued: a store read's own as the read's, a follow-up of an older check
+   * (a relay hint, a directory replacement, both on the pairing that check read) as that check's. So neither a read
+   * begun earlier that lands first nor a follow-up of one makes a later ask's read look stale.
    */
   let asks = 0;
-  const askOf = new Map<string, number>();
-  const askedSince = (serverId: string, ask: number): boolean => (askOf.get(serverId) ?? 0) > ask;
+  const askOf = new Map<string, { readonly ask: number; readonly entry: QueuedCheck }>();
+  const askedSince = (serverId: string, ask: number): boolean => (askOf.get(serverId)?.ask ?? 0) > ask;
+  const queuedFor = (entry: QueuedCheck, ask: number): QueuedCheck => {
+    askOf.set(entry.device.server_id, { ask, entry });
+    return entry;
+  };
+  /** A follow-up of the PC's newest check: queued as that check's ask. */
+  const followUp = (serverId: string, queue: () => QueuedCheck): QueuedCheck => {
+    const ask = askOf.get(serverId)?.ask ?? 0;
+    return queuedFor(queue(), ask);
+  };
   /** entries whose finalSettled has been chained to a same-owner replacement probe */
   const chainedFinal = new WeakSet<QueuedCheck>();
   /** all entries whose finalSettled has not yet resolved (ensures stop() always releases chained waiters) */
@@ -249,7 +260,7 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
       ...(extra ? { extra } : {}),
       ...(savedReplacementsLeft !== undefined ? { savedReplacementsLeft } : {}),
     };
-    askOf.set(device.server_id, ++asks);
+    askOf.set(device.server_id, { ask: ++asks, entry });
     pendingEntries.add(entry);
     void entry.finalSettled.promise.then(() => { pendingEntries.delete(entry); });
     if (prevLatest !== undefined) chainFinal(prevLatest, entry);
@@ -307,7 +318,8 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
               return current !== undefined && sameDirectoryTarget(current, replacement);
             },
           };
-        const nextEntry = enqueue(replacement, entry.extra.checkTargets ? "back" : "front", undefined, nextExtra, true);
+        const where = entry.extra.checkTargets ? "back" : "front";
+        const nextEntry = followUp(serverId, () => enqueue(replacement, where, undefined, nextExtra, true));
         redraw();
         drain();
         // Always chain finalSettled so checkOne callers (including those sharing a background probe) wait for the
@@ -336,7 +348,7 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
   const replaceSavedProbe = (entry: QueuedCheck, updated: ProbeTarget): boolean => {
     const left = entry.savedReplacementsLeft ?? MAX_DIR_REPLACEMENTS;
     if (stopped || left <= 0 || latest.get(entry.device.server_id) !== entry) return false;
-    const nextEntry = enqueue(updated, entry.ticket ? "back" : "front", undefined, undefined, true, entry.baseDevice, left - 1);
+    const nextEntry = followUp(entry.device.server_id, () => enqueue(updated, entry.ticket ? "back" : "front", undefined, undefined, true, entry.baseDevice, left - 1));
     redraw();
     drain();
     chainFinal(entry, nextEntry);
@@ -500,9 +512,7 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
     const settled = picked.map((item) => {
       const active = running.get(item.target.server_id);
       const replaced = active !== undefined && targetRouteKey(active.device) !== targetRouteKey(item.target);
-      const entry = enqueue(item.target, "back", ticket, item.isExtra ? { owner, checkTargets: true } : undefined, replaced, item.baseDevice);
-      askOf.set(item.target.server_id, ask);
-      return entry.settled.promise;
+      return queuedFor(enqueue(item.target, "back", ticket, item.isExtra ? { owner, checkTargets: true } : undefined, replaced, item.baseDevice), ask).settled.promise;
     });
     redraw();
     drain();
@@ -603,7 +613,8 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
       // a later ask queued a check of this PC while the pairing was read: that check is the one to wait for, for this
       // caller and for one whose queued check this replaced (a launch's), not this read's
       if (askedSince(serverId, ask)) {
-        const newer = latest.get(serverId);
+        // that check, though a later Check again took it off the queue meanwhile: it hands its waiters on to its replacement
+        const newer = askOf.get(serverId)?.entry;
         if (supersededQueued !== undefined && newer !== undefined) chainFinal(supersededQueued, newer);
         releaseSuperseded();
         return newer?.finalSettled.promise;
@@ -628,7 +639,7 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
     }
     const superseded = under !== undefined && targetRouteKey(under.device) !== targetRouteKey(device);
     const entry = enqueue(device, where, undefined, entryExtra, superseded, baseDevice);
-    if (ask !== undefined) askOf.set(serverId, ask);
+    if (ask !== undefined) queuedFor(entry, ask);
     if (supersededQueued !== undefined) {
       chainFinal(supersededQueued, entry);
       if (!chainedFinal.has(supersededQueued)) supersededQueued.finalSettled.resolve();
