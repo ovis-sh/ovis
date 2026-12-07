@@ -1310,8 +1310,8 @@ A beta build of the desktop app has a switch for it: **Settings → About → Ge
 Linux; there are no beta builds of the Windows app). A release build does not show it: to get the
 betas there, install a beta build of the app from the
 [desktop-beta](https://github.com/ovis-sh/ovis/releases/tag/desktop-beta) release, which then
-follows the betas by itself: on its first start it writes `beta` to the `update-channel` file below,
-so the releases it updates to keep following the betas too. The switch writes `beta` or `stable` to the app's own state dir
+follows the betas by itself: when it starts and the `update-channel` file below names no channel, it
+writes `beta` there, so the releases it updates to keep following the betas too. The switch writes `beta` or `stable` to the app's own state dir
 (`server/update-channel` in the app's data folder) and checks at once. On beta the app updates from
 the beta builds of the app, or from a release that is newer than the last beta (a release day, before
 the next beta is made). Turning it off downgrades nothing: the app keeps the beta it runs, with the
