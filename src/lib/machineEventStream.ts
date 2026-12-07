@@ -1,23 +1,26 @@
 import type { Machine, MachineEvent } from "../../shared/machines.ts";
-import type { MachineEventsFallback, ServerMessage } from "../../shared/protocol.ts";
+import type { MachineEventsFallback } from "../../shared/protocol.ts";
 import { CompactAgentsError, expandMachine, expandMachineEvent, type WireMachineEvent } from "../../shared/compact-agents.ts";
 import type { HerdrSocket } from "./ws.ts";
-import { machineWithPaneStatus } from "./snapshot.ts";
 import type { EventStreamHandlers } from "./eventStream.ts";
+import { RosterLedger, type RosterAnswer } from "./rosterLedger.ts";
+
+/** The fallback's handlers: a roster it read itself comes with the ticket `ledger` gave that read when it began. */
+export type RosterReadHandlers = Omit<EventStreamHandlers, "message"> & {
+  message(event: MessageEvent<string>, ticket?: number): void;
+  readonly ledger?: RosterLedger;
+};
 
 export type MachineEventHandlers = Omit<EventStreamHandlers, "message"> & {
-  message(event: MachineEvent, kept: ReadonlySet<string>): void;
+  /** a roster (`machines`) comes with `answer`, what it changes of the rows shown: a roster older than them never comes */
+  message(event: MachineEvent, kept: ReadonlySet<string>, answer?: RosterAnswer): void;
   previous(machineId: string): Machine | undefined;
   unreadable(machineIds: readonly string[]): void;
   /** the roster read (GET /api/machines?compact_agents=1): with it, a PC that offers notice tells only the roster's revision */
   read?(): Promise<unknown>;
+  /** the order of this feed's rosters, shared with the reads its owner makes itself (rosterLedger.ts) */
+  readonly ledger?: RosterLedger;
 };
-/** A pane status a PC told while its roster read was out. */
-type Heard = { machineId: string; message: Extract<ServerMessage, { type: "pane-status" }> };
-
-/** A PC's row from a roster read, with the pane statuses told while that read was out applied on top, in order. */
-const withHeard = (machine: Machine, heard: readonly Heard[]): Machine =>
-  heard.reduce((shown, told) => told.machineId === shown.id ? machineWithPaneStatus(shown, told.message) : shown, machine);
 
 export type MachineEventSocket = Pick<HerdrSocket, "on" | "onDisconnect" | "connect" | "machineEventsAvailable" | "machineEventsNotify" | "outputStopped" | "setMachineEvents">;
 
@@ -31,8 +34,9 @@ export const ROSTER_POLL_MS = 5_000;
  * back is no reason to subscribe again, which would only push the roster that overflowed it once more.
  */
 export function keepMachineEvents(socket: MachineEventSocket, handlers: MachineEventHandlers,
-  fallback: (handlers: EventStreamHandlers, use: MachineEventsFallback | undefined) => () => void,
+  fallback: (handlers: RosterReadHandlers, use: MachineEventsFallback | undefined) => () => void,
   wait: (run: () => void, ms: number) => () => void = (run, ms) => { const timer = setTimeout(run, ms); return () => clearTimeout(timer); }): () => void {
+  const ledger = handlers.ledger ?? new RosterLedger();
   let subscribed = false;
   let stopped = false;
   let endedByServer = false;
@@ -47,13 +51,11 @@ export function keepMachineEvents(socket: MachineEventSocket, handlers: MachineE
   let round = 0;
   let reading = false;
   let readAgain = false;
-  // the pane statuses told while a read is out: its roster may be older than them, so they go on top of it. A roster
-  // newer than one of them shows it a frame long, until the newer status's own frame (same socket, in order) comes
-  let heard: Heard[] = [];
   // a failed read is tried again: an idle PC may send no further notice, and a row has no other read
   let stopRetry: (() => void) | undefined;
   const cancelRetry = (): void => { stopRetry?.(); stopRetry = undefined; };
-  const deliver = (event: WireMachineEvent, after: readonly Heard[] = []) => {
+  // a roster without a ticket was pushed: it is the newest
+  const deliver = (event: WireMachineEvent, ticket?: number) => {
     const kept = new Set<string>();
     const read = <T>(machineId: string, expand: () => T, previous: () => T): T => {
       try { return expand(); } catch (error) {
@@ -62,22 +64,30 @@ export function keepMachineEvents(socket: MachineEventSocket, handlers: MachineE
         return previous();
       }
     };
-    const payload = event.type === "machines"
-      ? { ...event, machines: event.machines.map((machine) => withHeard(read(machine.id, () => expandMachine(machine), () => ({ ...machine, snapshot: handlers.previous(machine.id)?.snapshot ?? null })), after)) }
-      : read(event.type === "machine-message" ? event.machine_id : "", (): MachineEvent | null => expandMachineEvent(event), () => null);
-    if (payload) handlers.message(payload, kept);
+    if (event.type === "machines") {
+      const machines = event.machines.map((machine) => read(machine.id, () => expandMachine(machine), () => ({ ...machine, snapshot: handlers.previous(machine.id)?.snapshot ?? null })));
+      const answer = ledger.answer(machines, ticket, kept);
+      if (answer === null) return;
+      handlers.message({ ...event, machines }, kept, answer);
+    } else {
+      const payload = read(event.type === "machine-message" ? event.machine_id : "", (): MachineEvent | null => expandMachineEvent(event), () => null);
+      if (payload?.type === "machine-message" && payload.message.type === "pane-status") ledger.status(payload.machine_id, payload.message);
+      if (payload) handlers.message(payload, kept);
+    }
     if (kept.size > 0) handlers.unreadable([...kept]);
   };
   const readRoster = (): void => {
     if (reading) { readAgain = true; return; }
-    reading = true; readAgain = false; heard = [];
+    reading = true; readAgain = false;
     cancelRetry();
     const mine = round;
+    const ticket = ledger.begin();
     void handlers.read!().then((machines) => {
-      if (stopped || mine !== round) return;
-      if (Array.isArray(machines)) { deliver({ type: "machines", machines } as WireMachineEvent, heard); return; }
+      if (stopped || mine !== round) { ledger.end(ticket); return; }
+      if (Array.isArray(machines)) { deliver({ type: "machines", machines } as WireMachineEvent, ticket); return; }
+      ledger.end(ticket);
       stopRetry = wait(() => { stopRetry = undefined; if (!stopped && subscribed && mine === round) readRoster(); }, ROSTER_POLL_MS);
-    }, () => undefined).finally(() => {
+    }, () => { ledger.end(ticket); }).finally(() => {
       if (mine !== round) return;
       reading = false;
       if (readAgain && !stopped && subscribed) readRoster();
@@ -86,10 +96,10 @@ export function keepMachineEvents(socket: MachineEventSocket, handlers: MachineE
   const openFallback = () => {
     settled();
     if (stopFallback) return;
-    stopFallback = fallback({ ...handlers, message: (event) => {
+    stopFallback = fallback({ ...handlers, ledger, message: (event, ticket) => {
       let wire: WireMachineEvent;
-      try { wire = JSON.parse(event.data) as WireMachineEvent; } catch { return; }
-      deliver(wire);
+      try { wire = JSON.parse(event.data) as WireMachineEvent; } catch { if (ticket !== undefined) ledger.end(ticket); return; }
+      deliver(wire, ticket);
     } }, use);
   };
   const choose = () => {
@@ -116,10 +126,7 @@ export function keepMachineEvents(socket: MachineEventSocket, handlers: MachineE
   const offMessage = socket.on((message) => {
     if (stopped) return;
     if (message.type === "features" || message.type === "snapshot") choose();
-    else if (message.type === "machine-event" && subscribed) {
-      if (reading && message.event.type === "machine-message" && message.event.message.type === "pane-status") heard.push({ machineId: message.event.machine_id, message: message.event.message });
-      deliver(message.event);
-    }
+    else if (message.type === "machine-event" && subscribed) deliver(message.event);
     else if (message.type === "machines-changed" && subscribed && notifying) readRoster();
     else if (message.type === "machine-events-ended") { endedByServer = true; use = message.use; lose(); choose(); }
     else if (message.type === "error" && message.code === "output_stalled") choose();

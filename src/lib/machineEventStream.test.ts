@@ -132,9 +132,9 @@ it("puts the pane statuses told while a notice's read was out on top of its rost
   const noop = (): void => {};
   const stop = keepMachineEvents(socket, {
     opened: noop, lost: noop, closed: noop, previous: () => undefined, unreadable: noop,
-    message: (event) => {
-      if (event.type !== "machines") return;
-      const { plan, agent_status, turn_failed } = event.machines[0]!.snapshot!.panes[0]!;
+    message: (event, _kept, answer) => {
+      if (event.type !== "machines" || answer === undefined) return;
+      const { plan, agent_status, turn_failed } = answer.over([])[0]!.snapshot!.panes[0]!;
       shown.push({ plan, agent_status, turn_failed });
     },
     read: () => new Promise((resolve) => { reads.push(resolve); }),
