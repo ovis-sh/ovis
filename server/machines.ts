@@ -2320,6 +2320,7 @@ export class MachineManager {
     runtime.poll = setInterval(() => void this.refresh(runtime).catch((e) => this.lost(runtime, generation, e)), runtime.hc ? 30_000 : 5000);
     runtime.poll.unref();
     if (runtime.ssh || runtime.tunnel || runtime.forward) this.watchMove(runtime, generation);
+    this.clearPairingRefusal(runtime);
   }
   private watchMove(runtime: Runtime, generation: number): void {
     const watch = runtime.moveWatch ??= { reading: false, again: false };
@@ -2410,9 +2411,10 @@ export class MachineManager {
     this.remoteDiagnostics.failed(runtime.machine.id, error instanceof MachineActionRequired ? "action_required" : "connection_lost", { operation: "bridge", machine_id: runtime.machine.id });
     this.disconnect(runtime);
     runtime.machine.error = error instanceof Error ? error.message : String(error);
+    const cause = error instanceof Error ? error.cause ?? error : error;
+    if (!runtime.windowKey && runtime.machine.kind === "relay" && keyRefused(cause)) runtime.machine.pairing_refused = true;
     // the other PC turned this one away for good (revoked it, say): trying again could only fail the same way
     if (error instanceof RelayPcRefused || error instanceof AddressPcRefused) {
-      if (!runtime.windowKey && runtime.machine.kind === "relay" && error instanceof RelayPcRefused && keyRefused(error.cause)) runtime.machine.pairing_refused = true;
       runtime.machine.state = "error"; runtime.machine.action_required = null;
       this.emit();
       return;
@@ -2530,11 +2532,15 @@ export class MachineManager {
     this.bridgeWork.set(id, tracked);
     return tracked;
   }
-  private disconnect(runtime: Runtime): void {
+  private clearPairingRefusal(runtime: Runtime): void {
     if (runtime.machine.pairing_refused) {
       delete runtime.machine.pairing_refused;
       this.closeAccountPc(runtime.machine.relay!.server_id);
     }
+  }
+  private disconnect(runtime: Runtime): void {
+    // A retry drops the saved transport, not the window's working fallback.
+    if (!runtime.machine.enabled || this.stopped) this.clearPairingRefusal(runtime);
     if (!this.stopped && runtime.observer) this.agentChanges.disconnected(runtime.machine.id);
     runtime.generation++;
     runtime.refreshQueued = false;

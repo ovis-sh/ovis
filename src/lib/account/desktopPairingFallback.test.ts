@@ -9,7 +9,7 @@ import { accountOpenablePcs } from "../relay/pcPick.ts";
 import { readKeyPcs, useDesktopKeyPcs, type KeyPcsDeps } from "./desktopPcs.ts";
 import { desktopSignedIn } from "./desktopSignedIn.test-helpers.ts";
 
-it.each(["open", "key refused", "unreachable", "new_pc", "unconfirmed", "not_trusted", "stale_read", "unlisted"] as const)(
+it.each(["open", "key refused", "new_pc", "unconfirmed", "not_trusted", "stale_read", "unlisted"] as const)(
   "desktop pairing fallback: %s uses only the post-refusal directory, at most once", async (result) => {
     const pair = generateKeyPair();
     const row = { server_id: deriveServerId(pair.publicKey), label: "Saved", public_key: bytesToHex(pair.publicKey),
@@ -60,13 +60,13 @@ it.each(["open", "key refused", "unreachable", "new_pc", "unconfirmed", "not_tru
       await bounded(stream.promise);
       await act(async () => recheck());
       expect(opens).toEqual([]);
-      refused = result !== "unreachable";
+      refused = true;
       await page.render(createElement(Probe, { refusal: refused }));
-      if (refused) await bounded(read.promise);
+      await bounded(read.promise);
       const triesKey = result === "open" || result === "key refused";
       if (triesKey) await bounded(offered.promise);
       await act(async () => recheck());
-      expect(reads).toBe(refused ? 1 : 0);
+      expect(reads).toBe(1);
       expect(opens).toEqual(triesKey ? [[saved.id, "wss://fresh.example"]] : []);
     } finally { await page.close(); fetched.mockRestore(); }
   },

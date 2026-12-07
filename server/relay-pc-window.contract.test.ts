@@ -61,7 +61,7 @@ const routes = "/api/machines/relay/account";
 const SECRET = "window-secret-of-this-launch";
 type SignLine = { ready: true } | { id: string; server_id: string; nonce: string };
 
-async function sourceWindow(saved?: { id: string; error?: Error; admitted?: true }) {
+async function sourceWindow(saved?: { id: string; openChannel?: typeof openRelayChannel; admitted?: true }) {
   const target = await listedTarget();
   const closed = deferred<void>();
   const stateDir = mkdtempSync(join(tmpdir(), "ovis-window-source-"));
@@ -72,10 +72,11 @@ async function sourceWindow(saved?: { id: string; error?: Error; admitted?: true
     if (saved.admitted) target.fixture.app.context.services.devices.pairRelayApproved("Saved", device!.public_spki, { path: "code", id: device_id });
     await key.update(target.serverId, () => ({ ...device!, device_id }));
     writeFileSync(join(stateDir, "relay-pcs.json"), JSON.stringify([{ id: saved.id, enabled: true, name: "Saved", kind: "relay", relay: target.offer }]));
-    if (saved.error) {
+    const savedOpen = saved.openChannel;
+    if (savedOpen) {
       const original = channels.openRelayChannel;
       const channel = spyOn(channels, "openRelayChannel").mockImplementation((offer, options) =>
-        options.store instanceof RelayPcKey ? Promise.reject(saved.error) : original(offer, options));
+        options.store instanceof RelayPcKey ? savedOpen(offer, options) : original(offer, options));
       cleanup.push(() => channel.mockRestore());
     }
   }
@@ -142,21 +143,35 @@ async function sourceWindow(saved?: { id: string; error?: Error; admitted?: true
   return { target, source, base, request, openBody, open, signs, challenge, answer, opened, roster, closed };
 }
 
-test.each(["auth_failed", "auth_revoked", "held", "not_listed", "admission", "both keys refused"] as const)(
-  "desktop pairing fallback: a saved key refused with %s stays saved while only the own window opens by key", async (code) => {
+async function savedRow(source: ReturnType<typeof relayFixture>, id: string, matches: (row: Machine) => boolean) {
+  const found = deferred<Machine>();
+  const stop = source.app.context.services.core.machines!.subscribe(event => {
+    if (event.type !== "machines") return;
+    const row = event.machines.find(row => row.id === id && matches(row));
+    if (row) found.resolve(row);
+  });
+  try { return await bounded(found.promise); }
+  finally { stop(); }
+}
+
+const attemptEnded = (row: Machine) => row.state === "error" || row.retry_in_ms !== undefined;
+
+test.each(["auth_failed", "auth_revoked", "held", "not_listed", "admission", "both keys refused", "timeout"] as const)(
+  "desktop pairing fallback: saved pairing outcome %s controls retry and window key access", async (code) => {
     const id = crypto.randomUUID();
     const { source, target, request, signs, open, openBody, challenge, answer, roster } = await sourceWindow({
-      id, ...(code === "auth_failed" || code === "both keys refused" ? {} : { error: new MuxProtocolError(code, code) }),
+      id, ...(code === "auth_failed" || code === "both keys refused" ? {} : { openChannel: async () => { throw new MuxProtocolError(code, code); } }),
     });
-    const refused = deferred<Machine>();
-    const stop = source.app.context.services.core.machines!.subscribe(event => {
-      if (event.type !== "machines") return;
-      const pc = event.machines.find(pc => pc.id === id && (pc.state === "error" || pc.retry_in_ms !== undefined));
-      if (pc) refused.resolve(pc);
-    });
-    cleanup.push(stop);
-    const saved = await bounded(refused.promise);
-    expect(saved).toMatchObject({ state: "error", pairing_refused: true });
+    const saved = await savedRow(source, id, attemptEnded);
+    if (code === "timeout") {
+      expect(saved.state).toBe("reconnecting");
+      expect(saved.pairing_refused).toBeUndefined();
+      expect((await open({ ...openBody, refused_pairing: id })).status).toBe(409);
+      return;
+    }
+    const retry = code === "held" || code === "not_listed" || code === "admission";
+    expect(saved).toMatchObject({ state: retry ? "reconnecting" : "error", pairing_refused: true });
+    expect(saved.retry_in_ms !== undefined).toBe(retry);
     expect((await open()).status).toBe(409); // old window
     if (code === "both keys refused") {
       target.service.removeDevice("acct_1", target.device.publicKey);
@@ -184,16 +199,53 @@ test.each(["auth_failed", "auth_revoked", "held", "not_listed", "admission", "bo
   },
 );
 
+test("desktop pairing fallback: a failed retry keeps the window PC until the saved pairing reconnects", async () => {
+  const id = crypto.randomUUID();
+  const original = channels.openRelayChannel;
+  const lost = deferred<(error: Error) => void>();
+  const retryStarted = deferred<void>(), failRetry = deferred<void>();
+  let attempt = 0;
+  const { source, signs, challenge, answer, open, openBody, roster } = await sourceWindow({
+    id, admitted: true, openChannel: async (offer, options) => {
+      if (++attempt === 1 && options.onClose) lost.resolve(options.onClose);
+      if (attempt === 2) {
+        retryStarted.resolve();
+        await bounded(failRetry.promise);
+        throw new MuxProtocolError("timeout", "timeout");
+      }
+      return original(offer, options);
+    },
+  });
+  await savedRow(source, id, row => row.state === "connected");
+  (await bounded(lost.promise))(new MuxProtocolError("held", "held"));
+  const refused = await savedRow(source, id, attemptEnded);
+  expect(refused).toMatchObject({ state: "reconnecting", pairing_refused: true });
+  const stream = await signs();
+  const opening = open({ ...openBody, refused_pairing: id });
+  expect((await answer(await challenge(stream))).status).toBe(204);
+  const response = await bounded(opening);
+  expect(response.status).toBe(200);
+  const { machine }: { machine: Machine } = await response.json();
+  expect(machine.state).toBe("connected");
+  expect(machine.pairing_refused).toBeUndefined();
+
+  await bounded(retryStarted.promise);
+  const failed = savedRow(source, id, attemptEnded);
+  failRetry.resolve();
+  expect(await failed).toMatchObject({ state: "reconnecting", pairing_refused: true });
+  expect(await roster()).toContain(machine.id);
+  expect(await roster()).not.toContain(id);
+
+  expect((await savedRow(source, id, row => row.state === "connected")).pairing_refused).toBeUndefined();
+  const rows = await roster();
+  expect(rows).toContain(id);
+  expect(rows).not.toContain(machine.id);
+});
+
 test("desktop pairing fallback: the saved pairing opens without a window, a sign stream or an account read", async () => {
   const id = crypto.randomUUID();
   const { source, open, openBody } = await sourceWindow({ id, admitted: true });
-  const connected = deferred<Machine>();
-  cleanup.push(source.app.context.services.core.machines!.subscribe(event => {
-    if (event.type !== "machines") return;
-    const pc = event.machines.find(pc => pc.id === id && pc.state === "connected");
-    if (pc) connected.resolve(pc);
-  }));
-  expect((await bounded(connected.promise)).error).toBeNull();
+  expect((await savedRow(source, id, row => row.state === "connected")).error).toBeNull();
   expect((await open({ ...openBody, refused_pairing: id })).status).toBe(409);
 });
 
