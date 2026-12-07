@@ -27,6 +27,23 @@ it("PC lists render pcRow and the shell uses pcOpenability instead of deciding a
   fail(pcRowOffenders(), "Render pcRow's word, dot and open result in components. In the shell, use pcOpenability instead of inspecting MyPc.accountOpen directly.");
 }, 30_000);
 
+it("reports a direct MyPc.accountOpen read in a component but not the key on an Attempt", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ovis-pc-row-"));
+  const file = join(dir, "PcRowFixture.tsx");
+  const imported = (path: string): string => JSON.stringify(join(repo, path).replaceAll("\\", "/"));
+  try {
+    writeFileSync(file, [
+      `import type { MyPc } from ${imported("src/lib/account/myPcs.ts")};`,
+      `import type { Attempt } from ${imported("src/lib/relay/shellState.ts")};`,
+      "export const bypass = (pc: MyPc) => pc.accountOpen === true;",
+      "export const chosenKey = (attempt: Attempt) => attempt.accountOpen;",
+    ].join("\n"));
+    expect(pcRowOffenders([file])).toEqual([`${file}:3: pc.accountOpen`]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 30_000);
+
 describe("imports", () => {
   it("name relative modules with their extension and never use the @shared alias, nor a root path in browser code", () => {
     const offenders = SOURCES.flatMap((file) => specifiers(file)

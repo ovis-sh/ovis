@@ -54,6 +54,29 @@ describe("pcOpenability: the one rule for opening an account PC by the account k
     expect(pcOpenability(pc, { devices, fresh, keyed })).toEqual({ open: false, reason });
   });
 
+  it.each<[PcOpenReason, Partial<MyPc>, Partial<typeof open>]>([
+    ["introduced_only", {}, {}],
+    ["no_key", {}, { keyed: false }],
+    ["stale_read", {}, { fresh: false }],
+    ["not_trusted", { accountOpen: undefined }, {}],
+    ["unconfirmed", { last_seen_at: null }, {}],
+  ])("new-PC press: still refuses %s inside the new window", async (reason, pc, here) => {
+    const devices = reason === "introduced_only" ? [await saved({ introduced_at: Date.now() })] : [];
+    const row = accountPc({ new_until: new Date(Date.now() + 3_600_000).toISOString(), ...pc });
+    expect(pcOpenability(row, { devices, ...open, ...here }, "new_pc_press")).toEqual({ open: false, reason });
+  }, 5_000);
+
+  it("new-PC press: opens when the new window is the only hold", () => {
+    const row = accountPc({ new_until: new Date(Date.now() + 3_600_000).toISOString() });
+    expect(pcOpenability(row, { devices: [], ...open }, "new_pc_press")).toEqual({
+      open: true, target: { server_id: ID, server_public_key: KEY, relay: RELAY, name: "Desk" },
+    });
+  });
+
+  it("new-PC press: leaves an ordinary PC's join sheet on the normal join path", () => {
+    expect(pcOpenability(accountPc(), { devices: [], ...open }, "new_pc_press")).toBeNull();
+  });
+
   it("says the first reason in a fixed order: an introduction saved here, then this device's key, then the read, then the PC's own state", async () => {
     const all = accountPc({ accountOpen: undefined, last_seen_at: null, new_until: new Date(Date.now() + 3_600_000).toISOString() });
     expect(pcOpenability(all, { devices: [await saved({ introduced_at: Date.now() })], fresh: false, keyed: false })).toEqual({ open: false, reason: "introduced_only" });

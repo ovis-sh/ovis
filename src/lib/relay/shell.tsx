@@ -42,7 +42,7 @@ import { AccountPcError } from "../account/join.ts";
 import { refusalOf } from "./firstLink.ts";
 import { CHECK_GAP_MS, createPcSweep, directoryRelayHint } from "./pcSweep.ts";
 import type { PcFinding, ProbeTarget } from "./pcStatus.ts";
-import { accountLaunchOff, type AccountOpenIntent } from "./pcOpenability.ts";
+import { accountLaunchOff, newPcLaunchNeedsPress, type AccountOpenIntent } from "./pcOpenability.ts";
 import { keyRefused, pairingTakesOver } from "./pcHub.ts";
 import { accountOpenablePcs, keepLaunchTried, lastFirst, launchTried, openablePcs, pcOpenability } from "./pcPick.ts";
 import { PAGE_LEAVING_EVENT } from "../paneLifetime.ts";
@@ -222,7 +222,7 @@ function launchOrder(devices: readonly RelayDevice[], opens: boolean, signedIn =
  * or a device already in): those this device has no pairing for, that have a way to join and were seen lately, the one
  * opened last first, then the one seen most recently. The launch asks the first its check does not find off. A PC new in the account (new_until) is asked
  * too (security-triage, #16): the request grants nothing, and its approval opens no session without a tap (App). One
- * this device may sign in to by the account's key is not asked: its sheet waits for the press that opens it that way.
+ * with an account-key route is not asked: its sheet waits for a press, which can open by key or request a join.
  */
 export function accountLaunchPcs(pcs: readonly MyPc[]): (MyPc & { readonly join: NonNullable<MyPc["join"]> })[] {
   const open = pcs.filter((pc): pc is MyPc & { readonly join: NonNullable<MyPc["join"]> } => !pc.paired && pc.join !== undefined && !accountLaunchOff(pc));
@@ -674,10 +674,9 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
           pc = freshPcs.find((row) => row.server_id === picked.server_id && !row.paired && row.join !== undefined) ?? null;
         }
       }
-      // a PC new in the account that this device may sign in to by the account's key gets its sheet and is asked nothing:
-      // the person's one press opens it that way (pressedAccountOpen), where a join asked by itself would wait, on a PC no
-      // device is in yet, for its own window's Allow. Its page opens nothing by itself, a reload included
-      if (pc !== null && accountOpenOf(pc.server_id, devices, "new_pc_press") !== null) {
+      // A new PC with an account-key route gets a sheet, not an automatic join request. Even if the key is currently
+      // refused by the gate, the person's press can request the join; a reload of the sheet still sends nothing.
+      if (pc !== null && !launchJoinFor(pc.server_id) && newPcLaunchNeedsPress(pc, account.openKey !== null)) {
         newnessOf(pc.server_id);
         left = true; joinPc(pc, { sheet: "join", alone: true }); return;
       }

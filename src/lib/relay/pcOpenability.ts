@@ -46,6 +46,16 @@ export function accountLaunchOff(pc: Pick<MyPc, "offline" | "outdated">): boolea
   return pc.offline && !pc.outdated;
 }
 
+function trustedAccountRoute(pc: MyPc): MyPc["join"] {
+  return pc.accountOpen === true ? pc.join ?? pc.accountRoute : undefined;
+}
+
+/** A launch offers a sheet instead of sending a join for a new PC with an account-key route.
+ * This only chooses the sheet; the press still goes through pcOpenability with the current read and saved row. */
+export function newPcLaunchNeedsPress(pc: MyPc, keyed: boolean): boolean {
+  return keyed && isNewAccountPc(pc) && trustedAccountRoute(pc) !== undefined;
+}
+
 /**
  * THE rule for opening one of the account's PCs by the account key, as a PC's own page does (security-triage t13r,
  * ruling b): every list and launch asks this, never conditions of its own. `fresh`: the rows come from a read of the
@@ -61,8 +71,8 @@ export function pcOpenability(pc: MyPc, here: PcOpenHere, intent: AccountOpenInt
   if (!here.keyed) return { open: false, reason: "no_key" };
   if (!here.fresh) return { open: false, reason: "stale_read" };
   // a PC this device is not paired with carries its route as `join`, one it is paired with as `accountRoute` (myPcs)
-  const route = pc.join ?? pc.accountRoute;
-  if (route === undefined || pc.accountOpen !== true) return { open: false, reason: "not_trusted" };
+  const route = trustedAccountRoute(pc);
+  if (route === undefined) return { open: false, reason: "not_trusted" };
   if (pc.last_seen_at === null) return { open: false, reason: "unconfirmed" };
   if (isNewAccountPc(pc)) {
     if (intent !== "new_pc_press") return { open: false, reason: "new_pc" };

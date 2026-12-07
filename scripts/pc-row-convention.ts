@@ -1,4 +1,4 @@
-import { join, relative } from "node:path";
+import { relative, resolve } from "node:path";
 import ts from "typescript-api";
 import { files, repo } from "./source-scan.ts";
 
@@ -12,11 +12,14 @@ const READERS = new Map<string, string | null>([
 const FIELDS = new Set(["kind", "reason", "previous"]);
 const GATES = new Set(["pcReachability", "pcOpenability", "accountOpenablePcs", "accountOtherRows"]);
 const SHELL = "src/lib/relay/shell.tsx";
+const pcSurfaces = (): string[] => [
+  ...files("src/components/**/*.{ts,tsx}").filter((file) => !file.includes(".test.")).map((file) => file.replaceAll("\\", "/")),
+  SHELL,
+];
 
 /** Inspect the read, not how its result gets compared: this also covers switches, includes and destructuring. */
-export function pcRowOffenders(): string[] {
-  const surfaces = [...files("src/components/**/*.{ts,tsx}").filter((file) => !file.includes(".test.")).map((file) => file.replaceAll("\\", "/")), SHELL];
-  const program = ts.createProgram(surfaces.map((file) => join(repo, file)), {
+export function pcRowOffenders(surfaces: readonly string[] = pcSurfaces()): string[] {
+  const program = ts.createProgram(surfaces.map((file) => resolve(repo, file)), {
     target: ts.ScriptTarget.Latest, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler,
     jsx: ts.JsxEmit.ReactJSX, strict: true, noEmit: true, skipLibCheck: true,
   });
@@ -24,7 +27,7 @@ export function pcRowOffenders(): string[] {
   const offenders: string[] = [];
   for (const file of surfaces) {
     const component = file !== SHELL;
-    const source = program.getSourceFile(join(repo, file));
+    const source = program.getSourceFile(resolve(repo, file));
     if (!source) throw new Error(`Missing PC surface source: ${file}`);
     const report = (node: ts.Node) => {
       const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
