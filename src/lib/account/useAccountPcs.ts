@@ -53,8 +53,27 @@ export function signedInAccount(service: Pick<AccountService, "session" | "forSi
   };
 }
 
-/** one listing of one account on this PC: the PCs asked so far, and those this PC cannot use */
-type Round = { asked: Set<string>; invalid: Set<string>; failed: Set<string>; scope: string | null };
+/** Cooldown between automatic focus retries of offline/unreachable account PCs (stays within the relay's per-address budget). */
+export const ACCOUNT_PC_RETRY_GAP_MS = 60_000;
+const MAX_RETRIES_PER_ROUND = 8;
+const MAX_CHECKS_AT_ONCE = 2;
+
+/** one listing of one account on this PC: the PCs asked so far, those this PC cannot use, and bounded retry state */
+type Round = {
+  asked: Set<string>;
+  invalid: Set<string>;
+  failed: Set<string>;
+  retryAfter: Map<string, number>;
+  lastRetryAt: number;
+  queue: AccountPcEntry[];
+  running: number;
+  scope: string | null;
+};
+
+const emptyRound = (scope: string | null = null): Round => ({
+  asked: new Set(), invalid: new Set(), failed: new Set(), retryAfter: new Map(),
+  lastRetryAt: -Infinity, queue: [], running: 0, scope,
+});
 
 /** an Add under way: `waiting` once that PC took the request and waits for a member's approval on another device */
 export type Pairing = { server_id: string; waiting: boolean; abort: AbortController };
@@ -110,7 +129,7 @@ export function useAccountPcs({ machines, source, enabled = true, expect, refres
   const [failure, setFailure] = useState<AccountPcFailure | null>(null);
   const own = machines.find((machine) => machine.kind === "local")?.server_id;
   const added = (serverId: string): Machine | undefined => machines.find((machine) => machine.kind !== "local" && (machine.relay?.server_id ?? machine.server_id) === serverId);
-  const listed = useRef<Round>({ asked: new Set(), invalid: new Set(), failed: new Set(), scope: null });
+  const listed = useRef<Round>(emptyRound());
   // closing the list cancels a comparison under way: that PC's server ends it, and nothing is kept
   const running = useRef<AbortController | null>(null);
   useEffect(() => {
@@ -118,7 +137,7 @@ export function useAccountPcs({ machines, source, enabled = true, expect, refres
       running.current?.abort();
       setPairing(null);
       setPcs(null);
-      listed.current = { asked: new Set(), invalid: new Set(), failed: new Set(), scope: null };
+      listed.current = emptyRound();
       return;
     }
     // with `expect` (the sidebar), nothing is listed until it knows which PC it is on, so it never lists itself
@@ -131,12 +150,26 @@ export function useAccountPcs({ machines, source, enabled = true, expect, refres
       // or the list coming back after it was off, starts over
       const scope = `${own}\n${read.account}`;
       if (listed.current.scope !== scope) {
-        listed.current = { asked: new Set(), invalid: new Set(), failed: new Set(), scope };
+        listed.current = emptyRound(scope);
         setStates(new Map());
       } else {
-        // a refresh is the one new look a PC that did not answer gets
-        for (const id of listed.current.failed) listed.current.asked.delete(id);
-        listed.current.failed.clear();
+        // bounded focus retry: coalesce repeated focus events under a shared minute cooldown and rotate at most
+        // MAX_RETRIES_PER_ROUND due offline/unreachable PCs so automatic retries never exhaust the relay's 30/min budget
+        const round = listed.current;
+        const present = new Set(read.pcs.map((pc) => pc.server_id));
+        for (const id of [...round.failed]) if (!present.has(id)) { round.failed.delete(id); round.retryAfter.delete(id); }
+        const now = Date.now();
+        if (now - round.lastRetryAt >= ACCOUNT_PC_RETRY_GAP_MS) {
+          const due = [...round.failed].filter((id) => (round.retryAfter.get(id) ?? -Infinity) <= now).slice(0, MAX_RETRIES_PER_ROUND);
+          if (due.length > 0) {
+            round.lastRetryAt = now;
+            for (const id of due) {
+              round.asked.delete(id);
+              round.failed.delete(id);
+              round.retryAfter.delete(id);
+            }
+          }
+        }
       }
       const round = listed.current;
       setPcs(read.pcs.filter((pc) => pc.server_id !== own && !round.invalid.has(pc.server_id)));
@@ -153,34 +186,52 @@ export function useAccountPcs({ machines, source, enabled = true, expect, refres
     asks.current.set(serverId, ask);
     return ask;
   };
+  const drainChecks = (round: Round): void => {
+    while (listed.current === round && round.running < MAX_CHECKS_AT_ONCE && round.queue.length > 0) {
+      const pc = round.queue.shift()!;
+      round.running += 1;
+      const ask = nextAsk(pc.server_id);
+      checkAccountPcs([pc]).then(({ pcs: [checked] }) => {
+        if (listed.current !== round || asks.current.get(pc.server_id) !== ask || checked === undefined) return;
+        if (checked.state === "offline" || checked.state === "unreachable") {
+          round.failed.add(pc.server_id);
+          round.retryAfter.set(pc.server_id, Date.now() + ACCOUNT_PC_RETRY_GAP_MS);
+        } else {
+          round.failed.delete(pc.server_id);
+          round.retryAfter.delete(pc.server_id);
+        }
+        setStates((current) => new Map(current).set(checked.server_id, checked.state));
+      }, (error: unknown) => {
+        // a newer ask of this PC (a later look) has the say: an older one failing changes nothing
+        if (listed.current !== round || asks.current.get(pc.server_id) !== ask) return;
+        // an entry this PC cannot use (its relay not a wss: origin, its ID not its key's) stays out of this round's list, also after a refresh reads it again
+        if (error instanceof ApiError && error.code === "account_pc_invalid") {
+          round.invalid.add(pc.server_id);
+          setPcs((current) => current?.filter((entry) => entry.server_id !== pc.server_id) ?? null);
+          return;
+        }
+        console.warn("Ovis: the account's PCs could not be checked", error instanceof Error ? error.name : error);
+        // a window this PC will not answer (owner_only, read_only) gets no list rather than rows that say Checking… for good
+        if (error instanceof ApiError && (error.code === "owner_only" || error.code === "read_only")) {
+          listed.current = emptyRound();
+          setPcs(null);
+          return;
+        }
+        // anything else kept that PC's answer away (nothing says it is off): its row says so, and the others stay. It is
+        // asked again on a later cooled-down refresh, never because the roster changed
+        round.failed.add(pc.server_id);
+        round.retryAfter.set(pc.server_id, Date.now() + ACCOUNT_PC_RETRY_GAP_MS);
+        setStates((current) => new Map(current).set(pc.server_id, "unreachable"));
+      }).finally(() => {
+        round.running -= 1;
+        drainChecks(round);
+      });
+    }
+  };
   const check = (pc: AccountPcEntry, round: Round): void => {
     round.asked.add(pc.server_id);
-    const ask = nextAsk(pc.server_id);
-    checkAccountPcs([pc]).then(({ pcs: [checked] }) => {
-      if (listed.current !== round || asks.current.get(pc.server_id) !== ask || checked === undefined) return;
-      if (checked.state === "offline") round.failed.add(pc.server_id);
-      setStates((current) => new Map(current).set(checked.server_id, checked.state));
-    }, (error: unknown) => {
-      // a newer ask of this PC (a later look) has the say: an older one failing changes nothing
-      if (listed.current !== round || asks.current.get(pc.server_id) !== ask) return;
-      // an entry this PC cannot use (its relay not a wss: origin, its ID not its key's) stays out of this round's list, also after a refresh reads it again
-      if (error instanceof ApiError && error.code === "account_pc_invalid") {
-        round.invalid.add(pc.server_id);
-        setPcs((current) => current?.filter((entry) => entry.server_id !== pc.server_id) ?? null);
-        return;
-      }
-      console.warn("Ovis: the account's PCs could not be checked", error instanceof Error ? error.name : error);
-      // a window this PC will not answer (owner_only, read_only) gets no list rather than rows that say Checking… for good
-      if (error instanceof ApiError && (error.code === "owner_only" || error.code === "read_only")) {
-        listed.current = { asked: new Set(), invalid: new Set(), failed: new Set(), scope: null };
-        setPcs(null);
-        return;
-      }
-      // anything else kept that PC's answer away (nothing says it is off): its row says so, and the others stay. It is
-      // asked again on the next refresh, never because the roster changed
-      round.failed.add(pc.server_id);
-      setStates((current) => new Map(current).set(pc.server_id, "unreachable"));
-    });
+    round.queue.push(pc);
+    drainChecks(round);
   };
   useEffect(() => {
     if (pcs === null) return;
@@ -188,7 +239,7 @@ export function useAccountPcs({ machines, source, enabled = true, expect, refres
     // A signed PC still finishing its first Add cannot pair yet, even if its relay is reachable.
     for (const pc of pcs) if (added(pc.server_id) === undefined && !round.asked.has(pc.server_id)) check(pc, round);
   }, [pcs, machines]);
-  useEffect(() => () => { listed.current = { asked: new Set(), invalid: new Set(), failed: new Set(), scope: null }; }, []);
+  useEffect(() => () => { listed.current = emptyRound(); }, []);
   useEffect(() => () => running.current?.abort(), []);
   /** this page is still signed in to the account the list was read for */
   const stillOurs = async (): Promise<boolean> => expect === undefined || await account.current!.account() === expect;

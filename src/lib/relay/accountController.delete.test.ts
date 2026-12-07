@@ -289,6 +289,23 @@ describe("deleting the account from the hosted shell", () => {
       expect(key?.sign_in_id).toBe(again!.sign_in_id);
       expect(key?.no).toBe(7);
     });
+
+    it("still returns the installed fresh session when registering signin_key hits a storage error", async () => {
+      let now = Date.now();
+      Object.defineProperty(globalThis, "Capacitor", { configurable: true, value: { isNativePlatform: () => true, getPlatform: () => "ios", PluginHeaders: [{ name: "OvisAuth" }], nativePromise: async () => ({ idToken: "apple-id-token" }) } });
+      const { fake, accountStore } = await signedInShell(() => now, "apple", undefined, undefined, true);
+      const from = (await accountStore.get("session"))!;
+      now += 11 * 60_000;
+      const origUpdateMany = accountStore.updateMany.bind(accountStore);
+      accountStore.updateMany = async (names, change) => {
+        if (names.some((name) => name === "signin_key")) throw new DOMException("Quota exceeded", "QuotaExceededError");
+        return origUpdateMany(names, change);
+      };
+      globalThis.fetch = Object.assign(async () => Response.json({ access_token: fake.issueToken(ACCOUNT), refresh_token: "refresh-quota", expires_in: 3600, account: ACCOUNT, provider: "apple" }), { preconnect: savedFetch.preconnect });
+      const again = await shellAccountActions()?.freshSignIn?.(from, () => {});
+      expect(again?.refresh_token).toBe("refresh-quota");
+      expect((await accountStore.get("session"))?.refresh_token).toBe("refresh-quota");
+    });
   });
 
   it("says to cancel a subscription that still renews first", async () => {

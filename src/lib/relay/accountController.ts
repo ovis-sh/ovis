@@ -412,7 +412,12 @@ export function createAccountController(mount: RelayShellMount, view: {
   /** PCR-1: a PC's removal wants the same fresh own sign-in: null when none was stored for `from`'s account. */
   const freshSignIn = accountService !== null && signsInInPlace()
     ? (from: AccountSession, _blocked: (link: string) => void, purpose?: SignInPurpose): Promise<AccountSession | null> => signInAgainInPlace(from, accountService, () => true, new SignedOutError(), purpose)
-      .then(async (again) => { await registerSignIn(again); return again; })
+      .then(async (again) => {
+        await registerSignIn(again).catch((error: unknown) => {
+          console.warn("Ovis: the sign-in key could not be registered after signing in again", error instanceof Error ? error.name : error);
+        });
+        return again;
+      })
       .catch((error: unknown) => error instanceof SignedOutError || error instanceof AnotherAccountError ? null : Promise.reject(error))
     : undefined;
   /**

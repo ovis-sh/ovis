@@ -556,3 +556,50 @@ it("sweeps verified unpaired account targets, merges Ovis directory relay hints 
   expect(seenTargets[1]!.server_id).toBe(accountPc.server_id);
   sweep.stop();
 });
+
+it("never lets an ineligible or unauthenticated directory hint suppress fallback or override an authenticated relay list", async () => {
+  const { devices } = await savedPcs(2);
+  const regionalSaved: RelayDevice = { ...devices[0]!, relay: "wss://relay-ap.ovis.sh" };
+  const authedGlobal: RelayDevice = { ...devices[1]!, relay: "wss://relay.ovis.sh", relays: ["wss://relay.ovis.sh"] };
+  const store: RelayDeviceStore = {
+    list: async () => [regionalSaved, authedGlobal],
+    get: async (id) => [regionalSaved, authedGlobal].find((d) => d.server_id === id),
+    remove: async () => {},
+    update: async () => { throw new Error("sweep cannot change pairings"); },
+  };
+  const seenTargets: ProbeTarget[] = [];
+  const probe = async (target: ProbeTarget): Promise<Found> => { seenTargets.push(target); return { kind: "offline", reason: "pc" }; };
+  const extras: ProbeTarget[] = [
+    { server_id: regionalSaved.server_id, server_public_key: regionalSaved.server_public_key, relay: "wss://self-hosted.example", name: "SelfHostedDir" },
+    { server_id: authedGlobal.server_id, server_public_key: authedGlobal.server_public_key, relay: "wss://relay-ap.ovis.sh", name: "RegionalDir" },
+  ];
+  const sweep = createPcSweep(store, { active: () => true, redraw() {} }, { probe, extraTargets: () => extras });
+  await sweep.check();
+  expect(seenTargets).toHaveLength(2);
+  expect(seenTargets[0]!.relays).toBeUndefined();
+  expect(seenTargets[1]!.relays).toEqual(["wss://relay.ovis.sh"]);
+  sweep.stop();
+});
+
+it("drops queued directory probes and ignores late answers when the account signs out or switches", async () => {
+  const { store } = await savedPcs(0);
+  const directoryTargets: ProbeTarget[] = Array.from({ length: 8 }, (_, index) => {
+    const pair = generateKeyPair();
+    return { server_id: deriveServerId(pair.publicKey), server_public_key: exportPublicKey(pair.publicKey), relay: "wss://relay-ap.ovis.sh", name: `PC ${index}` };
+  });
+  let owner: string | null = "acct-a";
+  let extras: ProbeTarget[] = [...directoryTargets];
+  const { pending, checked, arrived, probe } = heldProbe();
+  const sweep = createPcSweep(store, { active: () => true, redraw() {} }, { probe, extraTargets: () => extras, extraOwner: () => owner });
+  const swept = sweep.check();
+  await arrived(2);
+  // sign out while first 2 checks are pending: remaining 6 queued checks must never start, and late answers must be discarded
+  owner = null;
+  extras = [];
+  pending[0]!.resolve({ kind: "answered", route: "relay", rttMs: 10 });
+  pending[1]!.resolve({ kind: "offline", reason: "pc" });
+  await swept;
+  expect(checked).toHaveLength(2);
+  expect(sweep.status.size).toBe(0);
+  sweep.stop();
+});

@@ -1,5 +1,5 @@
 /** Probe results never imply account or version state. A sweep a minute while the list is shown, at most CHECK_PCS PCs each. */
-import { hintedRelays } from "../../../shared/relay-regions.ts";
+import { hintedRelays, relayCandidates } from "../../../shared/relay-regions.ts";
 import { checkPc, sweepOf } from "./pcStatus.ts";
 import type { PcFinding, PcStatus, ProbeTarget } from "./pcStatus.ts";
 import type { RelayDeviceStore } from "./device.ts";
@@ -38,7 +38,7 @@ function stampedAt(): number {
  */
 interface Ticket { readonly at: number; readonly before: number; cursor: number | null; opened: boolean; handedBack: boolean }
 
-interface QueuedCheck { readonly device: ProbeTarget; readonly before: PcFinding | undefined; readonly settled: ReturnType<typeof Promise.withResolvers<void>>; readonly ticket?: Ticket }
+interface QueuedCheck { readonly device: ProbeTarget; readonly before: PcFinding | undefined; readonly settled: ReturnType<typeof Promise.withResolvers<void>>; readonly ticket?: Ticket; readonly extra?: { readonly owner: string | null } }
 
 function rotateTargets<T>(targets: readonly T[], cursor: number, max: number): T[] {
   if (max <= 0 || targets.length === 0) return [];
@@ -50,8 +50,9 @@ function rotateTargets<T>(targets: readonly T[], cursor: number, max: number): T
  * `pauseOutOfSight`: a view that is out of sight starts no queued check (the sidebar's list, ShellPcs.tsx) and goes on
  * from its queue on its next check; the front page's list keeps draining its queue while another screen is up, as before.
  * `extraTargets`: verified account PCs not paired on this device (and directory relay hints for saved Ovis-relay pairings).
+ * `extraOwner`: the account currently supplying `extraTargets` (null when signed out), so queued directory probes never outlive their account.
  */
-export function createPcSweep(store: RelayDeviceStore, view: { readonly active: () => boolean; readonly redraw: () => void }, options: { readonly probe?: typeof checkPc; readonly directSocket?: (url: string) => RelaySocket; readonly pauseOutOfSight?: boolean; readonly extraTargets?: () => readonly ProbeTarget[]; readonly deferOnVisible?: () => boolean } = {}) {
+export function createPcSweep(store: RelayDeviceStore, view: { readonly active: () => boolean; readonly redraw: () => void }, options: { readonly probe?: typeof checkPc; readonly directSocket?: (url: string) => RelaySocket; readonly pauseOutOfSight?: boolean; readonly extraTargets?: () => readonly ProbeTarget[]; readonly extraOwner?: () => string | null; readonly deferOnVisible?: () => boolean } = {}) {
   const pcStatus = new Map<string, PcStatus>();
   const probe = options.probe ?? checkPc;
   const directSocket = options.directSocket;
@@ -72,10 +73,10 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
   const redraw = (): void => { if (view.active()) view.redraw(); };
   const cursorNow = (): number => Number(localStorageGet(CHECK_CURSOR_KEY) ?? "0");
 
-  const enqueue = (device: ProbeTarget, where: "front" | "back", ticket?: Ticket): Promise<void> => {
+  const enqueue = (device: ProbeTarget, where: "front" | "back", ticket?: Ticket, extra?: { readonly owner: string | null }): Promise<void> => {
     const shown = pcStatus.get(device.server_id);
     const before = shown?.kind === "checking" ? shown.previous : shown;
-    const entry: QueuedCheck = { device, before, settled: Promise.withResolvers<void>(), ...(ticket ? { ticket } : {}) };
+    const entry: QueuedCheck = { device, before, settled: Promise.withResolvers<void>(), ...(ticket ? { ticket } : {}), ...(extra ? { extra } : {}) };
     // a re-check keeps what the last one found on screen until it finishes: an off PC must not read Ready meanwhile
     pcStatus.set(device.server_id, before === undefined ? { kind: "checking" } : { kind: "checking", previous: before });
     if (where === "front") queue.unshift(entry); else queue.push(entry);
@@ -85,15 +86,30 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
   };
   let stopped = false;
   const startsNow = (): boolean => !stopped && (options.pauseOutOfSight !== true || view.active());
+  /** Whether a queued directory-derived check still belongs to the signed-in account and current target list. */
+  const extraStillLive = (entry: QueuedCheck): boolean => {
+    if (entry.extra === undefined) return true;
+    if (options.extraOwner !== undefined && options.extraOwner() !== entry.extra.owner) return false;
+    return (options.extraTargets?.() ?? []).some((target) => target.server_id === entry.device.server_id);
+  };
+  const dropStaleExtra = (entry: QueuedCheck): void => {
+    const serverId = entry.device.server_id;
+    refused.delete(serverId);
+    pcStatus.delete(serverId);
+    redraw();
+    entry.settled.resolve();
+  };
   /** the timers that let an answer lapse, let go with the sweep */
   const expiries = new Set<ReturnType<typeof setTimeout>>();
   const probeNext = async (): Promise<void> => {
     // a view out of sight starts no new check: what is queued waits for the next time it is shown
     for (let next = startsNow() ? queue.shift() : undefined; next; next = startsNow() ? queue.shift() : undefined) {
+      if (!extraStillLive(next)) { dropStaleExtra(next); continue; }
       if (next.ticket) spend(next.ticket);
       const found = await probe(next.device, sockets).catch((): PcStatus => ({ kind: "offline", reason: "relay", at: Date.now() }));
-      // stopped while this check ran: its answer goes nowhere
+      // stopped while this check ran, or its account changed / dropped this directory PC: its answer goes nowhere
       if (stopped) { next.settled.resolve(); return; }
+      if (!extraStillLive(next)) { dropStaleExtra(next); continue; }
       const serverId = next.device.server_id;
       // a relay that turned this device away, or that it could not reach, said nothing of the PC: the row keeps what it said
       // until a second such check in a row
@@ -162,35 +178,41 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
     await sweeping;
   };
   const withDirectoryRelay = (target: ProbeTarget, extra: ProbeTarget | undefined): ProbeTarget => {
-    if (extra === undefined || extra.relay === target.relay) return target;
-    const merged = hintedRelays(target.relay, [...(target.relays ?? []), target.relay, extra.relay]);
-    return merged === undefined ? target : { ...target, relays: merged };
+    // Never override an authenticated AUTH_OK relay list with an unauthenticated directory hint.
+    if (extra === undefined || (target.relays !== undefined && target.relays.length > 0)) return target;
+    // Append only an eligible Ovis directory relay onto the normal connection candidates so fallback is never suppressed
+    // and self-hosted relays are never traded.
+    const eligible = hintedRelays(target.relay, [extra.relay]);
+    if (eligible === undefined) return target;
+    const base = relayCandidates([target.relay], undefined);
+    return base.includes(extra.relay) ? target : { ...target, relays: [...base, extra.relay] };
   };
   const sweepPcs = async (ticket: Ticket): Promise<void> => {
     const devices = await store.list();
     if (stopped || ticket.handedBack) return;
+    const owner = options.extraOwner?.() ?? null;
     const extras = options.extraTargets?.() ?? [];
     const extraById = new Map(extras.map((target) => [target.server_id, target]));
-    const paired = sweepOf(devices, 0, devices.length).map((device) => withDirectoryRelay(device, extraById.get(device.server_id)));
+    const paired = sweepOf(devices, 0, devices.length).map((device) => ({ target: withDirectoryRelay(device, extraById.get(device.server_id)), isExtra: false }));
     const pairedIds = new Set(devices.map((device) => device.server_id));
     const seenExtra = new Set<string>();
-    const unpaired = extras.filter((target) => {
-      if (pairedIds.has(target.server_id) || seenExtra.has(target.server_id) || keyIdOf(target.server_public_key) !== target.server_id) return false;
+    const unpaired = extras.flatMap((target) => {
+      if (pairedIds.has(target.server_id) || seenExtra.has(target.server_id) || keyIdOf(target.server_public_key) !== target.server_id) return [];
       seenExtra.add(target.server_id);
-      return true;
+      return [{ target, isExtra: true }];
     });
-    const pool: ProbeTarget[] = [...paired, ...unpaired];
+    const pool = [...paired, ...unpaired];
     const cursor = cursorNow();
-    const again = pool.filter((target) => refused.has(target.server_id)).slice(0, CHECK_PCS);
+    const again = pool.filter((item) => refused.has(item.target.server_id)).slice(0, CHECK_PCS);
     const turn = CHECK_PCS - again.length;
-    const picked = [...again, ...rotateTargets(pool, cursor, turn).filter((target) => !again.includes(target))]
-      .filter((target) => pcStatus.get(target.server_id)?.kind !== "checking");
+    const picked = [...again, ...rotateTargets(pool, cursor, turn).filter((item) => !again.includes(item))]
+      .filter((item) => pcStatus.get(item.target.server_id)?.kind !== "checking");
     if (picked.length === 0) {
       if (unused === ticket) handBack();
       return;
     }
     ticket.cursor = cursor + turn;
-    const settled = picked.map((target) => enqueue(target, "back", ticket));
+    const settled = picked.map((item) => enqueue(item.target, "back", ticket, item.isExtra ? { owner } : undefined));
     redraw();
     drain();
     await Promise.all(settled);
@@ -209,12 +231,13 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
     }
     const under = running.get(serverId);
     if (under !== undefined) return under;
+    const owner = options.extraOwner?.() ?? null;
     const extra = options.extraTargets?.().find((target) => target.server_id === serverId);
     const saved = known ?? await store.get(serverId);
-    const device = saved !== undefined ? withDirectoryRelay(saved, extra)
-      : extra !== undefined && keyIdOf(extra.server_public_key) === extra.server_id ? extra : undefined;
+    const isExtra = saved === undefined && extra !== undefined && keyIdOf(extra.server_public_key) === extra.server_id;
+    const device = saved !== undefined ? withDirectoryRelay(saved, extra) : isExtra ? extra : undefined;
     if (device === undefined || stopped) return;
-    const settled = enqueue(device, where);
+    const settled = enqueue(device, where, undefined, isExtra ? { owner } : undefined);
     redraw();
     drain();
     await settled;

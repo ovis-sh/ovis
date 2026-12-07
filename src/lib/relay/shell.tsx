@@ -438,7 +438,7 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     });
   };
   const accountProbeTargets = (): readonly ProbeTarget[] => account.state?.kind === "signed-in" ? directoryProbeTargets(account.directory) : [];
-  const sweep = createPcSweep(store, { active: frontUp, redraw: () => { if (shown) show(shown); } }, { ...(mount.checkPc ? { probe: mount.checkPc } : {}), ...(directSocket ? { directSocket: (url: string) => directSocket(url, false) } : {}), extraTargets: accountProbeTargets, deferOnVisible: () => account.state?.kind === "signed-in" });
+  const sweep = createPcSweep(store, { active: frontUp, redraw: () => { if (shown) show(shown); } }, { ...(mount.checkPc ? { probe: mount.checkPc } : {}), ...(directSocket ? { directSocket: (url: string) => directSocket(url, false) } : {}), extraTargets: accountProbeTargets, extraOwner: () => account.signedInAs?.account ?? null, deferOnVisible: () => account.state?.kind === "signed-in" });
   const toFront = (): void => {
     entries++;
     keepFrontChosen(true);
