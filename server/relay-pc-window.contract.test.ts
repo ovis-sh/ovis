@@ -1,11 +1,15 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WINDOW_SECRET_HEADER, type Machine, type MachineEvent } from "../shared/machines.ts";
 import type { ServerMessage } from "../shared/protocol.ts";
 import { MUX_SETUP_MS } from "../shared/relay-mux-engine.ts";
 import { exportAccountKey } from "../shared/account-records.ts";
 import { openRelayChannel, WINDOW_SIGN_MS } from "../shared/relay-channel.ts";
+import * as channels from "../shared/relay-channel.ts";
+import { MuxProtocolError } from "../shared/relay-mux.ts";
+import { RelayPcKey } from "./relay-pc.ts";
 import { sign, type RelayDevice } from "../shared/relay-device.ts";
 import { createListedPc } from "./account/listed-pc.test-helpers.ts";
 import { ask } from "./account/pairing.test-helpers.ts";
@@ -57,11 +61,26 @@ const routes = "/api/machines/relay/account";
 const SECRET = "window-secret-of-this-launch";
 type SignLine = { ready: true } | { id: string; server_id: string; nonce: string };
 
-async function sourceWindow() {
+async function sourceWindow(saved?: { id: string; error?: Error; admitted?: true }) {
   const target = await listedTarget();
   const closed = deferred<void>();
+  const stateDir = mkdtempSync(join(tmpdir(), "ovis-window-source-"));
+  if (saved) {
+    const key = await RelayPcKey.create(join(stateDir, "relay-pcs", `${saved.id}.json`), target.offer, () => true);
+    const [device] = await key.list();
+    const device_id = "1234567890abcdef";
+    if (saved.admitted) target.fixture.app.context.services.devices.pairRelayApproved("Saved", device!.public_spki, { path: "code", id: device_id });
+    await key.update(target.serverId, () => ({ ...device!, device_id }));
+    writeFileSync(join(stateDir, "relay-pcs.json"), JSON.stringify([{ id: saved.id, enabled: true, name: "Saved", kind: "relay", relay: target.offer }]));
+    if (saved.error) {
+      const original = channels.openRelayChannel;
+      const channel = spyOn(channels, "openRelayChannel").mockImplementation((offer, options) =>
+        options.store instanceof RelayPcKey ? Promise.reject(saved.error) : original(offer, options));
+      cleanup.push(() => channel.mockRestore());
+    }
+  }
   const source = relayFixture(false, {
-    machines: true, accountService: { url: "off" }, windowSecret: SECRET,
+    stateDir, machines: true, accountService: { url: "off" }, windowSecret: SECRET,
     relayPcSocket: () => {
       const socket = target.dial();
       socket.addEventListener("close", () => closed.resolve());
@@ -122,6 +141,61 @@ async function sourceWindow() {
   const roster = async (own = true) => (await (await request("/api/machines", "GET", undefined, own)).json() as { machines: Machine[] }).machines.map(row => row.id);
   return { target, source, base, request, openBody, open, signs, challenge, answer, opened, roster, closed };
 }
+
+test.each(["auth_failed", "auth_revoked", "held", "not_listed", "admission", "both keys refused"] as const)(
+  "desktop pairing fallback: a saved key refused with %s stays saved while only the own window opens by key", async (code) => {
+    const id = crypto.randomUUID();
+    const { source, target, request, signs, open, openBody, challenge, answer, roster } = await sourceWindow({
+      id, ...(code === "auth_failed" || code === "both keys refused" ? {} : { error: new MuxProtocolError(code, code) }),
+    });
+    const refused = deferred<Machine>();
+    const stop = source.app.context.services.core.machines!.subscribe(event => {
+      if (event.type !== "machines") return;
+      const pc = event.machines.find(pc => pc.id === id && (pc.state === "error" || pc.retry_in_ms !== undefined));
+      if (pc) refused.resolve(pc);
+    });
+    cleanup.push(stop);
+    const saved = await bounded(refused.promise);
+    expect(saved).toMatchObject({ state: "error", pairing_refused: true });
+    expect((await open()).status).toBe(409); // old window
+    if (code === "both keys refused") {
+      target.service.removeDevice("acct_1", target.device.publicKey);
+      expect(await target.fixture.app.context.services.accountMailbox.readSnapshot()).toMatchObject({ committed: true });
+    }
+    const stream = await signs();
+    const opening = open({ ...openBody, refused_pairing: id });
+    expect((await answer(await challenge(stream))).status).toBe(204);
+    const response = await bounded(opening);
+    if (code === "both keys refused") {
+      expect(response.ok).toBe(false);
+      const rows = (await (await request("/api/machines")).json()).machines as Machine[];
+      expect(rows.filter(pc => pc.relay?.server_id === target.serverId)).toMatchObject([{ id, state: "error", error: saved.error }]);
+      return;
+    }
+    expect(response.status).toBe(200);
+    const { machine } = await response.json() as { machine: Machine };
+    expect(machine).toMatchObject({ own_window_drives: true, state: "connected" });
+    expect(await roster()).toContain(machine.id);
+    expect(await roster()).not.toContain(id);
+    expect(await roster(false)).toContain(id);
+    expect(await roster(false)).not.toContain(machine.id);
+    await request(`${routes}/close`, "POST", { server_id: openBody.pc.server_id });
+    expect((await (await request("/api/machines")).json()).machines).toContainEqual(expect.objectContaining({ id, error: saved.error }));
+  },
+);
+
+test("desktop pairing fallback: the saved pairing opens without a window, a sign stream or an account read", async () => {
+  const id = crypto.randomUUID();
+  const { source, open, openBody } = await sourceWindow({ id, admitted: true });
+  const connected = deferred<Machine>();
+  cleanup.push(source.app.context.services.core.machines!.subscribe(event => {
+    if (event.type !== "machines") return;
+    const pc = event.machines.find(pc => pc.id === id && pc.state === "connected");
+    if (pc) connected.resolve(pc);
+  }));
+  expect((await bounded(connected.promise)).error).toBeNull();
+  expect((await open({ ...openBody, refused_pairing: id })).status).toBe(409);
+});
 
 /** relayClock timers of `ms` run on a test clock; every other one as it would */
 function heldTimers(...held: number[]) {

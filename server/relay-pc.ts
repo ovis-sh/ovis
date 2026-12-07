@@ -20,7 +20,7 @@ import type { RelayDevice, RelayDeviceStore } from "../shared/relay-device.ts";
 import { accountDeviceId } from "../shared/account-records.ts";
 import { MuxStreamError } from "../shared/relay-mux-engine.ts";
 import type { HttpRequest, WsStream } from "../shared/relay-mux-engine.ts";
-import { isDirectCarrier, isTailnetCarrier, MAX_DIRECT_CARRIERS, MAX_LARGE_WS_MESSAGE_BYTES, MuxProtocolError, PAIR_INTENT_VOUCHED, PAIR_PC_PROOF, REQUEST_HEADERS } from "../shared/relay-mux.ts";
+import { isDirectCarrier, isTailnetCarrier, keyRefused, MAX_DIRECT_CARRIERS, MAX_LARGE_WS_MESSAGE_BYTES, MuxProtocolError, PAIR_INTENT_VOUCHED, PAIR_PC_PROOF, REQUEST_HEADERS } from "../shared/relay-mux.ts";
 import type { RelayOffer } from "../shared/relay-offer.ts";
 import { validateOffer } from "../shared/relay-offer.ts";
 import { hintedRelays } from "../shared/relay-regions.ts";
@@ -218,7 +218,7 @@ export interface RelayPcTunnel {
 
 function fatal(error: unknown): error is Error {
   if (error instanceof ServerIdentityChangedError || error instanceof UnsafeRelayDestinationError) return true;
-  return error instanceof MuxProtocolError && ["auth_revoked", "auth_failed", "unsupported_version", "unsupported_extension", "unsupported_transport"].includes(error.code);
+  return error instanceof MuxProtocolError && (keyRefused(error) || ["unsupported_version", "unsupported_extension", "unsupported_transport"].includes(error.code));
 }
 
 const STREAM_WAIT_MS = 30_000;
