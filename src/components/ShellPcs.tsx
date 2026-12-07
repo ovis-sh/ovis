@@ -26,6 +26,9 @@ export interface ShellPcsView {
 
 const NO_ACCOUNT_PCS: readonly AccountOtherPc[] = [];
 
+/** How long the first sweep waits for the account's PCs: a read that hangs never holds back this device's own pairings. */
+export const ACCOUNT_WAIT_MS = 5_000;
+
 /** What the sidebar's list reads and checks with: this device's pairings, the front page's sweep and the key's id. */
 export interface ShellPcsDeps {
   readonly store: Pick<ShellDeviceStore, "get" | "list"> & RelayDeviceStore;
@@ -74,8 +77,8 @@ export function otherPcRows<T extends { readonly server_id: string }>(saved: rea
  * with the account's key, as a tap on it in the front page's list did. They are checked by the front page's own sweep
  * (pcSweep.ts: a minute apart across every tab of the app, a few at a time, so the relay never turns a real connection
  * away for them), the account's PCs by the keys and relays their rows carry, and only while the list is in sight
- * (`shown`). `account` is null until the account's PCs were read once: the first sweep waits for them, so it takes them
- * in its minute too. Never the PC of this page, which the page is connecting to. `on`: only the hosted app on a PC's
+ * (`shown`). `account` is null until the account's PCs were read once: the first sweep waits for them (at most
+ * ACCOUNT_WAIT_MS), so it takes them in its minute too. Never the PC of this page, which the page is connecting to. `on`: only the hosted app on a PC's
  * page has such a list.
  */
 export function useShellPcs(on: boolean, shown: boolean, load: () => Promise<ShellPcsDeps> = loadDeps, account: readonly AccountOtherPc[] | null = NO_ACCOUNT_PCS): ShellPcsView {
@@ -113,8 +116,14 @@ export function useShellPcs(on: boolean, shown: boolean, load: () => Promise<She
   // shown, read, and the account's word in: a sweep, or the next one where this minute's is taken (a PC the account
   // lists since included)
   const accountRead = account !== null;
+  const [waited, setWaited] = useState(false);
+  useEffect(() => {
+    if (!ready || accountRead) return;
+    const timer = setTimeout(() => setWaited(true), ACCOUNT_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [ready, accountRead]);
   const accountIds = fromAccount.map((pc) => pc.server_id).join(" ");
-  useEffect(() => { if (shown && ready && accountRead) void sweep.current?.check(); }, [shown, ready, accountRead, accountIds]);
+  useEffect(() => { if (shown && ready && (accountRead || waited)) void sweep.current?.check(); }, [shown, ready, accountRead, waited, accountIds]);
   const accountOff = useMemo(() => new Set(fromAccount.flatMap((pc) => pc.off ? [pc.server_id] : [])), [fromAccount]);
   const pcs = useMemo(() => [...saved, ...fromAccount.map((pc) => ({ server_id: pc.server_id, name: pc.name, relay: pc.relay }))], [saved, fromAccount]);
   return {

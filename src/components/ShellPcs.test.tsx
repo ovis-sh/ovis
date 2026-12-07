@@ -1,4 +1,4 @@
-import { afterEach, expect, it } from "bun:test";
+import { afterEach, expect, it, jest } from "bun:test";
 import { act, createElement } from "react";
 
 import { bounded } from "../../server/relay/test-helpers.ts";
@@ -13,7 +13,7 @@ import type { PcFinding, ProbeTarget } from "../lib/relay/pcStatus.ts";
 import { createPcSweep } from "../lib/relay/pcSweep.ts";
 import { keyIdOf } from "../lib/relay/shellState.ts";
 import { SettingsProvider } from "../lib/settings.ts";
-import { ShellPcs, useShellPcs, type ShellPcsDeps } from "./ShellPcs.tsx";
+import { ACCOUNT_WAIT_MS, ShellPcs, useShellPcs, type ShellPcsDeps } from "./ShellPcs.tsx";
 
 const pair = generateKeyPair();
 const office = { server_id: deriveServerId(pair.publicKey), server_public_key: exportPublicKey(pair.publicKey), relay: "wss://relay.ovis.sh", name: "Office" };
@@ -153,4 +153,33 @@ it("starts its first sweep once the account's PCs are read, so they share its mi
   await bounded(both.promise, 3_000);
   await act(async () => {});
   expect([...checked].sort()).toEqual([home.server_id, office.server_id].sort());
+});
+
+it("checks this device's own pairings after a while even when the account's read never ends", async () => {
+  page = openPage();
+  const own = generateKeyPair();
+  const signing = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
+  const home: RelayDevice = { server_id: deriveServerId(own.publicKey), device_id: "1", private_key: signing.privateKey, public_spki: "fixture", label: "Phone", server_public_key: exportPublicKey(own.publicKey), relay: office.relay, name: "Home" };
+  const store: RelayDeviceStore = {
+    list: async () => [home], get: async (id) => (id === home.server_id ? home : undefined),
+    remove: async () => {}, update: async () => { throw new Error("the list cannot change pairings"); },
+  };
+  const checked: string[] = [];
+  const asked = Promise.withResolvers<void>();
+  const loaded = Promise.withResolvers<void>();
+  const load = async (): Promise<ShellPcsDeps> => {
+    loaded.resolve();
+    return { store, keyIdOf, createPcSweep: (s, view, options) => createPcSweep(s, view, { ...options, probe: async (target) => { checked.push(target.server_id); asked.resolve(); return { kind: "answered", route: "relay", rttMs: 3 }; } }) };
+  };
+  jest.useFakeTimers();
+  try {
+    await renderHosted(load, null);
+    await loaded.promise;
+    await act(async () => {});
+    await act(async () => { jest.advanceTimersByTime(ACCOUNT_WAIT_MS - 1); });
+    expect(checked).toEqual([]);
+    await act(async () => { jest.advanceTimersByTime(1); });
+    await asked.promise;
+    expect(checked).toEqual([home.server_id]);
+  } finally { jest.useRealTimers(); }
 });
