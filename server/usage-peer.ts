@@ -27,6 +27,8 @@ import { discard, parseJson, readCapped, readCappedJson, REMOTE_LIMITS, RemoteRe
 import { MIN_REFRESH_MS } from "./usage.ts";
 
 export const PEER_POLL_MS = 60_000;
+// Tolerate a missed poll, not indefinite redistribution after the origin goes silent.
+const RELAY_CONFIRMATION_MS = 2 * PEER_POLL_MS;
 export const PEER_WARMING_RETRY_MS = 15_000;
 export const PEER_TIMEOUT_RETRY_MS = 30_000;
 export const PEER_FAIL_BACKOFF_MS = 5 * 60_000;
@@ -123,6 +125,7 @@ interface PeerSnapshot {
   readonly keyHash: string;
   readonly pc: string;
   readonly readAt: number;
+  readonly confirmedAfterMs: number;
   readonly plan: string | null;
   readonly windows: readonly UsageWindow[];
   readonly resets?: UsageResets;
@@ -273,6 +276,10 @@ function validHashList(raw: unknown): string[] | null {
   return hashes;
 }
 
+function validConfirmation(value: unknown, max: number): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= max;
+}
+
 function parseObservation(raw: unknown): PeerUsageObservation | null {
   if (!isJsonObject(raw)) return null;
   const obsId = raw["obs_id"];
@@ -281,6 +288,8 @@ function parseObservation(raw: unknown): PeerUsageObservation | null {
   if (typeof obsId !== "string" || !OBS_ID_RE.test(obsId)) return null;
   if (originPc === null) return null;
   if (typeof ageMs !== "number" || !Number.isFinite(ageMs) || ageMs < 0 || ageMs > MAX_PEER_AGE_MS) return null;
+  const confirmed = raw["confirmed_after_ms"];
+  if (confirmed !== undefined && !validConfirmation(confirmed, ageMs)) return null;
   const planRaw = raw["plan"];
   const plan = planRaw === null ? null : shortText(planRaw, MAX_LABEL_LEN);
   if (planRaw !== null && plan === null) return null;
@@ -294,6 +303,7 @@ function parseObservation(raw: unknown): PeerUsageObservation | null {
     obs_id: obsId,
     origin_pc: originPc,
     age_ms: ageMs,
+    ...(confirmed !== undefined ? { confirmed_after_ms: confirmed } : {}),
     plan,
     windows,
     ...(resets !== undefined ? { resets } : {}),
@@ -327,6 +337,8 @@ function parseSyncRequest(raw: unknown): PeerUsageSyncRequest | null {
       if (typeof item["have_obs_id"] !== "string" || !OBS_ID_RE.test(item["have_obs_id"])) return null;
       haveObsId = item["have_obs_id"];
     }
+    const confirmed = item["confirmed_after_ms"];
+    if (confirmed !== undefined && (haveObsId === undefined || !validConfirmation(confirmed, MAX_PEER_AGE_MS))) return null;
     let reading: PeerUsageObservation | undefined;
     if (item["reading"] !== undefined) {
       const parsed = parseObservation(item["reading"]);
@@ -337,6 +349,7 @@ function parseSyncRequest(raw: unknown): PeerUsageSyncRequest | null {
       id: id as UsageProviderId,
       key_hash: keyHash,
       ...(haveObsId !== undefined ? { have_obs_id: haveObsId } : {}),
+      ...(confirmed !== undefined ? { confirmed_after_ms: confirmed } : {}),
       ...(reading !== undefined ? { reading } : {}),
     });
   }
@@ -419,9 +432,13 @@ function hasFresherWindowThan(candidate: PeerSnapshot, reference: PeerSnapshot, 
   return false;
 }
 
-function advancesObservation(candidate: PeerSnapshot, previous: PeerSnapshot, now: number): boolean {
-  return candidate.obsId !== previous.obsId &&
-    (candidate.readAt > previous.readAt || hasFresherWindowThan(candidate, previous, now));
+function retainedObservation(candidate: PeerSnapshot, previous: PeerSnapshot | undefined, now: number): PeerSnapshot {
+  if (!previous) return candidate;
+  if (candidate.obsId === previous.obsId) {
+    return candidate.confirmedAfterMs > previous.confirmedAfterMs && candidate.receivedFrom === previous.receivedFrom
+      ? { ...previous, confirmedAfterMs: candidate.confirmedAfterMs } : previous;
+  }
+  return candidate.readAt > previous.readAt || hasFresherWindowThan(candidate, previous, now) ? candidate : previous;
 }
 
 /**
@@ -501,6 +518,7 @@ function toObservation(snapshot: PeerSnapshot, now: number): PeerUsageObservatio
     obs_id: snapshot.obsId,
     origin_pc: snapshot.pc,
     age_ms: obsAge,
+    confirmed_after_ms: Math.min(obsAge, snapshot.confirmedAfterMs),
     plan: snapshot.plan,
     windows,
     ...(snapshot.resets ? { resets: snapshot.resets } : {}),
@@ -638,6 +656,7 @@ export class PeerUsageSync {
       keyHash,
       pc: localPc,
       readAt,
+      confirmedAfterMs: Math.max(0, this.now() - readAt),
       plan: own.plan,
       windows: own.windows,
       ...(own.resets ? { resets: own.resets } : {}),
@@ -654,12 +673,13 @@ export class PeerUsageSync {
     keyHash: string,
     id: UsageProviderId,
     now: number,
-    options: { readonly includeWindowPcs: boolean },
+    options: { readonly includeWindowPcs: boolean; readonly forRelay?: boolean },
   ): PeerSnapshot[] {
     const list: PeerSnapshot[] = [];
     const consider = (candidate: PeerSnapshot | undefined) => {
       if (candidate === undefined || candidate.id !== id) return;
       if (Math.round(now - candidate.readAt) > MAX_PEER_AGE_MS) return;
+      if (options.forRelay && now - (candidate.readAt + candidate.confirmedAfterMs) >= RELAY_CONFIRMATION_MS) return;
       if (candidate.fromWindowOnly && !options.includeWindowPcs) return;
       list.push(candidate);
     };
@@ -683,7 +703,7 @@ export class PeerUsageSync {
   ): PeerSnapshot | null {
     // Apply the wire age limit to local candidates too so one old (>7d) row never causes a 400 or blocks fresh rows.
     let best: PeerSnapshot | null = local !== null && Math.round(now - local.readAt) <= MAX_PEER_AGE_MS ? local : null;
-    for (const candidate of this.eligibleSnapshots(keyHash, id, now, options)) {
+    for (const candidate of this.eligibleSnapshots(keyHash, id, now, { ...options, forRelay: true })) {
       if (best === null || candidate.readAt > best.readAt) best = candidate;
     }
     return best;
@@ -700,7 +720,7 @@ export class PeerUsageSync {
   ): PeerSnapshot | null {
     const candidates: PeerSnapshot[] = [];
     if (local !== null && Math.round(now - local.readAt) <= MAX_PEER_AGE_MS) candidates.push(local);
-    for (const candidate of this.eligibleSnapshots(keyHash, id, now, { includeWindowPcs: false })) {
+    for (const candidate of this.eligibleSnapshots(keyHash, id, now, { includeWindowPcs: false, forRelay: true })) {
       if (candidate.sourcePeerId === excludePeerId || candidate.originBootId === excludeBootId) continue;
       candidates.push(candidate);
     }
@@ -715,20 +735,9 @@ export class PeerUsageSync {
   }
 
   private storeReceived(keyHash: string, sourceKey: string, snapshot: PeerSnapshot, now: number): void {
-    let bySource = this.received.get(keyHash);
-    if (bySource === undefined) {
-      bySource = new Map();
-    } else {
-      const existing = bySource.get(sourceKey);
-      if (existing !== undefined && !advancesObservation(snapshot, existing, now)) {
-        // Touch MRU position for an already-retained active key.
-        this.received.delete(keyHash);
-        this.received.set(keyHash, bySource);
-        return;
-      }
-      this.received.delete(keyHash);
-    }
-    bySource.set(sourceKey, snapshot);
+    const bySource = this.received.get(keyHash) ?? new Map<string, PeerSnapshot>();
+    this.received.delete(keyHash);
+    bySource.set(sourceKey, retainedObservation(snapshot, bySource.get(sourceKey), now));
     if (bySource.size > MAX_RECEIVED_SOURCES_PER_KEY) {
       const newest = [...bySource.entries()].sort(([, a], [, b]) => b.readAt - a.readAt).slice(0, MAX_RECEIVED_SOURCES_PER_KEY);
       bySource.clear();
@@ -782,6 +791,8 @@ export class PeerUsageSync {
       keyHash,
       pc: obs.origin_pc,
       readAt,
+      // An older peer supplies no confirmation offset: the observation itself is the only proof.
+      confirmedAfterMs: Math.min(obs.confirmed_after_ms ?? 0, Math.max(0, now - readAt)),
       plan: obs.plan,
       windows,
       ...(obs.resets ? { resets: obs.resets } : {}),
@@ -807,9 +818,7 @@ export class PeerUsageSync {
   ): void {
     const snapshot = this.buildAcceptedSnapshot(keyHash, id, obs, peerId, originBootId, now, localOwnObsId, peerId, fromWindowOnly);
     if (snapshot === null) return;
-    const existing = target.get(keyHash);
-    if (existing !== undefined && !advancesObservation(snapshot, existing, now)) return;
-    target.set(keyHash, snapshot);
+    target.set(keyHash, retainedObservation(snapshot, target.get(keyHash), now));
   }
 
   private async postSync(peer: UsagePeer, payload: PeerUsageSyncRequest): Promise<{ readonly parsed: PeerUsageSyncResponse; readonly heardAt: number } | { readonly error: "http" | "invalid" }> {
@@ -895,7 +904,7 @@ export class PeerUsageSync {
         discoveryOffers.push({
           id: own.id,
           key_hash: keyHash,
-          ...(bestOverall !== null ? { have_obs_id: bestOverall.obsId } : {}),
+          ...(bestOverall !== null ? { have_obs_id: bestOverall.obsId, confirmed_after_ms: bestOverall.confirmedAfterMs } : {}),
         });
       }
 
@@ -1349,6 +1358,14 @@ export class PeerUsageSync {
       const matched = localByHash.get(offer.key_hash);
       if (matched === undefined || matched.own.id !== offer.id) continue;
       matchedHashes.push(offer.key_hash);
+      if (canPublish && offer.have_obs_id !== undefined && offer.confirmed_after_ms !== undefined) {
+        const sources = this.received.get(offer.key_hash);
+        const held = sources?.get(sourceKey);
+        if (sources && held && held.receivedFrom === senderIdentity && held.obsId === offer.have_obs_id) {
+          const offset = Math.min(offer.confirmed_after_ms, Math.max(0, now - held.readAt));
+          if (offset > held.confirmedAfterMs) sources.set(sourceKey, { ...held, confirmedAfterMs: offset });
+        }
+      }
       if (offer.reading !== undefined && canPublish) {
         const snapshot = this.buildAcceptedSnapshot(
           offer.key_hash,
@@ -1384,6 +1401,12 @@ export class PeerUsageSync {
             this.received.set(offer.key_hash, retained);
           }
           acceptedHashes.push(offer.key_hash);
+          // A puller's receipt proves possession, not renewed consent. Send the origin's newer
+          // confirmation for the same observation; a relay echo carries only the old offset.
+          if (offer.confirmed_after_ms !== undefined && best.confirmedAfterMs > offer.confirmed_after_ms) {
+            const observation = toObservation(best, now);
+            if (observation !== null) matches.push({ id: offer.id, key_hash: offer.key_hash, reading: observation });
+          }
         } else if (best !== null) {
           const observation = toObservation(best, now);
           if (observation !== null) matches.push({ id: offer.id, key_hash: offer.key_hash, reading: observation });

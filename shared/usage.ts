@@ -188,6 +188,8 @@ export interface PeerUsageObservation {
   readonly origin_pc: string;
   /** How old this observation was when sent, in ms (clock-skew free). */
   readonly age_ms: number;
+  /** Milliseconds from observation to the origin's last confirmation. Relays preserve this offset. */
+  readonly confirmed_after_ms?: number;
   readonly plan: string | null;
   readonly windows: readonly PeerUsageWindow[];
   readonly resets?: UsageResets;
@@ -201,6 +203,8 @@ export interface PeerUsageOffer {
   readonly key_hash: string;
   /** Observation ID the sender already holds for this confirmed matched account (echo suppression when `reading` is omitted). */
   readonly have_obs_id?: string;
+  /** The same relative confirmation offset, for the observation named by `have_obs_id`. */
+  readonly confirmed_after_ms?: number;
   /** Present only after the receiver confirms `key_hash` in `matched` for its current `boot_id`. */
   readonly reading?: PeerUsageObservation;
 }

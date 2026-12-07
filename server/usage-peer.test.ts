@@ -377,6 +377,46 @@ describe("PeerUsageSync", () => {
     expect(client1Responses[0]!.readings).toEqual([]);
   });
 
+  it.each([
+    { elapsed: 2 * PEER_POLL_MS - 1, route: "pull", expected: 90 },
+    { elapsed: 2 * PEER_POLL_MS, route: "pull", expected: 10 },
+    { elapsed: 2 * PEER_POLL_MS, route: "extra hop", expected: 10 },
+    { elapsed: 2 * PEER_POLL_MS, route: "push", expected: 10 },
+  ])("relays one-way usage only within two polls of the sender's last confirmation ($elapsed ms, $route → $expected%)", async ({ elapsed, route, expected }) => {
+    let now = START;
+    const report = (percent: number, at: number): UsageReport => ({
+      providers: [account({ windows: [win(percent)], checked_at: new Date(at).toISOString() })],
+    });
+    const thirdReport = () => report(5, START - 2 * HOUR);
+    const destination = new PeerUsageSync({ peers: () => [], localName: () => "Destination", now: () => now });
+    const downstream: UsagePeer = { id: "dest", name: "Destination", endpoint: { url: "https://dest.test", token: "tok" }, windowOnly: false };
+    const hub = new PeerUsageSync({
+      peers: () => route === "push" ? [downstream] : [], localName: () => "Hub", now: () => now,
+      fetch: directFetch({ [downstream.endpoint.url]: { sync: destination, senderId: "bridge", isEnabled: () => true, report: thirdReport } }),
+    });
+    const central: UsagePeer = { id: "hub", name: "Hub", endpoint: { url: "https://hub.test", token: "tok" }, windowOnly: false };
+    const ownReport = () => report(10, START - HOUR);
+    const connect = (name: string, target = hub) => new PeerUsageSync({
+      peers: () => [central], localName: () => name, now: () => now,
+      fetch: directFetch({ [central.endpoint.url]: { sync: target, senderId: "bridge", isEnabled: () => true, report: ownReport } }),
+    });
+    const source = connect("Source");
+    const native = report(90, START - 10 * MINUTE);
+    await source.merge(native);
+    now += PEER_POLL_MS;
+    await source.merge(native); // Same observation, confirmed via discovery, then the sender goes silent.
+    let serving = hub;
+    now += elapsed - 1;
+    if (route === "extra hop") {
+      serving = connect("Next relay");
+      expect((await serving.merge(ownReport())).providers[0]?.windows[0]?.used_percent).toBe(90);
+    }
+    now++;
+    if (route === "push") await hub.merge(ownReport());
+    const third = await (route === "push" ? destination : connect("Third", serving)).merge(thirdReport());
+    expect(third.providers[0]?.windows[0]?.used_percent).toBe(expected);
+  });
+
   it("keeps mixed-age batches syncing cleanly when one local account is older than 7 days", async () => {
     let now = START;
     const statuses: number[] = [];
