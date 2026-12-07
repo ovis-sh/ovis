@@ -18,7 +18,8 @@ export function keepFrontChosen(chosen: boolean): void {
 }
 export function frontChosen(): boolean {
   if (shellRoute().list) return true;
-  try { return sessionStorage.getItem("ovis-front-chosen") !== null; } catch { return false; }
+  // An unreadable tab mark is not permission to leave the list for an account PC.
+  try { return sessionStorage.getItem("ovis-front-chosen") !== null; } catch { return true; }
 }
 
 /** The command that brought the browser to this history entry, not a list of PCs or a credential.

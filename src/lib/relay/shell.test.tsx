@@ -1733,9 +1733,11 @@ describe("the hosted shell's front page", () => {
       expect(went).toEqual([`/s/${"a".repeat(32)}/`]);
       window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
       expect(reloads).toEqual(["reload"]);
+      // The restored document has no entry-local visit or ticket. Only the tab remembers the launch.
+      window.history.replaceState(null, "", "/");
       await mountRelayShell(mount);
-      expect(last().state.kind).toBe("list");
       expect(went).toHaveLength(1);
+      expect(last().state.kind).toBe("list");
     });
 
     // the page a sign-in returns to (#code=…) opens the saved PC once its sign-in is read, as the launch it continues would
@@ -1925,6 +1927,22 @@ describe("the hosted shell's front page", () => {
       expect(went).toEqual([expect.stringMatching(new RegExp(`^/s/${recent.server_id}/#offer=`))]);
       // #16: its join is asked at once, with no press; only its approval lets this device in
       expect(await pending()).toMatchObject({ confirmed: true, sheet: { server_id: recent.server_id } });
+    });
+
+    it("stays on the signed-in list when tab storage is unreadable and only an account PC can open", async () => {
+      launch();
+      sessionStorage.getItem = () => { throw new DOMException("Storage is blocked", "SecurityError"); };
+      const row = accountRow(), went: string[] = [];
+      await mountRelayShell(mountFor({ store: deviceStore([]), ...await registeredSignIn(),
+        accountFetch: directoryOf([row]), checkPc: answering(), navigate: (path) => went.push(path) }));
+      await until(() => {
+        if (went.length) return true;
+        const state = last().state;
+        return (state.kind === "empty" || state.kind === "list") && state.account?.kind === "signed-in"
+          && state.account.pcs?.some((pc) => pc.server_id === row.server_id) === true;
+      }, "the eligible PC is listed or opened");
+      expect(went).toEqual([]);
+      expect(account().pcs?.map((pc) => pc.server_id)).toContain(row.server_id);
     });
 
     it("opens the account's PC on a cold launch with a stored sign-in and nothing saved here, once both are read", async () => {
