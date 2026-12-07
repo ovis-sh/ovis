@@ -610,3 +610,54 @@ it("discards a late Add account_pc_outdated error when the PC was removed and re
     customStart = null;
   }
 });
+
+it("retries SidebarAccountPcs Add when the only PC is removed and re-added with the same tuple while Add is pending", async () => {
+  const pc = { server_id: OTHER_ID, server_public_key: "key", relay: "wss://relay-ap.ovis.sh", name: "Only Box" };
+  let listed = [pc];
+  nextState = "ready";
+  let startCalls = 0;
+  const holdFirstAdd = Promise.withResolvers<never>();
+  const addedMachines: Machine[] = [];
+  customStart = async () => {
+    startCalls += 1;
+    if (startCalls === 1) return holdFirstAdd.promise;
+    return { ticket: "ticket-2", key: "key-2", label: "This PC" };
+  };
+  customPair = async () => ({ id: "remote-only", kind: "remote", name: "Only Box", server_id: OTHER_ID } as unknown as Machine);
+  const savedFetch = globalThis.fetch;
+  globalThis.fetch = Object.assign(async () => Response.json({ account: "acct" }), { preconnect: savedFetch.preconnect });
+  const source: AccountPcsSource = {
+    account: async () => "acct",
+    list: async () => ({ account: "acct", pcs: listed }),
+    admit: async () => {},
+  };
+  try {
+    await page.render(createElement(SettingsProvider, {
+      children: createElement(SidebarAccountPcs, {
+        machines: [LOCAL_MACHINE],
+        source,
+        onAdded: (machine) => { addedMachines.push(machine); },
+      }),
+    }));
+    await flush();
+    expect(startCalls).toBe(1);
+
+    // Remove the ONLY PC (listing becomes empty []), then re-add the exact same tuple
+    listed = [];
+    await act(async () => { page.window.dispatchEvent(new page.window.Event("ovis:account-pcs-changed")); });
+    await flush();
+    listed = [pc];
+    await act(async () => { page.window.dispatchEvent(new page.window.Event("ovis:account-pcs-changed")); });
+    await flush();
+
+    // Old Add fails after the re-add: sidebar MUST NOT stay stuck on Connecting…; it retries Add on the re-added PC!
+    holdFirstAdd.reject(new Api.ApiError("/api/machines/relay/account/start", 409, "Update Ovis on that PC first.", "account_pc_outdated"));
+    await flush();
+    expect(startCalls).toBe(2);
+    expect(addedMachines[0]?.server_id).toBe(OTHER_ID);
+  } finally {
+    globalThis.fetch = savedFetch;
+    customStart = null;
+    customPair = null;
+  }
+});

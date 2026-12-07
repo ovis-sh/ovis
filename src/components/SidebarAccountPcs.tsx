@@ -152,10 +152,12 @@ function JoinedAccountPcs({ account, reads, machines, onAdded, onListed, onRows,
     setTried((current) => new Map([...current].filter(([serverId]) => !again.includes(serverId))));
     setFailures((current) => new Map([...current].filter(([serverId]) => !again.includes(serverId))));
   }, [reads]);
-  const listing = accountPcs.pcs?.map((pc) => `${pc.server_id}:${targetSig(pc)}`).join("\n") ?? "";
-  const lastListing = useRef("");
+  // Track the exact listing (including empty `""` vs unread `null`) so removing and re-adding the only PC with the
+  // same tuple still resets `tried` and `failures` and retries Add once any prior pairing settles.
+  const listing = accountPcs.pcs === null ? null : accountPcs.pcs.map((pc) => `${pc.server_id}:${targetSig(pc)}`).join("\n");
+  const lastListing = useRef<string | null>(null);
   useEffect(() => {
-    if (listing === "" || listing === lastListing.current) return;
+    if (listing === null || listing === lastListing.current) return;
     lastListing.current = listing;
     retried.current.clear();
     setTried(new Map());
@@ -164,7 +166,7 @@ function JoinedAccountPcs({ account, reads, machines, onAdded, onListed, onRows,
   // the relay back on after it was off is a new look at every PC but a declined one, as a new listing is
   const wasJoined = useRef(false);
   useEffect(() => {
-    if (joined && !wasJoined.current && lastListing.current !== "") {
+    if (joined && !wasJoined.current && lastListing.current !== null && lastListing.current !== "") {
       retried.current.clear();
       setTried(new Map());
       setFailures(new Map());
