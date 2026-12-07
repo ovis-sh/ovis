@@ -400,6 +400,56 @@ test("a tap holds a growing newest row only while the finger is down, then follo
   expect(jumps()).toHaveLength(0);
 });
 
+const fingers = (type: string, ys: readonly number[]) => box().dispatchEvent(new page.window.TouchEvent(type, { bubbles: true,
+  touches: ys.map((clientY, identifier) => new page.window.Touch({ identifier, target: box() as never, clientY })) }) as unknown as Event);
+
+test.each(["two fingers", "a cancelled touch"] as const)("%s hold a growing newest row until the stroke's last finger is up", async (input) => {
+  scroller.scrollTop = scroller.scrollHeight;
+  await mountVirtualChat(`fingers-${input}`);
+  await act(async () => { scroll(); });
+  expect(scroller.scrollTop).toBe(1242);
+
+  await act(async () => {
+    fingers("touchstart", [200]);
+    if (input === "two fingers") fingers("touchstart", [200, 300]);
+    scroller.scrollHeight += 300;
+    measure(400);
+  });
+  expect(scroller.scrollTop).toBe(1242);
+  if (input === "two fingers") {
+    // the first finger up, the second still down: the stroke goes on
+    await act(async () => { fingers("touchend", [300]); });
+    expect(scroller.scrollTop).toBe(1242);
+  }
+  await act(async () => { fingers(input === "two fingers" ? "touchend" : "touchcancel", []); });
+  expect(scroller.scrollTop).toBe(1542);
+  expect(jumps()).toHaveLength(0);
+});
+
+test("a stroke that scrolled nothing lets go after a while without a scroll, and follows the end that grew", async () => {
+  scroller.scrollTop = scroller.scrollHeight;
+  await mountVirtualChat("stroke-no-scroll");
+  await act(async () => { scroll(); });
+  expect(scroller.scrollTop).toBe(1242);
+
+  const realTimeout = globalThis.setTimeout;
+  const settles: (() => void)[] = [];
+  const timers = spyOn(globalThis, "setTimeout").mockImplementation(((callback: () => void, wait?: number, ...rest: unknown[]) => {
+    if (wait === 1_000) { settles.push(callback); return 0; }
+    return realTimeout(callback, wait, ...rest);
+  }) as unknown as typeof setTimeout);
+  try {
+    // past the slop, but another element took the stroke: the chat sees no scroll and no scrollend
+    await act(async () => { fingers("touchstart", [200]); fingers("touchmove", [390]); fingers("touchend", []); });
+    await act(async () => { scroller.scrollHeight += 300; measure(400); });
+    expect(scroller.scrollTop).toBe(1242);
+    expect(settles.length).toBeGreaterThan(0);
+    await act(async () => { settles.at(-1)?.(); });
+  } finally { timers.mockRestore(); }
+  expect(scroller.scrollTop).toBe(1542);
+  expect(jumps()).toHaveLength(0);
+});
+
 test.each(["from the bottom", "clamped at the history start"] as const)(
   "pane PageUp %s leaves the reader away through a list measurement",
   async (start) => {
