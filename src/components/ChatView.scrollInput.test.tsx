@@ -359,6 +359,47 @@ test("a footer growing under an upward touch that has not scrolled yet leaves th
   expect(scroller.scrollTop).toBe(1242);
 });
 
+test("a stroke whose scroll comes late holds a growing newest row while the finger is down and its glide goes on", async () => {
+  scroller.scrollTop = scroller.scrollHeight;
+  await mountVirtualChat("late-stroke-scroll");
+  await act(async () => { scroll(); });
+  expect(scroller.scrollTop).toBe(1242);
+
+  await act(async () => { touchBox("touchstart", 200); touchBox("touchmove", 390); });
+  // a slow renderer: the stroke's scroll has not come a second later
+  const later = performance.now() + 1_000;
+  const clock = spyOn(performance, "now").mockImplementation(() => later);
+  try {
+    await act(async () => { scroller.scrollHeight += 300; measure(400); });
+    expect(scroller.scrollTop).toBe(1242);
+    await act(async () => { box().dispatchEvent(new page.window.TouchEvent("touchend", { bubbles: true, touches: [] }) as unknown as Event); });
+    await act(async () => { scroller.scrollHeight += 300; measure(700); });
+    expect(scroller.scrollTop).toBe(1242);
+    await act(async () => { scroller.scrollTop -= 190; scroll(); });
+  } finally { clock.mockRestore(); }
+  expect(scroller.scrollTop).toBe(1052);
+  expect(jumps()).toHaveLength(1);
+});
+
+test("a tap holds a growing newest row only while the finger is down, then follows to the end", async () => {
+  scroller.scrollTop = scroller.scrollHeight;
+  await mountVirtualChat("tap-while-growing");
+  await act(async () => { scroll(); });
+  expect(scroller.scrollTop).toBe(1242);
+
+  await act(async () => {
+    touchBox("touchstart", 200);
+    touchBox("touchmove", 205); // inside the touch slop: a tap, which scrolls nothing
+    scroller.scrollHeight += 300;
+    measure(400);
+  });
+  expect(scroller.scrollTop).toBe(1242);
+
+  await act(async () => { box().dispatchEvent(new page.window.TouchEvent("touchend", { bubbles: true, touches: [] }) as unknown as Event); });
+  expect(scroller.scrollTop).toBe(1542);
+  expect(jumps()).toHaveLength(0);
+});
+
 test.each(["from the bottom", "clamped at the history start"] as const)(
   "pane PageUp %s leaves the reader away through a list measurement",
   async (start) => {

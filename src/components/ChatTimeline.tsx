@@ -101,8 +101,8 @@ export interface ChatTimelineProps<Row extends ChatTimelineRow> {
   following: RefObject<boolean>;
   manualLayout: RefObject<boolean>;
   selecting: RefObject<boolean>;
-  /** how many ms an upward wheel, touch, key or scrollbar input marked just now holds off following the end (0: none) */
-  scrollUpHeldFor: () => number;
+  /** the reader's stroke (a finger down, a scroll it started still under way) or upward key holds off following the end */
+  followHeld: () => boolean;
   memories: Map<string, ChatRowMemory>;
   header: ReactNode;
   footer: ReactNode;
@@ -117,7 +117,7 @@ export function ChatTimeline<Row extends ChatTimelineRow>(given: ChatTimelinePro
   const visible = usePageVisible();
   const drawn = useRef(given);
   if (visible) drawn.current = given;
-  const { rows, scope, source, scroller, listRef, following, manualLayout, selecting, scrollUpHeldFor, memories, header, footer, label, onScroll, onFollowed, onOpen, renderRow } = drawn.current;
+  const { rows, scope, source, scroller, listRef, following, manualLayout, selecting, followHeld, memories, header, footer, label, onScroll, onFollowed, onOpen, renderRow } = drawn.current;
   const [selectionKeys, setSelectionKeys] = useState<string[]>([]);
   const [focusKey, setFocusKey] = useState<string | null>(null);
   useLayoutEffect(() => {
@@ -280,7 +280,7 @@ export function ChatTimeline<Row extends ChatTimelineRow>(given: ChatTimelinePro
       }
       // A row that grows after the reader's upward gesture began but before its scroll arrived must
       // not pull them to the end: that scroll then lands from the end, and their stroke is undone.
-      if (scrollUpHeldFor() > 0) return;
+      if (followHeld()) return;
       const measured = list.getState().contentLength;
       const end = Math.max(0, Math.max(measured, unpaddedScrollHeight(node)) - node.clientHeight);
       if (Math.abs(node.scrollTop - end) <= 1) return;
@@ -288,7 +288,7 @@ export function ChatTimeline<Row extends ChatTimelineRow>(given: ChatTimelinePro
       heardTop.current = node.scrollTop;
       followed.current(node.scrollTop);
     });
-  }, [scroller, listRef, following, manualLayout, selecting, scrollUpHeldFor, heard]);
+  }, [scroller, listRef, following, manualLayout, selecting, followHeld, heard]);
 
   const pressing = useRef<string | null>(null);
   const selectedKeys = useRef<readonly string[]>([]);
@@ -432,13 +432,13 @@ export function ChatTimeline<Row extends ChatTimelineRow>(given: ChatTimelinePro
       height = box.offsetHeight;
       const node = scroller.current;
       if (selecting.current) { keep(); return; }
-      if (!grew || node === null || !following.current || manualLayout.current || scrollUpHeldFor() > 0) return;
+      if (!grew || node === null || !following.current || manualLayout.current || followHeld()) return;
       dropPendingListScroll(listRef.current);
       layoutScroll(node, () => { node.scrollTop = node.scrollHeight; });
     });
     observer.observe(box);
     return () => observer.disconnect();
-  }, [scroller, listRef, following, manualLayout, selecting, scrollUpHeldFor, keep]);
+  }, [scroller, listRef, following, manualLayout, selecting, followHeld, keep]);
 
   useLayoutEffect(() => {
     const transcript = scroller.current?.querySelector<HTMLElement>(".chat-transcript");
