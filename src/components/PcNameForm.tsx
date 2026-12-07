@@ -1,3 +1,5 @@
+import "./AccountPcs.css";
+
 import { useId, useState, type FormEvent } from "react";
 
 import { useT } from "../lib/i18n.ts";
@@ -15,7 +17,7 @@ export function PcNameForm({ taken, onName, onCancel }: { readonly taken: string
     if (usable) onName(chosen);
   };
   return (
-    <form onSubmit={submit}>
+    <form className="account-pc-name" onSubmit={submit}>
       <label className="settings-description" htmlFor={id}>{t("Another PC in your account is already called {name}. Give this PC a name of its own.", { name: taken })}</label>
       <input id={id} className="input" value={name} maxLength={48} autoComplete="off" spellCheck={false} onChange={(event) => setName(event.target.value)} />
       <div className="account-device-actions">
