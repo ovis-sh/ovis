@@ -178,6 +178,21 @@ function JoinedAccountPcs({ account, reads, machines, onAdded, onListed, onRows,
     onListed?.(listed === "" ? [] : listed.split("\n"));
     return () => onListed?.([]);
   }, [listed, onListed]);
+  // A PC deferred back to Checking… (e.g. startAccountPc hit the server's probe window) was neither added nor failed:
+  // clear its `tried` mark so it automatically retries Add once its deferred check confirms it is ready again.
+  useEffect(() => {
+    setTried((current) => {
+      let release = false;
+      for (const id of current) {
+        if (accountPcs.stateOf(id) === undefined && !failures.has(id) && accountPcs.pairing?.server_id !== id) {
+          release = true;
+          break;
+        }
+      }
+      if (!release) return current;
+      return new Set([...current].filter((id) => accountPcs.stateOf(id) !== undefined || failures.has(id) || accountPcs.pairing?.server_id === id));
+    });
+  }, [accountPcs, failures]);
   const next = accountPcs.pairing === null ? waiting.find((pc) => accountPcs.stateOf(pc.server_id) === "ready" && readyToAdd(pc)) : undefined;
   useEffect(() => {
     if (next === undefined) return;

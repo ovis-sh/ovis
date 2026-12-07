@@ -615,10 +615,20 @@ export function createAccountController(mount: RelayShellMount, view: {
     const snapshot = listedFor;
     if (snapshot === undefined || snapshot.epoch !== generation || snapshot.openKey !== null || accountView?.kind !== "signed-in" || accountView.pcs === null) return;
     if (shownFor === undefined || !sameSignIn(shownFor, session)) return;
-    const still = await account.session().catch(() => undefined);
+    let devGen = deviceGeneration;
+    let devices = await store.list();
+    if (listedFor !== snapshot || snapshot.epoch !== generation) return;
+    let still = await account.session().catch(() => undefined);
     if (still === undefined || !sameSignIn(still, session) || listedFor !== snapshot || snapshot.epoch !== generation) return;
-    const devices = await latestDevices(() => listedFor === snapshot && snapshot.epoch === generation);
-    if (devices === null || listedFor !== snapshot || snapshot.epoch !== generation || accountView?.kind !== "signed-in") return;
+    while (listedFor === snapshot && snapshot.epoch === generation && deviceGeneration !== devGen) {
+      devGen = deviceGeneration;
+      devices = await store.list();
+      if (listedFor !== snapshot || snapshot.epoch !== generation) return;
+      still = await account.session().catch(() => undefined);
+      if (still === undefined || !sameSignIn(still, session) || listedFor !== snapshot || snapshot.epoch !== generation) return;
+    }
+    if (listedFor !== snapshot || snapshot.epoch !== generation || accountView?.kind !== "signed-in" || accountView.pcs === null) return;
+    if (shownFor === undefined || !sameSignIn(shownFor, session)) return;
     const projection = { ...snapshot.projection, registered: true };
     listedFor = { ...snapshot, projection, openKey: registered };
     accountView = { kind: "signed-in", provider: still.provider, error: accountView.error, pcs: myPcs(directory, devices, { now: snapshot.at, ...projection, outdated: view.outdated() }) };
@@ -631,37 +641,53 @@ export function createAccountController(mount: RelayShellMount, view: {
     }
     if (registering !== null) cancelRegistration();
     const abort = new AbortController();
+    const done = Promise.withResolvers<SignInKey | null>();
+    let finished = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const run = (async (): Promise<SignInKey | null> => {
-      timer = setTimeout(() => abort.abort(new DOMException("Sign-in registration timed out", "AbortError")), ADMISSION_WAIT_MS);
-      const registered = await trySignInKey(accountStore, account, session, label, abort.signal);
+    const entry = { session, abort, run: done.promise };
+    const settle = (value: SignInKey | null): void => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      if (registering === entry) registering = null;
+      done.resolve(value);
+    };
+    const onAbort = (): void => settle(null);
+    abort.signal.addEventListener("abort", onAbort, { once: true });
+    registering = entry;
+    timer = setTimeout(() => abort.abort(new DOMException("Sign-in registration timed out", "AbortError")), ADMISSION_WAIT_MS);
+    void trySignInKey(accountStore, account, session, label, abort.signal).then(async (registered) => {
+      // An expired or cancelled attempt must never publish a key or alter a newer registration's retry state.
+      if (finished || abort.signal.aborted) return;
       if (registered !== null) {
         if (retry !== undefined && pendingFreshRegistration === retry) pendingFreshRegistration = null;
         else if (pendingFreshRegistration !== null && sameSignIn(pendingFreshRegistration.session, session)) pendingFreshRegistration = null;
+        settle(registered);
         void applyRegisteredKey(session, registered).catch((error: unknown) => {
           console.warn("Ovis: could not apply registered sign-in key", error instanceof Error ? error.name : error);
         });
-        return registered;
+        return;
       }
-      if (retry !== undefined && pendingFreshRegistration === retry && !abort.signal.aborted) {
+      if (retry !== undefined && pendingFreshRegistration === retry) {
         // Only clear retry ownership if registration returned null without leaving a pending key (e.g. G5 server
         // without device keys or SignedOutError). Preserve it on abort/timeout, pending key (no: null), or storage error.
         let keepRetry = false;
         const kept = await accountStore.get("signin_key").catch(() => { keepRetry = true; return undefined; });
-        if (pendingFreshRegistration === retry && !keepRetry && !(kept !== undefined && kept.account === session.account && kept.sign_in_id === session.sign_in_id && kept.no === null)) {
+        if (!finished && !abort.signal.aborted && pendingFreshRegistration === retry && !keepRetry
+          && !(kept !== undefined && kept.account === session.account && kept.sign_in_id === session.sign_in_id && kept.no === null)) {
           pendingFreshRegistration = null;
         }
       }
-      return null;
-    })().catch((error: unknown): null => {
-      console.warn("Ovis: the sign-in key could not be registered", error instanceof Error ? error.name : error);
-      return null;
+      settle(null);
+    }, (error: unknown) => {
+      if (!finished && !abort.signal.aborted) {
+        console.warn("Ovis: the sign-in key could not be registered", error instanceof Error ? error.name : error);
+      }
+      settle(null);
     }).finally(() => {
-      clearTimeout(timer);
-      if (registering?.run === run) registering = null;
+      abort.signal.removeEventListener("abort", onAbort);
     });
-    registering = { session, abort, run };
-    return { promise: run, coalesced: false };
+    return { promise: done.promise, coalesced: false };
   };
   const registerSignIn = (session: AccountSession): Promise<SignInKey | null> => startRegistration(session).promise;
   const openSignIn = mount.openSignIn ?? ((url: string) => window.location.assign(url));

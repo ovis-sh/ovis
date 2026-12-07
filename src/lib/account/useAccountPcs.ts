@@ -564,6 +564,28 @@ export function useAccountPcs({ machines, source, enabled = true, expect, refres
       // another window's sidebar is adding that PC now: nothing failed here, and the
       // roster shows it added once that one ends
       if (error instanceof ApiError && error.code === "account_pc_busy") return;
+      if (error instanceof ApiError && error.code === "account_pc_throttled") {
+        // The server's per-minute probe budget was full when Add re-checked an expired support entry: defer back to
+        // Checking… and schedule an automatic retry once capacity returns instead of reporting an online PC as offline.
+        const round = listed.current;
+        const waitMs = error.retryAfterMs !== null && Number.isFinite(error.retryAfterMs) && error.retryAfterMs > 0
+          ? error.retryAfterMs
+          : ACCOUNT_PC_RETRY_GAP_MS;
+        const retryAt = Date.now() + Math.min(ACCOUNT_PC_RETRY_GAP_MS, Math.max(1, waitMs));
+        round.asked.add(pc.server_id);
+        round.deferred.add(pc.server_id);
+        round.failed.delete(pc.server_id);
+        round.failed.add(pc.server_id);
+        round.retryAfter.set(pc.server_id, retryAt);
+        setStates((current) => {
+          if (!current.has(pc.server_id)) return current;
+          const next = new Map(current);
+          next.delete(pc.server_id);
+          return next;
+        });
+        scheduleDeferred(round, retryAt);
+        return;
+      }
       if (error instanceof ApiError && error.code === "account_pc_outdated") {
         const round = listed.current;
         round.failed.delete(pc.server_id);

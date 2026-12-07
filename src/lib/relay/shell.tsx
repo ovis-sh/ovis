@@ -467,12 +467,23 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
       after(now);
     });
   };
-  const accountProbeTargets = (): readonly ProbeTarget[] => account.state?.kind === "signed-in" ? directoryProbeTargets(account.directory) : [];
+  let cachedDirectory: readonly unknown[] | undefined;
+  let cachedProbeTargets: readonly ProbeTarget[] = [];
+  const accountProbeTargets = (): readonly ProbeTarget[] => {
+    if (account.state?.kind !== "signed-in") return [];
+    const dir = account.directory;
+    if (dir !== cachedDirectory) {
+      cachedDirectory = dir;
+      cachedProbeTargets = directoryProbeTargets(dir);
+    }
+    return cachedProbeTargets;
+  };
   const syncRelayHints = (devices: readonly RelayDevice[]): void => {
     const extras = new Map(accountProbeTargets().map((target) => [target.server_id, target]));
+    const statuses = sweep.status;
     const directoryKnown = accountRead && account.state?.kind === "signed-in" && account.state.pcs !== null;
     for (const device of devices) {
-      const status = sweep.status.get(device.server_id);
+      const status = statuses.get(device.server_id);
       const answeredRelay = status?.kind === "answered" && status.route === "relay" ? status.relay : undefined;
       const hint = directoryRelayHint(device.relay, device.relays, answeredRelay ?? extras.get(device.server_id)?.relay);
       if (hint !== undefined) keepRelayHint(device.server_id, hint);
@@ -570,8 +581,9 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
         if (found === null && account.signedInAs?.account === opensOwner) noneOnline = true;
       }
       // a PC this launch's own check just found off is no join card's either, whatever the account's last read of it says
+      const launchStatuses = sweep.status;
       const foundOff = (serverId: string): boolean => {
-        const now = sweep.status.get(serverId), found = now?.kind === "checking" ? now.previous : now;
+        const now = launchStatuses.get(serverId), found = now?.kind === "checking" ? now.previous : now;
         return found?.kind === "offline" && found.reason === "pc";
       };
       const joinOwner = account.signedInAs?.account ?? null;
@@ -619,7 +631,8 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     if (targets.length > 0) {
       if (!checked) {
         checked = true;
-        if (targets.some((pc) => !sweep.status.has(pc.server_id))) void sweep.check();
+        const statuses = sweep.status;
+        if (targets.some((pc) => !statuses.has(pc.server_id))) void sweep.check();
         else sweep.arm();
       } else if (globalThis.document?.visibilityState !== "hidden") {
         void sweep.checkIfDue();

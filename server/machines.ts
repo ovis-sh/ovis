@@ -89,14 +89,16 @@ interface WebForwards {
   tail: Promise<unknown>;
 }
 
-export type AccountPcFailure = "invalid" | "added" | "self" | "outdated" | "offline" | "gone" | "busy" | "refused" | "declined" | "unanswered" | "cancelled";
+export type AccountPcFailure = "invalid" | "added" | "self" | "outdated" | "offline" | "throttled" | "gone" | "busy" | "refused" | "declined" | "unanswered" | "cancelled";
 
 /** A key this PC made for another PC of the account (startAccountPc), in memory only, and its comparison while one runs. */
 type HeldAccountPc = { offer: RelayOffer; key: RelayPcKey; id: string; name: string; at: number; running?: { comparison: AbortController; done: Promise<void> } };
 export class AccountPcError extends Error {
-  constructor(readonly failure: AccountPcFailure, message: string, options?: ErrorOptions) {
+  readonly retryAfterMs: number | undefined;
+  constructor(readonly failure: AccountPcFailure, message: string, options?: ErrorOptions & { readonly retryAfterMs?: number }) {
     super(message, options);
     this.name = "AccountPcError";
+    this.retryAfterMs = options?.retryAfterMs;
   }
 }
 
@@ -2999,7 +3001,8 @@ export class MachineManager {
     const { offer, name } = this.accountPcOffer(pc);
     if (offer.server_id === this.serverId?.()) throw new AccountPcError("self", "That is this PC.");
     if (this.relayServerIds().has(offer.server_id)) throw new AccountPcError("added", "That PC is already added.");
-    const { state: support } = await this.checkAccountPc(offer);
+    const { state: support, retry_after_ms: retryAfterMs } = await this.checkAccountPc(offer);
+    if (retryAfterMs !== undefined) throw new AccountPcError("throttled", "Too many checks right now. Try again shortly.", { retryAfterMs });
     if (support === "outdated") throw new AccountPcError("outdated", "Update Ovis on that PC first.");
     if (support === "offline") throw new AccountPcError("offline", "That PC is not on the relay now.");
     if (support === "unreachable") throw new AccountPcError("offline", "That PC could not be reached just now. Try again.");

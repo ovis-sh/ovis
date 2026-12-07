@@ -165,4 +165,13 @@ it("keeps the probe budget and in-flight coalescing across window signer changes
   const throttled = await manager.checkAccountPcs([outdatedPc]);
   expect(throttled).toEqual([{ server_id: outdatedPc.server_id, state: "unreachable", retry_after_ms: ACCOUNT_PC_CHECK_WINDOW_MS }]);
   expect(opened).toHaveLength(ACCOUNT_PC_CHECKS_PER_WINDOW);
+
+  // 4. An expired "ready" entry hitting a full probe budget in startAccountPc must throw `throttled` with retryAfterMs
+  //    rather than falsely reporting an online PC as `offline`.
+  const readyPc = makePc(100);
+  const readyKey = `${readyPc.server_id}\n${readyPc.server_public_key}\n${readyPc.relay}`;
+  (manager as unknown as { accountPcCheckCache: Map<string, { state: string; at: number }> }).accountPcCheckCache.set(readyKey, { state: "ready", at: now - ACCOUNT_PC_CHECK_WINDOW_MS - 1_000 });
+  const startErr = await manager.startAccountPc(readyPc).then(() => null, (error: unknown) => error);
+  expect(startErr).toMatchObject({ name: "AccountPcError", failure: "throttled", retryAfterMs: ACCOUNT_PC_CHECK_WINDOW_MS });
+  expect(opened).toHaveLength(ACCOUNT_PC_CHECKS_PER_WINDOW);
 });

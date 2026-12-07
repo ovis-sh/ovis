@@ -791,3 +791,74 @@ it("immediately prunes completed statuses when a directory relay moves during co
   expect(sweep.status.has(saved.server_id)).toBe(false);
   sweep.stop();
 });
+
+it("keeps a launch checkOne waiting when a competing sweep supersedes its running probe with a same-owner replacement relay", async () => {
+  const { store } = await savedPcs(0);
+  const pair = generateKeyPair();
+  const server_id = deriveServerId(pair.publicKey);
+  const server_public_key = exportPublicKey(pair.publicKey);
+  const globalTarget: ProbeTarget = { server_id, server_public_key, relay: "wss://relay.ovis.sh", name: "Moved Box" };
+  const seoulTarget: ProbeTarget = { server_id, server_public_key, relay: "wss://relay-ap.ovis.sh", name: "Moved Box" };
+  let extras: ProbeTarget[] = [globalTarget];
+  const probedRelays: string[] = [];
+  const pending: ReturnType<typeof Promise.withResolvers<Found>>[] = [];
+  const probe = async (target: ProbeTarget): Promise<Found> => {
+    probedRelays.push(target.relay);
+    const p = Promise.withResolvers<Found>();
+    pending.push(p);
+    return p.promise;
+  };
+  const sweep = createPcSweep(store, { active: () => true, redraw() {} }, { probe, extraTargets: () => extras, extraOwner: () => "acct-a" });
+
+  // 1. Launch starts checkOne on global
+  let launchDone = false;
+  const launchWait = sweep.checkOne(server_id, "back", globalTarget, {
+    owner: "acct-a",
+    stillListed: () => extras.some((t) => t.server_id === server_id && t.relay === globalTarget.relay),
+    replacement: () => extras.find((t) => t.server_id === server_id),
+  }).then(() => { launchDone = true; });
+  for (let turn = 0; turn < 20 && pending.length < 1; turn += 1) await Promise.resolve();
+  expect(probedRelays).toEqual(["wss://relay.ovis.sh"]);
+
+  // 2. Directory moves the PC to Seoul and a competing background sweep enqueues the Seoul replacement BEFORE global finishes
+  extras = [seoulTarget];
+  const competingSweep = sweep.check();
+  for (let turn = 0; turn < 20 && pending.length < 2; turn += 1) await Promise.resolve();
+  expect(probedRelays).toEqual(["wss://relay.ovis.sh", "wss://relay-ap.ovis.sh"]);
+
+  // 3. Old global probe finishes (latest !== next mismatch branch): launch MUST STILL wait for Seoul's replacement!
+  pending[0]!.resolve({ kind: "answered", route: "relay", relay: "wss://relay.ovis.sh", rttMs: 9 });
+  for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+  expect(launchDone).toBe(false);
+  expect(sweep.status.get(server_id)?.kind).toBe("checking");
+
+  // 4. Once Seoul finishes offline, launch wakes up and sees the replacement's offline status
+  pending[1]!.resolve({ kind: "offline", reason: "pc", at: Date.now() });
+  await Promise.all([launchWait, competingSweep]);
+  expect(launchDone).toBe(true);
+  expect(sweep.status.get(server_id)).toMatchObject({ kind: "offline", reason: "pc" });
+  sweep.stop();
+});
+
+it("reads extraTargets only once per sweep.status prune pass across multiple completed origins", async () => {
+  const { store } = await savedPcs(0);
+  const targets = Array.from({ length: 6 }, (_, i) => {
+    const pair = generateKeyPair();
+    return { server_id: deriveServerId(pair.publicKey), server_public_key: exportPublicKey(pair.publicKey), relay: "wss://relay-ap.ovis.sh", name: `Box ${i}` };
+  });
+  let targetReads = 0;
+  const sweep = createPcSweep(
+    store,
+    { active: () => true, redraw() {} },
+    {
+      probe: async (target) => ({ kind: "answered", route: "relay", relay: target.relay, rttMs: 5 }),
+      extraTargets: () => { targetReads += 1; return targets; },
+      extraOwner: () => "acct-a",
+    },
+  );
+  await sweep.check();
+  targetReads = 0;
+  expect(sweep.status.size).toBe(6);
+  expect(targetReads).toBe(1);
+  sweep.stop();
+});

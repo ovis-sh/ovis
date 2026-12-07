@@ -9,6 +9,7 @@ import type { AccountPcs, AccountPcsSource } from "./useAccountPcs.ts";
 
 let nextState: "offline" | "unreachable" | "outdated" | "ready" = "offline";
 let customCheck: ((pcs: readonly { server_id: string }[]) => { server_id: string; state: "offline" | "unreachable" | "outdated" | "ready"; retry_after_ms?: number }[]) | null = null;
+let customStart: ((pc: { server_id: string }) => Promise<{ ticket: string; key: string; label: string }>) | null = null;
 const checked: string[] = [];
 let inFlight = 0;
 let maxInFlight = 0;
@@ -24,6 +25,10 @@ await mock.module("../api.ts", () => ({
     if (holdChecks) await new Promise<void>((resolve) => { held.push(resolve); });
     inFlight -= 1;
     return { pcs: customCheck ? customCheck(pcs) : pcs.map((pc) => ({ server_id: pc.server_id, state: nextState })) };
+  },
+  startAccountPc: async (pc: { server_id: string }) => {
+    if (customStart) return customStart(pc);
+    return { ticket: "ticket", key: "key", label: "This PC" };
   },
 }));
 
@@ -397,5 +402,43 @@ it("re-arms remaining deferred PCs on foreground return when the deferred timer 
   } finally {
     if (origDesc) Object.defineProperty(page.window.document, "visibilityState", origDesc);
     else delete (page.window.document as unknown as Record<string, unknown>).visibilityState;
+  }
+});
+
+it("defers Add cleanly when startAccountPc is throttled instead of reporting an online PC as offline, then re-checks automatically", async () => {
+  const pc = {
+    server_id: OTHER_ID,
+    server_public_key: "key",
+    relay: "wss://relay-ap.ovis.sh",
+    name: "Online PC",
+  };
+  nextState = "ready";
+  customStart = async () => {
+    throw new Api.ApiError("/api/machines/relay/account/start", 429, "Too many checks right now.", "account_pc_throttled", ACCOUNT_PC_RETRY_GAP_MS);
+  };
+  const source: AccountPcsSource = {
+    account: async () => "acct",
+    list: async () => ({ account: "acct", pcs: [pc] }),
+    admit: async () => {},
+  };
+  try {
+    await page.render(createElement(SettingsProvider, { children: createElement(Harness, { source, refresh: 0 }) }));
+    await flush();
+    expect(latest?.stateOf(OTHER_ID)).toBe("ready");
+
+    // Attempting Add while server probe window is full must NOT surface an offline failure; it defers back to Checking…
+    await act(async () => { await latest?.add(pc); });
+    await flush();
+    expect(latest?.failure).toBeNull();
+    expect(latest?.stateOf(OTHER_ID)).toBeUndefined();
+
+    // Once retryAfterMs elapses, the scheduled deferred timer automatically re-checks and restores ready
+    checked.length = 0;
+    act(() => { jest.advanceTimersByTime(ACCOUNT_PC_RETRY_GAP_MS); });
+    await flush();
+    expect(checked).toEqual([OTHER_ID]);
+    expect(latest?.stateOf(OTHER_ID)).toBe("ready");
+  } finally {
+    customStart = null;
   }
 });

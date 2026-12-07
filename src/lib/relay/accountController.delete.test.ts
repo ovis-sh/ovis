@@ -756,6 +756,165 @@ describe("deleting the account from the hosted shell", () => {
         jest.useRealTimers();
       }
     });
+
+    it("releases a stalled signin_key storage read at ADMISSION_WAIT_MS and discards late Account Open upgrades after an account swap during store.list", async () => {
+      browser.sessionStore.set("ovis-front-chosen", "1");
+      let now = Date.now();
+      Object.defineProperty(globalThis, "Capacitor", { configurable: true, value: { isNativePlatform: () => true, getPlatform: () => "ios", PluginHeaders: [{ name: "OvisAuth" }], nativePromise: async () => ({ idToken: "apple-id-token" }) } });
+      const fake = new FakeAccountService(() => now);
+      const accountStore = memoryAccountStore();
+      await accountStore.set("session", {
+        service: SERVICE, account: ACCOUNT, provider: "apple",
+        access_token: fake.issueToken(ACCOUNT), refresh_token: "refresh-0", expires_at: now + 3_600_000,
+      });
+      const boxPair = generateKeyPair();
+      const boxServerId = deriveServerId(boxPair.publicKey);
+      const boxPubHex = Array.from(importPublicKey(exportPublicKey(boxPair.publicKey)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+      const dirRow = {
+        server_id: boxServerId, label: "Desk", public_key: boxPubHex, relay: "wss://relay-ap.ovis.sh",
+        added_at: new Date(now - 2 * 864e5).toISOString(), last_seen_at: new Date(now - 60_000).toISOString(),
+        new_until: null,
+      };
+
+      let holdFirstKeyRead = false;
+      const stalledReadGate = Promise.withResolvers<undefined>();
+      let stalledReadCaptured = false;
+      let trackSessionReads = false;
+      let sessionReadsAfterSwap = 0;
+      const origGet = accountStore.get.bind(accountStore);
+      accountStore.get = (async (name: Parameters<typeof origGet>[0]) => {
+        if (name === "signin_key" && holdFirstKeyRead) {
+          holdFirstKeyRead = false;
+          stalledReadCaptured = true;
+          return stalledReadGate.promise;
+        }
+        return origGet(name);
+      }) as typeof accountStore.get;
+      const origUpdate = accountStore.update.bind(accountStore);
+      accountStore.update = (async (name: Parameters<typeof origUpdate>[0], change: Parameters<typeof origUpdate>[1]) => {
+        const value = await origUpdate(name, change);
+        if (name === "session" && trackSessionReads) sessionReadsAfterSwap += 1;
+        return value;
+      }) as typeof accountStore.update;
+
+      let holdStoreList = false;
+      const storeListGate = Promise.withResolvers<void>();
+      let storeListHeld = false;
+      const gatedDevices: ShellDeviceStore = {
+        ...noDevices,
+        async list() {
+          if (holdStoreList) {
+            holdStoreList = false;
+            storeListHeld = true;
+            await storeListGate.promise;
+          }
+          return [];
+        },
+      };
+
+      let challengeCalls = 0;
+      const heldChallenge: { gate: ReturnType<typeof Promise.withResolvers<Response>> | null } = { gate: null };
+      let holdNextChallenge = false;
+      await mountRelayShell({
+        container: {} as HTMLElement, entryUrl: "https://app.ovis.sh/", shellVersion: "0.0.0-test", label: "Test phone",
+        renderApp: () => { throw new Error("the app is not expected here"); },
+        createRoot: () => ({ render(element: ReactElement) { rendered.push(element); }, unmount() {} }),
+        navigate: () => {},
+        open: () => Promise.reject(new Error("no connection is expected here")),
+        checkPc: async () => ({ kind: "offline", reason: "relay" }),
+        reload: async () => {},
+        accountService: SERVICE, accountProviders: ["github", "apple"], accountStore, store: gatedDevices,
+        accountFetch: async (input, init) => {
+          const req = new Request(input, init);
+          const path = new URL(req.url).pathname;
+          if (path === "/v1/pcs" && req.method === "GET") return Response.json({ pcs: [dirRow] });
+          if (path === "/v1/devices/challenge" && req.method === "POST") {
+            challengeCalls += 1;
+            if (holdNextChallenge) {
+              const gate = Promise.withResolvers<Response>();
+              heldChallenge.gate = gate;
+              return gate.promise;
+            }
+            return Response.json({ challenge_id: "12".repeat(16), challenge: "register-this-sign-in" });
+          }
+          if (path === "/v1/devices" && req.method === "POST") {
+            const { key } = JSON.parse(String(init?.body)) as { key: string };
+            return Response.json({ no: 11, key });
+          }
+          return fake.fetch(input, init);
+        },
+      });
+      await until(() => { const v = accountView(); return v?.kind === "signed-in" && v.pcs !== null; }, "initial signed-in view");
+      const base = (await accountStore.get("session"))!;
+
+      // 1. Hold signin_key read inside trySignInKey past ADMISSION_WAIT_MS: the slot MUST release at ADMISSION_WAIT_MS
+      //    so the next refresh can register while the old read is still hung!
+      holdFirstKeyRead = true;
+      now += 11 * 60_000;
+      globalThis.fetch = Object.assign(async () => Response.json({ access_token: fake.issueToken(ACCOUNT), refresh_token: "refresh-storage-1", expires_in: 3600, account: ACCOUNT, provider: "apple" }), { preconnect: savedFetch.preconnect });
+      jest.useFakeTimers();
+      try {
+        const runningFresh = shellAccountActions()!.freshSignIn!(base, () => {});
+        for (let turn = 0; turn < 200 && !stalledReadCaptured; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(stalledReadCaptured).toBe(true);
+        jest.advanceTimersByTime(FRESH_KEY_WAIT_MS);
+        const fresh = await runningFresh;
+        expect(fresh?.refresh_token).toBe("refresh-storage-1");
+
+        // Advance past ADMISSION_WAIT_MS while the original signin_key read is STILL unresolved: onAbort releases the slot synchronously
+        jest.advanceTimersByTime(ADMISSION_WAIT_MS);
+
+        // Next refresh MUST issue a challenge and register the key even though stalledReadGate never resolved!
+        await last().onRefreshAccount?.();
+        expect(challengeCalls).toBe(1);
+        expect((await accountStore.get("signin_key"))?.no).toBe(11);
+
+        // Releasing the expired old read afterwards must NOT clobber the registered key or issue another challenge
+        stalledReadGate.resolve(undefined);
+        await stalledReadGate.promise;
+        await last().onRefreshAccount?.();
+        expect(challengeCalls).toBe(1);
+        expect((await accountStore.get("signin_key"))?.no).toBe(11);
+
+        // 2. Replace account A with account B DURING applyRegisteredKey's store.list() read:
+        //    A's late Account Open upgrade MUST be discarded (neither accountOpen nor openKey updated for A).
+        holdNextChallenge = true;
+        now += 11 * 60_000;
+        globalThis.fetch = Object.assign(async () => Response.json({ access_token: fake.issueToken(ACCOUNT), refresh_token: "refresh-swap-a", expires_in: 3600, account: ACCOUNT, provider: "apple" }), { preconnect: savedFetch.preconnect });
+        const runningA = shellAccountActions()!.freshSignIn!(fresh!, () => {});
+        for (let turn = 0; turn < 200 && heldChallenge.gate === null; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
+        jest.advanceTimersByTime(FRESH_KEY_WAIT_MS);
+        await runningA;
+
+        // Publish A's directory view with accountOpen=undefined while A's challenge is still pending
+        await last().onRefreshAccount?.();
+        const beforeUpgrade = accountView();
+        expect(beforeUpgrade?.kind === "signed-in" ? beforeUpgrade.pcs?.[0]?.accountOpen : null).toBeUndefined();
+
+        // Pause applyRegisteredKey right inside store.list()
+        holdStoreList = true;
+        heldChallenge.gate!.resolve(Response.json({ challenge_id: "12".repeat(16), challenge: "register-this-sign-in" }));
+        for (let turn = 0; turn < 200 && !storeListHeld; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(storeListHeld).toBe(true);
+
+        // Another tab replaces stored session with account B while applyRegisteredKey awaits store.list()
+        await accountStore.set("session", {
+          service: SERVICE, account: "acct-other", provider: "github", sign_in_id: "sign-in-b",
+          access_token: fake.issueToken("acct-other"), refresh_token: "refresh-b", expires_at: now + 3_600_000,
+        });
+        trackSessionReads = true;
+        storeListGate.resolve();
+        // Wait until applyRegisteredKey performs its post-store.list session revalidation and discards the upgrade
+        for (let turn = 0; turn < 200 && sessionReadsAfterSwap === 0; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(sessionReadsAfterSwap).toBeGreaterThan(0);
+
+        // A's row MUST NOT have been upgraded to accountOpen=true!
+        const afterSwap = accountView();
+        expect(afterSwap?.kind === "signed-in" ? afterSwap.pcs?.[0]?.accountOpen : null).toBeUndefined();
+      } finally {
+        jest.useRealTimers();
+      }
+    });
   });
 
   it("says to cancel a subscription that still renews first", async () => {
