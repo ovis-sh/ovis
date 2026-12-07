@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from "bun:test";
 import { act, createElement } from "react";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 
@@ -56,6 +56,7 @@ let inShell = false;
 await mock.module("../lib/useRelay.ts", () => ({ ...UseRelay, inRelayShell: () => inShell }));
 await mock.module("../lib/relay.ts", () => ({ ...Relay, loadRelayShell: async () => ({ forgetSavedPc: async (id: string) => { calls.push(`forget pairing ${id}`); } }) }));
 const { AccountManageLists } = await import("./AccountManage.tsx");
+const { DEVICES_REREAD_MS } = await import("./RegisteredDevices.tsx");
 const { HostedAccountGroup } = await import("./AccountHead.tsx");
 const { RelayShell } = await import("./RelayShell.tsx");
 const { keepShellAccount } = await import("../lib/account/hostedSignIn.ts");
@@ -156,6 +157,65 @@ describe("Manage account's devices and PCs", () => {
     expect(shown[1]).toContain("This device");
     expect(shown[1]).toContain("Last used 2026-11-30");
     expect(deviceReads).toBe(0);
+  });
+
+  describe("a My devices list left open", () => {
+    // the minute's timer, run by the test; every other timer runs as it would
+    const minute = new Map<number, () => void>();
+    let set: ReturnType<typeof spyOn>, clear: ReturnType<typeof spyOn>;
+    let hidden = false;
+    beforeEach(() => {
+      minute.clear();
+      hidden = false;
+      Object.defineProperty(page.window.document, "visibilityState", { configurable: true, get: () => hidden ? "hidden" : "visible" });
+      const originalSet = globalThis.setInterval, originalClear = globalThis.clearInterval;
+      set = spyOn(globalThis, "setInterval").mockImplementation(((callback: () => void, ms?: number, ...rest: unknown[]) => {
+        if (ms !== DEVICES_REREAD_MS) return originalSet(callback, ms, ...rest);
+        const id = 1e9 + minute.size;
+        minute.set(id, callback);
+        return id;
+      }) as unknown as typeof setInterval);
+      clear = spyOn(globalThis, "clearInterval").mockImplementation(((id?: number) => { if (!minute.delete(id!)) originalClear(id); }) as typeof clearInterval);
+    });
+    afterEach(() => { set.mockRestore(); clear.mockRestore(); });
+    const tick = () => act(async () => { for (const callback of [...minute.values()]) callback(); });
+    const names = () => rows(body(), "account-devices").map((row) => row.split("Linux")[0]);
+
+    const show = (shown: boolean) => act(async () => { hidden = !shown; document.dispatchEvent(new Event("visibilitychange")); });
+
+    it("drops a device removed from another one within a minute while shown, waits while hidden and reads at once on return, and stops once closed", async () => {
+      const me = { key: MY_KEY, no: 1, label: "Desk", os: "linux" as const, lastUse: null, current: true };
+      const phone = { key: "phone", no: 2, label: "Phone", os: "linux" as const, lastUse: null, current: false };
+      const tablet = { key: "tablet", no: 3, label: "Tablet", os: "linux" as const, lastUse: null, current: false };
+      registered = [me, phone, tablet];
+      await page.render(<SettingsProvider><AccountManageLists account="acct" pcHere={false} watching={false} /></SettingsProvider>);
+      expect(names()).toEqual(["Desk · This device", "Phone", "Tablet"]);
+      expect(minute.size).toBe(1);
+      // removed on another device of the account: no focus, no reload
+      registered = [me, tablet];
+      await tick();
+      expect(names()).toEqual(["Desk · This device", "Tablet"]);
+      // a hidden page keeps no timer, and reads at once when it shows again
+      await show(false);
+      expect(minute.size).toBe(0);
+      registered = [me];
+      expect(names()).toEqual(["Desk · This device", "Tablet"]);
+      await show(true);
+      expect(names()).toEqual(["Desk · This device"]);
+      expect(minute.size).toBe(1);
+      await page.render(null);
+      expect(minute.size).toBe(0);
+    });
+
+    it("hands an ended sign-in (this device removed from the account) to the page at the next minute's read", async () => {
+      registered = [{ key: MY_KEY, no: 1, label: "Desk", os: "linux", lastUse: null, current: true }];
+      const signedOut = mock(() => {});
+      await page.render(<SettingsProvider><AccountManageLists account="acct" watching={false} onSignedOut={signedOut} /></SettingsProvider>);
+      expect(signedOut).not.toHaveBeenCalled();
+      signedOutHere = true;
+      await tick();
+      expect(signedOut).toHaveBeenCalledTimes(1);
+    });
   });
 
   it.each(["signed-out", "unreachable"])("keeps this PC's paired-device list when the account is %s", async (reason) => {
