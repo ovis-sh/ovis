@@ -234,7 +234,7 @@ export async function installServer(options: InstallServerOptions): Promise<Inst
 }
 
 /** Publish only a probed host and its matching record, including when this release is already serving terminals. */
-async function installPty(bin: string, releases: string, at: string, asset: ReleaseAsset, options: InstallServerOptions): Promise<string> {
+async function installPty(bin: string, releases: string, at: string, asset: ReleaseAsset, options: InstallServerOptions, signal?: AbortSignal): Promise<string> {
   const target = join(bin, PTY_HOST.name);
   let stage: string | undefined;
   try {
@@ -248,7 +248,7 @@ async function installPty(bin: string, releases: string, at: string, asset: Rele
         if (record?.sha256 === asset.sha256 && record.version === options.version) return "verified Rust PTY host already installed";
       } catch { /* restore the executable and its record from the verified bytes */ }
     }
-    const bytes = same ? local : await checked(at, asset, options.fetchFile);
+    const bytes = same ? local : await checked(at, asset, options.fetchFile, signal);
     stage = mkdtempSync(join(releases, ".stage-pty-"));
     const host = join(stage, PTY_HOST.name);
     writeFileSync(host, bytes, { mode: 0o755 });
@@ -281,7 +281,7 @@ async function installLocked(options: InstallServerOptions, platform: ServerPlat
       const release = { releases, at: base + "/v" + version, version, publicKey, serverBytes: readFileSync(join(current, MANIFEST)), fetchFile: options.fetchFile };
       const build = ptyAssetFor(platform);
       if (build) {
-        notes.push(await installPty(join(current, "bin"), releases, release.at, installed.pty[build], options));
+        notes.push(await installPty(join(current, "bin"), releases, release.at, installed.pty[build], options, AbortSignal.timeout(12_000)));
         notes.push(await installKeeper(join(current, "bin"), build, release));
       }
       notes.push(await installLauncher(join(current, "bin"), launcherAssetFor(platform), release));
