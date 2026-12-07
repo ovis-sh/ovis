@@ -212,7 +212,14 @@ async function setup(label: string, agent = "claude", screen = "› Message\n", 
     await herdrRpc("pane.report_agent", agent === "pi" && piTranscript
       ? { pane_id: pane, source: "herdr:pi", agent, state: value, seq: piSeq++, agent_session_path: piTranscript }
       : { pane_id: pane, source: "manual", agent, state: value });
-    await reader.wait((frame) => frame.type === "pane-status" && frame.pane_id === pane && (value === "idle" || value === "unknown" ? ["idle", "done"].includes(frame.agent_status) : frame.agent_status === value), from);
+    await reader.wait((frame) => frame.type === "pane-status" && frame.pane_id === pane && (value === "idle" || value === "unknown" ? ["idle", "done"].includes(frame.agent_status) : frame.agent_status === value), from)
+      .catch(async (error: unknown) => {
+        // herdr's own view of the pane when its status never came: a report herdr dropped (an agent it has not taken as the
+        // pane's yet, once after a replaced process on CI) is told apart from a status the server did not pass on
+        const told = await herdrRpc("pane.get", { pane_id: pane }).catch((failure: unknown) => String(failure));
+        const front = (await herdrClient.paneProcessInfo(pane).catch(() => null))?.foreground_processes?.map((entry) => ({ pid: entry.pid, argv: entry.argv?.map((arg) => basename(arg)) }));
+        throw new Error(`${error instanceof Error ? error.message : String(error)}; reported ${value} as ${agent}; herdr's pane: ${JSON.stringify(told)}; in front: ${JSON.stringify(front)}`);
+      });
   };
   const showScreen = async (text: string, ending = text) => {
     const drawn = async () => (await paneRead({ paneId: pane, source: "visible", format: "ansi" })).text;
