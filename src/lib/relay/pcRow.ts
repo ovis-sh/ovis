@@ -69,7 +69,7 @@ function rowWord(facts: PcRowFacts, reach: PcReachability["reach"], firstCheck: 
     if (facts.session.away) return facts.session.away === "off" ? "off" : "failed";
     switch (facts.session.state) {
       case "connected": return "on";
-      case "disconnected": return facts.session.resting || facts.session.disabled ? "disconnected" : "off";
+      case "disconnected": return "disconnected";
       case "error": return "failed";
       case "connecting": case "reconnecting": return facts.session.state;
     }

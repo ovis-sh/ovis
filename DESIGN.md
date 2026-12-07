@@ -1076,7 +1076,7 @@ Component-level implementation details live in `src/components/` and Git history
   Only rows whose word is **Off** go under **n PCs off**. A failed PC stays visible with its reason and Check again.
   A PC away for a reason other than being off (unreachable, refused, or unresponsive) has a failed dot,
   not the muted off dot; the quiet relay row keeps the actionable reason in its tooltip and accessible status.
-  A resting session or one disconnected by its owner says **Disconnected**, not Off. My PCs distinguishes
+  A disconnected session says **Disconnected**, not Off: losing a session does not establish that the PC is off. My PCs distinguishes
   same-named PCs by their short relay IDs only when the IDs are known and different.
 - Each visible PC after the first, and the folded **n PCs off** row, opens with a `--border` hairline that takes
   no space of its own, so a PC's row reads as the head of its workspaces: a folded PC still meets the next with no

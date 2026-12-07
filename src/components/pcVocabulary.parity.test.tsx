@@ -84,7 +84,7 @@ it("the tree reads its actual relay session, not the directory or a synthetic ch
     expect(page.one(".machine-group .machine-state").textContent).toBe(word);
     expect(page.container.querySelector(".machine-recheck, .account-pc-add")).toBeNull();
   };
-  await draw({}, "On"); await draw({ state: "disconnected" }, "Off"); await draw({ state: "reconnecting" }, "Reconnecting…");
+  await draw({}, "On"); await draw({ state: "disconnected" }, "Disconnected"); await draw({ state: "reconnecting" }, "Reconnecting…");
 
 });
 
@@ -294,4 +294,16 @@ it("the PC switch retries the held failure instead of selecting the stale connec
   expect(retry).not.toBeNull();
   await act(async () => retry!.click());
   expect(checked).toEqual([id]);
+});
+
+it("keeps a disconnected SSH session visible and folds only the PC the relay found off", async () => {
+  const build: Machine = { ...machine, kind: "ssh", name: "Build", state: "disconnected" };
+  const office: Machine = { ...machine, id: "office", name: "Office", state: "reconnecting", error: "The PC did not answer through the relay" };
+  await view(tree([build, office]));
+  expect(page.one(".machine-offline-toggle").textContent).toBe("1 PC off");
+  await act(async () => { await new Promise<void>(resolve => window.requestAnimationFrame(() => resolve())); });
+  const group = page.one('[aria-label="PC Build"]');
+  expect(group.closest("[hidden]")).toBeNull();
+  expect(group.querySelector(".machine-state:not(.visually-hidden) .machine-state-word")?.textContent).toBe("Disconnected");
+  expect(page.one('[aria-label="PC Office"]').closest("[hidden]")).not.toBeNull();
 });
