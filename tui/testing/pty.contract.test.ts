@@ -100,7 +100,8 @@ describe("runSupervised", () => {
     const env = markedEnv();
     // The PTY host hangs up and kills the entry's group as the run ends, and exits without waiting for a descendant
     // it never started: the descendant can still be alive a moment after `exited` (once on CI under load). It holds
-    // this FIFO's only writer, so its reader's end of file is the descendant's end, well before its own 30 s are up.
+    // this FIFO's only writer, so its reader's end of file is the descendant's end. Its 30 s stay above the reader's
+    // 10 s bound, so a host that never killed it fails here instead of passing on the sleep's own end.
     const fifo = join(env.HOME, "descendant");
     expect(Bun.spawnSync(["mkfifo", fifo]).exitCode).toBe(0);
     const descendantEnd = Bun.spawn(["cat", fifo], { stdout: "ignore", stderr: "ignore", timeout: 10_000 });
