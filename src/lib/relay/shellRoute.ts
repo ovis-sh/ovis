@@ -85,14 +85,19 @@ export function goToShell(path: string, replace: boolean): void {
   else window.location.reload();
 }
 
-let traversal: (() => void) | null = null;
+let traversal: ((event: Event) => void) | null = null;
 
 /** goToShell's reload leaves the entry it left in the new document's history: Back to it (the list a launch left) or
  * Forward past it is a traversal within this document to an address it does not draw. That address loads its own page,
- * so the screen is always the address's. `drawn`: the PC this document draws now, null for the front page.
+ * so the screen is always the address's, and nothing else in this document acts on the traversal (a sheet or web
+ * panel pushing an entry of its own). `drawn`: the PC this document draws now, null for the front page.
  */
 export function reloadOnForeignTraversal(drawn: () => string | null): void {
-  if (traversal !== null) window.removeEventListener("popstate", traversal);
-  traversal = () => { if (serverIdOfPath(window.location.pathname) !== drawn()) window.location.reload(); };
-  window.addEventListener("popstate", traversal);
+  if (traversal !== null) window.removeEventListener("popstate", traversal, true);
+  traversal = (event) => {
+    if (serverIdOfPath(window.location.pathname) === drawn()) return;
+    event.stopImmediatePropagation();
+    window.location.reload();
+  };
+  window.addEventListener("popstate", traversal, true);
 }
