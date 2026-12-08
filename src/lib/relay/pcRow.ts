@@ -111,7 +111,7 @@ export function pcRow(facts: GateFacts | DisplayOnly): PcRow | (PcRow & { readon
     failure,
     actions: {
       add: facts.canAdd === true && word === "on",
-      recheck: facts.canRecheck === true && ((facts.failure !== undefined && facts.openReason === undefined) || !facts.session || facts.session.state !== "connected") && (word === "off" || word === "failed" || word === "unknown" || (word === "update" && failure === "needs-update")),
+      recheck: facts.canRecheck === true && ((facts.failure !== undefined && facts.openReason === undefined) || !facts.session || facts.session.away !== null || (word === "off" && facts.session.state !== "connected")) && (word === "off" || word === "failed" || word === "unknown" || (word === "update" && failure === "needs-update")),
     },
     ...status, off: status.reach.kind === "off", firstCheck, word, dot: DOT[word], check: found ?? facts.probe,
     answer: found?.kind === "answered" ? found : undefined,

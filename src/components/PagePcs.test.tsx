@@ -41,8 +41,9 @@ it("checks a PC at once when its open tree loses its session, and reads it Off w
   const checks: PcFinding["kind"][] = [];
   const check = spyOn(probes, "checkPc").mockImplementation(async () => { checks.push(found.kind); return found; });
   let session: OtherPcEvents | null = null;
+  let closed = 0;
   const others = new OtherPcs({
-    open: async () => ({ route: "relay", close: noop, fetch: async () => Response.json({}) }) as unknown as OtherPcTransport,
+    open: async () => ({ route: "relay", close: () => { closed += 1; }, fetch: async () => Response.json({}) }) as unknown as OtherPcTransport,
     events: (_id, _transport, events) => { session = events; return noop; },
     hidden: () => false, onVisibility: () => noop, setTimeout: () => noop, storage: null, foldKey: (id) => id,
   });
@@ -67,6 +68,11 @@ it("checks a PC at once when its open tree loses its session, and reads it Off w
     await until(() => word().includes("Off"), "the PC reads Off");
     expect(checks.slice(before)).toEqual(["offline"]);
     expect([...page.container.querySelectorAll("button")].some((button) => button.textContent === "Check again")).toBe(true);
+    // a PC that only restarted comes back on the same tree: its session was kept, so it reads On again by itself
+    found = { kind: "answered", route: "relay", rttMs: 9 };
+    await act(async () => { session!.live(true); session!.machines([self]); });
+    await until(() => others.rows()[0]?.state === "connected", "the tree connected again");
+    expect({ closed, off: word().includes("Off") }).toEqual({ closed: 0, off: false });
   } finally {
     await page.render(null);
     installOtherPcs(null);

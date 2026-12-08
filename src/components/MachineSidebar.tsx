@@ -138,11 +138,17 @@ export function MachineSidebar(props: Props) {
   // its rows being added never stand in for them
   const listedHere = relayPage ? [] : accountRows;
   // every render: the front page's sweep changes its findings in place. The list does nothing for an unchanged set
+  // a tree open now stays one when its check finds the PC off: it reads Off with Check again, and its session takes the
+  // PC back by itself when it returns (a restart); one that is not open goes to its link row
+  const openTrees = new Set(listedPcs.flatMap((machine) => {
+    const serverId = otherPcServer(machine.id);
+    return serverId === null || pcSession(machine).resting ? [] : [serverId];
+  }));
   useEffect(() => {
     if (!relayPage) return;
     others?.setCandidates(unlistedShellPcs(pagePcs.pcs, ownListed, listedHere).flatMap((pc) => {
       const { check, off } = rowReach(pagePcs, pc.server_id);
-      return pc.relay === undefined || off || accountLinks.has(pc.server_id) ? [] : [{ server_id: pc.server_id, name: pc.name, relay: pc.relay, check }];
+      return pc.relay === undefined || (off && !openTrees.has(pc.server_id)) || accountLinks.has(pc.server_id) ? [] : [{ server_id: pc.server_id, name: pc.name, relay: pc.relay, check }];
     }));
   });
   const [accountShown, setAccountShown] = useState<readonly { readonly server_id: string; readonly name: string }[]>([]);
