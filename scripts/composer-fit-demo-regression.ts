@@ -298,6 +298,8 @@ try {
           assert.deepEqual([chip.step > 1.5, chip.tasks > 1.5, chip.count > 1.5], ["step", "tasks", "counts"].map((part) => !chip.out.includes(part)), `${what}: what gave way is not drawn, the rest is: ${JSON.stringify(chip)}`);
           if (row.draw === "tight" || row.draw === "wrap") assert.equal(chip.out.length, 3, `${what}: the pill's own room goes only after the chip's: ${JSON.stringify(chip)}`);
           if (width > 640) assert.ok(row.draw === "full" && chip.out.length === 0, `${what}: with room for both nothing gives way: ${JSON.stringify({ row, chip })}`);
+          // a name too long for the narrowest row even alone wraps, whole inside its pill (drawn: the pill holds it)
+          if (model === LONG_MODEL && width === 320) assert.equal(row.draw, "wrap", `${what}: the long id wraps: ${JSON.stringify(row)}`);
         });
       }
       console.log("PASS the model's name stands whole beside the plan chip at 320, 360, 390 and 1440px; the chip, then the pill's room, gives way to it in order");
@@ -484,6 +486,10 @@ try {
         const row = await measure(page);
         await drawn(page, row.draw as Draw, `${width}px, a pending upload`);
         assert.ok(row.send && !row.queue && !row.sendOptions && row.hint && !row.hint.clipped, JSON.stringify(row));
+        // the sentence puts the status on a line of its own: the chip, on the controls' line, takes no room from the name
+        // there and gives nothing; at 320px the long id wraps in the pill, which grows with it
+        assert.equal(await page.locator(".composer-surface").getAttribute("data-step-out"), null, `${width}px, a pending upload: the chip off the status row gives nothing`);
+        if (width === 320) assert.equal(row.draw, "wrap", `${width}px, a pending upload: the long id wraps: ${JSON.stringify(row)}`);
         assert.equal(await page.getByRole("button", { name: "Send message", exact: true }).isDisabled(), true, "an upload cannot enqueue an incomplete mention");
         assert.equal(await page.locator(".pending-message-bubble").count(), 0);
       });

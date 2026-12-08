@@ -648,9 +648,13 @@ export function Composer({
       if (composerModelDraw({ modelClipped: clipped(".composer-model"), effortClipped: clipped(".composer-reasoning") }) === "no-effort") {
         status.setAttribute("data-model", "no-effort");
       }
+      // the chip gives way only where it shares the row: beside a sentence on a line of its own it takes no room from the name
+      const toggle = surface?.querySelector<HTMLElement>(".bg-tasks-toggle")?.getBoundingClientRect();
+      const row = status.getBoundingClientRect();
+      const chipBeside = toggle !== undefined && toggle.width > 0 && toggle.top < row.bottom && toggle.bottom > row.top;
       const chip: string[] = [];
       for (const part of ["step", "tasks", "counts"] as const) {
-        if (!surface || !short()) break;
+        if (!surface || !chipBeside || !short()) break;
         chip.push(part);
         surface.setAttribute("data-step-out", chip.join(" "));
       }
@@ -677,22 +681,31 @@ export function Composer({
     settings.chatFontSize, settings.chatFontFamily, settings.density]);
 
   // A resize fits the row on the next frame: marking it inside the observer's own callback can
-  // change the card's height there, which the browser reports as a ResizeObserver loop
+  // change the card's height there, which the browser reports as a ResizeObserver loop. The status
+  // column is watched too: a control beside it (Send for Stop, the mic) narrows it in a card of the
+  // same width, and the name it holds is never cut
   useLayoutEffect(() => {
     const surface = surfaceRef.current;
+    const status = statusRef.current;
     if (!surface) return;
     let frame = 0;
     let width = Math.round(surface.getBoundingClientRect().width);
+    let statusWidth = Math.round(status?.getBoundingClientRect().width ?? 0);
     setCardWidth(width);
     const observer = new ResizeObserver(() => {
       const next = Math.round(surface.getBoundingClientRect().width);
-      if (next === width) return;
-      width = next;
-      setCardWidth(width);
+      const nextStatus = Math.round(status?.getBoundingClientRect().width ?? 0);
+      if (next === width && nextStatus === statusWidth) return;
+      statusWidth = nextStatus;
+      if (next !== width) {
+        width = next;
+        setCardWidth(width);
+      }
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(fitStatus);
     });
     observer.observe(surface);
+    if (status) observer.observe(status);
     return () => { observer.disconnect(); cancelAnimationFrame(frame); };
   }, []);
 
