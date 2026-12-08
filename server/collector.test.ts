@@ -1142,6 +1142,21 @@ describe("startStatusCollector recovery", () => {
     collector.stop();
   });
 
+  it("reads the panes again on the lifecycle subscription's first start: a pane made before it started sends no creation frame", async () => {
+    const herdr = fakeHerdr([paneOf("w1:p1", "idle")]);
+    const { log, handlers } = recorder();
+    const collector = startStatusCollector(handlers, herdr.deps);
+    await elapse();
+    expect(herdr.status()?.paneIds).toEqual(["w1:p1"]);
+    // a tab opened right after the server started: herdr made its pane before the lifecycle subscription started
+    herdr.setPanes([paneOf("w1:p1", "idle"), paneOf("w1:p2", "idle")]);
+    herdr.lifecycle().start();
+    await elapse(20);
+    expect(herdr.status()?.paneIds).toEqual(["w1:p1", "w1:p2"]);
+    expect(log.structure).toBe(0);
+    collector.stop();
+  });
+
   it("backs off while a subscription keeps closing before it starts, and resets once one starts", async () => {
     const herdr = fakeHerdr([]);
     const { handlers } = recorder();
