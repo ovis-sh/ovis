@@ -209,6 +209,9 @@ async function setup(label: string, agent = "claude", screen = "› Message\n", 
   };
   const state = async (value: string, reader = socket) => {
     const from = reader.seen.length;
+    // what herdr held the pane at before this report: a report of the status it already has changes nothing, so no
+    // status event follows it (what a timeout below tells apart from an event the server did not pass on)
+    const before = await herdrClient.paneGet(pane, undefined, 3_000).then((info) => info.agent_status, (failure: unknown) => String(failure));
     await herdrRpc("pane.report_agent", agent === "pi" && piTranscript
       ? { pane_id: pane, source: "herdr:pi", agent, state: value, seq: piSeq++, agent_session_path: piTranscript }
       : { pane_id: pane, source: "manual", agent, state: value });
@@ -221,7 +224,7 @@ async function setup(label: string, agent = "claude", screen = "› Message\n", 
           herdrClient.paneProcessInfo(pane).catch(() => null),
         ]);
         const front = info?.foreground_processes?.map((entry) => ({ pid: entry.pid, argv: entry.argv?.map((arg) => basename(arg)) }));
-        throw new Error(`${error instanceof Error ? error.message : String(error)}; reported ${value} as ${agent}; herdr's pane: ${JSON.stringify(told)}; in front: ${JSON.stringify(front)}`, { cause: error });
+        throw new Error(`${error instanceof Error ? error.message : String(error)}; reported ${value} as ${agent}, herdr had ${before} before it; herdr's pane: ${JSON.stringify(told)}; in front: ${JSON.stringify(front)}`, { cause: error });
       });
   };
   const showScreen = async (text: string, ending = text) => {
