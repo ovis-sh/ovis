@@ -90,16 +90,17 @@ export const NETWORK_REPROBE_MIN_MS = 10_000;
  * besides the probe at its start; then every DIRECT_PROBE_EVERY_MS as before. A handover leaves the new network
  * unsettled for seconds to a minute or more (Wi-Fi joined and not yet the default network, Tailscale reconnecting over
  * it), so the reconnect and the probe right after it often find no direct carrier; without these the relay kept a phone
- * that had just joined the PC's Wi-Fi for five minutes or more. 2 s, then every 5 s for a minute and every 10 s up to
- * three: a carrier that answers again then is used within 10 s, at the cost of one socket per carrier the PC names (at
- * most four, two at a time) per probe, and none once one answers. A probe that runs past the next time (silent carriers,
- * a plugin slow to let sockets go) is followed by the next one at once, never by a burst of them. Fixed times, not gaps a probe uses up: a probe run out of turn (the page shown
- * again) or one its channel ended moves none of them.
+ * that had just joined the PC's Wi-Fi for five minutes or more. 2 s, then every 5 s for two minutes and every 10 s up to
+ * three: a carrier that answers again in the first two minutes is used within 10 s, even when the plugin takes its full
+ * DIRECT_RELEASE_MS to let the proving socket go, at the cost of one socket per carrier the PC names (at most four, two
+ * at a time) per probe, and none once one answers. A probe that runs past the next time (silent carriers, a plugin slow
+ * to let sockets go) is followed by the next one at once, never by a burst of them. Fixed times, not gaps a probe uses
+ * up: a probe run out of turn (the page shown again) or one its channel ended moves none of them.
  */
 export const SETTLE_PROBES_AT_MS: readonly number[] = [
   2_000,
-  ...Array.from({ length: 12 }, (_, step) => (step + 1) * 5_000),
-  ...Array.from({ length: 12 }, (_, step) => 70_000 + step * 10_000),
+  ...Array.from({ length: 24 }, (_, step) => (step + 1) * 5_000),
+  ...Array.from({ length: 6 }, (_, step) => 130_000 + step * 10_000),
 ];
 
 /**
@@ -669,8 +670,10 @@ export class RelayTransport implements Transport {
     // at most DIRECT_SOCKETS at once (the apps' plugins open no more), in two lanes: the PC's Tailscale carriers and
     // its LAN ones. With both, each lane has one socket, so a silent LAN address never keeps the Tailscale one out of
     // the race, and the Tailscale one keeps its whole budget (away from home it is the slow one); a lane alone has both.
-    const lanes = [carriers.filter((carrier) => isTailnetCarrier(carrier)), carriers.filter((carrier) => !isTailnetCarrier(carrier))]
-      .map((queue) => ({ queue, running: 0 }));
+    // A switch a probe earned (`proven`, its carrier first) starts that carrier's lane first: the plugin's place its probe
+    // just let go must not go to the other lane, whose socket would leave the proven carrier none.
+    const byKind = [carriers.filter((carrier) => isTailnetCarrier(carrier)), carriers.filter((carrier) => !isTailnetCarrier(carrier))];
+    const lanes = (proven && !isTailnetCarrier(carriers[0]!) ? byKind.reverse() : byKind).map((queue) => ({ queue, running: 0 }));
     let kept: string | undefined;
     let settled = false;
     const attempts = new Map<string, AbortController>();
@@ -760,15 +763,15 @@ export class RelayTransport implements Transport {
     const ending = this.upgradeAbort ??= new AbortController();
     const current = (): boolean => !this.stopped && this.channel === channel && !ending.signal.aborted;
     void (async () => {
-      for (const [index, direct] of carriers.entries()) {
+      for (const direct of carriers) {
         if (!current()) return;
         let opened = false;
         const freed = deferred();
         const counted = (url: string): RelaySocket => { opened = true; return untilClosed(socket(url), freed.resolve); };
         const proven = await probeDirect(this.offer, direct, counted, DIRECT_BUDGET_MS, ending.signal);
-        // the lane's next socket waits for the plugin to let this one go; so does the switch a proof earned (the PC
-        // answered on it, so it closes at once), and its reconnect finds a place whatever the other lane holds
-        if (opened && (proven || index < carriers.length - 1)) await this.released(freed.promise, ending.signal);
+        // the lane's next socket, and its next probe, wait for the plugin to let this one go; so does the switch a proof
+        // earned (the PC answered on it, so it closes at once), and its reconnect finds a place whatever the other lane holds
+        if (opened) await this.released(freed.promise, ending.signal);
         if (!proven) continue;
         if (!current()) return;
         this.relayWinners.delete(this.offer.server_id);
