@@ -135,6 +135,37 @@ describe("agentLaunch", () => {
     } finally { found.mockRestore(); runtime.mockRestore(); marked.mockRestore(); useApprovalHub(null); hub.stop(); }
   });
 
+  it("resumes an exact Codex 0.174 session on Linux herdr without the shared daemon", async () => {
+    const dir = settingsDir();
+    const session = "019c95d1-7730-7000-8000-000000001122";
+    const args = ["resume", session];
+    const hub = new ApprovalHub(join(dirname(dir), "h"), []);
+    const runtimeHere = spyOn(served, "capabilities").mockReturnValue(served.HERDR);
+    const snapshot = spyOn(herdr, "sessionSnapshot").mockResolvedValue({ version: "0.9.5", protocol: 22, panes: [], workspaces: [], tabs: [], layouts: [], agents: [] });
+    let version: string | null = "0.174.0";
+    useApprovalHub(hub, async () => ({ version }));
+    try {
+      expect((await launch("codex", args, { platform: "linux", settingsDir: dir })).args).toEqual([...args, "--no-daemon"]);
+      for (const other of ["0.173.0", "0.175.0", null]) {
+        version = other;
+        starts.length = 0;
+        expect((await launch("codex", args, { platform: "linux", settingsDir: dir })).args).toEqual(args);
+      }
+      version = "0.174.0";
+      for (const other of [["resume"], ["resume", "--last"], ["resume", "a saved thread"], [...args, "--no-daemon"]]) {
+        starts.length = 0;
+        expect((await launch("codex", other, { platform: "linux", settingsDir: dir })).args).toEqual(other);
+      }
+      starts.length = 0;
+      expect((await launch("codex", args, { platform: "win32", settingsDir: dir })).args).toEqual(args);
+    } finally {
+      snapshot.mockRestore();
+      runtimeHere.mockRestore();
+      useApprovalHub(null);
+      hub.stop();
+    }
+  });
+
   it("starts a Codex through its launcher where the runtime runs one, and drops the launcher of a start that failed", async () => {
     const launches: { paneId: string; args: readonly string[] | undefined; version: string | null }[] = [];
     const abandoned: string[] = [];

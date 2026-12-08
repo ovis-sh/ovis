@@ -10,6 +10,7 @@ import { requestFault } from "./http.ts";
 import { agentStartArgs } from "./claude-settings-file.ts";
 import type { ApprovalHub } from "./approvals/hub.ts";
 import type { CodexServers } from "./approvals/codex.ts";
+import { parseVersion } from "../shared/agent-catalog.ts";
 import { DSH_EFFORTS, launchArgsFault } from "../shared/launch-rules.ts";
 import { BROWSER_CDP_ENV, BROWSER_PANE_ID, BUILT_IN_BROWSER_TOOL, TERMINAL_GRANT, browserToolArgs, browserToolChoices, browserToolConfig, isBrowserToolAgent, mcpLaunchArgs, mcpLaunchConfig, takesMcpArgs, withBrowserToolArgs, type BuiltInBrowserLaunch } from "../shared/browser-tools.ts";
 import { hcMachine } from "./herdr-core/runtime.ts";
@@ -88,6 +89,7 @@ async function startDshTui(paneId: string, args: string[], options: { locator?: 
 
 type Probe = (kind: string) => Promise<{ version: string | null; executable?: string | null } | null>;
 let approvals: { hub: ApprovalHub; probe: Probe; codex: CodexServers | null } | null = null;
+const CODEX_HISTORY_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 /**
  * What an agent this server starts asks its approvals through (server/approvals/hub.ts), and how its installed version
@@ -489,6 +491,13 @@ export async function agentLaunch(paneId: string, agent: AgentPayload, launched?
       if (kind === "cmd" && cmdPath && args?.[0] === "--mod" && args[1] && args.length === (plain?.length ?? 0) + 2) {
         program = cmdLauncher(args[1], cmdPath, plain ?? []);
       }
+    }
+    // Earlier sessions reopens an exact Codex thread. On Linux herdr, which cannot run our
+    // launcher, Codex 0.174 can hold that rollout itself even before the next message.
+    if (kind === "codex" && (options.platform ?? process.platform) === "linux" && !capabilities().launcher
+      && plain?.length === 2 && plain[0] === "resume" && CODEX_HISTORY_ID.test(plain[1]!)
+      && parseVersion((await approvals?.probe(kind))?.version ?? "")?.startsWith("0.174.")) {
+      args = [...args ?? plain, "--no-daemon"];
     }
     await markLocalAgentLaunch(paneId, options.platform ?? process.platform);
     if (shell && !coreCmd) {
