@@ -10,6 +10,7 @@ export function useAgyBackgroundTask(paneId: string | null, machineId: string, a
   const wanted = paneId !== null && agent === "agy" && working && running > 0 && queued;
   const [title, setTitle] = useState<string | null>(null);
   useEffect(() => {
+    setTitle(null);
     if (!wanted || paneId === null) return;
     let live = true;
     fetchPaneOmoActivity(paneId, machineId).then(({ tasks }) => {
