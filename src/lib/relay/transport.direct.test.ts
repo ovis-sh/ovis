@@ -617,6 +617,45 @@ describe("a change of network type", () => {
   });
 });
 
+describe("a handover that ends the direct carrier", () => {
+  it("moves back off the relay within seconds once the PC's direct carrier answers again, not at the next five-minute probe", async () => {
+    // on Tailscale over LTE, the phone joins the PC's Wi-Fi: Android ends the direct socket, and for a few seconds
+    // neither of the PC's carriers answers while the new network settles, so the reconnect lands on the relay
+    const network = Object.assign(new EventTarget(), { type: "cellular" });
+    Object.defineProperty(globalThis.navigator, "connection", { value: network, configurable: true });
+    cleanup.push(() => { Reflect.deleteProperty(globalThis.navigator, "connection"); });
+    const pc = await pcFixture();
+    const clock = new TestClock();
+    let reachable = true;
+    let transport: RelayTransport | undefined;
+    const probedOnRelay = deferred<void>();
+    const socketFor = (url: string): WebSocket => {
+      const onRelay = transport?.route === "relay";
+      const socket = new WebSocket(reachable ? url.replace(`ws://${LAN}:`, "ws://127.0.0.1:") : "ws://127.0.0.1:1/v1/ws?v=1");
+      socket.addEventListener("close", () => { if (onRelay) probedOnRelay.resolve(); });
+      return socket;
+    };
+    transport = await transportFor(pc, new MemoryStore(), pc.offer, { directSocket: socketFor, clock });
+    expect(transport.route).toBe("direct");
+    reachable = false;
+    const reconnected = pc.opened();
+    network.type = "wifi";
+    network.dispatchEvent(new Event("change"));
+    pc.channels.at(-1)!.close();
+    clock.advance(1_000);
+    // losing the direct carrier falls back to the relay at once
+    expect((await reconnected).direct).toBeUndefined();
+    await routeBecomes(transport, "relay");
+    // the probe the relay carrier starts with still finds nothing: the network has not settled yet
+    await bounded(probedOnRelay.promise);
+    reachable = true;
+    const moved = pc.opened();
+    clock.advance(30_000);
+    expect((await bounded(moved)).direct).toBeDefined();
+    await routeBecomes(transport, "direct");
+  });
+});
+
 describe("a planned switch", () => {
   it("is not reported as a lost carrier, a real loss is", async () => {
     const pc = await pcFixture();

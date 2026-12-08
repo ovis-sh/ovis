@@ -82,6 +82,14 @@ const RERACE_HEAD_START_MS = 300;
  * stay on the relay until the next probe, five minutes or more away.
  */
 export const NETWORK_REPROBE_MIN_MS = 10_000;
+/**
+ * After the network changed or the direct carrier was lost, while the relay carries the connection: the gaps between
+ * the next probes of the PC's direct carriers, before they fall back to DIRECT_PROBE_EVERY_MS. A handover leaves the new
+ * network unsettled for seconds (Wi-Fi joined and not yet the default network, Tailscale reconnecting over it), so the
+ * reconnect and the probe right after it often find no direct carrier; without these the relay kept a phone that had
+ * just joined the PC's Wi-Fi for five minutes or more.
+ */
+export const SETTLE_PROBE_GAPS_MS: readonly number[] = [2_000, 5_000, 10_000, 20_000, 30_000, 60_000];
 
 interface NetworkInformationLike extends EventTarget { readonly type?: string }
 
@@ -265,6 +273,9 @@ export class RelayTransport implements Transport {
   private preparingHttp = 0;
   private upgrading = false;
   private probedAt = -Infinity;
+  /** the gaps left of a settle window (SETTLE_PROBE_GAPS_MS), and the one chosen after the last probe */
+  private settleGaps: readonly number[] = [];
+  private probeGap: number | undefined;
   private reprobe = false;
   private cancelProbe: (() => void) | undefined;
   private upgradeAbort: AbortController | undefined;
@@ -332,6 +343,7 @@ export class RelayTransport implements Transport {
   private readonly networkBack = (): void => {
     // a network change may have brought the device back onto the PC's LAN or Tailscale: give direct its head start again
     this.relayWinners.delete(this.offer.server_id);
+    this.settle();
     this.wake();
   };
   private readonly wake = (): void => {
@@ -444,6 +456,8 @@ export class RelayTransport implements Transport {
       onClose: (error) => {
         if (generation !== this.generation || this.stopped) return;
         const switching = this.switching !== undefined && this.switching === this.channel;
+        // a direct carrier lost on its own is most often a handover: it may answer again once the new network settles
+        if (!switching && this.channel?.direct !== undefined) this.settle();
         this.switching = undefined;
         this.endUpgrade();
         this.stopCarrierProbe();
@@ -498,6 +512,7 @@ export class RelayTransport implements Transport {
     if (this.options.directSocket) {
       this.directCarriers = channel.directCarriers ?? [];
       if (channel.direct === undefined) this.upgrade(channel);
+      else { this.settleGaps = []; this.probeGap = undefined; }
     }
     // the PC named a relay this attempt did not race (a PC saved before it named any): raced now, not at the next start
     const named = channel.device.relays;
@@ -695,7 +710,7 @@ export class RelayTransport implements Transport {
     const carriers = this.directCarriers ?? [];
     const timers = this.options.clock ?? clock;
     if (!socket || carriers.length === 0 || this.upgrading) return;
-    const wait = this.probedAt + DIRECT_PROBE_EVERY_MS * this.probeBackoff - timers.now();
+    const wait = this.probedAt + (this.probeGap ?? DIRECT_PROBE_EVERY_MS * this.probeBackoff) - timers.now();
     if (wait > 0) {
       if (!this.cancelProbe) this.cancelProbe = timers.setTimeout(() => { this.cancelProbe = undefined; if (this.channel === channel) this.upgrade(channel); }, wait);
       return;
@@ -726,8 +741,17 @@ export class RelayTransport implements Transport {
       if (this.upgradeAbort === ending) this.upgradeAbort = undefined;
       if (!current()) return;
       if (this.reprobe) { this.probedAt = -Infinity; this.upgrade(channel); return; }
-      this.cancelProbe = timers.setTimeout(() => { this.cancelProbe = undefined; this.upgrade(channel); }, DIRECT_PROBE_EVERY_MS * this.probeBackoff);
+      this.probeGap = this.settleGaps[0];
+      this.settleGaps = this.settleGaps.slice(1);
+      this.cancelProbe = timers.setTimeout(() => { this.cancelProbe = undefined; this.upgrade(channel); }, this.probeGap ?? DIRECT_PROBE_EVERY_MS * this.probeBackoff);
     });
+  }
+
+  /** Starts a settle window: the next probe of the direct carriers runs at once, then SETTLE_PROBE_GAPS_MS apart. */
+  private settle(): void {
+    this.settleGaps = SETTLE_PROBE_GAPS_MS;
+    this.probeGap = undefined;
+    this.probedAt = -Infinity;
   }
 
   /**
