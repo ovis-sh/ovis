@@ -12,7 +12,7 @@ import type { ChatTimelineProps, ChatTimelineRow } from "./ChatTimeline.tsx";
 import * as timelineLoader from "./chatTimelineLoader.ts";
 const { loadChatTimeline } = timelineLoader;
 
-/** while set, each scrollTop change with where it came from: what moved the view under a held stroke (once in CI under load) */
+/** while set, each scrollTop change with where it came from: what moved the view under a held stroke (once in a loaded full fast run) */
 let heldWrites: string[] | null = null;
 class Scroller {
   clientHeight = 758;
@@ -22,7 +22,7 @@ class Scroller {
   get scrollTop(): number { return this.top; }
   set scrollTop(value: number) {
     const next = Math.max(0, Math.min(value, this.scrollHeight - this.clientHeight));
-    if (heldWrites && next !== this.top) heldWrites.push(`${this.top} -> ${next} at ${new Error().stack?.split("\n").slice(2, 9).map((line) => line.trim()).join(" < ")}`);
+    if (heldWrites && next !== this.top) heldWrites.push(`${this.top} -> ${next} at ${new Error().stack?.split("\n").slice(3, 10).map((line) => line.trim()).join(" < ")}`);
     this.top = next;
   }
 }
