@@ -654,6 +654,43 @@ describe("a handover that ends the direct carrier", () => {
     expect((await bounded(moved)).direct).toBeDefined();
     await routeBecomes(transport, "direct");
   });
+
+  it("keeps probing at the settle pace when the relay drops while its first probe runs", async () => {
+    const silent = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (request, server) => server.upgrade(request) ? undefined : new Response(null, { status: 426 }),
+      websocket: { open: (socket) => { socket.send(JSON.stringify({ type: "assigned", connection_id: "ab".repeat(16) })); }, message() {} } });
+    cleanup.push(() => silent.stop(true));
+    const pc = await pcFixture();
+    const clock = new TestClock();
+    let reachable = true;
+    let transport: RelayTransport | undefined;
+    const probing = deferred<void>();
+    // while the network settles a reconnect's direct attempt is refused, and the relay carrier's probe gets no answer
+    const socketFor = (url: string): WebSocket => {
+      if (reachable) return new WebSocket(url.replace(`ws://${LAN}:`, "ws://127.0.0.1:"));
+      if (transport?.route !== "relay") return new WebSocket("ws://127.0.0.1:1/v1/ws?v=1");
+      probing.resolve();
+      return new WebSocket(`ws://127.0.0.1:${silent.port}/v1/ws?v=1`);
+    };
+    transport = await transportFor(pc, new MemoryStore(), pc.offer, { directSocket: socketFor, clock });
+    expect(transport.route).toBe("direct");
+    reachable = false;
+    const onRelay = pc.opened();
+    pc.channels.at(-1)!.close();
+    clock.advance(1_000);
+    expect((await onRelay).direct).toBeUndefined();
+    await bounded(probing.promise);
+    // the relay carrier drops while that probe still waits: the next relay carrier keeps the settle pace
+    const againOnRelay = pc.opened();
+    pc.channels.at(-1)!.close();
+    clock.advance(1_000);
+    expect((await againOnRelay).direct).toBeUndefined();
+    await routeBecomes(transport, "relay");
+    reachable = true;
+    const moved = pc.opened();
+    clock.advance(30_000);
+    expect((await bounded(moved)).direct).toBeDefined();
+    await routeBecomes(transport, "direct");
+  });
 });
 
 describe("a planned switch", () => {

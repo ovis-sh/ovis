@@ -718,6 +718,10 @@ export class RelayTransport implements Transport {
     this.upgrading = true;
     this.reprobe = false;
     this.probedAt = timers.now();
+    // the gap to the next probe is taken now: a probe ended by its channel closing (the relay dropped or moved) still
+    // leaves the next channel its settle gap, not five minutes
+    this.probeGap = this.settleGaps[0];
+    this.settleGaps = this.settleGaps.slice(1);
     this.cancelProbe?.();
     this.cancelProbe = undefined;
     const ending = new AbortController();
@@ -741,8 +745,6 @@ export class RelayTransport implements Transport {
       if (this.upgradeAbort === ending) this.upgradeAbort = undefined;
       if (!current()) return;
       if (this.reprobe) { this.probedAt = -Infinity; this.upgrade(channel); return; }
-      this.probeGap = this.settleGaps[0];
-      this.settleGaps = this.settleGaps.slice(1);
       this.cancelProbe = timers.setTimeout(() => { this.cancelProbe = undefined; this.upgrade(channel); }, this.probeGap ?? DIRECT_PROBE_EVERY_MS * this.probeBackoff);
     });
   }
