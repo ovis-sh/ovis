@@ -1025,6 +1025,26 @@ it("tells its listeners each size it sends for a pane, and not one it skips", ()
   }
 });
 
+it("marks the grid announced to an attach that keeps the size, and no later frame or a sizing attach's", () => {
+  const client = new HerdrSocket("ws://test/ws");
+  client.connect();
+  const socket = FakeSocket.last;
+  socket.open();
+  const seen: string[] = [];
+  const off = client.on((message) => { if (message.type === "pane-geometry") seen.push(`${message.pane_id} ${message.cols}x${message.rows} ${client.announced(message)}`); });
+  try {
+    client.attach("w1:p1", 40, 20, true);
+    client.attach("w1:p2", 40, 20);
+    socket.receive({ type: "pane-geometry", pane_id: "w1:p1", cols: 120, rows: 40 });
+    socket.receive({ type: "pane-geometry", pane_id: "w1:p1", cols: 90, rows: 40 });
+    socket.receive({ type: "pane-geometry", pane_id: "w1:p2", cols: 90, rows: 40 });
+    expect(seen).toEqual(["w1:p1 120x40 true", "w1:p1 90x40 false", "w1:p2 90x40 false"]);
+  } finally {
+    off();
+    client.close();
+  }
+});
+
 it("offers the current local grid immediately before explicit Windows fit takeover", () => {
   const client = new HerdrSocket("ws://test/ws");
   client.connect();

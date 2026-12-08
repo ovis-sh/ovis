@@ -126,6 +126,8 @@ interface AttachState {
   windowsFit: boolean;
   fitOffered?: boolean;
   pendingKeptFit?: boolean;
+  /** an attach that leaves the size alone (keep_size, or as an observer): the server announces the grid in a pane-geometry frame first */
+  announcementOwed: boolean;
 }
 
 function defaultUrl(): string {
@@ -168,6 +170,7 @@ export class HerdrSocket {
   private readonly leaseChanges = new Map<string, number>();
   private roleChanges = 0;
   private readonly attached = new Map<string, AttachState>();
+  private readonly announcements = new WeakSet<ServerMessage>();
   private readonly watched = new Map<string, { cols: number; rows: number }>();
   /**
    * Per pane, the server views this connection ended or replaced (an unwatch, a watch over a running
@@ -422,6 +425,7 @@ export class HerdrSocket {
       for (const handler of this.beforeReplayHandlers) handler();
       for (const [paneId, state] of this.attached) {
         state.releaseSizeOwed = !state.keepSize;
+        state.announcementOwed = state.keepSize || this.mode === "observe";
         delete state.fitOffered;
         // Only the old connection could have ignored that resize. This attach already carries the current size intent.
         delete state.pendingKeptFit;
@@ -462,6 +466,13 @@ export class HerdrSocket {
       // The server can force this connection to observe. Apply its authority before
       // waking pending submits or notifying UI handlers about the acknowledged role.
       let reclaimFit: AttachState | undefined;
+      if (message.type === "pane-geometry") {
+        const state = this.attached.get(message.pane_id);
+        if (state?.announcementOwed) {
+          state.announcementOwed = false;
+          this.announcements.add(message);
+        }
+      }
       if (message.type === "pane-geometry" && message.windows_fit) {
         const state = this.attached.get(message.pane_id);
         if (state) {
@@ -977,7 +988,7 @@ export class HerdrSocket {
     this.outputSeen.delete(paneId);
     this.inputReady.delete(paneId);
     this.changeLease(paneId);
-    this.attached.set(paneId, { cols, rows, keepSize, releaseSizeOwed: !keepSize, windowsFit });
+    this.attached.set(paneId, { cols, rows, keepSize, releaseSizeOwed: !keepSize, windowsFit, announcementOwed: keepSize || this.mode === "observe" });
     this.send({ type: "attach", pane_id: paneId, cols, rows, flow_control: "ack", compress: TERMINAL_ZSTD, ...(windowsFit ? { windows_fit: true } : {}), receipt_resume_id: receiptResumeId(), ...(keepSize ? { keep_size: true } : {}) });
     if (this.conversationWanted.has(paneId) && this.features.has("conversation-watch")) {
       this.send({ type: "conversation-watch", pane_id: paneId, enabled: true, visible_cards: true });
@@ -1239,6 +1250,11 @@ export class HerdrSocket {
   /** Attached without sizing the pty: its grid is another device's, or the pane's own. */
   keepsSize(paneId: string): boolean {
     return this.attached.get(paneId)?.keepSize === true;
+  }
+
+  /** The pane-geometry frame an attach that leaves the size alone got first: the grid as it was, no resize. */
+  announced(message: ServerMessage): boolean {
+    return this.announcements.has(message);
   }
 
   setPresence(active: boolean): void {
