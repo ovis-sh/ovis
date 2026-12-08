@@ -469,8 +469,12 @@ export class HerdrSocket {
       if (message.type === "snapshot") {
         receivedSnapshot = true;
         this.missedSnapshot = null;
-      } else if (!receivedSnapshot && message.type === "error" && message.code === "timeout" && snapshotTimeoutMs(message.message) > 0) {
-        this.missedSnapshot = epoch;
+      } else if (!receivedSnapshot && message.type === "error" && message.pane_id === undefined) {
+        // Older PCs do not identify the operation. A connect_failed on a retry means herdr
+        // is still unreachable; an unrelated command error never makes a pending snapshot fail.
+        if (message.operation === "session.snapshot" || message.code === "snapshot_failed"
+          || (message.code === "connect_failed" && this.missedSnapshot !== null)
+          || (message.code === "timeout" && snapshotTimeoutMs(message.message) > 0)) this.missedSnapshot = epoch;
       }
       if (message.type === "pty-data") {
         const output = this.inflate(message);
