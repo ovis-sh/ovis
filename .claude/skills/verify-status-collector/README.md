@@ -71,7 +71,9 @@ the downstream push policy. No assumption that a pending event arrives before re
 
 ## Measured runs
 
-Local runs on the P620, one process each, Bun 1.4.4, collector at `f3a21b4b1f`.
+Local runs on the P620, one process each, Bun 1.4.4, collector at `f3a21b4b1f`. Rerun for the lifecycle
+subscription's first-start reconcile on pen-cc-06 (Bun 1.4.4): every verdict, execution count, excluded count and
+depth unchanged (the explorer starts that subscription before its first snapshot is answered).
 Bounds below are **initial panes / max status changes / max open-or-close / max status
 loss-or-refusal / max backstop fires**. Rest is `idle` except `backstop` (`done`).
 Executions count distinct terminal schedules, not distinct internal states; the excluded
