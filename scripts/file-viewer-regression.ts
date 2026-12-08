@@ -338,7 +338,8 @@ try {
     record.longTasks = [];
     new PerformanceObserver((list) => { for (const entry of list.getEntries()) record.longTasks.push(entry.duration); }).observe({ type: "longtask" });
     // what the viewer's history did, for a wait on it that times out (viewerWait): the last steps, each with the time and where history stood
-    const trace = (window as unknown as { historyTrace: string[] }).historyTrace = [];
+    const trace: string[] = [];
+    (window as unknown as { historyTrace: string[] }).historyTrace = trace;
     const keys = (state: unknown) => state !== null && typeof state === "object" ? Object.keys(state).join(",") : String(state);
     const navigation = (window as unknown as { navigation?: { currentEntry?: { index: number } | null; traverseTo(key: string): unknown; addEventListener(type: string, listener: () => void): void } }).navigation;
     const note = (what: string) => {
