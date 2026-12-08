@@ -387,7 +387,7 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
         const pc = view.pcs?.find(row => row.server_id === item.server_id);
         return pc !== undefined && !accountLaunchOff(pc) && !pcRemoval(readRemovals(), item.server_id, owner) && automaticTarget(item);
       };
-      await refreshAccountPeers(view.pcs.filter(pc => pc.server_id !== entry.serverId), { devices, key, fresh: view.error === null,
+      await refreshAccountPeers(view.pcs.filter(pc => pc.server_id !== entry.serverId), { devices, key,
         live: id => entry.serverId === null ? undefined : currentOtherPcs()?.openingTransport(otherPcId(id)),
         mayOpen: async id => {
           const target = targets.find(item => item.server_id === id);
@@ -399,7 +399,7 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
           // The probe or a refused account-key open can outlive a saved pairing change.
           const saved = await store.get(device.server_id);
           const target = targets.find(item => item.server_id === device.server_id);
-          if (!target || !hintTarget(target) || account.state !== view || (saved && (savedEntryCheck(saved) !== undefined || saved.introduced_at !== undefined))
+          if (!target || !hintTarget(target) || account.state !== view || (saved && savedEntryCheck(saved) !== undefined)
             || (!accountOpensAll && (saved?.device_id !== device.device_id || saved?.public_spki !== device.public_spki))) throw new Error("PC no longer available for a background open");
           return open(offerOf(device), { store: withAccountDevice(store, device), label, accountOpensAll, signal,
             ...(directSocket ? { directSocket, ...(directTailnet ? { directTailnet } : {}) } : {}) });
