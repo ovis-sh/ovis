@@ -381,19 +381,25 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
       // The page PC and its own roster are notified by refreshConnectedPcs. Its sidebar owns
       // its other connections; on that page never start a competing open outside the sidebar.
       const targets = entry.serverId === null ? candidates(devices) : [];
+      // A hint may wait for the next mailbox pull. Unlike a launch, it need not probe a
+      // PC the directory marks off: even a local clock ahead of the service can cause that mark.
+      const hintTarget = (item: LaunchTarget): boolean => {
+        const pc = view.pcs?.find(row => row.server_id === item.server_id);
+        return pc !== undefined && !accountLaunchOff(pc) && !pcRemoval(readRemovals(), item.server_id, owner) && automaticTarget(item);
+      };
       await refreshAccountPeers(view.pcs.filter(pc => pc.server_id !== entry.serverId), { devices, key, fresh: view.error === null,
         live: id => entry.serverId === null ? undefined : currentOtherPcs()?.openingTransport(otherPcId(id)),
         mayOpen: async id => {
           const target = targets.find(item => item.server_id === id);
-          if (!target || (target.source === "saved" && savedEntryCheck(target.target) !== undefined) || await reachable([target]) !== id) return false;
+          if (!target || !hintTarget(target) || (target.source === "saved" && savedEntryCheck(target.target) !== undefined) || await reachable([target]) !== id) return false;
           const current = await account.stored();
-          return current !== undefined && sameSignIn(stored, current) && account.state === view && automaticTarget(target);
+          return current !== undefined && sameSignIn(stored, current) && account.state === view;
         },
         open: async (device, accountOpensAll, signal) => {
           // The probe or a refused account-key open can outlive a saved pairing change.
           const saved = await store.get(device.server_id);
           const target = targets.find(item => item.server_id === device.server_id);
-          if (!target || !automaticTarget(target) || account.state !== view || (saved && (savedEntryCheck(saved) !== undefined || saved.introduced_at !== undefined))
+          if (!target || !hintTarget(target) || account.state !== view || (saved && (savedEntryCheck(saved) !== undefined || saved.introduced_at !== undefined))
             || (!accountOpensAll && (saved?.device_id !== device.device_id || saved?.public_spki !== device.public_spki))) throw new Error("PC no longer available for a background open");
           return open(offerOf(device), { store: withAccountDevice(store, device), label, accountOpensAll, signal,
             ...(directSocket ? { directSocket, ...(directTailnet ? { directTailnet } : {}) } : {}) });
@@ -719,13 +725,7 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
   /** Whether a launch/failover candidate is still eligible under `item.owner` (allowing a mid-flight directory relay move). */
   const directoryRowEligible = (item: LaunchTarget): boolean =>
     item.source !== "directory" || currentDirectoryTarget(item) !== undefined;
-  /** A press may revisit an off, failed or removed PC. A background open cannot. */
-  const automaticTarget = (item: LaunchTarget): boolean => {
-    if (keptOpenFailure(item.server_id) !== undefined || pcRemoval(readRemovals(), item.server_id, account.signedInAs?.account)) return false;
-    const view = account.state;
-    const pc = view?.kind === "signed-in" ? view.pcs?.find(row => row.server_id === item.server_id) : undefined;
-    return !pc || !accountLaunchOff(pc);
-  };
+  const automaticTarget = (item: LaunchTarget): boolean => keptOpenFailure(item.server_id) === undefined;
   /**
    * A launch needs this check's answer to open a PC. A manual retry or a sheet asking to join, not opening
    * a session, can still try an inconclusive route. A definitive Off skips the PC in all three cases.
