@@ -263,6 +263,8 @@ async function listTreeAndMap(pc: Machine, desktop: Parameters<typeof PagePcs>[0
   return {
     list: [row.querySelector(".settings-description")?.textContent, row.querySelector(".status-dot")?.getAttribute("data-state"), row.querySelector(".devices-kind")?.textContent],
     tree: page.one(".machine-group .machine-state").textContent?.split(" · ")[0],
+    // an agent of a PC that is not open says the PC's state last in its tip
+    agentTip: page.container.querySelector(".agent-row")?.getAttribute("title")?.split("\n").at(-1),
     // the map's head counts the PC connected as its row in the list draws it open
     counted: [page.one(".relay-orbit-summary").textContent, row.classList.contains("is-away") ? "0 of 1 connected" : "1 of 1 connected"],
     // the words in full, as the node reads them out: the drawing shortens a long one
@@ -272,7 +274,7 @@ async function listTreeAndMap(pc: Machine, desktop: Parameters<typeof PagePcs>[0
 
 const mapCases: { name: string; patch: Partial<Machine>; status?: PcStatus; failure?: RelayFailure; word: string; tree?: string }[] = [
   { name: "on", patch: {}, status: answered, word: "On" },
-  { name: "off with its reason, over a session still trying", patch: { state: "reconnecting" }, status: off, word: "Off" },
+  { name: "off with its reason, over a session still trying", patch: { state: "reconnecting", snapshot: { workspaces: [{ workspace_id: "w1", label: "main", number: 1, focused: false, pane_count: 1, tab_count: 1, active_tab_id: "t1" }], tabs: [], layouts: [], agents: [], protocol: 1, version: "test", panes: [{ pane_id: "p1", workspace_id: "w1", tab_id: "t1", terminal_id: "term-1", focused: false, revision: 1, agent: "claude", display_agent: "Claude", agent_status: "working" }] } as unknown as Machine["snapshot"] }, status: off, word: "Off" },
   { name: "failed to open", patch: {}, status: answered, failure: "pc-unresponsive", word: "Could not reach this machine" },
   { name: "off after a failed open", patch: {}, status: off, failure: "pc-unresponsive", word: "Off" },
   { name: "not checked yet, its session ended by hand", patch: { state: "disconnected" }, word: "Disconnected" },
@@ -288,6 +290,7 @@ it.each(mapCases)("the map words and dots a PC as its row in the list and its tr
   // an open PC the map names by the way it is reached, which its row in the list says beside its name
   expect(drawn.map).toEqual([word === "On" ? way : word, listDot]);
   expect(drawn.counted[0]).toBe(drawn.counted[1]);
+  if (patch.snapshot) expect(drawn.agentTip).toBe(word);
 });
 
 it("draws a PC the account holds back as a New PC on the map, as its row in the list says", async () => {

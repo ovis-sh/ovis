@@ -23,7 +23,6 @@ import {
   ZERO_VECTOR,
 } from "./relayOrbitLayout.ts";
 
-
 /** A PC's row from its session alone: what the list says of a PC this page has no check of. */
 const sessionRow = (machine: Machine) => pcRow({ session: pcSession(machine) });
 const t = (key: string, vars?: Record<string, string | number>) => translate("en", key, vars);
@@ -134,7 +133,8 @@ describe("buildOrbitModel", () => {
       }),
     ];
 
-    const model = buildOrbitModel({ rowOf: sessionRow,
+    const model = buildOrbitModel({
+      rowOf: sessionRow,
       machines,
       devices,
       relayStatus: onlineRelay,
@@ -170,7 +170,8 @@ describe("buildOrbitModel", () => {
 
   it("keeps a relay's address out of everything the map can draw", () => {
     const own = "wss://relay.example.org:8443";
-    const model = buildOrbitModel({ rowOf: sessionRow,
+    const model = buildOrbitModel({
+      rowOf: sessionRow,
       machines: [
         makeMachine({ id: "local", name: "Desk", kind: "local" }),
         makeMachine({ id: "far", name: "far-box", kind: "relay", route: "relay", relay: { server_id: "c".repeat(32), relay: own } }),
@@ -198,7 +199,8 @@ describe("buildOrbitModel", () => {
       makeDevice({ id: "d-phone", label: "iPhone · Safari", via_relay: true, last_seen_at: "2026-12-06T00:30:00Z" }),
     ];
 
-    const watched = buildOrbitModel({ rowOf: sessionRow,
+    const watched = buildOrbitModel({
+      rowOf: sessionRow,
       machines,
       devices,
       relayStatus: { ...onlineRelay, relay: GLOBAL_RELAY },
@@ -306,7 +308,8 @@ describe("buildOrbitModel", () => {
   });
 
   it("leaves a device the account let in, seen by a Portal visitor, neither connected nor offline", () => {
-    const model = buildOrbitModel({ rowOf: sessionRow,
+    const model = buildOrbitModel({
+      rowOf: sessionRow,
       machines: [makeMachine({ id: "local", name: "Desk", kind: "local" })],
       devices: [makeDevice({ id: "acct", label: "iPhone · Safari", through_account: true, via_relay: true, last_seen_at: "2026-12-01T15:45:00Z" })],
       relayStatus: onlineRelay,
@@ -342,7 +345,8 @@ describe("layoutOrbit", () => {
         : null,
     }),
   );
-  const modelOf = (machines: Machine[]) => buildOrbitModel({ rowOf: sessionRow,
+  const modelOf = (machines: Machine[]) => buildOrbitModel({
+    rowOf: sessionRow,
     machines: [makeMachine({ id: "local", name: "Host", kind: "local" }), ...machines],
     devices: [],
     relayStatus: onlineRelay,
