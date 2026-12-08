@@ -4,7 +4,7 @@ import type { DesktopKeyPcs } from "../lib/account/desktopPcs.ts";
 import { currentOtherPcs, otherPcServer, useAccountOtherPcs, useAccountPcsSettled, useOtherPcFailures, type AccountOtherPc, type OtherPcs } from "../lib/relay/otherPcs.ts";
 import { pcRow, type PcRow, type PcRowFacts } from "../lib/relay/pcRow.ts";
 import { pcSession } from "../lib/relay/pcSession.ts";
-import { forgetOpenFailure, keepOpenFailure, keptOpenFailure, onKeptPcFacts } from "../lib/relay/keptPcFacts.ts";
+import { forgetAnswer, forgetOpenFailure, keepOpenFailure, keptOpenFailure, onKeptPcFacts } from "../lib/relay/keptPcFacts.ts";
 import { NO_ROSTER_MS } from "../lib/relay/pcHub.ts";
 import type { PcOpenReason } from "../lib/relay/pcOpenability.ts";
 import { pcRemoval, useRemovals } from "../lib/relay/removedPcs.ts";
@@ -114,17 +114,23 @@ export const usePagePcs = () => useContext(PageContext);
  * waits for a roster (NO_ROSTER_MS), it is a failed open, as a tree of it on another page would have found. A session that
  * is only reconnecting says neither.
  */
-export function usePagePcWorking(machines: readonly Pick<Machine, "id" | "state">[]): void {
+export function usePagePcWorking(machines: readonly Pick<Machine, "id" | "state">[], carrierLost = false): void {
   const own = machines.find((machine) => machine.id === "local");
   const word = own === undefined ? undefined : pcRow({ session: pcSession(own) }).word;
+  // the page's own connection to its PC is lost: an answer kept of it is no longer what this browser knows (a PC that died
+  // reads Unknown or Checking until a check says, never On)
   useEffect(() => {
     const serverId = shellMode() === "relay" ? serverIdOfPath(window.location.pathname) : null;
-    if (serverId === null) return;
+    if (carrierLost && serverId !== null) forgetAnswer(serverId);
+  }, [carrierLost]);
+  useEffect(() => {
+    const serverId = shellMode() === "relay" ? serverIdOfPath(window.location.pathname) : null;
+    if (serverId === null || carrierLost) return;
     if (word === "on") { forgetOpenFailure(serverId); return; }
     if (word !== "failed") return;
     const failing = setTimeout(() => keepOpenFailure(serverId, "pc-unresponsive"), NO_ROSTER_MS);
     return () => clearTimeout(failing);
-  }, [word]);
+  }, [word, carrierLost]);
 }
 
 /**

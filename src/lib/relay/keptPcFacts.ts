@@ -61,6 +61,12 @@ export function keptFinding(serverId: string, route: Route | null, now = Date.no
   return undefined;
 }
 
+/** What a page kept of the PC answering is no longer known (its own connection to it was lost); an Off kept stays. */
+export function forgetAnswer(serverId: string): void {
+  const kept = read(FOUND + serverId);
+  if (SERVER_ID.test(serverId) && typeof kept === "object" && kept !== null && "finding" in kept && (kept.finding as { kind?: unknown } | null)?.kind === "answered") write(FOUND + serverId, null);
+}
+
 /** An open of the PC on some page failed, and why: what its row says on a page with no session of its own to it. */
 export function keepOpenFailure(serverId: string, reason: RelayFailure, now = Date.now()): void {
   if (SERVER_ID.test(serverId)) write(FAILED + serverId, { reason, at: now });

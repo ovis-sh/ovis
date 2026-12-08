@@ -21,7 +21,7 @@ import { buildOrbitModel } from "../lib/relayOrbitLayout.ts";
 import { translate } from "../lib/i18n.ts";
 import { indexedDeviceStore } from "../lib/relay/device.ts";
 import { OtherPcs, installOtherPcs, type OtherPcsDeps } from "../lib/relay/otherPcs.ts";
-import { dropKeptPcFacts, keepOpenFailure, keptOpenFailure } from "../lib/relay/keptPcFacts.ts";
+import { dropKeptPcFacts, keepFinding, keepOpenFailure, keptFinding, keptOpenFailure } from "../lib/relay/keptPcFacts.ts";
 import { NO_ROSTER_MS } from "../lib/relay/pcHub.ts";
 import { MyPcs, relayTabPcs } from "./ConnectStart.tsx";
 import { MachineSidebar } from "./MachineSidebar.tsx";
@@ -544,6 +544,17 @@ it("clears a failed open another page kept once the PC works on its own page, an
       await act(async () => { for (const run of deadline.values()) run(); });
       expect(keptOpenFailure(id)).toBe("pc-unresponsive");
     } finally { timers.mockRestore(); clears.mockRestore(); }
+    // the page's own connection to its PC lost: what was kept of it answering is withdrawn (it may have died), an Off stays
+    function LostPage({ lost }: { lost: boolean }) { usePagePcWorking([{ id: "local", state: "connected" }], lost); return null; }
+    keepFinding(id, { kind: "answered", route: "relay", rttMs: 0 }, null);
+    await view(<LostPage lost={false} />);
+    expect(keptFinding(id, null)?.kind).toBe("answered");
+    await view(<LostPage lost />);
+    expect(keptFinding(id, null)).toBeUndefined();
+    keepFinding(id, { kind: "offline", reason: "pc", at: Date.now() }, null);
+    await view(<LostPage lost={false} />);
+    await view(<LostPage lost />);
+    expect(keptFinding(id, null)?.kind).toBe("offline");
   } finally { await page.render(null); dropKeptPcFacts(); }
 });
 
