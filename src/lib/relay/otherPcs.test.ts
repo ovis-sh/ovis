@@ -164,6 +164,27 @@ it("keeps saying a PC's herdr is away through its tries, never Connecting or Dis
   expect(sessions.length).toBe(3);
 });
 
+it("opens a PC whose herdr is away at once on Check again while its next try waits, and forgets that roster once the tree is folded away", async () => {
+  const { pcs, sessions, attached, advance, row } = silentSessions();
+  await attached(0);
+  sessions[0]!.events!.live(true);
+  sessions[0]!.events!.machines([herdrAway]);
+  await advance(NO_ROSTER_MS);
+  // closed, its next try waiting: Check again does not wait for it
+  expect({ sessions: sessions.length, state: row()?.state }).toEqual({ sessions: 1, state: "error" });
+  pcs.retry("pc1");
+  expect(sessions.length).toBe(2);
+  await attached(1);
+  // folded away (and closed) while its herdr was away, then unfolded: a new open, which says nothing yet of that herdr
+  pcs.setInUse(null);
+  pcs.setFolded(otherPcId("pc1"), true);
+  await advance(FOLD_CLOSE_MS);
+  expect(sessions[1]!.closed).toBe(1);
+  pcs.setFolded(otherPcId("pc1"), false);
+  await attached(2);
+  expect({ state: row()?.state, error: row()?.error }).toEqual({ state: "connecting", error: null });
+});
+
 it("gives a PC whose roster turns to an error the same deadline, and keeps it when the roster is good again in time", async () => {
   const warn = spyOn(console, "warn").mockImplementation(() => {});
   try {

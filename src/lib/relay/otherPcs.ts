@@ -483,7 +483,9 @@ export class OtherPcs {
       // tried again on its own: a session closed for a try to come is not a resting one
       const retrying = connection === undefined && this.retries.get(id)?.cancel != null;
       // a PC whose last roster said its herdr is away goes on saying so while its tries go on, not Connecting ⇄ Disconnected
-      const unusable = !up && (connection !== undefined || retrying) && self !== null && !rosterUsable(self);
+      // only within the tries that roster began: a tree opened anew later (unfolded, the page shown again) is connecting
+      const tried = retrying || (connection !== undefined && (connection.self !== null || this.retries.has(id)));
+      const unusable = !up && tried && self !== null && !rosterUsable(self);
       return {
         id, name: candidate.name ?? self?.name ?? candidate.server_id.slice(0, 8), kind: "relay",
         relay: { server_id: candidate.server_id, relay: candidate.relay }, server_id: candidate.server_id,
