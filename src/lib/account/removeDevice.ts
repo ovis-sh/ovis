@@ -9,6 +9,7 @@ import { LOCAL_MACHINE, machinePath } from "../../../shared/machines.ts";
 import type { PairedDevice } from "../../../shared/protocol.ts";
 import { fetchMachines } from "../api.ts";
 import { apiFetch } from "../api-request-id.ts";
+import { shellAccountActions } from "./hostedSignIn.ts";
 import type { RegisteredDevice } from "./registeredDevices.ts";
 import { AccountServiceError, indexedAccountService, type AccountService } from "./service.ts";
 import { indexedAccountStore, type AccountSession, type AccountStore, type SignInKey } from "./store.ts";
@@ -83,6 +84,9 @@ export async function blockAccountDevice(service: AccountService, account: strin
     // A retry can find the target already gone even though its PC pairings still exist.
     if (!(error instanceof AccountServiceError && error.status === 409 && error.code === "target_removed")) throw error;
   }
+  // The hosted list has no page PC or /api/machines. Start from its authenticated routes as soon as the
+  // removal stands, independent of dialog lifetime, further pairing cleanup, or any old PC's answer.
+  void shellAccountActions()?.refreshPcs?.(account).catch(() => undefined);
 }
 
 /**

@@ -35,8 +35,9 @@ import { usageCounters } from "../usageCounters.ts";
 import { setPcNewness, type PcNewness } from "./newPcHere.ts";
 import type { AccountView, Attempt, RelayShellMount, RelayShellState, SheetJoin } from "./shellState.ts";
 import { openRelayTransport, type RelayTransport } from "./transport.ts";
-import { installOtherPcs, routedTransport } from "./otherPcs.ts";
+import { currentOtherPcs, installOtherPcs, otherPcId, routedTransport } from "./otherPcs.ts";
 import { shellOtherPcs } from "./otherPcsShell.ts";
+import { refreshAccountPeers } from "./removalRefresh.ts";
 import { offerFromCode, shellRelayOf, TypedCodeError } from "./pairCode.ts";
 import { ADMISSION_WAIT_MS, ConsentChangedError, createAccountController } from "./accountController.ts";
 import { pairingSubject, endPairingSubject, withPairingConsent, prepareHandoff, takeHandoff, type PairingHandoff } from "./pairingHandoff.ts";
@@ -372,6 +373,16 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
   accountRead = !account.enabled;
   // the PC page this shell opens acts on the account through these: Settings → Devices and PCs → Manage account
   keepShellAccount(account.enabled ? {
+    refreshPcs: async (owner) => {
+      const [devices, stored] = await Promise.all([store.list(), account.stored()]);
+      const view = account.state, signedIn = account.signedInAs, key = account.openKey;
+      if (stored?.account !== owner || signedIn?.account !== owner || !sameSignIn(stored, signedIn) || view?.kind !== "signed-in" || !view.pcs) return;
+      await refreshAccountPeers(view.pcs, { devices, key, fresh: view.error === null,
+        live: id => id === entry.serverId ? transport : currentOtherPcs()?.transportOf(otherPcId(id)),
+        open: (device, accountOpensAll, signal) => open(offerOf(device), { store: withAccountDevice(store, device), label, accountOpensAll, signal,
+          ...(directSocket ? { directSocket, ...(directTailnet ? { directTailnet } : {}) } : {}) }),
+      });
+    },
     signOut: (shown) => { clearRelayHints(); account.signOut(shown); },
     leave: async (shown) => { const outcome = await account.leave(shown); if (outcome.left) clearRelayHints(); return outcome; },
     signInAgain: (provider, purpose) => account.signInAgain(provider, entry.serverId ?? undefined, purpose),

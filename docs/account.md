@@ -2,7 +2,7 @@
 
 Sign in to your Ovis account (GitHub, Google or Apple) on a device, and that device opens every PC of
 the account. The account sign-in is the gate. **Settings → PCs & devices → Manage account → Devices** lists
-the account's devices, and **Disconnect** takes one out of all of them at once. That's the whole model.
+the account's devices. **Disconnect** removes a device's account key from all of them.
 
 This page is the contract between the PC (`server/account/`), the apps and the account service. The
 shared code is [`shared/account-records.ts`](../shared/account-records.ts); tests use the in-memory
@@ -23,7 +23,9 @@ they are ([Ovis Mux v1](relay.md#ovis-mux-v1)).
 - **A new device can also join with a code.** A device already in the account, or the PC itself, approves
   it by the six digits the new device shows.
 - **Disconnect is the one control.** Disconnecting a device in Manage account retires its key at the service. The
-  next snapshot drops it, and each PC of the account closes its sessions (`auth_revoked`).
+  app asks the PCs it can reach to read the account again. Each PC closes the key's sessions
+  (`auth_revoked`) when its own snapshot shows the removal. An online PC the app cannot reach
+  checks every five minutes; an offline PC checks when it comes back. Independent pairings stay.
 - **Local controls still work.** **Revoke** and **Revoke all** on a PC's own device list act on that PC
   only, as they always did.
 - **The desktop app opens a saved relay pairing immediately.** It does not wait for the account.
