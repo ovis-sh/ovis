@@ -5,18 +5,16 @@ import { keepAddPcWaiting } from "../lib/account/addThisPc.ts";
 import { desktopAccount } from "../lib/account/desktop.ts";
 import { shellAccountActions } from "../lib/account/hostedSignIn.ts";
 import type { RegisteredDevice } from "../lib/account/registeredDevices.ts";
-import { blockAccountDevice, readAccountDevices, refreshConnectedPcs, removableInAccount, type AccountDevices } from "../lib/account/removeDevice.ts";
+import { blockAccountDevice, readAccountDevices, refreshConnectedPcs, removableInAccount, signsInAgainFirst, type AccountDevices } from "../lib/account/removeDevice.ts";
 import { AccountServiceError, indexedAccountService, sameSignIn, SignedOutError } from "../lib/account/service.ts";
-import { signInKey } from "../lib/account/signInKey.ts";
 import { indexedAccountStore, type AccountSession } from "../lib/account/store.ts";
 import { ExternalLink } from "../lib/externalLink.ts";
 import { currentLocale, useT } from "../lib/i18n.ts";
-import { thisDeviceLabel } from "../lib/phone.ts";
 import { usePageVisible } from "../lib/visibility.ts";
 import { availableFrom } from "../lib/account/methodSettling.ts";
 import { signInOfAccount } from "./AccountPcs.tsx";
-import { useSignInAgainHere } from "./AccountSection.tsx";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
+import { useSignInAgainToRemove } from "./useSignInAgainToRemove.ts";
 
 type List = "loading" | "failed" | "legacy" | AccountDevices;
 
@@ -38,7 +36,7 @@ export function RegisteredDevices({ account, pcHere, settling, legacy, onSignedO
   const [failed, setFailed] = useState(false);
   const reads = useRef(0);
   const lastRead = useRef(0);
-  const signInHere = useSignInAgainHere();
+  const signInToRemove = useSignInAgainToRemove();
   const shell = shellAccountActions();
   const signedOut = useRef(onSignedOut);
   signedOut.current = onSignedOut;
@@ -109,20 +107,28 @@ export function RegisteredDevices({ account, pcHere, settling, legacy, onSignedO
     }
   };
   const signIn = async (session: AccountSession) => {
-    if (!shell?.freshSignIn && !signInHere) { shell?.signInAgain?.(session.provider, "remove-older-device"); return; }
+    if (signInToRemove === undefined) return;
     const controller = new AbortController();
     attempt.current = controller;
     setSigning(true);
     setFailed(false);
     try {
-      const fresh = shell?.freshSignIn ? await shell.freshSignIn(session, setLink, "remove-older-device") :
-        await signInHere?.(session, { signal: controller.signal, wanted: () => !controller.signal.aborted, blocked: setLink, purpose: "remove-older-device" });
-      if (!fresh || fresh.account !== account) { setFailed(true); return; }
-      await signInKey(indexedAccountStore, indexedAccountService, fresh, thisDeviceLabel());
+      const fresh = await signInToRemove(session, setLink, controller.signal);
+      if (fresh === "left") return;
+      if (fresh === null) { setFailed(true); return; }
       setAgain(null);
       await read();
     } catch { setFailed(true); }
     finally { setSigning(false); setLink(null); }
+  };
+  /** A device registered before this one: this device signs in again first, in place, then removes it with that sign-in. */
+  const removeAfterSignIn = async (row: RegisteredDevice, session: AccountSession) => {
+    const controller = new AbortController();
+    attempt.current = controller;
+    const fresh = await signInToRemove!(session, setLink, controller.signal).finally(() => setLink(null));
+    if (fresh === "left") { setAsked(null); return; }
+    if (fresh === null) throw new Error(t("The sign-in did not finish. Try again."));
+    await remove(row, fresh);
   };
   const canManage = !!shell || desktopAccount() !== null;
   const canRemove = (row: RegisteredDevice) => typeof list === "object" && list.signerNo !== null &&
@@ -143,12 +149,14 @@ export function RegisteredDevices({ account, pcHere, settling, legacy, onSignedO
           {row.current && leaveButton ? leaveButton : canRemove(row) && <button type="button" className="btn account-head-btn" onClick={() => { setAgain(null); setAsked({ row, session: list.session }); }}>{t("Remove")}</button>}
         </li>)}
     </ul>
-    {asked && <ConfirmDialog title={t("Remove {name} from your account?", { name: name(asked.row) })}
-      body={t("This signs the device out. Pairings outside the account stay.")} confirmLabel={t("Remove")}
-      onClose={() => setAsked(null)} onConfirm={() => remove(asked.row, asked.session)} />}
+    {asked && ((first) => <ConfirmDialog title={t("Remove {name} from your account?", { name: name(asked.row) })}
+      body={t("This signs the device out. Pairings outside the account stay.")} confirmLabel={first ? t("Sign in again to remove") : t("Remove")}
+      onClose={() => setAsked(null)} onConfirm={() => first ? removeAfterSignIn(asked.row, asked.session) : remove(asked.row, asked.session)}>
+      {link && <ExternalLink kind="sign-in" href={link}>{t("Open the sign-in page")}</ExternalLink>}
+    </ConfirmDialog>)(typeof list === "object" && signsInAgainFirst(asked.row, list) && signInToRemove !== undefined)}
     {again && <div className="pc-removal-sign-in" role="status">
-      {failed ? t("The sign-in did not finish. Try again.") : signing ? t("Finish signing in in your browser.") : t("To remove an older device, sign in again with two-step verification.")}
-      {!signing && (shell?.freshSignIn || shell?.signInAgain || signInHere) && <button className="btn" type="button" onClick={() => void signIn(again)}>{t("Sign in again")}</button>}
+      {failed ? t("The sign-in did not finish. Try again.") : signing ? t("Finish signing in in your browser.") : t("To remove an older device, sign in again on this device.")}
+      {!signing && signInToRemove !== undefined && <button className="btn" type="button" onClick={() => void signIn(again)}>{t("Sign in again")}</button>}
       {link && <ExternalLink kind="sign-in" href={link}>{t("Open the sign-in page")}</ExternalLink>}
     </div>}
   </section>{typeof list === "object" && otherPairings?.(list.rows.filter(canRemove).map(row => row.key))}</>;

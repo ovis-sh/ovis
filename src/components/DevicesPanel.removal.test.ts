@@ -2,23 +2,31 @@ import { afterEach, beforeEach, expect, it, spyOn } from "bun:test";
 import { act, createElement } from "react";
 
 import type { PairedDevice } from "../../shared/protocol.ts";
-import { indexedAccountService } from "../lib/account/service.ts";
+import { keepShellAccount } from "../lib/account/hostedSignIn.ts";
+import * as RemoveDevice from "../lib/account/removeDevice.ts";
+import type { RegisteredDevice } from "../lib/account/registeredDevices.ts";
+import { AccountService, indexedAccountService } from "../lib/account/service.ts";
+import * as SignInKey from "../lib/account/signInKey.ts";
+import { indexedAccountStore, type AccountSession, type SignInKey as Key } from "../lib/account/store.ts";
 import * as Api from "../lib/api.ts";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { DEVICES_CHANGED_EVENT } from "../lib/useRelay.ts";
 import { DevicesPanel } from "./DevicesPanel.tsx";
+import { RegisteredDevices } from "./RegisteredDevices.tsx";
 
 let page: Page;
 let htmlElement: PropertyDescriptor | undefined;
 const spies: { mockRestore(): void }[] = [];
+let signedInHere: ReturnType<typeof spyOn<typeof indexedAccountService, "session">>;
 
 beforeEach(() => {
   page = openPage();
   htmlElement = Object.getOwnPropertyDescriptor(globalThis, "HTMLElement");
   Object.defineProperty(globalThis, "HTMLElement", { configurable: true, value: page.window.HTMLElement });
   // this browser is signed in to no account: the account's own removal is not on offer, only this PC's
-  spies.push(spyOn(indexedAccountService, "session").mockResolvedValue(undefined));
+  signedInHere = spyOn(indexedAccountService, "session").mockResolvedValue(undefined);
+  spies.push(signedInHere);
 });
 
 afterEach(async () => {
@@ -130,4 +138,63 @@ it.each([
   await act(async () => { [...document.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Revoke all")!.click(); });
   await act(async () => { [...dialog()!.querySelectorAll("button")].at(-1)!.click(); });
   expect(dialog()!.querySelector('[role="alert"]')!.textContent).toBe(shown);
+});
+
+/**
+ * A device of the account added before this one (account device 2, this one 5): the account removes it only after a fresh
+ * sign-in of this device's own, which Sign in again to remove does in place, then with the key that sign-in registers (7).
+ */
+const SIGNED_IN = { account: "acct", provider: "github", service: "https://account.example", sign_in_id: "s", access_token: "a", refresh_token: "r", expires_at: Date.now() + 3_600_000 } satisfies AccountSession;
+const accountRows = (me: { no: number; key: string }): RegisteredDevice[] => [
+  { key: "k-old", no: 2, label: "Ovis Desktop (Windows)", os: "windows", lastUse: null, current: false },
+  { key: me.key, no: me.no, label: "Ovis app (Android)", os: "android", lastUse: null, current: true },
+];
+const keyOf = (sign_in_id: string, no: number, spki: string): Key => ({ account: "acct", sign_in_id, no, key: { public_spki: spki, private_key: {} as CryptoKey } } as Key);
+function signedInAccount() {
+  let me = { session: SIGNED_IN as AccountSession, key: keyOf("s", 5, "k-me") };
+  const signInsAgain: unknown[][] = [];
+  signedInHere.mockImplementation(async () => me.session);
+  spies.push(spyOn(AccountService.prototype, "session").mockImplementation(async () => me.session));
+  spies.push(spyOn(AccountService.prototype, "registeredDevices").mockImplementation(async () => ({ rows: accountRows({ no: me.key.no!, key: me.key.key.public_spki }), olderRemoval: true })));
+  spies.push(spyOn(indexedAccountStore, "get").mockImplementation((async (name: string) => name === "signin_key" ? me.key : name === "session" ? me.session : undefined) as typeof indexedAccountStore.get));
+  // the fresh sign-in's key, registered with the account as its newest device
+  spies.push(spyOn(SignInKey, "signInKey").mockImplementation(async (_store, _service, fresh) => { me = { session: fresh!, key: keyOf(fresh!.sign_in_id!, 7, "k-new") }; return me.key as Key & { no: number }; }));
+  const block = spyOn(RemoveDevice, "blockAccountDevice").mockResolvedValue(undefined);
+  spies.push(block);
+  keepShellAccount({ signOut() {}, signOutEverywhere: async () => null, leave: async () => ({ left: true, message: null }), deleteAccount: async () => null,
+    freshSignIn: async (...args) => { signInsAgain.push(args); return { ...SIGNED_IN, sign_in_id: "fresh" }; } });
+  return { signInsAgain, block };
+}
+
+it("removes a device added before this one from the account after Sign in again to remove, signed in again in place", async () => {
+  const { signInsAgain, block } = signedInAccount();
+  const revoke = spyOn(Api, "revokeDevice").mockResolvedValue(undefined);
+  spies.push(revoke);
+  try {
+    const desktop = device("b", "Ovis Desktop (Windows)", { through_account: true, account_device_key: "k-old", remote_revoke: "older" });
+    await open([{ ...phone, account_device_key: "k-me" }, desktop]);
+    await act(async () => {});
+    await press("Remove Ovis Desktop (Windows)");
+    expect(dialog()!.querySelector("h2")!.textContent).toBe("Remove Ovis Desktop (Windows) from your account and every PC?");
+    expect(buttons()).toEqual(["Cancel", "Sign in again to remove"]);
+    await act(async () => { [...dialog()!.querySelectorAll("button")].at(-1)!.click(); });
+    expect(signInsAgain.map((args) => [(args[0] as AccountSession).sign_in_id, args[2]])).toEqual([["s", "remove-older-device"]]);
+    expect(block.mock.calls.map(([, account, row, key]) => [account, row.key, row.no, key.no])).toEqual([["acct", "k-old", 2, 7]]);
+    expect(revoke.mock.calls).toEqual([[desktop.id]]);
+    expect(dialog()).toBeNull();
+  } finally { keepShellAccount(null); }
+});
+
+it("offers Manage account's My devices the same Sign in again to remove for a device added before this one", async () => {
+  const { signInsAgain, block } = signedInAccount();
+  try {
+    await page.render(createElement(SettingsProvider, null, createElement(RegisteredDevices, { account: "acct", pcHere: false, settling: false, legacy: null })));
+    await act(async () => {});
+    await act(async () => { [...document.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Remove")!.click(); });
+    expect(buttons()).toEqual(["Cancel", "Sign in again to remove"]);
+    await act(async () => { [...dialog()!.querySelectorAll("button")].at(-1)!.click(); });
+    expect(signInsAgain.map((args) => args[2])).toEqual(["remove-older-device"]);
+    expect(block.mock.calls.map(([, account, row, key]) => [account, row.key, key.no])).toEqual([["acct", "k-old", 7]]);
+    expect(dialog()).toBeNull();
+  } finally { keepShellAccount(null); }
 });
