@@ -68,9 +68,10 @@ function NodeGlyph({ kind, size = 14 }: { readonly kind: OrbitNodeKind; readonly
   }
 }
 
-function OrbitStatusGlyph({ state, x, y }: { readonly state: StatusDotState; readonly x: number; readonly y: number }) {
+function OrbitStatusGlyph({ state, label, x, y }: { readonly state: StatusDotState; readonly label: string; readonly x: number; readonly y: number }) {
   return (
     <g className="relay-orbit-status" data-state={state} transform={`translate(${x} ${y})`} aria-hidden="true">
+      <title>{label}</title>
       <circle r={6} className="relay-orbit-status-halo" />
       {state === "checking" ? (
         <path d="M0 -3.5a3.5 3.5 0 1 1 -3.5 3.5" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" />
@@ -367,13 +368,16 @@ const OrbitCanvas = memo(function OrbitCanvas({ model, pending, showAgents, sele
             };
             const isSlow = node.rttMs !== null && node.rttMs > SLOW_MS;
             const subTone = node.route === "relay" ? (isSlow ? " is-slow" : " is-relay") : "";
+            const words = node.kind === "pc" && node.state !== node.subtitle
+              ? [node.label, node.state, node.subtitle]
+              : [node.label, node.subtitle];
             return (
               <g
                 key={node.id}
                 role="button"
                 tabIndex={0}
                 aria-pressed={selected}
-                aria-label={[node.label, node.subtitle].filter(Boolean).join(", ")}
+                aria-label={words.join(", ")}
                 data-orbit-node={node.id}
                 data-sheet-stroke="own"
                 transform={`translate(${at.x} ${at.y})`}
@@ -385,12 +389,12 @@ const OrbitCanvas = memo(function OrbitCanvas({ model, pending, showAgents, sele
                 onPointerUp={(event) => { release(event); }}
                 onPointerCancel={(event) => { release(event, true); }}
               >
-                <title>{[node.label, node.subtitle].filter(Boolean).join("\n")}</title>
+                <title>{words.join("\n")}</title>
                 <circle r={NODE_REACH} className="relay-orbit-node-reach" />
                 <g className="relay-orbit-node-mark">
                   <circle r={nodeRadius} className={`relay-orbit-node-ring ${ringToneClass(node, selected)}`} />
                   <g className="relay-orbit-node-icon"><NodeGlyph kind={node.kind} size={layout.compact ? 13 : 14} /></g>
-                  {node.status !== null && <OrbitStatusGlyph state={node.status} x={statusOffset} y={statusOffset} />}
+                  {node.status !== null && <OrbitStatusGlyph state={node.status} label={node.state} x={statusOffset} y={statusOffset} />}
                 </g>
                 <text y={nodeRadius + 14} textAnchor="middle" className="relay-orbit-label">
                   {truncateTailedLabel(node.label, node.tail, layout.labelChars)}

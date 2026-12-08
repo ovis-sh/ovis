@@ -553,11 +553,16 @@ it("draws each PC in the state its row of the list shows", async () => {
   const inMap = Object.fromEntries(pcs.map((pc) => [pc.id, dialog()?.querySelector(`[data-orbit-node="machine:${pc.id}"] .relay-orbit-status`)?.getAttribute("data-state")]));
   expect(inMap).toEqual(inList);
   expect(inMap).toMatchObject({ refused: "failed", off: "offline" });
-  // the map names each PC's state with the word its list row says, one word per fact (a connected PC is named by its way)
-  for (const pc of pcs.filter((pc) => pc.state !== "connected")) {
-    const listWord = document.querySelector(`li[data-machine="${pc.id}"] .settings-description`)?.textContent;
-    expect(dialog()?.querySelector(`[data-orbit-node="machine:${pc.id}"]`)?.getAttribute("aria-label")).toBe(`${pc.id}, ${listWord}`);
+  // The dot and the accessible name say the list's state. The connected PC keeps its route beside the dot.
+  for (const pc of pcs) {
+    const row = page.one(`li[data-machine="${pc.id}"]`);
+    const listWord = row.querySelector(".settings-description")?.textContent;
+    const way = pc.id === "ok" ? row.querySelector(".devices-kind")?.textContent : null;
+    const drawn = dialog()?.querySelector(`[data-orbit-node="machine:${pc.id}"]`);
+    expect(drawn?.getAttribute("aria-label")).toBe([pc.id, listWord, way].filter(Boolean).join(", "));
+    expect(drawn?.querySelector(".relay-orbit-status > title")?.textContent).toBe(listWord);
   }
+  expect(dialog()?.querySelector('[data-orbit-node="machine:ok"] .relay-orbit-sub')?.textContent).toBe("SSH");
   // a session that merely ended is not a PC found off
   for (const [id, word] of [["refused", "Could not reach this machine"], ["old-bridge", "Update needed"], ["off", "Disconnected"], ["manual", "Disconnected"]]) {
     expect(dialog()?.querySelector(`[data-orbit-node="machine:${id}"]`)?.getAttribute("aria-label")).toBe(`${id}, ${word}`);
