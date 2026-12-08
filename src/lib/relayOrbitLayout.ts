@@ -93,7 +93,9 @@ export interface OrbitAgent {
 export interface OrbitNode {
   readonly id: string;
   readonly kind: OrbitNodeKind;
+  /** its name, with the tail that tells it from a PC of the same name (`tail`) */
   readonly label: string;
+  readonly tail?: string;
   readonly route: OrbitRouteKind;
   readonly rttMs: number | null;
   /** Null when live presence cannot be verified (cookie browser, Watch/Portal caller, or recently seen without an active session). */
@@ -114,6 +116,7 @@ export interface OrbitNode {
 
 export interface OrbitCenter {
   readonly label: string;
+  readonly tail?: string;
   readonly relayPhase: RelayStatus["phase"] | null;
   readonly relayLabel: string | null;
   readonly connectedCount: number;
@@ -246,11 +249,16 @@ export function buildOrbitModel({
 }): OrbitModel {
   const local = machines.find((machine) => machine.kind === "local");
   const remotes = machines.filter(isOrbitPc);
-  // two PCs of one name told apart by the start of their relay IDs, over the PCs the sidebar lists, as it tells them
+  // two PCs of one name told apart by the start of their relay IDs, over the PCs the map draws (the roster and its
+  // link rows), as the sidebar and My PCs tell them
   const tails = nameTails([
     ...machines.map((machine) => ({ key: `machine:${machine.id}`, name: machine.name, serverId: machine.relay?.server_id ?? machine.server_id })),
     ...links.map((link) => ({ key: `link:${link.server_id}`, name: link.name ?? "", serverId: link.server_id })),
   ]);
+  const tailOf = (key: string): { readonly tail?: string } => {
+    const tail = tails.get(key);
+    return tail === undefined ? {} : { tail };
+  };
   const nodes: OrbitNode[] = [];
 
   for (const device of devices) {
@@ -316,6 +324,7 @@ export function buildOrbitModel({
       id: `machine:${machine.id}`,
       kind: "pc",
       label: tailedName(machine.name, tails.get(`machine:${machine.id}`)),
+      ...tailOf(`machine:${machine.id}`),
       route,
       rttMs: null,
       status,
@@ -340,6 +349,7 @@ export function buildOrbitModel({
       id: `link:${server_id}`,
       kind: "pc",
       label: name === null ? t("Unnamed PC") : tailedName(name, tails.get(`link:${server_id}`)),
+      ...(name === null ? {} : tailOf(`link:${server_id}`)),
       route: connected ? row.answer?.route ?? "relay" : offline ? "offline" : "unknown",
       // a time only for a PC that is on: a check that answered says nothing of one that would not open
       rttMs: connected ? row.answer?.rttMs ?? null : null,
@@ -361,6 +371,7 @@ export function buildOrbitModel({
   return {
     center: {
       label: local ? tailedName(local.name, tails.get(`machine:${local.id}`)) : t("This PC"),
+      ...(local ? tailOf(`machine:${local.id}`) : {}),
       relayPhase: relayStatus?.phase ?? null,
       relayLabel: relayStatus && relayStatus.phase !== "off" ? routeWords("relay", relayStatus.relay, t) : null,
       connectedCount: counts.connected,
@@ -442,4 +453,11 @@ export function layoutOrbit(
 
 export function truncateOrbitLabel(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+/** A label as drawn in `max` characters: a long name is shortened before its tail, which always stays whole. */
+export function truncateTailedLabel(label: string, tail: string | undefined, max: number): string {
+  if (tail === undefined) return truncateOrbitLabel(label, max);
+  const name = label.slice(0, label.length - ` · ${tail}`.length);
+  return tailedName(truncateOrbitLabel(name, Math.max(2, max - tail.length - 3)), tail);
 }
