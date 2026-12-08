@@ -165,22 +165,25 @@ function leftRelay(transport: RelayTransport): boolean {
 
 /**
  * The phone apps' direct plugin as iOS runs it (OvisDirectPlugin MAX_SOCKETS): two sockets at most, more are refused,
- * and a socket asked to close keeps its place, and its close, for 5 s. Until `comeBack()` every carrier refuses at once;
- * after it, the PC's LAN addresses are silent and its Tailscale one (`TAILNET`) answers. A socket a probe opens on the
- * relay is in `probing` until the probe asks to close it.
+ * and a socket asked to close keeps its place, and its close, for 5 s. Every carrier refuses at once, taking no place,
+ * until `lanHolds()`: then the PC's LAN addresses still refuse, but each socket takes a place; after `tailscaleAnswers()`
+ * its Tailscale carrier (`TAILNET`) answers. A socket a probe opens on the relay is in `probing` until the probe asks to
+ * close it.
  */
-function iosPlugin(pc: Awaited<ReturnType<typeof pcFixture>>, clock: TestClock, silentPort: number, route: () => RelayTransport["route"] | undefined) {
+function iosPlugin(pc: Awaited<ReturnType<typeof pcFixture>>, clock: TestClock, route: () => RelayTransport["route"] | undefined) {
   const probing = new Set<Promise<void>>();
   let places = 0;
-  let back = false;
+  let lanHolds = false;
+  let tailscale = false;
   const socket = (url: string): RelaySocket => {
-    if (!back || places >= DIRECT_SOCKETS) {
+    const tailnet = url.startsWith(`${TAILNET}/`);
+    if (places >= DIRECT_SOCKETS || !(tailnet ? tailscale : lanHolds)) {
       const refused = new WebSocket("ws://127.0.0.1:1/v1/ws?v=1");
       awaited(probing, closeOf(refused));
       return refused;
     }
     const port = pc.service.status().direct!.carriers.find((carrier) => carrier.startsWith(`ws://${LAN}:`))!.split(":").at(-1);
-    const inner = new WebSocket(`ws://127.0.0.1:${url.startsWith(`${TAILNET}/`) ? port : silentPort}/v1/ws?v=1`);
+    const inner = new WebSocket(tailnet ? `ws://127.0.0.1:${port}/v1/ws?v=1` : "ws://127.0.0.1:1/v1/ws?v=1");
     places++;
     // a probe is done with its socket once it asks to close it; the plugin lets it go 5 s later
     const asked = deferred<void>();
@@ -209,7 +212,7 @@ function iosPlugin(pc: Awaited<ReturnType<typeof pcFixture>>, clock: TestClock, 
       get onerror() { return inner.onerror; }, set onerror(value) { inner.onerror = value; },
     };
   };
-  return { socket, probing, comeBack: () => { back = true; } };
+  return { socket, probing, lanHolds: () => { lanHolds = true; }, tailscaleAnswers: () => { tailscale = true; } };
 }
 
 async function transportFor(pc: Awaited<ReturnType<typeof pcFixture>>, store: MemoryStore, offer: RelayOffer, extra: Partial<Parameters<typeof openRelayTransport>[1]> = {}): Promise<RelayTransport> {
@@ -832,21 +835,24 @@ describe("a handover that ends the direct carrier", () => {
     await routeBecomes(transport, "direct");
   });
 
-  it("moves to a Tailscale carrier that answers again while silent LAN addresses still hold the plugin's sockets", async () => {
-    // the PC names its LAN addresses before its Tailscale one; on iOS a closed socket keeps its place for up to 5 s
-    const pc = await pcFixture(["ws://10.0.0.8:7319"], undefined, [TAILNET]);
-    const silent = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (request, server) => server.upgrade(request) ? undefined : new Response(null, { status: 426 }), websocket: { message() {} } });
-    cleanup.push(() => silent.stop(true));
+  it("moves to a Tailscale carrier that answers just after its probe failed within 10 s, while LAN addresses keep the plugin's sockets", async () => {
+    // the PC names three LAN addresses before its Tailscale one; on iOS a closed socket keeps its place for up to 5 s, so
+    // trying all three takes the LAN lane 10 s, and the Tailscale lane must not wait for it
+    const pc = await pcFixture(["ws://10.0.0.8:7319", "ws://10.0.0.9:7319"], undefined, [TAILNET]);
     const clock = new TestClock();
     let transport: RelayTransport | undefined;
-    const plugin = iosPlugin(pc, clock, silent.port!, () => transport?.route);
+    const plugin = iosPlugin(pc, clock, () => transport?.route);
     transport = await transportFor(pc, new MemoryStore(), pc.offer, { directSocket: plugin.socket, directTailnet: () => true, clock });
     expect(transport.route).toBe("relay");
     await drained(plugin.probing);
-    plugin.comeBack();
+    // from now each LAN socket takes a place; the 2 s probes find every carrier refusing
+    plugin.lanHolds();
+    await secondsPass(clock, 2, plugin.probing);
+    // the Tailscale carrier answers right after its probe failed
+    plugin.tailscaleAnswers();
     const moved = pc.opened();
     await secondsPass(clock, 20, plugin.probing, () => leftRelay(transport!));
-    expect(clock.now()).toBeLessThanOrEqual(10_000);
+    expect(clock.now() - 2_000).toBeLessThanOrEqual(10_000);
     expect((await bounded(moved)).direct).toBe(TAILNET);
     await routeBecomes(transport, "direct");
   });
