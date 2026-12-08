@@ -1802,24 +1802,8 @@ describe("WebSocket submit", () => {
     let now = 1_800_000_000_000;
     const clock = spyOn(Date, "now").mockImplementation(() => now);
     const hurried = createServer({ port: 0, stateDir: join(root, "push-hurried"), submitDeadlineMs: 500, submitDelayMs: 3000 });
-    const ws = new WebSocket(`ws://localhost:${hurried.port}/ws`);
-    const seen: any[] = [];
-    const waiting: (() => void)[] = [];
-    ws.addEventListener("message", (event) => {
-      seen.push(JSON.parse(String((event as MessageEvent).data)));
-      for (const look of waiting.splice(0)) look();
-    });
-    const message = (what: string, match: (message: any) => boolean): Promise<any> => new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error(`no ${what} within 10s: ${JSON.stringify(seen)}`)), 10_000);
-      const look = (): void => {
-        const found = seen.find(match);
-        if (found) { clearTimeout(timer); resolve(found); } else waiting.push(look);
-      };
-      look();
-    });
+    const socket = await Socket.connect(hurried.port);
     try {
-      await new Promise<void>((resolve) => ws.addEventListener("open", () => resolve()));
-      await message("snapshot", (frame) => frame.type === "snapshot");
       const from = chunks(shell).length;
       const typing = new Promise<void>((resolve, reject) => {
         const timer = setTimeout(() => { watcher.close(); reject(new Error(`the first message was not typed within 10s: ${JSON.stringify(typed(shell, from))}`)); }, 10_000);
@@ -1827,17 +1811,19 @@ describe("WebSocket submit", () => {
           if (typed(shell, from).includes("first")) { clearTimeout(timer); watcher.close(); resolve(); }
         });
       });
-      ws.send(JSON.stringify({ type: "submit", id: 1, pane_id: shell.pane, text: "first", payload: "first" }));
-      ws.send(JSON.stringify({ type: "submit", id: 2, pane_id: shell.pane, text: "late", payload: "late" }));
+      socket.send({ type: "submit", id: 1, pane_id: shell.pane, text: "first", payload: "first" });
+      socket.send({ type: "submit", id: 2, pane_id: shell.pane, text: "late", payload: "late" });
       await typing;
       now += 500 + 1;
-      expect(await message("result 1", (frame) => frame.type === "submit-result" && frame.id === 1)).toMatchObject({ ok: true });
-      expect(await message("result 2", (frame) => frame.type === "submit-result" && frame.id === 2)).toMatchObject({ ok: false, code: "submit_timeout" });
-      // the second was refused at its turn, after the first's Enter, before anything of it was typed
+      expect(await socket.result(1)).toMatchObject({ ok: true });
+      expect(await socket.result(2)).toMatchObject({ ok: false, code: "submit_timeout" });
+      // the second was refused at its turn, before anything of it was typed; the recorder logs the
+      // first's Enter on its own time, so the check waits for it
+      await received(shell, from, 1);
       expect(typed(shell, from)).toBe("first\r");
     } finally {
       clock.mockRestore();
-      ws.close();
+      socket.close();
       hurried.stop();
     }
   }, 30_000);
