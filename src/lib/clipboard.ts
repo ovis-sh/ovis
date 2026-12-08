@@ -201,14 +201,17 @@ export async function readClipboardText(): Promise<string> {
 /**
  * What a refused clipboard read says. A page the browser has blocked from the clipboard (Chrome's site
  * setting, which the prompt's Block sets) is never asked again, so the note names where to allow it;
- * any other refusal (the prompt dismissed) leaves the keyboard's own paste.
+ * any other refusal (the prompt dismissed, the app's own reader failing) leaves the keyboard's own paste.
  */
 export async function clipboardReadRefusal(t: Translate): Promise<string> {
   let state: PermissionState | null = null;
-  try {
-    state = (await navigator.permissions.query({ name: "clipboard-read" as PermissionName })).state;
-  } catch {
-    // Firefox and Safari know no clipboard-read permission: the plain note is all there is to say
+  // the apps read through their own plugin: an app has no site settings to name
+  if (!hasNativeClipboardReadText()) {
+    try {
+      state = (await navigator.permissions.query({ name: "clipboard-read" as PermissionName })).state;
+    } catch {
+      // Firefox and Safari know no clipboard-read permission: the plain note is all there is to say
+    }
   }
   return state === "denied"
     ? t("The browser blocks the clipboard here: allow it in this site's settings")

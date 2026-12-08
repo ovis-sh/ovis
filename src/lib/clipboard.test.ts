@@ -233,4 +233,11 @@ describe("clipboardReadRefusal", () => {
     permissions(async () => { throw new TypeError("clipboard-read is not a valid permission name"); });
     expect(await clipboardReadRefusal(t)).toBe("The clipboard was not read: use the keyboard's own paste");
   });
+  it("never names site settings in the apps, whose own reader failed", async () => {
+    installNativeClipboard("android", async () => ({}));
+    let asked = 0;
+    permissions(async () => { asked += 1; return { state: "denied" }; });
+    expect(await clipboardReadRefusal(t)).toBe("The clipboard was not read: use the keyboard's own paste");
+    expect(asked).toBe(0);
+  });
 });
