@@ -1099,7 +1099,8 @@ Component-level implementation details live in `src/components/` and Git history
   when a good roster turns so. The desktop app's tunnels follow the same rule, with one 10 second wait. While its tries
   go on, its tree keeps saying **Could not reach this machine** with **Check again**, which opens it anew at once; a folded
   tree, whose session rests, says what the page's check found of its PC (On, Off), and before any check the word its link
-  row says then (**Checking…**, **Unknown**): a session closed on purpose is never a failure word, after a reload too.
+  row says then (**Checking…**, **Unknown**), with no Check again while the page's own check is coming: a session closed
+  on purpose never speaks for its PC, after a reload too.
 - An account PC this device may not open by the account key (pcOpenability: no account key on this sign-in, a read of
   the account that failed, one not yet approved for this device, one that never checked in with the account, a PC new
   in the account) says why in the same muted line, ahead of any session failure, with no green dot and no Check again
