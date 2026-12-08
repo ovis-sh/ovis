@@ -903,7 +903,26 @@ function waitStatus(pane: HerdrPane, agent: string): HerdrPane["agent_status"] {
   return titleStatus(agent, pane.terminal_title) === "blocked" ? "blocked" : pane.agent_status;
 }
 
+/**
+ * How long an Antigravity question's key hint may end the screen, its question not read whole, before the generic card
+ * answers it (agyCardPending `ask`): a frame drawn in part is whole a read or two later (the prompt monitor reads every
+ * 500 ms), a question taller than the pane, its header scrolled off, never is.
+ */
+const AGY_DRAW_MS = 1_500;
+/** when each pane's unread Antigravity question was first seen */
+const agyAskSeen = new Map<string, number>();
+
+function agyAwaitsDraw(paneId: string, screen: string): boolean {
+  const pending = agyCardPending(screen);
+  if (pending !== "ask") agyAskSeen.delete(paneId);
+  if (pending !== "ask") return pending === "box";
+  const since = agyAskSeen.get(paneId) ?? Date.now();
+  agyAskSeen.set(paneId, since);
+  return Date.now() - since < AGY_DRAW_MS;
+}
+
 async function fallbackCard(paneId: string, agent: string, status: string | undefined, known: { prompt: InteractivePrompt | null; screen?: string; suppressFallback?: true }): Promise<{ prompt: InteractivePrompt | null; screen: string } | null> {
+  if (known.prompt !== null || status !== "blocked") agyAskSeen.delete(paneId);
   // A custom form just answered can close before Herdr stops reporting blocked. Its hint may
   // outlive the widget, but that is no input to offer as fallback keys. Known next steps still
   // show immediately; only an unrecognized screen waits for this bounded settling window.
@@ -922,8 +941,8 @@ async function fallbackCard(paneId: string, agent: string, status: string | unde
   if ((agent === "codex" && codexQuestionsCollapsed(screen)) || registry.waits(agent, screen)
     || (agent === "omp" && ompFormOnScreen(screen))
     || (agent === "claude" && claudeInputBoxEndsScreen(screen))
-    // nor an Antigravity question before its dialog is drawn whole: its own card follows a read later (agyCardPending)
-    || (agent === "agy" && agyCardPending(screen))) return { prompt: null, screen };
+    // nor an Antigravity question before its dialog is drawn whole: its own card follows a read later (agyAwaitsDraw)
+    || (agent === "agy" && agyAwaitsDraw(paneId, screen))) return { prompt: null, screen };
   // nor the keys of a dialog Antigravity or Devin left above the shell they exited to
   if ((agent === "agy" || agent === "devin") && (await idleShellHoldsInput(paneId))) return { prompt: null, screen };
   const fallback = parseFallbackPrompt(agent, screen);
