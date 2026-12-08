@@ -603,7 +603,7 @@ export async function relayMediaQa(tree: RelayServerTree): Promise<void> {
           return copied();
         });
         // the click goes to the button itself: a forced click is aimed at where the button was, and the
-        // viewer still settling under a frozen clock can move it from there, so the copy never ran
+        // viewer still settling can move it from there, so the copy never ran
         const [href] = await bounded(Promise.all([copied, copy.dispatchEvent("click")]), "copied-link clipboard event");
         assert.equal(href, origin + readerHref("local", join(first.dir, "page.html"), `/s/${first.id}/`, "relay"));
         await closePage(page);
