@@ -6,6 +6,7 @@ import { indexedAccountService } from "../lib/account/service.ts";
 import * as Api from "../lib/api.ts";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 import { SettingsProvider } from "../lib/settings.ts";
+import { DEVICES_CHANGED_EVENT } from "../lib/useRelay.ts";
 import { DevicesPanel } from "./DevicesPanel.tsx";
 
 let page: Page;
@@ -33,9 +34,15 @@ const device = (id: string, label: string, over: Partial<PairedDevice> = {}): Pa
 const phone = device("a", "Ovis app (Android)", { current: true, through_account: true, remote_revoke: "allowed" });
 
 const open = async (devices: PairedDevice[]) => {
-  spies.push(spyOn(Api, "fetchDevices").mockResolvedValue(devices));
+  const read = spyOn(Api, "fetchDevices").mockResolvedValue(devices);
+  spies.push(read);
   await page.render(createElement(SettingsProvider, null, createElement(DevicesPanel, { auth: null })));
   await act(async () => {});
+  /** the PC lists its devices again, as it does when they change */
+  return async (again: PairedDevice[]) => {
+    read.mockResolvedValue(again);
+    await act(async () => { window.dispatchEvent(new page.window.Event(DEVICES_CHANGED_EVENT) as unknown as Event); });
+  };
 };
 const press = (label: string) => act(async () => { page.one<HTMLButtonElement>(`button[aria-label="${label}"]`).click(); });
 const dialog = () => document.querySelector<HTMLElement>('[role="alertdialog"]');
@@ -76,4 +83,37 @@ it("removes a device the PC lets this one remove, and tells a refusal it has no 
   await confirm();
   expect(revoke.mock.calls).toEqual([[newer.id], [newer.id]]);
   expect(dialog()).toBeNull();
+});
+
+it("follows the PC's verdict as the list reads it now, under a dialog already open", async () => {
+  const revoke = spyOn(Api, "revokeDevice").mockResolvedValue(undefined);
+  spies.push(revoke);
+  const desktop = device("d", "Ovis Desktop (macOS)", { through_account: true, remote_revoke: "allowed" });
+  const listAgain = await open([phone, desktop]);
+  await press("Remove Ovis Desktop (macOS)");
+  expect(buttons()).toEqual(["Cancel", "Remove from this PC"]);
+
+  await listAgain([phone, { ...desktop, remote_revoke: "older" }]);
+  expect(buttons()).toEqual(["Close"]);
+  expect(revoke).not.toHaveBeenCalled();
+});
+
+it("offers Remove older sign-ins only when the PC lets this device remove each of them", async () => {
+  const older = (verdict: "older" | "allowed") => device("b", "Ovis Desktop (Windows)", { through_account: true, remote_revoke: verdict });
+  const newest = device("c", "Ovis Desktop (Windows)", { through_account: true, created_at: "2026-11-20T00:00:00.000Z", remote_revoke: "allowed" });
+  const offered = () => [...document.querySelectorAll("button")].some((button) => button.textContent === "Remove older sign-ins");
+  const listAgain = await open([phone, older("older"), newest]);
+  expect(document.querySelector("[data-older-of]")!.textContent).toContain("1 older sign-in of this device");
+  expect(offered()).toBe(false);
+
+  await listAgain([phone, older("allowed"), newest]);
+  expect(offered()).toBe(true);
+});
+
+it("tells a Revoke all the PC refused in words it has no line for as the app's own", async () => {
+  spies.push(spyOn(Api, "revokeAllDevices").mockRejectedValue(new Api.ApiError("/api/devices/revoke-all", 401, "token required", "unauthorized")));
+  await open([phone, device("e", "Chrome (Linux)")]);
+  await act(async () => { [...document.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Revoke all")!.click(); });
+  await act(async () => { [...dialog()!.querySelectorAll("button")].at(-1)!.click(); });
+  expect(dialog()!.querySelector('[role="alert"]')!.textContent).toBe("Nothing was revoked. Try again.");
 });

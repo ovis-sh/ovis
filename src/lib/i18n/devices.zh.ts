@@ -339,4 +339,7 @@ export const DEVICES_ZH: Record<string, string> = {
   "{name} can't be removed from this device": "无法从此设备移除 {name}",
   "This device can only watch. Remove it on that PC, or from a device that can drive.": "此设备只能查看。请在那台电脑上移除，或在可以操作的设备上移除。",
   "Remove it on that PC itself.": "请在那台电脑本机上移除。",
+  "{name} was revoked, but the Tailscale devices could not be kept out. Try again.": "已撤销 {name}，但没能挡住这些 Tailscale 设备。请重试。",
+  "The Tailscale devices could not be kept out. Try again.": "没能挡住这些 Tailscale 设备。请重试。",
+  "Nothing was revoked. Try again.": "未撤销任何设备。请重试。",
 };

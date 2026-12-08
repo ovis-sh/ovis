@@ -339,4 +339,7 @@ export const DEVICES_KO: Record<string, string> = {
   "{name} can't be removed from this device": "{name} 기기는 이 기기에서 뺄 수 없어요",
   "This device can only watch. Remove it on that PC, or from a device that can drive.": "이 기기는 보기만 할 수 있어요. 그 PC에서 빼거나, 조작할 수 있는 기기에서 빼세요.",
   "Remove it on that PC itself.": "그 PC에서 직접 빼세요.",
+  "{name} was revoked, but the Tailscale devices could not be kept out. Try again.": "{name} 기기는 폐기했지만 Tailscale 기기를 막지 못했어요. 다시 시도하세요.",
+  "The Tailscale devices could not be kept out. Try again.": "Tailscale 기기를 막지 못했어요. 다시 시도하세요.",
+  "Nothing was revoked. Try again.": "아무것도 폐기되지 않았습니다. 다시 시도하세요.",
 };
