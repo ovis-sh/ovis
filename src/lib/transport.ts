@@ -40,7 +40,7 @@ export interface Transport {
   onRouteChange?(listener: () => void): () => void;
   /** Checks whether an open relay carrier still answers when a stream timed out without a close, tearing it down to reconnect if half-open. */
   probeCarrier?(): void;
-  /** Reopen the page's own carrier now, without waiting for its automatic retry. */
+  /** Reopen the page's own lost carrier now, without waiting for its automatic retry. */
   reconnectNow?(): void;
 }
 

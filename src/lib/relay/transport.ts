@@ -286,6 +286,10 @@ export class RelayTransport implements Transport {
   private cancelCarrierProbe: (() => void) | undefined;
   private readonly stopResources: () => void;
   readonly reconnectNow = (): void => {
+    // The click may arrive after an automatic reconnect has already put the carrier back up.
+    if (!this.channel?.carrierOpen) this.sleptWake();
+  };
+  private readonly sleptWake = (): void => {
     if (this.stopped) return;
     // a sleep may end on a different network and with half-open sockets still reporting OPEN
     this.relayWinners.delete(this.offer.server_id);
@@ -392,7 +396,7 @@ export class RelayTransport implements Transport {
     const wakeClock = this.options.wakeClock
       ?? (this.options.clock === undefined || this.options.now !== undefined ? (this.options.clock ?? clock) : undefined);
     if (!wakeClock) return;
-    this.wakeDetector = startWakeDetector({ clock: wakeClock, wallNow: this.options.now ?? Date.now, onWake: this.reconnectNow,
+    this.wakeDetector = startWakeDetector({ clock: wakeClock, wallNow: this.options.now ?? Date.now, onWake: this.sleptWake,
       // a hidden page keeps its live channel; showing it again checks the carrier (wake)
       timersThrottled: () => typeof document !== "undefined" && document.visibilityState === "hidden" });
   }
@@ -434,7 +438,7 @@ export class RelayTransport implements Transport {
       ...(first ? {} : { pcAnswerMs: RECONNECT_PC_ANSWER_MS }),
       onAssigned: (pcOnline) => {
         if (generation !== this.generation || this.channel) return;
-        if (pcOnline === false) this.unreachedNow("pc");
+        if (pcOnline !== true) this.unreachedNow("pc");
         if (!attempt.hidden) this.options.onAssigned?.(pcOnline);
       },
       onClose: (error) => {

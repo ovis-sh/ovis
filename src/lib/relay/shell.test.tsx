@@ -5,21 +5,24 @@ import { afterEach, beforeEach, describe, expect, it, jest, setSystemTime } from
 import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { exportPublicKey, generateKeyPair } from "../../../shared/relay-e2ee.ts";
+import { exportPublicKey, generateKeyPair, openDaemonSecureChannel, type Transport as NoiseTransport } from "../../../shared/relay-e2ee.ts";
+import { RelaySession } from "../../../server/relay/session.ts";
+import { bounded, relayDevice, relayFixture } from "../../../server/relay/test-helpers.ts";
+import { unitHerdrOnly } from "../../../scripts/test-herdr.ts";
 import { encodeOffer } from "../../../shared/relay-offer.ts";
 import { deriveServerId } from "../../../shared/relay-server-proof.ts";
 import { RelayShell, type RelayShellProps } from "../../components/RelayShell.tsx";
 import { shellAccountActions } from "../account/hostedSignIn.ts";
 import { beginSignIn } from "../account/signin.ts";
 import { memoryAccountStore, newKey, type AccountStore } from "../account/store.ts";
-import { nativeTransport, setTransport } from "../transport.ts";
+import { getTransport, nativeTransport, setTransport } from "../transport.ts";
 import type { RelayDevice, ShellDeviceStore } from "./device.ts";
 import { ACCOUNT_READ_WAIT_MS, ACCOUNT_STEPS_WAIT_MS, DIRECTORY_HINT_WAIT_MS, mountRelayShell, type RelayShellMount } from "./shell.tsx";
 import { pcHeld, setPcNewness } from "./newPcHere.ts";
 import { openRelayTransport, RelayTransport, type RelayTransportOptions } from "./transport.ts";
 import { RelayAdmissionTimeoutError, RelayPcOfflineError } from "./channel.ts";
 import type { offerFromCode } from "./pairCode.ts";
-import { MuxProtocolError, RELAY_PROTOCOL } from "../../../shared/relay-mux.ts";
+import { decodeFrame, FrameType, MuxProtocolError, RELAY_PROTOCOL } from "../../../shared/relay-mux.ts";
 import { GLOBAL_RELAY } from "../../../shared/relay-regions.ts";
 import { RelayStub } from "./relayRace.fixture.ts";
 import { pcRow } from "./pcRow.ts";
@@ -2830,6 +2833,82 @@ describe("the hosted shell's front page", () => {
     } finally {
       last().onBack?.();
       await opening;
+    }
+  });
+
+  it("admits a PC that comes back on the same socket while Off is shown, without replaying input", async () => {
+    const restoreHerdr = unitHerdrOnly();
+    const pc = relayFixture();
+    const keys = generateKeyPair();
+    const serverId = deriveServerId(keys.publicKey);
+    const { keys: device, id, publicKey } = await relayDevice(pc);
+    const saved: RelayDevice = {
+      server_id: serverId, server_public_key: exportPublicKey(keys.publicKey), name: "Desk", relay: "wss://relay.example",
+      device_id: id, private_key: device.privateKey, public_spki: publicKey, label: "Phone",
+    };
+    const socket = new class extends RelayStub {
+      forward?: (data: string | ArrayBuffer) => void;
+      override send(data: string | ArrayBuffer): void { super.send(data); this.forward?.(data); }
+    }(saved.relay, [], false);
+    let opens = 0, apps = 0;
+    let transport: RelayTransport | undefined;
+    let daemon: NoiseTransport | undefined;
+    const opening = mountRelayShell(mountFor({
+      entryUrl: `https://app.ovis.sh/s/${serverId}/`, store: deviceStore([saved]), shellVersion: "0.5.15",
+      navigate() {},
+      pendingPush: { get: async () => undefined, clear: async () => {} },
+      renderApp: () => { apps++; return { render() {}, unmount() {} }; },
+      open: async (offer, options) => {
+        transport = new RelayTransport(offer, { ...options, socket: () => {
+          opens++;
+          queueMicrotask(() => socket.deliver(JSON.stringify({ type: "assigned", connection_id: "ab".repeat(16), pc_online: false })));
+          return socket;
+        } });
+        await transport.connect();
+        return transport;
+      },
+    }));
+    try {
+      await until(() => socket.sent.length > 0, "the first Noise frame waiting at the relay");
+      expect(last().state).toMatchObject({ kind: "failed", failure: "pc-offline" });
+      expect(apps).toBe(0);
+      const input = transport!.openSocket("/ws");
+      const discarded = new Promise<void>((resolve) => input.addEventListener("close", () => resolve(), { once: true }));
+      expect(() => input.send(JSON.stringify({ type: "input", pane_id: "old-pane", text: "do not replay" }))).toThrow();
+      await bounded(discarded);
+
+      const peer: NoiseTransport = daemon = { onmessage: null, onerror: null, onclose: null,
+        send: (data) => socket.deliver(data), close: (code) => socket.close(code) };
+      let session: RelaySession | undefined;
+      const frames: number[] = [];
+      // The handshake can deliver HELLO before the promise to construct the PC session settles.
+      const early: ArrayBuffer[] = [];
+      const secure = openDaemonSecureChannel(peer, { daemonKeyPair: keys, events: { onmessage: (data) => {
+        if (typeof data === "string") throw new Error("Expected binary mux frame");
+        frames.push(decodeFrame(new Uint8Array(data)).type);
+        if (session) session.receive(data); else early.push(data);
+      } } }).then((channel) => {
+        session = new RelaySession({
+          channel, services: pc.app.context.services, port: pc.app.port, serverId, serverVersion: "0.5.15",
+          minSupportedClient: "0.5.15", routingOverhead: 0, maxWireMessageBytes: 65536,
+          dispatch: async () => new Response(null, { status: 204 }),
+        });
+        for (const frame of early.splice(0)) session.receive(frame);
+      });
+      socket.forward = (data) => peer.onmessage?.({ data, isBinary: typeof data !== "string" });
+      for (const frame of [...socket.sent]) socket.forward(frame);
+      await bounded(secure);
+      await bounded(opening);
+      expect({ apps, opens, route: getTransport().route, closed: socket.closed }).toEqual({ apps: 1, opens: 1, route: "relay", closed: null });
+      expect(frames).toContain(FrameType.AUTH);
+      expect(frames).not.toContain(FrameType.WS_DATA);
+    } finally {
+      if (rendered.length > 0) last().onBack?.();
+      transport?.close();
+      daemon?.onclose?.(1000, "");
+      await opening;
+      pc.close();
+      restoreHerdr();
     }
   });
 

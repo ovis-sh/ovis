@@ -43,7 +43,7 @@ const noSubscription = () => () => {};
 export function PagePcs({ desktop, shown, watching = false, carrierLost = false, children }: { desktop?: DesktopKeyPcs | undefined; shown: boolean; watching?: boolean; carrierLost?: boolean; children: ReactNode }) {
   const [ownPc] = useState(() => shellMode() === "relay" ? serverIdOfPath(window.location.pathname) : null);
   const relayPage = ownPc !== null;
-  const reopenOwn = relayPage && getTransport().reconnectNow !== undefined;
+  const reopenOwn = relayPage && carrierLost && getTransport().reconnectNow !== undefined;
   const unreached = useUnreached();
   const [others] = useState(() => relayPage ? currentOtherPcs() : null);
   const account = useAccountOtherPcs(others, shown);
@@ -55,7 +55,7 @@ export function PagePcs({ desktop, shown, watching = false, carrierLost = false,
   if (ownPc !== null && carrierLost) failures.set(ownPc, unreached === "pc" ? "pc-offline" : "relay-unreachable");
   const reasons = new Map(account.flatMap(pc => pc.reason === undefined ? [] : [[pc.server_id, pc.reason] as const]));
   const recheck = (id: string) => {
-    if (id === ownPc) { getTransport().reconnectNow?.(); return; }
+    if (id === ownPc) { if (reopenOwn) getTransport().reconnectNow?.(); return; }
     if (!hostedFailures.has(id) && desktop && (desktop.failures.has(id) || desktop.pcs.some(pc => pc.server_id === id))) { desktop.recheck(id); return; }
     others?.retry(id);
     hosted.recheck(id);
@@ -168,8 +168,9 @@ export function usePagePcRow() {
     const own = id === page.ownPc;
     const reason = own ? undefined : page.reasons.get(id);
     const reopen = own ? page.reopenOwn : page.others?.rows().some((row) => otherPcServer(row.id) === id) === true;
-    const row = pcRow({ ...facts, probe: page.status.get(id) ?? facts.probe, ...(failure === undefined ? {} : { openReason: reason, failure }), canRecheck: !page.watching && (!own || reopen) && (facts.canRecheck ?? true), reopen });
-    return reason === undefined && row.actions.recheck ? { ...row, retryOpen: () => page.recheck(id) } : row;
+    const canRecheck = !page.watching && (facts.canRecheck ?? (!own || reopen));
+    const row = pcRow({ ...facts, probe: page.status.get(id) ?? facts.probe, ...(failure === undefined ? {} : { openReason: reason, failure }), canRecheck, reopen });
+    return reason === undefined && row.actions.recheck && (!own || reopen) ? { ...row, retryOpen: () => page.recheck(id) } : row;
   };
 }
 

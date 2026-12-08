@@ -529,9 +529,9 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
   const machineRow = useMachineRow();
   const page = usePagePcs();
   // a PC this page's server keeps trying on its own (`away`) is asked to try now; a relay PC the relay found off too
-  const canAskServer = !props.watching && !otherPc && !(machine.id === "local" && page.relayPage) && session.away !== null;
+  const canAskServer = !props.watching && !otherPc && !(machine.id === "local" && page.reopenOwn) && session.away !== null;
   const row = machineRow(machine, props.watching || canAskServer ? { canRecheck: canAskServer } : {});
-  const lostWords = lost === null || row.retryOpen !== undefined ? null : carrierLostWords(found, lost.at, t);
+  const lostWords = lost === null || row.retryOpen !== undefined || (canAskServer && row.actions.recheck) ? null : carrierLostWords(found, lost.at, t);
   useEffect(() => { if (lostWords === null) closeLostMenu(); }, [lostWords === null, closeLostMenu]);
   const words = pcWordText(row.word, t);
   const stateWord = useAnnouncedText(noticed ? null : words);

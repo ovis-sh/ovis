@@ -454,6 +454,23 @@ it("reports the last relay's absent PC without closing the channel before the PC
   channel.close();
 });
 
+it("reports 1013 after an absent assignment as PC offline, unless the relay refused a full room", async () => {
+  const offer = { v: 1 as const, server_id: "12".repeat(16), server_public_key: exportPublicKey(generateKeyPair().publicKey), relay: "wss://relay.example", code: "ABCD-EFGH" };
+  const closeWhileWaiting = async (reason: string) => {
+    const socket = new SilentSocket();
+    const created = Promise.withResolvers<void>();
+    const opening = settled(openRelayChannel(offer, { store: new MemoryDeviceStore(), socket: () => { created.resolve(); return socket; } }));
+    await bounded(created.promise);
+    socket.deliver(JSON.stringify({ type: "assigned", connection_id: "ef".repeat(16), pc_online: false }));
+    await bounded(socket.sent.promise);
+    socket.onclose?.(new CloseEvent("close", { code: 1013, reason }));
+    await flush();
+    return opening.get()?.error;
+  };
+  expect(await closeWhileWaiting("the server is not connected")).toBeInstanceOf(RelayPcOfflineError);
+  expect(await closeWhileWaiting(RELAY_PENDING_FULL)).toBeInstanceOf(RelayRefusedError);
+});
+
 it("names the relay's refusal of a new device (4403), on a code and on compared digits alike, and tries no further", async () => {
   const run = async (code: number, reason = code === RELAY_NEW_SESSIONS_CLOSE ? RELAY_NEW_SESSIONS_REFUSED : "") => {
     const socket = new SilentSocket();

@@ -69,7 +69,7 @@ async function fixture(options: Partial<RelaySessionOptions> = {}, { relay = "ws
       attempts.offered.push(channelOffer.relay);
       if (attempts.hang > 0) {
         attempts.hang--;
-        if (attempts.heldAtRelay) config.onAssigned?.(false);
+        if (attempts.heldAtRelay) config.onAssigned?.();
         attempts.held.resolve();
         return new Promise<never>((_, reject) => {
           attempts.stuck.push(reject);
@@ -641,7 +641,7 @@ it("tries again a second after each attempt the relay held waiting for a PC that
   expect(f.fatal).toEqual([]);
 });
 
-it("says what a reconnect has found so far: the relay waiting for a PC that is away, or no relay reached", async () => {
+it("says the relay is waiting for the PC even when assigned omits pc_online", async () => {
   const f = await fixture({ dispatch: async () => Response.json({ ok: true }) });
   expect(f.transport.unreached).toBeUndefined();
   f.attempts.failures = 1;

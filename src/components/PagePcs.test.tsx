@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, spyOn } from "bun:test";
+import { afterEach, beforeEach, expect, it, jest, spyOn } from "bun:test";
 import { act, useSyncExternalStore } from "react";
 import type { Machine } from "../../shared/machines.ts";
 import type { RelayDevice } from "../../shared/relay-device.ts";
@@ -12,6 +12,7 @@ import type { PcFinding } from "../lib/relay/pcStatus.ts";
 import { keyIdOf } from "../lib/relay/shellState.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { getTransport, setTransport } from "../lib/transport.ts";
+import { RECHECK_HOLD_MS } from "./MachineOffLine.tsx";
 import { MachineSidebar } from "./MachineSidebar.tsx";
 import { PagePcs } from "./PagePcs.tsx";
 
@@ -97,35 +98,63 @@ it("offers Check again on a tree whose PC's herdr is away as soon as its roster 
   } finally { await done(); }
 });
 
-it("offers Check again on the relay page's own failed PC and retries its carrier, not another tree", async () => {
+function ownTree() {
   const own = "c".repeat(32);
   page.window.history.replaceState({}, "", `/s/${own}/`);
   document.head.insertAdjacentHTML("beforeend", '<meta name="ovis-shell" content="relay">');
   const previous = getTransport();
   let opens = 0;
-  const carrier = { ...previous, kind: "relay" as const, unreached: "pc" as const, reconnectNow: () => { opens += 1; } };
-  setTransport(routedTransport(carrier, { transportOf: () => undefined }));
+  const requests: string[] = [];
+  const reopen = () => { opens += 1; };
+  const carrier = { ...previous, kind: "relay" as const, unreached: "pc" as const,
+    fetch: async (url: string) => { requests.push(url); return new Response(null, { status: 503 }); },
+  };
+  const useCarrier = (reconnectNow?: () => void) => setTransport(routedTransport(
+    { ...carrier, ...(reconnectNow === undefined ? {} : { reconnectNow }) }, { transportOf: () => undefined }));
   const machine = { ...self, server_id: own };
   const draw = (row: Machine, carrierLost = false) => page.render(<SettingsProvider><PagePcs shown={false} carrierLost={carrierLost}>
     <MachineSidebar machines={[row]} actions={actions} selectedMachineId="local" selectedPaneId={null}
       activity={{ seqs: () => new Map(), status: () => undefined }} onSelect={noop} onNew={noop} onSetup={noop} onUsageLogin={noop}
       carrierLost={carrierLost ? { at: Date.now(), retry: noop } : null} /></PagePcs></SettingsProvider>);
   const ownCheck = () => page.one('section[aria-label="PC Desk"]').querySelector<HTMLButtonElement>("button.machine-recheck");
-  try {
-    await draw(machine);
-    expect(ownCheck()).toBeNull();
-    await draw({ ...machine, state: "error", error: "Remote herdr unavailable (502)" });
-    expect(ownCheck()?.textContent).toBe("Check again");
-    // An unanswered roster can still hold the old connected row after the live carrier's grace elapsed.
-    await draw(machine, true);
-    expect(word()).toContain("Off");
+  const press = async () => {
     const check = ownCheck();
     expect(check?.textContent).toBe("Check again");
-    if (check === null) throw new Error("Missing own PC's Check again");
+    if (check == null) throw new Error("Missing own PC's Check again");
     await act(async () => check.click());
-    expect(opens).toBe(1);
-  } finally {
-    await page.render(null);
-    setTransport(previous);
-  }
+  };
+  return { machine, draw, ownCheck, press, reopen, useCarrier, requests, get opens() { return opens; },
+    done: async () => { await page.render(null); setTransport(previous); },
+  };
+}
+
+it("asks the server to retry herdr on a live own carrier, without reopening it", async () => {
+  const tree = ownTree();
+  jest.useFakeTimers();
+  try {
+    const away = { ...tree.machine, state: "error" as const, error: "Remote herdr unavailable (502)" };
+    for (const reopen of [tree.reopen, undefined]) {
+      tree.useCarrier(reopen);
+      await tree.draw(tree.machine);
+      expect(tree.ownCheck()).toBeNull();
+      await tree.draw(away);
+      await tree.press();
+      expect({ requests: tree.requests.splice(0), opens: tree.opens }).toEqual({ requests: ["/api/machines/local/session"], opens: 0 });
+      await act(async () => { jest.advanceTimersByTime(RECHECK_HOLD_MS); });
+    }
+  } finally { await tree.done(); jest.useRealTimers(); }
+});
+
+it("offers Check again on the relay page's own failed PC and retries its carrier, not another tree", async () => {
+  const tree = ownTree();
+  jest.useFakeTimers();
+  try {
+    jest.advanceTimersByTime(2 * RECHECK_HOLD_MS);
+    tree.useCarrier(tree.reopen);
+    // An unanswered roster can still hold the old connected row after the live carrier's grace elapsed.
+    await tree.draw(tree.machine, true);
+    expect(word()).toContain("Off");
+    await tree.press();
+    expect({ requests: tree.requests, opens: tree.opens }).toEqual({ requests: [], opens: 1 });
+  } finally { await tree.done(); jest.useRealTimers(); }
 });
