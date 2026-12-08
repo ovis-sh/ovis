@@ -195,7 +195,7 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
         <ListReason />
         <div className="settings-item my-devices">
           <MyPcRows machines={machines} account={account.account} accountPcs={account.pcs} accountReachable={account.reachable} onAccountChanged={readAccountAgain} watching={watching}
-            selectedMachineId={selectedOrbit?.kind === "machine" ? selectedOrbit.id : null}
+            selectedMachineId={selectedOrbit?.kind === "machine" ? selectedOrbit.id : null} selectedAccountId={selectedOrbit?.kind === "account" ? selectedOrbit.id : null}
             relayKey={`${relay.status?.phase ?? ""}:${identityResets}`} onSetup={connectPc} selfAction={setDevicesCheck}>
             <DevicesPanel onDevicePaired={closeConnectOnPair} auth={auth} onRevokedAll={onRevokedAll} onDevices={pairedDevices.set} selectedDeviceId={selectedOrbit?.kind === "device" ? selectedOrbit.id : null} kindOf={(label) => deviceKind(label, t)} currentAction={selfRelay} more={devicesMore} checkSlot={devicesCheck} />
           </MyPcRows>
@@ -320,7 +320,7 @@ function RelayControls({ relay, closesGate, onReset }: { relay: RelayState; clos
   );
 }
 
-export function MyPcRows({ machines, account, accountPcs, accountReachable, onAccountChanged, relayKey, watching, selectedMachineId = null, onSetup, selfAction, children }: { machines: readonly Machine[]; accountPcs: readonly MyPc[] | null; relayKey: string;
+export function MyPcRows({ machines, account, accountPcs, accountReachable, onAccountChanged, relayKey, watching, selectedMachineId = null, selectedAccountId = null, onSetup, selfAction, children }: { machines: readonly Machine[]; accountPcs: readonly MyPc[] | null; relayKey: string;
   /** the account service answered: a list it could not give is no list to find a PC missing from */
   accountReachable: boolean;
   account: string | null;
@@ -328,6 +328,7 @@ export function MyPcRows({ machines, account, accountPcs, accountReachable, onAc
   /** a watching device: the server refuses it a change, so only hiding is offered */
   watching: boolean;
   selectedMachineId?: string | null;
+  selectedAccountId?: string | null;
   onSetup: (machine: Machine, update: boolean) => void;
   /** takes the end of this PC's own row, on the line of its name: the place of an action on everything listed under it (DevicesPanel `checkSlot`) */
   selfAction?: (slot: HTMLDivElement | null) => void;
@@ -345,13 +346,12 @@ export function MyPcRows({ machines, account, accountPcs, accountReachable, onAc
   const id = ownId ?? local?.server_id;
   // another PC the hosted app opens itself is not this PC's to rename or remove (relay/otherPcs.ts)
   const others = machines.filter((machine) => machine.kind !== "local" && otherPcServer(machine.id) === null);
-  const shown = new Set<string>([id, local?.server_id, ...others.map((machine) => machine.server_id ?? machine.relay?.server_id)].filter((id): id is string => id !== undefined));
-  const fromAccount = (accountPcs ?? []).filter((pc) => !shown.has(pc.server_id));
+  const fromAccount = page.accountPcs;
   // two PCs of one name, among the rows this list draws, are told apart by the start of their relay IDs, as in the sidebar
   const tails = nameTails([
     ...(local === undefined ? [] : [{ key: `machine:${local.id}`, name: local.name, serverId: id }]),
     ...others.map((machine) => ({ key: `machine:${machine.id}`, name: machine.name, serverId: machine.relay?.server_id ?? machine.server_id })),
-    ...(account === null ? [] : fromAccount.map((pc) => ({ key: pc.server_id, name: pc.name, serverId: pc.server_id }))),
+    ...fromAccount.map(({ pc }) => ({ key: pc.server_id, name: pc.name, serverId: pc.server_id })),
   ]);
   const outside = (machine: Machine): boolean => machine.kind === "ssh" && accountReachable && accountPcs !== null && machine.server_id !== undefined && !accountPcs.some((pc) => pc.listed && pc.server_id === machine.server_id);
   // this PC's name atop one list: the devices on it (children), then the PCs it reaches and the account's not here yet
@@ -368,9 +368,9 @@ export function MyPcRows({ machines, account, accountPcs, accountReachable, onAc
         </ul>
       )}
       {children}
-      {(others.length > 0 || (account !== null && fromAccount.length > 0)) && <ul className="devices-list my-pcs">
+      {(others.length > 0 || fromAccount.length > 0) && <ul className="devices-list my-pcs">
         {others.map((machine) => <ManagedPcRow key={machine.id} machine={machine} machines={machines} tail={tails.get(`machine:${machine.id}`)} outside={outside(machine)} watching={watching} selected={selectedMachineId === machine.id} onSetup={onSetup} onRemove={() => setRemoving({ machine, name: tailedName(machine.name, tails.get(`machine:${machine.id}`)) })} />)}
-        {account !== null && <AccountPcRows pcs={fromAccount} onChanged={onAccountChanged} tails={tails} />}
+        <AccountPcRows rows={fromAccount} details={account === page.accountCheck?.account ? accountPcs ?? [] : []} onChanged={onAccountChanged} tails={tails} selected={selectedAccountId} />
       </ul>}
       {removing !== null && <ConfirmDialog title={t("Remove PC {name}?", { name: removing.name })} body={t(pairedPc(removing.machine) ? "Removes this PC here. To end its access too, revoke it under Settings → PCs & devices on that PC." : "Removes this registration. Remote sessions keep running.")} confirmLabel={t("Remove PC")}
         onConfirm={async () => {

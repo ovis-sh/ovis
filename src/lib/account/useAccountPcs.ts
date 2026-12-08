@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 
 import type { Machine } from "../../../shared/machines.ts";
+import { apiFetch } from "../api-request-id.ts";
+import { pcAccountStatus } from "./join.ts";
 import { accountNow, AccountService, SignedOutError } from "./service.ts";
 import { indexedAccountStore, type AccountStore } from "./store.ts";
 import { ACCOUNT_PCS_CHANGED_EVENT, myPcs } from "./myPcs.ts";
-import { ApiError, checkAccountPcs, pairAccountPc, startAccountPc, type AccountPcEntry, type AccountPcState } from "../api.ts";
+import { ApiError, fetchRelay, checkAccountPcs, pairAccountPc, startAccountPc, type AccountPcEntry, type AccountPcState } from "../api.ts";
 import { useT } from "../i18n.ts";
 import { deviceOs } from "../phone.ts";
 import { clearPcRemoved } from "../relay/removedPcs.ts";
@@ -358,6 +360,7 @@ export function useAccountPcs({ machines, source, enabled = true, expect, refres
   useEffect(() => {
     if (!enabled) {
       running.current?.abort();
+      setFailure(null);
       setPairing(null);
       setPcs(null);
       asks.current.clear();
@@ -620,4 +623,58 @@ export function useAccountPcs({ machines, source, enabled = true, expect, refres
     }
   };
   return { pcs, added, stateOf: (serverId) => states.get(serverId), pairing, failure, add };
+}
+
+/** The page's one account-PC read. No PC is asked until this page is signed in and its own relay belongs to that account. */
+export function usePageAccountCheck(machines: readonly Machine[], onAdded: (machine: Machine) => void, supplied?: AccountPcsSource) {
+  const [source] = useState(() => supplied ?? signedInAccount());
+  const enabled = machines.length > 0;
+  const [mine, setMine] = useState<string | null>(null);
+  // the sign-in this page keeps, read again when the window comes back (a sign-in finishes on the account's page in
+  // another tab)
+  const [reads, setReads] = useState(0);
+  useEffect(() => {
+    // a tab switch fires focus and visibilitychange together: one return is one read
+    let away = false;
+    const left = () => { away = true; };
+    const again = () => {
+      if (document.hidden) { away = true; return; }
+      if (!away) return;
+      away = false;
+      setReads((count) => count + 1);
+    };
+    window.addEventListener("blur", left);
+    window.addEventListener("focus", again);
+    document.addEventListener("visibilitychange", again);
+    return () => {
+      window.removeEventListener("blur", left);
+      window.removeEventListener("focus", again);
+      document.removeEventListener("visibilitychange", again);
+    };
+  }, []);
+  useEffect(() => {
+    if (!enabled) { setMine(null); return; }
+    let live = true;
+    source.account().then((read) => { if (live) setMine(read); }, () => { if (live) setMine(null); });
+    return () => { live = false; };
+  }, [enabled, reads, source]);
+  const [joinedAccount, setJoined] = useState<string | null>(null);
+  const [autoLink, setAutoLink] = useState(false);
+  useEffect(() => {
+    if (mine === null || !enabled) { setJoined(null); return; }
+    let live = true;
+    Promise.all([fetchRelay(), pcAccountStatus(apiFetch)]).then(([relay, pc]) => {
+      if (!live) return;
+      setAutoLink(relay.sidebar_auto_link_account_pcs === true);
+      // the relay off or blocked, or this PC in another account, ends the list (and a pairing under way); a relay still
+      // reconnecting (a PC waking up) leaves it as it was
+      if (relay.blocked !== null || relay.phase === "off" || pc.account !== mine) setJoined(null);
+      else if (relay.phase === "online") setJoined(mine);
+    // a read that failed says nothing of the relay or the account: what was known stays, and a pairing under way with it
+    }, () => undefined);
+    return () => { live = false; };
+  }, [mine, enabled, reads]);
+  const joined = enabled && mine !== null && mine === joinedAccount;
+  const pcs = useAccountPcs({ machines, source, enabled: joined, ...(mine === null ? {} : { expect: mine }), refresh: reads, onAdded });
+  return mine === null || !enabled ? null : { account: mine, joined, reads, autoLink, pcs, source };
 }
