@@ -36,18 +36,17 @@ export interface PageAccountRow {
   readonly pc: ListedAccountPc;
   readonly row: ReturnType<typeof pagePcRow>;
 }
-interface PagePcsView extends PageFacts {
+interface PagePcsView extends PageFacts, ReturnType<typeof usePageAccountCheck> {
   readonly ownId: string | null;
   readonly refreshOwnId: (reset?: boolean) => void;
   readonly accountPcs: readonly PageAccountRow[];
-  readonly accountCheck: ReturnType<typeof usePageAccountCheck>;
 }
 export interface PageAccountRoster {
   readonly machines: readonly Machine[];
   readonly onAdded: (machine: Machine) => void;
 }
 const empty: ShellPcsView = { pcs: [], status: new Map(), found: new Map(), accountOff: new Set(), recheck: () => {} };
-const PageContext = createContext<PagePcsView>({ ...empty, ownId: null, refreshOwnId: () => {}, accountPcs: [], accountCheck: null, relayPage: false, hosted: empty, others: null, account: [], failures: new Map(), reasons: new Map(), watching: false, owns: () => false, removed: () => false, addBack: () => undefined });
+const PageContext = createContext<PagePcsView>({ ...empty, ownId: null, refreshOwnId: () => {}, accountPcs: [], accountCheck: null, refreshAccount: () => {}, relayPage: false, hosted: empty, others: null, account: [], failures: new Map(), reasons: new Map(), watching: false, owns: () => false, removed: () => false, addBack: () => undefined });
 const NO_ROWS: readonly Machine[] = [];
 const noSubscription = () => () => {};
 
@@ -75,7 +74,7 @@ export function PagePcs({ machines = NO_ROWS, onAdded = () => {}, desktop, shown
   useSessionLossCheck(others, hosted.recheck);
   const facts = { desktop, relayPage, others, account, hosted, failures, reasons, recheck, watching, owns, removed, addBack,
     status: new Map([...(desktop?.status ?? []), ...hosted.status]), accountOff: new Set([...(desktop?.accountOff ?? []), ...hosted.accountOff]) };
-  const accountCheck = usePageAccountCheck(machines, onAdded, watching, accountSource);
+  const { accountCheck, refreshAccount } = usePageAccountCheck(machines, onAdded, watching, accountSource);
   const rosterId = machines.find(machine => machine.kind === "local")?.server_id ?? null;
   // The relay identity can change before the live roster catches up. All surfaces use Settings' fresh read.
   const [fresh, setFresh] = useState<{ rosterId: string | null; id: string | null }>();
@@ -101,7 +100,7 @@ export function PagePcs({ machines = NO_ROWS, onAdded = () => {}, desktop, shown
       ? { pc, accountCheck: { state: accountCheck.pcs.stateOf(pc.server_id), adding: accountCheck.pcs.pairing?.server_id === pc.server_id }, canAdd: true }
       : { pc }) };
   }) ?? [];
-  return <PageContext.Provider value={{ ...facts, ownId, refreshOwnId, accountPcs, accountCheck }}>{children}</PageContext.Provider>;
+  return <PageContext.Provider value={{ ...facts, ownId, refreshOwnId, accountPcs, accountCheck, refreshAccount }}>{children}</PageContext.Provider>;
 }
 
 /**

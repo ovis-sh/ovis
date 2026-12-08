@@ -46,6 +46,28 @@ function words(page: Page) {
   };
 }
 
+it("reads the page's account rows when Settings finds a sign-in after page load", async () => {
+  const page = openPage();
+  let account: string | null = null;
+  const list = mock(async () => ({ account: "acct", pcs }));
+  const source = { account: async () => account, list, admit: async () => {} };
+  const panelRows = pcs.map(pc => ({ ...pc, name: "Account panel copy" }));
+  const draw = (settingsOpen: boolean) => page.render(<SettingsProvider><PagePcs shown watching machines={machines} accountSource={source}>
+    {settingsOpen && <MyPcRows machines={machines} accountPcs={panelRows} accountReachable onAccountChanged={noop} watching relayKey="" onSetup={noop} />}
+  </PagePcs></SettingsProvider>);
+  try {
+    await draw(false);
+    expect(list).not.toHaveBeenCalled();
+    account = "acct"; // The sign-in was stored without a focus or session event on this page.
+    await draw(true);
+    expect(words(page).settings).toEqual([["Desk", "Unknown"], ["Lab", "Unknown"]]);
+    await draw(true);
+    expect(list).toHaveBeenCalledTimes(1);
+  } finally {
+    await page.close();
+  }
+});
+
 it("lists the same account-only PCs with their checked words in the sidebar, My PCs and the map", async () => {
   const page = openPage();
   const savedFetch = globalThis.fetch;

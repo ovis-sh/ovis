@@ -336,8 +336,10 @@ export function MyPcRows({ machines, accountPcs, accountReachable, onAccountChan
   const [removing, setRemoving] = useState<{ readonly machine: Machine; readonly name: string } | null>(null);
   const page = usePagePcs();
   const local = machines.find((machine) => machine.kind === "local");
-  const { refreshOwnId } = page;
+  const { refreshOwnId, refreshAccount } = page;
   useEffect(() => { refreshOwnId(); }, [relayKey, refreshOwnId]);
+  // Settings may discover a sign-in the page hasn't seen. Its directory read wakes the shared rows, never replaces them.
+  useEffect(() => { if (accountPcs !== null) refreshAccount(); }, [accountPcs, refreshAccount]);
   const id = page.ownId ?? local?.server_id;
   // another PC the hosted app opens itself is not this PC's to rename or remove (relay/otherPcs.ts)
   const others = machines.filter((machine) => machine.kind !== "local" && otherPcServer(machine.id) === null);

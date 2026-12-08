@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
 
 import type { Machine } from "../../../shared/machines.ts";
 import { apiFetch } from "../api-request-id.ts";
@@ -646,7 +646,7 @@ export function usePageAccountCheck(machines: readonly Machine[], onAdded: (mach
   const [mine, setMine] = useState<string | null>(null);
   // the sign-in this page keeps, read again when the window comes back (a sign-in finishes on the account's page in
   // another tab)
-  const [reads, setReads] = useState(0);
+  const [reads, refreshAccount] = useReducer((count: number) => count + 1, 0);
   useEffect(() => {
     // a tab switch fires focus and visibilitychange together: one return is one read
     let away = false;
@@ -655,17 +655,16 @@ export function usePageAccountCheck(machines: readonly Machine[], onAdded: (mach
       if (document.hidden) { away = true; return; }
       if (!away) return;
       away = false;
-      setReads((count) => count + 1);
+      refreshAccount();
     };
     window.addEventListener("blur", left);
     window.addEventListener("focus", again);
-    const sessionChanged = () => setReads(count => count + 1);
-    window.addEventListener(ACCOUNT_SESSION_EVENT, sessionChanged);
+    window.addEventListener(ACCOUNT_SESSION_EVENT, refreshAccount);
     document.addEventListener("visibilitychange", again);
     return () => {
       window.removeEventListener("blur", left);
       window.removeEventListener("focus", again);
-      window.removeEventListener(ACCOUNT_SESSION_EVENT, sessionChanged);
+      window.removeEventListener(ACCOUNT_SESSION_EVENT, refreshAccount);
       document.removeEventListener("visibilitychange", again);
     };
   }, []);
@@ -692,5 +691,6 @@ export function usePageAccountCheck(machines: readonly Machine[], onAdded: (mach
   }, [mine, mayAsk, reads]);
   const joined = mayAsk && mine !== null && mine === joinedAccount;
   const pcs = useAccountPcs({ machines, source, enabled: mine !== null, canCheck: joined, ...(mine === null ? {} : { expect: mine }), refresh: reads, onAdded });
-  return mine === null ? null : { account: mine, joined, reads, autoLink, pcs, source, asking: asking ?? "" };
+  const accountCheck = mine === null ? null : { account: mine, joined, reads, autoLink, pcs, source, asking: asking ?? "" };
+  return { accountCheck, refreshAccount };
 }
