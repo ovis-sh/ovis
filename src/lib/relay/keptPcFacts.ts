@@ -2,7 +2,9 @@
  * What this browser last found of each PC, kept across its pages and tabs for the lists to SAY, never to decide: a page
  * that loads within a check's minute (a reload, another PC's page, the front page) shows what the last check of any tab
  * found, while its own check waits for the minute the relay's limits ask for (pcSweep's stamp). Nothing here picks a PC
- * to open, a relay to try, or whether a tree opens: those read this page's own checks and opens only (docs/account.md, "What decides how a PC opens").
+ * to open, a relay to try, or whether a tree opens: those read this page's own checks and opens only (docs/account.md,
+ * "What decides how a PC opens"). A kept failed open only holds a PC back from a move nobody pressed for (a launch, a PC
+ * page leaving its own PC that went away).
  *
  * Two facts, one key per PC each (two tabs writing different PCs never overwrite each other):
  * - a check's finding, for the route it checked (the PC's key and relay: a PC that moved says nothing by its old one);

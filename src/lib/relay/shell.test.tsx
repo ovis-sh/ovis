@@ -2435,7 +2435,7 @@ describe("the hosted shell's front page", () => {
         const page = await opened([b, c], async (device) => { asked.push(device.server_id); return device.server_id === b ? { kind: "offline", reason: "pc" } : { kind: "answered", route: "relay", relay: AP, rttMs: 20 }; });
         page.away();
         await drain();
-        expect([asked.includes(c), page.moves]).toEqual([false, []]);
+        expect([asked, page.moves]).toEqual([[b], []]);
         page.transport.close();
       } finally { dropKeptPcFacts(); }
     });
