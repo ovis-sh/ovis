@@ -128,18 +128,17 @@ function ownTree() {
   };
 }
 
-it("asks the server to retry herdr on a live own carrier, without reopening it", async () => {
+it("never reopens a live own carrier whose herdr is away: the own tree offers no Check again there", async () => {
   const tree = ownTree();
   jest.useFakeTimers();
   try {
-    const away = { ...tree.machine, state: "error" as const, error: "Remote herdr unavailable (502)" };
+    // this PC's server could not reach its own herdr (server/machines.ts: the error its herdr connection threw), the page's connection up
+    const away = { ...tree.machine, state: "error" as const, error: "connect ENOENT /run/user/1000/herdr/herdr.sock" };
     for (const reopen of [tree.reopen, undefined]) {
       tree.useCarrier(reopen);
-      await tree.draw(tree.machine);
-      expect(tree.ownCheck()).toBeNull();
       await tree.draw(away);
-      await tree.press();
-      expect({ requests: tree.requests.splice(0), opens: tree.opens }).toEqual({ requests: ["/api/machines/local/session"], opens: 0 });
+      expect(tree.ownCheck()).toBeNull();
+      expect({ requests: tree.requests.splice(0), opens: tree.opens }).toEqual({ requests: [], opens: 0 });
       await act(async () => { jest.advanceTimersByTime(RECHECK_HOLD_MS); });
     }
   } finally { await tree.done(); jest.useRealTimers(); }

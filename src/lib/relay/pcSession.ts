@@ -29,9 +29,7 @@ export type MachineAway = "off" | "unreachable" | "refused" | "unresponsive";
  * clear (a refusal for good, a sign-in, a setup, an update), and a PC herdr or herdr-core manages.
  */
 export function machineAway(machine: SessionMachine): MachineAway | null {
-  if (!machine.enabled || machine.error == null || machine.action_required || machine.updating || machine.herdr_profile_id) return null;
-  if (machine.kind === "local" && (machine.state === "error" || machine.state === "reconnecting") && RELAY_HERDR_AWAY.test(machine.error)) return "unresponsive";
-  if (machine.state !== "reconnecting") return null;
+  if (!machine.enabled || machine.state !== "reconnecting" || machine.error == null || machine.action_required || machine.updating || machine.herdr_profile_id) return null;
   if (machine.kind === "relay") {
     if (machine.error.startsWith("The relay turned this device away")) return "refused";
     if (machine.error.startsWith("The PC did not finish the connection")) return "unresponsive";
