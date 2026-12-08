@@ -20,6 +20,8 @@ export interface AccountRowSource {
   rememberRemoved?(list: ListCommit): void;
   /** The day any PC of the account last used `key`, as the newest whole read said; null when it named none. */
   accountUsedDay?(key: string): string | null;
+  /** All keys on the last whole read, including keys also paired locally. Null before that read. */
+  listedKeys?(account: string): Iterable<string> | null;
   rows(): readonly AccountRow[];
   /** Reset the cursor when the PC leaves its binding; a later add starts a new snapshot history. */
   forgetBinding?(): void;
@@ -37,7 +39,7 @@ export interface AccountRowSource {
 export type AccountRow = AccountJoinedRow;
 
 /** A whole read's list, as S2-24's commit hands it over. */
-export type ListCommit = Pick<AccountSnapshot, "account" | "snapshot" | "version" | "devices" | "removed">;
+export type ListCommit = Pick<AccountSnapshot, "account" | "snapshot" | "version" | "devices" | "removed" | "compromised">;
 
 export type AccessAnswer = { readonly ok: true } | { readonly refused: "join_hold"; readonly seconds: number | null } | { readonly refused: "admission" | "not_listed" | "expired" | "catching_up" };
 

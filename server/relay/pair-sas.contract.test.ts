@@ -986,7 +986,11 @@ test.each(["matching number", "wrong number", "PC screen"] as const)("an account
     expect(result.status).toBe(200);
   }
   expect((await p.inbox.next()).type).toBe(FrameType.AUTH_OK);
-  expect(f.app.context.services.devices.hasKey(p.publicKey)).toBe(true);
+  const { devices } = f.app.context.services;
+  expect(devices.hasKey(p.publicKey)).toBe(true);
+  expect(devices.revokeCompromised(existing.id, [])).toBe(true);
+  expect(devices.isTombstoned(p.publicKey)).toBe(answer === "matching number");
+  expect(devices.hasKey(p.publicKey)).toBe(answer === "PC screen");
 });
 
 test("a watching account member's machine-event socket hears of no account join", async () => {
