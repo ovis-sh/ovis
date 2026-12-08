@@ -134,7 +134,7 @@ it("keeps a reloaded web tree Off through inconclusive rechecks until the PC ans
   const before = createPcSweep(store, view, { probe: async () => ({ kind: "offline", reason: "pc", at: Date.now() }) });
   await before.checkOne(id);
   before.stop();
-  let found: Found = { kind: "offline", reason: "relay" };
+  let found: Found = { kind: "offline", reason: "relay", relayAnswered: true };
   const listed = Promise.withResolvers<void>();
   const next = createPcSweep(store, { ...view, redraw: () => listed.resolve() }, { probe: async () => found });
   // The reloaded view first reads the pairings; it cannot match a kept fact to a route before that read.
@@ -145,6 +145,9 @@ it("keeps a reloaded web tree Off through inconclusive rechecks until the PC ans
     await next.checkOne(id);
     expect(pcRow({ session, probe: next.display.get(id), canRecheck: true })).toMatchObject({ word: "off", actions: { recheck: true } });
   }
+  found = { kind: "offline", reason: "relay" };
+  await next.checkOne(id);
+  expect(pcRow({ probe: next.display.get(id), canRecheck: true })).toMatchObject({ word: "failed", reach: { kind: "unknown", reason: "relay" }, actions: { recheck: true } });
   found = { kind: "answered", route: "relay", rttMs: 1 };
   await next.checkOne(id);
   expect(pcRow({ probe: next.display.get(id) }).word).toBe("on");

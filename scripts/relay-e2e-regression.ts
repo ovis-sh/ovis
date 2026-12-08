@@ -323,6 +323,10 @@ async function main(): Promise<void> {
     const mountedTerminal = await screen.elementHandle();
     const back = desk.resynced();
     const laptopBack = laptop.resynced();
+    // The last recorded PC absence must not mask this device losing its carrier, on either tab.
+    await page.evaluate(id => localStorage.setItem(`ovis-pc-found:${id}`, JSON.stringify({
+      at: Date.now(), finding: { kind: "offline", reason: "pc", at: Date.now() },
+    })), deskOffer.server_id);
     await relay.stop();
     relay = null;
     const banner = page.locator(".terminal-banner-warning", { hasText: "Reconnecting to Ovis" });

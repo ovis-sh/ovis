@@ -1083,8 +1083,10 @@ Component-level implementation details live in `src/components/` and Git history
   its link row. (Disconnected stays the word of a session that ended, unless a check found no PC.)
   A press keeps the row's failure until the new open answers, so it never flashes **On** from the check alone.
   On desktop the first-roster wait starts when the server lists the tunnel, not when the window asks
-  it to open. A late reply to that request cannot replace the roster's finding. A fresh relay-confirmed
-  absence keeps its **Off** explanation on the PC's own page even if the next check cannot reach the relay.
+  it to open. If the request expires before registration, the row says **Connecting…** through the
+  bounded retry (about 30 seconds total for two expired requests and the intervening backoff).
+  A fresh relay-confirmed absence survives an inconclusive check, not a current loss of the relay:
+  that names this device's connection, with the lost-carrier mark and **Retry** on a live page.
   A disconnected session says **Disconnected**, not Off: losing a session does not establish that the PC is off. My PCs distinguishes
   same-named PCs by their short relay IDs only when the IDs are known and different.
   If the current page loses its carrier and has not reached the relay, the mark by its PC name opens the reason,

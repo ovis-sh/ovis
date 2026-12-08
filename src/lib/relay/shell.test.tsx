@@ -2858,7 +2858,7 @@ describe("the hosted shell's front page", () => {
     expect(went).toEqual([]);
   });
 
-  it("keeps a confirmed absent PC Off on its own page when the new open cannot reach the relay", async () => {
+  it("reports this device's relay outage instead of a kept absence on the PC's own page", async () => {
     const key = keyFor();
     const saved = (await pcs(key.server_id)).map(device => ({ ...device, ...key, name: "Desk" }));
     keepFinding(key.server_id, { kind: "offline", reason: "pc", at: Date.now() }, saved[0]!);
@@ -2866,8 +2866,9 @@ describe("the hosted shell's front page", () => {
       open: async () => { throw new RelayUnreachableError(null); } }));
     await until(() => rendered.length > 0 && last().state.kind === "failed", "the PC's failure card");
     const html = renderToStaticMarkup(rendered.at(-1)!);
-    expect(html).toContain(">Off</h1>");
-    expect(html).toContain("The relay answered, but the PC did not.");
+    expect(html).toContain(">Could not reach this machine</h1>");
+    expect(html).toContain("This device could not reach the relay.");
+    expect(html).not.toContain("The relay answered, but the PC did not.");
     expect(html).toContain(">Check again</button>");
   });
 

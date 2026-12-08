@@ -10,8 +10,8 @@ import type { AccountTarget } from "../relay/pcPick.ts";
 import { PC_RECHECK_MS as RECHECK_MS, pcProbeWait, probeInSight } from "../relay/pcHub.ts";
 import type { RelayFailure } from "../relay/shellState.ts";
 import { targetRouteKey, type PcStatus, type ProbeTarget } from "../relay/pcStatus.ts";
-import { forgetAbsence, keepFinding, keptAbsence } from "../relay/keptPcFacts.ts";
-import { machineAway } from "../relay/pcSession.ts";
+import { displayFinding, forgetOfflineFinding, keepFinding } from "../relay/keptPcFacts.ts";
+import { relayAwayOnServer } from "../relay/pcSession.ts";
 import type { RelayDevice } from "../relay/device.ts";
 import { clearPcRemoved, markPcRemoved, pcRemoval, readRemovals, supersededBy, useRemovals } from "../relay/removedPcs.ts";
 import { thisDeviceLabel } from "../phone.ts";
@@ -93,6 +93,7 @@ export interface DesktopKeyPcs {
   readonly pcs: readonly { readonly server_id: string; readonly name: string | null }[];
   readonly status: ReadonlyMap<string, PcStatus>;
   readonly failures: ReadonlyMap<string, RelayFailure>;
+  readonly awaitingRegistration?: ReadonlySet<string>;
   /** the PCs the account has not heard from lately (AccountTarget `off`): off until a check finds them (pcReachability) */
   readonly accountOff: ReadonlySet<string>;
   readonly recheck: (serverId: string) => void;
@@ -150,9 +151,9 @@ export function useDesktopKeyPcs(on: boolean | "links", shown: boolean, load: ()
       .then((found) => {
         if (latest.current.get(pc.server_id) !== asked) return;
         if (found.kind === "answered") answeredChecks.current.set(pc.server_id, (answeredChecks.current.get(pc.server_id) ?? 0) + 1);
-        const absent = found.kind === "offline" && found.reason === "relay" ? keptAbsence(pc.server_id, pc) : undefined;
-        if (!absent) keepFinding(pc.server_id, found, pc);
-        setStatus((current) => new Map(current).set(pc.server_id, absent ?? found));
+        keepFinding(pc.server_id, found, pc);
+        const result = displayFinding(pc.server_id, pc, found) ?? found;
+        setStatus((current) => new Map(current).set(pc.server_id, result));
       });
   };
 
@@ -165,19 +166,19 @@ export function useDesktopKeyPcs(on: boolean | "links", shown: boolean, load: ()
       if (!isWindowPc(machine.id)) continue;
       const pc = targets.find(target => target.server_id === pcServerId(machine));
       if (!pc) continue;
-      const state = machineAway({ ...machine, enabled: true, kind: "relay" }) === "off" ? "off" : machine.state;
+      const state = relayAwayOnServer(machine) ?? machine.state;
       const key = targetRouteKey(pc);
       next.set(key, state);
       if (lastSessions.current.get(key) === state) continue;
-      if (state === "off") {
-        const absent = { kind: "offline", reason: "pc", at: Date.now() } as const;
-        keepFinding(pc.server_id, absent, pc);
-        setStatus(current => new Map(current).set(pc.server_id, absent));
+      if (state === "off" || state === "unreachable") {
+        const found: PcStatus = { kind: "offline", reason: state === "off" ? "pc" : "relay", at: Date.now() };
+        keepFinding(pc.server_id, found, pc);
+        setStatus(current => new Map(current).set(pc.server_id, found));
       } else if (state === "connected") {
-        forgetAbsence(pc.server_id, pc);
+        forgetOfflineFinding(pc.server_id);
         setStatus(current => {
           const before = current.get(pc.server_id);
-          if (before?.kind !== "offline" || before.reason !== "pc") return current;
+          if (before?.kind !== "offline") return current;
           const result = new Map(current);
           result.delete(pc.server_id);
           return result;
@@ -306,6 +307,7 @@ export function useDesktopKeyPcs(on: boolean | "links", shown: boolean, load: ()
     pcs,
     status,
     failures: tunnels.failures,
+    awaitingRegistration: tunnels.awaitingRegistration,
     accountOff,
     recheck: (serverId) => {
       // a PC whose roster did not come answers its checks all the same: the press offers it again, beside a new check

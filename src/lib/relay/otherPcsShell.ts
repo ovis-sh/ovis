@@ -17,7 +17,7 @@ import { OtherPcs, type AccountOtherPc, type OtherPcsDeps } from "./otherPcs.ts"
 import { accountOpenablePcs, accountOtherRows } from "./pcPick.ts";
 import { pairingTakesOver } from "./pcHub.ts";
 import type { ProbeTarget } from "./pcStatus.ts";
-import { forgetAbsence, keepFinding } from "./keptPcFacts.ts";
+import { forgetOfflineFinding, keepFinding } from "./keptPcFacts.ts";
 import { markPcRemoved } from "./removedPcs.ts";
 import { failureOf, forgetsDevice, offerOf, type AccountView } from "./shellState.ts";
 import { openRelayTransport } from "./transport.ts";
@@ -70,7 +70,7 @@ export function shellOtherPcs({ label, directSocket, directTailnet, account, ope
         try { opened = await open(offerOf(paired), { store: indexedDeviceStore, label, signal, onAssigned: onAssigned(paired), onFatal: (error) => { revoked(error); fatal(error); }, ...direct }); }
         catch (error) { if (error instanceof Error) revoked(error); throw error; }
         countOpen(way);
-        if (!signal.aborted) forgetAbsence(serverId, paired);
+        if (!signal.aborted) forgetOfflineFinding(serverId);
         return opened;
       };
       if (accountWay === undefined) return byPairing("saved_pairing");
@@ -83,7 +83,7 @@ export function shellOtherPcs({ label, directSocket, directTailnet, account, ope
         throw error;
       }
       countOpen("account_key");
-      if (!signal.aborted) forgetAbsence(serverId, offer);
+      if (!signal.aborted) forgetOfflineFinding(serverId);
       return opened;
     },
     events: (machineId, transport, events) => {

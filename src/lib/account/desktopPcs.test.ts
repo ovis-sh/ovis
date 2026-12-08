@@ -544,16 +544,21 @@ it("keeps a PC its check found off in the fold after the account hears from it a
   }, [], () => { const found = Promise.resolve({ kind: "offline", reason: "pc", at: 0 } as const); void found.then(() => ended.resolve()); return found; }, [{ ...office, off: true }]);
 });
 
-it("keeps a desktop tunnel's confirmed absence when a later reconnect cannot reach the relay", async () => {
+it("keeps a desktop tunnel's absence while reconnecting but reports a current relay outage", async () => {
   const machine = { id: `account-${office.server_id}`, server_id: office.server_id, state: "reconnecting" as const };
+  const started = Promise.withResolvers<void>();
   await withDesktopLink(() => new Response(null, { status: 404 }), async ({ page, checked, setRoster }) => {
+    await bounded(started.promise);
     await act(async () => { checked.resolve({ kind: "offline", reason: "relay" }); });
+    expect(page.container.querySelector(".shell-pc")?.getAttribute("data-pc-state")).toBe("failed");
     await setRoster([{ ...machine, error: "The PC did not answer through the relay" }]);
+    await setRoster([{ ...machine, error: null }]);
+    expect(page.container.querySelector(".shell-pc")?.getAttribute("data-pc-state")).toBe("off");
     await setRoster([{ ...machine, error: "The relay could not be reached" }]);
-    expect(page.one(".shell-pc").getAttribute("data-pc-state")).toBe("off");
+    expect(page.container.querySelector(".shell-pc")?.getAttribute("data-pc-state")).toBe("failed");
     await setRoster([{ ...machine, state: "connected" }]);
-    expect(keptFinding(office.server_id, office)).toBeUndefined();
-  });
+    expect(keptFinding(office.server_id, office)?.kind).not.toBe("offline");
+  }, [], () => { started.resolve(); return undefined; });
 });
 
 it("keeps a desktop PC's confirmed absence for its own page and rows through an inconclusive relay check", async () => {
@@ -563,10 +568,36 @@ it("keeps a desktop PC's confirmed absence for its own page and rows through an 
     await bounded(started.promise);
     await act(async () => { checked.resolve(away); });
     await act(async () => { recheck(); });
-    expect([page.one(".shell-pc").getAttribute("data-pc-state"), keptFinding(office.server_id, office)]).toEqual(["off", away]);
+    const state = () => page.container.querySelector(".shell-pc")?.getAttribute("data-pc-state");
+    expect([state(), keptFinding(office.server_id, office)]).toEqual(["off", away]);
     await act(async () => { recheck(); });
-    expect(page.one(".shell-pc").getAttribute("data-pc-state")).toBe("on");
-  }, [], n => { started.resolve(); return n === 1 ? undefined : Promise.resolve(n === 2 ? { kind: "offline", reason: "relay" } : answered); });
+    expect(state()).toBe("failed");
+    await act(async () => { recheck(); });
+    expect(state()).toBe("on");
+  }, [], n => { started.resolve(); return n === 1 ? undefined : Promise.resolve(n === 2 ? { kind: "offline", reason: "relay", relayAnswered: true } : n === 3 ? { kind: "offline", reason: "relay" } : answered); });
+});
+
+it("shows Connecting after an expired open until an unregistered tunnel's retry settles", async () => {
+  const clock = deadlineClock(OPEN_RETRY_MS);
+  const first = Promise.withResolvers<void>(), second = Promise.withResolvers<void>(), result = Promise.withResolvers<Response>();
+  let opens = 0;
+  try {
+    await withDesktopLink(async path => {
+      if (path.endsWith("/signs")) return signs(tell => tell({ ready: true }));
+      if (++opens === 1) { first.resolve(); throw new DOMException("open deadline", "TimeoutError"); }
+      second.resolve(); return result.promise;
+    }, async ({ page }) => {
+      await bounded(first.promise);
+      await act(async () => {});
+      const word = () => page.container.querySelector(".shell-pc")?.getAttribute("data-pc-state");
+      expect(word()).toBe("connecting");
+      await clock.advance(OPEN_RETRY_MS);
+      await bounded(second.promise);
+      expect(word()).toBe("connecting");
+      await act(async () => { result.reject(new DOMException("open deadline", "TimeoutError")); });
+      expect(word()).toBe("failed");
+    }, [], () => Promise.resolve(answered));
+  } finally { clock.restore(); }
 });
 
 it("keeps a PC's check result and asks no new check when the account changes only its off word, on the same route", async () => {

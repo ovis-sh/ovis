@@ -28,7 +28,7 @@ export function reachFailure(failure: RelayFailure): boolean {
  */
 export function relayFailureText(t: Translate, failure: RelayFailure, name: string, detail?: string | null, flow?: RelayFailureFlow, probe?: PcStatus): { title: string; copy: string; detail: string | null; retry: boolean } {
   const filtered = relayFailureDetail(detail);
-  if (probe && (failure === "pc-offline" || failure === "relay-unreachable")) {
+  if (probe && failure === "pc-offline") {
     const row = pcRow({ failure, probe });
     if (row.off) return { title: pcWordText(row.word, t), copy: outOfReachReason(row, null, t) ?? "", detail: filtered, retry: true };
   }

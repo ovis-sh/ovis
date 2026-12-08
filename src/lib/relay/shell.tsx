@@ -489,8 +489,7 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     shown = state;
     const pcStatus = new Map(sweep.display);
     if (ownOffline !== null && state.kind === "failed" && state.failure === "pc-offline") pcStatus.set(ownOffline.id, ownOffline.finding);
-    if (state.kind === "failed" && !state.pairing && last && state.server_id === last.offer.server_id &&
-        (state.failure === "relay-unreachable" || state.failure === "pc-offline")) {
+    if (state.kind === "failed" && !state.pairing && last && state.server_id === last.offer.server_id && state.failure === "pc-offline") {
       const absent = keptAbsence(last.offer.server_id, last.offer);
       if (absent) pcStatus.set(last.offer.server_id, absent);
     }
@@ -1106,6 +1105,9 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
       if (last !== attempt) return;
     }
     const finalFailure = (refused === undefined ? null : refusalOf(refused)) ?? failure;
+    if (finalFailure === "relay-unreachable" && attempt.paired && !attempt.fresh) {
+      keepFinding(attempt.offer.server_id, { kind: "offline", reason: "relay", at: Date.now() }, attempt.offer);
+    }
     if (finalFailure !== "pc-offline") ownOffline = null;
     show({ kind: "failed", ...(attempt.paired && attempt.fresh !== true ? {} : { pairing: true as const }),
       ...(attempt.approvalPending ? { keyApproval: attempt.codeTyped ? "typed-code" : "key-link" } as const : {}),

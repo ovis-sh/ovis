@@ -1,5 +1,5 @@
 /** The desktop adapter: sign only for this window's current key and keep each tunnel on its server. */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { isWindowPc, pcServerId, type Machine } from "../../../shared/machines.ts";
 import { sign } from "../../../shared/relay-device.ts";
 import { fromBase64Url } from "../../../shared/relay-pair-sas.ts";
@@ -16,8 +16,8 @@ import { accountDevice } from "./accountDevice.ts";
 import type { AccountStore } from "./store.ts";
 
 const REQUEST_MS = 10_000;
-// /open waits for a signature POST on the same origin. Reserve connections for that
-// reply and the signs stream; this bounds outstanding requests, not established PCs.
+// The machines/events and signs streams stay open on this origin. Three outstanding
+// opens leave a sixth HTTP/1.1 connection for the signature POST their completion needs.
 const OPEN_REQUESTS = 3;
 /**
  * How long a hidden window keeps its PCs open: a Mac window under another app reads hidden, and the server drops the
@@ -55,6 +55,7 @@ interface WindowChecks {
 
 export interface WindowPcTunnels {
   readonly failures: ReadonlyMap<string, RelayFailure>;
+  readonly awaitingRegistration: ReadonlySet<string>;
   /** Check again on a PC whose roster did not come: offered once more, as the page's retry does */
   readonly retry: (serverId: string) => void;
 }
@@ -65,7 +66,14 @@ function listedWindowPc(listed: WindowList["listed"], serverId: string): WindowL
 }
 
 export function useWindowPcTunnels({ enabled, publicKey, store, reread }: WindowSignIn, { targets, status, listed, directoryReady }: WindowList, checks: WindowChecks): WindowPcTunnels {
-  const [failureReasons, setFailureReasons] = useState<ReadonlyMap<string, RelayFailure>>(new Map());
+  const [outcomes, setOutcomes] = useState<ReadonlyMap<string, RelayFailure | "awaiting-registration">>(new Map());
+  const view = useMemo(() => {
+    const failures = new Map<string, RelayFailure>(), awaitingRegistration = new Set<string>();
+    for (const [id, outcome] of outcomes) {
+      if (outcome === "awaiting-registration") awaitingRegistration.add(id); else failures.set(id, outcome);
+    }
+    return { failures, awaitingRegistration };
+  }, [outcomes]);
   const pressed = useRef<((serverId: string) => void) | null>(null);
   // Electron hides the window on Close (to the tray), and another app over it reads hidden too: the server drops its
   // PCs once the page has been hidden for AWAY_KEEP_MS
@@ -127,7 +135,7 @@ export function useWindowPcTunnels({ enabled, publicKey, store, reread }: Window
         void signOffered(line).catch(() => { /* An expired or unsignable challenge fails its admission, not the whole stream. */ });
       };
       const failures = new Map<string, number>();
-      const reasonFor = (id: string, reason?: RelayFailure): void => setFailureReasons((current) => {
+      const reasonFor = (id: string, reason?: RelayFailure | "awaiting-registration"): void => setOutcomes((current) => {
         if (current.get(id) === reason) return current;
         const next = new Map(current);
         if (reason === undefined) next.delete(id); else next.set(id, reason);
@@ -371,7 +379,7 @@ export function useWindowPcTunnels({ enabled, publicKey, store, reread }: Window
                       attempts.set(pc.server_id, { state: "failed", answered, reason });
                       // A local request timeout can precede even the roster notification. The
                       // server still owns that open; the first retry is not a PC failure fact.
-                      if (reason === undefined || failures.has(pc.server_id)) reasonFor(pc.server_id, reason);
+                      reasonFor(pc.server_id, reason === "pc-unresponsive" && !failures.has(pc.server_id) ? "awaiting-registration" : reason);
                       if (!openRetries.has(pc.server_id)) retryLater(pc.server_id);
                     }
                   },
@@ -400,7 +408,7 @@ export function useWindowPcTunnels({ enabled, publicKey, store, reread }: Window
         // a newer stream may be ready already (the effect ran again): only this stream's own callbacks go
         if (rosterSeen.current === awaitRoster) rosterSeen.current = null;
         if (pressed.current === press) pressed.current = null;
-        if (!lifetime.signal.aborted) setFailureReasons(new Map());
+        if (!lifetime.signal.aborted) setOutcomes(new Map());
         // a retry the stream's end cut short is checked when the list is read again (a sign-in, the window shown again)
         for (const [serverId, timer] of openRetries) { clearTimeout(timer); checks.due.add(serverId); }
         if (!lifetime.signal.aborted) offerAnswered.current = null;
@@ -410,11 +418,11 @@ export function useWindowPcTunnels({ enabled, publicKey, store, reread }: Window
     void connect();
     return () => {
       lifetime.abort();
-      setFailureReasons(new Map());
+      setOutcomes(new Map());
       clearTimeout(retry);
       offerAnswered.current = null;
     };
   }, [enabled, pageShown, publicKey, store]);
 
-  return { failures: failureReasons, retry: (serverId) => pressed.current?.(serverId) };
+  return { ...view, retry: (serverId) => pressed.current?.(serverId) };
 }
