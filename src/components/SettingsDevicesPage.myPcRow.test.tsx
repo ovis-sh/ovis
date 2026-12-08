@@ -127,7 +127,10 @@ it("keeps the remaining twin's name tail when the other twin becomes a removed d
     await page.render(<SettingsProvider><PagePcs shown machines={current} desktop={desktop}>
       <MyPcRows machines={current} accountPcs={null} accountReachable={false} onAccountChanged={noop} relayKey="" watching={false} onSetup={noop} />
     </PagePcs></SettingsProvider>);
-    expect(page.one(".my-pcs .settings-label").textContent).toContain("Twin · ecf4");
+    const rows = [...page.container.querySelectorAll(".my-pcs .devices-row")];
+    expect(rows.map(row => [row.querySelector(".settings-label")?.firstChild?.textContent,
+      row.querySelector(".relay-shell-pc-tail")?.textContent])).toEqual([["Twin", " · ecf4"], ["Twin", " · e3ec"]]);
+    expect(page.one(".my-pcs [data-pc-state='removed'] .relay-shell-pc-tail").textContent).toBe(" · e3ec");
   } finally { fetched.mockRestore(); }
 });
 
