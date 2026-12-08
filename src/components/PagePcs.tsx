@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { isWindowPc, type Machine } from "../../shared/machines.ts";
 import { usePageAccountCheck, type ListedAccountPc, type AccountPcsSource } from "../lib/account/useAccountPcs.ts";
-import type { DesktopKeyPcs } from "../lib/account/desktopPcs.ts";
+import { useDesktopKeyPcs, type DesktopKeyPcs } from "../lib/account/desktopPcs.ts";
 import { currentOtherPcs, otherPcServer, useAccountOtherPcs, useAccountPcsSettled, useOtherPcFailures, type AccountOtherPc, type OtherPcs } from "../lib/relay/otherPcs.ts";
 import { pcRow, type PcRow, type PcRowFacts } from "../lib/relay/pcRow.ts";
 import { pcSession } from "../lib/relay/pcSession.ts";
@@ -62,7 +62,7 @@ const NO_ROWS: readonly Machine[] = [];
 const noSubscription = () => () => {};
 
 /** The PC page's existing owners. Settings and the sidebar share one sweep and retry the session that actually failed. */
-export function PagePcs({ machines = NO_ROWS, onAdded = () => {}, desktop, shown, watching = false, accountSource, carrierLost = false, children }: Partial<PageAccountRoster> & { desktop?: DesktopKeyPcs | undefined; shown: boolean; watching?: boolean; accountSource?: AccountPcsSource | undefined; carrierLost?: boolean; children: ReactNode }) {
+export function PagePcs({ machines = NO_ROWS, onAdded = () => {}, desktop: supplied, desktopMode, shown, watching = false, accountSource, carrierLost = false, children }: Partial<PageAccountRoster> & { desktop?: DesktopKeyPcs | undefined; desktopMode?: boolean | "links" | undefined; shown: boolean; watching?: boolean; accountSource?: AccountPcsSource | undefined; carrierLost?: boolean; children: ReactNode }) {
   const [ownPc] = useState(() => shellMode() === "relay" ? serverIdOfPath(window.location.pathname) : null);
   const relayPage = ownPc !== null;
   const ownSession = usePagePcWorking(machines, carrierLost, ownPc);
@@ -75,6 +75,8 @@ export function PagePcs({ machines = NO_ROWS, onAdded = () => {}, desktop, shown
     return () => setSurfaces(n => n - 1);
   }, []);
   const listShown = shown || surfaces > 0;
+  const keyed = useDesktopKeyPcs(desktopMode ?? false, listShown, undefined, machines);
+  const desktop = desktopMode === undefined ? supplied : keyed;
   const account = useAccountOtherPcs(others, listShown);
   const settled = useAccountPcsSettled(others);
   const hosted = useShellPcs(relayPage, listShown, undefined, settled ? account : null);
@@ -125,8 +127,8 @@ export function PagePcs({ machines = NO_ROWS, onAdded = () => {}, desktop, shown
     // A reread makes new objects, but a changed key or relay must earn its own check.
     const checked = accountCheck.joined && "server_public_key" in pc && target?.server_public_key === pc.server_public_key && target.relay === pc.relay;
     return { pc, row: pagePcRow(facts, pc.server_id, checked
-      ? { pc, accountCheck: { state: accountCheck.pcs.stateOf(pc.server_id), adding: accountCheck.pcs.pairing?.server_id === pc.server_id }, canAdd: true }
-      : { pc }) };
+      ? { accountCheck: { state: accountCheck.pcs.stateOf(pc.server_id), adding: accountCheck.pcs.pairing?.server_id === pc.server_id }, canAdd: true }
+      : "last_seen_at" in pc ? { pc } : {}) };
   }) ?? [];
   return <PageContext.Provider value={{ ...facts, ownId, ownSession, refreshOwnId, accountPcs, accountCheck, refreshAccount, addDemand }}>{children}</PageContext.Provider>;
 }
