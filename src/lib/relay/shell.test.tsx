@@ -2414,6 +2414,32 @@ describe("the hosted shell's front page", () => {
       page.transport.close();
     });
 
+    it("keeps Off for this page's PC once the relay has nobody for it, over the answer kept while it was open, and moves on", async () => {
+      const [b, c] = ["b".repeat(32), "c".repeat(32)];
+      try {
+        const page = await opened([b, c], answering([b]));
+        // open, this page kept that its PC answered; it dies: every other page of this browser must not read it On
+        keepFinding(page.server_id, { kind: "answered", route: "relay", rttMs: 0 }, null);
+        page.away();
+        await until(() => page.moves.length > 0, "the move");
+        expect([page.moves, keptFinding(page.server_id, null)?.kind]).toEqual([[`/s/${c}/`], "offline"]);
+        page.transport.close();
+      } finally { dropKeptPcFacts(); }
+    });
+
+    it("never moves to a PC whose open a page of this browser saw fail, though its check answers, and stays when none is left", async () => {
+      const [b, c] = ["b".repeat(32), "c".repeat(32)];
+      keepOpenFailure(c, "pc-unresponsive");
+      try {
+        const asked: string[] = [];
+        const page = await opened([b, c], async (device) => { asked.push(device.server_id); return device.server_id === b ? { kind: "offline", reason: "pc" } : { kind: "answered", route: "relay", relay: AP, rttMs: 20 }; });
+        page.away();
+        await drain();
+        expect([asked.includes(c), page.moves]).toEqual([false, []]);
+        page.transport.close();
+      } finally { dropKeptPcFacts(); }
+    });
+
     it("never moves to a PC that only an account introduction saved here", async () => {
       const asked: string[] = [];
       const page = await opened(["b".repeat(32)], async (device) => { asked.push(device.server_id); return { kind: "answered", route: "relay", relay: AP, rttMs: 20 }; },

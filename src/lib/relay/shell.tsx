@@ -807,7 +807,11 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
    * page (PAGE_LEAVING_EVENT), which keeps what it held in memory alone for this PC's page, never for the next PC.
    */
   const moveAway = async (from: RelayTransport): Promise<void> => {
-    if (app === null || transport !== from || last === null || left || document.visibilityState === "hidden") return;
+    if (app === null || transport !== from || last === null || left) return;
+    // the relay has nobody for this page's PC: what every list of this browser says of it now (keptPcFacts), over an answer
+    // kept while it was open, wherever this page goes next
+    keepFinding(last.offer.server_id, { kind: "offline", reason: "pc", at: Date.now() }, null);
+    if (document.visibilityState === "hidden") return;
     if (Date.now() - awayCheckAt < CHECK_GAP_MS) return;
     awayCheckAt = Date.now();
     const here = last.offer.server_id;
@@ -821,7 +825,8 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
       finally { clearTimeout(timer); }
     }
     const devices = await store.list();
-    const pc = await answering(candidates(devices).filter((target) => target.server_id !== here).slice(0, LAUNCH_PCS));
+    // never to a PC whose open a page of this browser saw fail, though its check answers: none left, the page stays
+    const pc = await answering(candidates(devices).filter((target) => target.server_id !== here && keptOpenFailure(target.server_id) === undefined).slice(0, LAUNCH_PCS));
     if (pc === null || app === null || transport !== from || from.route !== undefined || left) return;
     if (!await issueLaunch(decisions, { launchedPc: pc }, () => app !== null && transport === from && from.route === undefined && !left)) return;
     syncRelayHints(devices);
