@@ -19,6 +19,7 @@ import { pcName, type PcNameSources } from "../pcNames.ts";
 import { machineWithPaneStatus } from "../snapshot.ts";
 import { CarrierDownError, type EventSourceLike, type Transport, type WebSocketLike } from "../transport.ts";
 import { failureOf, type RelayFailure } from "./shellState.ts";
+import { forgetOpenFailure, keepFinding, keepOpenFailure, keptOpenFailure } from "./keptPcFacts.ts";
 import { PAGE_SLOTS as MAX_OPEN, PC_RECHECK_MS as ACCOUNT_REREAD_MS, NO_ROSTER_MS, pcOpenSlots, pcRetryDelay, reofferOnEvidence, rosterUsable } from "./pcHub.ts";
 export { PAGE_SLOTS as MAX_OPEN, PC_RECHECK_MS as ACCOUNT_REREAD_MS, PAGE_RETRIES as RETRY_MS, NO_ROSTER_MS } from "./pcHub.ts";
 
@@ -249,6 +250,12 @@ export class OtherPcs {
     const machineId = otherPcId(serverId);
     const connection = this.connections.get(machineId);
     const trying = this.retries.has(machineId) || (connection !== undefined && !rosterUsable(connection.self));
+    // a failure another page of this browser kept (its folded tree here opened nothing): the press opens it here
+    if (connection === undefined && !this.failed.has(serverId) && keptOpenFailure(serverId) !== undefined) {
+      forgetOpenFailure(serverId);
+      this.setFolded(machineId, false);
+      return;
+    }
     if (!this.forgetFailure(serverId) && !trying) return;
     this.retries.get(machineId)?.cancel?.();
     this.retries.delete(machineId);
@@ -392,7 +399,10 @@ export class OtherPcs {
       // its link row comes back with the reason, which opens its own page; a check newer than the one current now offers the tree again
       this.failed.set(serverId, this.candidates.find((candidate) => candidate.server_id === serverId)?.check);
       this.failedAtRead.set(serverId, this.readsStarted);
-      this.failedWhy = new Map([...this.failedWhy, [serverId, error instanceof NoRosterError ? "pc-unresponsive" : failureOf(error, { code: false, paired: true })]]);
+      const why: RelayFailure = error instanceof NoRosterError ? "pc-unresponsive" : failureOf(error, { code: false, paired: true });
+      this.failedWhy = new Map([...this.failedWhy, [serverId, why]]);
+      // a PC that answered and did not open: another page, whose folded tree opens nothing, says so too (keptPcFacts)
+      if (why === "pc-unresponsive") keepOpenFailure(serverId, why);
       this.reconcile();
       for (const listener of this.listeners) listener();
     };
@@ -425,6 +435,10 @@ export class OtherPcs {
           if (rosterUsable(self)) {
             connection.cancelRoster?.(); connection.cancelRoster = null;
             this.retries.delete(machineId);
+            // what every page of this browser may say of it meanwhile: it answered, and it opened (a direct carrier's way,
+            // Wi-Fi or Tailscale, is the check's to name)
+            if (transport.route === "relay") keepFinding(serverId, { kind: "answered", route: "relay", rttMs: 0 }, null);
+            forgetOpenFailure(serverId);
           } else awaitRoster();
           connection.self = self;
           connection.fresh = true;

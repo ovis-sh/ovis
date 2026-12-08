@@ -10,6 +10,7 @@ import { accountDevice, withAccountDevice } from "../account/accountDevice.ts";
 import { nextOpenStep, openRefusalOf } from "../account/openPc.ts";
 import { directoryProbeTargets, isNewAccountPc, matchesDirectoryTarget, newPcs, type MyPc } from "../account/myPcs.ts";
 import { noteSession, SEEN_PCS_MAX } from "../account/seenPcs.ts";
+import { keepFinding } from "./keptPcFacts.ts";
 import { importPublicKey } from "../../../shared/relay-e2ee.ts";
 import { sameSignIn, SignedOutError } from "../account/service.ts";
 import { indexedAccountStore, type AccountProvider, type AccountSession, type PendingPairing } from "../account/store.ts";
@@ -492,7 +493,7 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     }
     shell ??= (mount.createRoot ?? createRoot)(mount.container);
     shell.render(createElement(StrictMode, null, createElement(SettingsProvider, null, createElement(RelayShell, {
-      state, scoped, iosTab, wiped, addEntry: !scoped && entryHash === "#add", pcStatus: new Map(sweep.status), onCheckPcs: () => void sweep.check(), onFindPc: () => void findPc(), onPair: confirmed, onRetry: retry, onCancel: cancel, onBack: toFront, onForget: forget, onForgetSaved: forgetSaved,
+      state, scoped, iosTab, wiped, addEntry: !scoped && entryHash === "#add", pcStatus: new Map(sweep.display), onCheckPcs: () => void sweep.check(), onFindPc: () => void findPc(), onPair: confirmed, onRetry: retry, onCancel: cancel, onBack: toFront, onForget: forget, onForgetSaved: forgetSaved,
       onUpdate: updates.update, onMatch: match, onCodeStart: codeStart, onCodeSubmit: codeSubmit, onCodeMatch: codeMatch, onOpenPc: openPc,
       sheetJoin, launchJoin: entry.serverId !== null && launchJoinFor(entry.serverId), onWaitAgain: () => void waitAgain(),
       signedIn: account.state?.kind === "signed-in", onAskAgain: askAgain,
@@ -1267,6 +1268,8 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     lastPc = attempt.offer.server_id;
     void decisions.set("last_pc", lastPc).catch(() => undefined);
     keepLaunchTried([]);
+    // what the lists of every page of this browser may say of it meanwhile: it answered here (keptPcFacts, display only)
+    if (opened.route === "relay") keepFinding(attempt.offer.server_id, { kind: "answered", route: "relay", rttMs: 0 }, null);
     // opened here: a PC an introduction alone saved is now one this device chose, which a later launch may reopen
     void store.get(attempt.offer.server_id).then((saved) => saved?.introduced_at === undefined ? undefined
       : store.update(attempt.offer.server_id, (current) => {

@@ -20,7 +20,8 @@ import { HeaderPcSwitch } from "./HeaderPcSwitch.tsx";
 import { buildOrbitModel } from "../lib/relayOrbitLayout.ts";
 import { translate } from "../lib/i18n.ts";
 import { indexedDeviceStore } from "../lib/relay/device.ts";
-import { OtherPcs, installOtherPcs } from "../lib/relay/otherPcs.ts";
+import { OtherPcs, installOtherPcs, type OtherPcsDeps } from "../lib/relay/otherPcs.ts";
+import { dropKeptPcFacts } from "../lib/relay/keptPcFacts.ts";
 import { MyPcs, relayTabPcs } from "./ConnectStart.tsx";
 import { MachineSidebar } from "./MachineSidebar.tsx";
 import { RelayShellCardContent } from "./RelayShellScreens.tsx";
@@ -378,6 +379,45 @@ it("the hosted account row subscribes to the open failure and reoffers its sessi
     expect(attempts).toEqual([id, id]);
     expect(page.one(".connection-text").textContent).toStartWith("On ·");
   } finally { await page.render(null); installOtherPcs(null); lookup.mockRestore(); saved.mockRestore(); }
+});
+
+it("after a reload, a folded tree whose open failed on the page before reads Could not reach this machine with Check again in the tree, the PC switch and My PCs, and Check again opens it", async () => {
+  page.window.history.replaceState({}, "", `/s/${"c".repeat(32)}/`);
+  document.head.insertAdjacentHTML("beforeend", '<meta name="ovis-shell" content="relay">');
+  page.window.happyDOM.setViewport({ width: 390, height: 844 });
+  const saved = spyOn(indexedDeviceStore, "list").mockResolvedValue([]);
+  const lookup = spyOn(indexedDeviceStore, "get").mockResolvedValue(undefined);
+  // the account lists the PC and opens it by its key, as the page's lists (and so its trees) have it
+  const listed = [{ server_id: id, name: "Desk", relay: "wss://relay.example", server_public_key: "key", open: true, off: false }];
+  const deps = (open: OtherPcsDeps["open"]): OtherPcsDeps => ({ hidden: () => false, onVisibility: () => noop, setTimeout: () => noop, storage: null, foldKey: key => key, open, events: () => noop,
+    account: { rows: () => listed, read: async () => true } });
+  const candidate = { server_id: id, name: "Desk", relay: "wss://relay.example", check: answered };
+  try {
+    // the page before: the tree in use failed to open, its PC answering all the same
+    const before = new OtherPcs(deps((_key, _signal, fatal) => { fatal(new RelayAdmissionTimeoutError("welcome")); return new Promise(() => {}); }));
+    before.setCandidates([candidate]);
+    before.setInUse(`shell-pc-${id}`);
+    expect(before.failure(id)).toBe("pc-unresponsive");
+    before.dispose();
+    // reloaded: its tree is folded, so this page opens nothing for it, and its own check found the PC answering
+    const opened: string[] = [];
+    const others = new OtherPcs(deps((key) => { opened.push(key); return new Promise(() => {}); }));
+    installOtherPcs(others);
+    others.setCandidates([candidate]);
+    const folded = others.rows()[0]!;
+    expect(pcSession(folded).resting).toBe(true);
+    await view(<PagePcs shown={false}>{tree([folded])}</PagePcs>);
+    expect(page.one(".machine-group .machine-state").textContent?.split(" · ")[0]).toBe("Could not reach this machine");
+    await view(<PagePcs shown={false}><HeaderPcSwitch name="Here" className="test" machines={[{ ...machine, id: "here", name: "Here" }, folded]} selectedMachineId="here" onPick={noop} /></PagePcs>);
+    await act(async () => page.one<HTMLButtonElement>(".pc-switch").click());
+    expect(document.querySelector(`[data-item="pc:${folded.id}"] .row-sheet-hint`)?.textContent).toBe("Could not reach this machine");
+    await act(async () => page.one<HTMLButtonElement>(".pc-switch").click());
+    renders(<MyPcs devices={[]} accountPcs={[desk]} checked={new Map([[id, answered]])} phone={phone} />, ".my-pc-state", "Could not reach this machine");
+    await view(<PagePcs shown={false}>{tree([folded])}</PagePcs>);
+    expect(opened).toEqual([]);
+    await act(async () => page.one<HTMLButtonElement>(".machine-recheck").click());
+    expect(opened).toEqual([id]);
+  } finally { await page.render(null); installOtherPcs(null); dropKeptPcFacts(); lookup.mockRestore(); saved.mockRestore(); }
 });
 
 it("the closed off fold contains Office but leaves the failed Lab tree and its retry visible", async () => {

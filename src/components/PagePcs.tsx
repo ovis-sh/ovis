@@ -4,6 +4,7 @@ import type { DesktopKeyPcs } from "../lib/account/desktopPcs.ts";
 import { currentOtherPcs, otherPcServer, useAccountOtherPcs, useAccountPcsSettled, useOtherPcFailures, type AccountOtherPc, type OtherPcs } from "../lib/relay/otherPcs.ts";
 import { pcRow, type PcRow, type PcRowFacts } from "../lib/relay/pcRow.ts";
 import { pcSession } from "../lib/relay/pcSession.ts";
+import { keptOpenFailure, onKeptPcFacts } from "../lib/relay/keptPcFacts.ts";
 import type { PcOpenReason } from "../lib/relay/pcOpenability.ts";
 import type { RelayFailure } from "../lib/relay/shellState.ts";
 import { serverIdOfPath, shellMode } from "../lib/shellMode.ts";
@@ -36,7 +37,8 @@ export function PagePcs({ desktop, shown, watching = false, children }: { deskto
   const settled = useAccountPcsSettled(others);
   const hosted = useShellPcs(relayPage, shown, undefined, settled ? account : null);
   const hostedFailures = useOtherPcFailures(others);
-  const failures = new Map([...(desktop?.failures ?? []), ...hostedFailures]);
+  const kept = useKeptOpenFailures(others, [...hosted.pcs.map((pc) => pc.server_id), ...account.map((pc) => pc.server_id)], hostedFailures);
+  const failures = new Map([...kept, ...(desktop?.failures ?? []), ...hostedFailures]);
   const reasons = new Map(account.flatMap(pc => pc.reason === undefined ? [] : [[pc.server_id, pc.reason] as const]));
   const recheck = (id: string) => {
     if (!hostedFailures.has(id) && desktop && (desktop.failures.has(id) || desktop.pcs.some(pc => pc.server_id === id))) { desktop.recheck(id); return; }
@@ -48,6 +50,28 @@ export function PagePcs({ desktop, shown, watching = false, children }: { deskto
   return <PageContext.Provider value={{ desktop, relayPage, others, account, hosted, failures, reasons, recheck, watching, owns,
     status: new Map([...(desktop?.status ?? []), ...hosted.status]), accountOff: new Set([...(desktop?.accountOff ?? []), ...hosted.accountOff]) }}>{children}</PageContext.Provider>;
 }
+
+/**
+ * The opens another page of this browser saw fail (keptPcFacts), for the PCs this page lists and has no session to (a
+ * folded tree, a link row): what their rows say until this page opens them itself. A PC this page has a session to, or
+ * a failure of its own for, says only that.
+ */
+function useKeptOpenFailures(others: OtherPcs | null, ids: readonly string[], own: ReadonlyMap<string, RelayFailure>): ReadonlyMap<string, RelayFailure> {
+  const rows = useSyncExternalStore(others?.subscribe ?? noSubscription, others?.rows ?? (() => NO_ROWS));
+  const [, changed] = useState(0);
+  useEffect(() => onKeptPcFacts(() => changed((count) => count + 1)), []);
+  if (others === null) return NO_FAILURES;
+  const kept = new Map<string, RelayFailure>();
+  for (const serverId of new Set([...ids, ...rows.flatMap((machine) => otherPcServer(machine.id) ?? [])])) {
+    if (own.has(serverId)) continue;
+    const row = rows.find((machine) => otherPcServer(machine.id) === serverId);
+    if (row !== undefined && !pcSession(row).resting) continue;
+    const reason = keptOpenFailure(serverId);
+    if (reason !== undefined) kept.set(serverId, reason);
+  }
+  return kept;
+}
+const NO_FAILURES: ReadonlyMap<string, RelayFailure> = new Map();
 
 /**
  * A tree whose session to its PC was up and is lost: the page checks that PC at once instead of at its next sweep, so a PC
