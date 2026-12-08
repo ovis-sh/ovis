@@ -3,7 +3,8 @@ import { seedOpenCaches } from "./openCaches.fixture.ts";
 import { dropKeptPcFacts, keepFinding, keepOpenFailure, keptFinding } from "./keptPcFacts.ts";
 import { issueLaunch, shellRoute, setShellRoute } from "./shellRoute.ts";
 import { afterEach, beforeEach, describe, expect, it, jest, setSystemTime } from "bun:test";
-import type { ReactElement } from "react";
+import { act, type ReactElement } from "react";
+import { openPage } from "../page.fixture.ts";
 import { renderToStaticMarkup } from "react-dom/server";
 import { SettingsProvider } from "../settings.ts";
 import { RelayShellCardContent } from "../../components/RelayShellScreens.tsx";
@@ -1538,6 +1539,37 @@ describe("the hosted shell's front page", () => {
         await until(() => went.length > 0, "the PC Check again found answering");
         expect(went).toEqual([`/s/${a}/`]);
       } finally { dropKeptPcFacts(); }
+    });
+
+    it("My PCs Check again opens the failed account row only after that PC answers", async () => {
+      const page = openPage("https://app.ovis.sh/#my-pcs");
+      const row = accountRow();
+      const signIn = await registeredSignIn();
+      const asked = Promise.withResolvers<string>();
+      const answer = Promise.withResolvers<void>();
+      const went: string[] = [];
+      const options = { ...signIn, store: deviceStore([]), accountFetch: directoryOf([row]) };
+      try {
+        keepOpenFailure(row.server_id, "pc-unresponsive");
+        await mountRelayShell(mountFor({ ...options, entryUrl: window.location.href,
+          navigate: path => { went.push(path); }, checkPc: async target => {
+            asked.resolve(target.server_id);
+            await answer.promise;
+            return { kind: "answered", route: "relay", rttMs: 1 };
+          } }));
+        await page.render(rendered.at(-1));
+        const button = page.one<HTMLButtonElement>(".my-pc button.my-pc-check");
+        await act(async () => { button.click(); });
+        expect(await asked.promise).toBe(row.server_id);
+        expect(went).toEqual([]);
+        await act(async () => { answer.resolve(); });
+        expect(went).toEqual([`/s/${row.server_id}/`]);
+
+        const opened: string[] = [];
+        await mountRelayShell(mountFor({ ...options, entryUrl: new URL(went[0]!, window.location.origin).href,
+          open: async offer => { opened.push(offer.server_id); throw new RelayPcOfflineError(); } }));
+        expect(opened).toContain(row.server_id);
+      } finally { answer.resolve(); await page.close(); }
     });
 
     it("keeps that the relay had nobody for a PC its own page could not open, so every list says Off over an answer kept before", async () => {
