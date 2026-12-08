@@ -556,6 +556,25 @@ it("Try again after a retry's account read did not answer reads the account agai
   expect(keys).toEqual([held.key.public_spki, replaced.key.public_spki]);
 });
 
+it("a page left after its wait ended on a failure keeps that failure and its Try again", async () => {
+  const { run, keys } = await pressedNewPc(["refuse", "admit"]);
+  jest.useFakeTimers();
+  run.current().onPair();
+  await run.settled(() => waitingForTheRead(run));
+  const release = run.holdDirectory();
+  jest.advanceTimersByTime(65_000);
+  await run.settled(() => run.current().state.kind === "connecting" && !waitingForTheRead(run));
+  jest.advanceTimersByTime(ACCOUNT_READ_WAIT_MS);
+  await run.settled(() => run.current().state.kind === "failed");
+  // left once the failure is on screen: nothing of the wait is left to end, so Back finds the same failure
+  window.dispatchEvent(new Event("pagehide"));
+  release();
+  run.current().onRetry();
+  await run.appOpened;
+  jest.useRealTimers();
+  expect({ tries: keys.length, apps: run.apps() }).toEqual({ tries: 2, apps: 1 });
+});
+
 it("a page left while it waits for the PC's read tries nothing more after the wait", async () => {
   const { run, keys } = await pressedNewPc(["refuse", "admit"]);
   jest.useFakeTimers();

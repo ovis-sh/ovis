@@ -953,9 +953,9 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     if (!wait) { show({ kind: "failed", failure: "not-added-yet", name, detail: null, server_id: attempt.offer.server_id }); return; }
     show({ kind: "connecting", name, waiting: true, unseenRetryAt: Date.now() + UNSEEN_KEY_RETRY_MS });
     unseenWait = attempt;
-    holdTimer = setTimeout(() => { if (last === attempt) void accountOpenAgain(attempt, tries + 1); }, UNSEEN_KEY_RETRY_MS);
+    holdTimer = setTimeout(() => { unseenWait = null; if (last === attempt) void accountOpenAgain(attempt, tries + 1); }, UNSEEN_KEY_RETRY_MS);
   };
-  /** the attempt whose wait for the PC's read is counting down: leaving the page ends it (pagehide, below) */
+  /** the attempt whose wait for the PC's read is counting down, until its timer fires: leaving the page ends it (pagehide, below) */
   let unseenWait: Attempt | null = null;
   // a page left during that wait tries nothing more, even kept whole by the browser (back/forward cache): coming back
   // loads it again (`left`, the pageshow above), which asks the one rule anew
