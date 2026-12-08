@@ -125,6 +125,39 @@ it("shows the three numbers sent by the connected PC and answers only with the c
   });
 });
 
+it("closes the card on a wrong pick and leaves a line that names the device it turned away", async () => {
+  const read = Promise.withResolvers<void>();
+  // the PC's refusal, with the read of its body told: what the page makes of it follows in the same turn
+  const refusal = (): Response => {
+    const response = Response.json({ error: { code: "wrong_digits", message: "Those are not the digits the new device shows; it was not let in." } }, { status: 409 });
+    const json = response.json.bind(response);
+    response.json = () => json().finally(read.resolve);
+    return response;
+  };
+  await withPendingDevices({ remoteDecision: refusal }, async ({ page, laptop }) => {
+    const request: RemotePairingRequest = { id: "waiting", label: "New browser", intent: "pc", choices: ["012345", "222222", "333333"], expires_at: new Date(Date.now() + 90_000).toISOString(), key: "new-key" };
+    const card = () => page.window.document.querySelector('[role="alertdialog"]');
+    const refused = () => [...page.window.document.querySelectorAll('[data-testid="remote-pairing-refused"]')];
+    const tell = (pairings: RemotePairingRequest[]) => laptop.read({ type: "machine-event", event: { type: "remote-pairings", pairings } });
+    await act(async () => {
+      laptop.snapshot([DEVICE_NOTICE_FEATURE, "machine-events"]);
+      tell([request]);
+    });
+    const buttons = [...card()!.querySelectorAll("button")];
+    await act(async () => { buttons.find((button) => button.hasAttribute("aria-pressed"))!.click(); });
+    expect(refused()).toHaveLength(0);
+    await act(async () => { buttons.find((button) => button.textContent === "Approve")!.click(); await read.promise; });
+    // the refusal alone closes the card: the PC's list without the request need not have come yet
+    expect(card()).toBeNull();
+    expect(refused().map((line) => line.textContent?.includes(request.label))).toEqual([true]);
+    await act(async () => { tell([]); });
+    expect(card()).toBeNull();
+    expect(refused()).toHaveLength(1);
+    await act(async () => { refused()[0]!.querySelector("button")!.click(); });
+    expect(refused()).toHaveLength(0);
+  });
+});
+
 it.each(["local link reconnects", "page becomes visible"])("#4457: shows a waiting local pairing without the next poll when the %s", async (trigger) => {
   jest.useFakeTimers();
   let waiting: readonly OwnJoinRequest[] = [];
