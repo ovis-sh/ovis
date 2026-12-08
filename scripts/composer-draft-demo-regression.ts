@@ -485,12 +485,17 @@ await withComposerFitDemo(async ({ app, browser, withCard }) => {
             // kill, with nothing said. Bounded, and a miss names where and what the page was running.
             await page.waitForFunction(() => (window as unknown as { zoomFramed?: boolean }).zoomFramed === true, undefined, { timeout: 10_000 })
               .catch(async (error: unknown) => {
-                const cdp = await page.context().newCDPSession(page);
-                const paused = new Promise<{ callFrames: { functionName: string; url: string; location: { lineNumber: number } }[] }>((resolve) => cdp.once("Debugger.paused", resolve as never));
-                const within = <T,>(work: Promise<T>, fallback: T): Promise<T> => Promise.race([work, new Promise<T>((resolve) => setTimeout(() => resolve(fallback), 3_000))]);
-                await within(cdp.send("Debugger.enable").then(() => cdp.send("Debugger.pause")), undefined);
-                const stack = await within(paused.then((event) => event.callFrames.slice(0, 15).map((frame) => `${frame.functionName || "(anonymous)"}@${frame.url.split("/").pop()}:${frame.location.lineNumber}`)), null);
-                console.error(`Zoom frames timeout: ${JSON.stringify({ width, draft: drafts.indexOf(text), zoom, stack: stack ?? "no pause within 3 s: the page's main thread is not running script" })}`);
+                // the original error is what fails the run: a page that crashed or closed has no stack to name
+                if (error instanceof Error && error.name === "TimeoutError") try {
+                  const cdp = await page.context().newCDPSession(page);
+                  const paused = new Promise<{ callFrames: { functionName: string; url: string; location: { lineNumber: number } }[] }>((resolve) => cdp.once("Debugger.paused", (event) => resolve(event)));
+                  const within = <T,>(work: Promise<T>, fallback: T): Promise<T> => Promise.race([work, new Promise<T>((resolve) => setTimeout(() => resolve(fallback), 3_000))]);
+                  await within(cdp.send("Debugger.enable").then(() => cdp.send("Debugger.pause")), undefined);
+                  const stack = await within(paused.then((event) => event.callFrames.slice(0, 15).map((frame) => `${frame.functionName || "(anonymous)"}@${frame.url.split("/").pop()}:${frame.location.lineNumber}`)), null);
+                  console.error(`Zoom frames timeout: ${JSON.stringify({ width, draft: drafts.indexOf(text), zoom, stack: stack ?? "no pause within 3 s: the debugger did not answer or the main thread is not running script" })}`);
+                } catch (cause) {
+                  console.error(`Zoom frames timeout: ${JSON.stringify({ width, draft: drafts.indexOf(text), zoom, diagnosticError: cause instanceof Error ? cause.message : String(cause) })}`);
+                }
                 throw error;
               });
             // The width observer commits the automatic height after layout zoom rewraps text.
