@@ -140,6 +140,30 @@ it("fails a session whose PC sends only a roster with an error as one that sends
   } finally { warn.mockRestore(); }
 });
 
+it("keeps saying a PC's herdr is away through its tries, never Connecting or Disconnected between them, and opens it now on Check again", async () => {
+  const { pcs, sessions, attached, advance, row } = silentSessions();
+  await attached(0);
+  sessions[0]!.events!.live(true);
+  sessions[0]!.events!.machines([herdrAway]);
+  expect({ state: row()?.state, error: row()?.error }).toEqual({ state: "error", error: herdrAway.error });
+  await advance(NO_ROSTER_MS);
+  // closed for the next try: its row is still the PC whose herdr is away, not a resting or a connecting one
+  expect({ closed: sessions[0]!.closed, state: row()?.state, error: row()?.error }).toEqual({ closed: 1, state: "error", error: herdrAway.error });
+  await advance(RETRY_MS[0]);
+  await attached(1);
+  expect({ sessions: sessions.length, state: row()?.state }).toEqual({ sessions: 2, state: "error" });
+  // Check again does not wait for the try's own deadline: it opens the PC anew at once
+  pcs.retry("pc1");
+  expect(sessions.map((session) => session.closed)).toEqual([1, 1, 0]);
+  await attached(2);
+  sessions[2]!.events!.live(true);
+  sessions[2]!.events!.machines([desk]);
+  expect(row()?.state).toBe("connected");
+  // a PC whose tree is up is left to its session: Check again opens nothing more
+  pcs.retry("pc1");
+  expect(sessions.length).toBe(3);
+});
+
 it("gives a PC whose roster turns to an error the same deadline, and keeps it when the roster is good again in time", async () => {
   const warn = spyOn(console, "warn").mockImplementation(() => {});
   try {

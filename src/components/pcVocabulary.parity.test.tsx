@@ -105,6 +105,13 @@ it("an open tree of a PC the page's check found off reads Off with Check again, 
   }
 });
 
+it("a folded tree of a PC the page's check found on reads On, as the same PC's row does on the desktop", async () => {
+  const folded: Machine = { ...machine, id: `shell-pc-${id}`, relay: { server_id: id, relay: "wss://relay.example" }, state: "disconnected" };
+  await view(<PagePcs shown desktop={{ pcs: [desk], failures: new Map(), status: new Map([[id, answered]]), accountOff: new Set(), signInAgain: null, recheck: noop }}>{tree([folded])}</PagePcs>);
+  expect(page.one(".machine-group .machine-state").textContent).toBe("On");
+  expect(page.container.querySelector(".machine-offline-toggle, .machine-recheck")).toBeNull();
+});
+
 it("a relay PC the server found off offers Check again on its row, as every off row does", async () => {
   const office: Machine = { ...machine, name: "Office", state: "reconnecting", error: "The PC did not answer through the relay" };
   for (const node of [tree([office]), <PagePcs shown desktop={{ pcs: [desk], failures: new Map(), status: new Map(), accountOff: new Set(), signInAgain: null, recheck: noop }}>{tree([office])}</PagePcs>]) {

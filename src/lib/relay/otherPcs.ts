@@ -240,12 +240,19 @@ export class OtherPcs {
     return this.failedWhy.get(serverId);
   }
 
-  /** Check again on a PC that failed: offered as a tree once more, its tries counted from the first. */
+  /**
+   * Check again on a PC that failed, or on one whose tree has brought no good roster yet (its herdr away or hung, its tries
+   * still going): offered as a tree once more, opened now, its tries counted from the first. A tree whose PC sent a good
+   * roster is left to its session.
+   */
   retry(serverId: string): void {
-    if (!this.forgetFailure(serverId)) return;
     const machineId = otherPcId(serverId);
+    const connection = this.connections.get(machineId);
+    const trying = this.retries.has(machineId) || (connection !== undefined && !rosterUsable(connection.self));
+    if (!this.forgetFailure(serverId) && !trying) return;
     this.retries.get(machineId)?.cancel?.();
     this.retries.delete(machineId);
+    if (connection !== undefined && !rosterUsable(connection.self)) this.close(machineId);
     this.reconcile();
   }
 
@@ -372,6 +379,8 @@ export class OtherPcs {
         retry.count += 1;
         retry.cancel = this.deps.setTimeout(() => { retry.cancel = null; this.reconcile(); }, wait);
         this.retries.set(machineId, retry);
+        // its row says it is tried again, not that it rests
+        this.publish();
         return;
       }
       this.retries.delete(machineId);
@@ -471,13 +480,17 @@ export class OtherPcs {
       const connection = this.connections.get(id);
       const self = connection?.self ?? this.lastSelf.get(id) ?? null;
       const up = connection !== undefined && connection.self !== null && connection.live && connection.fresh && connection.transport?.route !== undefined;
+      // tried again on its own: a session closed for a try to come is not a resting one
+      const retrying = connection === undefined && this.retries.get(id)?.cancel != null;
+      // a PC whose last roster said its herdr is away goes on saying so while its tries go on, not Connecting ⇄ Disconnected
+      const unusable = !up && (connection !== undefined || retrying) && self !== null && !rosterUsable(self);
       return {
         id, name: candidate.name ?? self?.name ?? candidate.server_id.slice(0, 8), kind: "relay",
         relay: { server_id: candidate.server_id, relay: candidate.relay }, server_id: candidate.server_id,
         enabled: true,
         // reached, the PC says how its own herdr is (an error keeps its last workspaces, greyed)
-        error: up ? self!.error : null,
-        state: up ? self!.state : connection === undefined ? "disconnected" : connection.self !== null ? "reconnecting" : "connecting",
+        error: up || unusable ? self!.error : null,
+        state: up ? self!.state : unusable ? "error" : connection === undefined ? (retrying ? "connecting" : "disconnected") : connection.self !== null ? "reconnecting" : "connecting",
         ...(this.watched.has(id) ? { view_only: true as const } : {}),
         snapshot: self?.snapshot ?? null,
         ...(this.herdrOf.has(id) ? { herdr: this.herdrOf.get(id)! } : self?.herdr === undefined ? {} : { herdr: self.herdr }),
