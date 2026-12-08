@@ -5,7 +5,6 @@
 export const RELAY_JA: Record<string, string> = {
   "Ovis cannot use the camera. Allow it in the phone's Settings, under Apps, Ovis, Permissions.": "Ovis はカメラを使えません。スマホの設定の アプリ → Ovis → 権限 で許可してください。",
   "Removed|pc state": "削除済み",
-  "Add back": "再び追加",
   "Unknown|pc state": "不明",
   "Off|pc state": "オフ",
   "Could not reach this machine": "このマシンに接続できません",

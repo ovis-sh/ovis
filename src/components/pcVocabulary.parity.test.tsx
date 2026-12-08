@@ -324,7 +324,7 @@ it("draws on the map every other PC the sidebar lists, its trees and its link ro
   expect(head).toBe("2 of 5 connected");
 });
 
-it("a PC removed here reads Removed with one Add back on the sidebar, Settings and the map, and Add back ends the removal", async () => {
+it("a PC removed here reads Removed with one Add back on the sidebar, the header switch, Settings and the map, and Add back ends the removal", async () => {
   await RelayOrbitStage.preload();
   const devices = createDeviceListStore();
   devices.set([]);
@@ -333,7 +333,9 @@ it("a PC removed here reads Removed with one Add back on the sidebar, Settings a
   // this desktop's own PC, another than Desk: Desk is only the account's, so it is a link row, not a tree
   const roster: Machine[] = [{ ...machine, id: "here", kind: "local", name: "Local", server_id: "c".repeat(32) } as Machine];
   const restored: string[] = [];
+  page.window.happyDOM.setViewport({ width: 390, height: 844 });
   await view(<PagePcs shown desktop={{ pcs: [{ server_id: id, name: "Desk" }], failures: new Map(), status: new Map(), accountOff: new Set(), signInAgain: null, account: "acct", remove: noop, restore: (key) => { restored.push(key); }, recheck: noop }}>
+    <HeaderPcSwitch name="Local" className="test" machines={roster} selectedMachineId="here" onPick={() => { throw Error("Add back must not switch PC"); }} />
     {tree(roster)}
     <ul><AccountPcRows pcs={[desk]} onChanged={noop} /></ul>
     <RelayOrbitMap machines={roster} devices={devices} relayStatus={null} watching={false} guest={false} selectedTarget={null} onSelectTarget={noop} />
@@ -347,7 +349,13 @@ it("a PC removed here reads Removed with one Add back on the sidebar, Settings a
   expect({ sidebar: actionsOf(link), settings: actionsOf(settings) }).toEqual({ sidebar: ["Add back"], settings: ["Add back"] });
   await act(async () => link.querySelector<HTMLButtonElement>("button")!.click());
   await act(async () => settings.querySelector<HTMLButtonElement>("button")!.click());
-  expect(restored).toEqual([id, id]);
+  // the header's PC switch: the same word and the same one action
+  await act(async () => page.one<HTMLButtonElement>(".pc-switch").click());
+  expect(document.querySelector(`[data-item="link:${id}"] .row-sheet-hint`)?.textContent).toBe("Removed");
+  const switchRow = document.querySelector(`[data-item="link:${id}"]`)!.parentElement!;
+  expect([...switchRow.querySelectorAll("button[aria-label]")].map((button) => button.getAttribute("aria-label"))).toEqual(["Add back"]);
+  await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Add back"]')!.click());
+  expect(restored).toEqual([id, id, id]);
 });
 
 it("draws a PC the account holds back as a New PC on the map, as its row in the list says", async () => {

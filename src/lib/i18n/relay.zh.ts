@@ -5,7 +5,6 @@
 export const RELAY_ZH: Record<string, string> = {
   "Ovis cannot use the camera. Allow it in the phone's Settings, under Apps, Ovis, Permissions.": "Ovis 无法使用相机。请在手机的设置 → 应用 → Ovis → 权限中允许。",
   "Removed|pc state": "已移除",
-  "Add back": "重新添加",
   "Unknown|pc state": "未知",
   "Off|pc state": "已关闭",
   "Could not reach this machine": "无法连接此机器",
