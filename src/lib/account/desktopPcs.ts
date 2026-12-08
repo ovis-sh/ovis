@@ -152,7 +152,7 @@ export function useDesktopKeyPcs(on: boolean | "links", shown: boolean, load: ()
         if (latest.current.get(pc.server_id) !== asked) return;
         if (found.kind === "answered") answeredChecks.current.set(pc.server_id, (answeredChecks.current.get(pc.server_id) ?? 0) + 1);
         keepFinding(pc.server_id, found, pc);
-        const result = displayFinding(pc.server_id, pc, found) ?? found;
+        const result = displayFinding(pc.server_id, pc, found);
         setStatus((current) => new Map(current).set(pc.server_id, result));
       });
   };

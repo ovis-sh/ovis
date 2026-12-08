@@ -79,6 +79,8 @@ export function forgetOfflineFinding(serverId: string): void {
 
 /** The sweep's display: a newer session absence supersedes its last probe, not a current relay outage.
  * Completed checks publish before display. Consumers of this already-resolved map must not merge it a second time. */
+export function displayFinding(id: string, route: Route | null, own: PcStatus): PcStatus;
+export function displayFinding(id: string, route: Route | null, own: PcStatus | undefined): PcStatus | undefined;
 export function displayFinding(id: string, route: Route | null, own: PcStatus | undefined): PcStatus | undefined {
   const kept = keptFinding(id, route);
   if (own?.kind === "offline" && own.reason === "relay" && !own.relayAnswered) return own;
