@@ -58,7 +58,8 @@ function timedOutOpening() {
 }
 
 it.each([
-  { code: "herdr_unavailable", operation: "session.snapshot" },
+  { code: "herdr_error", operation: "session.snapshot" },
+  { code: "connect_failed", operation: "session.snapshot" },
   { code: "connect_failed" }, // a PC from before errors named the operation
 ])("retries the replacement stream when its opening snapshot fails with $code", async (fault) => {
   const { client, socket } = timedOutOpening();
@@ -80,6 +81,17 @@ it.each([
     expect(recovered).not.toBe(replacement);
     recovered.open();
     recovered.receive(snapshot([]));
+    expect(client.snapshotFailed).toBe(false);
+  } finally { client.close(); }
+});
+
+it.each([{ operation: "session.snapshot" as const }, {}])("leaves a first connection's refused herdr socket to the reconnect wait (%o)", (named) => {
+  const client = new HerdrSocket("ws://test/ws");
+  client.connect();
+  const socket = FakeSocket.last;
+  try {
+    socket.open();
+    socket.receive({ type: "error", ...named, code: "connect_failed", message: "herdr is restarting" });
     expect(client.snapshotFailed).toBe(false);
   } finally { client.close(); }
 });
