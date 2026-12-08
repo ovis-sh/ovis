@@ -1,6 +1,6 @@
 import { afterEach, expect, it, jest, spyOn } from "bun:test";
 import { act } from "react";
-import type { OwnJoinRequest, PendingKey } from "../shared/machines.ts";
+import type { OwnJoinRequest, PendingKey, RemotePairingRequest } from "../shared/machines.ts";
 import type { DeviceRole } from "../shared/access.ts";
 import { App } from "./App.tsx";
 import { DEVICE_NOTICE_FEATURE, DeviceNoticeWire, NOTICE_SNAPSHOT } from "./lib/deviceNoticeWire.fixture.ts";
@@ -19,7 +19,7 @@ afterEach(async () => {
 });
 
 async function withPendingDevices(
-  options: { readonly decline?: () => Promise<Response>; readonly role?: () => DeviceRole; readonly ownJoins?: () => Response | Promise<Response> },
+  options: { readonly decline?: () => Promise<Response>; readonly role?: () => DeviceRole; readonly ownJoins?: () => Response | Promise<Response>; readonly remoteDecision?: (body: unknown) => Response },
   check: (fixture: { readonly page: Page; readonly laptop: DeviceNoticeWire }) => void | Promise<void>,
 ) {
   const originals = new Map<string, PropertyDescriptor | undefined>();
@@ -60,10 +60,11 @@ async function withPendingDevices(
   install("__HERDR_TEST_HOOKS__", false);
   install("WebSocket", Wire);
   install("EventSource", class extends EventTarget { close() {} });
-  install("fetch", async (input: string | URL) => {
+  install("fetch", async (input: string | URL, init?: RequestInit) => {
     const { pathname } = new URL(input, location);
     if (pathname === "/api/devices/pending/decline" && options.decline !== undefined) return options.decline();
     if (pathname === "/api/relay/joins" && options.ownJoins !== undefined) return options.ownJoins();
+    if (pathname === "/api/relay/pairing" && options.remoteDecision !== undefined) return options.remoteDecision(JSON.parse(String(init?.body)));
     if (pathname === "/api/health") return Response.json({
       auth: { required: false, authenticated: true, role: options.role?.() ?? "drive", ...(options.ownJoins === undefined ? {} : { via: "local" }) },
       web_ui: { boot_id: null, revision: null },
@@ -96,6 +97,129 @@ async function withPendingDevices(
   await act(async () => { laptop.open(); laptop.snapshot(); });
   await check({ page, get laptop() { return localWires.at(-1) ?? laptop; } });
 }
+
+it("shows the three numbers sent by the connected PC and answers only with the chosen number", async () => {
+  const sent: unknown[] = [];
+  await withPendingDevices({ remoteDecision: (body) => { sent.push(body); return Response.json({ ok: true }); } }, async ({ page, laptop }) => {
+    const request: RemotePairingRequest = { id: "waiting", label: "New browser", intent: "pc", choices: ["012345", "222222", "333333"], expires_at: new Date(Date.now() + 90_000).toISOString(), key: "new-key" };
+    const find = () => page.window.document.querySelector('[role="alertdialog"]');
+    const tell = (pairings: RemotePairingRequest[]) => laptop.read({ type: "machine-event", event: { type: "remote-pairings", pairings } });
+    expect(find()).toBeNull();
+    await act(async () => {
+      laptop.snapshot([DEVICE_NOTICE_FEATURE, "machine-events"]);
+      tell([request]);
+    });
+    const dialog = find();
+    expect(dialog).not.toBeNull();
+    expect(dialog?.textContent).toContain("New browser");
+    const choices = [...dialog!.querySelectorAll("button")].filter((button) => button.hasAttribute("aria-pressed"));
+    expect(choices.map((button) => button.textContent?.replace(/\s/g, ""))).toEqual(request.choices);
+    const approve = [...dialog!.querySelectorAll("button")].find((button) => button.textContent === "Approve")!;
+    expect(approve.disabled).toBe(true);
+    await act(async () => { choices[0]!.click(); });
+    expect(approve.disabled).toBe(false);
+    await act(async () => { approve.click(); });
+    expect(sent).toEqual([{ id: request.id, decision: "approve", digits: "012345" }]);
+    await act(async () => { tell([]); });
+    expect(find()).toBeNull();
+  });
+});
+
+/**
+ * What the PC answers a pick it does not take, with the read of that answer's body told: what the page makes of the
+ * answer follows in the same turn, so a test waits for the read and for no time.
+ */
+function refusal(status: number, code: string): { readonly answer: () => Response; readonly read: Promise<void> } {
+  const read = Promise.withResolvers<void>();
+  const answer = (): Response => {
+    const response = Response.json({ error: { code, message: `The PC said ${code}.` } }, { status });
+    const json = response.json.bind(response);
+    response.json = () => json().finally(read.resolve);
+    return response;
+  };
+  return { answer, read: read.promise };
+}
+
+/** The card of a device waiting at the connected PC, on a page that may approve it: what is told, drawn, picked and pressed. */
+const remoteRequest = (page: Page, laptop: DeviceNoticeWire) => {
+  const card = () => page.window.document.querySelector('[role="alertdialog"]');
+  const tell = (ids: string[], key = "new-key") => laptop.read({ type: "machine-event", event: { type: "remote-pairings", pairings: ids.map((id): RemotePairingRequest => ({
+    id, label: "New browser", intent: "pc", choices: ["012345", "222222", "333333"], expires_at: new Date(Date.now() + 90_000).toISOString(), key,
+  })) } });
+  return {
+    card,
+    refused: () => [...page.window.document.querySelectorAll('[data-testid="remote-pairing-refused"]')],
+    /** `key`: the asking device's key; another device may carry the same browser name */
+    ask: (id: string, key?: string) => act(async () => { tell([id], key); }),
+    gone: () => act(async () => { tell([]); }),
+    /** Picks the first number and presses Approve; `read` is the PC's answer being read, when the page reads it. */
+    approve: async (read?: Promise<void>) => {
+      const buttons = [...card()!.querySelectorAll("button")];
+      await act(async () => { buttons.find((button) => button.hasAttribute("aria-pressed"))!.click(); });
+      await act(async () => { buttons.find((button) => button.textContent === "Approve")!.click(); await read; });
+    },
+  };
+};
+
+async function withRemoteRequest(answers: (() => Response)[], check: (fixture: ReturnType<typeof remoteRequest>) => Promise<void>) {
+  await withPendingDevices({ remoteDecision: () => answers.shift()!() }, async ({ page, laptop }) => {
+    await act(async () => { laptop.snapshot([DEVICE_NOTICE_FEATURE, "machine-events"]); });
+    await check(remoteRequest(page, laptop));
+  });
+}
+
+it("closes the card on a wrong pick and leaves a line that names the device it turned away", async () => {
+  const wrong = refusal(409, "wrong_digits");
+  await withRemoteRequest([wrong.answer], async ({ card, refused, ask, gone, approve }) => {
+    await ask("waiting");
+    expect(refused()).toHaveLength(0);
+    await approve(wrong.read);
+    // the refusal alone closes the card: the PC's list without the request need not have come yet
+    expect(card()).toBeNull();
+    expect(refused().map((line) => line.textContent?.includes("New browser"))).toEqual([true]);
+    await gone();
+    expect(card()).toBeNull();
+    expect(refused()).toHaveLength(1);
+    await act(async () => { refused()[0]!.querySelector("button")!.click(); });
+    expect(refused()).toHaveLength(0);
+  });
+});
+
+it("keeps the card up, with its own error and no such line, when the PC refuses for another reason", async () => {
+  const failed = refusal(404, "relay_pairing_gone");
+  await withRemoteRequest([failed.answer], async ({ card, refused, ask, approve }) => {
+    await ask("waiting");
+    await approve(failed.read);
+    expect(card()).not.toBeNull();
+    expect(card()!.querySelector('[role="alert"]')).not.toBeNull();
+    expect(refused()).toHaveLength(0);
+  });
+});
+
+it("takes that line away once the same device is approved on its next try", async () => {
+  const wrong = refusal(409, "wrong_digits");
+  await withRemoteRequest([wrong.answer, () => Response.json({ ok: true, device_id: "new-device" })], async ({ card, refused, ask, approve }) => {
+    await ask("waiting");
+    await approve(wrong.read);
+    expect(refused()).toHaveLength(1);
+    await ask("again");
+    expect(card()).not.toBeNull();
+    await approve();
+    expect(refused()).toHaveLength(0);
+  });
+});
+
+it("keeps that line when another device of the same name is approved", async () => {
+  const wrong = refusal(409, "wrong_digits");
+  await withRemoteRequest([wrong.answer, () => Response.json({ ok: true, device_id: "other-device" })], async ({ refused, ask, approve }) => {
+    await ask("waiting");
+    await approve(wrong.read);
+    expect(refused()).toHaveLength(1);
+    await ask("other", "other-key");
+    await approve();
+    expect(refused()).toHaveLength(1);
+  });
+});
 
 it.each(["local link reconnects", "page becomes visible"])("#4457: shows a waiting local pairing without the next poll when the %s", async (trigger) => {
   jest.useFakeTimers();

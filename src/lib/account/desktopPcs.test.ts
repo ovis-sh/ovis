@@ -19,6 +19,7 @@ import { ACCOUNT_PCS_CHANGED_EVENT } from "./myPcs.ts";
 import { AccountService, SignedOutError } from "./service.ts";
 import { ACCOUNT_SESSION_EVENT, type AccountStore } from "./store.ts";
 import { markPcRemoved, readRemovals } from "../relay/removedPcs.ts";
+import { keptFinding } from "../relay/keptPcFacts.ts";
 
 describe("the desktop app's own key to the account's PCs", () => {
   it("registers this sign-in's key under the app's name, then reads the PCs that key opens", async () => {
@@ -72,18 +73,16 @@ describe("the desktop app's own key to the account's PCs", () => {
   it.each([
     ["48 hours ahead", 48 * 3_600_000],
     ["48 hours behind", -48 * 3_600_000],
-  ])("never opens by key a PC the account still lists inside its 24 hours, with this device's clock %s; once the account says it passed, opens it", async (_case, shift) => {
+  ])("opens a PC despite the old service's new-PC window, with this device's clock %s", async (_case, shift) => {
     const pair = generateKeyPair();
     const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
     const fresh = { server_id: deriveServerId(pair.publicKey), label: "New desk", added_at: ago(3_600_000), last_seen_at: ago(60_000), public_key: bytesToHex(pair.publicKey),
       relay: "wss://relay.ovis.sh", new_until: new Date(Date.now() + 3_600_000).toISOString(), admitted_at: ago(3_600_000) };
-    let listed: unknown[] = [fresh];
+    const listed: unknown[] = [fresh];
     const { deps } = await desktopSignedIn(`desk-clock-${shift}`, "fresh", () => listed);
     const read = () => readKeyPcs({ ...deps, openable: accountOpenablePcs }, "Ovis Desktop (Mac)");
     setSystemTime(new Date(Date.now() + shift));
     try {
-      expect(await read()).toMatchObject({ kind: "listed", pcs: [] });
-      listed = [{ ...fresh, new_until: null }];
       expect(await read()).toMatchObject({ kind: "listed", pcs: [{ server_id: fresh.server_id, name: "New desk" }] });
     } finally { setSystemTime(); }
   });
@@ -102,14 +101,14 @@ describe("the desktop app's own key to the account's PCs", () => {
     expect(pcs.map((pc) => [pc.name, pc.off])).toEqual([["Fresh", undefined], ["Stale", true]]);
   });
 
-  it("keeps a PC inside its 24 hours closed though the account service's clock says the window is over (condition 3 takes no service clock)", async () => {
+  it("opens the PC without interpreting an old window against the service clock", async () => {
     const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
     const pair = generateKeyPair();
     const fresh = { server_id: deriveServerId(pair.publicKey), label: "Fresh", added_at: ago(60_000), last_seen_at: ago(60_000), public_key: bytesToHex(pair.publicKey),
       relay: "wss://relay.ovis.sh", new_until: new Date(Date.now() + 30 * 60_000).toISOString(), admitted_at: ago(60_000), admitted_before_you: true };
     const { deps } = await desktopSignedIn("desk-window", "fresh", () => [fresh], () => Date.now() + 60 * 60_000);
     const read = await readKeyPcs({ ...deps, openable: accountOpenablePcs }, "Ovis Desktop (Mac)");
-    expect(read).toMatchObject({ kind: "listed", pcs: [] });
+    expect(read).toMatchObject({ kind: "listed", pcs: [{ server_id: fresh.server_id }] });
   });
 
   it("signed out, nothing is asked", async () => {
@@ -543,6 +542,62 @@ it("keeps a PC its check found off in the fold after the account hears from it a
   }, [], () => { const found = Promise.resolve({ kind: "offline", reason: "pc", at: 0 } as const); void found.then(() => ended.resolve()); return found; }, [{ ...office, off: true }]);
 });
 
+it("keeps a desktop tunnel's absence while reconnecting but reports a current relay outage", async () => {
+  const machine = { id: `account-${office.server_id}`, server_id: office.server_id, state: "reconnecting" as const };
+  const started = Promise.withResolvers<void>();
+  await withDesktopLink(() => new Response(null, { status: 404 }), async ({ page, checked, setRoster }) => {
+    await bounded(started.promise);
+    await act(async () => { checked.resolve({ kind: "offline", reason: "relay" }); });
+    expect(page.container.querySelector(".shell-pc")?.getAttribute("data-pc-state")).toBe("failed");
+    await setRoster([{ ...machine, error: "The PC did not answer through the relay" }]);
+    await setRoster([{ ...machine, error: null }]);
+    expect(page.container.querySelector(".shell-pc")?.getAttribute("data-pc-state")).toBe("off");
+    await setRoster([{ ...machine, error: "The relay could not be reached" }]);
+    expect(page.container.querySelector(".shell-pc")?.getAttribute("data-pc-state")).toBe("failed");
+    await setRoster([{ ...machine, state: "connected" }]);
+    expect(keptFinding(office.server_id, office)?.kind).not.toBe("offline");
+  }, [], () => { started.resolve(); return undefined; });
+});
+
+it("keeps a desktop PC's confirmed absence for its own page and rows through an inconclusive relay check", async () => {
+  const away = { kind: "offline", reason: "pc", at: Date.now() } as const;
+  const started = Promise.withResolvers<void>();
+  await withDesktopLink(() => new Response(null, { status: 404 }), async ({ page, checked, recheck }) => {
+    await bounded(started.promise);
+    await act(async () => { checked.resolve(away); });
+    await act(async () => { recheck(); });
+    const state = () => page.container.querySelector(".shell-pc")?.getAttribute("data-pc-state");
+    expect([state(), keptFinding(office.server_id, office)]).toEqual(["off", away]);
+    await act(async () => { recheck(); });
+    expect(state()).toBe("failed");
+    await act(async () => { recheck(); });
+    expect(state()).toBe("on");
+  }, [], n => { started.resolve(); return n === 1 ? undefined : Promise.resolve(n === 2 ? { kind: "offline", reason: "relay", relayAnswered: true } : n === 3 ? { kind: "offline", reason: "relay" } : answered); });
+});
+
+it("shows Connecting after an expired open until an unregistered tunnel's retry settles", async () => {
+  const clock = deadlineClock(OPEN_RETRY_MS);
+  const first = Promise.withResolvers<void>(), second = Promise.withResolvers<void>(), result = Promise.withResolvers<Response>();
+  let opens = 0;
+  try {
+    await withDesktopLink(async path => {
+      if (path.endsWith("/signs")) return signs(tell => tell({ ready: true }));
+      if (++opens === 1) { first.resolve(); throw new DOMException("open deadline", "TimeoutError"); }
+      second.resolve(); return result.promise;
+    }, async ({ page }) => {
+      await bounded(first.promise);
+      await act(async () => {});
+      const word = () => page.container.querySelector(".shell-pc")?.getAttribute("data-pc-state");
+      expect(word()).toBe("connecting");
+      await clock.advance(OPEN_RETRY_MS);
+      await bounded(second.promise);
+      expect(word()).toBe("connecting");
+      await act(async () => { result.reject(new DOMException("open deadline", "TimeoutError")); });
+      expect(word()).toBe("failed");
+    }, [], () => Promise.resolve(answered));
+  } finally { clock.restore(); }
+});
+
 it("keeps a PC's check result and asks no new check when the account changes only its off word, on the same route", async () => {
   const ended = Promise.withResolvers<void>();
   await withDesktopLink(() => new Response(null, { status: 404 }), async ({ page, checks, setDirectory }) => {
@@ -922,6 +977,65 @@ it("aborts an in-flight open and closes on the server when the PC leaves the acc
   });
 });
 
+it("leaves room for signatures during a cold start and drains every eligible open", async () => {
+  const directory = Array.from({ length: 8 }, (_, i) => ({ ...office, server_id: i.toString().repeat(32) }));
+  const signStream = Promise.withResolvers<void>();
+  const firstBatch = Promise.withResolvers<void>();
+  const waiting = new Map<string, () => void>();
+  const opened = new Set<string>();
+  await withDesktopLink((path, init) => {
+    if (path === `${relayApi}/signs`) return signs(send => { send({ ready: true, retained: [] }); signStream.resolve(); });
+    if (path !== `${relayApi}/open`) return new Response(null, { status: 404 });
+    const id: string = JSON.parse(String(init?.body)).pc.server_id;
+    opened.add(id);
+    return new Promise<Response>(resolve => {
+      waiting.set(id, () => resolve(Response.json({ machine: { id: `account-${id}` } })));
+      firstBatch.resolve();
+    });
+  }, async ({ checked }) => {
+    await bounded(signStream.promise);
+    await act(async () => { checked.resolve(answered); });
+    await bounded(firstBatch.promise);
+    // Local signs and their replies use the same HTTP origin as these long-lived POSTs.
+    // With the signs stream open, five pending POSTs would occupy the rest of Chromium's six sockets.
+    while (waiting.size > 0) {
+      expect(waiting.size).toBeLessThan(5);
+      const batch = [...waiting.values()];
+      waiting.clear();
+      await act(async () => { for (const finish of batch) finish(); });
+    }
+    expect([...opened].sort()).toEqual(directory.map(pc => pc.server_id));
+  }, [], undefined, directory);
+});
+
+it.each(["hung", "healthy"] as const)("judges an adopted %s tunnel by its first roster, not the deadline of the open request", async (pc) => {
+  const clock = deadlineClock(NO_ROSTER_MS);
+  const request = Promise.withResolvers<Response>();
+  const opened = Promise.withResolvers<void>();
+  let opens = 0, closes = 0;
+  const machine = { id: `account-${office.server_id}`, server_id: office.server_id };
+  try {
+    await withDesktopLink((path) => {
+      if (path === `${relayApi}/signs`) return signs(send => send({ ready: true, retained: [] }));
+      if (path === `${relayApi}/open`) { opens++; opened.resolve(); return request.promise; }
+      if (path === `${relayApi}/close`) closes++;
+      return Response.json({ ok: true });
+    }, async ({ page, setRoster }) => {
+      await bounded(opened.promise, 1500);
+      await setRoster([{ ...machine, state: "connecting" }]);
+      await act(async () => { request.reject(new DOMException("Request expired", "TimeoutError")); });
+      const state = () => page.one(".shell-pc").getAttribute("data-pc-state");
+      if (pc === "healthy") {
+        expect(state()).not.toBe("failed");
+        await setRoster([{ ...machine, state: "connected" }]);
+      }
+      await clock.advance(NO_ROSTER_MS);
+      await clock.advance(OPEN_RETRY_MS);
+      expect({ state: state(), closes, opens }).toEqual({ state: pc === "hung" ? "failed" : "on", closes: pc === "hung" ? 1 : 0, opens: 1 });
+    }, [], () => Promise.resolve(answered));
+  } finally { clock.restore(); }
+});
+
 it("fails an opened PC whose first roster brings no good entry in time (its herdr away), closes it, says why on its link, opens it again on Check again, and leaves a reconnect after a good roster to the server", async () => {
   // the roster deadline's timers, run by the test; every other timer runs as it would
   const deadlines = new Map<number, () => void>();
@@ -1105,7 +1219,7 @@ it("a PC removed here is not opened again by the window, after a restart or an u
   }, [], () => Promise.resolve(answered), [office, home]);
 });
 
-it("a PC removed here comes back once the account admits it after the removal, a New PC too; an older admission keeps it removed", async () => {
+it("a PC removed here comes back once the account admits it after the removal, even if the old service marks it new; an older admission keeps it removed", async () => {
   const page = openPage();
   try {
     const pair = generateKeyPair();
@@ -1122,9 +1236,9 @@ it("a PC removed here comes back once the account admits it after the removal, a
     markPcRemoved({ server_id: id, account: account!, why: "here", at: Date.now() - 864e5 });
     await read();
     expect(readRemovals().map((removal) => removal.server_id)).toEqual([id]);
-    // added to the account again a minute ago, inside its new-PC window: the newer fact wins, and its row says New PC
+    // added to the account again a minute ago, inside its new-PC window: the newer fact wins
     listed = [listing(60_000, new Date(Date.now() + 3_600_000).toISOString())];
-    await read();
+    expect(await read()).toMatchObject({ kind: "listed", pcs: [{ server_id: id }] });
     expect(readRemovals()).toEqual([]);
   } finally { await page.close(); }
 });

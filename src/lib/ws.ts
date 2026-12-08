@@ -6,6 +6,7 @@ import { promptSet } from "../../shared/secret-prompt.ts";
 import { opensZstdStream, TERMINAL_ZSTD, zstdStream } from "../../shared/terminal-zstd.ts";
 import type { BrowserInput } from "../../shared/browser-input.ts";
 import { ConnectionTrace } from "./connectionTrace.ts";
+import { snapshotTimeoutMs } from "./snapshot.ts";
 import { abandonNativeReads, getTransport, type Transport, type WebSocketLike } from "./transport.ts";
 
 type Handler = (message: ServerMessage) => void;
@@ -126,6 +127,8 @@ interface AttachState {
   windowsFit: boolean;
   fitOffered?: boolean;
   pendingKeptFit?: boolean;
+  /** an attach that leaves the size alone (keep_size, or as an observer): the server announces the grid in a pane-geometry frame first */
+  announcementOwed: boolean;
 }
 
 function defaultUrl(): string {
@@ -168,6 +171,7 @@ export class HerdrSocket {
   private readonly leaseChanges = new Map<string, number>();
   private roleChanges = 0;
   private readonly attached = new Map<string, AttachState>();
+  private readonly announcements = new WeakSet<ServerMessage>();
   private readonly watched = new Map<string, { cols: number; rows: number }>();
   /**
    * Per pane, the server views this connection ended or replaced (an unwatch, a watch over a running
@@ -298,6 +302,23 @@ export class HerdrSocket {
 
   private readonly trace: ConnectionTrace;
   private connectionEpoch = 0;
+  private missedSnapshot: number | null = null;
+  private checkingSnapshot = false;
+
+  get snapshotFailed(): boolean { return this.missedSnapshot !== null; }
+
+  /** A press checks herdr first, then reopens only the failed terminal stream, never its relay carrier. */
+  async retrySnapshot(check: () => Promise<unknown>): Promise<void> {
+    const socket = this.socket;
+    if (!socket || !this.connected || this.missedSnapshot !== this.connectionEpoch || this.checkingSnapshot) return;
+    this.checkingSnapshot = true;
+    try {
+      await check();
+      if (this.socket !== socket || this.missedSnapshot !== this.connectionEpoch) return;
+      socket.close();
+      this.connect();
+    } finally { this.checkingSnapshot = false; }
+  }
   private probeRefusalRecorded = false;
 
   constructor(url: string = defaultUrl()) {
@@ -422,6 +443,7 @@ export class HerdrSocket {
       for (const handler of this.beforeReplayHandlers) handler();
       for (const [paneId, state] of this.attached) {
         state.releaseSizeOwed = !state.keepSize;
+        state.announcementOwed = state.keepSize || this.mode === "observe";
         delete state.fitOffered;
         // Only the old connection could have ignored that resize. This attach already carries the current size intent.
         delete state.pendingKeptFit;
@@ -430,6 +452,7 @@ export class HerdrSocket {
     });
 
     let earlyNoticeOffer = false;
+    let receivedSnapshot = false;
     const pendingNotices: Extract<ServerMessage, { type: "device-notice-replay" | "device-notice" }>[] = [];
     socket.addEventListener("message", (event) => {
       if (this.socket !== socket) return;
@@ -442,6 +465,12 @@ export class HerdrSocket {
         message = JSON.parse(String(event.data)) as ServerMessage;
       } catch {
         return;
+      }
+      if (message.type === "snapshot") {
+        receivedSnapshot = true;
+        this.missedSnapshot = null;
+      } else if (!receivedSnapshot && message.type === "error" && message.code === "timeout" && snapshotTimeoutMs(message.message) > 0) {
+        this.missedSnapshot = epoch;
       }
       if (message.type === "pty-data") {
         const output = this.inflate(message);
@@ -462,6 +491,13 @@ export class HerdrSocket {
       // The server can force this connection to observe. Apply its authority before
       // waking pending submits or notifying UI handlers about the acknowledged role.
       let reclaimFit: AttachState | undefined;
+      if (message.type === "pane-geometry") {
+        const state = this.attached.get(message.pane_id);
+        if (state?.announcementOwed) {
+          state.announcementOwed = false;
+          this.announcements.add(message);
+        }
+      }
       if (message.type === "pane-geometry" && message.windows_fit) {
         const state = this.attached.get(message.pane_id);
         if (state) {
@@ -977,7 +1013,7 @@ export class HerdrSocket {
     this.outputSeen.delete(paneId);
     this.inputReady.delete(paneId);
     this.changeLease(paneId);
-    this.attached.set(paneId, { cols, rows, keepSize, releaseSizeOwed: !keepSize, windowsFit });
+    this.attached.set(paneId, { cols, rows, keepSize, releaseSizeOwed: !keepSize, windowsFit, announcementOwed: keepSize || this.mode === "observe" });
     this.send({ type: "attach", pane_id: paneId, cols, rows, flow_control: "ack", compress: TERMINAL_ZSTD, ...(windowsFit ? { windows_fit: true } : {}), receipt_resume_id: receiptResumeId(), ...(keepSize ? { keep_size: true } : {}) });
     if (this.conversationWanted.has(paneId) && this.features.has("conversation-watch")) {
       this.send({ type: "conversation-watch", pane_id: paneId, enabled: true, visible_cards: true });
@@ -1149,6 +1185,8 @@ export class HerdrSocket {
     if (state.windowsFit && !state.fitOffered && state.keepSize) state.pendingKeptFit = true;
     state.keepSize = false;
     state.releaseSizeOwed = true;
+    // a resize that reaches the server before it finished the attach makes it drive the size, and it announces nothing
+    state.announcementOwed = false;
     this.send({ type: "resize", pane_id: paneId, cols, rows });
   }
 
@@ -1241,6 +1279,11 @@ export class HerdrSocket {
     return this.attached.get(paneId)?.keepSize === true;
   }
 
+  /** The pane-geometry frame an attach that leaves the size alone got first: the grid as it was, no resize. */
+  announced(message: ServerMessage): boolean {
+    return this.announcements.has(message);
+  }
+
   setPresence(active: boolean): void {
     if (this.presence === active) return;
     this.presence = active;
@@ -1250,6 +1293,8 @@ export class HerdrSocket {
   /** Sets the connection's role. Not queued: the role replays before the attaches on reconnect. */
   setMode(mode: ClientRole): void {
     this.mode = mode;
+    // an observer's attach promoted before the server finished it is no longer announced to
+    if (mode === "interact") for (const state of this.attached.values()) if (!state.keepSize) state.announcementOwed = false;
     this.roleChanges += 1;
     if (this.connected) this.rawSend({ type: "role", mode });
   }

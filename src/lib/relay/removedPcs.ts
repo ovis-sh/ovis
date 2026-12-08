@@ -8,7 +8,7 @@
  * never vanishes from them (relayTabPcs, useShellPcs).
  *
  * A removal only words the row and keeps the page from opening the PC by itself. It grants and refuses nothing: the
- * PC's own admission rules (its 24 h hold, introduced_only, the local_only gate) and E2EE are untouched, and Check
+ * PC's own admission rules and E2EE are untouched, and Check
  * again, a new pairing or Add still try the PC as before. An entry ends when this device opens the PC again, pairs
  * with it again or adds it, or when the account lists it as admitted after the removal (`supersededBy`): the newer
  * fact wins.
@@ -42,11 +42,14 @@ function older(): Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 
-function own(): PcRemoval[] {
+function storedEntries(): unknown[] | null {
   let value: unknown;
-  try { value = JSON.parse(storage()?.getItem(REMOVED_PCS_KEY) ?? "[]"); } catch { return []; }
-  if (!Array.isArray(value)) return [];
-  return value.flatMap((entry): PcRemoval[] => {
+  try { value = JSON.parse(storage()?.getItem(REMOVED_PCS_KEY) ?? "[]"); } catch { return null; }
+  return Array.isArray(value) ? value : null;
+}
+
+function own(entries = storedEntries()): PcRemoval[] {
+  return (entries ?? []).flatMap((entry): PcRemoval[] => {
     if (entry === null || typeof entry !== "object") return [];
     const { server_id: id, account, why, at, name } = entry as Record<string, unknown>;
     if (typeof id !== "string" || id.length === 0 || id.length > 200) return [];
@@ -60,11 +63,17 @@ function own(): PcRemoval[] {
 const listeners = new Set<() => void>();
 let snapshot: { key: string; list: readonly PcRemoval[] } = { key: "", list: [] };
 
-/** Every removal kept on this device: this store's, then the front page's older `removed` marks as revoked ones. */
+/** Import each older revoked pairing once. Keep the old marks for older pages and their separate Forget action. */
 export function readRemovals(): readonly PcRemoval[] {
-  const kept = own();
+  const entries = storedEntries(), kept = own(entries);
   const marked = Object.entries(older()).flatMap(([id, mark]): PcRemoval[] =>
-    mark === "removed" && !kept.some((entry) => entry.server_id === id) ? [{ server_id: id, account: null, why: "revoked", at: 0 }] : []);
+    mark === "removed" && /^[0-9a-f]{32}$/.test(id) && !kept.some((entry) => entry.server_id === id && entry.account === null)
+      ? [{ server_id: id, account: null, why: "revoked", at: 0 }] : []);
+  if (entries !== null && entries.length < REMOVED_PCS_MAX && marked.length > 0) {
+    // Append without rewriting unknown fields or evicting another removal. When full or unreadable
+    // the old marks still apply through the merged view.
+    try { storage()?.setItem(REMOVED_PCS_KEY, JSON.stringify([...entries, ...marked.slice(0, REMOVED_PCS_MAX - entries.length)])); } catch { /* read the old marks below */ }
+  }
   const list = [...kept, ...marked];
   const key = JSON.stringify(list);
   if (key !== snapshot.key) snapshot = { key, list };
@@ -107,13 +116,13 @@ export function supersededBy(removal: PcRemoval, pc: { readonly added_at?: strin
 
 /**
  * The PCs that turned this device's own pairing away and have no row of their own any more: a revoked removal (account
- * null) that kept the PC's name, of a PC none of `listed` is and that the front page's Forget did not leave out (the
+ * null), of a PC none of `listed` is and that the front page's Forget did not leave out (the
  * older record's `hidden`). Each list draws them as rows that say Removed.
  */
 export function removedPairingPcs(list: readonly PcRemoval[], listed: (serverId: string) => boolean): { readonly server_id: string; readonly name: string }[] {
   const marks = older();
-  return list.flatMap((entry) => entry.why === "revoked" && entry.account === null && entry.name !== undefined && marks[entry.server_id] !== "hidden" && !listed(entry.server_id)
-    ? [{ server_id: entry.server_id, name: entry.name }] : []);
+  return list.flatMap((entry) => entry.why === "revoked" && entry.account === null && marks[entry.server_id] !== "hidden" && !listed(entry.server_id)
+    ? [{ server_id: entry.server_id, name: entry.name ?? entry.server_id.slice(0, 8) }] : []);
 }
 
 export function subscribeRemovals(listener: () => void): () => void {

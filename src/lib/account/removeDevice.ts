@@ -9,6 +9,7 @@ import { LOCAL_MACHINE, machinePath } from "../../../shared/machines.ts";
 import type { PairedDevice } from "../../../shared/protocol.ts";
 import { fetchMachines } from "../api.ts";
 import { apiFetch } from "../api-request-id.ts";
+import { shellAccountActions } from "./hostedSignIn.ts";
 import type { RegisteredDevice } from "./registeredDevices.ts";
 import { AccountServiceError, indexedAccountService, type AccountService } from "./service.ts";
 import { indexedAccountStore, type AccountSession, type AccountStore, type SignInKey } from "./store.ts";
@@ -17,7 +18,6 @@ import { indexedAccountStore, type AccountSession, type AccountStore, type SignI
 export interface AccountDevices {
   readonly session: AccountSession;
   readonly rows: readonly RegisteredDevice[];
-  readonly olderRemoval: boolean;
   /** null while this sign-in holds no confirmed key of its own that the list names as this device */
   readonly signerNo: number | null;
 }
@@ -33,24 +33,15 @@ export async function readAccountDevices(session: AccountSession, service: Accou
 
 /**
  * Whether this sign-in may remove another device from the account: as My devices offers it, from an app that manages
- * the account (`canManage`), with a key of its own, and only a newer device unless the service removes older ones too.
+ * the account (`canManage`), with a confirmed key of its own. The service decides whether to accept the removal.
  */
 export function removableInAccount(row: RegisteredDevice, devices: AccountDevices, canManage: boolean, settling = false): boolean {
-  return !row.current && devices.signerNo !== null && canManage && !settling && (row.no > devices.signerNo || devices.olderRemoval);
-}
-
-/**
- * A device registered before this sign-in's key: the account removes it only after a fresh sign-in of this device's own
- * (any method, the last ten minutes), which both surfaces ask for in place before the removal ("Sign in again to remove").
- */
-export function signsInAgainFirst(row: Pick<RegisteredDevice, "no">, devices: Pick<AccountDevices, "signerNo">): boolean {
-  return devices.signerNo !== null && row.no < devices.signerNo;
+  return !row.current && devices.signerNo !== null && canManage && !settling;
 }
 
 /**
  * Whether the PC whose list this is lets this caller remove `device` from it: a caller with the PC's own authority gets
- * no verdict and may; any other only a device that joined after every row of its own key (server/devices.ts remoteRevoke).
- * A device that only watches removes nothing, verdict or not (a PC without the account's order sends none).
+ * no verdict and may; other callers follow the PC's verdict. A device that only watches never removes.
  */
 export function revocableHere(device: Pick<PairedDevice, "remote_revoke">, watching: boolean): boolean {
   return !watching && (device.remote_revoke === undefined || device.remote_revoke === "allowed");
@@ -83,7 +74,12 @@ export async function blockAccountDevice(service: AccountService, account: strin
     // A retry can find the target already gone even though its PC pairings still exist.
     if (!(error instanceof AccountServiceError && error.status === 409 && error.code === "target_removed")) throw error;
   }
+  // The hosted list has no page PC or /api/machines. Start from its authenticated routes as soon as the
+  // removal stands, independent of dialog lifetime, further pairing cleanup, or any old PC's answer.
+  void shellAccountActions()?.refreshPcs?.(account).catch(() => undefined);
 }
+
+export const DISCONNECT_STATUS = "account/status?fresh=1&reason=disconnect";
 
 /**
  * Has this PC and the PCs it is connected to read their account state now, so a removal reaches them at once rather
@@ -93,7 +89,7 @@ export async function blockAccountDevice(service: AccountService, account: strin
  */
 export async function refreshConnectedPcs(): Promise<void> {
   const signal = AbortSignal.timeout(8_000);
-  const pull = (id: string) => apiFetch(machinePath(id, "account/status?fresh=1"), { signal, cache: "no-store" });
+  const pull = (id: string) => apiFetch(machinePath(id, DISCONNECT_STATUS), { signal, cache: "no-store" });
   await Promise.allSettled([pull(LOCAL_MACHINE), fetchMachines(signal).then((machines) =>
     Promise.allSettled(machines.filter((pc) => pc.id !== LOCAL_MACHINE && pc.state === "connected" && !pc.view_only).map((pc) => pull(pc.id))))]);
 }

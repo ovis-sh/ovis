@@ -135,8 +135,8 @@ describe("the Add-a-PC sheet", () => {
     }
   });
 
-  it("tells the first phone of a PC with no member to press Allow on that PC, named by its system, in one line under the number", async () => {
-    const lines = { mac: "Press [Allow] on your Mac", windows: "Press [Allow] on your PC", linux: "Press [Allow] on your Linux PC", pc: "Press [Allow] on your PC" } as const;
+  it("tells the first phone of a PC with no member to press Approve on that PC, named by its system, in one line under the number", async () => {
+    const lines = { mac: "Press [Approve] on your Mac", windows: "Press [Approve] on your PC", linux: "Press [Approve] on your Linux PC", pc: "Press [Approve] on your PC" } as const;
     for (const [approveOn, key] of Object.entries(lines) as [keyof typeof lines, string][]) {
       await mount(props("join", pcOf(), { kind: "compare", name: "desk2", digits: "123456", confirmed: true, challenge: 1, alone: true, approveOn }));
       expect(text(one('[class="relay-shell-digits"]'))).toBe("123 456");
@@ -216,6 +216,19 @@ describe("the Add-a-PC sheet", () => {
     expect(calls).toMatchObject({ closes: 1, cancels: 0 });
   });
 
+  // an account sign-in has no number to compare: its wait for the PC's read, and its end, say only that
+  it.each([
+    ["waits for the PC to read this device's sign-in", { kind: "connecting", name: "desk2", waiting: true, unseenRetryAt: Date.now() + 65_000 }, "desk2 may not have seen your sign-in yet. Trying again in 65 s.", []],
+    ["ends on the PC not having added this device", { kind: "failed", failure: "not-added-yet", name: "desk2", detail: null, server_id: SERVER_ID }, "desk2 has not added this device yet", ["Close", "Try again"]],
+  ] as const)("an account sign-in that %s shows that line alone, with no number to compare and no pairing steps", async (_case, state, line, buttons) => {
+    await mount(props("join", pcOf(), { ...state, accountSignIn: true }));
+    expect(all()).toContain(line);
+    expect({
+      sub: elements(".add-pc-sub").map(text), steps: elements(".add-pc-steps li").length, digits: elements(".relay-shell-digits").length,
+      compare: all()?.includes("Compare with the number on desk2"), buttons: elements("button").map(text),
+    }).toEqual({ sub: [], steps: 0, digits: 0, compare: false, buttons: buttons.length === 0 ? ["Cancel"] : [...buttons] });
+  });
+
   it("walks a local pairing with digits, PC approval, and refusal", async () => {
     const unrelated = pcOf({ server_id: "a".repeat(32), name: "Work MacBook", paired: true });
     const pc = pcOf({ added_at: new Date(Date.now() - 15 * 60_000).toISOString() });
@@ -277,7 +290,7 @@ describe("the Add-a-PC sheet", () => {
     // a new PC that declined, or was not approved in time, is approved on the PC itself
     await update(props("new", pcOf(), { kind: "failed", failure: "pair-declined", name: "desk2", detail: null, server_id: SERVER_ID }));
     expect(problem()).toBe("desk2 did not approve this device");
-    expect(all()).toContain("It was declined on desk2, or not approved within 90 seconds. Try again and press Approve on desk2.");
+    expect(all()).toContain("It was declined, or not approved within 90 seconds. Try again and press Approve on desk2.");
     expect(all()).not.toContain("Open the link again");
     expect(buttons()).toEqual(["Close", "Try again"]);
     // a join the PC refused before any digits: it has not learned this device yet, or it is paused (nobody connected is a timeout, not this)
@@ -302,7 +315,7 @@ describe("the Add-a-PC sheet", () => {
     await update(props("new", expired, { kind: "failed", failure: "relay-unreachable", name: "desk2", detail: null, server_id: SERVER_ID }));
     expect(all()).toContain("Could not reach this machine");
     expect(all()).not.toContain("Add window closed");
-    expect(all()).toContain("This device could not reach the relay. Check this device's network, then try again.");
+    expect(all()).toContain("This device could not reach the relay. Check this device's network.");
     // the relay's refusal of a new device is the account's limit, not the window or the flow: both flows say what the link says, with Try again
     for (const flow of ["new", "join"] as const) {
       const plain = relayFailureText((key) => key, "new-devices-refused", "desk2", null);
@@ -465,7 +478,7 @@ describe("the Add-a-PC sheet", () => {
         expect(relayFailureText(id, failure, "desk2", "x", flow)).toEqual(relayFailureText(id, failure, "desk2", "x"));
       }
     }
-    expect(relayFailureText(id, "relay-unreachable", "desk2").copy).toBe("This device could not reach the relay. Check this device's network, then try again.");
+    expect(relayFailureText(id, "relay-unreachable", "desk2").copy).toBe("This device could not reach the relay. Check this device's network.");
     expect(relayFailureText(id, "revoked", "desk2").title).toBe("This device was removed from desk2");
     expect(relayFailureText(id, "pair-declined", "desk2", "The relay closed the connection (0)").detail).toBeNull();
     expect(relayFailureText(id, "pc-offline", "desk2", "relay closed 4404").detail).toBe("relay closed 4404");

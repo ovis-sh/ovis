@@ -405,17 +405,17 @@ export async function fetchListReason(): Promise<string | null> {
   return typeof said === "string" && said !== "" ? said : null;
 }
 
-/** POST /api/relay/join: Allow or Decline of a first join on this PC's own window, its digits compared there. */
+/** POST /api/relay/join: Approve or Decline of a first join on this PC's own window, its digits compared there. */
 export async function decideOwnJoin(id: string, decision: "approve" | "decline"): Promise<void> {
   const url = "/api/relay/join";
   const response = await apiFetch(url, { method: "POST", headers: { "content-type": "application/json", "x-herdr-update": "1" }, body: JSON.stringify({ id, decision }) });
   if (!response.ok) throw await errorFrom(url, response);
 }
 
-/** POST /api/relay/pairing: the owner's answer to a phone waiting with the same digits (`relay-pairings` events). */
-export async function decideRelayPairing(id: string, decision: "approve" | "decline"): Promise<void> {
+/** POST /api/relay/pairing: a tap on the PC, or the number picked on a trusted device. */
+export async function decideRelayPairing(id: string, decision: "approve" | "decline", digits?: string): Promise<void> {
   const url = "/api/relay/pairing";
-  const response = await apiFetch(url, { method: "POST", headers: { "content-type": "application/json", "x-herdr-update": "1" }, body: JSON.stringify({ id, decision }) });
+  const response = await apiFetch(url, { method: "POST", headers: { "content-type": "application/json", "x-herdr-update": "1" }, body: JSON.stringify({ id, decision, digits }) });
   if (!response.ok) throw await errorFrom(url, response);
 }
 
@@ -528,8 +528,8 @@ const LOCALIZED_ERRORS: Readonly<Record<string, () => string>> = {
   pc_add_account_unavailable: () => t("Can't add a PC right now. Try again in a moment."),
   remote_response_too_large: () => t("The other PC's answer was larger than this app accepts"),
   remote_response_invalid: () => t("The other PC's answer could not be read"),
-  // what a PC answers a device it refuses: where the act can be done instead (server/devices.ts, server/auth.ts,
-  // server/account/dispatch-rights.ts), so a dialog never shows the PC's own English
+  // what a PC answers a device it refuses: where the act can be done instead (server/devices.ts, server/auth.ts; local_only
+  // from a PC from before account devices had a paired device's rights), so a dialog never shows the PC's own English
   older_device: () => t("Remove it on that PC, or from a device that was added to that PC before it."),
   local_required: () => t("Do this on that PC itself."),
   local_only: () => t("This can only be done on that PC itself."),

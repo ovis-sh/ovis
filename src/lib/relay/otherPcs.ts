@@ -19,7 +19,7 @@ import { pcName, type PcNameSources } from "../pcNames.ts";
 import { machineWithPaneStatus } from "../snapshot.ts";
 import { CarrierDownError, type EventSourceLike, type Transport, type WebSocketLike } from "../transport.ts";
 import { failureOf, type RelayFailure } from "./shellState.ts";
-import { forgetOpenFailure, keepFinding, keepOpenFailure, keptOpenFailure } from "./keptPcFacts.ts";
+import { forgetOfflineFinding, forgetOpenFailure, keepFinding, keepOpenFailure, keptOpenFailure } from "./keptPcFacts.ts";
 import { clearPcRemoved, pcRemoval, readRemovals } from "./removedPcs.ts";
 import { PAGE_SLOTS as MAX_OPEN, PC_RECHECK_MS as ACCOUNT_REREAD_MS, NO_ROSTER_MS, pcOpenSlots, pcRetryDelay, reofferOnEvidence, rosterUsable } from "./pcHub.ts";
 export { PAGE_SLOTS as MAX_OPEN, PC_RECHECK_MS as ACCOUNT_REREAD_MS, PAGE_RETRIES as RETRY_MS, NO_ROSTER_MS } from "./pcHub.ts";
@@ -120,6 +120,7 @@ export interface OtherPcsDeps {
 
 interface Connection {
   readonly abort: AbortController;
+  opening?: Promise<OtherPcTransport>;
   transport: OtherPcTransport | null;
   stopEvents: (() => void) | null;
   /** the PC's own entry of its roster, once its event stream sent one */
@@ -268,6 +269,16 @@ export class OtherPcs {
 
   /** The session requests for the row `machineId` go through, while it has one. */
   transportOf = (machineId: string): OtherPcTransport | undefined => this.connections.get(machineId)?.transport ?? undefined;
+
+  /** A notification may borrow an existing tree or wait for the list's own open. It never
+   * unfolds a row, consumes a slot, retries a failure or closes the list's connection. */
+  async openingTransport(machineId: string): Promise<OtherPcTransport | undefined> {
+    const connection = this.connections.get(machineId);
+    if (!connection || connection.transport) return connection?.transport ?? undefined;
+    if (!this.wanted().has(machineId)) return undefined;
+    const transport = await connection.opening;
+    return this.connections.get(machineId) === connection ? transport : undefined;
+  }
 
 
   /** Whether a row is folded: a PC's row is folded until it is unfolded here (and stays as it was left). */
@@ -420,7 +431,8 @@ export class OtherPcs {
       this.reconcile();
       for (const listener of this.listeners) listener();
     };
-    this.deps.open(serverId, connection.abort.signal, (error) => failed(error, true)).then((transport) => {
+    connection.opening = this.deps.open(serverId, connection.abort.signal, (error) => failed(error, true));
+    connection.opening.then((transport) => {
       if (this.connections.get(machineId) !== connection) { transport.close(); return; }
       connection.transport = transport;
       // the PC let this device in again: no longer removed (removedPcs)
@@ -454,6 +466,7 @@ export class OtherPcs {
             // what every page of this browser may say of it meanwhile: it answered, and it opened (a direct carrier's way,
             // Wi-Fi or Tailscale, is the check's to name)
             if (transport.route === "relay") keepFinding(serverId, { kind: "answered", route: "relay", rttMs: 0 }, null);
+            else if (transport.route === "direct") forgetOfflineFinding(serverId);
             forgetOpenFailure(serverId);
           } else awaitRoster();
           connection.self = self;

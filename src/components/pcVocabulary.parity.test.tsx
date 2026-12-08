@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, spyOn } from "bun:test";
+import { afterEach, beforeEach, expect, it, jest, spyOn } from "bun:test";
 import { readFileSync } from "node:fs";
 import { act, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -25,9 +25,10 @@ import { OtherPcs, installOtherPcs, type OtherPcsDeps } from "../lib/relay/other
 import { dropKeptPcFacts, keepFinding, keepOpenFailure, keptFinding, keptOpenFailure } from "../lib/relay/keptPcFacts.ts";
 import { NO_ROSTER_MS } from "../lib/relay/pcHub.ts";
 import { MyPcs, relayTabPcs } from "./ConnectStart.tsx";
+import { RelayShell } from "./RelayShell.tsx";
 import { MachineSidebar } from "./MachineSidebar.tsx";
 import { RelayShellCardContent } from "./RelayShellScreens.tsx";
-import { PagePcs, usePagePcRow, usePagePcWorking } from "./PagePcs.tsx";
+import { PagePcs, useMachineRow, usePagePcRow, usePagePcWorking } from "./PagePcs.tsx";
 import { RelayAdmissionTimeoutError } from "../../shared/relay-channel.ts";
 import { exportPublicKey, generateKeyPair } from "../../shared/relay-e2ee.ts";
 import { deriveServerId } from "../../shared/relay-server-proof.ts";
@@ -63,9 +64,9 @@ function SettingsAccountRow({ pc }: { pc: MyPc }) {
   const row = usePagePcRow()(pc.server_id, { pc });
   return <AccountPcRows rows={[{ pc, row }]} onChanged={noop} />;
 }
-function SidebarRow({ state, held }: { state: AccountPcState; held?: boolean | "unreadable" }) {
-  const pc = { server_id: id, name: "Desk", ...desk.join!, new_until: held === true ? seen : null, ...(held === "unreadable" ? { new_until_unreadable: true as const } : {}) };
-  const row = usePagePcRow()(id, { pc, accountCheck: { state, adding: false }, canAdd: true });
+function SidebarRow({ state }: { state: AccountPcState }) {
+  const pc = { server_id: id, name: "Desk", ...desk.join! };
+  const row = usePagePcRow()(id, { accountCheck: { state, adding: false }, canAdd: true });
   return <Sidebar.AccountPcRow pc={pc} row={row} tail={undefined} hidden={false} declined={false} failedWith={undefined} onAdd={noop}
     pcs={{ pcs: [], added: () => undefined, stateOf: () => state, pairing: null, failure: null, add: async () => {} }} />;
 }
@@ -79,24 +80,24 @@ function renders(node: ReactNode, selector: string, word: string, actions: ("Che
 }
 const cases: { word: string; pc: MyPc; probe?: PcStatus }[] = [
   { word: "On", pc: desk, probe: answered }, { word: "Off", pc: { ...desk, offline: true }, probe: off },
-  { word: "Seen recently", pc: desk }, { word: "New PC", pc: { ...desk, new_until: seen }, probe: answered },
+  { word: "Seen recently", pc: desk },
   { word: "Update needed", pc: { ...desk, outdated: true }, probe: answered },
 ];
 it.each(cases)("My PCs and account rows: $word from account and check facts", ({ word, pc, probe }) => {
   const status = new Map<string, PcStatus>(probe ? [[id, probe]] : []);
   renders(<MyPcs devices={[]} accountPcs={[pc]} checked={status} phone={phone} />, ".my-pc-state", word);
   renders(<AccountPcList pcs={[pc]} status={status} />, ".connection-text, .account-pc-state", word);
-  if (!probe || pc.offline || pc.outdated || pc.new_until) renders(<SettingsAccountRow pc={pc} />, ".settings-description", word);
+  if (!probe || pc.offline || pc.outdated) renders(<SettingsAccountRow pc={pc} />, ".settings-description", word);
 });
 
-it("link rows: a failed session and a known hold outrank the probe without inventing missing facts", () => {
+it("link rows: a failed session and a missing account key outrank the probe without inventing missing facts", () => {
   const props = { pcs: [desk], status: new Map([[id, answered]]), accountOff: new Set<string>(), recheck: noop };
   const selector = ".shell-pc-off > span:first-child";
   renders(<ShellPcs {...props} />, selector, "On");
   renders(<ShellPcs {...props} status={new Map([[id, off]])} />, selector, "Off", ["Check again"]);
   const failures = new Map<string, RelayFailure>([[id, "pc-unresponsive"]]);
   renders(<ShellPcs {...props} failures={failures} />, selector, "Could not reach this machine", ["Check again"]);
-  renders(<ShellPcs {...props} failures={failures} reasons={new Map([[id, "new_pc"]])} />, selector, "New PC");
+  renders(<ShellPcs {...props} failures={failures} reasons={new Map([[id, "no_key"]])} />, selector, "On");
 });
 
 it("the tree reads its actual relay session, not the directory or a synthetic check", async () => {
@@ -159,18 +160,19 @@ it("the page heading for an offline or unresponsive PC matches the corresponding
   }
 });
 
-it("Manage uses a directory heartbeat, not a live session; the new window outranks either heartbeat", () => {
+it("Manage uses a directory heartbeat, not a live session and ignores a legacy window", () => {
   const pc = { server_id: id, label: "Desk", added_at: seen, last_seen_at: seen, public_key: null, relay: null, admitted_at: null, new_until: null };
   const now = Date.parse(seen);
   renders(<Manage.DirectoryPcRow pc={pc} now={now} prompt={null} />, ".visually-hidden", "Seen recently");
   renders(<Manage.DirectoryPcRow pc={pc} now={now + 3_600_000} prompt={null} />, ".visually-hidden", "Off");
-  renders(<Manage.DirectoryPcRow pc={{ ...pc, new_until: seen }} now={now} prompt={null} />, ".visually-hidden", "New PC");
+  const fromOldService = { ...pc, new_until: seen };
+  renders(<Manage.DirectoryPcRow pc={fromOldService} now={now} prompt={null} />, ".visually-hidden", "Seen recently");
 });
 
-it("the account sidebar offers Add for a ready PC, never while held, offline or updating", () => {
-  const draw = (state: AccountPcState, word: string, held: boolean | "unreadable" = false) => renders(<SidebarRow state={state} held={held} />,
+it("the account sidebar offers Add for a ready PC, not while offline or updating", () => {
+  const draw = (state: AccountPcState, word: string) => renders(<SidebarRow state={state} />,
     ".machine-state", word, word === "On" ? ["Add to this PC"] : []);
-  draw("ready", "On"); draw("offline", "Off"); draw("outdated", "Update needed"); draw("ready", "New PC", true); draw("ready", "New PC", "unreadable");
+  draw("ready", "On"); draw("offline", "Off"); draw("outdated", "Update needed");
 });
 
 it("My PCs and the account list identify both twins with the same relay ID tails", () => {
@@ -444,34 +446,34 @@ it("a PC that removed this phone, its pairing forgotten on its first open, still
   } finally { await page.render(null); others.dispose(); installOtherPcs(null); probe.mockRestore(); saved.mockRestore(); }
 });
 
-it("draws a PC the account holds back as a New PC on the map, as its row in the list says", async () => {
+it("shows the same reachability on the map and list for a PC with no registered key", async () => {
   page.window.history.replaceState({}, "", `/s/${"c".repeat(32)}/`);
   document.head.insertAdjacentHTML("beforeend", '<meta name="ovis-shell" content="relay">');
   const saved = spyOn(indexedDeviceStore, "list").mockResolvedValue([]);
   const probe = spyOn(probes, "checkPc").mockResolvedValue(answered);
   const others = new OtherPcs({ hidden: () => false, onVisibility: () => noop, setTimeout: () => noop, storage: null, foldKey: key => key,
-    open: async () => { throw Error("a held PC must not open a session"); }, events: () => noop,
-    account: { read: async () => true, rows: () => [{ server_id: id, name: "Desk", relay: "wss://relay.example", server_public_key: "key", open: false, off: false, reason: "new_pc" }] } });
+    open: async () => { throw Error("a PC with no key must not open a session"); }, events: () => noop,
+    account: { read: async () => true, rows: () => [{ server_id: id, name: "Desk", relay: "wss://relay.example", server_public_key: "key", open: false, off: false, reason: "no_key" }] } });
   await others.readAccount();
   installOtherPcs(others);
   try {
     const pc: Machine = { ...machine, relay: { server_id: id, relay: "wss://relay.example" } };
     const drawn = await listTreeAndMap(pc, { pcs: [desk], failures: new Map([[id, "pc-offline"]]), status: new Map([[id, answered]]), accountOff: new Set(), signInAgain: null, account: undefined, remove: () => {}, restore: () => {}, recheck: noop });
     const [word, dot] = drawn.list;
-    expect([word, dot]).toEqual(["New PC", "needs-you"]);
-    expect(drawn.map).toEqual([`${pc.name}, ${word}`, dot, word]);
+    expect([word, dot]).toEqual(["On", "ready"]);
+    expect(drawn.map).toEqual([`${pc.name}, ${word}, Relay`, dot, word]);
   } finally { await page.render(null); installOtherPcs(null); probe.mockRestore(); saved.mockRestore(); }
 });
 
-it("keeps a held account twin as a New PC link next to its namesake tree", async () => {
+it("keeps an account twin without a trusted route as a link next to its namesake tree", async () => {
   const twin = "bbbb".repeat(8);
   page.window.history.replaceState({}, "", `/s/${"c".repeat(32)}/`);
   document.head.insertAdjacentHTML("beforeend", '<meta name="ovis-shell" content="relay">');
   const saved = spyOn(indexedDeviceStore, "list").mockResolvedValue([]);
   const probe = spyOn(probes, "checkPc").mockResolvedValue(answered);
   const others = new OtherPcs({ hidden: () => false, onVisibility: () => noop, setTimeout: () => noop, storage: null, foldKey: key => key,
-    open: async () => { throw Error("held links must not open a session"); }, events: () => noop,
-    account: { read: async () => true, rows: () => [{ server_id: twin, name: "Desk", relay: "wss://relay.example", server_public_key: "key", open: false, off: false, reason: "new_pc" }] } });
+    open: async () => { throw Error("a PC with no trusted route must not open a session"); }, events: () => noop,
+    account: { read: async () => true, rows: () => [{ server_id: twin, name: "Desk", relay: "wss://relay.example", server_public_key: "key", open: false, off: false, reason: "not_trusted" }] } });
   await others.readAccount();
   installOtherPcs(others);
   try {
@@ -479,8 +481,8 @@ it("keeps a held account twin as a New PC link next to its namesake tree", async
     expect(page.one(".machine-group .machine-kind:not([data-way])").textContent).toContain("aaaa");
     const link = page.one(`a[href="/s/${twin}/"]`).closest("li")!;
     expect(link.textContent).toContain("bbbb");
-    expect(link.querySelector(".shell-pc-reason")?.textContent).toBe("New PC");
-    expect(link.querySelector("button")).toBeNull();
+    expect(link.querySelector(".shell-pc-reason")?.textContent).toBe("Not approved for this device");
+    expect(link.querySelector("button.shell-pc-check")?.textContent).toBe("Check again");
   } finally { await page.render(null); installOtherPcs(null); probe.mockRestore(); saved.mockRestore(); }
 });
 
@@ -619,6 +621,63 @@ it("clears a failed open another page kept once the PC works on its own page, an
   } finally { await page.render(null); dropKeptPcFacts(); }
 });
 
+it("Your PCs remembers a snapshot error already shown before leaving the PC without an account", async () => {
+  page.window.history.replaceState({}, "", `/s/${id}/`);
+  document.head.insertAdjacentHTML("beforeend", '<meta name="ovis-shell" content="relay">');
+  const local: Machine = { ...machine, kind: "local", id: "local", state: "error", error: "herdr session.snapshot timed out after 10000ms" };
+  function OwnPage() { usePagePcWorking([local]); return tree([local]); }
+  try {
+    await view(<OwnPage />);
+    expect(page.one(".machine-state-word").textContent).toBe("Could not reach this machine");
+    await page.render(null);
+    page.window.history.replaceState({}, "", "/#my-pcs");
+    await view(<MyPcs devices={[{ server_id: id, name: "Desk", outdated: false }]} checked={new Map([[id, answered]])} phone={phone} onCheckPc={noop} />);
+    expect(page.one(".my-pc-state").textContent).toBe("Could not reach this machine");
+    expect(page.one(".my-pc-check").textContent).toBe("Check again");
+  } finally { await page.render(null); dropKeptPcFacts(); }
+});
+
+it("the PC page shows and keeps a persistent roster failure at the same deadline, never during the grace", async () => {
+  page.window.history.replaceState({}, "", `/s/${id}/`);
+  document.head.insertAdjacentHTML("beforeend", '<meta name="ovis-shell" content="relay">');
+  const local: Machine = { ...machine, kind: "local", id: "local", state: "error", error: "cannot reach herdr: connection refused" };
+  function OwnRow() { return <output>{useMachineRow()(local).word}</output>; }
+  const ownPage = <PagePcs shown={false} machines={[local]}><OwnRow /></PagePcs>;
+  jest.useFakeTimers();
+  try {
+    await view(ownPage);
+    await act(async () => { jest.advanceTimersByTime(NO_ROSTER_MS - 1); });
+    expect([page.one("output").textContent, keptOpenFailure(id)]).toEqual(["reconnecting", undefined]);
+    await view(<MyPcs devices={[{ server_id: id, name: "Desk", outdated: false }]} checked={new Map([[id, answered]])} phone={phone} />);
+    expect(page.one(".my-pc-state").textContent).toBe("On");
+    await view(ownPage);
+    await act(async () => { jest.advanceTimersByTime(NO_ROSTER_MS); });
+    expect([page.one("output").textContent, keptOpenFailure(id)]).toEqual(["failed", "pc-unresponsive"]);
+  } finally { await page.render(null); jest.useRealTimers(); dropKeptPcFacts(); }
+});
+
+it("Your PCs after an upgrade lists a forgotten pairing from the old removal mark without admitting it", async () => {
+  const storage = page.window.localStorage;
+  storage.setItem("ovis-removed-pcs", JSON.stringify({ [id]: "removed", ["b".repeat(32)]: "hidden" }));
+  await view(<RelayShell state={{ kind: "empty", account: { kind: "signed-out", error: null } }} scoped={false} iosTab={false}
+    onSignIn={noop} onPair={noop} onRetry={noop} onCancel={noop} onBack={noop} onForget={noop} onUpdate={noop} onMatch={noop}
+    onCodeStart={noop} onCodeSubmit={noop} onCodeMatch={noop} />);
+  const rows = page.container.querySelectorAll(".my-pc");
+  expect([...rows].map(row => row.querySelector(".my-pc-state")?.textContent)).toEqual(["Removed"]);
+  expect(rows[0]?.querySelector(".my-pc-back")?.textContent).toBe("Add back");
+  expect(JSON.parse(storage.getItem("ovis:removed-pcs") ?? "[]")).toMatchObject([{ server_id: id, account: null, why: "revoked" }]);
+  expect(JSON.parse(storage.getItem("ovis-removed-pcs") ?? "{}")["b".repeat(32)]).toBe("hidden");
+});
+
+it("the unanswered pairing card names its retry button in the instruction", () => {
+  const host = markup(<RelayShellCardContent props={{ state: { kind: "failed", failure: "pair-unanswered", keyApproval: "typed-code", name: "Desk", detail: null },
+    scoped: true, iosTab: false, onPair: noop, onRetry: noop, onCancel: noop, onBack: noop, onForget: noop, onUpdate: noop, onMatch: noop,
+    onCodeStart: noop, onCodeSubmit: noop, onCodeMatch: noop }} />);
+  const retry = host.querySelector(".btn-primary")?.textContent;
+  expect(retry).toBe("Try again");
+  expect(host.querySelector(".relay-shell-copy")?.textContent).toContain(`${retry}, then press [Approve] on Desk.`);
+});
+
 it("the closed off fold contains Office but leaves the failed Lab tree and its retry visible", async () => {
   const lab: Machine = { ...machine, name: "Lab", state: "reconnecting", error: "The PC did not finish the connection (welcome)" };
   const office: Machine = { ...machine, id: "office", name: "Office", state: "reconnecting", error: "The PC did not answer through the relay" };
@@ -683,6 +742,19 @@ it.each(["switch", "map", "drawer"] as const)("showing the %s checks its rows, n
   } finally { await page.render(null); installOtherPcs(null); others.dispose(); probe.mockRestore(); saved.mockRestore(); }
 });
 
+it("the header switch shows Connecting for a desktop tunnel awaiting registration", async () => {
+  page.window.happyDOM.setViewport({ width: 390, height: 844 });
+  const here = { ...machine, id: "here", server_id: "c".repeat(32), name: "Here" };
+  await view(<PagePcs shown desktop={{ pcs: [desk], status: new Map([[id, answered]]), awaitingRegistration: new Set([id]),
+    failures: new Map(), accountOff: new Set(), signInAgain: null, account: undefined, remove: noop, restore: noop, recheck: noop }}>
+    <HeaderPcSwitch name="Here" className="test" machines={[here]} selectedMachineId="here" onPick={noop} />
+  </PagePcs>);
+  await act(async () => page.one<HTMLButtonElement>(".pc-switch").click());
+  const item = document.querySelector(`[data-item="link:${id}"]`);
+  expect(item?.querySelector(".row-sheet-label")?.textContent).toBe("Desk");
+  expect(item?.querySelector(".row-sheet-hint")?.textContent).toBe("Connecting…");
+});
+
 it("the PC switch retries the held failure instead of selecting the stale connected roster entry", async () => {
   page.window.happyDOM.setViewport({ width: 390, height: 844 });
   const checked: string[] = [];
@@ -728,10 +800,10 @@ it("keeps the account retry above its own row separator, outside the link", asyn
   expect(getComputedStyle(link).borderBottomStyle).not.toBe("solid");
 });
 
-it("draws distinct account sidebar glyphs for held, off, failed and on PCs", () => {
-  const glyph = (state: AccountPcState, held = false) => markup(<SidebarRow state={state} held={held} />)
+it("draws distinct account sidebar glyphs for off, failed and on PCs", () => {
+  const glyph = (state: AccountPcState) => markup(<SidebarRow state={state} />)
     .querySelector(".machine-title .status-dot")?.getAttribute("data-state");
-  expect([glyph("ready", true), glyph("offline"), glyph("unreachable"), glyph("ready")]).toEqual(["needs-you", "offline", "failed", "ready"]);
+  expect([glyph("outdated"), glyph("offline"), glyph("unreachable"), glyph("ready")]).toEqual(["needs-you", "offline", "failed", "ready"]);
 });
 
 it("keeps a failed tree readable without offering a watching viewer Check again", async () => {

@@ -35,8 +35,10 @@ they are ([Ovis Mux v1](relay.md#ovis-mux-v1)).
   `ovis approve` work as before. This is optional, never a gate: an account sign-in still opens every
   PC with no approval.
 - **Disconnect is the one control.** Disconnecting a device in Manage account retires its key at the service. The
-  next snapshot drops it, and each PC of the account closes its sessions (`auth_revoked`). A device
-  may disconnect any other device of the account, older or newer.
+  app asks the PCs it can reach to read the account again. Each PC closes the key's sessions
+  (`auth_revoked`) when its own snapshot shows the removal. An online PC the app cannot reach
+  checks every five minutes; an offline PC checks when it comes back. Independent pairings stay.
+  A device may disconnect any other device of the account, older or newer.
 - **Local controls still work.** **Revoke** and **Revoke all** on a PC's own device list act on that PC
   only, as they always did. On a PC, a device of the account may revoke another device of the same
   account in any order.
@@ -124,7 +126,7 @@ relay too. Mutations need the app's mutation guard. Routes marked "own window" a
 
 | route | what it does |
 |---|---|
-| `GET /api/account/status` | `{ "account", "members", … }`: the account this PC is in (`null` for none), and `mailbox` (`last_pull_at`, `error`). `?fresh=1` pulls the mailbox first. `waiting_for_add` is true while this PC's own window or CLI waits for an Add |
+| `GET /api/account/status` | `{ "account", "members", … }`: the account this PC is in (`null` for none), and `mailbox` (`last_pull_at`, `error`). `?fresh=1` pulls the mailbox first. Disconnect adds `reason=disconnect`: nearby hints share a later read and may wait up to four seconds for its slot. Enrollment does not wait for that slot. `waiting_for_add` is true while this PC's own window or CLI waits for an Add |
 | `POST /api/account/one-press` | own window. `{ "account" }`: takes the account service's admission of this PC into `account` (one press, `ovis add`) |
 | `POST /api/account/ssh-add` | own window. `{ "job_id", "server_id" }`: has the PC reached over SSH take its admission into this PC's account |
 | `POST /api/account/pc-proof` | own window. `{}` → `{ "server_id", "challenge_id", "proof" }`: a fresh proof sent with `PUT /v1/pcs/{server_id}`; it lapses after a minute |
