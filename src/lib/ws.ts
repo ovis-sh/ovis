@@ -466,13 +466,11 @@ export class HerdrSocket {
       // The server can force this connection to observe. Apply its authority before
       // waking pending submits or notifying UI handlers about the acknowledged role.
       let reclaimFit: AttachState | undefined;
-      if (message.type === "pane-geometry" || message.type === "pty-data" || message.type === "input-ready") {
+      if (message.type === "pane-geometry") {
         const state = this.attached.get(message.pane_id);
         if (state?.announcementOwed) {
           state.announcementOwed = false;
-          // the server announces before the pane's output and its input-ready: past those, it drove the size after all
-          // (a resize or a role change reached it before it finished the attach), and no frame is an announcement
-          if (message.type === "pane-geometry") this.announcements.add(message);
+          this.announcements.add(message);
         }
       }
       if (message.type === "pane-geometry" && message.windows_fit) {
@@ -1162,6 +1160,8 @@ export class HerdrSocket {
     if (state.windowsFit && !state.fitOffered && state.keepSize) state.pendingKeptFit = true;
     state.keepSize = false;
     state.releaseSizeOwed = true;
+    // a resize that reaches the server before it finished the attach makes it drive the size, and it announces nothing
+    state.announcementOwed = false;
     this.send({ type: "resize", pane_id: paneId, cols, rows });
   }
 
@@ -1268,6 +1268,8 @@ export class HerdrSocket {
   /** Sets the connection's role. Not queued: the role replays before the attaches on reconnect. */
   setMode(mode: ClientRole): void {
     this.mode = mode;
+    // an observer's attach promoted before the server finished it is no longer announced to
+    if (mode === "interact") for (const state of this.attached.values()) if (!state.keepSize) state.announcementOwed = false;
     this.roleChanges += 1;
     if (this.connected) this.rawSend({ type: "role", mode });
   }
