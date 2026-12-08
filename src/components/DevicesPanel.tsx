@@ -4,7 +4,7 @@ import { Check, ChevronRight, Pencil, Trash2, X } from "lucide-react";
 
 import "./DevicesPanel.css";
 
-import { ApiError, blockTailnetNodes, fetchDevices, renameDevice, revokeAllDevices, revokeDevice } from "../lib/api.ts";
+import { ApiError, blockTailnetNodes, fetchDevices, localizedError, renameDevice, revokeAllDevices, revokeDevice } from "../lib/api.ts";
 import { useMachineSessions } from "../lib/machineSessionContext.tsx";
 import { useTailnetNodes } from "../lib/useTailnetNodes.ts";
 import { ownWindowHere } from "../lib/account/addThisPc.ts";
@@ -12,7 +12,7 @@ import { desktopAccount } from "../lib/account/desktop.ts";
 import { shellAccountActions } from "../lib/account/hostedSignIn.ts";
 import { availableFrom } from "../lib/account/methodSettling.ts";
 import type { RegisteredDevice } from "../lib/account/registeredDevices.ts";
-import { accountRowOf, blockAccountDevice, refreshConnectedPcs, removableInAccount, unlistedAccountKeys, useAccountDevices } from "../lib/account/removeDevice.ts";
+import { accountRowOf, blockAccountDevice, refreshConnectedPcs, removableInAccount, revocableHere, unlistedAccountKeys, useAccountDevices } from "../lib/account/removeDevice.ts";
 import { AccountServiceError, indexedAccountService } from "../lib/account/service.ts";
 import { indexedAccountStore } from "../lib/account/store.ts";
 import { methodName } from "../lib/portalAuth.ts";
@@ -252,13 +252,18 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, onD
     const device = devices?.find((d) => d.id === id);
     // the dialog says where the device goes, which the account's read under way decides: it opens once that has landed
     if (device?.through_account && !device.current) { await accountRead(); setLeaving(device); return; }
+    // one the PC does not let this device remove: the dialog says where it is done, and no press is armed
+    if (device !== undefined && !revocableHere(device)) { setLeaving(device); return; }
     // this PC's own window asks in a dialog that lists the Tailscale devices the removal keeps out
     if (offered.length > 0) { setAlsoBlock(new Set()); setRemoving({ id, label: devices?.find((d) => d.id === id)?.label ?? "" }); return; }
     if (confirming !== id) { setConfirming(id); window.setTimeout(() => setConfirming((c) => (c === id ? null : c)), 4000); return; }
     setConfirming(null);
     setRevokedAll(false);
-    try { await revokeDevice(id); await load(); } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    try { await revokeDevice(id); await load(); } catch (e) { setError(removalFailed(device?.label ?? "", e).message); }
   };
+  /** a refusal the app has words for reads as it is; any other failure of a removal is told in the app's words, never the PC's */
+  const removalFailed = (name: string, error: unknown): Error =>
+    new Error(error instanceof ApiError && localizedError(error) ? error.detail : t("{name} could not be removed. Try again.", { name }));
   /**
    * Removes a device the account let in from the account, with the gates My devices has (an older device's key, a fresh
    * two-step sign-in), then here at once. Every other PC drops it and closes its sessions when it next reads the account:
@@ -323,7 +328,7 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, onD
           blocked += 1;
           // the account let it go, which every PC follows: this PC's own revoke is only sooner (as removeEverywhere's)
           await revokeDevice(d.id).catch((error: unknown) => { console.warn("Ovis: an older sign-in was removed from the account; this PC lets it go at its next read", error instanceof Error ? error.name : error); });
-        } else await revokeDevice(d.id).catch((error: unknown) => { if (!(error instanceof ApiError && error.status === 404)) throw error; });
+        } else await revokeDevice(d.id).catch((error: unknown) => { if (!(error instanceof ApiError && error.status === 404)) throw removalFailed(d.label, error); });
         done.push(d);
       }
     } catch (error) {
@@ -344,7 +349,7 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, onD
     await load();
   };
   const removeHere = async (d: PairedDevice): Promise<void> => {
-    await revokeDevice(d.id);
+    await revokeDevice(d.id).catch((error: unknown) => { throw removalFailed(d.label, error); });
     setLeaving(null);
     setRevokedAll(false);
     await load();
@@ -353,7 +358,7 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, onD
     if (removing === null) return;
     const chosen = [...alsoBlock];
     if (removing.id === null && chosen.length === 0) throw new Error(t("Choose a device to keep out."));
-    if (removing.id !== null) await revokeDevice(removing.id);
+    if (removing.id !== null) await revokeDevice(removing.id).catch((error: unknown) => { throw removalFailed(removing.label, error); });
     if (chosen.length > 0) await blockTailnetNodes(chosen);
     setRemoving(null);
     setRevokedAll(false);
@@ -482,7 +487,7 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, onD
           <ChevronRight aria-hidden="true" className="devices-older-chevron" />
           {older.length === 1 ? t("1 older sign-in of this device") : t("{n} older sign-ins of this device", { n: older.length })}
         </button>
-        {!guest && !watching && <button type="button" className="btn" onClick={() => { void accountRead().then(() => setPruning({ newest: d, older })); }}>{t("Remove older sign-ins")}</button>}
+        {!guest && !watching && older.every((each) => everywhereRows([each]).length > 0 || revocableHere(each)) && <button type="button" className="btn" onClick={() => { void accountRead().then(() => setPruning({ newest: d, older })); }}>{t("Remove older sign-ins")}</button>}
       </li>,
       ...(open ? older.map((each) => deviceRow(each, true)) : []),
     ];
@@ -528,6 +533,10 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, onD
       {leaving !== null && ((row) => row !== null && account !== null && removableInAccount(row, account, canManage)
         ? <ConfirmDialog title={t("Remove {name} from your account and every PC?", { name: leaving.label })} body={t("It is signed out and removed from every PC of your account.")}
             confirmLabel={t("Remove")} onClose={() => setLeaving(null)} onConfirm={() => removeEverywhere(leaving, row)} />
+        // the PC refuses this device the removal (server/devices.ts remoteRevoke): no press it would refuse is offered
+        : !revocableHere(leaving) ? <ConfirmDialog title={t("{name} can't be removed from this device", { name: leaving.label })} onClose={() => setLeaving(null)}
+            body={leaving.remote_revoke === "read_only" ? t("This device can only watch. Remove it on that PC, or from a device that can drive.")
+              : leaving.remote_revoke === "older" ? t("Remove it on that PC, or from a device that was added to that PC before it.") : t("Remove it on that PC itself.")} />
         : <ConfirmDialog title={t("Remove {name} from this PC?", { name: leaving.label })}
             body={row !== null && account !== null && account.signerNo !== null && canManage
               ? t("Only an older device of your account can remove it from the account. It stays in your account and on your other PCs.")

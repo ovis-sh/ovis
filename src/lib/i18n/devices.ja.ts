@@ -336,4 +336,7 @@ export const DEVICES_JA: Record<string, string> = {
   "The older sign-ins were removed from your account. Every PC of your account lets them go within 5 minutes.": "以前のサインインをアカウントから削除しました。アカウントのすべてのPCから5分以内に削除されます。",
   "The older sign-ins were removed from this PC only.": "以前のサインインをこのPCからだけ削除しました。",
   "The older sign-ins were removed: {here} of them from this PC only.": "以前のサインインを削除しました。うち {here}件はこのPCからだけ削除されました。",
+  "{name} can't be removed from this device": "{name} はこのデバイスからは削除できません",
+  "This device can only watch. Remove it on that PC, or from a device that can drive.": "このデバイスは閲覧のみできます。そのPCで削除するか、操作できるデバイスから削除してください。",
+  "Remove it on that PC itself.": "そのPC本体で削除してください。",
 };
