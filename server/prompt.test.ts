@@ -5437,6 +5437,29 @@ ${omoRule}
     });
   });
 
+  // Antigravity tells its own question blocked (OSC 7501), so herdr can say blocked before the dialog is drawn, and a
+  // read can land on a frame that holds only its tail: neither is answered by the generic keys card, which would show
+  // first and give way to the question's own card a read later
+  test("shows an Antigravity question's own card first, never the generic card of a frame drawn before it", async () => {
+    const asked = readFileSync(new URL("./fixtures/agy-1.5.19-ask.txt", import.meta.url), "utf8");
+    const rule = "─".repeat(60);
+    const status = "esc to cancel                                              Gemini 3.8 Flash · low · 1 task(s) · /tasks";
+    // its reply, a numbered list in it, over its own input box: the dialog is not drawn yet
+    const before = ` ✦ Two places to deploy:\n  1. Staging\n  2. Production\n\n${rule}\n>\n${rule}\n${status}\n`;
+    // the dialog's rows, hint and status row drawn over that reply, its header and question not yet
+    const tail = ` ✦ Two places to deploy:\n\n> 1. (Recommended) Staging\n  2. Production\n  3. Write-in...\n\n  ↑/↓ Navigate · enter Select · esc Skip\n${status}\n`;
+    await withPane("agy", "blocked", before, async (pane) => {
+      expect(await card()).toBeNull();
+      pane.screen = tail;
+      expect(await card()).toBeNull();
+      pane.screen = asked;
+      const shown = (await card())!;
+      expect(shown.fallback).toBeUndefined();
+      expect(shown.question).toBe("Where would you like to deploy?");
+      expect(shown.options.map((option) => option.label)).toEqual(["(Recommended) Staging", "Production"]);
+    });
+  });
+
   test("does not type a GJC Other answer into a dismissed or replaced editor", async () => {
     for (const next of ["Ready\n\n❯ ", gjcCustomScreen(1, "", "A different question?")]) {
       await withPane("gjc", "blocked", gjcCustomScreen(), async (pane) => {

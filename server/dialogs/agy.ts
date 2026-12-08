@@ -106,6 +106,23 @@ export function agyWriteInWaits(screen: string): boolean {
 }
 
 /**
+ * Whether Antigravity's screen is no dialog yet that a generic card may answer, while its pane reads blocked. Antigravity
+ * tells its own question blocked (OSC 7501), so herdr can say so while the screen still shows its input box (`>` between
+ * two rules, its task tray and status row under it) with a reply above whose numbered rows a generic card would offer,
+ * or a frame of the dialog drawn in part: its key hint and rows, not yet the question `parseAgyQuestion` reads. Either
+ * gives way to the question's own card a read later, so it is shown no card meanwhile.
+ */
+export function agyCardPending(screen: string): boolean {
+  const lines = screen.replace(ANSI_RE, "").split(/\r?\n/);
+  const hintIndex = findLastIndex(lines, (_, index) => AGY_ASK_HINT_RE.test(wrapped(lines, index)));
+  if (hintIndex >= 0 && agyHintEndsScreen(lines, hintIndex, AGY_ASK_HINT_RE)) return true;
+  const box = findLastIndex(lines, (line, index) => /^>(?:\s|$)/.test(line.trim()) && SOLID_RULE_RE.test(cleanLine(lines[index - 1] ?? "")));
+  if (box < 0) return false;
+  const bottom = lines.findIndex((line, index) => index > box && SOLID_RULE_RE.test(cleanLine(line)));
+  return bottom > box && !lines.slice(bottom).some((line) => /↑\/↓\s+Navigate\b/i.test(line));
+}
+
+/**
  * The open `Write-in...` editor: its `Your answer:` label (the nearest above the hint, however many rows a long answer
  * wraps onto) and its input rows, with the first row's `> ` taken off. Antigravity 1.5.19 marks no row: the field is
  * empty rows, or the answer indented two spaces on every row it wraps onto, and that indent is taken off instead.

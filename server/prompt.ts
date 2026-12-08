@@ -36,7 +36,7 @@ import { executeInteractionPlan } from "./dialogs/interaction-plan.ts";
 import { copilotQuestion, copilotQuestionCommand } from "./dialogs/copilot-question.ts";
 import { liveScreen, parsePrompt, promptTailIsActive } from "./dialogs/live.ts";
 import { LETTA_SEARCH_MAX, lettaPick, lettaSearchShown } from "./dialogs/letta.ts";
-import { agyCustomEditorMatches, agySameQuestion, parseAgyQuestion } from "./dialogs/agy.ts";
+import { agyCardPending, agyCustomEditorMatches, agySameQuestion, parseAgyQuestion } from "./dialogs/agy.ts";
 import { codexAsyncAnswerMatches, parseCodexNotes } from "./dialogs/codex.ts";
 import { dshFreeTextRow, dshTypedText } from "./dialogs/dsh.ts";
 import { sameText } from "./dialogs/omo.ts";
@@ -921,7 +921,9 @@ async function fallbackCard(paneId: string, agent: string, status: string | unde
   // and for a second or two after it closes
   if ((agent === "codex" && codexQuestionsCollapsed(screen)) || registry.waits(agent, screen)
     || (agent === "omp" && ompFormOnScreen(screen))
-    || (agent === "claude" && claudeInputBoxEndsScreen(screen))) return { prompt: null, screen };
+    || (agent === "claude" && claudeInputBoxEndsScreen(screen))
+    // nor an Antigravity question before its dialog is drawn whole: its own card follows a read later (agyCardPending)
+    || (agent === "agy" && agyCardPending(screen))) return { prompt: null, screen };
   // nor the keys of a dialog Antigravity or Devin left above the shell they exited to
   if ((agent === "agy" || agent === "devin") && (await idleShellHoldsInput(paneId))) return { prompt: null, screen };
   const fallback = parseFallbackPrompt(agent, screen);
