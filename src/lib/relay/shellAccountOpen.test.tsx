@@ -23,7 +23,7 @@ import * as accountController from "./accountController.ts";
 import { accountOpenPeer, accountOpenRefusalFrame } from "./accountOpenPeer.fixture.ts";
 import type { ShellDeviceStore } from "./device.ts";
 import { createShellTestPage } from "./shell.test.tsx";
-import { AccountOpenUnsupportedError } from "../../../shared/relay-channel.ts";
+import { AccountOpenUnsupportedError, RelayUnreachableError } from "../../../shared/relay-channel.ts";
 import { readSeenPcs } from "../account/seenPcs.ts";
 import { mountRelayShell, type RelayShellMount } from "./shell.tsx";
 import { markRemovedPc } from "./shellState.ts";
@@ -192,6 +192,19 @@ async function accountPc({ release = true, loseRegistrationReply = false, newUnt
 class Admitted extends RelayTransport {
   override get server() { return { version: "1.0.0", relayProtocol: RELAY_PROTOCOL }; }
 }
+
+it("a hosted account PC page keeps the relay's absent answer after the listening socket fails", async () => {
+  const run = await accountPc({ open: async (_offer, options) => {
+    options?.onAssigned?.(false);
+    throw new RelayUnreachableError(null);
+  } });
+  await run.openPage();
+  const screen = renderToStaticMarkup(createElement(SettingsProvider, null, createElement(RelayShell, run.current())));
+  expect(screen).toContain(">Off</h1>");
+  expect(screen).toContain("The relay answered, but the PC did not.");
+  expect(screen).toContain(">Check again</button>");
+  expect(screen).not.toContain("then try again");
+});
 
 const inADay = (): string => new Date(Date.now() + 23 * 60 * 60_000).toISOString();
 

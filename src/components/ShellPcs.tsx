@@ -183,12 +183,11 @@ export function ShellPcs({ pcs, status, accountOff, recheck, tails, failures, re
               {dot && why === null && <StatusDot state={dot} size="inline" />}
             </a>
             <span className="shell-pc-off">
-              {[
-                why?.title !== text && <span key="state">{text}</span>,
-                why !== null && <span key="why" className="shell-pc-reason" title={why.copy}>{why.title}</span>,
-                actions.recheck && <button key="check" type="button" className="btn shell-pc-check" aria-busy={checking || undefined} onClick={() => recheck(pc.server_id)}>{t("Check again")}</button>,
-                word === "removed" && addBack?.(pc.server_id) !== undefined && <button key="connect" type="button" className="btn shell-pc-check" onClick={addBack(pc.server_id)}>{t("Add back")}</button>,
-              ].filter((part) => part !== false).flatMap((part, index) => index === 0 ? [part] : [<span key={`dot-${index}`} aria-hidden="true">·</span>, part])}
+              {why?.title !== text && <span>{text}</span>}
+              {why !== null && why.title !== text && <span aria-hidden="true">·</span>}
+              {why !== null && <span className="shell-pc-reason" title={why.copy}>{why.title}</span>}
+              {actions.recheck && <button type="button" className="btn shell-pc-check" aria-busy={checking || undefined} onClick={() => recheck(pc.server_id)}>{t("Check again")}</button>}
+              {word === "removed" && addBack?.(pc.server_id) !== undefined && <button type="button" className="btn shell-pc-check" onClick={addBack(pc.server_id)}>{t("Add back")}</button>}
             </span>
           </li>
         );

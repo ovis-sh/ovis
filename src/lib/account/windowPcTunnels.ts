@@ -16,6 +16,9 @@ import { accountDevice } from "./accountDevice.ts";
 import type { AccountStore } from "./store.ts";
 
 const REQUEST_MS = 10_000;
+// /open waits for a signature POST on the same origin. Reserve connections for that
+// reply and the signs stream; this bounds outstanding requests, not established PCs.
+const OPEN_REQUESTS = 3;
 /**
  * How long a hidden window keeps its PCs open: a Mac window under another app reads hidden, and the server drops the
  * PCs 15 s after their signs stream ends, so a quick trip to another app would come back to PCs that were dropped and
@@ -92,6 +95,12 @@ export function useWindowPcTunnels({ enabled, publicKey, store, reread }: Window
       const connection = new AbortController();
       const signal = AbortSignal.any([lifetime.signal, connection.signal]);
       const attempts = new Map<string, OpenAttempt>();
+      const pressedRetries = new Set<string>();
+      let opening = 0;
+      const releaseOpen = () => {
+        opening--;
+        if (!signal.aborted) offerAnswered.current?.();
+      };
       const closed = new Set<string>();
       // A post-refusal read can be newer than the displayed directory. Keep its target for signing
       // only until the next directory replaces it (including removal).
@@ -144,9 +153,23 @@ export function useWindowPcTunnels({ enabled, publicKey, store, reread }: Window
         resumed.delete(serverId);
       };
       const awaitRoster = (): void => {
-        for (const [serverId, attempt] of attempts) {
+        for (const [serverId, last] of attempts) {
+          let attempt = last;
+          // The server publishes the window row before /open finishes reading the first snapshot.
+          // Its adoption, not the HTTP response, starts the roster clock. A pairing fallback must
+          // still wait for the server to confirm replacement of the refused registration.
+          if ((last.state === "pending" || (last.state === "failed" && !last.roster)) &&
+              !freshTargets.has(serverId) && listedWindowPc(findings.current.listed, serverId)) {
+            attempt = { state: "opened" };
+            attempts.set(serverId, attempt);
+            retryStopped(serverId);
+          }
           const waiting = rosterDeadlines.get(serverId);
-          if (attempt.state === "opened" && rosterCame(serverId)) { rostered.add(serverId); resumed.delete(serverId); }
+          if (attempt.state === "opened" && !rostered.has(serverId) && rosterCame(serverId)) {
+            rostered.add(serverId);
+            resumed.delete(serverId);
+            reasonFor(serverId);
+          }
           if (attempt.state !== "opened" || rostered.has(serverId) || (resumed.has(serverId) && !herdrAway(serverId))) {
             clearTimeout(waiting);
             rosterDeadlines.delete(serverId);
@@ -169,6 +192,7 @@ export function useWindowPcTunnels({ enabled, publicKey, store, reread }: Window
       const press = (serverId: string): void => {
         if (attempts.get(serverId)?.state !== "failed") return;
         attempts.delete(serverId);
+        pressedRetries.add(serverId);
         retryStopped(serverId);
         offerAnswered.current?.();
       };
@@ -245,6 +269,7 @@ export function useWindowPcTunnels({ enabled, publicKey, store, reread }: Window
                 attempts.delete(serverId);
                 forgetRoster(serverId);
                 previouslyOffered.delete(serverId);
+                pressedRetries.delete(serverId);
                 retried(serverId);
                 if ((last?.state !== "refused" || listedWindowIds.has(serverId)) && !closed.has(serverId)) {
                   closed.add(serverId);
@@ -257,10 +282,12 @@ export function useWindowPcTunnels({ enabled, publicKey, store, reread }: Window
               // Saved pairings connect on the server, independently of the directory and the probe.
               // Only a typed refusal asks for a new account read. A successful read spends the try for that registration.
               for (const [serverId, row] of saved) {
+                if (opening >= OPEN_REQUESTS) break;
                 const last = triedPairings.get(serverId);
                 if (!row.pairing_refused || last && (last.failedDirectory === undefined || last.failedDirectory === pcs)) continue;
                 const pairing: PairingRead = { id: row.id };
                 triedPairings.set(serverId, pairing);
+                opening++;
                 void (async () => {
                   let timer: ReturnType<typeof setTimeout> | undefined;
                   let readSucceeded = false;
@@ -300,6 +327,7 @@ export function useWindowPcTunnels({ enabled, publicKey, store, reread }: Window
                   } finally {
                     if (!readSucceeded) pairing.failedDirectory = findings.current.targets;
                     clearTimeout(timer);
+                    releaseOpen();
                   }
                 })();
               }
@@ -308,7 +336,10 @@ export function useWindowPcTunnels({ enabled, publicKey, store, reread }: Window
                 answered: checks.answered.get(pc.server_id) ?? 0, roster: listedNow,
               }));
               for (const pc of wanted) {
+                if (opening >= OPEN_REQUESTS) break;
+                opening++;
                 const answered = checks.answered.get(pc.server_id) ?? 0;
+                const byPress = pressedRetries.delete(pc.server_id);
                 const openAbort = new AbortController();
                 const attempt: OpenAttempt = { state: "pending", abort: openAbort };
                 attempts.set(pc.server_id, attempt);
@@ -325,7 +356,7 @@ export function useWindowPcTunnels({ enabled, publicKey, store, reread }: Window
                       return;
                     }
                     attempts.set(pc.server_id, { state: "opened" });
-                    retried(pc.server_id);
+                    if (byPress) retried(pc.server_id); else retryStopped(pc.server_id);
                     awaitRoster();
                   },
                   (error: unknown) => {
@@ -338,12 +369,13 @@ export function useWindowPcTunnels({ enabled, publicKey, store, reread }: Window
                       // Only the request deadline is known. Old servers collapse all tunnel errors to machine_unavailable.
                       const reason = error instanceof DOMException && error.name === "TimeoutError" ? "pc-unresponsive" : undefined;
                       attempts.set(pc.server_id, { state: "failed", answered, reason });
-                      reasonFor(pc.server_id, reason);
+                      // A local request timeout can precede even the roster notification. The
+                      // server still owns that open; the first retry is not a PC failure fact.
+                      if (reason === undefined || failures.has(pc.server_id)) reasonFor(pc.server_id, reason);
                       if (!openRetries.has(pc.server_id)) retryLater(pc.server_id);
                     }
-                    offerAnswered.current?.();
                   },
-                );
+                ).finally(releaseOpen);
               }
               for (const challenge of waiting.values()) answer(challenge);
               waiting.clear();

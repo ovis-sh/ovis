@@ -47,6 +47,8 @@ const fresh = (at: unknown, now: number): at is number => typeof at === "number"
 /** A check's finding. `route`: the target it checked, or none for what a live session showed (any route reached it). */
 export function keepFinding(serverId: string, finding: PcFinding, route: Route | null, now = Date.now()): void {
   if (!SERVER_ID.test(serverId)) return;
+  // No new observation of the PC: neither replace the absence nor renew its timestamp.
+  if (route && finding.kind === "offline" && finding.reason === "relay" && keptAbsence(serverId, route, now)) return;
   // the relay a check answered on is the page's own business (the pairing's hint): only what the row says is kept
   const said: PcFinding = finding.kind === "answered" ? { kind: "answered", route: finding.route, rttMs: finding.rttMs } : finding;
   write(FOUND + serverId, { finding: said, at: now, ...(route === null ? {} : { route: routeOf(route) }) });
@@ -63,10 +65,24 @@ export function keptFinding(serverId: string, route: Route | null, now = Date.no
   return undefined;
 }
 
+/** A relay failure says nothing new about a PC the relay previously confirmed absent on this route. */
+export function keptAbsence(serverId: string, route: Route, now = Date.now()) {
+  const last = keptFinding(serverId, route, now);
+  return last?.kind === "offline" && last.reason === "pc" ? last : undefined;
+}
+
+/** The server's tunnel connected: a previous absence no longer describes the PC. */
+export function forgetAbsence(serverId: string, route: Route): void {
+  if (keptAbsence(serverId, route)) write(FOUND + serverId, null);
+}
+
 /** Keep a live page result first. Until it has one, a list may show the last matching finding, even on its first frame. */
 export function displayFinding(id: string, route: Route | null, own: PcStatus | undefined): PcStatus | undefined {
-  if (own && (own.kind !== "checking" || own.previous)) return own;
   const kept = keptFinding(id, route);
+  // A live session can learn the PC is absent after this page's last probe answered.
+  // A later answer replaces that fact in keepFinding; starting a probe does not.
+  if (kept?.kind === "offline" && kept.reason === "pc") return own?.kind === "checking" ? { ...own, previous: kept } : kept;
+  if (own && (own.kind !== "checking" || own.previous)) return own;
   return own && kept ? { ...own, previous: kept } : own ?? kept;
 }
 

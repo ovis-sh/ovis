@@ -1,5 +1,5 @@
 import { rowOnline } from "../lib/relay/pcRow.ts";
-import { CheckOpenAgain, AddBack, keepRemovedHere, useMachineRow, usePagePcs } from "./PagePcs.tsx";
+import { CheckOpenAgain, AddBack, keepRemovedHere, useLinkPcs, useMachineRow, usePagePcs } from "./PagePcs.tsx";
 import { pcWordText } from "./relayPcState.tsx";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Download, EyeOff, Pencil, Plug, Plus, RefreshCw, Trash2, Unplug } from "lucide-react";
@@ -344,6 +344,7 @@ export function MyPcRows({ machines, accountPcs, accountReachable, onAccountChan
   const t = useT();
   const [removing, setRemoving] = useState<{ readonly machine: Machine; readonly name: string } | null>(null);
   const page = usePagePcs();
+  const links = useLinkPcs(machines);
   const local = machines.find((machine) => machine.kind === "local");
   const { refreshOwnId, refreshAccount } = page;
   useEffect(() => { refreshOwnId(); }, [relayKey, refreshOwnId]);
@@ -357,6 +358,7 @@ export function MyPcRows({ machines, accountPcs, accountReachable, onAccountChan
   const tails = nameTails([
     ...(local === undefined ? [] : [{ key: `machine:${local.id}`, name: local.name, serverId: id }]),
     ...others.map((machine) => ({ key: `machine:${machine.id}`, name: machine.name, serverId: machine.relay?.server_id ?? machine.server_id })),
+    ...links.pcs.map((pc) => ({ key: `link:${pc.server_id}`, name: pc.name ?? "", serverId: pc.server_id })),
     ...fromAccount.map(({ pc }) => ({ key: pc.server_id, name: pc.name, serverId: pc.server_id })),
   ]);
   const outside = (machine: Machine): boolean => machine.kind === "ssh" && accountReachable && accountPcs !== null && machine.server_id !== undefined && !accountPcs.some((pc) => pc.listed && pc.server_id === machine.server_id);

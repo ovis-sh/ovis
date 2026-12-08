@@ -5,11 +5,13 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { WINDOW_PC_GRACE_MS, type Machine } from "../../../shared/machines.ts";
+import { isWindowPc, pcServerId, WINDOW_PC_GRACE_MS, type Machine } from "../../../shared/machines.ts";
 import type { AccountTarget } from "../relay/pcPick.ts";
 import { PC_RECHECK_MS as RECHECK_MS, pcProbeWait, probeInSight } from "../relay/pcHub.ts";
 import type { RelayFailure } from "../relay/shellState.ts";
 import { targetRouteKey, type PcStatus, type ProbeTarget } from "../relay/pcStatus.ts";
+import { forgetAbsence, keepFinding, keptAbsence } from "../relay/keptPcFacts.ts";
+import { machineAway } from "../relay/pcSession.ts";
 import type { RelayDevice } from "../relay/device.ts";
 import { clearPcRemoved, markPcRemoved, pcRemoval, readRemovals, supersededBy, useRemovals } from "../relay/removedPcs.ts";
 import { thisDeviceLabel } from "../phone.ts";
@@ -144,13 +146,46 @@ export function useDesktopKeyPcs(on: boolean | "links", shown: boolean, load: ()
       const previous = before?.kind === "checking" ? before.previous : before;
       return new Map(current).set(pc.server_id, previous === undefined ? { kind: "checking" } : { kind: "checking", previous });
     });
-    void deps.current.check(pc).catch((): PcStatus => ({ kind: "offline", reason: "relay", at: Date.now() }))
+    void deps.current.check(pc).catch(() => ({ kind: "offline", reason: "relay", at: Date.now() } as const))
       .then((found) => {
         if (latest.current.get(pc.server_id) !== asked) return;
         if (found.kind === "answered") answeredChecks.current.set(pc.server_id, (answeredChecks.current.get(pc.server_id) ?? 0) + 1);
-        setStatus((current) => new Map(current).set(pc.server_id, found));
+        const absent = found.kind === "offline" && found.reason === "relay" ? keptAbsence(pc.server_id, pc) : undefined;
+        if (!absent) keepFinding(pc.server_id, found, pc);
+        setStatus((current) => new Map(current).set(pc.server_id, absent ?? found));
       });
   };
+
+  // The server can see the PC go away between two window probes. Keep that observation for
+  // the next page too, without renewing its timestamp on unrelated roster updates.
+  const lastSessions = useRef(new Map<string, string>());
+  useEffect(() => {
+    const next = new Map<string, string>();
+    for (const machine of listed) {
+      if (!isWindowPc(machine.id)) continue;
+      const pc = targets.find(target => target.server_id === pcServerId(machine));
+      if (!pc) continue;
+      const state = machineAway({ ...machine, enabled: true, kind: "relay" }) === "off" ? "off" : machine.state;
+      const key = targetRouteKey(pc);
+      next.set(key, state);
+      if (lastSessions.current.get(key) === state) continue;
+      if (state === "off") {
+        const absent = { kind: "offline", reason: "pc", at: Date.now() } as const;
+        keepFinding(pc.server_id, absent, pc);
+        setStatus(current => new Map(current).set(pc.server_id, absent));
+      } else if (state === "connected") {
+        forgetAbsence(pc.server_id, pc);
+        setStatus(current => {
+          const before = current.get(pc.server_id);
+          if (before?.kind !== "offline" || before.reason !== "pc") return current;
+          const result = new Map(current);
+          result.delete(pc.server_id);
+          return result;
+        });
+      }
+    }
+    lastSessions.current = next;
+  }, [listed, targets]);
 
   useEffect(() => {
     if (!on) return;
