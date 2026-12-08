@@ -952,8 +952,14 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     const name = attempt.offer.name ?? null;
     if (!wait) { show({ kind: "failed", failure: "not-added-yet", name, detail: null, server_id: attempt.offer.server_id }); return; }
     show({ kind: "connecting", name, waiting: true, unseenRetryAt: Date.now() + UNSEEN_KEY_RETRY_MS });
+    unseenWait = attempt;
     holdTimer = setTimeout(() => { if (last === attempt) void accountOpenAgain(attempt, tries + 1); }, UNSEEN_KEY_RETRY_MS);
   };
+  /** the attempt whose wait for the PC's read is counting down: leaving the page ends it (pagehide, below) */
+  let unseenWait: Attempt | null = null;
+  // a page left during that wait tries nothing more, even kept whole by the browser (back/forward cache): coming back
+  // loads it again (`left`, the pageshow above), which asks the one rule anew
+  window.addEventListener("pagehide", () => { if (unseenWait !== null && last === unseenWait) { cancelAttempt(); left = true; } });
   /**
    * The account sign-in into `attempt`'s PC once more, by the one rule and the key a read of the account made now gives
    * (fixed wait: see ACCOUNT_READ_WAIT_MS): a sign-in made again on this device meanwhile signs in with its own key.
@@ -1562,8 +1568,9 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     if (shown?.kind === "ready" && shown.enrollment === "failed" && transport && last) { show({ ...shown, enrollment: "pending" }); enroll(transport, last); return; }
     if (last === null || !(shown?.kind === "failed" || shown?.kind === "outdated" || shown?.kind === "compare" && shown.wrong)) return;
     updates.cancel(); transport?.close(); transport = null;
-    // the PC had not read this device's sign-in: the account sign-in again, with the key a read made now gives, and its waits
-    if (shown.kind === "failed" && shown.failure === "not-added-yet" && last.accountOpen !== undefined) { void accountOpenAgain(last, 0); return; }
+    // an account sign-in that ended on the PC not having read this device's sign-in, or on the account not answering: the
+    // account sign-in again, by the one rule and the key a read made now gives, never the key the failed attempt carried
+    if (shown.kind === "failed" && (shown.failure === "not-added-yet" || shown.failure === "account-unreachable") && last.accountOpen !== undefined) { void accountOpenAgain(last, 0); return; }
     void connect({ ...last, compared: false });
   };
   const match = (typed?: string): void => {

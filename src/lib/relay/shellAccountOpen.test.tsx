@@ -25,7 +25,7 @@ import type { ShellDeviceStore } from "./device.ts";
 import { createShellTestPage } from "./shell.test.tsx";
 import { AccountOpenUnsupportedError } from "../../../shared/relay-channel.ts";
 import { readSeenPcs } from "../account/seenPcs.ts";
-import { mountRelayShell, type RelayShellMount } from "./shell.tsx";
+import { ACCOUNT_READ_WAIT_MS, mountRelayShell, type RelayShellMount } from "./shell.tsx";
 import { markRemovedPc } from "./shellState.ts";
 import { readRemovals } from "./removedPcs.ts";
 
@@ -530,6 +530,42 @@ it("the account key tried again after a refusal is the one this device holds the
   await run.appOpened;
   jest.useRealTimers();
   expect(keys).toEqual([held.key.public_spki, replaced.key.public_spki]);
+});
+
+it("Try again after a retry's account read did not answer reads the account again and signs in with the key held then", async () => {
+  const { run, keys } = await pressedNewPc(["refuse", "admit"]);
+  jest.useFakeTimers();
+  run.current().onPair();
+  await run.settled(() => waitingForTheRead(run));
+  // the account does not answer the retry's read: the page says so
+  const release = run.holdDirectory();
+  jest.advanceTimersByTime(65_000);
+  await run.settled(() => run.current().state.kind === "connecting" && !waitingForTheRead(run));
+  jest.advanceTimersByTime(ACCOUNT_READ_WAIT_MS);
+  await run.settled(() => run.current().state.kind === "failed");
+  expect(run.current().state).toMatchObject({ kind: "failed", failure: "account-unreachable" });
+  // meanwhile this device signed in again: Try again reads the account and signs in with that sign-in's key
+  const held = await run.accountStore.get("signin_key");
+  if (held === undefined) throw new TypeError("Missing the sign-in's key");
+  const replaced = { ...held, key: await newKey(), no: 8 };
+  await run.accountStore.set("signin_key", replaced);
+  release();
+  run.current().onRetry();
+  await run.appOpened;
+  jest.useRealTimers();
+  expect(keys).toEqual([held.key.public_spki, replaced.key.public_spki]);
+});
+
+it("a page left while it waits for the PC's read tries nothing more after the wait", async () => {
+  const { run, keys } = await pressedNewPc(["refuse", "admit"]);
+  jest.useFakeTimers();
+  run.current().onPair();
+  await run.settled(() => waitingForTheRead(run));
+  window.dispatchEvent(new Event("pagehide"));
+  jest.advanceTimersByTime(10 * 65_000);
+  for (let turn = 0; turn < 200; turn++) await Promise.resolve();
+  jest.useRealTimers();
+  expect({ tries: keys.length, apps: run.apps() }).toEqual({ tries: 1, apps: 0 });
 });
 
 it("a new PC that holds the pressed account sign-in shows its hold, then opens when the PC lets this device in", async () => {
