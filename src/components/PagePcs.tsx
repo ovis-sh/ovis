@@ -8,7 +8,7 @@ import type { PcOpenReason } from "../lib/relay/pcOpenability.ts";
 import { pcRemoval, useRemovals } from "../lib/relay/removedPcs.ts";
 import type { RelayFailure } from "../lib/relay/shellState.ts";
 import { serverIdOfPath, shellMode } from "../lib/shellMode.ts";
-import { useShellPcs, type ShellPcsView } from "./ShellPcs.tsx";
+import { otherPcRows, rowReach, useShellPcs, type ShellPcsView } from "./ShellPcs.tsx";
 import { useT } from "../lib/i18n.ts";
 
 interface PagePcsView extends Pick<ShellPcsView, "status" | "accountOff" | "recheck"> {
@@ -120,6 +120,20 @@ export function useMachineRow() {
     ...(otherPcServer(machine.id) === null && !isWindowPc(machine.id) ? { removed: false } : {}),
     ...facts,
   });
+}
+
+/**
+ * The other PCs this page opens itself that no PC of `listed` stands for: the sidebar's link rows (otherPcRows), each
+ * with the row every list says of it (rowReach: this page's check, why it could not open it). The sidebar and the map
+ * draw these. `listedHere`: the account's PCs being added, which their own rows stand for meanwhile.
+ */
+export function useLinkPcs(listed: readonly Pick<Machine, "server_id" | "relay" | "view_only">[], listedHere: readonly string[] = []) {
+  const page = usePagePcs();
+  const view = {
+    pcs: otherPcRows(page.hosted.pcs, page.desktop?.pcs ?? [], listed, listedHere, serverIdOfPath(window.location.pathname)),
+    status: page.status, accountOff: page.accountOff, recheck: page.recheck, removed: page.removed,
+  };
+  return { ...view, rowOf: (serverId: string): PcRow => rowReach(view, serverId, page.failures.get(serverId), page.reasons.get(serverId)) };
 }
 
 export function CheckOpenAgain({ retry }: { retry: (() => void) | undefined }) {
