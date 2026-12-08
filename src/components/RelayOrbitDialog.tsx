@@ -260,7 +260,7 @@ interface OrbitCanvasProps {
   readonly showAgents: boolean;
   readonly selectedId: string | null;
   readonly onSelect: (node: OrbitNode | null) => void;
-  readonly onShowList: () => void;
+  readonly onShowList: (() => void) | undefined;
   /** the most nodes drawn where the box is not the whole screen: the rest are in the list, and in the map opened over the app */
   readonly limit?: number;
 }
@@ -296,6 +296,7 @@ const OrbitCanvas = memo(function OrbitCanvas({ model, pending, showAgents, sele
 
   const nodeRadius = layout.compact ? 16 : 18;
   const statusOffset = Math.round(nodeRadius * 0.72);
+  const folded = layout.foldedCount > 0 ? t("{shown} of {total} shown", { shown: layout.nodes.length, total: nodes.length }) : null;
   const relayOff = model.center.relayPhase === "off";
   const centerSub = relayOff
     ? t("Relay off")
@@ -418,8 +419,10 @@ const OrbitCanvas = memo(function OrbitCanvas({ model, pending, showAgents, sele
           </g>
         </svg>
       </div>
-      {layout.foldedCount > 0 && (
-        <button type="button" className="relay-orbit-folded" onClick={onShowList}>{t("{shown} of {total} shown", { shown: layout.nodes.length, total: nodes.length })}</button>
+      {/* The corner is clear of the rings, so the count takes no space from the drawing. */}
+      {folded !== null && (onShowList === undefined
+        ? <p className="relay-orbit-folded">{folded}</p>
+        : <button type="button" className="relay-orbit-folded" onClick={onShowList}>{folded}</button>
       )}
     </div>
   );
@@ -486,7 +489,7 @@ export interface RelayOrbitStageProps extends OrbitRoster {
   readonly showAgents: boolean;
   /** the map is open over the app: this place is kept as it is, and nothing is drawn in it a second time */
   readonly covered: boolean;
-  readonly onShowList: () => void;
+  readonly onShowList: (() => void) | undefined;
 }
 
 /**
@@ -510,7 +513,7 @@ export interface RelayOrbitDialogProps extends OrbitRoster {
   readonly showAgents: boolean;
   readonly onToggleAgents: (next: boolean) => void;
   readonly onClose: () => void;
-  readonly onShowList: () => void;
+  readonly onShowList: (() => void) | undefined;
 }
 
 /** The map over the app, with room for every node the roster has. */
