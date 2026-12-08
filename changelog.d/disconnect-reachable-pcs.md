@@ -1,3 +1,3 @@
 ### Fixed
-- Removing a device from the account's list now asks reachable PCs to close its account sessions
-  without waiting for their five-minute check.
+- Disconnect asks reachable PCs to read the account right away. They close the removed device's
+  account sessions on that read. Other online PCs check within five minutes; offline PCs check on return.

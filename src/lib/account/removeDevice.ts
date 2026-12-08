@@ -89,6 +89,8 @@ export async function blockAccountDevice(service: AccountService, account: strin
   void shellAccountActions()?.refreshPcs?.(account).catch(() => undefined);
 }
 
+export const DISCONNECT_STATUS = "account/status?fresh=1&reason=disconnect";
+
 /**
  * Has this PC and the PCs it is connected to read their account state now, so a removal reaches them at once rather
  * than at their next mailbox pull (every five minutes); a PC out of reach reads it then. Each connected PC pulls its
@@ -97,7 +99,7 @@ export async function blockAccountDevice(service: AccountService, account: strin
  */
 export async function refreshConnectedPcs(): Promise<void> {
   const signal = AbortSignal.timeout(8_000);
-  const pull = (id: string) => apiFetch(machinePath(id, "account/status?fresh=1"), { signal, cache: "no-store" });
+  const pull = (id: string) => apiFetch(machinePath(id, DISCONNECT_STATUS), { signal, cache: "no-store" });
   await Promise.allSettled([pull(LOCAL_MACHINE), fetchMachines(signal).then((machines) =>
     Promise.allSettled(machines.filter((pc) => pc.id !== LOCAL_MACHINE && pc.state === "connected" && !pc.view_only).map((pc) => pull(pc.id))))]);
 }

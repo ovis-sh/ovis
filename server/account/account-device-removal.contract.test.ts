@@ -12,6 +12,7 @@ import { AccountMailbox } from "./mailbox.ts";
 import { keepShellAccount } from "../../src/lib/account/hostedSignIn.ts";
 import { myPcs } from "../../src/lib/account/myPcs.ts";
 import { refreshAccountPeers } from "../../src/lib/relay/removalRefresh.ts";
+import { pcAccountStatus } from "../../src/lib/account/join.ts";
 
 const SERVICE = "https://account.test";
 const closes: (() => void)[] = [];
@@ -59,6 +60,7 @@ test("a removal from the account list ends both account-key sessions without a t
   const shell = {
     signOut() {}, leave: async () => ({ left: true, message: null }), deleteAccount: async () => null, signOutEverywhere: async () => null,
     refreshPcs: () => refreshAccountPeers([...listed, { ...listed[0]!, server_id: "old" }], { key, devices: [], fresh: true,
+      mayOpen: async id => id === second.serverId,
       live: id => id === first.serverId ? { fetch: path => live.open(String(path)).response }
         : id === "old" ? { fetch: async () => { oldReads++; return new Response(null, { status: 404 }); } } : null,
       open: async device => {
@@ -147,42 +149,60 @@ test("a device older than this sign-in's key is not offered for removal from the
   expect(removableInAccount(row, { ...devices, olderRemoval: true }, false)).toBe(false);
 });
 
-test("a watch pairing outside the account cannot request an account read", async () => {
-  const pc = await pcIn(new FakeAccountService());
-  const watcher = await relayDevice(pc.fixture, "watch");
-  const link = await relayConnection(pc.fixture, { serverId: pc.serverId });
-  await link.auth(watcher);
-  const mailbox = pc.fixture.app.context.services.accountMailbox;
-  const before = mailbox.lastPullAt;
-  const read = spyOn(mailbox, "freshen");
-  try {
-    expect((await link.open("/api/account/status?fresh=1").response).status).toBe(403);
-    expect(read).not.toHaveBeenCalled();
-    expect(mailbox.lastPullAt).toBe(before);
-  } finally { read.mockRestore(); }
+test("an enrollment peer check reads again after a Disconnect without waiting for the hint cooldown", async () => {
+  const service = new FakeAccountService();
+  service.opensAll = true;
+  const pc = await pcIn(service);
+  const { devices } = pc.fixture.app.context.services;
+  devices.useClock(new TestClock());
+  const local = (path: string) => fetch(`http://127.0.0.1:${pc.fixture.app.port}${path}`);
+  const first = await local("/api/account/status?fresh=1&reason=disconnect");
+  expect(await first.json()).toMatchObject({ fresh: true });
+  const target = await accountKey();
+  service.registerDevice(ACCOUNT, target.spki, "New device");
+  // Keep the hint clock frozen. Enrollment needs a read after its request, not the hint's older answer.
+  expect(await bounded(pcAccountStatus(local, { fresh: true }), 1_000).catch(() => null)).toMatchObject({ fresh: true });
+  expect(devices.has(accountDeviceId(pc.serverId, target.spki))).toBe(true);
 });
 
-test("after a completed refresh a burst shares the next allowed read, not the earlier snapshot", async () => {
+test("a driving pairing outside the account shares one trailing Disconnect read and cannot revoke a listed key", async () => {
   const service = new FakeAccountService();
   service.opensAll = true;
   const pc = await pcIn(service);
   const target = await accountKey();
   service.registerDevice(ACCOUNT, target.spki, "Phone");
+  const removed = await accountKey();
+  service.registerDevice(ACCOUNT, removed.spki, "Removed");
   const { devices, accountMailbox } = pc.fixture.app.context.services;
   const clock = new TestClock();
   devices.useClock(clock);
-  expect(await accountMailbox.freshen()).toBe(true);
+  const outside = await relayDevice(pc.fixture, "drive");
+  const link = await relayConnection(pc.fixture, { serverId: pc.serverId });
+  await link.auth(outside);
+  const hint = () => link.open("/api/account/status?fresh=1&reason=disconnect").response.then(r => r.json());
+  expect(await hint()).toMatchObject({ fresh: true });
   const id = accountDeviceId(pc.serverId, target.spki);
   expect(devices.has(id)).toBe(true);
-  service.removeDevice(ACCOUNT, target.spki);
+  const retired = accountDeviceId(pc.serverId, removed.spki);
+  expect(devices.has(retired)).toBe(true);
+  service.removeDevice(ACCOUNT, removed.spki);
   const pulls = spyOn(accountMailbox, "pull");
+  const queued = Promise.withResolvers<void>();
+  const freshen = accountMailbox.freshen.bind(accountMailbox);
+  let arrivals = 0;
+  const arrival = spyOn(accountMailbox, "freshen").mockImplementation(reason => {
+    const read = freshen(reason);
+    if (++arrivals === 4) queued.resolve();
+    return read;
+  });
   try {
-    const reads = Array.from({ length: 4 }, () => accountMailbox.freshen());
-    await Promise.resolve();
+    const reads = Array.from({ length: 4 }, hint);
+    await bounded(queued.promise, 1_000);
     expect(pulls).not.toHaveBeenCalled();
     clock.advance(4_000);
-    expect(await bounded(Promise.all(reads), 1_000)).toEqual([true, true, true, true]);
-    expect(devices.has(id)).toBe(false);
+    for (const response of await bounded(Promise.all(reads), 1_000)) expect(response).toMatchObject({ fresh: true });
+    expect(devices.has(id)).toBe(true);
+    expect(devices.has(retired)).toBe(false);
     expect(pulls).toHaveBeenCalledTimes(1);
-  } finally { pulls.mockRestore(); }
+  } finally { pulls.mockRestore(); arrival.mockRestore(); }
 });

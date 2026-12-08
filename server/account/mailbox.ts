@@ -923,12 +923,18 @@ export class AccountMailbox {
    * read the whole mailbox without an error, so nothing the service holds for this PC is left unread
    * (docs/account.md, "PC API"); true with no account service at all, as there is no mailbox to read.
    */
-  async freshen(): Promise<boolean> {
+  async freshen(reason: "enrollment" | "disconnect" = "enrollment"): Promise<boolean> {
     if (this.options.service instanceof AccountServiceOff) return this.pendingError === null;
     const asked = Date.now();
     // a pull under way may have read the mailbox before this request: the answer waits for one that starts after it,
     // which every request waiting meanwhile shares (pull)
-    await this.requestFreshPull();
+    if (reason === "disconnect") await this.requestFreshPull();
+    else {
+      // A peer checking an enrollment waits for the account's answer. It does not spend
+      // part of its deadline waiting for a removal hint's rate-limit window to expire.
+      if (this.pulling) await this.pulling;
+      await this.pull();
+    }
     if (this.drainedAt === null || this.drainedAt < asked) return false;
     const account = this.options.devices.account();
     const identity = this.options.identity();

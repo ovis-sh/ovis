@@ -5,20 +5,22 @@ import type { Transport } from "../transport.ts";
 import type { RelayDevice } from "./device.ts";
 import { pairingTakesOver } from "./pcHub.ts";
 import { pcOpenability } from "./pcOpenability.ts";
+import { DISCONNECT_STATUS } from "../account/removeDevice.ts";
 
 /** Notify existing sessions first. A PC on the hosted list can also be reached by the
  * same authenticated ways as its page, without starting a pairing or navigating there. */
 export async function refreshAccountPeers(pcs: readonly MyPc[], here: {
   devices: readonly RelayDevice[]; key: SignInKey | null; fresh: boolean;
-  live: (serverId: string) => Pick<Transport, "fetch"> | null | undefined;
+  live: (serverId: string) => Pick<Transport, "fetch"> | Promise<Pick<Transport, "fetch"> | undefined> | null | undefined;
+  mayOpen: (serverId: string) => Promise<boolean>;
   open: (device: RelayDevice, accountOpensAll: boolean, signal: AbortSignal) => Promise<Pick<Transport, "fetch"> & { close(): void }>;
 }): Promise<void> {
   const signal = AbortSignal.timeout(8_000);
-  const path = "/api/account/status?fresh=1";
+  const path = `/api/${DISCONNECT_STATUS}`;
   await Promise.allSettled(pcs.filter(pc => pc.listed).map(async pc => {
-    const live = here.live(pc.server_id);
+    const live = await here.live(pc.server_id);
     if (live) { await live.fetch(path, { signal }); return; }
-    if (!here.fresh) return;
+    if (!here.fresh || !await here.mayOpen(pc.server_id) || signal.aborted) return;
     const saved = here.devices.find(d => d.server_id === pc.server_id && d.device_id !== null && d.introduced_at === undefined);
     const way = pcOpenability(pc, { devices: here.devices, fresh: true, keyed: here.key !== null });
     const open = async () => {
