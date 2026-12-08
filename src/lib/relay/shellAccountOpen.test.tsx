@@ -561,11 +561,14 @@ it("a page left while it waits for the PC's read tries nothing more after the wa
   jest.useFakeTimers();
   run.current().onPair();
   await run.settled(() => waitingForTheRead(run));
+  const reads = (): number => run.requests.filter((path) => path === "/v1/pcs").length;
+  const before = reads();
   window.dispatchEvent(new Event("pagehide"));
   jest.advanceTimersByTime(10 * 65_000);
-  for (let turn = 0; turn < 200; turn++) await Promise.resolve();
+  // a wait still counting would read the account at once, before it signs in again
+  for (let turn = 0; turn < 2_000; turn++) await Promise.resolve();
   jest.useRealTimers();
-  expect({ tries: keys.length, apps: run.apps() }).toEqual({ tries: 1, apps: 0 });
+  expect({ reads: reads() - before, tries: keys.length, apps: run.apps() }).toEqual({ reads: 0, tries: 1, apps: 0 });
 });
 
 it("a new PC that holds the pressed account sign-in shows its hold, then opens when the PC lets this device in", async () => {
