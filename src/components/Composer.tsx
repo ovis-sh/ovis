@@ -63,7 +63,6 @@ import {
   terminalCommand,
   typedTerminalCommand,
 } from "../lib/compose.ts";
-import { composerLabelDraw } from "../lib/composerLabelFit.ts";
 import { composerFull, formatChars, pasteOverflow } from "../lib/composerLength.ts";
 import { countPasteLines, createPastedTextFile, shouldAttachLongPaste } from "../lib/composerLongPaste.ts";
 import { normalizeComposerImageFile } from "../lib/composerImageMime.ts";
@@ -640,35 +639,24 @@ export function Composer({
         const item = status.querySelector<HTMLElement>(selector);
         return item !== null && item.scrollWidth > item.clientWidth;
       };
-      const drawModel = (): void => {
-        status.removeAttribute("data-model");
-        const first = composerModelDraw({
-          modelClipped: clipped(".composer-model"),
-          effortClipped: clipped(".composer-reasoning"),
-        });
-        if (first !== "full") status.setAttribute("data-model", first);
-        const model = status.querySelector<HTMLElement>(".composer-model");
-        const draw = model === null ? first : composerLabelDraw(first, {
-          modelClipped: model.scrollWidth > model.clientWidth,
-          modelWidth: model.clientWidth,
-          modelFloor: parseFloat(getComputedStyle(model).minWidth) || 0,
-        });
-        if (draw !== first) status.setAttribute("data-model", draw);
-      };
-      drawModel();
-      // the model's name and the plan mode icon come before the plan chip's step: where the row cuts the name or pushes the
-      // icon out, the step steps out for them; where the name would still step out, so does the chip's background part,
-      // and the chip keeps its plan's icon and count
+      // the model's name and the plan mode icon stand whole: while the row cuts the name or pushes the icon out, the rest
+      // gives way one step at a time. The level first, then the plan chip's step, its background part and its counts,
+      // then the pill's own room (the agent's mark, the gaps); only a name too long for the row alone wraps
       const mode = status.querySelector<HTMLElement>(".composer-mode");
-      const modeOut = mode !== null && mode.getBoundingClientRect().left < status.getBoundingClientRect().left - 0.5;
-      const nameOut = (): boolean => status.getAttribute("data-model") === "out";
-      if (surface?.querySelector(".bg-tasks-current") && (modeOut || nameOut() || clipped(".composer-model"))) {
-        surface.setAttribute("data-step-out", "");
-        drawModel();
+      const short = (): boolean => clipped(".composer-model")
+        || (mode !== null && mode.getBoundingClientRect().left < status.getBoundingClientRect().left - 0.5);
+      if (composerModelDraw({ modelClipped: clipped(".composer-model"), effortClipped: clipped(".composer-reasoning") }) === "no-effort") {
+        status.setAttribute("data-model", "no-effort");
       }
-      if (surface?.querySelector(".bg-tasks-sep") && nameOut()) {
-        surface.setAttribute("data-step-out", "tasks");
-        drawModel();
+      const chip: string[] = [];
+      for (const part of ["step", "tasks", "counts"] as const) {
+        if (!surface || !short()) break;
+        chip.push(part);
+        surface.setAttribute("data-step-out", chip.join(" "));
+      }
+      for (const draw of ["tight", "wrap"] as const) {
+        if (!short()) break;
+        status.setAttribute("data-model", draw);
       }
       const hint = hintRef.current;
       if (!hint) return;
@@ -2050,7 +2038,7 @@ export function Composer({
         {/* between the two control groups of the card's last row. The agent's name, its separator and the
             state word are read, not drawn: the mark and the header name the agent, and Stop, the live row and
             the prompt card say the state. All state words stay available to assistive tech only.
-            Where the model label does not fit, it steps out and is still read (fitStatus marks data-model) */}
+            The model's name is never cut: where the row is short, the rest gives way to it (fitStatus marks data-model) */}
         <div ref={statusRef} className="composer-status" role="status" aria-live={active ? undefined : "off"} data-status={shownStatus}
           data-offline={connected ? undefined : ""} data-hint={hint ?? undefined}>
           {/* everything but the sentence: one row that never wraps, also where the sentence takes a line of its own */}
