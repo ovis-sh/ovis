@@ -2,6 +2,7 @@ import { seedOpenCaches } from "./openCaches.fixture.ts";
 import { issueLaunch, shellRoute, setShellRoute } from "./shellRoute.ts";
 import { afterEach, beforeEach, describe, expect, it, jest, setSystemTime } from "bun:test";
 import type { ReactElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 
 import { exportPublicKey, generateKeyPair } from "../../../shared/relay-e2ee.ts";
 import { encodeOffer } from "../../../shared/relay-offer.ts";
@@ -14,10 +15,13 @@ import { nativeTransport, setTransport } from "../transport.ts";
 import type { RelayDevice, ShellDeviceStore } from "./device.ts";
 import { ACCOUNT_READ_WAIT_MS, ACCOUNT_STEPS_WAIT_MS, DIRECTORY_HINT_WAIT_MS, mountRelayShell, type RelayShellMount } from "./shell.tsx";
 import { pcHeld, setPcNewness } from "./newPcHere.ts";
-import { RelayTransport, type RelayTransportOptions } from "./transport.ts";
+import { openRelayTransport, RelayTransport, type RelayTransportOptions } from "./transport.ts";
 import { RelayAdmissionTimeoutError, RelayPcOfflineError } from "./channel.ts";
 import type { offerFromCode } from "./pairCode.ts";
 import { MuxProtocolError, RELAY_PROTOCOL } from "../../../shared/relay-mux.ts";
+import { GLOBAL_RELAY } from "../../../shared/relay-regions.ts";
+import { RelayStub } from "./relayRace.fixture.ts";
+import { pcRow } from "./pcRow.ts";
 
 const AP = "wss://relay-ap.ovis.sh";
 const SERVICE = "https://account.ovis.sh";
@@ -2724,6 +2728,56 @@ describe("the hosted shell's front page", () => {
     expect(probed).toHaveLength(2);
     expect(last().pcStatus?.size ?? 0).toBe(0);
     expect(went).toEqual([]);
+  });
+
+  it("reads Off on a reloaded PC page and in its list facts as soon as the last relay says no PC is there", async () => {
+    jest.useFakeTimers();
+    const key = keyFor();
+    const saved = (await pcs(key.server_id)).map((device) => ({ ...device, ...key, name: "Desk" }));
+    const sockets: RelayStub[] = [];
+    const opening = mountRelayShell(mountFor({
+      entryUrl: `https://app.ovis.sh/s/${key.server_id}/`,
+      store: deviceStore(saved),
+      navigate() {},
+      open: (offer, options) => openRelayTransport(offer, { ...options, socket: (url) => {
+        const socket = new RelayStub(url, [], false);
+        sockets.push(socket);
+        return socket;
+      } }),
+    }));
+    const absent = JSON.stringify({ type: "assigned", connection_id: "ab".repeat(16), pc_online: false });
+    try {
+      await until(() => sockets.length === 2, "regional and global relay sockets");
+      jest.advanceTimersByTime(1_000);
+      for (const socket of sockets) socket.deliver(absent);
+      await Promise.all(sockets.map((socket) => socket.pinged.promise));
+      for (const socket of sockets) socket.pong();
+      await until(() => sockets.length === 3, "the fallback carrier after the relay race");
+      expect(sockets.map((socket) => socket.origin)).toEqual([AP, GLOBAL_RELAY, GLOBAL_RELAY]);
+      expect(last().state.kind).toBe("connecting");
+      const fallback = sockets[2];
+      if (fallback === undefined) throw new Error("Missing fallback carrier");
+      fallback.deliver(absent);
+      await until(() => fallback.sent.length > 0, "the last relay's assignment processed");
+
+      expect(last().state).toMatchObject({ kind: "failed", failure: "pc-offline" });
+      const card = rendered.at(-1);
+      if (card === undefined) throw new Error("Missing own page");
+      const html = renderToStaticMarkup(card);
+      expect(html).toContain(">Off</h1>");
+      expect(html).toContain(">Check again</button>");
+      expect(pcRow({ probe: last().pcStatus?.get(key.server_id), canRecheck: true }))
+        .toMatchObject({ word: "off", actions: { recheck: true } });
+      expect(fallback.closed).toBeNull();
+      const afterOff = rendered.length;
+      fallback.end(1013);
+      await opening;
+      expect(last().state).toMatchObject({ kind: "failed", failure: "pc-offline" });
+      expect(rendered.slice(afterOff).map((element) => shellProps(element).state.kind)).not.toContain("connecting");
+    } finally {
+      last().onBack?.();
+      await opening;
+    }
   });
 
   it("passes an eligible Ovis directory relay hint from the front page and on direct scoped open without overriding authenticated or self-hosted relays", async () => {

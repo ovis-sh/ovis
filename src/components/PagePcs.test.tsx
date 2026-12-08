@@ -6,11 +6,12 @@ import { exportPublicKey, generateKeyPair } from "../../shared/relay-e2ee.ts";
 import type { AppActions } from "../lib/actions.ts";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 import { indexedDeviceStore } from "../lib/relay/device.ts";
-import { installOtherPcs, otherPcId, OtherPcs, type OtherPcEvents, type OtherPcTransport } from "../lib/relay/otherPcs.ts";
+import { installOtherPcs, otherPcId, OtherPcs, routedTransport, type OtherPcEvents, type OtherPcTransport } from "../lib/relay/otherPcs.ts";
 import * as probes from "../lib/relay/pcStatus.ts";
 import type { PcFinding } from "../lib/relay/pcStatus.ts";
 import { keyIdOf } from "../lib/relay/shellState.ts";
 import { SettingsProvider } from "../lib/settings.ts";
+import { getTransport, setTransport } from "../lib/transport.ts";
 import { MachineSidebar } from "./MachineSidebar.tsx";
 import { PagePcs } from "./PagePcs.tsx";
 
@@ -94,4 +95,37 @@ it("offers Check again on a tree whose PC's herdr is away as soon as its roster 
     await until(() => state.opens === opened + 1, "a new session to the PC");
     expect(state.closed).toBe(1);
   } finally { await done(); }
+});
+
+it("offers Check again on the relay page's own failed PC and retries its carrier, not another tree", async () => {
+  const own = "c".repeat(32);
+  page.window.history.replaceState({}, "", `/s/${own}/`);
+  document.head.insertAdjacentHTML("beforeend", '<meta name="ovis-shell" content="relay">');
+  const previous = getTransport();
+  let opens = 0;
+  const carrier = { ...previous, kind: "relay" as const, unreached: "pc" as const, reconnectNow: () => { opens += 1; } };
+  setTransport(routedTransport(carrier, { transportOf: () => undefined }));
+  const machine = { ...self, server_id: own };
+  const draw = (row: Machine, carrierLost = false) => page.render(<SettingsProvider><PagePcs shown={false} carrierLost={carrierLost}>
+    <MachineSidebar machines={[row]} actions={actions} selectedMachineId="local" selectedPaneId={null}
+      activity={{ seqs: () => new Map(), status: () => undefined }} onSelect={noop} onNew={noop} onSetup={noop} onUsageLogin={noop}
+      carrierLost={carrierLost ? { at: Date.now(), retry: noop } : null} /></PagePcs></SettingsProvider>);
+  const ownCheck = () => page.one('section[aria-label="PC Desk"]').querySelector<HTMLButtonElement>("button.machine-recheck");
+  try {
+    await draw(machine);
+    expect(ownCheck()).toBeNull();
+    await draw({ ...machine, state: "error", error: "Remote herdr unavailable (502)" });
+    expect(ownCheck()?.textContent).toBe("Check again");
+    // An unanswered roster can still hold the old connected row after the live carrier's grace elapsed.
+    await draw(machine, true);
+    expect(word()).toContain("Off");
+    const check = ownCheck();
+    expect(check?.textContent).toBe("Check again");
+    if (check === null) throw new Error("Missing own PC's Check again");
+    await act(async () => check.click());
+    expect(opens).toBe(1);
+  } finally {
+    await page.render(null);
+    setTransport(previous);
+  }
 });

@@ -69,7 +69,7 @@ async function fixture(options: Partial<RelaySessionOptions> = {}, { relay = "ws
       attempts.offered.push(channelOffer.relay);
       if (attempts.hang > 0) {
         attempts.hang--;
-        if (attempts.heldAtRelay) config.onAssigned?.();
+        if (attempts.heldAtRelay) config.onAssigned?.(false);
         attempts.held.resolve();
         return new Promise<never>((_, reject) => {
           attempts.stuck.push(reject);

@@ -513,10 +513,8 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
   const pressMenu = usePressMenu((anchor, point) => setMenu({ anchor, point }));
   const found = useUnreached();
   const lost = machine.id === "local" ? props.carrierLost ?? null : null;
-  const lostWords = lost === null ? null : carrierLostWords(found, lost.at, t);
   const [lostMenu, setLostMenu] = useState<HTMLElement | null>(null);
   const closeLostMenu = useCallback(() => setLostMenu(null), []);
-  useEffect(() => { if (lost === null) closeLostMenu(); }, [lost === null, closeLostMenu]);
   const titleButton = useRef<HTMLButtonElement>(null);
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState(machine.name);
@@ -531,8 +529,10 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
   const machineRow = useMachineRow();
   const page = usePagePcs();
   // a PC this page's server keeps trying on its own (`away`) is asked to try now; a relay PC the relay found off too
-  const canAskServer = !props.watching && !otherPc && session.away !== null;
+  const canAskServer = !props.watching && !otherPc && !(machine.id === "local" && page.relayPage) && session.away !== null;
   const row = machineRow(machine, props.watching || canAskServer ? { canRecheck: canAskServer } : {});
+  const lostWords = lost === null || row.retryOpen !== undefined ? null : carrierLostWords(found, lost.at, t);
+  useEffect(() => { if (lostWords === null) closeLostMenu(); }, [lostWords === null, closeLostMenu]);
   const words = pcWordText(row.word, t);
   const stateWord = useAnnouncedText(noticed ? null : words);
   const ssh = !noticed && machine.kind === "ssh" && machine.error !== null ? sshFailure(machine.error) : null;

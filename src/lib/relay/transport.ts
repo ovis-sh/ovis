@@ -285,7 +285,7 @@ export class RelayTransport implements Transport {
   private probingChannel: RelayChannel | undefined;
   private cancelCarrierProbe: (() => void) | undefined;
   private readonly stopResources: () => void;
-  private readonly sleptWake = (): void => {
+  readonly reconnectNow = (): void => {
     if (this.stopped) return;
     // a sleep may end on a different network and with half-open sockets still reporting OPEN
     this.relayWinners.delete(this.offer.server_id);
@@ -392,7 +392,7 @@ export class RelayTransport implements Transport {
     const wakeClock = this.options.wakeClock
       ?? (this.options.clock === undefined || this.options.now !== undefined ? (this.options.clock ?? clock) : undefined);
     if (!wakeClock) return;
-    this.wakeDetector = startWakeDetector({ clock: wakeClock, wallNow: this.options.now ?? Date.now, onWake: this.sleptWake,
+    this.wakeDetector = startWakeDetector({ clock: wakeClock, wallNow: this.options.now ?? Date.now, onWake: this.reconnectNow,
       // a hidden page keeps its live channel; showing it again checks the carrier (wake)
       timersThrottled: () => typeof document !== "undefined" && document.visibilityState === "hidden" });
   }
@@ -432,7 +432,11 @@ export class RelayTransport implements Transport {
     const options: RelayChannelOptions & { readonly signal: AbortSignal } = {
       ...this.options, signal: AbortSignal.any([this.abort.signal, attempt.abort.signal]),
       ...(first ? {} : { pcAnswerMs: RECONNECT_PC_ANSWER_MS }),
-      onAssigned: () => { if (generation === this.generation && !this.channel) this.unreachedNow("pc"); },
+      onAssigned: (pcOnline) => {
+        if (generation !== this.generation || this.channel) return;
+        if (pcOnline === false) this.unreachedNow("pc");
+        if (!attempt.hidden) this.options.onAssigned?.(pcOnline);
+      },
       onClose: (error) => {
         if (generation !== this.generation || this.stopped) return;
         const switching = this.switching !== undefined && this.switching === this.channel;
@@ -498,8 +502,8 @@ export class RelayTransport implements Transport {
 
   private race(offer: RelayOffer, options: RelayChannelOptions & { readonly signal: AbortSignal }, mayFallBack: () => boolean): Promise<{ channel: RelayChannel; relay: string; candidates: readonly string[]; missed?: string }> {
     const moved = this.movedRelay;
-    const viaRelay = (signal: AbortSignal, onClose = options.onClose) => openRelayChannelWithFallback(offer,
-      { ...options, signal, onClose, offerDirect: this.options.directSocket !== undefined, offerTailnet: this.options.directTailnet?.() === true,
+    const viaRelay = (signal: AbortSignal, onClose = options.onClose, onAssigned = options.onAssigned) => openRelayChannelWithFallback(offer,
+      { ...options, signal, onClose, onAssigned, offerDirect: this.options.directSocket !== undefined, offerTailnet: this.options.directTailnet?.() === true,
         ...(moved ? { raceHeadStartMs: RERACE_HEAD_START_MS } : {}) }, this.options.openChannel ?? openRelayChannel, this.relay, mayFallBack);
     const offerDirect = offer.direct?.filter((carrier) => isOfferDirectCarrier(carrier) && (this.options.directTailnet?.() === true || !isTailnetCarrier(carrier))) ?? [];
     const codePairing = offer.code !== undefined;
@@ -522,6 +526,7 @@ export class RelayTransport implements Transport {
       let relayStarted = false;
       let relayFailure: { error: unknown } | undefined;
       let directFailure: { error: unknown } | undefined;
+      let relayAssignment: { readonly pcOnline: boolean | undefined } | undefined;
       let cancelHeadStart: (() => void) | undefined;
       const win = (side: "direct" | "relay", result: { channel: RelayChannel; relay: string; candidates: readonly string[]; missed?: string }): void => {
         if (settled) { result.channel.close(); return; }
@@ -544,7 +549,11 @@ export class RelayTransport implements Transport {
       const startRelay = (): void => {
         if (relayStarted || settled) return;
         relayStarted = true;
-        viaRelay(AbortSignal.any([options.signal, relayEnd.signal]), lost("relay")).then((result) => win("relay", result), (error: unknown) => {
+        viaRelay(AbortSignal.any([options.signal, relayEnd.signal]), lost("relay"), (pcOnline) => {
+          if (settled) return;
+          if (directDone) options.onAssigned?.(pcOnline);
+          else relayAssignment = { pcOnline };
+        }).then((result) => win("relay", result), (error: unknown) => {
           relayFailure = { error };
           if (directDone) fail(directFailure && !isFatalRelayError(error, this.options) ? directFailure.error : error);
           // the relay's byte cap is no word on the LAN: a direct attempt still under way goes on, and the cap is the
@@ -558,7 +567,11 @@ export class RelayTransport implements Transport {
         directDone = true;
         if (channel) win("direct", { channel, relay: this.relay, candidates: [] });
         else if (relayFailure) fail(relayFailure.error);
-        else { cancelHeadStart?.(); startRelay(); }
+        else {
+          // An absent relay room is not an offline PC if the LAN or Tailscale still has it.
+          if (!settled && relayAssignment !== undefined) options.onAssigned?.(relayAssignment.pcOnline);
+          cancelHeadStart?.(); startRelay();
+        }
       }, (error: unknown) => {
         directDone = true;
         // During a single-use code race, auth_failed on direct may mean the relay already spent the code (or an older PC refuses direct pairing): let the relay settle before failing.
