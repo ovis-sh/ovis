@@ -1285,7 +1285,9 @@ describe("the hosted shell's front page", () => {
       expect({ screen: last().state.kind, went }).toEqual({ screen: "list", went: [] });
     });
 
-    // one gate for every way a launch opens a PC: only the tab's first front page launches, whatever key would open it
+    // one gate for every way a launch opens a PC: only the tab's first front page launches, whatever key would open it.
+    // This replaces 0.5.10's #16 (13), under which a later front page of the tab, signed in with nothing saved, asked an
+    // account PC again: now it stays on the list, and the PC's row still opens it
     it.each([
       ["its saved pairing", async () => {
         const id = "a".repeat(32);
