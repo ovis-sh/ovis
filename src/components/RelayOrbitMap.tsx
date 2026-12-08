@@ -1,5 +1,6 @@
 import { rowOnline, type PcRow } from "../lib/relay/pcRow.ts";
 import { Suspense, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { flushSync } from "react-dom";
 import { Maximize2 } from "lucide-react";
 
 import "./RelayOrbitMap.css";
@@ -10,7 +11,7 @@ import type { RelayStatus } from "../../shared/protocol.ts";
 import { useT } from "../lib/i18n.ts";
 import { lazyComponent } from "../lib/lazyChunk.ts";
 import type { OrbitLink } from "../lib/relayOrbitLayout.ts";
-import { useLinkPcs, useMachineRow, usePagePcDemand } from "./PagePcs.tsx";
+import { useLinkPcs, useMachineRow, usePagePcDemand, usePagePcs } from "./PagePcs.tsx";
 import { RenderBoundary } from "./RenderBoundary.tsx";
 import { SettingsGroup, SettingsQuery, SettingsRow, Toggle } from "./SettingsControls.tsx";
 import { StatusDot } from "./StatusDot.tsx";
@@ -27,7 +28,7 @@ export const RelayOrbitDialog = lazyComponent(() => import("./RelayOrbitDialog.t
 
 export interface OrbitTarget {
   /** `link`: a PC the sidebar lists as a link row, which has no row in this list */
-  readonly kind: "machine" | "device" | "link";
+  readonly kind: "machine" | "device" | "link" | "account";
   readonly id: string;
 }
 
@@ -40,7 +41,7 @@ export function useOrbitSelection(): readonly [OrbitTarget | null, (target: Orbi
   const [selected, select] = useState<OrbitTarget | null>(null);
   useLayoutEffect(() => {
     if (selected === null || selected.kind === "link") return;
-    const attr = selected.kind === "machine" ? "data-machine" : "data-device";
+    const attr = selected.kind === "machine" ? "data-machine" : selected.kind === "account" ? "data-account-pc" : "data-device";
     for (const row of document.querySelectorAll<HTMLElement>(`.settings-dialog [${attr}]`)) {
       if (row.getAttribute(attr) !== selected.id) continue;
       row.scrollIntoView?.({ block: "nearest" });
@@ -96,10 +97,12 @@ export function isOrbitPc(machine: Machine): boolean {
   return machine.kind !== "local";
 }
 
-/** The other PCs the sidebar lists as link rows, each with its row (PagePcs.useLinkPcs): the map draws them too. */
+/** PCs without roster groups, with the same rows the page shows in its link and account lists. */
 export function useOrbitLinks(machines: readonly Machine[]): readonly OrbitLink[] {
   const links = useLinkPcs(machines);
-  return links.pcs.map((pc) => ({ server_id: pc.server_id, name: pc.name, row: links.rowOf(pc.server_id) }));
+  const { accountPcs } = usePagePcs();
+  return [...links.pcs.map((pc) => ({ server_id: pc.server_id, name: pc.name, row: links.rowOf(pc.server_id) })),
+    ...accountPcs.map(({ pc, row }) => ({ kind: "account" as const, server_id: pc.server_id, name: pc.name, row }))];
 }
 
 /** A device the map counts as connected: one of its sessions is up, or it is the device that asks. */
@@ -167,6 +170,21 @@ function useMapDialog() {
     void RelayOrbitDialog.preload().then(() => setMap("open"), () => setMap("failed"));
   };
   const close = useCallback(() => setMap("closed"), []);
+  const showList = useCallback(() => {
+    const settings = opener.current?.closest(".settings-dialog");
+    if (!settings) return;
+    // Leave a filtered search through the existing page tab. Commit the close and its focus return before
+    // focusing and scrolling the full list, not the result behind the dialog.
+    flushSync(() => {
+      close();
+      if (settings.classList.contains("is-searching")) {
+        settings.querySelector<HTMLButtonElement>('[data-settings-page="environments"]')?.click();
+      }
+    });
+    const list = settings.querySelector<HTMLElement>('[data-section="devices"]');
+    list?.focus({ preventScroll: true });
+    list?.scrollIntoView?.({ block: "start" });
+  }, [close]);
 
   // the keyboard goes back to the button without scrolling to it: the picked row stays where the list was left
   useEffect(() => {
@@ -174,7 +192,7 @@ function useMapDialog() {
     wasOpen.current = open;
   }, [open]);
 
-  return { map, open, opener, openMap, close };
+  return { map, open, opener, openMap, close, showList };
 }
 
 export function OrbitLegend() {
@@ -222,8 +240,8 @@ function OrbitCard({ machines, devices, relayStatus, watching, guest, selectedTa
   const rowOf = useMachineRow();
   const links = useOrbitLinks(machines);
   const [showAgents, setShowAgents] = useState(false);
-  const { map, open, opener, openMap, close } = useMapDialog();
-  const drawn = { machines, devices, relayStatus, watching, guest, selectedTarget, onSelectTarget, showAgents };
+  const { map, open, opener, openMap, close, showList } = useMapDialog();
+  const drawn = { machines, devices, relayStatus, watching, guest, selectedTarget, onSelectTarget, showAgents, onShowList: showList };
   return (
     <SettingsGroup title={t("Connection map")} section="connection-map">
       <div className="relay-orbit-card" data-agents={showAgents ? "" : undefined} data-testid="relay-orbit-map">
@@ -256,7 +274,7 @@ function OrbitCard({ machines, devices, relayStatus, watching, guest, selectedTa
 function OrbitRow({ selectedTarget, onSelectTarget, nothingPaired: _nothingPaired, ...roster }: RelayOrbitMapProps) {
   const t = useT();
   const [showAgents, setShowAgents] = useState(false);
-  const { map, open, opener, openMap, close } = useMapDialog();
+  const { map, open, opener, openMap, close, showList } = useMapDialog();
 
   usePagePcDemand(open);
 
@@ -280,7 +298,7 @@ function OrbitRow({ selectedTarget, onSelectTarget, nothingPaired: _nothingPaire
         )}
       </SettingsRow>
       {open && (
-        <RelayOrbitDialog {...roster} selectedTarget={selectedTarget} onSelectTarget={onSelectTarget} showAgents={showAgents} onToggleAgents={setShowAgents} onClose={close} />
+        <RelayOrbitDialog {...roster} selectedTarget={selectedTarget} onSelectTarget={onSelectTarget} showAgents={showAgents} onToggleAgents={setShowAgents} onClose={close} onShowList={showList} />
       )}
     </SettingsGroup>
   );
