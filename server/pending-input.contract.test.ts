@@ -208,10 +208,11 @@ async function setup(label: string, agent = "claude", screen = "› Message\n", 
     while (!bytes().endsWith(ending)) { if (Date.now() >= deadline) throw new Error(`input timeout: ${JSON.stringify(bytes())}`); await Bun.sleep(25); }
   };
   const state = async (value: string, reader = socket) => {
-    const from = reader.seen.length;
-    // what herdr held the pane at before this report: a report of the status it already has changes nothing, so no
-    // status event follows it (what a timeout below tells apart from an event the server did not pass on)
+    // what herdr held the pane at just before this report, for a timeout below to tell whether the report could have
+    // changed anything (unconfirmed: herdr may send no event for a status the pane already has) from an event the
+    // server did not pass on. Frames counted from after this read: one told late for an earlier step does not count
     const before = await herdrClient.paneGet(pane, undefined, 3_000).then((info) => info.agent_status, (failure: unknown) => String(failure));
+    const from = reader.seen.length;
     await herdrRpc("pane.report_agent", agent === "pi" && piTranscript
       ? { pane_id: pane, source: "herdr:pi", agent, state: value, seq: piSeq++, agent_session_path: piTranscript }
       : { pane_id: pane, source: "manual", agent, state: value });
