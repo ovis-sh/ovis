@@ -69,7 +69,6 @@ import { handleAccountRequest } from "./account/routes.ts";
 import type { AccountMailbox } from "./account/mailbox.ts";
 import type { AccountMove } from "./account/account-move.ts";
 import type { accountRowsFor } from "./account/account-devices.ts";
-import type { AccountIntroductions } from "./account/introductions.ts";
 import type { RelayService } from "./relay/service.ts";
 import { handleTelemetryRequest, visitSurface } from "./telemetry.ts";
 import type { TelemetryIngress } from "../shared/telemetry.ts";
@@ -126,7 +125,6 @@ export interface RequestServices {
   readonly joins: JoinNotices;
   readonly accountMailbox: AccountMailbox;
   readonly accountMove: AccountMove | null;
-  readonly accountIntroductions: AccountIntroductions;
   readonly accountHolds: { enrolling(): boolean };
   /** the account safety log; null while OVIS_ACCOUNT_OPENS_ALL is off */
   /** Step 2 (S2-27): the wait after a start for rows not paired at this PC; null with the release flag off. */
