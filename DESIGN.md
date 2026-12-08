@@ -49,14 +49,11 @@ Messages say only what the person needs now, not everything the app knows:
 - One situation, one message, one place.
 - A device signing in to the account asks nothing: it opens every PC of the account. There is
   no sign-in card to confirm.
-- Approving a new device from another trusted device is optional, never a gate. The prompt names
-  the waiting device and the target PC and lists three numbers; the approver picks the one the
-  new device shows. **Later** only hides the prompt on that device. Use the existing Ovis
-  pairing card rather than a terminal permission dialog: this decision is about a PC
-  connection, not an agent tool call.
 - A device waiting at a PC may also be approved from an already trusted device connected to
-  that PC. Show one modal card with the three candidate numbers, Approve disabled until one is
-  picked, and Not now. Not now only hides it there; the PC screen and `ovis approve` stay open.
+  that PC. This is optional, never a gate. Show one modal card with the three candidate numbers,
+  Approve disabled until one is picked, and Not now. Not now only hides it there; the PC screen
+  and `ovis approve` stay open. Use the existing Ovis pairing card rather than a terminal
+  permission dialog: this decision is about a PC connection, not an agent tool call.
   A wrong pick ends the request: the card closes and one line among the device notices names the
   device that was turned away and says why, until it is dismissed or that device is approved.
   The numbers stack in one column; in a window too short for three rows (a phone on its side)

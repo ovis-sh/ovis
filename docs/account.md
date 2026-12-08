@@ -22,16 +22,16 @@ they are ([Ovis Mux v1](relay.md#ovis-mux-v1)).
   snapshot is the only gate. A new PC opens right away: there's no waiting day and nothing to press. A
   device still finishing a pairing by code is let in once its link arrives.
 - **A PC that hasn't read your sign-in yet.** A PC reads the account again when it refuses a key it
-  doesn't know, at most once every 4 seconds for all such keys together. The app waits and tries the
-  same key again, up to five times about a minute apart, and then says the PC hasn't added this device
-  yet. It never falls back to a join that needs the PC's QR code. A PC whose add isn't complete yet is
-  paired by number instead.
+  doesn't know, at most once every 4 seconds for all such keys together. The app waits and tries its
+  account key again, up to five times about a minute apart, and then says the PC hasn't added this
+  device yet. It never falls back to a join that needs the PC's QR code. A PC whose add to the account
+  never finished is added by number pairing instead.
 - **An account device has a paired device's rights.** On a PC, a device that came in through the
   account can do exactly what a device paired by QR or code can do there, no more and no less.
 - **Another device can approve a new one, if you like.** When a new device pairs with a PC by QR or
   code and waits, any device that may already pair new devices on that PC can approve it from
   wherever it is: the PC lists three numbers, and you pick the one the new device shows. A wrong pick
-  refuses the new device, and **Later** only hides the prompt on that device. The PC's own screen and
+  turns the new device away, and **Not now** only hides the prompt on that device. The PC's own screen and
   `ovis approve` work as before. This is optional, never a gate: an account sign-in still opens every
   PC with no approval.
 - **Disconnect is the one control.** Disconnecting a device in Manage account retires its key at the service. The
@@ -46,8 +46,7 @@ they are ([Ovis Mux v1](relay.md#ovis-mux-v1)).
   The window rereads the account directory (up to eight seconds) only if the PC refuses the saved
   key (`auth_failed`, `auth_revoked`, `held`, `not_listed`, or `admission`).
   If the fresh listing allows this sign-in key to open the confirmed PC, the window tries its key
-  once. Only the
-  window sees the resulting tunnel; the pairing stays saved. For `held`, `not_listed`, and
+  once. Only the window sees the resulting tunnel; the pairing stays saved. For `held`, `not_listed`, and
   `admission`, the saved pairing keeps retrying. Once it reconnects, the window's temporary
   tunnel closes. A failed read, an older PC without
   account-key support, or a rejected key leaves the original pairing error visible. An unreachable
@@ -135,7 +134,7 @@ relay too. Mutations need the app's mutation guard. Routes marked "own window" a
 | `GET /api/account/introduction` | retired: answers 404 `introduction_none`. Kept so older apps get an answer |
 | `POST /api/account/link` | `{ "record": <link> }`: a device's own session moves its row to its account key |
 | `POST /api/account/records` | `{ "records": [<remove>, …] }`: signed removes handed over directly, each with its own outcome. A `block` from an older app is answered with a receipt and changes nothing |
-| `POST /api/account/introduce` | retired: checks the caller as before, waits for the device's row, then answers an inert 204. Kept for older apps |
+| `POST /api/account/introduce` | retired: checks the caller and the device's row as before (403 `account_required`, 404 `introduction_unknown_key`), then answers an inert 204. Kept for older apps |
 | `POST /api/account/enroll` | `{ "account", "records" }`: a linked account device hands over signed records in order, at most 512 |
 
 The PC's own device list stays under `/api/devices` (pairing, **Revoke**, **Revoke all**) in
