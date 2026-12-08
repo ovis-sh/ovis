@@ -24,6 +24,8 @@ interface Props {
   className: string;
   machines: readonly Pick<Machine, "id" | "name" | "state" | "server_id" | "relay" | "view_only">[];
   selectedMachineId: string;
+  /** every PC of the roster, hidden ones too: the sidebar leaves the PCs it lists as trees out of its link rows by this list */
+  listed?: readonly Pick<Machine, "server_id" | "relay" | "view_only">[];
   logoutWarning?: LogoutWarning;
   onPick(machineId: string, paneId: string | null): void;
 }
@@ -36,7 +38,7 @@ interface Props {
  * page does not open, one that failed, one that is off), are picked too, each to its own page, with the word and the tail
  * their sidebar rows show.
  */
-export function HeaderPcSwitch({ name, className, machines, selectedMachineId, logoutWarning, onPick }: Props) {
+export function HeaderPcSwitch({ name, className, machines, listed = machines, selectedMachineId, logoutWarning, onPick }: Props) {
   const t = useT();
   const pageRow = usePagePcRow();
   const page = usePagePcs();
@@ -45,7 +47,7 @@ export function HeaderPcSwitch({ name, className, machines, selectedMachineId, l
   const sheet = useMediaQuery(SHEET_QUERY);
   const [exit] = useState(() => addPcExit({ nativeApp: inNativeApp(), relayShell: shellMode() === "relay", pathname: window.location.pathname }));
   const warning = logoutWarningText(logoutWarning, t);
-  const links = otherPcRows(page.hosted.pcs, page.desktop?.pcs ?? [], machines, [], serverIdOfPath(window.location.pathname));
+  const links = otherPcRows(page.hosted.pcs, page.desktop?.pcs ?? [], listed, [], serverIdOfPath(window.location.pathname));
   if (machines.length + links.length < 2 && exit === null) return <span className={className}>{name}<MachineLogoutMark text={warning} /></span>;
   const tails = nameTails([
     ...machines.map((machine) => ({ key: machine.id, name: machine.name, serverId: machine.relay?.server_id ?? machine.server_id })),

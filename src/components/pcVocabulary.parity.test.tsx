@@ -96,6 +96,13 @@ it("the page heading for an offline or unresponsive PC matches the corresponding
       onPair: noop, onRetry: noop, onCancel: noop, onBack: noop, onForget: noop, onUpdate: noop, onMatch: noop,
       onCodeStart: noop, onCodeSubmit: noop, onCodeMatch: noop }} />, "h1", word, ["Check again"]);
   }
+  // a failure that is not the PC's reach (a pairing nobody allowed, an account busy) is an action tried again, not a check
+  for (const failure of ["pair-unanswered", "account-busy", "admission-failed", "not-added-yet"] as const) {
+    const host = markup(<RelayShellCardContent props={{ state: { kind: "failed", failure, name: "Desk", detail: null }, scoped: true, iosTab: false,
+      onPair: noop, onRetry: noop, onCancel: noop, onBack: noop, onForget: noop, onUpdate: noop, onMatch: noop,
+      onCodeStart: noop, onCodeSubmit: noop, onCodeMatch: noop }} />);
+    expect([...host.querySelectorAll("button")].map((button) => button.textContent).filter((text) => text === "Check again" || text === "Try again")).toEqual(["Try again"]);
+  }
 });
 
 it("Manage uses a directory heartbeat, not a live session; the new window outranks either heartbeat", () => {
@@ -388,4 +395,11 @@ it("the PC switch lists the sidebar's link PCs too, with their words and the tai
   expect([label(`pc:${id}`), label(`link:${twin}`)]).toEqual(["Desk · aaaa", "Desk · bbbb"]);
   expect([hint(`pc:${id}`), hint(`link:${twin}`)]).toEqual([null, "Off"]);
   expect(document.querySelector('button[aria-label="Check again"]')).not.toBeNull();
+  await act(async () => page.one<HTMLButtonElement>(".pc-switch").click());
+  // a PC this device hid is out of the switch's trees, and is not offered as a link either: the sidebar shows neither
+  await view(<PagePcs shown desktop={{ pcs: [desk, { ...desk, server_id: twin }], status: new Map([[twin, off]]), failures: new Map(), accountOff: new Set(), signInAgain: null, recheck: noop }}>
+    <HeaderPcSwitch name="Here" className="test" machines={[{ ...machine, id: "here", name: "Here", server_id: "c".repeat(32) }]} listed={[{ ...machine, id: "here", server_id: "c".repeat(32) }, machine]} selectedMachineId="here" onPick={noop} />
+  </PagePcs>);
+  await act(async () => page.one<HTMLButtonElement>(".pc-switch").click());
+  expect([label(`link:${id}`), label(`link:${twin}`)]).toEqual([undefined, "Desk"]);
 });
