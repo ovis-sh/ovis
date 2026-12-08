@@ -20,11 +20,13 @@ import { HeaderPcSwitch } from "./HeaderPcSwitch.tsx";
 import { buildOrbitModel } from "../lib/relayOrbitLayout.ts";
 import { translate } from "../lib/i18n.ts";
 import { indexedDeviceStore } from "../lib/relay/device.ts";
-import { OtherPcs, installOtherPcs } from "../lib/relay/otherPcs.ts";
+import { OtherPcs, installOtherPcs, type OtherPcsDeps } from "../lib/relay/otherPcs.ts";
+import { dropKeptPcFacts, keepFinding, keepOpenFailure, keptFinding, keptOpenFailure } from "../lib/relay/keptPcFacts.ts";
+import { NO_ROSTER_MS } from "../lib/relay/pcHub.ts";
 import { MyPcs, relayTabPcs } from "./ConnectStart.tsx";
 import { MachineSidebar } from "./MachineSidebar.tsx";
 import { RelayShellCardContent } from "./RelayShellScreens.tsx";
-import { PagePcs } from "./PagePcs.tsx";
+import { PagePcs, usePagePcRow, usePagePcWorking } from "./PagePcs.tsx";
 import { RelayAdmissionTimeoutError } from "../../shared/relay-channel.ts";
 import { ShellPcs } from "./ShellPcs.tsx";
 import { createDeviceListStore, RelayOrbitMap, RelayOrbitStage } from "./RelayOrbitMap.tsx";
@@ -53,6 +55,18 @@ function markup(node: ReactNode) {
   return host;
 }
 
+// Feed the row components the same page facts as their owner, including a desktop's failed open and retry.
+function SettingsAccountRow({ pc }: { pc: MyPc }) {
+  const row = usePagePcRow()(pc.server_id, { pc });
+  return <AccountPcRows rows={[{ pc, row }]} onChanged={noop} />;
+}
+function SidebarRow({ state, held }: { state: AccountPcState; held?: boolean | "unreadable" }) {
+  const pc = { server_id: id, name: "Desk", ...desk.join!, new_until: held === true ? seen : null, ...(held === "unreadable" ? { new_until_unreadable: true as const } : {}) };
+  const row = usePagePcRow()(id, { pc, accountCheck: { state, adding: false }, canAdd: true });
+  return <Sidebar.AccountPcRow pc={pc} row={row} tail={undefined} hidden={false} declined={false} failedWith={undefined} onAdd={noop}
+    pcs={{ pcs: [], added: () => undefined, stateOf: () => state, pairing: null, failure: null, add: async () => {} }} />;
+}
+
 // Read only the rendered status and real controls. A list-wide refresh or a manual pairing flow is not a row recheck/add.
 function renders(node: ReactNode, selector: string, word: string, actions: ("Check again" | "Add to this PC")[] = []) {
   const host = markup(node);
@@ -69,7 +83,7 @@ it.each(cases)("My PCs and account rows: $word from account and check facts", ({
   const status = new Map<string, PcStatus>(probe ? [[id, probe]] : []);
   renders(<MyPcs devices={[]} accountPcs={[pc]} checked={status} phone={phone} />, ".my-pc-state", word);
   renders(<AccountPcList pcs={[pc]} status={status} />, ".connection-text, .account-pc-state", word);
-  if (!probe || pc.offline || pc.outdated || pc.new_until) renders(<AccountPcRows pcs={[pc]} onChanged={noop} />, ".settings-description", word);
+  if (!probe || pc.offline || pc.outdated || pc.new_until) renders(<SettingsAccountRow pc={pc} />, ".settings-description", word);
 });
 
 it("link rows: a failed session and a known hold outrank the probe without inventing missing facts", () => {
@@ -151,10 +165,7 @@ it("Manage uses a directory heartbeat, not a live session; the new window outran
 });
 
 it("the account sidebar offers Add for a ready PC, never while held, offline or updating", () => {
-  const draw = (state: AccountPcState, word: string, held: boolean | "unreadable" = false) => renders(<Sidebar.AccountPcRow
-    pc={{ server_id: id, name: "Desk", ...desk.join!, new_until: held === true ? seen : null, ...(held === "unreadable" ? { new_until_unreadable: true as const } : {}) }} tail={undefined} hidden={false}
-    declined={false} failedWith={undefined} opens={false} onAdd={noop}
-    pcs={{ pcs: [], added: () => undefined, stateOf: () => state, pairing: null, failure: null, add: async () => {} }} />,
+  const draw = (state: AccountPcState, word: string, held: boolean | "unreadable" = false) => renders(<SidebarRow state={state} held={held} />,
     ".machine-state", word, word === "On" ? ["Add to this PC"] : []);
   draw("ready", "On"); draw("offline", "Off"); draw("outdated", "Update needed"); draw("ready", "New PC", true); draw("ready", "New PC", "unreadable");
 });
@@ -360,7 +371,7 @@ it("a PC removed here reads Removed with one Add back on the sidebar, the header
   await view(<PagePcs shown desktop={{ pcs: [{ server_id: id, name: "Desk" }], failures: new Map(), status: new Map(), accountOff: new Set(), signInAgain: null, account: "acct", remove: noop, restore: (key) => { restored.push(key); }, recheck: noop }}>
     <HeaderPcSwitch name="Local" className="test" machines={roster} selectedMachineId="here" onPick={() => { throw Error("Add back must not switch PC"); }} />
     {tree(roster)}
-    <ul><AccountPcRows pcs={[desk]} onChanged={noop} /></ul>
+    <ul><SettingsAccountRow pc={desk} /></ul>
     <RelayOrbitMap machines={roster} devices={devices} relayStatus={null} watching={false} guest={false} selectedTarget={null} onSelectTarget={noop} />
   </PagePcs>);
   const { sidebar, map } = sidebarAndMapPcs();
@@ -424,10 +435,9 @@ it("all PC-page lists show a failed desktop open over an answer and retry the sa
   const calls: string[] = [];
   const status = new Map<string, PcStatus>([[id, answered]]);
   const draw = (failures: Map<string, RelayFailure>) => view(<PagePcs shown desktop={{ pcs: [desk], failures, status, accountOff: new Set(), signInAgain: null, account: undefined, remove: () => {}, restore: () => {}, recheck: key => calls.push(key) }}>
-    <ul><MyPcRow machine={machine} outside={false} items={[]} /><AccountPcRows pcs={[desk]} onChanged={noop} /></ul>
+    <ul><MyPcRow machine={machine} outside={false} items={[]} /><SettingsAccountRow pc={desk} /></ul>
     <AccountPcList pcs={[desk]} status={status} />
-    <Sidebar.AccountPcRow pc={{ server_id: id, name: "Desk", ...desk.join! }} tail={undefined} hidden={false} declined={false} failedWith={undefined} opens={false} onAdd={noop}
-      pcs={{ pcs: [], added: () => undefined, stateOf: () => "ready", pairing: null, failure: null, add: async () => {} }} />
+    <SidebarRow state="ready" />
   </PagePcs>);
   await draw(new Map([[id, "pc-unresponsive"]]));
   const words = () => [...page.container.querySelectorAll(".settings-description,.connection-text,.account-pc-group .machine-state")].map(el => el.textContent);
@@ -466,6 +476,94 @@ it("the hosted account row subscribes to the open failure and reoffers its sessi
     expect(attempts).toEqual([id, id]);
     expect(page.one(".connection-text").textContent).toStartWith("On ·");
   } finally { await page.render(null); installOtherPcs(null); lookup.mockRestore(); saved.mockRestore(); }
+});
+
+it("after a reload, a folded tree whose open failed on the page before reads Could not reach this machine with Check again in the tree, the PC switch and My PCs, and Check again opens it", async () => {
+  page.window.history.replaceState({}, "", `/s/${"c".repeat(32)}/`);
+  document.head.insertAdjacentHTML("beforeend", '<meta name="ovis-shell" content="relay">');
+  page.window.happyDOM.setViewport({ width: 390, height: 844 });
+  const saved = spyOn(indexedDeviceStore, "list").mockResolvedValue([]);
+  const lookup = spyOn(indexedDeviceStore, "get").mockResolvedValue(undefined);
+  // the account lists the PC and opens it by its key, as the page's lists (and so its trees) have it
+  const listed = [{ server_id: id, name: "Desk", relay: "wss://relay.example", server_public_key: "key", open: true, off: false }];
+  const deps = (open: OtherPcsDeps["open"]): OtherPcsDeps => ({ hidden: () => false, onVisibility: () => noop, setTimeout: () => noop, storage: null, foldKey: key => key, open, events: () => noop,
+    account: { rows: () => listed, read: async () => true } });
+  const candidate = { server_id: id, name: "Desk", relay: "wss://relay.example", check: answered };
+  try {
+    // the page before: the tree in use failed to open, its PC answering all the same
+    const before = new OtherPcs(deps((_key, _signal, fatal) => { fatal(new RelayAdmissionTimeoutError("welcome")); return new Promise(() => {}); }));
+    before.setCandidates([candidate]);
+    before.setInUse(`shell-pc-${id}`);
+    expect(before.failure(id)).toBe("pc-unresponsive");
+    before.dispose();
+    // reloaded: its tree is folded, so this page opens nothing for it, and its own check found the PC answering
+    const opened: string[] = [];
+    const others = new OtherPcs(deps((key) => { opened.push(key); return new Promise(() => {}); }));
+    installOtherPcs(others);
+    others.setCandidates([candidate]);
+    const folded = others.rows()[0]!;
+    expect(pcSession(folded).resting).toBe(true);
+    await view(<PagePcs shown={false}>{tree([folded])}</PagePcs>);
+    expect(page.one(".machine-group .machine-state").textContent?.split(" · ")[0]).toBe("Could not reach this machine");
+    await view(<PagePcs shown={false}><HeaderPcSwitch name="Here" className="test" machines={[{ ...machine, id: "here", name: "Here" }, folded]} selectedMachineId="here" onPick={noop} /></PagePcs>);
+    await act(async () => page.one<HTMLButtonElement>(".pc-switch").click());
+    expect(document.querySelector(`[data-item="pc:${folded.id}"] .row-sheet-hint`)?.textContent).toBe("Could not reach this machine");
+    await act(async () => page.one<HTMLButtonElement>(".pc-switch").click());
+    renders(<MyPcs devices={[]} accountPcs={[desk]} checked={new Map([[id, answered]])} phone={phone} />, ".my-pc-state", "Could not reach this machine");
+    await view(<PagePcs shown={false}>{tree([folded])}</PagePcs>);
+    expect(opened).toEqual([]);
+    await act(async () => page.one<HTMLButtonElement>(".machine-recheck").click());
+    expect(opened).toEqual([id]);
+  } finally { await page.render(null); installOtherPcs(null); dropKeptPcFacts(); lookup.mockRestore(); saved.mockRestore(); }
+});
+
+it("clears a failed open another page kept once the PC works on its own page, and a press that opens nothing here leaves it said", async () => {
+  page.window.history.replaceState({}, "", `/s/${id}/`);
+  document.head.insertAdjacentHTML("beforeend", '<meta name="ovis-shell" content="relay">');
+  try {
+    keepOpenFailure(id, "pc-unresponsive");
+    const others = new OtherPcs({ hidden: () => false, onVisibility: () => noop, setTimeout: () => noop, storage: null, foldKey: key => key, open: () => new Promise(() => {}), events: () => noop });
+    // not one of this page's trees (no candidate here): Check again has nothing to open, and the failure stays said
+    others.retry(id);
+    expect(keptOpenFailure(id)).toBe("pc-unresponsive");
+    others.dispose();
+    function Page({ state }: { state: Machine["state"] }) { usePagePcWorking([{ id: "local", state }]); return null; }
+    await view(<Page state="error" />);
+    expect(keptOpenFailure(id)).toBe("pc-unresponsive");
+    await view(<Page state="connected" />);
+    expect(keptOpenFailure(id)).toBeUndefined();
+    // the page's own herdr failing (its roster's own entry in error) as long as an open waits for a roster: a failed open
+    // every other list of this browser says; one that comes back first says nothing
+    const deadline = new Map<number, () => void>();
+    const original = globalThis.setTimeout, clear = globalThis.clearTimeout;
+    let ids = 0;
+    const timers = spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number, ...rest: unknown[]) => {
+      if (ms !== NO_ROSTER_MS) return original(run, ms, ...rest);
+      deadline.set(--ids, run);
+      return ids;
+    }) as unknown as typeof setTimeout);
+    const clears = spyOn(globalThis, "clearTimeout").mockImplementation(((timer?: number) => { if (!deadline.delete(timer as number)) clear(timer); }) as typeof clearTimeout);
+    try {
+      await view(<Page state="error" />);
+      await view(<Page state="connected" />);
+      expect([deadline.size, keptOpenFailure(id)]).toEqual([0, undefined]);
+      await view(<Page state="error" />);
+      expect(deadline.size).toBe(1);
+      await act(async () => { for (const run of deadline.values()) run(); });
+      expect(keptOpenFailure(id)).toBe("pc-unresponsive");
+    } finally { timers.mockRestore(); clears.mockRestore(); }
+    // the page's own connection to its PC lost: what was kept of it answering is withdrawn (it may have died), an Off stays
+    function LostPage({ lost }: { lost: boolean }) { usePagePcWorking([{ id: "local", state: "connected" }], lost); return null; }
+    keepFinding(id, { kind: "answered", route: "relay", rttMs: 0 }, null);
+    await view(<LostPage lost={false} />);
+    expect(keptFinding(id, null)?.kind).toBe("answered");
+    await view(<LostPage lost />);
+    expect(keptFinding(id, null)).toBeUndefined();
+    keepFinding(id, { kind: "offline", reason: "pc", at: Date.now() }, null);
+    await view(<LostPage lost={false} />);
+    await view(<LostPage lost />);
+    expect(keptFinding(id, null)?.kind).toBe("offline");
+  } finally { await page.render(null); dropKeptPcFacts(); }
 });
 
 it("the closed off fold contains Office but leaves the failed Lab tree and its retry visible", async () => {
@@ -540,9 +638,7 @@ it("keeps the account retry above its own row separator, outside the link", asyn
 });
 
 it("draws distinct account sidebar glyphs for held, off, failed and on PCs", () => {
-  const glyph = (state: AccountPcState, held = false) => markup(<Sidebar.AccountPcRow
-    pc={{ server_id: id, name: "Desk", ...desk.join!, new_until: held ? seen : null }} tail={undefined} hidden={false} declined={false} failedWith={undefined} opens={false} onAdd={noop}
-    pcs={{ pcs: [], added: () => undefined, stateOf: () => state, pairing: null, failure: null, add: async () => {} }} />)
+  const glyph = (state: AccountPcState, held = false) => markup(<SidebarRow state={state} held={held} />)
     .querySelector(".machine-title .status-dot")?.getAttribute("data-state");
   expect([glyph("ready", true), glyph("offline"), glyph("unreachable"), glyph("ready")]).toEqual(["needs-you", "offline", "failed", "ready"]);
 });

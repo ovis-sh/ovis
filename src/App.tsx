@@ -1,4 +1,4 @@
-import { PagePcs } from "./components/PagePcs.tsx";
+import { PagePcs, usePagePcWorking } from "./components/PagePcs.tsx";
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Bell, ChevronDown, Eye, Plus, CircleHelp, Ellipsis, FolderOpen, Globe, Link, Menu, MessageCircle, MessageSquare, PanelLeft, PanelsTopLeft, Search, SquareTerminal, Target, TextSearch, X } from "lucide-react";
 
@@ -275,6 +275,7 @@ export function App() {
   const relayNoticeInfo = relayNoticeOf(health, accountSignedIn !== null);
   const relayNotice = useRelayNotice(noticeScope, relayNoticeInfo);
   const { error, setError, carrierLost, setCarrierLost } = useRosterError();
+  usePagePcWorking(machines, carrierLost !== null);
   const { layoutNotice, setLayoutNotice } = useLayoutNotice();
   const pendingAccess = locked === true ? false : auth === null ? undefined : auth.authenticated && auth.role === "drive" && auth.via !== "open";
   const { pairedNotices, setPairedNotices, dismissPairedNotice, relayPairings, setRelayPairings, removedNotices, setRemovedNotices, dismissRemovedNotice, pendingKeys, setPendingKeys, clearPendingKeys } = usePairedNotices(pendingAccess, auth?.role === "watch");
@@ -1060,7 +1061,7 @@ export function App() {
   );
 
   return (
-    <PagePcs desktop={desktop ? desktopKeyPcs : undefined} shown={pcSettingsShown || wideScreen || drawerOpen} watching={auth?.role === "watch"}>
+    <PagePcs machines={machines} onAdded={actions.connectPc} desktop={desktop ? desktopKeyPcs : undefined} shown={pcSettingsShown || wideScreen || drawerOpen} watching={auth?.role === "watch"}>
     <MachineRosterContext.Provider value={machinesRef}>
     <SidebarActivityProvider value={activity}>
     <MachineSessionsProvider sessions={machineSessions} machineIds={machines.map((machine) => machine.id)}><MachineContext.Provider value={selectedMachineId}><AppLayoutContext.Provider value={appLayout}><div className={`app${sidebarCollapsed ? " sidebar-collapsed" : ""}${glassHeader ? " has-glass-header" : ""}`} style={sidebarWidth === null && filePanelWidth === null ? undefined : {
