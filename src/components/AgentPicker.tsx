@@ -70,7 +70,8 @@ export const AgentPicker = forwardRef<HTMLButtonElement, AgentPickerProps>(funct
       // late, so one from before the list opened (the tap's own scroll of the dialog) can arrive after it: only a
       // scroll that moved the anchor from where the list was placed closes it.
       const root = rootRef.current;
-      if (!(event.target instanceof Node) || root === null || !event.target.contains(root)) return;
+      const target = event.target as Node | null;
+      if (root === null || typeof target?.contains !== "function" || !target.contains(root)) return;
       const rect = root.getBoundingClientRect();
       const at = placedAt.current;
       if (at === null || Math.abs(rect.top - at.top) > 0.5 || Math.abs(rect.left - at.left) > 0.5) setOpen(false);
