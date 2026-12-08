@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { isWindowPc, pcServerId, type Machine } from "../../../shared/machines.ts";
 import { sign } from "../../../shared/relay-device.ts";
 import { fromBase64Url } from "../../../shared/relay-pair-sas.ts";
-import { accountPcSigns, answerAccountPcSign, ApiError, closeAccountPc, openAccountPc, type AccountPcSignLine } from "../api.ts";
+import { accountPcSigns, answerAccountPcSign, ApiError, askMachineRetry, closeAccountPc, openAccountPc, type AccountPcSignLine } from "../api.ts";
 import { ACCOUNT_READ_WAIT_MS, NO_ROSTER_MS, pcOpenSlots, pcRetryDelay, rosterUsable, windowCanOffer, type WindowOffer } from "../relay/pcHub.ts";
 import type { AccountTarget } from "../relay/pcPick.ts";
 import { pcRow } from "../relay/pcRow.ts";
@@ -158,6 +158,13 @@ export function useWindowPcTunnels({ enabled, publicKey, store, reread }: Window
       // Check again offers the PC anew; its failure stays said until that open's outcome replaces it (opened, or a new
       // failure), so the row never reads the probe's On for the moment between the press and the open
       const press = (serverId: string): void => {
+        // a tunnel this window holds (resumed after a window reload too) whose PC brings no good roster: its server, which
+        // keeps trying on its own, tries now
+        const listedPc = listedWindowPc(findings.current.listed, serverId);
+        if (attempts.get(serverId)?.state === "opened" && listedPc !== undefined && !rosterUsable(listedPc)) {
+          void askMachineRetry(listedPc.id).catch(() => { /* its next try of its own says how it went */ });
+          return;
+        }
         if (attempts.get(serverId)?.state !== "failed") return;
         attempts.delete(serverId);
         retryStopped(serverId);

@@ -286,6 +286,25 @@ it("leaves a retained tunnel reconnecting on its server past the first-roster de
   } finally { clock.restore(); }
 });
 
+it("asks the server to try a retained tunnel now on Check again, when its PC brings no good roster", async () => {
+  const signed = Promise.withResolvers<void>();
+  const machineId = `account-${office.server_id}`;
+  await withDesktopLink((path) => {
+    if (path === `${relayApi}/signs`) return signs((send) => {
+      send({ ready: true, retained: [office.server_id] });
+      send({ id: "resumed", server_id: office.server_id, nonce: base64url(new Uint8Array(32)) });
+    });
+    if (path === `${relayApi}/sign`) signed.resolve();
+    return Response.json({ ok: true });
+  }, async ({ recheck }) => {
+    await bounded(signed.promise, 1_500);
+    const asked = () => requested.filter((url) => url.startsWith(`/api/machines/${machineId}/session`));
+    expect(asked()).toEqual([]);
+    await act(async () => recheck());
+    expect(asked()).toHaveLength(1);
+  }, [{ id: machineId, server_id: office.server_id, state: "reconnecting" }], undefined, [office], Promise.resolve());
+});
+
 it("keeps the signs stream through a short trip to another app, closes it once hidden for AWAY_KEEP_MS, and re-offers its PC when shown", async () => {
   const streams: AbortSignal[] = [];
   const offeredOn: number[] = [];
