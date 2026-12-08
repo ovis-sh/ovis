@@ -143,13 +143,14 @@ function refusal(status: number, code: string): { readonly answer: () => Respons
 /** The card of a device waiting at the connected PC, on a page that may approve it: what is told, drawn, picked and pressed. */
 const remoteRequest = (page: Page, laptop: DeviceNoticeWire) => {
   const card = () => page.window.document.querySelector('[role="alertdialog"]');
-  const tell = (ids: string[]) => laptop.read({ type: "machine-event", event: { type: "remote-pairings", pairings: ids.map((id): RemotePairingRequest => ({
-    id, label: "New browser", intent: "pc", choices: ["012345", "222222", "333333"], expires_at: new Date(Date.now() + 90_000).toISOString(), key: "new-key",
+  const tell = (ids: string[], key = "new-key") => laptop.read({ type: "machine-event", event: { type: "remote-pairings", pairings: ids.map((id): RemotePairingRequest => ({
+    id, label: "New browser", intent: "pc", choices: ["012345", "222222", "333333"], expires_at: new Date(Date.now() + 90_000).toISOString(), key,
   })) } });
   return {
     card,
     refused: () => [...page.window.document.querySelectorAll('[data-testid="remote-pairing-refused"]')],
-    ask: (id: string) => act(async () => { tell([id]); }),
+    /** `key`: the asking device's key; another device may carry the same browser name */
+    ask: (id: string, key?: string) => act(async () => { tell([id], key); }),
     gone: () => act(async () => { tell([]); }),
     /** Picks the first number and presses Approve; `read` is the PC's answer being read, when the page reads it. */
     approve: async (read?: Promise<void>) => {
@@ -205,6 +206,18 @@ it("takes that line away once the same device is approved on its next try", asyn
     expect(card()).not.toBeNull();
     await approve();
     expect(refused()).toHaveLength(0);
+  });
+});
+
+it("keeps that line when another device of the same name is approved", async () => {
+  const wrong = refusal(409, "wrong_digits");
+  await withRemoteRequest([wrong.answer, () => Response.json({ ok: true, device_id: "other-device" })], async ({ refused, ask, approve }) => {
+    await ask("waiting");
+    await approve(wrong.read);
+    expect(refused()).toHaveLength(1);
+    await ask("other", "other-key");
+    await approve();
+    expect(refused()).toHaveLength(1);
   });
 });
 
