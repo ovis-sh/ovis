@@ -1,5 +1,6 @@
 import { rowOnline, type PcRow } from "../lib/relay/pcRow.ts";
 import { Suspense, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { flushSync } from "react-dom";
 import { Maximize2 } from "lucide-react";
 
 import "./RelayOrbitMap.css";
@@ -131,6 +132,7 @@ export interface RelayOrbitMapProps {
   readonly nothingPaired?: boolean;
   readonly selectedTarget: OrbitTarget | null;
   readonly onSelectTarget: (target: OrbitTarget | null) => void;
+  readonly onShowList?: () => void;
 }
 
 /**
@@ -156,7 +158,7 @@ export function RelayOrbitMap(props: RelayOrbitMapProps) {
 }
 
 /** The map over the app: asked for by a button, which takes the keyboard back when it closes. */
-function useMapDialog() {
+function useMapDialog(onShowList: RelayOrbitMapProps["onShowList"]) {
   const [map, setMap] = useState<"closed" | "loading" | "open" | "failed">("closed");
   const opener = useRef<HTMLButtonElement>(null);
   const wasOpen = useRef(false);
@@ -168,6 +170,11 @@ function useMapDialog() {
     void RelayOrbitDialog.preload().then(() => setMap("open"), () => setMap("failed"));
   };
   const close = useCallback(() => setMap("closed"), []);
+  const closeAndShowList = useCallback(() => {
+    // The dialog's focus return must finish before the page focuses the list.
+    flushSync(close);
+    onShowList?.();
+  }, [close, onShowList]);
 
   // the keyboard goes back to the button without scrolling to it: the picked row stays where the list was left
   useEffect(() => {
@@ -175,7 +182,7 @@ function useMapDialog() {
     wasOpen.current = open;
   }, [open]);
 
-  return { map, open, opener, openMap, close };
+  return { map, open, opener, openMap, close, showList: onShowList === undefined ? undefined : closeAndShowList };
 }
 
 export function OrbitLegend() {
@@ -218,12 +225,12 @@ function StageFailed() {
  * the drawing is. Mounted only while there is something to show or to wait for, so an open map never outlives an
  * emptied roster.
  */
-function OrbitCard({ machines, devices, relayStatus, watching, guest, selectedTarget, onSelectTarget, list }: RelayOrbitMapProps & { readonly list: readonly PairedDevice[] | null }) {
+function OrbitCard({ machines, devices, relayStatus, watching, guest, selectedTarget, onSelectTarget, onShowList, list }: RelayOrbitMapProps & { readonly list: readonly PairedDevice[] | null }) {
   const t = useT();
   const rowOf = useMachineRow();
   const links = useOrbitLinks(machines);
   const [showAgents, setShowAgents] = useState(false);
-  const { map, open, opener, openMap, close } = useMapDialog();
+  const { map, open, opener, openMap, close, showList } = useMapDialog(onShowList);
   const drawn = { machines, devices, relayStatus, watching, guest, selectedTarget, onSelectTarget, showAgents };
   return (
     <SettingsGroup title={t("Connection map")} section="connection-map">
@@ -243,21 +250,21 @@ function OrbitCard({ machines, devices, relayStatus, watching, guest, selectedTa
         </div>
         <RenderBoundary resetKey={null} fallback={() => <StageFailed />}>
           <Suspense fallback={<div className="relay-orbit-stage" aria-busy="true" />}>
-            <RelayOrbitStage {...drawn} covered={open} />
+            <RelayOrbitStage {...drawn} covered={open} onShowList={onShowList} />
           </Suspense>
         </RenderBoundary>
         <div className="relay-orbit-footer"><OrbitLegend /></div>
       </div>
-      {open && <RelayOrbitDialog {...drawn} onToggleAgents={setShowAgents} onClose={close} />}
+      {open && <RelayOrbitDialog {...drawn} onToggleAgents={setShowAgents} onClose={close} onShowList={showList} />}
     </SettingsGroup>
   );
 }
 
 /** What a search of the settings finds: one row by the map's name and its words, whose button opens the map over the app. */
-function OrbitRow({ selectedTarget, onSelectTarget, nothingPaired: _nothingPaired, ...roster }: RelayOrbitMapProps) {
+function OrbitRow({ selectedTarget, onSelectTarget, onShowList, nothingPaired: _nothingPaired, ...roster }: RelayOrbitMapProps) {
   const t = useT();
   const [showAgents, setShowAgents] = useState(false);
-  const { map, open, opener, openMap, close } = useMapDialog();
+  const { map, open, opener, openMap, close, showList } = useMapDialog(onShowList);
 
   // with no map on the page to clear it in, the pick is marked while the map is open and a moment after, then the mark goes
   useEffect(() => {
@@ -279,7 +286,7 @@ function OrbitRow({ selectedTarget, onSelectTarget, nothingPaired: _nothingPaire
         )}
       </SettingsRow>
       {open && (
-        <RelayOrbitDialog {...roster} selectedTarget={selectedTarget} onSelectTarget={onSelectTarget} showAgents={showAgents} onToggleAgents={setShowAgents} onClose={close} />
+        <RelayOrbitDialog {...roster} selectedTarget={selectedTarget} onSelectTarget={onSelectTarget} showAgents={showAgents} onToggleAgents={setShowAgents} onClose={close} onShowList={showList} />
       )}
     </SettingsGroup>
   );
