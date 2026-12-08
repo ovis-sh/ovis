@@ -376,7 +376,8 @@ export function App() {
     : null;
   const desktopPcMode = desktopDrive || (desktop && locked === false && auth?.role !== "watch" ? "links" : false);
   const pcSettingsShown = settingsOpen && settingsPage === "environments";
-  const desktopKeyPcs = useDesktopKeyPcs(desktopPcMode, pcSettingsShown || (wideScreen ? !sidebarCollapsed : drawerOpen), undefined, machines);
+  const pcListShown = pcSettingsShown || (wideScreen ? !sidebarCollapsed : drawerOpen);
+  const desktopKeyPcs = useDesktopKeyPcs(desktopPcMode, pcListShown, undefined, machines);
   // a phone's open drawer: the header's toggle is the Ovis mark, and its title the PC and workspace
   const drawerHead = !wideScreen && drawerOpen;
 
@@ -1061,7 +1062,7 @@ export function App() {
   );
 
   return (
-    <PagePcs desktop={desktop ? desktopKeyPcs : undefined} shown={pcSettingsShown || wideScreen || drawerOpen} watching={auth?.role === "watch"}>
+    <PagePcs desktop={desktop ? desktopKeyPcs : undefined} shown={pcListShown} watching={auth?.role === "watch"}>
     <MachineRosterContext.Provider value={machinesRef}>
     <SidebarActivityProvider value={activity}>
     <MachineSessionsProvider sessions={machineSessions} machineIds={machines.map((machine) => machine.id)}><MachineContext.Provider value={selectedMachineId}><AppLayoutContext.Provider value={appLayout}><div className={`app${sidebarCollapsed ? " sidebar-collapsed" : ""}${glassHeader ? " has-glass-header" : ""}`} style={sidebarWidth === null && filePanelWidth === null ? undefined : {

@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { isWindowPc, type Machine } from "../../shared/machines.ts";
 import type { DesktopKeyPcs } from "../lib/account/desktopPcs.ts";
 import { currentOtherPcs, otherPcServer, useAccountOtherPcs, useAccountPcsSettled, useOtherPcFailures, type AccountOtherPc, type OtherPcs } from "../lib/relay/otherPcs.ts";
@@ -14,6 +14,7 @@ import { otherPcRows, rowReach, useShellPcs, type ShellPcsView } from "./ShellPc
 import { useT } from "../lib/i18n.ts";
 
 interface PagePcsView extends Pick<ShellPcsView, "status" | "accountOff" | "recheck"> {
+  readonly showList?: () => () => void;
   readonly relayPage: boolean;
   readonly desktop?: DesktopKeyPcs | undefined;
   readonly others: OtherPcs | null;
@@ -39,9 +40,15 @@ const noSubscription = () => () => {};
 export function PagePcs({ desktop, shown, watching = false, children }: { desktop?: DesktopKeyPcs | undefined; shown: boolean; watching?: boolean; children: ReactNode }) {
   const [relayPage] = useState(() => shellMode() === "relay" && serverIdOfPath(window.location.pathname) !== null);
   const [others] = useState(() => relayPage ? currentOtherPcs() : null);
-  const account = useAccountOtherPcs(others, shown);
+  const [surfaces, setSurfaces] = useState(0);
+  const showList = useCallback(() => {
+    setSurfaces(n => n + 1);
+    return () => setSurfaces(n => n - 1);
+  }, []);
+  const listShown = shown || surfaces > 0;
+  const account = useAccountOtherPcs(others, listShown);
   const settled = useAccountPcsSettled(others);
-  const hosted = useShellPcs(relayPage, shown, undefined, settled ? account : null);
+  const hosted = useShellPcs(relayPage, listShown, undefined, settled ? account : null);
   const hostedFailures = useOtherPcFailures(others);
   const kept = useKeptOpenFailures(others, [...hosted.pcs.map((pc) => pc.server_id), ...account.map((pc) => pc.server_id)], hostedFailures);
   const failures = new Map([...kept, ...(desktop?.failures ?? []), ...hostedFailures]);
@@ -57,7 +64,7 @@ export function PagePcs({ desktop, shown, watching = false, children }: { deskto
   const addBack = (id: string) => desktop !== undefined && !watching && removals.some((entry) => entry.server_id === id && entry.why === "here" && entry.account === desktop.account)
     ? () => desktop.restore(id) : undefined;
   useSessionLossCheck(others, hosted.recheck);
-  return <PageContext.Provider value={{ desktop, relayPage, others, account, hosted, failures, reasons, recheck, watching, owns, removed, addBack,
+  return <PageContext.Provider value={{ desktop, relayPage, others, account, hosted, failures, reasons, recheck, watching, owns, removed, addBack, showList,
     status: new Map([...(desktop?.status ?? []), ...hosted.status]), accountOff: new Set([...(desktop?.accountOff ?? []), ...hosted.accountOff]) }}>{children}</PageContext.Provider>;
 }
 
@@ -107,6 +114,12 @@ function useSessionLossCheck(others: OtherPcs | null, check: (serverId: string) 
 }
 
 export const usePagePcs = () => useContext(PageContext);
+/** Register a surface only while its PC state is visible (several menus or a map may coexist). */
+export function usePagePcDemand(shown: boolean): void {
+  const { showList } = usePagePcs();
+  useEffect(() => { if (shown) return showList?.(); }, [shown, showList]);
+}
+
 
 /**
  * What the page of a PC sees of that PC, for every list of this browser (keptPcFacts): working here (its own roster came,
