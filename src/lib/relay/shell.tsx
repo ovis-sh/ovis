@@ -706,23 +706,23 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     return found;
   };
   /**
-   * Each PC of `order` checked, after what is queued, and whether this check found it `so`. A check the relay turned away
+   * Each PC of `order` checked (a person's row first, automatic picks after the queue), and whether it was found `so`. A check the relay turned away
    * puts back what the last one found, so only this check's own word counts.
    */
-  const checksOf = (order: readonly LaunchTarget[], so: (now: PcFinding) => boolean, onDropped: boolean): Promise<boolean>[] => order.map((item) => {
+  const checksOf = (order: readonly LaunchTarget[], so: (now: PcFinding) => boolean, onDropped: boolean, where: "front" | "back" = "back"): Promise<boolean>[] => order.map((item) => {
     const before = sweep.status.get(item.server_id), prior = before?.kind === "checking" ? before.previous : before;
     const extra = item.source === "directory"
       ? { owner: item.owner, stillListed: () => directoryTargetLive(item), replacement: () => currentDirectoryTarget(item) }
       : undefined;
-    return sweep.checkOne(item.server_id, "back", item.target, extra).then(() => {
+    return sweep.checkOne(item.server_id, where, item.target, extra).then(() => {
       if (!directoryRowEligible(item)) return onDropped;
       const now = sweep.status.get(item.server_id);
       return now !== undefined && now.kind !== "checking" && now !== prior && so(now);
     });
   });
   /** The first of `order` whose check finds it on (it answered), in that order; null when none did. */
-  const answering = async (order: readonly LaunchTarget[]): Promise<string | null> => {
-    for (const [index, on] of checksOf(order, (now) => now.kind === "answered", false).entries()) {
+  const answering = async (order: readonly LaunchTarget[], where: "front" | "back" = "back"): Promise<string | null> => {
+    for (const [index, on] of checksOf(order, (now) => now.kind === "answered", false, where).entries()) {
       if (await on) {
         const item = order[index];
         if (item === undefined || !directoryRowEligible(item)) continue;
@@ -777,7 +777,7 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     window.addEventListener("hashchange", move);
     window.addEventListener("popstate", move);
     let pc: string | null;
-    try { pc = picked === undefined ? await reachable(order, true) : await answering(order); }
+    try { pc = picked === undefined ? await reachable(order, true) : await answering(order, "front"); }
     finally { window.removeEventListener("hashchange", move); window.removeEventListener("popstate", move); }
     // a Cancel meanwhile owns the page
     if (entries !== loaded || shown !== asking) return;
