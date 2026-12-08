@@ -312,6 +312,11 @@ describe("buildOrbitModel", () => {
     expect(counts).toEqual({ connected: model.nodes.filter((node) => node.connected).length, total: model.nodes.length });
     // every kind is on both sides of the count, so the line above is not about an empty roster
     expect(counts).toEqual({ connected: 5, total: 8 });
+    // a link row's PC says a time only while it is on, as its row in the sidebar says none otherwise
+    const answered = { kind: "answered", route: "relay", rttMs: 20 } as const;
+    const timed = buildOrbitModel({ rowOf: sessionRow, machines, devices: [], relayStatus: onlineRelay, watching: false, guest: false, t,
+      links: [{ server_id: "e".repeat(32), name: "Hung", row: pcRow({ probe: answered, failure: "pc-unresponsive" }) }, { server_id: "c".repeat(32), name: "Lab", row: pcRow({ probe: answered }) }] });
+    expect(timed.nodes.filter((node) => node.targetKind === "link").map((node) => [node.label, node.rttMs])).toEqual([["Hung", null], ["Lab", 20]]);
   });
 
   it("leaves a device the account let in, seen by a Portal visitor, neither connected nor offline", () => {

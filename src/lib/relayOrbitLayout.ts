@@ -106,7 +106,7 @@ export interface OrbitNode {
   readonly connected: boolean;
   /** True only when confirmed offline/disconnected/errored (never true for unverified watch/portal/cookie devices). */
   readonly offline: boolean;
-  /** Selector attribute value to highlight the matching row in PCs & devices. */
+  /** Selector attribute value to highlight the matching row in PCs & devices; a link row's PC has none there. */
   readonly targetKind: "machine" | "device" | "link";
   readonly targetId: string;
 }
@@ -335,7 +335,8 @@ export function buildOrbitModel({
       kind: "pc",
       label: name ?? t("Unnamed PC"),
       route: connected ? row.answer?.route ?? "relay" : offline ? "offline" : "unknown",
-      rttMs: row.answer?.rttMs ?? null,
+      // a time only for a PC that is on: a check that answered says nothing of one that would not open
+      rttMs: connected ? row.answer?.rttMs ?? null : null,
       status: row.dot ?? null,
       subtitle: words,
       routeLabel: words,
