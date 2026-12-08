@@ -5,7 +5,7 @@ import { keepAddPcWaiting } from "../lib/account/addThisPc.ts";
 import { desktopAccount } from "../lib/account/desktop.ts";
 import { shellAccountActions } from "../lib/account/hostedSignIn.ts";
 import type { RegisteredDevice } from "../lib/account/registeredDevices.ts";
-import { blockAccountDevice, readAccountDevices, refreshConnectedPcs, removableInAccount, signsInAgainFirst, type AccountDevices } from "../lib/account/removeDevice.ts";
+import { readAccountDevices, refreshConnectedPcs, removableInAccount, signsInAgainFirst, type AccountDevices } from "../lib/account/removeDevice.ts";
 import { AccountServiceError, indexedAccountService, sameSignIn, SignedOutError } from "../lib/account/service.ts";
 import { indexedAccountStore, type AccountSession } from "../lib/account/store.ts";
 import { ExternalLink } from "../lib/externalLink.ts";
@@ -14,7 +14,7 @@ import { usePageVisible } from "../lib/visibility.ts";
 import { availableFrom } from "../lib/account/methodSettling.ts";
 import { signInOfAccount } from "./AccountPcs.tsx";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
-import { useSignInAgainToRemove } from "./useSignInAgainToRemove.ts";
+import { blockInAccount, useSignInAgainToRemove } from "./useSignInAgainToRemove.ts";
 
 type List = "loading" | "failed" | "legacy" | AccountDevices;
 
@@ -77,26 +77,35 @@ export function RegisteredDevices({ account, pcHere, settling, legacy, onSignedO
   const name = (row: RegisteredDevice) => row.label || t("Device {number}", { number: row.no });
   const remove = async (row: RegisteredDevice, session: AccountSession) => {
     const stored = await signInOfAccount(indexedAccountService, account);
-    if (!sameSignIn(stored, session)) { setAsked(null); await read(); return; }
-    const service = indexedAccountService.forSignIn(session);
+    // this device's own leave signs with the sign-in the list was read with; another device goes with the sign-in stored
+    // now, which a sign-in again before (or during) this removal may have replaced
+    if (row.current ? !sameSignIn(stored, session) : stored.account !== account) { setAsked(null); await read(); return; }
+    const signInFailed = new Error(t("The sign-in did not finish. Try again."));
     try {
-      const key = await indexedAccountStore.get("signin_key");
-      if (!key || key.account !== account || key.sign_in_id !== session.sign_in_id || key.no === null ||
-          row.current !== (key.key.public_spki === row.key)) { setAsked(null); await read(); return; }
       if (row.current) {
+        const key = await indexedAccountStore.get("signin_key");
+        if (!key || key.account !== account || key.sign_in_id !== session.sign_in_id || key.no === null || key.key.public_spki !== row.key) { setAsked(null); await read(); return; }
         const record = await signAccountRecord({ v: 1, kind: "remove", account, key: row.key, signer: row.key,
           id: newRecordId(), issued_at: new Date().toISOString() }, key.key.private_key);
-        if (await service.removeRegisteredDevice(record)) keepAddPcWaiting(null);
+        if (await indexedAccountService.forSignIn(session).removeRegisteredDevice(record)) keepAddPcWaiting(null);
         if (onSignedOut) onSignedOut(); else await read();
       } else {
-        await blockAccountDevice(service, account, row, key);
-        await revokePairings?.(row.key, session);
+        attempt.current?.abort();
+        const controller = new AbortController();
+        attempt.current = controller;
+        const outcome = await blockInAccount(row, { signInAgain: signInToRemove, signal: controller.signal, blocked: setLink }).finally(() => setLink(null));
+        if (outcome === "cancelled") return;
+        if (outcome === "left") { setAsked(null); return; }
+        if (outcome === "signed-out") { setAsked(null); await read(); return; }
+        if (outcome === "sign-in-failed") throw signInFailed;
+        await revokePairings?.(row.key, await signInOfAccount(indexedAccountService, account));
       }
       if (pcHere) void refreshConnectedPcs();
       setAgain(null);
       setAsked(null);
       if (!row.current) await read();
     } catch (error) {
+      if (error === signInFailed) throw error;
       if (error instanceof AccountServiceError) {
         if (error.code === "reauth_required" || error.code === "session_not_fresh") { setAgain(session); setAsked(null); return; }
         if (error.code === "two_step_required") throw new Error(t("Use a Google sign-in that confirms two-step verification to remove an older device."));
@@ -121,18 +130,10 @@ export function RegisteredDevices({ account, pcHere, settling, legacy, onSignedO
     } catch { setFailed(true); }
     finally { setSigning(false); setLink(null); }
   };
-  /** A device registered before this one: this device signs in again first, in place, then removes it with that sign-in. */
-  const removeAfterSignIn = async (row: RegisteredDevice, session: AccountSession) => {
-    const controller = new AbortController();
-    attempt.current = controller;
-    const fresh = await signInToRemove!(session, setLink, controller.signal).finally(() => setLink(null));
-    if (fresh === "left") { setAsked(null); return; }
-    if (fresh === null) throw new Error(t("The sign-in did not finish. Try again."));
-    await remove(row, fresh);
-  };
   const canManage = !!shell || desktopAccount() !== null;
+  // one added before this device goes after a sign-in again, so only where this page can sign in again (as a PC's list)
   const canRemove = (row: RegisteredDevice) => typeof list === "object" && list.signerNo !== null &&
-    (row.current || removableInAccount(row, list, canManage, settling));
+    (row.current || (removableInAccount(row, list, canManage, settling) && (!signsInAgainFirst(row, list) || signInToRemove !== undefined)));
   return <><section className="account-manage-part" aria-label={t("My devices")}>
     <h3 className="account-manage-h">{t("My devices")}</h3>
     <ul className="account-manage-list" data-testid="account-devices">
@@ -151,7 +152,7 @@ export function RegisteredDevices({ account, pcHere, settling, legacy, onSignedO
     </ul>
     {asked && ((first) => <ConfirmDialog title={t("Remove {name} from your account?", { name: name(asked.row) })}
       body={t("This signs the device out. Pairings outside the account stay.")} confirmLabel={first ? t("Sign in again to remove") : t("Remove")}
-      onClose={() => setAsked(null)} onConfirm={() => first ? removeAfterSignIn(asked.row, asked.session) : remove(asked.row, asked.session)}>
+      onClose={() => { attempt.current?.abort(); setAsked(null); }} onConfirm={() => remove(asked.row, asked.session)}>
       {link && <ExternalLink kind="sign-in" href={link}>{t("Open the sign-in page")}</ExternalLink>}
     </ConfirmDialog>)(typeof list === "object" && signsInAgainFirst(asked.row, list) && signInToRemove !== undefined)}
     {again && <div className="pc-removal-sign-in" role="status">
