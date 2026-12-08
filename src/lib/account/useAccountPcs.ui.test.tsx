@@ -49,7 +49,7 @@ const OTHER_ID = "b".repeat(32);
 const LOCAL_MACHINE = { id: "local", kind: "local", name: "This PC", server_id: OWN_ID } as Machine;
 
 function SidebarPage({ source, ...roster }: PageAccountRoster & { source: AccountPcsSource }) {
-  return <PagePcs shown accountSource={source}><SidebarAccountPcs {...roster} /></PagePcs>;
+  return <PagePcs shown accountSource={source} {...roster}><SidebarAccountPcs /></PagePcs>;
 }
 
 let latest: AccountPcs | undefined;

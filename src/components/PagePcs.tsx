@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { isWindowPc, type Machine } from "../../shared/machines.ts";
-import { usePageAccountCheck, type AccountPcRow as ListedPc, type AccountPcsSource } from "../lib/account/useAccountPcs.ts";
+import { usePageAccountCheck, type ListedAccountPc, type AccountPcsSource } from "../lib/account/useAccountPcs.ts";
 import type { DesktopKeyPcs } from "../lib/account/desktopPcs.ts";
 import { currentOtherPcs, otherPcServer, useAccountOtherPcs, useAccountPcsSettled, useOtherPcFailures, type AccountOtherPc, type OtherPcs } from "../lib/relay/otherPcs.ts";
 import { pcRow, type PcRow, type PcRowFacts } from "../lib/relay/pcRow.ts";
@@ -30,25 +30,24 @@ interface PageFacts extends Pick<ShellPcsView, "status" | "accountOff" | "rechec
   readonly addBack: (serverId: string) => (() => void) | undefined;
 }
 export interface PageAccountRow {
-  readonly pc: ListedPc;
+  readonly pc: ListedAccountPc;
   readonly row: ReturnType<typeof pagePcRow>;
 }
 interface PagePcsView extends PageFacts {
   readonly accountPcs: readonly PageAccountRow[];
   readonly accountCheck: ReturnType<typeof usePageAccountCheck>;
-  readonly setAccountRoster: (roster: PageAccountRoster | null) => void;
 }
 export interface PageAccountRoster {
   readonly machines: readonly Machine[];
   readonly onAdded: (machine: Machine) => void;
 }
 const empty: ShellPcsView = { pcs: [], status: new Map(), accountOff: new Set(), recheck: () => {} };
-const PageContext = createContext<PagePcsView>({ ...empty, accountPcs: [], accountCheck: null, setAccountRoster: () => {}, relayPage: false, hosted: empty, others: null, account: [], failures: new Map(), reasons: new Map(), watching: false, owns: () => false, removed: () => false, addBack: () => undefined });
+const PageContext = createContext<PagePcsView>({ ...empty, accountPcs: [], accountCheck: null, relayPage: false, hosted: empty, others: null, account: [], failures: new Map(), reasons: new Map(), watching: false, owns: () => false, removed: () => false, addBack: () => undefined });
 const NO_ROWS: readonly Machine[] = [];
 const noSubscription = () => () => {};
 
 /** The PC page's existing owners. Settings and the sidebar share one sweep and retry the session that actually failed. */
-export function PagePcs({ desktop, shown, watching = false, accountSource, children }: { desktop?: DesktopKeyPcs | undefined; shown: boolean; watching?: boolean; accountSource?: AccountPcsSource | undefined; children: ReactNode }) {
+export function PagePcs({ machines = NO_ROWS, onAdded = () => {}, desktop, shown, watching = false, accountSource, children }: Partial<PageAccountRoster> & { desktop?: DesktopKeyPcs | undefined; shown: boolean; watching?: boolean; accountSource?: AccountPcsSource | undefined; children: ReactNode }) {
   const [relayPage] = useState(() => shellMode() === "relay" && serverIdOfPath(window.location.pathname) !== null);
   const [others] = useState(() => relayPage ? currentOtherPcs() : null);
   const account = useAccountOtherPcs(others, shown);
@@ -70,16 +69,17 @@ export function PagePcs({ desktop, shown, watching = false, accountSource, child
   useSessionLossCheck(others, hosted.recheck);
   const facts = { desktop, relayPage, others, account, hosted, failures, reasons, recheck, watching, owns, removed, addBack,
     status: new Map([...(desktop?.status ?? []), ...hosted.status]), accountOff: new Set([...(desktop?.accountOff ?? []), ...hosted.accountOff]) };
-  const [accountRoster, setAccountRoster] = useState<PageAccountRoster | null>(null);
-  const machines = watching ? NO_ROWS : accountRoster?.machines ?? NO_ROWS;
-  const accountCheck = usePageAccountCheck(machines, accountRoster?.onAdded ?? (() => {}), accountSource);
+  const accountCheck = usePageAccountCheck(machines, onAdded, watching, accountSource);
   // A roster group or a link row already speaks for that PC. Only the rest need an account row on any surface.
   const listed = new Set([...machines.flatMap(machine => [machine.server_id, machine.relay?.server_id]),
     ...pageLinks(facts, machines).map(pc => pc.server_id)]);
-  const accountPcs = accountCheck?.joined ? (accountCheck.pcs.pcs ?? []).filter(pc => !listed.has(pc.server_id)).map(pc => ({ pc,
-    row: pagePcRow(facts, pc.server_id, { pc, accountCheck: { state: accountCheck.pcs.stateOf(pc.server_id), adding: accountCheck.pcs.pairing?.server_id === pc.server_id }, canAdd: true }),
-  })) : [];
-  return <PageContext.Provider value={{ ...facts, accountPcs, accountCheck, setAccountRoster }}>{children}</PageContext.Provider>;
+  const checking = new Set<ListedAccountPc>(accountCheck?.pcs.pcs);
+  const accountPcs = accountCheck?.pcs.directory.filter(pc => !listed.has(pc.server_id)).map(pc => ({ pc,
+    row: pagePcRow(facts, pc.server_id, accountCheck.joined && checking.has(pc)
+      ? { pc, accountCheck: { state: accountCheck.pcs.stateOf(pc.server_id), adding: accountCheck.pcs.pairing?.server_id === pc.server_id }, canAdd: true }
+      : { pc }),
+  })) ?? [];
+  return <PageContext.Provider value={{ ...facts, accountPcs, accountCheck }}>{children}</PageContext.Provider>;
 }
 
 /**

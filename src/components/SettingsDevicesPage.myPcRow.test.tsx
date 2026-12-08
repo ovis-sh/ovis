@@ -11,7 +11,6 @@ import { SettingsProvider } from "../lib/settings.ts";
 import { DEVICES_CHANGED_EVENT } from "../lib/useRelay.ts";
 import { DevicesPanel } from "./DevicesPanel.tsx";
 import { memoryAccountStore } from "../lib/account/store.ts";
-import { SidebarAccountPcs } from "./SidebarAccountPcs.tsx";
 import { PagePcs } from "./PagePcs.tsx";
 import { MyPcRow, MyPcRows } from "./SettingsDevicesPage.tsx";
 
@@ -103,8 +102,7 @@ it("tells this PC, a PC it reaches and the account's PCs of one name apart by th
   const savedFetch = globalThis.fetch;
   globalThis.fetch = Object.assign(async () => Response.json({ account: "acct", phase: "online", blocked: null, pcs: [] }), { preconnect: savedFetch.preconnect });
   try {
-    await page.render(<SettingsProvider><PagePcs shown accountSource={source}>
-      <SidebarAccountPcs machines={[here, reached]} onAdded={() => {}} />
+    await page.render(<SettingsProvider><PagePcs shown machines={[here, reached]} onAdded={() => {}} accountSource={source}>
       <MyPcRows machines={[here, reached]} account="acct" accountPcs={pcs} accountReachable={false} onAccountChanged={() => {}} relayKey="" watching={false} onSetup={() => {}} />
     </PagePcs></SettingsProvider>);
   } finally { globalThis.fetch = savedFetch; }

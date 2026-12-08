@@ -358,7 +358,7 @@ export function MachineSidebar(props: Props) {
   const pcRows = [
     ...otherMachines.map((machine) => group(machine, otherMachines)),
     <Fragment key="other-pcs">
-      {!props.watching && <SidebarAccountPcs machines={listedPcs} onAdded={props.actions.connectPc} hidden={filter.active} tails={tails} />}
+      <SidebarAccountPcs hidden={filter.active} tails={tails} />
       <p className={loadingWords === null ? "visually-hidden" : "tree-state"} role="status">{loadingWords}</p>
       <ShellPcs {...shellPcs} pcs={otherLinks} tails={tails} failures={failures} reasons={accountReasons} />
       {!agentsOnly && keyPcs?.signInAgain && <DesktopSignInAgain key={keyPcs.signInAgain.sign_in_id} session={keyPcs.signInAgain} />}

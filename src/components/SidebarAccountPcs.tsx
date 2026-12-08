@@ -1,15 +1,14 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Monitor } from "lucide-react";
 
 import "./Machines.css";
 import "./SidebarAccountPcs.css";
 
 import { ACCOUNT_SESSION_EVENT, indexedAccountStore } from "../lib/account/store.ts";
-import { CheckOpenAgain, AddBack, usePagePcs, type PageAccountRow, type PageAccountRoster } from "./PagePcs.tsx";
+import { CheckOpenAgain, AddBack, usePagePcs, type PageAccountRow } from "./PagePcs.tsx";
 import { StatusDot } from "./StatusDot.tsx";
 import { pcWordText } from "./relayPcState.tsx";
 import { useT } from "../lib/i18n.ts";
-import type { AccountPcEntry } from "../lib/api.ts";
 import { pcRemoval, useRemovals } from "../lib/relay/removedPcs.ts";
 import type { AccountPcRow as ListedAccountPc, AccountPcs } from "../lib/account/useAccountPcs.ts";
 
@@ -21,26 +20,17 @@ import type { AccountPcRow as ListedAccountPc, AccountPcs } from "../lib/account
  * group above. A page that is not signed in asks this PC nothing for it.
  */
 interface SidebarAccountProps {
-  readonly asking: string;
   readonly hidden?: boolean;
   readonly tails?: ReadonlyMap<string, string>;
 }
 
-export function SidebarAccountPcs({ machines, onAdded, ...props }: Omit<SidebarAccountProps, "asking"> & PageAccountRoster) {
-  const { accountCheck, setAccountRoster } = usePagePcs();
-  const added = useRef(onAdded);
-  added.current = onAdded;
-  // The sidebar has the full live roster even when its drawer is closed. The page owns the read and the rows.
-  useLayoutEffect(() => {
-    setAccountRoster({ machines, onAdded: machine => added.current(machine) });
-    return () => setAccountRoster(null);
-  }, [machines, setAccountRoster]);
-  const asking = machines.find(machine => machine.kind === "local")?.server_id ?? "";
-  return accountCheck && <JoinedAccountPcs key={accountCheck.account} asking={asking} {...props} check={accountCheck} />;
+export function SidebarAccountPcs(props: SidebarAccountProps) {
+  const { accountCheck } = usePagePcs();
+  return accountCheck && <JoinedAccountPcs key={accountCheck.account} {...props} check={accountCheck} />;
 }
 
-function JoinedAccountPcs({ check, asking, hidden = false, tails }: SidebarAccountProps & { check: NonNullable<ReturnType<typeof usePagePcs>["accountCheck"]> }) {
-  const { account, reads, source, joined, autoLink, pcs: accountPcs } = check;
+function JoinedAccountPcs({ check, hidden = false, tails }: SidebarAccountProps & { check: NonNullable<ReturnType<typeof usePagePcs>["accountCheck"]> }) {
+  const { account, asking, reads, source, joined, autoLink, pcs: accountPcs } = check;
   const { accountPcs: waiting } = usePagePcs();
   // automatic Add runs once per target tuple (key + relay + new_until). A member's Deny is kept in this
   // browser per account, asking PC and PC, across page loads, until the account lists that PC anew; one that failed
@@ -70,7 +60,7 @@ function JoinedAccountPcs({ check, asking, hidden = false, tails }: SidebarAccou
     void read().then((rows) => { if (live) setDenials(rows); }, () => { if (live) setDenials(null); });
     return () => { live = false; };
   }, [decisions, reads]);
-  const declined = (pc: AccountPcEntry & { readonly new_until?: string | null }): boolean => denials?.[declineKey(pc.server_id)] === (pc.new_until ?? "");
+  const declined = (pc: PageAccountRow["pc"]): boolean => denials?.[declineKey(pc.server_id)] === (pc.new_until ?? "");
   const failure = joined ? accountPcs.failure : null;
   // each PC's own failure, kept while the next PC is added (the pairing keeps the last one alone), until it is tried anew
   const [failures, setFailures] = useState<ReadonlyMap<string, string>>(new Map());
@@ -168,7 +158,7 @@ function JoinedAccountPcs({ check, asking, hidden = false, tails }: SidebarAccou
       return new Map([...current].filter(([id]) => accountPcs.stateOf(id) !== undefined || failures.has(id) || accountPcs.pairing?.server_id === id));
     });
   }, [accountPcs, failures]);
-  const next = joined && autoLink && accountPcs.pairing === null ? waiting.find(({ pc, row }) => row.actions.add && readyToAdd(pc))?.pc : undefined;
+  const next = joined && autoLink && accountPcs.pairing === null ? waiting.flatMap(({ pc, row }) => row.actions.add && "server_public_key" in pc && readyToAdd(pc) ? [pc] : [])[0] : undefined;
   const nextSig = next === undefined ? undefined : targetSig(next);
   useEffect(() => {
     if (next === undefined || nextSig === undefined) return;
@@ -185,7 +175,7 @@ function JoinedAccountPcs({ check, asking, hidden = false, tails }: SidebarAccou
     });
     void accountPcs.add(pc);
   };
-  return <>{waiting.map(({ pc, row }) => <AccountPcRow row={row} key={pc.server_id} pc={pc} tail={tails?.get(`pc:${pc.server_id}`)} pcs={accountPcs} declined={declined(pc)} failedWith={failures.get(pc.server_id)} hidden={hidden} onAdd={joined && denials !== undefined && (!autoLink || denials === null) ? () => add(pc) : undefined} />)}</>;
+  return <>{waiting.map(({ pc, row }) => <AccountPcRow row={row} key={pc.server_id} pc={pc} tail={tails?.get(`pc:${pc.server_id}`)} pcs={accountPcs} declined={joined && declined(pc)} failedWith={joined ? failures.get(pc.server_id) : undefined} hidden={hidden} onAdd={joined && "server_public_key" in pc && denials !== undefined && (!autoLink || denials === null) ? () => add(pc) : undefined} />)}</>;
 }
 
 /** One account-only PC. Adding it is a sidebar action, not a different state word. */
@@ -199,7 +189,7 @@ export function AccountPcRow({ pc, row, tail, hidden, declined, failedWith, onAd
   const away = row.dot === "offline" || row.dot === "failed" || row.dot === "needs-you" || failed || refused;
   const words = [pcWordText(row.word, t), failed ? failedWith : refused ? t("Not approved") : undefined].filter(Boolean).join(" · ");
   return (
-    <section hidden={hidden && !adding} className={`machine-group account-pc-group${away ? " is-offline" : ""}`} aria-label={t("PC {name}", { name: pc.name })} data-pc-state={row.failure ? row.word : state ?? "checking"}>
+    <section hidden={hidden && !adding} className={`machine-group account-pc-group${away ? " is-offline" : ""}`} aria-label={t("PC {name}", { name: pc.name })} data-pc-state={row.failure ? row.word : state ?? row.word}>
       <header className="machine-header">
         <div className="machine-title">
           <span className="sidebar-mark" aria-hidden="true"><Monitor /></span>

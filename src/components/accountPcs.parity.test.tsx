@@ -1,9 +1,14 @@
 import { expect, it, mock } from "bun:test";
+import { bytesToHex } from "@noble/hashes/utils.js";
+import { generateKeyPair } from "../../shared/relay-e2ee.ts";
+import { deriveServerId } from "../../shared/relay-server-proof.ts";
 import type { Machine } from "../../shared/machines.ts";
 import type { DesktopKeyPcs } from "../lib/account/desktopPcs.ts";
 import * as api from "../lib/api.ts";
 import { memoryAccountStore } from "../lib/account/store.ts";
-import { openPage } from "../lib/page.fixture.ts";
+import { AccountService } from "../lib/account/service.ts";
+import { signedInAccount } from "../lib/account/useAccountPcs.ts";
+import { openPage, type Page } from "../lib/page.fixture.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { PagePcs } from "./PagePcs.tsx";
 import { SidebarAccountPcs } from "./SidebarAccountPcs.tsx";
@@ -17,12 +22,25 @@ const pcs = ["Desk", "Lab"].map((name, i) => ({
   last_seen_at: null, added_at: null,
 }));
 const noop = () => {};
-await mock.module("../lib/api.ts", () => ({
-  ...api, fetchMachines: async () => machines, fetchRelay: async () => ({ phase: "online", blocked: null }),
-  checkAccountPcs: async (targets: readonly { server_id: string }[]) => ({
-    pcs: targets.map(({ server_id }) => ({ server_id, state: server_id === pcs[0]?.server_id ? "ready" : "offline" })),
-  }),
+let relayPhase = "online";
+const check = mock(async (targets: readonly { server_id: string }[]) => ({
+  pcs: targets.map(({ server_id }) => ({ server_id, state: server_id === pcs[0]?.server_id ? "ready" : "offline" })),
 }));
+await mock.module("../lib/api.ts", () => ({
+  ...api, fetchMachines: async () => machines, fetchRelay: async () => ({ phase: relayPhase, blocked: null }),
+  checkAccountPcs: check,
+}));
+
+function words(page: Page) {
+  const rows = (selector: string, name: string, state: string) => [...page.container.querySelectorAll(selector)].map(el => [
+    el.querySelector(name)?.firstChild?.textContent, el.querySelector(state)?.textContent?.split(" · ")[0],
+  ]).sort();
+  return {
+    sidebar: rows(".account-pc-group", ".machine-name", ".machine-state"),
+    settings: rows(".my-pcs [data-account-pc]", ".settings-label", ".settings-description"),
+    map: rows("[data-orbit-node]", ".relay-orbit-label", ".relay-orbit-sub"),
+  };
+}
 
 it("lists the same account-only PCs with their checked words in the sidebar, My PCs and the map", async () => {
   const page = openPage();
@@ -33,21 +51,14 @@ it("lists the same account-only PCs with their checked words in the sidebar, My 
   devices.set([]);
   try {
     await RelayOrbitStage.preload();
-    const draw = (roster: Machine[], desktop?: DesktopKeyPcs) => page.render(<SettingsProvider><PagePcs shown desktop={desktop} accountSource={source}>
-      <SidebarAccountPcs machines={roster} onAdded={noop} />
+    const draw = (roster: Machine[], desktop?: DesktopKeyPcs) => page.render(<SettingsProvider><PagePcs shown machines={roster} onAdded={noop} desktop={desktop} accountSource={source}>
+      <SidebarAccountPcs />
       <MyPcRows machines={roster} account="acct" accountPcs={pcs} accountReachable onAccountChanged={noop} watching={false} relayKey="" onSetup={noop} />
       <RelayOrbitMap machines={roster} devices={devices} relayStatus={null} guest={false} watching={false} selectedTarget={null} onSelectTarget={noop} />
     </PagePcs></SettingsProvider>);
     await draw(machines);
-    const rows = (selector: string, name: string, state: string) => [...page.container.querySelectorAll(selector)].map(el => [
-      el.querySelector(name)?.firstChild?.textContent, el.querySelector(state)?.textContent?.split(" · ")[0],
-    ]).sort();
     const expected = [["Desk", "On"], ["Lab", "Off"]];
-    expect({
-      sidebar: rows(".account-pc-group", ".machine-name", ".machine-state"),
-      settings: rows(".my-pcs .devices-row", ".settings-label", ".settings-description"),
-      map: rows("[data-orbit-node]", ".relay-orbit-label", ".relay-orbit-sub"),
-    }).toEqual({ sidebar: expected, settings: expected, map: expected });
+    expect(words(page)).toEqual({ sidebar: expected, settings: expected, map: expected });
     expect(page.one(".relay-orbit-summary").textContent).toBe("1 of 2 connected");
 
     // Once one PC is in the roster and the other has its own link, neither needs an account row anywhere.
@@ -62,3 +73,44 @@ it("lists the same account-only PCs with their checked words in the sidebar, My 
     globalThis.fetch = savedFetch;
   }
 });
+
+for (const watching of [false, true]) {
+  it(`lists directory words without Add ${watching ? "on a watching device" : "when this PC's relay is off"}`, async () => {
+    const page = openPage();
+    const savedFetch = globalThis.fetch;
+    globalThis.fetch = Object.assign(async () => Response.json({ account: "acct" }), { preconnect: savedFetch.preconnect });
+    relayPhase = watching ? "online" : "off";
+    check.mockClear();
+    const store = memoryAccountStore();
+    await store.set("session", { service: "https://account.example", account: "acct", provider: "github", access_token: "access", refresh_token: "refresh", expires_at: Date.now() + 3_600_000 });
+    const key = generateKeyPair().publicKey, at = new Date().toISOString();
+    const directory = [
+      { server_id: deriveServerId(key), public_key: bytesToHex(key), relay: "wss://relay.example", label: "Desk", added_at: at, last_seen_at: at },
+      { server_id: "c".repeat(32), public_key: null, relay: null, label: "Lab", added_at: at, last_seen_at: null },
+    ];
+    const fetchDirectory = mock(async () => Response.json({ pcs: directory }));
+    const source = { ...signedInAccount(new AccountService({ store, fetch: fetchDirectory })), store };
+    const devices = createDeviceListStore();
+    devices.set([]);
+    try {
+      await RelayOrbitStage.preload();
+      const draw = (sidebar: boolean) => page.render(<SettingsProvider><PagePcs shown machines={machines} onAdded={noop} watching={watching} accountSource={source}>
+        {sidebar && <SidebarAccountPcs />}
+        <MyPcRows machines={machines} account="acct" accountPcs={null} accountReachable onAccountChanged={noop} watching={watching} relayKey="" onSetup={noop} />
+        <RelayOrbitMap machines={machines} devices={devices} relayStatus={null} guest={false} watching={watching} selectedTarget={null} onSelectTarget={noop} />
+      </PagePcs></SettingsProvider>);
+      const expected = [["Desk", "Seen recently"], ["Lab", "Unknown"]];
+      await draw(false);
+      expect(words(page)).toEqual({ sidebar: [], settings: expected, map: expected });
+      await draw(true);
+      expect(words(page)).toEqual({ sidebar: expected, settings: expected, map: expected });
+      expect(page.container.querySelector(".account-pc-add")).toBeNull();
+      expect(check).not.toHaveBeenCalled();
+      expect(fetchDirectory).toHaveBeenCalledTimes(1);
+    } finally {
+      await page.close();
+      relayPhase = "online";
+      globalThis.fetch = savedFetch;
+    }
+  });
+}
