@@ -1,5 +1,5 @@
 import { rowOnline } from "../lib/relay/pcRow.ts";
-import { CheckOpenAgain, keepRemovedHere, useMachineRow, usePagePcs } from "./PagePcs.tsx";
+import { CheckOpenAgain, AddBack, keepRemovedHere, useMachineRow, usePagePcs } from "./PagePcs.tsx";
 import { pcWordText } from "./relayPcState.tsx";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Download, EyeOff, Pencil, Plug, Plus, RefreshCw, Trash2, Unplug } from "lucide-react";
@@ -422,6 +422,7 @@ export function MyPcRow({ machine, outside, items, rename = null, tail, selected
         {why && <span className="settings-description devices-outside-why">{t("Sign in to this account in that PC's own Ovis, and it is reached through the relay instead.")}</span>}
       </div>
       <CheckOpenAgain retry={row.retryOpen} />
+      <AddBack run={row.addBack} />
       {managed && <div className="devices-actions">
         <button ref={menuButton} type="button" className="btn btn-ghost devices-row-menu" aria-haspopup="menu" aria-expanded={menu !== null}
           onClick={(event) => setMenu({ anchor: event.currentTarget, point: undefined })}>{t("Manage {name}", { name: machine.name })}</button>

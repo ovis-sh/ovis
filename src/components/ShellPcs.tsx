@@ -153,9 +153,11 @@ export function rowReach(view: Pick<ShellPcsView, "status" | "accountOff"> & { r
  * instead; a tap on the row still opens its page. `tails`: the start of a PC's relay ID by `pc:<server_id>`, where another PC
  * listed has its name (lib/pcNames.ts).
  */
-export function ShellPcs({ pcs, status, accountOff, recheck, tails, failures, reasons, removed }: ShellPcsView & {
+export function ShellPcs({ pcs, status, accountOff, recheck, tails, failures, reasons, removed, addBack }: ShellPcsView & {
   readonly tails?: ReadonlyMap<string, string>; readonly failures?: ReadonlyMap<string, RelayFailure>;
   readonly reasons?: ReadonlyMap<string, PcOpenReason>; readonly removed?: (serverId: string) => boolean;
+  /** a PC removed here: its Add back (PagePcs.addBack) */
+  readonly addBack?: (serverId: string) => (() => void) | undefined;
 }) {
   const t = useT();
   if (pcs.length === 0) return null;
@@ -180,6 +182,7 @@ export function ShellPcs({ pcs, status, accountOff, recheck, tails, failures, re
                 why?.title !== text && <span key="state">{text}</span>,
                 why !== null && <span key="why" className="shell-pc-reason" title={why.copy}>{why.title}</span>,
                 actions.recheck && <button key="check" type="button" className="btn shell-pc-check" aria-busy={checking || undefined} onClick={() => recheck(pc.server_id)}>{t("Check again")}</button>,
+                word === "removed" && addBack?.(pc.server_id) !== undefined && <button key="connect" type="button" className="btn shell-pc-check" onClick={addBack(pc.server_id)}>{t("Add back")}</button>,
               ].filter((part) => part !== false).flatMap((part, index) => index === 0 ? [part] : [<span key={`dot-${index}`} aria-hidden="true">·</span>, part])}
             </span>
           </li>

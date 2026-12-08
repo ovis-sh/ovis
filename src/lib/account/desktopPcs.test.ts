@@ -134,8 +134,11 @@ async function withDesktopLink(answer: (path: string, init: RequestInit | undefi
   readonly recheck: () => void;
   readonly setRoster: (roster: Roster) => Promise<void>;
   readonly setDirectory: (pcs: ReturnType<KeyPcsDeps["openable"]>, event?: string) => Promise<void>;
-  /** "Remove PC…" of a PC the window opened (DesktopKeyPcs.remove) */
+  /** "Remove PC…" of a PC the window opened (DesktopKeyPcs.remove), and its Add back (DesktopKeyPcs.restore) */
   readonly remove: (serverId: string) => void;
+  readonly restore: (serverId: string) => void;
+  /** the PCs the window lists (DesktopKeyPcs.pcs) */
+  readonly listed: () => readonly string[];
   /** the window loaded anew on the same profile (a restart, an update): nothing but what it keeps on disk carries over */
   readonly remount: () => Promise<void>;
 }) => Promise<void>, initialRoster: Roster = [], checkAnswer?: (check: number) => Promise<Awaited<ReturnType<KeyPcsDeps["check"]>>> | undefined, initialDirectory: ReturnType<KeyPcsDeps["openable"]> = [office], reading?: Promise<void>) {
@@ -167,7 +170,7 @@ async function withDesktopLink(answer: (path: string, init: RequestInit | undefi
   try {
     await setRoster(initialRoster);
     await run({ store, page, checked, checks: () => checks, recheck: () => hook?.recheck(office.server_id), setRoster, setDirectory,
-      remove: (serverId) => { hook?.remove(serverId); }, remount });
+      remove: (serverId) => { hook?.remove(serverId); }, restore: (serverId) => { hook?.restore(serverId); }, listed: () => hook?.pcs.map((pc) => pc.server_id) ?? [], remount });
   } finally {
     await page.close();
     fetched.mockRestore();
@@ -1045,15 +1048,18 @@ it("a PC removed here is not opened again by the window, after a restart or an u
   const home = { server_id: "c".repeat(32), server_public_key: "home-key", relay: "wss://relay.example", name: "Home" };
   const opened: string[] = [];
   let both = Promise.withResolvers<void>();
+  const officeAgain = Promise.withResolvers<void>();
+  let addedBack = false;
   await withDesktopLink((path, init) => {
     if (path === `${relayApi}/signs`) return signs((send) => send({ ready: true, retained: [] }));
     if (path === `${relayApi}/open`) {
       opened.push((JSON.parse(String(init?.body)) as { pc: { server_id: string } }).pc.server_id);
       if (opened.includes(home.server_id)) both.resolve();
+      if (addedBack && opened.at(-1) === office.server_id) officeAgain.resolve();
       return Response.json({ machine: { id: `account-${opened.at(-1)}` } });
     }
     return Response.json({ ok: true });
-  }, async ({ remove, remount }) => {
+  }, async ({ remove, restore, listed, remount }) => {
     await bounded(both.promise, 1500);
     expect([...opened].sort()).toEqual([office.server_id, home.server_id].sort());
     await act(async () => { remove(office.server_id); });
@@ -1063,6 +1069,12 @@ it("a PC removed here is not opened again by the window, after a restart or an u
     await remount();
     await bounded(both.promise, 1500);
     expect(opened).toEqual([home.server_id]);
+    // still listed, so its rows say Removed; Add back opens it again
+    expect([...listed()].sort()).toEqual([office.server_id, home.server_id].sort());
+    addedBack = true;
+    await act(async () => { restore(office.server_id); });
+    await bounded(officeAgain.promise, 1500);
+    expect(readRemovals()).toEqual([]);
   }, [], () => Promise.resolve(answered), [office, home]);
 });
 

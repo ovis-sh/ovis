@@ -9,7 +9,7 @@ import { pcAccountStatus } from "../lib/account/join.ts";
 import { ACCOUNT_SESSION_EVENT, indexedAccountStore } from "../lib/account/store.ts";
 import { apiFetch } from "../lib/api-request-id.ts";
 import { fetchRelay } from "../lib/api.ts";
-import { CheckOpenAgain, usePagePcRow } from "./PagePcs.tsx";
+import { CheckOpenAgain, AddBack, usePagePcRow } from "./PagePcs.tsx";
 import { StatusDot } from "./StatusDot.tsx";
 import { pcWordText } from "./relayPcState.tsx";
 import { useT } from "../lib/i18n.ts";
@@ -272,8 +272,9 @@ export function AccountPcRow({ pc, tail, hidden, declined, failedWith, opens, on
         </div>
       </header>
       <p className={row.retryOpen ? "machine-state" : "machine-state visually-hidden"} role={failed ? "alert" : "status"}>{words}</p>
-      {(row.retryOpen || row.actions.add) && <div className="account-pc-line">
+      {(row.retryOpen || row.actions.add || row.addBack) && <div className="account-pc-line">
         <CheckOpenAgain retry={row.retryOpen} />
+        <AddBack run={row.addBack} />
         {row.actions.add && <button type="button" className="btn account-pc-add" disabled={pairing !== null} onClick={onAdd}>{t("Add to this PC")}</button>}
       </div>}
     </section>

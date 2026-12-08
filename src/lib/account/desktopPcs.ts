@@ -100,6 +100,8 @@ export interface DesktopKeyPcs {
   readonly account: string | undefined;
   /** "Remove PC…" on a PC the window opened, done: kept as removed here (removedPcs), so the window no longer opens it, after a restart or an update either */
   readonly remove: (serverId: string) => void;
+  /** the person connects a PC removed here again: the removal ends, and the window checks and opens it as any other */
+  readonly restore: (serverId: string) => void;
 }
 
 /**
@@ -109,7 +111,7 @@ export interface DesktopKeyPcs {
 export function useDesktopKeyPcs(on: boolean | "links", shown: boolean, load: () => Promise<KeyPcsDeps> = loadDeps, listed: readonly Pick<Machine, "id" | "relay" | "server_id" | "state" | "pairing_refused">[] = []): DesktopKeyPcs {
   const [{ targets: listedTargets, readFor, account }, setDirectory] = useState<{ targets: readonly AccountTarget[]; readFor?: string | undefined; account?: string | undefined }>({ targets: [] });
   const removals = useRemovals();
-  // a PC removed here is listed by the account still, but the window neither checks nor opens it
+  // a PC removed here is still listed (its rows say Removed), but the window neither checks nor opens it
   const targets = useMemo(() => listedTargets.filter((pc) => pcRemoval(removals, pc.server_id, account) === undefined), [listedTargets, removals, account]);
   const [publicKey, setPublicKey] = useState<string | undefined>(undefined);
   const [expiredKey, setExpiredKey] = useState<string>();
@@ -263,7 +265,7 @@ export function useDesktopKeyPcs(on: boolean | "links", shown: boolean, load: ()
     },
   });
 
-  const pcs = useMemo(() => targets.map((pc) => ({ server_id: pc.server_id, name: pc.name ?? null })), [targets]);
+  const pcs = useMemo(() => listedTargets.map((pc) => ({ server_id: pc.server_id, name: pc.name ?? null })), [listedTargets]);
   const accountOff = useMemo(() => new Set(targets.flatMap((pc) => pc.off === true ? [pc.server_id] : [])), [targets]);
   return {
     pcs,
@@ -281,5 +283,6 @@ export function useDesktopKeyPcs(on: boolean | "links", shown: boolean, load: ()
     remove: (serverId) => {
       if (account !== undefined) markPcRemoved({ server_id: serverId, account, why: "here", at: accountNow() });
     },
+    restore: (serverId) => clearPcRemoved(serverId),
   };
 }

@@ -25,9 +25,11 @@ interface PagePcsView extends Pick<ShellPcsView, "status" | "accountOff" | "rech
   readonly owns: (serverId: string) => boolean;
   /** removed here or by the PC (removedPcs): every row of it says Removed, until the removal ends */
   readonly removed: (serverId: string) => boolean;
+  /** a PC removed here on the desktop: its rows' Add back, which ends the removal (a PC that removed this device is paired again instead) */
+  readonly addBack: (serverId: string) => (() => void) | undefined;
 }
 const empty: ShellPcsView = { pcs: [], status: new Map(), accountOff: new Set(), recheck: () => {} };
-const PageContext = createContext<PagePcsView>({ ...empty, relayPage: false, hosted: empty, others: null, account: [], failures: new Map(), reasons: new Map(), watching: false, owns: () => false, removed: () => false });
+const PageContext = createContext<PagePcsView>({ ...empty, relayPage: false, hosted: empty, others: null, account: [], failures: new Map(), reasons: new Map(), watching: false, owns: () => false, removed: () => false, addBack: () => undefined });
 const NO_ROWS: readonly Machine[] = [];
 const noSubscription = () => () => {};
 
@@ -49,8 +51,10 @@ export function PagePcs({ desktop, shown, watching = false, children }: { deskto
   const owns = (id: string) => failures.has(id) || desktop?.pcs.some(pc => pc.server_id === id) === true || hosted.pcs.some(pc => pc.server_id === id);
   const removals = useRemovals();
   const removed = (id: string) => pcRemoval(removals, id, desktop?.account) !== undefined;
+  const addBack = (id: string) => desktop !== undefined && !watching && removals.some((entry) => entry.server_id === id && entry.why === "here" && entry.account === desktop.account)
+    ? () => desktop.restore(id) : undefined;
   useSessionLossCheck(others, hosted.recheck);
-  return <PageContext.Provider value={{ desktop, relayPage, others, account, hosted, failures, reasons, recheck, watching, owns, removed,
+  return <PageContext.Provider value={{ desktop, relayPage, others, account, hosted, failures, reasons, recheck, watching, owns, removed, addBack,
     status: new Map([...(desktop?.status ?? []), ...hosted.status]), accountOff: new Set([...(desktop?.accountOff ?? []), ...hosted.accountOff]) }}>{children}</PageContext.Provider>;
 }
 
@@ -96,8 +100,10 @@ export function keepRemovedHere(desktop: DesktopKeyPcs | undefined, machine: Pic
  */
 export function usePagePcRow() {
   const page = usePagePcs();
-  return (id: string | undefined, given: PcRowFacts): PcRow & { retryOpen?: () => void } => {
+  return (id: string | undefined, given: PcRowFacts): PcRow & { retryOpen?: () => void; addBack?: () => void } => {
     const facts = given.removed === undefined && id !== undefined && page.removed(id) ? { ...given, removed: true } : given;
+    const addBack = facts.removed === true && id !== undefined ? page.addBack(id) : undefined;
+    if (addBack !== undefined) return { ...pcRow(facts), addBack };
     if (id === undefined || !page.owns(id)) return pcRow(facts);
     const failure = page.failures.get(id);
     // a hosted tree is opened anew by its Check again (OtherPcs.retry), whatever its session is doing
@@ -131,7 +137,7 @@ export function useLinkPcs(listed: readonly Pick<Machine, "server_id" | "relay" 
   const page = usePagePcs();
   const view = {
     pcs: otherPcRows(page.hosted.pcs, page.desktop?.pcs ?? [], listed, listedHere, serverIdOfPath(window.location.pathname)),
-    status: page.status, accountOff: page.accountOff, recheck: page.recheck, removed: page.removed,
+    status: page.status, accountOff: page.accountOff, recheck: page.recheck, removed: page.removed, addBack: page.addBack,
   };
   return { ...view, rowOf: (serverId: string): PcRow => rowReach(view, serverId, page.failures.get(serverId), page.reasons.get(serverId)) };
 }
@@ -139,4 +145,10 @@ export function useLinkPcs(listed: readonly Pick<Machine, "server_id" | "relay" 
 export function CheckOpenAgain({ retry }: { retry: (() => void) | undefined }) {
   const t = useT();
   return retry ? <button type="button" className="btn shell-pc-check" onClick={retry}>{t("Check again")}</button> : null;
+}
+
+/** A PC removed here: Add back ends the removal, and the window opens it again (PagePcs.addBack). */
+export function AddBack({ run }: { run: (() => void) | undefined }) {
+  const t = useT();
+  return run ? <button type="button" className="btn shell-pc-check" onClick={run}>{t("Add back")}</button> : null;
 }
