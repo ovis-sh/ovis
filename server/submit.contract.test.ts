@@ -1799,10 +1799,10 @@ describe("WebSocket submit", () => {
     // took longer than the whole deadline to start (500 ms, raised from 50 in #452) and expired
     // itself. The clock moves past the deadline only once the first message is typing, while the
     // second still waits behind its Enter gap.
-    let now = 1_800_000_000_000;
-    const clock = spyOn(Date, "now").mockImplementation(() => now);
     const hurried = createServer({ port: 0, stateDir: join(root, "push-hurried"), submitDeadlineMs: 500, submitDelayMs: 3000 });
     const socket = await Socket.connect(hurried.port);
+    let now = 1_800_000_000_000;
+    const clock = spyOn(Date, "now").mockImplementation(() => now);
     try {
       const from = chunks(shell).length;
       const typing = new Promise<void>((resolve, reject) => {
