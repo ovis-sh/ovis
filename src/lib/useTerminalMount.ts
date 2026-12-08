@@ -1,5 +1,6 @@
 import { useContext, useLayoutEffect, useRef, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { HerdrSocket, markTyped } from "./ws.ts";
+import { resizedGrid } from "./gridResize.ts";
 import { sendInOrder } from "./sendInOrder.ts";
 import { MachineSession, type MachineSessionRegistry } from "./machineSession.ts";
 import { clipboardKey, controlCode, hasModifiers, physicalKey, terminalChord, navigationSequence, keyFromData, altOtherKeySequence, ctrlEnterSequence, mirroredCtrlEnterKey, modifyOtherKeysLevel, NO_STICKY_MODIFIERS, type StickyModifiers } from "./keys.ts";
@@ -1607,7 +1608,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
           const before = sharedGridRef.current;
           sharedGridRef.current = { cols: message.cols, rows: message.rows };
           // the pty took a new size: herdr may draw the old screen reflowed before the agent redraws (lib/inputRow.ts FrameGate)
-          if (!message.fixed && before !== null && (before.cols !== message.cols || before.rows !== message.rows)) frameGateRef.current.reflowed();
+          if (!message.fixed && resizedGrid(before, message)) frameGateRef.current.reflowed();
           const drives = !adopted() && !chatViewRef.current;
           if (drives && keyboardHeld) heldForce = true;
           if (!adoptPaneGrid(term, message, wasFixed, drives && !keyboardHeld)) return;

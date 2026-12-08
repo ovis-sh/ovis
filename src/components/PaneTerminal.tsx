@@ -1,5 +1,6 @@
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { fontSettled } from "../lib/fontFamily.ts";
+import { resizedGrid } from "../lib/gridResize.ts";
 import type { GhosttyFit, GhosttyTerminal } from "../lib/ghostty/terminal.ts";
 import { ArrowLeft, ArrowUp, ChevronRight, ClipboardCheck, Clock, Eye, Pause, Quote, SendHorizontal, SquareTerminal, TextSelect, Trash2, TriangleAlert, Unplug, X } from "lucide-react";
 import "./PaneTerminal.css";
@@ -712,9 +713,7 @@ export function PaneTerminal({
     if (message.type !== "pane-geometry" || message.pane_id !== paneId || !chatView
       || chatPrompt?.pane !== paneId || chatPrompt.value.agent !== "claude" || chatPrompt.value.kind !== "approval") return;
     const grid = sharedGridRef.current;
-    // A mirror announces its fixed grid on attach, then sends the same frame type on a resize.
-    if (message.fixed && grid === null) return;
-    if (grid?.cols === message.cols && grid.rows === message.rows) return;
+    if (!resizedGrid(grid, message)) return;
     const promptId = chatPrompt.value.id;
     setApprovalReflow((current) => ({ pane: message.pane_id, revision: current.revision + 1, pending: true, promptId }));
   };
