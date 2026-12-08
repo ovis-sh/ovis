@@ -58,11 +58,14 @@ it("offers Check again on a session in error only where the page can open it ane
   expect(pcRow({ session: { ...error, errorState: false, state: "connected" }, canRecheck: true, reopen: true }).actions.recheck).toBe(false);
 });
 
-it("words a folded tree's PC as its check found it, and only a PC no check found as Disconnected", () => {
+it("words a folded tree's PC as its check found it, and as a link row with no check before one answers", () => {
   const resting = { resting: true, errorState: false, state: "disconnected" as const, away: null, update: false };
   expect(pcRow({ session: resting, probe: { kind: "answered", route: "relay", rttMs: 9 } }).word).toBe("on");
   expect(pcRow({ session: resting, probe: { kind: "offline", reason: "pc", at: 1 } }).word).toBe("off");
-  expect(pcRow({ session: resting }).word).toBe("disconnected");
+  // before any check: the word a link row with no check says, checking while one runs; never a session word
+  expect(pcRow({ session: resting }).word).toBe(pcRow({}).word);
+  expect(pcRow({ session: resting }).word).toBe("unknown");
+  expect(pcRow({ session: resting, probe: { kind: "checking" } }).word).toBe("checking");
   // a session ended by hand (not resting) still says Disconnected whatever a check found
   expect(pcRow({ session: { ...resting, resting: false }, probe: { kind: "answered", route: "relay", rttMs: 9 } }).word).toBe("disconnected");
 });
