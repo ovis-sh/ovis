@@ -22,7 +22,7 @@ export async function refreshAccountPeers(pcs: readonly MyPc[], here: {
     if (live) { await live.fetch(path, { signal }); return; }
     if (!here.fresh || !await here.mayOpen(pc.server_id) || signal.aborted) return;
     const saved = here.devices.find(d => d.server_id === pc.server_id && d.device_id !== null && d.introduced_at === undefined);
-    const way = pcOpenability(pc, { devices: here.devices, fresh: true, keyed: here.key !== null });
+    const way = pcOpenability(pc, { keyed: here.key !== null });
     const open = async () => {
       if (way.open && here.key !== null) {
         try { return await here.open(accountDevice({ v: 1, ...way.target }, here.key.key), true, signal); }
