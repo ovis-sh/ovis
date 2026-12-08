@@ -374,8 +374,8 @@ export function MyPcRows({ machines, account, accountPcs, accountReachable, onAc
       </ul>}
       {removing !== null && <ConfirmDialog title={t("Remove PC {name}?", { name: removing.name })} body={t(pairedPc(removing.machine) ? "Removes this PC here. To end its access too, revoke it under Settings → PCs & devices on that PC." : "Removes this registration. Remote sessions keep running.")} confirmLabel={t("Remove PC")}
         onConfirm={async () => {
-          const undo = keepRemovedHere(page.desktop, removing.machine);
-          try { await machineRequest(`/${encodeURIComponent(removing.machine.id)}`, "DELETE"); } catch (error) { undo(); throw error; }
+          await machineRequest(`/${encodeURIComponent(removing.machine.id)}`, "DELETE");
+          keepRemovedHere(page.desktop, removing.machine);
           setRemoving(null);
         }} onClose={() => setRemoving(null)} />}
     </>

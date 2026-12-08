@@ -564,8 +564,9 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
   const [busy, setBusy] = useState(false);
   // the state disables the items; the ref refuses a second request that lands before that render
   const inFlight = useRef(false);
-  const mutate = async (method: string, body?: unknown, inDialog = false) => {
-    if (inFlight.current) return;
+  /** whether the request was made and answered: one already under way sends none */
+  const mutate = async (method: string, body?: unknown, inDialog = false): Promise<boolean> => {
+    if (inFlight.current) return false;
     inFlight.current = true;
     setBusy(true);
     // The selected PC moves to this one before it is removed: the server tells every tab the
@@ -573,11 +574,12 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
     // as one removed elsewhere ("That link's PC is not set up here").
     const leaving = method === "DELETE" && props.selectedMachineId === machine.id ? { pane: props.selectedPaneId } : null;
     if (leaving) props.onSelect("local", null);
-    try { await machineRequest(`/${machine.id}`, method, body); setError(null); }
+    try { await machineRequest(`/${machine.id}`, method, body); setError(null); return true; }
     catch (e) {
       if (leaving) props.onSelect(machine.id, leaving.pane);
       if (inDialog) throw e;
       setError(e instanceof Error ? e.message : String(e));
+      return false;
     }
     finally { inFlight.current = false; setBusy(false); }
   };
@@ -705,8 +707,7 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
     </span>} />}
     {confirmRemove && <ConfirmDialog title={t("Remove PC {name}?", { name: tailedName(machine.name, tail) })} body={t(pairedPc(machine) ? "Removes this PC here. To end its access too, revoke it under Settings → PCs & devices on that PC." : "Removes this registration. Remote sessions keep running.")} confirmLabel={t("Remove PC")}
       onConfirm={async () => {
-        const undo = keepRemovedHere(page.desktop, machine);
-        try { await mutate("DELETE", undefined, true); } catch (error) { undo(); throw error; }
+        if (await mutate("DELETE", undefined, true)) keepRemovedHere(page.desktop, machine);
         setConfirmRemove(false);
       }} onClose={() => setConfirmRemove(false)} />}
     {error && <p className="machine-error" role="alert">{error}</p>}

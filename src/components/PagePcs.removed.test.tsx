@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, spyOn } from "bun:test";
 import { act, useSyncExternalStore } from "react";
+import type { Machine } from "../../shared/machines.ts";
 import type { RelayDevice } from "../../shared/relay-device.ts";
 import { exportPublicKey, generateKeyPair } from "../../shared/relay-e2ee.ts";
 import { MuxProtocolError } from "../../shared/relay-mux.ts";
@@ -13,7 +14,7 @@ import { readRemovals } from "../lib/relay/removedPcs.ts";
 import { keyIdOf } from "../lib/relay/shellState.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { MachineSidebar } from "./MachineSidebar.tsx";
-import { PagePcs } from "./PagePcs.tsx";
+import { PagePcs, useMachineRow } from "./PagePcs.tsx";
 
 const noop = () => {};
 const actions = new Proxy({}, { get: () => noop }) as AppActions;
@@ -72,7 +73,7 @@ async function hosted(open: () => Promise<OtherPcTransport>, kept: (pc: string) 
   };
   await load();
   return {
-    pc, state, load,
+    pc, state, load, others: () => others!,
     done: async () => { await page.render(null); others?.dispose(); installOtherPcs(null); check.mockRestore(); get.mockRestore(); list.mockRestore(); },
   };
 }
@@ -89,16 +90,29 @@ it("a PC that removed this device on an older version reads Removed after the up
   } finally { await fixture.done(); }
 });
 
-it("a PC that turns this device away as removed is kept so: the page loaded again (an update) reads Removed and opens nothing", async () => {
-  const fixture = await hosted(refused);
+it("a PC this device opens again is no longer removed: a pressed Check again that gets in ends the removal", async () => {
+  const transport = { route: "relay", close: noop, fetch: async () => Response.json({}) } as unknown as OtherPcTransport;
+  const fixture = await hosted(async () => transport, (pc) => window.localStorage.setItem("ovis:removed-pcs", JSON.stringify([{ server_id: pc, account: null, why: "revoked", at: 1 }])));
   try {
-    await until(() => deskWords().includes("Removed"), "Desk reads Removed once its open was refused");
-    expect(readRemovals()).toEqual([{ server_id: fixture.pc, account: null, why: "revoked", at: expect.any(Number) }]);
-    const opens = fixture.state.opens;
-    const checks = fixture.state.checks;
-    await fixture.load();
-    await until(() => fixture.state.checks > checks && deskWords().includes("Removed"), "Desk reads Removed on the new page once its check answered");
-    expect(deskWords()).not.toContain("On");
-    expect(fixture.state.opens).toBe(opens);
+    await until(() => fixture.state.checks > 0 && deskWords().includes("Removed"), "Desk reads Removed once its check answered");
+    expect(fixture.state.opens).toBe(0);
+    // what the link row's Check again or its page does: this device opens the PC itself, and the PC lets it in
+    await act(async () => { fixture.others().retry(fixture.pc); });
+    await until(() => readRemovals().length === 0, "the removal ended once the PC let this device in");
+    expect(fixture.state.opens).toBeGreaterThan(0);
   } finally { await fixture.done(); }
+});
+
+it("a tree another PC's server holds to a PC that removed this device says what its session says, not Removed", async () => {
+  const pc = "d".repeat(32);
+  window.localStorage.setItem("ovis:removed-pcs", JSON.stringify([{ server_id: pc, account: null, why: "revoked", at: 1 }]));
+  const served = { id: "m1", name: "Desk", kind: "relay", relay: { server_id: pc, relay: "wss://relay.example" }, server_id: pc, state: "connected", enabled: true, error: null, snapshot: null } as unknown as Machine;
+  let words: string[] = [];
+  function Probe() {
+    const rowOf = useMachineRow();
+    words = [rowOf(served).word, rowOf({ ...served, id: otherPcId(pc) }).word];
+    return null;
+  }
+  await page.render(<SettingsProvider><PagePcs shown={false}><Probe /></PagePcs></SettingsProvider>);
+  expect(words).toEqual(["on", "removed"]);
 });

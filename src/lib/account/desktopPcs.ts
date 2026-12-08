@@ -71,9 +71,10 @@ export async function readKeyPcs(deps: Omit<KeyPcsDeps, "check">, label: string,
   // failed read throws above, so these rows are fresh
   const mine = myPcs(listed, devices, { now: accountNow(), account: session.account, registered: true });
   // a PC removed here that the account has admitted again since (added anew, a new PC): the newer fact wins
+  const removals = readRemovals();
   for (const pc of mine) {
-    const removal = pcRemoval(readRemovals(), pc.server_id, session.account);
-    if (removal?.why === "here" && supersededBy(removal, pc)) clearPcRemoved(pc.server_id);
+    const removal = removals.find((entry) => entry.server_id === pc.server_id && entry.why === "here" && entry.account === session.account);
+    if (removal !== undefined && supersededBy(removal, pc)) clearPcRemoved(pc.server_id);
   }
   return { kind: "listed", publicKey: key.key.public_spki, account: session.account, pcs: deps.openable(mine, { account: session.account, devices, fresh: true }) };
 }
@@ -97,11 +98,8 @@ export interface DesktopKeyPcs {
   readonly signInAgain: AccountSession | null;
   /** the account the window's key opens PCs of, once read */
   readonly account: string | undefined;
-  /**
-   * "Remove PC…" on a PC the window opened: kept as removed here (removedPcs), so the window no longer opens it, now or
-   * after a restart or an update. Returns the undo, for a removal the server then refused.
-   */
-  readonly remove: (serverId: string) => () => void;
+  /** "Remove PC…" on a PC the window opened, done: kept as removed here (removedPcs), so the window no longer opens it, after a restart or an update either */
+  readonly remove: (serverId: string) => void;
 }
 
 /**
@@ -281,9 +279,7 @@ export function useDesktopKeyPcs(on: boolean | "links", shown: boolean, load: ()
     signInAgain,
     account,
     remove: (serverId) => {
-      if (account === undefined) return () => {};
-      markPcRemoved({ server_id: serverId, account, why: "here", at: accountNow() });
-      return () => clearPcRemoved(serverId);
+      if (account !== undefined) markPcRemoved({ server_id: serverId, account, why: "here", at: accountNow() });
     },
   };
 }

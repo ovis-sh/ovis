@@ -80,13 +80,13 @@ function useSessionLossCheck(others: OtherPcs | null, check: (serverId: string) 
 export const usePagePcs = () => useContext(PageContext);
 
 /**
- * "Remove PC…" of a PC the desktop window opened by the account key: kept as removed here before the server drops it,
- * so the window does not open it again, after a restart or an update either (removedPcs). Returns the undo, for a
- * removal the server refused. Any other PC's removal is the server's own record.
+ * "Remove PC…" of a PC the desktop window opened by the account key, once the server dropped it: kept as removed here,
+ * so the window does not open it again, after a restart or an update either (removedPcs; within one signs stream the
+ * window does not offer a PC it opened again). Any other PC's removal is the server's own record.
  */
-export function keepRemovedHere(desktop: DesktopKeyPcs | undefined, machine: Pick<Machine, "id" | "relay" | "server_id">): () => void {
+export function keepRemovedHere(desktop: DesktopKeyPcs | undefined, machine: Pick<Machine, "id" | "relay" | "server_id">): void {
   const serverId = machine.relay?.server_id ?? machine.server_id;
-  return desktop !== undefined && isWindowPc(machine.id) && serverId ? desktop.remove(serverId) : () => {};
+  if (desktop !== undefined && isWindowPc(machine.id) && serverId) desktop.remove(serverId);
 }
 
 /**
@@ -97,7 +97,7 @@ export function keepRemovedHere(desktop: DesktopKeyPcs | undefined, machine: Pic
 export function usePagePcRow() {
   const page = usePagePcs();
   return (id: string | undefined, given: PcRowFacts): PcRow & { retryOpen?: () => void } => {
-    const facts = id !== undefined && page.removed(id) ? { ...given, removed: true } : given;
+    const facts = given.removed === undefined && id !== undefined && page.removed(id) ? { ...given, removed: true } : given;
     if (id === undefined || !page.owns(id)) return pcRow(facts);
     const failure = page.failures.get(id);
     // a hosted tree is opened anew by its Check again (OtherPcs.retry), whatever its session is doing
@@ -114,7 +114,12 @@ export function usePagePcRow() {
  */
 export function useMachineRow() {
   const pageRow = usePagePcRow();
-  return (machine: Parameters<typeof pcSession>[0] & Pick<Machine, "relay" | "server_id">, facts: Omit<PcRowFacts, "session"> = {}) => pageRow(machine.relay?.server_id ?? machine.server_id, { session: pcSession(machine), ...facts });
+  return (machine: Parameters<typeof pcSession>[0] & Pick<Machine, "id" | "relay" | "server_id">, facts: Omit<PcRowFacts, "session"> = {}) => pageRow(machine.relay?.server_id ?? machine.server_id, {
+    session: pcSession(machine),
+    // a removal is this device's own way to the PC: a tree another PC's server holds to it is that server's connection
+    ...(otherPcServer(machine.id) === null && !isWindowPc(machine.id) ? { removed: false } : {}),
+    ...facts,
+  });
 }
 
 export function CheckOpenAgain({ retry }: { retry: (() => void) | undefined }) {
