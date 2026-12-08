@@ -1875,13 +1875,14 @@ try {
   const reportNavigations: string[] = [];
   reportPage.on("framenavigated", (frame) => reportNavigations.push(`${Date.now() - reportStarted} ${frame === reportPage.mainFrame() ? "page" : "frame"} ${frame.url()}`));
   reportPage.on("requestfailed", (request) => reportNavigations.push(`${Date.now() - reportStarted} failed ${request.url()} ${request.failure()?.errorText}`));
+  // as pageStateOn: a page that no longer answers still lets the original failure through
   const reportHistoryWait = async (what: string, wait: Promise<unknown>): Promise<void> => {
     await wait.catch(async (error: unknown) => {
-      const state = await reportPage.evaluate(() => ({ length: history.length, state: history.state, url: location.href, popups: document.querySelectorAll(".web-panel-popup").length,
+      const snapshot = reportPage.evaluate(() => ({ length: history.length, state: history.state, url: location.href, popups: document.querySelectorAll(".web-panel-popup").length,
         dialogs: [...document.querySelectorAll("[role=dialog]")].map((dialog) => dialog.getAttribute("aria-label")), active: document.activeElement?.outerHTML.slice(0, 160) ?? null }))
-        .catch((cause: unknown) => ({ evaluateError: cause instanceof Error ? cause.message : String(cause) }));
-      console.error(`Report history wait timed out (${what}): ${JSON.stringify({ state, frames: reportPage.frames().map((frame) => frame.url()), navigations: reportNavigations.slice(-30) })}`);
-      throw error;
+        .catch((reason: unknown) => `no snapshot: ${String(reason)}`);
+      const state = await Promise.race([snapshot, Bun.sleep(5_000).then(() => "the page did not answer within 5 s")]);
+      throw new Error(`${what}: ${error instanceof Error ? error.message : String(error)}; report page: ${JSON.stringify({ state, frames: reportPage.frames().map((frame) => frame.url()), navigations: reportNavigations.slice(-30) })}`, { cause: error });
     });
   };
   await reportPage.goto(`${origin}/?pane=${encodeURIComponent(pane)}&view=chat`);
