@@ -59,6 +59,9 @@ Messages say only what the person needs now, not everything the app knows:
   cards already waiting. Use the existing Ovis
   pairing card rather than a terminal permission dialog: this decision is about a PC
   connection, not an agent tool call.
+- A device waiting at a PC may also be approved from an already trusted device connected to
+  that PC. Show one modal card with the three candidate numbers, Approve disabled until one is
+  picked, and Not now. Not now only hides it there; the PC screen and `ovis approve` stay open.
 - Keep ordinary device removal the default. In its confirmation only, offer an unchecked
   compromised-device option when the account service supports it. The PC's own removal
   flow offers **Revoke as compromised** separately from ordinary removal. Both name local
@@ -1086,6 +1089,11 @@ Component-level implementation details live in `src/components/` and Git history
   The tree stays open meanwhile, so a PC that only restarted comes back on it by itself; a PC no tree is open for goes to
   its link row. (Disconnected stays the word of a session that ended, unless a check found no PC.)
   A press keeps the row's failure until the new open answers, so it never flashes **On** from the check alone.
+  On desktop the first-roster wait starts when the server lists the tunnel, not when the window asks
+  it to open. If the request expires before registration, the row says **Connecting…** through the
+  bounded retry (about 30 seconds total for two expired requests and the intervening backoff).
+  A fresh relay-confirmed absence survives an inconclusive check, not a current loss of the relay:
+  that names this device's connection, with the lost-carrier mark and **Retry** on a live page.
   A disconnected session says **Disconnected**, not Off: losing a session does not establish that the PC is off. My PCs distinguishes
   same-named PCs by their short relay IDs only when the IDs are known and different.
   If the current page loses its carrier and has not reached the relay, the mark by its PC name opens the reason,
@@ -1110,6 +1118,7 @@ Component-level implementation details live in `src/components/` and Git history
 - Another PC the hosted app opens as a tree that sends no roster in time is closed like one that did not open: its
   tries wait 10, 20 and 30 seconds, then it goes back to its link row, which says why in one muted line (the failure's
   own title, its copy in the tooltip) beside **Check again**, in place of the green dot its check alone would draw.
+  A middle dot separates two pieces of status text, never the status from its button.
   Only Check again offers it as a tree again: it answers its checks, so a newer check says nothing new.
   A roster whose PC's own entry is not connected (herdr down or stuck on that PC) is no roster: it waits the same, also
   when a good roster turns so. The desktop app's tunnels follow the same rule, with one 10 second wait. While its tries
@@ -1158,9 +1167,15 @@ Component-level implementation details live in `src/components/` and Git history
   its devices and other PCs on one ring around it, eight at most (six at a phone's width) so no name lies over a
   node. Its place (`.relay-orbit-card`: a one-line head, the box the drawing fills, the legend) is taken at full
   size in the page's first frame, before the devices are read and before the drawing's own chunk is in, and is as
-  tall whatever it holds, so nothing under it moves when either arrives. Only a first read that finds nothing to
-  draw gives the place back, which the browser remembers for its next visit, and a PC that says nothing was ever
-  paired takes none. **Open map** shows the same drawing over the app, where a wide screen has room for the rest.
+  tall whatever it holds, so nothing under it moves when either arrives. The map is always there (owner, 2026-12-08:
+  never a missing map): with no device paired and no other PC listed it draws this PC alone and says so in one line
+  at the foot of the drawing (`.relay-orbit-empty`, below every ring), in the words the list under it says of no
+  paired device then: **No devices paired yet.**, or, for a browser this PC let in through its open gate (a fresh
+  install), the name of that browser's own row in the list, **This device · Not paired**. One function words both
+  the list and the line. The head, which counts **n of m connected**, counts nothing meanwhile; a PC that is off,
+  held or removed is a node as its row in the list words it. No read takes the place back, and the line moves
+  nothing in the drawing. **Open map** shows the same drawing over the app, where a wide screen has room for the
+  rest.
   A block set above a list that waits on a read follows this rule: it takes its place before the read.
 - Its list is the account's where a device came in through the account (owner, 2026-12-06: lists must stay in sync): such a
   row's trash removes the device from the account, so every PC lets it go; a row paired with a code says **Remove from

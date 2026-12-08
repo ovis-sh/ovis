@@ -10,7 +10,7 @@ import { accountDevice, withAccountDevice } from "../account/accountDevice.ts";
 import { nextOpenStep, openRefusalOf } from "../account/openPc.ts";
 import { directoryProbeTargets, isNewAccountPc, matchesDirectoryTarget, newPcs, type MyPc } from "../account/myPcs.ts";
 import { noteSession, SEEN_PCS_MAX } from "../account/seenPcs.ts";
-import { keepFinding, keptOpenFailure } from "./keptPcFacts.ts";
+import { keepFinding, keptAbsence, keptOpenFailure } from "./keptPcFacts.ts";
 import { importPublicKey } from "../../../shared/relay-e2ee.ts";
 import { sameSignIn, SignedOutError } from "../account/service.ts";
 import { indexedAccountStore, type AccountProvider, type AccountSession, type PendingPairing, type SignInKey } from "../account/store.ts";
@@ -213,6 +213,7 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
   let waitingPc = false, waitingPcName: string | null = null;
   // `noneOnline`: this page's launch asked every saved PC it may open and none answered (the front page says so)
   let launchResumed = false, noneOnline = false;
+  let launchSaved: readonly string[] = [];
   // taken by every page as it loads, acted on by a front page alone: the launch goes on with the saved PCs it did not
   // try yet, then the account's PCs
   if (claimed && incoming.resume && !scoped && entryHash === "") { accountLaunch = true; launchResumed = true; }
@@ -490,7 +491,22 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
   const show = (state: RelayShellState): void => {
     shown = state;
     const pcStatus = new Map(sweep.display);
+    // The wait may have ended with checks still queued or running. Draw their list now; only
+    // call it offline once this page actually found no PC, not because the relay budget was full.
+    let displayed = state;
+    if (state.kind === "list" && state.noneOnline && launchSaved.some(id => {
+      if (!state.devices.some(pc => pc.server_id === id) || keptOpenFailure(id) !== undefined) return false;
+      const now = sweep.status.get(id), found = now?.kind === "checking" ? now.previous : now;
+      return found?.kind !== "offline" || found.reason !== "pc";
+    })) {
+      const { noneOnline: _unknown, ...list } = state;
+      displayed = list;
+    }
     if (ownOffline !== null && state.kind === "failed" && state.failure === "pc-offline") pcStatus.set(ownOffline.id, ownOffline.finding);
+    if (state.kind === "failed" && !state.pairing && last && state.server_id === last.offer.server_id && state.failure === "pc-offline") {
+      const absent = keptAbsence(last.offer.server_id, last.offer);
+      if (absent) pcStatus.set(last.offer.server_id, absent);
+    }
     const signInFirst = state.kind === "failed" && state.failure === "sign-in-first";
     const signInShown = signInFirst || ((state.kind === "list" || state.kind === "empty") && state.account?.kind === "signed-out");
     if (signInShown && offered === null && account.enabled) {
@@ -499,8 +515,8 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     }
     shell ??= (mount.createRoot ?? createRoot)(mount.container);
     shell.render(createElement(StrictMode, null, createElement(SettingsProvider, null, createElement(RelayShell, {
-      state, scoped, iosTab, wiped, addEntry: !scoped && entryHash === "#add", pcStatus, onCheckPcs: sweep.check, onFindPc: () => void findPc(), onPair: confirmed, onRetry: retry, onCancel: cancel, onBack: toFront, onForget: forget, onForgetSaved: forgetSaved,
-      onCheckPc: (id: string) => void sweep.checkOne(id), onUpdate: updates.update, onMatch: match, onCodeStart: codeStart, onCodeSubmit: codeSubmit, onCodeMatch: codeMatch, onOpenPc: openPc,
+      state: displayed, scoped, iosTab, wiped, addEntry: !scoped && entryHash === "#add", pcStatus, onCheckPcs: sweep.check, onFindPc: () => void findPc(), onPair: confirmed, onRetry: retry, onCancel: cancel, onBack: toFront, onForget: forget, onForgetSaved: forgetSaved,
+      onCheckPc: (id: string, reopen = keptOpenFailure(id) !== undefined) => void (reopen ? findPc(id) : sweep.checkOne(id, "front", { devices: state.kind === "list" ? state.devices : [] })), onUpdate: updates.update, onMatch: match, onCodeStart: codeStart, onCodeSubmit: codeSubmit, onCodeMatch: codeMatch, onOpenPc: openPc,
       sheetJoin, launchJoin: entry.serverId !== null && launchJoinFor(entry.serverId), onWaitAgain: () => void waitAgain(),
       signedIn: account.state?.kind === "signed-in", onAskAgain: askAgain,
       ...(account.enabled ? { onSignIn: signInFirst ? signInToPair : unpaired !== null ? signInForPc : account.signIn,
@@ -525,6 +541,7 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     if (order !== null || (signedInNow && !accountTried && !left && !launchStays() && entries === 0)) accountLaunch = true;
     if (order !== null && order.length > 0) {
       launched = true;
+      launchSaved = order.map(pc => pc.server_id);
       const loaded = entries, asking: RelayShellState = { kind: "connecting", name: order[0]?.name ?? null };
       const initialExtras = new Map(accountProbeTargets().map((target) => [target.server_id, target]));
       const hadHintBefore = new Set(order
@@ -536,7 +553,7 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
       if (entries !== loaded || shown !== asking) { accountLaunch = false; launchOfflineSaved = []; return; }
       // an address taken meanwhile (the dashboard's, Back) wins over the launch: the front page draws it
       if (pc !== null && !launchStays()) { syncRelayHints(devices); await leaveFor(pc); }
-      noneOnline = pc === null;
+      noneOnline = pc === null || keptOpenFailure(pc) !== undefined;
       // Remember saved PCs that lacked a regional hint when launch probed them so once the directory arrives with a
       // newly eligible hint, cold launch reconsiders them before finalizing "No PC online".
       if (pc === null && account.enabled) {
@@ -681,25 +698,25 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
   const directoryRowEligible = (item: LaunchTarget): boolean =>
     item.source !== "directory" || currentDirectoryTarget(item) !== undefined;
   /**
-   * The first of `order` that its check does not find off, in that order: only a relay that had nobody for a PC (offline,
-   * `pc`) passes it over. One that answers, a check the relay turned away or could not finish, and one still running once
-   * the launch's wait is over all open that PC, whose page connects, retries and says why it cannot. Null when every
-   * one was found off.
+   * A launch needs this check's answer to open a PC. A manual retry or a sheet asking to join, not opening
+   * a session, can still try an inconclusive route. A definitive Off skips the PC in all three cases.
    */
   const reachable = async (asked: readonly LaunchTarget[], pressed = false): Promise<string | null> => {
     // a PC whose open a page of this browser saw fail (its check answers, its herdr does not) is none a launch lands on by
     // itself: what is kept (keptPcFacts) may hold a PC back here, and never picks one, admits one or names a key. A person's
     // Check again holds nothing back: the PC they ask for is checked, and opened if it answers
     const order = pressed ? asked : asked.filter((item) => keptOpenFailure(item.server_id) === undefined);
-    const checks = checksOf(order, (now) => now.kind === "offline" && now.reason === "pc", true);
+    const checks = checksOf(order, pressed ? "front" : "launch");
     let timer: ReturnType<typeof setTimeout> | undefined;
-    // fixed wait: a PC whose check has not settled by then opens anyway, as the last PC always did
-    const late = new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), LAUNCH_WAIT_MS); });
+    // One deadline for the group; a slower first choice does not hide later checks that already settled.
+    const late = new Promise<"pending">((resolve) => { timer = setTimeout(() => resolve("pending"), LAUNCH_WAIT_MS); });
     let found: string | null = null;
-    for (const [index, off] of checks.entries()) {
-      if (!await Promise.race([off, late])) {
-        const item = order[index];
-        if (item === undefined || !directoryRowEligible(item)) continue;
+    for (const [index, check] of checks.entries()) {
+      const result = await Promise.race([check, late]);
+      const item = order[index];
+      if (item === undefined || !directoryRowEligible(item) || (!pressed && keptOpenFailure(item.server_id) !== undefined)) continue;
+      if (!result || (result !== "pending" && result.kind === "offline" && result.reason === "pc")) continue;
+      if ((result !== "pending" && result.kind === "answered") || pressed || (item.source === "directory" && !item.openable)) {
         found = item.server_id;
         break;
       }
@@ -708,24 +725,19 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     return found;
   };
   /**
-   * Each PC of `order` checked, after what is queued, and whether this check found it `so`. A check the relay turned away
-   * puts back what the last one found, so only this check's own word counts.
+   * Check each target in the requested queue and return its fresh finding, not a previous answer restored
+   * for display after a refusal. A skipped or superseded probe supplies no evidence for opening a PC.
    */
-  const checksOf = (order: readonly LaunchTarget[], so: (now: PcFinding) => boolean, onDropped: boolean): Promise<boolean>[] => order.map((item) => {
-    const before = sweep.status.get(item.server_id), prior = before?.kind === "checking" ? before.previous : before;
+  const checksOf = (order: readonly LaunchTarget[], where: "front" | "back" | "launch") => order.map((item) => {
     const extra = item.source === "directory"
       ? { owner: item.owner, stillListed: () => directoryTargetLive(item), replacement: () => currentDirectoryTarget(item) }
       : undefined;
-    return sweep.checkOne(item.server_id, "back", item.target, extra).then(() => {
-      if (!directoryRowEligible(item)) return onDropped;
-      const now = sweep.status.get(item.server_id);
-      return now !== undefined && now.kind !== "checking" && now !== prior && so(now);
-    });
+    return sweep.checkOne(item.server_id, where, item.target, extra);
   });
   /** The first of `order` whose check finds it on (it answered), in that order; null when none did. */
-  const answering = async (order: readonly LaunchTarget[]): Promise<string | null> => {
-    for (const [index, on] of checksOf(order, (now) => now.kind === "answered", false).entries()) {
-      if (await on) {
+  const answering = async (order: readonly LaunchTarget[], where: "front" | "back" = "back"): Promise<string | null> => {
+    for (const [index, check] of checksOf(order, where).entries()) {
+      if ((await check)?.kind === "answered") {
         const item = order[index];
         if (item === undefined || !directoryRowEligible(item)) continue;
         return item.server_id;
@@ -756,19 +768,25 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
   // a PC of the account with no saved pairing opens on its own page through the account key (the page's load, below)
   // its new window as this page read it goes with it (C3 pin 1, #16): the PC's page holds its sessions before it reads the
   // account's PCs itself, an approved device signing in again included
-  const leaveFor = async (serverId: string): Promise<void> => {
+  const leaveFor = async (serverId: string, pressed = false): Promise<void> => {
     const loaded = entries, screen = shown;
-    if (!await issueLaunch(decisions, { launchedPc: serverId }, () => entries === loaded && shown === screen && !left && !launchStays())) return;
+    if (!await issueLaunch(decisions, { launchedPc: serverId }, () => entries === loaded && shown === screen && !left && !launchStays() && (pressed || keptOpenFailure(serverId) === undefined))) return;
     left = true; newnessOf(serverId); navigate(serverScopePath(serverId));
   };
-  /** Check again on the front page that says no PC is online: the launch's pick once more, over every PC it may open. */
-  const findPc = async (): Promise<void> => {
+  /** Check again on the front page: repeat the launch's pick, or retry just the failed open the person chose. */
+  const findPc = async (picked?: string): Promise<void> => {
     if (left || !frontUp()) return;
-    keepLaunchTried([]);
-    const devices = await store.list();
-    const order = candidates(devices).slice(0, LAUNCH_PCS);
-    if (order.length === 0) return;
-    const loaded = entries, asking: RelayShellState = { kind: "connecting", name: order[0]?.target.name ?? null };
+    const loaded = entries, address = window.location.href;
+    if (picked === undefined) keepLaunchTried([]);
+    // The row already has a route. Queue its press in this turn, not after an IndexedDB read
+    // during which another tab could take the next seat. Re-read the pairings before opening it.
+    let devices = picked !== undefined && (shown?.kind === "list" || shown?.kind === "empty")
+      ? (shown.kind === "list" ? shown.devices : []) : await store.list();
+    if (entries !== loaded || left || !frontUp() || window.location.href !== address) return;
+    const eligible = candidates(devices);
+    const order = picked === undefined ? eligible.slice(0, LAUNCH_PCS) : eligible.filter(pc => pc.server_id === picked);
+    if (order.length === 0) { if (picked !== undefined) await sweep.checkOne(picked, "front", { devices }); return; }
+    const asking: RelayShellState = { kind: "connecting", name: order[0]?.target.name ?? null };
     show(asking);
     // a navigation in this document while the checks run (another fragment, Back) is the person's: no PC is left for then
     let moved = false;
@@ -776,12 +794,25 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     window.addEventListener("hashchange", move);
     window.addEventListener("popstate", move);
     let pc: string | null;
-    try { pc = await reachable(order, true); }
+    try {
+      pc = picked === undefined ? await reachable(order, true) : await answering(order, "front");
+      if (picked !== undefined && pc !== null) {
+        devices = await store.list();
+        if (!candidates(devices).some(item => item.server_id === picked && item.source === order[0]?.source
+          && item.target.server_public_key === order[0].target.server_public_key)) pc = null;
+      }
+    }
     finally { window.removeEventListener("hashchange", move); window.removeEventListener("popstate", move); }
     // a Cancel meanwhile owns the page
     if (entries !== loaded || shown !== asking) return;
     const chosen = pc === null ? undefined : order.find((item) => item.server_id === pc);
-    if (chosen !== undefined && directoryRowEligible(chosen) && !moved) { syncRelayHints(devices); await leaveFor(chosen.server_id); return; }
+    if (chosen !== undefined && directoryRowEligible(chosen) && !moved) {
+      syncRelayHints(devices);
+      if (picked === undefined) { await leaveFor(chosen.server_id, true); return; }
+      // Another tab recovering clears the displayed failure, not this tab's explicit choice.
+      if (launchJoinFor(picked)) keepLaunchJoin(null);
+      left = true; newnessOf(picked); navigate(serverScopePath(picked)); return;
+    }
     await showFront();
   };
   /**
@@ -1133,6 +1164,9 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
       if (last !== attempt) return;
     }
     const finalFailure = (refused === undefined ? null : refusalOf(refused)) ?? failure;
+    if (finalFailure === "relay-unreachable" && attempt.paired && !attempt.fresh) {
+      keepFinding(attempt.offer.server_id, { kind: "offline", reason: "relay", at: Date.now() }, attempt.offer);
+    }
     if (finalFailure !== "pc-offline") ownOffline = null;
     show({ kind: "failed", ...(attempt.paired && attempt.fresh !== true ? {} : { pairing: true as const }),
       ...(attempt.approvalPending ? { keyApproval: attempt.codeTyped ? "typed-code" : "key-link" } as const : {}),
@@ -1149,6 +1183,7 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     }
     const id = attempt.offer.server_id;
     ownOffline = { id, finding: { kind: "offline", reason: "pc", at: Date.now() } };
+    keepFinding(id, ownOffline.finding, attempt.offer);
     // The final relay socket still listens for the PC: showing the finding is not a failed handshake.
     show({ kind: "failed", failure: "pc-offline", name: attempt.offer.name ?? null, detail: null, server_id: id });
   };

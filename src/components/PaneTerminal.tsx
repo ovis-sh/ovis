@@ -86,6 +86,7 @@ import { useComposerSends } from "../lib/useComposerSends.ts";
 import { usePeekReturn } from "../lib/usePeekReturn.ts";
 import { useChatCallbacks } from "../lib/useChatCallbacks.ts";
 import { useTypedKeys } from "../lib/useTypedKeys.ts";
+import { useAgyBackgroundTask } from "../lib/useAgyBackgroundTask.ts";
 import { useTerminalImages } from "../lib/terminalImages.ts";
 import { mountRole, paneObserving } from "../lib/paneObserving.ts";
 import { typeAheadFocused } from "../lib/typeAhead.ts";
@@ -676,6 +677,7 @@ export function PaneTerminal({
   const queueOwner = paneId === null ? null : paneStorageId(machineId, paneId);
   const queued = useSyncExternalStore(queueStore.subscribe, () => queueStore.read(queueOwner ?? ""));
   const pending = useSyncExternalStore(pendingMessages.subscribe, () => pendingMessages.read(queueOwner ?? ""));
+  const agyBackground = useAgyBackgroundTask(paneId, machineId, agent, agentStatus === "working", backgroundTasks, pending.some((message) => message.state === "queued"));
   useEffect(() => {
     if (!paneId || !queueOwner || !submitRetention) return;
     let release: (() => void) | undefined;
@@ -712,8 +714,8 @@ export function PaneTerminal({
     if (message.type !== "pane-geometry" || message.pane_id !== paneId || !chatView
       || chatPrompt?.pane !== paneId || chatPrompt.value.agent !== "claude" || chatPrompt.value.kind !== "approval") return;
     const grid = sharedGridRef.current;
-    // A mirror announces its fixed grid on attach, then sends the same frame type on a resize.
-    if (message.fixed && grid === null) return;
+    // An attach announces the grid before any resize: a mirror's fixed one, and the grid a chat lens or an observer keeps.
+    if ((message.fixed && grid === null) || socketRef.current?.announced(message)) return;
     if (grid?.cols === message.cols && grid.rows === message.rows) return;
     const promptId = chatPrompt.value.id;
     setApprovalReflow((current) => ({ pane: message.pane_id, revision: current.revision + 1, pending: true, promptId }));
@@ -1632,6 +1634,7 @@ export function PaneTerminal({
           ? message : { ...message, serverOwned: false, state: "uncertain" as const })}
         connected={connected}
         agent={agent}
+        agyBackground={agyBackground}
         blocked={held || secretActive || ended || heldByOpenQueue || answering !== null}
         unsaved={pendingMessages.isUnsaved(queueOwner)}
         isBusy={(id) => pendingMessages.isBusy(queueOwner, id)}

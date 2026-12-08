@@ -57,7 +57,7 @@ function stubAccount(store: Store.AccountStore, myKey: string) {
     spyOn(service, "registeredDevices").mockImplementation(async () => {
       await accountWait;
       if (accountUnavailable) throw new Error("503 from the account");
-      return registered === null ? null : { rows: registered, olderRemoval: false, ...(compromisedRemoval ? { compromisedRemoval: true as const } : {}) };
+      return registered === null ? null : { rows: registered, ...(compromisedRemoval ? { compromisedRemoval: true as const } : {}) };
     }),
     spyOn(service, "forSignIn").mockImplementation(function (this: Service.AccountService, signIn: Store.AccountSession) {
       const bound = forSignIn.call(this, signIn);
