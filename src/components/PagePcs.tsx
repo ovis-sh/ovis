@@ -4,7 +4,8 @@ import type { DesktopKeyPcs } from "../lib/account/desktopPcs.ts";
 import { currentOtherPcs, otherPcServer, useAccountOtherPcs, useAccountPcsSettled, useOtherPcFailures, type AccountOtherPc, type OtherPcs } from "../lib/relay/otherPcs.ts";
 import { pcRow, type PcRow, type PcRowFacts } from "../lib/relay/pcRow.ts";
 import { pcSession } from "../lib/relay/pcSession.ts";
-import { forgetOpenFailure, keptOpenFailure, onKeptPcFacts } from "../lib/relay/keptPcFacts.ts";
+import { forgetOpenFailure, keepOpenFailure, keptOpenFailure, onKeptPcFacts } from "../lib/relay/keptPcFacts.ts";
+import { NO_ROSTER_MS } from "../lib/relay/pcHub.ts";
 import type { PcOpenReason } from "../lib/relay/pcOpenability.ts";
 import type { RelayFailure } from "../lib/relay/shellState.ts";
 import { serverIdOfPath, shellMode } from "../lib/shellMode.ts";
@@ -99,16 +100,22 @@ function useSessionLossCheck(others: OtherPcs | null, check: (serverId: string) 
 export const usePagePcs = () => useContext(PageContext);
 
 /**
- * The PC whose page this is works here (its own roster came, its herdr connected): an open another page of this browser
- * saw fail is over, for every list of this browser that says it (keptPcFacts). Only a working roster says so: a page
- * that opened its PC with its herdr hung leaves that failure said.
+ * What the page of a PC sees of that PC, for every list of this browser (keptPcFacts): working here (its own roster came,
+ * its herdr connected), an open another page saw fail is over; failing here (its herdr hung or away) for as long as an open
+ * waits for a roster (NO_ROSTER_MS), it is a failed open, as a tree of it on another page would have found. A session that
+ * is only reconnecting says neither.
  */
 export function usePagePcWorking(machines: readonly Pick<Machine, "id" | "state">[]): void {
-  const working = machines.some((machine) => machine.id === "local" && machine.state === "connected");
+  const own = machines.find((machine) => machine.id === "local");
+  const word = own === undefined ? undefined : pcRow({ session: pcSession(own) }).word;
   useEffect(() => {
     const serverId = shellMode() === "relay" ? serverIdOfPath(window.location.pathname) : null;
-    if (working && serverId !== null) forgetOpenFailure(serverId);
-  }, [working]);
+    if (serverId === null) return;
+    if (word === "on") { forgetOpenFailure(serverId); return; }
+    if (word !== "failed") return;
+    const failing = setTimeout(() => keepOpenFailure(serverId, "pc-unresponsive"), NO_ROSTER_MS);
+    return () => clearTimeout(failing);
+  }, [word]);
 }
 
 /**

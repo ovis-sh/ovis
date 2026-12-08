@@ -22,6 +22,7 @@ import { translate } from "../lib/i18n.ts";
 import { indexedDeviceStore } from "../lib/relay/device.ts";
 import { OtherPcs, installOtherPcs, type OtherPcsDeps } from "../lib/relay/otherPcs.ts";
 import { dropKeptPcFacts, keepOpenFailure, keptOpenFailure } from "../lib/relay/keptPcFacts.ts";
+import { NO_ROSTER_MS } from "../lib/relay/pcHub.ts";
 import { MyPcs, relayTabPcs } from "./ConnectStart.tsx";
 import { MachineSidebar } from "./MachineSidebar.tsx";
 import { RelayShellCardContent } from "./RelayShellScreens.tsx";
@@ -466,6 +467,26 @@ it("clears a failed open another page kept once the PC works on its own page, an
     expect(keptOpenFailure(id)).toBe("pc-unresponsive");
     await view(<Page state="connected" />);
     expect(keptOpenFailure(id)).toBeUndefined();
+    // the page's own herdr failing (its roster's own entry in error) as long as an open waits for a roster: a failed open
+    // every other list of this browser says; one that comes back first says nothing
+    const deadline = new Map<number, () => void>();
+    const original = globalThis.setTimeout, clear = globalThis.clearTimeout;
+    let ids = 0;
+    const timers = spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number, ...rest: unknown[]) => {
+      if (ms !== NO_ROSTER_MS) return original(run, ms, ...rest);
+      deadline.set(--ids, run);
+      return ids;
+    }) as unknown as typeof setTimeout);
+    const clears = spyOn(globalThis, "clearTimeout").mockImplementation(((timer?: number) => { if (!deadline.delete(timer as number)) clear(timer); }) as typeof clearTimeout);
+    try {
+      await view(<Page state="error" />);
+      await view(<Page state="connected" />);
+      expect([deadline.size, keptOpenFailure(id)]).toEqual([0, undefined]);
+      await view(<Page state="error" />);
+      expect(deadline.size).toBe(1);
+      await act(async () => { for (const run of deadline.values()) run(); });
+      expect(keptOpenFailure(id)).toBe("pc-unresponsive");
+    } finally { timers.mockRestore(); clears.mockRestore(); }
   } finally { await page.render(null); dropKeptPcFacts(); }
 });
 

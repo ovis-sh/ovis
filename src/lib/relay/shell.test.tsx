@@ -1,4 +1,5 @@
 import { seedOpenCaches } from "./openCaches.fixture.ts";
+import { dropKeptPcFacts, keepFinding, keepOpenFailure, keptFinding } from "./keptPcFacts.ts";
 import { issueLaunch, shellRoute, setShellRoute } from "./shellRoute.ts";
 import { afterEach, beforeEach, describe, expect, it, jest, setSystemTime } from "bun:test";
 import type { ReactElement } from "react";
@@ -1494,6 +1495,32 @@ describe("the hosted shell's front page", () => {
       await mountRelayShell(mountFor({ store: deviceStore(await pcs(a, b, c)), navigate: (path) => { went.push(path); }, checkPc: answering([b]) }));
       expect(went).toEqual([`/s/${c}/`]);
       expect(shellRoute().launchedPc).toBe(c);
+    });
+
+    it("never lands a launch that went on on a PC whose open another page saw fail, though its check answers", async () => {
+      const [a, b, c] = ["a".repeat(32), "b".repeat(32), "c".repeat(32)];
+      await issueLaunch(browser.accountStore, { resume: true });
+      setShellRoute({ tried: [a] });
+      await browser.accountStore.set("last_pc", a);
+      // c answers its check (its relay sees it), but its herdr is hung: a page that opened it kept that it did not open
+      keepOpenFailure(c, "pc-unresponsive");
+      try {
+        const went: string[] = [];
+        await mountRelayShell(mountFor({ store: deviceStore(await pcs(a, b, c)), navigate: (path) => { went.push(path); }, checkPc: answering([b]) }));
+        expect(went).toEqual([]);
+        expect(last().state).toMatchObject({ kind: "list", noneOnline: true });
+      } finally { dropKeptPcFacts(); }
+    });
+
+    it("keeps that the relay had nobody for a PC its own page could not open, so every list says Off over an answer kept before", async () => {
+      const { server_id, server_public_key } = keyFor();
+      const [saved] = await pcs(server_id);
+      keepFinding(server_id, { kind: "answered", route: "relay", rttMs: 0 }, null);
+      try {
+        await mountRelayShell(mountFor({ entryUrl: `https://app.ovis.sh/s/${server_id}/`, store: deviceStore([{ ...saved!, server_public_key }]), open: async () => { throw new RelayPcOfflineError(); } }));
+        await until(() => rendered.length > 0 && last().state.kind === "failed", "the PC's failure card");
+        expect(keptFinding(server_id, null)).toMatchObject({ kind: "offline", reason: "pc" });
+      } finally { dropKeptPcFacts(); }
     });
 
     it("says no PC is online once every saved PC a launch may open is off, and Check again opens the first that answers then", async () => {
