@@ -7,16 +7,21 @@ const KEY = "ovis-pc-check-opened";
 const CURSOR = "ovis-pc-check-cursor";
 const storage = () => globalThis.window?.localStorage ?? globalThis.localStorage;
 
-/** Only pacing metadata, never evidence that a PC answered. */
+function storedRows(text: string | null): unknown[] {
+  try {
+    const rows: unknown = JSON.parse(text ?? "[]");
+    return Array.isArray(rows) ? rows : [];
+  } catch { return []; }
+}
+
+/** Only pacing metadata, never evidence that a PC answered. Storage that cannot be read throws (no automatic check);
+ * a value that does not parse, a malformed row, or a row dated after now (the clock was set back) counts as no start,
+ * and the next charge rewrites the value without it. */
 export function recentStarts(): [string, number][] {
-  const starts: [string, number][] = [];
-  const rows: unknown = JSON.parse(storage().getItem(KEY) ?? "[]");
-  if (!Array.isArray(rows)) throw new Error("Invalid PC check budget");
-  for (const row of rows) {
-    if (!Array.isArray(row) || typeof row[0] !== "string" || typeof row[1] !== "number" || !Number.isFinite(row[1])) throw new Error("Invalid PC check start");
-    if (row[1] > Date.now() - PC_RECHECK_MS) starts.push([row[0], row[1]]);
-  }
-  return starts;
+  const now = Date.now();
+  return storedRows(storage().getItem(KEY)).flatMap((row): [string, number][] =>
+    Array.isArray(row) && typeof row[0] === "string" && typeof row[1] === "number" && row[1] > now - PC_RECHECK_MS && row[1] <= now
+      ? [[row[0], row[1]]] : []);
 }
 
 export function sweepCursor(): number {
@@ -40,7 +45,10 @@ interface Start {
 
 /** The slot lives exactly as long as this PC's check. A separate short lock serializes the read/charge/start across
  * both slots and all tabs. Neither a hidden drawer nor a pending directory read owns a slot. Navigation releases it.
- * Without shared storage or locks, skip the automatic check; the person's explicit Check again is unaffected. */
+ * Without shared storage or locks, skip the automatic check; the person's explicit Check again is unaffected.
+ * The budget paces sweeps only: a Check again, a launch's check and a lost session's check open outside it, as before.
+ * It assumes a write under the lock is what the next holder reads; Chromium spreads localStorage between renderer
+ * processes within milliseconds, so two processes racing in that window could each charge once more. */
 export async function budgetedProbe(start: Start): Promise<PcFinding | undefined> {
   const locks = globalThis.navigator?.locks;
   if (!locks) return undefined;
@@ -60,11 +68,16 @@ export async function budgetedProbe(start: Start): Promise<PcFinding | undefined
         const starts = recentStarts();
         if (starts.length >= CHECK_PCS || (!start.replacement && starts.some(([id]) => id === start.id))) return;
         const opened = Promise.withResolvers<void>();
+        const unrecorded = Promise.withResolvers<void>();
         let charged = false;
+        let recorded = true;
         const dial = <T>(open: () => T): T => {
           start.signal.throwIfAborted();
           if (charged) return open(); // a regional fallback is still the same PC check
-          storage().setItem(KEY, JSON.stringify([...starts, [start.id, Date.now()]]));
+          // A start this browser cannot record is a start the other tabs cannot see: open nothing, now or by a fallback.
+          if (!recorded) throw new Error("PC check start not recorded");
+          try { storage().setItem(KEY, JSON.stringify([...starts, [start.id, Date.now()]])); }
+          catch (error) { recorded = false; unrecorded.resolve(); throw error; }
           let socket: T;
           try { socket = open(); }
           catch (error) { storage().setItem(KEY, JSON.stringify(starts)); throw error; }
@@ -75,8 +88,9 @@ export async function budgetedProbe(start: Start): Promise<PcFinding | undefined
         };
         const answer = start.relay(dial);
         // Keep accounting exclusive until the first socket, not until its handshake completes. No socket, no debit.
-        await Promise.race([opened.promise, answer, left.promise]);
-        return { answer };
+        await Promise.race([opened.promise, answer, left.promise, unrecorded.promise]);
+        // the answer of a check that could not be recorded is the storage's failure, not the PC's: skip it
+        return recorded ? { answer } : undefined;
       });
       return running && await Promise.race([running.answer, left.promise]);
     } finally { start.signal.removeEventListener("abort", cancel); }

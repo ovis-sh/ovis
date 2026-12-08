@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, jest } from "bun:test";
+import { afterEach, beforeEach, expect, it, jest, setSystemTime } from "bun:test";
 import { createPcSweep as startPcSweep } from "./pcSweep.ts";
 import type { RelayDevice, RelayDeviceStore } from "./device.ts";
 import type { PcFinding as Found, ProbeTarget } from "./pcStatus.ts";
@@ -249,6 +249,33 @@ it("shares a rolling eight starts between simultaneous tabs, releasing only the 
   await next.check();
   expect(checked).toHaveLength(10);
   expect(new Set(checked).size).toBe(10);
+});
+
+it("checks with a stored budget that does not parse, rather than never again", async () => {
+  const { devices, store } = await savedPcs(2);
+  localStorage.setItem("ovis-pc-check-opened", "{not json");
+  const checked: string[] = [];
+  const sweep = createPcSweep(store, { active: () => true, redraw() {} }, { probe: async pc => { checked.push(pc.server_id); return { kind: "offline", reason: "pc" }; } });
+  await sweep.check();
+  expect(checked.sort()).toEqual(devices.map(pc => pc.server_id).sort());
+});
+
+it("checks at once after the clock is set back, not once it catches up with the starts it recorded", async () => {
+  const { devices, store } = await savedPcs(16);
+  const checked: string[] = [];
+  const open = (from: number) => createPcSweep({ ...store, list: async () => devices.slice(from, from + 8) }, { active: () => true, redraw() {} }, {
+    probe: async pc => { checked.push(pc.server_id); return { kind: "offline", reason: "pc" }; },
+  });
+  setSystemTime(new Date("2026-12-08T12:00:00Z"));
+  try {
+    const before = open(0);
+    await before.check();
+    before.stop();
+    expect(checked).toHaveLength(8);
+    setSystemTime(new Date("2026-12-08T11:00:00Z"));
+    await open(8).check();
+    expect(checked).toHaveLength(16);
+  } finally { setSystemTime(); }
 });
 
 it("limits each rotating sweep to eight PCs and two simultaneous checks, including repeated requests", async () => {
