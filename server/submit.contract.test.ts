@@ -1795,25 +1795,48 @@ describe("WebSocket submit", () => {
   }, 30_000);
 
   it("types nothing of a message that waited past its deadline behind another", async () => {
-    // the second message waits a second behind the first one's gap, twice its deadline; the first
-    // has the whole 500ms to start, which a busy runner did not always give it out of 50 (#450)
-    const hurried = createServer({ port: 0, stateDir: join(root, "push-hurried"), submitDeadlineMs: 500, submitDelayMs: 1000 });
+    // The deadline is read from Date.now, held still here: on a busy runner the first message once
+    // took longer than the whole deadline to start (500 ms, raised from 50 in #452) and expired
+    // itself. The clock moves past the deadline only once the first message is typing, while the
+    // second still waits behind its Enter gap.
+    let now = 1_800_000_000_000;
+    const clock = spyOn(Date, "now").mockImplementation(() => now);
+    const hurried = createServer({ port: 0, stateDir: join(root, "push-hurried"), submitDeadlineMs: 500, submitDelayMs: 3000 });
     const ws = new WebSocket(`ws://localhost:${hurried.port}/ws`);
     const seen: any[] = [];
-    ws.addEventListener("message", (event) => seen.push(JSON.parse(String((event as MessageEvent).data))));
+    const waiting: (() => void)[] = [];
+    ws.addEventListener("message", (event) => {
+      seen.push(JSON.parse(String((event as MessageEvent).data)));
+      for (const look of waiting.splice(0)) look();
+    });
+    const message = (what: string, match: (message: any) => boolean): Promise<any> => new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`no ${what} within 10s: ${JSON.stringify(seen)}`)), 10_000);
+      const look = (): void => {
+        const found = seen.find(match);
+        if (found) { clearTimeout(timer); resolve(found); } else waiting.push(look);
+      };
+      look();
+    });
     try {
       await new Promise<void>((resolve) => ws.addEventListener("open", () => resolve()));
-      for (let i = 0; i < 100 && !seen.some((message) => message.type === "snapshot"); i++) await Bun.sleep(50);
+      await message("snapshot", (frame) => frame.type === "snapshot");
       const from = chunks(shell).length;
+      const typing = new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => { watcher.close(); reject(new Error(`the first message was not typed within 10s: ${JSON.stringify(typed(shell, from))}`)); }, 10_000);
+        const watcher = watch(dirname(shell.log), () => {
+          if (typed(shell, from).includes("first")) { clearTimeout(timer); watcher.close(); resolve(); }
+        });
+      });
       ws.send(JSON.stringify({ type: "submit", id: 1, pane_id: shell.pane, text: "first", payload: "first" }));
       ws.send(JSON.stringify({ type: "submit", id: 2, pane_id: shell.pane, text: "late", payload: "late" }));
-      let late: any;
-      for (let i = 0; i < 100 && !(late = seen.find((message) => message.type === "submit-result" && message.id === 2)); i++) await Bun.sleep(50);
-      expect(seen.find((message) => message.type === "submit-result" && message.id === 1)).toMatchObject({ ok: true });
-      expect(late).toMatchObject({ ok: false, code: "submit_timeout" });
-      await Bun.sleep(SUBMIT_DELAY_MS * 3);
+      await typing;
+      now += 500 + 1;
+      expect(await message("result 1", (frame) => frame.type === "submit-result" && frame.id === 1)).toMatchObject({ ok: true });
+      expect(await message("result 2", (frame) => frame.type === "submit-result" && frame.id === 2)).toMatchObject({ ok: false, code: "submit_timeout" });
+      // the second was refused at its turn, after the first's Enter, before anything of it was typed
       expect(typed(shell, from)).toBe("first\r");
     } finally {
+      clock.mockRestore();
       ws.close();
       hurried.stop();
     }
