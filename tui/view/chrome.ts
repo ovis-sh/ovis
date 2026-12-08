@@ -190,6 +190,7 @@ function drawButton(canvas: Canvas, rect: Rect, label: string, style: number): v
 /** Each state's glyph and word (the glyph its own, so a state never shows by colour alone) and its colour. */
 const STATE_LOOK: Readonly<Record<KnownStatus, { glyph: string; word: string; role: TuiColorRole }>> = {
   blocked: { glyph: STRINGS.glyphBlocked, word: STRINGS.stateBlocked, role: "statusBlocked" },
+  failed: { glyph: STRINGS.glyphBlocked, word: STRINGS.stateFailed, role: "statusBlocked" },
   done: { glyph: STRINGS.glyphDone, word: STRINGS.stateDone, role: "statusDone" },
   working: { glyph: STRINGS.glyphWorking, word: STRINGS.stateWorking, role: "statusWorking" },
   waiting: { glyph: STRINGS.glyphWorking, word: STRINGS.stateWorking, role: "statusWorking" },
@@ -314,6 +315,7 @@ function sidebarColors(depth: ColorDepth): SidebarColors {
 
 const DOT_LOOK: Readonly<Record<KnownStatus, { glyph: string; role: keyof SidebarColors }>> = {
   blocked: { glyph: STRINGS.dotFull, role: "blocked" },
+  failed: { glyph: STRINGS.glyphBlocked, role: "blocked" },
   done: { glyph: STRINGS.dotFull, role: "done" },
   working: { glyph: STRINGS.dotFull, role: "working" },
   waiting: { glyph: STRINGS.dotFull, role: "working" },
