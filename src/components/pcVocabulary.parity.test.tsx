@@ -421,27 +421,6 @@ it("the PC switch retries the held failure instead of selecting the stale connec
   expect(checked).toEqual([id]);
 });
 
-it("a window PC kept across a window reload whose herdr is away reads Could not reach this machine with Check again in the tree, Settings and the PC switch", async () => {
-  // the window's server lost it at its session read and keeps trying (server/machines.ts refresh): after a window reload the
-  // window resumes it without an open of its own, so no open deadline words it; the server's own word must
-  const lab: Machine = { ...machine, id: `account-${id}-${crypto.randomUUID()}`, name: "Lab", relay: { server_id: id, relay: "wss://relay.example" },
-    state: "reconnecting", error: "Remote herdr unavailable (502)" };
-  page.window.happyDOM.setViewport({ width: 390, height: 844 });
-  const checked: string[] = [];
-  const pcs = (node: ReactNode) => <PagePcs shown desktop={{ pcs: [desk], failures: new Map(), status: new Map([[id, answered]]), accountOff: new Set(), signInAgain: null, recheck: key => checked.push(key) }}>{node}</PagePcs>;
-  await view(pcs(<HeaderPcSwitch name="Here" className="test" machines={[{ ...machine, id: "here", name: "Here" }, lab]} selectedMachineId="here" onPick={noop} />));
-  await act(async () => page.one<HTMLButtonElement>(".pc-switch").click());
-  expect(document.querySelector(`[data-item="pc:${lab.id}"] .row-sheet-hint`)?.textContent).toBe("Could not reach this machine");
-  expect(document.querySelector('button[aria-label="Check again"]')).not.toBeNull();
-  await act(async () => page.one<HTMLButtonElement>(".pc-switch").click());
-  await view(pcs(<>{tree([lab])}<ul><MyPcRow machine={lab} outside={false} items={[]} /></ul></>));
-  expect(page.one('[aria-label="PC Lab"] .machine-state').textContent?.split(" · ")[0]).toBe("Could not reach this machine");
-  expect(page.one(".devices-row .settings-description").textContent).toBe("Could not reach this machine");
-  expect(page.container.querySelector(".devices-row .shell-pc-check")).not.toBeNull();
-  await act(async () => page.one<HTMLButtonElement>('[aria-label="PC Lab"] .machine-recheck').click());
-  expect(checked).toEqual([id]);
-});
-
 it("keeps a disconnected SSH session visible and folds only the PC the relay found off", async () => {
   const build: Machine = { ...machine, kind: "ssh", name: "Build", state: "disconnected" };
   const office: Machine = { ...machine, id: "office", name: "Office", state: "reconnecting", error: "The PC did not answer through the relay" };

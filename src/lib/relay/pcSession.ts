@@ -7,8 +7,16 @@ type SessionMachine = Pick<Machine, "state"> & Partial<Pick<Machine, "kind" | "e
 // the server's words for a relay PC's failed connection (shared/relay-channel.ts, server/relay-pc.ts)
 const RELAY_UNREACHABLE = /^(The relay (could not be reached|connection failed|closed the connection|did not answer)|Relay carrier lost during admission)/;
 const RELAY_PC_SILENT = /^The PC did not answer through the relay/;
-// the PC answered and its herdr did not (server/machines.ts refresh): what the window's open deadline says as pc-unresponsive
+// the PC answered and its herdr did not (server/machines.ts refresh): a session read the server keeps trying
 const RELAY_HERDR_AWAY = /^Remote herdr unavailable/;
+
+/**
+ * The server is trying a relay PC again after it answered with its herdr away (hung, its socket gone). One such read says
+ * nothing yet (a herdr restarting): only a wait as long as a new open's no-roster deadline makes it the PC's failure.
+ */
+export function herdrAwayOnServer(machine: Partial<Pick<Machine, "state" | "error">> | undefined): boolean {
+  return machine?.state === "reconnecting" && typeof machine.error === "string" && RELAY_HERDR_AWAY.test(machine.error);
+}
 
 export type MachineAway = "off" | "unreachable" | "refused" | "unresponsive";
 
@@ -16,9 +24,7 @@ export type MachineAway = "off" | "unreachable" | "refused" | "unresponsive";
  * Whether a PC this server added keeps failing to connect for a reason a later try may clear (it retries on its
  * own: `reconnecting` with the last failure), and which: the relay had nobody for it (`off`, as #4230's PCs list
  * says it), the relay or ssh could not reach it (`unreachable`: ssh's refusal or silence does not prove it off),
- * the relay turned this server away (`refused`), or it answered and did not finish connecting (`unresponsive`: its
- * herdr away or hung too, so a window PC resumed after a window reload, which no open deadline words, says what a new
- * open's deadline says).
+ * the relay turned this server away (`refused`), or it answered and did not finish connecting (`unresponsive`).
  * Null for a failure that does not say which (a lost connection, until the next try's), anything a later try cannot
  * clear (a refusal for good, a sign-in, a setup, an update), and a PC herdr or herdr-core manages.
  */
@@ -26,7 +32,7 @@ export function machineAway(machine: SessionMachine): MachineAway | null {
   if (!machine.enabled || machine.state !== "reconnecting" || machine.error == null || machine.action_required || machine.updating || machine.herdr_profile_id) return null;
   if (machine.kind === "relay") {
     if (machine.error.startsWith("The relay turned this device away")) return "refused";
-    if (machine.error.startsWith("The PC did not finish the connection") || RELAY_HERDR_AWAY.test(machine.error)) return "unresponsive";
+    if (machine.error.startsWith("The PC did not finish the connection")) return "unresponsive";
     if (RELAY_UNREACHABLE.test(machine.error)) return "unreachable";
     return RELAY_PC_SILENT.test(machine.error) ? "off" : null;
   }
