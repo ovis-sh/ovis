@@ -1076,7 +1076,10 @@ Component-level implementation details live in `src/components/` and Git history
   Only rows whose word is **Off** go under **n PCs off**. A failed PC stays visible with its reason and Check again.
   A PC away for a reason other than being off (unreachable, refused, or unresponsive) has a failed dot,
   not the muted off dot; the quiet relay row keeps the actionable reason in its tooltip and accessible status.
-  On a server-managed relay PC that is unreachable, refused or unresponsive, **Check again** asks the server to retry its connection.
+  On a server-managed relay PC that is off, unreachable, refused or unresponsive, **Check again** asks the server to retry its connection.
+  A session that is only trying again never hides a check that found no PC: such a tree reads **Off** with its reason and
+  **Check again** on every page that checks it, and the hosted page checks a PC at once when its tree's live session drops.
+  A press keeps the row's failure until the new open answers, so it never flashes **On** from the check alone.
   A disconnected session says **Disconnected**, not Off: losing a session does not establish that the PC is off. My PCs distinguishes
   same-named PCs by their short relay IDs only when the IDs are known and different.
 - Each visible PC after the first, and the folded **n PCs off** row, opens with a `--border` hairline that takes

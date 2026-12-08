@@ -52,7 +52,7 @@ import { MachineOffLine, retryDeadline, useRecheck } from "./MachineOffLine.tsx"
 import { ProgressLine } from "./ProgressBar.tsx";
 import { machineOnline, machineSessionEnded, pcSession } from "../lib/relay/pcSession.ts";
 import { pcRow } from "../lib/relay/pcRow.ts";
-import { carrierLostWords, pcWordText, machineStateText } from "./relayPcState.tsx";
+import { carrierLostWords, machineStateText, outOfReachReason, pcWordText } from "./relayPcState.tsx";
 import { useUnreached } from "../lib/headerConnection.ts";
 
 export const DRAWER_QUERY = "(max-width: 768px)";
@@ -526,7 +526,8 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
   const resting = session.resting;
   const noticed = Boolean(machine.action_required || machine.updating);
   const pageRow = usePagePcRow();
-  const canAskServer = !props.watching && !otherPc && (machine.kind !== "relay" || (session.away !== null && session.away !== "off"));
+  // a PC this page's server keeps trying on its own (`away`) is asked to try now; a relay PC the relay found off too
+  const canAskServer = !props.watching && !otherPc && session.away !== null;
   const row = pageRow(machine.relay?.server_id ?? machine.server_id, { session, ...(props.watching || canAskServer ? { canRecheck: canAskServer } : {}) });
   const words = pcWordText(row.word, t);
   const stateWord = useAnnouncedText(noticed ? null : words);
@@ -573,11 +574,14 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
     }
     finally { inFlight.current = false; setBusy(false); }
   };
-  const recheck = useRecheck(machine.id, async () => { if (row.retryOpen) row.retryOpen(); else await askMachineRetry(machine.id); }, away !== null || row.retryOpen !== undefined);
-  // A relay tree normally uses its dot alone. A failed open stays visible with its reason and retry.
+  const recheck = useRecheck(machine.id, async () => { row.retryOpen?.(); if (canAskServer) await askMachineRetry(machine.id); }, away !== null || row.retryOpen !== undefined);
+  // A relay tree normally uses its dot alone. One that is off or could not be reached says so with its reason and Check again.
   const quiet = machine.kind === "relay" && !noticed;
-  const showRecheckLine = (away !== null && (!quiet || row.word === "failed")) || row.retryOpen !== undefined;
-  const quietWords = awayReason ? `${words} · ${awayReason}` : words;
+  const unreached = row.word === "off" || row.word === "failed";
+  // why, when the session does not say: what this page's check found (an off PC), or the PC's own word on its herdr
+  const reason = awayReason ?? (row.word === "off" ? outOfReachReason(row, null, t) : row.word === "failed" && machine.error !== null ? machineErrorText(machine.error, t) : null);
+  const showRecheckLine = (quiet ? unreached : away !== null) || row.retryOpen !== undefined;
+  const quietWords = reason ? `${words} · ${reason}` : words;
   const closeMenu = useCallback(() => setMenu(null), []);
   const endRename = (save: boolean) => {
     setRenaming(false);
@@ -673,7 +677,7 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
       onNew={renameField === undefined ? newHere : undefined} />}
     {noticed && <MachineActionNotice machine={machine} onSetup={props.onSetup} />}
     {lostWords !== null ? <p className="machine-state visually-hidden" role="status">{lostWords.word}</p>
-    : showRecheckLine ? <MachineOffLine word={words} reason={awayReason} title={awayReason ?? words} retryAt={retryDeadline(machine, Date.now())} checking={recheck.checking} failure={recheck.failure} onCheck={row.actions.recheck ? recheck.check : undefined} returnFocus={() => titleButton.current} />
+    : showRecheckLine ? <MachineOffLine word={words} reason={reason} title={reason ?? words} retryAt={retryDeadline(machine, Date.now())} checking={recheck.checking} failure={recheck.failure} onCheck={row.actions.recheck ? recheck.check : undefined} returnFocus={() => titleButton.current} />
     : quiet ? <p className="machine-state visually-hidden" role="status">{quietWords}</p>
     : <p className={`machine-state is-${row.word === "failed" ? "error" : row.word}${online || stateWord === null ? " visually-hidden" : ""}`} role={session.errorState ? "alert" : "status"} title={noticed || machine.error === null ? undefined : machineErrorText(machine.error, t)}>
       <span className="machine-state-word">{stateWord}</span>
