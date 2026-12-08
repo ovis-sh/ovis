@@ -64,7 +64,8 @@ on those mutations covers every possible read point without interleaving an invi
 through every delivery and timer. The 80-action circuit breaker throws, never counts a cut-off
 subtree as verified. A reported witness is deterministic, not necessarily shortest.
 
-This is not a proof about arbitrary clocks, both spellings of rest in the same execution,
+This is not a proof about the lifecycle subscription starting after a snapshot was read (the explorer starts it
+first; `server/collector.test.ts` covers that re-read), arbitrary clocks, both spellings of rest in the same execution,
 arbitrary sleep lengths, split registration/ACK, unbounded delays/faults, a failed snapshot,
 focus, move, exit, tracking, restarting herdr, connection loss on the lifecycle channel, or
 the downstream push policy. No assumption that a pending event arrives before replay settle.

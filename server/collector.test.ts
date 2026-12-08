@@ -1121,7 +1121,7 @@ describe("startStatusCollector recovery", () => {
     collector.stop();
   });
 
-  it("reconciles when the lifecycle subscription comes back, not on its first start", async () => {
+  it("tells a structure change when the lifecycle subscription comes back, not on its first start", async () => {
     const herdr = fakeHerdr([paneOf("w1:p1", "idle")]);
     const { log, handlers } = recorder();
     const collector = startStatusCollector(handlers, herdr.deps);

@@ -286,7 +286,7 @@ export function startStatusCollector(handlers: StatusCollectorHandlers, override
   let gap = false;
   let replayFor: number | null = null;
   let statusStarted = false;
-  /** the lifecycle subscription has started once; and whether a snapshot was read before it did */
+  /** whether the lifecycle subscription's first start came yet, and a snapshot was read before it came */
   let structureLive = false;
   let readBeforeStructure = false;
   /**
