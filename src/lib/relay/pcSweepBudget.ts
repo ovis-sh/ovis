@@ -71,7 +71,8 @@ export async function inCheckSlot(pressed: boolean, signal: AbortSignal, run: (s
 interface Start {
   readonly id: string;
   readonly rotate: boolean;
-  readonly replacement: boolean;
+  /** A launch or a changed route needs a fresh result even if this PC was checked recently. Still charge it. */
+  readonly allowRecent: boolean;
   readonly live: () => boolean;
   readonly signal: AbortSignal;
   readonly direct?: () => Promise<PcFinding | undefined>;
@@ -81,7 +82,7 @@ interface Start {
 /** The slot lives exactly as long as this PC's check. A separate short lock serializes the read/charge/start across
  * both slots and all tabs. Neither a hidden drawer nor a pending directory read owns a slot. Navigation releases it.
  * Without shared storage or locks, skip the automatic check; the person's explicit Check again is unaffected.
- * The budget paces sweeps only: a Check again, a launch's check and a lost session's check open outside it, as before.
+ * Sweeps and automatic saved-PC launches share the budget. An explicit Check again can still run.
  * It assumes a write under the lock is what the next holder reads; Chromium spreads localStorage between renderer
  * processes within milliseconds, so two processes racing in that window could each charge once more. */
 export async function budgetedProbe(start: Start): Promise<PcFinding | { readonly retry: Promise<void> } | undefined> {
@@ -100,7 +101,7 @@ export async function budgetedProbe(start: Start): Promise<PcFinding | { readonl
     const charge = async () => {
       if (start.signal.aborted || !start.live()) return;
       const starts = recentStarts();
-      if (starts.length >= CHECK_PCS || (!start.replacement && starts.some(([id]) => id === start.id))) return;
+      if (starts.length >= CHECK_PCS || (!start.allowRecent && starts.some(([id]) => id === start.id))) return;
       const opened = Promise.withResolvers<void>();
       const unrecorded = Promise.withResolvers<void>();
       let charged = false;
