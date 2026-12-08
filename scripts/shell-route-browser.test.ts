@@ -58,7 +58,7 @@ test("Back and Forward between the list and the PC goToShell opened draw the pag
         import {goToShell, reloadOnForeignTraversal} from '/route.js';
         const drawn = /^\\/s\\/([0-9a-f]{32})\\//.exec(location.pathname)?.[1] ?? null;
         reloadOnForeignTraversal(() => drawn);
-        window.addEventListener('popstate', () => history.pushState(history.state, ''));
+        window.addEventListener('popstate', () => history.replaceState(history.state, '', location.pathname + location.search + location.hash));
         document.body.dataset.path = location.pathname;
         document.querySelector('button').onclick = () => goToShell('/s/${pc}/', false);
       </script>` });

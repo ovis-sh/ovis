@@ -1777,14 +1777,14 @@ describe("the hosted shell's front page", () => {
       // the PC's page, opened by a launch: Back to the list it left is not drawn here
       traverse(`https://app.ovis.sh/s/${id}/`);
       await mountRelayShell(mountFor({ entryUrl: window.location.href, store, checkPc: answering() }));
-      // the PC's app hears its own traversals (a sheet, a web panel), never one this page leaves for another
+      // every popstate listener of the PC's app still hears each traversal, the one this page leaves on included
       const heard: string[] = [];
       window.addEventListener("popstate", () => { heard.push(window.location.pathname + window.location.hash); });
       traverse(`https://app.ovis.sh/s/${id}/#ws=1`);
       expect(reloads).toEqual([]);
       traverse("https://app.ovis.sh/#my-pcs");
       expect(reloads).toEqual(["/"]);
-      expect(heard).toEqual([`/s/${id}/#ws=1`]);
+      expect(heard).toEqual([`/s/${id}/#ws=1`, "/#my-pcs"]);
       // the list that page loads: Forward to the PC is not drawn here either, its own fragments are
       await mountRelayShell(mountFor({ entryUrl: window.location.href, store, checkPc: answering() }));
       traverse("https://app.ovis.sh/#add");
