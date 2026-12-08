@@ -272,6 +272,33 @@ try {
           assert.equal(row.overflowing, false, `${what}: the page does not scroll sideways`);
         });
       }
+      // the plan chip's step gives way to the model's name: beside the step the name may be shortened, never stepped out,
+      // and the chip keeps its plan's icon and count; where both fit (a desktop) both stand whole
+      for (const width of [320, 360, 390, 1440]) for (const model of ["claude-opus-5-5", LONG_MODEL]) {
+        await withCard(browser, width, { agent: "omo", model, status: "working", step: true }, async (page) => {
+          const what = `${model} at ${width}px beside the plan chip's step`;
+          await page.locator(".bg-tasks-current").waitFor({ state: "attached" });
+          // the fit answers a frame after the step is drawn: wait for the name to stand in the row, never a fixed time
+          await page.waitForFunction(() => {
+            const name = document.querySelector(".composer-model")?.getBoundingClientRect(), status = document.querySelector(".composer-status")!.getBoundingClientRect();
+            return name !== undefined && name.width > 1.5 && name.left >= status.left - 0.5 && name.right <= status.right + 0.5;
+          }, undefined, { timeout: 5_000 }).catch(async () => assert.fail(`${what}: the model's name is not drawn in the row: ${JSON.stringify(await measure(page))}`));
+          const row = await drawn(page, (await measure(page)).draw as Draw, what);
+          assert.notEqual(row.draw, "out", `${what}: the name is not stepped out`);
+          const chip = await page.evaluate(() => ({
+            out: document.querySelector(".composer-surface")!.hasAttribute("data-step-out"),
+            step: document.querySelector(".bg-tasks-current")!.getBoundingClientRect().width,
+            count: document.querySelector(".bg-tasks-plan")!.getBoundingClientRect().width,
+          }));
+          assert.ok(chip.count > 1.5, `${what}: the chip keeps its count: ${JSON.stringify(chip)}`);
+          if (width > 640) {
+            assert.ok(!chip.out && chip.step > 1.5, `${what}: with room for both the step stays: ${JSON.stringify(chip)}`);
+            assert.equal(row.model?.clipped, false, `${what}: and the name stands whole`);
+          } else if (row.model?.clipped) assert.ok(chip.out, `${what}: the name is shortened only once the step stepped out: ${JSON.stringify(chip)}`);
+        });
+      }
+      console.log("PASS the plan chip's step steps out for the model's name, which is never stepped out beside it");
+
       // Typography is applied by SettingsProvider after the render. At this fixed card width,
       // the larger interface font must step effort out without needing a viewport resize.
       await withCard(browser, 1075, { agent: "codex", model: LONG_MODEL }, async (page) => {
