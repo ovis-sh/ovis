@@ -591,6 +591,9 @@ export async function relayMediaQa(tree: RelayServerTree): Promise<void> {
           } } });
         });
         const page = await pair(ctx, first);
+        // the viewer's chunk can come after its "Opening…" fallback is drawn; React then shows the viewer 300 ms
+        // later (its Suspense fallback throttle), on a timer a paused clock never runs: this page needs no frozen time
+        await page.clock.resume();
         await navigate(page, `${origin}/s/${first.id}/?${new URLSearchParams({ pane: first.pane, file: join(first.dir, "page.html") })}`);
         const copy = page.getByRole("button", { name: "Copy link", exact: true });
         await copy.waitFor();
