@@ -9,7 +9,7 @@
  * HERDR_TEST_MODE=unit points HERDR_SOCKET at a socket that does not exist, so a test that
  * reaches for herdr in a unit run fails instead of working in the user's herdr.
  */
-import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { HerdrError, herdrRpc, ping, sessionSnapshot, workspaceCreate } from "../server/herdr/client.ts";
@@ -79,13 +79,15 @@ const alive = (pid: number): boolean => {
 /**
  * One process at a time checks, stops and starts the test herdr: test scripts that start at once (ci-browser's
  * workers) each found none, or one found the session's folders not made yet and stopped the server another had
- * just started, whose first read then met "server is shutting down" (#5454). A lock left by a process that ended
- * is taken over.
+ * just started, whose first read then met "server is shutting down" (#5454). A lock left by a process that ended, or
+ * older than a start and a stop can take (its pid may be another process's after a reboot), or still empty a moment
+ * after it was made, is taken over: only the file that was read is removed, not one another waiter made since.
  */
 async function startingAlone<T>(socket: string, run: () => Promise<T>): Promise<T> {
   mkdirSync(dirname(socket), { recursive: true });
   const lock = join(dirname(socket), "starting.lock");
-  for (const deadline = Date.now() + 30_000; ;) {
+  // the holder may stop a server (15 s) and start one (15 s)
+  for (const deadline = Date.now() + 45_000; ;) {
     try {
       const fd = openSync(lock, "wx");
       try { writeSync(fd, String(process.pid)); } finally { closeSync(fd); }
@@ -93,9 +95,19 @@ async function startingAlone<T>(socket: string, run: () => Promise<T>): Promise<
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
     }
-    const holder = Number.parseInt((() => { try { return readFileSync(lock, "utf8"); } catch { return ""; } })(), 10);
-    if (Number.isInteger(holder) && holder > 0 && !alive(holder)) { try { unlinkSync(lock); } catch {} continue; }
-    if (Date.now() > deadline) throw new Error(`The test herdr session "${TEST_SESSION}" is being started by process ${holder} for over 30 s (${lock})`);
+    let seen: ReturnType<typeof statSync>, holder: number;
+    try { seen = statSync(lock); holder = Number.parseInt(readFileSync(lock, "utf8"), 10); } catch (error) {
+      // gone between the two: the next round makes it
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+      throw error;
+    }
+    const age = Date.now() - seen.mtimeMs;
+    const named = Number.isInteger(holder) && holder > 0;
+    if ((named && !alive(holder)) || (!named && age > 2_000) || age > 45_000) {
+      try { const now = statSync(lock); if (now.ino === seen.ino && now.mtimeMs === seen.mtimeMs) unlinkSync(lock); } catch {}
+      continue;
+    }
+    if (Date.now() > deadline) throw new Error(`The test herdr session "${TEST_SESSION}" is being started by process ${holder} for over 45 s (${lock})`);
     await Bun.sleep(50);
   }
   try { return await run(); } finally { try { unlinkSync(lock); } catch {} }
