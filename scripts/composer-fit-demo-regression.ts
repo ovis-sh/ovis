@@ -272,12 +272,13 @@ try {
           assert.equal(row.overflowing, false, `${what}: the page does not scroll sideways`);
         });
       }
-      // the plan chip's step gives way to the model's name: beside the step the name may be shortened, never stepped out,
-      // and the chip keeps its plan's icon and count; where both fit (a desktop) both stand whole
-      for (const width of [320, 360, 390, 1440]) for (const model of ["claude-opus-5-5", LONG_MODEL]) {
-        await withCard(browser, width, { agent: "omo", model, status: "working", step: true }, async (page) => {
-          const what = `${model} at ${width}px beside the plan chip's step`;
-          await page.locator(".bg-tasks-current").waitFor({ state: "attached" });
+      // the plan chip gives way to the model's name: beside it the name may be shortened, never stepped out. The step steps
+      // out first; the chip's background part only where the name would still step out (at 320px here), and the chip
+      // keeps its plan's icon and count. Where both fit (a desktop) both stand whole
+      for (const width of [320, 360, 390, 1440]) for (const model of ["claude-opus-5-5", LONG_MODEL]) for (const step of [true, false]) {
+        await withCard(browser, width, { agent: "omo", model, status: "working", step }, async (page) => {
+          const what = `${model} at ${width}px beside the plan chip${step ? "'s step" : " without a step"}`;
+          await page.locator(step ? ".bg-tasks-current" : ".bg-tasks-plan").waitFor({ state: "attached" });
           // the fit answers a frame after the step is drawn: wait for the name to stand in the row, never a fixed time
           await page.waitForFunction(() => {
             const name = document.querySelector(".composer-model")?.getBoundingClientRect(), status = document.querySelector(".composer-status")!.getBoundingClientRect();
@@ -286,18 +287,21 @@ try {
           const row = await drawn(page, (await measure(page)).draw as Draw, what);
           assert.notEqual(row.draw, "out", `${what}: the name is not stepped out`);
           const chip = await page.evaluate(() => ({
-            out: document.querySelector(".composer-surface")!.hasAttribute("data-step-out"),
-            step: document.querySelector(".bg-tasks-current")!.getBoundingClientRect().width,
+            out: document.querySelector(".composer-surface")!.getAttribute("data-step-out"),
+            step: document.querySelector(".bg-tasks-current")?.getBoundingClientRect().width ?? 0,
             count: document.querySelector(".bg-tasks-plan")!.getBoundingClientRect().width,
+            tasks: document.querySelector(".bg-tasks-sep ~ .bg-tasks-count")?.getBoundingClientRect().width ?? 0,
           }));
           assert.ok(chip.count > 1.5, `${what}: the chip keeps its count: ${JSON.stringify(chip)}`);
+          assert.equal(chip.out === "tasks", width === 320, `${what}: the chip's background part steps out only where the name would: ${JSON.stringify(chip)}`);
+          assert.equal(chip.tasks > 1.5, chip.out !== "tasks", `${what}: the background count is drawn unless it stepped out: ${JSON.stringify(chip)}`);
           if (width > 640) {
-            assert.ok(!chip.out && chip.step > 1.5, `${what}: with room for both the step stays: ${JSON.stringify(chip)}`);
+            assert.ok(chip.out === null && (!step || chip.step > 1.5), `${what}: with room for both the step stays: ${JSON.stringify(chip)}`);
             assert.equal(row.model?.clipped, false, `${what}: and the name stands whole`);
-          } else if (row.model?.clipped) assert.ok(chip.out, `${what}: the name is shortened only once the step stepped out: ${JSON.stringify(chip)}`);
+          } else if (step && row.model?.clipped) assert.notEqual(chip.out, null, `${what}: the name is shortened only once the step stepped out: ${JSON.stringify(chip)}`);
         });
       }
-      console.log("PASS the plan chip's step steps out for the model's name, which is never stepped out beside it");
+      console.log("PASS the plan chip's step, then its background part, steps out for the model's name, which is never stepped out beside it");
 
       // Typography is applied by SettingsProvider after the render. At this fixed card width,
       // the larger interface font must step effort out without needing a viewport resize.
@@ -326,7 +330,8 @@ try {
       });
       console.log("PASS live interface typography changes refit status labels at a fixed card width");
 
-      await withCard(browser, 330, { agent: "claude", model: "claude-opus-5-5", status: "idle", pending: false, uiFontSize: 15 }, async (page) => {
+      // the mic, which never gives way, keeps the row short enough for the name to reach its floor
+      await withCard(browser, 330, { agent: "claude", model: "claude-opus-5-5", status: "idle", pending: false, uiFontSize: 15, mic: true }, async (page) => {
         const draws = new Set<string>();
         for (let width = 330; width >= 304; width -= 2) {
           await page.setViewportSize({ width, height: 844 });
@@ -449,9 +454,11 @@ try {
         await page.getByRole("textbox", { name: "Message", exact: true }).fill("");
         assert.equal((await measure(page)).stop, true);
       });
-      // the narrowest phone, where the model has stepped out of the row and the ring stands bare beside Send
-      await withCard(browser, 320, { model: LONG_MODEL }, async (page) => {
+      // the narrowest phone, where the model has stepped out of the row (beside the mic, which never gives way) and the
+      // ring stands bare beside Send
+      await withCard(browser, 320, { model: LONG_MODEL, mic: true }, async (page) => {
         await draft(page);
+        await drawn(page, "out", "320px with the mic");
         await ringTap(page, "320px");
       });
       console.log("PASS a tap opens a phone's context ring over its row and inside the card at 320, 350 and 390px, and a tap outside it only closes it");
