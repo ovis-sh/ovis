@@ -223,8 +223,9 @@ export function RelayShellCardContent({ props, other = null }: RelayShellCardCon
   const back = scoped ? <button type="button" className="btn btn-ghost" onClick={onBack}>{t("Back")}</button> : null;
   const progress = state.kind === "outdated" && state.update.phase === "installing" ? describeUpdate({ phase: "building", step: state.update.step }) : null;
   // a PC that is off or could not be reached is checked again, in the words every list of PCs uses for it
-  const unreached = state.kind === "failed" && reachFailure(state.failure);
-  const retry = <button type="button" className="btn btn-primary" onClick={onRetry}>{unreached ? t("Check again") : t("Try again")}</button>;
+  const retryLabel = state.kind === "failed" && state.failure === "pair-unanswered" ? t("Ask again")
+    : state.kind === "failed" && reachFailure(state.failure) ? t("Check again") : t("Try again");
+  const retry = <button type="button" className="btn btn-primary" onClick={onRetry}>{retryLabel}</button>;
   const failure = state.kind === "failed" ? relayFailureText(t, state.failure, pc, state.detail) : null;
   // a marked pairing that stopped for a sign-in signs in right here, and goes on after it without a new scan
   const pairSignIn = state.kind === "failed" && state.failure === "sign-in-first" && onSignIn ? state.account ?? null : undefined;
