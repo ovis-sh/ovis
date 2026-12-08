@@ -376,8 +376,20 @@ export function MyPcRows({ machines, accountPcs, accountReachable, onAccountChan
         </ul>
       )}
       {children}
-      {(others.length > 0 || fromAccount.length > 0) && <ul className="devices-list my-pcs">
+      {(others.length > 0 || links.pcs.length > 0 || fromAccount.length > 0) && <ul className="devices-list my-pcs">
         {others.map((machine) => <ManagedPcRow key={machine.id} machine={machine} machines={machines} tail={tails.get(`machine:${machine.id}`)} outside={outside(machine)} watching={watching} selected={selectedMachineId === machine.id} onSetup={onSetup} onRemove={() => setRemoving({ machine, name: tailedName(machine.name, tails.get(`machine:${machine.id}`)) })} />)}
+        {links.pcs.map((pc) => {
+          const key = `link:${pc.server_id}`;
+          const row = links.rowOf(pc.server_id);
+          return <li key={key} className={`devices-row${row.word === "on" ? "" : " is-away"}`} data-pc-state={row.word}>
+            <div className="devices-name">
+              <span className="settings-label">{pc.name ?? t("Unnamed PC")}<NameTail tail={tails.get(key)} /><span className="devices-kind">PC</span></span>
+              <span className="settings-description">{pcWordText(row.word, t)}</span>
+            </div>
+            <CheckOpenAgain retry={!watching && row.actions.recheck ? () => links.recheck(pc.server_id) : undefined} />
+            <AddBack run={row.word === "removed" ? links.addBack(pc.server_id) : undefined} />
+          </li>;
+        })}
         <AccountPcRows rows={fromAccount} onChanged={onAccountChanged} tails={tails} selected={selectedAccountId} />
       </ul>}
       {removing !== null && <ConfirmDialog title={t("Remove PC {name}?", { name: removing.name })} body={t(pairedPc(removing.machine) ? "Removes this PC here. To end its access too, revoke it under Settings → PCs & devices on that PC." : "Removes this registration. Remote sessions keep running.")} confirmLabel={t("Remove PC")}
