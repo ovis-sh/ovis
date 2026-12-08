@@ -497,11 +497,8 @@ describe("the start probe", () => {
     host.enter();
     host.duringNextWrite(() => { throw Object.assign(new Error("EBADF: write failed"), { code: "EBADF" }); });
     expect(() => host.probe()).toThrow("EBADF");
-    const second: { answered?: boolean } = {};
-    void host.probe().then((result) => { second.answered = result.answered; });
-    // one turn of the event loop: every reaction of a settled promise has run by then
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(second).toEqual({ answered: false });
+    // the headless host's timers run only when the test advances them: a second call that waited on one would never settle
+    expect((await host.probe()).answered).toBe(false);
     expect(host.timers()).toBe(0);
   });
 

@@ -10,7 +10,6 @@ const down = (first: LayoutNode, second: LayoutNode, ratio = 0.5): LayoutNode =>
 /** a | (b over c): the root divider between a and b, the inner one between b and c */
 const TREE = right(leaf("a"), down(leaf("b"), leaf("c")));
 const layoutOf = (root: LayoutNode): OvisLayout => ({ schema: 1, workspaces: [{ id: "w", tabs: [{ id: "t", root, zoomed: null }] }] });
-const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 describe("a divider named by its two sides", () => {
   it("is named by the first pane of each side and found again by that name", () => {
@@ -42,14 +41,34 @@ describe("a divider named by its two sides", () => {
   });
 });
 
+interface Held {
+  change: (layout: OvisLayout) => Edited;
+  answer: (reason: string | null) => void;
+  fail: (error: unknown) => void;
+  promise: Promise<{ changed: boolean; reason: string | null }>;
+}
+
 /** An edit held until the test answers it: the changes asked for, in order. */
 function heldEdits() {
-  const asked: { change: (layout: OvisLayout) => Edited; answer: (reason: string | null) => void; fail: (error: unknown) => void }[] = [];
-  const edit = (change: (layout: OvisLayout) => Edited) => new Promise<{ changed: boolean; reason: string | null }>((resolve, reject) => {
-    asked.push({ change, answer: (reason) => resolve({ changed: reason === null, reason }), fail: reject });
-  });
+  const asked: Held[] = [];
+  const edit = (change: (layout: OvisLayout) => Edited) => {
+    let answer!: Held["answer"];
+    let fail!: Held["fail"];
+    const promise = new Promise<{ changed: boolean; reason: string | null }>((resolve, reject) => {
+      answer = (reason) => resolve({ changed: reason === null, reason });
+      fail = reject;
+    });
+    asked.push({ change, answer, fail, promise });
+    return promise;
+  };
   return { asked, edit };
 }
+
+/**
+ * Settles once the writes handled `one`'s answer: DividerWrites put its reactions on the edit's own promise when it
+ * asked, and reactions run in the order they were added, so one added here runs after them.
+ */
+const handled = (one: Held): Promise<void> => one.promise.then(() => undefined, () => undefined);
 
 const NAME = { first: "a", second: "b", direction: "right" } as const;
 const ratioWritten = (change: (layout: OvisLayout) => Edited): number | null => {
@@ -66,11 +85,11 @@ describe("a divider drag's writes", () => {
     writes.move(1, "t", NAME, 0.6, false);
     expect(asked.map((one) => ratioWritten(one.change))).toEqual([0.3]);
     asked[0]!.answer(null);
-    await turn();
+    await handled(asked[0]!);
     expect(asked.map((one) => ratioWritten(one.change))).toEqual([0.3, 0.6]);
     writes.move(1, "t", NAME, 0.6, true);
     asked[1]!.answer(null);
-    await turn();
+    await handled(asked[1]!);
     expect(asked.length).toBe(2);
   });
 
@@ -95,7 +114,7 @@ describe("a divider drag's writes", () => {
       root = next.change(layoutOf(root)).layout!.workspaces[0]!.tabs[0]!.root;
       answered++;
       next.answer(null);
-      await turn();
+      await handled(next);
       expect(outstanding()).toBeLessThanOrEqual(1);
     }
     expect(root).toEqual(right(leaf("a"), down(leaf("b"), leaf("c"), 0.25), 0.6));
@@ -111,7 +130,7 @@ describe("a divider drag's writes", () => {
     expect(writes.shape("other", shown)).toBe(shown);
     writes.move(1, "t", NAME, 0.3, true);
     asked[0]!.answer(null);
-    await turn();
+    await handled(asked[0]!);
     // answered, but the core's document has not come back yet: the local ratio stays drawn
     expect(writes.shape("t", shown)?.root).toEqual(right(leaf("a"), leaf("b"), 0.3));
     const confirmed = { root: right(leaf("a"), leaf("b"), 0.3), zoomed: null };
@@ -128,7 +147,7 @@ describe("a divider drag's writes", () => {
     // drawn at the release, its write still held
     expect(writes.shape("t", shown)?.root).toEqual(right(leaf("a"), leaf("b"), 0.3));
     asked[0]!.answer(null);
-    await turn();
+    await handled(asked[0]!);
     // another writer's ratio landed after this one's: the first tree drawn after the answer already holds it
     const rival = { root: right(leaf("a"), leaf("b"), 0.75), zoomed: null };
     expect(writes.shape("t", rival)).toBe(rival);
@@ -142,7 +161,7 @@ describe("a divider drag's writes", () => {
     writes.move(1, "t", NAME, 0.3, false);
     writes.move(1, "t", NAME, 0.3, true);
     asked[0]!.answer(null);
-    await turn();
+    await handled(asked[0]!);
     core = right(leaf("a"), leaf("b"), 0.3);
     // another writer changed the tab before it is shown again: the first draw of it holds that writer's ratio
     const rival = { root: right(leaf("a"), leaf("b"), 0.75), zoomed: null };
@@ -158,7 +177,7 @@ describe("a divider drag's writes", () => {
     // the change itself answers stale on a document where a and b lie one over the other
     expect(asked[0]!.change(layoutOf(down(leaf("a"), leaf("b"))))).toEqual({ layout: null, reason: "stale" });
     asked[0]!.answer("stale");
-    await turn();
+    await handled(asked[0]!);
     expect(refusals).toEqual([{ code: "stale", reason: null }]);
     expect(writes.shape("t", shown)).toBe(shown);
     writes.move(1, "t", NAME, 0.4, false);
@@ -182,12 +201,12 @@ describe("a divider drag's writes", () => {
       writes.move(2, "t", NAME, moved, false);
       writes.move(2, "t", NAME, released, true);
       asked[0]!.fail(Object.assign(new Error("refused"), { code: "unsupported" }));
-      await turn();
+      await handled(asked[0]!);
       expect(asked.map((one) => ratioWritten(one.change))).toEqual([0.3, released]);
       expect(refusals).toEqual([]);
       expect(writes.shape("t", { root: right(leaf("a"), leaf("b")), zoomed: null })?.root).toEqual(right(leaf("a"), leaf("b"), released));
       asked[1]!.answer(null);
-      await turn();
+      await handled(asked[1]!);
       expect(asked.length).toBe(2);
     });
   }
@@ -198,7 +217,7 @@ describe("a divider drag's writes", () => {
     const writes = new DividerWrites({ edit, tree: () => undefined, refused: (refusal) => refusals.push(refusal) });
     writes.move(1, "t", NAME, 0.3, false);
     asked[0]!.fail(Object.assign(new Error("the Herdr app arranges this core"), { code: "unsupported" }));
-    await turn();
+    await handled(asked[0]!);
     expect(refusals).toEqual([{ code: "layout_refused", reason: "unsupported" }]);
     const shown = { root: right(leaf("a"), leaf("b")), zoomed: null };
     expect(writes.shape("t", shown)).toBe(shown);

@@ -283,6 +283,7 @@ async function build(server: Server, panes: readonly PaneSpec[], checkouts: read
     }
   }
   return {
+    paneId: (name: string): string | undefined => ids.get(name),
     report: (name: string, state: "working" | "blocked" | "idle" | "done") => report(name, state === "done" ? "idle" : state),
     async reset() {
       if (!first) return;
@@ -435,9 +436,15 @@ try {
       try {
         const scene = await build(server, WORLDS[world].panes, WORLDS[world].checkouts);
         if (world === "ended") {
+          const ended = scene.paneId("RIGHT");
+          if (!ended) throw new Error("the ended world has no RIGHT pane");
           await server.tell("RIGHT", "quit");
-          // fixed wait: herdr closes an ended program's pane by itself and tells the command line nothing the script can wait on
-          await sleep(1500);
+          // herdr closes an ended program's pane by itself: wait until its pane list no longer has it
+          const limit = performance.now() + 10_000;
+          while ((await server.call("pane", "list")).includes(`"${ended}"`)) {
+            if (performance.now() >= limit) throw new Error(`herdr kept the ended pane ${ended}`);
+            await sleep(25);
+          }
         }
         for (const { cols, rows, palette } of group) await session(world, server, scene, cols, rows, palette, only, out);
       } finally {
