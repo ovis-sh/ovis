@@ -142,7 +142,8 @@ it.each(["waiting", "unanswered"] as const)("T71: code pairing after the encrypt
       (await socket.promise).close(4000);
       await failureRender.promise;
       expect(markup()).toContain(">No answer from Desk</h1>");
-      expect(markup()).toContain(">Ask again</button>");
+      expect(markup()).not.toContain(">Off</h1>");
+      expect(markup()).toContain(">Try again</button>");
     }
   } finally {
     current().onCancel();
