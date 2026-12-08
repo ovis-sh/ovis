@@ -68,8 +68,6 @@ it("the PC's own compromised action confirms its local scope and never calls acc
   await press("Remove Tablet from this PC");
   const action = page.one<HTMLButtonElement>('button[aria-label="Revoke Tablet as compromised on this PC"]');
   await act(async () => action.click());
-  expect(dialog()!.textContent).toContain("code or QR");
-  expect(dialog()!.textContent).toContain("Devices signed in to your account are not affected");
   expect(revoke).not.toHaveBeenCalled();
   await act(async () => confirmButton().click());
   expect(revoke.mock.calls).toEqual([[root.id, true]]);

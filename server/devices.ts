@@ -1182,7 +1182,13 @@ export class DeviceStore {
     // Revoke is key-wide. A second row of an independently admitted key must not lose its access either.
     const independent = new Set(listed);
     const paired = this.devices.filter(row => {
-      const peer = row.origin?.how === "digits" && (row.member_approved_in !== undefined || row.origin.by !== null);
+      // Before the digits stamp, a vouched server looked like a member-approved watch
+      // computer (older rows had no kind). A code-paired computer later demoted to watch
+      // can look identical: keep it rather than tombstone a peer. This grants no rights.
+      const oldPeer = (row.origin?.how === "member" || row.origin?.how === "legacy" || !row.origin)
+        && row.role === "watch" && row.relay_public_key !== undefined && row.member_approved_in !== undefined
+        && row.added_by !== undefined && (row.kind === undefined || row.kind === "computer");
+      const peer = oldPeer || (row.origin?.how === "digits" && (row.member_approved_in !== undefined || row.origin.by !== null));
       if (row.added_by && !row.account && !row.before_move && !row.account_add && !peer &&
         row.origin?.from !== "pc" && row.origin?.from !== "recover" && row.origin?.how !== "promoted" && row.origin?.how !== "add") return true;
       if (row.relay_public_key) independent.add(row.relay_public_key);
@@ -1193,7 +1199,8 @@ export class DeviceStore {
     for (const row of paired) {
       if (row.relay_public_key && independent.has(row.relay_public_key)) continue;
       const by = row.added_by!;
-      // The mailbox may already have removed the code's issuer before the snapshot.
+      // The mailbox may already have removed the issuer. A code issued before the
+      // issuer joined the account kept only its row ID, so it cannot be matched here.
       if (!present.has(by) && row.origin?.by && missingKeys.has(row.origin.by)) {
         descendants.add(row.id);
         parents.add(row.id);

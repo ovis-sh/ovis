@@ -1,14 +1,49 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { accountDeviceId, newRecordId, signAccountRecord } from "../../shared/account-records.ts";
 import { FakeAccountService } from "../../shared/account-service-fake.ts";
 import { ACCOUNT_OPENS_ALL_FEATURE } from "../../shared/relay-mux.ts";
 import { bounded, relayAccountFixture, relayConnection, relayDevice, relayFixture } from "../relay/test-helpers.ts";
-import { handleDeviceRequest } from "../devices.ts";
+import { handleDeviceRequest, type StoredDevice } from "../devices.ts";
+import { legacyOrigin } from "./admission-order.ts";
 import { ACCOUNT, registerSnapshotPc } from "./listed-pc.test-helpers.ts";
 import { phone } from "./pairing.test-helpers.ts";
 
 const closes: (() => void)[] = [];
 afterEach(() => { for (const close of closes.splice(0)) close(); });
+
+for (const how of ["member", "legacy"] as const) {
+  test.each(["snapshot", "local"])(`a ${how}-origin vouched PC survives compromised removal: %s`, async path => {
+    const service = new FakeAccountService();
+    service.opensAll = true;
+    const options = { accountOpensAll: true, accountService: { url: "https://account.test", fetch: service.fetch } };
+    const { fixture, member } = await relayAccountFixture("drive", ACCOUNT, options);
+    await registerSnapshotPc(service, fixture);
+    service.registerDevice(ACCOUNT, member.publicKey, "Owner");
+    expect(await fixture.app.context.services.accountMailbox.readSnapshot()).toMatchObject({ committed: true });
+    const peer = await phone();
+    const old = fixture.app.context.services.devices.pairRelayApproved("Peer PC", peer.spki, { path: "vouched", addedBy: member.id });
+    if (!old) throw new Error("Peer PC did not pair");
+    await fixture.app.stop();
+    const file = join(fixture.stateDir, "devices.json");
+    const state = JSON.parse(readFileSync(file, "utf8")) as { devices: StoredDevice[] };
+    const row = state.devices.find(d => d.id === old.device.id)!;
+    if (how === "member") row.origin = { ...row.origin!, how, by: member.publicKey };
+    else { row.origin = legacyOrigin(row.created_at); delete row.kind; }
+    writeFileSync(file, JSON.stringify(state));
+    const pc = relayFixture(false, { ...options, stateDir: fixture.stateDir });
+    closes.push(() => pc.close());
+    const { devices } = pc.app.context.services;
+    expect(devices.has(row.id)).toBe(true);
+    if (path === "snapshot") devices.dropListedRemoved({ account: ACCOUNT, version: 2, snapshot: "a".repeat(32),
+      devices: [], removed: [{ key: member.publicKey, no: 1 }], compromised: [1] });
+    else expect(devices.revokeCompromised(member.id, [])).toBe(true);
+    expect(devices.has(member.id)).toBe(false);
+    expect(devices.isTombstoned(peer.spki)).toBe(false);
+    expect(devices.has(row.id)).toBe(true);
+  });
+}
 
 test.each([false, true])("one snapshot disconnects the phone on both PCs; cascade requested: %p", async compromised => {
   const service = new FakeAccountService();

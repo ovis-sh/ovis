@@ -28,6 +28,9 @@ they are ([Ovis Mux v1](relay.md#ovis-mux-v1)).
   that came in through its code or QR pairing, and their further pairings. Redeeming a code the
   device issued counts. A device listed by the account has independent access: it is not
   revoked or followed as a descendant. Screen pairings and vouched PCs keep their own access.
+  A code issued before its issuer joined the account records only its local device ID.
+  If a mailbox removal deletes that issuer before the marked snapshot arrives, the PC
+  cannot match that old pairing to the removed key and leaves it connected.
   Leave the box unchecked for an ordinary removal. Older PCs still disconnect the removed device
   but do not follow approvals. The checkbox is absent with an older account service.
 - **Local controls** act only on this PC. From its own window, choose the device's Remove action,
