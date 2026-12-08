@@ -791,13 +791,16 @@ async function legacyRelayShellQa(tree: RelayServerTree): Promise<void> {
       log9("phone: paired Desk PC locally and signed in, then launched the paired PC");
 
       // The second signed-in browser has no saved pairing for Mac mini: its row opens with the account key.
-      assert.equal(await saved(b, pc2.id), undefined);
+      assert.equal(await saved(b, pc2.id), null, "the phone has no saved Mac mini pairing before opening it");
       await visitPcList(b);
-      await pcLink(b, "Mac mini").click();
+      const macMini = pcLink(b, "Mac mini");
+      assert.equal(await macMini.getAttribute("href"), `/s/${pc2.id}/`, "the Mac mini row links to its page without a pairing offer");
+      await macMini.click();
       await inApp(b);
       assert.equal(new URL(b.url()).pathname, `/s/${pc2.id}/`);
-      assert.equal(new URL(b.url()).hash, "", "account-key open does not follow a pairing offer");
+      assert.equal(decodeOffer(b.url()), null, "account-key open leaves no pairing offer in the app URL");
       assert.equal(await b.locator("[data-add-pc-phase]").count(), 0, "account-key open does not ask to join");
+      assert.equal(await saved(b, pc2.id), null, "opening with the account key does not persist a local Mac mini pairing");
 
       // the signed-in front page (My PCs) at both widths and themes, and the pairing dialog a code typed in its Add a PC's
       // relay tab opens (a code that does not read: no lookup goes out), whose Escape closes it and leaves no sheet entry

@@ -24,6 +24,7 @@ import { bounded, deferred } from "../server/relay/test-helpers.ts";
 import { UsageService } from "../server/usage.ts";
 import { FakeAccountService } from "../shared/account-service-fake.ts";
 import { importPublicKey } from "../shared/relay-e2ee.ts";
+import { decodeOffer } from "../shared/relay-offer.ts";
 import { ensureEvidenceDir, launchBrowser, saveEvidence } from "./browser-page.ts";
 import { servePagesSite } from "./pages-static.ts";
 import { relayBrowserSocket } from "./relay-browser-bridge.ts";
@@ -99,7 +100,7 @@ async function newPc(account: string) {
 }
 
 /**
- * A device signs in, reaches its account's new PC by `way`, and presses its sheet once.
+ * A device signs in and reaches its account's new PC by `way`, without a pairing press.
  */
 async function device(browser: Browser, site: string, size: Size, way: Way): Promise<void> {
   const name = `${size.width}-${way}`;
@@ -153,7 +154,7 @@ async function device(browser: Browser, site: string, size: Size, way: Way): Pro
   await page.goto(`${APP}/`, { waitUntil: "domcontentloaded" });
   await page.locator(".account-provider").first().click();
   await page.locator(".conn-live").waitFor({ state: "attached", timeout: 45_000 });
-  assert.equal(keys.length, 1, `${name}: the sign-in registered one key (${await where()})`);
+  if (keys.length !== 1) assert.equal(keys.length, 1, `${name}: the sign-in registered one key (${await where()})`);
 
   if (way === "address") await page.goto(`${APP}/s/${pc.id}/`, { waitUntil: "domcontentloaded" });
   else if (way === "row") {
@@ -165,7 +166,7 @@ async function device(browser: Browser, site: string, size: Size, way: Way): Pro
     try { await page.locator(".conn-live").waitFor({ state: "attached", timeout: 45_000 }); }
     catch (error) { throw new Error(`${name}: no account-key open (${await where()})`, { cause: error }); }
     assert.equal(new URL(page.url()).pathname, `/s/${pc.id}/`, `${name}: the app is on the PC's page`);
-    assert.equal(new URL(page.url()).hash, "", `${name}: the PC did not take an offer fragment`);
+    assert.ok(went.every((url) => decodeOffer(url) === null), `${name}: none of the navigations used a pairing offer`);
     assert.equal(await page.locator("[data-add-pc-phase]").count(), 0, `${name}: no pairing sheet`);
     assert.equal(admissionPosts, 0, `${name}: the tab did not request account approval`);
     assert.equal((await pc.joins()).length - joinsBefore, 0, `${name}: no join reached the PC`);
