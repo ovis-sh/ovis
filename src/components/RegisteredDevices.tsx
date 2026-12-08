@@ -103,11 +103,14 @@ export function RegisteredDevices({ account, pcHere, settling, legacy, onSignedO
         if (onSignedOut) onSignedOut(); else await read();
       } else {
         const outcome = await blockInAccount(row, { signInAgain: signInToRemove, signal: controller.signal, blocked: setLink }).finally(() => setLink(null));
-        if (outcome === "cancelled") return;
+        // the list went meanwhile: the account's removal stands, and nothing more is started for it
+        if (outcome === "cancelled" || controller.signal.aborted) return;
         if (outcome === "left") { setAsked(null); return; }
         if (outcome === "signed-out") { setAsked(null); await read(); return; }
         if (outcome === "sign-in-failed") throw signInFailed;
-        await revokePairings?.(row.key, await signInOfAccount(indexedAccountService, account));
+        const current = await signInOfAccount(indexedAccountService, account);
+        if (controller.signal.aborted) return;
+        await revokePairings?.(row.key, current);
       }
       if (pcHere) void refreshConnectedPcs();
       setAgain(null);

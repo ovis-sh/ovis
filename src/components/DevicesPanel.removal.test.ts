@@ -268,6 +268,8 @@ it("removes no more of Remove older sign-ins once the panel is gone", async () =
   extraRows = [{ key: "k-old2", no: 3, label: "Ovis Desktop (Windows)", os: "windows", lastUse: null, current: false },
     { key: "k-desk", no: 4, label: "Ovis Desktop (Windows)", os: "windows", lastUse: null, current: false }];
   const { block } = signedInAccount({ fresh: true });
+  const revoke = spyOn(Api, "revokeDevice").mockResolvedValue(undefined);
+  spies.push(revoke);
   let release: () => void = () => {};
   block.mockImplementationOnce(() => new Promise<void>((resolve) => { release = resolve; }));
   const desk = (id: string, key: string) => device(id, "Ovis Desktop (Windows)", { through_account: true, account_device_key: key, remote_revoke: "older" });
@@ -278,7 +280,8 @@ it("removes no more of Remove older sign-ins once the panel is gone", async () =
     await act(async () => { confirmButton().click(); });
     await page.render(null);
     await act(async () => { release(); });
-    expect(signers(block)).toHaveLength(1);
+    // the account's answer for the row in flight stands; nothing more is started, on the account or on this PC
+    expect([signers(block).length, revoke.mock.calls.length]).toEqual([1, 0]);
   } finally { keepShellAccount(null); }
 });
 
@@ -322,5 +325,32 @@ it("closes My devices' question without the service's words when this sign-in en
     expect(dialog()).toBeNull();
     expect(document.body.textContent).not.toContain("Sign in to your account again");
     expect(block).not.toHaveBeenCalled();
+  } finally { keepShellAccount(null); }
+});
+
+it("starts nothing more on this PC or the account's other PCs once the screen is gone before the account answers", async () => {
+  const { block } = signedInAccount({ fresh: true });
+  const revoke = spyOn(Api, "revokeDevice").mockResolvedValue(undefined);
+  spies.push(revoke);
+  let release: () => void = () => {};
+  block.mockImplementationOnce(() => new Promise<void>((resolve) => { release = resolve; }));
+  try {
+    await openWithAccount();
+    await press("Remove Ovis Desktop (Windows)");
+    await act(async () => { confirmButton().click(); });
+    await page.render(null);
+    await act(async () => { release(); });
+    expect(revoke).not.toHaveBeenCalled();
+
+    const pairings: string[] = [];
+    block.mockImplementationOnce(() => new Promise<void>((resolve) => { release = resolve; }));
+    await page.render(createElement(SettingsProvider, null, createElement(RegisteredDevices, { account: "acct", pcHere: false, settling: false, legacy: null,
+      revokePairings: async (key: string) => { pairings.push(key); } })));
+    await act(async () => {});
+    await act(async () => { [...document.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Remove")!.click(); });
+    await act(async () => { confirmButton().click(); });
+    await page.render(null);
+    await act(async () => { release(); });
+    expect(pairings).toEqual([]);
   } finally { keepShellAccount(null); }
 });

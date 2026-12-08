@@ -307,8 +307,10 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, onD
     return controller.signal;
   };
   const removeEverywhere = async (d: PairedDevice, row: RegisteredDevice): Promise<void> => {
-    const outcome = await removeFromAccount(row, new Error(t("{name} could not be removed. Try again.", { name: d.label })), startRemoval());
-    if (outcome === "cancelled") return;
+    const signal = startRemoval();
+    const outcome = await removeFromAccount(row, new Error(t("{name} could not be removed. Try again.", { name: d.label })), signal);
+    // the panel went meanwhile: the account's removal stands, and this PC follows it at its next read
+    if (outcome === "cancelled" || signal.aborted) return;
     if (outcome === "left") { setLeaving(null); return; }
     // the account let it go, which every PC follows: this PC's own revoke is only sooner, so its failure (a PC that read
     // the account first and dropped the row, a caller this PC lets revoke nothing) says nothing against the removal
@@ -345,7 +347,7 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, onD
         if (inAccount.has(d.id) && row !== null) {
           // the first one added before this device signs in again; the rest go with that sign-in, as stored by then
           const outcome = await removeFromAccount(row, failed, signal);
-          if (outcome === "cancelled") return;
+          if (outcome === "cancelled" || signal.aborted) return;
           if (outcome === "left") { setPruning(null); return; }
           blocked += 1;
           // the account let it go, which every PC follows: this PC's own revoke is only sooner (as removeEverywhere's)
