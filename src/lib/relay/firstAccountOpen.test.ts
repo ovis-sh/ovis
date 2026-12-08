@@ -20,14 +20,10 @@ import { openPage } from "../page.fixture.ts";
 import { nativeTransport, setTransport } from "../transport.ts";
 import { mountRelayShell, type RelayShellMount } from "./shell.tsx";
 import { openRelayTransport, type RelayTransport } from "./transport.ts";
-import type { ShellDeviceStore } from "./device.ts";
+import { noDevices } from "./accountController.methods.test-helpers.ts";
 
 const SERVICE = "https://account.test";
 const APP = "https://app.ovis.sh";
-const emptyStore: ShellDeviceStore = {
-  get: async () => undefined, list: async () => [], remove: async () => {},
-  removeRow: async () => false, update: async (_id, change) => change(undefined),
-};
 const closes: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const close of closes.splice(0).reverse()) await close(); });
 
@@ -112,7 +108,7 @@ test("the first account-key open reaches a listed PC before its first periodic m
   closes.push(() => transport?.close());
   const mount: Omit<RelayShellMount, "entryUrl"> = {
     container: page.container, accountStore, accountService: SERVICE, accountFetch: appAccountFetch(service),
-    shellVersion: "1.0.0", store: emptyStore, accountProviders: ["github"], navigatedSinceEntry: () => true,
+    shellVersion: "1.0.0", store: noDevices, accountProviders: ["github"], navigatedSinceEntry: () => true,
     createRoot: () => ({ render, unmount() {} }),
     renderApp: () => { mountedApp = true; return { render() {}, unmount() {} }; },
     pendingPush: { get: async () => undefined, clear: async () => {} },
@@ -143,21 +139,18 @@ test("the first account-key open reaches a listed PC before its first periodic m
   });
   closes.push(() => observed.mockRestore());
   screens.length = 0;
-  const enteredAt = clock.now();
   const entryUrl = `${APP}/s/${serverId}/`;
   page.window.history.replaceState(null, "", entryUrl);
-  // Follow the account listing's scoped URL. The first refused sign-in has no previous read to wait behind.
+  // Follow the account listing's scoped URL. The first refused sign-in has no previous read to wait behind, and the
+  // test clock never moves: the open can only finish through the PC's own reread, within this 6 s bound.
   await bounded(mountRelayShell({ ...mount, entryUrl }), 6_000);
-  const elapsed = clock.now() - enteredAt;
   const state = screens.at(-1)?.state;
   const retryAfter = state?.kind === "connecting" && state.unseenRetryAt !== undefined ? state.unseenRetryAt - now() : null;
   expect({ mountedApp, retryAfter, mailboxReads: mailboxReads().length }).toEqual({ mountedApp: true, retryAfter: null, mailboxReads: 1 });
-  expect(elapsed).toBeLessThanOrEqual(6_000);
   expect(openedBy).toEqual(["account_key"]);
   expect(transport?.deviceId).toBe(deviceId);
   expect(devices.accountOnly(deviceId)).toBe(true);
   expect(devices.sessionRow(deviceId)?.role).toBe("drive");
   expect(authFrames).toEqual([FrameType.AUTH]);
   expect(screens.some(({ sheetJoin, state }) => sheetJoin != null || ["confirm", "compare", "code-entry", "code-looking", "code-compare"].includes(state.kind))).toBe(false);
-  console.info(`First account session: ${elapsed} ms of fake time`);
 });
