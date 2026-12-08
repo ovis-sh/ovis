@@ -1044,6 +1044,14 @@ it("marks the grid announced to an attach that keeps the size, and no later fram
     client.resize("w1:p3", 60, 20);
     socket.receive({ type: "pane-geometry", pane_id: "w1:p3", cols: 90, rows: 40 });
     expect(seen.at(-1)).toBe("w1:p3 90x40 false");
+    // an observer's attach is announced to; one promoted to interact before any frame is not
+    client.setMode("observe");
+    client.attach("w1:p4", 40, 20);
+    socket.receive({ type: "pane-geometry", pane_id: "w1:p4", cols: 90, rows: 40 });
+    client.attach("w1:p5", 40, 20);
+    client.setMode("interact");
+    socket.receive({ type: "pane-geometry", pane_id: "w1:p5", cols: 90, rows: 40 });
+    expect(seen.slice(-2)).toEqual(["w1:p4 90x40 true", "w1:p5 90x40 false"]);
   } finally {
     off();
     client.close();
