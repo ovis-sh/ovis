@@ -28,7 +28,7 @@ export interface ShellPcsView {
   /** what each row says of its PC: this page's checks, and what another page of this browser found lately (pcSweep display) */
   readonly status: ReadonlyMap<string, PcStatus>;
   /** this page's own checks only: what decides whether a PC is offered as a tree (OtherPcs.setCandidates) */
-  readonly found?: ReadonlyMap<string, PcStatus>;
+  readonly found: ReadonlyMap<string, PcStatus>;
   readonly accountOff: ReadonlySet<string>;
   readonly recheck: (serverId: string) => void;
 }
@@ -156,7 +156,7 @@ export function rowReach(view: Pick<ShellPcsView, "status" | "accountOff">, serv
  * instead; a tap on the row still opens its page. `tails`: the start of a PC's relay ID by `pc:<server_id>`, where another PC
  * listed has its name (lib/pcNames.ts).
  */
-export function ShellPcs({ pcs, status, accountOff, recheck, tails, failures, reasons }: ShellPcsView & {
+export function ShellPcs({ pcs, status, accountOff, recheck, tails, failures, reasons }: Omit<ShellPcsView, "found"> & {
   readonly tails?: ReadonlyMap<string, string>; readonly failures?: ReadonlyMap<string, RelayFailure>;
   readonly reasons?: ReadonlyMap<string, PcOpenReason>;
 }) {

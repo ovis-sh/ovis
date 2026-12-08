@@ -250,9 +250,9 @@ export class OtherPcs {
     const machineId = otherPcId(serverId);
     const connection = this.connections.get(machineId);
     const trying = this.retries.has(machineId) || (connection !== undefined && !rosterUsable(connection.self));
-    // a failure another page of this browser kept (its folded tree here opened nothing): the press opens it here
-    if (connection === undefined && !this.failed.has(serverId) && keptOpenFailure(serverId) !== undefined) {
-      forgetOpenFailure(serverId);
+    // a failure another page of this browser kept, on a tree folded here with nothing open or waiting: the press opens it
+    // here, and that open's outcome, not the press, replaces what was kept (a press that opens nothing leaves it said)
+    if (connection === undefined && !trying && !this.failed.has(serverId) && this.listed(machineId) && keptOpenFailure(serverId) !== undefined) {
       this.setFolded(machineId, false);
       return;
     }

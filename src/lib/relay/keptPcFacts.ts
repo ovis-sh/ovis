@@ -76,8 +76,8 @@ function localStorageHas(key: string): boolean {
 
 export function keptOpenFailure(serverId: string, now = Date.now()): RelayFailure | undefined {
   const kept = read(FAILED + serverId);
-  if (typeof kept !== "object" || kept === null || !("at" in kept) || !fresh(kept.at, now) || !("reason" in kept) || typeof kept.reason !== "string") return undefined;
-  return kept.reason as RelayFailure;
+  // only a PC that answered and did not finish connecting is kept (OtherPcs): anything else stored here is not read
+  return typeof kept === "object" && kept !== null && "at" in kept && fresh(kept.at, now) && "reason" in kept && kept.reason === "pc-unresponsive" ? "pc-unresponsive" : undefined;
 }
 
 /** Signed out, or the account changed: nothing kept of any PC stays. */

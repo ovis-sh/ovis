@@ -1,4 +1,4 @@
-import { PagePcs } from "./components/PagePcs.tsx";
+import { PagePcs, usePagePcWorking } from "./components/PagePcs.tsx";
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Bell, ChevronDown, Eye, Plus, CircleHelp, Ellipsis, FolderOpen, Globe, Link, Menu, MessageCircle, MessageSquare, PanelLeft, PanelsTopLeft, Search, SquareTerminal, Target, TextSearch, X } from "lucide-react";
 
@@ -252,6 +252,7 @@ export function App() {
   const desktop = desktopAccount() !== null;
   const desktopDrive = desktop && locked === false && auth?.role === "drive" && ownWindowHere(auth) && shellMode() !== "relay";
   const { machineSessions, machines, setMachines, machineRosterLoaded, setMachineRosterLoaded } = useRosterState(desktopDrive);
+  usePagePcWorking(machines);
   const [initialLink] = useState(() => {
     if (!linksSomewhere(pageSearch())) return null;
     const link = readLink(pageSearch());

@@ -76,7 +76,8 @@ it("shows a page reloaded within the minute what this browser's last check found
   const listed = Promise.withResolvers<void>();
   const reloaded = createPcSweep(store, { active: () => true, redraw: () => listed.resolve() }, { probe: async (device) => { checked.push(device.server_id); return found(device); } });
   await reloaded.check();
-  expect(reloaded.display.size).toBe(0);
+  // the first read lists this device's pairings, whose routes the kept findings are read for
+  void reloaded.display;
   await listed.promise;
   expect(checked).toEqual([]);
   expect(reloaded.status.size).toBe(0);

@@ -4,7 +4,7 @@ import type { DesktopKeyPcs } from "../lib/account/desktopPcs.ts";
 import { currentOtherPcs, otherPcServer, useAccountOtherPcs, useAccountPcsSettled, useOtherPcFailures, type AccountOtherPc, type OtherPcs } from "../lib/relay/otherPcs.ts";
 import { pcRow, type PcRow, type PcRowFacts } from "../lib/relay/pcRow.ts";
 import { pcSession } from "../lib/relay/pcSession.ts";
-import { keptOpenFailure, onKeptPcFacts } from "../lib/relay/keptPcFacts.ts";
+import { forgetOpenFailure, keptOpenFailure, onKeptPcFacts } from "../lib/relay/keptPcFacts.ts";
 import type { PcOpenReason } from "../lib/relay/pcOpenability.ts";
 import type { RelayFailure } from "../lib/relay/shellState.ts";
 import { serverIdOfPath, shellMode } from "../lib/shellMode.ts";
@@ -24,7 +24,7 @@ interface PagePcsView extends Pick<ShellPcsView, "status" | "accountOff" | "rech
   /** whether this page checks and opens the PC `serverId` itself (its lists' PCs): its check and its Check again are the page's */
   readonly owns: (serverId: string) => boolean;
 }
-const empty: ShellPcsView = { pcs: [], status: new Map(), accountOff: new Set(), recheck: () => {} };
+const empty: ShellPcsView = { pcs: [], status: new Map(), found: new Map(), accountOff: new Set(), recheck: () => {} };
 const PageContext = createContext<PagePcsView>({ ...empty, relayPage: false, hosted: empty, others: null, account: [], failures: new Map(), reasons: new Map(), watching: false, owns: () => false });
 const NO_ROWS: readonly Machine[] = [];
 const noSubscription = () => () => {};
@@ -97,6 +97,19 @@ function useSessionLossCheck(others: OtherPcs | null, check: (serverId: string) 
 }
 
 export const usePagePcs = () => useContext(PageContext);
+
+/**
+ * The PC whose page this is works here (its own roster came, its herdr connected): an open another page of this browser
+ * saw fail is over, for every list of this browser that says it (keptPcFacts). Only a working roster says so: a page
+ * that opened its PC with its herdr hung leaves that failure said.
+ */
+export function usePagePcWorking(machines: readonly Pick<Machine, "id" | "state">[]): void {
+  const working = machines.some((machine) => machine.id === "local" && machine.state === "connected");
+  useEffect(() => {
+    const serverId = shellMode() === "relay" ? serverIdOfPath(window.location.pathname) : null;
+    if (working && serverId !== null) forgetOpenFailure(serverId);
+  }, [working]);
+}
 
 /**
  * A PC this page checks and opens itself (`owns`) reads this page's check of it and its failed open, and its Check again

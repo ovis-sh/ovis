@@ -21,11 +21,11 @@ import { buildOrbitModel } from "../lib/relayOrbitLayout.ts";
 import { translate } from "../lib/i18n.ts";
 import { indexedDeviceStore } from "../lib/relay/device.ts";
 import { OtherPcs, installOtherPcs, type OtherPcsDeps } from "../lib/relay/otherPcs.ts";
-import { dropKeptPcFacts } from "../lib/relay/keptPcFacts.ts";
+import { dropKeptPcFacts, keepOpenFailure, keptOpenFailure } from "../lib/relay/keptPcFacts.ts";
 import { MyPcs, relayTabPcs } from "./ConnectStart.tsx";
 import { MachineSidebar } from "./MachineSidebar.tsx";
 import { RelayShellCardContent } from "./RelayShellScreens.tsx";
-import { PagePcs } from "./PagePcs.tsx";
+import { PagePcs, usePagePcWorking } from "./PagePcs.tsx";
 import { RelayAdmissionTimeoutError } from "../../shared/relay-channel.ts";
 import { ShellPcs } from "./ShellPcs.tsx";
 import { createDeviceListStore, RelayOrbitMap, RelayOrbitStage } from "./RelayOrbitMap.tsx";
@@ -449,6 +449,24 @@ it("after a reload, a folded tree whose open failed on the page before reads Cou
     await act(async () => page.one<HTMLButtonElement>(".machine-recheck").click());
     expect(opened).toEqual([id]);
   } finally { await page.render(null); installOtherPcs(null); dropKeptPcFacts(); lookup.mockRestore(); saved.mockRestore(); }
+});
+
+it("clears a failed open another page kept once the PC works on its own page, and a press that opens nothing here leaves it said", async () => {
+  page.window.history.replaceState({}, "", `/s/${id}/`);
+  document.head.insertAdjacentHTML("beforeend", '<meta name="ovis-shell" content="relay">');
+  try {
+    keepOpenFailure(id, "pc-unresponsive");
+    const others = new OtherPcs({ hidden: () => false, onVisibility: () => noop, setTimeout: () => noop, storage: null, foldKey: key => key, open: () => new Promise(() => {}), events: () => noop });
+    // not one of this page's trees (no candidate here): Check again has nothing to open, and the failure stays said
+    others.retry(id);
+    expect(keptOpenFailure(id)).toBe("pc-unresponsive");
+    others.dispose();
+    function Page({ state }: { state: Machine["state"] }) { usePagePcWorking([{ id: "local", state }]); return null; }
+    await view(<Page state="error" />);
+    expect(keptOpenFailure(id)).toBe("pc-unresponsive");
+    await view(<Page state="connected" />);
+    expect(keptOpenFailure(id)).toBeUndefined();
+  } finally { await page.render(null); dropKeptPcFacts(); }
 });
 
 it("the closed off fold contains Office but leaves the failed Lab tree and its retry visible", async () => {
