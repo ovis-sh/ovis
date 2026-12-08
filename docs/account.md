@@ -2,7 +2,7 @@
 
 Sign in to your Ovis account (GitHub, Google or Apple) on a device, and that device opens every PC of
 the account. The account sign-in is the gate. **Settings → PCs & devices → Manage account → Devices** lists
-the account's devices, and **Disconnect** takes one out of all of them at once. That's the whole model.
+the account's devices. **Disconnect** removes a device's account key from all of them.
 
 This page is the contract between the PC (`server/account/`), the apps and the account service. The
 shared code is [`shared/account-records.ts`](../shared/account-records.ts); tests use the in-memory
@@ -37,16 +37,9 @@ they are ([Ovis Mux v1](relay.md#ovis-mux-v1)).
 - **Disconnect is the one control.** Disconnecting a device in Manage account retires its key at the service. The
   next snapshot drops it, and each PC of the account closes its sessions (`auth_revoked`). A device
   may disconnect any other device of the account, older or newer.
-- **Disconnect as compromised.** Under **Remove**, **Mark as compromised…** also cuts every device the
-  removed one approved, and the devices those approved in turn: devices paired by QR or code,
-  including on PCs without an account. Each PC follows its own record of who approved whom. Devices
-  signed in to the account aren't affected. The choice is off by default and shows up only when the
-  account service supports it. A plain **Disconnect** works as before, and older PCs drop only the
-  device itself.
 - **Local controls still work.** **Revoke** and **Revoke all** on a PC's own device list act on that PC
   only, as they always did. On a PC, a device of the account may revoke another device of the same
-  account in any order. **Revoke as compromised** on a PC also cuts the devices the revoked one
-  approved there.
+  account in any order.
 - **The desktop app opens a saved relay pairing immediately.** It does not wait for the account.
   The window rereads the account directory (up to eight seconds) only if the PC refuses the saved
   key (`auth_failed`, `auth_revoked`, `held`, `not_listed`, or `admission`).
