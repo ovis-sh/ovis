@@ -999,7 +999,7 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     }
     // a first link this PC refused (linkRefused): its words say more than the end of the session that may follow it
     const refused = refusedLinks.get(attempt.offer.server_id);
-    let failure = refusalOf(error) ?? failureOf(error, { code: attempt.code, paired: attempt.paired, compared: attempt.compared === true, codeless: attempt.codeless === true });
+    let failure = refusalOf(error) ?? failureOf(error, attempt);
     // the relay had nobody for this PC: what every list of this browser says of it now, over an answer kept from before
     if (failure === "pc-offline" && error instanceof RelayPcOfflineError) keepFinding(attempt.offer.server_id, { kind: "offline", reason: "pc", at: Date.now() }, null);
     // the PC ended a marked pairing's new row before its link passed, with a refusal of its own words or none: the
@@ -1094,6 +1094,7 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     clearTimeout(holdTimer);
     if (!attempt.paired && codeLapsed(attempt.offer)) { askNewScan(attempt.offer); return; }
     attempt.compared = false;
+    attempt.approvalPending = false;
     // nor does a link refused before a new pairing
     if (!attempt.paired) refusedLinks.delete(attempt.offer.server_id);
     last = attempt;
@@ -1137,7 +1138,9 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
         ...(directSocket ? { directSocket, ...(directTailnet ? { directTailnet } : {}) } : {}),
         ...(!attempt.paired && attempt.offer.code !== undefined ? {
           keyProof: (keyFingerprint: string) => {
-            if (!controller.signal.aborted && last === attempt && shown?.kind === "connecting") show({ ...shown, keyFingerprint });
+            if (controller.signal.aborted || last !== attempt) return;
+            attempt.approvalPending = true;
+            if (shown?.kind === "connecting") show({ ...shown, keyFingerprint });
           },
         } : {}),
         // a link without a code: the digits wait on screen until this phone says they match
