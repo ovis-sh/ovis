@@ -62,7 +62,7 @@ const NO_ROWS: readonly Machine[] = [];
 const noSubscription = () => () => {};
 
 /** The PC page's existing owners. Settings and the sidebar share one sweep and retry the session that actually failed. */
-export function PagePcs({ machines = NO_ROWS, onAdded = () => {}, desktop: supplied, desktopMode, shown, watching = false, accountSource, carrierLost = false, children }: Partial<PageAccountRoster> & { desktop?: DesktopKeyPcs | undefined; desktopMode?: boolean | "links" | undefined; shown: boolean; watching?: boolean; accountSource?: AccountPcsSource | undefined; carrierLost?: boolean; children: ReactNode }) {
+export function PagePcs({ machines = NO_ROWS, onAdded = () => {}, desktop: supplied, desktopMode, desktopAccountVisible = true, shown, watching = false, accountSource, carrierLost = false, children }: Partial<PageAccountRoster> & { desktop?: DesktopKeyPcs | undefined; desktopMode?: boolean | "links" | undefined; desktopAccountVisible?: boolean | undefined; shown: boolean; watching?: boolean; accountSource?: AccountPcsSource | undefined; carrierLost?: boolean; children: ReactNode }) {
   const [ownPc] = useState(() => shellMode() === "relay" ? serverIdOfPath(window.location.pathname) : null);
   const relayPage = ownPc !== null;
   const ownSession = usePagePcWorking(machines, carrierLost, ownPc);
@@ -76,7 +76,7 @@ export function PagePcs({ machines = NO_ROWS, onAdded = () => {}, desktop: suppl
   }, []);
   const listShown = shown || surfaces > 0;
   const keyed = useDesktopKeyPcs(desktopMode ?? false, listShown, undefined, machines);
-  const desktop = desktopMode === undefined ? supplied : keyed;
+  const desktop = !desktopAccountVisible ? undefined : desktopMode === undefined ? supplied : keyed;
   const account = useAccountOtherPcs(others, listShown);
   const settled = useAccountPcsSettled(others);
   const hosted = useShellPcs(relayPage, listShown, undefined, settled ? account : null);
@@ -104,7 +104,8 @@ export function PagePcs({ machines = NO_ROWS, onAdded = () => {}, desktop: suppl
   if (ownPc !== null && carrierLost && unreached === "relay") status.set(ownPc, { kind: "offline", reason: "relay" });
   const facts = { desktop, relayPage, ownPc, reopenOwn, others, account, hosted, failures, reasons, recheck, watching, owns, removed, addBack,
     status, accountOff: new Set([...(desktop?.accountOff ?? []), ...hosted.accountOff]) };
-  const { accountCheck, refreshAccount } = usePageAccountCheck(machines, onAdded, watching, accountSource);
+  const { accountCheck: checkedAccount, refreshAccount } = usePageAccountCheck(machines, onAdded, watching, accountSource);
+  const accountCheck = desktopAccountVisible ? checkedAccount : null;
   const rosterId = machines.find(machine => machine.kind === "local")?.server_id ?? null;
   // The relay identity can change before the live roster catches up. All surfaces use Settings' fresh read.
   const [fresh, setFresh] = useState<{ rosterId: string | null; id: string | null }>();
