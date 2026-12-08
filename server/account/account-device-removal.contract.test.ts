@@ -59,7 +59,7 @@ test("a removal from the account list ends both account-key sessions without a t
   let oldReads = 0;
   const shell = {
     signOut() {}, leave: async () => ({ left: true, message: null }), deleteAccount: async () => null, signOutEverywhere: async () => null,
-    refreshPcs: () => refreshAccountPeers([...listed, { ...listed[0]!, server_id: "old" }], { key, devices: [], fresh: true,
+    refreshPcs: () => refreshAccountPeers([...listed, { ...listed[0]!, server_id: "old" }], { key, devices: [],
       mayOpen: async id => id === second.serverId,
       live: id => id === first.serverId ? { fetch: path => live.open(String(path)).response }
         : id === "old" ? { fetch: async () => { oldReads++; return new Response(null, { status: 404 }); } } : null,
