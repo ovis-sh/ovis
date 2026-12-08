@@ -98,22 +98,36 @@ it("follows the PC's verdict as the list reads it now, under a dialog already op
   expect(revoke).not.toHaveBeenCalled();
 });
 
-it("offers Remove older sign-ins only when the PC lets this device remove each of them", async () => {
-  const older = (verdict: "older" | "allowed") => device("b", "Ovis Desktop (Windows)", { through_account: true, remote_revoke: verdict });
+it("offers Remove older sign-ins only when the PC lets this device remove each of them, and its open dialog follows the PC's verdict", async () => {
+  const older = (first: "older" | "allowed") => [
+    device("b", "Ovis Desktop (Windows)", { through_account: true, remote_revoke: first }),
+    device("e", "Ovis Desktop (Windows)", { through_account: true, created_at: "2026-11-05T00:00:00.000Z", remote_revoke: "allowed" }),
+  ];
   const newest = device("c", "Ovis Desktop (Windows)", { through_account: true, created_at: "2026-11-20T00:00:00.000Z", remote_revoke: "allowed" });
-  const offered = () => [...document.querySelectorAll("button")].some((button) => button.textContent === "Remove older sign-ins");
-  const listAgain = await open([phone, older("older"), newest]);
-  expect(document.querySelector("[data-older-of]")!.textContent).toContain("1 older sign-in of this device");
-  expect(offered()).toBe(false);
+  const launcher = () => [...document.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Remove older sign-ins");
+  // one of the two the PC refuses: the press that would remove both is not offered
+  const listAgain = await open([phone, ...older("older"), newest]);
+  expect(document.querySelector("[data-older-of]")!.textContent).toContain("2 older sign-ins of this device");
+  expect(launcher()).toBeUndefined();
 
-  await listAgain([phone, older("allowed"), newest]);
-  expect(offered()).toBe(true);
+  await listAgain([phone, ...older("allowed"), newest]);
+  await act(async () => { launcher()!.click(); });
+  expect(buttons()).toEqual(["Cancel", "Remove"]);
+  await listAgain([phone, ...older("older"), newest]);
+  expect(buttons()).toEqual(["Close"]);
+  expect(dialog()!.textContent).toContain("Remove them on that PC, or from a device that was added to that PC before them.");
 });
 
-it("tells a Revoke all the PC refused in words it has no line for as the app's own", async () => {
-  spies.push(spyOn(Api, "revokeAllDevices").mockRejectedValue(new Api.ApiError("/api/devices/revoke-all", 401, "token required", "unauthorized")));
+it.each([
+  ["an unknown refusal", new Api.ApiError("/api/devices/revoke-all", 401, "token required", "unauthorized"), "Nothing was revoked. Try again."],
+  // a gateway's words in parentheses are no log reference: only the PC's own internal error names one
+  ["a gateway's failure", new Api.ApiError("/api/devices/revoke-all", 503, "backend did not respond (gateway)", null), "Nothing was revoked. Try again."],
+  ["the PC's internal error", new Api.ApiError("/api/devices/revoke-all", 500, "internal error (4f2a)", "internal_error"),
+    "Nothing was revoked: the PC could not save the change. Try again; if it keeps failing, look up 4f2a in the server's log on the PC."],
+] as const)("tells a Revoke all the PC refused with %s in the app's own words", async (_case, refusal, shown) => {
+  spies.push(spyOn(Api, "revokeAllDevices").mockRejectedValue(refusal));
   await open([phone, device("e", "Chrome (Linux)")]);
   await act(async () => { [...document.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Revoke all")!.click(); });
   await act(async () => { [...dialog()!.querySelectorAll("button")].at(-1)!.click(); });
-  expect(dialog()!.querySelector('[role="alert"]')!.textContent).toBe("Nothing was revoked. Try again.");
+  expect(dialog()!.querySelector('[role="alert"]')!.textContent).toBe(shown);
 });

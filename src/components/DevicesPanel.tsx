@@ -301,6 +301,8 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, onD
     const row = accountRow(d);
     return row !== null && account !== null && removableInAccount(row, account, canManage);
   });
+  /** whether this device may remove a row at all: from the account, or from this PC as the PC's verdict allows */
+  const removable = (d: PairedDevice): boolean => everywhereRows([d]).length > 0 || revocableHere(d, watching);
   /**
    * One press for a device's older sign-ins: each is removed as its own trash removes it, from the account where this
    * sign-in may (then from this PC), from this PC alone otherwise; the PCs this one is connected to are asked to read the
@@ -364,9 +366,9 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, onD
       if (chosen.length > 0) { setRemoving({ id: null, label: "" }); void load(); }
     }
     if (chosen.length > 0) await blockTailnetNodes(chosen).catch((error: unknown) => {
-      if (error instanceof ApiError && localizedError(error)) throw new Error(error.detail);
-      throw new Error(removing.id !== null ? t("{name} was revoked, but the Tailscale devices could not be kept out. Try again.", { name: removing.label })
-        : t("The Tailscale devices could not be kept out. Try again."));
+      const why = error instanceof ApiError && localizedError(error) ? error.detail : null;
+      throw new Error(removing.id !== null ? [t("{name} was revoked, but the Tailscale devices could not be kept out. Try again.", { name: removing.label }), why].filter(Boolean).join(" ")
+        : why ?? t("The Tailscale devices could not be kept out. Try again."));
     });
     setRemoving(null);
     setRevokedAll(false);
@@ -389,7 +391,7 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, onD
       // the dialog shows this: what did not happen, why in words, and what to do next; a server fault
       // carries its log reference (`internal error (<id>)`), never a file name or a stack
       const detail = e.detail;
-      const reference = e.status >= 500 ? /\(([^()]+)\)\s*$/.exec(detail)?.[1] : undefined;
+      const reference = e.code === "internal_error" ? /^internal error \(([^()]+)\)$/.exec(detail)?.[1] : undefined;
       throw new Error(reference !== undefined
         ? t("Nothing was revoked: the PC could not save the change. Try again; if it keeps failing, look up {reference} in the server's log on the PC.", { reference })
         : localizedError(e) ? t("Nothing was revoked ({reason}). Try again.", { reason: detail }) : t("Nothing was revoked. Try again."));
@@ -495,13 +497,14 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, onD
           <ChevronRight aria-hidden="true" className="devices-older-chevron" />
           {older.length === 1 ? t("1 older sign-in of this device") : t("{n} older sign-ins of this device", { n: older.length })}
         </button>
-        {!guest && !watching && older.every((each) => everywhereRows([each]).length > 0 || revocableHere(each, watching)) && <button type="button" className="btn" onClick={() => { void accountRead().then(() => setPruning({ newest: d, older })); }}>{t("Remove older sign-ins")}</button>}
+        {!guest && !watching && older.every(removable) && <button type="button" className="btn" onClick={() => { void accountRead().then(() => setPruning({ newest: d, older })); }}>{t("Remove older sign-ins")}</button>}
       </li>,
       ...(open ? older.map((each) => deviceRow(each, true)) : []),
     ];
   };
   /** the row an open removal dialog asks about, as the list reads it now: a verdict that changed under it is the one it follows */
   const leavingNow = leaving === null ? null : devices?.find((d) => d.id === leaving.id) ?? leaving;
+  const pruningNow = pruning === null ? null : { ...pruning, older: pruning.older.map((each) => devices?.find((d) => d.id === each.id) ?? each) };
   return (
     <div className="devices-panel">
       {devices === null ? <p className="settings-hint" role="status">{t("Loading…")}</p> : devices.length === 0 ? (
@@ -552,13 +555,16 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, onD
               ? t("Only an older device of your account can remove it from the account. It stays in your account and on your other PCs.")
               : t("It stays in your account and on your other PCs. To remove it everywhere, open Settings → Account → Manage account on a device signed in to your account.")}
             confirmLabel={t("Remove from this PC")} onClose={() => setLeaving(null)} onConfirm={() => removeHere(leaving)} />)(leavingNow, accountRow(leavingNow))}
-      {pruning !== null && (
-        <ConfirmDialog title={t("Remove the older sign-ins of {name}?", { name: pruning.newest.label })}
+      {pruningNow !== null && (!pruningNow.older.every(removable)
+        // one of them the PC refuses this device since the dialog opened: nothing it would refuse is offered
+        ? <ConfirmDialog title={t("Remove the older sign-ins of {name}?", { name: pruningNow.newest.label })} onClose={() => setPruning(null)}
+            body={t("Remove them on that PC, or from a device that was added to that PC before them.")} />
+        : ((pruning) => <ConfirmDialog title={t("Remove the older sign-ins of {name}?", { name: pruning.newest.label })}
           body={((everywhere) => everywhere === pruning.older.length ? t("Each is signed out and removed from every PC of your account.")
             : everywhere > 0 ? t("{everywhere} of them are signed out and removed from every PC of your account, the others from this PC only: only an older device of your account can remove those from the account.", { everywhere })
             : account !== null && account.signerNo !== null && canManage ? t("They are removed from this PC only and stay in your account and on your other PCs: only an older device of your account can remove them from the account.")
             : t("They are removed from this PC only and stay in your account and on your other PCs. To remove them everywhere, open Settings → Account → Manage account on a device signed in to your account."))(everywhereRows(pruning.older).length)}
-          confirmLabel={t("Remove")} onClose={() => setPruning(null)} onConfirm={() => removeOlder(pruning.newest, pruning.older)} />
+          confirmLabel={t("Remove")} onClose={() => setPruning(null)} onConfirm={() => removeOlder(pruning.newest, pruning.older)} />)(pruningNow)
       )}
       {removing !== null && (
         <ConfirmDialog title={removing.id === null ? t("Keep Tailscale devices out?") : t("Revoke {name}?", { name: removing.label })}
