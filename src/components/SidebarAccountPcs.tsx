@@ -12,24 +12,18 @@ import { useT } from "../lib/i18n.ts";
 import { pcRemoval, useRemovals } from "../lib/relay/removedPcs.ts";
 import type { AccountPcRow as ListedAccountPc, AccountPcs } from "../lib/account/useAccountPcs.ts";
 
-/**
- * Signed in to the Ovis account on a PC that is in that account with its relay online: the account's other PCs that
- * are not in this app yet. A ready PC offers Add to this PC, using the same approval as the relay tab's Add. A server
- * may opt back into adding ready PCs automatically, one at a time. Rows still say where each PC is and why a link
- * failed. The approval itself is asked on the account's devices, never here. A PC once added is the sidebar's own
- * group above. A page that is not signed in asks this PC nothing for it.
- */
 interface SidebarAccountProps {
   readonly hidden?: boolean;
   readonly tails?: ReadonlyMap<string, string>;
 }
 
+/** Account rows are visible without a relay connection. Only a joined PC can add a ready peer. */
 export function SidebarAccountPcs(props: SidebarAccountProps) {
   const { accountCheck } = usePagePcs();
-  return accountCheck && <JoinedAccountPcs key={accountCheck.account} {...props} check={accountCheck} />;
+  return accountCheck && <SidebarAccountRows key={accountCheck.account} {...props} check={accountCheck} />;
 }
 
-function JoinedAccountPcs({ check, hidden = false, tails }: SidebarAccountProps & { check: NonNullable<ReturnType<typeof usePagePcs>["accountCheck"]> }) {
+function SidebarAccountRows({ check, hidden = false, tails }: SidebarAccountProps & { check: NonNullable<ReturnType<typeof usePagePcs>["accountCheck"]> }) {
   const { account, asking, reads, source, joined, autoLink, pcs: accountPcs } = check;
   const { accountPcs: waiting } = usePagePcs();
   // automatic Add runs once per target tuple (key + relay + new_until). A member's Deny is kept in this

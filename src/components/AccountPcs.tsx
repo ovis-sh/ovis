@@ -167,7 +167,7 @@ export function NameTail({ tail }: { readonly tail: string | undefined }) {
 }
 
 /** The account's PCs in a PC's own Settings list, one row each; an offline one is removed in Manage account. `tails`: by relay ID. */
-export function AccountPcRows({ rows, details, onChanged, tails, selected }: { readonly rows: readonly PageAccountRow[]; readonly details: readonly MyPc[]; readonly selected?: string | null; readonly onChanged: () => void; readonly tails?: ReadonlyMap<string, string> }) {
+export function AccountPcRows({ rows, onChanged, tails, selected }: { readonly rows: readonly PageAccountRow[]; readonly selected?: string | null; readonly onChanged: () => void; readonly tails?: ReadonlyMap<string, string> }) {
   const t = useT();
   const refresh = useEffectEvent(onChanged);
   useEffect(() => {
@@ -175,14 +175,13 @@ export function AccountPcRows({ rows, details, onChanged, tails, selected }: { r
     window.addEventListener(ACCOUNT_PCS_CHANGED_EVENT, changed);
     return () => window.removeEventListener(ACCOUNT_PCS_CHANGED_EVENT, changed);
   }, []);
-  const byId = new Map(details.map(pc => [pc.server_id, pc]));
   return rows.map(({ pc, row }) => {
-    // Directory details may explain the checked word, never choose a different one.
-    const detail = byId.get(pc.server_id);
+    const word = pcWordText(row.word, t);
+    const description = "paired" in pc ? listedPcStateText(pc, t, row) : word;
     return <li key={pc.server_id} className={`devices-row${row.word === "off" || row.word === "update" || row.word === "failed" ? " is-away" : ""}${selected === pc.server_id ? " is-orbit-selected" : ""}`} data-pc-state={row.word} data-account-pc={pc.server_id}>
       <div className="devices-name">
         <span className="settings-label">{pc.name}<NameTail tail={tails?.get(pc.server_id)} /><span className="devices-kind">PC</span></span>
-        <span className="settings-description">{detail && row.word !== "unknown" ? listedPcStateText(detail, t, row) : pcWordText(row.word, t)}</span>
+        <span className="settings-description">{row.word === "unknown" && "paired" in pc ? `${word} · ${description}` : description}</span>
       </div>
       <CheckOpenAgain retry={row.retryOpen} /><AddBack run={row.addBack} />
     </li>;

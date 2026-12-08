@@ -234,7 +234,7 @@ function failureWords(error: unknown, t: ReturnType<typeof useT>): string {
 }
 
 /**
- * The account's other PCs, read once `enabled`: each not in this app yet is asked on its own whether it would pair, so a
+ * `enabled` gates the directory read. With `canCheck`, each eligible PC not in this app yet is asked whether it would pair, so a
  * PC slow to answer (offline) holds no other row on Checking…. Add has this PC's server pair with it through the relay
  * once a member of the account approves it on another device (docs/account.md, "Adding a PC of your account"), then
  * hands the new PC to `onAdded`. With `expect`, only that account's PCs are kept, and a press asks nothing once this page

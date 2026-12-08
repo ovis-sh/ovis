@@ -103,7 +103,7 @@ it("tells this PC, a PC it reaches and the account's PCs of one name apart by th
   globalThis.fetch = Object.assign(async () => Response.json({ account: "acct", phase: "online", blocked: null, pcs: [] }), { preconnect: savedFetch.preconnect });
   try {
     await page.render(<SettingsProvider><PagePcs shown machines={[here, reached]} onAdded={() => {}} accountSource={source}>
-      <MyPcRows machines={[here, reached]} account="acct" accountPcs={pcs} accountReachable={false} onAccountChanged={() => {}} relayKey="" watching={false} onSetup={() => {}} />
+      <MyPcRows machines={[here, reached]} accountPcs={pcs} accountReachable={false} onAccountChanged={() => {}} relayKey="" watching={false} onSetup={() => {}} />
     </PagePcs></SettingsProvider>);
   } finally { globalThis.fetch = savedFetch; }
   expect([...document.querySelectorAll(".settings-label")].map((label) => label.textContent)).toEqual(["Desk · 0105This PC", "Desk · 29c6SSH", "desk · 77abPC", "LaptopPC"]);
@@ -124,7 +124,7 @@ it("puts the device list's Check now at the end of this PC's own row, on the lin
   // as the page wires them (DevicesPage): this PC's row hands over its end, and the list under it puts Check now there
   function Page() {
     const [slot, setSlot] = useState<HTMLDivElement | null>(null);
-    return createElement(MyPcRows, { machines: [here], account: null, accountPcs: null, accountReachable: true, onAccountChanged: () => {}, relayKey: "", watching: false, onSetup: () => {}, selfAction: setSlot },
+    return createElement(MyPcRows, { machines: [here], accountPcs: null, accountReachable: true, onAccountChanged: () => {}, relayKey: "", watching: false, onSetup: () => {}, selfAction: setSlot },
       createElement(DevicesPanel, { auth: null, checkSlot: slot }));
   }
   /** every Check now on the page, by the row it is in */

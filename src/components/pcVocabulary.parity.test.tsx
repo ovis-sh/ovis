@@ -56,7 +56,7 @@ function markup(node: ReactNode) {
 // Feed the row components the same page facts as their owner, including a desktop's failed open and retry.
 function SettingsAccountRow({ pc }: { pc: MyPc }) {
   const row = usePagePcRow()(pc.server_id, { pc });
-  return <AccountPcRows rows={[{ pc: { ...pc, ...desk.join! }, row }]} details={[pc]} onChanged={noop} />;
+  return <AccountPcRows rows={[{ pc, row }]} onChanged={noop} />;
 }
 function SidebarRow({ state, held }: { state: AccountPcState; held?: boolean | "unreadable" }) {
   const pc = { server_id: id, name: "Desk", ...desk.join!, new_until: held === true ? seen : null, ...(held === "unreadable" ? { new_until_unreadable: true as const } : {}) };

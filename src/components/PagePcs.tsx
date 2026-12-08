@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { isWindowPc, type Machine } from "../../shared/machines.ts";
 import { usePageAccountCheck, type ListedAccountPc, type AccountPcsSource } from "../lib/account/useAccountPcs.ts";
 import type { DesktopKeyPcs } from "../lib/account/desktopPcs.ts";
@@ -11,6 +11,7 @@ import type { RelayFailure } from "../lib/relay/shellState.ts";
 import { serverIdOfPath, shellMode } from "../lib/shellMode.ts";
 import { otherPcRows, rowReach, useShellPcs, type ShellPcsView } from "./ShellPcs.tsx";
 import { useT } from "../lib/i18n.ts";
+import { fetchMachines } from "../lib/api.ts";
 
 interface PageFacts extends Pick<ShellPcsView, "status" | "accountOff" | "recheck"> {
   readonly relayPage: boolean;
@@ -34,6 +35,8 @@ export interface PageAccountRow {
   readonly row: ReturnType<typeof pagePcRow>;
 }
 interface PagePcsView extends PageFacts {
+  readonly ownId: string | null;
+  readonly refreshOwnId: (reset?: boolean) => void;
   readonly accountPcs: readonly PageAccountRow[];
   readonly accountCheck: ReturnType<typeof usePageAccountCheck>;
 }
@@ -42,7 +45,7 @@ export interface PageAccountRoster {
   readonly onAdded: (machine: Machine) => void;
 }
 const empty: ShellPcsView = { pcs: [], status: new Map(), accountOff: new Set(), recheck: () => {} };
-const PageContext = createContext<PagePcsView>({ ...empty, accountPcs: [], accountCheck: null, relayPage: false, hosted: empty, others: null, account: [], failures: new Map(), reasons: new Map(), watching: false, owns: () => false, removed: () => false, addBack: () => undefined });
+const PageContext = createContext<PagePcsView>({ ...empty, ownId: null, refreshOwnId: () => {}, accountPcs: [], accountCheck: null, relayPage: false, hosted: empty, others: null, account: [], failures: new Map(), reasons: new Map(), watching: false, owns: () => false, removed: () => false, addBack: () => undefined });
 const NO_ROWS: readonly Machine[] = [];
 const noSubscription = () => () => {};
 
@@ -70,16 +73,32 @@ export function PagePcs({ machines = NO_ROWS, onAdded = () => {}, desktop, shown
   const facts = { desktop, relayPage, others, account, hosted, failures, reasons, recheck, watching, owns, removed, addBack,
     status: new Map([...(desktop?.status ?? []), ...hosted.status]), accountOff: new Set([...(desktop?.accountOff ?? []), ...hosted.accountOff]) };
   const accountCheck = usePageAccountCheck(machines, onAdded, watching, accountSource);
+  const rosterId = machines.find(machine => machine.kind === "local")?.server_id ?? null;
+  // The relay identity can change before the live roster catches up. All surfaces use Settings' fresh read.
+  const [fresh, setFresh] = useState<{ rosterId: string | null; id: string | null }>();
+  const lastRead = useRef(0);
+  const refreshOwnId = useCallback((reset = false) => {
+    const read = ++lastRead.current;
+    if (reset) setFresh({ rosterId, id: null });
+    void fetchMachines().then(rows => {
+      const id = rows.find(machine => machine.kind === "local")?.server_id;
+      if (read === lastRead.current && id) setFresh({ rosterId, id });
+    }, () => { /* no new identity is known */ });
+  }, [rosterId]);
+  const ownId = fresh?.rosterId === rosterId ? fresh.id : rosterId;
   // A roster group or a link row already speaks for that PC. Only the rest need an account row on any surface.
-  const listed = new Set([...machines.flatMap(machine => [machine.server_id, machine.relay?.server_id]),
+  const listed = new Set([ownId, relayPage ? serverIdOfPath(window.location.pathname) : null, ...machines.flatMap(machine => [machine.server_id, machine.relay?.server_id]),
     ...pageLinks(facts, machines).map(pc => pc.server_id)]);
-  const checking = new Set<ListedAccountPc>(accountCheck?.pcs.pcs);
-  const accountPcs = accountCheck?.pcs.directory.filter(pc => !listed.has(pc.server_id)).map(pc => ({ pc,
-    row: pagePcRow(facts, pc.server_id, accountCheck.joined && checking.has(pc)
+  const checking = new Map(accountCheck?.pcs.pcs?.map(pc => [pc.server_id, pc]));
+  const accountPcs = accountCheck?.pcs.directory.filter(pc => ownId !== null && !listed.has(pc.server_id)).map(pc => {
+    const target = checking.get(pc.server_id);
+    // A reread makes new objects, but a changed key or relay must earn its own check.
+    const checked = accountCheck.joined && "server_public_key" in pc && target?.server_public_key === pc.server_public_key && target.relay === pc.relay;
+    return { pc, row: pagePcRow(facts, pc.server_id, checked
       ? { pc, accountCheck: { state: accountCheck.pcs.stateOf(pc.server_id), adding: accountCheck.pcs.pairing?.server_id === pc.server_id }, canAdd: true }
-      : { pc }),
-  })) ?? [];
-  return <PageContext.Provider value={{ ...facts, accountPcs, accountCheck }}>{children}</PageContext.Provider>;
+      : { pc }) };
+  }) ?? [];
+  return <PageContext.Provider value={{ ...facts, ownId, refreshOwnId, accountPcs, accountCheck }}>{children}</PageContext.Provider>;
 }
 
 /**
@@ -154,19 +173,19 @@ export function useMachineRow() {
   });
 }
 
-function pageLinks(page: PageFacts, listed: readonly Pick<Machine, "server_id" | "relay" | "view_only">[], listedHere: readonly string[] = []) {
-  return otherPcRows(page.hosted.pcs, page.desktop?.pcs ?? [], listed, listedHere, serverIdOfPath(window.location.pathname));
+function pageLinks(page: PageFacts, listed: readonly Pick<Machine, "server_id" | "relay" | "view_only">[]) {
+  return otherPcRows(page.hosted.pcs, page.desktop?.pcs ?? [], listed, serverIdOfPath(window.location.pathname));
 }
 
 /**
  * The other PCs this page opens itself that no PC of `listed` stands for: the sidebar's link rows (otherPcRows), each
  * with the row every list says of it (rowReach: this page's check, why it could not open it). The sidebar and the map
- * draw these. `listedHere`: the account's PCs being added, which their own rows stand for meanwhile.
+ * draw these.
  */
-export function useLinkPcs(listed: readonly Pick<Machine, "server_id" | "relay" | "view_only">[], listedHere: readonly string[] = []) {
+export function useLinkPcs(listed: readonly Pick<Machine, "server_id" | "relay" | "view_only">[]) {
   const page = usePagePcs();
   const view = {
-    pcs: pageLinks(page, listed, listedHere),
+    pcs: pageLinks(page, listed),
     status: page.status, accountOff: page.accountOff, recheck: page.recheck, removed: page.removed, addBack: page.addBack,
   };
   return { ...view, rowOf: (serverId: string): PcRow => rowReach(view, serverId, page.failures.get(serverId), page.reasons.get(serverId)) };
