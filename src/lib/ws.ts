@@ -466,11 +466,13 @@ export class HerdrSocket {
       // The server can force this connection to observe. Apply its authority before
       // waking pending submits or notifying UI handlers about the acknowledged role.
       let reclaimFit: AttachState | undefined;
-      if (message.type === "pane-geometry") {
+      if (message.type === "pane-geometry" || message.type === "pty-data" || message.type === "input-ready") {
         const state = this.attached.get(message.pane_id);
         if (state?.announcementOwed) {
           state.announcementOwed = false;
-          this.announcements.add(message);
+          // the server announces before the pane's output and its input-ready: past those, it drove the size after all
+          // (a resize or a role change reached it before it finished the attach), and no frame is an announcement
+          if (message.type === "pane-geometry") this.announcements.add(message);
         }
       }
       if (message.type === "pane-geometry" && message.windows_fit) {

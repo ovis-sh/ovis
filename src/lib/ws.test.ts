@@ -1039,6 +1039,11 @@ it("marks the grid announced to an attach that keeps the size, and no later fram
     socket.receive({ type: "pane-geometry", pane_id: "w1:p1", cols: 90, rows: 40 });
     socket.receive({ type: "pane-geometry", pane_id: "w1:p2", cols: 90, rows: 40 });
     expect(seen).toEqual(["w1:p1 120x40 true", "w1:p1 90x40 false", "w1:p2 90x40 false"]);
+    // an attach the server finished as a driver after all (a resize reached it first) announces nothing: its input-ready ends the wait
+    client.attach("w1:p3", 40, 20, true);
+    socket.receive({ type: "input-ready", pane_id: "w1:p3" });
+    socket.receive({ type: "pane-geometry", pane_id: "w1:p3", cols: 90, rows: 40 });
+    expect(seen.at(-1)).toBe("w1:p3 90x40 false");
   } finally {
     off();
     client.close();
