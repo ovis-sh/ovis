@@ -13,6 +13,7 @@ import type { MyPc } from "../lib/account/myPcs.ts";
 import { serverIdOfPath, serverScopePath } from "../lib/shellMode.ts";
 import { markRemovedPc, removedPcs, type RelayFailure, type RemovedPcMark } from "../lib/relay/shellState.ts";
 import { keptOpenFailure, onKeptPcFacts } from "../lib/relay/keptPcFacts.ts";
+import { useRemovals } from "../lib/relay/removedPcs.ts";
 import { StartScreenAccountMenu } from "./AccountHead.tsx";
 import { followUnlessOffline, useOffline } from "../lib/useOffline.ts";
 import { AddressForm, atDots, canScanQr, clearOutcome, offlineOpenText, OpenError, OpenStatus, OtherWayButton, scanQr, sshHandoff, TailscaleOff, tailscaleOn, useAddressOpen, Way, type AddressOpen, type SavedPc } from "./RelayAddPc.tsx";
@@ -412,7 +413,10 @@ export function MyPcs({ devices, accountPcs = null, knownPcs, accountUnread = fa
   const [query, setQuery] = useState("");
   const [show, setShow] = useState<PcShow>("all");
   // the PCs that turned this phone away as removed (relayTabPcs), read again once one is forgotten from the list
-  const [removed, setRemoved] = useState(removedPcs);
+  const [forgotten, setForgotten] = useState(removedPcs);
+  // every removal this device keeps (removedPcs.ts), the front page's own Forget (`hidden`) over it
+  const removals = useRemovals();
+  const removed: Readonly<Record<string, RemovedPcMark>> = { ...Object.fromEntries(removals.map((removal) => [removal.server_id, "removed" as const])), ...forgotten };
   // an open another page of this browser saw fail is said on its row (relayTabPcs `failed`), drawn again as that changes
   const [, keptChanged] = useState(0);
   useEffect(() => onKeptPcFacts(() => keptChanged((count) => count + 1)), []);
@@ -453,7 +457,7 @@ export function MyPcs({ devices, accountPcs = null, knownPcs, accountUnread = fa
     ...(pc.way === "ssh" ? { kept: "ssh" as const } : {}),
   });
   const relayUsed = (pc: RelayTabPc): boolean => pc.server_id === inUse || (current !== null && "serverId" in current && current.serverId === pc.server_id);
-  const forgetRelay = (pc: RelayTabPc): (() => void) | undefined => pc.display.word === "removed" ? () => { markRemovedPc(pc.server_id, "hidden"); setRemoved(removedPcs()); }
+  const forgetRelay = (pc: RelayTabPc): (() => void) | undefined => pc.display.word === "removed" ? () => { markRemovedPc(pc.server_id, "hidden"); setForgotten(removedPcs()); }
     : pc.saved && onForget ? () => onForget(pc.server_id) : undefined;
   // an account PC this device has no pairing for: nothing here forgets it
   const relayKept = (pc: RelayTabPc): "account" | undefined => pc.saved || pc.display.word === "removed" ? undefined : "account";
