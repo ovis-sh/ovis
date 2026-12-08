@@ -12,12 +12,12 @@ import { MuxProtocolError } from "../shared/relay-mux.ts";
 import { RelayPcKey } from "./relay-pc.ts";
 import { sign, type RelayDevice } from "../shared/relay-device.ts";
 import { createListedPc } from "./account/listed-pc.test-helpers.ts";
+import { SIGN_IN_WAIT_MS } from "./account/mailbox.ts";
 import { ask } from "./account/pairing.test-helpers.ts";
 import { sessionSnapshot, workspaceClose, workspaceCreate } from "./herdr/client.ts";
 import { DirectCarrier } from "./relay/direct.ts";
 import { loadRelayIdentity } from "./relay/identity.ts";
 import { relayClock } from "./relay/session.ts";
-import { SIGN_IN_WAIT_MS } from "./account/mailbox.ts";
 import { bounded, deferred, relayConnection, relayDevice, relayFixture, TestClock } from "./relay/test-helpers.ts";
 
 const cleanup: (() => unknown)[] = [];
@@ -178,16 +178,18 @@ test.each(["auth_failed", "auth_revoked", "held", "not_listed", "admission", "bo
       target.service.removeDevice("acct_1", target.device.publicKey);
       expect(await target.fixture.app.context.services.accountMailbox.readSnapshot()).toMatchObject({ committed: true });
     }
-    // a refused sign-in waits on the target's clock for a fresh account read (mailbox.ts): run that wait out once it began
-    const mailbox = target.fixture.app.context.services.accountMailbox;
+    // the window key's refused sign-in waits on the target's clock for a fresh account read (mailbox.ts): run that wait out once it began
     const waiting = deferred<void>();
-    const pullForRefusedSignIn = mailbox.pullForRefusedSignIn.bind(mailbox);
-    const refusedWait = spyOn(mailbox, "pullForRefusedSignIn").mockImplementation((deviceId, waitMs) => {
-      const pulled = pullForRefusedSignIn(deviceId, waitMs);
-      waiting.resolve();
-      return pulled;
-    });
-    cleanup.push(() => refusedWait.mockRestore());
+    if (code === "both keys refused") {
+      const mailbox = target.fixture.app.context.services.accountMailbox;
+      const pullForRefusedSignIn = mailbox.pullForRefusedSignIn.bind(mailbox);
+      const refusedWait = spyOn(mailbox, "pullForRefusedSignIn").mockImplementation((deviceId, waitMs) => {
+        const pulled = pullForRefusedSignIn(deviceId, waitMs);
+        if (deviceId === target.device.id) waiting.resolve();
+        return pulled;
+      });
+      cleanup.push(() => refusedWait.mockRestore());
+    }
     const stream = await signs();
     const opening = open({ ...openBody, refused_pairing: id });
     expect((await answer(await challenge(stream))).status).toBe(204);
