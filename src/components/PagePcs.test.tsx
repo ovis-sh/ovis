@@ -98,7 +98,12 @@ it("offers Check again on a tree whose PC's herdr is away as soon as its roster 
   } finally { await done(); }
 });
 
+let ownCheckTime = 0;
 function ownTree() {
+  // Fake timers reset per test, but the local row's hold is kept by the imported component.
+  jest.useFakeTimers();
+  ownCheckTime += 2 * RECHECK_HOLD_MS;
+  jest.advanceTimersByTime(ownCheckTime);
   const own = "c".repeat(32);
   page.window.history.replaceState({}, "", `/s/${own}/`);
   document.head.insertAdjacentHTML("beforeend", '<meta name="ovis-shell" content="relay">');
@@ -109,11 +114,11 @@ function ownTree() {
   const carrier = { ...previous, kind: "relay" as const, unreached: "pc" as const,
     fetch: async (url: string) => { requests.push(url); return new Response(null, { status: 503 }); },
   };
-  const useCarrier = (reconnectNow?: () => void) => setTransport(routedTransport(
-    { ...carrier, ...(reconnectNow === undefined ? {} : { reconnectNow }) }, { transportOf: () => undefined }));
+  const useCarrier = (reconnectNow?: () => void, live = false) => setTransport(routedTransport(
+    { ...carrier, ...(live ? { route: "relay", unreached: undefined } as const : {}), ...(reconnectNow === undefined ? {} : { reconnectNow }) }, { transportOf: () => undefined }));
   const machine = { ...self, server_id: own };
-  const draw = (row: Machine, carrierLost = false) => page.render(<SettingsProvider><PagePcs shown={false} carrierLost={carrierLost}>
-    <MachineSidebar machines={[row]} actions={actions} selectedMachineId="local" selectedPaneId={null}
+  const draw = (row: Machine, { carrierLost = false, shown = false, watching = false } = {}) => page.render(<SettingsProvider><PagePcs shown={shown} carrierLost={carrierLost} watching={watching}>
+    <MachineSidebar machines={[row]} actions={actions} selectedMachineId="local" selectedPaneId={null} watching={watching}
       activity={{ seqs: () => new Map(), status: () => undefined }} onSelect={noop} onNew={noop} onSetup={noop} onUsageLogin={noop}
       carrierLost={carrierLost ? { at: Date.now(), retry: noop } : null} /></PagePcs></SettingsProvider>);
   const ownCheck = () => page.one('section[aria-label="PC Desk"]').querySelector<HTMLButtonElement>("button.machine-recheck");
@@ -124,36 +129,58 @@ function ownTree() {
     await act(async () => check.click());
   };
   return { machine, draw, ownCheck, press, reopen, useCarrier, requests, get opens() { return opens; },
-    done: async () => { await page.render(null); setTransport(previous); },
+    done: async () => { await page.render(null); setTransport(previous); jest.useRealTimers(); },
   };
 }
 
-it("never reopens a live own carrier whose herdr is away: the own tree offers no Check again there", async () => {
+it("checks its own PC with herdr away without reopening the live carrier or replacing the herdr reason", async () => {
   const tree = ownTree();
-  jest.useFakeTimers();
+  const own = tree.machine.server_id;
+  const device = { server_id: own, server_public_key: exportPublicKey(generateKeyPair().publicKey), device_id: "dev", relay: "wss://relay.example", name: "Desk" } as unknown as RelayDevice;
+  const listed = Promise.withResolvers<void>();
+  const probed = Promise.withResolvers<string>();
+  const list = spyOn(indexedDeviceStore, "list").mockImplementation(async () => { listed.resolve(); return [device]; });
+  const get = spyOn(indexedDeviceStore, "get").mockImplementation(async (id) => id === own ? device : undefined);
+  const check = spyOn(probes, "checkPc").mockImplementation(async (target) => {
+    probed.resolve(target.server_id);
+    return { kind: "answered", route: "relay", rttMs: 9 };
+  });
   try {
-    // this PC's server could not reach its own herdr (server/machines.ts: the error its herdr connection threw), the page's connection up
-    const away = { ...tree.machine, state: "error" as const, error: "connect ENOENT /run/user/1000/herdr/herdr.sock" };
-    for (const reopen of [tree.reopen, undefined]) {
-      tree.useCarrier(reopen);
-      await tree.draw(away);
-      expect(tree.ownCheck()).toBeNull();
-      expect({ requests: tree.requests.splice(0), opens: tree.opens }).toEqual({ requests: [], opens: 0 });
-      await act(async () => { jest.advanceTimersByTime(RECHECK_HOLD_MS); });
-    }
-  } finally { await tree.done(); jest.useRealTimers(); }
+    tree.useCarrier(tree.reopen, true);
+    const error = "cannot reach herdr at /run/user/1000/herdr/herdr.sock: connect ENOENT";
+    const away = { ...tree.machine, state: "error" as const, error };
+    await tree.draw(away, { shown: true });
+    await act(() => listed.promise);
+    expect(page.one(".machine-state-detail").textContent).toContain(error);
+    expect(check).not.toHaveBeenCalled();
+    await tree.press();
+    expect(tree.opens).toBe(0);
+    await act(async () => { expect(await probed.promise).toBe(own); });
+    expect(check).toHaveBeenCalledTimes(1);
+    expect({ route: getTransport().route, requests: tree.requests, opens: tree.opens }).toEqual({ route: "relay", requests: [], opens: 0 });
+    expect(word()).toContain("Could not reach this machine");
+    expect(page.one(".machine-state-detail").textContent).toContain(error);
+    expect(page.one(".machine-state-next").textContent).toBe("Start herdr on this PC, or check HERDR_SOCKET.");
+    await tree.draw(away, { shown: true, watching: true });
+    expect(tree.ownCheck()).toBeNull();
+    expect(page.one(".machine-state-detail").textContent).toContain(error);
+  } finally {
+    await tree.done();
+    check.mockRestore();
+    get.mockRestore();
+    list.mockRestore();
+  }
 });
 
 it("offers Check again on the relay page's own failed PC and retries its carrier, not another tree", async () => {
   const tree = ownTree();
-  jest.useFakeTimers();
   try {
-    jest.advanceTimersByTime(2 * RECHECK_HOLD_MS);
     tree.useCarrier(tree.reopen);
     // An unanswered roster can still hold the old connected row after the live carrier's grace elapsed.
-    await tree.draw(tree.machine, true);
+    await tree.draw(tree.machine, { carrierLost: true });
     expect(word()).toContain("Off");
+    expect(page.one(".machine-state-detail").textContent).toMatch(/The relay answered, but the PC did not\. Checked /);
     await tree.press();
     expect({ requests: tree.requests, opens: tree.opens }).toEqual({ requests: [], opens: 1 });
-  } finally { await tree.done(); jest.useRealTimers(); }
+  } finally { await tree.done(); }
 });

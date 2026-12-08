@@ -70,7 +70,7 @@ export function PagePcs({ machines = NO_ROWS, onAdded = () => {}, desktop, shown
   if (ownPc !== null && carrierLost) failures.set(ownPc, unreached === "pc" ? "pc-offline" : "relay-unreachable");
   const reasons = new Map(account.flatMap(pc => pc.reason === undefined ? [] : [[pc.server_id, pc.reason] as const]));
   const recheck = (id: string) => {
-    if (id === ownPc) { if (reopenOwn) getTransport().reconnectNow?.(); return; }
+    if (id === ownPc && reopenOwn) { getTransport().reconnectNow?.(); return; }
     if (!hostedFailures.has(id) && desktop && (desktop.failures.has(id) || desktop.pcs.some(pc => pc.server_id === id))) { desktop.recheck(id); return; }
     others?.retry(id);
     hosted.recheck(id);
@@ -212,12 +212,11 @@ function pagePcRow(page: PageFacts, id: string | undefined, given: PcRowFacts): 
   const failure = page.failures.get(id);
   const own = id === page.ownPc;
   const reason = own ? undefined : page.reasons.get(id);
-  // a hosted tree is opened anew by its Check again (OtherPcs.retry), whatever its session is doing; the page's own PC
-  // only while this page's connection to it is lost (reopenOwn)
-  const reopen = own ? page.reopenOwn : page.others?.rows().some((row) => otherPcServer(row.id) === id) === true;
-  const canRecheck = !page.watching && (facts.canRecheck ?? (!own || reopen));
-  const row = pcRow({ ...facts, probe: page.status.get(id) ?? facts.probe, ...(failure === undefined ? {} : { openReason: reason, failure }), canRecheck, reopen });
-  return reason === undefined && row.actions.recheck && (!own || reopen) ? { ...row, retryOpen: () => page.recheck(id) } : row;
+  // Another tree is opened anew; the page's own PC gets a check unless its carrier is lost.
+  const retrySession = own || page.others?.rows().some((row) => otherPcServer(row.id) === id) === true;
+  const canRecheck = !page.watching && (facts.canRecheck ?? true);
+  const row = pcRow({ ...facts, probe: page.status.get(id) ?? facts.probe, ...(failure === undefined ? {} : { openReason: reason, failure }), canRecheck, retrySession });
+  return reason === undefined && row.actions.recheck ? { ...row, retryOpen: () => page.recheck(id) } : row;
 }
 
 /**
