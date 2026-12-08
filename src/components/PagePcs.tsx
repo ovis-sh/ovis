@@ -1,10 +1,11 @@
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import type { Machine } from "../../shared/machines.ts";
+import { isWindowPc, type Machine } from "../../shared/machines.ts";
 import type { DesktopKeyPcs } from "../lib/account/desktopPcs.ts";
 import { currentOtherPcs, otherPcServer, useAccountOtherPcs, useAccountPcsSettled, useOtherPcFailures, type AccountOtherPc, type OtherPcs } from "../lib/relay/otherPcs.ts";
 import { pcRow, type PcRow, type PcRowFacts } from "../lib/relay/pcRow.ts";
 import { pcSession } from "../lib/relay/pcSession.ts";
 import type { PcOpenReason } from "../lib/relay/pcOpenability.ts";
+import { pcRemoval, useRemovals } from "../lib/relay/removedPcs.ts";
 import type { RelayFailure } from "../lib/relay/shellState.ts";
 import { serverIdOfPath, shellMode } from "../lib/shellMode.ts";
 import { useShellPcs, type ShellPcsView } from "./ShellPcs.tsx";
@@ -22,9 +23,11 @@ interface PagePcsView extends Pick<ShellPcsView, "status" | "accountOff" | "rech
   readonly watching: boolean;
   /** whether this page checks and opens the PC `serverId` itself (its lists' PCs): its check and its Check again are the page's */
   readonly owns: (serverId: string) => boolean;
+  /** removed here or by the PC (removedPcs): every row of it says Removed, until the removal ends */
+  readonly removed: (serverId: string) => boolean;
 }
 const empty: ShellPcsView = { pcs: [], status: new Map(), accountOff: new Set(), recheck: () => {} };
-const PageContext = createContext<PagePcsView>({ ...empty, relayPage: false, hosted: empty, others: null, account: [], failures: new Map(), reasons: new Map(), watching: false, owns: () => false });
+const PageContext = createContext<PagePcsView>({ ...empty, relayPage: false, hosted: empty, others: null, account: [], failures: new Map(), reasons: new Map(), watching: false, owns: () => false, removed: () => false });
 const NO_ROWS: readonly Machine[] = [];
 const noSubscription = () => () => {};
 
@@ -44,8 +47,10 @@ export function PagePcs({ desktop, shown, watching = false, children }: { deskto
     hosted.recheck(id);
   };
   const owns = (id: string) => failures.has(id) || desktop?.pcs.some(pc => pc.server_id === id) === true || hosted.pcs.some(pc => pc.server_id === id);
+  const removals = useRemovals();
+  const removed = (id: string) => pcRemoval(removals, id, desktop?.account) !== undefined;
   useSessionLossCheck(others, hosted.recheck);
-  return <PageContext.Provider value={{ desktop, relayPage, others, account, hosted, failures, reasons, recheck, watching, owns,
+  return <PageContext.Provider value={{ desktop, relayPage, others, account, hosted, failures, reasons, recheck, watching, owns, removed,
     status: new Map([...(desktop?.status ?? []), ...hosted.status]), accountOff: new Set([...(desktop?.accountOff ?? []), ...hosted.accountOff]) }}>{children}</PageContext.Provider>;
 }
 
@@ -75,13 +80,24 @@ function useSessionLossCheck(others: OtherPcs | null, check: (serverId: string) 
 export const usePagePcs = () => useContext(PageContext);
 
 /**
+ * "Remove PC…" of a PC the desktop window opened by the account key: kept as removed here before the server drops it,
+ * so the window does not open it again, after a restart or an update either (removedPcs). Returns the undo, for a
+ * removal the server refused. Any other PC's removal is the server's own record.
+ */
+export function keepRemovedHere(desktop: DesktopKeyPcs | undefined, machine: Pick<Machine, "id" | "relay" | "server_id">): () => void {
+  const serverId = machine.relay?.server_id ?? machine.server_id;
+  return desktop !== undefined && isWindowPc(machine.id) && serverId ? desktop.remove(serverId) : () => {};
+}
+
+/**
  * A PC this page checks and opens itself (`owns`) reads this page's check of it and its failed open, and its Check again
  * is the page's (desktop: the window's check and open; hosted: the tree offered again and a check). Any other row says
  * only what its own facts say.
  */
 export function usePagePcRow() {
   const page = usePagePcs();
-  return (id: string | undefined, facts: PcRowFacts): PcRow & { retryOpen?: () => void } => {
+  return (id: string | undefined, given: PcRowFacts): PcRow & { retryOpen?: () => void } => {
+    const facts = id !== undefined && page.removed(id) ? { ...given, removed: true } : given;
     if (id === undefined || !page.owns(id)) return pcRow(facts);
     const failure = page.failures.get(id);
     // a hosted tree is opened anew by its Check again (OtherPcs.retry), whatever its session is doing

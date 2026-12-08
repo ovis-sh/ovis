@@ -15,6 +15,7 @@ import { pcWordText } from "./relayPcState.tsx";
 import { useT } from "../lib/i18n.ts";
 import type { AccountPcEntry } from "../lib/api.ts";
 import { serverScopePath } from "../lib/shellMode.ts";
+import { pcRemoval, useRemovals } from "../lib/relay/removedPcs.ts";
 import { signedInAccount, useAccountPcs, type AccountPcRow as ListedAccountPc, type AccountPcs, type AccountPcsSource } from "../lib/account/useAccountPcs.ts";
 
 /**
@@ -193,7 +194,9 @@ function JoinedAccountPcs({ account, reads, machines, onAdded, onListed, onRows,
   }, [joined]);
   // only a PC being added stands in for this device's own link to it (ShellPcs.tsx): one that is outdated, off,
   // declined or failed leaves that link where it was, so an update never costs a phone the way to a PC it drives
-  const readyToAdd = (pc: ListedAccountPc) => denials != null && tried.get(pc.server_id) !== targetSig(pc) && !declined(pc);
+  // a PC removed here is added again only by a press, never by the automatic Add
+  const removals = useRemovals();
+  const readyToAdd = (pc: ListedAccountPc) => denials != null && tried.get(pc.server_id) !== targetSig(pc) && !declined(pc) && pcRemoval(removals, pc.server_id, account) === undefined;
   const pageRow = usePagePcRow();
   const addable = (pc: ListedAccountPc) => pageRow(pc.server_id, { pc, accountCheck: { state: accountPcs.stateOf(pc.server_id), adding: false }, canAdd: true }).actions.add;
   const adding = waiting.filter((pc) => addable(pc) && (accountPcs.pairing?.server_id === pc.server_id || (autoLink && readyToAdd(pc))));

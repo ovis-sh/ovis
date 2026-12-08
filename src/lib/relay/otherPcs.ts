@@ -19,6 +19,7 @@ import { pcName, type PcNameSources } from "../pcNames.ts";
 import { machineWithPaneStatus } from "../snapshot.ts";
 import { CarrierDownError, type EventSourceLike, type Transport, type WebSocketLike } from "../transport.ts";
 import { failureOf, type RelayFailure } from "./shellState.ts";
+import { clearPcRemoved, markPcRemoved, pcRemoval, readRemovals } from "./removedPcs.ts";
 import { PAGE_SLOTS as MAX_OPEN, PC_RECHECK_MS as ACCOUNT_REREAD_MS, NO_ROSTER_MS, pcOpenSlots, pcRetryDelay, reofferOnEvidence, rosterUsable } from "./pcHub.ts";
 export { PAGE_SLOTS as MAX_OPEN, PC_RECHECK_MS as ACCOUNT_REREAD_MS, PAGE_RETRIES as RETRY_MS, NO_ROSTER_MS } from "./pcHub.ts";
 
@@ -156,6 +157,8 @@ export class OtherPcs {
   private readonly failedAtRead = new Map<string, number>();
   /** why each of them failed, as its link row says it (failures) */
   private failedWhy: ReadonlyMap<string, RelayFailure> = new Map();
+  /** failed as removed by what this device kept (removedPcs), not by a try on this page: only Check again tries them */
+  private readonly kept = new Set<string>();
   /** opens of a row that failed in a row, and the pending try after the last */
   private readonly retries = new Map<string, { count: number; cancel: (() => void) | null; away?: Machine }>();
   private inUse: string | null = null;
@@ -213,7 +216,7 @@ export class OtherPcs {
       // (one begun before the failure, or one a newer read overtook, whose rows are older ones, says nothing newer than it)
       for (const row of rows) {
         const newer = retry && started > (this.failedAtRead.get(row.server_id) ?? 0);
-        retried = (reofferOnEvidence("page", this.failedWhy.get(row.server_id), newer) && this.forgetFailure(row.server_id)) || retried;
+        retried = (this.reoffers(row.server_id, newer) && this.forgetFailure(row.server_id)) || retried;
       }
       if (retried) this.reconcile();
       const before = this.accountShown, first = !this.accountRead;
@@ -303,7 +306,17 @@ export class OtherPcs {
     for (const [serverId, check] of this.failed) {
       const now = candidates.find((candidate) => candidate.server_id === serverId)?.check;
       // a PC that sent no roster answers its checks all the same: only Check again offers it again
-      if (reofferOnEvidence("page", this.failedWhy.get(serverId), now?.kind === "answered" && now !== check)) this.forgetFailure(serverId);
+      if (this.reoffers(serverId, now?.kind === "answered" && now !== check)) this.forgetFailure(serverId);
+    }
+    // a PC that turned this device away as removed, on this page or an earlier one (an update included), is its link row
+    // saying so from the start: nothing opens it by itself (removedPcs)
+    for (const candidate of candidates) {
+      const id = candidate.server_id;
+      if (this.failed.has(id) || this.connections.has(otherPcId(id)) || pcRemoval(readRemovals(), id, null) === undefined) continue;
+      this.failed.set(id, candidate.check);
+      this.failedAtRead.set(id, this.readsStarted);
+      this.failedWhy = new Map([...this.failedWhy, [id, "revoked"]]);
+      this.kept.add(id);
     }
     this.candidates = candidates;
     // a fold kept from an earlier page is read before anything is connected for it
@@ -392,7 +405,10 @@ export class OtherPcs {
       // its link row comes back with the reason, which opens its own page; a check newer than the one current now offers the tree again
       this.failed.set(serverId, this.candidates.find((candidate) => candidate.server_id === serverId)?.check);
       this.failedAtRead.set(serverId, this.readsStarted);
-      this.failedWhy = new Map([...this.failedWhy, [serverId, error instanceof NoRosterError ? "pc-unresponsive" : failureOf(error, { code: false, paired: true })]]);
+      const why = error instanceof NoRosterError ? "pc-unresponsive" : failureOf(error, { code: false, paired: true });
+      this.failedWhy = new Map([...this.failedWhy, [serverId, why]]);
+      // kept past this page, as the front page keeps its own PC's: the PC tells it again only when it is opened
+      if (why === "revoked") markPcRemoved({ server_id: serverId, account: null, why: "revoked", at: Date.now() });
       this.reconcile();
       for (const listener of this.listeners) listener();
     };
@@ -425,6 +441,8 @@ export class OtherPcs {
           if (rosterUsable(self)) {
             connection.cancelRoster?.(); connection.cancelRoster = null;
             this.retries.delete(machineId);
+            // the PC let this device in again: no longer removed
+            if (pcRemoval(readRemovals(), serverId, null) !== undefined) clearPcRemoved(serverId);
           } else awaitRoster();
           connection.self = self;
           connection.fresh = true;
@@ -512,7 +530,13 @@ export class OtherPcs {
   }
 
   /** Forgets that `serverId` failed (a newer check answered, the account was read again, Check again): whether it had. */
+  /** a newer answer offers a failed PC again, but not one only a kept removal failed: nothing opens that by itself */
+  private reoffers(serverId: string, newer: boolean): boolean {
+    return !this.kept.has(serverId) && reofferOnEvidence("page", this.failedWhy.get(serverId), newer);
+  }
+
   private forgetFailure(serverId: string): boolean {
+    this.kept.delete(serverId);
     if (!this.failed.delete(serverId)) return false;
     this.failedAtRead.delete(serverId);
     const why = new Map(this.failedWhy);

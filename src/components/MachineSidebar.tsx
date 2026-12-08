@@ -24,7 +24,7 @@ import { otherPcRows, rowReach, ShellPcs, unlistedShellPcs } from "./ShellPcs.ts
 import { otherPcServer } from "../lib/relay/otherPcs.ts";
 import { ROSTER_POLL_MS } from "../lib/rosterFeed.ts";
 import { DesktopSignInAgain } from "./DesktopSignInAgain.tsx";
-import { useMachineRow, usePagePcs } from "./PagePcs.tsx";
+import { keepRemovedHere, useMachineRow, usePagePcs } from "./PagePcs.tsx";
 import { relayFailureText } from "./relayFailureText.ts";
 import { nameTails, tailedName } from "../lib/pcNames.ts";
 import { RowMenu, rowMenuAnchor, type RowMenuItem } from "./RowMenu.tsx";
@@ -156,7 +156,7 @@ export function MachineSidebar(props: Props) {
   const ownWays = new Set([...byKey, ...(relayPage ? pagePcs.pcs.map((pc) => pc.server_id) : [])]);
   const shellPcs = {
     pcs: otherPcRows(pagePcs.pcs, keyPcs?.pcs ?? [], listedPcs, listedHere, serverIdOfPath(window.location.pathname)),
-    status: page.status, accountOff: page.accountOff, recheck: page.recheck,
+    status: page.status, accountOff: page.accountOff, recheck: page.recheck, removed: page.removed,
   };
   const [offMachines, otherMachines] = splitPcRows(props.machines, machine => machineRow(machine).word === "off");
   const [offLinks, otherLinks] = splitPcRows(shellPcs.pcs, pc => rowReach(shellPcs, pc.server_id, failures.get(pc.server_id), accountReasons.get(pc.server_id)).word === "off");
@@ -532,6 +532,7 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
   const resting = session.resting;
   const noticed = Boolean(machine.action_required || machine.updating);
   const machineRow = useMachineRow();
+  const page = usePagePcs();
   // a PC this page's server keeps trying on its own (`away`) is asked to try now; a relay PC the relay found off too
   const canAskServer = !props.watching && !otherPc && session.away !== null;
   const row = machineRow(machine, props.watching || canAskServer ? { canRecheck: canAskServer } : {});
@@ -703,7 +704,11 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
       {lostWords.reason !== null && <span className="machine-menu-note">{lostWords.reason}</span>}
     </span>} />}
     {confirmRemove && <ConfirmDialog title={t("Remove PC {name}?", { name: tailedName(machine.name, tail) })} body={t(pairedPc(machine) ? "Removes this PC here. To end its access too, revoke it under Settings → PCs & devices on that PC." : "Removes this registration. Remote sessions keep running.")} confirmLabel={t("Remove PC")}
-      onConfirm={async () => { await mutate("DELETE", undefined, true); setConfirmRemove(false); }} onClose={() => setConfirmRemove(false)} />}
+      onConfirm={async () => {
+        const undo = keepRemovedHere(page.desktop, machine);
+        try { await mutate("DELETE", undefined, true); } catch (error) { undo(); throw error; }
+        setConfirmRemove(false);
+      }} onClose={() => setConfirmRemove(false)} />}
     {error && <p className="machine-error" role="alert">{error}</p>}
     {!quiet && !folded && !online && !machine.snapshot && machineSessionEnded(machine) && <p className="tree-state machine-empty" role="status">{t("No saved sessions")}</p>}
     {(!folded || filtered !== null) && (machine.snapshot !== null || online) && <div className={online ? "" : "machine-offline"} inert={!online} hidden={folded}>
