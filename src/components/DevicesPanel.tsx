@@ -282,12 +282,9 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, onD
    * account wants it (a device added before this one); an account refusal reads in the app's words. A removal called off
    * (the panel went) removes nothing more: "cancelled"; "left": the page left to sign in.
    */
-  const removeFromAccount = async (row: RegisteredDevice, failed: Error): Promise<"blocked" | "left" | "cancelled"> => {
-    removal.current?.abort();
-    const controller = new AbortController();
-    removal.current = controller;
+  const removeFromAccount = async (row: RegisteredDevice, failed: Error, signal: AbortSignal): Promise<"blocked" | "left" | "cancelled"> => {
     let outcome: BlockOutcome;
-    try { outcome = await blockInAccount(row, { signInAgain: signInToRemove, signal: controller.signal, blocked: setSignInLink }); }
+    try { outcome = await blockInAccount(row, { signInAgain: signInToRemove, signal, blocked: setSignInLink }); }
     catch (error) {
       if (error instanceof AccountServiceError) {
         if (error.code === "reauth_required" || error.code === "session_not_fresh") throw new Error(t("To remove it from your account, sign in again in Settings → Account → Manage account → My devices."));
@@ -302,8 +299,15 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, onD
     if (outcome === "sign-in-failed") throw new Error(t("The sign-in did not finish. Try again."));
     return outcome;
   };
+  /** One press's removal, called off when the panel goes or another press starts: every row it removes checks it. */
+  const startRemoval = (): AbortSignal => {
+    removal.current?.abort();
+    const controller = new AbortController();
+    removal.current = controller;
+    return controller.signal;
+  };
   const removeEverywhere = async (d: PairedDevice, row: RegisteredDevice): Promise<void> => {
-    const outcome = await removeFromAccount(row, new Error(t("{name} could not be removed. Try again.", { name: d.label })));
+    const outcome = await removeFromAccount(row, new Error(t("{name} could not be removed. Try again.", { name: d.label })), startRemoval());
     if (outcome === "cancelled") return;
     if (outcome === "left") { setLeaving(null); return; }
     // the account let it go, which every PC follows: this PC's own revoke is only sooner, so its failure (a PC that read
@@ -331,14 +335,16 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, onD
   const removeOlder = async (newest: PairedDevice, older: readonly PairedDevice[]): Promise<void> => {
     const failed = new Error(t("{name} could not be removed. Try again.", { name: newest.label }));
     const inAccount = new Set(everywhereRows(older).map((d) => d.id));
+    const signal = startRemoval();
     const done: PairedDevice[] = [];
     let blocked = 0;
     try {
       for (const d of older) {
+        if (signal.aborted) return;
         const row = accountRow(d);
         if (inAccount.has(d.id) && row !== null) {
           // the first one added before this device signs in again; the rest go with that sign-in, as stored by then
-          const outcome = await removeFromAccount(row, failed);
+          const outcome = await removeFromAccount(row, failed, signal);
           if (outcome === "cancelled") return;
           if (outcome === "left") { setPruning(null); return; }
           blocked += 1;

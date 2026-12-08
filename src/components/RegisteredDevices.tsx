@@ -76,7 +76,19 @@ export function RegisteredDevices({ account, pcHere, settling, legacy, onSignedO
   if (list === "legacy" || (pcHere && list === "failed")) return <>{legacy}</>;
   const name = (row: RegisteredDevice) => row.label || t("Device {number}", { number: row.no });
   const remove = async (row: RegisteredDevice, session: AccountSession) => {
-    const stored = await signInOfAccount(indexedAccountService, account);
+    // called off when the list goes or the dialog closes, from the first read on
+    attempt.current?.abort();
+    const controller = new AbortController();
+    attempt.current = controller;
+    let stored: AccountSession;
+    try { stored = await signInOfAccount(indexedAccountService, account); }
+    catch (error) {
+      if (controller.signal.aborted) return;
+      // this sign-in ended meanwhile: the page says so, as a read of the list does, never the service's own words
+      if (error instanceof SignedOutError) { setAsked(null); if (onSignedOut) onSignedOut(); else await read(); return; }
+      throw new Error(t("{name} could not be removed. Try again.", { name: name(row) }));
+    }
+    if (controller.signal.aborted) return;
     // this device's own leave signs with the sign-in the list was read with; another device goes with the sign-in stored
     // now, which a sign-in again before (or during) this removal may have replaced
     if (row.current ? !sameSignIn(stored, session) : stored.account !== account) { setAsked(null); await read(); return; }
@@ -90,9 +102,6 @@ export function RegisteredDevices({ account, pcHere, settling, legacy, onSignedO
         if (await indexedAccountService.forSignIn(session).removeRegisteredDevice(record)) keepAddPcWaiting(null);
         if (onSignedOut) onSignedOut(); else await read();
       } else {
-        attempt.current?.abort();
-        const controller = new AbortController();
-        attempt.current = controller;
         const outcome = await blockInAccount(row, { signInAgain: signInToRemove, signal: controller.signal, blocked: setLink }).finally(() => setLink(null));
         if (outcome === "cancelled") return;
         if (outcome === "left") { setAsked(null); return; }

@@ -64,6 +64,7 @@ export async function blockInAccount(row: Pick<RegisteredDevice, "key" | "no">, 
       const wantsSignIn = error instanceof AccountServiceError && (error.code === "reauth_required" || error.code === "session_not_fresh");
       if (!wantsSignIn || signedInAgain || signInAgain === undefined) throw error;
     }
+    if (signal.aborted) return "cancelled";
     const again = await signInAgain(session, blocked, signal);
     if (signal.aborted) return "cancelled";
     if (again === "left") return "left";

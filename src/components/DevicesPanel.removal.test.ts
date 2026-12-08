@@ -31,6 +31,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  extraRows = [];
   for (const spy of spies.splice(0)) spy.mockRestore();
   await page.close();
   if (htmlElement) Object.defineProperty(globalThis, "HTMLElement", htmlElement);
@@ -147,8 +148,9 @@ it.each([
  * with the key that sign-in registers (7).
  */
 const SIGNED_IN = { account: "acct", provider: "github", service: "https://account.example", sign_in_id: "s", access_token: "a", refresh_token: "r", expires_at: Date.now() + 3_600_000 } satisfies AccountSession;
+let extraRows: RegisteredDevice[] = [];
 const accountRows = (me: { no: number; key: string }): RegisteredDevice[] => [
-  { key: "k-old", no: 2, label: "Ovis Desktop (Windows)", os: "windows", lastUse: null, current: false },
+  { key: "k-old", no: 2, label: "Ovis Desktop (Windows)", os: "windows", lastUse: null, current: false }, ...extraRows,
   { key: me.key, no: me.no, label: "Ovis app (Android)", os: "android", lastUse: null, current: true },
 ];
 const keyOf = (sign_in_id: string, no: number, spki: string): Key => ({ account: "acct", sign_in_id, no, key: { public_spki: spki, private_key: {} as CryptoKey } } as Key);
@@ -259,5 +261,66 @@ it("offers no removal of a device added before this one where this page cannot s
     await openWithAccount();
     await press("Remove Ovis Desktop (Windows)");
     expect(buttons()).toEqual(["Close"]);
+  } finally { keepShellAccount(null); }
+});
+
+it("removes no more of Remove older sign-ins once the panel is gone", async () => {
+  extraRows = [{ key: "k-old2", no: 3, label: "Ovis Desktop (Windows)", os: "windows", lastUse: null, current: false },
+    { key: "k-desk", no: 4, label: "Ovis Desktop (Windows)", os: "windows", lastUse: null, current: false }];
+  const { block } = signedInAccount({ fresh: true });
+  let release: () => void = () => {};
+  block.mockImplementationOnce(() => new Promise<void>((resolve) => { release = resolve; }));
+  const desk = (id: string, key: string) => device(id, "Ovis Desktop (Windows)", { through_account: true, account_device_key: key, remote_revoke: "older" });
+  await open([{ ...phone, account_device_key: "k-me" }, desk("b", "k-old"), desk("e", "k-old2"), desk("f", "k-desk")]);
+  await act(async () => {});
+  try {
+    await act(async () => { [...document.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Remove older sign-ins")!.click(); });
+    await act(async () => { confirmButton().click(); });
+    await page.render(null);
+    await act(async () => { release(); });
+    expect(signers(block)).toHaveLength(1);
+  } finally { keepShellAccount(null); }
+});
+
+it("asks for no sign-in again once the panel is gone before the account answers", async () => {
+  const { signInsAgain, block } = signedInAccount();
+  let refuse: (error: unknown) => void = () => {};
+  block.mockImplementationOnce(() => new Promise<void>((_resolve, reject) => { refuse = reject; }));
+  try {
+    await openWithAccount();
+    await press("Remove Ovis Desktop (Windows)");
+    await act(async () => { confirmButton().click(); });
+    await page.render(null);
+    await act(async () => { refuse(new AccountServiceError(403, "reauth_required", "Sign in again on this device first")); });
+    expect([signInsAgain.length, signers(block).length]).toEqual([0, 1]);
+  } finally { keepShellAccount(null); }
+});
+
+it("removes nothing from My devices once it is gone while this device's sign-in is read", async () => {
+  const { block } = signedInAccount({ fresh: true });
+  try {
+    await page.render(createElement(SettingsProvider, null, createElement(RegisteredDevices, { account: "acct", pcHere: false, settling: false, legacy: null })));
+    await act(async () => {});
+    await act(async () => { [...document.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Remove")!.click(); });
+    let answer: (session: AccountSession) => void = () => {};
+    signedInHere.mockImplementationOnce(() => new Promise<AccountSession | undefined>((resolve) => { answer = resolve; }));
+    await act(async () => { confirmButton().click(); });
+    await page.render(null);
+    await act(async () => { answer(SIGNED_IN); });
+    expect(block).not.toHaveBeenCalled();
+  } finally { keepShellAccount(null); }
+});
+
+it("closes My devices' question without the service's words when this sign-in ended meanwhile", async () => {
+  const { block } = signedInAccount();
+  try {
+    await page.render(createElement(SettingsProvider, null, createElement(RegisteredDevices, { account: "acct", pcHere: false, settling: false, legacy: null })));
+    await act(async () => {});
+    await act(async () => { [...document.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Remove")!.click(); });
+    signedInHere.mockResolvedValue(undefined);
+    await act(async () => { confirmButton().click(); });
+    expect(dialog()).toBeNull();
+    expect(document.body.textContent).not.toContain("Sign in to your account again");
+    expect(block).not.toHaveBeenCalled();
   } finally { keepShellAccount(null); }
 });
