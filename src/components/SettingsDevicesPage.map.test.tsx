@@ -204,6 +204,7 @@ async function hostedRoster({ pairings, found, account }: { readonly pairings: P
   return [{ ...host, server_id: here }];
 }
 
+/** The map over that list (`hostedRoster`), with the PC's devices not read yet: the list it draws from, by name. */
 async function hostedPage(options: Parameters<typeof hostedRoster>[0]) {
   const roster = await hostedRoster(options);
   const devices = createDeviceListStore();

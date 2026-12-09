@@ -42,7 +42,8 @@ export function useOrbitSelection(): readonly [OrbitTarget | null, (target: Orbi
   const [selected, select] = useState<OrbitTarget | null>(null);
   useLayoutEffect(() => {
     if (selected === null) return;
-    // an account PC's row is its account row or, when this page opens it itself, its link row; an Off link PC has one too
+    // an account PC's row is its account row or, when this page opens it itself, its link row; a PC this page opens
+    // itself with no roster tree and no account row (off, failed or removed alike) has only its link row
     const attrs = selected.kind === "account" ? ["data-account-pc", "data-pc-link"]
       : selected.kind === "link" ? ["data-pc-link"]
       : [selected.kind === "machine" ? "data-machine" : "data-device"];
