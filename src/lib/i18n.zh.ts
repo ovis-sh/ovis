@@ -37,6 +37,10 @@ import { APP_NAMES_ZH } from "./i18n/app-names.ts";
  * Placeholders in braces keep their English names.
  */
 const BASE: Record<string, string> = {
+  "Device {number}": "设备 {number}",
+  "Last used {date}": "上次使用 {date}",
+  "Last use unknown": "无使用记录",
+  "In use now|pc state": "正在使用",
   "Connect devices": "连接设备",
   "PCs & devices": "电脑和设备",
   "Rename…": "重命名…",
@@ -763,6 +767,7 @@ const BASE: Record<string, string> = {
   "Do this on that PC itself.": "请在那台电脑本机上操作。",
   "This can only be done on that PC itself.": "这只能在那台电脑本机上完成。",
   "This PC is locked: only devices approved on its own screen can open it.": "这台电脑已锁定：只有在它自己的屏幕上批准过的设备才能打开它。",
+  "Last checked {when}": "上次检查：{when}",
 };
 
 export const ZH_PARTS: Record<string, Record<string, string>> = {
