@@ -1,5 +1,5 @@
 import { shownPairings, subscribeMachineEvents } from "./machine-events.ts";
-import { rosterWire, wireMachine, wireMachineEvent, type WireMachine } from "../shared/compact-agents.ts";
+import { postedWire, rosterWire, wireMachine, wireMachineEvent, type WireMachine } from "../shared/compact-agents.ts";
 import { isForwardBind, type DevicePairedEvent, type DevicePairedSeenEvent, type DeviceRemovedEvent, type MachineForwardRequest, type MachineForwardResponse, type MachineRoster, type PcInstallJob, type PcInstallRequest, type PcUpdateAll, type PcUpdateStarted, type PendingRedemptionsEvent, type RelayPairingsEvent, type RemotePairingsEvent, type SetupAction, type SetupRequest } from "../shared/machines.ts";
 import type { AgentRowTokens } from "../shared/pane-tokens.ts";
 import type { SharedPreferences } from "../shared/preferences.ts";
@@ -99,7 +99,7 @@ async function handleWindowPc(request: Request, action: string, manager: Machine
   }
   try {
     return jsonResponse({ machine: wireMachine(await manager.openAccountPc(body.pc, body.public_key,
-      typeof body.refused_pairing === "string" ? body.refused_pairing : undefined), { ...rosterWire(new URL(request.url).searchParams), compact: false }) });
+      typeof body.refused_pairing === "string" ? body.refused_pairing : undefined), postedWire(body)) });
   } catch (error) {
     if (error instanceof AccountPcError && error.failure === "invalid") return fail("invalid_body", error.message, 400);
     if (!(error instanceof WindowPcError)) throw error;
@@ -371,7 +371,7 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
       if (!canSendSecret(request)) return fail("https_required", "A pairing link requires HTTPS or localhost", 403);
       const body: unknown = await request.json().catch(() => null);
       if (!isJsonObject(body)) return fail("invalid_body", "Expected a pairing link", 400);
-      return jsonResponse({ machine: await manager.addRelay(body.link, body.name, body.found) }, 201);
+      return jsonResponse({ machine: wireMachine(await manager.addRelay(body.link, body.name, body.found), postedWire(body)) }, 201);
     }
     // Add a connection → Direct, an https address: only a window direct to this PC that drives it gets here (dispatch.ts)
     if (parts[0] === "address" && parts.length === 1 && request.method === "POST") {
@@ -380,7 +380,7 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
       if (!canSendSecret(request)) return fail("https_required", "A pairing code requires HTTPS or localhost", 403);
       const body: unknown = await request.json().catch(() => null);
       if (!isJsonObject(body)) return fail("invalid_body", "Expected an address and a code", 400);
-      try { return jsonResponse({ machine: await manager.addAddress(body.address, body.code, body.name) }, 201); }
+      try { return jsonResponse({ machine: wireMachine(await manager.addAddress(body.address, body.code, body.name), postedWire(body)) }, 201); }
       catch (error) {
         if (!(error instanceof AddressPcError)) throw error;
         const [message, status] = ADDRESS_PC_WORDS[error.failure];
@@ -455,7 +455,7 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
       if (request.method !== "POST") return fail("method_not_allowed", "Use GET or POST", 405);
       const body: unknown = await request.json().catch(() => null);
       if (!isJsonObject(body)) return fail("invalid_body", "Expected the address of a PC found on Tailscale", 400);
-      try { return jsonResponse({ machine: await manager.addTailnet(body.url) }, 201); }
+      try { return jsonResponse({ machine: wireMachine(await manager.addTailnet(body.url), postedWire(body)) }, 201); }
       catch (error) {
         if (error instanceof TypedCodeError) {
           const [message, status] = CODE_FAILURES[error.failure];

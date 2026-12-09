@@ -379,16 +379,18 @@ export interface FoundOvis { socket_path: string; runtime: "herdr-core"; port?: 
 const LEGACY_MACHINE_ACTIONS = ["connect", "update_bridge", "setup", "bridge_conflict", "windows_login", "windows_start_failed", "choose_herdr", "install_ovis"] as const;
 export const MACHINE_ACTIONS = [...LEGACY_MACHINE_ACTIONS, "tailscale_check"] as const;
 export type MachineAction = typeof MACHINE_ACTIONS[number];
-/** A roster read's `actions=`: the actions this client words (a client that names none knows LEGACY_MACHINE_ACTIONS). */
+/** A roster read's `actions=`: the actions this client words (a client that names none knows LEGACY_MACHINE_ACTIONS). A POST
+ * whose answer carries a PC row takes MACHINE_ACTIONS as its body's `actions` instead: a managing POST takes no query. */
 export const MACHINE_ACTIONS_QUERY = `actions=${MACHINE_ACTIONS.join(",")}`;
 
 /**
- * The actions a client named (`actions=` of a roster read, or the machine-events frame's `actions`). One that names none
- * is from before the list (0.5.15 and older) and words any other action as "needs web access setup".
+ * The actions a client named (`actions=` of a roster read, a POST body's or the machine-events frame's `actions`). One
+ * that names none, or an empty list, is from before the list (0.5.15 and older) and words any other action as "needs web
+ * access setup".
  */
 export function knownMachineActions(named: unknown): ReadonlySet<MachineAction> {
-  const listed: readonly unknown[] | null = typeof named === "string" ? named.split(",") : Array.isArray(named) ? named : null;
-  if (listed === null) return new Set(LEGACY_MACHINE_ACTIONS);
+  const listed: readonly unknown[] = typeof named === "string" ? named.split(",").filter(Boolean) : Array.isArray(named) ? named : [];
+  if (listed.length === 0) return new Set(LEGACY_MACHINE_ACTIONS);
   return new Set(MACHINE_ACTIONS.filter((action) => listed.includes(action)));
 }
 /** `ovis`: the PC's own Ovis updates itself (Machine.remote_ovis); absent for a bridge this app installs */

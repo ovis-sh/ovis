@@ -170,7 +170,8 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Pair
  * Machine/SetupJob.runtime names the verified runtime (herdr or herdr-core); absent until known.
  * GET /api/machines -> MachineRoster { machines: Machine[] }; GET /api/machines/events -> MachineEvent SSE
  *   `actions=` (MACHINE_ACTIONS_QUERY) names the actions the client words; an action it did not name, or every one past
- *   0.5.15's when it names none, comes as `action_required: null`, the PC then read by its state and `error` alone.
+ *   0.5.15's when it names none, comes as `action_required: null`, the PC then read by its state and `error` alone. A POST
+ *   answering with one PC row (account open, address, relay, tailnet) takes the list as its body's `actions`.
  * GET /api/machines?verify_source_boot=:id -> MachineRoster with verified_source_boot { machine_id, boot_id }:
  *   the boot id of the server behind that PC, asked for during this request (the local one directly,
  *   a remote one by the manager's authenticated GET /api/health over its connection), never a cached
