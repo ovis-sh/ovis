@@ -6,5 +6,4 @@
  * file, plus the copy it decodes into), and the route bounds that body itself (server/paste.ts).
  */
 export const MAX_ATTACHMENT_BYTES = 32 * 1024 * 1024;
-/** How the chat refers to a stored picture in a message. */
 export const imageMention = (path: string): string => `@${path} `;

@@ -687,14 +687,12 @@ describe("Claude's other tools on a card from the hook's request", () => {
     }
   });
 
-  // on Windows a restart takes up no launch (resume), so none comes back pinned
   it.skipIf(!posix)("refuses a prompt told in another mode than the one Ovis 0.5.16 pinned for its launch, so it never runs, and tells one in that mode", async () => {
     const root = tempRoot();
     const earlier = new ApprovalHub(join(root, "h"), [claudeApprovals]);
     started.push(earlier);
     const hook = ourHook(launch(earlier, "t9", undefined)!);
     earlier.stop();
-    // the launches that Ovis saved, its pin on this one as it wrote it, are taken up after an update
     const saved = join(root, "h", "launches.json");
     writeFileSync(saved, JSON.stringify((JSON.parse(readFileSync(saved, "utf8")) as Record<string, unknown>[]).map((entry) => ({ ...entry, pinned: "acceptEdits" }))));
     const turns: string[] = [];
