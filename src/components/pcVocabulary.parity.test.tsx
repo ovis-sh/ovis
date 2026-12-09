@@ -9,6 +9,7 @@ import type { AccountPcState } from "../lib/api.ts";
 import { sweepLocks } from "../lib/relay/pcSweepLocks.fixture.ts";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 import { pcRow } from "../lib/relay/pcRow.ts";
+import { accountOtherRows } from "../lib/relay/pcPick.ts";
 import { pcSession } from "../lib/relay/pcSession.ts";
 import * as probes from "../lib/relay/pcStatus.ts";
 import type { PcStatus } from "../lib/relay/pcStatus.ts";
@@ -98,6 +99,16 @@ it("link rows: a failed session and a missing account key outrank the probe with
   const failures = new Map<string, RelayFailure>([[id, "pc-unresponsive"]]);
   renders(<ShellPcs {...props} failures={failures} />, selector, "Could not reach this machine", ["Check again"]);
   renders(<ShellPcs {...props} failures={failures} reasons={new Map([[id, "no_key"]])} />, selector, "On");
+});
+
+it("the My PCs list and drawer say Checking for a newly joined PC, with or without a sweep under way", () => {
+  const pc = { ...desk, last_seen_at: null, accountOpen: true } satisfies MyPc;
+  const pcs = accountOtherRows([pc], { devices: [], keyed: true });
+  const checking = new Map<string, PcStatus>([[id, { kind: "checking" }]]);
+  for (const status of [new Map<string, PcStatus>(), checking]) {
+    renders(<MyPcs devices={[]} accountPcs={[pc]} checked={status} phone={phone} />, ".my-pc-state", "Checking…");
+    renders(<ShellPcs pcs={pcs} status={status} accountOff={new Set()} recheck={noop} />, ".shell-pc-off > span:first-child", "Checking…");
+  }
 });
 
 it("the tree reads its actual relay session, not the directory or a synthetic check", async () => {

@@ -20,7 +20,7 @@ import { pcWordText } from "./relayPcState.tsx";
 import { relayFailureText } from "./relayFailureText.ts";
 import { StatusDot } from "./StatusDot.tsx";
 
-interface ShellPc { readonly server_id: string; readonly name: string | null; readonly relay?: string }
+interface ShellPc { readonly server_id: string; readonly name: string | null; readonly relay?: string; readonly lastSeenAt?: string | null }
 type Sweep = Pick<ReturnType<typeof createPcSweepType>, "status" | "display" | "check" | "checkOne" | "stop">;
 
 /** A list of other PCs: its rows, what this device's checks found of each, the ones the account has not heard from lately, and Check again. */
@@ -147,8 +147,9 @@ export function useShellPcs(on: boolean, shown: boolean, load: () => Promise<She
 }
 
 /** What a row of `view` says of its PC: this device's check of it and the account's word, as every list says it. */
-export function rowReach(view: Pick<ShellPcsView, "status" | "accountOff"> & { readonly removed?: (serverId: string) => boolean; readonly awaitingRegistration?: ReadonlySet<string> | undefined }, serverId: string, failure?: RelayFailure, openReason?: PcOpenReason): PcRow {
-  return pcRow({ probe: view.status.get(serverId), pc: { offline: view.accountOff.has(serverId) }, failure, openReason, awaitingRegistration: view.awaitingRegistration?.has(serverId), canRecheck: true, removed: view.removed?.(serverId) === true });
+export function rowReach(view: Pick<ShellPcsView, "status" | "accountOff"> & { readonly removed?: (serverId: string) => boolean; readonly awaitingRegistration?: ReadonlySet<string> | undefined }, { server_id: serverId, lastSeenAt }: Pick<ShellPc, "server_id" | "lastSeenAt">, failure?: RelayFailure, openReason?: PcOpenReason): PcRow {
+  const pc = { offline: view.accountOff.has(serverId), ...(lastSeenAt === undefined ? {} : { listed: true, joined: true as const, last_seen_at: lastSeenAt }) };
+  return pcRow({ probe: view.status.get(serverId), pc, failure, openReason, awaitingRegistration: view.awaitingRegistration?.has(serverId), canRecheck: true, removed: view.removed?.(serverId) === true });
 }
 
 /**
@@ -171,7 +172,7 @@ export function ShellPcs({ pcs, status, accountOff, recheck, tails, failures, re
     <ul className="shell-pcs" aria-label={t("Other PCs")}>
       {pcs.map((pc) => {
         const held = reasons?.get(pc.server_id);
-        const { word, dot, checking, actions, failure } = rowReach({ status, accountOff, removed, awaitingRegistration }, pc.server_id, failures?.get(pc.server_id), held);
+        const { word, dot, checking, actions, failure } = rowReach({ status, accountOff, removed, awaitingRegistration }, pc, failures?.get(pc.server_id), held);
         const name = pc.name ?? t("Unnamed PC");
         const text = pcWordText(word, t);
         const why = held !== undefined ? pcOpenReasonText(t, held, name) : failure ? relayFailureText(t, failure, name) : null;

@@ -6,7 +6,7 @@ import { type PcOpenReason, pcOpenability, type PcOpenability, type PcOpenHere }
 import { pcReachability, type PcReachability } from "./pcReachability.ts";
 import type { PcFinding, PcStatus } from "./pcStatus.ts";
 
-type AccountFacts = Partial<Pick<MyPc, "paired" | "offline" | "outdated" | "listed" | "last_seen_at">>;
+type AccountFacts = Partial<Pick<MyPc, "paired" | "offline" | "outdated" | "listed" | "joined" | "last_seen_at">>;
 
 export interface PcRowFacts {
   readonly pc?: AccountFacts | undefined;
@@ -97,7 +97,11 @@ function rowWord(facts: PcRowFacts, reach: PcReachability["reach"], firstCheck: 
     case "off": return "off";
     case "unknown":
       if (reach.reason !== "unchecked") return "failed";
-      if (!facts.unread && facts.pc?.listed && facts.pc.last_seen_at != null) return "seen";
+      if (!facts.unread && facts.pc?.listed) {
+        if (facts.pc.last_seen_at != null) return "seen";
+        // An added PC that has never checked in is waiting for its first finding, even before the sweep starts.
+        if (facts.pc.joined && facts.pc.last_seen_at === null) return "checking";
+      }
       return firstCheck ? "checking" : "unknown";
     default: return reach satisfies never;
   }

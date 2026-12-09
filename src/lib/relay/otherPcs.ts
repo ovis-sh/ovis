@@ -79,6 +79,8 @@ export interface AccountOtherPc {
   readonly server_public_key: string;
   readonly open: boolean;
   readonly off: boolean;
+  /** The mailbox observation for this joined PC; null means it has not checked in. */
+  readonly lastSeenAt?: string | null;
   /** why it does not open by the account key (pcOpenability), on a row that does not */
   readonly reason?: PcOpenReason;
 }
@@ -712,7 +714,7 @@ export function useAccountPcsSettled(pcs: OtherPcs | null): boolean {
 }
 
 function sameAccountPc(a: AccountOtherPc, b: AccountOtherPc): boolean {
-  return a.server_id === b.server_id && a.name === b.name && a.relay === b.relay && a.server_public_key === b.server_public_key && a.open === b.open && a.off === b.off && a.reason === b.reason;
+  return a.server_id === b.server_id && a.name === b.name && a.relay === b.relay && a.server_public_key === b.server_public_key && a.open === b.open && a.off === b.off && a.lastSeenAt === b.lastSeenAt && a.reason === b.reason;
 }
 
 function sameRow(a: Machine, b: Machine): boolean {

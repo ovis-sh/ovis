@@ -6,11 +6,12 @@ import { accountOpenablePcs, accountOtherRows, openablePcs, pcOpenability, type 
 const ID = "a".repeat(32);
 const KEY = "server-key";
 const RELAY = "wss://relay.example";
+const SEEN_AT = "2026-12-09T00:00:00Z";
 
 /** An account PC this device may open by the account key: a trusted route. */
 function accountPc(over: Partial<MyPc> = {}): MyPc {
   return {
-    server_id: ID, name: "Desk", offline: false, outdated: false, last_seen_at: new Date().toISOString(), added_at: new Date(Date.now() - 864e5).toISOString(),
+    server_id: ID, name: "Desk", offline: false, outdated: false, last_seen_at: SEEN_AT, added_at: new Date(Date.now() - 864e5).toISOString(),
     listed: true, joined: true, paired: false, linked: false, join: { server_public_key: KEY, relay: RELAY }, accountOpen: true, ...over,
   };
 }
@@ -36,7 +37,7 @@ describe("pcOpenability: the one rule for opening an account PC by the account k
 
   it("opens a PC whose pairing here never finished by the account key: that pairing no longer holds it back", async () => {
     const devices = [await saved({ device_id: null })];
-    expect(accountOtherRows([accountPc()], { devices, ...open })).toEqual([{ server_id: ID, name: "Desk", relay: RELAY, server_public_key: KEY, open: true, off: false }]);
+    expect(accountOtherRows([accountPc()], { devices, ...open })).toEqual([{ server_id: ID, name: "Desk", relay: RELAY, server_public_key: KEY, open: true, off: false, lastSeenAt: SEEN_AT }]);
   });
 
   it.each<[string, () => Promise<{ pc: MyPc; devices: RelayDevice[]; fresh?: boolean; keyed?: boolean }>, PcOpenReason]>([
@@ -80,7 +81,7 @@ describe("pcOpenability: the one rule for opening an account PC by the account k
 describe("accountOtherRows: the account's PCs the sidebar lists beside this device's own pairings", () => {
   it("lists a PC whose pairing here never finished as one the account key opens", async () => {
     expect(accountOtherRows([accountPc()], { devices: [await saved({ device_id: null })], keyed: true }))
-      .toEqual([{ server_id: ID, name: "Desk", relay: RELAY, server_public_key: KEY, open: true, off: false }]);
+      .toEqual([{ server_id: ID, name: "Desk", relay: RELAY, server_public_key: KEY, open: true, off: false, lastSeenAt: SEEN_AT }]);
   });
 
   it("leaves out a PC a finished pairing here lists already, and one that never joined the account", async () => {
@@ -91,11 +92,11 @@ describe("accountOtherRows: the account's PCs the sidebar lists beside this devi
 
   it("still offers to open an offline account PC", () => {
     expect(accountOtherRows([accountPc({ offline: true })], { devices: [], keyed: true }))
-      .toEqual([{ server_id: ID, name: "Desk", relay: RELAY, server_public_key: KEY, open: true, off: true }]);
+      .toEqual([{ server_id: ID, name: "Desk", relay: RELAY, server_public_key: KEY, open: true, off: true, lastSeenAt: SEEN_AT }]);
   });
 
   it("opens one pcOpenability opens, with no reason", () => {
     expect(accountOtherRows([accountPc()], { devices: [], keyed: true }))
-      .toEqual([{ server_id: ID, name: "Desk", relay: RELAY, server_public_key: KEY, open: true, off: false }]);
+      .toEqual([{ server_id: ID, name: "Desk", relay: RELAY, server_public_key: KEY, open: true, off: false, lastSeenAt: SEEN_AT }]);
   });
 });

@@ -309,7 +309,8 @@ export function useLinkPcs(listed: readonly Pick<Machine, "server_id" | "relay" 
     pcs: pageLinks(page, listed),
     status: page.status, accountOff: page.accountOff, recheck: page.recheck, removed: page.removed, addBack: page.addBack, awaitingRegistration: page.desktop?.awaitingRegistration,
   };
-  return { ...view, rowOf: (serverId: string): PcRow => rowReach(view, serverId, page.failures.get(serverId), page.reasons.get(serverId)) };
+  const byId = new Map(view.pcs.map(pc => [pc.server_id, pc]));
+  return { ...view, rowOf: (serverId: string): PcRow => rowReach(view, byId.get(serverId) ?? { server_id: serverId }, page.failures.get(serverId), page.reasons.get(serverId)) };
 }
 
 export function CheckOpenAgain({ retry }: { retry: (() => void) | undefined }) {
