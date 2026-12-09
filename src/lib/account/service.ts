@@ -453,13 +453,13 @@ export class AccountService {
     if (session.sign_in_generation === undefined) return false;
     let kept = false;
     let replaced: AccountSession | undefined;
-    await store.updateMany(["session", "generation", "doorbell"], (current) => {
+    await store.updateMany(["session", "generation", "doorbell", "removed_signin"], (current) => {
       kept = current.generation === session.sign_in_generation
         && (options.wanted?.(current.session) ?? true);
       if (!kept) return current;
       const { replacing } = options;
       replaced = replacing !== undefined && current.session !== undefined && sameSignIn(current.session, replacing) && holdsDoorbell(current.doorbell, current.session) ? current.session : undefined;
-      return replaced === undefined ? { ...current, session } : { ...current, session, doorbell: undefined };
+      return { ...current, session, removed_signin: undefined, ...(replaced === undefined ? {} : { doorbell: undefined }) };
     });
     const ended = replaced;
     if (ended !== undefined) {
@@ -1055,7 +1055,17 @@ export class AccountService {
 
 
   async registeredDevices(): Promise<ReturnType<typeof registeredDevices>> {
-    try { return registeredDevices(await this.call("GET", "/v1/devices", undefined, AbortSignal.timeout(8_000))); }
+    try {
+      const started = await this.snapshot();
+      const body = await this.forSnapshot(started).call("GET", "/v1/devices", undefined, AbortSignal.timeout(8_000));
+      const key = await this.options.store.get("signin_key");
+      if (key?.no != null && key.account === started.session.account && key.sign_in_id === started.session.sign_in_id &&
+          isRecord(body) && Array.isArray(body.devices) && body.devices.some((row: unknown) =>
+            isRecord(row) && row.removed === true && row.key === key.key.public_spki && row.no === key.no)) {
+        return this.signedOut(started, await this.current(started), { key: key.key.public_spki, no: key.no });
+      }
+      return registeredDevices(body);
+    }
     catch (error) {
       if (error instanceof AccountServiceError && error.status === 404) return null;
       throw error;
@@ -1098,10 +1108,15 @@ export class AccountService {
   }
 
   /** Forgets the refused token only while it and its generation are still current. */
-  private async signedOut(started: SignInSnapshot, from: AccountSession): Promise<never> {
-    await this.options.store.updateMany(["session", "generation"], (current) =>
-      current.generation === started.generation && current.session?.refresh_token === from.refresh_token
-        ? { generation: crypto.randomUUID() } : current);
+  private async signedOut(started: SignInSnapshot, from: AccountSession, removed?: true | { readonly key: string; readonly no: number }): Promise<never> {
+    await this.options.store.updateMany(["session", "generation", "signin_key", "removed_signin"], (current) => {
+      if (current.generation !== started.generation || current.session?.refresh_token !== from.refresh_token) return current;
+      const key = current.signin_key;
+      const matches = key?.no != null && key.account === from.account && key.sign_in_id === from.sign_in_id;
+      if (removed && removed !== true && (!matches || key.key.public_spki !== removed.key || key.no !== removed.no)) return current;
+      return { generation: crypto.randomUUID(), signin_key: removed && matches ? undefined : key,
+        removed_signin: removed && matches ? { account: key.account, sign_in_id: key.sign_in_id, public_spki: key.key.public_spki, no: key.no } : undefined };
+    });
     throw new SignedOutError();
   }
 
@@ -1111,7 +1126,8 @@ export class AccountService {
     try {
       next = await requestToken(from.service, { grant_type: "refresh_token", refresh_token: from.refresh_token }, { fetch: this.fetch, now: this.now });
     } catch (error) {
-      if (error instanceof AccountServiceError && (error.status === 400 || error.status === 401)) return this.signedOut(started, from);
+      if (error instanceof AccountServiceError && (error.status === 400 || error.status === 401)) return this.signedOut(started, from,
+        error.status === 400 && error.code === "invalid_grant" && error.reason === "device_removed" ? true : undefined);
       await this.current(started);
       throw error instanceof AccountServiceError ? new AccountRefreshError(error) : error;
     }
@@ -1200,9 +1216,11 @@ export class AccountService {
       if (path === "/v1/devices/remove" && response.status === 200) return response.json();
       const safetyReceipt = path === "/v1/safety-records" && [200, 400, 403, 409].includes(response.status);
       if (!safetyReceipt) await this.current(started);
-      if (response.status === 401 && !refreshed) {
-        if (sent >= sends) {
-          const refusal = await failure(response);
+      if (response.status === 401) {
+        const refusal = await failure(response);
+        if (refusal.code === "unauthorized" && refusal.reason === "device_removed") return this.signedOut(started, live, true);
+        if (refreshed && only === undefined) return this.signedOut(started, live);
+        if (refreshed || sent >= sends) {
           await this.current(started);
           throw refusal;
         }
@@ -1210,8 +1228,6 @@ export class AccountService {
         stale = live.access_token;
         continue;
       }
-      // a strict call (`only`) refused again with tokens a refresh just gave: that request's refusal, not a revoked sign-in
-      if (response.status === 401 && only === undefined) return this.signedOut(started, live);
       if (!response.ok) {
         const refusal = await failure(response);
         if (!safetyReceipt) await this.current(started);

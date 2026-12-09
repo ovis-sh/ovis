@@ -5,6 +5,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { Machine } from "../../shared/machines.ts";
 import type { AppActions } from "../lib/actions.ts";
 import type { MyPc } from "../lib/account/myPcs.ts";
+import { desktopSignedIn } from "../lib/account/desktopSignedIn.test-helpers.ts";
+import { readKeyPcs, useDesktopKeyPcs } from "../lib/account/desktopPcs.ts";
+import { AccountService } from "../lib/account/service.ts";
 import type { AccountPcState } from "../lib/api.ts";
 import { sweepLocks } from "../lib/relay/pcSweepLocks.fixture.ts";
 import { openPage, type Page } from "../lib/page.fixture.ts";
@@ -371,6 +374,45 @@ it("draws on the map every other PC the sidebar lists, its trees and its link ro
     expect(dotTitle.textContent).toBe(sidebar[name] ?? null);
   }
   expect(head).toBe("2 of 5 connected");
+});
+
+it("an account removal beats an old connected window row but not an independent code pairing", async () => {
+  const { deps, store } = await desktopSignedIn("removed-window", "fresh");
+  await readKeyPcs(deps, "Desktop");
+  const key = await store.get("signin_key");
+  if (!key) throw new Error("Expected the registered key");
+  const service = new AccountService({ store, fetch: async (input) => {
+    const path = new URL(String(input)).pathname;
+    if (path === "/v1/devices") return Response.json({ devices: [{ key: key.key.public_spki, no: key.no, removed: true }] });
+    if (path === "/v1/pcs") return Response.json({ pcs: [] });
+    throw new Error(`Unexpected account request: ${path}`);
+  } });
+  const load = async () => ({ ...deps, service, check: async () => answered });
+  const stale = { ...machine, id: `account-${id}` };
+  const paired = { ...machine, id: "independent", server_id: "b".repeat(32), name: "Paired" };
+  const roster: Machine[] = [{ ...machine, id: "local", name: "Local", kind: "local", server_id: "c".repeat(32) }, stale, paired];
+  const devices = createDeviceListStore();
+  devices.set([]);
+  await RelayOrbitStage.preload();
+  function Surface() {
+    const desktop = useDesktopKeyPcs("links", true, load, roster);
+    return <PagePcs shown machines={roster} desktop={desktop}>
+      {tree(roster)}<ul><MyPcRow machine={stale} outside={false} items={[]} /></ul>
+      <HeaderPcSwitch name="Local" className="test" machines={roster} selectedMachineId="local" onPick={noop} />
+      <RelayOrbitMap machines={roster} devices={devices} relayStatus={null} watching={false} guest={false} selectedTarget={null} onSelectTarget={noop} />
+    </PagePcs>;
+  }
+  page.window.happyDOM.setViewport({ width: 390, height: 844 });
+  await view(<Surface />);
+  const { map, head } = sidebarAndMapPcs();
+  expect(map.Desk).toBe("Removed");
+  expect(head).toContain("1 of 2 connected");
+  expect(page.one(`li[data-machine="${stale.id}"] .settings-description`).textContent).toBe("Removed");
+  expect(page.one(".update-notice").textContent).toContain("Sign in again");
+  await act(async () => page.one<HTMLButtonElement>(".pc-switch").click());
+  const item = document.querySelector(`[data-item="pc:${stale.id}"]`);
+  expect(item?.textContent).toContain("Removed");
+  expect(item?.parentElement?.querySelector('[aria-label="Add back"], [aria-label="Check again"]')).toBeNull();
 });
 
 it("a PC removed here reads Removed with one Add back on the sidebar, the header switch, Settings and the map, and Add back ends the removal", async () => {

@@ -103,9 +103,11 @@ export function PagePcs({ machines = NO_ROWS, onAdded = () => {}, desktop: suppl
   };
   const owns = (id: string) => id === ownPc || failures.has(id) || desktop?.pcs.some(pc => pc.server_id === id) === true || hosted.pcs.some(pc => pc.server_id === id);
   const removals = useRemovals();
-  const removed = (id: string) => pcRemoval(removals, id, desktop?.account) !== undefined;
+  const accountKeyRemoved = (id: string) => desktop?.removedAccount !== undefined &&
+    (desktop.pcs.some(pc => pc.server_id === id) || machines.some(m => isWindowPc(m.id) && (m.relay?.server_id ?? m.server_id) === id));
+  const removed = (id: string) => accountKeyRemoved(id) || pcRemoval(removals, id, desktop?.account) !== undefined;
   const addBack = (id: string): (() => void) | undefined => {
-    if (watching) return undefined;
+    if (watching || accountKeyRemoved(id)) return undefined;
     if (desktop !== undefined) return removals.some((entry) => entry.server_id === id && entry.why === "here" && entry.account === desktop.account) ? () => desktop.restore(id) : undefined;
     return relayPage && pcRemoval(removals, id, null)?.why === "revoked" ? () => window.location.assign(serverScopePath(id)) : undefined;
   };

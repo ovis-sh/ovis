@@ -174,4 +174,5 @@ export const MACHINES_ZH: Record<string, string> = {
   "Connecting to that PC's Ovis…": "正在连接那台电脑上的 Ovis…",
   "Workspaces|sidebar lists": "工作区",
   "Sidebar lists": "侧边栏列表",
+  "This device was removed from your account. Sign in again to connect to your other PCs.": "此设备已从你的账户中移除。请重新登录以连接你的其他电脑。",
 };

@@ -116,7 +116,7 @@ export function rowOnline(row: Pick<PcRow, "word">): boolean {
  * says nothing against it: a kept open failure or a check that found the PC off hides a stale session's panes.
  */
 export function rowSessionUp(machine: { readonly state: string }, row: Pick<PcRow, "failure" | "word">): boolean {
-  return machine.state === "connected" && row.failure === undefined && row.word !== "off";
+  return machine.state === "connected" && row.failure === undefined && row.word !== "off" && row.word !== "removed";
 }
 
 /** A healthy row can show the check's measured time; a session's synthetic zero only proves reachability. */
