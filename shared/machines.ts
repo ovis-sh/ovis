@@ -68,7 +68,7 @@ export interface Machine {
   direct_via?: "lan" | "tailscale";
   /**
    * Connected, its roster read every few seconds instead of pushed: the PC ended or refused its event stream to this
-   * device (the hosted app's other PCs, apps/relay/otherPcs.ts). No server sends it.
+   * device (the hosted app's other PCs, relay/otherPcs.ts). No server sends it.
    */
   polling?: true;
   /** A relay PC that devices of this server may only watch. */

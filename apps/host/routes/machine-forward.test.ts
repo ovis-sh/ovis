@@ -70,7 +70,7 @@ it("accepts only one valid port from the owning Ovis page for a connected SSH PC
   await refusal(f.send("desk/forward", "POST", { port: 5173 }, { headers: { ...headers, origin: "http://other.localhost:5173" } }), 403, "invalid_origin");
   await refusal(f.send("desk/forward", "POST", { port: 5173 }, { headers: { ...headers, "x-herdr-update": "0" } }), 403, "forbidden");
   await refusal(f.send("desk/forward", "GET"), 405, "method_not_allowed");
-  await refusal(f.send("apps/relay/forward", "POST", { port: 5173 }), 409, "forward_not_ssh");
+  await refusal(f.send("relay/forward", "POST", { port: 5173 }), 409, "forward_not_ssh");
   await refusal(f.send("local/forward", "POST", { port: 5173 }), 409, "forward_not_ssh");
   await refusal(f.send("missing/forward", "POST", { port: 5173 }), 404, "machine_not_found");
   expect(f.forward).not.toHaveBeenCalled();

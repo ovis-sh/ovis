@@ -242,7 +242,7 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
   if (accountPc && !owner) return fail("owner_only", ACCOUNT_PC_OWNER_ONLY, 403);
   const managing = !["GET", "HEAD", "OPTIONS"].includes(request.method) && !proxyPath;
   if (managing && !(owner && updateRequestAllowed(request))) return fail("forbidden", OWNER_ONLY, 403);
-  if (request.method === "POST" && (parts.join("/") === "relay" || parts.join("/") === "apps/relay/code" || parts.join("/") === "tailnet") && source?.accountPolicyActive()) {
+  if (request.method === "POST" && (parts.join("/") === "relay" || parts.join("/") === "relay/code" || parts.join("/") === "tailnet") && source?.accountPolicyActive()) {
     if (source.accountError !== null) return fail("pc_add_account_unavailable", "Can't add a PC right now. Try again in a moment.", 409);
     return fail("pc_add_source_bound", "This PC is in an account. Add PCs from your account.", 409);
   }

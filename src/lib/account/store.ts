@@ -2,7 +2,7 @@
  * This client's account state (docs/account.md, rule 2): its one account key, made by WebCrypto as
  * non-extractable, its sign-in with the account service, and a sign-in on its way through the
  * provider's pages. In an IndexedDB database of its own, `ovis-account`: the shell's `ovis-relay`
- * (apps/relay/device.ts) is shared with the service worker at a fixed version, and the worker never
+ * (relay/device.ts) is shared with the service worker at a fixed version, and the worker never
  * opens this one.
  */
 import { exportAccountKey } from "../../../shared/account-records.ts";
@@ -60,10 +60,10 @@ export interface PendingSignIn {
   readonly link?: LinkSignIn;
   /** The Add which asked for a new sign-in; only a return for this account may continue it. */
   readonly resume_add?: ResumeAdd;
-  /** the marked pairing this sign-in was started for (apps/relay/shell.tsx): it goes with the sign-in, whatever its end */
+  /** the marked pairing this sign-in was started for (relay/shell.tsx): it goes with the sign-in, whatever its end */
   readonly pairing?: PendingPairing;
   /**
-   * the PC whose own page started this sign-in (its relay ID; apps/relay/shell.tsx): a browser's sign-in comes back on the
+   * the PC whose own page started this sign-in (its relay ID; relay/shell.tsx): a browser's sign-in comes back on the
    * front page alone, which goes on to that page once this very sign-in succeeded
    */
   readonly pc?: string;

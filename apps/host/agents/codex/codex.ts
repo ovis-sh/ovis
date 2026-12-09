@@ -2133,7 +2133,7 @@ export function titledThread(title: string | null | undefined): string | null {
 }
 
 /**
- * What Codex drops from a terminal title (codex-rs rust-v0.163.0, apps/tui/src/terminal_title.rs,
+ * What Codex drops from a terminal title (codex-rs rust-v0.163.0, tui/src/terminal_title.rs,
  * is_disallowed_terminal_title_char): control characters and invisible or bidi formatting ones.
  * Whitespace among them is not dropped but turned into a space, as Codex looks at it first.
  */

@@ -8,7 +8,7 @@
  * (install, event, version) once, so a replayed event counts once. It stores only the app's
  * validated, allowlisted settings snapshot. /v1/counts fills `counts`, one row per install and
  * finished UTC day, kept as first received: the bucket of each fixed counter used that day, per
- * width, with the names it does not know dropped. Deploy: apps/telemetry/README.md.
+ * width, with the names it does not know dropped. Deploy: telemetry/README.md.
  */
 
 import { ACTIVE_LATE_DAYS, COUNTS_LATE_DAYS, telemetryHarnesses, telemetrySettings, telemetryUsage, telemetryWidthCounts, type TelemetryHarness, type TelemetryRuntime, type TelemetrySettings, type TelemetryUsage, type TelemetryWidthCounts } from "../../shared/telemetry.ts";

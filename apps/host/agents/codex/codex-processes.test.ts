@@ -1060,7 +1060,7 @@ function otherFolderThread(messages: { type: string; message: string }[] = [{ ty
 const shortened = `Use the other folder | elsewhere | ${other.slice(0, 29)}...`;
 const picker = [{ pid: 2147483647, argv: ["codex", "resume", "--all"] }];
 
-it("cleans title text as Codex 0.163.0 does (apps/tui/src/terminal_title.rs, its own test cases)", () => {
+it("cleans title text as Codex 0.163.0 does (tui/src/terminal_title.rs, its own test cases)", () => {
   expect(asCodexTitle("  Project\t|\nWorking\x1b\x07\u009D\u009C |  Thread  ")).toBe("Project | Working | Thread");
   expect(asCodexTitle("Pro\u202Ej\u2066e\u200Fc\u061Ct\u200B \uFEFFT\u2060itle")).toBe("Project Title");
   const mixed = " \u25cf \u2807 | \u011b[31m thread \u202e\x07| \u65e5\u672c\u8a9e \u0107af\u00e9  ";

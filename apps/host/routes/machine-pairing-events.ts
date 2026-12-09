@@ -9,7 +9,7 @@ import { shownTo, type JoinViewer } from "../services/access/join-notices.ts";
 /**
  * The joins that wait at this PC, as a device on the relay is told them (`remote-pairings`): a member of this PC's
  * own devices that may approve. Whether it is told is asked for again at every telling, as its read of them is
- * (apps/relay/routes.ts), from what this PC holds at that moment. The right it had when it subscribed gives it nothing once
+ * (relay/routes.ts), from what this PC holds at that moment. The right it had when it subscribed gives it nothing once
  * it is gone: it is then told, once, that nothing waits. Anybody else is told nothing, and subscribes to nothing.
  */
 export function remotePairingEvents({ services, peer }: ServerContext): (listener: (event: RemotePairingsEvent) => void) => () => void {

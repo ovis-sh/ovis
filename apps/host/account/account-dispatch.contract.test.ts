@@ -53,7 +53,7 @@ async function preferences(ctx: ServerContext) {
   return { status: response?.status, code: response?.status === 200 ? undefined : (await response?.json())?.error?.code };
 }
 
-// apps/relay/session.ts checks a row's standing for each new stream but compares no keys: dispatch's membership check does
+// relay/session.ts checks a row's standing for each new stream but compares no keys: dispatch's membership check does
 test("membership: a session whose proven key is not the listed row's key is refused not_listed on its next request", async () => {
   const { fixture, device, serverId } = await createListedPc(close => closes.push(close));
   expect(await preferences(relaySession(fixture.app, device.id, device.publicKey, serverId))).toEqual({ status: 200, code: undefined });

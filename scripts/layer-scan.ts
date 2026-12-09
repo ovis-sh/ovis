@@ -114,7 +114,7 @@ export function unplaced(code: readonly string[] = serverCode(), exists: (file: 
     if (folderLayer(folder) === null) problems.push(`${host}/layers.ts PENDING sends ${path} to ${folder}/, a folder no layer claims.`);
   }
   for (const path of Object.keys(FILE_LAYER)) {
-    if (!/^(?:relay|account)\//.test(path)) problems.push(`${host}/layers.ts FILE_LAYER names ${path}: only files of apps/relay/ and account/ are placed one by one. Move the file to its layer's folder instead.`);
+    if (!/^(?:relay|account)\//.test(path)) problems.push(`${host}/layers.ts FILE_LAYER names ${path}: only files of relay/ and account/ are placed one by one. Move the file to its layer's folder instead.`);
     if (!inAnyFolder(path, exists)) problems.push(`${host}/layers.ts FILE_LAYER names ${path}, which is not there: delete the row.`);
   }
   const targets = Object.values(PENDING);

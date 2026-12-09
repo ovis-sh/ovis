@@ -2,7 +2,7 @@
  * This PC's relay pass (shared/relay-pass.ts; docs/relay.md, "Relay pass"): what Ovis's own relays
  * may ask of a PC before they let it in. The account service signs one for a PC that proves its relay
  * key and that the account it names lists in its directory. The PC asks for it only for Ovis's
- * relays, keeps it in `apps/relay/pass.json` (readable by your user only) so a restart or an account
+ * relays, keeps it in `relay/pass.json` (readable by your user only) so a restart or an account
  * service outage costs nothing while it holds, and asks for the next one after `refresh_in`.
  */
 import { readFileSync, rmSync } from "node:fs";
@@ -38,7 +38,7 @@ const systemClock: RelayPassClock = {
 export interface RelayPassKeeperOptions {
   readonly stateDir: string;
   readonly identity: () => RelayIdentity | undefined;
-  /** The account to name: the account of this PC's members, else the one a signed-in owner named (`apps/relay/account.json`). */
+  /** The account to name: the account of this PC's members, else the one a signed-in owner named (`relay/account.json`). */
   readonly account: () => string | null;
   readonly service: string | Error;
   readonly fetch?: (request: Request) => Promise<Response>;

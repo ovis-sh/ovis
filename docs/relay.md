@@ -723,7 +723,7 @@ and anyone who can forward a port to it. On a PC that others log in to, set `OVI
 - A relay identity file that can't be read is never replaced silently, since a new identity cuts
   off every paired phone: the relay stays off (`identity_unreadable`) until **Reset relay identity**
   makes a new one. That includes an identity made by a prerelease build, from before the PC proved
-  its key to the relay: reset it, then scan a new QR code on each phone. The identity lives in `apps/relay/identity.json` under `OVIS_STATE_DIR`, readable by
+  its key to the relay: reset it, then scan a new QR code on each phone. The identity lives in `relay/identity.json` under `OVIS_STATE_DIR`, readable by
   your user only.
 
 **Serve-only installs.** `OVIS_TAILSCALE_SERVE_ONLY=1` says `tailscale serve` is the only way into
@@ -1163,7 +1163,7 @@ run yourself need no account and no pass.
   that pass said of new sessions for those last minutes too (timed from when it got the pass, not
   from its own clock). The refused phone or browser can tell why from the relay's `4403` close; one
   the PC had to close by itself hears `1012` (`server gone`), a lost connection.
-- **Keeping it.** The pass lasts 48 hours. The PC keeps it in `apps/relay/pass.json` (readable by your user
+- **Keeping it.** The pass lasts 48 hours. The PC keeps it in `relay/pass.json` (readable by your user
   only), so a restart or an account service outage costs nothing while it holds, and asks for the
   next one after 12 hours, backing off (and honoring `Retry-After`) when the service does not answer.
   A new pass goes to the relay on the open control socket; nothing reconnects. The relay takes one
@@ -1248,7 +1248,7 @@ them; the list is `REGIONAL_RELAYS` in [`shared/relay-regions.ts`](../shared/rel
 - **The PC chooses.** A PC with no `OVIS_RELAY_URL` measures each relay's `/health` when the relay
   is turned on (the best of two round trips after a first one that opens the connection). A regional
   relay that answers in at most half the global relay's time, with both answering, is saved in
-  `apps/relay/region.json` under `OVIS_STATE_DIR` and kept from then on; with none saved, the PC measures
+  `relay/region.json` under `OVIS_STATE_DIR` and kept from then on; with none saved, the PC measures
   again at every start, and a measurement that finishes after the relay was turned off is dropped.
   A PC with `OVIS_RELAY_URL` set uses that relay alone, unless it names one of Ovis's regional
   relays: that one is used with no measuring, and beside `relay.ovis.sh`, as below.
@@ -1406,7 +1406,7 @@ plugin; a browser stays on the relay.
   `lan_exposure` for an open server), and the app's banner says it in paired-only words. The open-server warning (`lanExposed`) is about the main listener
   only; starting the relay closes the pairing gate, so it never applies while this listener runs.
 - **On unless turned off.** `POST /api/relay/direct` with `{ "on": true }` turns it on and
-  `{ "on": false }` off, kept in `apps/relay/direct.json`, which only that switch writes: no file is no
+  `{ "on": false }` off, kept in `relay/direct.json`, which only that switch writes: no file is no
   choice and counts as on (a phone that reaches the PC on its Wi-Fi or over Tailscale needs no relay);
   a file that cannot be read counts as off. So a PC whose owner never touched the switch listens, and
   one whose owner turned it off stays off. `GET /api/relay` says whether it is on and where it listens. Addresses are

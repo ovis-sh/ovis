@@ -41,7 +41,7 @@ const ROUTES: [string, string, unknown][] = [
   ["POST", "update-all", undefined],
   ["POST", `${PC}/update-bridge`, undefined],
   ["POST", "relay", { link: "x" }],
-  ["POST", "apps/relay/code", { code: "x" }],
+  ["POST", "relay/code", { code: "x" }],
   ["POST", "tailnet", { url: "x" }],
   ["POST", "install", { destination: "me@pc.invalid" }],
   ["DELETE", "install/no-such-job", undefined],
