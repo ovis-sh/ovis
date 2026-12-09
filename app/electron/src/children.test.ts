@@ -393,25 +393,26 @@ describe("endLeftover", () => {
 
   /**
    * A Windows lookup is PowerShell running a CIM query, and gives null when it is not done in 15 s. A null that was
-   * not meant says how long the lookup took, whether it was the first lookup these tests made (a cold runner), and then
+   * not meant says how long the lookup took and which of these tests' lookups it was (the first can meet a cold PowerShell or CIM), and then
    * how long PowerShell alone takes to start and the same query takes on its own: a slow PowerShell or a stalled CIM.
    */
   let cimLookups = 0;
   const lookedUp = async (what: string, pid: number, field: "command" | "started", lookup: () => Promise<string | null>): Promise<string | null> => {
-    const first = cimLookups === 0;
     cimLookups += 1;
+    const nth = cimLookups;
     const began = performance.now();
     const value = await lookup();
     if (value !== null || process.platform !== "win32") return value;
     const took = Math.round(performance.now() - began);
     const timed = async (command: string, args: string[]) => {
       const start = performance.now();
-      const { code, output } = await runProcess(command, args, process.env, null, 15_000);
+      // 10 s each, so both still report inside the test's 90 s after a lookup that ran into its 15 s
+      const { code, output } = await runProcess(command, args, process.env, null, 10_000);
       return `exit ${code} after ${Math.round(performance.now() - start)} ms${output.trim() ? `: ${JSON.stringify(output.trim().slice(0, 200))}` : ""}`;
     };
     const powershell = await timed("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "1"]);
     const cim = await timed(...windowsProcessQuery(pid, field));
-    throw new Error(`${what} gave null after ${took} ms (${first ? "the first lookup these tests made: a cold runner" : "not the first lookup these tests made"}); then PowerShell alone: ${powershell}; the same query again: ${cim}`);
+    throw new Error(`${what} gave null after ${took} ms (lookup ${nth} of these tests${nth === 1 ? ", the first: PowerShell or CIM may have been cold" : ""}); then PowerShell alone: ${powershell}; the same query again: ${cim}`);
   };
 
   it("reads a live process's start time and command, and nothing for one that is gone", async () => {
