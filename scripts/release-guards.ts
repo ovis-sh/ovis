@@ -119,9 +119,14 @@ export async function publishedProblems(version: number, get: Get = fetch): Prom
 
 export const WORKER_SOURCES = ["telemetry/worker.ts", "shared/telemetry.ts"];
 export const DEPLOYED_FILE = "telemetry/deployed.json";
+/**
+ * A relative import's folders say where a file sits, not what the Worker runs, so it counts as `./<file name>`:
+ * moving the sources keeps the fingerprint, while any other edit, an import of a different file included, changes it.
+ */
+const RELATIVE_IMPORT = /(\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)(["'])\.{1,2}\/(?:[^"'\n]*\/)?([^"'/\n]+)\2/g;
 export const workerFingerprint = (sources: string[]): string => {
   const hash = createHash("sha256");
-  for (const source of sources) hash.update(source.replace(/\r\n/g, "\n")).update("\0");
+  for (const source of sources) hash.update(source.replace(/\r\n/g, "\n").replace(RELATIVE_IMPORT, "$1$2./$3$2")).update("\0");
   return hash.digest("hex");
 };
 
