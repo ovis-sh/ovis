@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { realpathSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
@@ -8,18 +8,19 @@ type SupervisorRelease = { readonly root: string; readonly port: number; readonl
 export function defaultStateDir(env: Record<string, string | undefined> = process.env, supervisor?: SupervisorRelease): string {
   const override = env["OVIS_STATE_DIR"];
   if (override) return override;
-  const { next } = stateDirNames(env);
+  const { legacy, next } = stateDirNames(env);
   if (supervisor) {
     const directory = resolve(supervisor.directory);
     const stateDir = resolve(directory, "../../..");
     if (basename(directory).startsWith("release-") && dirname(directory) === updateStateDir(supervisor.root, supervisor.port, stateDir)) {
       // Bun runs a script from its real path, so a release reached through a symlinked $HOME or
       // ~/.config is found under the real one here, where the launcher and the source checkout's
-      // supervisor name it through the link. The launcher's name is kept (#2029).
-      return sameDir(next, stateDir) ? next : stateDir;
+      // supervisor name it through the link. The launcher's name is kept: a launcher from before
+      // this fix takes only a release recorded under its own (#2029).
+      return [next, legacy].find((dir) => sameDir(dir, stateDir)) ?? stateDir;
     }
   }
-  return next;
+  return currentStateDir(legacy, next);
 }
 
 /**
@@ -40,6 +41,51 @@ export function releaseIn(stateDir: string, directory: string): string | null {
 export function stateDirNames(env: Record<string, string | undefined>): { legacy: string; next: string } {
   const config = env["XDG_CONFIG_HOME"] || join(homedir(), ".config");
   return { legacy: join(config, "herdr-web-ui"), next: join(config, "ovis") };
+}
+
+const isDir = (path: string): boolean => {
+  try {
+    return statSync(path).isDirectory();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+};
+
+const BRIDGE_REGISTRY = "bridges";
+const MERGE_COPIES = ["devices.json", "preferences.json", "muted-panes.json", "preferences-id.json", "state-merge.json", "state-merge-devices-incomplete.json"];
+const MERGE_BACKUPS = "state-merge-backups";
+
+const sameFile = (left: string, right: string): boolean => {
+  try { return readFileSync(left).equals(readFileSync(right)); } catch { return false; }
+};
+
+const linkable = (legacy: string, next: string, entry: string): boolean =>
+  entry === BRIDGE_REGISTRY || entry === MERGE_BACKUPS || MERGE_COPIES.includes(entry) && sameFile(join(legacy, entry), join(next, entry));
+
+function legacyContents(legacy: string, next: string): "state" | "registry" | null {
+  try {
+    if (!isDir(legacy)) return null;
+    const entries = readdirSync(legacy);
+    if (entries.length === 0 || isDir(next) && realpathSync(legacy) === realpathSync(next)) return null;
+    return entries.every((entry) => linkable(legacy, next, entry)) ? "registry" : "state";
+  } catch (error) {
+    if (["ENOENT", "EACCES", "EPERM", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return null;
+    throw error;
+  }
+}
+
+function holdsOwnState(legacy: string, next: string): boolean {
+  return legacyContents(legacy, next) === "state";
+}
+
+/**
+ * An install whose state never moved (the move refused or failed, or a checkout from before 0.4.14 that
+ * was never started since) keeps using it: the move itself is gone. The old dir wins while it holds state of its own: the bridge registry alone is not, or a fresh
+ * install would leave its state at its first restart.
+ */
+export function currentStateDir(legacy: string, next: string): string {
+  return holdsOwnState(legacy, next) ? legacy : next;
 }
 
 const sameDir = (left: string, right: string): boolean => {

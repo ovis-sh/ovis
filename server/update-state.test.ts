@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
 import { defaultStateDir, releaseIn, updateStateDir } from "./update-state.ts";
@@ -17,6 +17,16 @@ describe("defaultStateDir", () => {
     const config = configHome();
     expect(defaultStateDir({ XDG_CONFIG_HOME: config })).toBe(join(config, "ovis"));
     expect(defaultStateDir({ XDG_CONFIG_HOME: config, OVIS_STATE_DIR: "/srv/ovis" })).toBe("/srv/ovis");
+  });
+
+  it("keeps an install whose state never moved on the dir from before the rename, but not for a bridge registry alone", () => {
+    const config = configHome();
+    const legacy = join(config, "herdr-web-ui");
+    mkdirSync(join(legacy, "bridges"), { recursive: true });
+    expect(defaultStateDir({ XDG_CONFIG_HOME: config })).toBe(join(config, "ovis"));
+    mkdirSync(join(legacy, "relay"));
+    writeFileSync(join(legacy, "relay", "state.json"), "{}");
+    expect(defaultStateDir({ XDG_CONFIG_HOME: config })).toBe(legacy);
   });
 
   it("keeps an installed supervisor on its checkout and port's state dir", () => {

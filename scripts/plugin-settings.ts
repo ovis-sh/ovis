@@ -20,9 +20,11 @@ export function desktopCommandRecord(env: Readonly<Record<string, string | undef
   return env["OVIS_DESKTOP_COMMAND_RECORD"] ?? (config && join(dirname(config), "desktop.json"));
 }
 
-/** the dir under its Ovis name */
+/** the dir under its Ovis name, or under the name before the rename while only that one exists */
 export function ownDir(parent: string): string {
-  return join(parent, "ovis");
+  const legacy = join(parent, "herdr-web-ui");
+  const next = join(parent, "ovis");
+  return existsSync(next) || !existsSync(legacy) ? next : legacy;
 }
 
 /** `KEY=value` lines of one settings file */
