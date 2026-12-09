@@ -1129,7 +1129,16 @@ function startsEntry(path: string, argv: string[], name: "managed" | "launch-pla
   if (same(path, process.execPath) && same(argv[1], entryCommand(name, ROOT)[1])) return true;
   const checkout = env["OVIS_PLUGIN_CHECKOUT"] || env["HERDR_PLUGIN_ROOT"];
   if (!checkout) return false;
-  if ((same(argv[1], join(checkout, ENTRIES[name])) || same(argv[1], join(checkout, "server", `${name}.ts`))) && /^bun(\.exe)?$/i.test(basename(path))) return true;
+  if (/^bun(\.exe)?$/i.test(basename(path))) {
+    const runs = (file: string) => same(argv[1], join(checkout, file));
+    if (runs(ENTRIES[name]) || runs(`server/${name}.ts`)) return true;
+    if (name === "managed") {
+      if (argv.length === 2 && (runs("server/index.ts") || runs("apps/host/index.ts"))) return true;
+      // The same plugin entry is also used for status, stop, pairing and installation.
+      if (argv.length === 3 && argv[2] === "start"
+        && ["scripts/plugin.ts", "scripts/plugin-launch.ts", "apps/cli/plugin.ts", "apps/cli/plugin-launch.ts"].some(runs)) return true;
+    }
+  }
   const installed = `${join(checkout, ".ovis", "server").toLowerCase()}${sep}`;
   return argv[1] === name && path.toLowerCase().startsWith(installed) && /^ovis-server(\.exe)?$/i.test(basename(path));
 }
