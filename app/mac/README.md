@@ -28,9 +28,10 @@ in the app's own WebKit store, apart from any browser's.
 
 ## Setup
 
-The app sets up a LaunchAgent, `~/Library/LaunchAgents/sh.ovis.herdr-server.plist`, that runs
+Install sets up a LaunchAgent, `~/Library/LaunchAgents/sh.ovis.herdr-server.plist`, that runs
 `herdr server` at login, so herdr's startup hook starts the Ovis server for a user who never opens a
-terminal. herdr's output goes to `~/Library/Logs/Ovis/herdr-server.log`.
+terminal. herdr set up from a terminal has no LaunchAgent: Start then runs herdr for this login only
+and makes no login item. herdr's output goes to `~/Library/Logs/Ovis/herdr-server.log`.
 
 What it never does:
 - It never boots out a loaded LaunchAgent, and Remove never stops herdr. That herdr may hold the
@@ -72,8 +73,8 @@ The LaunchAgent's label is the same for every home, so remove it after such a te
 After the Release workflow publishes `vX.Y.Z`, its `mac-dmg` job runs
 [mac-dmg.yml](../../.github/workflows/mac-dmg.yml) on a GitHub-hosted Mac: it builds the tag, signs,
 notarizes and staples the DMG, and attaches it to the release as `Ovis.dmg`. Release publishes without
-marking the release latest; this job marks it latest once the DMG is attached (only when its tag is
-the newest `v*` tag).
+marking the release latest; this job, or the Windows app's, marks it latest once both `Ovis.dmg` and
+`Ovis.exe` are attached (only when its tag is the newest `v*` tag).
 
 The job needs these repository secrets (Settings → Secrets and variables → Actions):
 

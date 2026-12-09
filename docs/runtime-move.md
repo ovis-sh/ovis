@@ -36,8 +36,9 @@ those input lines, and its exit command, sent as a message, would send what is t
 the person ends it, its conversation reopens on herdr-core.
 
 While it waits, the dialog lets the person end a shell's command: **End** sends Ctrl+C, **Force
-end** sends SIGTERM to the pane's foreground process group, and **End all and move now** ends every
-running command it listed once the person confirms. A pane running this Ovis server is refused.
+end** sends SIGTERM to the pane's foreground process group, and **End all and move now** sends
+Ctrl+C to every running command it listed once the person confirms. A command that ignores Ctrl+C
+keeps the move waiting; Force end is offered for it 3 s after its Ctrl+C. A pane running this Ovis server is refused.
 Force end is not atomic: a process group has no pidfd, so between the last look and the kill the
 group could end and its id be reused. It signals nothing when this PC cannot see that group in
 front of the shell's terminal (`not_local`, such as Ovis and herdr in different pid namespaces).
@@ -68,8 +69,10 @@ run on herdr-core); end those on herdr-core first, then reopen them in herdr fro
 Two Ovis servers can serve one herdr session: the PC's own and a connection server's bridge, say. Only one
 moves it at a time: each takes an `flock(2)` lock on `runtime-move.lock` in the folder of that session's
 socket (`server/runtime-move-lock.ts`), and a second server is refused (409 `already_moving`) while the
-holder lives. Where the lock cannot be taken safely, no move starts (409 `move_lock_unsafe`). Moves run
-on Linux and macOS only.
+holder lives. Where the lock cannot be taken safely, no move starts (409 `move_lock_unsafe`). The server
+also listens on `runtime-move.sock`, the lock of the previous Ovis version, so such a server sees the move;
+two servers of that version can still race to remove a dead holder's socket file, so the guarantee holds
+once every Ovis on the PC runs this version. Moves run on Linux and macOS only.
 
 ## On another PC
 

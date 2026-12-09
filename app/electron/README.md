@@ -139,7 +139,8 @@ bun scripts/e2e.ts --update --from-tray       # the same, restarting from the tr
 ```
 
 Screenshots, the app's output and `results.json` go to `--out` (by default a new temporary folder,
-kept); the exit code is 0 when every check passed.
+kept); the exit code is 0 when every check passed. A check that fails for a filed bug prints `KNOWN`
+with the issue and does not fail the run.
 
 ## Licenses
 

@@ -36,8 +36,8 @@ mid-swap, the release can be left without `Ovis.exe` until the next run, which r
 
 To give a release its files later, run **Actions → Windows app → Run workflow** on `main` with the tag,
 or `gh workflow run windows-app.yml --ref main -f tag=vX.Y.Z`. A release ships what its tag holds. The
-`app_ref` input names a full commit on main to build the app from instead; it is an exception, and the
-files' label records it.
+`app_ref` input names a full commit on main to build the app from instead, used only for a tag that
+predates `app/windows/build.ps1`; it is an exception, and the files' label records it.
 
 `Ovis.exe` is not signed, so the first time it is opened from a download Windows shows Microsoft
 Defender SmartScreen's **Windows protected your PC**; **More info** shows *Publisher: Unknown publisher*

@@ -39,8 +39,8 @@ The module is wired in from `app/android/settings.gradle`, which includes it and
 The phone's FCM token goes to the relay, which keeps it to forward pushes (push-relay/README.md,
 "What it keeps"). Google Play's Data safety answers declare it under Device or other IDs
 (`app/store/android.md`), and the privacy policy says the same. Firebase's own automatic token
-is off until a PC subscribes (`firebase_messaging_auto_init_enabled`), so a phone that never turns
-alerts on never contacts FCM.
+is off until a PC or the account's doorbell subscribes (`firebase_messaging_auto_init_enabled`), so a
+phone that never turns alerts on never contacts FCM.
 
 ## Tests
 

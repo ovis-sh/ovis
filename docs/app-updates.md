@@ -10,8 +10,10 @@ Which process owns an update, by how Ovis was started:
   `bin/ovis-launcher` is installed. It asks `server/launch-plan.ts` for the release, state folders and
   environment, starts and health-checks the bridge, restarts it after a crash, and rolls an update
   back when it fails to start. The updater then runs inside the bridge (`server/launcher-updates.ts`),
-  and the two talk over `server/launcher-channel.ts`. With `OVIS_NATIVE_LAUNCHER=0`, or when the
-  launcher is missing or fails, the TypeScript launcher below runs instead.
+  and the two talk over `server/launcher-channel.ts`. With `OVIS_NATIVE_LAUNCHER=0`, when the
+  launcher is missing, or when it exits before the bridge answers its health check, the TypeScript
+  launcher below runs instead. A launcher that stays up without the bridge answering in time is a
+  failed start, with no fallback.
 - **TypeScript launcher** (`bun run start`, and the Rust launcher's fallback): `server/managed.ts`
   runs `server/supervisor.ts`, which owns the bridge process and health-checked rollback.
   `server/updater.ts` owns the Git and build commands, source guards, release selection and

@@ -36,7 +36,8 @@ token: the token itself never leaves the relay.
   neither registered nor pushed to for 60 days is deleted by a daily cron; the PC's next push
   then gets `404` and drops the subscription, and the app registers again.
 - Registrations are limited per address and in total by Cloudflare's Rate Limiting bindings
-  (`wrangler.toml`), before anything is written. The address is the limiter's key only, and is not
+  (`wrangler.toml`), before anything is written. Both counts are per Cloudflare location and
+  approximate, so traffic through several locations can pass the total. The address is the limiter's key only, and is not
   stored.
 
 What registration does not do: it does not prove that the caller holds the token. Anyone who

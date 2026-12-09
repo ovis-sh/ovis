@@ -59,7 +59,9 @@ same conversation, once the turn is over and nothing waits (otherwise `_keeper/s
 with the reason). The keeper ends the ACP agent and runs the resume command (`--resume`, or a
 default for gjc, agy, claude, codex, hermes and opencode) as the terminal's foreground job. Client
 requests in the meantime get an error: one conversation is never driven by ACP and a live TUI at
-once. When the TUI exits, the keeper starts the ACP agent again and loads the same session; the
+once. When the TUI exits, the keeper starts the ACP agent again and loads the same session; if it
+cannot (or the agent does not offer `loadSession`), `acp` `failed` says why, no other conversation
+takes its place, and F4 can still reopen it in the TUI. The
 rows between `acp` `start` and `acp` `ready` replay the whole conversation, turns made in the TUI
 included, and a client that rebuilds a transcript replaces it with them. `_keeper/mode` notes mark
 each step: `terminal` `start`/`ready`/`failed`, then `acp` `start`/`ready`/`failed`. Switching needs
@@ -74,8 +76,9 @@ Besides ACP requests for the agent, a client may send the keeper these:
 | `_keeper/open_terminal` | hands the pane to the agent's real TUI (above); answers `{"accepted":true,"argv":[…]}` or an error with the reason |
 | `_keeper/hold` (`sessionId`) | a person takes the session: cancels its running turn and its waiting approvals, and answers `{"generation":N}` |
 | `_keeper/release` (`sessionId`, `generation`) | ends that hold; an error `hold changed` when another hold took its place |
-| `_keeper/tool_prompt` (`sessionId`, `prompt`; `expectedMode` beside `params`) | an agent's prompt from an Ovis tool, sent on as `session/prompt` only while nothing holds the session, no turn or decision waits, and the agent's mode is `expectedMode` with allow-all off; otherwise an error (`held by a person`, `a turn or decision is already pending`, `permission ceiling not proven`) |
-| `_keeper/tool_check` (`sessionId`, `expectedMode`) | answers `true` when a `_keeper/tool_prompt` would be sent now |
+| `_keeper/tool_prompt` (`sessionId`, `prompt`; `expectedMode` beside `params`) | an agent's prompt from an Ovis tool, sent on as `session/prompt` only while nothing holds the session, no turn or decision waits, and the agent's mode is `expectedMode` with allow-all off (`_keeper/no-modes` matches an agent that
+reports no mode, such as Prime Agent); otherwise an error (`held by a person`, `a turn or decision is already pending`, `permission ceiling not proven`) |
+| `_keeper/tool_check` (`sessionId`, `expectedMode`) | answers `true` when ACP has the conversation, `sessionId` is its session and the mode matches as for `_keeper/tool_prompt`; it does not check a hold or a pending turn |
 | `_keeper/tool_stop` | cancels every waiting approval and question, answers `{"stopping":true}`, and the keeper ends with its agent; refused while the session is held or the real TUI has the pane |
 
 ## Notes in the archive
