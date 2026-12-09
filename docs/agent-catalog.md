@@ -3,8 +3,9 @@
 [`shared/agent-catalog.ts`](../shared/agent-catalog.ts) lists every agent Ovis can install, with the
 vendor's own install command per platform; its header and types say what each entry holds.
 `GET /api/agent-catalog` answers it for the PC that is asked, with what is installed there.
-`providers=<comma-separated usage provider IDs>` on that route and on the usage routes limits the
-answer to the providers the client knows (`shared/usage.ts`).
+`providers=<comma-separated usage provider IDs>` on that route and on the usage routes names the
+providers the client knows (`shared/usage.ts`). The usage routes leave the others out; the catalog
+still lists every agent and sets `sign_in.provider` to `null` on one whose provider is not named.
 
 A version is read only from what the version flag prints on stdout when it succeeds. A flag that
 fails, does not start or hangs (`version_error`) marks an agent that is there but does not run

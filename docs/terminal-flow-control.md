@@ -30,7 +30,8 @@ The limits named below are constants in `server/output-window.ts` unless another
    `OUTPUT_PAUSE_MAX_MS` in a row. A herdr-core pane's only viewer holds back no peer, so it gets
    `OUTPUT_PAUSE_ALONE_MAX_MS` and is held rather than closed when its ACKs stand still; once a
    second viewer shares the pane, a held viewer is closed with 4008 at the next check. hc keeps the
-   screen and repaints it when credit returns to a viewer whose queue it dropped. A late joiner gets
+   screen and repaints it when credit returns to a viewer whose queue it dropped; the output it
+   skipped is missing from that viewer's scrollback. A late joiner gets
    a budget sized to its replay frame as serialized, at most `OUTPUT_JOIN_MAX_MS`, and never pauses
    the PTY the other clients share. The WebSocket send queue counts against a pane only while that
    pane has more than the low watermark of its own outstanding, so a quiet split pane is never
@@ -68,8 +69,10 @@ point. It is a stream tail, not a serialized terminal snapshot: arbitrary ANSI s
 reconstructed reliably from every possible tail. Overload does not silently discard chunks and
 continue displaying a supposedly complete live stream.
 
-`server/output.contract.test.ts` and `scripts/output-browser-qa.ts` check these rules on real herdr
-traffic in owned `ovis-test-*` workspaces.
+`server/pty/session.test.ts` checks the PTY host: a final burst delivered whole before the exit
+code, reads paused and resumed without loss, and cleanup when the last client leaves while output
+is paused. `server/output.contract.test.ts` and `scripts/output-browser-qa.ts` check these rules on
+real herdr traffic in owned `ovis-test-*` workspaces.
 
 ## Compression
 

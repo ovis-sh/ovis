@@ -34,7 +34,9 @@ Everything here rests on three rules. A change that breaks one of them is a bug,
 command has a data route (`commandDataRoute`) and sends it (`sendCommandAsData`); the composer
 types it otherwise. Only a send that is exactly one command, with no `@skill`, is routed. A 4xx
 answer or a connection that never opened types the command; no answer after the connection opened
-(`timeout`) or a 5xx (`command_failed`) is never typed again, and the chat keeps the text.
+(`timeout`) or a 5xx (`command_failed`) is never typed again, and the chat keeps the text. A model
+or agent picked in OpenCode's terminal but not yet sent there is not used by a routed command,
+where the TUI's own Enter would commit it first.
 
 ## Where the rows come from
 
@@ -47,9 +49,11 @@ store by [`server/agent-version.ts`](../server/agent-version.ts), matches the pi
 [`resolveAgent`](../server/pane-context.ts) is the one place that decides a pane's agent and
 version.
 
-A native provider ([`server/catalog-sources.ts`](../server/catalog-sources.ts)) replaces the
-scanned backend commands and skills with the agent's own answer, marked `native` and verified; it
-never removes or adds a builtin, and a timeout, an error or no answer leaves the scanned rows. No
+A native provider ([`server/catalog-sources.ts`](../server/catalog-sources.ts)) adds the agent's
+own answer, marked `native` and verified, and drops the scanned rows of the kinds it `owns`
+(commands, skills or both; with no `owns`, the kinds its answer holds). pi owns none: it only
+`shadows` the scanned rows with the same trigger and name as one of its rows. A provider never
+removes or adds a builtin, and a timeout, an error or no answer leaves the scanned rows. No
 provider starts an agent, a daemon or a broker, or installs anything into the agent's
 configuration.
 
@@ -79,7 +83,8 @@ closes, the other agents' when their empty input row is back
 it will.
 
 A peek ended while its command's screen is still open leaves the next message to be typed into
-that screen. Where the agent has a recognizer, the composer then says the screen is still open,
+that screen. Where the agent has a recognizer and it read the empty input row as the peek began
+(`inputRowSeen`), the composer then says the screen is still open,
 with **Show terminal**; Send keeps the message, with **Send anyway** to send it once, and quick
 replies and a queued message's **Send now** are held the same way. Messages the PC delivers by
 itself at the end of a turn are not held. Nothing is typed to close the screen.

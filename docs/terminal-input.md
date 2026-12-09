@@ -32,7 +32,9 @@ permanently cancels its in-flight send. A queue request that finds no agent in f
 refused and nothing is typed there. The checks read the pane's live screen, not a viewport scrolled
 into its history, and leave a model list alone, since Enter there saves a default. An uncertain
 delivery never retries automatically. Secret input stays outside this path. Send now delivers
-through the same paste-and-Enter path; it is not a native app-server steering API.
+through the same paste-and-Enter path, except to a working Codex that Ovis started on its own
+server: a plain message (no command, mention, `$skill` or path) goes as that server's `turn/steer`,
+and is typed only when no steer went (`server/core/pending.ts`).
 
 Direct input arriving before readiness or during a disconnect is held for explicit Send/Discard.
 The promise is scoped to what the app knows: keys typed while it knows the link is down are never
@@ -114,8 +116,8 @@ locale the user configured.
 
 `scripts/android-ime-regression.ts` taps Gboard's on-screen keys through ADB and compares the raw
 bytes an owned herdr workspace receives, with a plain textarea as the control. It refuses
-physical-device serials; the caller owns the emulator's startup and shutdown. Boot an emulator,
-choose Korean two-bulsik in Gboard and let its language model finish downloading (a plain textarea
+physical-device serials and any emulator whose screen is not 1080×2400 at 420 dpi; the caller
+owns the emulator's startup and shutdown. Boot such an emulator, choose Korean two-bulsik in Gboard and let its language model finish downloading (a plain textarea
 that produces only compatibility jamo is a fixture failure, not an app defect), enable Chrome
 command-line support, build the app, then run:
 

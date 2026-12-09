@@ -24,7 +24,7 @@ What runs without a card is each harness's own default, not a promise for every 
 | OpenCode | `build` on a clean setup | OpenCode 2 allows most tools by default, edits and shell included; reads of `.env` and similar files ask. |
 | agy | `default` | Built-in web search, and what configured hooks approve. |
 | GJC | `default` | Writes, URL reads and MCP calls, even with its default prompt policy; Bash asks. |
-| Gemini CLI | `default` | Nothing: writes and shell commands ask. |
+| Gemini CLI | `default` | Read-only tools such as `read_file` and `glob`; writes and shell commands ask. |
 | Kiro CLI | `vibe` | Writes and shell commands ask; consent rules the person saved apply. Ovis keeps a V3 start off the person's V2 agent files, which Kiro would otherwise rewrite, so the child offers Kiro's own modes only. |
 | Kimi Code | `default` | Writes and shell commands ask. Kimi reports `default` even when the person saved another mode, so Ovis sets `default` before the first task and does not start a child whose mode it could not set. |
 | Qwen Code | `default` | Writes and shell commands ask. The child runs without Qwen's `agent` tool, whose subagents run in `auto-edit`. Qwen reads the working folder's `.env` and settings. |
@@ -166,7 +166,9 @@ agent that runs other agents for hours, such as an orchestrator with one worker 
 agent you started on this PC (a pane, or an agent Ovis launched) may open an OmO child that edits
 files and runs commands as you, in a git checkout only (never the home folder or one above it), give
 it `env` from a short allow list and a workspace of its own, give it tasks for 24 hours, read what it reports
-(`ovis_report`, `thread_read` with `what: "reports"`) and take it back after a restart (`claim`).
+(`ovis_report`, `thread_read` with `what: "reports"`) and take it back after a restart: `open` answers
+a `claim` secret once, and `claim {session, secret}` moves the child to the restarted lead and answers
+a new secret, so the lead keeps the latest one.
 
 Its children run past the lead's own pane. A person typing into one still takes it over. Turning the
 setting off stops every new task for those children at once; running turns are not stopped.
@@ -198,7 +200,8 @@ debugger, or a process of the pane relaying for another program, is outside it.
 
 A driving device can stop a tool child's turn and hold it against new agent input with
 `POST /api/pane/turn/cancel {"pane_id":"t12"}`, and release that hold with
-`POST /api/pane/turn/release` and the cancel receipt's `child_id` and `generation` (an older receipt
+`POST /api/pane/turn/release` with the same `pane_id` and the cancel receipt's `child_id` and
+`generation` (an older receipt
 cannot release a newer hold). In the chat, a child's Stop button sets that hold and **Hand back**
 releases it. `POST /api/pane/turn/cancel-children {"pane_id":"t7"}` holds every ACP child pane `t7`
 started and answers `held` and `failed`. A device may also read, send, interrupt and close through

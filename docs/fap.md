@@ -143,7 +143,8 @@ Save `~/.config/ovis/drivers/my-agent.json` with an unused ID and the installed 
   the child and may send to it; otherwise it ends as an `error` turn and is never sent twice. Closing
   the child drops the queue. A call from another PC's run is never queued: it answers `busy`.
   `delivery: steer`, and `auto`, steer only an attached FAP agent whose spec says `steer: true`, while
-  a turn runs (one it declines is queued). `expected_turn_id` is refused. A receipt's `delivery` is what the agent confirmed.
+  a turn runs, and only an unkeyed send: a keyed `auto` is queued, a keyed `steer` refused. An `auto`
+  steer the agent declines is queued; a declined `steer` answers `busy`. `expected_turn_id` is refused. A receipt's `delivery` is what the agent confirmed.
 - **Permission presets**: a child runs in its harness's ordinary mode, which asks a person, and reads
   as `read-only`, the nearest spec preset; `ovis.mode` says which mode it is. A create without a
   preset gets the ordinary mode, never the spec's default `full-access` ([Schema][schema], "What a
