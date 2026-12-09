@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, posix, relative } from "node:path";
+import ts from "typescript-api";
 import { demoLaunchCounts, demoLaunches, directContextCounts, directContexts } from "./direct-contexts.ts";
 import { fixedSleepCounts, fixedSleeps, markedWaitCounts, markedWaits, turnWaitCounts, turnWaitFiles, turnWaits } from "./fixed-sleeps.ts";
 import { INSTEAD, pendingTable, say, scanImports, serverCode, unplaced, wrongWay } from "./layer-scan.ts";
@@ -10,9 +11,9 @@ import { pcRowOffenders, pcSurfaces } from "./pc-row-convention.ts";
 import roots from "./ratchets/roots.json";
 import { fail, files, importClosure, isTestCode, lineOf, read, repo, resolveSource, stripComments } from "./source-scan.ts";
 
-// The top-level folders, by role. Every path in this file is written from them, so a move of a folder
-// changes its value in ratchets/roots.json and nothing here. A value may be a deeper path, so a glob names one folder
-// at a time: Bun.Glob braces take no "/".
+// The top-level folders, by role. Every path in this file is written from them (the last describe holds it to that),
+// so a move of a folder changes its value in ratchets/roots.json and nothing here. A value may be a deeper path, so a
+// glob names one folder at a time: Bun.Glob braces take no "/".
 const { web, host, shared, site, tui, native, scripts, integrations, telemetry, relay, crates, docs, changelog } = roots;
 
 /** The files matching `pattern` under each of `folders`, sorted as one list. */
@@ -949,5 +950,53 @@ describe("names from before Ovis", () => {
     if (grep.status === null || grep.status > 1) return;
     const offenders = grep.stdout.split("\n").filter((file) => file !== "" && !(file in CARRY_OVER));
     fail(offenders, `Use the Ovis names: OVIS_* for settings, ovis_token and ovis_device for cookies, ovis:* for browser storage keys, .ovis for pasted files. The old names are read only by the files in CARRY_OVER (${scripts}/conventions.test.ts), which carry an older install over.`);
+  });
+});
+
+describe("the top-level folders", () => {
+  const SELF = `${scripts}/conventions.test.ts`;
+  /**
+   * The literals of `code` that name one of `folders`: the folder alone or as a pathspec's exclusion ("src", ":!src"),
+   * a path in it ("src/x", "../src/x", and "/src/x" after a template's value), or one of a glob's or a pattern's
+   * alternatives ("{src,x}", "(?:src|x)"). A word of prose ("the server") or a folder under another ("/app/",
+   * "@shared/") names none.
+   */
+  const namingFolders = (file: string, code: string, folders: readonly string[]): string[] => {
+    const any = folders.map((folder) => folder.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+    const named = new RegExp(`(?:^|[^\\w.@/-])(?:\\.\\.?/)*(?:${any})/|^(?::?!)?(?:${any})$|[{,|(:](?:${any})[,}|]|[,|](?:${any})\\)`);
+    const source = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true);
+    const found: string[] = [];
+    const visit = (node: ts.Node): void => {
+      const text = ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateHead(node) ? node.text
+        // a "/" right after a template's value starts a path in it
+        : ts.isTemplateMiddle(node) || ts.isTemplateTail(node) ? node.text.replace(/^\//, " ")
+        : ts.isRegularExpressionLiteral(node) ? node.text.slice(1, node.text.lastIndexOf("/")).replaceAll("\\/", "/")
+        : null;
+      if (text !== null && named.test(text)) found.push(`${file}:${lineOf(code, node.getStart(source))}: ${node.getText(source)}`);
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+    return found;
+  };
+
+  it("are named only through their roles in ratchets/roots.json", () => {
+    fail(namingFolders(SELF, read(SELF), Object.values(roots)),
+      `Write a top-level folder in ${SELF} by its role from ${scripts}/ratchets/roots.json (\`\${web}/lib/x.ts\`, \`under([web, host], "**/*.ts")\`), never as a literal: a move of the folder changes only roots.json, and a literal would go on naming the old place.`);
+  });
+
+  it("finds a folder alone, in a path, a glob, a pattern and after a template's value, and none in prose, under another folder or in the @shared alias", () => {
+    const slashed = (folder: string) => folder.replaceAll("/", "\\/");
+    const code = [
+      `const a = "${web}";`,
+      `const b = files("${host}/**/*.ts");`,
+      `const c = "../../${shared}/protocol.ts";`,
+      `const d = "{${web},${site}}/**";`,
+      `const e = /^(?:${slashed(web)}|${slashed(site)})\\//;`,
+      `const f = \`\${repo}/${tui}/x.ts\`;`,
+      `const g = [":!${telemetry}"];`,
+      `const h = "the server's code, /app/ and @shared/x";`,
+      `const i = \`\${dir}/${scripts}\`;`,
+    ].join("\n");
+    expect(namingFolders("planted.ts", code, Object.values(roots)).map((found) => found.split(":")[1])).toEqual(["1", "2", "3", "4", "5", "6", "7"]);
   });
 });
