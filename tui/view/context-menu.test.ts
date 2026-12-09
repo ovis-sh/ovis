@@ -160,7 +160,7 @@ describe("the menu's keys and pointer", () => {
   }, TEST_MS);
 });
 
-describe("the pointer chooses in every menu, from the host's own motion reports (row 78)", () => {
+describe("the pointer chooses in every menu, from the host's own motion reports", () => {
   it("a button-less motion report (ESC[<35;x;yM, what a host in mode 1003 sends) moves the choice in the right-click menu, the menu, the picker and the switcher; a program that asked for 1002 gets none of it", async () => {
     const run = await start({ mouse: true });
     // the screen asks the host for any-motion reports, as herdr does
@@ -385,7 +385,7 @@ describe("a git workspace's entries", () => {
   }, TEST_MS);
 });
 
-describe("New worktree and Delete worktree checkout... through the Ovis server (row 83)", () => {
+describe("New worktree and Delete worktree checkout... through the Ovis server", () => {
   /** a stand-in for the server's two routes: what was asked, and the answer the server gives (its shape and status) */
   const standIn = (answers: Record<string, (body: Record<string, unknown>) => Response>) => {
     const asked: { url: string; body: unknown }[] = [];
