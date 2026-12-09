@@ -5,9 +5,9 @@ import { tmpdir } from "node:os";
 import { join, posix, relative } from "node:path";
 import { demoLaunchCounts, demoLaunches, directContextCounts, directContexts } from "./direct-contexts.ts";
 import { fixedSleepCounts, fixedSleeps, markedWaitCounts, markedWaits, turnWaitCounts, turnWaitFiles, turnWaits } from "./fixed-sleeps.ts";
-import { INSTEAD, say, serverCode, unplaced, wrongWay, type WrongWay } from "./layer-scan.ts";
+import { INSTEAD, pendingTable, say, scanImports, serverCode, unplaced, wrongWay } from "./layer-scan.ts";
 import { pcRowOffenders, pcSurfaces } from "./pc-row-convention.ts";
-import { fail, files, importClosure, isTestCode, lineOf, read, repo, stripComments } from "./source-scan.ts";
+import { fail, files, importClosure, isTestCode, lineOf, read, repo, resolveSource, stripComments } from "./source-scan.ts";
 
 const SOURCES = [...files("{src,server,shared,scripts,site,telemetry,integrations,tui}/**/*.{ts,tsx,mjs,js}"), "vite.config.ts"];
 
@@ -440,8 +440,8 @@ describe("long files", () => {
 
 describe("server layers", () => {
   const VIOLATIONS = "scripts/ratchets/layer-violations.json";
-  let scanned: WrongWay[] | undefined;
-  const edges = (): WrongWay[] => (scanned ??= wrongWay());
+  let scanned: ReturnType<typeof scanImports> | undefined;
+  const edges = () => (scanned ??= scanImports()).wrongWay;
   const counts = (): Record<string, number> => {
     const byFile: Record<string, number> = {};
     for (const edge of edges()) byFile[edge.from] = (byFile[edge.from] ?? 0) + 1;
@@ -450,6 +450,11 @@ describe("server layers", () => {
 
   it("gives every server file a layer, and keeps the top level for entries", () => {
     fail(unplaced(), "Every file of the server's own code has a layer, by its folder (server/layers.ts):");
+  });
+
+  it("keeps test code out of the server's own code", () => {
+    fail((scanned ??= scanImports()).testCode.map(({ from, line, to }) => `${from}:${line} imports ${to}`),
+      "The server's own code never imports test code (a test, a fake, a fixture, a test helper, or a file under testing/ or fixtures/): move what it needs into a file of the server's own, in its layer, and let the test code import that.");
   });
 
   countRatchet({
@@ -466,11 +471,13 @@ describe("server layers", () => {
   });
 
   it("only lets rows leave PENDING in server/layers.ts", () => {
+    const now = pendingTable(read("server/layers.ts"));
+    fail(now.unread, "PENDING in server/layers.ts holds what is no row: write each row as \"file\": \"folder\".");
     const base = ratchetBase();
     const text = base === null ? null : atBase(base, "server/layers.ts");
     if (text === null) return;
-    const before = new Set(pendingRows(text));
-    fail(pendingRows(read("server/layers.ts")).filter((path) => !before.has(path)),
+    const before = new Set(pendingTable(text).rows.map((row) => row.path));
+    fail(now.rows.map((row) => row.path).filter((path) => !before.has(path)),
       "PENDING in server/layers.ts lists files still to move, and rows only leave it. Put a new file straight into the folder of its layer, and move a listed one there instead of renaming it at the top level. These rows are new:");
   });
 
@@ -485,11 +492,38 @@ describe("server layers", () => {
     ]);
     expect(serverCode().some((file) => file.endsWith(".test.ts"))).toBe(false);
   });
-});
 
-/** The files a server/layers.ts text lists in PENDING, one row per line. */
-const pendingRows = (text: string): string[] =>
-  [...text.slice(text.indexOf("export const PENDING")).matchAll(/^ {2}"([^"]+)": "[^"]*",$/gm)].map((row) => row[1]!);
+  it("reads an import as Bun loads it, and finds one of test code", () => {
+    const sample: Record<string, string> = {
+      "server/platform/low.ts": 'import { high } from "../panes/high.js";\nimport { fake } from "./low.fake.ts";\nexport const low = [high, fake];',
+      "server/platform/low.fake.ts": 'export { high as fake } from "../panes/high";',
+      "server/panes/high.tsx": "export const high = 1;",
+    };
+    const code = ["server/platform/low.ts", "server/panes/high.tsx"];
+    const found = scanImports(code, (file) => sample[file]!, Object.keys(sample));
+    expect(found.wrongWay.map(say)).toEqual(["server/platform/low.ts:1 (platform) imports server/panes/high.tsx (panes)"]);
+    expect(found.testCode).toEqual([{ from: "server/platform/low.ts", to: "server/platform/low.fake.ts", line: 2 }]);
+  });
+
+  it("keeps any file but a test off the top level unless a table names it", () => {
+    const top = ["server/index.ts", "server/index.test.ts", "server/stray-fake.ts", "server/stray.mts", "server/notes.md"];
+    expect(unplaced([], () => true, top).filter((problem) => problem.startsWith("server/") && !problem.startsWith("server/layers.ts")).map((problem) => problem.split(":")[0]))
+      .toEqual(["server/stray-fake.ts", "server/stray.mts", "server/notes.md"]);
+  });
+
+  it("reads every PENDING row however it is written, and names what is no row", () => {
+    const table = pendingTable([
+      "export const PENDING: Record<string, string> = {",
+      '  "a.ts": "platform",',
+      "  'b.ts': 'panes', // on its way",
+      '  "c.ts":"routes", "d.ts": "core",',
+      "  ...OTHER,",
+      "};",
+    ].join("\n"));
+    expect(table.rows.map((row) => `${row.path} ${row.folder}`)).toEqual(["a.ts platform", "b.ts panes", "c.ts routes", "d.ts core"]);
+    expect(table.unread).toEqual(["line 5: ...OTHER"]);
+  });
+});
 
 /**
  * Each file's relative imports among `sources` that load the file they name, read by Bun's parser: `import type`,
@@ -501,9 +535,7 @@ function valueImports(sources: readonly string[], source: (file: string) => stri
   return new Map(sources.map((file) => [file, parsers[file.endsWith(".tsx") ? "tsx" : "ts"].scanImports(source(file))
     .filter(({ path, kind }) => path.startsWith(".") && kind !== "require-resolve")
     .map(({ path }) => posix.normalize(posix.join(posix.dirname(file), path.replace(/\?.*$/, ""))))
-    // as Bun and the bundler resolve it: `./b.js` and `./b` name `b.ts` or `b.tsx`, `./dir` its index.ts
-    .map((target) => [target, ...[".ts", ".tsx"].map((ext) => target.replace(/\.js$/, ext)), `${target}.ts`, `${target}.tsx`, `${target}/index.ts`]
-      .find((candidate) => known.has(candidate)))
+    .map((target) => resolveSource(target, known))
     .filter((target): target is string => target !== undefined)]));
 }
 

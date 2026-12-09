@@ -35,12 +35,13 @@ export const FOLDERS: Record<string, Layer> = {
 };
 
 /**
- * What a process or a thread starts from, the only files at server/'s top: installs and builds name them by path
- * (server/entries.ts, scripts/server-artifact.ts). This file sits there too, beside what it describes.
+ * What a process or a thread starts from, the only files at server/'s top besides tests: installs and builds name them
+ * by path (server/entries.ts, scripts/server-artifact.ts). This file sits there too, beside what it describes, and the
+ * helper the tests of every folder share.
  */
 export const TOP_LEVEL: readonly string[] = [
   "index.ts", "main.ts", "managed.ts", "supervisor.ts", "launch-plan.ts", "remote-entry.ts", "machine-entry.ts",
-  "ssh-askpass.ts", "windows-launch.ts", "file-worker.ts", "layers.ts",
+  "ssh-askpass.ts", "windows-launch.ts", "file-worker.ts", "layers.ts", "server-test-helpers.ts",
 ];
 
 /**

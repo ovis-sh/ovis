@@ -1,11 +1,14 @@
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { join, posix } from "node:path";
 import ts from "typescript-api";
 import { FILE_LAYER, FOLDERS, LAYERS, PENDING, TOP_LEVEL, type Layer } from "../server/layers.ts";
-import { files, isTestCode, read, relativeImports, repo } from "./source-scan.ts";
+import { files, isTestCode, read, relativeImports, repo, resolveSource } from "./source-scan.ts";
+
+/** Every file of the server that Bun loads as code. */
+const SERVER_SOURCES = "server/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}";
 
 /** The server's own code: a test, and what only tests load, may set up any layer. */
-export const serverCode = (): string[] => files("server/**/*.ts").filter((file) => !isTestCode(file));
+export const serverCode = (): string[] => files(SERVER_SOURCES).filter((file) => !isTestCode(file));
 
 /** The layer of a folder under server/ ("" for the top level), or null when no row claims it. */
 export function folderLayer(folder: string, folders: Record<string, Layer> = FOLDERS): Layer | null {
@@ -25,34 +28,43 @@ export function layerOf(file: string): Layer | null {
 }
 
 export interface WrongWay { from: string; to: string; line: number; fromLayer: Layer; toLayer: Layer; typeOnly: boolean }
+export interface TestImport { from: string; to: string; line: number }
 
 const rank = (layer: Layer): number => LAYERS.indexOf(layer);
 
-/** Every import of the server's code that reaches a higher layer than its own, a type-only one too: it is knowledge of that layer all the same. */
-export function wrongWay(code: readonly string[] = serverCode(), source: (file: string) => string = read): WrongWay[] {
+/**
+ * Every import of the server's code that reaches a higher layer than its own, a type-only one too: it is knowledge of
+ * that layer all the same. And every import of test code: a fake or a helper is no way around a layer.
+ * `all` is every server source an import may load, test code included.
+ */
+export function scanImports(code: readonly string[] = serverCode(), source: (file: string) => string = read, all: readonly string[] = files(SERVER_SOURCES)): { wrongWay: WrongWay[]; testCode: TestImport[] } {
   const own = new Set(code);
-  const higher = (from: Layer, target: string): { to: string; toLayer: Layer } | null => {
-    const to = own.has(target) ? target : own.has(`${target}.ts`) ? `${target}.ts` : null;
-    const toLayer = to === null ? null : layerOf(to);
-    return to === null || toLayer === null || rank(toLayer) <= rank(from) ? null : { to, toLayer };
+  const known = new Set([...all, ...code]);
+  const loads = (target: string): string => resolveSource(target, known) ?? target;
+  const above = (from: Layer, to: string): Layer | null => {
+    const toLayer = own.has(to) ? layerOf(to) : null;
+    return toLayer !== null && rank(toLayer) > rank(from) ? toLayer : null;
   };
-  const found: WrongWay[] = [];
+  const found = { wrongWay: [] as WrongWay[], testCode: [] as TestImport[] };
   for (const from of code) {
     const fromLayer = layerOf(from);
-    if (fromLayer === null) continue;
     const text = source(from);
     // TypeScript's import scanner finds the same imports as a full parse in a quarter of the time; the parse then
     // gives the lines and the types of the few files it flags
     const targets = ts.preProcessFile(text, true, true).importedFiles.filter(({ fileName }) => fileName.startsWith("."))
-      .map(({ fileName }) => posix.normalize(posix.join(posix.dirname(from), fileName.replace(/\?.*$/, ""))));
-    if (!targets.some((target) => higher(fromLayer, target) !== null)) continue;
+      .map(({ fileName }) => loads(posix.normalize(posix.join(posix.dirname(from), fileName.replace(/\?.*$/, "")))));
+    if (!targets.some((to) => isTestCode(to) || (fromLayer !== null && above(fromLayer, to) !== null))) continue;
     for (const { target, line, typeOnly, typeExpression } of relativeImports(from, text)) {
-      const edge = higher(fromLayer, target);
-      if (edge !== null) found.push({ from, ...edge, line, fromLayer, typeOnly: typeOnly || typeExpression });
+      const to = loads(target);
+      const toLayer = fromLayer === null ? null : above(fromLayer, to);
+      if (isTestCode(to)) found.testCode.push({ from, to, line });
+      else if (fromLayer !== null && toLayer !== null) found.wrongWay.push({ from, to, line, fromLayer, toLayer, typeOnly: typeOnly || typeExpression });
     }
   }
   return found;
 }
+
+export const wrongWay = (...args: Parameters<typeof scanImports>): WrongWay[] => scanImports(...args).wrongWay;
 
 export const say = (edge: WrongWay): string =>
   `${edge.from}:${edge.line} (${edge.fromLayer}) imports ${edge.to} (${edge.toLayer})${edge.typeOnly ? ", a type" : ""}`;
@@ -64,14 +76,22 @@ export const INSTEAD = `A server file imports its own layer or a lower one (${LA
   - or, when the importing file really needs that layer, it is in the wrong folder: move it up with \`bun scripts/server-move.ts\`.
 Never add to scripts/ratchets/layer-violations.json, and never re-export through a third file.`;
 
+/** Every file directly in server/, of any kind, but a hidden one. */
+const topFiles = (): string[] => readdirSync(join(repo, "server"), { withFileTypes: true })
+  .filter((entry) => entry.isFile() && !entry.name.startsWith(".")).map((entry) => `server/${entry.name}`).sort();
+
 /** Files of the server no layer claims, a file at the top level that is no entry, and rows of the tables that name nothing. */
-export function unplaced(code: readonly string[] = serverCode(), exists: (file: string) => boolean = (file) => existsSync(join(repo, file))): string[] {
+export function unplaced(code: readonly string[] = serverCode(), exists: (file: string) => boolean = (file) => existsSync(join(repo, file)), top: readonly string[] = topFiles()): string[] {
   const problems: string[] = [];
-  const top = new Set(TOP_LEVEL);
+  const entries = new Set(TOP_LEVEL);
   for (const file of code) {
-    const path = file.replace(/^server\//, "");
     if (layerOf(file) === null) problems.push(`${file}: no layer claims its folder. Add the folder to FOLDERS in server/layers.ts with its layer, or move the file into a folder that has one.`);
-    else if (!path.includes("/") && PENDING[path] === undefined && !top.has(path)) problems.push(`${file}: the top level of server/ holds entries only (${TOP_LEVEL.join(", ")}). Put this file in the folder of its layer, the highest layer it imports from (server/layers.ts says what each is).`);
+  }
+  // any file at all, test code too: only a test may sit beside the entries it tests
+  for (const file of top) {
+    const name = file.replace(/^server\//, "");
+    if (/\.test\.tsx?$/.test(name) || PENDING[name] !== undefined || entries.has(name)) continue;
+    problems.push(`${file}: the top level of server/ holds entries only (${TOP_LEVEL.join(", ")}), and tests. ${isTestCode(file) ? "Put this test code beside the code it serves" : "Put this file in the folder of its layer, the highest layer it imports from (server/layers.ts says what each is)"}.`);
   }
   for (const [path, folder] of Object.entries(PENDING)) {
     if (!exists(`server/${path}`)) problems.push(`server/layers.ts PENDING names ${path}, which is not there: delete the row (scripts/server-move.ts does when it moves a file).`);
@@ -90,4 +110,34 @@ export function unplaced(code: readonly string[] = serverCode(), exists: (file: 
     if (!exists(`server/${name}`) && !Object.entries(PENDING).some(([path, to]) => to === "" && posix.basename(path) === name)) problems.push(`server/layers.ts TOP_LEVEL names ${name}, which is not at server/'s top and is not on its way there: delete the row.`);
   }
   return problems;
+}
+
+export interface PendingRow { path: string; folder: string; start: number; end: number }
+
+/**
+ * The rows of PENDING in a text of server/layers.ts as TypeScript reads the object, whatever its quotes, spacing or
+ * comments, with where each sits; `unread` lists what in it is no `"file": "folder"` row, and what does not parse.
+ */
+export function pendingTable(text: string): { rows: PendingRow[]; unread: string[] } {
+  const source = ts.createSourceFile("server/layers.ts", text, ts.ScriptTarget.Latest, true);
+  const lineAt = (at: number): number => source.getLineAndCharacterOfPosition(at).line + 1;
+  // SourceFile carries parser diagnostics at runtime, but its public type omits them.
+  const unread = (source as ts.SourceFile & { readonly parseDiagnostics: readonly ts.DiagnosticWithLocation[] }).parseDiagnostics
+    .map((diagnostic) => `line ${lineAt(diagnostic.start)}: ${ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n")}`);
+  const rows: PendingRow[] = [];
+  for (const statement of source.statements) {
+    if (!ts.isVariableStatement(statement)) continue;
+    for (const declaration of statement.declarationList.declarations) {
+      if (!ts.isIdentifier(declaration.name) || declaration.name.text !== "PENDING" || declaration.initializer === undefined) continue;
+      let value = declaration.initializer;
+      while (ts.isAsExpression(value) || ts.isSatisfiesExpression(value) || ts.isParenthesizedExpression(value)) value = value.expression;
+      if (!ts.isObjectLiteralExpression(value)) { unread.push(`line ${lineAt(value.getStart(source))}: PENDING is no object literal`); continue; }
+      for (const row of value.properties) {
+        if (ts.isPropertyAssignment(row) && (ts.isStringLiteral(row.name) || ts.isIdentifier(row.name)) && ts.isStringLiteralLike(row.initializer))
+          rows.push({ path: row.name.text, folder: row.initializer.text, start: row.getStart(source), end: row.getEnd() });
+        else unread.push(`line ${lineAt(row.getStart(source))}: ${row.getText(source)}`);
+      }
+    }
+  }
+  return { rows, unread };
 }
