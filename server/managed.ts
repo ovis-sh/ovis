@@ -2,6 +2,7 @@
  * Keep this file small: it is the one piece
  * an update cannot replace while it runs; only a restart from the source checkout does.
  */
+import "./adopt-legacy-env.ts";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";

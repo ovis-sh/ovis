@@ -48,12 +48,17 @@ import { activePluginScript, releaseCheckout } from "./plugin-runtime.ts";
 import { isBareTui, runBareTui, runTui } from "./plugin-tui.ts";
 import { parseCommand, shortAccount, unknownCommand, type CliContext } from "./plugin-cli.ts";
 import { discardTyped } from "./libc.ts";
-import { desktopCommandRecord, ENV_FILES, LEGACY_PLUGIN_ID, ownDir, PLUGIN_ID, pluginConfigDir, readEnvFile } from "./plugin-settings.ts";
+import { desktopCommandRecord, ENV_FILES, LEGACY_PLUGIN_ID, ownDir, PLUGIN_ID, pluginConfigDir, readEnvFile, renameLegacySettings } from "./plugin-settings.ts";
+import { adoptLegacyEnv, logRenamed } from "../server/legacy-env.ts";
 import { accountServiceOrigin, DEFAULT_ACCOUNT_SERVICE } from "../server/static.ts";
 import { herdrStateDir } from "./plugin-state.ts";
 import { HTTPS_PORT_VARIABLE, HTTPS_PORTS, httpsPorts, parseTailscale, parseTailscaleIp, parseTailscaleOwner, readTailscale, tailscaleBinary } from "../server/tailscale.ts";
 import { descendantProcesses, terminateWindowsTree, windowsArgv, windowsProcessTable } from "../server/windows-processes.ts";
 
+// a setting the shell still holds under its name from before the rename: this run reads it under its name now, and nothing it
+// starts (`ovis tui`'s terminals, the server) is handed the old one; renameLegacySettings below writes it to the settings files
+const startedWith = { ...process.env };
+adoptLegacyEnv(process.env);
 // `ovis tui` comes first: the screen needs nothing of this install's state, so it starts before the work below reads the
 // state dirs or copies an old install's settings (adoptLegacyConfig).
 const words = process.argv.slice(2);
@@ -94,6 +99,9 @@ if (process.env["OVIS_DESKTOP_COMMAND"] === "1" && early.kind !== "help" && earl
   };
 }
 
+const CONFIG_DIR = pluginConfigDir(process.env, homedir());
+adoptLegacyConfig(CONFIG_DIR);
+logRenamed(renameLegacySettings(CONFIG_DIR, startedWith));
 const ROOT = resolve(process.env["HERDR_PLUGIN_ROOT"] ?? SERVER_ROOT);
 const DEFAULT_STATE_DIR = ownDir(join(homedir(), ".local", "state"));
 const HERDR_PLUGIN_STATE = join(herdrStateDir(process.env, platform(), homedir()), "plugins");
@@ -103,8 +111,6 @@ const MANAGED_STATE_DIR = [PLUGIN_ID, LEGACY_PLUGIN_ID].map((id) => join(HERDR_P
 const REQUESTED_STATE_DIR = process.env["HERDR_PLUGIN_STATE_DIR"]
   ?? (pidIn(join(DEFAULT_STATE_DIR, "server.pid")) !== null || !existsSync(MANAGED_STATE_DIR) ? DEFAULT_STATE_DIR : MANAGED_STATE_DIR);
 let STATE_DIR = runningStateDir(REQUESTED_STATE_DIR);
-const CONFIG_DIR = pluginConfigDir(process.env, homedir());
-adoptLegacyConfig(CONFIG_DIR);
 let PID_FILE = join(STATE_DIR, "server.pid");
 let LOG_FILE = join(STATE_DIR, "server.log");
 let OWNER_FILE = join(STATE_DIR, "server.owner");

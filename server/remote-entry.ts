@@ -1,3 +1,4 @@
+import "./adopt-legacy-env.ts";
 import { createServer } from "./index.ts";
 import { ROOT } from "./entries.ts";
 import { bridgeIdentity, descriptorLive, descriptorPath, registerBridge } from "./bridge.ts";

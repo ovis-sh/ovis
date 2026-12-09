@@ -620,6 +620,9 @@ describe("demo transport", () => {
 
 describe("names from before Ovis", () => {
   const CARRY_OVER: Record<string, string> = {
+    "server/legacy-env.test.ts": "tests that a setting under its old name moves to its new one",
+    "scripts/plugin-settings.test.ts": "tests that Ovis's settings files and a shell's old names move once, the token above all",
+    "docs/guide.md": "tells users their old names are renamed on the first start",
     "src/lib/legacyStorage.ts": "moves old browser storage keys",
     "src/lib/legacyStorage.test.ts": "tests that move",
     "server/auth.ts": "still accepts and clears the old cookies",

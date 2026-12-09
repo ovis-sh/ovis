@@ -2,8 +2,9 @@
  * Ovis's own settings files, as the plugin reads them: `env` and `.env` in its config dir. scripts/plugin.ts reads them
  * at import, and `ovis tui` reads them without that import (scripts/plugin-tui.ts).
  */
-import { existsSync, readFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { adoptLegacyEnv, RENAMED } from "../server/legacy-env.ts";
 
 /**
  * Read in this order, so `.env` wins: `env` is what this plugin read first, `.env` is what herdr's
@@ -61,8 +62,58 @@ export function pluginConfigDir(env: Record<string, string | undefined>, home: s
   return ownDir(join(home, ".config"));
 }
 
-/** Ovis's settings files, read without copying any legacy files. */
+/** Ovis's settings files, read without copying any legacy files; a setting still under its old name reads under its new one. */
 export function readPluginSettings(env: Record<string, string | undefined>, home: string): Record<string, string | undefined> {
   const dir = pluginConfigDir(env, home);
-  return Object.assign({}, ...ENV_FILES.map((name) => join(dir, name)).filter((file) => existsSync(file)).map(readEnvFile));
+  const settings: Record<string, string | undefined> = Object.assign({}, ...ENV_FILES.map((name) => join(dir, name)).filter((file) => existsSync(file)).map(readEnvFile));
+  adoptLegacyEnv(settings);
+  return settings;
+}
+
+/** `file` with `text` in its place, through a file renamed over it; the old one stays as `<file>.bak`, both with its mode. */
+function replaceFile(file: string, text: string): void {
+  const mode = statSync(file).mode & 0o777;
+  copyFileSync(file, `${file}.bak`);
+  chmodSync(`${file}.bak`, mode);
+  const next = `${file}.${process.pid}.tmp`;
+  writeFileSync(next, text, { mode });
+  chmodSync(next, mode);
+  renameSync(next, file);
+}
+
+/**
+ * Moves the settings Ovis's own files in `dir` (ENV_FILES) and the environment `env` hold under a name from before the
+ * rename (server/legacy-env.ts) to their names now, once, where the new name is set nowhere: a file's line is rewritten
+ * in place, and a setting found only in `env` (a shell or a service unit, which Ovis never edits) is written to `env` in
+ * `dir`, so the next start has it without the old name. Returns the old names it moved; the values are never printed.
+ */
+export function renameLegacySettings(dir: string, env: Readonly<Record<string, string | undefined>>): string[] {
+  const files = ENV_FILES.map((name) => join(dir, name)).filter((file) => existsSync(file));
+  const held = files.map(readEnvFile);
+  const setNow = (name: string) => env[name] !== undefined || held.some((vars) => name in vars);
+  const moved: string[] = [];
+  const texts = new Map<string, string>();
+  files.forEach((file, index) => {
+    const names = Object.keys(RENAMED).filter((legacy) => legacy in held[index]! && !setNow(RENAMED[legacy]!));
+    if (names.length === 0) return;
+    texts.set(file, readFileSync(file, "utf8").split("\n").map((line) => {
+      const name = /^\s*([A-Za-z0-9_]+)\s*=/.exec(line)?.[1];
+      return name !== undefined && names.includes(name) ? line.replace(name, RENAMED[name]!) : line;
+    }).join("\n"));
+    moved.push(...names);
+  });
+  const fromEnv = Object.keys(RENAMED).filter((legacy) => env[legacy] !== undefined && !setNow(RENAMED[legacy]!) && !held.some((vars) => legacy in vars));
+  const file = join(dir, ENV_FILES[0]!);
+  if (fromEnv.length > 0) {
+    const text = texts.get(file) ?? (existsSync(file) ? readFileSync(file, "utf8") : null);
+    const added = fromEnv.map((legacy) => `${RENAMED[legacy]}=${env[legacy]}\n`).join("");
+    if (text === null) {
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      // the token goes in here: owner-only, as the installer writes it
+      writeFileSync(file, added, { mode: 0o600 });
+    } else texts.set(file, `${text}${text === "" || text.endsWith("\n") ? "" : "\n"}${added}`);
+    moved.push(...fromEnv);
+  }
+  for (const [path, text] of texts) replaceFile(path, text);
+  return moved;
 }
