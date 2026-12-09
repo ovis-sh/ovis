@@ -118,7 +118,7 @@ describe("the desktop app's own key to the account's PCs", () => {
     expect(registered).toEqual([]);
   });
 
-  it.each([["with reason device_removed", "device_removed", "removed"], ["without a reason", undefined, "signed-out"]] as const)("a request refused %s reads %s, and asks the account for its PCs alone", async (_said, reason, kind) => {
+  it.each([["with reason device_removed reads removed", "device_removed", "removed"], ["without a reason reads signed out", undefined, "signed-out"]] as const)("a request refused %s, and asks the account for its PCs alone", async (_said, reason, kind) => {
     const { deps, store } = await desktopSignedIn(`refused-${kind}`, "fresh");
     await readKeyPcs(deps, "Desktop");
     const session = await deps.service.session();
