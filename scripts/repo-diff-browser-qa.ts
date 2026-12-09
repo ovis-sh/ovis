@@ -13,6 +13,7 @@ import { serveStatic } from "../server/static.ts";
 import { appContext, installClock } from "./app-context.ts";
 import { buildDemoApp } from "./demo-build.ts";
 import { startRendererTiming } from "./repo-diff-task-timing.ts";
+import { sheetEntryLeft } from "./sheets-settled.ts";
 import { KO as KO_TEXT } from "../src/lib/i18n.ko.ts";
 
 process.env["GIT_CONFIG_GLOBAL"] = "/dev/null";
@@ -263,9 +264,8 @@ async function openFiles(page: Page, paneId: string, machine = "local", words: W
 async function closeFiles(page: Page, words: Words = EN): Promise<void> {
   await page.evaluate(() => window.repoDiffQA.closeFiles());
   await page.getByRole("dialog", { name: words.files, exact: true }).waitFor({ state: "detached" });
-  // on a phone the closed dialog then steps Back off its history entry (lib/sheetHistory.ts): a dialog opened before
-  // that Back lands hears it as its own and closes, so the next one waits for the entry to be gone
-  await page.waitForFunction(() => !Object.keys(history.state ?? {}).includes("ovis:sheet"));
+  // a dialog opened before the closed one steps off its entry hears that Back as its own and closes
+  await sheetEntryLeft(page);
 }
 async function changeRows(page: Page, scope = "workspace"): Promise<string[]> {
   const list = page.locator(`.repo-changes:not([aria-busy='true']) .repo-changes-list[data-scope='${scope}']`);
