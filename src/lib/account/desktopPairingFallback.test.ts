@@ -30,6 +30,8 @@ it.each([
     const verdict = Promise.withResolvers<void>(), refusalVisible = Promise.withResolvers<void>();
     const holdOpen = result === "open" || result === "key refused";
     let fallback = false, awaitRefusal = false;
+    // every render's answer while the account's try is pending: the refusal must not show for even one of them
+    const pendingRenders: boolean[] = [];
     const { deps } = await desktopSignedIn("pairing", "fresh", () => {
       if (!refused) return result === "open" ? [] : [row];
       if (refreshLabel !== undefined) {
@@ -84,6 +86,7 @@ it.each([
       recheck = () => view.recheck(row.server_id);
       const replacing = view.fallbackFor(saved.id);
       fallback = replacing;
+      if (refusal && holdOpen && !awaitRefusal && opened === undefined) pendingRenders.push(replacing);
       useEffect(() => {
         if (refusal && awaitRefusal && !replacing) refusalVisible.resolve();
       }, [refusal, opened, replacing]);
@@ -117,6 +120,8 @@ it.each([
       if (triesKey) await bounded(offered.promise);
       if (holdOpen) {
         expect(fallback).toBe(true);
+        expect(pendingRenders.length).toBeGreaterThan(0);
+        expect(pendingRenders.every(Boolean)).toBe(true);
         awaitRefusal = result === "key refused";
         await act(async () => verdict.resolve());
         if (result === "open") {
