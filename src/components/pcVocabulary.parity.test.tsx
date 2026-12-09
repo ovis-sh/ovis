@@ -667,6 +667,53 @@ it("words the account PCs an older PC's page reaches On on the sidebar, the list
   } finally { globalThis.fetch = fetched; await page.render(null); lookup.mockRestore(); saved.mockRestore(); }
 });
 
+/** An account PC whose saved relay pairing here was refused, with or without a live SSH session to it, as all three say it. */
+async function refusedPairing(sshUp: boolean) {
+  await RelayOrbitStage.preload();
+  const devices = createDeviceListStore();
+  devices.set([]);
+  const refused: Machine = { ...machine, id: "relay-p3", name: "P3", server_id: undefined, relay: { server_id: id, relay: "wss://relay.example" },
+    state: "error", pairing_refused: true, error: pairingRecovery };
+  const ssh: Machine = { ...machine, id: "ssh-p3", kind: "ssh", name: "p3-ssh", server_id: id, state: "connected", error: null, target: { destination: "me@p3.lan" } };
+  const regs = sshUp ? [refused, ssh] : [refused];
+  const roster: Machine[] = [{ ...machine, id: "local", kind: "local", name: "P1", server_id: "c".repeat(32) }, ...regs];
+  const source = { account: async () => "acct", list: async () => ({ account: "acct", pcs: [{ ...desk, name: "P3", ...desk.join }] }), admit: async () => {} };
+  const saved = globalThis.fetch;
+  // the account's check of P3 never answers: only a live session to it can say it is on
+  globalThis.fetch = Object.assign(async (input: RequestInfo | URL) => {
+    const path = String(input);
+    if (path.endsWith("/relay/account/check")) return new Promise<Response>(() => {});
+    if (path.endsWith("/api/relay")) return Response.json({ phase: "online", blocked: null });
+    if (path.endsWith("/api/account/status")) return Response.json({ account: "acct" });
+    return new Response(null, { status: 404 });
+  }, { preconnect: saved.preconnect });
+  try {
+    await view(<PagePcs key={String(sshUp)} shown machines={roster} accountSource={source}>
+      {tree([refused])}<ul className="my-pcs"><MyPcRow machine={refused} outside={false} items={[]} /></ul>
+      <RelayOrbitMap machines={roster} devices={devices} relayStatus={null} watching={false} guest={false} selectedTarget={null} onSelectTarget={noop} />
+    </PagePcs>);
+  } finally { globalThis.fetch = saved; }
+  const list = [...page.container.querySelectorAll(`.my-pcs [data-machine="${refused.id}"] .settings-description`)].map(el => el.textContent);
+  return {
+    sidebar: page.one(".machine-group .machine-state").textContent,
+    list,
+    map: page.one(`[data-orbit-node="account:${id}"]`).getAttribute("aria-label")?.split(", ")[1],
+  };
+}
+
+it("words an account PC On with its refused saved pairing a detail of the relay route while another route reaches it live", async () => {
+  const drawn = await refusedPairing(true);
+  expect([drawn.list[0], drawn.map]).toEqual(["On", "On"]);
+  expect(drawn.list.slice(1)).toEqual(["Relay: Pairing refused"]);
+  expect(drawn.sidebar).toStartWith("On · Relay: Pairing refused");
+});
+
+it("words an account PC Pairing refused on all three while nothing live reaches it", async () => {
+  const drawn = await refusedPairing(false);
+  expect([drawn.list[0], drawn.map, drawn.sidebar?.split(" · ")[0]]).toEqual(["Pairing refused", "Pairing refused", "Pairing refused"]);
+  expect(drawn.list).toHaveLength(1);
+});
+
 it("words a PC no check has answered yet Checking… with the same checking dot in the sidebar and on the map, and counts it not On", async () => {
   await RelayOrbitStage.preload();
   const devices = createDeviceListStore();

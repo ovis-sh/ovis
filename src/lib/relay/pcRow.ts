@@ -159,10 +159,12 @@ function rowWord(facts: PcRowFacts, reach: PcReachability["reach"], firstCheck: 
  * says what the account's row of that PC says (`machine`, which has every live session to it and every live reach from
  * another PC). The route's own word, where it differs, is a detail of the route (`route`), never a second state of the
  * machine; its session, failure and actions stay the route's own. A viewer's removal of the PC never words the host's
- * own route (#5715 r1 HIGH-2).
+ * own route (#5715 r1 HIGH-2). A saved pairing the PC refused is that route's own fact: a detail of it while something
+ * live says the PC is on, and the row's word otherwise, never hidden behind a word that knows less (Checking…, Seen).
  */
 export function sameMachine<R extends PcRow>(own: R, machine: PcRow | undefined): R {
   if (machine === undefined || machine.word === "removed" || machine.word === own.word) return own;
+  if (own.word === "pairing-refused" && machine.word !== "on") return own;
   return { ...own, word: machine.word, dot: machine.dot, off: machine.off, ...(own.word === "on" ? {} : { route: own.word }) };
 }
 
