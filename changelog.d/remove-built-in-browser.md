@@ -8,4 +8,5 @@
   `browser` folder (the browser Ovis downloaded, its profile, and what agents saved from pages),
   `browser tools` and `browser-tokens`. The `/api/browser/*` routes, the `browser-control` and
   `browser-input` messages and the `ovis_browser_*` calls are gone on purpose, an exception to the API
-  only growing: older apps and agents get a clean refusal.
+  only growing: an older app's or agent's call to a removed route or tool is refused cleanly, and a
+  removed message is ignored (refused with `browser_refused` when it would reach another PC).
