@@ -9,6 +9,8 @@ import type { AccountPcState } from "../lib/api.ts";
 import { sweepLocks } from "../lib/relay/pcSweepLocks.fixture.ts";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 import { pcRow } from "../lib/relay/pcRow.ts";
+import { accountOpenablePcs, accountOtherRows } from "../lib/relay/pcPick.ts";
+import { windowLinkPcs } from "../lib/account/desktopPcs.ts";
 import { pcSession } from "../lib/relay/pcSession.ts";
 import * as probes from "../lib/relay/pcStatus.ts";
 import type { PcStatus } from "../lib/relay/pcStatus.ts";
@@ -100,6 +102,37 @@ it("link rows: a failed session and a missing account key outrank the probe with
   renders(<ShellPcs {...props} failures={failures} reasons={new Map([[id, "no_key"]])} />, selector, "On");
 });
 
+it("the My PCs list and drawer say Checking for a newly joined PC, with or without a sweep under way", () => {
+  const pc = { ...desk, last_seen_at: null, accountOpen: true } satisfies MyPc;
+  const pcs = accountOtherRows([pc], { devices: [], keyed: true });
+  const checking = new Map<string, PcStatus>([[id, { kind: "checking" }]]);
+  // no check under way offers one; a running check offers none
+  for (const [status, actions] of [[new Map<string, PcStatus>(), ["Check again"]], [checking, []]] as const) {
+    renders(<MyPcs devices={[]} accountPcs={[pc]} checked={status} phone={phone} />, ".my-pc-state", "Checking…");
+    renders(<ShellPcs pcs={pcs} status={status} accountOff={new Set()} recheck={noop} />, ".shell-pc-off > span:first-child", "Checking…", [...actions]);
+  }
+});
+
+it("the desktop window's link row, PC switch and Settings say one word before the first check, for a PC seen lately and one never checked in", async () => {
+  const fresh = "b".repeat(32);
+  const pcs: MyPc[] = [{ ...desk, accountOpen: true }, { ...desk, server_id: fresh, name: "Fresh", last_seen_at: null, accountOpen: true }];
+  // the window's first check of Desk is under way; Fresh's has not started yet
+  const status = new Map<string, PcStatus>([[id, { kind: "checking" }]]);
+  const roster: Machine[] = [{ ...machine, id: "here", kind: "local", name: "Local", server_id: "c".repeat(32) } as Machine];
+  page.window.happyDOM.setViewport({ width: 390, height: 844 });
+  await view(<PagePcs shown desktop={{ fallbackFor: () => false, pcs: windowLinkPcs(accountOpenablePcs(pcs)), failures: new Map(), status, accountOff: new Set(), signInAgain: null, account: "acct", remove: noop, restore: noop, recheck: noop }}>
+    <HeaderPcSwitch name="Local" className="test" machines={roster} selectedMachineId="here" onPick={noop} />
+    {tree(roster)}
+    <ul>{pcs.map((pc) => <SettingsAccountRow key={pc.server_id} pc={pc} />)}</ul>
+  </PagePcs>);
+  const link = (serverId: string) => page.one(`a[href="/s/${serverId}/"]`).closest("li")!.querySelector(".shell-pc-off > span")?.textContent?.split(" · ")[0];
+  const settingsWords = [...page.container.querySelectorAll("li.devices-row .settings-description")].map((el) => el.textContent?.split(" · ")[0]);
+  await act(async () => page.one<HTMLButtonElement>(".pc-switch").click());
+  const switchWord = (serverId: string) => document.querySelector(`[data-item="link:${serverId}"] .row-sheet-hint`)?.textContent;
+  expect({ link: [link(id), link(fresh)], switch: [switchWord(id), switchWord(fresh)], settings: settingsWords })
+    .toEqual({ link: ["Seen recently", "Checking…"], switch: ["Seen recently", "Checking…"], settings: ["Seen recently", "Checking…"] });
+});
+
 it("the tree reads its actual relay session, not the directory or a synthetic check", async () => {
   const draw = async (patch: Partial<Machine>, word: string) => {
     await view(tree([{ ...machine, ...patch }]));
@@ -116,7 +149,7 @@ it("an open tree of a PC the page's check found off reads Off with Check again, 
     calls.length = 0;
     // a group of its own on every run: Check again holds a pressed group for a few seconds by its id (MachineOffLine's
     // module hold), which a repeat of this test in the same process (its module evaluated anew) would still find held
-    await view(<PagePcs shown desktop={{ pcs: [desk], failures: new Map(), status: new Map([[id, off]]), accountOff: new Set(), signInAgain: null, account: undefined, remove: () => {}, restore: () => {}, recheck: key => calls.push(key) }}>
+    await view(<PagePcs shown desktop={{ fallbackFor: () => false, pcs: [desk], failures: new Map(), status: new Map([[id, off]]), accountOff: new Set(), signInAgain: null, account: undefined, remove: () => {}, restore: () => {}, recheck: key => calls.push(key) }}>
       {tree([{ ...machine, id: `open-tree-${state}-${crypto.randomUUID()}`, relay: { server_id: id, relay: "wss://relay.example" }, state }])}</PagePcs>);
     const group = page.one(".machine-group");
     expect(group.querySelector(".machine-state-word")?.textContent).toBe("Off");
@@ -129,14 +162,14 @@ it("an open tree of a PC the page's check found off reads Off with Check again, 
 
 it("a folded tree of a PC the page's check found on reads On, as the same PC's row does on the desktop", async () => {
   const folded: Machine = { ...machine, id: `shell-pc-${id}`, relay: { server_id: id, relay: "wss://relay.example" }, state: "disconnected" };
-  await view(<PagePcs shown desktop={{ pcs: [desk], failures: new Map(), status: new Map([[id, answered]]), accountOff: new Set(), signInAgain: null, account: undefined, remove: () => {}, restore: () => {}, recheck: noop }}>{tree([folded])}</PagePcs>);
+  await view(<PagePcs shown desktop={{ fallbackFor: () => false, pcs: [desk], failures: new Map(), status: new Map([[id, answered]]), accountOff: new Set(), signInAgain: null, account: undefined, remove: () => {}, restore: () => {}, recheck: noop }}>{tree([folded])}</PagePcs>);
   expect(page.one(".machine-group .machine-state").textContent).toBe("On");
   expect(page.container.querySelector(".machine-offline-toggle, .machine-recheck")).toBeNull();
 });
 
 it("a relay PC the server found off offers Check again on its row, as every off row does", async () => {
   const office: Machine = { ...machine, name: "Office", state: "reconnecting", error: "The PC did not answer through the relay" };
-  for (const node of [tree([office]), <PagePcs shown desktop={{ pcs: [desk], failures: new Map(), status: new Map(), accountOff: new Set(), signInAgain: null, account: undefined, remove: () => {}, restore: () => {}, recheck: noop }}>{tree([office])}</PagePcs>]) {
+  for (const node of [tree([office]), <PagePcs shown desktop={{ fallbackFor: () => false, pcs: [desk], failures: new Map(), status: new Map(), accountOff: new Set(), signInAgain: null, account: undefined, remove: () => {}, restore: () => {}, recheck: noop }}>{tree([office])}</PagePcs>]) {
     await view(node);
     const group = page.one('[aria-label="PC Office"]');
     expect(group.querySelector(".machine-state-word")?.textContent).toBe("Off");
@@ -223,7 +256,7 @@ it("a folded tree reads the word its link row reads before any check answers, ne
   const folded: Machine = { ...machine, id: `shell-pc-${id}`, relay: { server_id: id, relay: "wss://relay.example" }, state: "disconnected" };
   const link = (status: Map<string, PcStatus>) => markup(<ShellPcs pcs={[desk]} status={status} accountOff={new Set()} recheck={noop} />).querySelector(".shell-pc-off > span:first-child")?.textContent;
   for (const status of [new Map<string, PcStatus>(), new Map<string, PcStatus>([[id, { kind: "checking" }]])]) {
-    await view(<PagePcs shown desktop={{ pcs: [desk], failures: new Map(), status, accountOff: new Set(), signInAgain: null, account: undefined, remove: () => {}, restore: () => {}, recheck: noop }}>{tree([folded])}</PagePcs>);
+    await view(<PagePcs shown desktop={{ fallbackFor: () => false, pcs: [desk], failures: new Map(), status, accountOff: new Set(), signInAgain: null, account: undefined, remove: () => {}, restore: () => {}, recheck: noop }}>{tree([folded])}</PagePcs>);
     const word = page.one(".machine-group .machine-state").textContent;
     const linkWord = link(status);
     expect(linkWord).toBeString();
@@ -264,6 +297,15 @@ it("gives Settings, the header switch and the map the same non-reach word for ma
     map.nodes.find(node => node.targetId === id)?.state]).toEqual(["Disconnected", "Disconnected", "Disconnected"]);
 });
 
+it("the map draws a newly joined PC no check of runs as Checking…, never as an off PC", () => {
+  const folded: Machine = { ...machine, id: `shell-pc-${id}`, relay: { server_id: id, relay: "wss://relay.example" }, state: "disconnected" };
+  const machines = [{ ...machine, id: "here", name: "Local" }, folded];
+  const idle = (pc: Machine) => pcRow({ session: pcSession(pc), pc: { listed: true, joined: true, last_seen_at: null }, canRecheck: true });
+  const node = buildOrbitModel({ machines, devices: [], relayStatus: null, watching: false, guest: false, t: (key, vars) => translate("en", key, vars), rowOf: idle, links: [] })
+    .nodes.find((n) => n.targetId === folded.id);
+  expect([node?.state, node?.offline, node?.route]).toEqual(["Checking…", false, "unknown"]);
+});
+
 /** The PC `machine` in Settings' list, in the sidebar's tree and on the map, drawn from the same page facts: each one's word and dot. */
 async function listTreeAndMap(pc: Machine, desktop: Parameters<typeof PagePcs>[0]["desktop"]) {
   await RelayOrbitStage.preload();
@@ -289,7 +331,8 @@ async function listTreeAndMap(pc: Machine, desktop: Parameters<typeof PagePcs>[0
   };
 }
 
-const mapCases: { name: string; patch: Partial<Machine>; status?: PcStatus; failure?: RelayFailure; word: string; tree?: string }[] = [
+const pairingRecovery = "That PC removed this PC's access. Add it again with a new pairing link.";
+const mapCases: { name: string; patch: Partial<Machine>; status?: PcStatus; failure?: RelayFailure; fallback?: boolean; word: string; tree?: string; detail?: string }[] = [
   { name: "on", patch: { runtime: "herdr", herdr: { protocol: 1, version: "0.9.5" } }, status: answered, word: "On" },
   { name: "off with its reason, over a session still trying", patch: { state: "reconnecting", snapshot: { workspaces: [{ workspace_id: "w1", label: "main", number: 1, focused: false, pane_count: 1, tab_count: 1, active_tab_id: "t1" }], tabs: [], layouts: [], agents: [], protocol: 1, version: "test", panes: [{ pane_id: "p1", workspace_id: "w1", tab_id: "t1", terminal_id: "term-1", focused: false, revision: 1, agent: "claude", display_agent: "Claude", agent_status: "working" }] } as unknown as Machine["snapshot"] }, status: off, word: "Off" },
   // another PC this page opens itself, folded: no session, and the page's check found it on
@@ -297,17 +340,21 @@ const mapCases: { name: string; patch: Partial<Machine>; status?: PcStatus; fail
   { name: "failed to open", patch: { runtime: "herdr", herdr: { protocol: 1, version: "0.9.5" } }, status: answered, failure: "pc-unresponsive", word: "Could not reach this machine" },
   { name: "off after a failed open", patch: {}, status: off, failure: "pc-unresponsive", word: "Off" },
   { name: "not checked yet, its session ended by hand", patch: { state: "disconnected" }, word: "Disconnected" },
-  { name: "its session failing", patch: { state: "error", error: "boom" }, word: "Could not reach this machine" },
+  { name: "its session failing", patch: { state: "error", error: "The relay could not be reached" }, word: "Could not reach this machine", detail: "The relay could not be reached" },
+  { name: "the PC refused its saved pairing", patch: { state: "error", pairing_refused: true, error: pairingRecovery }, word: "Pairing refused", detail: pairingRecovery },
+  // the account key reopening it is the newer fact: the refusal is said again once that hand-off ends (the row above)
+  { name: "the PC refused its saved pairing while the account key reopens it", patch: { state: "error", pairing_refused: true, error: pairingRecovery }, fallback: true, word: "Reconnecting…" },
   // the tree says it in its update notice, not as the state word
   { name: "an update needed", patch: { action_required: "update_bridge" }, status: answered, word: "Update needed", tree: "" },
   // an SSH login Tailscale holds for the person's approval: no failure, no Reconnecting…; the tree says it in its notice
   { name: "an SSH login waiting on its Tailscale approval", patch: { kind: "ssh", state: "reconnecting", action_required: "tailscale_check", failing_ms: 60_000, error: "# Tailscale SSH requires an additional check.\n# To authenticate, visit: https://login.tailscale.com/a/check1" }, word: "Waiting for your approval", tree: "" },
 ];
-it.each(mapCases)("the map words and dots a PC as its row in the list and its tree do: $name", async ({ patch, status, failure, word, tree = word }) => {
+it.each(mapCases)("the map words and dots a PC as its row in the list and its tree do: $name", async ({ patch, status, failure, fallback, word, tree = word, detail }) => {
   const pc: Machine = { ...machine, relay: { server_id: id, relay: "wss://relay.example" }, ...patch };
-  const drawn = await listTreeAndMap(pc, { pcs: [desk], failures: new Map(failure ? [[id, failure]] : []), status: new Map(status ? [[id, status]] : []), accountOff: new Set(), signInAgain: null, account: undefined, remove: () => {}, restore: () => {}, recheck: noop });
+  const drawn = await listTreeAndMap(pc, { fallbackFor: (machineId) => fallback === true && machineId === pc.id, pcs: [desk], failures: new Map(failure ? [[id, failure]] : []), status: new Map(status ? [[id, status]] : []), accountOff: new Set(), signInAgain: null, account: undefined, remove: () => {}, restore: () => {}, recheck: noop });
   const [listWord, listDot, way] = drawn.list;
   expect([listWord, drawn.tree]).toEqual([word, tree]);
+  if (detail !== undefined) expect(page.one(".machine-group .machine-state").textContent).toBe(`${tree} · ${detail}`);
   expect(drawn.map).toEqual([[pc.name, listWord, listWord === "On" ? way : null].filter(Boolean).join(", "), listDot, listWord]);
   expect(drawn.counted[0]).toBe(drawn.counted[1]);
   // the list recedes exactly the rows whose dot is not green, which are the ones the map's head does not count
@@ -437,7 +484,7 @@ it("names PCs of one name on the map by the tails the sidebar tells them apart w
   const twin = (key: string, server: string) => ({ ...machine, id: key, server_id: server, name: "Twin", relay: { server_id: server, relay: "wss://relay.example" } });
   const roster: Machine[] = [{ ...machine, id: "here", kind: "local", name: "Local" } as Machine, twin("twin-1", first!), twin("twin-2", second!)];
   // a third of that name the desktop window opens by its key, which no tree stands for: a link row
-  await view(<PagePcs shown desktop={{ pcs: [{ server_id: linked!, name: "Twin" }], failures: new Map(), status: new Map<string, PcStatus>([[linked!, answered]]), accountOff: new Set(), signInAgain: null, recheck: noop } as unknown as Parameters<typeof PagePcs>[0]["desktop"]}>
+  await view(<PagePcs shown desktop={{ fallbackFor: () => false, pcs: [{ server_id: linked!, name: "Twin" }], failures: new Map(), status: new Map<string, PcStatus>([[linked!, answered]]), accountOff: new Set(), signInAgain: null, recheck: noop } as unknown as Parameters<typeof PagePcs>[0]["desktop"]}>
     {tree(roster)}
     <RelayOrbitMap machines={roster} devices={devices} relayStatus={null} watching={false} guest={false} selectedTarget={null} onSelectTarget={noop} />
   </PagePcs>);
@@ -461,7 +508,7 @@ it("draws on the map every other PC the sidebar lists, its trees and its link ro
     { ...machine, id: `shell-pc-${folded!}`, server_id: folded!, name: "Den", relay: { server_id: folded!, relay: "wss://relay.example" }, state: "disconnected" }];
   // the desktop window's own PCs that no tree stands for are its link rows: one on, one off, one that would not open
   const keyed = [{ server_id: id, name: "Desk" }, { server_id: lab!, name: "Lab" }, { server_id: office!, name: "Office" }, { server_id: hung!, name: "Hung" }];
-  await view(<PagePcs shown desktop={{ pcs: keyed, failures: new Map([[hung!, "pc-unresponsive"]]), status: new Map<string, PcStatus>([[id, answered], [lab!, answered], [office!, off], [hung!, answered]]), accountOff: new Set(), signInAgain: null, recheck: noop } as unknown as Parameters<typeof PagePcs>[0]["desktop"]}>
+  await view(<PagePcs shown desktop={{ fallbackFor: () => false, pcs: keyed, failures: new Map([[hung!, "pc-unresponsive"]]), status: new Map<string, PcStatus>([[id, answered], [lab!, answered], [office!, off], [hung!, answered]]), accountOff: new Set(), signInAgain: null, recheck: noop } as unknown as Parameters<typeof PagePcs>[0]["desktop"]}>
     {tree(roster)}
     <RelayOrbitMap machines={roster} devices={devices} relayStatus={null} watching={false} guest={false} selectedTarget={null} onSelectTarget={noop} />
   </PagePcs>);
@@ -485,7 +532,7 @@ it("a PC removed here reads Removed with one Add back on the sidebar, the header
   const roster: Machine[] = [{ ...machine, id: "here", kind: "local", name: "Local", server_id: "c".repeat(32) } as Machine];
   const restored: string[] = [];
   page.window.happyDOM.setViewport({ width: 390, height: 844 });
-  await view(<PagePcs shown desktop={{ pcs: [{ server_id: id, name: "Desk" }], failures: new Map(), status: new Map(), accountOff: new Set(), signInAgain: null, account: "acct", remove: noop, restore: (key) => { restored.push(key); }, recheck: noop }}>
+  await view(<PagePcs shown desktop={{ fallbackFor: () => false, pcs: [{ server_id: id, name: "Desk" }], failures: new Map(), status: new Map(), accountOff: new Set(), signInAgain: null, account: "acct", remove: noop, restore: (key) => { restored.push(key); }, recheck: noop }}>
     <HeaderPcSwitch name="Local" className="test" machines={roster} selectedMachineId="here" onPick={() => { throw Error("Add back must not switch PC"); }} />
     {tree(roster)}
     <ul><SettingsAccountRow pc={desk} /></ul>
@@ -567,11 +614,39 @@ it("shows the same reachability on the map and list for a PC with no registered 
   installOtherPcs(others);
   try {
     const pc: Machine = { ...machine, relay: { server_id: id, relay: "wss://relay.example" } };
-    const drawn = await listTreeAndMap(pc, { pcs: [desk], failures: new Map([[id, "pc-offline"]]), status: new Map([[id, answered]]), accountOff: new Set(), signInAgain: null, account: undefined, remove: () => {}, restore: () => {}, recheck: noop });
+    const drawn = await listTreeAndMap(pc, { fallbackFor: () => false, pcs: [desk], failures: new Map([[id, "pc-offline"]]), status: new Map([[id, answered]]), accountOff: new Set(), signInAgain: null, account: undefined, remove: () => {}, restore: () => {}, recheck: noop });
     const [word, dot] = drawn.list;
     expect([word, dot]).toEqual(["On", "ready"]);
     expect(drawn.map).toEqual([`${pc.name}, ${word}, Relay`, dot, word]);
   } finally { await page.render(null); installOtherPcs(null); probe.mockRestore(); saved.mockRestore(); }
+});
+
+// Before any check: what the account says of the PC (never checked in, heard from lately, not heard from for hours) is
+// the one word its folded tree, its link row and My PCs all say
+it.each([
+  { account: "a PC that has never checked in", off: false, lastSeenAt: null, word: "Checking…" },
+  { account: "a PC heard from lately", off: false, lastSeenAt: seen, word: "Seen recently" },
+  { account: "a PC not heard from for hours", off: true, lastSeenAt: "2026-12-06T09:00:00Z", word: "Off" },
+])("a folded tree, the link row and My PCs say one word before any check for $account", async ({ off, lastSeenAt, word }) => {
+  page.window.history.replaceState({}, "", `/s/${"c".repeat(32)}/`);
+  document.head.insertAdjacentHTML("beforeend", '<meta name="ovis-shell" content="relay">');
+  const saved = spyOn(indexedDeviceStore, "list").mockResolvedValue([]);
+  // no check settles while the rows are read: each stays before its first check
+  const probe = spyOn(probes, "checkPc").mockReturnValue(new Promise(() => {}));
+  const row = { server_id: id, name: "NewPC", relay: "wss://relay.example", server_public_key: "key", open: true, off, lastSeenAt };
+  const others = new OtherPcs({ hidden: () => false, onVisibility: () => noop, setTimeout: () => noop, storage: null, foldKey: key => key,
+    open: () => new Promise(() => {}), events: () => noop, account: { read: async () => true, rows: () => [row] } });
+  await others.readAccount();
+  installOtherPcs(others);
+  try {
+    renders(<ShellPcs pcs={[row]} status={new Map()} accountOff={new Set(off ? [id] : [])} recheck={noop} />, ".shell-pc-off > span:first-child", word, off || lastSeenAt === null ? ["Check again"] : []);
+    renders(<MyPcs devices={[]} accountPcs={[{ ...desk, offline: off, last_seen_at: lastSeenAt }]} checked={new Map()} phone={phone} />, ".my-pc-state", word);
+    const folded: Machine = { ...machine, id: `shell-pc-${id}`, name: "NewPC", relay: { server_id: id, relay: "wss://relay.example" }, state: "disconnected" };
+    for (const shown of [false, true]) {
+      await view(<PagePcs shown={shown}>{tree([folded])}</PagePcs>);
+      expect(page.one('[aria-label="PC NewPC"] .machine-state').textContent?.split(" · ")[0]).toBe(word);
+    }
+  } finally { await page.render(null); others.dispose(); installOtherPcs(null); probe.mockRestore(); saved.mockRestore(); }
 });
 
 it("keeps an account twin without a trusted route as a link next to its namesake tree", async () => {
@@ -598,7 +673,7 @@ it("keeps an account twin without a trusted route as a link next to its namesake
 it("all PC-page lists show a failed desktop open over an answer and retry the same PC", async () => {
   const calls: string[] = [];
   const status = new Map<string, PcStatus>([[id, answered]]);
-  const draw = (failures: Map<string, RelayFailure>) => view(<PagePcs shown desktop={{ pcs: [desk], failures, status, accountOff: new Set(), signInAgain: null, account: undefined, remove: () => {}, restore: () => {}, recheck: key => calls.push(key) }}>
+  const draw = (failures: Map<string, RelayFailure>) => view(<PagePcs shown desktop={{ fallbackFor: () => false, pcs: [desk], failures, status, accountOff: new Set(), signInAgain: null, account: undefined, remove: () => {}, restore: () => {}, recheck: key => calls.push(key) }}>
     <ul><MyPcRow machine={machine} outside={false} items={[]} /><SettingsAccountRow pc={desk} /></ul>
     <AccountPcList pcs={[desk]} status={status} />
     <SidebarRow state="ready" />
@@ -802,7 +877,7 @@ it("the closed off fold contains Office but leaves the failed Lab tree and its r
 it("a failed link does not enter the off fold on an account off hint", async () => {
   const office = "bbbb".repeat(8);
   const checked: string[] = [];
-  await view(<PagePcs shown desktop={{ pcs: [{ server_id: id, name: "Lab" }, { server_id: office, name: "Office" }],
+  await view(<PagePcs shown desktop={{ fallbackFor: () => false, pcs: [{ server_id: id, name: "Lab" }, { server_id: office, name: "Office" }],
     status: new Map(), accountOff: new Set([id, office]), failures: new Map([[id, "pc-unresponsive"]]), signInAgain: null, account: undefined, remove: () => {}, restore: () => {}, recheck: key => checked.push(key) }}>{tree([])}</PagePcs>);
   expect(page.one(".machine-offline-toggle").textContent).toBe("1 PC off");
   const lab = page.one(`a[href="/s/${id}/"]`).closest("li")!;
@@ -854,7 +929,7 @@ it.each(["switch", "map", "drawer"] as const)("showing the %s checks its rows, n
 it("the header switch shows Connecting for a desktop tunnel awaiting registration", async () => {
   page.window.happyDOM.setViewport({ width: 390, height: 844 });
   const here = { ...machine, id: "here", server_id: "c".repeat(32), name: "Here" };
-  await view(<PagePcs shown desktop={{ pcs: [desk], status: new Map([[id, answered]]), awaitingRegistration: new Set([id]),
+  await view(<PagePcs shown desktop={{ fallbackFor: () => false, pcs: [desk], status: new Map([[id, answered]]), awaitingRegistration: new Set([id]),
     failures: new Map(), accountOff: new Set(), signInAgain: null, account: undefined, remove: noop, restore: noop, recheck: noop }}>
     <HeaderPcSwitch name="Here" className="test" machines={[here]} selectedMachineId="here" onPick={noop} />
   </PagePcs>);
@@ -867,7 +942,7 @@ it("the header switch shows Connecting for a desktop tunnel awaiting registratio
 it("the PC switch retries the held failure instead of selecting the stale connected roster entry", async () => {
   page.window.happyDOM.setViewport({ width: 390, height: 844 });
   const checked: string[] = [];
-  await view(<PagePcs shown desktop={{ pcs: [desk], status: new Map([[id, answered]]), failures: new Map([[id, "pc-unresponsive"]]),
+  await view(<PagePcs shown desktop={{ fallbackFor: () => false, pcs: [desk], status: new Map([[id, answered]]), failures: new Map([[id, "pc-unresponsive"]]),
     accountOff: new Set(), signInAgain: null, account: undefined, remove: () => {}, restore: () => {}, recheck: key => checked.push(key) }}>
     <HeaderPcSwitch name="Here" className="test" machines={[{ ...machine, id: "here", name: "Here" }, machine]} selectedMachineId="here" onPick={() => { throw Error("Check again must not switch PC"); }} />
   </PagePcs>);
@@ -898,7 +973,7 @@ it("keeps the account retry above its own row separator, outside the link", asyn
   page.container.style.setProperty("--hairline", "1px");
   page.container.style.setProperty("--border", "black");
   const pc = { ...desk, paired: true };
-  await view(<PagePcs shown desktop={{ pcs: [pc], status: new Map(), failures: new Map([[id, "pc-unresponsive"]]), accountOff: new Set(), signInAgain: null, account: undefined, remove: () => {}, restore: () => {}, recheck: noop }}>
+  await view(<PagePcs shown desktop={{ fallbackFor: () => false, pcs: [pc], status: new Map(), failures: new Map([[id, "pc-unresponsive"]]), accountOff: new Set(), signInAgain: null, account: undefined, remove: () => {}, restore: () => {}, recheck: noop }}>
     <AccountPcList pcs={[pc]} />
   </PagePcs>);
   const retry = page.one("button.shell-pc-check");
@@ -917,7 +992,7 @@ it("draws distinct account sidebar glyphs for off, failed and on PCs", () => {
 
 it("keeps a failed tree readable without offering a watching viewer Check again", async () => {
   const lab: Machine = { ...machine, state: "reconnecting", error: "The PC did not finish the connection" };
-  const draw = (watching: boolean) => view(<PagePcs shown desktop={{ pcs: [desk], failures: new Map([[id, "pc-unresponsive"]]), status: new Map(), accountOff: new Set(), signInAgain: null, account: undefined, remove: () => {}, restore: () => {}, recheck: noop }}>{tree([lab], watching)}</PagePcs>);
+  const draw = (watching: boolean) => view(<PagePcs shown desktop={{ fallbackFor: () => false, pcs: [desk], failures: new Map([[id, "pc-unresponsive"]]), status: new Map(), accountOff: new Set(), signInAgain: null, account: undefined, remove: () => {}, restore: () => {}, recheck: noop }}>{tree([lab], watching)}</PagePcs>);
   await draw(false);
   expect(page.one(".machine-recheck").textContent).toBe("Check again");
   await draw(true);
@@ -928,7 +1003,7 @@ it("keeps a failed tree readable without offering a watching viewer Check again"
 it("offers a watching viewer no retry of a failed open in Settings or the PC switch, and still says why", async () => {
   page.window.happyDOM.setViewport({ width: 390, height: 844 });
   const lab: Machine = { ...machine, name: "Lab" };
-  const draw = (watching: boolean) => view(<PagePcs shown watching={watching} desktop={{ pcs: [desk], failures: new Map([[id, "pc-unresponsive"]]), status: new Map(), accountOff: new Set(), signInAgain: null, account: undefined, remove: () => {}, restore: () => {}, recheck: noop }}>
+  const draw = (watching: boolean) => view(<PagePcs shown watching={watching} desktop={{ fallbackFor: () => false, pcs: [desk], failures: new Map([[id, "pc-unresponsive"]]), status: new Map(), accountOff: new Set(), signInAgain: null, account: undefined, remove: () => {}, restore: () => {}, recheck: noop }}>
     <ul><MyPcRow machine={lab} outside={false} items={[]} /></ul>
     <HeaderPcSwitch name="Here" className="test" machines={[{ ...machine, id: "here", name: "Here" }, lab]} selectedMachineId="here" onPick={noop} />
   </PagePcs>);
@@ -959,7 +1034,7 @@ it("the PC switch lists the sidebar's link PCs too, with their words and the tai
   page.window.happyDOM.setViewport({ width: 390, height: 844 });
   const twin = "bbbb".repeat(8);
   const opened: string[] = [];
-  await view(<PagePcs shown desktop={{ pcs: [desk, { ...desk, server_id: twin }], status: new Map([[twin, off]]), failures: new Map(), accountOff: new Set(), signInAgain: null, account: undefined, remove: () => {}, restore: () => {}, recheck: noop }}>
+  await view(<PagePcs shown desktop={{ fallbackFor: () => false, pcs: [desk, { ...desk, server_id: twin }], status: new Map([[twin, off]]), failures: new Map(), accountOff: new Set(), signInAgain: null, account: undefined, remove: () => {}, restore: () => {}, recheck: noop }}>
     <HeaderPcSwitch name="Here" className="test" machines={[{ ...machine, id: "here", name: "Here", server_id: "c".repeat(32) }, machine]} selectedMachineId="here" onPick={(machineId) => opened.push(machineId)} />
   </PagePcs>);
   await act(async () => page.one<HTMLButtonElement>(".pc-switch").click());
@@ -970,7 +1045,7 @@ it("the PC switch lists the sidebar's link PCs too, with their words and the tai
   expect(document.querySelector('button[aria-label="Check again"]')).not.toBeNull();
   await act(async () => page.one<HTMLButtonElement>(".pc-switch").click());
   // a PC this device hid is out of the switch's trees, and is not offered as a link either: the sidebar shows neither
-  await view(<PagePcs shown desktop={{ pcs: [desk, { ...desk, server_id: twin }], status: new Map([[twin, off]]), failures: new Map(), accountOff: new Set(), signInAgain: null, account: undefined, remove: () => {}, restore: () => {}, recheck: noop }}>
+  await view(<PagePcs shown desktop={{ fallbackFor: () => false, pcs: [desk, { ...desk, server_id: twin }], status: new Map([[twin, off]]), failures: new Map(), accountOff: new Set(), signInAgain: null, account: undefined, remove: () => {}, restore: () => {}, recheck: noop }}>
     <HeaderPcSwitch name="Here" className="test" machines={[{ ...machine, id: "here", name: "Here", server_id: "c".repeat(32) }]} listed={[{ ...machine, id: "here", server_id: "c".repeat(32) }, machine]} selectedMachineId="here" onPick={noop} />
   </PagePcs>);
   await act(async () => page.one<HTMLButtonElement>(".pc-switch").click());
