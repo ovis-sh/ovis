@@ -1,4 +1,4 @@
-import { BROWSER_CALLS, FAP_CALL_SCHEMAS, FAP_STREAM_SCHEMAS, fapCallName, isRecord, type FapCallName } from "../../shared/harness-tool.ts";
+import { FAP_CALL_SCHEMAS, FAP_STREAM_SCHEMAS, fapCallName, isRecord, type FapCallName } from "../../shared/harness-tool.ts";
 import type { FapRequest, SessionRef, SessionState } from "../../shared/harness-contract.generated.ts";
 import { LineStream } from "./connections.ts";
 import { fail, fromRefusal, type Failure } from "./fap-errors.ts";
@@ -24,7 +24,7 @@ export type FaceExecOptions = { content: ContentMessage; defer?: boolean; reques
 export interface FacePort {
   /** one of Ovis's own fap/1 calls, answered in fap/1 */
   exec(verb: string, args: Json, options?: FaceExecOptions): Promise<Json>;
-  /** A person's cards; an agent never sees a permission card (G8). */
+  /** A person's cards; an agent never sees a permission card, since only people answer permission requests. */
   cards?(session: string): Promise<FapRequest[]>;
   /** the session a thread selector names: an address, or the caller's own child by its name or a unique prefix */
   resolve(thread: string): string | Failure;
@@ -140,7 +140,7 @@ export function faceCalls(verbs: readonly string[], device = false): FapCallName
   if (has("model")) names.push("models", "thread_set_model", "thread_set_reasoning");
   if (has("report")) names.push("ovis_report");
   if (has("claim")) names.push("ovis_claim");
-  return [...names, ...BROWSER_CALLS.filter(has)];
+  return names;
 }
 
 /** what a FAP agent is handed in its environment, as the spec lists them */
@@ -336,7 +336,7 @@ export async function faceCall(name: FapCallName, params: Json, port: FacePort):
       const state = await port.exec("read", { session, what: "state", ...(waitS !== undefined && { wait_s: waitS }) });
       if (refused(state)) return fromRefusal(state);
       const now = isRecord(state.state) ? state.state as unknown as SessionState : null;
-      // a person's own pane offers no result, and a child waiting on a card shows no text (G8): both read as none
+      // a person's own pane offers no result, and a child waiting on a person's card shows no text: both read as none
       const result = await port.exec("read", { session, what: "result", ...(params.turn !== undefined && { turn: params.turn }) });
       const transcript = await port.exec("read", { session, what: "transcript", ...(params.cursor !== undefined && { cursor: params.cursor }) });
       const ref = child ? null : (await port.exec("ls", {})).sessions;
@@ -429,8 +429,6 @@ export async function faceCall(name: FapCallName, params: Json, port: FacePort):
       const r = await port.exec("claim", { session, secret: params.secret });
       return refused(r) ? fromRefusal(r) : ok({ thread: session, ovis: body(r) });
     }
-    // an agent's calls, for the pane it runs in (hub.ts browse): a person's device has its own way to the browser
-    default: return fail("unsupported", `Ovis does not offer ${name} here.`, "Use the browser in Ovis's right panel.", { op: name });
   }
 }
 

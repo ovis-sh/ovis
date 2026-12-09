@@ -1,10 +1,17 @@
 import { afterEach, beforeEach, expect, it, jest, spyOn } from "bun:test";
 import { readFileSync } from "node:fs";
-import { act, type ReactNode } from "react";
+import { act, useEffect, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Machine } from "../../shared/machines.ts";
 import type { AppActions } from "../lib/actions.ts";
-import type { MyPc } from "../lib/account/myPcs.ts";
+import { ACCOUNT_PCS_CHANGED_EVENT, OFFLINE_AFTER_MS, type MyPc } from "../lib/account/myPcs.ts";
+import { desktopSignedIn } from "../lib/account/desktopSignedIn.test-helpers.ts";
+import { readKeyPcs, useDesktopKeyPcs } from "../lib/account/desktopPcs.ts";
+import { AccountService } from "../lib/account/service.ts";
+import { ACCOUNT_SESSION_EVENT } from "../lib/account/store.ts";
+import { requestedSettingsPage } from "../lib/paletteSettings.ts";
+import { takeAddConnection } from "../lib/addConnectionRequest.ts";
+import { bounded } from "../../server/relay/test-helpers.ts";
 import type { AccountPcState } from "../lib/api.ts";
 import { sweepLocks } from "../lib/relay/pcSweepLocks.fixture.ts";
 import { openPage, type Page } from "../lib/page.fixture.ts";
@@ -18,7 +25,7 @@ import type { RelayFailure } from "../lib/relay/shellState.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import * as Manage from "./AccountManage.tsx";
 import { AccountPcList, AccountPcRows } from "./AccountPcs.tsx";
-import { MyPcRow } from "./SettingsDevicesPage.tsx";
+import { MyPcRow, MyPcRows } from "./SettingsDevicesPage.tsx";
 import { HeaderPcSwitch } from "./HeaderPcSwitch.tsx";
 import { buildOrbitModel } from "../lib/relayOrbitLayout.ts";
 import { translate } from "../lib/i18n.ts";
@@ -740,6 +747,184 @@ it("words a PC no check has answered yet Checking… with the same checking dot 
   expect(page.one(".relay-orbit-summary").textContent).toBe("0 of 1 connected");
 });
 
+
+it("a newly joined PC whose first account check answered reads On in its tree, its link row, the PC switch, My PCs and the map, until that answer lapses", async () => {
+  await RelayOrbitStage.preload();
+  const devices = createDeviceListStore();
+  devices.set([]);
+  const fresh = "b".repeat(32);
+  // Desk: a folded tree this page has no check of its own for. Fresh: the desktop window's link row, no check yet either.
+  const folded: Machine = { ...machine, id: `shell-pc-${id}`, state: "disconnected", relay: { server_id: id, relay: desk.join!.relay } };
+  const roster: Machine[] = [{ ...machine, id: "local", kind: "local", name: "Here", server_id: "c".repeat(32) }, folded];
+  const newPcs: MyPc[] = [{ ...desk, last_seen_at: null, accountOpen: true }, { ...desk, server_id: fresh, name: "Fresh", last_seen_at: null, accountOpen: true }];
+  const source = { account: async () => "acct", list: async () => ({ account: "acct", pcs: newPcs.map((pc) => ({ ...pc, ...pc.join })) }), admit: async () => {} };
+  // the PC switch opens as its sheet at a phone's width
+  page.window.happyDOM.setViewport({ width: 390, height: 844 });
+  const window = { fallbackFor: () => false, pcs: windowLinkPcs(accountOpenablePcs([newPcs[1]!])), failures: new Map(), status: new Map(), accountOff: new Set<string>(), signInAgain: null, account: "acct", remove: noop, restore: noop, recheck: noop };
+  const saved = globalThis.fetch;
+  globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    if (path.endsWith("/relay/account/check")) {
+      const asked = (JSON.parse(String(init?.body)) as { pcs: { server_id: string }[] }).pcs;
+      return Response.json({ pcs: asked.map((pc) => ({ server_id: pc.server_id, state: "ready" })) });
+    }
+    if (path.endsWith("/api/relay")) return Response.json({ phase: "online", blocked: null });
+    if (path.endsWith("/api/account/status")) return Response.json({ account: "acct" });
+    return new Response(null, { status: 404 });
+  }, { preconnect: saved.preconnect });
+  const words = async () => {
+    await act(async () => page.one<HTMLButtonElement>(".pc-switch").click());
+    const hint = (item: string) => document.querySelector(`[data-item="${item}"] .row-sheet-hint`)?.textContent;
+    const seen = {
+      map: page.one(`[data-orbit-node="account:${id}"]`).getAttribute("aria-label"),
+      myPcs: page.one(`[data-machine="${folded.id}"] .settings-description`).textContent,
+      tree: page.one(".machine-group .machine-state").textContent,
+      link: page.one(`a[href="/s/${fresh}/"]`).closest("li")!.querySelector(".shell-pc-off > span")?.textContent?.split(" · ")[0],
+      switch: [hint(`pc:${folded.id}`), hint(`link:${fresh}`)],
+    };
+    await act(async () => page.one<HTMLButtonElement>(".pc-switch").click());
+    return seen;
+  };
+  jest.useFakeTimers();
+  try {
+    await view(<PagePcs shown machines={roster} accountSource={source} desktop={window}>
+      <HeaderPcSwitch name="Here" className="test" machines={roster} selectedMachineId="local" onPick={noop} />
+      {tree([folded])}<MyPcRow machine={folded} outside={false} items={[]} />
+      <RelayOrbitMap machines={roster} devices={devices} relayStatus={null} watching={false} guest={false} selectedTarget={null} onSelectTarget={noop} />
+    </PagePcs>);
+    // the PC switch words only a PC that is not On (HeaderPcSwitch): no hint is its On
+    expect(await words()).toEqual({ map: "Desk, On", myPcs: "On", tree: "On", link: "On", switch: [undefined, undefined] });
+    // the answer settled it: nothing spins and nothing asks for another check
+    expect(page.container.querySelector(".machine-group .machine-recheck")).toBeNull();
+    // an answer is live evidence for as long as this page's own would be: past that, each row says what it said before it
+    await act(async () => { jest.advanceTimersByTime(OFFLINE_AFTER_MS); });
+    const lapsed = await words();
+    // one machine, one word (#5732): the tree and My PCs say the account row's word of Desk, which says what it said before
+    // the answer (Checking… for a PC that joined and never checked in), as the link row of Fresh does
+    expect({ myPcs: lapsed.myPcs, tree: lapsed.tree, link: lapsed.link, switch: lapsed.switch }).toEqual({ myPcs: "Checking…", tree: "Checking…", link: "Checking…", switch: ["Checking…", "Checking…"] });
+    expect(lapsed.map).toBe("Desk, Checking…");
+  } finally { await page.render(null); jest.useRealTimers(); globalThis.fetch = saved; }
+});
+
+it("says the same word for a PC that never checked in on the sidebar, the list and the map once the account's answer of it is 15 minutes old", async () => {
+  await RelayOrbitStage.preload();
+  const devices = createDeviceListStore();
+  devices.set([]);
+  // Desk: a folded tree of a PC that joined and never checked in; the account's check of it answered ready
+  const folded: Machine = { ...machine, id: `shell-pc-${id}`, state: "disconnected", relay: { server_id: id, relay: desk.join!.relay } };
+  const roster: Machine[] = [{ ...machine, id: "local", kind: "local", name: "Here", server_id: "c".repeat(32) }, folded];
+  const fresh: MyPc = { ...desk, last_seen_at: null, accountOpen: true };
+  const source = { account: async () => "acct", list: async () => ({ account: "acct", pcs: [{ ...fresh, ...fresh.join }] }), admit: async () => {} };
+  const saved = globalThis.fetch;
+  globalThis.fetch = Object.assign(async (input: RequestInfo | URL) => {
+    const path = String(input);
+    if (path.endsWith("/relay/account/check")) return Response.json({ pcs: [{ server_id: id, state: "ready" }] });
+    if (path.endsWith("/api/relay")) return Response.json({ phase: "online", blocked: null });
+    if (path.endsWith("/api/account/status")) return Response.json({ account: "acct" });
+    return new Response(null, { status: 404 });
+  }, { preconnect: saved.preconnect });
+  const words = () => {
+    const node = page.one(`[data-orbit-node="account:${id}"]`);
+    return {
+      sidebar: page.one(".machine-group .machine-state").textContent?.split(" · ")[0],
+      list: page.one(`[data-machine="${folded.id}"] .settings-description`).textContent,
+      map: node.getAttribute("aria-label")?.split(", ")[1],
+      mapDot: node.querySelector(".relay-orbit-status")?.getAttribute("data-state") ?? null,
+      head: page.one(".relay-orbit-summary").textContent,
+    };
+  };
+  jest.useFakeTimers();
+  try {
+    await view(<PagePcs shown machines={roster} accountSource={source}>
+      {tree([folded])}<ul><MyPcRow machine={folded} outside={false} items={[]} /></ul>
+      <RelayOrbitMap machines={roster} devices={devices} relayStatus={null} watching={false} guest={false} selectedTarget={null} onSelectTarget={noop} />
+    </PagePcs>);
+    expect(words()).toMatchObject({ sidebar: "On", list: "On", map: "On", mapDot: "ready" });
+    await act(async () => { jest.advanceTimersByTime(OFFLINE_AFTER_MS); });
+    // 15 minutes on, the answer is no longer evidence: the three say one word, none of them On, and the head counts no On
+    const lapsed = words();
+    expect([lapsed.sidebar, lapsed.list, lapsed.map]).toEqual([lapsed.list, lapsed.list, lapsed.list]);
+    expect(lapsed.list).not.toBe("On");
+    expect(lapsed.mapDot).not.toBe("ready");
+    expect(lapsed.head).toStartWith("0 of 1");
+  } finally { await page.render(null); jest.useRealTimers(); globalThis.fetch = saved; }
+});
+
+/**
+ * A page whose account check answers `state` of one newly joined Desk, shown as a folded tree: its tree's word, the asks
+ * the check made, and the page's account read failing (`failList`) or coming back. Each wait is on the exact state, a
+ * bounded number of React flushes, never a timer.
+ */
+async function answeringPage(state: AccountPcState) {
+  const folded: Machine = { ...machine, id: `shell-pc-${id}`, state: "disconnected", relay: { server_id: id, relay: desk.join!.relay } };
+  const roster: Machine[] = [{ ...machine, id: "local", kind: "local", name: "Here", server_id: "c".repeat(32) }, folded];
+  const listed = { ...desk, last_seen_at: null, ...desk.join };
+  let failList = false, asks = 0, reads = 0;
+  const source = { account: async () => "acct", list: async () => { if (failList) throw new Error("the account service is down"); reads += 1; return { account: "acct", pcs: [listed] }; }, admit: async () => {} };
+  const saved = globalThis.fetch;
+  globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    if (path.endsWith("/relay/account/check")) {
+      asks += 1;
+      return Response.json({ pcs: (JSON.parse(String(init?.body)) as { pcs: { server_id: string }[] }).pcs.map((pc) => ({ server_id: pc.server_id, state })) });
+    }
+    if (path.endsWith("/api/relay")) return Response.json({ phase: "online", blocked: null });
+    if (path.endsWith("/api/account/status")) return Response.json({ account: "acct" });
+    return new Response(null, { status: 404 });
+  }, { preconnect: saved.preconnect });
+  await view(<PagePcs shown machines={roster} accountSource={source}>{tree([folded])}</PagePcs>);
+  const word = () => page.one(".machine-group .machine-state").textContent?.split(" · ")[0];
+  const until = async (done: () => boolean) => {
+    for (let flush = 0; flush < 50 && !done(); flush++) await act(async () => {});
+    expect(done()).toBe(true);
+  };
+  return {
+    word, until, asks: () => asks, reads: () => reads,
+    failList: (fails: boolean) => { failList = fails; },
+    reread: () => act(async () => { page.window.dispatchEvent(new page.window.Event(ACCOUNT_SESSION_EVENT)); }),
+    restore: () => { globalThis.fetch = saved; },
+  };
+}
+
+it("a new answer of a newly joined PC lives its own time, even when it says what the one before said", async () => {
+  jest.useFakeTimers({ now: Date.parse("2026-12-09T08:00:00Z") });
+  const at = await answeringPage("offline");
+  try {
+    await at.until(() => at.word() === "Off");
+    // 14 min on, a look at the page asks again (an answer that was not ready is asked again) and it says Off again
+    await act(async () => { jest.advanceTimersByTime(14 * 60_000); });
+    await at.reread();
+    await at.until(() => at.asks() === 2);
+    // the first answer's time is up, the second's is not
+    await act(async () => { jest.advanceTimersByTime(60_000 + 1_000); });
+    expect(at.word()).toBe("Off");
+    await act(async () => { jest.advanceTimersByTime(OFFLINE_AFTER_MS); });
+    // lapsed: the tree says its PC's one word (#5732), the account row's for a PC that joined and never checked in
+    expect(at.word()).toBe("Checking…");
+  } finally { at.restore(); await page.render(null); jest.useRealTimers(); }
+});
+
+it("an answer the account read lost for a while never comes back past its time", async () => {
+  jest.useFakeTimers({ now: Date.parse("2026-12-09T08:00:00Z") });
+  const at = await answeringPage("ready");
+  try {
+    await at.until(() => at.word() === "On");
+    await act(async () => { jest.advanceTimersByTime(60_000); });
+    at.failList(true);
+    await at.reread();
+    await at.until(() => at.word() === "Unknown");
+    // the account read comes back 16 min after the answer, which no one asked again (a ready PC is not)
+    await act(async () => { jest.advanceTimersByTime(15 * 60_000); });
+    at.failList(false);
+    const before = at.reads();
+    await at.reread();
+    await at.until(() => at.reads() > before);
+    await act(async () => {});
+    // not On again: the tree says its PC's one word (#5732), the account row's for a PC that joined and never checked in
+    expect([at.word(), at.asks()]).toEqual(["Checking…", 1]);
+  } finally { at.restore(); await page.render(null); jest.useRealTimers(); }
+});
+
 /** Every other PC the sidebar lists, by name: its word (a tree's state word, a link row's first word), and the same on the map. */
 function sidebarAndMapPcs() {
   const firstWord = (text: string | null | undefined) => text?.split(" · ")[0] ?? null;
@@ -795,6 +980,82 @@ it("draws on the map every other PC the sidebar lists, its trees and its link ro
     expect(dotTitle.textContent).toBe(sidebar[name] ?? null);
   }
   expect(head).toBe("2 of 5 connected");
+});
+
+it("a sign-in the account service says was removed reads Removed with its reason on every surface while signed out, and a code pairing stays On", async () => {
+  const { deps, store } = await desktopSignedIn("removed-window", "fresh");
+  await readKeyPcs(deps, "Desktop");
+  const pair = generateKeyPair();
+  const deskId = deriveServerId(pair.publicKey);
+  const listed = { server_id: deskId, label: "Desk", added_at: seen, last_seen_at: new Date().toISOString(), public_key: Buffer.from(pair.publicKey).toString("hex"),
+    relay: "wss://relay.example", new_until: null, admitted_at: seen, admitted_before_you: true };
+  let removed = false;
+  // the write that ends the stored sign-in, as the browser's store announces it (store.ts ACCOUNT_SESSION_EVENT)
+  const ended = Promise.withResolvers<void>();
+  const watched: typeof store = { ...store, updateMany: async (names, change) => {
+    await store.updateMany(names, change);
+    if (await store.get("session") === undefined) ended.resolve();
+  } };
+  const service = new AccountService({ store: watched, fetch: async (input) => {
+    const path = new URL(String(input)).pathname;
+    if (path === "/v1/pcs") return removed ? Response.json({ error: { code: "unauthorized", reason: "device_removed" } }, { status: 401 }) : Response.json({ pcs: [listed] });
+    throw new Error(`Unexpected account request: ${path}`);
+  } });
+  const load = async () => ({ ...deps, store: watched, service, openable: accountOpenablePcs, check: async () => answered });
+  const paired = { ...machine, id: "independent", server_id: "b".repeat(32), name: "Paired" };
+  const roster: Machine[] = [{ ...machine, id: "local", name: "Local", kind: "local", server_id: "c".repeat(32) }, paired];
+  const devices = createDeviceListStore();
+  devices.set([]);
+  await RelayOrbitStage.preload();
+  let settingsOpened = 0;
+  const sidebarActions = new Proxy({}, { get: (_target, name) => name === "openSettings" ? () => { settingsOpened++; } : noop }) as AppActions;
+  const listedSeen = Promise.withResolvers<void>(), removedSeen = Promise.withResolvers<void>();
+  // `visible`: what the roster says of the stored sign-in (useDesktopRoster): gone once the removal ended it
+  function Surface({ visible }: { visible: boolean }) {
+    const desktop = useDesktopKeyPcs("links", true, load, roster);
+    useEffect(() => { if (desktop.pcs.some((pc) => pc.server_id === deskId)) listedSeen.resolve(); }, [desktop.pcs]);
+    useEffect(() => { if (desktop.removedSignIn !== undefined) removedSeen.resolve(); }, [desktop.removedSignIn]);
+    return <PagePcs shown machines={roster} desktop={desktop} desktopAccountVisible={visible}>
+      <MachineSidebar machines={roster} actions={sidebarActions} selectedMachineId="local" selectedPaneId={null}
+        activity={{ seqs: () => new Map(), status: () => undefined }} onSelect={noop} onNew={noop} onSetup={noop} onUsageLogin={noop} />
+      <MyPcRows machines={roster} accountPcs={null} accountReachable onAccountChanged={noop} relayKey="" watching={false} onSetup={noop} />
+      <HeaderPcSwitch name="Local" className="test" machines={roster} selectedMachineId="local" onPick={noop} />
+      <RelayOrbitMap machines={roster} devices={devices} relayStatus={null} watching={false} guest={false} selectedTarget={null} onSelectTarget={noop} />
+    </PagePcs>;
+  }
+  page.window.happyDOM.setViewport({ width: 390, height: 844 });
+  await view(<Surface visible />);
+  await bounded(listedSeen.promise, 4_000, "the account's PC listed");
+  await view(<Surface visible />);
+  expect(sidebarAndMapPcs().map.Desk).toBe("On");
+  removed = true;
+  await act(async () => { page.window.dispatchEvent(new page.window.Event(ACCOUNT_PCS_CHANGED_EVENT)); });
+  await bounded(ended.promise, 4_000, "the sign-in ended");
+  await act(async () => { page.window.dispatchEvent(new page.window.Event(ACCOUNT_SESSION_EVENT)); });
+  await bounded(removedSeen.promise, 4_000, "the removal read");
+  await view(<Surface visible={false} />);
+  const reason = "This device was removed from your account. Sign in again to connect to your other PCs.";
+  const { sidebar, map, head } = sidebarAndMapPcs();
+  expect({ sidebar: sidebar.Desk, map: map.Desk, paired: map.Paired }).toEqual({ sidebar: "Removed", map: "Removed", paired: "On" });
+  expect(head).toContain("1 of 2 connected");
+  const link = page.one("li.shell-pc");
+  expect({ reason: link.querySelector(".shell-pc-reason")?.textContent, actions: [...link.querySelectorAll("button")].map((button) => button.textContent) }).toEqual({ reason, actions: [] });
+  expect([...page.one(`li[data-pc-link="${deskId}"]`).querySelectorAll(".settings-description")].map((line) => line.textContent)).toEqual(["Removed", reason]);
+  expect(page.window.localStorage.getItem("ovis-account-pcs")).toBeNull();
+  const notice = page.one(".update-notice");
+  expect(notice.querySelector("span")?.textContent).toBe(reason);
+  // the app makes its window events with the global Event, which this test page's window takes only as its own
+  const ownEvent = globalThis.Event;
+  globalThis.Event = page.window.Event as unknown as typeof Event;
+  try {
+    await act(async () => [...notice.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Sign in again")!.click());
+  } finally { globalThis.Event = ownEvent; }
+  // the sign-in a signed-out desktop has: Add a connection's relay tab, on PCs & devices
+  expect({ asked: requestedSettingsPage(), tab: takeAddConnection(), settingsOpened }).toEqual({ asked: { page: "environments" }, tab: "relay", settingsOpened: 1 });
+  await act(async () => page.one<HTMLButtonElement>(".pc-switch").click());
+  const item = document.querySelector(`[data-item="link:${deskId}"]`);
+  expect(item?.textContent).toContain("Removed");
+  expect(item?.parentElement?.querySelector('[aria-label="Add back"], [aria-label="Check again"]')).toBeNull();
 });
 
 it("a PC removed here reads Removed with one Add back on the sidebar, the header switch, Settings and the map, and Add back ends the removal", async () => {

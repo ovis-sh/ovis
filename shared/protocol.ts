@@ -1,7 +1,6 @@
 import type { HerdrKeys } from "./herdr-keys.ts";
 import type { ACCOUNT_OPENS_ALL_CAPABILITY, BlockReceipt, DeviceNotice, NoticeAnswer, NoticeReplay, NoticeSeen, SignInMethod } from "./account-devices-api.ts";
-import type { MachineEvent } from "./machines.ts";
-import type { BrowserInput } from "./browser-input.ts";
+import type { MachineAction, MachineEvent } from "./machines.ts";
 export type { PcLinks } from "./pc-links.ts";
 /**
  * Ovis's own HTTP/WebSocket contract, shared by the Bun server and the React client.
@@ -169,6 +168,9 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Pair
  * mutually exclusive with herdr_socket/start_new_herdr. choose_herdr offers found_ovis beside sessions.
  * Machine/SetupJob.runtime names the verified runtime (herdr or herdr-core); absent until known.
  * GET /api/machines -> MachineRoster { machines: Machine[] }; GET /api/machines/events -> MachineEvent SSE
+ *   `actions=` (MACHINE_ACTIONS_QUERY) names the actions the client words; an action it did not name, or every one past
+ *   0.5.15's when it names none, comes as `action_required: null`, the PC then read by its state and `error` alone. A POST
+ *   answering with one PC row (account open, address, relay, tailnet) takes the list as its body's `actions`.
  * GET /api/machines?verify_source_boot=:id -> MachineRoster with verified_source_boot { machine_id, boot_id }:
  *   the boot id of the server behind that PC, asked for during this request (the local one directly,
  *   a remote one by the manager's authenticated GET /api/health over its connection), never a cached
@@ -1382,8 +1384,9 @@ export type ClientMessage =
    * Subscribe to this connection server's authorized machine document; requires machine-events. `notify` (feature
    * "machine-events-notify"): each roster comes as its revision (machines-changed) for the client to read with GET
    * /api/machines, never whole; the other documents still come whole. An older server ignores it and sends the roster.
+   * `actions`: the PC actions this client words (MACHINE_ACTIONS, as a roster read's `actions=`); an older server ignores it.
    */
-  | { type: "machine-events"; enabled: boolean; compact_agents?: boolean; notify?: boolean }
+  | { type: "machine-events"; enabled: boolean; compact_agents?: boolean; notify?: boolean; actions?: readonly MachineAction[] }
   /** keep_size: the grid is covered (the chat lens), so the attach leaves the shared pty's size as it is */
   | { type: "attach"; pane_id: string; cols: number; rows: number; flow_control?: "ack"; /** Output of this stream may come zstd-compressed (shared/terminal-zstd.ts); an older server ignores it. */ compress?: "zstd"; keep_size?: boolean; /** Understands an explicit fixed:false geometry grant on a Windows mirror. Never grants authority by itself. */ windows_fit?: boolean; /** Opaque browser UUID for device-bound Pi presentation receipts only; never input authority. */ receipt_resume_id?: string }
   | { type: "detach"; pane_id: string }
@@ -1400,7 +1403,7 @@ export type ClientMessage =
   | { type: "prompt-watch"; pane_id: string; enabled: boolean }
   /**
    * FAP's events on this connection (servers listing "fap-events"): every session's facts, never text, as the agent tool's
-   * stream gives them (docs/harness-contract.md). `after` is the last `{epoch, seq}` seen, for what was missed since.
+   * stream gives them (`FapEvent` in shared/harness-contract.schema.json). `after` is the last `{epoch, seq}` seen, for what was missed since.
    */
   | { type: "fap-events"; enabled: boolean; after?: { epoch: string; seq: number } }
   /** a pane another web bridge holds (`attach_held`): take herdr's attach slot from it, here, now */
@@ -1502,14 +1505,6 @@ export type ClientMessage =
    * and drops a socket that stays silent: a half-open one still reads OPEN in the browser. A remote
    * PC's socket relays it unchanged, so the remote server's snapshot decides whether it is sent. */
   | { type: "ping"; id: number }
-  /** feature "browser-control": take an agent's tab of the browser this PC runs for its agents from its agent, or give
-   * it back; its agent's commands wait meanwhile. A tab not given back goes back after a minute without input, or when
-   * this connection ends. Every connection hears a `browser-control` when its holder changes; refused with an error
-   * `browser_busy` (someone else holds it), `browser_tab_gone`, or `browser_refused` (a connection that may not type,
-   * or one the open LAN or Portal let in) */
-  | { type: "browser-control"; tab: string; action: "take" | "give" }
-  /** feature "browser-control": the holder's input in the tab (shared/browser-input.ts); `browser_not_held` without the tab */
-  | { type: "browser-input"; tab: string; input: BrowserInput }
   /** device table T57 (feature "account-opens-all/1"): this row has seen the notices up to `seq`; it decides nothing */
   | NoticeSeen
   /** device table T51, T53 (feature "account-opens-all/1"): "It's me", or "Not me" with its signed blocks, for one notice */
@@ -1566,55 +1561,7 @@ export interface ClientConnectionTrace {
  * table P10, P15, T57). Only then may the server send `device-notice` and `device-notice-replay`, and only then does a
  * client send `notice-seen` and `notice-answer`.
  */
-export type ServerFeature = typeof ACCOUNT_OPENS_ALL_CAPABILITY | "submit" | "pending-input" | "pending-hold" | "secret-input" | "input-ready" | "take-over" | "watch" | "conversation-watch" | "ping" | "terminal-insert" | "agent-only" | "machine-events" | "machine-events-notify" | "terminal-history" | "terminal-modes" | "input-receipt" | "conversation-search" | "conversation-watch-detached" | "prompt-watch" | "secret-prompts-2" | "secret-prompts-3" | "fap-events"
-  | ServerBrowserFeature
-  | "server-browser-off"
-  /** a person may take an agent's tab of that browser: `browser-control` and `browser-input` */
-  | "browser-control";
-
-/**
- * `server-browser`: the PC runs a browser of its own for its agents (server/browser-host/host.ts): Settings offers it as
- * the desktop app's built-in one. `server-browser-download`: it would, but has no Chrome or Edge, so Settings offers
- * its owner Chrome for Testing to download (POST /api/browser/chrome, server/browser-host/download.ts); once that is
- * in, the PC lists `server-browser` instead in a new `features` frame. `server-browser-off`, beside `server-browser`: its
- * setting is off, so it has no agents' tabs and a device asks it for none (no reads of /browser/*) until a new
- * `features` frame lists it no more.
- */
-export type ServerBrowserFeature = "server-browser" | "server-browser-download";
-
-/** how the download of Chrome for Testing goes (GET and POST /api/browser/chrome): idle again once it is in, or failed with why */
-export type ChromeDownloadState =
-  | { state: "idle" }
-  | { state: "downloading"; received: number; total: number }
-  | { state: "installing" }
-  | { state: "failed"; error: string };
-
-/** what a browser call did (`ovis_browser_<call>`), a tab call by its action (`tab_new`, `tab_select`, `tab_close`) */
-export type BrowserStepCall = "open" | "back" | "snapshot" | "click" | "hover" | "type" | "press" | "select" | "wait" | "screenshot" | "evaluate" | "tab_new" | "tab_select" | "tab_close";
-
-/**
- * One browser call an agent made that worked (server/agent-tools/browser-calls.ts), as the right panel tells it in a
- * line: `target`, the element's name in the agent's last outline of the page (a click's, a hover's, a field typed in or
- * chosen in) or a named key pressed (never a character, never the text typed); `title`, the page's title where it acted
- * (a page's own words, an address in it without its query); `address`, the page's address without its query and
- * fragment; `tab`, the browser's id of the tab it acted on (the target id the PC's own browser lists its tabs by), null
- * for a tab it closed. `at`: ms since the epoch.
- */
-export interface BrowserStep {
-  at: number;
-  call: BrowserStepCall;
-  target: string | null;
-  title: string;
-  address: string;
-  tab: string | null;
-}
-
-/** GET /api/browser/steps: each pane's latest browser steps, newest first, its pane's newest first; `agent` null for a shell's calls */
-export interface BrowserPaneSteps {
-  pane: string;
-  agent: string | null;
-  steps: BrowserStep[];
-}
+export type ServerFeature = typeof ACCOUNT_OPENS_ALL_CAPABILITY | "submit" | "pending-input" | "pending-hold" | "secret-input" | "input-ready" | "take-over" | "watch" | "conversation-watch" | "ping" | "terminal-insert" | "agent-only" | "machine-events" | "machine-events-notify" | "terminal-history" | "terminal-modes" | "input-receipt" | "conversation-search" | "conversation-watch-detached" | "prompt-watch" | "secret-prompts-2" | "secret-prompts-3" | "fap-events";
 
 /** Where a connection's machine events go on once the PC ends them on its socket (machine-events-ended). */
 export type MachineEventsFallback = "sse" | "poll";
@@ -1669,7 +1616,7 @@ export type ServerMessage =
    * `typed_now`), the PC's clock (ISO 8601) before it typed anything, as a queued row's `sending_at`:
    * the message's turn is written after it on that clock. An older server never sends it. */
   | { type: "submit-result"; id: number; pane_id: string; ok: boolean; pending?: PendingMessage; replayed?: true; typed_now?: true; sending_at?: string; code?: string; message?: string; draft?: string; box?: string;
-    /** a message typed now into an agent's terminal: its FAP turn and receipt (docs/harness-contract.md), absent elsewhere */
+    /** a message typed now into an agent's terminal: its FAP turn and `Receipt` (shared/harness-contract.schema.json), absent elsewhere */
     turn_id?: string; receipt?: Record<string, unknown> }
   | { type: "pending-result"; id: number; pane_id: string; pending_id: string; ok: boolean; code?: string; message?: string }
   /** ok once herdr accepted the inserted bytes (`pane.send_text` answered), never that the program
@@ -1741,13 +1688,6 @@ export type ServerMessage =
    * (device table T51, T60). Only `applied` and `already_applied` are done
    */
   | { type: "notice-answer-result"; id: string; receipts: readonly BlockReceipt[] }
-  /** feature "browser-control": who holds an agent's tab of this PC's own browser now, sent to every connection when it changes */
-  | { type: "browser-control"; tab: string; holder: "you" | "other" | null }
-  /** feature "browser-control": the tab's selected text, the answer to the holder's `copy` */
-  | { type: "browser-copied"; tab: string; text: string }
-  /** feature "browser-control": the tab's page opened a file chooser while this connection held it. The device picks
-   * files and sends them under `ticket` (server/browser-host/routes.ts), at most 200 MB in all */
-  | { type: "browser-file-chooser"; tab: string; ticket: string; multiple: boolean }
   /** `pane_id` names an affected pane; `operation` identifies the opening snapshot even when its fault code varies. */
   | { type: "error"; code: string; message: string; pane_id?: string; operation?: "session.snapshot" };
 

@@ -7,6 +7,7 @@ import type { Machine } from "../../shared/machines.ts";
 import { useT } from "../lib/i18n.ts";
 import { serverIdOfPath, serverScopePath } from "../lib/shellMode.ts";
 import type { AccountOtherPc } from "../lib/relay/otherPcs.ts";
+import type { AccountPcState } from "../lib/api.ts";
 import { accountRowFacts, pcRow, sameMachine, type PcRow } from "../lib/relay/pcRow.ts";
 import { pcOpenOrder } from "../lib/relay/pcHub.ts";
 import type { PcStatus, ProbeTarget } from "../lib/relay/pcStatus.ts";
@@ -16,7 +17,7 @@ import type { PcOpenReason } from "../lib/relay/pcPick.ts";
 import type { RelayFailure } from "../lib/relay/shellState.ts";
 import { removedPairingPcs, useRemovals } from "../lib/relay/removedPcs.ts";
 import { pcOpenReasonText } from "./pcOpenReasonText.ts";
-import { pcWordText } from "./relayPcState.tsx";
+import { pcRemovalReason, pcWordText } from "./relayPcState.tsx";
 import { relayFailureText } from "./relayFailureText.ts";
 import { StatusDot } from "./StatusDot.tsx";
 
@@ -147,9 +148,9 @@ export function useShellPcs(on: boolean, shown: boolean, load: () => Promise<She
 }
 
 /** What a row of `view` says of its PC: this device's check of it and the account's word, as every list says it. */
-export function rowReach(view: Pick<ShellPcsView, "status" | "accountOff"> & { readonly removed?: (serverId: string) => boolean; readonly awaitingRegistration?: ReadonlySet<string> | undefined; readonly reached?: ReadonlySet<string> | undefined; readonly accountRowOf?: ((serverId: string) => PcRow | undefined) | undefined }, shown: Pick<ShellPc, "server_id" | "lastSeenAt">, failure?: RelayFailure, openReason?: PcOpenReason): PcRow {
+export function rowReach(view: Pick<ShellPcsView, "status" | "accountOff"> & { readonly removed?: (serverId: string) => boolean; readonly removedBy?: (serverId: string) => "account" | undefined; readonly awaitingRegistration?: ReadonlySet<string> | undefined; readonly accountAnswers?: ReadonlyMap<string, AccountPcState>; readonly reached?: ReadonlySet<string> | undefined; readonly accountRowOf?: ((serverId: string) => PcRow | undefined) | undefined }, shown: Pick<ShellPc, "server_id" | "lastSeenAt">, failure?: RelayFailure, openReason?: PcOpenReason): PcRow {
   const serverId = shown.server_id;
-  const own = pcRow({ probe: view.status.get(serverId), pc: accountRowFacts(view.accountOff, shown), failure, openReason, awaitingRegistration: view.awaitingRegistration?.has(serverId), canRecheck: true, removed: view.removed?.(serverId) === true, reached: view.reached?.has(serverId) });
+  const own = pcRow({ probe: view.status.get(serverId), accountAnswer: view.accountAnswers?.get(serverId), pc: accountRowFacts(view.accountOff, shown), failure, openReason, awaitingRegistration: view.awaitingRegistration?.has(serverId), canRecheck: true, removed: view.removed?.(serverId) === true, removedBy: view.removedBy?.(serverId), reached: view.reached?.has(serverId) });
   // a link row is this page's own check of an account PC, which that PC's account row already holds: no route of its own
   const same = sameMachine(own, view.accountRowOf?.(serverId));
   return same.route === undefined ? same : { ...same, route: undefined };
@@ -162,14 +163,17 @@ export function rowReach(view: Pick<ShellPcsView, "status" | "accountOff"> & { r
  * instead; a tap on the row still opens its page. `tails`: the start of a PC's relay ID by `pc:<server_id>`, where another PC
  * listed has its name (lib/pcNames.ts).
  */
-export function ShellPcs({ pcs, status, accountOff, recheck, tails, failures, reasons, removed, addBack, awaitingRegistration, reached, accountRowOf }: Omit<ShellPcsView, "found"> & {
+export function ShellPcs({ pcs, status, accountOff, accountAnswers, recheck, tails, failures, reasons, removed, removedBy, addBack, awaitingRegistration, reached, accountRowOf }: Omit<ShellPcsView, "found"> & {
   readonly awaitingRegistration?: ReadonlySet<string> | undefined;
+  /** what the page's account check found of a PC (PagePcs `accountAnswers`) */
+  readonly accountAnswers?: ReadonlyMap<string, AccountPcState>;
   /** the PCs another PC of the account reaches live now (PagePcs `reached`) */
   readonly reached?: ReadonlySet<string> | undefined;
   /** the account's row of a PC of the account, which a link row of it says (sameMachine) */
   readonly accountRowOf?: ((serverId: string) => PcRow | undefined) | undefined;
   readonly tails?: ReadonlyMap<string, string>; readonly failures?: ReadonlyMap<string, RelayFailure>;
   readonly reasons?: ReadonlyMap<string, PcOpenReason>; readonly removed?: (serverId: string) => boolean;
+  readonly removedBy?: (serverId: string) => "account" | undefined;
   /** a PC removed here: its Add back (PagePcs.addBack) */
   readonly addBack?: (serverId: string) => (() => void) | undefined;
 }) {
@@ -179,10 +183,12 @@ export function ShellPcs({ pcs, status, accountOff, recheck, tails, failures, re
     <ul className="shell-pcs" aria-label={t("Other PCs")}>
       {pcs.map((pc) => {
         const held = reasons?.get(pc.server_id);
-        const { word, dot, checking, actions, failure } = rowReach({ status, accountOff, removed, awaitingRegistration, reached, accountRowOf }, pc, failures?.get(pc.server_id), held);
+        const row = rowReach({ status, accountOff, accountAnswers, removed, removedBy, awaitingRegistration, reached, accountRowOf }, pc, failures?.get(pc.server_id), held);
+        const { word, dot, checking, actions, failure } = row;
         const name = pc.name ?? t("Unnamed PC");
         const text = pcWordText(word, t);
-        const why = held !== undefined ? pcOpenReasonText(t, held, name) : failure ? relayFailureText(t, failure, name) : null;
+        const removal = pcRemovalReason(row, t);
+        const why = held !== undefined ? pcOpenReasonText(t, held, name) : failure ? relayFailureText(t, failure, name) : removal === null ? null : { title: removal, copy: removal };
         return (
           <li key={pc.server_id} className="shell-pc" data-pc-reason={held} data-pc-state={word}>
             <a className="shell-pc-open" href={serverScopePath(pc.server_id)}>

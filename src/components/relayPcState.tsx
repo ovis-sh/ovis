@@ -32,6 +32,11 @@ export function pcRouteText(route: PcRowWord | undefined, way: PcWay | null, t: 
   return route === "failed" ? t("{way}: could not connect", { way: named }) : t("{way}: {state}", { way: named, state: pcWordText(route, t) });
 }
 
+/** Why a Removed row is removed, where that is known beyond the word: one sentence on every surface that gives a reason. */
+export function pcRemovalReason(row: Pick<PcRow, "removedBy">, t: Translate): string | null {
+  return row.removedBy === "account" ? t("This device was removed from your account. Sign in again to connect to your other PCs.") : null;
+}
+
 function checkedAt(at: number | undefined, t: Translate, now?: number): string | null {
   return at === undefined ? null : t("Checked {when}.", { when: lastSeen(new Date(at).toISOString(), now) });
 }

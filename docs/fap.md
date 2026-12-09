@@ -7,20 +7,20 @@ Ovis follows that spec for what a caller sees and keeps its own implementation a
 This page lists only what Ovis adds and where it differs; for the calls themselves, read the spec.
 A second host is held to [Schema][schema], "What a host must offer": Ovis offers every core call
 there, and a call it leaves out answers `unsupported` with `details.op`.
-How a child is run and held is in [Ask another coding agent](harness-tool.md), the design record and
-the safety rules in [Harness contract](harness-contract.md).
+How a child is run and held is in [Ask another coding agent](harness-tool.md); the shapes of Ovis's
+calls and answers are in `shared/harness-contract.schema.json`.
 
 ## Where the calls are
 
 | Caller | How |
 | --- | --- |
 | An agent Ovis launched (Claude Code, Codex, Copilot, OmO, pi) | MCP tools named as the spec's calls |
-| Any shell in that launch, or a pane hc started | `ovis agent call <name> [--params '<json>']`, the JSON on stdin otherwise; the browser calls also as `ovis browser <verb>`. `"$OVIS_CLI"` is the same command where a shell profile left `ovis` off the PATH |
+| Any shell in that launch, or a pane hc started | `ovis agent call <name> [--params '<json>']`, the JSON on stdin otherwise. `"$OVIS_CLI"` is the same command where a shell profile left `ovis` off the PATH |
 | A program on the hub's socket | one line `{"contract": "fap", "token" or "principal": "pane", "verb": "<call>", "args": {...}}` |
 | A person's device | `POST /api/fap` with `{"contract": "fap", "verb", "args"}` |
 
-Each call rides on Ovis's own calls (`server/agent-tools/fap-face.ts`), so every rule of the
-[safety rules](harness-contract.md#safety-rules-g1g12) holds whichever name is used:
+Each call rides on Ovis's own calls (`server/agent-tools/fap-face.ts`), so the same checks hold
+whichever name is used:
 
 | Spec call | Ovis's own call |
 | --- | --- |
@@ -46,40 +46,6 @@ Each call rides on Ovis's own calls (`server/agent-tools/fap-face.ts`), so every
   for one of Ovis's views (state, transcript, result, screen, a lead child's reports).
 - **Extra calls**: `ovis_report` (a lead's child reports to its lead) and `ovis_claim` (a restarted
   lead takes its child back), offered only while the person has Lead agents on.
-- **Browser calls**: `ovis_browser_open`, `_snapshot`, `_click`, `_hover`, `_type`, `_press`,
-  `_select`, `_wait`, `_screenshot`, `_tabs`, `_back` and `_evaluate` drive the Ovis browser (the
-  desktop app's built-in one, or the one the server runs), or the person's own Chromium browser
-  (Chrome, Edge, Brave, ego lite, Vivaldi, Chromium) once they chose it under Settings → Browser and
-  opened it to agents from `chrome://inspect/#remote-debugging`: each agent tab is then a window of
-  its own in it, every request of the tab, its frames, workers and popups is screened by the same
-  rules, a socket to a refused address closes the tab, and turning it off closes only the agents'
-  windows. A debugger cannot hold a socket before it connects, so such a socket's handshake may already have gone
-  when the tab closes; WebRTC traffic and a name the browser resolves again after Ovis checked it are not screened:
-  a page an agent opens there reaches what any page the person opens in that browser reaches. Where that is too
-  much, the Ovis browser (its proxy screens every connection) is the one to choose. A chosen browser that is closed or did not let Ovis in answers `browser_unreachable`
-  with the step to take; Ovis never falls back to another browser. One still asking the person to allow Ovis answers
-  `browser_unreachable` as `device_unavailable` after 20 s: the asking goes on for two minutes, and a call made once
-  they pressed Allow goes through. The calls drive it for the pane the caller runs in: Ovis
-  connects to the browser's own endpoint with that pane's grant, the one a browser tool of the
-  agent's would use, so the caller sees and drives only its own tabs, they show under its pane in the
-  Browser panel, a tab a person took waits for them, and the block list holds. The pane is the run's
-  for a token (an agent Ovis starts, while agent tools are on: its token goes when they are turned
-  off), or the proved pane for a process hc started (Linux and macOS), whatever Let agents call other
-  agents says: the Built-in browser setting, or the person's own browser chosen, is their switch (`ovis_code: browser_off`), and a
-  Browser tool of None for the caller's agent (the run's, or the one detected in the pane) refuses
-  them (`not_granted`). A pane's own grant lasts as long as the pane. A snapshot is the page's
-  accessibility tree as an outline whose refs (`e12`) the acting calls take; refs are never reused
-  for one grant, and a ref that is not in the last outline of the tab acted on is `not_found`
-  (`stale_ref`). Calls of one pane run one after another; one whose caller gave up before its turn
-  does nothing (`given_up`). Page text, titles and evaluate results and errors are the page's
-  untrusted text. A screenshot is written to a file only the user reads (its `path`; the MCP door
-  also sends the picture). A pane makes at most 120 browser calls a minute, counted apart from the
-  agent calls. An agent Ovis starts with the built-in browser as its Browser tool gets the calls on
-  its `ovis-agent` door, and with agent tools off on a door of its pane with the browser calls
-  alone (`agent-mcp --pane`); no Playwright MCP is added for it, but on Windows and the herdr
-  runtime, which have no agent tool socket. Not offered: another PC's agent's runs, a server on another machine of herdr-core,
-  and Windows (`ovis browser` says so). Neither file uploads, dialogs, frames inside the page nor
-  the console are offered yet.
 - **Extra event lines** ([Events][events]): Ovis's facts keep their own kinds (`session_opened`, `state`,
   `session_closed`, `report`, `claimed`, `missed`, `heartbeat`), with `epoch` and the rest under
   `ovis`. A stream armed with `until_idle` also ends when the child waits on a person or on its
@@ -112,8 +78,8 @@ Each call rides on Ovis's own calls (`server/agent-tools/fap-face.ts`), so every
   the envelope; the local socket also admits content calls within a shared 64 MiB request budget.
   A device still starts threads in Ovis and sends to ACP children from their chat, not this route.
 - **Safety**: a person's terminal (`ovis.owner=user`) and a child a person took over refuse an
-  agent's send, interrupt and close; only a person answers a permission card (G8); a start on
-  another PC waits for the owner's card or his Always allow (G3); a person's device acts as that
+  agent's send, interrupt and close; only a person answers a permission card; a start on
+  another PC waits for the owner's card or his Always allow; a person's device acts as that
   person, with its own principal in the audit log.
 - **Antigravity (`agy`)**: an agent opens it like any other harness, through its supported
   interface only: the unmodified `agy acp` over ACP. FAP never reads or reuses Antigravity's OAuth
@@ -186,7 +152,7 @@ preset when a lead asks for one.
   stopped before it runs and later sends are refused; OmO's is held by its launch flag alone. What each mode lets through is the agent's own rule (OmO
   5.1.86's `auto` still asks before a file edit). Each harness lists in `capabilities.presets` only the
   presets it can hold here; another, and any preset wider than `read-only` on another PC, answers
-  `unsupported`. What the agent still asks goes to a person, as in every mode (G8). A create that names
+  `unsupported`. What the agent still asks goes to a person, as in every mode. A create that names
   no preset gets the ordinary mode, never the spec's default of `full-access` ([Schema][schema], "What
   a host must offer"): a wider mode is always asked for.
 - **Requests** ([Requests][requests]): `thread_create` takes `requests: "wait"` and shows that

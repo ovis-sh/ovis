@@ -11,6 +11,7 @@ import { pendingMessages } from "./pendingMessages.ts";
 import { useComposerSends } from "./useComposerSends.ts";
 import { useTypedKeys, type TypedKeysDeps } from "./useTypedKeys.ts";
 import { DOUBLE_ESCAPE_GAP_MS } from "./hermesStop.ts";
+import { MACHINE_ACTIONS } from "../../shared/machines.ts";
 
 class FakeSocket {
   static readonly CONNECTING = 0;
@@ -1630,20 +1631,6 @@ it("keeps a pane's scrollback on from a features frame it does not trust yet", (
     FakeSocket.last.open();
     FakeSocket.last.receive({ type: "features", features: ["submit", "terminal-history"], connection: "c1" });
     expect(client.hasTerminalHistory()).toBe(true);
-  } finally { client.close(); }
-});
-
-// #5263 review: the PC's browser is the PC's, not one herdr's: turned off or on, it is heard also while herdr is not proven
-it("follows the PC's browser turned off and on from features frames it does not trust", () => {
-  const client = new HerdrSocket("ws://test/ws");
-  client.trustFeatures(() => false);
-  try {
-    client.connect();
-    FakeSocket.last.open();
-    FakeSocket.last.receive({ type: "features", features: ["submit", "server-browser"], connection: "c1" });
-    expect([client.hostsBrowser(), client.runsBrowser()]).toEqual([true, true]);
-    FakeSocket.last.receive({ type: "features", features: ["submit", "server-browser", "server-browser-off"], connection: "c1" });
-    expect([client.hostsBrowser(), client.runsBrowser()]).toEqual([true, false]);
   } finally { client.close(); }
 });
 
@@ -3849,7 +3836,7 @@ it("forgets machine event capability on disconnect before a replacement subscrib
   socket.receive({ type: "features", features: ["machine-events"], connection: "c" });
   expect(client.machineEventsAvailable).toBe(true);
   client.setMachineEvents(true);
-  expect(socket.sent.filter((frame) => frame.type === "machine-events")).toEqual([{ type: "machine-events", enabled: true, compact_agents: true }]);
+  expect(socket.sent.filter((frame) => frame.type === "machine-events")).toEqual([{ type: "machine-events", enabled: true, compact_agents: true, actions: MACHINE_ACTIONS }]);
   socket.disconnect();
   expect(client.machineEventsAvailable).toBeNull();
   client.close();

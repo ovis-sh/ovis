@@ -25,6 +25,12 @@ export interface PcRowFacts {
   readonly failure?: RelayFailure | undefined;
   readonly openReason?: PcOpenReason | undefined;
   readonly accountCheck?: { readonly state: AccountPcState | undefined; readonly adding: boolean };
+  /**
+   * What the page's account check found of a PC that has never checked in (PagePcs `accountAnswers`, kept no longer than
+   * this page's own answer would be): it fills only the first-check gap, a row with no finding of its own whose account
+   * says nothing against it, so a first check that answered replaces Checking… on every list as on the PC's account row.
+   */
+  readonly accountAnswer?: AccountPcState | undefined;
   readonly canRecheck?: boolean;
   /** This page can act on a failed session: check its own PC or reopen another hosted tree. */
   readonly retrySession?: boolean;
@@ -43,6 +49,8 @@ export interface PcRowFacts {
    * account PC): live evidence that outranks that kept failure, which then is the relay route's detail.
    */
   readonly otherRouteUp?: boolean | undefined;
+  /** the account service said this window's own sign-in was removed: the removal's reason, said with the word */
+  readonly removedBy?: "account" | undefined;
   /** A failed directory read keeps the names, not the directory's word about presence. */
   readonly unread?: boolean;
   /**
@@ -73,6 +81,8 @@ export interface PcRow extends PcReachability {
   readonly route?: PcRowWord | undefined;
   /** which way `route` is, where it is not the row's own (a failed relay open of a PC another route reaches live) */
   readonly routeWay?: "relay" | undefined;
+  /** why a Removed row is removed, where that is known beyond the word */
+  readonly removedBy: "account" | undefined;
 }
 
 const DOT: Readonly<Record<PcRowWord, PcRow["dot"]>> = {
@@ -164,7 +174,9 @@ function rowWord(facts: PcRowFacts, reach: PcReachability["reach"], firstCheck: 
 export function sameMachine<R extends PcRow>(own: R, machine: PcRow | undefined): R {
   if (machine === undefined || machine.word === "removed" || machine.word === own.word) return own;
   if (own.word === "pairing-refused" && machine.word !== "on") return own;
-  return { ...own, word: machine.word, dot: machine.dot, off: machine.off, ...(own.word === "on" ? {} : { route: own.word }) };
+  // a route that knows nothing yet (Unknown, Checking…, Seen recently) has no fact of its own to add to the PC's word
+  const known = own.word !== "on" && own.word !== "unknown" && own.word !== "checking" && own.word !== "seen";
+  return { ...own, word: machine.word, dot: machine.dot, off: machine.off, ...(known ? { route: own.word } : {}) };
 }
 
 /**
@@ -180,7 +192,7 @@ export function rowOnline(row: Pick<PcRow, "word">): boolean {
  * says nothing against it: a kept open failure or a check that found the PC off hides a stale session's panes.
  */
 export function rowSessionUp(machine: { readonly state: string }, row: Pick<PcRow, "failure" | "word">): boolean {
-  return machine.state === "connected" && row.failure === undefined && row.word !== "off";
+  return machine.state === "connected" && row.failure === undefined && row.word !== "off" && row.word !== "removed";
 }
 
 /** A healthy row can show the check's measured time; a session's synthetic zero only proves reachability. */
@@ -202,13 +214,15 @@ export function pcRow(facts: GateFacts | DisplayOnly): PcRow | (PcRow & { readon
   const outranked = live && facts.failure !== undefined && facts.openReason === undefined;
   // A saved pairing's explicit refusal or a check that found no PC supersedes a kept open failure; an account hint does not.
   const failure = outranked || refusalShown(facts) || facts.openReason !== undefined || (status.reach.kind === "off" && status.reach.reason === "pc") ? undefined : facts.failure;
+  const gap = status.reach.kind === "unknown" && status.reach.reason === "unchecked";
+  const accountCheck = facts.accountCheck ?? (gap && facts.accountAnswer !== undefined ? { state: facts.accountAnswer, adding: false } : undefined);
   // a removed PC's Add is the way back to it: offered when the PC is ready, as for any other
-  const known = rowWord({ ...facts, removed: false, ...(outranked ? { failure: undefined } : {}) }, status.reach, firstCheck, failure);
+  const known = rowWord({ ...facts, accountCheck, removed: false, ...(outranked ? { failure: undefined } : {}) }, status.reach, firstCheck, failure);
   const word = facts.removed ? "removed" : known;
   // a newly joined PC says Checking… before its first finding on every list, but no check of it may be under way (the
   // sweep's budget, a relay that refused it, no shared locks, an account check that could not be made): then nothing
   // spins and the person can start one
-  const idle = word === "checking" && !status.checking && (facts.accountCheck === undefined || facts.accountCheck.state === "unreachable");
+  const idle = word === "checking" && !status.checking && (accountCheck === undefined || accountCheck.state === "unreachable");
   const row: PcRow = {
     failure,
     actions: {
@@ -218,6 +232,7 @@ export function pcRow(facts: GateFacts | DisplayOnly): PcRow | (PcRow & { readon
         && !(facts.session?.resting === true && word === "unknown"),
     },
     ...status, off: status.reach.kind === "off", firstCheck, word, dot: idle ? undefined : DOT[word], check: found ?? facts.probe,
+    removedBy: facts.removed ? facts.removedBy : undefined,
     answer: found?.kind === "answered" ? found : undefined,
     checkedAt: found?.kind === "offline" ? found.at : undefined,
     ...(outranked && word === "on" ? { route: "failed" as const, routeWay: "relay" as const } : {}),
