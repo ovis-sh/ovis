@@ -16,7 +16,6 @@ import { SETTING_SCOPE, telemetrySettingsSnapshot, alertPrefs, CHAT_FONT_MAX, CH
 import { applyToDocument, KEY_BAR_REVISION_STORAGE_KEY, KEY_BAR_STORAGE_KEY, loadSettings, pcLoadOn, saveBootRows, saveSettings, secretFieldOn, TERMINAL_SECRET_FIELD_STORAGE_KEY, WORKING_STYLE_STORAGE_KEY, WORKING_STYLES } from "./settings.ts";
 import { customRow, NO_CUSTOM_THEMES, readThemeFile, withTheme } from "./customThemes.ts";
 import { CUSTOM_ROWS_STORAGE_KEY, CUSTOM_THEMES_STORAGE_KEY } from "./themeBoot.ts";
-import { sanitizeSettings as oldSanitizeSettings, saveSettings as oldSaveSettings } from "./settings.legacy-fixture.ts";
 import { themeFor } from "./themeFor.ts";
 import { readStoredAppearance, storedAppearance } from "./themeBoot.ts";
 
@@ -41,7 +40,7 @@ describe("saved theme migration", () => {
   const main = "ovis:settings";
   const protectedThemes = "ovis:themes";
   const putOld = (record: object) => records.set(main, JSON.stringify(record));
-  const readOld = () => oldSanitizeSettings(JSON.parse(records.get(main) ?? "{}"));
+  const rewriteMain = (patch: object) => putOld({ ...JSON.parse(records.get(main) ?? "{}") as object, ...patch });
 
   it.each([
     [{ theme: "dark", palette: "catppuccin" }, "catppuccin", "catppuccin"],
@@ -53,22 +52,6 @@ describe("saved theme migration", () => {
     const settings = loadSettings();
     expect(themeFor(settings, "dark").id).toBe(dark);
     expect(themeFor(settings, "light").id).toBe(light);
-  });
-
-  it("keeps every legacy look readable by the pinned old sanitizer (e)", () => {
-    for (const palette of ["amber", "charcoal", "catppuccin"] as const) {
-      for (const theme of ["dark", "light", "system"] as const) {
-        const settings = sanitizeSettings({ theme, darkTheme: palette, lightTheme: palette });
-        saveSettings(settings);
-        const old = readOld();
-        expect(old.palette).toBe(palette);
-        expect(old.paletteDark).toBe(palette);
-        expect(old.paletteLight).toBe(palette);
-        expect(old).not.toHaveProperty("darkTheme");
-      }
-    }
-    saveSettings(sanitizeSettings({ darkTheme: "tokyo-night" }));
-    expect(readOld().palette).toBe("amber");
   });
 
   it("turns the mic off only where no choice of it was saved", () => {
@@ -83,13 +66,9 @@ describe("saved theme migration", () => {
     expect(loadSettings().voiceInput).toBe("auto");
     putOld({ voiceInput: true });
     expect(loadSettings().voiceInput).toBe("on");
-    // an earlier version saved its whole record, its default Auto included, on any change
-    records.clear();
-    oldSaveSettings({ ...oldSanitizeSettings({}), terminalFontSize: 18 });
-    expect(loadSettings().voiceInput).toBe("auto");
   });
 
-  it("keeps panel keys, key sequences, a kept custom bar and the person's own keys through an older tab's whole-record save", () => {
+  it("keeps panel keys, key sequences, a kept custom bar and the person's own keys through a main-record save", () => {
     const items: KeyBarItem[] = [
       { type: "modifier", modifier: "ctrl" }, { type: "key", key: "Escape" }, { type: "panel", panel: "arrows" },
       { type: "steps", steps: [{ key: "b", modifiers: { ctrl: true, alt: false, shift: false } }, { key: "t", modifiers: { ctrl: false, alt: false, shift: false } }] },
@@ -97,9 +76,7 @@ describe("saved theme migration", () => {
     const custom: KeyBarItem[] = [{ type: "key", key: "F5" }, { type: "panel", panel: "replies" }];
     const own: KeyBarItem[] = [{ type: "text", text: "git status", enter: true, label: "st" }];
     saveSettings(sanitizeSettings({ keyBarItems: items, keyBarCustomItems: custom, keyBarOwnKeys: own }));
-    // the older code reads the plain keys it knows from the main record
-    expect(readOld().keyBarItems).toEqual(items.slice(0, 2));
-    oldSaveSettings({ ...readOld(), terminalFontSize: 18 });
+    rewriteMain({ terminalFontSize: 18 });
     expect(loadSettings().keyBarItems).toEqual(items);
     expect(loadSettings().keyBarCustomItems).toEqual(custom);
     expect(loadSettings().keyBarOwnKeys).toEqual(own);
@@ -134,8 +111,8 @@ describe("saved theme migration", () => {
     saveSettings({ ...loadSettings(), keyBarOwnKeys: own });
     expect(loadSettings().keyBarRevision).toBe(3);
 
-    // Older tabs rewriting ovis:settings or ovis:key-bar whole cannot drop the revision.
-    oldSaveSettings({ ...readOld(), terminalFontSize: 20 });
+    // Rewriting ovis:settings or ovis:key-bar whole cannot drop the revision.
+    rewriteMain({ terminalFontSize: 20 });
     window.localStorage.setItem(KEY_BAR_STORAGE_KEY, JSON.stringify({ items: DEFAULT_SETTINGS.keyBarItems, custom: null, history: true, controls: true }));
     expect(loadSettings().keyBarRevision).toBe(3);
 
@@ -146,18 +123,12 @@ describe("saved theme migration", () => {
     expect(loadSettings().keyBarRevision).toBe(0);
   });
 
-  it("keeps the style chosen for a Custom key bar through an older tab's whole-record save", () => {
+  it("keeps the style chosen for a Custom key bar in its own key", () => {
     saveSettings(sanitizeSettings({ keyBarCustomStyle: "lean" }));
-    expect(readOld()).not.toHaveProperty("keyBarCustomStyle");
-    oldSaveSettings({ ...readOld(), terminalFontSize: 18 });
+    expect(JSON.parse(records.get(main) ?? "{}")).not.toHaveProperty("keyBarCustomStyle");
+    rewriteMain({ terminalFontSize: 18 });
     expect(loadSettings().keyBarCustomStyle).toBe("lean");
     expect(loadSettings().terminalFontSize).toBe(18);
-  });
-
-  it("lets an older tab's edit of the plain keys win over the stored key bar, with the buttons that tab drew at its start", () => {
-    saveSettings(sanitizeSettings({ keyBarItems: [{ type: "key", key: "Escape" }, { type: "panel", panel: "arrows" }] }));
-    oldSaveSettings({ ...readOld(), keyBarItems: [{ type: "key", key: "Escape" }, { type: "key", key: "F5" }] });
-    expect(loadSettings().keyBarItems).toEqual([...CONTROLS, { type: "key", key: "Escape" }, { type: "key", key: "F5" }]);
   });
 
   const CONTROLS: KeyBarItem[] = [{ type: "control", control: "direct" }, { type: "control", control: "paste" }, { type: "control", control: "attach" }];
@@ -219,28 +190,25 @@ describe("saved theme migration", () => {
     ];
     saveSettings(sanitizeSettings({ keyBarItems: items }));
     expect(loadSettings().keyBarItems).toEqual(items);
-    expect(readOld().keyBarItems).toEqual(items.slice(0, 1));
-    oldSaveSettings({ ...readOld(), terminalFontSize: 18 });
+    rewriteMain({ terminalFontSize: 18 });
     expect(loadSettings().keyBarItems).toEqual(items);
   });
 
-  it("survives an old sanitizer and whole-record unrelated save (f)", () => {
+  it("survives an unrelated save of the main record (f)", () => {
     saveSettings(sanitizeSettings({ darkTheme: "tokyo-night" }));
-    const old = readOld();
-    oldSaveSettings({ ...old, terminalFontSize: 18 });
+    rewriteMain({ terminalFontSize: 18 });
     expect(loadSettings().darkTheme).toBe("tokyo-night");
     expect(loadSettings().terminalFontSize).toBe(18);
   });
 
-  it("keeps Return's default unchosen, and a choice, through an old tab's whole-record save", () => {
+  it("keeps Return's default unchosen, and a choice, through a main-record save", () => {
     saveSettings(sanitizeSettings({}));
-    expect(oldSanitizeSettings(readOld()).enterSends).toBe(true);
-    oldSaveSettings({ ...readOld(), terminalFontSize: 18 });
+    rewriteMain({ terminalFontSize: 18 });
     expect(loadSettings().enterSends).toBeNull();
     expect(loadSettings().terminalFontSize).toBe(18);
     for (const enterSends of [true, false]) {
       saveSettings({ ...loadSettings(), enterSends });
-      oldSaveSettings({ ...readOld(), terminalFontSize: 20 });
+      rewriteMain({ terminalFontSize: 20 });
       expect(loadSettings().enterSends).toBe(enterSends);
     }
   });
@@ -248,7 +216,7 @@ describe("saved theme migration", () => {
   it("keeps the interface font in its own key, out of an old tab's whole-record save", () => {
     saveSettings(sanitizeSettings({ uiFontFamily: "system-ui" }));
     expect(JSON.parse(records.get(main) ?? "{}")).not.toHaveProperty("uiFontFamily");
-    oldSaveSettings({ ...readOld(), terminalFontSize: 18 });
+    rewriteMain({ terminalFontSize: 18 });
     expect(loadSettings().uiFontFamily).toBe("system-ui");
     expect(loadSettings().terminalFontSize).toBe(18);
     saveSettings(sanitizeSettings({ uiFontFamily: "" }));
@@ -260,7 +228,7 @@ describe("saved theme migration", () => {
     saveSettings(sanitizeSettings({ phoneTabs: "header" }));
     expect(JSON.parse(records.get(main) ?? "{}")).not.toHaveProperty("phoneTabs");
     expect(records.get("ovis:phone-tabs")).toBe(JSON.stringify("header"));
-    oldSaveSettings({ ...readOld(), terminalFontSize: 18 });
+    rewriteMain({ terminalFontSize: 18 });
     expect(loadSettings().phoneTabs).toBe("header");
     expect(loadSettings().terminalFontSize).toBe(18);
     saveSettings({ ...loadSettings(), phoneTabs: "row" });
@@ -274,7 +242,7 @@ describe("saved theme migration", () => {
     saveSettings(sanitizeSettings({ markdownStyle: "tinted" }));
     expect(JSON.parse(records.get(main) ?? "{}")).not.toHaveProperty("markdownStyle");
     expect(records.get("ovis:markdown-style")).toBe(JSON.stringify("tinted"));
-    oldSaveSettings({ ...readOld(), terminalFontSize: 18 });
+    rewriteMain({ terminalFontSize: 18 });
     expect(loadSettings().markdownStyle).toBe("tinted");
     expect(loadSettings().terminalFontSize).toBe(18);
     saveSettings({ ...loadSettings(), markdownStyle: "plain" });
@@ -286,7 +254,7 @@ describe("saved theme migration", () => {
   it("keeps Wrap to screen / Original width in its own key, out of an old tab's whole-record save", () => {
     saveSettings(sanitizeSettings({ terminalMirrorWrap: false }));
     expect(JSON.parse(records.get(main) ?? "{}")).not.toHaveProperty("terminalMirrorWrap");
-    oldSaveSettings({ ...readOld(), terminalFontSize: 18 });
+    rewriteMain({ terminalFontSize: 18 });
     expect(loadSettings().terminalMirrorWrap).toBe(false);
     expect(loadSettings().terminalFontSize).toBe(18);
     saveSettings({ ...loadSettings(), terminalMirrorWrap: true });
@@ -300,7 +268,7 @@ describe("saved theme migration", () => {
     expect(loadSettings().sidebarFilter).toBe(false);
     saveSettings(sanitizeSettings({ sidebarFilter: true }));
     expect(JSON.parse(records.get(main) ?? "{}")).not.toHaveProperty("sidebarFilter");
-    oldSaveSettings({ ...readOld(), terminalFontSize: 18 });
+    rewriteMain({ terminalFontSize: 18 });
     expect(loadSettings().sidebarFilter).toBe(true);
     expect(loadSettings().terminalFontSize).toBe(18);
     saveSettings({ ...loadSettings(), sidebarFilter: false });
@@ -321,7 +289,7 @@ describe("saved theme migration", () => {
     saveSettings(sanitizeSettings({ sidebarHideAgentsList: true }));
     expect(records.get("ovis:sidebar-hide-agents-list")).toBe("true");
     expect(JSON.parse(records.get(main) ?? "{}")).not.toHaveProperty("sidebarHideAgentsList");
-    oldSaveSettings({ ...readOld(), terminalFontSize: 18 });
+    rewriteMain({ terminalFontSize: 18 });
     expect(loadSettings().sidebarHideAgentsList).toBe(true);
     saveSettings({ ...loadSettings(), sidebarHideAgentsList: false });
     expect(loadSettings().sidebarHideAgentsList).toBe(false);
@@ -333,7 +301,7 @@ describe("saved theme migration", () => {
     expect(loadSettings().pcLoad).toBeNull();
     saveSettings(sanitizeSettings({ pcLoad: false }));
     expect(JSON.parse(records.get(main) ?? "{}")).not.toHaveProperty("pcLoad");
-    oldSaveSettings({ ...readOld(), terminalFontSize: 18 });
+    rewriteMain({ terminalFontSize: 18 });
     expect(loadSettings().pcLoad).toBe(false);
     expect(loadSettings().terminalFontSize).toBe(18);
     saveSettings({ ...loadSettings(), pcLoad: null });
@@ -349,7 +317,7 @@ describe("saved theme migration", () => {
       saveSettings(sanitizeSettings({ terminalSecretField }));
       expect(records.get(TERMINAL_SECRET_FIELD_STORAGE_KEY)).toBe(JSON.stringify(terminalSecretField));
       expect(JSON.parse(records.get(main) ?? "{}")).not.toHaveProperty("terminalSecretField");
-      oldSaveSettings({ ...readOld(), terminalFontSize: 18 });
+      rewriteMain({ terminalFontSize: 18 });
       expect(loadSettings().terminalSecretField).toBe(terminalSecretField);
       expect([secretFieldOn(loadSettings(), true), secretFieldOn(loadSettings(), false)]).toEqual([terminalSecretField, terminalSecretField]);
     }
@@ -362,7 +330,7 @@ describe("saved theme migration", () => {
     expect(loadSettings()).toMatchObject({ agentGroups: false, agentGroupSort: "wait" });
     saveSettings(sanitizeSettings({ agentGroups: true, agentGroupSort: "name" }));
     expect(JSON.parse(records.get(main) ?? "{}")).not.toHaveProperty("agentGroups");
-    oldSaveSettings({ ...readOld(), terminalFontSize: 18 });
+    rewriteMain({ terminalFontSize: 18 });
     expect(loadSettings()).toMatchObject({ agentGroups: true, agentGroupSort: "name", terminalFontSize: 18 });
     expect(SETTING_SCOPE.agentGroups).toBe("device");
     expect(sanitizeSettings({ agentGroups: "on", agentGroupSort: "oldest" })).toMatchObject({ agentGroups: false, agentGroupSort: "wait" });
@@ -372,7 +340,7 @@ describe("saved theme migration", () => {
     expect(loadSettings().agentSort).toEqual({ by: "order", reverse: false });
     saveSettings(sanitizeSettings({ agentSort: { by: "name", reverse: true } }));
     expect(JSON.parse(records.get(main) ?? "{}")).not.toHaveProperty("agentSort");
-    oldSaveSettings({ ...readOld(), terminalFontSize: 18 });
+    rewriteMain({ terminalFontSize: 18 });
     expect(loadSettings()).toMatchObject({ agentSort: { by: "name", reverse: true }, terminalFontSize: 18 });
     expect(SETTING_SCOPE.agentSort).toBe("device");
   });
@@ -381,7 +349,7 @@ describe("saved theme migration", () => {
     expect(loadSettings().voiceEngine).toBe("auto");
     saveSettings(sanitizeSettings({ voiceEngine: "browser" }));
     expect(JSON.parse(records.get(main) ?? "{}")).not.toHaveProperty("voiceEngine");
-    oldSaveSettings({ ...readOld(), terminalFontSize: 18 });
+    rewriteMain({ terminalFontSize: 18 });
     expect(loadSettings().voiceEngine).toBe("browser");
     expect(loadSettings().terminalFontSize).toBe(18);
     records.set("ovis:voice-engine", "not json");
@@ -391,9 +359,9 @@ describe("saved theme migration", () => {
   it("keeps Latin American Spanish after an old tab saves an unrelated preference", () => {
     putOld({ voiceLanguage: "es-ES" });
     expect(loadSettings().voiceLanguage).toBe("es-ES");
-    const olderTab = readOld();
+    const olderTab = JSON.parse(records.get(main) ?? "{}") as object;
     saveSettings({ ...loadSettings(), voiceLanguage: "es-419" });
-    oldSaveSettings({ ...olderTab, terminalFontSize: 18 });
+    putOld({ ...olderTab, terminalFontSize: 18 });
     expect(loadSettings()).toMatchObject({ voiceLanguage: "es-419", terminalFontSize: 18 });
     saveSettings({ ...loadSettings(), voiceLanguage: "auto" });
     expect(loadSettings().voiceLanguage).toBe("auto");
@@ -403,7 +371,7 @@ describe("saved theme migration", () => {
     expect(loadSettings().fileFontSize).toBeNull();
     saveSettings(sanitizeSettings({ fileFontSize: 20 }));
     expect(JSON.parse(records.get(main) ?? "{}")).not.toHaveProperty("fileFontSize");
-    oldSaveSettings({ ...readOld(), terminalFontSize: 18 });
+    rewriteMain({ terminalFontSize: 18 });
     expect(loadSettings().fileFontSize).toBe(20);
     expect(loadSettings().terminalFontSize).toBe(18);
     saveSettings({ ...loadSettings(), fileFontSize: null });
@@ -415,7 +383,7 @@ describe("saved theme migration", () => {
     const base = { size: 20, chat: 16, ui: 14 };
     saveSettings(sanitizeSettings({ fileFontSize: 20, fileFontBase: base }));
     expect(JSON.parse(records.get(main) ?? "{}")).not.toHaveProperty("fileFontBase");
-    oldSaveSettings({ ...readOld(), terminalFontSize: 18 });
+    rewriteMain({ terminalFontSize: 18 });
     expect(loadSettings()).toMatchObject({ fileFontSize: 20, fileFontBase: base });
     records.set("ovis:file-font-size", "22");
     expect(loadSettings()).toMatchObject({ fileFontSize: 22, fileFontBase: null });
@@ -427,7 +395,7 @@ describe("saved theme migration", () => {
     expect(loadSettings().terminalImages).toBe(null);
     saveSettings(sanitizeSettings({ terminalImages: true }));
     expect(JSON.parse(records.get(main) ?? "{}")).not.toHaveProperty("terminalImages");
-    oldSaveSettings({ ...readOld(), terminalFontSize: 18 });
+    rewriteMain({ terminalFontSize: 18 });
     expect(loadSettings().terminalImages).toBe(true);
     expect(loadSettings().terminalFontSize).toBe(18);
     saveSettings({ ...loadSettings(), terminalImages: false });
@@ -456,7 +424,7 @@ describe("saved theme migration", () => {
     expect(loadSettings().terminalAttachButton).toBe(false);
     saveSettings(sanitizeSettings({ terminalAttachButton: true }));
     expect(JSON.parse(records.get(main) ?? "{}")).not.toHaveProperty("terminalAttachButton");
-    oldSaveSettings({ ...readOld(), terminalFontSize: 18 });
+    rewriteMain({ terminalFontSize: 18 });
     expect(loadSettings().terminalAttachButton).toBe(true);
     saveSettings({ ...loadSettings(), terminalAttachButton: false });
     expect(loadSettings().terminalAttachButton).toBe(false);
@@ -468,7 +436,7 @@ describe("saved theme migration", () => {
     expect(loadSettings().terminalFoldKeyBar).toBe(false);
     saveSettings(sanitizeSettings({ terminalFoldKeyBar: true }));
     expect(JSON.parse(records.get(main) ?? "{}")).not.toHaveProperty("terminalFoldKeyBar");
-    oldSaveSettings({ ...readOld(), terminalFontSize: 18 });
+    rewriteMain({ terminalFontSize: 18 });
     expect(loadSettings().terminalFoldKeyBar).toBe(true);
     saveSettings({ ...loadSettings(), terminalFoldKeyBar: false });
     expect(loadSettings().terminalFoldKeyBar).toBe(false);
@@ -483,7 +451,7 @@ describe("saved theme migration", () => {
     expect(loadSettings().customThemes).toBe(NO_CUSTOM_THEMES);
     saveSettings({ ...loadSettings(), customThemes: custom });
     expect(JSON.parse(records.get(main) ?? "{}")).not.toHaveProperty("customThemes");
-    oldSaveSettings({ ...readOld(), terminalFontSize: 18 });
+    rewriteMain({ terminalFontSize: 18 });
     expect(loadSettings().customThemes).toEqual(custom);
     records.set(CUSTOM_THEMES_STORAGE_KEY, "{not json");
     expect(loadSettings().customThemes).toBe(NO_CUSTOM_THEMES);
@@ -500,7 +468,7 @@ describe("saved theme migration", () => {
     expect(loadSettings().terminalKeyboardOnRequest).toBe(false);
     saveSettings(sanitizeSettings({ terminalKeyboardOnRequest: true }));
     expect(JSON.parse(records.get(main) ?? "{}")).not.toHaveProperty("terminalKeyboardOnRequest");
-    oldSaveSettings({ ...readOld(), terminalFontSize: 18 });
+    rewriteMain({ terminalFontSize: 18 });
     expect(loadSettings().terminalKeyboardOnRequest).toBe(true);
     saveSettings({ ...loadSettings(), terminalKeyboardOnRequest: false });
     expect(loadSettings().terminalKeyboardOnRequest).toBe(false);
@@ -512,7 +480,7 @@ describe("saved theme migration", () => {
     expect(loadSettings().composerArtifacts).toBe(false);
     saveSettings(sanitizeSettings({ composerArtifacts: true }));
     expect(JSON.parse(records.get(main) ?? "{}")).not.toHaveProperty("composerArtifacts");
-    oldSaveSettings({ ...readOld(), terminalFontSize: 18 });
+    rewriteMain({ terminalFontSize: 18 });
     expect(loadSettings().composerArtifacts).toBe(true);
     expect(loadSettings().terminalFontSize).toBe(18);
     saveSettings({ ...loadSettings(), composerArtifacts: false });
@@ -526,7 +494,7 @@ describe("saved theme migration", () => {
   it("keeps the composer's Paste and send button in its own key, out of an old tab's whole-record save (#2493)", () => {
     saveSettings(sanitizeSettings({ composerPasteSend: true }));
     expect(JSON.parse(records.get(main) ?? "{}")).not.toHaveProperty("composerPasteSend");
-    oldSaveSettings({ ...readOld(), terminalFontSize: 18 });
+    rewriteMain({ terminalFontSize: 18 });
     expect(loadSettings().composerPasteSend).toBe(true);
     records.set("ovis:composer-paste-send", "\"true\"");
     expect(loadSettings().composerPasteSend).toBe(false);
@@ -537,7 +505,7 @@ describe("saved theme migration", () => {
       expect(loadSettings()[key]).toBe(initial);
       saveSettings(sanitizeSettings({ [key]: !initial }));
       expect(JSON.parse(records.get(main) ?? "{}")).not.toHaveProperty(key);
-      oldSaveSettings({ ...readOld(), terminalFontSize: 18 });
+      rewriteMain({ terminalFontSize: 18 });
       expect(loadSettings()[key]).toBe(!initial);
       expect(loadSettings().terminalFontSize).toBe(18);
       saveSettings({ ...loadSettings(), [key]: initial });
@@ -560,30 +528,13 @@ describe("saved theme migration", () => {
     expect(loadSettings().reuseExternalLinkTab).toBe(false);
     saveSettings(sanitizeSettings({ reuseExternalLinkTab: true }));
     expect(JSON.parse(records.get(main) ?? "{}")).not.toHaveProperty("reuseExternalLinkTab");
-    oldSaveSettings({ ...readOld(), terminalFontSize: 18 });
+    rewriteMain({ terminalFontSize: 18 });
     expect(loadSettings().reuseExternalLinkTab).toBe(true);
     expect(loadSettings().terminalFontSize).toBe(18);
     saveSettings({ ...loadSettings(), reuseExternalLinkTab: false });
     expect(loadSettings().reuseExternalLinkTab).toBe(false);
     records.set("ovis:reuse-external-link-tab", "\"true\"");
     expect(loadSettings().reuseExternalLinkTab).toBe(false);
-  });
-
-  it("survives repeated stale saves from an already-open old tab (f1)", () => {
-    putOld({ theme: "dark", palette: "charcoal" });
-    const stale = readOld();
-    saveSettings(sanitizeSettings({ darkTheme: "tokyo-night" }));
-    for (const terminalFontSize of [14, 15, 16]) {
-      oldSaveSettings({ ...stale, terminalFontSize });
-      expect(loadSettings().darkTheme).toBe("tokyo-night");
-      expect(loadSettings().terminalFontSize).toBe(terminalFontSize);
-    }
-  });
-
-  it.each(["amber", "charcoal"] as const)("documents that an outdated tab's explicit %s pick cannot reach new code without sync (f2, f3)", (palette) => {
-    saveSettings(sanitizeSettings({ darkTheme: "tokyo-night" }));
-    oldSaveSettings({ ...readOld(), palette });
-    expect(loadSettings().darkTheme).toBe("tokyo-night");
   });
 
   it("loads and saves idempotently with a separate protected mirror (g)", () => {

@@ -1,12 +1,11 @@
 import { expect, spyOn, test } from "bun:test";
-import { randomBytes } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync, symlinkSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, writeFileSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
-import { newRecordId, signAccountRecord, signSafetyRecord } from "../../shared/account-records.ts";
+import { newRecordId, signAccountRecord } from "../../shared/account-records.ts";
 import { ACCOUNT_LISTING_ERRORS, ACCOUNT_OPENS_ALL_FEATURE } from "../../shared/relay-mux.ts";
 import { writePrivateState } from "../private-state.ts";
 import { bounded, relayConnection, relayFixture, TestClock } from "../relay/test-helpers.ts";
-import { localRevokeId, migrateAccountState } from "./legacy-state.ts";
+import { migrateAccountState } from "./legacy-state.ts";
 import { LISTING_CONFIRMED_MS } from "./mailbox.ts";
 import { ask } from "./pairing.test-helpers.ts";
 import { ACCOUNT, createListedPc } from "./listed-pc.test-helpers.ts";
@@ -86,49 +85,38 @@ test("a signed mailbox remove ends a live relay session before the pull is ackno
   } finally { for (const cleanup of close.reverse()) cleanup(); }
 });
 
-test("a legacy strict-mode lock, signed block, hold and account tombstone cannot override the next whole read", async () => {
+test("a legacy v1 hold and account tombstone cannot override the next whole read", async () => {
   const close: (() => void)[] = [];
   try {
-    const { fixture, service, serverId, device, member } = await createListedPc(cleanup => close.push(cleanup));
+    const { fixture, service, serverId, device } = await createListedPc(cleanup => close.push(cleanup));
     fixture.app.stop();
     const file = join(fixture.stateDir, "account-devices.json");
     const before = JSON.parse(readFileSync(file, "utf8"));
     writePrivateState(file, { ...before, v: 1, devices: before.devices.map((row: object) => ({ ...row, state: "hold", hold_until: null })) });
-    const retired = ["account-log.json", "account-order.json", "account-enrolling.json", "account-held.json", "device-journal.json", "account-removed.json"];
     const at = new Date().toISOString();
-    const block = await signSafetyRecord({ v: 1, kind: "block", account: ACCOUNT, target: device.publicKey,
-      target_no: 2, signer: member.publicKey, signer_no: 1, signed_at: at, nonce: newRecordId() }, member.keys.privateKey);
-    // an older release's safety log, holding that block and a lock of this PC
-    const lock = { v: 1, id: randomBytes(16).toString("hex"), kind: "lock", account: ACCOUNT, target: null, signer: "pc", signed_at: at, signature: "" };
-    writePrivateState(join(fixture.stateDir, "account-log.json"), { v: 1, next: 3, base: [], waiting: [], entries: [
-      { n: 1, got: "handed", record: block, asof: { signer_no: 1, target_no: 2, after: 2, joined: 2, signer_removed: false } }, { n: 2, got: "pc", record: lock }] });
-    writePrivateState(join(fixture.stateDir, "account-removed.json"), { v: 1, markers: [], revokes: [], unrevokes: [] });
-    writePrivateState(join(fixture.stateDir, "account-held.json"), { keys: [device.publicKey], full: false });
     writePrivateState(join(fixture.stateDir, "account-tombstones.json"), { v: 1, tombstones: [{
       account: ACCOUNT, key: device.publicKey, record_id: newRecordId(), removed_at: at }] });
-    writePrivateState(join(fixture.stateDir, "device-journal.json"), { v: 1, next_seq: 1, entries: [], seen: {}, open: [], trimmed: 0 });
     const reopened = relayFixture(false, { stateDir: fixture.stateDir, accountService: { url: "https://account.test", fetch: req => service.fetch(req) } });
     close.push(() => reopened.app.stop());
     expect(await reopened.app.context.services.accountMailbox.readSnapshot()).toMatchObject({ committed: true });
     const link = await relayConnection(reopened, { serverId });
     expect(await bounded(link.auth(device))).toMatchObject({ device_id: device.id });
-    for (const name of retired) expect(existsSync(join(fixture.stateDir, name))).toBe(false);
     const cache = JSON.parse(readFileSync(file, "utf8"));
     expect(cache.v).toBe(2);
     expect(cache.devices.find((row: { id: string }) => row.id === device.id)).not.toHaveProperty("state");
   } finally { for (const cleanup of close.reverse()) cleanup(); }
 });
 
-test("a local Revoke hidden by an old account tombstone survives refresh and restart until local re-pairing", async () => {
+test("a local Revoke beside an account tombstone survives refresh and restart until local re-pairing", async () => {
   const close: (() => void)[] = [];
   try {
     const { fixture, service, serverId, device } = await createListedPc(cleanup => close.push(cleanup));
     fixture.app.stop();
     const time = new Date().toISOString();
-    writePrivateState(join(fixture.stateDir, "account-tombstones.json"), { v: 1, tombstones: [{ key: device.publicKey,
-      account: ACCOUNT, record_id: newRecordId(), removed_at: time }] });
-    writePrivateState(join(fixture.stateDir, "account-removed.json"), { v: 1, markers: [], unrevokes: [], revokes: [{
-      id: localRevokeId(device.publicKey, ACCOUNT, time), key: device.publicKey, account: ACCOUNT, at: time }] });
+    writePrivateState(join(fixture.stateDir, "account-tombstones.json"), { v: 1, tombstones: [
+      { key: device.publicKey, account: ACCOUNT, record_id: newRecordId(), removed_at: time },
+      { key: device.publicKey, account: ACCOUNT, record_id: "local", removed_at: time },
+    ] });
     const reopened = relayFixture(false, { stateDir: fixture.stateDir, accountService: { url: "https://account.test", fetch: req => service.fetch(req) } });
     close.push(() => reopened.app.stop());
     const { devices, accountMailbox } = reopened.app.context.services;
@@ -252,13 +240,13 @@ test.if(process.platform !== "win32")("migration skips nonregular retired entrie
   } finally { for (const fn of close.reverse()) fn(); }
 });
 
-test("a malformed legacy Revoke date becomes a valid local Revoke across two starts", async () => {
+test("a malformed local Revoke date becomes a valid local Revoke across two starts", async () => {
   const close: (() => void)[] = [];
   try {
     const { fixture, device } = await createListedPc(fn => close.push(fn));
     fixture.app.stop();
-    writePrivateState(join(fixture.stateDir, "account-removed.json"), { v: 1, markers: [], unrevokes: [], revokes: [{
-      id: localRevokeId(device.publicKey, ACCOUNT, "bad date"), key: device.publicKey, account: ACCOUNT, at: "bad date" }] });
+    writePrivateState(join(fixture.stateDir, "account-tombstones.json"), { v: 1, tombstones: [{
+      key: device.publicKey, account: ACCOUNT, record_id: "local", removed_at: "bad date" }] });
     const before = Date.now();
     for (let boot = 0; boot < 2; boot++) {
       const next = relayFixture(false, { stateDir: fixture.stateDir });

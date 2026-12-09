@@ -58,7 +58,6 @@ import { type HerdrCoreFacts, LOCAL_MACHINE, WINDOW_SECRET_ENV } from "../shared
 import { type AlertTiming, defaultStateDir } from "./push.ts";
 import { mergeSiblingState, recordedLegacyCredential, siblingStateDir } from "./state-merge.ts";
 import { mergeTailnetNodes, TailnetNodes } from "./tailnet-nodes.ts";
-import { moveLegacyStateDir } from "./update-state.ts";
 import { sweepSshDirs } from "./ssh.ts";
 import { noteHookCommand, onChatSubmitted, OpenCodePromptState, readHeldApprovals } from "./prompt.ts";
 import { readToldModes, readToldSessions } from "./conversation.ts";
@@ -951,7 +950,6 @@ export async function serve(): Promise<void> {
       process.exit(1);
     }
   }
-  moveLegacyStateDir();
   // SSH connection folders an earlier server left in /tmp; here, not in createServer, so tests never touch them
   if (!profile) void sweepSshDirs();
   // resolved once, for the same reason as in createServer

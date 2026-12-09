@@ -20,11 +20,9 @@ export function desktopCommandRecord(env: Readonly<Record<string, string | undef
   return env["OVIS_DESKTOP_COMMAND_RECORD"] ?? (config && join(dirname(config), "desktop.json"));
 }
 
-/** the dir under its Ovis name, or under the name before the rename while only that one exists */
+/** the dir under its Ovis name */
 export function ownDir(parent: string): string {
-  const legacy = join(parent, "herdr-web-ui");
-  const next = join(parent, "ovis");
-  return existsSync(next) || !existsSync(legacy) ? next : legacy;
+  return join(parent, "ovis");
 }
 
 /** `KEY=value` lines of one settings file */
@@ -47,16 +45,14 @@ export function pluginConfigDir(env: Record<string, string | undefined>, home: s
   const pathName = process.platform === "win32" ? Object.keys(env).find((name) => name.toUpperCase() === "PATH") : "PATH";
   const herdr = Bun.which("herdr", { PATH: env[pathName ?? "PATH"] ?? "" });
   if (herdr !== null) {
-    for (const id of [PLUGIN_ID, LEGACY_PLUGIN_ID]) {
-      try {
-        const result = Bun.spawnSync([herdr, "plugin", "config-dir", id], {
-          env, windowsHide: true, stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 3000,
-        });
-        const dir = result.exitCode === 0 ? result.stdout.toString().trim() : "";
-        if (dir !== "" && ENV_FILES.some((name) => existsSync(join(dir, name)))) return dir;
-      } catch {
-        break;
-      }
+    try {
+      const result = Bun.spawnSync([herdr, "plugin", "config-dir", PLUGIN_ID], {
+        env, windowsHide: true, stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 3000,
+      });
+      const dir = result.exitCode === 0 ? result.stdout.toString().trim() : "";
+      if (dir !== "" && ENV_FILES.some((name) => existsSync(join(dir, name)))) return dir;
+    } catch {
+      // fall back to the default config dir
     }
   }
   return ownDir(join(home, ".config"));

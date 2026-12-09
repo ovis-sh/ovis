@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { signSafetyRecord } from "../../shared/account-records.ts";
 import { memberRow, pairingPc } from "./pairing.test-helpers.ts";
@@ -19,7 +19,7 @@ test("old block and lift submissions get final named refusals without keeping a 
   const account = "acct_1";
   const member = await memberRow(account);
   const queue = "account-handed-lifts.json";
-  const pc = await pairingPc({ rows: [member.row], prepare: dir => writeFileSync(join(dir, queue), "[]", { mode: 0o600 }) });
+  const pc = await pairingPc({ rows: [member.row] });
   try {
     const blockId = "b".repeat(64);
     const lift = await signSafetyRecord({ v: 1, kind: "lift", target: blockId, signer: member.key.spki, signer_no: 1,
