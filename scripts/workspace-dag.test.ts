@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import ts from "typescript-api";
-import { fail, importClosure, isTestCode, read, relativeImports, repo, SOURCE_EXTENSIONS } from "./source-scan.ts";
+import { fail, importClosure, isTestCode, read, repo, SOURCE_EXTENSIONS } from "./source-scan.ts";
 
 /**
  * The files each package of the workspace move (W0) takes from where they are today, one list the file mover reads too.
@@ -86,8 +86,39 @@ interface Graph {
   leaves: string[];
   /** importer app -> imported app -> globs of the imported app's paths it may import */
   appImports: Record<string, Record<string, string[]>>;
-  /** every import of a non-test file inside a workspace: the file, its line, and the repository path it names */
-  imports: { file: string; line: number; target: string }[];
+  /** every import of a non-test file inside a workspace: the file, its line, and the repository path it names, or no path when its name is computed */
+  imports: WorkspaceImport[];
+}
+interface WorkspaceImport { file: string; line: number; target?: string }
+
+/**
+ * Each import of `file`, as the repository path it names: a relative specifier resolved against the file's folder, an
+ * `@ovis/<name>` specifier resolved to that workspace's folder, and no path for a name computed at run time.
+ */
+function workspaceImports(file: string, code: string, dirOf: ReadonlyMap<string, string>): WorkspaceImport[] {
+  const source = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true);
+  const found: WorkspaceImport[] = [];
+  const at = (node: ts.Node): number => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+  const name = (node: ts.Node, specifier: string): void => {
+    const pkg = /^(@ovis\/[^/]+)(\/.*)?$/.exec(specifier);
+    if (specifier.startsWith(".")) found.push({ file, line: at(node), target: posix.normalize(posix.join(posix.dirname(file), specifier.replace(/\?.*$/, ""))) });
+    else if (pkg && dirOf.has(pkg[1]!)) found.push({ file, line: at(node), target: dirOf.get(pkg[1]!)! + (pkg[2] ?? "") });
+  };
+  const literal = (node: ts.Node | undefined): node is ts.StringLiteral | ts.NoSubstitutionTemplateLiteral => node !== undefined && (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node));
+  const visit = (node: ts.Node): void => {
+    if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && literal(node.moduleSpecifier)) name(node, node.moduleSpecifier.text);
+    else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument) && literal(node.argument.literal)) name(node, node.argument.literal.text);
+    else if (ts.isCallExpression(node)) {
+      const callee = node.expression;
+      const loads = callee.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(callee) && callee.text === "require")
+        || (ts.isPropertyAccessExpression(callee) && /^resolve(?:Sync)?$/.test(callee.name.text) && ts.isMetaProperty(callee.expression));
+      const argument = node.arguments[0];
+      if (loads && argument !== undefined) literal(argument) ? name(node, argument.text) : found.push({ file, line: at(node) });
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return found;
 }
 
 const isApp = (dir: string): boolean => dir.startsWith("apps/");
@@ -117,9 +148,14 @@ function workspaceProblems(graph: Graph): string[] {
   for (const workspace of graph.workspaces) visit(workspace.dir, []);
   // imports: the workspace a path lies in is the longest workspace folder it starts with
   const dirs = [...byDir.keys()].sort((a, b) => b.length - a.length);
-  const workspaceOf = (path: string): string | undefined => dirs.find((dir) => path.startsWith(`${dir}/`));
+  const workspaceOf = (path: string): string | undefined => dirs.find((dir) => path === dir || path.startsWith(`${dir}/`));
   for (const { file, line, target } of graph.imports) {
     const from = workspaceOf(file);
+    if (from !== undefined && target === undefined) {
+      problems.push(`${file}:${line} imports a module whose name is computed: write the path as one literal string, so the workspace graph can check where it leads.`);
+      continue;
+    }
+    if (target === undefined) continue;
     const to = workspaceOf(target);
     if (from === undefined || to === undefined || from === to) continue;
     const importer = byDir.get(from)!;
@@ -127,7 +163,7 @@ function workspaceProblems(graph: Graph): string[] {
       problems.push(`${file}:${line} imports ${target} from ${to}, which ${from}/package.json does not list: add "${byDir.get(to)!.name}": "workspace:*" there if the graph allows it (packages never import apps, leaves import only leaves), else move the code into a package ${from} may import.`);
     } else if (isApp(from) && isApp(to)) {
       const globs = graph.appImports[from]?.[to] ?? [];
-      const inside = target.slice(to.length + 1);
+      const inside = target === to ? "" : target.slice(to.length + 1);
       if (!globs.some((glob) => new Bun.Glob(glob).match(inside))) problems.push(`${file}:${line} imports ${target}, outside what ${from} may import from ${to} (${globs.join(", ")} in ${DAG}). Move the code into a package, or take it through a path the list allows.`);
     }
   }
@@ -145,7 +181,7 @@ function realGraph(): Graph {
   const extensions = SOURCE_EXTENSIONS.map((ext) => ext.slice(1)).join(",");
   const code = root.workspaces.flatMap((dir) => [...new Bun.Glob(`${dir}/**/*.{${extensions}}`).scanSync({ cwd: repo })])
     .filter((file) => !file.split("/").includes("node_modules") && !isTestCode(file)).sort();
-  const imports = code.flatMap((file) => relativeImports(file, read(file)).map(({ line, target }) => ({ file, line, target })));
+  const imports = code.flatMap((file) => workspaceImports(file, read(file), dirOf));
   const dag = JSON.parse(read(DAG)) as Pick<Graph, "leaves" | "appImports">;
   return { workspaces, imports, ...dag };
 }
@@ -204,6 +240,32 @@ describe("the workspace graph", () => {
       expect(workspaceProblems(graph)).toEqual([
         "apps/host depends on the app apps/web: apps import packages, not each other; only the pairs in scripts/ratchets/workspace-dag.json \"appImports\" may. Move the shared code into a package.",
         "apps/cli/main.ts:9 imports apps/web/src/App.tsx, outside what apps/cli may import from apps/web (src/lib/account/** in scripts/ratchets/workspace-dag.json). Move the code into a package, or take it through a path the list allows.",
+      ]);
+    });
+
+    it("reads a directory import, a workspace-name import and a computed name from the source", () => {
+      // specifiers written out of literals, so the repository's own import rule does not read them as this file's imports
+      const web = "../web", account = "@ovis/web/src/lib/account/service.ts", app = "@ovis/web/src/App.tsx", half = "../web/src/";
+      const code = `import "${web}";\nimport "${account}";\nexport { App } from "${app}";\nexport const late = (name: string) => import("${half}" + name);\nimport "@other/pkg";\n`;
+      expect(workspaceImports("apps/cli/main.ts", code, new Map([["@ovis/web", "apps/web"]]))).toEqual([
+        { file: "apps/cli/main.ts", line: 1, target: "apps/web" },
+        { file: "apps/cli/main.ts", line: 2, target: "apps/web/src/lib/account/service.ts" },
+        { file: "apps/cli/main.ts", line: 3, target: "apps/web/src/App.tsx" },
+        { file: "apps/cli/main.ts", line: 4 },
+      ]);
+    });
+
+    it("refuses a directory import, a workspace-name import outside the allowed paths, and a computed name", () => {
+      const graph = clean();
+      graph.imports.push(
+        { file: "apps/host/a.ts", line: 5, target: "apps/web" },
+        { file: "apps/cli/main.ts", line: 6, target: "apps/web/src/App.tsx" },
+        { file: "apps/host/a.ts", line: 7 },
+      );
+      expect(workspaceProblems(graph)).toEqual([
+        "apps/host/a.ts:5 imports apps/web from apps/web, which apps/host/package.json does not list: add \"@ovis/web\": \"workspace:*\" there if the graph allows it (packages never import apps, leaves import only leaves), else move the code into a package apps/host may import.",
+        "apps/cli/main.ts:6 imports apps/web/src/App.tsx, outside what apps/cli may import from apps/web (src/lib/account/** in scripts/ratchets/workspace-dag.json). Move the code into a package, or take it through a path the list allows.",
+        "apps/host/a.ts:7 imports a module whose name is computed: write the path as one literal string, so the workspace graph can check where it leads.",
       ]);
     });
 
