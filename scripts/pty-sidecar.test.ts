@@ -230,7 +230,7 @@ describe.skipIf(!("tree" in crateTree()) || !("tree" in crateTree(undefined, OVI
 describe("pty-sidecar-attach.sh", () => {
   const ATTACH = join(import.meta.dir, "pty-sidecar-attach.sh");
   const LAUNCHERS = ["ovis-launcher-linux-x64", "ovis-launcher-linux-arm64", "ovis-launcher-darwin-universal", "ovis-launcher-windows-x64.exe"];
-  function attach(view: string | null, signed?: "good" | "changed"): { code: number; uploads: string[]; stderr: string } {
+  function attach(view: string | null, signed?: "good" | "changed" | "host-changed"): { code: number; uploads: string[]; stderr: string } {
     const dir = mkdtempSync(join(tmpdir(), "ovis-pty-attach-"));
     try {
       const set = join(dir, "set");
@@ -251,6 +251,7 @@ describe("pty-sidecar-attach.sh", () => {
         for (const f of ["pty-sidecar-attach.sh", "verify-repair.ts", "release-assets.ts", "server-release-files.ts", "server-manifest.ts"]) copyFileSync(join(import.meta.dir, f), join(dir, f));
         const verifier = join(dir, "server-manifest.ts"); writeFileSync(verifier, readFileSync(verifier, "utf8").replace(RELEASE_PUBLIC_KEY, key.publicKey));
         if (signed === "changed") writeFileSync(join(set, "ovis-launcher-linux-arm64"), "different build");
+        if (signed === "host-changed") writeFileSync(join(set, "ovis-pty-sidecar-" + PTY_ASSETS[0]), "different build");
       }
       const bin = join(dir, "bin");
       mkdirSync(bin);
@@ -266,13 +267,13 @@ describe("pty-sidecar-attach.sh", () => {
   }
 
   it("never uploads when the published launcher companion cannot be authenticated", () => {
-    const result = attach("ovis-launcher-server.json\novis-launcher-server.json.sig");
+    const result = attach("ovis-server.json\novis-launcher-server.json\novis-launcher-server.json.sig");
     expect(result.code).not.toBe(0);
     expect(result.uploads).toEqual([]);
   });
 
   it("refuses a rebuilt launcher that differs from the authenticated published bytes", () => {
-    const result = attach("ovis-launcher-server.json", "changed");
+    const result = attach("ovis-server.json\novis-launcher-server.json", "changed");
     expect(result.code).not.toBe(0);
     expect(result.uploads).toEqual([]);
   });
@@ -282,6 +283,19 @@ describe("pty-sidecar-attach.sh", () => {
     expect(result.code).toBe(0);
     expect(result.uploads).toHaveLength(2);
     expect(result.uploads.join(" ")).not.toContain("ovis-launcher");
+  });
+
+  it("checks the hosts against the signed server manifest on a release without launchers, and attaches no launcher", () => {
+    const result = attach("ovis-server.json", "good");
+    expect(result.code, result.stderr).toBe(0);
+    expect(result.uploads).toHaveLength(2);
+    expect(result.uploads.join(" ")).not.toContain("ovis-launcher");
+  });
+
+  it("refuses a rebuilt host that differs from the signed server manifest on a release without launchers", () => {
+    const result = attach("ovis-server.json", "host-changed");
+    expect(result.code).not.toBe(0);
+    expect(result.uploads).toEqual([]);
   });
 
   it("uploads nothing when the release lookup fails, so a complete set is never half replaced", () => {
@@ -298,7 +312,7 @@ describe("pty-sidecar-attach.sh", () => {
   });
 
   it("attaches the launchers, Windows' included, only to a release with their own signed companion", () => {
-    const result = attach("ovis-launcher-server.json", "good");
+    const result = attach("ovis-server.json\novis-launcher-server.json", "good");
     expect(result.code, result.stderr).toBe(0);
     expect(result.uploads).toHaveLength(3);
     expect(result.uploads[0]).toContain("--clobber");
@@ -309,7 +323,7 @@ describe("pty-sidecar-attach.sh", () => {
   });
 
   it("never repairs a launcher whose companion is missing from the release", () => {
-    const result = attach("ovis-launcher-linux-x64", "good");
+    const result = attach("ovis-server.json\novis-launcher-linux-x64", "good");
     expect(result.code).not.toBe(0);
     expect(result.uploads).toEqual([]);
   });

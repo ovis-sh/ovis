@@ -32,19 +32,28 @@ setdir="$scratch/set"
 hosts=(ovis-pty-sidecar-{linux-x64,linux-arm64,darwin-universal})
 launchers=(ovis-launcher-{linux-x64,linux-arm64,darwin-universal} ovis-launcher-windows-x64.exe)
 for file in "${hosts[@]}" ovis-pty-sidecar.json; do cp "$dir/$file" "$setdir/$file"; done
-if grep -qx ovis-launcher-server.json <<<"$assets"; then
-  for file in ovis-server.json ovis-server.json.sig ovis-launcher-server.json ovis-launcher-server.json.sig; do
+if grep -qx ovis-server.json <<<"$assets"; then
+  # the hosts are checked against the release's signed server manifest; the launcher goes only where its own
+  # signed companion is: an older release has none and gets no launcher
+  extras=()
+  if grep -qx ovis-launcher-server.json <<<"$assets"; then extras=("${launchers[@]}")
+  elif grep -q '^ovis-launcher' <<<"$assets"; then echo "Cannot repair an existing launcher without its signed companion" >&2; exit 1
+  fi
+  for file in ovis-server.json ovis-server.json.sig; do
     gh release download "$tag" --pattern "$file" --output "$scratch/docs/$file"
   done
-  for file in "${launchers[@]}" ovis-launcher.json; do cp "$dir/$file" "$setdir/$file"; done
+  if [ "${#extras[@]}" -gt 0 ]; then
+    for file in ovis-launcher-server.json ovis-launcher-server.json.sig; do gh release download "$tag" --pattern "$file" --output "$scratch/docs/$file"; done
+    for file in "${extras[@]}" ovis-launcher.json; do cp "$dir/$file" "$setdir/$file"; done
+  fi
   bun "$(dirname "$0")/verify-repair.ts" "$setdir" "$scratch/docs" "$version"
   # the sums of exactly what is attached
-  (cd "$setdir" && bun -e 'for (const f of process.argv.slice(1)) console.log(new Bun.CryptoHasher("sha256").update(await Bun.file(f).bytes()).digest("hex") + "  " + f)' "${hosts[@]}" "${launchers[@]}" >SHA256SUMS)
-  gh release upload "$tag" "${hosts[@]/#/$setdir/}" "${launchers[@]/#/$setdir/}" "$setdir/SHA256SUMS" --clobber
-  gh release upload "$tag" "$setdir/ovis-launcher.json" --clobber
+  (cd "$setdir" && bun -e 'for (const f of process.argv.slice(1)) console.log(new Bun.CryptoHasher("sha256").update(await Bun.file(f).bytes()).digest("hex") + "  " + f)' "${hosts[@]}" "${extras[@]}" >SHA256SUMS)
+  gh release upload "$tag" "${hosts[@]/#/$setdir/}" "${extras[@]/#/$setdir/}" "$setdir/SHA256SUMS" --clobber
+  [ "${#extras[@]}" -eq 0 ] || gh release upload "$tag" "$setdir/ovis-launcher.json" --clobber
 else
   if grep -q '^ovis-launcher' <<<"$assets"; then echo "Cannot repair an existing launcher without its signed companion" >&2; exit 1; fi
-  # Legacy host-only releases have no signed launcher identity. Never attach a launcher to them.
+  # Legacy host-only releases have no signed server manifest to check the hosts against, and no launcher identity.
   (cd "$setdir" && bun -e 'for (const f of process.argv.slice(1)) console.log(new Bun.CryptoHasher("sha256").update(await Bun.file(f).bytes()).digest("hex") + "  " + f)' "${hosts[@]}" >SHA256SUMS)
   gh release upload "$tag" "${hosts[@]/#/$setdir/}" "$setdir/SHA256SUMS" --clobber
 fi
