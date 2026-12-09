@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, posix, relative } from "node:path";
 import ts from "typescript-api";
@@ -8,7 +8,7 @@ import { demoLaunchCounts, demoLaunches, directContextCounts, directContexts } f
 import { fixedSleepCounts, fixedSleeps, markedWaitCounts, markedWaits, turnWaitCounts, turnWaitFiles, turnWaits } from "./fixed-sleeps.ts";
 import { INSTEAD, pendingTable, say, scanImports, serverCode, unplaced, wrongWay } from "./layer-scan.ts";
 import { pcRowOffenders, pcSurfaces } from "./pc-row-convention.ts";
-import { FOLDERS, HOME, fail, files, folderOf, folders, importClosure, isTestCode, lineOf, named, read, repo, resolveSource, roleOf, stripComments, under } from "./source-scan.ts";
+import { FOLDERS, HOME, fail, files, folderOf, folders, importClosure, isTestCode, lineOf, named, read, relativeImports, repo, resolveSource, roleOf, stripComments, under } from "./source-scan.ts";
 
 // The top-level folders, by role, each named by its home (ratchets/roots.json gives a role one folder or a list, its
 // home first). Every path in this file is written from them (the last describe holds it to that), so a move of a
@@ -224,9 +224,28 @@ function ratchetBase(env: Record<string, string | undefined> = process.env, cwd:
   return null;
 }
 
-const renamesSince = (base: string): Map<string, string> =>
-  new Map(gitIn(repo, "diff", "--name-status", "-M", "--diff-filter=R", base).stdout.split("\n")
-    .map((line) => line.split("\t")).filter((parts) => parts.length === 3).map(([, from, to]) => [to!, from!]));
+/** Whether the code file at `from` in the checkout at `cwd` loads `to`: a stub left at a moved file's old path. */
+const loads = (cwd: string, from: string, to: string): boolean =>
+  /\.[cm]?[jt]sx?$/.test(from) && existsSync(join(cwd, from))
+  && relativeImports(from, readFileSync(join(cwd, from), "utf8")).some(({ target }) => resolveSource(target, new Set([to])) === to);
+
+/**
+ * Each file moved since `base`, by its path now, to its path at `base`. A move is a rename, or one that leaves at the old
+ * path a stub loading the new file, for what still runs the old path (an installed release): git sees that as a changed
+ * file and a copy of it.
+ */
+function renamesSince(base: string, cwd: string = repo): Map<string, string> {
+  const changes = (...args: string[]): string[][] => gitIn(cwd, "diff", "--name-status", ...args).stdout.split("\n").filter(Boolean).map((line) => line.split("\t"));
+  const now = changes("-M", base);
+  const moves = new Map(now.filter(([status]) => status!.startsWith("R")).map(([, from, to]) => [to!, from!]));
+  const paths = (status: string): string[] => now.filter(([kind]) => kind === status).map(([, path]) => path!);
+  const [added, changed] = [paths("A"), paths("M")];
+  // a copy from a changed file to an added one: naming only those keeps the search small, so it runs with no rename limit
+  if (added.length > 0 && changed.length > 0) {
+    for (const [, from, to] of changes("-C", "-l0", "--diff-filter=C", base, "--", ...added, ...changed)) if (loads(cwd, from!, to!)) moves.set(to!, from!);
+  }
+  return moves;
+}
 
 const atBase = (base: string, file: string): string | null => {
   const shown = gitIn(repo, "show", `${base}:${file}`);
@@ -234,6 +253,38 @@ const atBase = (base: string, file: string): string | null => {
 };
 
 describe("the ratchets' base", () => {
+  it("follows a file renamed, or moved with a stub left at its old path that loads it, and nothing copied", () => {
+    const root = mkdtempSync(join(tmpdir(), "ovis-ratchet-moves-"));
+    try {
+      const git = (...args: string[]) => gitIn(root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args);
+      const write = (file: string, text: string) => {
+        mkdirSync(join(root, posix.dirname(file)), { recursive: true });
+        writeFileSync(join(root, file), text);
+      };
+      const body = (name: string) => Array.from({ length: 12 }, (_, at) => `export const ${name}${at} = ${at};`).join("\n") + "\nawait Bun.sleep(2000);\n";
+      git("init", "-q", "-b", "work");
+      for (const name of ["entry", "moved", "kept"]) write(`old/${name}.ts`, body(name));
+      git("add", "-A");
+      git("commit", "-q", "-m", "base");
+      const base = git("rev-parse", "HEAD").stdout.trim();
+      for (const name of ["entry", "moved"]) {
+        mkdirSync(join(root, "new"), { recursive: true });
+        git("mv", `old/${name}.ts`, `new/${name}.ts`);
+      }
+      write("old/entry.ts", 'import "../new/entry.ts";\n');
+      // a copy whose old path does not load it is no move: the file it came from goes on as it was
+      write("new/kept.ts", body("kept"));
+      write("old/kept.ts", `${body("kept")}export const more = 1;\n`);
+      git("add", "-A");
+      git("commit", "-q", "-m", "move");
+      expect(gitIn(root, "diff", "--name-status", "-M", base).stdout.split("\n").filter(Boolean).sort())
+        .toEqual(["A\tnew/entry.ts", "A\tnew/kept.ts", "M\told/entry.ts", "M\told/kept.ts", "R100\told/moved.ts\tnew/moved.ts"]);
+      expect(renamesSince(base, root)).toEqual(new Map([["new/moved.ts", "old/moved.ts"], ["new/entry.ts", "old/entry.ts"]]));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("is the commit CI names, fails when that commit is not in the checkout, and is else where the branch left origin/main", () => {
     const root = mkdtempSync(join(tmpdir(), "ovis-ratchet-base-"));
     try {
