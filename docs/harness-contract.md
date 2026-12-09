@@ -302,7 +302,7 @@ What `agent_harnesses` reports today, and from what:
 | `approvals` | `keys` always; `hook` when the approval hub has an adapter for the harness (Claude Code, pi, OmO, omp), whether or not the launched version gets the hook; `acp` with ACP drive. Codex's app-server answers are not announced yet | `approvals.handles` (read, `server/approvals/hub.ts`) |
 | `transcript` | `acp` with ACP drive, `file` with a terminal wire that has a reader, else `none` | the file |
 | `turn_end`, `turn_end_from` | `strong` with ACP drive; else `weak` from the terminal wire's sources (`sdk` where the version runs on its server, `hook` only where the hub has the hook), `none` without any. `turn_end` is the end a path always gives, never the best it sometimes gives: a Codex or Claude terminal result is mostly `strong`, but a task typed before Codex's server knows the thread, or a server that is down, ends `weak` | the file and the approval hub |
-| `tool_delivery`, `browser_tool` | `mcp` and `shell` for a browser-tool harness (Claude Code, Codex, Copilot) or with ACP drive; `browser_tool` for the first three. OmO and pi report none, though their launch extension adds the server (`server/agent-tools/launch.ts`) | `BROWSER_TOOL_AGENTS` (read, `shared/browser-tools.ts`) |
+| `tool_delivery` | `mcp` and `shell` for a harness that takes MCP args (Claude Code, Codex, Copilot) or with ACP drive. OmO and pi report none, though their launch extension adds the server (`server/agent-tools/launch.ts`) | `MCP_ARGS_AGENTS` (read, `server/agent-tools/launch.ts`) |
 | `resume` | `true` when the terminal wire Ovis can open here has `resume_args` (Claude Code, Codex, OmO, omp) | the file |
 | `model_switch`, `images`, `slash_commands`, `subagents`, `memory_tool` | the safe value (`none`, `false`) | not gathered per harness yet (H4) |
 
@@ -400,8 +400,7 @@ paths the other two do not. The plan offered agy or OpenCode for the third.
 | Transcript (`transcript`) | `file`: `claude-transcript` (read, `server/claude-transcript.ts`, `server/claude-store.ts`) | `file`: `codex-transcript` (read, `server/codex.ts`) | `file`: `opencode-transcript` (read, `server/opencode.ts`); `acp` also possible after M13 (plan 10.1: `opencode acp`, v1, loadSession, list) |
 | Approvals (`approvals`) | `keys` for every dialog (`server/dialogs/`); `hook` for Bash requests through the PermissionRequest hook, via the approval hub that any agent's adapter can join (read, `server/approvals/claude.ts`, `server/approvals/hub.ts`) | `keys` (read, `server/dialogs/`) | `keys`; a pending OpenCode v2 form is answered natively (read, `docs/agent-commands.md`, `server/opencode-native.ts`) |
 | Turn end (`turn_end`, `turn_end_from`) | `strong` over ACP. In a terminal the flag says `weak`, the end that path always gives; a turn there ends `strong` when the `Stop` hook and hc agree, else `weak` ([the terminal wire](#capability-flags)) | `strong` over ACP. In a terminal the flag says `weak`; on its own app server a task Codex took ends `strong` at its `turn/completed` (`sdk`), one typed before the server named a thread ends from hc (`weak`) | `strong` for a v2 pane: its own service's turn-completion events (read, `server/opencode-native.ts`); `weak` otherwise |
-| Tools at launch (`tool_delivery`) | `mcp` (`--mcp-config <file>`) and `shell` | `mcp` (`-c mcp_servers.…`) and `shell` | `shell` only: its `mcp` commands write its own settings, which Ovis does not touch (read, `shared/browser-tools.ts`) |
-| Browser tool (`browser_tool`) | yes | yes | no (same reason) |
+| Tools at launch (`tool_delivery`) | `mcp` (`--mcp-config <file>`) and `shell` | `mcp` (`-c mcp_servers.…`) and `shell` | `shell` only: its `mcp` commands write its own settings, which Ovis does not touch (`server/agent-tools/launch.ts`) |
 | Drive (`drive`) | `acp` only through the `claude-agent-acp` adapter, which the user installs (plan 10.1); else `terminal` | `acp` only through the `codex-acp` adapter, which the user installs (plan 10.1); else `terminal` | `acp` direct, `opencode acp`, which answered `initialize` with protocol 1 on this PC (plan 10.1); `terminal` too |
 | Resume (`resume`) | yes, `POST /api/sessions/resume`, bound to the pane's store (read, `server/session-history-routes.ts`); `true` for a terminal child | `true` for a terminal child: it resumes through its CLI (`resume_args`), not its app server ([FAP in Ovis](fap.md#where-ovis-differs), Resume) | `false`: its description has no `resume_args` |
 | Model switch, images, slash commands, subagents | Not filled in. H4 gathers them per harness; until then they report the safe value (`none` / `false`). | same | same |
@@ -444,8 +443,8 @@ face (orchestrators wrap the command or the MCP tool themselves).
 
 ### How the tool reaches an agent
 
-- MCP: at launch, for harnesses that take a server on the command line (Claude, Codex, Copilot), the
-  way the browser tool is added (read, `withBrowserTool` in `server/agent-launch.ts`); for OmO and pi,
+- MCP: at launch, for harnesses that take a server on the command line (Claude, Codex, Copilot), via
+  `mcpLaunchArgs` in `server/agent-tools/launch.ts`; for OmO and pi,
   an extension written for the launch and added with `-e`, which registers the server for that run
   (`pi.registerMcpServer`, `server/agent-tools/launch.ts`). Ovis never writes an agent's own settings.
 - Shell: `ovis agent` for any agent with a shell. Its run token must be in the terminal's environment.
