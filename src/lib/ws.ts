@@ -4,6 +4,7 @@ import { ACCOUNT_OPENS_ALL_CAPABILITY, type NoticeAnswer, type NoticeSeen } from
 import { OUTPUT_STALLED_CLOSE_CODE } from "../../shared/terminal-flow.ts";
 import { promptSet } from "../../shared/secret-prompt.ts";
 import { opensZstdStream, TERMINAL_ZSTD, zstdStream } from "../../shared/terminal-zstd.ts";
+import { MACHINE_ACTIONS } from "../../shared/machines.ts";
 import { ConnectionTrace } from "./connectionTrace.ts";
 import { snapshotTimeoutMs } from "./snapshot.ts";
 import { abandonNativeReads, getTransport, type Transport, type WebSocketLike } from "./transport.ts";
@@ -975,7 +976,7 @@ export class HerdrSocket {
   get machineEventsNotify(): boolean { return this.machineEventsNotifyOffered; }
 
   setMachineEvents(enabled: boolean, notify = false): void {
-    if (this.machineEventsOffered) this.send({ type: "machine-events", enabled, compact_agents: true, ...(notify ? { notify: true } : {}) });
+    if (this.machineEventsOffered) this.send({ type: "machine-events", enabled, compact_agents: true, actions: MACHINE_ACTIONS, ...(notify ? { notify: true } : {}) });
   }
 
   on(handler: Handler): () => void {
