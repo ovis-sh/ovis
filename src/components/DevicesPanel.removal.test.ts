@@ -25,7 +25,8 @@ beforeEach(() => {
   page = openPage();
   htmlElement = Object.getOwnPropertyDescriptor(globalThis, "HTMLElement");
   Object.defineProperty(globalThis, "HTMLElement", { configurable: true, value: page.window.HTMLElement });
-  // this browser is signed in to no account: the account's own removal is not on offer, only this PC's
+  // this browser is signed in to no account: the account's own removal is not on offer, only this PC's. On the prototype,
+  // so it answers every AccountService's read of the stored sign-in (on these paths only the shared client reads it)
   signedInHere = spyOn(AccountService.prototype, "session").mockResolvedValue(undefined);
   spies.push(signedInHere);
 });
