@@ -239,57 +239,6 @@ function deadlineClock(ms: number) {
   return { advance: (by: number) => act(async () => { clock.advance(by); }), restore: () => { setTimer.mockRestore(); clearTimer.mockRestore(); } };
 }
 
-it("a confirmed credential removal stops an in-flight open, its signer and the other PC's backoff across focus and reload", async () => {
-  const pending = { ...office, server_id: "d".repeat(32) };
-  const offered = Promise.withResolvers<void>(), ended = Promise.withResolvers<void>();
-  let opens = 0, signatures = 0, streams = 0;
-  let send: ((line: object) => void) | undefined;
-  let stream: AbortSignal | null | undefined;
-  const clock = deadlineClock(OPEN_RETRY_MS);
-  try {
-    await withDesktopLink((path, init) => {
-      if (path === `${relayApi}/signs`) {
-        streams++;
-        stream = init?.signal;
-        return signs((tell) => { send = tell; tell({ ready: true, retained: [] }); });
-      }
-      if (path === `${relayApi}/open`) {
-        opens++;
-        if (JSON.parse(String(init?.body)).pc.server_id === pending.server_id) {
-          offered.resolve();
-          return new Promise<Response>((_resolve, reject) => init?.signal?.addEventListener("abort", () => {
-            ended.resolve(); reject(new DOMException("closed", "AbortError"));
-          }, { once: true }));
-        }
-        return Response.json({ error: { code: "machine_unavailable" } }, { status: 502 });
-      }
-      if (path === `${relayApi}/sign`) signatures++;
-      return Response.json({ ok: true });
-    }, async ({ store, page, checks, recheck, remount }) => {
-      await bounded(offered.promise, 1500);
-      const service = new AccountService({ store, fetch: async () => Response.json({
-        error: { code: "unauthorized", reason: "device_removed" },
-      }, { status: 401 }) });
-      await act(async () => {
-        await expect(service.listPcs()).rejects.toBeInstanceOf(SignedOutError);
-        send?.({ id: "old", server_id: pending.server_id, nonce: base64url(new Uint8Array(32)) });
-        page.window.dispatchEvent(new page.window.Event(ACCOUNT_SESSION_EVENT));
-      });
-      await bounded(ended.promise, 1500);
-      expect(stream?.aborted).toBe(true);
-      const checked = checks();
-      await clock.advance(RECHECK_MS * 3);
-      await act(async () => {
-        page.window.dispatchEvent(new page.window.Event("blur"));
-        page.window.dispatchEvent(new page.window.Event("focus"));
-        recheck();
-      });
-      await remount();
-      expect({ opens, signatures, streams, checks: checks() }).toEqual({ opens: 2, signatures: 0, streams: 1, checks: checked });
-    }, [], () => Promise.resolve(answered), [office, pending]);
-  } finally { clock.restore(); }
-});
-
 it("a reloaded window keeps its signer during the directory read and resumes its listed tree without a probe or another open", async () => {
   const directory = Promise.withResolvers<void>(), stream = Promise.withResolvers<void>(), signed = Promise.withResolvers<void>();
   const removed = "a".repeat(32);

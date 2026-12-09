@@ -85,8 +85,6 @@ export function useWindowPcTunnels({ enabled, publicKey, store, reread }: Window
   const away = listed.flatMap((machine) => isWindowPc(machine.id) && herdrAwayOnServer(machine) ? [machine.id] : []).sort().join(" ");
 
   const findings = useRef({ targets, status, roster, listed, directoryReady });
-  const currentKey = useRef(publicKey);
-  currentKey.current = publicKey;
   const offerAnswered = useRef<(() => void) | null>(null);
   const rosterSeen = useRef<(() => void) | null>(null);
   useEffect(() => {
@@ -412,10 +410,7 @@ export function useWindowPcTunnels({ enabled, publicKey, store, reread }: Window
         if (pressed.current === press) pressed.current = null;
         if (!lifetime.signal.aborted) setOutcomes(new Map());
         // a retry the stream's end cut short is checked when the list is read again (a sign-in, the window shown again)
-        for (const [serverId, timer] of openRetries) {
-          clearTimeout(timer);
-          if (currentKey.current === publicKey) checks.due.add(serverId);
-        }
+        for (const [serverId, timer] of openRetries) { clearTimeout(timer); checks.due.add(serverId); }
         if (!lifetime.signal.aborted) offerAnswered.current = null;
       }
       if (!lifetime.signal.aborted) retry = setTimeout(() => { void connect(); }, backoffDelay(retries++));

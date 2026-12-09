@@ -248,7 +248,6 @@ export function useDesktopKeyPcs(on: boolean | "links", shown: boolean, load: ()
         latest.current.clear();
         checkedAt.current.clear();
         answeredChecks.current.clear();
-        dueRetries.current.clear();
         setStatus(new Map());
       } else {
         const listedIds = new Set(nextTargets.map((pc) => pc.server_id));
