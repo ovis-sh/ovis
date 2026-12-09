@@ -2425,13 +2425,21 @@ describe("#16 sweep, folded into My PCs: a signed-in front page with nothing on 
     expect(html).toContain('data-action="ask-again"');
   });
 
-  it("shows the same removal and Back action before and after account sign-out is known", () => {
-    const screen = props({ kind: "failed", failure: "revoked", accountSignIn: true, name: "Mac", detail: null, server_id: id });
-    const signedOut = render({ ...screen, signedIn: false, onAskAgain: none });
-    const stillShowingSignedIn = render({ ...screen, signedIn: true, onAskAgain: none });
+  it("a device the PC removed sees one screen with its way back to the PC's approval, before and after a sign-out is known", () => {
+    // by the account's key: Ask again asks the PC to approve a join, whether this page still thinks it is signed in or not
+    const byAccount = props({ kind: "failed", failure: "revoked", accountSignIn: true, name: "Mac", detail: null, server_id: id });
+    const signedOut = render({ ...byAccount, signedIn: false, onAskAgain: none });
+    expect(render({ ...byAccount, signedIn: true, onAskAgain: none })).toBe(signedOut);
+    expect(plain(signedOut)).toBe("removed");
     expect(signedOut).toContain("This device was removed from Mac");
-    expect(signedOut).toMatch(/<button[^>]*>Back<\/button>/);
-    expect(signedOut).not.toContain("scan a new QR code");
-    expect(stillShowingSignedIn).toBe(signedOut);
+    expect(signedOut).toContain("Ask again, then press [Approve] on Mac.");
+    expect(signedOut).toContain('data-action="ask-again"');
+    // a pairing on a signed-out device: the same screen, whose way back is a new QR code on the PC
+    const paired = render({ ...props({ kind: "failed", failure: "revoked", name: "Mac", detail: null, server_id: id }), signedIn: false, onAskAgain: none });
+    expect(plain(paired)).toBe("removed");
+    expect(paired).toContain("This device was removed from Mac");
+    expect(paired).toContain("To pair again, scan a new QR code on the PC.");
+    expect(paired).toContain('data-action="approval-wait-qr"');
+    expect(paired).not.toContain('data-action="ask-again"');
   });
 });

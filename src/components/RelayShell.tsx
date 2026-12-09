@@ -402,12 +402,15 @@ export function RelayShell(props: RelayShellProps) {
     );
   }
 
-  // A revoked account-key open goes to the same failure card before and after sign-out is known.
-  // Only a revoked pairing can offer to rejoin using the still-signed-in account as a separate way in.
-  if (scoped && state.kind === "failed" && state.failure === "revoked" && state.accountSignIn !== true && props.signedIn === true && props.onAskAgain) {
+  // #16: one screen for a PC that removed this device, whether it ended the session or refused the next sign-in, and
+  // whether or not this page has heard of a sign-out yet. Its way back is the PC's approval: Ask again (a join the PC
+  // approves) for a device that came by its account or is signed in, the PC screen's QR code for any
+  if (scoped && state.kind === "failed" && state.failure === "revoked") {
+    const byAccount = state.accountSignIn === true;
     return (
       <main className="relay-shell-screen" data-relay-state={stateName}>
-        <PcApprovalWait reason="removed" name={pc} onQr={qrOrCode(onCodeStart)} onAskAgain={props.onAskAgain} />
+        <PcApprovalWait reason="removed" name={pc} flow={byAccount ? "account-key" : undefined} onQr={qrOrCode(onCodeStart)}
+          onAskAgain={byAccount || props.signedIn === true ? props.onAskAgain : undefined} />
         <OpenState open={scan} />
       </main>
     );
