@@ -80,6 +80,7 @@
     "apps/cli/main.ts",
     "server/user-home.ts",
     "shared",
+    "packages",
     "apps/telemetry",
     "apps/push-relay",
     "apps/relay",
