@@ -50,6 +50,23 @@ it("polls only visible On PCs on their sessions and dims their last answer witho
   } finally { jest.useRealTimers(); setTransport(before); await page.close(); }
 });
 
+it("displays and caches only the known fields of a newer v1 answer", async () => {
+  const page = openPage(), before = getTransport(), known = answer();
+  const newer = { ...known, revision: 2, links: known.links.map(l => ({ ...l, failed_tries: 2 })),
+    browsers: known.browsers.map(b => ({ ...b, agent: "new detail" })), devices: known.devices.map(d => ({ ...d, via: "new detail" })) };
+  setTransport({ ...before, fetch: async () => Response.json(newer) });
+  let view: ReturnType<typeof usePcLinks> | undefined;
+  function Probe() {
+    view = usePcLinks(true, [{ server_id: pc, machineId: "local", word: "on" }], self);
+    return null;
+  }
+  try {
+    await page.render(createElement(Probe));
+    expect(view?.byPc.get(pc)?.links).toEqual(known.links.map(l => ({ ...l, connected: true })));
+    expect(JSON.parse(page.window.localStorage.getItem(key) ?? "null")).toEqual(known);
+  } finally { setTransport(before); await page.close(); }
+});
+
 it("drops a week-old answer and forgets a 404 without reading the roster", async () => {
   const page = openPage(), before = getTransport(), paths: string[] = [];
   let view: ReturnType<typeof usePcLinks> | undefined;

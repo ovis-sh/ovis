@@ -64,8 +64,9 @@ export function usePcLinks(shown: boolean, targets: readonly Target[], selfDevic
           const response = await getTransport().fetch(machinePath(machineId, "pc-links"), { signal });
           if (response.ok) {
             const body: unknown = await response.json();
-            if (pcLinksAnswer(body)) answer = body;
+            answer = pcLinksAnswer(body);
           }
+          // An old PC has no route; the window proxy can also return 404 when its row disappeared.
           if (!signal.aborted && (answer || response.status === 404)) keepPcLinks(id, answer);
         } catch { /* a failed read has only display history, never live presence */ }
         finally { signal.removeEventListener("abort", expired); }

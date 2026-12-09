@@ -7,6 +7,48 @@ import { ask, pairingPc, setUpFor, signedInWith } from "./pairing.test-helpers.t
 const closes: (() => void)[] = [];
 afterEach(() => { for (const close of closes.splice(0)) close(); });
 
+test("a profile without a usable target cannot put its endpoint in a cached map label", async () => {
+  const { fixture } = await createListedPc(close => closes.push(close));
+  const manager = fixture.app.context.services.core.machines;
+  if (!manager) throw new Error("Fixture has no machine manager");
+  const names = ["Build (ops@private.example)", "Desk private.example:2202", "Work private.example"];
+  manager.syncHerdrProfiles(names.map((label, i) => ({ id: `profile-${i}`, label, target: null, enabled: true })));
+  const response = await fetch(`http://127.0.0.1:${fixture.app.port}/api/pc-links`);
+  expect(response.status).toBe(200);
+  const body = await response.json();
+  expect(body.links.map((l: { name: string }) => l.name)).toEqual(names.map(() => "SSH PC"));
+  expect(JSON.stringify(body)).not.toContain("private.example");
+});
+
+test("an address PC named after its host gets a neutral name in the map", async () => {
+  const { fixture } = await createListedPc(close => closes.push(close));
+  const manager = fixture.app.context.services.core.machines;
+  const local = manager?.list().find(row => row.id === "local");
+  if (!manager || !local) throw new Error("Fixture has no local PC");
+  const rows = spyOn(manager, "list").mockReturnValue([{ ...local, id: "desk", name: "Work (PRIVATE.example)",
+    kind: "address", address: "https://private.example" }]);
+  try {
+    const response = await fetch(`http://127.0.0.1:${fixture.app.port}/api/pc-links`);
+    expect(response.status).toBe(200);
+    expect((await response.json()).links).toMatchObject([{ id: "desk", name: "Address PC" }]);
+  } finally { rows.mockRestore(); }
+});
+
+test("a watching device reads the map but not other devices' live connections", async () => {
+  const { fixture, serverId, member, device } = await createListedPc(close => closes.push(close));
+  const watcher = await relayDevice(fixture, "watch");
+  const link = await relayConnection(fixture, { serverId });
+  expect(await link.auth(watcher)).toMatchObject({ role: "watch" });
+  const connection = { route: "relay" as const, rtt_ms: 12, since: new Date().toISOString() };
+  const live = spyOn(fixture.app.context.services.relay, "connections").mockReturnValue(new Map([[member.id, connection], [device.id, connection]]));
+  try {
+    const result = await ask(link, "/api/pc-links");
+    expect(result.status).toBe(200);
+    expect(result.body.devices).toEqual([]);
+    expect(result.body.browsers).toEqual(expect.arrayContaining([expect.objectContaining({ id: member.id, connected: false })]));
+  } finally { live.mockRestore(); }
+});
+
 test("paired and listed devices read only this PC's display facts, never connection material", async () => {
   const { fixture, device, member, serverId } = await createListedPc(close => closes.push(close));
   const { core, relay } = fixture.app.context.services;

@@ -1,4 +1,5 @@
 import type { SetupErrorCode, SetupStepCode } from "../../shared/machines.ts";
+import { LINE_BREAK_RE } from "../../shared/ssh-failure.ts";
 import { ApiError } from "./api.ts";
 import { t, type Translate } from "./i18n.ts";
 
@@ -176,8 +177,6 @@ export function setupStepText(job: { step: string; step_code?: SetupStepCode | n
 }
 
 export { sshFailure, type SshFailure } from "../../shared/ssh-failure.ts";
-
-const LINE_BREAK_RE = /\r\n|[\r\n\u0085\u2028\u2029]/;
 
 export function userFailure(cause: unknown): UserFailure {
   const kind = kindOf(cause);

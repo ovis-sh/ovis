@@ -4,7 +4,7 @@ export interface SshFailure {
   port: string | null;
 }
 
-const LINE_BREAK_RE = /\r\n|[\r\n\u0085\u2028\u2029]/;
+export const LINE_BREAK_RE = /\r\n|[\r\n\u0085\u2028\u2029]/;
 
 const SSH_CONNECT_LINE = /^ssh(?:\.exe)?:\s*connect to host (\S+) port (\d+):\s*(.+)$/i;
 const SSH_CONNECT_REASONS: ReadonlyArray<[RegExp, Extract<SshFailure["reason"], "refused" | "timeout" | "unreachable">]> = [

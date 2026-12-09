@@ -31,7 +31,8 @@ function link(machine: Machine): PcLink[] {
   // Both kinds default their *display name* to their endpoint. A label containing it isn't safe either.
   const host = kind === "ssh" ? target?.destination.split("@").at(-1) : machine.address && URL.parse(machine.address)?.hostname;
   const privateParts = [host, target?.identity_file, target?.port?.toString(), failure?.host];
-  const privateName = privateParts.some(part => part && name.toLowerCase().includes(part.toLowerCase()));
+  // A profile with an unrepresentable target has only its label. Even a bare SSH alias there could be its host.
+  const privateName = !host || /\S@\S|\S:\d|:\/\/\S/.test(name) || privateParts.some(part => part && name.toLowerCase().includes(part.toLowerCase()));
   return [{ id, name: privateName ? kind === "ssh" ? "SSH PC" : "Address PC" : name, kind, state,
     ...(server_id === undefined ? {} : { server_id }), ...(failing_ms === undefined ? {} : { failing_ms }),
     ...(failure ? { error_kind: failure.reason } : {}) }];
