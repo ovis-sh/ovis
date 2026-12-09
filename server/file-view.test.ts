@@ -1582,8 +1582,8 @@ describe("Claude scratch fallback served from what it opened in its folder (#225
         expect(Buffer.from(await next.arrayBuffer()).equals(bytes)).toBe(true);
       } finally {
         await server.stop(true);
-        // Bun's collector also keeps what a stale stack slot points to: the array, and with it every
-        // body, could outlive this function; emptied, the bodies depend on no reference but their own
+        // Bun's collector also keeps what a stale stack slot points to, which can be this array: emptied,
+        // a reference left to it holds none of the answers, and only a collection decides when they close
         held.length = 0;
       }
     })();
@@ -1615,6 +1615,8 @@ describe("Claude scratch fallback served from what it opened in its folder (#225
         }
         expect(forced.filter(Boolean)).toEqual([]);
         for (const answer of held) await answer.body?.cancel();
+        // a cancel closes nothing (only the collection does): as above, a reference left to the array holds none
+        held.length = 0;
       })();
     } finally { Bun.gc = collect; }
     await bodiesCollected();
