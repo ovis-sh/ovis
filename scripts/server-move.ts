@@ -111,12 +111,15 @@ const pendingTo = (file: string): string => {
   return folder === undefined ? file : `server/${posix.join(folder, posix.basename(file))}`;
 };
 const moves = new Map<string, string>();
+const placements = new Map<string, string>();
+const repoDestination = (file: string): string => map?.destination(file, placements.get(file)) ?? file;
 const rowsDone: string[] = [];
 for (const path of Object.keys(PENDING)) {
   const from = `server/${path}`;
   const placed = pendingTo(from);
-  const to = map ? map.files.has(from) ? map.destination(from) : map.destination(placed) : placed;
-  if (map ? map.destination(from) === from : !inSelection(to)) continue;
+  placements.set(from, placed);
+  const to = map ? repoDestination(from) : placed;
+  if (map ? to === from : !inSelection(to)) continue;
   rowsDone.push(path);
   if (!trackedSet.has(from)) {
     // a file already at its target is a row an earlier run left behind
@@ -159,15 +162,16 @@ for (const test of tracked.filter((file) => file.startsWith("server/") && isTest
   const placed = testHome(test);
   if (placed === null || placed.home === posix.dirname(test)) continue;
   const next = posix.join(placed.home, posix.basename(test));
-  const to = map ? map.files.has(test) ? map.destination(test) : map.destination(next) : next;
-  if (map ? map.destination(test) === test : !inSelection(to)) continue;
+  placements.set(test, next);
+  const to = map ? repoDestination(test) : next;
+  if (map ? to === test : !inSelection(to)) continue;
   if (occupied(to)) refused.push(`${test} -> ${to}: a file is already there.`);
   else { moves.set(test, to); why.set(test, placed.why); }
 }
 const taken = new Map<string, string>();
 if (map) for (const file of tracked) {
   if (moves.has(file)) continue;
-  const to = map.destination(file);
+  const to = repoDestination(file);
   if (to !== file) moves.set(file, to);
 }
 for (const [from, to] of moves) {
@@ -183,7 +187,7 @@ for (const to of taken.keys()) {
 }
 
 // ---- rewriting
-const at = (file: string): string => moves.get(file) ?? map?.destination(file) ?? file;
+const at = (file: string): string => moves.get(file) ?? repoDestination(file);
 const moving = (file: string): boolean => moves.has(file);
 const entries = new Set(TOP_LEVEL.map((name) => at(`server/${name}`)));
 // repository paths of moved files: `server/a.ts` (also behind ./, ../, ${root}/), and a folder file's `herdr-core/a.ts`
@@ -258,9 +262,15 @@ const ASIDE = /\u{E000}(\d+)\u{E001}/gu;
 const guarded = KEEP.map(([keep]) => token !== null && keep.search(token) >= 0);
 for (const file of tracked) {
   if (!moves.size && !rowsDone.length) break;
-  if (HISTORY.test(file) || file === MAP || file === "scripts/conventions.test.ts" || file.split("/").includes("node_modules")) continue;
+  if (HISTORY.test(file) || file === MAP || file.split("/").includes("node_modules")) continue;
   const text = textOf(file);
   if (text === null) continue;
+  if (file === "scripts/conventions.test.ts") {
+    const viteConfig = moves.get("vite.config.ts");
+    if (viteConfig) for (const match of text.matchAll(/(["'`])vite\.config\.ts\1/g))
+      byHand.push(`${at(file)}:${lineOf(text, match.index)}: update the protected reference to ${viteConfig} by hand`);
+    continue;
+  }
   let next = file === PLAN ? withoutRows(text) : text;
   const aside = KEEP.some(([keep]) => text.includes(keep));
   if (aside) KEEP.forEach(([keep, why], index) => {
@@ -279,7 +289,7 @@ for (const file of tracked) {
   }
   if (map) {
     if (/(?:^|\/)tsconfig(?:\.[\w-]+)?\.json$/.test(file)) {
-      next = moveTsconfig(file, next, at, tracked);
+      next = moveTsconfig(file, next, view);
       if (next !== text) mentions++;
     } else if (file === "scripts/ratchets/roots.json") {
       next = next.replace(/(:\s*)"([^"]+)"/g, (original, prefix, path) => {

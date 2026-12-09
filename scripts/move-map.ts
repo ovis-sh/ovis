@@ -45,19 +45,21 @@ export function moveMap(root: string, selected: readonly string[], tracked: read
     }
   }
   for (const file of tracked) {
-    const match = /^(.*?)(\.(?:[\w-]+\.)?test\.tsx?)$/.exec(file);
-    const source = match && files.get(`${match[1]}.ts`);
-    if (source && !files.has(file)) files.set(file, posix.join(posix.dirname(source), posix.basename(file)));
+    if (files.has(file)) continue;
+    const match = /^(.*?)\.(?:[\w-]+\.)?test\.(tsx?)$/.exec(file);
+    if (!match) continue;
+    const source = files.get(`${match[1]}.${match[2]}`) ?? files.get(`${match[1]}.${match[2] === "tsx" ? "ts" : "tsx"}`);
+    if (source) files.set(file, posix.join(posix.dirname(source), posix.basename(file)));
   }
   const group = (to: string) => to.split("/")[1];
   const groups = new Set([...prefixes.values(), ...files.values()].map(group));
   for (const name of selected) if (name !== "all" && !groups.has(name)) throw new Error(`Unknown move selection: ${name}`);
   const active = (to: string) => selected.includes("all") || selected.includes(group(to) ?? "");
   const ordered = [...prefixes].sort(([a], [b]) => b.length - a.length);
-  function destination(path: string): string {
-    const match = ordered.find(([from]) => inside(path, from));
-    const to = files.get(path) ?? (match && match[1] + path.slice(match[0].length));
+  function destination(path: string, placed = path): string {
+    const match = ordered.find(([from]) => inside(placed, from));
+    const to = files.get(path) ?? files.get(placed) ?? (match && match[1] + placed.slice(match[0].length));
     return to && active(to) ? to : path;
   }
-  return { destination, files };
+  return { destination };
 }

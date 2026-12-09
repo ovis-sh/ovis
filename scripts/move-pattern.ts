@@ -21,7 +21,12 @@ export function movePatterns(tracked: readonly string[], at: (path: string) => s
     }
     const primary = dir ? `${at(dir)}/${tail}` : pattern;
     candidates.add(primary);
-    if (!before.length) return [primary];
+    if (!before.length) {
+      const glob = new Bun.Glob(primary);
+      const value = after.some((file) => glob.match(file)) ? null : [primary];
+      cache.set(pattern, value);
+      return value;
+    }
     for (const path of before) {
       const dest = at(path);
       // A converging root (e.g. host now also holds integrations) can make primary too broad.

@@ -11,7 +11,7 @@ export function moveMentions({ at, moves, trackedSet, dirs, split, byHand, refus
   const rootWords = [...sourceRoots].map(escape).join("|");
   const singleFiles = [...moves.keys()].filter((file) => !file.includes("/")).map(escape).join("|");
   const pathText = new RegExp(`(?<![\\w@./-])((?:\\.\\.?/)*)((${rootWords || "(?!)"})(?:/[\\w.-]+)*/?|(?:${singleFiles || "(?!)"}))(?![\\w-])`, "g");
-  const globText = /(?:\bfiles\((["'`])([\w{][\w./*,?{}-]*\*[\w./*,?{}-]*)\1\))|(?<=(?:["'`]))([\w{][\w./*,?{}-]*\*[\w./*,?{}-]*)(?=["'`])/g;
+  const globText = /(?:(?<![\w$])files\s*\(\s*(["'`])([\w{][\w./*,?{}-]*\*[\w./*,?{}-]*)\1\s*\))|(?<=(?:["'`]))([\w{][\w./*,?{}-]*\*[\w./*,?{}-]*)(?=["'`])/g;
   return function mentionsOf(file: string, text: string) {
     let mentions = 0;
     const saved: string[] = [];
@@ -20,11 +20,15 @@ export function moveMentions({ at, moves, trackedSet, dirs, split, byHand, refus
       const glob: string = call ?? literal;
       if (!glob.split(/[,/{}]/).some((part) => sourceRoots.has(part))) return original;
       const patterns = project(glob);
+      if (patterns?.length === 1 && patterns[0] === glob) return save(original);
+      if (call && /\.(?:[ \t\r\n]|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*$/.test(text.slice(0, offset))) {
+        byHand.push(`${at(file)}:${lineOf(text, offset)}: ${glob} is passed to a qualified files() call; check its glob dialect by hand`);
+        return save(original);
+      }
       if (!patterns) {
         refused.push(`${file}:${lineOf(text, offset)}: the glob ${glob} has no equivalent over the moved files.`);
         return save(original);
       }
-      if (patterns.length === 1 && patterns[0] === glob) return save(original);
       mentions++;
       if (call) return save(patterns.length === 1 ? `files(${quote}${patterns[0]}${quote})` : `[...new Set([${patterns.map((p) => JSON.stringify(p)).join(", ")}].flatMap((pattern) => files(pattern)))].sort()`);
       if (patterns.length === 1) return save(patterns[0]!);

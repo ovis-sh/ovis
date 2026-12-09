@@ -118,6 +118,114 @@ describe("server-move", () => {
     expect(move(root, "--only", "host").code).toBe(1);
     expect(tree(root)).toBe(before);
   });
+
+  it("moves a TSX test with its explicitly mapped source unless the test has its own row", () => {
+    const root = repoOf({
+      "src/Panel.tsx": "",
+      "src/Panel.test.tsx": "",
+      "src/Panel.browser.test.tsx": "",
+      "scripts/ratchets/package-files.json": '{"packages/ui":["src/Panel.tsx"],"packages/browser":["src/Panel.browser.test.tsx"]}',
+    });
+    expect(move(root, "--only", "ui").code).toBe(0);
+    expect(git(root, "ls-files", "packages/ui", "src").trim().split("\n")).toEqual([
+      "packages/ui/Panel.test.tsx", "packages/ui/Panel.tsx", "src/Panel.browser.test.tsx",
+    ]);
+    expect(move(root, "--only", "browser").code).toBe(0);
+    expect(read(root, "packages/browser/Panel.browser.test.tsx")).toBe("");
+  });
+
+  it("leaves a qualified files call for manual review when its glob needs to split", () => {
+    const source = 'export const source = scanner.files("{src,scripts}/**/*.ts");\n';
+    const root = repoOf({ "src/x.ts": "", "scripts/scan.ts": source });
+    const { code, out } = move(root, "--only", "web");
+    expect(code).toBe(2);
+    expect(out).toContain("scripts/scan.ts:1:");
+    expect(read(root, "scripts/scan.ts")).toBe(source);
+  });
+
+  it("refuses an empty glob whose new directory already holds a match", () => {
+    const root = repoOf({
+      "src/sub/banner.txt": "",
+      "apps/web/src/sub/foreign.ts": "",
+      "scripts/scan.ts": 'export const pattern = "src/sub/*.ts";\n',
+    });
+    const before = tree(root);
+    const { code, out } = move(root, "--only", "web");
+    expect(code).toBe(1);
+    expect(out).toContain("scripts/scan.ts:1: the glob src/sub/*.ts");
+    expect(tree(root)).toBe(before);
+  });
+
+  it("reports root scripts that rely on the implicit Vite config or HTML entry", () => {
+    const manifest = '{"scripts":{"dev":"bun --bun vite","build:shell":"bun --bun vite build --mode shell","preview":"vite preview","note":"echo vite"}}';
+    const root = repoOf({ "vite.config.ts": "", "index.html": "", "package.json": manifest });
+    const { code, out } = move(root, "--only", "web");
+    expect(code).toBe(2);
+    expect(out.match(/package\.json scripts\.[\w:-]+(?=: )/g)).toEqual([
+      "package.json scripts.dev", "package.json scripts.build:shell", "package.json scripts.preview",
+    ]);
+    expect(out).toContain("implicit Vite config or HTML entry");
+    expect(read(root, "package.json")).toBe(manifest);
+  });
+
+  it("refuses a join to a bundled entry even when the relative path stays the same", () => {
+    const root = repoOf({
+      "server/layers.ts": LAYERS, "server/widget.ts": "", "server/gadget.ts": "", "server/worker.ts": "",
+      "server/index.ts": 'import { join } from "node:path";\nexport const worker = join(import.meta.dir, "worker.ts");\n',
+    });
+    const before = tree(root);
+    const { code, out } = move(root, "--only", "host");
+    expect(code).toBe(1);
+    expect(out).toContain("server/index.ts:2 names the thread entry apps/host/worker.ts");
+    expect(tree(root)).toBe(before);
+  });
+
+  it("reports an included file lost when an excluded and an included directory converge", () => {
+    const root = repoOf({
+      "tsconfig.json": '{"include":["server","integrations"],"exclude":["server/integrations"]}',
+      "server/integrations/excluded.ts": "",
+      "integrations/included.ts": "",
+    });
+    const { code, out } = move(root, "--only", "host");
+    expect(code).toBe(2);
+    expect(out).toContain("tsconfig.json: apps/host/integrations/included.ts");
+    expect(out).not.toContain("tsconfig.json: apps/host/integrations/excluded.ts");
+  });
+
+  it("moves a pending file and its test only in their final workspace's wave", () => {
+    const root = repoOf({
+      "scripts/ratchets/moves.json": '{"prefixes":{"server":"apps/host","server/platform":"apps/platform"},"files":{"server/gadget.ts":"packages/tools/gadget.ts"}}',
+      "server/layers.ts": LAYERS,
+      "server/widget.ts": "",
+      "server/widget.test.ts": "",
+      "server/gadget.ts": "",
+    });
+    const host = move(root, "--only", "host", "--plan");
+    expect(host.code).toBe(0);
+    expect(host.out).not.toMatch(/^server\/(?:widget|gadget)/m);
+    expect(move(root, "--only", "host").code).toBe(0);
+    expect(read(root, "apps/host/layers.ts")).toBe(LAYERS);
+    expect(move(root, "--only", "platform").code).toBe(0);
+    expect(git(root, "ls-files", "apps/platform").trim().split("\n")).toEqual(["apps/platform/widget.test.ts", "apps/platform/widget.ts"]);
+    expect(read(root, "apps/host/layers.ts")).not.toContain('"widget.ts": "platform"');
+    expect(read(root, "apps/host/layers.ts")).toContain('"gadget.ts": "panes"');
+    expect(move(root, "--only", "tools").code).toBe(0);
+    expect(read(root, "packages/tools/gadget.ts")).toBe("");
+    expect(read(root, "apps/host/layers.ts")).not.toContain('"gadget.ts": "panes"');
+  });
+
+  it("reports each protected conventions reference to the moved Vite config without editing it", () => {
+    const file = "scripts/conventions.test.ts";
+    const source = 'const sources = ["vite.config.ts"];\n\nconst buildScripts = ["vite.config.ts"];\n';
+    const root = repoOf({ "vite.config.ts": "", [file]: source });
+    const { code, out } = move(root, "--only", "web");
+    expect(code).toBe(2);
+    expect(out).toContain(`${file}:1:`);
+    expect(out).toContain(`${file}:3:`);
+    expect(read(root, file)).toBe(source);
+    expect(read(root, "apps/web/vite.config.ts")).toBe("");
+  });
+
   it("moves a folder's files with their tests, rewrites what names them, and deletes their rows", () => {
     const root = repoOf(FILES);
     const first = move(root, "platform");

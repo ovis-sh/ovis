@@ -212,13 +212,15 @@ export function sourceEdits({ moves, trackedSet, dirs, split, entries, formTo, a
             const next = rebase(file, written, false, last.whole);
             if (next === OWN_FOLDER) { if (moving(file)) flag(node, `path "${written}…" from import.meta.dir names a neighbour by a computed name`); }
             else if (next === null) { if (moving(file)) flag(node, `path "${written}" from import.meta.dir names nothing tracked`); }
-            else if (next.text !== written) {
-              entryFromHere(node, next.target, true);
-              if (run.length === 1) edits.push({ start: first.start, end: first.end, text: next.text });
-              else if (last.whole) edits.push({ start: run[0]!.getStart(source), end: run.at(-1)!.getEnd(), text: JSON.stringify(next.text) });
-              else if (!next.text.endsWith(last.text)) flag(node, `path "${written}" could not be rewritten in place`);
-              // literals, then a template: the literals become one, the template keeps its own head
-              else edits.push({ start: run[0]!.getStart(source), end: run.at(-2)!.getEnd(), text: JSON.stringify(next.text.slice(0, next.text.length - last.text.length).replace(/\/$/, "")) });
+            else {
+              entryFromHere(node, next.target, next.text !== written);
+              if (next.text !== written) {
+                if (run.length === 1) edits.push({ start: first.start, end: first.end, text: next.text });
+                else if (last.whole) edits.push({ start: run[0]!.getStart(source), end: run.at(-1)!.getEnd(), text: JSON.stringify(next.text) });
+                else if (!next.text.endsWith(last.text)) flag(node, `path "${written}" could not be rewritten in place`);
+                // literals, then a template: the literals become one, the template keeps its own head
+                else edits.push({ start: run[0]!.getStart(source), end: run.at(-2)!.getEnd(), text: JSON.stringify(next.text.slice(0, next.text.length - last.text.length).replace(/\/$/, "")) });
+              }
             }
           }
         }
