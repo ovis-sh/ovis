@@ -697,6 +697,9 @@ describe("Claude Code 2.1.340's question panel", () => {
     expect(typed("one-typed", "only the newest", "submit")).toBe(false);
     expect(typed("tabs-typed", "docs", "editor")).toBe(true);
     expect(typed("tabs-typed", "docs", "submit")).toBe(false);
+    // an answer that reads as 2.1.340's placeholder is checked as typed too
+    expect(typed("one-custom", "Type something else", "submit")).toBe(true);
+    expect(typed("one-custom", "something else", "submit")).toBe(false);
   });
 
   test("offers no steps without the colors, and still the card", () => {

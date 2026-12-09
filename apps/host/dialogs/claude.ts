@@ -311,7 +311,8 @@ function parseClaudeQuestion(screen: string): ParsedPrompt | null {
   const editor = rows[customIndex];
   return {
     ...parsed,
-    ...(editor && drafted && (!multiSelect || editor.checked) ? {
+    // 2.1.340's row reads "Type something else" both empty and typed into with those words: checked either way
+    ...(editor && (drafted || ask !== null) && (!multiSelect || editor.checked) ? {
       customEditorMatches: ({ prompt, text }, cursor) => {
         if ((multiSelect && cursor === "submit" ? !onSubmit : !editor.selected)
           || parsed.id !== prompt.id || parsed.claudeTabs?.index !== prompt.claudeTabs?.index
