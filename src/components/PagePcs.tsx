@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { isWindowPc, type Machine } from "../../shared/machines.ts";
 import { usePageAccountCheck, type ListedAccountPc, type AccountPcsSource } from "../lib/account/useAccountPcs.ts";
+import { useLiveAnswers } from "../lib/account/liveAnswers.ts";
 import { useDesktopKeyPcs, type DesktopKeyPcs } from "../lib/account/desktopPcs.ts";
 import { currentOtherPcs, otherPcServer, useAccountOtherPcs, useAccountPcsSettled, useOtherPcFailures, type AccountOtherPc, type OtherPcs } from "../lib/relay/otherPcs.ts";
 import { accountRowFacts, pcRow, type PcRow, type PcRowFacts } from "../lib/relay/pcRow.ts";
@@ -143,18 +144,20 @@ export function PagePcs({ machines = NO_ROWS, onAdded = () => {}, desktop: suppl
     const target = checking.get(pc.server_id);
     return accountCheck?.joined === true && "server_public_key" in pc && target?.server_public_key === pc.server_public_key && target.relay === pc.relay;
   };
-  const accountAnswers = new Map(accountCheck?.pcs.directory.flatMap(pc => {
-    const state = checkedNow(pc) ? accountCheck.pcs.stateOf(pc.server_id) : undefined;
-    return state === undefined ? [] : [[pc.server_id, state] as const];
-  }));
+  // what the account check says of each PC it checked with the key and relay listed now; undefined while it is asking
+  const checked = new Map(accountCheck?.pcs.directory.flatMap(pc => checkedNow(pc) ? [[pc.server_id, accountCheck.pcs.stateOf(pc.server_id)] as const] : []));
+  // the first-check gap: a PC that took its place but never checked in, and that the account does not call off
+  const accountAnswers = useLiveAnswers(new Map(accountCheck?.pcs.directory.flatMap(pc => {
+    const state = checked.get(pc.server_id);
+    return state !== undefined && "last_seen_at" in pc && pc.last_seen_at === null && !pc.offline ? [[pc.server_id, state] as const] : [];
+  })));
   const page = { ...facts, accountAnswers };
   const directory = accountCheck?.pcs.directory.filter(pc => ownId !== null && !self.has(pc.server_id)).map(pc => {
-    const checked = checkedNow(pc);
     const canAdd = !listed.has(pc.server_id);
     const session = live.get(pc.server_id);
     return { pc, row: pagePcRow(page, pc.server_id, {
       ...(session && { session }),
-      ...(checked ? { accountCheck: { state: accountCheck.pcs.stateOf(pc.server_id), adding: canAdd && accountCheck.pcs.pairing?.server_id === pc.server_id }, canAdd }
+      ...(checked.has(pc.server_id) ? { accountCheck: { state: checked.get(pc.server_id), adding: canAdd && accountCheck.pcs.pairing?.server_id === pc.server_id }, canAdd }
         : "last_seen_at" in pc ? { pc } : {}),
     }) };
   }) ?? [];

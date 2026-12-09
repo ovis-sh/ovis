@@ -4,7 +4,7 @@ import { act, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Machine } from "../../shared/machines.ts";
 import type { AppActions } from "../lib/actions.ts";
-import type { MyPc } from "../lib/account/myPcs.ts";
+import { OFFLINE_AFTER_MS, type MyPc } from "../lib/account/myPcs.ts";
 import type { AccountPcState } from "../lib/api.ts";
 import { sweepLocks } from "../lib/relay/pcSweepLocks.fixture.ts";
 import { openPage, type Page } from "../lib/page.fixture.ts";
@@ -465,32 +465,59 @@ it("counts the checked matched PC once with both host routes and selects its liv
   expect(page.one("[data-orbit-node]").getAttribute("aria-pressed")).toBe("true");
 });
 
-it("a newly joined PC whose first account check answered reads On in its tree, My PCs and the map alike", async () => {
+it("a newly joined PC whose first account check answered reads On in its tree, its link row, the PC switch, My PCs and the map, until that answer lapses", async () => {
   await RelayOrbitStage.preload();
   const devices = createDeviceListStore();
   devices.set([]);
-  // a folded tree of the PC this page has no check of its own for: only the account check speaks of it
+  const fresh = "b".repeat(32);
+  // Desk: a folded tree this page has no check of its own for. Fresh: the desktop window's link row, no check yet either.
   const folded: Machine = { ...machine, id: `shell-pc-${id}`, state: "disconnected", relay: { server_id: id, relay: desk.join!.relay } };
   const roster: Machine[] = [{ ...machine, id: "local", kind: "local", name: "Here", server_id: "c".repeat(32) }, folded];
-  const source = { account: async () => "acct", list: async () => ({ account: "acct", pcs: [{ ...desk, last_seen_at: null, ...desk.join }] }), admit: async () => {} };
+  const newPcs: MyPc[] = [{ ...desk, last_seen_at: null, accountOpen: true }, { ...desk, server_id: fresh, name: "Fresh", last_seen_at: null, accountOpen: true }];
+  const source = { account: async () => "acct", list: async () => ({ account: "acct", pcs: newPcs.map((pc) => ({ ...pc, ...pc.join })) }), admit: async () => {} };
+  // the PC switch opens as its sheet at a phone's width
+  page.window.happyDOM.setViewport({ width: 390, height: 844 });
+  const window = { fallbackFor: () => false, pcs: windowLinkPcs(accountOpenablePcs([newPcs[1]!])), failures: new Map(), status: new Map(), accountOff: new Set<string>(), signInAgain: null, account: "acct", remove: noop, restore: noop, recheck: noop };
   const saved = globalThis.fetch;
-  globalThis.fetch = Object.assign(async (input: RequestInfo | URL) => {
+  globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
-    if (path.endsWith("/relay/account/check")) return Response.json({ pcs: [{ server_id: id, state: "ready" }] });
+    if (path.endsWith("/relay/account/check")) {
+      const asked = (JSON.parse(String(init?.body)) as { pcs: { server_id: string }[] }).pcs;
+      return Response.json({ pcs: asked.map((pc) => ({ server_id: pc.server_id, state: "ready" })) });
+    }
     if (path.endsWith("/api/relay")) return Response.json({ phase: "online", blocked: null });
     if (path.endsWith("/api/account/status")) return Response.json({ account: "acct" });
     return new Response(null, { status: 404 });
   }, { preconnect: saved.preconnect });
+  const words = async () => {
+    await act(async () => page.one<HTMLButtonElement>(".pc-switch").click());
+    const hint = (item: string) => document.querySelector(`[data-item="${item}"] .row-sheet-hint`)?.textContent;
+    const seen = {
+      map: page.one(`[data-orbit-node="account:${id}"]`).getAttribute("aria-label"),
+      myPcs: page.one(`[data-machine="${folded.id}"] .settings-description`).textContent,
+      tree: page.one(".machine-group .machine-state").textContent,
+      link: page.one(`a[href="/s/${fresh}/"]`).closest("li")!.querySelector(".shell-pc-off > span")?.textContent?.split(" · ")[0],
+      switch: [hint(`pc:${folded.id}`), hint(`link:${fresh}`)],
+    };
+    await act(async () => page.one<HTMLButtonElement>(".pc-switch").click());
+    return seen;
+  };
+  jest.useFakeTimers();
   try {
-    await view(<PagePcs shown machines={roster} accountSource={source}>
+    await view(<PagePcs shown machines={roster} accountSource={source} desktop={window}>
+      <HeaderPcSwitch name="Here" className="test" machines={roster} selectedMachineId="local" onPick={noop} />
       {tree([folded])}<MyPcRow machine={folded} outside={false} items={[]} />
       <RelayOrbitMap machines={roster} devices={devices} relayStatus={null} watching={false} guest={false} selectedTarget={null} onSelectTarget={noop} />
     </PagePcs>);
-  } finally { globalThis.fetch = saved; }
-  expect(page.one(`[data-orbit-node="account:${id}"]`).getAttribute("aria-label")).toBe("Desk, On");
-  expect([page.one("[data-machine] .settings-description").textContent, page.one(".machine-group .machine-state").textContent]).toEqual(["On", "On"]);
-  // the answer settled it: nothing spins and nothing asks for another check
-  expect(page.container.querySelector(".machine-group .machine-recheck")).toBeNull();
+    // the PC switch words only a PC that is not On (HeaderPcSwitch): no hint is its On
+    expect(await words()).toEqual({ map: "Desk, On", myPcs: "On", tree: "On", link: "On", switch: [undefined, undefined] });
+    // the answer settled it: nothing spins and nothing asks for another check
+    expect(page.container.querySelector(".machine-group .machine-recheck")).toBeNull();
+    // an answer is live evidence for as long as this page's own would be: past that, each row says what it said before it
+    await act(async () => { jest.advanceTimersByTime(OFFLINE_AFTER_MS); });
+    const lapsed = await words();
+    expect({ myPcs: lapsed.myPcs, tree: lapsed.tree, link: lapsed.link, switch: lapsed.switch }).toEqual({ myPcs: "Unknown", tree: "Unknown", link: "Checking…", switch: ["Unknown", "Checking…"] });
+  } finally { await page.render(null); jest.useRealTimers(); globalThis.fetch = saved; }
 });
 
 /** Every other PC the sidebar lists, by name: its word (a tree's state word, a link row's first word), and the same on the map. */
