@@ -25,6 +25,11 @@ export interface PcRowFacts {
   readonly failure?: RelayFailure | undefined;
   readonly openReason?: PcOpenReason | undefined;
   readonly accountCheck?: { readonly state: AccountPcState | undefined; readonly adding: boolean };
+  /**
+   * What the page's account check found of this PC (PagePcs `accountAnswers`): a row with no finding of its own on this
+   * page says it, as the PC's account row does, so a first check that answered replaces Checking… on every list.
+   */
+  readonly accountAnswer?: AccountPcState | undefined;
   readonly canRecheck?: boolean;
   /** This page can act on a failed session: check its own PC or reopen another hosted tree. */
   readonly retrySession?: boolean;
@@ -163,12 +168,13 @@ export function pcRow(facts: GateFacts | DisplayOnly): PcRow | (PcRow & { readon
   const firstCheck = status.checking && status.reach.kind === "unknown" && status.reach.reason === "unchecked";
   // A saved pairing's explicit refusal or a check that found no PC supersedes a kept open failure; an account hint does not.
   const failure = refusalShown(facts) || facts.openReason !== undefined || (status.reach.kind === "off" && status.reach.reason === "pc") ? undefined : facts.failure;
+  const accountCheck = facts.accountCheck ?? (found === undefined && facts.accountAnswer !== undefined ? { state: facts.accountAnswer, adding: false } : undefined);
   // a removed PC's Add is the way back to it: offered when the PC is ready, as for any other
-  const known = rowWord({ ...facts, removed: false }, status.reach, firstCheck, failure);
+  const known = rowWord({ ...facts, accountCheck, removed: false }, status.reach, firstCheck, failure);
   const word = facts.removed ? "removed" : known;
   // a newly joined PC says Checking… before its first finding on every list, but no check of it may be under way (the
   // sweep's budget, a relay that refused it, no shared locks): then nothing spins and the person can start one
-  const idle = word === "checking" && !status.checking && facts.accountCheck === undefined;
+  const idle = word === "checking" && !status.checking && accountCheck === undefined;
   const row: PcRow = {
     failure,
     actions: {

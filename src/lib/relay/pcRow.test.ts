@@ -24,6 +24,17 @@ it("draws no running check and offers Check again for a newly joined PC while no
   expect([asking.word, asking.dot, asking.actions.recheck]).toEqual(["checking", "checking", false]);
 });
 
+it("says what the account check found of a newly joined PC only while this page has no finding of its own", () => {
+  const pc = { listed: true, joined: true, last_seen_at: null } as const;
+  const ready = pcRow({ pc, accountAnswer: "ready", canRecheck: true });
+  expect([ready.word, ready.dot, ready.actions.recheck]).toEqual(["on", "ready", false]);
+  expect(pcRow({ pc, accountAnswer: "offline" }).word).toBe("off");
+  // a check of its own just started still knows nothing: the answer stands
+  expect(pcRow({ pc, accountAnswer: "ready", probe: { kind: "checking" } }).word).toBe("on");
+  // this page's own finding is the row's word
+  expect(pcRow({ pc, accountAnswer: "ready", probe: { kind: "offline", reason: "pc" } }).word).toBe("off");
+});
+
 it("keeps the live finding while rechecking a newly listed PC", () => {
   const pc = {
     server_id: "desk", name: "Desk", paired: false, offline: true, outdated: false,

@@ -465,6 +465,34 @@ it("counts the checked matched PC once with both host routes and selects its liv
   expect(page.one("[data-orbit-node]").getAttribute("aria-pressed")).toBe("true");
 });
 
+it("a newly joined PC whose first account check answered reads On in its tree, My PCs and the map alike", async () => {
+  await RelayOrbitStage.preload();
+  const devices = createDeviceListStore();
+  devices.set([]);
+  // a folded tree of the PC this page has no check of its own for: only the account check speaks of it
+  const folded: Machine = { ...machine, id: `shell-pc-${id}`, state: "disconnected", relay: { server_id: id, relay: desk.join!.relay } };
+  const roster: Machine[] = [{ ...machine, id: "local", kind: "local", name: "Here", server_id: "c".repeat(32) }, folded];
+  const source = { account: async () => "acct", list: async () => ({ account: "acct", pcs: [{ ...desk, last_seen_at: null, ...desk.join }] }), admit: async () => {} };
+  const saved = globalThis.fetch;
+  globalThis.fetch = Object.assign(async (input: RequestInfo | URL) => {
+    const path = String(input);
+    if (path.endsWith("/relay/account/check")) return Response.json({ pcs: [{ server_id: id, state: "ready" }] });
+    if (path.endsWith("/api/relay")) return Response.json({ phase: "online", blocked: null });
+    if (path.endsWith("/api/account/status")) return Response.json({ account: "acct" });
+    return new Response(null, { status: 404 });
+  }, { preconnect: saved.preconnect });
+  try {
+    await view(<PagePcs shown machines={roster} accountSource={source}>
+      {tree([folded])}<MyPcRow machine={folded} outside={false} items={[]} />
+      <RelayOrbitMap machines={roster} devices={devices} relayStatus={null} watching={false} guest={false} selectedTarget={null} onSelectTarget={noop} />
+    </PagePcs>);
+  } finally { globalThis.fetch = saved; }
+  expect(page.one(`[data-orbit-node="account:${id}"]`).getAttribute("aria-label")).toBe("Desk, On");
+  expect([page.one("[data-machine] .settings-description").textContent, page.one(".machine-group .machine-state").textContent]).toEqual(["On", "On"]);
+  // the answer settled it: nothing spins and nothing asks for another check
+  expect(page.container.querySelector(".machine-group .machine-recheck")).toBeNull();
+});
+
 /** Every other PC the sidebar lists, by name: its word (a tree's state word, a link row's first word), and the same on the map. */
 function sidebarAndMapPcs() {
   const firstWord = (text: string | null | undefined) => text?.split(" · ")[0] ?? null;
