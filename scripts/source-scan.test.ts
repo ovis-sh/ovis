@@ -58,14 +58,14 @@ describe("roles", () => {
     };
     const table = rolesOf({ shared: ["shared", "packages/protocol", "packages/crypto"] });
     try {
-      place("packages/protocol/protocol.ts", "packages/crypto/vendor/paseo-e2ee/e2ee.ts");
-      expect([within("shared", "protocol.ts", table, root), within("shared", "vendor/paseo-e2ee", table, root)]).toEqual(["packages/protocol/protocol.ts", "shared/vendor/paseo-e2ee"]);
+      place("shared/protocol.ts", "shared/vendor/paseo-e2ee/e2ee.ts");
+      expect([within("shared", "protocol.ts", table, root), within("shared", "vendor/paseo-e2ee", table, root)]).toEqual(["shared/protocol.ts", "shared/vendor/paseo-e2ee"]);
       rmSync(join(root, "shared"), { recursive: true });
       place("packages/protocol/protocol.ts", "packages/crypto/vendor/paseo-e2ee/e2ee.ts");
       expect([within("shared", "protocol.ts", table, root), within("shared", "vendor/paseo-e2ee", table, root)]).toEqual(["packages/protocol/protocol.ts", "packages/crypto/vendor/paseo-e2ee"]);
       expect(() => within("shared", "gone.ts", table, root)).toThrow("gone.ts is in no folder of the role shared");
-      place("packages/protocol/protocol.ts");
-      expect(() => within("shared", "protocol.ts", table, root)).toThrow("more than one folder (packages/protocol/protocol.ts, packages/protocol/protocol.ts)");
+      place("shared/protocol.ts");
+      expect(() => within("shared", "protocol.ts", table, root)).toThrow("more than one folder (shared/protocol.ts, packages/protocol/protocol.ts)");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
