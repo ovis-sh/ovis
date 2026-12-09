@@ -1107,10 +1107,10 @@ export class DeviceStore {
   /** Whether the code `pinned` (pinnedCode) was started at this PC itself, by its own window or command, and is still the code pending. */
   issuedAtPc(pinned: object): boolean { return this.pending === pinned && this.pending.atPc === true; }
 
-  /** Whether a device of the account this PC left is told to add it again (relay/session.ts): while the add at the PC is owed. */
+  /** Whether a device of the account this PC left is told to add it again (apps/relay/session.ts): while the add at the PC is owed. */
   readdRequired(): boolean { return this.addAtPcRequired(); }
 
-  /** Whether `proof` is by a key this PC knew as the account's when it left: the one peer told why it left (relay/session.ts). */
+  /** Whether `proof` is by a key this PC knew as the account's when it left: the one peer told why it left (apps/relay/session.ts). */
   async provedFormerAccountKey(deviceId: string, proof: { nonce: Uint8Array; signature: string; serverId: string }): Promise<boolean> {
     if (proof.nonce.byteLength !== 32 || !/^[A-Za-z0-9_-]{86}$/.test(proof.signature)) return false;
     const key = this.formerAccountKey(proof.serverId, deviceId);

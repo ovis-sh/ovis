@@ -32,7 +32,7 @@ export const nativePermissionReader: DialogReader = {
   list: "none",
 };
 
-/** What the request asks for, as OpenCode's TUI presents it (tui/src/util/permission.ts at 2.2.2): the command, the patch, the URL, the tool's input. */
+/** What the request asks for, as OpenCode's TUI presents it (apps/tui/src/util/permission.ts at 2.2.2): the command, the patch, the URL, the tool's input. */
 function permissionWords({ action, resources, metadata, input }: OpenCodePermissionRequest): { question: CardWords; body: string | null } | null {
   const listed = resources.filter((resource) => resource !== "*");
   // the command the call runs, never `resources`: those are pieces of it (`a && b >> f` comes as `a` and `b`)

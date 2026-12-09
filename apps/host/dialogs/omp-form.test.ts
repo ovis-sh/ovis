@@ -10,7 +10,7 @@ import type { InteractivePrompt } from "../../../shared/protocol.ts";
 // call carries an HTML form: radio, checkbox and dropdown groups, a number input, a textarea and a lone checkbox at 100
 // columns; a narrower form with a wrapped question, an open dropdown and a required input at 60; the symbol presets
 // at 80. The file name says the field under the cursor.
-const form = (name: string): string => readFileSync(new URL(`../fixtures/omp-form-19.1.0-${name}.txt`, import.meta.url), "utf8");
+const form = (name: string): string => readFileSync(new URL(`../fixtures/omp-form-19.1.0-${rl), "utf8");
 const card = (name: string) => {
   const prompt = parseInteractivePrompt("omp", form(name));
   expect(prompt, name).not.toBeNull();
@@ -260,7 +260,7 @@ describe("omp 19 Ask form", () => {
 
   // omp 19.4.5's Ask form for legacy `{ questions }` calls, recorded in an isolated omp home with a fake model provider
   // at 80 columns and (for narrow mid-word wraps) 46 columns.
-  const legacyForm = (name: string): string => readFileSync(new URL(`../fixtures/omp-form-19.4.5-legacy-${name}.txt`, import.meta.url), "utf8");
+  const legacyForm = (name: string): string => readFileSync(new URL(`../fixtures/omp-form-19.4.5-legacy-${tf8");
   // Synthetic box for malformed or tampered fail-closed screens omp itself would not draw for the matching call.
   const legacyBox = (body: readonly string[], { title = "Ask", width = 64, scrolled = false } = {}): string => [
     `╭─ ${title} ${"─".repeat(Math.max(1, width - title.length - 1))}╮`,
@@ -625,13 +625,13 @@ describe("omp 19 Ask form", () => {
 // omp 19.1.1 at 46 columns and 24 or 16 rows, as a phone's pane draws it: the box scrolls, and a choice group's long
 // options run past its edges. `cut` is the form the agent asked with three radio groups (`.html`, its call's `html`),
 // on Q2's first, second and Other rows; `cut-top` is one five-option group on its fourth row, with neither end shown.
-const scrolledScreen = (name: string): string => readFileSync(new URL(`../fixtures/omp-form-19.1.1-${name}.txt`, import.meta.url), "utf8");
+const scrolledScreen = (name: string): string => readFileSync(new URL(`../fixtures/omp-form-19.1.1-${rl), "utf8");
 const scrolled = (name: string) => {
   const prompt = parseInteractivePrompt("omp", scrolledScreen(name));
   expect(prompt, name).not.toBeNull();
   return prompt!;
 };
-const html = (name: string): string => readFileSync(new URL(`../fixtures/omp-form-19.1.1-${name}.html`, import.meta.url), "utf8");
+const html = (name: string): string => readFileSync(new URL(`../fixtures/omp-form-19.1.1-${url), "utf8");
 const bound = (prompt: InteractivePrompt, form: string): InteractivePrompt => {
   const { prompt: card } = ompFormPrompt(prompt, [{ id: "call-1", wait: true, args: { html: form } }], "/s.jsonl");
   if (!card) throw new Error("Expected a choice card");

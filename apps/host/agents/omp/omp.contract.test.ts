@@ -21,7 +21,7 @@ let paneId: string;
 let handoffPaneId: string;
 // omp 18.8.7's /handoff as recorded (apps/host/fixtures/omp-handoff-18.8.7-*): a stand-in draws the
 // "Generating handoff" status and, on Esc, the cancelled screen, then notes the key it got.
-const fixture = (name: string) => readFileSync(new URL(`../../fixtures/omp-handoff-18.8.7-${name}`, import.meta.url), "utf8");
+const fixture = (name: string) => readFileSync(new URL(`../../fixtures/omp-handoff-18.8.7-${8");
 const recorded = fixture("session.jsonl").split("\n").filter(Boolean);
 const compaction = recorded.find((line) => JSON.parse(line).type === "compaction")!;
 const handoffSession = join(slug, "2026-10-20T09-51-33-687Z_omp-handoff.jsonl");
@@ -85,8 +85,7 @@ beforeAll(async () => {
   chmodSync(join(handoffBin, "omp"), 0o755);
   const split = await herdrRpc<{ pane: { pane_id: string } }>("pane.split", { target_pane_id: paneId, direction: "down", focus: false });
   handoffPaneId = split.pane.pane_id;
-  const screens = ["generating-narrow.txt", "cancelled-narrow.txt"].map((name) => fileURLToPath(new URL(`../../fixtures/omp-handoff-18.8.7-${name}`, import.meta.url)));
-  await herdrAfter([drawnOn(handoffPaneId, "Generating handoff"), { type: "pane.agent_status_changed", pane_id: handoffPaneId }],
+  const screens = ["generating-narrow.txt", "cancelled-narrow.txt"].map((name) => fileURLToPath(new URL(`../../fixtures/omp-handoff-18.8.7-${wait herdrAfter([drawnOn(handoffPaneId, "Generating handoff"), { type: "pane.agent_status_changed", pane_id: handoffPaneId }],
     () => herdrRpc("pane.send_text", { pane_id: handoffPaneId, text: `HOME='${root}' exec '${join(handoffBin, "omp")}' '${join(root, "handoff.js")}' '${screens[0]}' '${screens[1]}' '${handoffMarker}'\n` }),
     "drew the stand-in's handoff status and saw its omp",
     (events) => events.some((event) => event.event === "pane.output_matched")
@@ -237,7 +236,7 @@ it("offers no card and sends no key while omp is stopped behind its shell, over 
     ["omp-approval-18.13.2-unicode-narrow", "\u276f\n FOREIGN-2245\n", "FOREIGN-2245"],
     ["omp-approval-18.10.4-unicode-narrow", null, "approve \u00b7"],
   ] as const) {
-    const shown = readFileSync(new URL(`../../fixtures/${fixture}.txt`, import.meta.url), "utf8");
+    const shown = readFileSync(new URL(`../../fixtures/${`, import.meta.url), "utf8");
     const screen = join(root, `${fixture}.txt`);
     writeFileSync(screen, shown);
     const stale = join(root, `${fixture}-stale.txt`);

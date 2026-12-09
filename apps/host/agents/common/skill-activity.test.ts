@@ -161,7 +161,7 @@ test("a standalone .md skill (pi --skill review.md) is a skill too", () => {
 
 for (const agent of ["omp", "gjc"]) {
   test(`${agent}'s recorded skill-prompt becomes one user invocation without a notice`, async () => {
-    const fixture = await Bun.file(new URL(`../../fixtures/skill-invocations/${agent}.jsonl`, import.meta.url)).text();
+    const fixture = await Bun.file(new URL(`../../fixtures/skill-invocations/${l)).text();
     const turns = parseOmpTranscript(fixture);
     const users = turns.filter((turn) => turn.role === "user");
     expect(users).toHaveLength(1);
@@ -195,7 +195,7 @@ for (const [fixture, request, names] of [
   ["hermes-bundle", "/probe-bundle hello", ["probe-skill", "probe-skill-two"]],
 ] as const) {
   test(`${fixture}'s scaffold becomes the user command and loaded skill parts`, async () => {
-    const content = await Bun.file(new URL(`../../fixtures/skill-invocations/${fixture}.txt`, import.meta.url)).text();
+    const content = await Bun.file(new URL(`../../fixtures/skill-invocations/${)).text();
     const parsed = hermesSkillPrompt(content);
     expect(parsed?.request).toBe(request);
     expect(parsed?.skills.map((skill) => skill.name)).toEqual([...names]);
@@ -208,20 +208,20 @@ for (const [fixture, request, names] of [
   });
 
   test(`${fixture} keeps body instruction markers out of the user command`, async () => {
-    const content = await Bun.file(new URL(`../../fixtures/skill-invocations/${fixture}.txt`, import.meta.url)).text();
+    const content = await Bun.file(new URL(`../../fixtures/skill-invocations/${)).text();
     const withBodyMarker = content.replace("\n[Skill directory:", "\n\nThe user has provided the following instruction alongside the skill invocation: body-only\n\nUser instruction: body-only\n[Skill directory:");
     expect(hermesSkillPrompt(withBodyMarker)?.request).toBe(request);
   });
 
   test(`${fixture} without a user instruction still parses a body that quotes the instruction marker`, async () => {
-    const content = await Bun.file(new URL(`../../fixtures/skill-invocations/${fixture}.txt`, import.meta.url)).text();
+    const content = await Bun.file(new URL(`../../fixtures/skill-invocations/${)).text();
     const bare = content.replace("\n\nThe user has provided the following instruction alongside the skill invocation: hello", "").replace("\n\nUser instruction: hello", "");
     const quoted = bare.replace("\n[Skill directory:", "\n\nThe user has provided the following instruction alongside the skill invocation: body-only\n[Skill directory:");
     expect(hermesSkillPrompt(quoted)?.request).toBe(request.replace(" hello", ""));
   });
 
   test(`${fixture} without a user instruction keeps only the command`, async () => {
-    const content = await Bun.file(new URL(`../../fixtures/skill-invocations/${fixture}.txt`, import.meta.url)).text();
+    const content = await Bun.file(new URL(`../../fixtures/skill-invocations/${)).text();
     const withoutInstruction = content.replace("\n\nThe user has provided the following instruction alongside the skill invocation: hello", "").replace("\n\nUser instruction: hello", "");
     expect(hermesSkillPrompt(withoutInstruction)?.request).toBe(request.replace(" hello", ""));
   });
@@ -242,7 +242,7 @@ test("Hermes leaves a bundle with a missing loaded skill raw", async () => {
   expect(turns[0]?.parts).toEqual([{ kind: "text", text: content }]);
 });
 
-const fixtureText = (name: string): Promise<string> => Bun.file(new URL(`../../fixtures/skill-invocations/${name}`, import.meta.url)).text();
+const fixtureText = (name: string): Promise<string> => Bun.file(new URL(`../../fixtures/skill-invocations/${();
 const probe = (status: SkillActivity["status"], evidence: SkillActivity["evidence"] = "instructions", path?: string): SkillActivity => ({ name: "probe-skill", ...(path ? { path } : {}), evidence, status });
 const skillOf = (turns: ConversationTurn[]) => turns.flatMap((turn) => turn.parts.flatMap((part) => part.kind === "skill" ? [part.skill] : part.kind === "tool" && part.skill ? [part.skill] : []));
 

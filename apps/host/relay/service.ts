@@ -173,7 +173,7 @@ export class RelayService {
   private directStarting: Promise<void> = Promise.resolve();
   /** signed-in sessions over the relay links and the direct carriers alike, against one set of limits */
   private readonly signedIn = new SignedInSessions();
-  /** whether direct connections are on, read once from `relay/direct.json`: on unless turned off */
+  /** whether direct connections are on, read once from `apps/relay/direct.json`: on unless turned off */
   private directOn: boolean | undefined;
 
   constructor(private readonly options: RelayServiceOptions) {
@@ -182,7 +182,7 @@ export class RelayService {
     this.approvals = new RelayPairingApprovals({ path: join(options.stateDir, "relay", "pairing-window.json") });
     const named = options.relay ?? process.env["OVIS_RELAY_URL"];
     const origin = named === undefined ? undefined : relayEndpoint(named, "wss:");
-    // A test PC on a staging copy of Ovis's relay (relay/README.md, "Staging"), and only with Ovis's staging account
+    // A test PC on a staging copy of Ovis's relay (apps/relay/README.md, "Staging"), and only with Ovis's staging account
     // service, matched as such: that relay alone, and the staging service's passes go there only.
     const asked = origin !== undefined && process.env["OVIS_RELAY_STAGING"] === "1";
     const service = options.accountService;
@@ -440,7 +440,7 @@ export class RelayService {
         let saved: unknown;
         try { saved = JSON.parse(text); } catch { saved = null; }
         this.directOn = isJsonObject(saved) && saved.on === true;
-        if (!(isJsonObject(saved) && typeof saved.on === "boolean")) console.error("Direct connections are off: relay/direct.json cannot be read; turn them on again in Settings.");
+        if (!(isJsonObject(saved) && typeof saved.on === "boolean")) console.error("Direct connections are off: apps/relay/direct.json cannot be read; turn them on again in Settings.");
       }
     }
     return this.directOn;

@@ -21,7 +21,7 @@ const noSubscription = (): (() => void) => () => {};
 
 /**
  * A PC's fold, one for the sidebar and the agent inbox alike: folded in one, it is folded in the other. The hosted app's
- * other PCs keep theirs in their list (relay/otherPcs.ts), which connects a PC as it is unfolded.
+ * other PCs keep theirs in their list (apps/relay/otherPcs.ts), which connects a PC as it is unfolded.
  */
 export function useMachineFold(machineId: string): [collapsed: boolean, toggle: () => void] {
   const [others] = useState(() => (otherPcServer(machineId) === null ? null : currentOtherPcs()));

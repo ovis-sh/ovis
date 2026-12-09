@@ -341,7 +341,7 @@ function follows(pane: Pane, draw: (at: number) => string, count: number, next: 
   };
 }
 
-const ompForm = (name: string): string => readFileSync(new URL(`../fixtures/omp-form-19.1.0-${name}.txt`, import.meta.url), "utf8");
+const ompForm = (name: string): string => readFileSync(new URL(`../fixtures/omp-form-19.1.0-${url), "utf8");
 const ompNotesHtml = "<form><label>Notes<textarea name=\"notes\"></textarea></label></form>";
 const ompTargetsHtml = `<form><fieldset><legend>Q2 · Targets</legend>${["Desktop", "Phone", "Tablet"].map((name) => `<label><input type="checkbox" name="target">${name}</label>`).join("")}</fieldset></form>`;
 function ompNotesDraft(screen: string, lines: readonly string[]): string {
@@ -728,7 +728,7 @@ describe("the answer route moves between questions, one key at a time, each seen
       });
     });
 
-    const legacyForm = (name: string): string => readFileSync(new URL(`../fixtures/omp-form-19.4.5-legacy-${name}.txt`, import.meta.url), "utf8");
+    const legacyForm = (name: string): string => readFileSync(new URL(`../fixtures/omp-form-19.4.5-legacy-${tf8");
 
     test("answers and steps through a one-question legacy ask form", async () => {
       const firstScreen = legacyForm("one-radio-80");

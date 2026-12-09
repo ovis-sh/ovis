@@ -197,7 +197,7 @@ export class AccountServiceUnreachableError extends TypeError {
 }
 
 /**
- * How a request is sent again (relay/networkRetry.ts): `sends` HTTP sends in all, the first included; `before` runs
+ * How a request is sent again (apps/relay/networkRetry.ts): `sends` HTTP sends in all, the first included; `before` runs
  * immediately before each (its number, from 1), after any token refresh, and ends the request by throwing; `wait` runs
  * after a send that got no answer or a 429, and says whether the next goes.
  */

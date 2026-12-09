@@ -2,7 +2,7 @@ import { afterEach, expect, it } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
-import { startBunRelay } from "../../../../relay/bun.ts";
+import { startBunRelay } from "../../../relay/bun.ts";
 import type { HerdrIdentity, Machine, MachineEvent, PcUpdateAll } from "../../../../shared/machines.ts";
 import type { SessionSnapshot } from "../../../../shared/protocol.ts";
 import { createServer } from "../../index.ts";

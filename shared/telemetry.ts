@@ -177,7 +177,7 @@ const THEME_SIDE_VALIDATORS = {
   lightTheme: oneOf(TELEMETRY_THEME_IDS),
 } satisfies Record<TelemetryThemeSideKey, (value: unknown) => boolean>;
 
-/** Every key the Worker (telemetry/worker.ts) requires in a snapshot. */
+/** Every key the Worker (apps/telemetry/worker.ts) requires in a snapshot. */
 export const TELEMETRY_SETTINGS_KEYS = Object.keys(TELEMETRY_SETTINGS_VALIDATORS) as (keyof TelemetrySettings)[];
 /** The keys the Worker also accepts, only together: a snapshot is exactly TELEMETRY_SETTINGS_KEYS, or those and both of these. */
 export const TELEMETRY_THEME_SIDE_KEYS = Object.keys(THEME_SIDE_VALIDATORS) as TelemetryThemeSideKey[];
@@ -411,7 +411,7 @@ export interface TelemetryActive {
   arch: string;
   install_method: InstallMethod;
   harnesses: TelemetryHarness[];
-  /** the day's use so far; a receiver deployed before it existed refuses it, so the Worker goes out first (telemetry/README.md) */
+  /** the day's use so far; a receiver deployed before it existed refuses it, so the Worker goes out first (apps/telemetry/README.md) */
   usage: TelemetryUsage;
   /** the terminal runtime the server serves; a receiver deployed before it existed refuses it, so the Worker goes out first */
   runtime: TelemetryRuntime;

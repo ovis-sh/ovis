@@ -497,8 +497,7 @@ describe("waitingText", () => {
     const items = new Map<string, string>();
     const store = { getItem: (name: string) => items.get(name) ?? null, setItem: (name: string, value: string) => { items.set(name, value); }, removeItem: (name: string) => { items.delete(name); } };
     Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: store });
-    const load = (page: string): Promise<typeof import("./sentWaiting.ts")> => import(`./sentWaiting.ts?${page}`);
-    try {
+    const load = (page: string): Promise<typeof import("./sentWaiting.ts")> => import(`./sentWaiting.ts?${ry {
       const before = await load("before-reload");
       const now = Date.now();
       const same = before.waitingKey("reload-same", "w1:p1");
@@ -518,8 +517,7 @@ describe("waitingText", () => {
   const openTab = () => {
     const items = new Map<string, string>();
     Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: { getItem: (name: string) => items.get(name) ?? null, setItem: (name: string, value: string) => { items.set(name, value); }, removeItem: (name: string) => { items.delete(name); } } });
-    return { items, load: (page: string): Promise<typeof import("./sentWaiting.ts")> => import(`./sentWaiting.ts?${page}`) };
-  };
+    return { items, load: (page: string): Promise<typeof import("./sentWaiting.ts")> => import(`./sentWaiting.ts?${;
   const readOn = (api: typeof import("./sentWaiting.ts"), key: string, turns: ConversationTurn[], at: number, source?: "agy-transcript") => {
     api.observeWaitingClock(key, new Date(at).toISOString(), 0, at);
     api.settleWaitingSends(key, turns, at, true, source);

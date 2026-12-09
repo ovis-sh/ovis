@@ -7,13 +7,13 @@ import { KEY, parsedByPublicPrompt } from "./shared.ts";
 
 // Screens of omp 18.8.7's /handoff, recorded in an isolated omp home at 119 and 60 columns.
 const screen = (step: string, width: "wide" | "narrow") =>
-  readFileSync(new URL(`../fixtures/omp-handoff-18.8.7-${step}-${width}.txt`, import.meta.url), "utf8");
+  readFileSync(new URL(`../fixtures/omp-handoff-18.8.7-${.meta.url), "utf8");
 const widths = ["wide", "narrow"] as const;
 
 // omp 18.12.6 with `composer.shape: pi`, recorded at 120 and 60 columns in an isolated omp home with a fake model provider:
 // omp's status row sits right under the Ask panel's bottom border while the question waits (#1644)
 const ask = (name: string) =>
-  readFileSync(new URL(`../fixtures/omp-ask-18.12.6-${name}.txt`, import.meta.url), "utf8");
+  readFileSync(new URL(`../fixtures/omp-ask-18.12.6-${url), "utf8");
 const STATUS_ROW_RE = /\n ?(?:[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] \S+|π) · ⬢ [^\n]*/u;
 const card = (screen: string) => {
   const prompt = parseInteractivePrompt("omp", screen);
@@ -72,7 +72,7 @@ describe("omp Ask under omp's status row (#1644)", () => {
 // herdr test session with a fake model provider, in the unicode and the Nerd Font symbol presets (`symbolPreset: nerd`). The
 // nerd preset draws the footer's keys and the option markers as Nerd Font icons: `󱁐 toggle · 󰌑 next` (#3282).
 const preset = (name: string) =>
-  readFileSync(new URL(`../fixtures/omp-ask-18.14.0-${name}.txt`, import.meta.url), "utf8");
+  readFileSync(new URL(`../fixtures/omp-ask-18.14.0-${url), "utf8");
 
 describe("omp Ask in the Nerd Font symbol preset (#3282)", () => {
   it("reads each state as the unicode preset's, and answers it with the same keys", () => {
@@ -100,7 +100,7 @@ describe("omp Ask in the Nerd Font symbol preset (#3282)", () => {
 // (`write` under --approval-mode=always-ask-cached for the grants), at 119 and 57 columns, in each symbol
 // preset; the recording's temporary path is replaced by one as long (#2059)
 const approval = (name: string) =>
-  readFileSync(new URL(`../fixtures/omp-approval-${name}.txt`, import.meta.url), "utf8");
+  readFileSync(new URL(`../fixtures/omp-approval-${ta.url), "utf8");
 const labels = (prompt: ReturnType<typeof parseInteractivePrompt>) => prompt?.options.map((option) => option.label);
 const steps = (prompt: ReturnType<typeof parseInteractivePrompt>, index: number) => answerKeys(prompt!, { option_index: index });
 const redraw = (shown: string, match: string, text: string) => shown.split("\n").map((line) => {
@@ -421,7 +421,7 @@ describe("omp tool approval over each composer shape", () => {
 });
 
 // omp 18.13.2's Ask with the shapes that keep an empty row over their status bar (pi-tui `bottomBarGap`), at 119 columns
-const gapAsk = (shape: string) => readFileSync(new URL(`../fixtures/omp-ask-18.13.2-shape-${shape}.txt`, import.meta.url), "utf8");
+const gapAsk = (shape: string) => readFileSync(new URL(`../fixtures/omp-ask-18.13.2-shape-${"utf8");
 
 describe("omp Ask over a status bar with a gap (#1644)", () => {
   it("keeps the card while the question waits above the gap and the status row", () => {

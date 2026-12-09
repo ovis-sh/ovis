@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { bytesToHex } from "@noble/hashes/utils.js";
-import { startBunRelay } from "../../../../relay/bun.ts";
+import { startBunRelay } from "../../../relay/bun.ts";
 import { FakeAccountService } from "../../../../shared/account-service-fake.ts";
 import type { SetupJob, SshTarget } from "../../../../shared/machines.ts";
 import { importPublicKey } from "../../../../shared/relay-e2ee.ts";

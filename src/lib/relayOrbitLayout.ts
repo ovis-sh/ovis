@@ -80,7 +80,7 @@ export function isDirectOrbitRoute(route: OrbitRouteKind): boolean {
   return route === "lan" || route === "tailscale" || route === "ssh" || route === "address" || route === "direct";
 }
 
-/** True when a PC is reached over an independent SSH tunnel rather than Ovis's relay/direct mesh. */
+/** True when a PC is reached over an independent SSH tunnel rather than Ovis's apps/relay/direct mesh. */
 export function isSshOrbitRoute(route: OrbitRouteKind): boolean {
   return route === "ssh";
 }

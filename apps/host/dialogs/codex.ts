@@ -261,7 +261,7 @@ function parseCodexApproval(screen: string): ParsedPrompt | null {
 
 /**
  * Codex's `/model` lists, live in 0.160.1 and as its source draws them
- * (tui/src/chatwidget/model_popups.rs, session_model_selection.rs):
+ * (apps/tui/src/chatwidget/model_popups.rs, session_model_selection.rs):
  *
  *   Select Model and Effort                      Select Reasoning Level for GPT-6-Astra
  *

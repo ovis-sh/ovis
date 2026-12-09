@@ -14,7 +14,7 @@ Release run succeeds (`pr-merge --unfreeze` when the release is put off).
    empty one left out) in every language of `SUMMARY_LANGUAGES` (`shared/update.ts`), with the same number
    of lines in each, or the tests and the Release run fail. A fragment merged later is moved into the
    version by hand. Do what `scripts/release-guards.ts` asks: raise `REMOTE_BUNDLE_VERSION` in
-   `shared/machines.ts`, or deploy the telemetry Worker ([telemetry/README.md](../telemetry/README.md#deploy))
+   `shared/machines.ts`, or deploy the telemetry Worker ([apps/telemetry/README.md](../apps/telemetry/README.md#deploy))
    and commit what `bun scripts/release-guards.ts --worker-deployed` writes. A contract change first runs
    the oldest phone client against it ([The phone app's client](#the-phone-apps-client)).
 2. Merge it after CI passes. After a change to the desktop app's macOS packaging, run

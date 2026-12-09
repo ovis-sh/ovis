@@ -9,7 +9,7 @@ import { answerOmoPending, omoAnswerOf } from "./omo-answer.ts";
 import { openOmoAsks } from "./omo-questions.ts";
 import { parseInteractivePrompt } from "../../panes/prompt.ts";
 
-const fixture = (name: string) => readFileSync(new URL(`../../fixtures/omo-pending-5.1.30-${name}`, import.meta.url), "utf8");
+const fixture = (name: string) => readFileSync(new URL(`../../fixtures/omo-pending-5.1.30-${");
 
 /** The card OmO 5.1.30's widget shows for its one pending question (several picks), or the first of two, bound to the call. */
 function card(count: "one" | "two", path = "/s/session.jsonl"): ParsedPrompt {

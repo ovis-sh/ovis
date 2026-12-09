@@ -8,8 +8,8 @@ import { recordDesktopListener } from "../host/services/desktop-listener.ts";
 import { ENTRIES } from "../host/platform/entries.ts";
 import { RENAMED } from "../host/platform/legacy-env.ts";
 import { DEFAULT_PORT } from "../../shared/protocol.ts";
-import { ovisServer } from "../../tui/core/ovis-server.ts";
-import { type Held, LEAVE, LEAVE_ALL } from "../../tui/host/guard.ts";
+import { ovisServer } from "../tui/core/ovis-server.ts";
+import { type Held, LEAVE, LEAVE_ALL } from "../tui/host/guard.ts";
 import * as libc from "../../scripts/libc.ts";
 import { waiterCommand } from "./plugin-tui-waiter.ts";
 import { importClosure, read } from "../../scripts/source-scan.ts";
@@ -462,7 +462,7 @@ describe("signals and the terminal", () => {
   ])("names its hold file to the screen, reads there what a screen that died held, and removes it with its folder: TMPDIR is %s", async (_, temp) => {
     // the real hold file, and a screen in a folder of its own that says what it holds as the host does, then dies
     const system = systemParts({ TMPDIR: temp() }, scratch);
-    const screen = `import { openHold } from ${JSON.stringify(join(ROOT, "tui", "host", "hold.ts"))}; openHold(process.env.OVIS_TUI_HOLD)("modes+watch"); process.kill(process.pid, "SIGKILL");`;
+    const screen = `import { openHold } from ${JSON.stringify(join(ROOT, "apps", "tui", "host", "hold.ts"))}; openHold(process.env.OVIS_TUI_HOLD)("modes+watch"); process.kill(process.pid, "SIGKILL");`;
     let hold = "";
     const holdFile = () => {
       const made = system.holdFile();
@@ -656,7 +656,7 @@ describe("macOS exec-time environment", () => {
 
 describe("the screen's start", () => {
   it("is the entry `tui` in the install's own folder: from source by its file and without a .env, compiled by name", () => {
-    expect(ENTRIES.tui).toBe("tui/main.ts");
+    expect(ENTRIES.tui).toBe("apps/tui/main.ts");
     expect(existsSync(join(ROOT, ENTRIES.tui))).toBe(true);
     expect(screenStart(false, "/src/ovis")).toEqual({ command: [process.execPath, "--no-env-file", "/src/ovis/tui/main.ts"], cwd: "/src/ovis", file: "/src/ovis/tui/main.ts" });
     expect(screenStart(true, "/home/me/.local/share/ovis/bin")).toEqual({ command: [process.execPath, "tui"], cwd: "/home/me/.local/share/ovis/bin", file: null });

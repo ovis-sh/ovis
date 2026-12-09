@@ -19,10 +19,8 @@ let screen: string;
 let colored: string | undefined;
 let agent: string;
 
-const recorded = (name: string): string => stripVTControlCharacters(readFileSync(new URL(`../../../src/lib/fixtures-input-rows/codex/${name}.ansi`, import.meta.url), "utf8"));
-const recorded167 = (name: string): string => readFileSync(new URL(`../../../src/lib/fixtures-input-rows/codex-0.167.0/${name}.txt`, import.meta.url), "utf8");
-
-beforeEach(() => {
+const recorded = (name: string): string => stripVTControlCharacters(readFileSync(new URL(`../../../src/lib/fixtures-input-rows/codex/${
+const recorded167 = (name: string): string => readFileSync(new URL(`../../../src/lib/fixtures-input-rows/codex-0.167.0/${ch(() => {
   root = mkdtempSync(join(tmpdir(), "ovis-codex-screen-send-"));
   calls = [];
   colored = undefined;
@@ -110,7 +108,7 @@ it("sends into Codex's composer: at rest, after a screen closed, and with a draf
 
 it("refuses a Chat send over text typed in Codex's composer, typing nothing", async () => {
   for (const shown of ["codex/mention-closed-120", "codex-0.167.0/composer-ultra-draft-100"]) {
-    colored = readFileSync(new URL(`../../../src/lib/fixtures-input-rows/${shown}.ansi`, import.meta.url), "utf8");
+    colored = readFileSync(new URL(`../../../src/lib/fixtures-input-rows/${tf8");
     screen = stripVTControlCharacters(colored);
     calls = [];
     expect(await send(), shown).toMatchObject({ code: "input_draft" });

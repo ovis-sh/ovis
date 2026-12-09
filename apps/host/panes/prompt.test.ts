@@ -19,10 +19,10 @@ const EARLIER_BRIDGE_CARD_ID = "cb779b7d598a";
 
 const labels = (prompt: InteractivePrompt | null) => prompt?.options.map((option) => option.label);
 // Real omo-ai 5.1.30 pane.read captures at 120 and 45 columns, with the recorded open calls.
-const omoPendingFixture = (name: string) => readFileSync(new URL(`../fixtures/omo-pending-5.1.30-${name}`, import.meta.url), "utf8");
+const omoPendingFixture = (name: string) => readFileSync(new URL(`../fixtures/omo-pending-5.1.30-${utf8");
 const omoExtensionTail = omoPendingFixture("extension-tail.txt");
 // Real omo-ai 5.1.48 captures of a two-question widget at 120 and 45 columns, with the recorded call.
-const omo48PendingFixture = (name: string) => readFileSync(new URL(`../fixtures/omo-pending-5.1.48-${name}`, import.meta.url), "utf8");
+const omo48PendingFixture = (name: string) => readFileSync(new URL(`../fixtures/omo-pending-5.1.48-${utf8");
 const withOmoExtensionTail = (screen: string) => screen.replace(/(❯\n─+\n)/, `$1${omoExtensionTail}`);
 // OmO's omo-task widget rows under the input box, as a live pane shows them: a live row wrapped onto a
 // second line, a live row, a finished row and the `+N more` line
@@ -4501,7 +4501,7 @@ ${rule}
   });
 
   test("reads the slider while Ultracode is on, which draws Claude's own line under the names (#2232)", () => {
-    const recorded = (state: string) => readFileSync(new URL(`../fixtures/claude-effort-2.1.311-${state}-120.txt`, import.meta.url), "utf8");
+    const recorded = (state: string) => readFileSync(new URL(`../fixtures/claude-effort-2.1.311-${rl), "utf8");
     expect(recorded("on").endsWith(claudeEffort(3, CLAUDE_EFFORT_HINT, "on").replace("❯ /effort\n", ""))).toBe(true);
     expect(recorded("off").endsWith(claudeEffort(3).replace("❯ /effort\n", ""))).toBe(true);
     expect(recorded("none").endsWith(claudeEffort(3, CLAUDE_EFFORT_HINT, null).replace("❯ /effort\n", ""))).toBe(true);
@@ -5813,7 +5813,7 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
   ] as const;
 
   describe.each(["q1", "review"] as const)("OmO %s editor", (part) => {
-    const recorded = (name: string) => readFileSync(new URL(`../fixtures/question-steps-omo-5.1.51-${name}.txt`, import.meta.url), "utf8");
+    const recorded = (name: string) => readFileSync(new URL(`../fixtures/question-steps-omo-5.1.51-${8");
     const initial = recorded(part);
     const editing = part === "q1" ? recorded("q1-typing").replace("> x\n", ">\n") : initial;
     test.each(editorCases)("verifies typed Enter when %s", async (_, change, status) => {
@@ -5999,7 +5999,7 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
   });
 
   test("answers dsh-tui's question only while herdr reports dsh waiting on its user", async () => {
-    const dsh = (name: string) => readFileSync(new URL(`../fixtures/dsh-question-0.20.0-${name}.txt`, import.meta.url), "utf8");
+    const dsh = (name: string) => readFileSync(new URL(`../fixtures/dsh-question-0.20.0-${, "utf8");
     await withPane("dsh-tui", "blocked", dsh("q1"), async (pane) => {
       pane.onSent = (key) => { if (key === "down") pane.screen = dsh("q1-down"); };
       const prompt = (await card())!;
@@ -7114,7 +7114,7 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
 
   // #2503 review by @jpcarranza94, live on Claude Code 2.1.316
   test("with colors (steps), an answer to Claude's last question waits through a half-drawn review", async () => {
-    const panel = (state: string) => readFileSync(new URL(`../fixtures/claude-tabs-2.1.312-${state}-120.ansi`, import.meta.url), "utf8");
+    const panel = (state: string) => readFileSync(new URL(`../fixtures/claude-tabs-2.1.312-${a.url), "utf8");
     const draw = (pane: Pane, screen: string) => { pane.viewport = screen; pane.screen = screen.replace(ANSI_RE, ""); };
     const review = panel("review");
     const heading = review.split("\n").slice(0, 4).join("\n") + "\n";
@@ -7134,7 +7134,7 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
 
   test("goes back between Claude's question tabs with ← only as the pane shows each tab, and stops when it does not", async () => {
     // Claude Code 2.1.312 at 120 columns, colors kept: the active tab is drawn on a background (#2465)
-    const panel = (state: string) => readFileSync(new URL(`../fixtures/claude-tabs-2.1.312-${state}-120.ansi`, import.meta.url), "utf8");
+    const panel = (state: string) => readFileSync(new URL(`../fixtures/claude-tabs-2.1.312-${.url), "utf8");
     const states: Record<string, string> = {
       review: panel("review"), symptoms: panel("review-back"),
       device: panel("first-answered").replace("☐ Symptoms", "☒ Symptoms"),
@@ -7667,7 +7667,7 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
 
   // #857: Hermes's dangerous-command approval (dialogs/hermes-approval.test.ts), answered with its own arrows and Enter
   test("answers Hermes's approval by moving to the row picked, seen there before the Enter", async () => {
-    const hermes = (name: string) => readFileSync(new URL(`../fixtures/hermes-approval/${name}.txt`, import.meta.url), "utf8");
+    const hermes = (name: string) => readFileSync(new URL(`../fixtures/hermes-approval/${rl), "utf8");
     const labels = ["Allow once", "Allow for this session", "Add to permanent allowlist", "Deny"];
     const at = (row: number) => hermes("once-120").split("\n").map((line) => {
       const index = labels.findIndex((label) => line.includes(`. ${label} `));
@@ -8417,7 +8417,7 @@ favorite
 // once; and as it opened from the chat's `/model` in a browser that left the pane 94 columns by
 // 18. Provider names and the pane's folder are renamed in the files.
 describe("omp's model picker", () => {
-  const capture = (name: string) => readFileSync(new URL(`../fixtures/omp-switch-18.11.1-${name}.txt`, import.meta.url), "utf8");
+  const capture = (name: string) => readFileSync(new URL(`../fixtures/omp-switch-18.11.1-${, "utf8");
   const wide = capture("wide");
   const scrolled = capture("scrolled");
   const filtered = capture("filtered");

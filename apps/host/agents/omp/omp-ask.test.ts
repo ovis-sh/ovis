@@ -9,7 +9,7 @@ import { answerKeys, parseInteractivePrompt } from "../../panes/prompt.ts";
 // model provider, recorded in the isolated herdr test session with a disposable omp home, at 120
 // and 60 columns. `md-open` is the session while the dialog waits, `md-settled` after it was answered.
 const VERSIONS = ["18.12.6", "18.13.2"] as const;
-const fixture = (name: string) => fileURLToPath(new URL(`../../fixtures/omp-ask-${name}`, import.meta.url));
+const fixture = (name: string) => fileURLToPath(new URL(`../../fixtures/omp-ask-${url));
 const screen = (version: string, name: string, width: number) => readFileSync(fixture(`${version}-md-${name}-${width}.txt`), "utf8");
 const open = (version: string, state: "open" | "settled" = "open") => new OmoAskReader(ompAsksAfter).read(fixture(`${version}-md-${state}.jsonl`));
 const card = (shown: string) => parseInteractivePrompt("omp", shown)!;

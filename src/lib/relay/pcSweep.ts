@@ -17,7 +17,7 @@ export { PC_RECHECK_MS as CHECK_GAP_MS } from "./pcHub.ts";
 export interface CheckOneExtra {
   readonly owner: string | null;
   readonly stillListed?: () => boolean;
-  /** Current eligible replacement target for the same PC & owner if its directory relay/key changed mid-flight. */
+  /** Current eligible replacement target for the same PC & owner if its directory apps/relay/key changed mid-flight. */
   readonly replacement?: () => ProbeTarget | undefined;
 }
 
@@ -112,7 +112,7 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
   const chainedFinal = new WeakSet<QueuedCheck>();
   /** all entries whose finalSettled has not yet resolved (ensures stop() always releases chained waiters) */
   const pendingEntries = new Set<QueuedCheck>();
-  /** origin of each completed status / refusal entry so a changed route, directory relay/key, or owner never inherits old answers */
+  /** origin of each completed status / refusal entry so a changed route, directory apps/relay/key, or owner never inherits old answers */
   const statusOrigin = new Map<string, StatusOrigin>();
   let workers = 0;
   /** PCs whose last check the relay turned away (a 429, a dropped socket): the next sweep checks them first */
@@ -298,7 +298,7 @@ export function createPcSweep(store: RelayDeviceStore, view: { readonly active: 
     const left = entry.extra?.replacementsLeft ?? MAX_DIR_REPLACEMENTS;
     if (owned && !stopped && entry.extra !== undefined && left > 0
       && (options.extraOwner === undefined || (options.extraOwner() !== null && options.extraOwner() === entry.extra.owner))) {
-      // Directory updated this PC's relay/key while the old probe ran: schedule a check for the replacement target instead.
+      // Directory updated this PC's apps/relay/key while the old probe ran: schedule a check for the replacement target instead.
       const replacement = entry.extra.checkTargets
         ? (options.extraTargets?.() ?? []).find(
           (target) => target.server_id === serverId && keyIdOf(target.server_public_key) === target.server_id && !sameDirectoryTarget(target, entry.device),

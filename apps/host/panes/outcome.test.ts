@@ -427,7 +427,7 @@ it("correlates Pi's thinking card and session-only commit with bare /thinking, n
   });
 });
 
-const fixture = (name: string): string => readFileSync(new URL(`../fixtures/${name}`, import.meta.url), "utf8");
+const fixture = (name: string): string => readFileSync(new URL(`../fixtures/${mport.meta.url), "utf8");
 const promptUrl = (paneId: string): URL => new URL(`http://localhost/api/pane/prompt?pane_id=${paneId}`);
 const served = async (paneId: string): Promise<PanePromptResponse> =>
   await (await handlePromptRequest(new Request(promptUrl(paneId)), promptUrl(paneId)))?.json() as PanePromptResponse;

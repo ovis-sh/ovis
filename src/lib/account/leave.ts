@@ -34,7 +34,7 @@ export async function leaveAccount(options: {
     v: 1, kind: "remove", account: session.account, key: key.public_spki,
     issued_at: new Date((options.now ?? Date.now)()).toISOString(), id: newRecordId(), signer: key.public_spki,
   }, key.private_key);
-  // marked in the transaction that reads the links on their way (relay/accountController.ts takes one in the
+  // marked in the transaction that reads the links on their way (apps/relay/accountController.ts takes one in the
   // same names before it sends a link): a link recorded before is named below, and none goes out after
   const leave = newRecordId();
   let linking: readonly string[] | undefined;
