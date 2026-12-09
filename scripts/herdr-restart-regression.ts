@@ -99,6 +99,7 @@ try {
           window.addEventListener("focus", () => note("focus"));
           window.addEventListener("blur", () => note("blur"));
           document.addEventListener("visibilitychange", () => note("visibilitychange"));
+          note("start");
         });
         page.once("websocket", (socket) => {
           initial = frame(socket, "initial input-ready", (m) => m.type === "input-ready" && m.pane_id === pane && m.ready !== false);
@@ -119,11 +120,19 @@ try {
       // what else the page sent for the pane, in ms from here: an attach, a detach or a watch says which way it let go
       const began = Date.now();
       const sentFor: string[] = [];
-      socket.on("framesent", ({ payload }) => {
+      // a reconnect opens another socket, and its attach or detach is sent there: every socket's frames count
+      const noteSent = ({ payload }: { payload: string | Buffer }): void => {
         const message: { type: string; pane_id?: string; text?: string } = JSON.parse(String(payload));
         if (message.type === "attach" && message.pane_id) attaches.push(message.pane_id);
         if (message.type === "input" && message.pane_id === pane && message.text !== undefined) typed.push(message.text);
         else if (message.pane_id === pane && message.type !== "pty-ack") sentFor.push(`${message.type}@${Date.now() - began}`);
+      };
+      socket.on("framesent", noteSent);
+      socket.on("close", () => sentFor.push(`socket closed@${Date.now() - began}`));
+      page.on("websocket", (next) => {
+        sentFor.push(`socket opened@${Date.now() - began}`);
+        next.on("framesent", noteSent);
+        next.on("close", () => sentFor.push(`socket closed@${Date.now() - began}`));
       });
       const original = (await sessionSnapshot(socketPath)).panes.find((p) => p.pane_id === pane);
       assert.ok(original);
@@ -158,8 +167,10 @@ try {
       await output.catch(async (error: unknown) => {
         // a held draft is one of these banners
         const banners = await page.locator(".terminal-banner").allTextContents();
-        const use = await page.evaluate(() => ({ now: `focused=${document.hasFocus()} ${document.visibilityState} at ${Math.round(performance.now())}`, seen: (window as unknown as { pageUse: string[] }).pageUse }));
-        throw new Error(`${error instanceof Error ? error.message : String(error)}; input sent: ${JSON.stringify(typed.join(""))}; banners: ${JSON.stringify(banners)}; page in use: ${JSON.stringify(use)}; sent for the pane: ${JSON.stringify(sentFor)}; drawn since: ${JSON.stringify(drawn.slice(-300))}`);
+        // both clocks at the moment it gives up: the page's performance.now() and the ms since `began`
+        const use = await page.evaluate((sinceBegan) => ({ now: `focused=${document.hasFocus()} ${document.visibilityState} at ${Math.round(performance.now())} (began+${sinceBegan})`, seen: (window as unknown as { pageUse: string[] }).pageUse }), Date.now() - began)
+          .catch((cause: unknown) => `the page did not answer: ${String(cause)}`);
+        throw new Error(`${error instanceof Error ? error.message : String(error)}; input sent: ${JSON.stringify(typed.join(""))}; banners: ${JSON.stringify(banners)}; page in use: ${JSON.stringify(use)}; sent for the pane: ${JSON.stringify(sentFor.slice(-200))}; drawn since: ${JSON.stringify(drawn.slice(-300))}`);
       });
       const read = await paneRead({ paneId: pane, source: "visible" }, socketPath);
       assert.match(read.text, /(?:^|\n)REATTACH-OK(?:\r?\n|$)/);
