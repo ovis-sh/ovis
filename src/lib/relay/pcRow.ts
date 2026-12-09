@@ -9,11 +9,14 @@ import type { PcFinding, PcStatus } from "./pcStatus.ts";
 type AccountFacts = Partial<Pick<MyPc, "paired" | "offline" | "outdated" | "listed" | "joined" | "last_seen_at">>;
 
 /**
- * The account's word on a joined PC a list holds only as an account row (AccountOtherPc `lastSeenAt`): its last check-in,
- * null before its first. Undefined (no fresh account read) says nothing, so the row keeps its own facts alone.
+ * The account's word on a PC a page lists without a directory row of its own (a link row, a folded tree), the one way
+ * every such surface builds it: not heard from lately (`accountOff`), and, from a joined account row
+ * (AccountOtherPc `lastSeenAt`), its last check-in, null before its first. No `lastSeenAt` (no fresh account read) says
+ * nothing of the check-in.
  */
-export function joinedPcFacts(lastSeenAt: string | null | undefined): AccountFacts {
-  return lastSeenAt === undefined ? {} : { listed: true, joined: true, last_seen_at: lastSeenAt };
+export function accountRowFacts(accountOff: ReadonlySet<string>, pc: { readonly server_id: string; readonly lastSeenAt?: string | null | undefined }): AccountFacts {
+  const offline = accountOff.has(pc.server_id);
+  return pc.lastSeenAt === undefined ? { offline } : { offline, listed: true, joined: true, last_seen_at: pc.lastSeenAt };
 }
 
 export interface PcRowFacts {

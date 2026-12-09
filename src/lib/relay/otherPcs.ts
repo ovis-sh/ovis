@@ -713,8 +713,11 @@ export function useAccountPcsSettled(pcs: OtherPcs | null): boolean {
   return useSyncExternalStore(pcs?.subscribe ?? noSubscription, pcs?.accountSettled ?? (() => false));
 }
 
+/** What a row's word reads of the check-in: none read, none yet, or one (its time changes no word: `off` carries lateness). */
+const checkInOf = (pc: AccountOtherPc): "unread" | "never" | "seen" => pc.lastSeenAt === undefined ? "unread" : pc.lastSeenAt === null ? "never" : "seen";
+
 function sameAccountPc(a: AccountOtherPc, b: AccountOtherPc): boolean {
-  return a.server_id === b.server_id && a.name === b.name && a.relay === b.relay && a.server_public_key === b.server_public_key && a.open === b.open && a.off === b.off && a.lastSeenAt === b.lastSeenAt && a.reason === b.reason;
+  return a.server_id === b.server_id && a.name === b.name && a.relay === b.relay && a.server_public_key === b.server_public_key && a.open === b.open && a.off === b.off && checkInOf(a) === checkInOf(b) && a.reason === b.reason;
 }
 
 function sameRow(a: Machine, b: Machine): boolean {

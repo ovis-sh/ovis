@@ -583,22 +583,30 @@ it("shows the same reachability on the map and list for a PC with no registered 
   } finally { await page.render(null); installOtherPcs(null); probe.mockRestore(); saved.mockRestore(); }
 });
 
-it("a folded tree of a newly joined account PC says Checking… before any check, as its link row and My PCs do", async () => {
+// Before any check: what the account says of the PC (never checked in, heard from lately, not heard from for hours) is
+// the one word its folded tree, its link row and My PCs all say
+it.each([
+  { account: "a PC that has never checked in", off: false, lastSeenAt: null, word: "Checking…" },
+  { account: "a PC heard from lately", off: false, lastSeenAt: seen, word: "Seen recently" },
+  { account: "a PC not heard from for hours", off: true, lastSeenAt: "2026-12-06T09:00:00Z", word: "Off" },
+])("a folded tree, the link row and My PCs say one word before any check for $account", async ({ off, lastSeenAt, word }) => {
   page.window.history.replaceState({}, "", `/s/${"c".repeat(32)}/`);
   document.head.insertAdjacentHTML("beforeend", '<meta name="ovis-shell" content="relay">');
   const saved = spyOn(indexedDeviceStore, "list").mockResolvedValue([]);
   // no check settles while the rows are read: each stays before its first check
   const probe = spyOn(probes, "checkPc").mockReturnValue(new Promise(() => {}));
-  const row = { server_id: id, name: "NewPC", relay: "wss://relay.example", server_public_key: "key", open: true, off: false, lastSeenAt: null };
+  const row = { server_id: id, name: "NewPC", relay: "wss://relay.example", server_public_key: "key", open: true, off, lastSeenAt };
   const others = new OtherPcs({ hidden: () => false, onVisibility: () => noop, setTimeout: () => noop, storage: null, foldKey: key => key,
     open: () => new Promise(() => {}), events: () => noop, account: { read: async () => true, rows: () => [row] } });
   await others.readAccount();
   installOtherPcs(others);
   try {
+    renders(<ShellPcs pcs={[row]} status={new Map()} accountOff={new Set(off ? [id] : [])} recheck={noop} />, ".shell-pc-off > span:first-child", word, off ? ["Check again"] : []);
+    renders(<MyPcs devices={[]} accountPcs={[{ ...desk, offline: off, last_seen_at: lastSeenAt }]} checked={new Map()} phone={phone} />, ".my-pc-state", word);
     const folded: Machine = { ...machine, id: `shell-pc-${id}`, name: "NewPC", relay: { server_id: id, relay: "wss://relay.example" }, state: "disconnected" };
     for (const shown of [false, true]) {
       await view(<PagePcs shown={shown}>{tree([folded])}</PagePcs>);
-      expect(page.one('[aria-label="PC NewPC"] .machine-state').textContent).toBe("Checking…");
+      expect(page.one('[aria-label="PC NewPC"] .machine-state').textContent?.split(" · ")[0]).toBe(word);
     }
   } finally { await page.render(null); others.dispose(); installOtherPcs(null); probe.mockRestore(); saved.mockRestore(); }
 });
