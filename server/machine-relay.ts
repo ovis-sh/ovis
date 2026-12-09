@@ -7,6 +7,9 @@ import type { MachineManager } from "./machines.ts";
 import type { ServerMessage, SessionSnapshot } from "../shared/protocol.ts";
 import { LARGE_REPLY_BYTES } from "./herdr/client.ts";
 
+/** What a PC from before the built-in browser's removal says of the agents' browser tabs; no connection is told it. */
+const OLD_BROWSER_FRAMES: ReadonlySet<string> = new Set(["browser-control", "browser-file-chooser", "browser-copied"]);
+
 const SERVICE_RESTART_CLOSE_CODE = 1012;
 
 /** Unlinkable receipt identities for one connection server lifetime; no browser-controlled namespace crosses PCs or devices. */
@@ -108,18 +111,29 @@ export class MachineRelay {
   /**
    * A frame as the browser is told it: a frame that names `tokens` anywhere is read, whatever its key
    * order, and a snapshot among them re-written where a value leaves; a watch-only browser's features frame
-   * leaves its `paste_dir`; the rest pass unread. null: not told.
+   * leaves its `paste_dir`; the agents' browser tabs of a PC from before the built-in browser's removal are told to
+   * no one (`OLD_BROWSER_FRAMES`); the rest pass unread. null: not told.
    */
   private told(raw: string): string | null {
     const pasteDir = this.readOnly && raw.includes('"paste_dir"');
-    if (!raw.includes('"tokens"') && !pasteDir) return raw;
+    const tabs = raw.includes('"browser-');
+    if (!raw.includes('"tokens"') && !pasteDir && !tabs) return raw;
     let message: ServerMessage;
     try { message = JSON.parse(raw) as ServerMessage; } catch { return raw; }
+    if (tabs) {
+      const { type, features } = message as { type?: unknown; features?: unknown };
+      if (typeof type === "string" && OLD_BROWSER_FRAMES.has(type)) return null;
+      // the features frame and a snapshot both list what the PC offers
+      if ((message.type === "features" || message.type === "snapshot") && Array.isArray(features) && features.includes("browser-control")) {
+        message = { ...message, features: features.filter((feature) => feature !== "browser-control") } as ServerMessage;
+      }
+      if (!pasteDir && message.type === "features") return JSON.stringify(message);
+    }
     // a watch-only browser is not told the PC's upload folder (server/core/socket.ts), whatever its bridge says
     if (message.type === "features" && pasteDir) { const { paste_dir: _folder, ...features } = message; return JSON.stringify(features); }
     if (message.type !== "snapshot") return raw;
     const snapshot = this.browserSnapshot(message.snapshot);
-    return snapshot === message.snapshot ? raw : JSON.stringify({ ...message, snapshot });
+    return snapshot === message.snapshot && !tabs ? raw : JSON.stringify({ ...message, snapshot });
   }
   tick(now = Date.now()): void {
     if (this.closed) return;
@@ -157,6 +171,11 @@ export class MachineRelay {
         text = JSON.stringify(message);
       } else if (this.readOnly && message?.type === "role") {
         text = JSON.stringify({ type: "role", mode: "observe" });
+      } else if (message?.type === "browser-control" || message?.type === "browser-input") {
+        // A PC from before the built-in browser's removal still acts on these, and cannot tell who sent them: the
+        // relayed socket arrives as this server's trusted bridge, whoever the open LAN or Portal let in.
+        this.send(JSON.stringify({ type: "error", code: "browser_refused", message: "This server no longer drives a PC's browser tabs" }));
+        return;
       }
     } catch {}
     if (this.upstream.bufferedAmount + Buffer.byteLength(text) > OUTPUT_HARD_BYTES) { this.close(OUTPUT_STALLED_CLOSE_CODE, "input overflow"); return; }

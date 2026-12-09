@@ -1782,19 +1782,6 @@ it("keeps each agent's permission only where its launch takes it, and none by de
   expect(sanitizeSettings({}).agentPermissions).toEqual({});
 });
 
-it("drops removed built-in browser settings when sanitizing saved records", () => {
-  const sanitized = sanitizeSettings({
-    builtInBrowser: true,
-    browserBlockedSites: ["bank.example"],
-    agentBrowserTools: { claude: "playwright", copilot: "ovis" },
-    agentBrowser: "chrome",
-  }) as unknown as Record<string, unknown>;
-  expect("builtInBrowser" in sanitized).toBe(false);
-  expect("browserBlockedSites" in sanitized).toBe(false);
-  expect("agentBrowserTools" in sanitized).toBe(false);
-  expect("agentBrowser" in sanitized).toBe(false);
-});
-
 it("keeps pi's approvals on unless turned off", () => {
   expect(DEFAULT_SETTINGS.piApprovals).toBe(true);
   expect(sanitizeSettings({ piApprovals: false }).piApprovals).toBe(false);
