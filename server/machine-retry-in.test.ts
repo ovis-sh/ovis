@@ -6,7 +6,7 @@ import type { Machine, MachineEvent } from "../shared/machines.ts";
 import type { AgentRowTokens } from "../shared/pane-tokens.ts";
 import type { CompletionTracker } from "./completion.ts";
 import { subscribeMachineEvents } from "./machine-events.ts";
-import { MachineManager } from "./machines.ts";
+import { MachineActionRequired, MachineManager } from "./machines.ts";
 import type { PushService } from "./push.ts";
 
 type Runtime = { machine: Machine; attempts: number; retry?: ReturnType<typeof setTimeout> };
@@ -41,8 +41,8 @@ it("tells how long until it tries a PC again on its own only while that try wait
   expect(listed().retry_in_ms).toBeUndefined();
 });
 
-it("counts the tries that failed in a row since the PC was last up, and not the session it lost", () => {
-  const dir = mkdtempSync(join(tmpdir(), "ovis-failed-tries-"));
+it("tells how long tries have failed in a row since the PC was last up, never counting a session lost, a sign-in wait or a run a person ended", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ovis-failing-ms-"));
   const manager = new MachineManager(dir, {} as PushService, {} as CompletionTracker, async () => { throw new Error("fixture local offline"); });
   const internals = manager as unknown as Internals;
   const reconnect = spyOn(internals, "reconnect").mockImplementation(async () => {});
@@ -50,18 +50,38 @@ it("counts the tries that failed in a row since the PC was last up, and not the 
   const runtime = internals.runtime({ id: "pc", kind: "ssh", name: "PC", target: { destination: "pc" }, enabled: true, state: "connected", snapshot: null, error: null }) as Runtime & { generation: number };
   internals.machines.set("pc", runtime);
   const listed = () => manager.list().find((machine) => machine.id === "pc")!;
-  const fail = (message: string) => internals.lost(runtime, runtime.generation, new Error(message));
+  const fail = (error: string | Error) => internals.lost(runtime, runtime.generation, typeof error === "string" ? new Error(error) : error);
+  let clock = 1_000;
+  const now = spyOn(performance, "now").mockImplementation(() => clock);
+  cleanups.push(() => now.mockRestore());
 
   // a session that was up and is lost: nothing has failed yet, its first try again is waited for
-  fail("SSH connection ended");
-  expect([listed().state, listed().failed_tries]).toEqual(["reconnecting", undefined]);
-  fail("No ED25519 host key is known for pc and you have requested strict checking.");
-  expect(listed().failed_tries).toBe(1);
-  fail("No ED25519 host key is known for pc and you have requested strict checking.");
-  expect(listed().failed_tries).toBe(2);
+  fail("SSH bridge connection interrupted");
+  expect([listed().state, listed().failing_ms]).toEqual(["reconnecting", undefined]);
+  clock += 1_000;
+  fail("Remote herdr unavailable (503)");
+  expect(listed().failing_ms).toBe(0);
+  clock += 4_000;
+  fail("Remote herdr unavailable (503)");
+  expect(listed().failing_ms).toBe(4_000);
+
+  // a try that waits on a Windows sign-in ends the run: the failure after the sign-in starts a new one
+  fail(new MachineActionRequired("Sign in to Windows on PC", "windows_login"));
+  expect(listed().failing_ms).toBeUndefined();
+  clock += 60_000;
+  runtime.machine.action_required = null;
+  fail("Remote herdr unavailable (503)");
+  expect(listed().failing_ms).toBe(0);
+
+  // turned off and on again by a person: a new run too
+  clock += 30_000;
+  manager.patch("pc", { enabled: false });
+  manager.patch("pc", { enabled: true });
+  fail("Remote herdr unavailable (503)");
+  expect(listed().failing_ms).toBe(0);
 
   runtime.machine.state = "connected";
-  expect(listed().failed_tries).toBeUndefined();
+  expect(listed().failing_ms).toBeUndefined();
 });
 
 it("tells the time left in the machine events SSE and the socket send, read again when sidebar tokens change", () => {

@@ -1,8 +1,12 @@
 import type { Machine } from "../../../shared/machines.ts";
 import { otherPcServer } from "./otherPcs.ts";
 import { sshFailure } from "../userError.ts";
+import { NO_ROSTER_MS } from "./pcHub.ts";
 
-type SessionMachine = Pick<Machine, "state"> & Partial<Pick<Machine, "kind" | "enabled" | "error" | "action_required" | "updating" | "herdr_profile_id" | "failed_tries">>;
+type SessionMachine = Pick<Machine, "state"> & Partial<Pick<Machine, "kind" | "enabled" | "error" | "action_required" | "updating" | "herdr_profile_id" | "failing_ms">>;
+
+// ssh's own lines that it could not connect (its address, name or key did not get it in), never this app's words after it
+const SSH_DID_NOT_CONNECT = /connect to host|Could not resolve hostname|Permission denied \(/i;
 
 // the server's words for a relay PC's failed connection (shared/relay-channel.ts, server/relay-pc.ts)
 const RELAY_UNREACHABLE = /^(The relay (could not be reached|connection failed|closed the connection|did not answer)|Relay carrier lost during admission)/;
@@ -20,13 +24,6 @@ export function herdrAwayOnServer(machine: Partial<Pick<Machine, "state" | "erro
 
 export type MachineAway = "off" | "unreachable" | "refused" | "unresponsive";
 
-/**
- * Tries that failed in a row (Machine.failed_tries) before a PC its server keeps trying reads as failing, whatever the
- * failure says: a bounded wait, never Reconnecting for good. Two, so a herdr restarting under a session that was up (which
- * counts no try) is waited out by the first try again and the next.
- */
-export const FAILED_TRIES_FAILING = 2;
-
 export function relayAwayOnServer(machine: Pick<Machine, "state"> & Partial<Pick<Machine, "error">>): MachineAway | null {
   if (machine.state !== "reconnecting" || !machine.error) return null;
   if (machine.error.startsWith("The relay turned this device away")) return "refused";
@@ -39,18 +36,19 @@ export function relayAwayOnServer(machine: Pick<Machine, "state"> & Partial<Pick
  * Whether a PC this server added keeps failing to connect for a reason a later try may clear (it retries on its
  * own: `reconnecting` with the last failure), and which: the relay had nobody for it (`off`, as #4230's PCs list
  * says it), the relay or ssh could not reach it (`unreachable`: ssh's refusal, silence, unknown name or refused key
- * does not prove it off; for an SSH or address PC also any failure once FAILED_TRIES_FAILING tries failed in a row),
- * the relay turned this server away (`refused`), or it answered and did not finish connecting (`unresponsive`).
- * Null for a failure that does not say which (a lost connection, until tries after it fail too), what waits on a
- * person (a sign-in, a setup, an update), and a PC herdr or herdr-core manages.
+ * does not prove it off), the relay turned this server away (`refused`), or it answered and did not finish connecting
+ * (`unresponsive`: for an SSH PC, any other failure once its tries have failed in a row as long as a relay PC's open may
+ * take to bring its roster, NO_ROSTER_MS, so a herdr restarting is waited out on either; Machine.failing_ms).
+ * Null for a failure that does not say which (a lost connection, until tries after it fail for that long), what waits
+ * on a person (a sign-in, a setup, an update), and a PC herdr or herdr-core manages.
  */
 export function machineAway(machine: SessionMachine): MachineAway | null {
   if (!machine.enabled || machine.state !== "reconnecting" || machine.error == null || machine.action_required || machine.updating || machine.herdr_profile_id) return null;
   if (machine.kind === "relay") return relayAwayOnServer(machine);
-  if (machine.kind !== "ssh" && machine.kind !== "address") return null;
-  // ssh's own words about a connection it could not make come only from a try: the PC was not reached
-  if (machine.kind === "ssh" && sshFailure(machine.error) !== null) return "unreachable";
-  return (machine.failed_tries ?? 0) >= FAILED_TRIES_FAILING ? "unreachable" : null;
+  if (machine.kind !== "ssh") return null;
+  if (SSH_DID_NOT_CONNECT.test(machine.error) && sshFailure(machine.error) !== null) return "unreachable";
+  // ssh got in and what came after it kept failing: the PC answered and did not finish connecting
+  return (machine.failing_ms ?? 0) >= NO_ROSTER_MS ? "unresponsive" : null;
 }
 
 export function machineOnline(machine: Pick<Machine, "state">): boolean {
