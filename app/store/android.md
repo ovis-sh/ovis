@@ -86,7 +86,7 @@ What Google Play has:
 | 1.0.11 (19) | tag `v0.5.14` | internal testing |
 | 1.0.10 (18) | tag `v0.5.13` | internal testing |
 | 1.0.9 (17) | tag `v0.5.12` | internal testing |
-| 1.0.8 (16) | tag `v0.5.11` | — |
+| 1.0.8 (16) | tag `v0.5.11` | not recorded |
 | 1.0.7 (15) | tag `v0.5.10` | internal testing only (2026-11-26), not sent to review |
 | 1.0.6 (14) | main at `ab037b30` | internal testing, and sent to production review on 2026-11-21 |
 | 1.0.5 (13) | main at `d30527fd` | live on Google Play |
@@ -242,7 +242,7 @@ provider), and FCM carries the encrypted alerts, as service providers.
 usage counts, in the PC's browser and in the app alike, and the PC's owner can also block them with
 `OVIS_TELEMETRY=0` or `DO_NOT_TRACK=1`. Nothing goes out before the client has shown its one-line
 notice. They never include pane names, paths, terminal content, code or messages. What they hold
-is in [telemetry/README.md](../../telemetry/README.md); `https://ovis.sh/privacy/` (and
+is in [the guide](../../docs/guide.md#anonymous-usage-counts); `https://ovis.sh/privacy/` (and
 `/ko/privacy/`) says the same.
 
 ### PCs over SSH

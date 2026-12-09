@@ -13,6 +13,13 @@ What it keeps:
 - The Worker never reads the sender's address or any header other than the content type, and
   Workers Logs are off (`wrangler.toml`), so no request log keeps the address either.
 
+The `narrow` and `wide` maps also take one bucket per successful PC open way: `open_by_account_key`,
+`open_by_saved_pairing`, `open_by_saved_fallback` (the saved pairing worked after the PC refused the
+account key) and `open_by_join` (a new pairing), counted per session opened. Before removing a way,
+both widths in `counts` must show zero use for versions that record it; missing rows are not zero.
+`open_by_saved_fallback` happens mostly on old PCs that send no such counts, so it also needs every
+install below 0.5.7 (the first that takes the account key) gone from `active`.
+
 ## Deploy
 
 Prepare the database before deploying the Worker, then release the app version that sends
@@ -26,9 +33,21 @@ bunx wrangler d1 create herdr-web-ui-telemetry   # done once: its database_id is
 bunx wrangler d1 execute herdr-web-ui-telemetry --remote --file schema.sql
 ```
 
-`schema.sql` does not add columns to an existing table. A new column or table goes onto the
-database with `bunx wrangler d1 execute herdr-web-ui-telemetry --remote --command "ALTER TABLE …"`
-before a Worker that writes it is deployed.
+`schema.sql` does not add columns to an existing table. On an existing database, add what is
+missing, in this order, before deploying a Worker that writes it (`worker.test.ts` runs these exact
+statements, so keep them in step with `schema.sql`):
+
+```sh
+bunx wrangler d1 execute herdr-web-ui-telemetry --remote --command "ALTER TABLE events ADD COLUMN country TEXT"
+bunx wrangler d1 execute herdr-web-ui-telemetry --remote --command "ALTER TABLE events ADD COLUMN settings TEXT"
+bunx wrangler d1 execute herdr-web-ui-telemetry --remote --command "CREATE TABLE IF NOT EXISTS active (day TEXT NOT NULL, install_id TEXT NOT NULL, version TEXT NOT NULL, os TEXT NOT NULL, arch TEXT NOT NULL, install_method TEXT NOT NULL CHECK (install_method IN ('plugin','managed','source')), country TEXT, harnesses TEXT NOT NULL CHECK (json_valid(harnesses)), PRIMARY KEY (day, install_id)); CREATE INDEX IF NOT EXISTS active_day ON active (day);"
+bunx wrangler d1 execute herdr-web-ui-telemetry --remote --command "ALTER TABLE active ADD COLUMN usage TEXT CHECK (usage IS NULL OR json_valid(usage))"
+bunx wrangler d1 execute herdr-web-ui-telemetry --remote --command "ALTER TABLE events ADD COLUMN runtime TEXT CHECK (runtime IS NULL OR runtime IN ('herdr', 'herdr-core'))"
+bunx wrangler d1 execute herdr-web-ui-telemetry --remote --command "ALTER TABLE active ADD COLUMN runtime TEXT CHECK (runtime IS NULL OR runtime IN ('herdr', 'herdr-core'))"
+bunx wrangler d1 execute herdr-web-ui-telemetry --remote --command "CREATE TABLE IF NOT EXISTS counts (day TEXT NOT NULL, install_id TEXT NOT NULL, version TEXT NOT NULL, narrow TEXT CHECK (narrow IS NULL OR json_valid(narrow)), wide TEXT CHECK (wide IS NULL OR json_valid(wide)), PRIMARY KEY (day, install_id)); CREATE INDEX IF NOT EXISTS counts_day ON counts (day);"
+```
+
+The ALTERs keep existing rows; a new column reads `NULL` on them.
 
 A Worker change goes to staging first: the `staging` environment in `wrangler.toml` is the same
 Worker with a database of its own, `herdr-web-ui-telemetry-staging`, at
@@ -71,7 +90,8 @@ slip). It runs the installs, active installs, agent kinds, screens, ways in, pro
 and the last 7 finished days' button counts, and writes them as one report; `--html <file.html>` also
 writes them as one page with the shares drawn as bars. Under about ten installs a share is noise.
 
-The queries below are ones the report does not run. Run each from `telemetry/`:
+The queries below are for reading by hand; `worker.test.ts` runs the share, country, settings and
+theme queries against a real table. Run each from `telemetry/`:
 
 ```sh
 bunx wrangler d1 execute herdr-web-ui-telemetry --remote --command "<query>"
@@ -96,6 +116,21 @@ SELECT way.key AS way, way.value AS bucket, COUNT(*) AS install_days
 FROM active CROSS JOIN json_each(active.usage, '$.answers') AS way
 WHERE active.day >= date('now', '-6 days')
 GROUP BY way.key, way.value ORDER BY way, bucket;
+-- share of installs that used each counter at least once in the last 7 finished days, per width, among
+-- installs that sent counts at that width; a bucket's lower bound is 1, 3, 10 or 30 uses that day
+SELECT width, item.key AS counter, COUNT(DISTINCT c.install_id) AS installs,
+  ROUND(100.0 * COUNT(DISTINCT c.install_id) / (SELECT COUNT(DISTINCT install_id) FROM counts WHERE day >= date('now', '-7 days') AND day < date('now') AND (CASE width WHEN 'narrow' THEN narrow ELSE wide END) IS NOT NULL), 1) AS percent
+FROM (SELECT 'narrow' AS width UNION ALL SELECT 'wide') AS w
+JOIN counts c ON (CASE w.width WHEN 'narrow' THEN c.narrow ELSE c.wide END) IS NOT NULL
+CROSS JOIN json_each(CASE w.width WHEN 'narrow' THEN c.narrow ELSE c.wide END, '$.counts') AS item
+WHERE c.day >= date('now', '-7 days') AND c.day < date('now')
+GROUP BY width, counter ORDER BY width, installs DESC, counter;
+-- installs per country, each counted once under the last country it was seen in; NULL is an
+-- install never seen with one (heard from only before the country was kept, or never named one)
+SELECT country, COUNT(*) FROM (
+  SELECT (SELECT country FROM events WHERE install_id = e.install_id AND country IS NOT NULL ORDER BY rowid DESC LIMIT 1) AS country
+  FROM events e GROUP BY install_id
+) GROUP BY country ORDER BY 2 DESC;
 -- installs per version they last reported
 SELECT version, COUNT(*) FROM (SELECT install_id, MAX(version) AS version FROM events GROUP BY install_id) GROUP BY version ORDER BY version;
 -- OS, architecture and install method
@@ -116,6 +151,18 @@ CROSS JOIN json_each(latest_settings.settings) AS setting
 WHERE latest_settings.recency = 1
 GROUP BY setting.key, setting.type, setting.value
 ORDER BY setting.key, installs DESC, setting.type, setting.value;
+-- a focused distribution using json_extract: theme in each install's last non-NULL snapshot
+WITH latest_settings AS (
+  SELECT install_id, settings,
+    ROW_NUMBER() OVER (PARTITION BY install_id ORDER BY rowid DESC) AS recency
+  FROM events
+  WHERE settings IS NOT NULL
+)
+SELECT json_extract(settings, '$.theme') AS theme, COUNT(*) AS installs
+FROM latest_settings
+WHERE recency = 1
+GROUP BY theme
+ORDER BY installs DESC, theme;
 ```
 
 `MAX(version)` compares text, which orders `0.10.0` before `0.9.0`; read the version table with

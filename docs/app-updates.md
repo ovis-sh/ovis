@@ -36,6 +36,10 @@ Invariants:
   descend from it.
 - A failed check or build keeps the serving bridge running, and a candidate that fails its startup
   health check is replaced by the previous build.
+  When both the candidate and the previous build fail to start (herdr unavailable, for example), the
+  failure stays in the supervisor log and needs normal service recovery.
+- Only the launcher (`server/managed.ts`) runs from the source checkout, so a launcher change needs a
+  restart from an updated checkout (plugin reinstall or `git pull`).
 
 `server/updater.test.ts` and `server/api.contract.test.ts` hold these. `bun scripts/update-browser-qa.ts`
 runs a real update in a browser against a private Git remote.

@@ -141,7 +141,7 @@ turned off under Settings > About > Anonymous usage counts (in the app or on the
 `OVIS_TELEMETRY=0` on the PC. They hold a random ID made on the PC, the settings snapshot and how
 often the app's buttons were used (never what was typed or which pane), and the country the
 receiver reads from the PC's address (the address is not stored); the full list is in
-[telemetry/README.md](../../telemetry/README.md).
+[the guide](../../docs/guide.md#anonymous-usage-counts).
 A second route reaches the developer only once the user signs in (signing in is optional): the
 app signs in with the developer's account service, `account.ovis.sh` (`docs/account.md`), which
 keeps a random account ID and, for each sign-in method added, a one-way hash of that provider's
@@ -162,6 +162,10 @@ data from this app.** Then declare:
 |---|---|---|---|
 | Usage Data > Product Interaction (the settings chosen in the app, daily use, how often its buttons are used, whether by button, menu, shortcut or palette, and which of them were shown) | Analytics | Yes | No |
 | Identifiers > Device ID (the random install ID the PC makes; once signed in, the account service's device push subscriptions and PC relay IDs and keys) | Analytics, App Functionality | Yes | No |
+
+Not yet in these answers: the device's push token, which the push relay keeps per device since push
+shipped with `OvisNotifications` (Device ID, App Functionality, linked, not tracking). The privacy
+manifest needs the same line.
 | Location > Coarse Location (the country, two letters, of the usage counts; once signed in, the country and city of a join or link-page request) | Analytics, App Functionality | Yes | No |
 | Identifiers > User ID (the random account ID, only when signed in) | App Functionality | Yes | No |
 | Contact Info > Email Address (a keyed hash of the verified address, kept for the sign-in hint, only when signed in with GitHub or Google; Apple counts a hashed identifier as the data type) | App Functionality | Yes | No |
