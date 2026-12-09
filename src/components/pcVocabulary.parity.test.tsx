@@ -316,6 +316,24 @@ it.each(mapCases)("the map words and dots a PC as its row in the list and its tr
   if (patch.snapshot) expect(drawn.agentTip).toBe(word);
 });
 
+it("uses the viewer's account word for a matching SSH machine in the map and list", async () => {
+  await RelayOrbitStage.preload();
+  const devices = createDeviceListStore();
+  devices.set([]);
+  const ssh: Machine = { ...machine, id: "ssh-desk", kind: "ssh", name: "Registration" };
+  const roster: Machine[] = [{ ...machine, id: "local", kind: "local", name: "Here", server_id: "c".repeat(32) }, ssh];
+  const source = { account: async () => "acct", list: async () => ({ account: "acct", pcs: [desk] }), admit: async () => {} };
+  await view(<PagePcs shown watching machines={roster} accountSource={source}>
+    <MyPcRow machine={ssh} outside={false} items={[]} />
+    <RelayOrbitMap machines={roster} devices={devices} relayStatus={null} watching guest={false} selectedTarget={null} onSelectTarget={noop} />
+  </PagePcs>);
+  const word = page.one("[data-machine] .settings-description").textContent;
+  expect(word).toBe("Seen recently");
+  const nodes = page.container.querySelectorAll("[data-orbit-node]");
+  expect(nodes).toHaveLength(1);
+  expect(nodes[0]?.getAttribute("aria-label")?.split(", ")[1]).toBe(word);
+});
+
 /** Every other PC the sidebar lists, by name: its word (a tree's state word, a link row's first word), and the same on the map. */
 function sidebarAndMapPcs() {
   const firstWord = (text: string | null | undefined) => text?.split(" · ")[0] ?? null;

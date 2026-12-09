@@ -360,7 +360,7 @@ export function MachineSidebar(props: Props) {
     <Fragment key="other-pcs">
       <SidebarAccountPcs hidden={filter.active} tails={tails} />
       <p className={loadingWords === null ? "visually-hidden" : "tree-state"} role="status">{loadingWords}</p>
-      <ShellPcs {...shellPcs} pcs={otherLinks} tails={tails} failures={failures} reasons={accountReasons} />
+      <ShellPcs {...shellPcs} rowOf={linkRow} pcs={otherLinks} tails={tails} failures={failures} reasons={accountReasons} />
       {!agentsOnly && keyPcs?.signInAgain && <DesktopSignInAgain key={keyPcs.signInAgain.sign_in_id} session={keyPcs.signInAgain} />}
     </Fragment>,
     offCount > 0 && <div key="offline-pcs" className="machine-header is-compact">
@@ -370,7 +370,7 @@ export function MachineSidebar(props: Props) {
       </button>
     </div>,
     ...offMachines.map((machine) => group(machine, offMachines, !offShown)),
-    <div key="offline-links" hidden={!offShown}>{offLinks.length > 0 && <ShellPcs {...shellPcs} pcs={offLinks} tails={tails} failures={failures} reasons={accountReasons} />}</div>,
+    <div key="offline-links" hidden={!offShown}>{offLinks.length > 0 && <ShellPcs {...shellPcs} rowOf={linkRow} pcs={offLinks} tails={tails} failures={failures} reasons={accountReasons} />}</div>,
     // the hosted app's PC page lists every PC here, so adding one is here too, not on a list of PCs to pick from
     addExit === "shell" && !filter.active && <button key="add-pc" type="button" className="machine-new-row machine-add-pc" onClick={() => { props.closeDrawer?.(); void openAddPc("shell"); }}>
       <span className="sidebar-mark" aria-hidden="true"><Plus /></span><span className="machine-new-row-label">{t("Add PC")}</span>
