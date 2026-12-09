@@ -2,11 +2,11 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import { accountDeviceId, exportAccountKey } from "../../shared/account-records.ts";
 import { FakeAccountService } from "../../shared/account-service-fake.ts";
 import type { PairedDevice } from "../../shared/protocol.ts";
+import { windowPcId } from "../../shared/machines.ts";
 import { ACCOUNT_OPENS_ALL_FEATURE } from "../../shared/relay-mux.ts";
 import { accountRowOf, blockAccountDevice, DISCONNECT_STATUS, readAccountDevices, refreshConnectedPcs, removableInAccount } from "../../src/lib/account/removeDevice.ts";
 import { handleMachineRequest } from "../machine-api.ts";
 import type { MachineManager } from "../machines.ts";
-import { windowPcId } from "../../shared/machines.ts";
 import { AccountService } from "../../src/lib/account/service.ts";
 import { memoryAccountStore, memoryLock } from "../../src/lib/account/store.ts";
 import { bounded, relayAccountFixture, relayConnection, relayDevice, TestClock } from "../relay/test-helpers.ts";
@@ -83,8 +83,8 @@ test("a removal from the account list ends both account-key sessions without a t
   } finally { keepShellAccount(null); }
 });
 
-// release-0516-prep F1: the desktop has no hosted shell, so its Disconnect reaches another PC only through its own
-// server's PC routes; a 404 there left that PC letting the device in until its five-minute read
+// the desktop has no hosted shell: its Disconnect reaches another PC only through its own server's PC routes, and only
+// the PCs its own window drives; that PC ends the device's session at once, not at its five-minute read
 test("a Disconnect on the desktop ends the device's session on a PC its own server holds, without a timer pull", async () => {
   const service = new FakeAccountService();
   service.opensAll = service.deviceRemoval = true;

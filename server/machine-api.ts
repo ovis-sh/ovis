@@ -675,6 +675,9 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
         target.searchParams.delete("recheck");
         target.searchParams.set("profile-recheck", "0");
       }
+      // a read of that PC's account now only for a Disconnect, which waits for that PC's gap between reads; any other
+      // fresh read would have it ask the account service at once, as often as asked (account/mailbox.ts freshen)
+      if (path === "account/status" && target.searchParams.get("reason") !== "disconnect") target.searchParams.delete("fresh");
       let sent: BodyInit | null | undefined = ["GET", "HEAD"].includes(request.method) ? undefined : request.body;
       // a person's FAP call reaches that PC as theirs: the `pc` principal (`caller`) is an approved agent start's, made by
       // this server alone after a card (agent-tools/drivers/remote.ts), and never passed on for a device

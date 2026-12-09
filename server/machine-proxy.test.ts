@@ -190,6 +190,15 @@ it("has a connected PC read its account now for a Disconnect, with the PC's cred
   expect(statusAsked).toEqual([{ search: "?fresh=1&reason=disconnect", authorization: "Bearer remote-token", cookie: null }]);
 });
 
+it("has a PC read its account now through here only for a Disconnect, which waits for that PC's gap between reads", async () => {
+  const base = "http://127.0.0.1/api/machines/pc1/account/status";
+  statusAsked.length = 0;
+  for (const search of ["?fresh=1", "?fresh=1&reason=enrollment", "?reason=other&fresh=1&x=1", "?fresh=1&reason=disconnect", ""]) {
+    expect((await handleMachineRequest(new Request(`${base}${search}`), manager)).status).toBe(200);
+  }
+  expect(statusAsked.map(asked => asked.search)).toEqual(["", "?reason=enrollment", "?reason=other&x=1", "?fresh=1&reason=disconnect", ""]);
+});
+
 it("never asks a PC for a pane's or a folder's command rows for a watching device (#2132)", async () => {
   const base = "http://127.0.0.1/api/machines/pc1";
   for (const path of ["pane/commands?pane_id=w1:p1", "agent/commands?agent=claude"]) {
