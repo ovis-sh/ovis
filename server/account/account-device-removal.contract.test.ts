@@ -6,6 +6,7 @@ import { ACCOUNT_OPENS_ALL_FEATURE } from "../../shared/relay-mux.ts";
 import { accountRowOf, blockAccountDevice, DISCONNECT_STATUS, readAccountDevices, refreshConnectedPcs, removableInAccount } from "../../src/lib/account/removeDevice.ts";
 import { handleMachineRequest } from "../machine-api.ts";
 import type { MachineManager } from "../machines.ts";
+import { windowPcId } from "../../shared/machines.ts";
 import { AccountService } from "../../src/lib/account/service.ts";
 import { memoryAccountStore, memoryLock } from "../../src/lib/account/store.ts";
 import { bounded, relayAccountFixture, relayConnection, relayDevice, TestClock } from "../relay/test-helpers.ts";
@@ -104,7 +105,12 @@ test("a Disconnect on the desktop ends the device's session on a PC its own serv
   await blockAccountDevice(client, ACCOUNT, { key: target.spki, no: targetNo },
     { account: ACCOUNT, sign_in_id: "desktop", no, key: { private_key: signer.keys.privateKey, public_spki: signer.spki } });
   // the desktop window's own server: it holds the other PC as a connected PC and passes its routes on (machine-api.ts)
-  const manager = { endpoint: (pc: string) => pc === "other" ? { url: `http://127.0.0.1:${other.fixture.app.port}`, token: "" } : undefined,
+  // that PC as the own window's roster lists it: opened with the window's sign-in key, so watched by everyone else
+  // (server/machines.ts), and a PC this window only watches, which is asked nothing
+  const driven = windowPcId(other.serverId);
+  const roster = [{ id: driven, kind: "relay", name: "Other PC", state: "connected", view_only: true, own_window_drives: true },
+    { id: "watched", kind: "relay", name: "Watched PC", state: "connected", view_only: true }];
+  const manager = { endpoint: (pc: string) => pc === driven ? { url: `http://127.0.0.1:${other.fixture.app.port}`, token: "" } : undefined,
     trackTerminal: () => () => undefined } as unknown as MachineManager;
   const passed: string[] = [];
   const real = globalThis.fetch;
@@ -112,12 +118,12 @@ test("a Disconnect on the desktop ends the device's session on a PC its own serv
     const path = String(input);
     if (!path.startsWith("/")) return real(input, init);
     passed.push(path);
-    if (path.startsWith("/api/machines?")) return Response.json({ machines: [{ id: "other", kind: "relay", name: "Other PC", state: "connected" }] });
+    if (path.startsWith("/api/machines?")) return Response.json({ machines: roster });
     if (path.startsWith("/api/machines/")) return handleMachineRequest(new Request(`http://127.0.0.1${path}`, init), manager);
     return Response.json({ account: ACCOUNT });
   }, { preconnect: real.preconnect }));
   try { await refreshConnectedPcs(); } finally { page.mockRestore(); }
-  expect(passed).toContain(`/api/machines/other/${DISCONNECT_STATUS}`);
+  expect(passed.filter(path => path.startsWith("/api/machines/"))).toEqual([`/api/machines/${driven}/${DISCONNECT_STATUS}`]);
   expect(await bounded(removed.serverError, 3_000).catch(() => "still open")).toBe("auth_revoked");
 });
 
