@@ -6,7 +6,7 @@ import { FILES, git, LAYERS, move, read, repoOf, tree } from "./server-move.fixt
 describe("server-move", () => {
   it("leaves a simulated importer's relative specifier for manual review", () => {
     const file = "apps/host/bundle.test.ts";
-    const source = 'leavesBundle("apps/host/account/mailbox.ts", "../relay/identity.ts");\n';
+    const source = 'leavesBundle("apps/host/account/mailbox.ts", "../relay/identity.ts");\nconst self = import(`./bundle.test.ts?case=${name}`);\n';
     const root = repoOf({ [file]: source, "apps/host/relay/identity.ts": "", "relay/worker.ts": "" });
     const { code, out } = move(root, "--only", "relay");
     expect(read(root, file)).toBe(source);

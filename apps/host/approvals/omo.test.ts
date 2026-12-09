@@ -226,7 +226,7 @@ describe.skipIf(!posix)("OmO's approval hook", () => {
     ];
     for (const [file, command] of fixtures) {
       for (const agent of ["omo", "pi"]) {
-        const prompt = parseInteractivePrompt(agent, readFileSync(new URL(`../fixtures/${mport.meta.url), "utf8"))!;
+        const prompt = parseInteractivePrompt(agent, readFileSync(new URL(`../fixtures/${file}`, import.meta.url), "utf8"))!;
         expect(prompt, `${file} ${agent}`).toMatchObject({ kind: "question", question: "Permission required: bash", options: asked.options.map((label) => ({ label })) });
         expect(parsedByPublicPrompt.get(prompt)?.approvalCommand?.split("\n").map((line) => line.trim()), `${file} ${agent}`).toEqual(command.split("\n").map((line) => line.trim()));
       }

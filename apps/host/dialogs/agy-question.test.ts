@@ -17,7 +17,7 @@ test("reads Antigravity 1.5.6's single question, whose hint names Enter Select",
 
 // A question Antigravity left on the screen when it exited, a shell's prompt under it: its keys would go to the shell
 test.each(["agy-1.5.6-ask", "agy-1.5.6-ask-multi"])("reads no question once other output stands under %s's key hint", (name) => {
-  const recorded = readFileSync(new URL(`../fixtures/${`, import.meta.url), "utf8");
+  const recorded = readFileSync(new URL(`../fixtures/${name}.txt`, import.meta.url), "utf8");
   expect(parseInteractivePrompt("agy", recorded)).not.toBeNull();
   expect(parseInteractivePrompt("agy", `${recorded.replace(/\s+$/, "")}\nuser@host:~$ echo pending\n`)).toBeNull();
   // Antigravity's own status row is the one row its screens keep there
@@ -32,7 +32,7 @@ test("takes the write-in field for open only while it ends the screen", () => {
 
 // Antigravity 1.5.19 draws the open write-in field with no `> `: empty rows, then the answer indented on every row it wraps onto
 test("reads Antigravity 1.5.19's write-in field, which marks no row", () => {
-  const fixture = (name: string) => readFileSync(new URL(`../fixtures/agy-1.5.19-${eta.url), "utf8");
+  const fixture = (name: string) => readFileSync(new URL(`../fixtures/agy-1.5.19-${name}.txt`, import.meta.url), "utf8");
   const question = parsedByPublicPrompt.get(parseInteractivePrompt("agy", fixture("ask"))!)!;
   const answer = "a long answer that should wrap across more than one row of the pane so we can see how agy 1.5.19 draws the continuation rows of its write-in field ok";
   const empty = fixture("writein-empty"), long = fixture("writein-long");

@@ -223,7 +223,7 @@ describe.skipIf(!posix)("omp's approval hook", () => {
 
   it("reads the command of omp's bash approval, and a command omp cut is a card only for a held request", () => {
     const read = (file: string) => {
-      const prompt = parseInteractivePrompt("omp", readFileSync(new URL(`../fixtures/${mport.meta.url), "utf8"))!;
+      const prompt = parseInteractivePrompt("omp", readFileSync(new URL(`../fixtures/${file}`, import.meta.url), "utf8"))!;
       expect(prompt, file).toMatchObject({ kind: "approval", title: "Allow tool: bash", options: [{ label: "Approve" }, { label: "Deny" }] });
       return parsedByPublicPrompt.get(prompt)!;
     };

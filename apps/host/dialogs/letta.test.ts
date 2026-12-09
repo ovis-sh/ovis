@@ -7,7 +7,7 @@ import { KEY, parsedByPublicPrompt } from "./shared.ts";
 
 // Screens of letta-code 0.34.31's /model, recorded with colour in a herdr pane 120 columns wide
 // (local backend, Claude subscription providers for Anthropic and Amazon Bedrock).
-const screen = (name: string) => readFileSync(new URL(`../fixtures/letta/${xt`, import.meta.url), "utf8");
+const screen = (name: string) => readFileSync(new URL(`../fixtures/letta/${name}-0.34.31.txt`, import.meta.url), "utf8");
 const card = (shown: string) => {
   const prompt = parseInteractivePrompt("letta", shown);
   return prompt && { question: prompt.question, options: prompt.options.map((option) => option.label) };

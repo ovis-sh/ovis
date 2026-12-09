@@ -5,7 +5,7 @@ import { ConversationReadPending } from "../agents/common/conversation-shared.ts
 import { claudeChoices, claudeModelControl, claudeModelList, initializeModels, type ClaudeModelSources } from "./claude-model.ts";
 import { ModelChangeFailed } from "./model-control.ts";
 
-const fixture = (name: string) => readFileSync(new URL(`../fixtures/${mport.meta.url), "utf8");
+const fixture = (name: string) => readFileSync(new URL(`../fixtures/${name}`, import.meta.url), "utf8");
 // Claude Code 2.1.330's answer to `initialize`, and its transcript as recorded: /model sonnet, /effort high, /model
 // nosuchmodel (refused: "model not changed"), /model haiku, /effort max, one prompt answered by Haiku, then
 // /model claude-sonnet-5-5 (a model by its id, as the picker types it)

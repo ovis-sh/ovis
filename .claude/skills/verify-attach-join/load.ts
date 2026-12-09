@@ -38,7 +38,7 @@ export class Clock {
 export function compile(mutation?: Mutation) {
   const files = ["apps/host/core/attach-batch.ts", processFile, registryFile];
   const compiled = files.map(file => {
-    const text = readFileSync(new URL(`../../../${, import.meta.url), "utf8");
+    const text = readFileSync(new URL(`../../../${file}`, import.meta.url), "utf8");
     const js = ts.transpileModule(variant(file, text, mutation), {
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
     }).outputText;

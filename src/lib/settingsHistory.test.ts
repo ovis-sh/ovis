@@ -357,7 +357,8 @@ async function delayedHistory(initial: unknown[] = [null]) {
     return timerId;
   } });
   Object.defineProperty(globalThis, "clearTimeout", { configurable: true, writable: true, value: (id: number) => timers.delete(id) });
-  const module: typeof import("./settingsHistory.ts") = await import(`./settingsHistory.ts?delayed=${tch = async () => {
+  const module: typeof import("./settingsHistory.ts") = await import(`./settingsHistory.ts?delayed=${++loadId}`);
+  const dispatch = async () => {
     await new Promise<void>((resolve) => queueMicrotask(() => {
       for (const listener of listeners) listener({ state: history.state });
       resolve();

@@ -334,7 +334,7 @@ describe("the hook relay", () => {
 
   it("matches the command of Claude Code's own Bash dialog, and no other dialog", async () => {
     for (const version of ["2.1.318", "2.1.319"]) {
-      const prompt = parseInteractivePrompt("claude", readFileSync(new URL(`../fixtures/claude-diff-panel-${96.txt`, import.meta.url), "utf8"))!;
+      const prompt = parseInteractivePrompt("claude", readFileSync(new URL(`../fixtures/claude-diff-panel-${version}-borderless-bash-196.txt`, import.meta.url), "utf8"))!;
       expect(parsedByPublicPrompt.get(prompt)?.approvalCommand, version).toBe("git status --short > status.txt");
     }
     // a file dialog's subject is its path, never the text it writes
@@ -353,7 +353,8 @@ describe("the hook relay", () => {
     const asked = ask(hook, bash(command, "Run the command from long-A-1-yes.txt verbatim"));
     await holding;
     for (const width of [121, 47]) {
-      const prompt = parseInteractivePrompt("claude", readFileSync(new URL(`../fixtures/claude-bash-requires-approval-2.1.330-${ expect(prompt, `${width}`).toMatchObject({ kind: "approval", title: "Bash command" });
+      const prompt = parseInteractivePrompt("claude", readFileSync(new URL(`../fixtures/claude-bash-requires-approval-2.1.330-${width}.txt`, import.meta.url), "utf8"))!;
+      expect(prompt, `${width}`).toMatchObject({ kind: "approval", title: "Bash command" });
       const screen = parsedByPublicPrompt.get(prompt)?.approvalCommand;
       expect(typeof screen, `${width}`).toBe("string");
       expect(hooks.shown("p1", on(screen!))?.command, `${width}`).toBe(command);
@@ -604,7 +605,7 @@ it("shows the whole command under Claude's words for it", () => {
 const recorded = readFileSync(new URL("../fixtures/claude-hook-events-2.1.330.jsonl", import.meta.url), "utf8").trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
 const requestOf = (tool: string, index = 0) => recorded.filter((event) => event["tool_name"] === tool)[index]!;
 const dialogOf = (name: string) => {
-  const prompt = parseInteractivePrompt("claude", readFileSync(new URL(`../fixtures/claude-${.1.330-119.txt`, import.meta.url), "utf8"))!;
+  const prompt = parseInteractivePrompt("claude", readFileSync(new URL(`../fixtures/claude-${name}-approval-2.1.330-119.txt`, import.meta.url), "utf8"))!;
   return { prompt, dialog: on(parsedByPublicPrompt.get(prompt)?.approvalCommand ?? null) };
 };
 

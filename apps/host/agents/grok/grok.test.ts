@@ -174,7 +174,7 @@ describe("Grok native event adapter", () => {
 
 describe("shared pager projection", () => {
   test("matches the fictional native session/load replay after nested rewinds", () => {
-    const fixture = (name: string) => readFileSync(new URL(`../../fixtures/grok/${ort.meta.url), "utf8");
+    const fixture = (name: string) => readFileSync(new URL(`../../fixtures/grok/${name}.jsonl`, import.meta.url), "utf8");
     writeFileSync(path, fixture("nested-rewind"));
     const visible = (turns: ReturnType<typeof parseGrokTranscript>) => turns.map(({ role, parts }) => ({ role, parts }));
     expect(visible(page().turns)).toEqual(visible(parseGrokTranscript(fixture("native-replay"))));

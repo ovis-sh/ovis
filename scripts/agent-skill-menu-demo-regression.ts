@@ -21,7 +21,7 @@ const names = named.length > 0 ? named : readdirSync(caseDir).filter((file) => f
 // a case runs in the demo's hermes pane, shown as its agent, or in a pane it names whose demo agent is its own
 const cases: (SkillMenuCase & { name: string; target: string; transcript: string })[] = [];
 for (const name of names) {
-  const loaded = await import(`./skill-menu-cases/${illMenuCase;
+  const loaded = await import(`./skill-menu-cases/${name}.ts`) as SkillMenuCase;
   assert.equal(name.split("-")[0], loaded.agent, `scripts/skill-menu-cases/${name}.ts is ${loaded.agent}'s case`);
   const key = loaded.pane ?? "hermes";
   const demoAgent = SPECS.find((spec) => spec.key === key)?.agent;

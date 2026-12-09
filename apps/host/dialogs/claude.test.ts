@@ -8,12 +8,12 @@ import { registry } from "./registry.ts";
 import { ANSI_RE, parsedByPublicPrompt, type AnswerStep } from "./shared.ts";
 
 const fixture = (state: string, width: number): string =>
-  readFileSync(new URL(`../fixtures/claude-goal-2.1.304-${.meta.url), "utf8");
+  readFileSync(new URL(`../fixtures/claude-goal-2.1.304-${state}-${width}.txt`, import.meta.url), "utf8");
 
 /** Claude Code 2.1.304's /rewind, recorded over a resumed apple/banana session (fixtures named by state and width) */
 const rewind = (state: string, width: number): string => {
   const canonical = state === "confirm-apple-summarize-from-esc" ? "confirm-apple-restore-esc" : state;
-  return readFileSync(new URL(`../fixtures/claude-rewind-2.1.304-${rt.meta.url), "utf8");
+  return readFileSync(new URL(`../fixtures/claude-rewind-2.1.304-${canonical}-${width}.txt`, import.meta.url), "utf8");
 };
 
 describe("Claude Code's terminal rewind", () => {
@@ -45,7 +45,7 @@ describe("Claude Code's terminal rewind", () => {
 
 /** Claude Code 2.1.311's /effort, recorded through an isolated herdr's pane.read from the command down (fixtures named by Ultracode's state and width; none: a model without it) */
 const effort = (state: string, width: number): string =>
-  readFileSync(new URL(`../fixtures/claude-effort-2.1.311-${eta.url), "utf8");
+  readFileSync(new URL(`../fixtures/claude-effort-2.1.311-${state}-${width}.txt`, import.meta.url), "utf8");
 
 const LEVELS = ["low", "medium", "high", "xhigh", "max"];
 
@@ -251,7 +251,7 @@ describe("Claude Code's bare /goal", () => {
 describe("Claude's question beside its fullscreen diff panel", () => {
   // live-captured from Claude Code 2.1.303 (`"tui": "fullscreen"`, /diff shown) in a 180x52 pane, the
   // session's text reworded: every row carries the panel's left edge in column 99 and the panel's own text after it
-  const panel = (state: string) => readFileSync(new URL(`../fixtures/claude-diff-panel-2.1.303-${ "utf8");
+  const panel = (state: string) => readFileSync(new URL(`../fixtures/claude-diff-panel-2.1.303-${state}-180.txt`, import.meta.url), "utf8");
   const labels = (prompt: InteractivePrompt | null) => prompt?.options.map((option) => option.label);
 
   test("reads one question with long Korean descriptions, the panel's text left out", () => {
@@ -324,7 +324,7 @@ describe("Claude's question beside its fullscreen diff panel", () => {
     // live-captured in a 196x45 pane with the diff plugin off: the panel is a plain sidebar from column 109,
     // its "No changes this session" on the question's row and its file note on the last row
     const edgeless = (version: string, state: string) =>
-      readFileSync(new URL(`../fixtures/claude-diff-panel-${e}-196.txt`, import.meta.url), "utf8");
+      readFileSync(new URL(`../fixtures/claude-diff-panel-${version}-borderless-${state}-196.txt`, import.meta.url), "utf8");
     for (const version of ["2.1.318", "2.1.319"]) {
       const prompt = parseInteractivePrompt("claude", edgeless(version, "bash"));
       expect(prompt, version).toMatchObject({ title: "Bash command", question: "Do you want to proceed?" });
@@ -361,7 +361,7 @@ describe("Claude's question beside its fullscreen diff panel", () => {
 describe("Claude's words over its question (#2088)", () => {
   // live-captured from Claude Code 2.1.311 in a 119- and a 40-column pane while the question waited;
   // its session file had neither the words nor the call until the answer
-  const asked = (width: number) => readFileSync(new URL(`../fixtures/claude-question-words-2.1.311-${;
+  const asked = (width: number) => readFileSync(new URL(`../fixtures/claude-question-words-2.1.311-${width}.txt`, import.meta.url), "utf8");
   const withAbove = (screen: string, lines: string[]): string => {
     const rows = screen.split("\n");
     const start = rows.findIndex((row) => row.startsWith("● The file"));
@@ -498,7 +498,7 @@ describe("Claude's words over its question (#2088)", () => {
 
 /** Claude Code 2.1.312's question panel at 120 columns, colors kept: two questions and the review (#2465) */
 const tabsPanel = (state: string): string =>
-  readFileSync(new URL(`../fixtures/claude-tabs-2.1.312-${a.url), "utf8");
+  readFileSync(new URL(`../fixtures/claude-tabs-2.1.312-${state}-120.ansi`, import.meta.url), "utf8");
 
 describe("Claude Code's question tabs as the card's steps", () => {
   const steps = (prompt: InteractivePrompt | null) => prompt?.steps?.map(({ label, answered, current, can_navigate }) => [label, answered, current, can_navigate ?? false]);
@@ -592,7 +592,7 @@ describe("Claude Code's question tabs as the card's steps", () => {
 describe("the preview Claude draws for the option under its cursor (#1212)", () => {
   // live-captured from Claude Code 2.1.312 in a 119- and a 67-column pane: an option's `preview` is
   // drawn for the option under the cursor only, wrapped at the box's width and cut to its first rows
-  const shown = (option: string, width: number) => parseInteractivePrompt("claude", readFileSync(new URL(`../fixtures/claude-question-preview-2.1.312-${"utf8"));
+  const shown = (option: string, width: number) => parseInteractivePrompt("claude", readFileSync(new URL(`../fixtures/claude-question-preview-2.1.312-${option}-${width}.txt`, import.meta.url), "utf8"));
 
   test("reads the box as drawn, for the option the cursor is on", () => {
     expect(shown("grid", 119)?.option_preview).toEqual({ option_index: 0, text: "+--+ +--+\n|  | |  |\n+--+ +--+\ngrid of cards" });

@@ -16,7 +16,7 @@ import { answerKeys, handlePromptRequest } from "./prompt.ts";
  * it, reduced from the recorded session file to the user message and the assistant message that holds the call
  * (apps/host/fixtures/gjc-ask-0.22.0-*).
  */
-const fixture = (name: string) => fileURLToPath(new URL(`../fixtures/gjc-ask-0.22.0-${);
+const fixture = (name: string) => fileURLToPath(new URL(`../fixtures/gjc-ask-0.22.0-${name}`, import.meta.url));
 const SCREEN = readFileSync(fixture("single.txt"), "utf8");
 const open = (): OmoAsks => new OmoAskReader(ompAsksAfter).read(fixture("open.jsonl"));
 const card = (screen = SCREEN) => parseFallbackPrompt("gjc", screen);

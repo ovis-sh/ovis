@@ -266,7 +266,7 @@ export function sourceEdits({ moves, trackedSet, dirs, split, entries, formTo, a
         if (repoMode) edits.push({ start: node.getStart(source), end: node.getEnd(), text: node.getText(source) });
       } else if (moving(file) && ts.isIdentifier(node) && /^__(?:dirname|filename)$/.test(node.text)) {
         flag(node, `${node.text} used in a way this tool does not read`);
-      } else if ((plain(node) || ts.isTemplateHead(node)) && !handled.has(node) && /^\.\.?\//.test(node.text)) {
+      } else if ((plain(node) || (ts.isTemplateHead(node) && !handled.has(node.parent))) && !handled.has(node) && /^\.\.?\//.test(node.text)) {
         // Its base belongs to the caller (possibly a simulated importer), not to this source file.
         const start = node.getStart(source), end = node.getEnd();
         if (!edits.some((edit) => edit.start <= start && end <= edit.end)) {

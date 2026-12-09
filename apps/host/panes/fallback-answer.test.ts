@@ -68,7 +68,7 @@ const labels = (prompt: InteractivePrompt) => prompt.options.map((option) => opt
 // key had no screen to compare (readKnownPrompt reads none for them), and what they redraw while the prompt waits
 // (Copilot's logo and timer, Grok's status line) changed the id every second. Recorded on Copilot 1.0.109, Grok
 // 1.0.77 and Antigravity 1.5.6.
-const recorded = (name: string): string => readFileSync(new URL(`../fixtures/${`, import.meta.url), "utf8");
+const recorded = (name: string): string => readFileSync(new URL(`../fixtures/${name}.txt`, import.meta.url), "utf8");
 
 test.each([false, true])("answers a Copilot option only while the same ask_user call is live (replaced: %p)", async replaced => {
   const screen = recorded("copilot-1.0.109-ask-32s");

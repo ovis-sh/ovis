@@ -128,7 +128,8 @@ describe("Ovis for Mac", () => {
           window: { configurable: true, value: page },
           navigator: { configurable: true, value: { userAgent, maxTouchPoints: 0 } },
         });
-        const { useInstallPrompt } = await import(`./install.ts?mac=${        const State = () => String(useInstallPrompt().installed);
+        const { useInstallPrompt } = await import(`./install.ts?mac=${installed}`);
+        const State = () => String(useInstallPrompt().installed);
         expect(renderToStaticMarkup(createElement(State))).toBe(installed);
       }
     } finally {
