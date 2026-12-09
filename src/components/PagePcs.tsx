@@ -292,10 +292,13 @@ export function useMachineRow() {
   const pageRow = usePagePcRow();
   return (machine: Parameters<typeof pcSession>[0] & Pick<Machine, "id" | "relay" | "server_id">, facts: Omit<PcRowFacts, "session"> = {}) => {
     const id = (machine.id === "local" ? page.ownPc : null) ?? machine.relay?.server_id ?? machine.server_id;
+    const session = (machine.id === "local" ? page.ownSession : undefined) ?? pcSession(machine);
+    const listed = id === undefined ? undefined : page.account.find(pc => pc.server_id === id);
     return pageRow(id, {
-      session: (machine.id === "local" ? page.ownSession : undefined) ?? pcSession(machine),
-      // a folded tree knows the account's word on its PC exactly as its link row does (rowReach)
-      ...(id === undefined ? {} : { pc: accountRowFacts(page.accountOff, page.account.find(pc => pc.server_id === id) ?? { server_id: id }) }),
+      session,
+      // a folded tree, or a PC the account lists, knows the account's word on it exactly as its link row does (rowReach);
+      // an open session's word is its own
+      ...(id !== undefined && (session.resting || listed !== undefined) ? { pc: accountRowFacts(page.accountOff, listed ?? { server_id: id }) } : {}),
       // a removal is this device's own way to the PC: a tree another PC's server holds to it is that server's connection
       ...(otherPcServer(machine.id) === null && !isWindowPc(machine.id) ? { removed: false } : {}),
       ...facts,

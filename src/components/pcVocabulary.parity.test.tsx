@@ -9,7 +9,8 @@ import type { AccountPcState } from "../lib/api.ts";
 import { sweepLocks } from "../lib/relay/pcSweepLocks.fixture.ts";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 import { pcRow } from "../lib/relay/pcRow.ts";
-import { accountOtherRows } from "../lib/relay/pcPick.ts";
+import { accountOpenablePcs, accountOtherRows } from "../lib/relay/pcPick.ts";
+import { windowLinkPcs } from "../lib/account/desktopPcs.ts";
 import { pcSession } from "../lib/relay/pcSession.ts";
 import * as probes from "../lib/relay/pcStatus.ts";
 import type { PcStatus } from "../lib/relay/pcStatus.ts";
@@ -110,6 +111,26 @@ it("the My PCs list and drawer say Checking for a newly joined PC, with or witho
     renders(<MyPcs devices={[]} accountPcs={[pc]} checked={status} phone={phone} />, ".my-pc-state", "Checking…");
     renders(<ShellPcs pcs={pcs} status={status} accountOff={new Set()} recheck={noop} />, ".shell-pc-off > span:first-child", "Checking…", [...actions]);
   }
+});
+
+it("the desktop window's link row, PC switch and Settings say one word before the first check, for a PC seen lately and one never checked in", async () => {
+  const fresh = "b".repeat(32);
+  const pcs: MyPc[] = [{ ...desk, accountOpen: true }, { ...desk, server_id: fresh, name: "Fresh", last_seen_at: null, accountOpen: true }];
+  // the window's first check of Desk is under way; Fresh's has not started yet
+  const status = new Map<string, PcStatus>([[id, { kind: "checking" }]]);
+  const roster: Machine[] = [{ ...machine, id: "here", kind: "local", name: "Local", server_id: "c".repeat(32) } as Machine];
+  page.window.happyDOM.setViewport({ width: 390, height: 844 });
+  await view(<PagePcs shown desktop={{ pcs: windowLinkPcs(accountOpenablePcs(pcs)), failures: new Map(), status, accountOff: new Set(), signInAgain: null, account: "acct", remove: noop, restore: noop, recheck: noop }}>
+    <HeaderPcSwitch name="Local" className="test" machines={roster} selectedMachineId="here" onPick={noop} />
+    {tree(roster)}
+    <ul>{pcs.map((pc) => <SettingsAccountRow key={pc.server_id} pc={pc} />)}</ul>
+  </PagePcs>);
+  const link = (serverId: string) => page.one(`a[href="/s/${serverId}/"]`).closest("li")!.querySelector(".shell-pc-off > span")?.textContent?.split(" · ")[0];
+  const settingsWords = [...page.container.querySelectorAll("li.devices-row .settings-description")].map((el) => el.textContent?.split(" · ")[0]);
+  await act(async () => page.one<HTMLButtonElement>(".pc-switch").click());
+  const switchWord = (serverId: string) => document.querySelector(`[data-item="link:${serverId}"] .row-sheet-hint`)?.textContent;
+  expect({ link: [link(id), link(fresh)], switch: [switchWord(id), switchWord(fresh)], settings: settingsWords })
+    .toEqual({ link: ["Seen recently", "Checking…"], switch: ["Seen recently", "Checking…"], settings: ["Seen recently", "Checking…"] });
 });
 
 it("the tree reads its actual relay session, not the directory or a synthetic check", async () => {
@@ -274,6 +295,15 @@ it("gives Settings, the header switch and the map the same non-reach word for ma
   const map = buildOrbitModel({ machines, devices: [], relayStatus: null, watching: false, guest: false, t: (key, vars) => translate("en", key, vars), rowOf: (pc) => pcRow({ session: pcSession(pc) }), links: [] });
   expect([page.one(".settings-description").textContent, document.querySelector(`[data-item="pc:${id}"] .menu-item-hint, [data-item="pc:${id}"] .row-sheet-hint`)?.textContent,
     map.nodes.find(node => node.targetId === id)?.state]).toEqual(["Disconnected", "Disconnected", "Disconnected"]);
+});
+
+it("the map draws a newly joined PC no check of runs as Checking…, never as an off PC", () => {
+  const folded: Machine = { ...machine, id: `shell-pc-${id}`, relay: { server_id: id, relay: "wss://relay.example" }, state: "disconnected" };
+  const machines = [{ ...machine, id: "here", name: "Local" }, folded];
+  const idle = (pc: Machine) => pcRow({ session: pcSession(pc), pc: { listed: true, joined: true, last_seen_at: null }, canRecheck: true });
+  const node = buildOrbitModel({ machines, devices: [], relayStatus: null, watching: false, guest: false, t: (key, vars) => translate("en", key, vars), rowOf: idle, links: [] })
+    .nodes.find((n) => n.targetId === folded.id);
+  expect([node?.state, node?.offline, node?.route]).toEqual(["Checking…", false, "unknown"]);
 });
 
 /** The PC `machine` in Settings' list, in the sidebar's tree and on the map, drawn from the same page facts: each one's word and dot. */

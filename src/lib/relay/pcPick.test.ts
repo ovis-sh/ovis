@@ -25,14 +25,14 @@ const open = { keyed: true };
 
 describe("pcOpenability: the one rule for opening an account PC by the account key, with the reason it may not", () => {
   it("opens a trusted PC by the key and relay its row carries", () => {
-    expect(pcOpenability(accountPc(), open)).toEqual({ open: true, target: { server_id: ID, server_public_key: KEY, relay: RELAY, name: "Desk" } });
-    expect(pcOpenability(accountPc({ offline: true }), open)).toEqual({ open: true, target: { server_id: ID, server_public_key: KEY, relay: RELAY, name: "Desk", off: true } });
+    expect(pcOpenability(accountPc(), open)).toEqual({ open: true, target: { server_id: ID, server_public_key: KEY, relay: RELAY, name: "Desk", lastSeenAt: SEEN_AT } });
+    expect(pcOpenability(accountPc({ offline: true }), open)).toEqual({ open: true, target: { server_id: ID, server_public_key: KEY, relay: RELAY, name: "Desk", off: true, lastSeenAt: SEEN_AT } });
   });
 
   // change 8: the account key first for the account's PCs, a pairing saved here or not
   it("opens a PC a finished pairing here also opens by the account key, by the route the account vouches for", () => {
     const paired = accountPc({ paired: true, join: undefined, accountRoute: { server_public_key: KEY, relay: RELAY } });
-    expect(pcOpenability(paired, open)).toEqual({ open: true, target: { server_id: ID, server_public_key: KEY, relay: RELAY, name: "Desk" } });
+    expect(pcOpenability(paired, open)).toEqual({ open: true, target: { server_id: ID, server_public_key: KEY, relay: RELAY, name: "Desk", lastSeenAt: SEEN_AT } });
   });
 
   it("opens a PC whose pairing here never finished by the account key: that pairing no longer holds it back", async () => {
@@ -57,7 +57,13 @@ describe("pcOpenability: the one rule for opening an account PC by the account k
     ["the last read failed but kept the trusted route", async () => ({ pc: accountPc(), here: { devices: [], ...open, fresh: false } })],
   ] as const)("opens by the account key when %s", async (_case, make) => {
     const { pc, here } = await make();
-    expect(pcOpenability(pc, here)).toEqual({ open: true, target: { server_id: ID, server_public_key: KEY, relay: RELAY, name: "Desk" } });
+    expect(pcOpenability(pc, here)).toEqual({ open: true, target: { server_id: ID, server_public_key: KEY, relay: RELAY, name: "Desk", lastSeenAt: pc.last_seen_at } });
+  });
+
+  it("carries the account's check-in on a joined PC's target, none on a PC that has not joined", () => {
+    const target = (pc: MyPc) => { const opened = pcOpenability(pc, open); return opened.open ? opened.target : null; };
+    expect([target(accountPc())?.lastSeenAt, target(accountPc({ last_seen_at: null }))?.lastSeenAt]).toEqual([SEEN_AT, null]);
+    expect(target(accountPc({ joined: undefined, last_seen_at: null }))).not.toHaveProperty("lastSeenAt");
   });
 
   it("says no_key before not_trusted when both are missing", () => {
