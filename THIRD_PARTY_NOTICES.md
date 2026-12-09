@@ -2008,8 +2008,8 @@ Copyright 2024 Mozilla Foundation, under the Apache License 2.0, whose full text
 
 ## Mermaid
 
-The chat's diagrams and the file viewer's are drawn by [Mermaid](https://github.com/mermaid-js/mermaid),
-which `dist/` carries as its own chunk. Its bundled dependencies keep their own licenses, which
+The chat's diagrams and the file viewer's are drawn by [Mermaid](https://github.com/mermaid-js/mermaid)
+(`mermaid` 12.1.0), which `dist/` carries as its own chunk. Its bundled dependencies keep their own licenses, which
 [Mermaid's repository](https://github.com/mermaid-js/mermaid) lists.
 
 ```

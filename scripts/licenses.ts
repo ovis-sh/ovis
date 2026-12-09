@@ -60,18 +60,45 @@ function licenseOf(json: { license?: unknown; licenses?: unknown }): string | nu
   return null;
 }
 
-/** Whether an SPDX expression is allowed: one allowed side of an OR is enough, every side of an AND must be. */
+/**
+ * Whether an SPDX expression is allowed: one allowed side of an OR is enough, every side of an AND must be, AND binds
+ * tighter than OR, and a parenthesised group is one operand. `X WITH exception` counts as X.
+ */
 export function allowed(expression: string, allow: readonly string[]): boolean {
   const ids = new Set(allow.map((id) => id.toLowerCase()));
-  const strip = (text: string): string => text.trim().replace(/^\((.*)\)$/, "$1").trim();
-  const check = (text: string): boolean => {
-    const plain = strip(text);
-    if (/\s+OR\s+/i.test(plain)) return plain.split(/\s+OR\s+/i).some(check);
-    if (/\s+AND\s+/i.test(plain)) return plain.split(/\s+AND\s+/i).every(check);
-    return ids.has(plain.toLowerCase());
+  const tokens = expression.match(/[()]|[^\s()]+/g) ?? [];
+  let at = 0;
+  const keyword = (word: string): boolean => tokens[at]?.toUpperCase() === word && (at++, true);
+  const either = (): boolean => {
+    let ok = both();
+    while (keyword("OR")) ok = both() || ok;
+    return ok;
   };
-  return check(expression);
+  const both = (): boolean => {
+    let ok = operand();
+    while (keyword("AND")) ok = operand() && ok;
+    return ok;
+  };
+  const operand = (): boolean => {
+    if (tokens[at] === "(") {
+      at++;
+      const ok = either();
+      if (tokens[at++] !== ")") throw new Error(`unbalanced licence expression: ${expression}`);
+      return ok;
+    }
+    const id = tokens[at++];
+    if (id === undefined || id === ")") throw new Error(`incomplete licence expression: ${expression}`);
+    if (keyword("WITH")) at++;
+    return ids.has(id.toLowerCase());
+  };
+  const ok = either();
+  if (at !== tokens.length) throw new Error(`unreadable licence expression: ${expression}`);
+  return ok;
 }
+
+/** Whether the notices name the package itself, not only a longer name that starts or ends with it (`react` in `react-dom`). */
+const namedIn = (notices: string, name: string): boolean =>
+  new RegExp(`(?<![\\w@/.-])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w/-])`).test(notices);
 
 const exceptionFor = (policy: Policy, name: string): Exception | undefined =>
   policy.exceptions.find((exception) => exception.name === name || (exception.platforms !== undefined && name.startsWith(exception.platforms)));
@@ -109,12 +136,12 @@ export function licenceProblems(tree: Tree, policy: Policy): string[] {
     for (const path of tree.tracked) {
       const patch = /(?:^|\/)patches\/([^/]+)\.patch$/.exec(path)?.[1];
       if (patch !== undefined && named(decodeURIComponent(patch))) problems.push(`${path} is a patch of ${exception.name}, an exception under ${exception.license} that Ovis may only ship unmodified: delete it.`);
-      else if (path.split("/").slice(0, -1).includes(exception.name)) problems.push(`${path} sits in a folder named ${exception.name}, which looks like a vendored copy of an exception under ${exception.license}: Ovis uses it only as installed, unmodified.`);
+      else if (path.split("/").slice(0, -1).some(named)) problems.push(`${path} sits in a folder named after ${exception.name}, which looks like a vendored copy of an exception under ${exception.license}: Ovis uses it only as installed, unmodified.`);
     }
   }
   for (const manifest of tree.manifests) {
     for (const name of Object.keys(manifest.dependencies ?? {})) {
-      if (!tree.notices.includes(name)) problems.push(`${manifest.path} depends on ${name}, which THIRD_PARTY_NOTICES.md does not name: add its licence and copyright notice there.`);
+      if (!namedIn(tree.notices, name)) problems.push(`${manifest.path} depends on ${name}, which THIRD_PARTY_NOTICES.md does not name: add its licence and copyright notice there.`);
     }
   }
   return problems;

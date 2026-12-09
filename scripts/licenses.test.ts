@@ -19,6 +19,11 @@ describe("licences", () => {
     expect(allowed("apache-2.0", policy.allow)).toBe(true);
     expect(allowed("MIT AND GPL-3.0", policy.allow)).toBe(false);
     expect(allowed("EPL-2.0", policy.allow)).toBe(false);
+    expect(allowed("GPL-3.0-only AND (MIT OR BSD-3-Clause OR ISC)", policy.allow)).toBe(false);
+    expect(allowed("(MIT OR Apache-2.0) AND BSD-3-Clause", policy.allow)).toBe(true);
+    expect(allowed("MIT OR GPL-3.0-only AND Apache-2.0", policy.allow)).toBe(true);
+    expect(allowed("Apache-2.0 WITH LLVM-exception", policy.allow)).toBe(true);
+    expect(() => allowed("(MIT OR ISC", policy.allow)).toThrow("unbalanced");
   });
 
   describe("planted", () => {
@@ -71,7 +76,23 @@ describe("licences", () => {
       const tree = clean();
       tree.tracked.push("shared/vendor/web-push/index.js");
       expect(licenceProblems(tree, policy)).toEqual([
-        "shared/vendor/web-push/index.js sits in a folder named web-push, which looks like a vendored copy of an exception under MPL-2.0: Ovis uses it only as installed, unmodified.",
+        "shared/vendor/web-push/index.js sits in a folder named after web-push, which looks like a vendored copy of an exception under MPL-2.0: Ovis uses it only as installed, unmodified.",
+      ]);
+    });
+
+    it("refuses a vendored copy of an exception's platform package", () => {
+      const tree = clean();
+      tree.tracked.push("shared/vendor/lightningcss-linux-x64-gnu/index.js");
+      expect(licenceProblems(tree, policy)).toEqual([
+        "shared/vendor/lightningcss-linux-x64-gnu/index.js sits in a folder named after lightningcss, which looks like a vendored copy of an exception under MPL-2.0: Ovis uses it only as installed, unmodified.",
+      ]);
+    });
+
+    it("refuses a dependency whose name the notices hold only inside a longer name", () => {
+      const tree = clean();
+      tree.notices = "react-dom web-push";
+      expect(licenceProblems(tree, policy)).toEqual([
+        "package.json depends on react, which THIRD_PARTY_NOTICES.md does not name: add its licence and copyright notice there.",
       ]);
     });
 
