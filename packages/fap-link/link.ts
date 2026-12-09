@@ -88,18 +88,63 @@ interface Stored { readonly seq: number; readonly turn_id: string; readonly at: 
 /** Vocabulary 1, and the turn lines vocabulary 2 keeps. */
 export type ThreadEvent =
   | (Stored & { readonly kind: "turn_started"; readonly model: string })
-  | (Stored & { readonly kind: "tool"; readonly name: string; readonly content: Json; readonly failed?: boolean })
+  | (Stored & { readonly kind: "tool"; readonly name: string; readonly content: string; readonly failed?: boolean })
   | (Stored & { readonly kind: "assistant"; readonly text: string })
   | (Stored & { readonly kind: "steered"; readonly steer_id: string })
   | (Stored & { readonly kind: "turn_ended"; readonly status: "success" | "error" | "canceled" | "interrupted" | "lost"; readonly response: string; readonly error?: string })
   | { readonly kind: "idle" };
 
-/** A vocabulary 2 entity line (message, tool_call, terminal, plan, request, ...): its fields are the kind's own. */
-export interface EntityLine extends Stored {
-  readonly v: 2;
-  readonly kind: string;
-  readonly [field: string]: Json | undefined;
-}
+/** Vocabulary 2's entity lines, each with the fields schema/events.json requires of its kind. */
+interface EntityBase extends Stored { readonly v: 2 }
+
+export interface MessageLine extends EntityBase { readonly kind: "message"; readonly _meta?: JsonObject; readonly message_id: string; readonly role: "user" | "assistant" | "thought" | "system"; readonly content?: readonly Json[]; readonly name?: string; }
+export interface MessageChunkLine extends EntityBase { readonly kind: "message_chunk"; readonly _meta?: JsonObject; readonly message_id: string; readonly role: "user" | "assistant" | "thought" | "system"; readonly content: JsonObject; }
+export interface PeerMessageLine extends EntityBase { readonly kind: "peer_message"; readonly _meta?: JsonObject; readonly message_id: string; readonly sender?: string; readonly recipient?: string; readonly sender_message_id?: string; readonly recipient_message_id?: string; readonly content?: readonly Json[]; }
+export interface PeerMessageChunkLine extends EntityBase { readonly kind: "peer_message_chunk"; readonly _meta?: JsonObject; readonly message_id: string; readonly content: JsonObject; }
+export interface ToolCallLine extends EntityBase { readonly kind: "tool_call"; readonly _meta?: JsonObject; readonly tool_call_id: string; readonly name?: string; readonly title?: string; readonly tool_kind?: string; readonly status?: Json; readonly agent_status?: string; readonly content?: readonly Json[]; readonly locations?: readonly Json[]; readonly raw_input?: Json; readonly raw_output?: Json; readonly parent_tool_call_id?: string; readonly capabilities?: JsonObject; }
+export interface ToolCallChunkLine extends EntityBase { readonly kind: "tool_call_chunk"; readonly _meta?: JsonObject; readonly tool_call_id: string; readonly content: JsonObject; }
+export interface TerminalLine extends EntityBase { readonly kind: "terminal"; readonly _meta?: JsonObject; readonly terminal_id: string; readonly command?: string; readonly cwd?: string; readonly output?: string; readonly exit_status?: JsonObject; readonly size?: JsonObject; readonly truncated?: boolean; readonly capabilities?: JsonObject; }
+export interface TerminalChunkLine extends EntityBase { readonly kind: "terminal_chunk"; readonly _meta?: JsonObject; readonly terminal_id: string; readonly data: string; }
+export interface PlanLine extends EntityBase { readonly kind: "plan"; readonly _meta?: JsonObject; readonly plan_id: string; readonly entries?: readonly Json[]; readonly markdown?: string; readonly path?: string; readonly plan_meta?: JsonObject; }
+export interface PlanRemovedLine extends EntityBase { readonly kind: "plan_removed"; readonly _meta?: JsonObject; readonly plan_id: string; }
+export interface StateLine extends EntityBase { readonly kind: "state"; readonly _meta?: JsonObject; readonly state: string; readonly stop_reason?: string; readonly background?: readonly Json[]; readonly usage?: JsonObject; readonly error?: JsonObject; }
+export interface InfoLine extends EntityBase { readonly kind: "info"; readonly _meta?: JsonObject; }
+export interface UsageLine extends EntityBase { readonly kind: "usage"; readonly _meta?: JsonObject; readonly input_tokens?: number; readonly output_tokens?: number; readonly thinking_tokens?: number; readonly cache_read_tokens?: number; readonly cache_write_tokens?: number; readonly total_tokens?: number; readonly context_used?: number; readonly context_size?: number; readonly cost?: JsonObject; }
+export interface NoticeLine extends EntityBase { readonly kind: "notice"; readonly _meta?: JsonObject; readonly severity: "info" | "warning" | "error"; readonly title: string; readonly description?: string; }
+export interface ConfigLine extends EntityBase { readonly kind: "config"; readonly _meta?: JsonObject; readonly options: readonly Json[]; }
+export interface CommandsLine extends EntityBase { readonly kind: "commands"; readonly _meta?: JsonObject; readonly commands: readonly Json[]; }
+export interface CompactionLine extends EntityBase { readonly kind: "compaction"; readonly _meta?: JsonObject; readonly compaction_id: string; readonly status?: string; readonly summary?: string; readonly error?: string; readonly tokens_before?: number; readonly tokens_after?: number; readonly trigger?: string; readonly reason?: string; }
+export interface CompactionChunkLine extends EntityBase { readonly kind: "compaction_chunk"; readonly _meta?: JsonObject; readonly compaction_id: string; readonly content: JsonObject; }
+export interface SubagentLine extends EntityBase { readonly kind: "subagent"; readonly _meta?: JsonObject; readonly thread: string; readonly parent_turn_id?: string; readonly tool_call_id?: string; readonly native_id?: string; readonly title?: string; readonly description?: string; readonly agent_type?: string; readonly cwd?: string; readonly additional_directories?: readonly Json[]; readonly state?: "running" | "requires_action" | "idle" | "completed" | "failed" | "cancelled" | "unknown"; readonly state_snapshot?: JsonObject; readonly request_id?: string; readonly orphaned?: boolean; readonly capabilities?: JsonObject; }
+export interface RequestLine extends EntityBase { readonly kind: "request"; readonly _meta?: JsonObject; readonly request_id: string; readonly request_kind: string; readonly approval_kind?: "command" | "file_change" | "permission" | "question" | "other"; readonly title: string; readonly description?: string; readonly subject?: JsonObject; readonly options?: readonly Json[]; readonly schema?: JsonObject; readonly url?: string; readonly digest?: string; readonly unshowable?: JsonObject; readonly blocking: boolean; readonly deadline?: string; readonly fallback?: JsonObject; }
+export interface RequestResolvedLine extends EntityBase { readonly kind: "request_resolved"; readonly _meta?: JsonObject; readonly request_id: string; readonly outcome: "answered" | "declined" | "cancelled" | "timed_out" | "auto"; readonly answer?: Json; readonly by?: JsonObject; }
+export interface ReplayCompleteLine extends EntityBase { readonly kind: "replay_complete"; readonly _meta?: JsonObject; }
+export interface OtherLine extends EntityBase { readonly kind: "other"; readonly _meta?: JsonObject; readonly update?: JsonObject; readonly event?: JsonObject; }
+
+export type EntityLine =
+  | MessageLine
+  | MessageChunkLine
+  | PeerMessageLine
+  | PeerMessageChunkLine
+  | ToolCallLine
+  | ToolCallChunkLine
+  | TerminalLine
+  | TerminalChunkLine
+  | PlanLine
+  | PlanRemovedLine
+  | StateLine
+  | InfoLine
+  | UsageLine
+  | NoticeLine
+  | ConfigLine
+  | CommandsLine
+  | CompactionLine
+  | CompactionChunkLine
+  | SubagentLine
+  | RequestLine
+  | RequestResolvedLine
+  | ReplayCompleteLine
+  | OtherLine;
 
 export type Delivered = Cursor | ThreadEvent | EntityLine;
 
@@ -138,7 +183,7 @@ type CallFields<Op extends string> =
   & (Op extends SelectorOp ? { readonly selector: Selector } : { readonly selector?: never });
 
 /** A call of a registry op: its `env_given` and `selector` are there exactly where the spec requires them. */
-export type CallParams = { [Op in EnvGivenOp | SelectorOp]: CallFields<Op> }[EnvGivenOp | SelectorOp] | CallFields<"thread_list" | "sessions" | "session_delete" | "account_login" | "account_logout" | "fleet" | "devices" | "install">;
+export type CallParams = { [Op in EnvGivenOp | SelectorOp]: CallFields<Op> }[EnvGivenOp | SelectorOp] | CallFields<"hello" | "fleet_local" | "thread_list" | "sessions" | "session_delete" | "account_login" | "account_logout" | "fleet" | "devices" | "install">;
 
 export interface CallRequest { readonly jsonrpc: "2.0"; readonly id: number; readonly method: "call"; readonly params: CallParams }
 
@@ -164,10 +209,11 @@ export interface EventNotification { readonly jsonrpc: "2.0"; readonly method: "
 export interface EndNotification { readonly jsonrpc: "2.0"; readonly method: "end"; readonly params: { readonly sub: number; readonly error?: FapError } }
 
 interface Reply<R> { readonly jsonrpc: "2.0"; readonly id: number; readonly result: R; readonly error?: never }
-export type HelloReply = Reply<Hello>;
+/** On the wire `link` is whatever the host speaks: a caller reads a version it does not speak and refuses it. */
+export type HelloReply = Reply<Omit<Hello, "link"> & { readonly link: number }>;
 export type CallReply = Reply<Result>;
-export type SubscribeReply = Reply<{ readonly sub: number }>;
-export type CloseReply = Reply<Record<string, never>>;
+export type SubscribeReply = Reply<{ readonly sub: number; readonly kind?: never }>;
+export type CloseReply = Reply<{ readonly kind?: never; readonly sub?: never }>;
 
 /**
  * 1: the request failed on the host with an error of its own. 2: the host read it after its goodbye and ran none of
