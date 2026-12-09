@@ -1530,7 +1530,9 @@ The chat needs the agent's own session file. Check that the agent runs in a herd
 
 On Linux or WSL, several Codex panes can share one background server. If Codex shows **Back to bottom** in Terminal, return to the live end of the transcript and try Chat again.
 
-With Codex 0.174 on herdr, exit the old Codex process when it is idle, then reopen the conversation from **Earlier sessions…** in Ovis. Ovis resumes it outside the shared server so it can read its saved history as soon as Codex opens the transcript. To resume from a shell, run `codex resume <session-id> --no-daemon`. For a new conversation, run `codex --no-daemon`. The flag applies to that launch only.
+With Codex 0.174 on herdr, exit the old Codex process when it is idle, then reopen the conversation from **Earlier sessions…** in Ovis. Ovis resumes it outside the shared server so it can read its saved history as soon as Codex opens the transcript. If Terminal says the conversation is open in another app, close any other copy and use Codex's **Retry** after the shared server releases the conversation.
+
+To resume from a shell, run `codex resume <session-id> --no-daemon`. For a new conversation, run `codex --no-daemon`. The flag applies to that launch only.
 </details>
 
 <details>
