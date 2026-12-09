@@ -1,5 +1,5 @@
 /**
- * The PC's side of pairing with a typed code (packages/crypto/relay-pair-code.ts, docs/relay.md "Pairing
+ * The PC's side of pairing with a typed code (shared/relay-pair-code.ts, docs/relay.md "Pairing
  * with a typed code"). Minting a code starts a fresh six-digit pairing code, holds the code's
  * nameplate on the relay (relay/pair-room.ts) and answers each device that joins with one CPace
  * exchange. A device that knew the code gets the pairing offer the QR code shows, with that

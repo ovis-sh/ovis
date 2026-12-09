@@ -701,7 +701,7 @@ export class RelayTransport implements Transport {
           let opened = false;
           const counted = (url: string): RelaySocket => { opened = true; return untilClosed(socket(url), freed.resolve); };
           // KEY_PENDING: the PC proved itself and holds this code pairing for its screen, so the carrier is up and the
-          // channel's own approval window (packages/mux/relay-channel.ts) bounds the wait, not the direct budget
+          // channel's own approval window (shared/relay-channel.ts) bounds the wait, not the direct budget
           const keyProof = options.keyProof;
           const waiting = keyProof && ((fingerprint: string): void => { clearTimeout(timer); onPending?.(); keyProof(fingerprint); });
           (this.options.openChannel ?? openRelayChannel)(offer, { ...options, onClose, signal, direct, socket: counted, offerDirect: true, offerTailnet, ...(waiting ? { keyProof: waiting } : {}) }).then((channel) => {

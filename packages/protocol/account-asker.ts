@@ -42,7 +42,7 @@ export function placeName(language: string, place: AccountPlace): string | null 
 const BIDI_CONTROLS = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 
 /**
- * A device's name as one plain line, the form a signed `add` takes (packages/crypto/account-records.ts): no
+ * A device's name as one plain line, the form a signed `add` takes (shared/account-records.ts): no
  * control or bidi characters, single spaces, trimmed, at most 48 UTF-16 units of whole characters.
  * Used for names this device sends and for names it shows or signs.
  */

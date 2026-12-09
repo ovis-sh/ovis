@@ -8,7 +8,7 @@
  *   phone -> PC  PAIR_REVEAL   Np; the PC checks it against the commitment
  *   both show    digits = H(digits domain || binding || device key || Np || Nc) mod 10^6
  *
- * `binding` is the channel binding of the Noise handshake under them (packages/mux/relay-e2ee.ts
+ * `binding` is the channel binding of the Noise handshake under them (shared/relay-e2ee.ts
  * channelBinding): a relay that answers the phone with its own key runs two handshakes, so the two
  * ends hold different bindings. Neither end chooses the digits: the phone is held to Np before it
  * sees Nc, and the PC picks Nc before it sees Np, so a relay in the middle gets matching digits on

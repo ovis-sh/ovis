@@ -38,7 +38,7 @@ import type { PaneModelState } from "../../../packages/protocol/pane-model.ts";
 import type { ApprovalDecision, ApprovalHub, ApprovalRequest, ApprovalSource } from "./hub.ts";
 import { publishConversationDelta } from "../agents/common/conversation-delta.ts";
 
-/** The Codex versions measured with a TUI on its own server: its description's `tested.sdk` (packages/protocol/agents/codex.json). */
+/** The Codex versions measured with a TUI on its own server: its description's `tested.sdk` (shared/agents/codex.json). */
 const MEASURED = terminalWire("codex")!.tested.sdk!;
 
 /**

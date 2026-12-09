@@ -1,6 +1,6 @@
 /**
  * Keeps a regional copy of the hosted app (`app.ovis.sh`) on a relay box, for the regional app
- * address (`app-ap.ovis.sh`, packages/protocol/relay-regions.ts). Each run asks `app.ovis.sh` which commit it
+ * address (`app-ap.ovis.sh`, shared/relay-regions.ts). Each run asks `app.ovis.sh` which commit it
  * serves (its build.json), finds the GitHub release tagged on that commit, checks the release's
  * dist-shell.tar.gz against the SHA-256 published with it and against that commit, then checks
  * every file it would serve, byte for byte, against the same file fetched from `app.ovis.sh`, and

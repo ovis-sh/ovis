@@ -47,7 +47,7 @@ const bindings = new WeakMap<Channel, { record: HandshakeRecord; serverPublicKey
 
 const carrierText = (data: string | ArrayBuffer): string => typeof data === "string" ? data : new TextDecoder().decode(data);
 
-/** The protected Noise message of a hello or ready envelope (packages/crypto/vendor/paseo-e2ee/secure-channel.ts). */
+/** The protected Noise message of a hello or ready envelope (shared/vendor/paseo-e2ee/secure-channel.ts). */
 function handshakeMessage(text: string | undefined): Uint8Array | undefined {
   if (text === undefined) return;
   try {
@@ -69,7 +69,7 @@ const lengthPrefixed = (bytes: Uint8Array): Uint8Array => {
 /**
  * 32 bytes both ends of one protected handshake agree on and nobody else can make them share:
  * SHA-256 over a domain, the PC's static key and the two handshake messages. The pairing by
- * comparing digits (packages/crypto/relay-pair-sas.ts) is bound to it.
+ * comparing digits (shared/relay-pair-sas.ts) is bound to it.
  */
 export function channelBinding(channel: Channel): Uint8Array | undefined {
   const entry = bindings.get(channel);

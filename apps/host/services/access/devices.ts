@@ -306,7 +306,7 @@ interface UnconfirmedFirstPair {
 }
 
 /**
- * A browser's stream keys (packages/protocol/protocol.ts, "Browser stream keys"): HttpOnly cookies named
+ * A browser's stream keys (shared/protocol.ts, "Browser stream keys"): HttpOnly cookies named
  * `ovis_stream_<32 hex>` with the value `1`. They grant nothing. The key is in the NAME, so
  * two answers that each issue one (two tabs opening at once, before either had a key) add two
  * cookies instead of the second overwriting the first: every later request of that browser,
@@ -1662,7 +1662,7 @@ export class DeviceStore {
     return this.pending === pinned ? this.pending.named?.account ?? null : null;
   }
 
-  /** Whether `code` is the six digits of a code that pinnedCode names now: its offer carries the mark (packages/mux/relay-offer.ts `admission`). */
+  /** Whether `code` is the six digits of a code that pinnedCode names now: its offer carries the mark (shared/relay-offer.ts `admission`). */
   isPinnedCode(code: string): boolean {
     return this.pinnedCode() !== null && this.pending !== null && same(code, this.pending.code);
   }

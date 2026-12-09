@@ -14,7 +14,7 @@
  * - only the relay's origin comes from the request, and Portal gets none of this server's
  *   environment beyond what running and reaching the relay need: the token stays here.
  *
- * Who may open the address is the user's choice (packages/protocol/portal.ts PortalAuth): only the app's own
+ * Who may open the address is the user's choice (shared/portal.ts PortalAuth): only the app's own
  * token or a paired device, as before, or Portal's own sign-in in front of everything, a private
  * link, an Ethereum wallet or an OIDC account (Google or a company's). The choice is saved with the
  * rest of the state and a relaunch goes ahead only while it is unchanged. Two secrets reach the

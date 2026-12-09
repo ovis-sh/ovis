@@ -66,7 +66,7 @@ export interface RelayServiceOptions {
   readonly serverVersion?: RelayLinkOptions["serverVersion"];
   readonly minSupportedClient?: RelayLinkOptions["minSupportedClient"];
   /**
-   * Regional relays to measure against `relay`. Ovis's own (packages/protocol/relay-regions.ts) when neither
+   * Regional relays to measure against `relay`. Ovis's own (shared/relay-regions.ts) when neither
    * `relay` nor OVIS_RELAY_URL names a relay; none otherwise, so a self-hosted relay stays the only one.
    */
   readonly regionalRelays?: readonly string[];
@@ -649,7 +649,7 @@ export class RelayService {
       relay: this.advertised, code, ...(name ? { name } : {}), ...this.admissionMark(code), ...this.offerDirectHints() };
   }
 
-  /** The mark of an offer whose code lets a device in only on its account's word (packages/mux/relay-offer.ts `admission`). */
+  /** The mark of an offer whose code lets a device in only on its account's word (shared/relay-offer.ts `admission`). */
   private admissionMark(code: string): { admission?: 1 } {
     return this.services?.devices.isPinnedCode(code) ? { admission: 1 } : {};
   }

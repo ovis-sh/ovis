@@ -86,7 +86,7 @@ function matches(candidate: string, token: string): boolean {
   return left.length === right.length && timingSafeEqual(left, right);
 }
 
-/** The request carries the secret the desktop app started this server with (packages/protocol/machines.ts WINDOW_SECRET_ENV); never without one. */
+/** The request carries the secret the desktop app started this server with (shared/machines.ts WINDOW_SECRET_ENV); never without one. */
 export function windowSecretMatches(request: Request, secret: string): boolean {
   const presented = request.headers.get(WINDOW_SECRET_HEADER);
   return secret !== "" && presented !== null && matches(presented, secret);

@@ -231,7 +231,7 @@ export class PairCodeHost {
   }
 
   /**
-   * `offer` is the pairing offer's JSON (packages/mux/relay-offer.ts), sent only to a device that knew the
+   * `offer` is the pairing offer's JSON (shared/relay-offer.ts), sent only to a device that knew the
    * code; null when its six-digit code is no longer pending, which that device is told instead.
    */
   answer(frame: Uint8Array, offer: string | null): Uint8Array<ArrayBuffer> | null {

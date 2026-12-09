@@ -13,7 +13,7 @@ export const ADMISSION_FILE = "account-pc.json";
 
 export type OriginFrom = AdmissionFrom;
 export type OriginHow = AdmissionHow;
-/** A row's origin is the shared contract's (packages/protocol/account-snapshot.ts); `by` is the approving member's account key. */
+/** A row's origin is the shared contract's (shared/account-snapshot.ts); `by` is the approving member's account key. */
 export type RowOrigin = AdmissionOrigin;
 
 /** Whether a stored origin is one the shared contract accepts: a legacy one only with admit_no 0, every other from 1. */

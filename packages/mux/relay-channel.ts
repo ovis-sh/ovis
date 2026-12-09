@@ -147,7 +147,7 @@ export interface RelayChannelOptions {
   readonly carrier?: string;
   readonly requestTimeoutMs?: MuxOptions["requestTimeoutMs"];
   /**
-   * A new device with no pairing code pairs by comparing digits (packages/crypto/relay-pair-sas.ts): this
+   * A new device with no pairing code pairs by comparing digits (shared/relay-pair-sas.ts): this
    * shows them, and resolves once the person says the PC shows the same. Without it such a device
    * cannot pair. The PC's owner still has to approve it there. `approveOn`: the PC itself approves it on its own screen
    * (a first join), named by its system; absent when a device of the account may.
