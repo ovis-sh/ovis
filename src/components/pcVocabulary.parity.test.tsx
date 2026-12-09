@@ -10,7 +10,6 @@ import { readKeyPcs, useDesktopKeyPcs } from "../lib/account/desktopPcs.ts";
 import { AccountService } from "../lib/account/service.ts";
 import { ACCOUNT_PCS_CHANGED_EVENT } from "../lib/account/myPcs.ts";
 import { ACCOUNT_SESSION_EVENT } from "../lib/account/store.ts";
-import { accountOpenablePcs } from "../lib/relay/pcPick.ts";
 import { requestedSettingsPage } from "../lib/paletteSettings.ts";
 import { takeAddConnection } from "../lib/addConnectionRequest.ts";
 import { bounded } from "../../server/relay/test-helpers.ts";
