@@ -310,8 +310,9 @@ it("Sign out drops account PCs from the desktop list and map before the server d
     expect(names()).toEqual({ list: ["Code PC"], map: ["Code PC"] });
     await page.render(null);
     await page.render(<SettingsProvider><Desktop /></SettingsProvider>);
-    await until(() => "Code PC" in drawnPcs(), "the code pairing to draw after a reload with the old server roster");
-    expect(names()).toEqual({ list: ["Code PC"], map: ["Code PC"] });
+    // until the stored sign-in is read the server's roster shows as sent; the read that finds none hides the account's PCs
+    await until(() => JSON.stringify(names()) === JSON.stringify({ list: ["Code PC"], map: ["Code PC"] }),
+      "the reloaded page to read the ended sign-in and keep only the code pairing");
   } finally {
     await act(async () => { reply.resolve(new Response(null, { status: 204 })); });
   }

@@ -3,9 +3,12 @@ import { isWindowPc, type Machine } from "../../../shared/machines.ts";
 import { ACCOUNT_SIGN_OUT_EVENT } from "./service.ts";
 import { ACCOUNT_SESSION_EVENT, indexedAccountStore } from "./store.ts";
 
-/** The local sign-in owns the window PCs, not the lifetime of the server's signs stream. */
+/**
+ * The local sign-in owns the window PCs, not the lifetime of the server's signs stream. Until the stored sign-in has been
+ * read (undefined) the roster shows as the server sends it; only a read that finds no sign-in, or a sign-out, hides them.
+ */
 export function useDesktopRoster(roster: Machine[], desktopDrive: boolean) {
-  const [signedIn, setSignedIn] = useState(false);
+  const [signedIn, setSignedIn] = useState<boolean | undefined>(undefined);
   useEffect(() => {
     if (!desktopDrive) return;
     let version = 0;
@@ -34,7 +37,7 @@ export function useDesktopRoster(roster: Machine[], desktopDrive: boolean) {
   // Keep the wire roster intact. A disconnected signer can leave its window PCs there during the server's grace period.
   const own = useMemo<Machine[]>(() => {
     if (!desktopDrive) return roster;
-    if (!signedIn) return roster.some((pc) => isWindowPc(pc.id)) ? roster.filter((pc) => !isWindowPc(pc.id)) : roster;
+    if (signedIn === false) return roster.some((pc) => isWindowPc(pc.id)) ? roster.filter((pc) => !isWindowPc(pc.id)) : roster;
     if (!roster.some((pc) => pc.own_window_drives === true && pc.view_only === true)) return roster;
     return roster.map((pc) => {
       if (pc.own_window_drives !== true || pc.view_only !== true) return pc;
@@ -42,5 +45,5 @@ export function useDesktopRoster(roster: Machine[], desktopDrive: boolean) {
       return driving;
     });
   }, [desktopDrive, roster, signedIn]);
-  return { own, desktopAccountVisible: desktopDrive ? signedIn : undefined };
+  return { own, desktopAccountVisible: desktopDrive ? signedIn !== false : undefined };
 }
