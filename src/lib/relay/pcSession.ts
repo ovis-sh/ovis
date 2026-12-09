@@ -3,7 +3,7 @@ import { NO_ROSTER_MS, retryingAfterFailure, sshAway } from "../../../shared/ssh
 import { otherPcServer } from "./otherPcs.ts";
 import type { KeptPcLink } from "./pcLinksCache.ts";
 
-type SessionMachine = Pick<Machine, "state"> & Partial<Pick<Machine, "kind" | "enabled" | "error" | "action_required" | "updating" | "herdr_profile_id" | "failing_ms">>;
+type SessionMachine = Pick<Machine, "state"> & Partial<Pick<Machine, "kind" | "enabled" | "error" | "action_required" | "updating" | "herdr_profile_id" | "failing_ms" | "pairing_refused">>;
 
 // the server's words for a relay PC's failed connection (shared/relay-channel.ts, server/relay-pc.ts)
 const RELAY_UNREACHABLE = /^(The relay (could not be reached|connection failed|closed the connection|did not answer)|Relay carrier lost during admission)/;
@@ -72,12 +72,17 @@ export interface PcSession {
   readonly update: boolean;
   /** its login waits on the person's approval (Tailscale SSH in check mode): no failure, and no try fixes it but theirs */
   readonly approval?: boolean;
+  /** the PC refused this saved pairing's key, and that ended the session (Machine.pairing_refused) */
+  readonly pairingRefused?: true;
 }
 
 export function pcSession(machine: SessionMachine & Pick<Machine, "id">): PcSession {
   // An intentionally closed session has no observation about whether the PC itself is off.
   const resting = machine.state === "disconnected" && otherPcServer(machine.id) !== null;
-  return { resting, errorState: machine.state === "error", state: machine.state, away: machineAway(machine), update: machine.action_required === "update_bridge", approval: machine.enabled !== false && machine.action_required === "tailscale_check" };
+  const errorState = machine.state === "error";
+  return { resting, errorState, state: machine.state, away: machineAway(machine), update: machine.action_required === "update_bridge",
+    approval: machine.enabled !== false && machine.action_required === "tailscale_check",
+    ...(errorState && machine.pairing_refused === true ? { pairingRefused: true as const } : {}) };
 }
 
 /**
