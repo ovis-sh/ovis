@@ -17,6 +17,11 @@ export const WINDOW_PC_GRACE_MS = 15_000;
 /** The roster ID of an account PC the own window opened: the same each time it opens it again (no other PC's starts so). */
 export const windowPcId = (serverId: string): string => `account-${serverId}`;
 export const isWindowPc = (machineId: string): boolean => machineId.startsWith("account-");
+/**
+ * Whether the page reading this roster drives `pc`: a PC it does not only watch, or one the own desktop window opened
+ * with its sign-in key and drives (`own_window_drives`; every other device watches it, and only that window is shown it).
+ */
+export const drivenHere = (pc: Pick<Machine, "view_only" | "own_window_drives">): boolean => pc.view_only !== true || pc.own_window_drives === true;
 export const BRIDGE_PROTOCOL = 1;
 export const REMOTE_BUNDLE_VERSION = "60";
 export interface PaneTarget { machine_id: string; pane_id: string }
@@ -374,7 +379,23 @@ export interface FoundOvis { socket_path: string; runtime: "herdr-core"; port?: 
  * `install_ovis`: an account add over SSH found no Ovis of that PC's own there; installing Ovis there (PcInstallJob) is the way on.
  * `tailscale_check`: Tailscale SSH in check mode holds the PC's login until the person approves it in a browser.
  */
-export type MachineAction = "connect" | "update_bridge" | "setup" | "bridge_conflict" | "windows_login" | "windows_start_failed" | "choose_herdr" | "install_ovis" | "tailscale_check";
+const LEGACY_MACHINE_ACTIONS = ["connect", "update_bridge", "setup", "bridge_conflict", "windows_login", "windows_start_failed", "choose_herdr", "install_ovis"] as const;
+export const MACHINE_ACTIONS = [...LEGACY_MACHINE_ACTIONS, "tailscale_check"] as const;
+export type MachineAction = typeof MACHINE_ACTIONS[number];
+/** A roster read's `actions=`: the actions this client words (a client that names none knows LEGACY_MACHINE_ACTIONS). A POST
+ * whose answer carries a PC row takes MACHINE_ACTIONS as its body's `actions` instead: a managing POST takes no query. */
+export const MACHINE_ACTIONS_QUERY = `actions=${MACHINE_ACTIONS.join(",")}`;
+
+/**
+ * The actions a client named (`actions=` of a roster read, a POST body's or the machine-events frame's `actions`). One
+ * that names none, or an empty list, is from before the list (0.5.15 and older) and words any other action as "needs web
+ * access setup".
+ */
+export function knownMachineActions(named: unknown): ReadonlySet<MachineAction> {
+  const listed: readonly unknown[] = typeof named === "string" ? named.split(",").filter(Boolean) : Array.isArray(named) ? named : [];
+  if (listed.length === 0) return new Set(LEGACY_MACHINE_ACTIONS);
+  return new Set(MACHINE_ACTIONS.filter((action) => listed.includes(action)));
+}
 /** `ovis`: the PC's own Ovis updates itself (Machine.remote_ovis); absent for a bridge this app installs */
 export interface MachineUpdate {
   /** what cancels it: DELETE /api/machines/:id/update (any update), or a setup job's cancel; empty while `queued` */

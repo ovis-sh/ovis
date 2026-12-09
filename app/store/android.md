@@ -52,7 +52,7 @@ Play holds the app signing key.
 `OVIS_UPLOAD_PROPERTIES` names that file. A missing file or a missing entry fails a release
 build with what is wrong, never a debug build.
 
-The app carries the hosted shell of a release ([The bundled shell](../../docs/native-app.md#the-bundled-shell-android)),
+The app carries the hosted shell of a release,
 and Gradle builds the store app only from one: the tag's `dist-shell.tar.gz`, checked against the SHA-256 the
 release published with it, never a shell built on this machine, which would carry this machine's environment
 (`OVIS_ACCOUNT_SERVICE_URL` and the like) into the app. Build from the same tag:
@@ -79,8 +79,8 @@ keytool -printcert -jarfile app/build/outputs/bundle/release/app-release.aab   #
 | Field | Now | Rule |
 |---|---|---|
 | `applicationId` | `sh.ovis.app` | never changes once uploaded |
-| `versionCode` | `20` | raise it by one for every upload, test tracks included (`defaultConfig` in `app/android/app/build.gradle`); 1.0.12 (20) is the build of the v0.5.15 tag, for internal testing; 1.0.11 (19) is the build of the v0.5.14 tag, for internal testing; 1.0.10 (18) is the build of the v0.5.13 tag, for internal testing; 1.0.9 (17) is the build of the v0.5.12 tag, for internal testing; 1.0.8 (16) is the build of the v0.5.11 tag, carrying its shell (PCs open on phones whose WebView wrongly reports offline, #4810); 1.0.7 (15), the build of the v0.5.10 tag (Back on Your PCs stays in the app, #4435), went to internal testing only on 2026-11-26 and is not sent to review; before it, 1.0.6 (14), built from main at `ab037b30` with PCs added over SSH (#3862), published to internal testing and sent to Google Play's production review on 2026-11-21; 1.0.5 (13), built from main at `d30527fd` (the scanned QR code lands on its PC, #4231; the app opens on the account sign-in, #4256; the app's list opens the hosted app on its PCs, #4266), is the version live on Google Play |
-| `versionName` | `1.0.12` | what people see; raise it for each public release |
+| `versionCode` | `21` | raise it by one for every upload, test tracks included (`defaultConfig` in `app/android/app/build.gradle`); 1.0.13 (21) is the build of the v0.5.16 tag, for internal testing; 1.0.12 (20) is the build of the v0.5.15 tag, for internal testing; 1.0.11 (19) is the build of the v0.5.14 tag, for internal testing; 1.0.10 (18) is the build of the v0.5.13 tag, for internal testing; 1.0.9 (17) is the build of the v0.5.12 tag, for internal testing; 1.0.8 (16) is the build of the v0.5.11 tag, carrying its shell (PCs open on phones whose WebView wrongly reports offline, #4810); 1.0.7 (15), the build of the v0.5.10 tag (Back on Your PCs stays in the app, #4435), went to internal testing only on 2026-11-26 and is not sent to review; before it, 1.0.6 (14), built from main at `ab037b30` with PCs added over SSH (#3862), published to internal testing and sent to Google Play's production review on 2026-11-21; 1.0.5 (13), built from main at `d30527fd` (the scanned QR code lands on its PC, #4231; the app opens on the account sign-in, #4256; the app's list opens the hosted app on its PCs, #4266), is the version live on Google Play |
+| `versionName` | `1.0.13` | what people see; raise it for each public release |
 | `targetSdkVersion` | 36 | Play asks new apps for a recent target |
 
 ## 3. Store listing
@@ -291,7 +291,7 @@ service's records, the only data that reaches the developer):
 - **Saving pictures**, from 1.0 (5): Download in Chat's picture viewer saves the picture to the
   phone's Downloads (MediaStore on Android 10 and later), with no storage permission, so the Data
   safety answers stay as they are.
-- **PCs over SSH**, from 1.0.6 (docs/native-app.md, PCs over SSH): the
+- **PCs over SSH**, from 1.0.6: the
   phone signs in to the user's own SSH server and opens that PC's Ovis through a tunnel on the
   phone's loopback. What Play's review needs to hear:
   - **No new permission.** INTERNET and ACCESS_NETWORK_STATE were already there; no
