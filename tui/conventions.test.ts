@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { existsSync } from "node:fs";
 import { join, posix } from "node:path";
-import { HOME, fail, folders, importClosure, lineOf, read, relativeImports, repo, roleOf, stripComments, under, within } from "../scripts/source-scan.ts";
+import { HOME, fail, folders, importClosure, lineOf, read, relativeImports, repo, roleOf, stripComments, under } from "../scripts/source-scan.ts";
 
 // The top-level folders by role (scripts/ratchets/roots.json), so a move of one changes roots.json and nothing here.
 const { tui, shared, hc, host, web, scripts } = HOME;
@@ -49,8 +49,9 @@ describe(`import closure of ${tui}/main.ts`, () => {
   });
 
   it("follows listed server files and reports what they reach, type imports included", () => {
-    // hc files the packages' rows list, wherever hc's folders sit, and files of the other roles' folders
-    const snapshot = within(hc, "herdr-core/snapshot.ts");
+    // an hc file the packages' rows list, at whatever path the rows give it (a move rewrites the rows), and files of the other roles' folders
+    const snapshot = PACKAGES.flatMap((folder) => rows[folder]!).find((path) => posix.basename(path) === "snapshot.ts")!;
+    expect(snapshot, `the ${PACKAGES.join(" and ")} rows of ${scripts}/ratchets/package-files.json list snapshot.ts`).toBeDefined();
     const core = posix.dirname(snapshot);
     const [main, a, x, unwritten, status, info] = [`${tui}/main.ts`, `${tui}/model/a.ts`, `${shared}/x.ts`, `${host}/herdr-core/not-written-yet.ts`, `${web}/lib/status.ts`, `${core}/worktree-info.ts`];
     const to = (from: string, target: string) => posix.relative(posix.dirname(from), target);
