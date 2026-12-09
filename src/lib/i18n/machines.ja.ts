@@ -174,5 +174,4 @@ export const MACHINES_JA: Record<string, string> = {
   "Connecting to that PC's Ovis…": "そのPCのOvisに接続しています…",
   "Workspaces|sidebar lists": "ワークスペース",
   "Sidebar lists": "サイドバーの一覧",
-  "This device was removed from your account. Sign in again to connect to your other PCs.": "このデバイスはアカウントから削除されました。ほかの PC に接続するには、もう一度サインインしてください。",
 };

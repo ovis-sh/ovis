@@ -25,6 +25,8 @@ export interface PcRowFacts {
   readonly savedOutdated?: boolean;
   /** removed here, or this device removed by the PC (removedPcs): the row says Removed whatever else it knows */
   readonly removed?: boolean;
+  /** the account service said this window's own sign-in was removed: the removal's reason, said with the word */
+  readonly removedBy?: "account" | undefined;
   /** A failed directory read keeps the names, not the directory's word about presence. */
   readonly unread?: boolean;
 }
@@ -46,6 +48,8 @@ export interface PcRow extends PcReachability {
   readonly answer: Extract<PcFinding, { kind: "answered" }> | undefined;
   readonly checkedAt: number | undefined;
   readonly firstCheck: boolean;
+  /** why a Removed row is removed, where that is known beyond the word */
+  readonly removedBy: "account" | undefined;
 }
 
 const DOT: Readonly<Record<PcRowWord, PcRow["dot"]>> = {
@@ -146,6 +150,7 @@ export function pcRow(facts: GateFacts | DisplayOnly): PcRow | (PcRow & { readon
         && !(facts.session?.resting === true && word === "unknown"),
     },
     ...status, off: status.reach.kind === "off", firstCheck, word, dot: DOT[word], check: found ?? facts.probe,
+    removedBy: facts.removed ? facts.removedBy : undefined,
     answer: found?.kind === "answered" ? found : undefined,
     checkedAt: found?.kind === "offline" ? found.at : undefined,
   };

@@ -174,5 +174,4 @@ export const MACHINES_KO: Record<string, string> = {
   "Connecting to that PC's Ovis…": "그 PC의 Ovis에 연결하는 중…",
   "Workspaces|sidebar lists": "워크스페이스",
   "Sidebar lists": "사이드바 목록",
-  "This device was removed from your account. Sign in again to connect to your other PCs.": "이 기기는 계정에서 제거되었습니다. PC에 연결하려면 다시 로그인하세요.",
 };

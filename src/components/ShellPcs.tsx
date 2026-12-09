@@ -16,7 +16,7 @@ import type { PcOpenReason } from "../lib/relay/pcPick.ts";
 import type { RelayFailure } from "../lib/relay/shellState.ts";
 import { removedPairingPcs, useRemovals } from "../lib/relay/removedPcs.ts";
 import { pcOpenReasonText } from "./pcOpenReasonText.ts";
-import { pcWordText } from "./relayPcState.tsx";
+import { pcRemovalReason, pcWordText } from "./relayPcState.tsx";
 import { relayFailureText } from "./relayFailureText.ts";
 import { StatusDot } from "./StatusDot.tsx";
 
@@ -147,8 +147,8 @@ export function useShellPcs(on: boolean, shown: boolean, load: () => Promise<She
 }
 
 /** What a row of `view` says of its PC: this device's check of it and the account's word, as every list says it. */
-export function rowReach(view: Pick<ShellPcsView, "status" | "accountOff"> & { readonly removed?: (serverId: string) => boolean; readonly awaitingRegistration?: ReadonlySet<string> | undefined }, serverId: string, failure?: RelayFailure, openReason?: PcOpenReason): PcRow {
-  return pcRow({ probe: view.status.get(serverId), pc: { offline: view.accountOff.has(serverId) }, failure, openReason, awaitingRegistration: view.awaitingRegistration?.has(serverId), canRecheck: true, removed: view.removed?.(serverId) === true });
+export function rowReach(view: Pick<ShellPcsView, "status" | "accountOff"> & { readonly removed?: (serverId: string) => boolean; readonly removedBy?: (serverId: string) => "account" | undefined; readonly awaitingRegistration?: ReadonlySet<string> | undefined }, serverId: string, failure?: RelayFailure, openReason?: PcOpenReason): PcRow {
+  return pcRow({ probe: view.status.get(serverId), pc: { offline: view.accountOff.has(serverId) }, failure, openReason, awaitingRegistration: view.awaitingRegistration?.has(serverId), canRecheck: true, removed: view.removed?.(serverId) === true, removedBy: view.removedBy?.(serverId) });
 }
 
 /**
@@ -158,10 +158,11 @@ export function rowReach(view: Pick<ShellPcsView, "status" | "accountOff"> & { r
  * instead; a tap on the row still opens its page. `tails`: the start of a PC's relay ID by `pc:<server_id>`, where another PC
  * listed has its name (lib/pcNames.ts).
  */
-export function ShellPcs({ pcs, status, accountOff, recheck, tails, failures, reasons, removed, addBack, awaitingRegistration }: Omit<ShellPcsView, "found"> & {
+export function ShellPcs({ pcs, status, accountOff, recheck, tails, failures, reasons, removed, removedBy, addBack, awaitingRegistration }: Omit<ShellPcsView, "found"> & {
   readonly awaitingRegistration?: ReadonlySet<string> | undefined;
   readonly tails?: ReadonlyMap<string, string>; readonly failures?: ReadonlyMap<string, RelayFailure>;
   readonly reasons?: ReadonlyMap<string, PcOpenReason>; readonly removed?: (serverId: string) => boolean;
+  readonly removedBy?: (serverId: string) => "account" | undefined;
   /** a PC removed here: its Add back (PagePcs.addBack) */
   readonly addBack?: (serverId: string) => (() => void) | undefined;
 }) {
@@ -171,10 +172,12 @@ export function ShellPcs({ pcs, status, accountOff, recheck, tails, failures, re
     <ul className="shell-pcs" aria-label={t("Other PCs")}>
       {pcs.map((pc) => {
         const held = reasons?.get(pc.server_id);
-        const { word, dot, checking, actions, failure } = rowReach({ status, accountOff, removed, awaitingRegistration }, pc.server_id, failures?.get(pc.server_id), held);
+        const row = rowReach({ status, accountOff, removed, removedBy, awaitingRegistration }, pc.server_id, failures?.get(pc.server_id), held);
+        const { word, dot, checking, actions, failure } = row;
         const name = pc.name ?? t("Unnamed PC");
         const text = pcWordText(word, t);
-        const why = held !== undefined ? pcOpenReasonText(t, held, name) : failure ? relayFailureText(t, failure, name) : null;
+        const removal = pcRemovalReason(row, t);
+        const why = held !== undefined ? pcOpenReasonText(t, held, name) : failure ? relayFailureText(t, failure, name) : removal === null ? null : { title: removal, copy: removal };
         return (
           <li key={pc.server_id} className="shell-pc" data-pc-reason={held} data-pc-state={word}>
             <a className="shell-pc-open" href={serverScopePath(pc.server_id)}>

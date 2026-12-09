@@ -135,8 +135,11 @@ interface Records {
   linking: Readonly<Record<string, string>>;
   /** the key this sign-in registered with the account service (account/signInKey.ts) and its place in the account's order */
   signin_key: SignInKey;
-  /** The registered sign-in whose removal the service proved. No tokens or signing key survive in this receipt. */
-  removed_signin: LinkSignIn & { readonly public_spki: string; readonly no: number };
+  /**
+   * The sign-in the account service said was removed (its own credentials refused with reason device_removed), and the
+   * names of the account's PCs it last listed, for its rows to say Removed. No token or key; a new sign-in drops it.
+   */
+  removed_signin: LinkSignIn & { readonly pcs?: readonly { readonly server_id: string; readonly name: string | null }[] };
   /** what this phone put as the doorbell of its sign-in (account/doorbell.ts), which its sign-out takes away (service.ts) */
   doorbell: Doorbell;
 }

@@ -118,26 +118,22 @@ describe("the desktop app's own key to the account's PCs", () => {
     expect(registered).toEqual([]);
   });
 
-  it("only an explicit removal of this registered key and number retires the desktop sign-in", async () => {
-    const { deps, store } = await desktopSignedIn("desktop-membership", "fresh");
+  it.each([["with reason device_removed", "device_removed", "removed"], ["without a reason", undefined, "signed-out"]] as const)("a request refused %s reads %s, and asks the account for its PCs alone", async (_said, reason, kind) => {
+    const { deps, store } = await desktopSignedIn(`refused-${kind}`, "fresh");
     await readKeyPcs(deps, "Desktop");
-    const key = await store.get("signin_key");
-    if (key?.no == null) throw new Error("Expected a registered desktop key");
-    let rows: readonly unknown[] = [{ key: key.key.public_spki, no: key.no + 1, removed: true }];
+    const session = await deps.service.session();
+    if (session?.sign_in_id === undefined) throw new Error("Expected a sign-in");
+    const asked: string[] = [];
     const service = new AccountService({ store, fetch: async (input) => {
       const path = new URL(String(input)).pathname;
-      if (path === "/v1/devices") return Response.json({ devices: rows });
-      if (path === "/v1/pcs") return Response.json({ pcs: [] });
-      throw new Error(`Unexpected request: ${path}`);
+      asked.push(path);
+      return path === "/v1/token" ? Response.json({ error: { code: "invalid_grant" } }, { status: 400 })
+        : Response.json({ error: { code: "unauthorized", message: "device_removed", ...(reason === undefined ? {} : { reason }) } }, { status: 401 });
     } });
     const read = () => readKeyPcs({ ...deps, service }, "Desktop");
-    expect((await read()).kind).toBe("listed");
-    rows = [];
-    expect((await read()).kind).toBe("listed");
-    rows = [{ key: key.key.public_spki, no: key.no, removed: true }];
-    await read();
-    expect((await service.session()) === undefined).toBe(true);
-    expect((await read()).kind).toBe("removed");
+    await expect(read()).rejects.toBeInstanceOf(SignedOutError);
+    expect(await read()).toEqual(kind === "removed" ? { kind, account: session.account, sign_in_id: session.sign_in_id } : { kind });
+    expect(asked.filter((path) => path !== "/v1/token")).toEqual(["/v1/pcs"]);
   });
 
   it.each(["expired", "removed", "new-sign-in"] as const)("a %s refresh refusal only retires the proven sign-in", async (kind) => {
