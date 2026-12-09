@@ -6,7 +6,9 @@
 //   FAKE_RECORD  a file each line read is appended to, after a first line with the start count and env keys seen
 //   FAKE_STATE   a file counting starts; FAKE_FIRST applies on the first start only, FAKE_MODE on every start
 //   FAKE_FIRST / FAKE_MODE: "goodbye" answers every call with error 2; "stall" answers no call; "exit_after_call"
-//   answers one call and exits 0
+//   answers one call and exits 0; "mute" answers nothing, hello included; "linger" ignores SIGTERM and the end of its
+//   input, so only SIGKILL ends it
+// A subscription to the thread "many" holds 200 events, sent as credit allows; a cancel drops what is left of one.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import type { HostFrame, JsonObject } from "../../../../packages/fap-link/link.ts";
 
@@ -16,6 +18,8 @@ const starts = stateFile !== undefined && existsSync(stateFile) ? Number(readFil
 if (stateFile !== undefined) writeFileSync(stateFile, String(starts));
 const mode = (starts === 1 ? process.env["FAKE_FIRST"] : undefined) ?? process.env["FAKE_MODE"] ?? "serve";
 if (record !== undefined) appendFileSync(record, `${JSON.stringify({ start: starts, env: Object.keys(process.env).sort() })}\n`);
+
+if (mode === "linger") process.on("SIGTERM", () => undefined);
 
 const OPS = ["thread_create", "thread_list", "thread_send"];
 const ENV_GIVEN = new Set(["thread_create", "thread_send"]);
@@ -67,6 +71,7 @@ function serve(line: string): boolean {
     lastId = frame.id;
   }
   if (!greeted && method !== "hello") return false;
+  if (mode === "mute") return true;
   const id = frame.id as number;
   switch (method) {
     case "hello":
@@ -100,6 +105,11 @@ function serve(line: string): boolean {
     }
     case "subscribe": {
       reply(id, { sub: id });
+      if (params["thread"] === "many") {
+        backlog.set(id, [{ kind: "cursor", seq: 0 }, ...Array.from({ length: 199 }, (_, i) => ({ kind: "assistant", seq: i + 1, turn_id: "t0001", at: "2026-12-10T00:00:00.000Z", text: `e${i + 1}` }))]);
+        credit.set(id, 0);
+        return true;
+      }
       backlog.set(id, [
         { kind: "cursor", seq: 0 },
         { kind: "turn_started", seq: 1, turn_id: "t0001", at: "2026-12-10T00:00:00.000Z", model: "fake" },
@@ -116,10 +126,11 @@ function serve(line: string): boolean {
       return true;
     }
     case "cancel":
+      backlog.delete(Number(params["id"]));
       return true;
     case "close":
       reply(id, {});
-      return false;
+      return mode === "linger";
     default:
       return false;
   }
@@ -137,3 +148,4 @@ for await (const chunk of Bun.stdin.stream()) {
     if (!serve(line)) process.exit(0);
   }
 }
+if (mode === "linger") setInterval(() => undefined, 1 << 30);

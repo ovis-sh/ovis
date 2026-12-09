@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Delivered } from "../../../../packages/fap-link/link.ts";
-import { type Bridge, createBridge, FAILED_MS, QUIET_MS, type Timer } from "./bridge.ts";
+import { type Bridge, createBridge, EXIT_MS, FAILED_MS, QUIET_MS, type Timer } from "./bridge.ts";
 import { type ChildPipe, type Command, spawnLinkServe } from "./link-serve.ts";
 
 const fake = fileURLToPath(new URL("./link-serve.fake.ts", import.meta.url));
@@ -38,7 +38,7 @@ afterEach(async () => {
   dirs = []; bridges = []; children = [];
 });
 
-function setup(env: Record<string, string> = {}, options: { timer?: Timer; callMs?: number; command?: () => Command } = {}) {
+function setup(env: Record<string, string> = {}, options: { timer?: Timer; callMs?: number; helloMs?: number; command?: () => Command } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "fap-bridge-"));
   dirs.push(dir);
   const record = join(dir, "record.ndjson");
@@ -50,10 +50,10 @@ function setup(env: Record<string, string> = {}, options: { timer?: Timer; callM
       return child;
     },
     ...(options.timer ? { timer: options.timer } : {}),
-    pipe: { callMs: options.callMs ?? 120_000 },
+    pipe: { callMs: options.callMs ?? 120_000, helloMs: options.helloMs ?? 30_000 },
   });
   bridges.push(bridge);
-  const lines = () => readFileSync(record, "utf8").trimEnd().split("\n");
+  const lines = (): string[] => readFileSync(record, "utf8").trimEnd().split("\n");
   const sent = () => lines().filter((line) => line.startsWith("{\"jsonrpc\""));
   return { bridge, lines, sent };
 }
@@ -141,6 +141,45 @@ describe("the bridge to link serve", () => {
   it("answers link_serve_missing for a skill from before link serve: usage on stderr, nothing on stdout, exit 2", async () => {
     const { bridge } = setup({}, { command: () => ({ argv: [process.execPath, "-e", "console.error('usage: cli.ts call <op>'); process.exit(2)"] }) });
     expect(await bridge.call("thread_list", {})).toMatchObject({ kind: "error", error: { code: "unsupported", details: { reason: "link_serve_missing" } } });
+  });
+
+  it("ends a child that ignores close and SIGTERM: SIGTERM after EXIT_MS, then SIGKILL", async () => {
+    const clock = manualTimer();
+    const { bridge, sent } = setup({ FAKE_MODE: "linger" }, { timer: clock.timer });
+    expect(await bridge.call("thread_list", {})).toMatchObject({ kind: "ok" });
+    await bridge.close();
+    expect(sent().at(-1)).toBe("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"close\",\"params\":{}}");
+    const child = children[0];
+    let ended = false;
+    void child?.exited.then(() => { ended = true; });
+    expect(clock.waiting(EXIT_MS)).toBe(1);
+    clock.fire(EXIT_MS);
+    expect(clock.waiting(EXIT_MS)).toBe(1);
+    expect(ended).toBe(false);
+    clock.fire(EXIT_MS);
+    await child?.exited;
+    expect(ended).toBe(true);
+  });
+
+  it("remembers a start whose child never answers hello, and spawns no second child meanwhile", async () => {
+    const { bridge } = setup({ FAKE_MODE: "mute" }, { helloMs: 200 });
+    const refusal = { kind: "error", error: { details: { reason: "hello_failed", link: { phase: "not_reached" } } } };
+    expect(await bridge.call("thread_list", {})).toMatchObject(refusal);
+    expect(await bridge.call("thread_list", {})).toMatchObject(refusal);
+    expect(children).toHaveLength(1);
+    expect(bridge.status()).toMatchObject({ state: "failed", reason: "hello_failed" });
+  });
+
+  it("cancels a stream on return(), and the pipe goes quiet once nothing else is on it", async () => {
+    const clock = manualTimer();
+    const { bridge, sent } = setup({}, { timer: clock.timer });
+    const values = bridge.subscribe({ thread: "many", replay: true })[Symbol.asyncIterator]();
+    expect(await values.next()).toMatchObject({ done: false, value: { kind: "cursor" } });
+    expect(clock.waiting(QUIET_MS)).toBe(0);
+    await values.return?.();
+    expect(clock.waiting(QUIET_MS)).toBe(1);
+    expect(await bridge.call("thread_list", {})).toMatchObject({ kind: "ok" });
+    expect(sent().map((line) => JSON.parse(line) as unknown)).toContainEqual({ jsonrpc: "2.0", method: "cancel", params: { id: 2 } });
   });
 
   it("refuses every call after close, starting nothing", async () => {

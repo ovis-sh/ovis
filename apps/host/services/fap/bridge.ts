@@ -24,7 +24,7 @@ export interface BridgeOptions {
 export const QUIET_MS = 55_000;
 /** How long a failed start is remembered, so a storm of reconnecting pages does not spawn a child each. */
 export const FAILED_MS = 5_000;
-/** How long a retiring child has to exit by itself before it is killed. */
+/** How long an ending child has before SIGTERM, and again before SIGKILL. */
 export const EXIT_MS = 5_000;
 
 export type BridgeState = { readonly state: "none" | "starting" | "ready" } | { readonly state: "failed"; readonly reason: Unavailable; readonly detail?: string };
@@ -41,12 +41,15 @@ interface Pipe {
   quiet?: unknown;
 }
 
+/** The reasons that say a request ran nothing, so it may go once more to a fresh pipe whatever it is. */
+const RAN_NOTHING = new Set(["not_sent", "not_dispatched"]);
+
 /**
  * The one `link serve` child of this host, shared by every caller. It starts on the first request, and a request it
  * cannot start answers why (`details.reason`, one of `Unavailable`). Nothing restarts by itself: a child that ended, or
- * one retired after QUIET_MS with nothing on it, is followed by a fresh one at the next request. A call the child
- * answered not dispatched (its goodbye), or a read the pipe lost after its line went out, is sent once more on a fresh
- * pipe; a write that may have run is never sent again.
+ * one retired after QUIET_MS with nothing on it, is followed by a fresh one at the next request. A request that ran
+ * nothing (`not_sent`, `not_dispatched`), or a read the pipe lost, is sent once more on a fresh pipe; a write that may
+ * have run is never sent again. A child being ended gets SIGTERM after EXIT_MS and SIGKILL after EXIT_MS more.
  */
 export function createBridge({ command = linkServeCommand, spawn = (argv) => spawnLinkServe(argv), timer = realTimer, pipe: pipeOptions = {} }: BridgeOptions = {}): Bridge {
   let current: Pipe | undefined;
@@ -64,13 +67,21 @@ export function createBridge({ command = linkServeCommand, spawn = (argv) => spa
     return { code, message: `The agent link on this PC is unavailable (${reason}).`, details: { reason, ...(failed?.detail === undefined ? {} : { detail: failed.detail }), link: { phase: "not_reached", route: "pipe" } } };
   };
 
+  /** Ends a child that does not end by itself: SIGTERM, then SIGKILL, each after EXIT_MS, unless it exits first. */
+  const endChild = (child: ChildPipe) => {
+    const term = timer.set(() => {
+      child.kill("SIGTERM");
+      const hard = timer.set(() => child.kill("SIGKILL"), EXIT_MS);
+      void child.exited.then(() => timer.clear(hard));
+    }, EXIT_MS);
+    void child.exited.then(() => timer.clear(term));
+  };
+
   const retire = (pipe: Pipe) => {
     if (current === pipe) current = undefined;
     timer.clear(pipe.quiet);
-    void pipe.link.close().finally(() => {
-      const kill = timer.set(() => pipe.child.kill(), EXIT_MS);
-      void pipe.child.exited.then(() => timer.clear(kill));
-    });
+    endChild(pipe.child);
+    void pipe.link.close();
   };
 
   const settle = (pipe: Pipe) => {
@@ -121,10 +132,17 @@ export function createBridge({ command = linkServeCommand, spawn = (argv) => spa
       return pipe;
     } catch (error) {
       if (current === pipe) current = undefined;
-      child.kill();
+      const said = error instanceof LinkError ? error.error.details?.["reason"] : undefined;
+      endChild(child);
+      void pipe.link.close();
+      if (said === "link_version") {
+        fail("link_version");
+        return unavailable();
+      }
+      // the pipe ended or hello was late (and the child was then killed), so the child is ending: its exit code says
+      // whether it was a skill from before link serve, which prints its usage, writes nothing on stdout and exits 2
       const code = await child.exited;
-      const reason = error instanceof LinkError ? error.error.details?.["reason"] : undefined;
-      fail(reason === "link_version" ? "link_version" : code === 2 ? "link_serve_missing" : "hello_failed");
+      fail(code === 2 && pipe.link.linesRead() === 0 ? "link_serve_missing" : "hello_failed");
       return unavailable();
     }
   };
@@ -139,14 +157,12 @@ export function createBridge({ command = linkServeCommand, spawn = (argv) => spa
       settle(pipe);
     }
     if (answer.kind === "ok") return answer;
-    const { reason, lost, ...details } = answer.error.details ?? {};
-    if (!resent && reason === "not_dispatched") {
-      retire(pipe);
-      return call(op, params, signal, true);
-    }
-    if (lost === "ended" && current === pipe) current = undefined;
-    if (!resent && reason === "delivery_unknown" && lost === "ended" && RETRY[op] === "read") return call(op, params, signal, true);
-    return lost === undefined ? answer : { kind: "error", error: { ...answer.error, details: { ...details, reason: reason ?? null } } };
+    const reason = answer.error.details?.["reason"];
+    if (typeof reason !== "string" || resent) return answer;
+    if (reason === "not_dispatched") retire(pipe);
+    if (reason === "link_lost" && current === pipe) current = undefined;
+    if (RAN_NOTHING.has(reason) || (reason === "link_lost" && RETRY[op] === "read")) return call(op, params, signal, true);
+    return answer;
   };
 
   return {
@@ -170,14 +186,42 @@ export function createBridge({ command = linkServeCommand, spawn = (argv) => spa
 
     subscribe(params: SubscribeParams): AsyncIterable<Delivered> {
       return {
-        async *[Symbol.asyncIterator]() {
-          const pipe = await open();
-          if (!("link" in pipe)) throw new LinkError(pipe);
-          try {
-            yield* pipe.link.subscribe(params);
-          } finally {
-            settle(pipe);
-          }
+        [Symbol.asyncIterator]() {
+          let inner: AsyncIterator<Delivered> | undefined;
+          let pipe: Pipe | undefined;
+          let finished = false;
+          const finish = () => {
+            if (finished) return;
+            finished = true;
+            if (pipe !== undefined) settle(pipe);
+          };
+          const opening = open().then((opened) => {
+            if (!("link" in opened)) throw new LinkError(opened);
+            pipe = opened;
+            if (finished) { settle(opened); return undefined; }
+            inner = opened.link.subscribe(params)[Symbol.asyncIterator]();
+            return inner;
+          });
+          return {
+            async next() {
+              const values = await opening.catch((error: unknown) => { finish(); throw error; });
+              if (values === undefined) return { done: true, value: undefined };
+              try {
+                const next = await values.next();
+                if (next.done) finish();
+                return next;
+              } catch (error) {
+                finish();
+                throw error;
+              }
+            },
+            async return() {
+              await inner?.return?.();
+              if (inner === undefined) void opening.then((values) => values?.return?.()).catch(() => undefined);
+              finish();
+              return { done: true, value: undefined };
+            },
+          };
         },
       };
     },
@@ -188,9 +232,17 @@ export function createBridge({ command = linkServeCommand, spawn = (argv) => spa
         const pipe = current;
         current = undefined;
         timer.clear(pipe.quiet);
+        endChild(pipe.child);
         await pipe.link.close();
-        if (await Promise.race([pipe.child.exited.then(() => true), new Promise<false>((resolve) => timer.set(() => resolve(false), EXIT_MS))]) === false) pipe.child.kill();
       }
     },
   };
+}
+
+let shared: Bridge | undefined;
+
+/** This host process's one bridge, made on first use: its child lives only while there is work. */
+export function hostBridge(): Bridge {
+  shared ??= createBridge();
+  return shared;
 }

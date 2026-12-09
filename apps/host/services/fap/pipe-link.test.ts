@@ -1,5 +1,5 @@
-import { describe, expect, it } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { afterAll, describe, expect, it } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,12 +10,17 @@ import { LinkError, pipeLink } from "./pipe-link.ts";
 const fake = fileURLToPath(new URL("./link-serve.fake.ts", import.meta.url));
 const UUID = "00000000-0000-7000-8000-0000000000c1";
 
-function start(argv: readonly string[] = [process.execPath, fake], env: Record<string, string> = {}): ChildPipe {
+const dirs: string[] = [];
+afterAll(() => { for (const dir of dirs) rmSync(dir, { recursive: true, force: true }); });
+
+function start(argv: readonly string[] = [process.execPath, fake], env: Record<string, string> = {}): ChildPipe & { sent(): unknown[] } {
   const dir = mkdtempSync(join(tmpdir(), "fap-pipe-"));
-  const child = spawnLinkServe(argv, { env: { ...process.env, ...env }, cwd: dir });
+  const record = join(dir, "record.ndjson");
+  const child = spawnLinkServe(argv, { env: { ...process.env, FAKE_RECORD: record, ...env }, cwd: dir });
   if ("reason" in child) throw new Error(child.detail);
-  void child.exited.finally(() => rmSync(dir, { recursive: true, force: true }));
-  return child;
+  dirs.push(dir);
+  const sent = () => readFileSync(record, "utf8").trimEnd().split("\n").slice(1).map((line) => JSON.parse(line) as unknown);
+  return Object.assign(child, { sent });
 }
 
 describe("the Link over a link serve child", () => {
@@ -36,6 +41,49 @@ describe("the Link over a link serve child", () => {
     await link.close();
     expect(await child.exited).toBe(0);
     expect(await link.call("thread_list", {})).toMatchObject({ kind: "error", error: { code: "device_unavailable", details: { reason: "link_closed", link: { phase: "not_reached" } } } });
+  });
+
+  it("writes close {} on close, before it ends the pipe", async () => {
+    const child = start();
+    const link = pipeLink(child);
+    await link.hello();
+    const sent = child.sent();
+    await link.close();
+    expect(await child.exited).toBe(0);
+    expect(child.sent().slice(sent.length)).toEqual([{ jsonrpc: "2.0", id: 2, method: "close", params: {} }]);
+  });
+
+  it("grants 64 right after subscribe, tops up to 64 once 32 are left, and cancels on return()", async () => {
+    const child = start();
+    const link = pipeLink(child);
+    const values = link.subscribe({ thread: "many", replay: true })[Symbol.asyncIterator]();
+    for (let read = 0; read < 33; read += 1) expect((await values.next()).done).toBe(false);
+    await values.return?.();
+    expect(await link.call("thread_list", {})).toMatchObject({ kind: "ok" });
+    const frames = child.sent();
+    const methods = frames as { method?: string; params?: { n?: number } }[];
+    const subscribe = methods.findIndex((frame) => frame.method === "subscribe");
+    expect(frames[subscribe]).toEqual({ jsonrpc: "2.0", id: 2, method: "subscribe", params: { thread: "many", replay: true, selector: "bare" } });
+    expect(frames[subscribe + 1]).toEqual({ jsonrpc: "2.0", method: "credit", params: { sub: 2, n: 64 } });
+    expect(methods.filter((frame) => frame.method === "credit").map((frame) => frame.params?.n)).toEqual([64, 32]);
+    expect(frames).toContainEqual({ jsonrpc: "2.0", method: "cancel", params: { id: 2 } });
+    await link.close();
+  });
+
+  it("ends a stream whose pipe was lost after it opened with link_lost", async () => {
+    const child = start();
+    const link = pipeLink(child);
+    const values = link.subscribe({ thread: "many", replay: true })[Symbol.asyncIterator]();
+    expect(await values.next()).toMatchObject({ done: false, value: { kind: "cursor" } });
+    child.kill();
+    let thrown: unknown;
+    try {
+      while (!(await values.next()).done) { /* the events already sent are still read */ }
+    } catch (error) {
+      thrown = error;
+    }
+    expect((thrown as LinkError).error).toMatchObject({ code: "device_unavailable", details: { reason: "link_lost" } });
+    await link.close();
   });
 
   it("refuses an op the host did not list, naming the host's revision, and keeps serving", async () => {
@@ -61,24 +109,24 @@ describe("the Link over a link serve child", () => {
     const child = start([process.execPath, "-e", "process.exit(2)"]);
     const link = pipeLink(child);
     expect(await link.call("thread_list", {})).toMatchObject({ kind: "error", error: { code: "device_unavailable", details: { reason: "hello_failed", link: { phase: "not_reached", route: "pipe" } } } });
-    expect(link.hello()).rejects.toBeInstanceOf(LinkError);
+    await expect(link.hello()).rejects.toBeInstanceOf(LinkError);
     expect(await child.exited).toBe(2);
     await link.close();
   });
 
-  it("ends a stream whose pipe was lost by throwing link_lost", async () => {
+  it("refuses a stream asked for on a pipe that already ended, cursor unknown", async () => {
     const child = start();
     const link = pipeLink(child);
     await link.hello();
     child.kill();
+    await link.ended;
     let thrown: unknown;
     try {
       for await (const event of link.subscribe({ thread: UUID })) expect(event.kind).toBeString();
     } catch (error) {
       thrown = error;
     }
-    expect(thrown).toBeInstanceOf(LinkError);
-    expect((thrown as LinkError).error.code).toBe("device_unavailable");
+    expect((thrown as LinkError).error).toMatchObject({ code: "device_unavailable", details: { reason: "cursor_unknown" } });
     await link.close();
   });
 
@@ -86,7 +134,9 @@ describe("the Link over a link serve child", () => {
     const child = start([process.execPath, fake], { FAKE_MODE: "stall" });
     const link = pipeLink(child, { callMs: 300 });
     await link.hello();
-    expect(await link.call("thread_list", {})).toMatchObject({ kind: "error", error: { details: { reason: "delivery_unknown", lost: "ended" } } });
+    expect(await link.call("thread_list", {})).toMatchObject({ kind: "error", error: { details: { reason: "link_lost", link: { phase: "unanswered" } } } });
+    await link.ended;
+    expect(await link.call("thread_send", { thread: UUID, message: "x" })).toMatchObject({ kind: "error", error: { details: { reason: "not_sent", link: { phase: "not_reached" } } } });
     expect(await child.exited).not.toBe(0);
     await link.close();
   });

@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { accessSync, constants, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 import { WINDOW_SECRET_ENV } from "../../../../shared/machines.ts";
@@ -11,15 +11,26 @@ export type Command = { readonly argv: readonly string[] } | { readonly reason: 
 
 type Env = Readonly<Record<string, string | undefined>>;
 
+/** What the command lookup asks of the disk: a script that is a regular file, a bun that is an executable one. */
+export interface Look {
+  isFile(path: string): boolean;
+  isExecutable(path: string): boolean;
+}
+
+const disk: Look = {
+  isFile: (path) => { try { return statSync(path).isFile(); } catch { return false; } },
+  isExecutable: (path) => { try { accessSync(path, constants.X_OK); return statSync(path).isFile(); } catch { return false; } },
+};
+
 /**
  * The command that starts omo-harness's `link serve`, resolved before anything is spawned: `OVIS_FAP_LINK_COMMAND` (a
  * JSON list of words, run with no shell) when set, else the `bun` on PATH (then `~/.bun/bin`, `~/.local/bin`) running
  * the skill where omo-harness installs it. Never this process's own executable, which is the compiled server in a
  * release. Ovis ships none of omo-harness: it only starts it.
  */
-export function linkServeCommand(env: Env = process.env, home = homedir(), exists: (path: string) => boolean = existsSync): Command {
+export function linkServeCommand(env: Env = process.env, home = homedir(), look: Look = disk): Command {
   const configured = env["OVIS_FAP_LINK_COMMAND"];
-  if (configured !== undefined && configured !== "") {
+  if (configured !== undefined) {
     let words: unknown;
     try {
       words = JSON.parse(configured);
@@ -32,9 +43,9 @@ export function linkServeCommand(env: Env = process.env, home = homedir(), exist
     return { argv: words as string[] };
   }
   const script = join(home, ".agents", "skills", "omo-harness", "scripts", "cli.ts");
-  if (!exists(script)) return { reason: "not_installed", detail: script };
+  if (!look.isFile(script)) return { reason: "not_installed", detail: script };
   const folders = [...(env["PATH"] ?? "").split(delimiter).filter((folder) => isAbsolute(folder)), join(home, ".bun", "bin"), join(home, ".local", "bin")];
-  const bun = folders.map((folder) => join(folder, process.platform === "win32" ? "bun.exe" : "bun")).find((path) => exists(path));
+  const bun = folders.map((folder) => join(folder, process.platform === "win32" ? "bun.exe" : "bun")).find((path) => look.isExecutable(path));
   if (bun === undefined) return { reason: "runtime_missing" };
   return { argv: [bun, script, "link", "serve"] };
 }
@@ -52,7 +63,7 @@ export const MAX_LINE_BYTES = 8 * 1024 * 1024;
 
 export interface ChildPipe extends LinePipe {
   readonly exited: Promise<number>;
-  kill(): void;
+  kill(signal?: "SIGTERM" | "SIGKILL"): void;
 }
 
 /** Starts `argv` with its stdin and stdout as the pipe and its stderr into the server's log, or says why it could not. */
@@ -64,12 +75,12 @@ export function spawnLinkServe(argv: readonly string[], { env = childEnv(), cwd 
     return { reason: "start_failed", detail: error instanceof Error ? error.message : String(error) };
   }
   child.unref();
-  const kill = () => child.kill();
+  const kill = (signal: "SIGTERM" | "SIGKILL" = "SIGTERM") => child.kill(signal);
   return {
     exited: child.exited,
     kill,
     async write(line) {
-      child.stdin.write(`${line}\n`);
+      await child.stdin.write(`${line}\n`);
       await child.stdin.flush();
     },
     lines: readLines(child.stdout, kill),
@@ -83,19 +94,24 @@ export function spawnLinkServe(argv: readonly string[], { env = childEnv(), cwd 
   };
 }
 
+/** Each line the child writes, measured in bytes: a line, or an unfinished one, past MAX_LINE_BYTES ends the child. */
 async function* readLines(stream: ReadableStream<Uint8Array>, kill: () => void): AsyncGenerator<string> {
   const decoder = new TextDecoder();
-  let rest = "";
+  let held: Uint8Array[] = [];
+  let heldBytes = 0;
   for await (const chunk of stream) {
-    rest += decoder.decode(chunk, { stream: true });
-    let newline: number;
-    while ((newline = rest.indexOf("\n")) !== -1) {
-      yield rest.slice(0, newline);
-      rest = rest.slice(newline + 1);
+    let start = 0;
+    for (let newline = chunk.indexOf(10); newline !== -1; newline = chunk.indexOf(10, start)) {
+      const part = chunk.subarray(start, newline);
+      if (heldBytes + part.byteLength > MAX_LINE_BYTES) { kill(); return; }
+      const line = held.length === 0 ? part : Buffer.concat([...held, part]);
+      held = []; heldBytes = 0;
+      yield decoder.decode(line);
+      start = newline + 1;
     }
-    if (rest.length > MAX_LINE_BYTES) {
-      kill();
-      return;
-    }
+    const rest = chunk.subarray(start);
+    heldBytes += rest.byteLength;
+    if (heldBytes > MAX_LINE_BYTES) { kill(); return; }
+    if (rest.byteLength > 0) held.push(rest);
   }
 }
