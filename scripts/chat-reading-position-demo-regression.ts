@@ -39,6 +39,57 @@ async function atEnd(chat: Locator): Promise<void> {
   });
 }
 
+/** Resolves once scrollTop has not moved for 10 animation frames in a row (a wheel or a follow has settled), bounded. */
+const scrollStill = (chat: Locator) => chat.evaluate((node) => new Promise<void>((resolve, reject) => {
+  const deadline = performance.now() + 5000;
+  let last = node.scrollTop, still = 0;
+  const check = () => {
+    if (node.scrollTop === last) still += 1; else { last = node.scrollTop; still = 0; }
+    if (still >= 10) resolve();
+    else if (performance.now() > deadline) reject(new Error(`Chat did not stop scrolling: ${node.scrollTop}`));
+    else requestAnimationFrame(check);
+  };
+  requestAnimationFrame(check);
+}));
+
+/**
+ * A click on a sidebar row that, when it times out, says what the page was doing: the row is draggable, and a
+ * click that never comes back (#5454: "performing click action" after the window grew) is either a busy page or
+ * a drag the press began. It reports the long tasks and frame gaps, drags and pointer events since the step began.
+ */
+async function clickRow(page: Page, row: Locator, step: string): Promise<void> {
+  await page.evaluate(() => {
+    const w = window as Window & { rowTrace?: string[]; rowFrames?: number };
+    const trace: string[] = [];
+    w.rowTrace = trace;
+    w.rowFrames = 0;
+    const t0 = performance.now();
+    const note = (what: string) => { trace.push(`${Math.round(performance.now() - t0)} ${what}`); if (trace.length > 60) trace.shift(); };
+    new PerformanceObserver((list) => { for (const entry of list.getEntries()) note(`long task ${Math.round(entry.duration)} ms`); }).observe({ type: "longtask" });
+    let frame = performance.now();
+    const tick = () => { const now = performance.now(); w.rowFrames = (w.rowFrames ?? 0) + 1; if (now - frame > 100) note(`frame gap ${Math.round(now - frame)} ms`); frame = now; if (w.rowTrace === trace) requestAnimationFrame(tick); };
+    requestAnimationFrame(tick);
+    for (const type of ["pointerdown", "pointerup", "click", "dragstart", "dragend"]) {
+      window.addEventListener(type, (event) => note(`${type} on ${(event.target as Element | null)?.className?.toString().slice(0, 40)}`), { capture: true });
+    }
+  });
+  try { await row.click(); } catch (error) {
+    // a page that no longer answers still lets the original failure through
+    const read = row.evaluate((element) => {
+      const box = element.getBoundingClientRect();
+      const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      const w = window as Window & { rowTrace?: string[]; rowFrames?: number };
+      const trace = [...(w.rowTrace ?? [])];
+      delete w.rowTrace;
+      return [...trace, `${w.rowFrames ?? 0} frames drawn since the step began`, `at the row's centre: ${hit === null ? "nothing" : hit === element || element.contains(hit) ? "the row" : `${hit.tagName}.${hit.className}`}`, `focus: ${document.activeElement?.tagName}.${document.activeElement?.className}`];
+    }).catch((reason: unknown) => [`no trace: ${String(reason)}`]);
+    const trace = await Promise.race([read, Bun.sleep(5_000).then(() => ["the page did not answer within 5 s"])]);
+    throw new Error(`${step}: ${error instanceof Error ? error.message : String(error)}\npage:\n${trace.join("\n")}`, { cause: error });
+  } finally {
+    await page.evaluate(() => { delete (window as Window & { rowTrace?: string[] }).rowTrace; }).catch(() => undefined);
+  }
+}
+
 async function wheelTo(page: Page, target: (place: ReturnType<typeof readingPlace>) => number) {
   const chat = transcript(page);
   const before = await chat.evaluate(readingPlace);
@@ -158,22 +209,22 @@ await withDemoBrowser({ tempPrefix: "ovis-chat-reading-position-", afterTranspor
           };
           requestAnimationFrame(check);
         }));
-        await workspace(page, panes.web).click();
+        await clickRow(page, workspace(page, panes.web), "open the short transcript");
         await activePane(page, panes.web).waitFor();
         await page.waitForFunction((selector) => { const node = document.querySelector(selector); return node !== null && node.scrollHeight > node.clientHeight + 100; }, scrollerSelector);
         await fits();
         await chat.hover();
         await page.mouse.wheel(0, -5000);
         await page.waitForFunction((selector) => (document.querySelector(selector)?.scrollTop ?? 1) === 0, scrollerSelector);
-        await chat.evaluate(() => new Promise<void>((resolve) => setTimeout(resolve, 400)));
+        await scrollStill(chat);
         // the whole transcript fits a taller window: the chat is at its end without a scroll
         await page.setViewportSize({ width: 1280, height: 1600 });
         await page.waitForFunction((selector) => { const node = document.querySelector(selector); return node !== null && node.scrollHeight <= node.clientHeight; }, scrollerSelector);
         await chat.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-        await workspace(page, panes.api).click();
+        await clickRow(page, workspace(page, panes.api), "leave the fitting transcript");
         await activePane(page, panes.api).waitFor();
         await page.setViewportSize({ width: 1280, height: 800 });
-        await workspace(page, panes.web).click();
+        await clickRow(page, workspace(page, panes.web), "come back to it in a shorter window");
         await activePane(page, panes.web).waitFor();
         await fits();
       } else if (scenario === "older") {
