@@ -28,7 +28,7 @@ export function useReachedPcs(): ReadonlySet<string> {
   return useSyncExternalStore(subscribe, () => reached);
 }
 
-const NOTHING_READ: PcLinksRead = { byPc: new Map(), connectedDevices: new Set() };
+const NOTHING_READ: PcLinksRead = { byPc: new Map(), connectedDevices: new Set(), deviceDays: new Map() };
 let read: PcLinksRead = NOTHING_READ;
 
 /** The page's one read of every On PC's answer (PagePcs' reader), which the map draws its satellites and dots from. */

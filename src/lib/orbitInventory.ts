@@ -2,9 +2,9 @@ import type { PairedDevice } from "../../shared/access.ts";
 import type { Machine } from "../../shared/machines.ts";
 import { pcLinks, pcLinksDeviceKey } from "../../shared/pc-links.ts";
 import { machineStatusDot } from "../components/machineStatusDot.ts";
-import type { RegisteredDevice } from "./account/registeredDevices.ts";
+import { accountDeviceDay, type RegisteredDevice } from "./account/registeredDevices.ts";
 import { pcWay, type PcWay } from "./pcWay.ts";
-import { pcLinksShown, type PcLinksRead } from "./relay/pcLinksCache.ts";
+import { keepNewestDays, pcLinksShown, type PcLinksRead } from "./relay/pcLinksCache.ts";
 import { satelliteFacts, satelliteFold, type SatelliteFact } from "./orbitSatellites.ts";
 import { isRemoteRosterPc } from "./relay/pcSession.ts";
 import { otherPcServer } from "./relay/otherPcs.ts";
@@ -75,7 +75,11 @@ export function orbitInventory(machines: readonly Machine[], devices: readonly P
   const own = signedIn ? pcLinks(machines, devices.filter(d => d.through_account || paired.includes(d))) : null;
   // an account device is on while any PC that is on has it connected now, as that PC answers: never from a kept answer
   const connected = new Set([...read?.connectedDevices ?? [], ...own?.devices.filter(d => d.connected).map(d => d.account_device_key) ?? []]);
-  const registered = (accountDevices ?? []).map(row => ({ row, paired: pairs.get(row.key), on: row.current || connected.has(pcLinksDeviceKey(row.key)) }));
+  // the newest day any source has for each device: every PC's answer, this PC's own (its rows), and the account's list
+  const days = keepNewestDays(new Map(read?.deviceDays), own?.devices ?? []);
+  const registered = (accountDevices ?? []).map(row => ({ row: { ...row, lastUse: accountDeviceDay(row, devices, days) }, paired: pairs.get(row.key),
+    on: row.current || connected.has(pcLinksDeviceKey(row.key)) }));
+  const viewer = registered.find(({ row }) => row.current);
   // the node of each PC drawn, by its server ID, which satellites hang off and links between PCs join
   const nodeOf = new Map<string, string>([[local?.server_id ?? "", "center"]]);
   for (const machine of remotes) {
@@ -86,7 +90,9 @@ export function orbitInventory(machines: readonly Machine[], devices: readonly P
   const answers = new Map(read?.byPc);
   if (own !== null) answers.set(local?.server_id ?? "", pcLinksShown(own, true, now));
   const { satellites, ties } = signedIn
-    ? satelliteFacts({ answers, nodeOf, hostRoute: id => devices.find(d => d.id === id)?.connection?.route })
+    ? satelliteFacts({ answers, nodeOf, hostRoute: id => devices.find(d => d.id === id)?.connection?.route,
+      deviceNodes: new Map(registered.map(({ row }) => [pcLinksDeviceKey(row.key), `account-device:${row.key}`])),
+      viewerNode: viewer === undefined ? null : `account-device:${viewer.row.key}` })
     : { satellites: [], ties: [] };
   return { local, remotes, pcs, registrations, paired: signedIn ? paired.filter(d => d.through_account) : paired, registered, signedIn, satellites, ties };
 }

@@ -1,5 +1,5 @@
 import { satelliteFold, SATELLITES_SHOWN, type OrbitSatellite, type OrbitSatelliteLine, type OrbitTie } from "./orbitSatellites.ts";
-import { orbitEdge, orbitLine, type OrbitLayout, type OrbitModel, type OrbitPoint } from "./relayOrbitLayout.ts";
+import { orbitBoxGap, orbitCenterBox, orbitEdge, orbitHubBox, orbitLine, orbitNodeBox, type OrbitBox, type OrbitLayout, type OrbitModel, type OrbitPoint } from "./relayOrbitLayout.ts";
 
 export interface PlacedSatellite extends OrbitPoint { readonly satellite: OrbitSatellite }
 /** A PC's +N (`more` behind it), or once opened, the mark that folds its satellites again (`more` 0). */
@@ -10,13 +10,17 @@ export interface PlacedTie { readonly tie: OrbitTie; readonly from: OrbitPoint; 
 export const satelliteEdge = (line: OrbitSatelliteLine, from: OrbitPoint, to: OrbitPoint): string =>
   line === "ssh" ? orbitLine(from, to) : orbitEdge(from, to);
 
-const MARGIN = 16;
-/** below a satellite: its name and its word */
-const WORDS_BELOW = 34;
+/** A satellite's mark and its name and word below it (OrbitSatelliteMarks: 9 or 11 characters, 3 more for the word). */
+export const orbitSatelliteBox = (at: OrbitPoint, compact: boolean): OrbitBox => ({ ...at, halfW: compact ? 32 : 38, top: 11, bottom: 38 });
+/** A +N chip. */
+export const orbitChipBox = (at: OrbitPoint): OrbitBox => ({ ...at, halfW: 16, top: 10, bottom: 10 });
 
 /**
  * Each drawn PC's satellites on a short fan pointing away from the middle; this PC's own around itself, toward the
- * emptiest side and never over its name below it. A PC the drawing has no room for draws none: they are in the list.
+ * emptiest side and never over its name below it. Each takes the first spot of its fan, nearest the middle of it first,
+ * where its mark and words clear every other mark (the center PC, the nodes, the relay hub, the satellites placed
+ * before it) and stay inside the drawing; with no such spot, the one that overlaps least. A PC the drawing has no room
+ * for draws none: they are in the list.
  */
 export function placeSatellites(layout: OrbitLayout, model: Pick<OrbitModel, "satellites" | "ties">, expanded: ReadonlySet<string>) {
   const at = new Map<string, OrbitPoint>([["center", layout.center], ...layout.nodes.map(placed => [placed.node.id, placed] as const)]);
@@ -24,7 +28,27 @@ export function placeSatellites(layout: OrbitLayout, model: Pick<OrbitModel, "sa
   for (const satellite of model.satellites) owners.set(satellite.owner, [...owners.get(satellite.owner) ?? [], satellite]);
   const satellites: PlacedSatellite[] = [];
   const chips: PlacedChip[] = [];
-  for (const [owner, list] of owners) {
+  const taken: OrbitBox[] = [orbitCenterBox(layout.center, layout.compact), ...layout.nodes.map(placed => orbitNodeBox(placed, layout.compact)),
+    ...(layout.relayHub === null ? [] : [orbitHubBox(layout.relayHub, layout.compact)])];
+  const inside = (box: OrbitBox) => box.x - box.halfW >= 0 && box.x + box.halfW <= layout.width && box.y - box.top >= 0 && box.y + box.bottom <= layout.height;
+  const clamped = (box: OrbitBox): OrbitBox => ({ ...box,
+    x: Math.round(clamp(box.x, box.halfW, layout.width - box.halfW)), y: Math.round(clamp(box.y, box.top, layout.height - box.bottom)) });
+  // where no spot of a fan is clear: the clear spots of the whole drawing, nearest its PC first
+  const anywhere = (from: OrbitPoint): OrbitPoint[] => {
+    const grid: OrbitPoint[] = [];
+    for (let x = 4; x < layout.width; x += 8) for (let y = 4; y < layout.height; y += 8) grid.push({ x, y });
+    return grid.sort((a, b) => Math.hypot(a.x - from.x, a.y - from.y) - Math.hypot(b.x - from.x, b.y - from.y));
+  };
+  const settle = (spots: readonly OrbitPoint[], from: OrbitPoint, boxOf: (at: OrbitPoint) => OrbitBox): OrbitPoint => {
+    const clear = (spot: OrbitPoint) => { const box = boxOf(spot); return inside(box) && taken.every(other => orbitBoxGap(box, other) >= 0) ? box : null; };
+    const firstClear = (list: readonly OrbitPoint[]) => { for (const spot of list) { const box = clear(spot); if (box !== null) return box; } return null; };
+    const found = firstClear(spots) ?? firstClear(anywhere(from))
+      // no room anywhere: the spot of its fan that overlaps least
+      ?? clamped(spots.map(boxOf).reduce((best, box) => Math.min(...taken.map(o => orbitBoxGap(box, o))) > Math.min(...taken.map(o => orbitBoxGap(best, o))) ? box : best));
+    taken.push(found);
+    return { x: found.x, y: found.y };
+  };
+  for (const [owner, list] of [...owners].sort(([a], [b]) => Number(b === "center") - Number(a === "center"))) {
     const from = at.get(owner);
     if (from === undefined) continue;
     const open = expanded.has(owner);
@@ -35,15 +59,14 @@ export function placeSatellites(layout: OrbitLayout, model: Pick<OrbitModel, "sa
     const reach = layout.compact ? (middle ? 64 : 46) : (middle ? 76 : 56);
     const step = (layout.compact ? 0.92 : 0.78) * (open && list.length > SATELLITES_SHOWN ? 0.72 : 1);
     const base = middle ? emptiestSide(layout) : Math.atan2(from.y - layout.center.y, from.x - layout.center.x);
-    const spot = (index: number): OrbitPoint => {
+    // the fan's own spots first, in its order, then farther out and wider on either side
+    const spots = (index: number): OrbitPoint[] => {
       const angle = base + (index - (count - 1) / 2) * step;
-      return {
-        x: Math.round(clamp(from.x + reach * Math.cos(angle), MARGIN, layout.width - MARGIN)),
-        y: Math.round(clamp(from.y + reach * Math.sin(angle), MARGIN, layout.height - WORDS_BELOW)),
-      };
+      return [1, 1.35, 1.7].flatMap(far => [0, 0.5, -0.5, 1, -1, 1.5, -1.5, 2, -2, 2.5, -2.5].map(turn => ({
+        x: Math.round(from.x + reach * far * Math.cos(angle + turn * step)), y: Math.round(from.y + reach * far * Math.sin(angle + turn * step)) })));
     };
-    shown.forEach((satellite, index) => satellites.push({ satellite, ...spot(index) }));
-    if (chip) chips.push({ owner, more, expanded: open, ...spot(shown.length) });
+    shown.forEach((satellite, index) => satellites.push({ satellite, ...settle(spots(index), from, at => orbitSatelliteBox(at, layout.compact)) }));
+    if (chip) chips.push({ owner, more, expanded: open, ...settle(spots(shown.length), from, orbitChipBox) });
   }
   const ties: PlacedTie[] = [];
   for (const tie of model.ties) {

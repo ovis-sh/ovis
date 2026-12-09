@@ -62,6 +62,12 @@ export interface SatelliteSources {
   readonly nodeOf: ReadonlyMap<string, string>;
   /** how this map's own PC reaches one of its paired devices now */
   readonly hostRoute: (deviceId: string) => DeviceRoute | undefined;
+  /**
+   * The node of each device of the account the map draws, by pcLinksDeviceKey, and the one this map is looked at on: a
+   * browser a PC has paired that is one of them is that node, never a satellite too.
+   */
+  readonly deviceNodes?: ReadonlyMap<string, string>;
+  readonly viewerNode?: string | null;
 }
 
 export function deviceKindOf(label: string): OrbitSatelliteKind {
@@ -82,7 +88,7 @@ interface Held {
   readonly fact: Pick<SatelliteFact, "kind" | "label" | "says" | "status" | "folded">;
 }
 
-export function satelliteFacts({ answers, nodeOf, hostRoute }: SatelliteSources) {
+export function satelliteFacts({ answers, nodeOf, hostRoute, deviceNodes = new Map(), viewerNode = null }: SatelliteSources) {
   const held = new Map<string, Held[]>();
   const ties = new Map<string, OrbitTie>();
   const hold = (key: string, entry: Held) => held.set(key, [...held.get(key) ?? [], entry]);
@@ -108,6 +114,16 @@ export function satelliteFacts({ answers, nodeOf, hostRoute }: SatelliteSources)
       });
     }
     for (const browser of shown.browsers) {
+      const device = browser.current ? viewerNode : browser.account_device_key === undefined ? undefined : deviceNodes.get(browser.account_device_key);
+      if (device !== undefined && device !== null) {
+        // one device, one node: that PC's live direct way to it is a line to its node; a relay way goes through the relay
+        const direct = browser.connected && (browser.route === "lan" || browser.route === "tailscale");
+        if (!host && direct) {
+          const id = `${ownerServer}:${device}:direct`;
+          if (!ties.has(id)) ties.set(id, { id, from: owner, to: device, route: "direct" });
+        }
+        continue;
+      }
       const way = host && browser.connected ? hostRoute(browser.id) : undefined;
       hold(`${ownerServer}:browser:${browser.id}`, {
         ownerServer, owner, host, shown, localId: browser.id, connected: browser.connected, line: way === "lan" || way === "tailscale" ? "direct" : null,

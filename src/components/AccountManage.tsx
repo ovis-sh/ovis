@@ -148,7 +148,7 @@ function AccountDevices({ account, pcHere, settling, onLeave, onSignedOut }: { r
     </section>
     );
   };
-  return <><RegisteredDevices account={account} pcHere={pcHere} settling={settling} leaveButton={leaveButton} onSignedOut={onSignedOut}
+  return <><RegisteredDevices account={account} pcHere={pcHere} settling={settling} leaveButton={leaveButton} onSignedOut={onSignedOut} hostDevices={Array.isArray(devices) ? devices : []}
     legacy={pairings(null)} otherPairings={pairings} revokePairings={revokePairings} />
     {asked === "self" && onLeave && <ConfirmDialog title={t("Remove this device?")} body={t("Every PC of the account removes this device. QR pairings outside the account stay.")}
       confirmLabel={t("Disconnect")} onClose={() => setAsked(null)} onConfirm={async () => { await onLeave({ account }); setAsked(null); }} />}

@@ -137,7 +137,7 @@ export interface RelayOrbitMapProps {
   readonly onShowList?: () => void;
 }
 
-const NO_LINKS: PcLinksRead = { byPc: new Map(), connectedDevices: new Set() };
+const NO_LINKS: PcLinksRead = { byPc: new Map(), connectedDevices: new Set(), deviceDays: new Map() };
 
 /**
  * What every On PC of the account says of its own, as the page's one reader read it (PagePcs, usePageLinksRead): its

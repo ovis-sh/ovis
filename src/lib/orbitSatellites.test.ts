@@ -9,13 +9,13 @@ import { exportAccountKey } from "../../shared/account-records.ts";
 import { FakeAccountService } from "../../shared/account-service-fake.ts";
 import { AccountService } from "./account/service.ts";
 import { memoryAccountStore, memoryLock } from "./account/store.ts";
-import { placeSatellites } from "./orbitSatelliteLayout.ts";
+import { orbitChipBox, orbitSatelliteBox, placeSatellites } from "./orbitSatelliteLayout.ts";
 import { satelliteFold } from "./orbitSatellites.ts";
 import { orbitCounts, orbitInventory } from "./orbitInventory.ts";
-import { pcLinksShown } from "./relay/pcLinksCache.ts";
+import { pcLinksAnswer, pcLinksRead } from "./relay/pcLinksCache.ts";
 import { pcRow } from "./relay/pcRow.ts";
 import { pcSession } from "./relay/pcSession.ts";
-import { buildOrbitModel, layoutOrbit, type OrbitModel } from "./relayOrbitLayout.ts";
+import { buildOrbitModel, layoutOrbit, orbitBoxGap, orbitCenterBox, orbitHubBox, orbitNodeBox, type OrbitBox, type OrbitModel } from "./relayOrbitLayout.ts";
 
 const t = (key: string, vars?: Record<string, string | number>) => translate("en", key, vars);
 const sessionRow = (machine: Machine) => pcRow({ session: pcSession(machine) });
@@ -35,8 +35,11 @@ const devicesA = [device({ id: "chrome", label: "Chrome", connection: { route: "
 const rosterB = [machine({ id: "local", kind: "local", name: "B", server_id: B })];
 const accountPcs = (ids: readonly string[], word: "on" | "off" = "on") => ids.map(server_id => ({ kind: "account" as const, server_id, name: server_id.slice(0, 1).toUpperCase(),
   row: pcRow(word === "on" ? { probe: { kind: "answered", route: "relay", rttMs: 9 } } : { probe: { kind: "offline", reason: "pc", at: now } }) }));
-const view = (entries: readonly (readonly [string, PcLinks, boolean])[], connected: readonly string[] = []) =>
-  ({ byPc: new Map(entries.map(([id, answer, live]) => [id, pcLinksShown(answer, live, now)])), connectedDevices: new Set(connected) });
+/** each PC's answer (live or kept) as the page's reader reads it, plus devices said connected some other way */
+const view = (entries: readonly (readonly [string, PcLinks, boolean])[], connected: readonly string[] = []) => {
+  const { read } = pcLinksRead(entries.map(([id, answer, live]) => ({ id, answer: pcLinksAnswer(JSON.parse(JSON.stringify(answer)))!, live })), null, now);
+  return { ...read, connectedDevices: new Set([...read.connectedDevices, ...connected]) };
+};
 function draw(machines: Machine[], devices: PairedDevice[], links: ReturnType<typeof accountPcs>, pcLinksView: ReturnType<typeof view>,
   accountDevices: Parameters<typeof buildOrbitModel>[0]["accountDevices"] = []): OrbitModel {
   return buildOrbitModel({ machines, devices, links, pcLinks: pcLinksView, accountDevices, rowOf: sessionRow, relayStatus: null, watching: false, guest: false, t, now });
@@ -148,6 +151,56 @@ describe("satellites", () => {
       { Phone: ["Last used 2026-12-08", null], "Viewer A": ["In use now", "ready"], "Viewer B": ["Last used 2026-12-07", null] },
       { Phone: ["Last used 2026-12-08", null], "Viewer A": ["Last used 2026-12-09", null], "Viewer B": ["In use now", "ready"] },
     ]);
+  });
+
+  it("dates an account device from whichever source has its day, the newest, the same from either PC", () => {
+    // the account's own list has no day for the phone and an older one for the tablet; A keeps rows of both
+    const accountDevices = [{ key: "viewer", no: 1, label: "Viewer", os: null, lastUse: null, current: true },
+      { key: "phone", no: 2, label: "Phone", os: null, lastUse: null, current: false }, { key: "tablet", no: 3, label: "Tablet", os: null, lastUse: "2026-12-01", current: false }];
+    const kept = [device({ id: "phone-row", label: "Phone", through_account: true, account_device_key: "phone", last_seen_at: "2026-12-07T00:00:00.000Z" }),
+      device({ id: "tablet-row", label: "Tablet", through_account: true, account_device_key: "tablet", last_seen_at: "2026-12-08T00:00:00.000Z" })];
+    const words = (model: OrbitModel) => model.nodes.filter(n => n.id.startsWith("account-device:")).map(n => [n.label, n.state]);
+    const fromA = draw(rosterA, kept, accountPcs([B]), view([[B, pcLinks(rosterB, []), true]]), accountDevices);
+    const fromB = draw(rosterB, [], accountPcs([A]), view([[A, pcLinks(rosterA, kept), false]]), accountDevices);
+    expect(words(fromA)).toEqual([["Phone", "Last used 2026-12-07"], ["Tablet", "Last used 2026-12-08"], ["Viewer", "In use now"]]);
+    expect(words(fromB)).toEqual(words(fromA));
+  });
+
+  it("draws a browser a PC paired that is a device of the account as that device's node, the same from either PC", () => {
+    const accountDevices = [{ key: "viewer", no: 1, label: "Viewer", os: null, lastUse: "2026-12-08", current: true },
+      { key: "phone", no: 2, label: "Phone", os: null, lastUse: "2026-12-08", current: false }];
+    // A paired both by code too: this viewer (its own row says current) and the phone (its row names its account key)
+    const paired = [...devicesA, device({ id: "viewer-code", label: "Viewer browser", current: true }),
+      device({ id: "phone-code", label: "Phone browser", account_key: "phone", connection: { route: "relay", rtt_ms: 4, since: iso(now) } })];
+    const fromA = draw(rosterA, paired, accountPcs([B]), view([[B, pcLinks(rosterB, []), true]]), accountDevices);
+    const fromB = draw(rosterB, [], accountPcs([A]), view([[A, pcLinks(rosterA, paired), true]]), accountDevices);
+    const drawn = (model: OrbitModel) => ({ devices: model.nodes.filter(n => n.id.startsWith("account-device:")).map(n => [n.id, n.status]),
+      browsers: model.satellites.filter(s => s.kind !== "pc").map(s => s.label), count: [model.center.deviceCount, model.center.devicesOnCount] });
+    expect(drawn(fromA)).toEqual({ devices: [["account-device:phone", "ready"], ["account-device:viewer", "ready"]], browsers: ["Chrome"], count: [3, 3] });
+    expect(drawn(fromB)).toEqual(drawn(fromA));
+  });
+
+  it("places every satellite and +N clear of each other, of every node, of the relay hub and of the words under them, inside the drawing", () => {
+    // as close-qa drew it: this PC with four SSH PCs of its own and a relay PC, a PC of the account with four of its own
+    const ssh = (id: string, up = false) => machine({ id, kind: "ssh", name: id, target: { destination: `me@${id}.lan` },
+      ...(up ? {} : { state: "reconnecting", error: `ssh: connect to host ${id}.lan port 22: Connection refused` }) });
+    const roster = [rosterA[0]!, ssh("Studio"), ssh("Garage"), ssh("Attic"), ssh("Lab", true),
+      machine({ id: "tree", kind: "relay", name: "Tree", route: "relay", relay: { server_id: C, relay: "wss://relay.example" } })];
+    const other = [machine({ id: "local", kind: "local", name: "B", server_id: B }), ...["Shed", "Barn", "Loft", "Den"].map(id => ssh(id))];
+    const model = draw(roster, devicesA, accountPcs([B]), view([[B, pcLinks(other, []), true]]));
+    for (const [width, height, compact] of [[960, 480, false], [390, 320, true]] as const) {
+      const layout = layoutOrbit(model.nodes, width, height, { compact });
+      expect(layout.relayHub).not.toBeNull();
+      for (const opened of [new Set<string>(), new Set(["center", `account:${B}`])]) {
+        const moons = placeSatellites(layout, model, opened);
+        const marks: OrbitBox[] = [...moons.satellites.map(at => orbitSatelliteBox(at, compact)), ...moons.chips.map(orbitChipBox)];
+        const fixed: OrbitBox[] = [orbitCenterBox(layout.center, compact), ...layout.nodes.map(node => orbitNodeBox(node, compact)), orbitHubBox(layout.relayHub!, compact)];
+        expect(marks.length).toBeGreaterThan(5);
+        const clashes = marks.flatMap((mark, i) => [...fixed, ...marks.slice(i + 1)].filter(other => orbitBoxGap(mark, other) < 0).map(() => [width, opened.size, mark.x, mark.y]));
+        expect(clashes).toEqual([]);
+        expect(marks.filter(box => box.x - box.halfW < 0 || box.x + box.halfW > width || box.y - box.top < 0 || box.y + box.bottom > height)).toEqual([]);
+      }
+    }
   });
 
   it("dots an account device only from live answers of PCs that are on, and this device always, and counts the dots", () => {

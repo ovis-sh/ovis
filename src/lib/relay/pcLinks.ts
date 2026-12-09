@@ -6,11 +6,10 @@ import { getTransport } from "../transport.ts";
 import { usePageVisible } from "../visibility.ts";
 import { otherPcId } from "./otherPcs.ts";
 import { PC_RECHECK_MS } from "./pcHub.ts";
-import { keepPcLinks, keptPcLinks, pcLinksAnswer, pcLinksShown, prunePcLinks, type KeptPcLinks, type PcLinksRead } from "./pcLinksCache.ts";
+import { keepPcLinks, keptPcLinks, pcLinksAnswer, pcLinksRead, prunePcLinks, type KeptPcLinks, type PcLinksRead } from "./pcLinksCache.ts";
 import { reportRead, reportReached } from "./pcLinksReach.ts";
 import type { PcRowWord } from "./pcRow.ts";
 
-type PcLinksShown = ReturnType<typeof pcLinksShown>;
 
 interface Target { readonly server_id: string; readonly word: PcRowWord; readonly machineId: string | null }
 
@@ -79,22 +78,17 @@ export function usePcLinks(shown: boolean, targets: readonly Target[], selfDevic
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the targets as they were when their key last changed
   const stable = useMemo(() => targets, [asked]);
   const { read, reachedKey } = useMemo(() => {
-    const now = Date.now(), connectedDevices = new Set<string>(selfDeviceKey ? [selfDeviceKey] : []);
-    const byPc = new Map<string, PcLinksShown>();
-    const reached = new Set<string>();
+    const now = Date.now(), answered: { id: string; answer: KeptPcLinks; live: boolean }[] = [];
     for (const { server_id: id, machineId, word } of stable) {
       if (!visible || word === "removed" || !SERVER_ID_PATTERN.test(id)) continue;
       const job = work.current.get(id);
       const live = word === "on" && job?.machineId === machineId ? job.answer : null;
       if (!live && !kept.current.has(id)) kept.current.set(id, keptPcLinks(id, now));
       const answer = live ?? kept.current.get(id) ?? null;
-      if (!answer) continue;
-      byPc.set(id, pcLinksShown(answer, !!live, now));
-      if (!live) continue;
-      for (const d of live.devices) if (d.connected) connectedDevices.add(d.account_device_key);
-      for (const link of live.links) if (link.state === "connected" && link.server_id !== undefined && link.server_id !== id) reached.add(link.server_id);
+      if (answer) answered.push({ id, answer, live: !!live });
     }
-    return { read: { byPc, connectedDevices }, reachedKey: [...reached].sort().join(" ") };
+    const { read, reached } = pcLinksRead(answered, selfDeviceKey, now);
+    return { read, reachedKey: [...reached].sort().join(" ") };
   }, [answers, stable, visible, selfDeviceKey]);
   useEffect(() => {
     reportReached(work, reachedKey === "" ? null : reachedKey.split(" "));

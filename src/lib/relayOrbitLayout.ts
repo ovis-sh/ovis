@@ -178,6 +178,28 @@ export function orbitRelayLeg(hub: OrbitPoint, target: OrbitPoint): string {
 }
 
 /**
+ * What a mark of the map covers, its icon and the words under it: `halfW` either side of `x`, `top` above `y` and
+ * `bottom` below it.
+ */
+export interface OrbitBox { readonly x: number; readonly y: number; readonly halfW: number; readonly top: number; readonly bottom: number }
+
+/** The center PC's icon and its two lines of words below it. */
+export const orbitCenterBox = (center: OrbitPoint, compact: boolean): OrbitBox => ({ ...center, halfW: compact ? 36 : 46, top: 22, bottom: 58 });
+/** A placed node's icon and its two lines of words. */
+export const orbitNodeBox = (node: OrbitPoint, compact: boolean): OrbitBox => ({ x: node.x, y: node.y, halfW: compact ? 42 : 52, top: 18, bottom: 45 });
+/** The relay hub's mark. */
+export const orbitHubBox = (hub: OrbitPoint, compact: boolean): OrbitBox => ({ ...hub, halfW: compact ? 13 : 46, top: 13, bottom: 13 });
+
+/** Signed clearance between two marks: how far apart they are, negative by how deep they overlap. */
+export function orbitBoxGap(a: OrbitBox, b: OrbitBox): number {
+  const dx = Math.abs(a.x - b.x) - (a.halfW + b.halfW);
+  const dy = a.y < b.y + (b.bottom - b.top) / 2 ? (b.y - b.top) - (a.y + a.bottom) : (a.y - a.top) - (b.y + b.bottom);
+  const outX = Math.max(0, dx);
+  const outY = Math.max(0, dy);
+  return outX > 0 || outY > 0 ? Math.hypot(outX, outY) : Math.max(dx, dy);
+}
+
+/**
  * Places the shared 1-hop relay gateway between this PC and its connected relay nodes, choosing the clearest
  * spot that avoids overlapping the center PC, its two-line label below, and any placed node's icon or label.
  */
@@ -205,19 +227,6 @@ export function orbitRelayHub(
   const minClear = compact ? 40 : 52;
   const rx = Math.max(minClear, inner.rx * scale);
   const ry = Math.max(minClear, inner.ry * scale);
-  const hubHalfW = compact ? 13 : 46;
-  const hubHalfH = 13;
-
-  // Signed clearance from a point to a node's icon + 2-line label box (negative = overlap).
-  const boxClearance = (hx: number, hy: number, cx: number, cy: number, halfW: number, top: number, bottom: number): number => {
-    const dx = Math.abs(hx - cx) - (halfW + hubHalfW);
-    const dy = hy < cy + (bottom - top) / 2
-      ? (cy - top) - (hy + hubHalfH)
-      : (hy - hubHalfH) - (cy + bottom);
-    const outX = Math.max(0, dx);
-    const outY = Math.max(0, dy);
-    return outX > 0 || outY > 0 ? Math.hypot(outX, outY) : Math.max(dx, dy);
-  };
 
   // Sample angles around the preferred direction so we stay close to the relay nodes while clearing labels.
   const deltas = [0, 0.35, -0.35, 0.7, -0.7, 1.05, -1.05, 1.4, -1.4, Math.PI / 2, -Math.PI / 2, 2.0, -2.0, 2.5, -2.5, Math.PI];
@@ -228,11 +237,10 @@ export function orbitRelayHub(
     const angle = preferred + delta;
     const hx = center.x + rx * Math.cos(angle);
     const hy = center.y + ry * Math.sin(angle);
-    // Clearance from center PC icon + its 2-line label below (y = -22 .. +58).
-    let minGap = boxClearance(hx, hy, center.x, center.y, compact ? 36 : 46, 22, 58);
-    for (const node of obstacles) {
-      minGap = Math.min(minGap, boxClearance(hx, hy, node.x, node.y, compact ? 42 : 52, 18, 45));
-    }
+    // Clearance from center PC icon + its 2-line label below (y = -22 .. +58), and from every placed node's.
+    const hub = orbitHubBox({ x: hx, y: hy }, compact);
+    let minGap = orbitBoxGap(hub, orbitCenterBox(center, compact));
+    for (const node of obstacles) minGap = Math.min(minGap, orbitBoxGap(hub, orbitNodeBox(node, compact)));
     // Strongly prefer non-overlapping spots; among clear spots, stay close to the preferred relay side.
     const score = (minGap >= 0 ? 1000 + Math.min(minGap, 32) : minGap * 20) - Math.abs(delta) * 18;
     if (score > bestScore) {

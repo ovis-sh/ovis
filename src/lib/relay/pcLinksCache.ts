@@ -17,6 +17,8 @@ const WEEK = 7 * 86_400_000;
 const object = (x: unknown): x is Record<string, unknown> => x !== null && typeof x === "object";
 const date = (x: unknown): x is string => typeof x === "string" && Number.isFinite(Date.parse(x));
 const named = <T extends string>(x: unknown, names: readonly T[]): x is T => names.some(name => x === name);
+const deviceKey = (x: unknown): x is string => typeof x === "string" && /^[a-f0-9]{64}$/.test(x);
+const day = (x: unknown): x is string => typeof x === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x);
 const known = <T extends string>(x: unknown, names: readonly T[]): T | null => named(x, names) ? x : null;
 
 function link(x: Record<string, unknown>): KeptPcLink | null {
@@ -48,13 +50,16 @@ function rows<T>(x: unknown, parse: (row: Record<string, unknown>) => T | null):
 export function pcLinksAnswer(x: unknown): KeptPcLinks | null {
   if (!object(x) || x.v !== 1 || !date(x.checked_at)) return null;
   const links = rows(x.links, link);
-  const browsers = rows(x.browsers, ({ id, label, connected, last_seen_at }) =>
-    typeof id === "string" && typeof label === "string" && typeof connected === "boolean" && (last_seen_at === null || date(last_seen_at))
-      ? { id, label, connected, last_seen_at } : null);
-  const devices = rows(x.devices, ({ account_device_key, connected, route }) => {
+  const browsers = rows(x.browsers, ({ id, label, connected, last_seen_at, account_device_key, current, route }) => {
     const way = known(route, ["relay", "lan", "tailscale"]);
-    return typeof account_device_key === "string" && /^[a-f0-9]{64}$/.test(account_device_key) && typeof connected === "boolean"
-      ? { account_device_key, connected, ...(way !== null && { route: way }) } : null;
+    return typeof id === "string" && typeof label === "string" && typeof connected === "boolean" && (last_seen_at === null || date(last_seen_at))
+      ? { id, label, connected, last_seen_at, ...(deviceKey(account_device_key) && { account_device_key }), ...(current === true && { current: true as const }),
+        ...(way !== null && { route: way }) } : null;
+  });
+  const devices = rows(x.devices, ({ account_device_key, connected, route, last_used_day }) => {
+    const way = known(route, ["relay", "lan", "tailscale"]);
+    return deviceKey(account_device_key) && typeof connected === "boolean"
+      ? { account_device_key, connected, ...(way !== null && { route: way }), ...(day(last_used_day) && { last_used_day }) } : null;
   });
   return links && browsers && devices ? { v: 1, checked_at: x.checked_at, links, browsers, devices } : null;
 }
@@ -66,17 +71,26 @@ export function pcLinksShown(answer: KeptPcLinks, live: boolean, now: number) {
   const when = at.toLocaleString(currentLocale(), { ...(today ? {} : { month: "short", day: "numeric" }), hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   return { checked_at: answer.checked_at, dimmed: !live, lastChecked: live ? null : t("Last checked {when}", { when }),
     links: answer.links.map(link => ({ ...link, state: live ? link.state : null, connected: live && link.state === "connected" })),
-    browsers: answer.browsers.map(b => ({ ...b, connected: live && b.connected,
+    browsers: answer.browsers.map(({ route, ...b }) => ({ ...b, connected: live && b.connected, ...(live && b.connected && route ? { route } : {}),
       folded: b.last_seen_at !== null && now - Date.parse(b.last_seen_at) > 30 * 86_400_000 })),
+    // a day is no presence: a kept answer's day words a device as a live one's does
     devices: answer.devices.map(d => ({ account_device_key: d.account_device_key, connected: live && d.connected,
-      ...(live && d.connected && d.route ? { route: d.route } : {}) })),
+      ...(live && d.connected && d.route ? { route: d.route } : {}), ...(d.last_used_day === undefined ? {} : { last_used_day: d.last_used_day }) })),
   };
+}
+
+/** Adds each device's day an answer names to `days`, by pcLinksDeviceKey, keeping the newest. */
+export function keepNewestDays(days: Map<string, string>, devices: readonly { readonly account_device_key: string; readonly last_used_day?: string | undefined }[]): Map<string, string> {
+  for (const d of devices) if (d.last_used_day !== undefined && d.last_used_day > (days.get(d.account_device_key) ?? "")) days.set(d.account_device_key, d.last_used_day);
+  return days;
 }
 
 /** What the map reads of every On PC's answer (usePcLinks): each PC's, and the account devices any live one has connected. */
 export interface PcLinksRead {
   readonly byPc: ReadonlyMap<string, ReturnType<typeof pcLinksShown>>;
   readonly connectedDevices: ReadonlySet<string>;
+  /** by pcLinksDeviceKey: the newest day any PC's answer, live or kept, says the device was last used */
+  readonly deviceDays: ReadonlyMap<string, string>;
 }
 
 export function keepPcLinks(id: string, answer: KeptPcLinks | null): void {
@@ -108,4 +122,26 @@ export function prunePcLinks(now: number): void {
       if (key?.startsWith(PC_LINKS_PREFIX) && !keptPcLinks(key.slice(PC_LINKS_PREFIX.length), now)) storage.removeItem(key);
     }
   } catch { /* storage can be unavailable */ }
+}
+
+/**
+ * What every PC's answer, as read now, says (usePcLinks): each PC's as the map draws it, the account devices a live one
+ * has connected (this device always), the newest day any answer names for each device, and the PCs a live one reaches
+ * over a link that is up. A kept answer is drawn dimmed and dates a device; it makes nothing on and reaches nothing.
+ */
+export function pcLinksRead(answers: Iterable<{ readonly id: string; readonly answer: KeptPcLinks; readonly live: boolean }>, selfDeviceKey: string | null, now: number) {
+  const byPc = new Map<string, ReturnType<typeof pcLinksShown>>();
+  const connectedDevices = new Set<string>(selfDeviceKey ? [selfDeviceKey] : []);
+  const deviceDays = new Map<string, string>();
+  const reached = new Set<string>();
+  for (const { id, answer, live } of answers) {
+    byPc.set(id, pcLinksShown(answer, live, now));
+    keepNewestDays(deviceDays, answer.devices);
+    if (!live) continue;
+    for (const d of answer.devices) if (d.connected) connectedDevices.add(d.account_device_key);
+    // a browser of that PC that is a device of the account is that device, on while that PC has it connected
+    for (const b of answer.browsers) if (b.connected && b.account_device_key !== undefined) connectedDevices.add(b.account_device_key);
+    for (const link of answer.links) if (link.state === "connected" && link.server_id !== undefined && link.server_id !== id) reached.add(link.server_id);
+  }
+  return { read: { byPc, connectedDevices, deviceDays } satisfies PcLinksRead, reached };
 }

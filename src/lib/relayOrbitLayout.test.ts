@@ -92,7 +92,7 @@ describe("buildOrbitModel", () => {
     const draw = (host: string, roster: Machine[], devices: PairedDevice[], connectedDevices: readonly string[] = []) => buildOrbitModel({
       machines: [makeMachine({ id: "local", kind: "local", name: host, server_id: host }), ...roster],
       links, accountDevices, devices, rowOf: sessionRow, relayStatus: null, watching: false, guest: false, t,
-      pcLinks: { byPc: new Map(), connectedDevices: new Set(connectedDevices) },
+      pcLinks: { byPc: new Map(), connectedDevices: new Set(connectedDevices), deviceDays: new Map() },
     });
     const a = draw("A", [makeMachine({ id: "ssh-b", kind: "ssh", name: "Alias", server_id: "B" })],
       [makeDevice({ id: "local-phone", label: "Alias", account_device_key: "phone", through_account: true,
