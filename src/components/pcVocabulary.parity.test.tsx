@@ -12,6 +12,7 @@ import { ACCOUNT_PCS_CHANGED_EVENT } from "../lib/account/myPcs.ts";
 import { ACCOUNT_SESSION_EVENT } from "../lib/account/store.ts";
 import { accountOpenablePcs } from "../lib/relay/pcPick.ts";
 import { requestedSettingsPage } from "../lib/paletteSettings.ts";
+import { takeAddConnection } from "../lib/addConnectionRequest.ts";
 import { bounded } from "../../server/relay/test-helpers.ts";
 import type { AccountPcState } from "../lib/api.ts";
 import { sweepLocks } from "../lib/relay/pcSweepLocks.fixture.ts";
@@ -545,8 +546,14 @@ it("a sign-in the account service says was removed reads Removed with its reason
   expect(page.window.localStorage.getItem("ovis-account-pcs")).toBeNull();
   const notice = page.one(".update-notice");
   expect(notice.querySelector("span")?.textContent).toBe(reason);
-  await act(async () => [...notice.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Sign in again")!.click());
-  expect({ asked: requestedSettingsPage(), settingsOpened }).toEqual({ asked: { page: "environments", section: "account" }, settingsOpened: 1 });
+  // the app makes its window events with the global Event, which this test page's window takes only as its own
+  const ownEvent = globalThis.Event;
+  globalThis.Event = page.window.Event as unknown as typeof Event;
+  try {
+    await act(async () => [...notice.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Sign in again")!.click());
+  } finally { globalThis.Event = ownEvent; }
+  // the sign-in a signed-out desktop has: Add a connection's relay tab, on PCs & devices
+  expect({ asked: requestedSettingsPage(), tab: takeAddConnection(), settingsOpened }).toEqual({ asked: { page: "environments" }, tab: "relay", settingsOpened: 1 });
   await act(async () => page.one<HTMLButtonElement>(".pc-switch").click());
   const item = document.querySelector(`[data-item="link:${deskId}"]`);
   expect(item?.textContent).toContain("Removed");
