@@ -458,8 +458,8 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Pair
  *         asked at once, 410 side_question_gone for a thread thrown away)
  *  POST   /api/pane/side-question/close { thread } -> { ok: true } (the card closed: its copy is thrown away)
  *  GET    /api/pane/model?pane_id=      -> PaneModelState (shared/pane-model.ts: the models and reasoning efforts
- *         the pane's agent offers and runs, read from it as data: an ACP child, a Codex on Ovis's own server, an
- *         OmO terminal; 404 no_model_control for any other pane)
+ *         the pane's agent offers and runs, read from it as data: a Codex on Ovis's own server, an OmO terminal;
+ *         404 no_model_control for any other pane)
  *  POST   /api/pane/model { pane_id, model } | { pane_id, effort } -> PaneModelChanged (one of the choices the
  *         GET listed, else 400 invalid_model_choice; what the agent reports after it; 409 model_change_failed when
  *         the agent refused it or did not answer)

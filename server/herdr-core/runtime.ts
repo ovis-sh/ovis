@@ -140,8 +140,9 @@ let terminalEnvironment: Record<string, string> = {};
 let coreEnvironmentFixed = false;
 let coreFix: Promise<void> = Promise.resolve();
 /**
- * Settles once a running core's environment was fixed or found right: what reads the core's terminals at the start (ACP
- * restore) waits for it, as the restart ends every connection to the core meanwhile.
+ * Settles once a running core's environment was fixed or found right: what reads the core's terminals at the start (the
+ * end of an older Ovis's ACP keepers, acp-leftovers.ts) waits for it, as the restart ends every connection to the core
+ * meanwhile.
  */
 export function coreEnvironmentSettled(): Promise<void> {
   return coreFix;

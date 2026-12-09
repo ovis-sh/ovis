@@ -1708,7 +1708,7 @@ export interface PromptRequestOptions {
   openCodeState?: OpenCodePromptState;
   /**
    * told as an answer begins on a pane; what it gives back is told once the answer ended: the way it went when it was
-   * delivered (`native`: through the agent's service, hook, extension or ACP keeper; `record` or `screen`: as keys for a
+   * delivered (`native`: through the agent's service, hook or extension; `record` or `screen`: as keys for a
    * card read from the agent's session record or off the screen), else null
    */
   onAnswering?: (paneId: string) => (way: AnswerWay | null) => void;

@@ -21,6 +21,6 @@ export const AGENT_MODELS_MISSING_CODES: Readonly<Record<AgentModelsMissing, str
 
 export interface AgentModels {
   models: AgentModelChoice[];
-  /** Agent-wide effort choices (ACP thought_level), empty when none are offered. */
+  /** Agent-wide effort choices, empty when none are offered. */
   efforts: PaneModelEffort[];
 }
