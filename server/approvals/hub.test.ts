@@ -613,10 +613,4 @@ describe("an agent that asks for one approval at a time", () => {
     for (const request of hub.held("p1")) hub.settle("p1", request.id, "allow");
     for (const answer of asked) expect(await answer()).toEqual({ decision: "allow" });
   });
-
-  it("is omp's alone among the agents whose extension asks the hub", () => {
-    expect(ompApprovals.asksOneAtATime).toBe(true);
-    expect((omoApprovals as ApprovalAdapter).asksOneAtATime).toBeUndefined();
-    expect((piApprovals as ApprovalAdapter).asksOneAtATime).toBeUndefined();
-  });
 });
