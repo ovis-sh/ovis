@@ -5,7 +5,7 @@ name: Relay deploy
 on:
   push:
     branches: [main]
-    paths: ['relay/**', 'shared/relay-server-proof.ts', 'shared/relay-pass.ts']
+    paths: ['apps/relay/**', 'shared/relay-server-proof.ts', 'shared/relay-pass.ts']
   workflow_dispatch:
 permissions:
   contents: read
@@ -40,7 +40,7 @@ jobs:
         with:
           cache: none
       - run: bun install --frozen-lockfile
-      - run: bun test ./relay
+      - run: bun test ./apps/relay
       - name: Check the Cloudflare secrets
         id: secrets
         env:

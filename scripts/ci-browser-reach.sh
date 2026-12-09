@@ -13,9 +13,9 @@
 # demoOnlyScripts, BROWSER_LIVE_ONLY).
 set -euo pipefail
 
-apart='^(tui|push-relay|ovis-site|app/(android|ios|store|assets)|scripts/self-hosted-runner|changelog\.d)/.'
+apart='^(apps/(tui|push-relay)|ovis-site|app/(android|ios|store|assets)|scripts/self-hosted-runner|changelog\.d)/.'
 files='^(\.coderabbit\.yaml|install\.sh|install\.ps1)$'
-tests='^((apps/host|apps/cli|server|shared|relay)/.+\.test\.ts|src/.+\.test\.tsx?|scripts/[^/]+\.test\.ts)$'
+tests='^((apps/host|apps/cli|server|shared|apps/relay)/.+\.test\.ts|src/.+\.test\.tsx?|scripts/[^/]+\.test\.ts)$'
 ci='^\.github/(workflows/ci\.yml$|actions/)'
 
 seen=0

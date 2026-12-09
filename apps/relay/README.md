@@ -315,7 +315,7 @@ curl -s "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/an
 
 `relay.ovis.sh` is deployed from CI only, never from a laptop: the Relay deploy workflow
 (`.github/workflows/relay-deploy.yml`) runs on a push to main that touches `apps/relay/` (or `shared/relay-server-proof.ts` or `shared/relay-pass.ts`, which the Worker imports) once CI passes,
-and by hand from main. It runs `bun test ./relay`, then `bunx wrangler@4.156.0 deploy` in `apps/relay/` with
+and by hand from main. It runs `bun test ./apps/relay`, then `bunx wrangler@4.156.0 deploy` in `apps/relay/` with
 `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, then asks `https://relay.ovis.sh/health` up to
 5 times, 5 s apart (20 s each), and fails only when none of the answers is a 2xx.
 A deploy drops every socket; the PC and clients reconnect. Without the two secrets the job passes
@@ -458,7 +458,7 @@ beside `relay-ap.ovis.sh` (`REGIONAL_APPS` in `shared/relay-regions.ts`):
 
 ## Tests
 
-`bun test ./relay` from the repository root. `bun.test.ts` runs the Bun relay on a free port and
+`bun test ./apps/relay` from the repository root. `bun.test.ts` runs the Bun relay on a free port and
 drives real WebSockets through it: pairing, holding and its limits, close codes, the client caps,
 oversized frames, outbound backpressure/queued-byte budgets, optional byte-cap metering (`4430` and
 `?channel=control` survival), byte-for-byte forwarding and a fake rate limiter. `meter.test.ts`

@@ -673,7 +673,7 @@ describe("the screen's start", () => {
   it("keeps the screen's view, emulator and core link out of the launcher, even through type imports", () => {
     const { reached } = importClosure("apps/cli/plugin.ts", (path) => existsSync(join(ROOT, path)) ? read(path) : undefined);
     expect(reached).toContain("apps/cli/plugin-tui.ts");
-    expect(reached.filter((file) => /^tui\/(view|emulator|core)\//.test(file))).toEqual([]);
+    expect(reached.filter((file) => /^apps\/tui\/(view|emulator|core)\//.test(file))).toEqual([]);
   });
 
   /** Ovis's own names as a shell that also runs the server exports them: a token, keys and secrets, by the name of today and the one before */

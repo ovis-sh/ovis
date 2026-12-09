@@ -51,7 +51,7 @@ describe("the entry", () => {
   it("answers -h, -V and a wrong call before it loads apps/tui/view, apps/tui/emulator or apps/tui/core", () => {
     const loaded = staticClosure(ENTRY);
     expect(loaded).toContain("apps/tui/start.ts");
-    expect(loaded.filter((file) => /^tui\/(view|emulator|core)\//.test(file))).toEqual([]);
+    expect(loaded.filter((file) => /^apps\/tui\/(view|emulator|core)\//.test(file))).toEqual([]);
   });
 
   it("answers -V with the version, -h with its usage, and a wrong call with exit 2", async () => {
