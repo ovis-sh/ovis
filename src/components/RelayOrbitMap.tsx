@@ -241,7 +241,7 @@ function OrbitCard({ machines, devices, accountDevices, relayStatus, watching, g
       <div className="relay-orbit-card" data-testid="relay-orbit-map">
         <div className="relay-orbit-head">
           {/* one line whatever it says: the head is as tall before the devices are read as after */}
-          <span className="relay-orbit-summary">{orbitSummary(t, list, orbitCounts(orbitInventory(machines, list ?? NO_DEVICES, links, accountDevices, pcLinks), rowOf))}</span>
+          <span className="relay-orbit-summary">{orbitSummary(t, list, orbitCounts(orbitInventory(machines, list ?? NO_DEVICES, links, { accountDevices, read: pcLinks }), rowOf))}</span>
           <div className="relay-orbit-actions">
             <button ref={opener} type="button" className="icon-button" aria-label={t("Open map")} title={t("Open map")} aria-haspopup="dialog" aria-expanded={open} disabled={map === "failed"} data-testid="relay-orbit-open" onClick={openMap}>
               <Maximize2 aria-hidden="true" />

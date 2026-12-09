@@ -1,15 +1,14 @@
-import type { MachineState } from "../../../shared/machines.ts";
+import { MACHINE_ACTIONS, type MachineState } from "../../../shared/machines.ts";
 import type { PcLink, PcLinks } from "../../../shared/pc-links.ts";
 import { currentLocale, t } from "../i18n.ts";
 
 /**
  * A link as this device reads it. A word a newer PC added (a state, a kind, a failure, a route) reads as not known here
- * instead of dropping that PC's whole answer; a newer wait on a person is still one.
+ * instead of dropping that PC's whole answer; so does a link waiting on a person for a reason this device does not know.
  */
-export type KeptPcLink = Omit<PcLink, "kind" | "state" | "action_required"> & {
+export type KeptPcLink = Omit<PcLink, "kind" | "state"> & {
   readonly kind: PcLink["kind"] | null;
   readonly state: MachineState | null;
-  readonly action_required?: string;
 };
 export type KeptPcLinks = Omit<PcLinks, "links"> & { readonly links: readonly KeptPcLink[] };
 
@@ -21,14 +20,17 @@ const named = <T extends string>(x: unknown, names: readonly T[]): x is T => nam
 const known = <T extends string>(x: unknown, names: readonly T[]): T | null => named(x, names) ? x : null;
 
 function link(x: Record<string, unknown>): KeptPcLink | null {
-  const { id, name, server_id, failing_ms, action_required } = x;
+  const { id, name, server_id, failing_ms } = x;
   if (typeof id !== "string" || typeof name !== "string" || (server_id !== undefined && typeof server_id !== "string") ||
-    (failing_ms !== undefined && !(typeof failing_ms === "number" && Number.isFinite(failing_ms) && failing_ms >= 0)) ||
-    (action_required !== undefined && typeof action_required !== "string")) return null;
+    (failing_ms !== undefined && !(typeof failing_ms === "number" && Number.isFinite(failing_ms) && failing_ms >= 0))) return null;
   const error_kind = known(x.error_kind, ["refused", "unreachable", "timeout", "unknown-host", "auth"]);
-  return { id, name, kind: known(x.kind, ["ssh", "address"]), state: known(x.state, ["connected", "disconnected", "connecting", "reconnecting", "error"]),
+  const action_required = known(x.action_required, MACHINE_ACTIONS);
+  const waits = x.action_required !== undefined && x.action_required !== null;
+  const state = waits && action_required === null ? null : known(x.state, ["connected", "disconnected", "connecting", "reconnecting", "error"]);
+  return { id, name, kind: known(x.kind, ["ssh", "address"]), state,
     ...(server_id !== undefined && { server_id }), ...(failing_ms !== undefined && { failing_ms }),
-    ...(error_kind !== null && { error_kind }), ...(action_required !== undefined && { action_required }) };
+    ...(error_kind !== null && { error_kind }), ...(x.away !== undefined && { away: known(x.away, ["unreachable", "unresponsive"] as const) }),
+    ...(action_required !== null && { action_required }) };
 }
 
 function rows<T>(x: unknown, parse: (row: Record<string, unknown>) => T | null): T[] | null {

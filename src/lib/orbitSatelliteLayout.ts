@@ -1,8 +1,7 @@
 import { satelliteFold, SATELLITES_SHOWN, type OrbitSatellite, type OrbitSatelliteLine, type OrbitTie } from "./orbitSatellites.ts";
 import { orbitEdge, orbitLine, type OrbitLayout, type OrbitModel, type OrbitPoint } from "./relayOrbitLayout.ts";
 
-/** `from`: its PC's node, where its line starts */
-export interface PlacedSatellite extends OrbitPoint { readonly satellite: OrbitSatellite; readonly from: OrbitPoint }
+export interface PlacedSatellite extends OrbitPoint { readonly satellite: OrbitSatellite }
 /** A PC's +N (`more` behind it), or once opened, the mark that folds its satellites again (`more` 0). */
 export interface PlacedChip extends OrbitPoint { readonly owner: string; readonly more: number; readonly expanded: boolean }
 export interface PlacedTie { readonly tie: OrbitTie; readonly from: OrbitPoint; readonly to: OrbitPoint }
@@ -43,7 +42,7 @@ export function placeSatellites(layout: OrbitLayout, model: Pick<OrbitModel, "sa
         y: Math.round(clamp(from.y + reach * Math.sin(angle), MARGIN, layout.height - WORDS_BELOW)),
       };
     };
-    shown.forEach((satellite, index) => satellites.push({ satellite, from, ...spot(index) }));
+    shown.forEach((satellite, index) => satellites.push({ satellite, ...spot(index) }));
     if (chip) chips.push({ owner, more, expanded: open, ...spot(shown.length) });
   }
   const ties: PlacedTie[] = [];
@@ -51,7 +50,8 @@ export function placeSatellites(layout: OrbitLayout, model: Pick<OrbitModel, "sa
     const from = at.get(tie.from), to = at.get(tie.to);
     if (from !== undefined && to !== undefined) ties.push({ tie, from, to });
   }
-  return { satellites, chips, ties };
+  /** where each node drawn is, `center` this PC: where a satellite's lines and a tie start */
+  return { satellites, chips, ties, at };
 }
 
 const clamp = (value: number, low: number, high: number) => Math.min(Math.max(value, low), high);

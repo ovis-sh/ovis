@@ -1,3 +1,5 @@
+import type { Machine } from "./machines.ts";
+
 export interface SshFailure {
   reason: "refused" | "unreachable" | "timeout" | "unknown-host" | "auth";
   host: string | null;
@@ -22,11 +24,35 @@ const SSH_AUTH = /^(?:(?:[^:@]+@\S+:\s*)?Permission denied \((?=[^)]*\b(?:public
 const SSH_DID_NOT_CONNECT = /connect to host|Could not resolve hostname|Permission denied \(/i;
 
 /**
- * An SSH failure in which ssh itself did not get in, as opposed to one after it did (a forward timing out, a herdr away):
- * what makes an SSH PC unreachable at once wherever its state is worded (pcSession, the PC's own pc-links answer).
+ * How long an open PC has to bring a good roster (rosterUsable) before it has failed as `pc-unresponsive`, on either
+ * adapter: the page waits one more of it on each of its tries (otherPcs), the window once, and only Check again opens
+ * it anew. An SSH PC whose tries after ssh got in fail for as long has failed alike (sshAway). Here so a PC words its own
+ * SSH PCs for other devices (shared/pc-links.ts) as its sidebar does; pcHub re-exports it.
  */
-export function sshNotConnected(words: string): SshFailure | null {
-  return SSH_DID_NOT_CONNECT.test(words) ? sshFailure(words) : null;
+export const NO_ROSTER_MS = 10_000;
+
+type RetryFacts = Pick<Machine, "state"> & Partial<Pick<Machine, "enabled" | "error" | "action_required" | "updating" | "herdr_profile_id" | "failing_ms">>;
+
+/**
+ * The server retries this PC on its own after a failure a later try may clear (`reconnecting` with the last failure),
+ * not for what waits on a person (a sign-in, a setup, an update) or a PC herdr or herdr-core manages.
+ */
+export function retryingAfterFailure(machine: RetryFacts): machine is RetryFacts & { error: string } {
+  return !!machine.enabled && machine.state === "reconnecting" && machine.error != null && !machine.action_required && !machine.updating && !machine.herdr_profile_id;
+}
+
+export type SshAway = "unreachable" | "unresponsive";
+
+/**
+ * Why an SSH PC the server keeps retrying fails, the one reading of it on every device (pcSession, and the PC's own
+ * pc-links answer): ssh itself did not get in (`unreachable`: its refusal, silence, unknown name or refused key does not
+ * prove it off), or it got in and what came after kept failing for as long as an open may take to bring its roster
+ * (`unresponsive`, so a herdr restarting is waited out). Null while neither says which yet.
+ */
+export function sshAway(machine: RetryFacts): SshAway | null {
+  if (!retryingAfterFailure(machine)) return null;
+  if (SSH_DID_NOT_CONNECT.test(machine.error) && sshFailure(machine.error) !== null) return "unreachable";
+  return (machine.failing_ms ?? 0) >= NO_ROSTER_MS ? "unresponsive" : null;
 }
 
 /**

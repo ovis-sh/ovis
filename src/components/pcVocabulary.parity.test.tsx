@@ -369,7 +369,8 @@ it("draws no offline dot for an unchecked matched PC when its SSH session is dis
   expect(node.getAttribute("aria-label")).toBe("Desk, Seen recently");
   expect([page.one(".machine-header").querySelectorAll(".machine-dot").length, page.one("[data-machine]").querySelectorAll(".status-dot").length,
     node.querySelectorAll(".relay-orbit-status").length]).toEqual([0, 0, 0]);
-  expect(page.one("[data-machine] .settings-description").textContent).toBe("Disconnected");
+  // one machine, one word (lead, close-qa 2026-12-09): the account's word, the closed SSH session a detail of that route
+  expect([...page.container.querySelectorAll("[data-machine] .settings-description")].map(el => el.textContent)).toEqual(["Seen recently", "SSH: Disconnected"]);
 });
 
 it("counts the checked matched PC once with both host routes and selects its live list row", async () => {
@@ -414,6 +415,91 @@ it("counts the checked matched PC once with both host routes and selects its liv
   expect(scrolled).toHaveLength(1);
   expect(scrolled[0]).toContain("is-orbit-selected");
   expect(page.one("[data-orbit-node]").getAttribute("aria-pressed")).toBe("true");
+});
+
+/** This host's SSH registration of a PC, worded in the sidebar's tree, Settings' list and the map, with the account's check of that PC. */
+async function sshOfAccountPc(state: "ready" | "offline", serverId = id, relayRoute = false) {
+  await RelayOrbitStage.preload();
+  const devices = createDeviceListStore();
+  devices.set([]);
+  const ssh: Machine = { ...machine, id: "ssh-p3", kind: "ssh", name: "cqa-p3@127.0.0.1", server_id: serverId, state: "reconnecting",
+    error: "ssh: connect to host 127.0.0.1 port 1: Connection refused", target: { destination: "cqa-p3@127.0.0.1", port: 1 } };
+  // with `relayRoute`, this host also reaches the PC through the relay right now
+  const relay: Machine = { ...machine, id: "relay-p3", name: "P3 relay", server_id: undefined, route: "relay", relay: { server_id: serverId, relay: "wss://relay.example" } };
+  const roster: Machine[] = [{ ...machine, id: "local", kind: "local", name: "P1", server_id: "c".repeat(32) }, ssh, ...(relayRoute ? [relay] : [])];
+  const source = { account: async () => "acct", list: async () => ({ account: "acct", pcs: [{ ...desk, name: "P3", ...desk.join }] }), admit: async () => {} };
+  const saved = globalThis.fetch;
+  globalThis.fetch = Object.assign(async (input: RequestInfo | URL) => {
+    const path = String(input);
+    if (path.endsWith("/relay/account/check")) return Response.json({ pcs: [{ server_id: id, state }] });
+    if (path.endsWith("/api/relay")) return Response.json({ phase: "online", blocked: null });
+    if (path.endsWith("/api/account/status")) return Response.json({ account: "acct" });
+    return new Response(null, { status: 404 });
+  }, { preconnect: saved.preconnect });
+  try {
+    await view(<PagePcs shown machines={roster} accountSource={source}>
+      {tree([ssh])}<ul className="my-pcs"><MyPcRow machine={ssh} outside={false} items={[]} /></ul>
+      <RelayOrbitMap machines={roster} devices={devices} relayStatus={null} watching={false} guest={false} selectedTarget={null} onSelectTarget={noop} />
+    </PagePcs>);
+  } finally { globalThis.fetch = saved; }
+  const list = [...page.container.querySelectorAll("[data-machine] .settings-description")].map(el => el.textContent);
+  const sidebar = [...page.container.querySelectorAll(".machine-group .machine-state-word")].map(el => el.textContent);
+  return {
+    sidebar: sidebar[0], sidebars: sidebar.length,
+    sidebarDetail: [...page.container.querySelectorAll(".machine-group .machine-state")].map(el => el.textContent).join(" | "),
+    list: list[0], listDetail: list.slice(1),
+    map: [...page.container.querySelectorAll("[data-orbit-node]")].map(node => node.getAttribute("aria-label")),
+    rows: page.container.querySelectorAll(".my-pcs li.devices-row").length,
+    check: page.container.querySelectorAll(".machine-group .machine-recheck").length,
+    edges: [...page.container.querySelectorAll(".relay-orbit-edge")].map(el => el.getAttribute("class") ?? "").sort(),
+  };
+}
+
+it("words an account PC its SSH route cannot reach by the account's fact everywhere, the SSH failure a detail of that route", async () => {
+  const drawn = await sshOfAccountPc("ready");
+  expect([drawn.sidebar, drawn.sidebars, drawn.list, drawn.map]).toEqual(["On", 1, "On", ["P3, On"]]);
+  expect(drawn.listDetail).toEqual(["SSH: could not connect"]);
+  expect(drawn.sidebarDetail).toContain("SSH: could not connect");
+  expect([drawn.rows, drawn.check]).toEqual([1, 1]);
+  // an unreachable route draws no line
+  expect(drawn.edges.filter(edge => edge.includes("is-ssh"))).toEqual([]);
+});
+
+it("words an account PC On through its live relay route while its SSH route is down, drawing the relay line and no SSH line", async () => {
+  const drawn = await sshOfAccountPc("ready", id, true);
+  expect([drawn.sidebar, drawn.list, drawn.map]).toEqual(["On", "On", ["P3, On"]]);
+  expect(drawn.listDetail).toEqual(["SSH: could not connect"]);
+  expect(drawn.sidebarDetail).toContain("SSH: could not connect");
+  expect(drawn.sidebarDetail).not.toMatch(/^Could not reach/);
+  expect(drawn.edges.filter(edge => edge.includes("is-ssh"))).toEqual([]);
+  expect(drawn.edges.filter(edge => edge.includes("is-relay"))).toHaveLength(2);
+});
+
+it("words an account PC the account finds off Off everywhere while its SSH route fails too", async () => {
+  const drawn = await sshOfAccountPc("offline");
+  expect([drawn.sidebar, drawn.list, drawn.map]).toEqual(["Off", "Off", ["P3, Off"]]);
+  expect(drawn.listDetail).toEqual(["SSH: could not connect"]);
+});
+
+it("words an SSH PC that is no account PC by its own session, as before", async () => {
+  const drawn = await sshOfAccountPc("ready", "d".repeat(32));
+  expect([drawn.sidebar, drawn.sidebars, drawn.list, drawn.listDetail]).toEqual(["Could not reach this machine", 1, "Could not reach this machine", []]);
+});
+
+it("words a PC no check has answered yet Checking… with the same checking dot in the sidebar and on the map, and counts it not On", async () => {
+  await RelayOrbitStage.preload();
+  const devices = createDeviceListStore();
+  devices.set([]);
+  const fresh = "f".repeat(32);
+  const roster: Machine[] = [{ ...machine, id: "here", kind: "local", name: "Local" } as Machine];
+  await view(<PagePcs shown desktop={{ pcs: [{ server_id: fresh, name: "New" }], failures: new Map(), status: new Map<string, PcStatus>([[fresh, { kind: "checking" }]]), accountOff: new Set(), signInAgain: null, recheck: noop, fallbackFor: () => undefined } as unknown as Parameters<typeof PagePcs>[0]["desktop"]}>
+    {tree(roster)}
+    <RelayOrbitMap machines={roster} devices={devices} relayStatus={null} watching={false} guest={false} selectedTarget={null} onSelectTarget={noop} />
+  </PagePcs>);
+  const link = page.one("li.shell-pc"), node = page.one(`[data-orbit-node="link:${fresh}"]`);
+  expect([link.querySelector(".shell-pc-off > span")?.textContent, node.getAttribute("aria-label")?.split(", ")[1]]).toEqual(["Checking…", "Checking…"]);
+  expect([link.querySelector(".status-dot")?.getAttribute("data-state"), node.querySelector(".relay-orbit-status")?.getAttribute("data-state")]).toEqual(["checking", "checking"]);
+  expect(page.one(".relay-orbit-summary").textContent).toBe("0 of 1 connected");
 });
 
 /** Every other PC the sidebar lists, by name: its word (a tree's state word, a link row's first word), and the same on the map. */

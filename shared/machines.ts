@@ -370,7 +370,8 @@ export interface FoundHerdrSession { socket_path: string; session?: string; labe
  */
 export interface FoundOvis { socket_path: string; runtime: "herdr-core"; port?: number; newer_than_app?: true }
 /** `install_ovis`: an account add over SSH found no Ovis of that PC's own there; installing Ovis there (PcInstallJob) is the way on */
-export type MachineAction = "connect" | "update_bridge" | "setup" | "bridge_conflict" | "windows_login" | "windows_start_failed" | "choose_herdr" | "install_ovis";
+export const MACHINE_ACTIONS = ["connect", "update_bridge", "setup", "bridge_conflict", "windows_login", "windows_start_failed", "choose_herdr", "install_ovis"] as const;
+export type MachineAction = typeof MACHINE_ACTIONS[number];
 /** `ovis`: the PC's own Ovis updates itself (Machine.remote_ovis); absent for a bridge this app installs */
 export interface MachineUpdate {
   /** what cancels it: DELETE /api/machines/:id/update (any update), or a setup job's cancel; empty while `queued` */

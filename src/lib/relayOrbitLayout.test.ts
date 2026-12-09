@@ -120,7 +120,7 @@ describe("buildOrbitModel", () => {
     expect(model.nodes.map(n => [n.id, n.state, n.hostRoutes])).toEqual([
       [`machine:${tree.id}`, "On", []], ["account:other", "Unknown", []],
     ]);
-    expect(model.satellites.map(s => [s.id, s.state, s.line])).toEqual([[":link:ssh", "Reconnecting…", null]]);
+    expect(model.satellites.map(s => [s.id, s.state, s.lines])).toEqual([[":link:ssh", "Reconnecting…", []]]);
   });
 
   it("builds nodes for paired devices and remote PCs, the hosted app's trees too, never this PC", () => {

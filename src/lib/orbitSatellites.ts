@@ -1,8 +1,9 @@
 /**
  * What each PC of the account says of its own (its SSH and address PCs, its code-paired browsers), as small nodes that
  * hang off that PC's node on the connection map: the same nodes, words and dots whichever PC is in the middle, read
- * from the same facts (the PC's pc-links answer; the middle PC's own roster, projected as its server would). A link to a
- * PC the map already draws is no node of its own: it is a line between the two (one machine, one node, by server ID).
+ * from the same facts (the PC's pc-links answer; the middle PC's own roster, projected as its server would). One machine
+ * is one node, by its server ID only: a link to a PC the map already draws is a line between the two, and one machine
+ * several PCs reach is one satellite with a line from each that has it connected.
  */
 import type { DeviceRoute } from "../../shared/access.ts";
 import { pcWordText } from "../components/relayPcState.tsx";
@@ -11,34 +12,40 @@ import type { Translate } from "./i18n.ts";
 import { lastSeen } from "./lastSeen.ts";
 import { labelDevice } from "./phone.ts";
 import type { pcLinksShown } from "./relay/pcLinksCache.ts";
-import { pcRow } from "./relay/pcRow.ts";
+import { pcRow, type PcRowWord } from "./relay/pcRow.ts";
 import { linkSession } from "./relay/pcSession.ts";
-import type { OrbitNodeKind } from "./relayOrbitLayout.ts";
 
 /** At most this many of one PC's satellites are drawn until its +N is opened. */
 export const SATELLITES_SHOWN = 3;
 
+export type OrbitSatelliteKind = "pc" | "phone" | "tablet" | "browser";
 export type OrbitSatelliteLine = "ssh" | "direct";
 
-export type OrbitSatellite = {
-  /** the same on every map: its PC's server ID, and the link's or browser's id on that PC */
+type Shown = ReturnType<typeof pcLinksShown>;
+
+/** A satellite as every map has it, before it is worded: what the map counts (its dot) and draws. */
+export type SatelliteFact = {
+  /** the same on every map: its server ID's when known, else its PC's and its id on that PC */
   readonly id: string;
-  readonly ownerServer: string;
-  /** its PC's node on this map: `center` on that PC's own map */
+  /** the node it hangs off: of the PCs that have it, the one first by server ID, the same on every map */
   readonly owner: string;
-  readonly kind: OrbitNodeKind;
+  readonly kind: OrbitSatelliteKind;
   readonly label: string;
-  readonly state: string;
-  /** its word, or when its PC's answer is not live, when that PC was last checked */
-  readonly subtitle: string;
-  readonly routeLabel: string;
+  /** a link's row word, or a browser's connection and when it was last seen */
+  readonly says: { readonly word: PcRowWord } | { readonly connected: boolean; readonly lastSeenAt: string | null };
   readonly status: StatusDotState | null;
-  readonly rttMs: null;
-  readonly line: OrbitSatelliteLine | null;
+  /** one line from each PC drawn that has it connected now */
+  readonly lines: readonly { readonly from: string; readonly line: OrbitSatelliteLine }[];
   readonly dimmed: boolean;
+  /** when its PCs' answers are not live: when the one it is worded from was last checked */
+  readonly lastChecked: string | null;
   /** drawn only once its PC's +N is opened: a browser not seen for 30 days */
   readonly folded: boolean;
 } & ({ readonly targetKind: "machine" | "device"; readonly targetId: string } | { readonly targetKind: null; readonly targetId: null });
+
+/** A satellite worded; Omit taken over each target form apart, so which form it is stays known. */
+export type OrbitSatellite = SatelliteFact extends infer F ? F extends SatelliteFact
+  ? Omit<F, "says"> & { readonly state: string; readonly subtitle: string; readonly routeLabel: string; readonly rttMs: null } : never : never;
 
 /** A live link between two PCs the map draws as nodes, one end's own (an SSH or address PC that is the other PC). */
 export interface OrbitTie {
@@ -48,30 +55,41 @@ export interface OrbitTie {
   readonly route: OrbitSatelliteLine;
 }
 
-export interface SatelliteFacts {
+export interface SatelliteSources {
   /** each PC's answer by its server ID, this map's own PC's among them */
-  readonly answers: ReadonlyMap<string, ReturnType<typeof pcLinksShown>>;
+  readonly answers: ReadonlyMap<string, Shown>;
   /** the node of every PC the map draws, by its server ID: `center` for this map's own */
   readonly nodeOf: ReadonlyMap<string, string>;
   /** how this map's own PC reaches one of its paired devices now */
   readonly hostRoute: (deviceId: string) => DeviceRoute | undefined;
 }
 
-export function deviceKindOf(label: string): OrbitNodeKind {
+export function deviceKindOf(label: string): OrbitSatelliteKind {
   const kind = labelDevice(label);
   if (kind === "iPhone" || kind === "Android") return "phone";
   if (kind === "iPad") return "tablet";
   return "browser";
 }
 
-export function orbitSatellites({ answers, nodeOf, hostRoute }: SatelliteFacts, t: Translate, now: number) {
-  const satellites: OrbitSatellite[] = [];
+interface Held {
+  readonly ownerServer: string;
+  readonly owner: string;
+  readonly host: boolean;
+  readonly shown: Shown;
+  readonly localId: string;
+  readonly connected: boolean;
+  readonly line: OrbitSatelliteLine | null;
+  readonly fact: Pick<SatelliteFact, "kind" | "label" | "says" | "status" | "folded">;
+}
+
+export function satelliteFacts({ answers, nodeOf, hostRoute }: SatelliteSources) {
+  const held = new Map<string, Held[]>();
   const ties = new Map<string, OrbitTie>();
-  for (const [ownerServer, shown] of answers) {
+  const hold = (key: string, entry: Held) => held.set(key, [...held.get(key) ?? [], entry]);
+  for (const [ownerServer, shown] of [...answers].sort(([a], [b]) => a.localeCompare(b))) {
     const owner = nodeOf.get(ownerServer);
     if (owner === undefined) continue;
     const host = owner === "center";
-    const words = (state: string) => ({ state, subtitle: shown.lastChecked ?? state, routeLabel: shown.lastChecked ?? state });
     for (const link of shown.links) {
       const route = link.kind === "ssh" ? "ssh" : link.kind === "address" ? "direct" : null;
       const other = link.server_id === undefined ? undefined : nodeOf.get(link.server_id);
@@ -84,24 +102,42 @@ export function orbitSatellites({ answers, nodeOf, hostRoute }: SatelliteFacts, 
         continue;
       }
       const row = link.state === null ? pcRow({}) : pcRow({ session: linkSession({ ...link, state: link.state }) });
-      satellites.push({ id: `${ownerServer}:link:${link.id}`, ownerServer, owner, kind: "pc", label: link.name, ...words(pcWordText(row.word, t)),
-        status: row.dot ?? null, rttMs: null, line: link.connected ? route : null, dimmed: shown.dimmed, folded: false,
-        ...(host ? { targetKind: "machine", targetId: link.id } as const : { targetKind: null, targetId: null }) });
+      hold(link.server_id === undefined ? `${ownerServer}:link:${link.id}` : `server:${link.server_id}`, {
+        ownerServer, owner, host, shown, localId: link.id, connected: link.connected, line: link.connected ? route : null,
+        fact: { kind: "pc", label: link.name, says: { word: row.word }, status: row.dot ?? null, folded: false },
+      });
     }
     for (const browser of shown.browsers) {
       const way = host && browser.connected ? hostRoute(browser.id) : undefined;
-      satellites.push({ id: `${ownerServer}:browser:${browser.id}`, ownerServer, owner, kind: deviceKindOf(browser.label), label: browser.label,
-        ...words(browser.connected ? t("Connected") : t("Last seen {when}", { when: lastSeen(browser.last_seen_at, now) })),
-        status: browser.connected ? "ready" : null, rttMs: null, line: way === "lan" || way === "tailscale" ? "direct" : null,
-        dimmed: shown.dimmed, folded: browser.folded,
-        ...(host ? { targetKind: "device", targetId: browser.id } as const : { targetKind: null, targetId: null }) });
+      hold(`${ownerServer}:browser:${browser.id}`, {
+        ownerServer, owner, host, shown, localId: browser.id, connected: browser.connected, line: way === "lan" || way === "tailscale" ? "direct" : null,
+        fact: { kind: deviceKindOf(browser.label), label: browser.label, says: { connected: browser.connected, lastSeenAt: browser.last_seen_at },
+          status: browser.connected ? "ready" : null, folded: browser.folded },
+      });
     }
   }
+  const satellites = [...held].map(([id, entries]): SatelliteFact => {
+    const [first] = entries as [Held, ...Held[]];
+    // worded by one that has it connected, else one whose answer is live, else the first: whichever PC draws the map
+    const told = entries.find(e => e.connected) ?? entries.find(e => !e.shown.dimmed) ?? first;
+    const here = entries.find(e => e.host);
+    const dimmed = entries.every(e => e.shown.dimmed);
+    return { id, owner: first.owner, ...told.fact, dimmed, lastChecked: dimmed ? told.shown.lastChecked : null,
+      lines: entries.flatMap(e => e.line === null ? [] : [{ from: e.owner, line: e.line }]),
+      ...(here === undefined ? { targetKind: null, targetId: null } : { targetKind: told.fact.kind === "pc" ? "machine" : "device", targetId: here.localId }) };
+  });
   return { satellites, ties: [...ties.values()] };
 }
 
+/** A satellite's words: its row's, or a browser's as the list of devices says them; dimmed, when it was last checked. */
+export function wordSatellite({ says, ...fact }: SatelliteFact, t: Translate, now: number): OrbitSatellite {
+  const state = "word" in says ? pcWordText(says.word, t)
+    : says.connected ? t("Connected") : t("Last seen {when}", { when: lastSeen(says.lastSeenAt, now) });
+  return { ...fact, state, subtitle: fact.lastChecked ?? state, routeLabel: fact.lastChecked ?? state, rttMs: null };
+}
+
 /** One PC's satellites as drawn: the first few not folded, the rest behind its +N; all of them once that is opened. */
-export function satelliteFold<T extends Pick<OrbitSatellite, "folded">>(list: readonly T[], expanded: boolean): { shown: readonly T[]; more: number } {
+export function satelliteFold<T extends Pick<SatelliteFact, "folded">>(list: readonly T[], expanded: boolean): { shown: readonly T[]; more: number } {
   if (expanded) return { shown: list, more: 0 };
   const shown = list.filter(satellite => !satellite.folded).slice(0, SATELLITES_SHOWN);
   return { shown, more: list.length - shown.length };

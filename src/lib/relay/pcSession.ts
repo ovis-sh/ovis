@@ -1,7 +1,6 @@
 import type { Machine, MachineState } from "../../../shared/machines.ts";
-import { sshNotConnected } from "../../../shared/ssh-failure.ts";
+import { NO_ROSTER_MS, retryingAfterFailure, sshAway } from "../../../shared/ssh-failure.ts";
 import { otherPcServer } from "./otherPcs.ts";
-import { NO_ROSTER_MS } from "./pcHub.ts";
 import type { KeptPcLink } from "./pcLinksCache.ts";
 
 type SessionMachine = Pick<Machine, "state"> & Partial<Pick<Machine, "kind" | "enabled" | "error" | "action_required" | "updating" | "herdr_profile_id" | "failing_ms">>;
@@ -35,21 +34,13 @@ export function relayAwayOnServer(machine: Pick<Machine, "state"> & Partial<Pick
  * own: `reconnecting` with the last failure), and which: the relay had nobody for it (`off`, as #4230's PCs list
  * says it), the relay or ssh could not reach it (`unreachable`: ssh's refusal, silence, unknown name or refused key
  * does not prove it off), the relay turned this server away (`refused`), or it answered and did not finish connecting
- * (`unresponsive`: for an SSH PC, any other failure once its tries have failed in a row as long as a relay PC's open may
- * take to bring its roster, NO_ROSTER_MS, so a herdr restarting is waited out on either; Machine.failing_ms).
+ * (`unresponsive`: an SSH PC's reading is shared/ssh-failure.ts sshAway, which its PC also sends other devices).
  * Null for a failure that does not say which (a lost connection, until tries after it fail for that long), what waits
  * on a person (a sign-in, a setup, an update), and a PC herdr or herdr-core manages.
  */
 export function machineAway(machine: SessionMachine): MachineAway | null {
-  if (!machine.enabled || machine.state !== "reconnecting" || machine.error == null || machine.action_required || machine.updating || machine.herdr_profile_id) return null;
-  if (machine.kind === "relay") return relayAwayOnServer(machine);
-  return machine.kind === "ssh" ? sshAway(sshNotConnected(machine.error) !== null, machine.failing_ms) : null;
-}
-
-function sshAway(notConnected: boolean, failingMs = 0): MachineAway | null {
-  if (notConnected) return "unreachable";
-  // ssh got in and what came after it kept failing: the PC answered and did not finish connecting
-  return failingMs >= NO_ROSTER_MS ? "unresponsive" : null;
+  if (machine.kind === "ssh") return sshAway(machine);
+  return machine.kind === "relay" && retryingAfterFailure(machine) ? relayAwayOnServer(machine) : null;
 }
 
 /** Remote entries of the live roster, including trees this hosted page opens but cannot manage on its PC. */
@@ -73,12 +64,17 @@ export function pcSession(machine: SessionMachine & Pick<Machine, "id">) {
 
 /**
  * The session of a link another PC reported (its pc-links answer, a state this viewer knows): what that PC's own sidebar
- * says of it, from the facts it sent. The PC only says `error_kind` when ssh did not get in (sshNotConnected).
+ * says of it, from the facts it sent: its own reading of an SSH failure (`away`, sshAway). A PC older than that sends
+ * only `error_kind`, for any failure ssh worded; a refusal, an unreachable host or an unknown name is ssh not getting in
+ * however the PC words it, a timeout or a refused sign-in may come after, so those wait as one after it does.
  */
-export function linkSession(link: Pick<KeptPcLink, "kind" | "failing_ms" | "error_kind" | "action_required"> & { readonly state: MachineState }) {
-  const away = link.kind === "ssh" && link.state === "reconnecting" && link.action_required === undefined
-    ? sshAway(link.error_kind !== undefined, link.failing_ms) : null;
-  return { resting: false, errorState: link.state === "error", state: link.state, away, update: link.action_required === "update_bridge" };
+export function linkSession(link: Pick<KeptPcLink, "kind" | "failing_ms" | "error_kind" | "action_required" | "away"> & { readonly state: MachineState }) {
+  const legacy = link.kind === "ssh" && link.state === "reconnecting" && link.action_required === undefined
+    ? link.error_kind !== undefined && link.error_kind !== "timeout" && link.error_kind !== "auth" ? "unreachable"
+      : (link.failing_ms ?? 0) >= NO_ROSTER_MS ? "unresponsive" : null
+    : null;
+  return { resting: false, errorState: link.state === "error", state: link.state, away: link.away === undefined ? legacy : link.away,
+    update: link.action_required === "update_bridge" };
 }
 
 /** The host roster is stale after carrier loss; viewer-opened trees have independent connections. */

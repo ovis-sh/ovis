@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useRef } from "react";
+import { useEffect, useMemo, useReducer, useRef } from "react";
 import { machinePath, pcServerId, windowPcId, type Machine } from "../../../shared/machines.ts";
 import { SERVER_ID_PATTERN } from "../../../shared/relay-id.ts";
 import { useLinkPcs, useMachineRow, usePagePcDemand, usePagePcs } from "../../components/PagePcs.tsx";
@@ -19,9 +19,13 @@ export function usePcLinks(shown: boolean, targets: readonly Target[], selfDevic
   const visible = usePageVisible() && shown;
   usePagePcDemand(visible);
   const work = useRef(new Map<string, { machineId: string; stop(): void; answer: KeptPcLinks | null }>());
-  const [, changed] = useReducer((n: number) => n + 1, 0);
+  const [answers, changed] = useReducer((n: number) => n + 1, 0);
+  // each PC's kept answer, read and parsed once until a live read replaces it, not on every draw
+  const kept = useRef(new Map<string, KeptPcLinks | null>());
   useEffect(() => {
-    if (visible) prunePcLinks(Date.now());
+    if (!visible) return;
+    prunePcLinks(Date.now());
+    kept.current.clear();
   }, [visible]);
   useEffect(() => {
     const jobs = work.current;
@@ -55,7 +59,7 @@ export function usePcLinks(shown: boolean, targets: readonly Target[], selfDevic
             answer = pcLinksAnswer(body);
           }
           // An old PC has no route; the window proxy can also return 404 when its row disappeared.
-          if (!signal.aborted && (answer || response.status === 404)) keepPcLinks(id, answer);
+          if (!signal.aborted && (answer || response.status === 404)) { keepPcLinks(id, answer); kept.current.set(id, answer); }
         } catch { /* a failed read has only display history, never live presence */ }
         finally { signal.removeEventListener("abort", expired); }
         if (signal.aborted) return;
@@ -69,26 +73,33 @@ export function usePcLinks(shown: boolean, targets: readonly Target[], selfDevic
     }
   });
 
-  const now = Date.now(), connectedDevices = new Set<string>(selfDeviceKey ? [selfDeviceKey] : []);
-  const byPc = new Map<string, PcLinksShown>();
-  const reached = new Set<string>();
-  for (const { server_id: id, machineId, word } of targets) {
-    if (!visible || word === "removed" || !SERVER_ID_PATTERN.test(id)) continue;
-    const job = work.current.get(id);
-    const live = word === "on" && job?.machineId === machineId ? job?.answer : null;
-    const answer = live ?? keptPcLinks(id, now);
-    if (!answer) continue;
-    byPc.set(id, pcLinksShown(answer, !!live, now));
-    if (!live) continue;
-    for (const d of live.devices) if (d.connected) connectedDevices.add(d.account_device_key);
-    for (const link of live.links) if (link.state === "connected" && link.server_id !== undefined && link.server_id !== id) reached.add(link.server_id);
-  }
-  const reachedKey = [...reached].sort().join(" ");
+  // one result while no answer, no row's word and nothing else it is read from changes: the map draws nothing again
+  const asked = targets.map(({ server_id, machineId, word }) => `${server_id}:${machineId ?? ""}:${word}`).join(" ");
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the targets as they were when their key last changed
+  const stable = useMemo(() => targets, [asked]);
+  const { read, reachedKey } = useMemo(() => {
+    const now = Date.now(), connectedDevices = new Set<string>(selfDeviceKey ? [selfDeviceKey] : []);
+    const byPc = new Map<string, PcLinksShown>();
+    const reached = new Set<string>();
+    for (const { server_id: id, machineId, word } of stable) {
+      if (!visible || word === "removed" || !SERVER_ID_PATTERN.test(id)) continue;
+      const job = work.current.get(id);
+      const live = word === "on" && job?.machineId === machineId ? job.answer : null;
+      if (!live && !kept.current.has(id)) kept.current.set(id, keptPcLinks(id, now));
+      const answer = live ?? kept.current.get(id) ?? null;
+      if (!answer) continue;
+      byPc.set(id, pcLinksShown(answer, !!live, now));
+      if (!live) continue;
+      for (const d of live.devices) if (d.connected) connectedDevices.add(d.account_device_key);
+      for (const link of live.links) if (link.state === "connected" && link.server_id !== undefined && link.server_id !== id) reached.add(link.server_id);
+    }
+    return { read: { byPc, connectedDevices }, reachedKey: [...reached].sort().join(" ") };
+  }, [answers, stable, visible, selfDeviceKey]);
   useEffect(() => {
     reportReached(work, reachedKey === "" ? null : reachedKey.split(" "));
   }, [reachedKey]);
   useEffect(() => () => reportReached(work, null), []);
-  return { byPc, connectedDevices };
+  return read;
 }
 
 /**

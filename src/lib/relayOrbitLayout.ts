@@ -18,8 +18,8 @@ import { lastSeen } from "./lastSeen.ts";
 import { nameTails, tailedName } from "./pcNames.ts";
 import { pcWay, pcWayWord } from "./pcWay.ts";
 import { pcRowLatency, rowOnline, type PcRow } from "./relay/pcRow.ts";
-import { pcLinksShown, type PcLinksRead } from "./relay/pcLinksCache.ts";
-import { deviceKindOf, orbitSatellites, type OrbitSatellite, type OrbitTie } from "./orbitSatellites.ts";
+import type { PcLinksRead } from "./relay/pcLinksCache.ts";
+import { deviceKindOf, wordSatellite, type OrbitSatellite, type OrbitTie } from "./orbitSatellites.ts";
 
 export const MAX_ORBIT_NODES = 40;
 export const COMPACT_NODE_LIMIT = 6;
@@ -287,7 +287,7 @@ export function buildOrbitModel({
   readonly pcLinks?: PcLinksRead | undefined;
   readonly now?: number;
 }): OrbitModel {
-  const inventory = orbitInventory(machines, devices, links, accountDevices, pcLinks);
+  const inventory = orbitInventory(machines, devices, links, { accountDevices, read: pcLinks, now });
   const { local, remotes, signedIn } = inventory;
   // two PCs of one name told apart by the start of their relay IDs, over the PCs the map draws (the roster and its
   // link and account rows), as the sidebar and My PCs tell them
@@ -300,8 +300,6 @@ export function buildOrbitModel({
     return tail === undefined ? {} : { tail };
   };
   const nodes: OrbitNode[] = [];
-  // the node of each PC drawn, by its server ID, which satellites hang off and links between PCs join
-  const nodeOf = new Map<string, string>([[local?.server_id ?? "", "center"]]);
 
   for (const { row, paired, on } of inventory.registered) {
     const conn = paired?.connection;
@@ -366,8 +364,6 @@ export function buildOrbitModel({
     // an open PC by the way it is reached, which its row in the list names beside it
     const state = pcWordText(row.word, t);
     const words = row.word === "on" && way !== null ? pcWayWord(way, t) : state;
-    const serverId = machine.relay?.server_id ?? machine.server_id;
-    if (serverId !== undefined && !nodeOf.has(serverId)) nodeOf.set(serverId, `machine:${machine.id}`);
     nodes.push({
       id: `machine:${machine.id}`,
       kind: "pc",
@@ -395,7 +391,6 @@ export function buildOrbitModel({
     const registrations = inventory.registrations.get(server_id) ?? [];
     const machine = registrations.find(m => hostRoutes(m).length > 0) ?? registrations[0];
     const routes = [...new Set(registrations.flatMap(hostRoutes))];
-    nodeOf.set(server_id, `${kind}:${server_id}`);
     nodes.push({
       id: `${kind}:${server_id}`,
       kind: "pc",
@@ -417,11 +412,6 @@ export function buildOrbitModel({
 
   // the count the map's head says before any of this is worked out, so the two are one count
   const counts = orbitCounts(inventory, rowOf);
-  const answers = new Map(pcLinks?.byPc);
-  if (inventory.own !== null) answers.set(local?.server_id ?? "", pcLinksShown(inventory.own, true, now));
-  const { satellites, ties } = signedIn
-    ? orbitSatellites({ answers, nodeOf, hostRoute: id => devices.find(d => d.id === id)?.connection?.route }, t, now)
-    : { satellites: [], ties: [] };
   if (signedIn) nodes.sort((a, b) => Number(b.kind === "pc") - Number(a.kind === "pc") || a.label.localeCompare(b.label) || a.id.localeCompare(b.id));
   return {
     center: {
@@ -434,8 +424,8 @@ export function buildOrbitModel({
       totalCount: counts.total,
     },
     nodes,
-    satellites,
-    ties,
+    satellites: inventory.satellites.map(fact => wordSatellite(fact, t, now)),
+    ties: inventory.ties,
   };
 }
 

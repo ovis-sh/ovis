@@ -27,6 +27,11 @@ export interface PcRowFacts {
   readonly removed?: boolean;
   /** A failed directory read keeps the names, not the directory's word about presence. */
   readonly unread?: boolean;
+  /**
+   * Another PC of the account holds a live link to it now, as that PC's live answer says (pcLinksReach): positive
+   * presence, read as an open session of this page's own would be. Never from a kept answer.
+   */
+  readonly reached?: boolean | undefined;
 }
 
 type GateFacts = PcRowFacts & { readonly pc: MyPc; readonly here: PcOpenHere };
@@ -46,12 +51,16 @@ export interface PcRow extends PcReachability {
   readonly answer: Extract<PcFinding, { kind: "answered" }> | undefined;
   readonly checkedAt: number | undefined;
   readonly firstCheck: boolean;
+  /** this host's route to an account PC, where it says other than the PC itself (sameMachine): a detail of that route */
+  readonly route?: PcRowWord | undefined;
 }
 
 const DOT: Readonly<Record<PcRowWord, PcRow["dot"]>> = {
   disconnected: "offline", connecting: "checking", reconnecting: "checking", failed: "failed",
   on: "ready", off: "offline", checking: "checking", update: "needs-you", seen: undefined, unknown: undefined, removed: undefined,
 };
+
+const REACHED = { resting: false, state: "connected", away: null } as const;
 
 /** The directory sort, independent of a check changing while someone is reading the list. */
 export function pcRowRank(pc: AccountFacts): number {
@@ -71,16 +80,17 @@ function rowWord(facts: PcRowFacts, reach: PcReachability["reach"], firstCheck: 
   }
   // a session closed on purpose (a folded tree) says nothing of the PC: its word is what a check found, and before any
   // check the not-yet-known word a link row says in that state (Checking…, Unknown), never Disconnected
-  if (facts.session && !facts.session.resting) {
+  const session = facts.session && !facts.session.resting ? facts.session : facts.reached ? REACHED : undefined;
+  if (session) {
     // A session that is not up says only that it is trying; a check that reached the relay and found no PC says the PC is
     // off, however long the session goes on trying (a stale reconnect never hides a fresh pc_online=false).
-    if (facts.session.state !== "connected" && reach.kind === "off" && reach.reason === "pc") return "off";
-    if (facts.session.away) return facts.session.away === "off" ? "off" : "failed";
-    switch (facts.session.state) {
+    if (session.state !== "connected" && reach.kind === "off" && reach.reason === "pc") return "off";
+    if (session.away) return session.away === "off" ? "off" : "failed";
+    switch (session.state) {
       case "connected": return "on";
       case "disconnected": return "disconnected";
       case "error": return "failed";
-      case "connecting": case "reconnecting": return facts.session.state;
+      case "connecting": case "reconnecting": return session.state;
     }
   }
   if (facts.accountCheck) {
@@ -101,6 +111,18 @@ function rowWord(facts: PcRowFacts, reach: PcReachability["reach"], firstCheck: 
       return firstCheck ? "checking" : "unknown";
     default: return reach satisfies never;
   }
+}
+
+/**
+ * One machine, one word: a route of this host's to a PC of the account (an SSH or address registration, a link row)
+ * says what the account's row of that PC says (`machine`, which has every live session to it and every live reach from
+ * another PC). The route's own word, where it differs, is a detail of the route (`route`), never a second state of the
+ * machine; its session, failure and actions stay the route's own. A viewer's removal of the PC never words the host's
+ * own route (#5715 r1 HIGH-2).
+ */
+export function sameMachine<R extends PcRow>(own: R, machine: PcRow | undefined): R {
+  if (machine === undefined || machine.word === "removed" || machine.word === own.word) return own;
+  return { ...own, word: machine.word, dot: machine.dot, off: machine.off, ...(own.word === "on" ? {} : { route: own.word }) };
 }
 
 /**

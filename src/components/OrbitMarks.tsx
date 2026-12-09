@@ -68,7 +68,10 @@ function Line({ line, from, to, dim }: { readonly line: OrbitSatelliteLine; read
   </>;
 }
 
-/** Under every mark: the live links between two PCs drawn, and each satellite's line to its PC, moving with its PC. */
+/**
+ * Under every mark: the live links between two PCs drawn, and a line to each satellite from each PC that has it
+ * connected, every end moving with its node.
+ */
 export function OrbitSatelliteEdges({ moons, offsets, selectedId }: { readonly moons: Moons; readonly offsets: Offsets; readonly selectedId: string | null }) {
   const dim = selectedId !== null;
   return <>
@@ -77,9 +80,12 @@ export function OrbitSatelliteEdges({ moons, offsets, selectedId }: { readonly m
         <Line line={tie.route} from={shift(from, offsets.get(tie.from))} to={shift(to, offsets.get(tie.to))} dim={dim} />
       </g>
     ))}
-    {moons.satellites.map(({ satellite, from, x, y }) => satellite.line === null ? null : (
+    {moons.satellites.map(({ satellite, x, y }) => (
       <g key={satellite.id}>
-        <Line line={satellite.line} from={shift(from, offsets.get(satellite.owner))} to={shift({ x, y }, offsets.get(satellite.owner))} dim={dim && selectedId !== satellite.id} />
+        {satellite.lines.map(({ from, line }) => {
+          const start = moons.at.get(from);
+          return start === undefined ? null : <Line key={from} line={line} from={shift(start, offsets.get(from))} to={shift({ x, y }, offsets.get(satellite.owner))} dim={dim && selectedId !== satellite.id} />;
+        })}
       </g>
     ))}
   </>;

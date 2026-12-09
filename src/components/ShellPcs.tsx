@@ -7,7 +7,7 @@ import type { Machine } from "../../shared/machines.ts";
 import { useT } from "../lib/i18n.ts";
 import { serverIdOfPath, serverScopePath } from "../lib/shellMode.ts";
 import type { AccountOtherPc } from "../lib/relay/otherPcs.ts";
-import { pcRow, type PcRow } from "../lib/relay/pcRow.ts";
+import { pcRow, sameMachine, type PcRow } from "../lib/relay/pcRow.ts";
 import { pcOpenOrder } from "../lib/relay/pcHub.ts";
 import type { PcStatus, ProbeTarget } from "../lib/relay/pcStatus.ts";
 import type { RelayDeviceStore, ShellDeviceStore } from "../lib/relay/device.ts";
@@ -147,8 +147,11 @@ export function useShellPcs(on: boolean, shown: boolean, load: () => Promise<She
 }
 
 /** What a row of `view` says of its PC: this device's check of it and the account's word, as every list says it. */
-export function rowReach(view: Pick<ShellPcsView, "status" | "accountOff"> & { readonly removed?: (serverId: string) => boolean; readonly awaitingRegistration?: ReadonlySet<string> | undefined }, serverId: string, failure?: RelayFailure, openReason?: PcOpenReason): PcRow {
-  return pcRow({ probe: view.status.get(serverId), pc: { offline: view.accountOff.has(serverId) }, failure, openReason, awaitingRegistration: view.awaitingRegistration?.has(serverId), canRecheck: true, removed: view.removed?.(serverId) === true });
+export function rowReach(view: Pick<ShellPcsView, "status" | "accountOff"> & { readonly removed?: (serverId: string) => boolean; readonly awaitingRegistration?: ReadonlySet<string> | undefined; readonly reached?: ReadonlySet<string> | undefined; readonly accountRowOf?: ((serverId: string) => PcRow | undefined) | undefined }, serverId: string, failure?: RelayFailure, openReason?: PcOpenReason): PcRow {
+  const own = pcRow({ probe: view.status.get(serverId), pc: { offline: view.accountOff.has(serverId) }, failure, openReason, awaitingRegistration: view.awaitingRegistration?.has(serverId), canRecheck: true, removed: view.removed?.(serverId) === true, reached: view.reached?.has(serverId) });
+  // a link row is this page's own check of an account PC, which that PC's account row already holds: no route of its own
+  const same = sameMachine(own, view.accountRowOf?.(serverId));
+  return same.route === undefined ? same : { ...same, route: undefined };
 }
 
 /**
@@ -158,8 +161,12 @@ export function rowReach(view: Pick<ShellPcsView, "status" | "accountOff"> & { r
  * instead; a tap on the row still opens its page. `tails`: the start of a PC's relay ID by `pc:<server_id>`, where another PC
  * listed has its name (lib/pcNames.ts).
  */
-export function ShellPcs({ pcs, status, accountOff, recheck, tails, failures, reasons, removed, addBack, awaitingRegistration }: Omit<ShellPcsView, "found"> & {
+export function ShellPcs({ pcs, status, accountOff, recheck, tails, failures, reasons, removed, addBack, awaitingRegistration, reached, accountRowOf }: Omit<ShellPcsView, "found"> & {
   readonly awaitingRegistration?: ReadonlySet<string> | undefined;
+  /** the PCs another PC of the account reaches live now (PagePcs `reached`) */
+  readonly reached?: ReadonlySet<string> | undefined;
+  /** the account's row of a PC of the account, which a link row of it says (sameMachine) */
+  readonly accountRowOf?: ((serverId: string) => PcRow | undefined) | undefined;
   readonly tails?: ReadonlyMap<string, string>; readonly failures?: ReadonlyMap<string, RelayFailure>;
   readonly reasons?: ReadonlyMap<string, PcOpenReason>; readonly removed?: (serverId: string) => boolean;
   /** a PC removed here: its Add back (PagePcs.addBack) */
@@ -171,7 +178,7 @@ export function ShellPcs({ pcs, status, accountOff, recheck, tails, failures, re
     <ul className="shell-pcs" aria-label={t("Other PCs")}>
       {pcs.map((pc) => {
         const held = reasons?.get(pc.server_id);
-        const { word, dot, checking, actions, failure } = rowReach({ status, accountOff, removed, awaitingRegistration }, pc.server_id, failures?.get(pc.server_id), held);
+        const { word, dot, checking, actions, failure } = rowReach({ status, accountOff, removed, awaitingRegistration, reached, accountRowOf }, pc.server_id, failures?.get(pc.server_id), held);
         const name = pc.name ?? t("Unnamed PC");
         const text = pcWordText(word, t);
         const why = held !== undefined ? pcOpenReasonText(t, held, name) : failure ? relayFailureText(t, failure, name) : null;

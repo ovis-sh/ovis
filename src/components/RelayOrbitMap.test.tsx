@@ -166,6 +166,19 @@ it("draws the code-paired viewer once, on its host route, without merging anothe
   expect(picked.mock.calls).toEqual([[{ kind: "device", id: lanPhone.id }]]);
 });
 
+it("counts in its head exactly the green dots it draws, this PC's own satellites included", async () => {
+  const ssh = (id: string): Machine => ({ ...localPc, id, kind: "ssh", name: id, target: { destination: `me@${id}.lan` } } as Machine);
+  const list = createDeviceListStore();
+  list.set([]);
+  await page.render(<SettingsProvider><PagePcs shown watching accountSource={{ account: async () => "viewer", list: async () => ({ account: "viewer", pcs: [] }), admit: async () => {} }}>
+    <RelayOrbitMap machines={[localPc, ssh("build"), ssh("lab"), ssh("nas")]} devices={list} accountDevices={[registered]} relayStatus={relayStatus} watching={false} guest={false} selectedTarget={null} onSelectTarget={select} />
+  </PagePcs></SettingsProvider>);
+  const green = card()!.querySelectorAll('svg .relay-orbit-status[data-state="ready"]').length;
+  const numbers = [...summary()!.matchAll(/(\d+) of/g)].map(([, n]) => Number(n));
+  expect(summary()).toBe("3 of 3 PCs on · 1 of 1 device on");
+  expect(numbers.reduce((sum, n) => sum + n, 0)).toBe(green);
+});
+
 /** The map's place at the top of the page. */
 const card = () => document.querySelector<HTMLElement>('[data-testid="relay-orbit-map"]');
 const summary = () => card()?.querySelector(".relay-orbit-summary")?.textContent ?? null;
