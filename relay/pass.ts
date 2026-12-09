@@ -1,5 +1,5 @@
 /**
- * Which PCs a relay lets in by their relay pass (shared/relay-pass.ts; README.md, "Relay pass"):
+ * Which PCs a relay lets in by their relay pass (packages/protocol/relay-pass.ts; README.md, "Relay pass"):
  * the mode, the account service's public keys and the server_ids taken off the relay. Both the
  * Cloudflare Worker and the Bun server read it from the same settings:
  *
@@ -10,7 +10,7 @@
  * - `RELAY_PASS_KEYS`: `kid:hex[,kid:hex]`, the Ed25519 public keys passes are checked with.
  * - `RELAY_PASS_REVOKED`: server_ids whose passes are refused, comma separated.
  */
-import { RELAY_PASS_LIFETIME_S, RELAY_PASS_REQUIRED, RELAY_PASS_SKEW_S, checkRelayPass, importRelayPassKey, parseRelayPass, relayPassAdmitsNewSessions } from "../shared/relay-pass.ts";
+import { RELAY_PASS_LIFETIME_S, RELAY_PASS_REQUIRED, RELAY_PASS_SKEW_S, checkRelayPass, importRelayPassKey, parseRelayPass, relayPassAdmitsNewSessions } from "../packages/protocol/relay-pass.ts";
 
 export type PassMode = "off" | "grace" | "enforce";
 

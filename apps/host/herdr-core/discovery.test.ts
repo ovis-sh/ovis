@@ -70,7 +70,7 @@ it.skipIf(!unix)("never runs an hc from a folder another account can write, earl
   // sticky lets anybody add a name beside it: the folder holding hc is the user's alone
   planted(join(root, "stickybin"), 0o1777, marker);
   // a folder of the user's own inside one anybody can rename or replace
-  planted(join(root, "shared", "bin"), 0o755, marker);
+  planted(join(root, "packages", "protocol", "bin"), 0o755, marker);
   chmodSync(join(root, "shared"), 0o777);
   // a link from a folder of the user's own to a stand-in in an open one
   planted(join(root, "open2"), 0o777, marker);
@@ -81,7 +81,7 @@ it.skipIf(!unix)("never runs an hc from a folder another account can write, earl
   chmodSync(join(root, "loose", "hc"), 0o777);
   const real = fake(join(root, "real"), "hc", "hc 0.1.17", log);
   chmodSync(join(root, "real"), 0o755);
-  const PATH = ["open", "others", "stickybin", "shared/bin", "linked", "loose", "real"].map((dir) => join(root, dir)).join(":");
+  const PATH = ["open", "others", "stickybin", "packages/protocol/bin", "linked", "loose", "real"].map((dir) => join(root, dir)).join(":");
   try {
     expect(await findHc({ env: { PATH }, home: root, loginShellPath: async () => PATH, usualDirs: [join(root, "open")] })).toEqual({ bin: real, version: "0.1.17" });
     expect(existsSync(marker)).toBe(false);
@@ -346,7 +346,7 @@ it.skipIf(process.platform !== "linux")("on Windows keeps the real path it check
   writeFileSync(real, readFileSync(join(home, "real", "hc")), { mode: 0o755 });
   // the profile -> a folder another account can write -> back into the profile
   mkdirSync(join(root, "shared"), { mode: 0o755 });
-  symlinkSync(real, join(root, "shared", "hc.exe"));
+  symlinkSync(real, join(root, "packages", "protocol", "hc.exe"));
   symlinkSync(join(root, "shared"), join(home, "tools"));
   chmodSync(join(root, "shared"), 0o777);
   try {

@@ -1,6 +1,6 @@
 /**
  * Another PC added through the Ovis relay, with no SSH (docs/remote-pcs.md, "Through the relay"). This server pairs
- * with that PC's Ovis the way a phone does (shared/relay-channel.ts: Noise NK, Ovis Mux v1, a device key it signs
+ * with that PC's Ovis the way a phone does (packages/mux/relay-channel.ts: Noise NK, Ovis Mux v1, a device key it signs
  * in with), and that PC sees it as one more paired device it can revoke. A loopback forward then gives the PC the
  * same `{ url, token }` endpoint an SSH local forward gives (machines.ts), so everything that reads a remote PC
  * through its endpoint (its roster, status socket, API routes and terminals) runs unchanged over the relay.
@@ -8,23 +8,23 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { readFileSync, unlinkSync } from "node:fs";
 import { hostname, networkInterfaces } from "node:os";
-import { importPublicKey, importSecretKey } from "../../../../shared/relay-e2ee.ts";
-import { answerServerChallenge } from "../../../../shared/relay-server-proof.ts";
+import { importPublicKey, importSecretKey } from "../../../../packages/mux/relay-e2ee.ts";
+import { answerServerChallenge } from "../../../../packages/crypto/relay-server-proof.ts";
 import type { RelayIdentity } from "../../relay/identity.ts";
 import { discoverDirectMdns } from "../../relay/mdns.ts";
-import { DirectCarrierUnusableError, openRelayChannel, openRelayChannelWithFallback, orderDirectRoutes, probeDirect, RelayPcOfflineError, UnsafeRelayDestinationError } from "../../../../shared/relay-channel.ts";
-import type { RelayChannelOptions } from "../../../../shared/relay-channel.ts";
-import type { RelayChannel, RelaySocket } from "../../../../shared/relay-channel.ts";
-import { base64url, ServerIdentityChangedError } from "../../../../shared/relay-device.ts";
-import type { RelayDevice, RelayDeviceStore } from "../../../../shared/relay-device.ts";
-import { accountDeviceId } from "../../../../shared/account-records.ts";
-import { MuxStreamError } from "../../../../shared/relay-mux-engine.ts";
-import type { HttpRequest, WsStream } from "../../../../shared/relay-mux-engine.ts";
-import { isDirectCarrier, isTailnetCarrier, MAX_DIRECT_CARRIERS, MAX_LARGE_WS_MESSAGE_BYTES, MuxProtocolError, PAIR_INTENT_VOUCHED, PAIR_PC_PROOF, REQUEST_HEADERS } from "../../../../shared/relay-mux.ts";
-import type { RelayOffer } from "../../../../shared/relay-offer.ts";
-import { validateOffer } from "../../../../shared/relay-offer.ts";
-import { hintedRelays } from "../../../../shared/relay-regions.ts";
-import { OUTPUT_STALLED_CLOSE_CODE } from "../../../../shared/terminal-flow.ts";
+import { DirectCarrierUnusableError, openRelayChannel, openRelayChannelWithFallback, orderDirectRoutes, probeDirect, RelayPcOfflineError, UnsafeRelayDestinationError } from "../../../../packages/mux/relay-channel.ts";
+import type { RelayChannelOptions } from "../../../../packages/mux/relay-channel.ts";
+import type { RelayChannel, RelaySocket } from "../../../../packages/mux/relay-channel.ts";
+import { base64url, ServerIdentityChangedError } from "../../../../packages/mux/relay-device.ts";
+import type { RelayDevice, RelayDeviceStore } from "../../../../packages/mux/relay-device.ts";
+import { accountDeviceId } from "../../../../packages/crypto/account-records.ts";
+import { MuxStreamError } from "../../../../packages/mux/relay-mux-engine.ts";
+import type { HttpRequest, WsStream } from "../../../../packages/mux/relay-mux-engine.ts";
+import { isDirectCarrier, isTailnetCarrier, MAX_DIRECT_CARRIERS, MAX_LARGE_WS_MESSAGE_BYTES, MuxProtocolError, PAIR_INTENT_VOUCHED, PAIR_PC_PROOF, REQUEST_HEADERS } from "../../../../packages/mux/relay-mux.ts";
+import type { RelayOffer } from "../../../../packages/mux/relay-offer.ts";
+import { validateOffer } from "../../../../packages/mux/relay-offer.ts";
+import { hintedRelays } from "../../../../packages/protocol/relay-regions.ts";
+import { OUTPUT_STALLED_CLOSE_CODE } from "../../../../packages/protocol/terminal-flow.ts";
 import { OUTPUT_HARD_BYTES } from "../../terminal/output-window.ts";
 import { writePrivateState } from "../../platform/private-state.ts";
 
@@ -51,7 +51,7 @@ const DIRECT_LISTENER_PORT = 7319;
  * Whether this server dials a carrier another PC named (docs/remote-pcs.md): an address on a private network (RFC
  * 1918) or Tailscale's, on the port a direct listener asks for (7319). Never link-local, where a cloud's metadata
  * service answers, and never another port: no other port can be told apart from some other service's, so a PC whose
- * listener had to take another one is reached through the relay. The protocol takes more (shared/relay-mux.ts
+ * listener had to take another one is reached through the relay. The protocol takes more (packages/mux/relay-mux.ts
  * isDirectCarrier), so an AUTH_OK that names more is still read; only the dialing is narrower.
  */
 export function serverDialable(carrier: string): boolean {

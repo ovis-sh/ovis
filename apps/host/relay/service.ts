@@ -2,13 +2,13 @@ import { MACHINE_DIRECT_CARRIER_ENABLED, MachineCodeForAccountError } from "../s
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import type { DeviceConnection } from "../../../shared/access.ts";
-import { isSignInMethod, type SignInMethod } from "../../../shared/account-devices-api.ts";
-import { encodeOffer, rankOfferDirectCarriers, relayEndpoint } from "../../../shared/relay-offer.ts";
-import type { RelayOffer } from "../../../shared/relay-offer.ts";
-import { parseRelayPass, relayPassAdmitsNewSessions } from "../../../shared/relay-pass.ts";
-import { GLOBAL_APP, GLOBAL_RELAY, REGIONAL_APPS, REGIONAL_RELAYS } from "../../../shared/relay-regions.ts";
-import type { AccountPairing, RelayErrorCode, RelayStatus } from "../../../shared/protocol.ts";
+import type { DeviceConnection } from "../../../packages/protocol/access.ts";
+import { isSignInMethod, type SignInMethod } from "../../../packages/protocol/account-devices-api.ts";
+import { encodeOffer, rankOfferDirectCarriers, relayEndpoint } from "../../../packages/mux/relay-offer.ts";
+import type { RelayOffer } from "../../../packages/mux/relay-offer.ts";
+import { parseRelayPass, relayPassAdmitsNewSessions } from "../../../packages/protocol/relay-pass.ts";
+import { GLOBAL_APP, GLOBAL_RELAY, REGIONAL_APPS, REGIONAL_RELAYS } from "../../../packages/protocol/relay-regions.ts";
+import type { AccountPairing, RelayErrorCode, RelayStatus } from "../../../packages/protocol/protocol.ts";
 import { PcInAccountError } from "../services/access/devices.ts";
 import type { RequestServices } from "../routes/dispatch.ts";
 import { isJsonObject } from "../platform/http.ts";
@@ -66,7 +66,7 @@ export interface RelayServiceOptions {
   readonly serverVersion?: RelayLinkOptions["serverVersion"];
   readonly minSupportedClient?: RelayLinkOptions["minSupportedClient"];
   /**
-   * Regional relays to measure against `relay`. Ovis's own (shared/relay-regions.ts) when neither
+   * Regional relays to measure against `relay`. Ovis's own (packages/protocol/relay-regions.ts) when neither
    * `relay` nor OVIS_RELAY_URL names a relay; none otherwise, so a self-hosted relay stays the only one.
    */
   readonly regionalRelays?: readonly string[];
@@ -649,7 +649,7 @@ export class RelayService {
       relay: this.advertised, code, ...(name ? { name } : {}), ...this.admissionMark(code), ...this.offerDirectHints() };
   }
 
-  /** The mark of an offer whose code lets a device in only on its account's word (shared/relay-offer.ts `admission`). */
+  /** The mark of an offer whose code lets a device in only on its account's word (packages/mux/relay-offer.ts `admission`). */
   private admissionMark(code: string): { admission?: 1 } {
     return this.services?.devices.isPinnedCode(code) ? { admission: 1 } : {};
   }

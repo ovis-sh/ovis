@@ -43,7 +43,7 @@ export function cacheKey(root: string, env: Record<string, string | undefined>, 
   if (staged.split("\n").some((line) => line.startsWith("120000 "))) return { bypass: "a tracked link where the build reads" };
   const ignored = git(root, ["ls-files", "--others", "--ignored", "--exclude-standard", "--", ...read]);
   if (ignored === null) return { bypass: "git ls-files failed" };
-  // the type declarations typecheck emits (shared/vendor/paseo-e2ee/dist) are never bundled
+  // the type declarations typecheck emits (packages/crypto/vendor/paseo-e2ee/dist) are never bundled
   if (ignored.split("\n").some((path) => path !== "" && !/^shared\/vendor\/[^/]+\/dist\/.+(?:\.d\.ts(?:\.map)?|\.tsbuildinfo)$/.test(path))) return { bypass: "ignored files where the build reads" };
   // vite.config.ts stamps the version of a release tag at HEAD, which a commit may get after it was built
   const tags = git(root, ["tag", "--points-at", "HEAD"]);

@@ -18,7 +18,7 @@ function reach(...paths: string[]): string {
 describe("a pull request's reach into the server-side jobs", () => {
   it.each([
     ["the server", ["apps/host/index.ts"]],
-    ["the wire contract", ["shared/protocol.ts"]],
+    ["the wire contract", ["packages/protocol/protocol.ts"]],
     ["the terminal client", ["tui/core/pane.ts"]],
     ["the PTY host and the Ovis launcher", ["crates/pty-sidecar/src/main.rs"], ["crates/ovis-launcher/src/main.rs"]],
     ["a script", ["scripts/install-herdr-core.ts"]],

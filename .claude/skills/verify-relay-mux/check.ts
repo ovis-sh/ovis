@@ -1,11 +1,11 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { MuxEngine } from "../../../shared/relay-mux-engine.ts";
+import { MuxEngine } from "../../../packages/mux/relay-mux-engine.ts";
 import { explore, type Bound } from "./explore.ts";
 import type { Rule } from "./oracle.ts";
 
-export const enginePath = "shared/relay-mux-engine.ts";
+export const enginePath = "packages/mux/relay-mux-engine.ts";
 const root = resolve(import.meta.dir, "../../..");
 interface Mutation { readonly from: string; readonly to: string; readonly rule: Rule }
 interface Run extends Bound { readonly name: string; readonly mutation?: Mutation }

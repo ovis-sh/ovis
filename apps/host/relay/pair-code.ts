@@ -1,5 +1,5 @@
 /**
- * The PC's side of pairing with a typed code (shared/relay-pair-code.ts, docs/relay.md "Pairing
+ * The PC's side of pairing with a typed code (packages/crypto/relay-pair-code.ts, docs/relay.md "Pairing
  * with a typed code"). Minting a code starts a fresh six-digit pairing code, holds the code's
  * nameplate on the relay (relay/pair-room.ts) and answers each device that joins with one CPace
  * exchange. A device that knew the code gets the pairing offer the QR code shows, with that
@@ -13,12 +13,12 @@
  * next device is worked out ahead of time, so the relay cannot time it against a device's arrival.
  */
 import { bytesToHex } from "@noble/hashes/utils.js";
-import { importPublicKey, importSecretKey } from "../../../shared/relay-e2ee.ts";
-import { PairCodeHost, PairCodeProtocolError, PAIR_ATTEMPT_BYTES as ATTEMPT_BYTES, PAIR_CLOSE, PAIR_CODE_TRIES, formatPairCode, randomPairCode, splitPairCode } from "../../../shared/relay-pair-code.ts";
-import { RELAY_PASS_HEADER } from "../../../shared/relay-pass.ts";
-import type { RelayOffer } from "../../../shared/relay-offer.ts";
-import type { AccountPairing } from "../../../shared/protocol.ts";
-import { answerServerChallenge } from "../../../shared/relay-server-proof.ts";
+import { importPublicKey, importSecretKey } from "../../../packages/mux/relay-e2ee.ts";
+import { PairCodeHost, PairCodeProtocolError, PAIR_ATTEMPT_BYTES as ATTEMPT_BYTES, PAIR_CLOSE, PAIR_CODE_TRIES, formatPairCode, randomPairCode, splitPairCode } from "../../../packages/crypto/relay-pair-code.ts";
+import { RELAY_PASS_HEADER } from "../../../packages/protocol/relay-pass.ts";
+import type { RelayOffer } from "../../../packages/mux/relay-offer.ts";
+import type { AccountPairing } from "../../../packages/protocol/protocol.ts";
+import { answerServerChallenge } from "../../../packages/crypto/relay-server-proof.ts";
 import type { DeviceStore } from "../services/access/devices.ts";
 import type { RelayIdentity } from "./identity.ts";
 

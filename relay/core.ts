@@ -6,7 +6,7 @@
  *
  * A PC socket (control or data) offers the PC's public key, from which its `server_id` is derived,
  * and is no part of the room until it answers a challenge only the matching secret key can answer
- * (shared/relay-server-proof.ts): knowing a `server_id` is not enough to take a PC's place. A
+ * (packages/crypto/relay-server-proof.ts): knowing a `server_id` is not enough to take a PC's place. A
  * client holds one of a server's MAX_CLIENTS slots only once the PC has answered it (its data
  * socket sent a frame); until then it is one of at most MAX_PENDING, closed HANDSHAKE_MS after the
  * PC could have answered.
@@ -20,8 +20,8 @@
  */
 
 import { parsePairRequest, type PairSocketRequest } from "./pair-room.ts";
-import { SERVER_KEY_INVALID, SERVER_KEY_MISMATCH, SERVER_PROOF_CLOSE, SERVER_PROOF_MS, SERVER_PROOF_REQUIRED, deriveServerId, proofKey, serverChallenge, verifyServerProof } from "../shared/relay-server-proof.ts";
-import { RELAY_CLIENTS_FULL, RELAY_NEW_SESSIONS_CLOSE, RELAY_NEW_SESSIONS_REFUSED, RELAY_OVER_CAP_CLOSE, RELAY_OVER_CAP_REFUSED, RELAY_PASS_CLOSE, RELAY_PASS_EXPIRED, RELAY_PASS_HEADER, RELAY_PASS_INVALID, RELAY_PASS_REQUIRED, RELAY_PASS_SKEW_S, RELAY_PENDING_FULL } from "../shared/relay-pass.ts";
+import { SERVER_KEY_INVALID, SERVER_KEY_MISMATCH, SERVER_PROOF_CLOSE, SERVER_PROOF_MS, SERVER_PROOF_REQUIRED, deriveServerId, proofKey, serverChallenge, verifyServerProof } from "../packages/crypto/relay-server-proof.ts";
+import { RELAY_CLIENTS_FULL, RELAY_NEW_SESSIONS_CLOSE, RELAY_NEW_SESSIONS_REFUSED, RELAY_OVER_CAP_CLOSE, RELAY_OVER_CAP_REFUSED, RELAY_PASS_CLOSE, RELAY_PASS_EXPIRED, RELAY_PASS_HEADER, RELAY_PASS_INVALID, RELAY_PASS_REQUIRED, RELAY_PASS_SKEW_S, RELAY_PENDING_FULL } from "../packages/protocol/relay-pass.ts";
 import { checkPass, passMayHold, passMode, passNotice, type PassPolicy, type PassResult, type PassState } from "./pass.ts";
 
 export const WIRE_VERSION = "1";

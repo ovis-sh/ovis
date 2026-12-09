@@ -15,17 +15,17 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { compareAdmission, isRowOrigin, legacyOrigin, type RowOrigin } from "../../account/admission-order.ts";
 import { type AccountBinding, type AccountClear, type ClearReason, PcAccountState } from "../../account/pc-binding.ts";
-import { isAccountId } from "../../../../shared/account-records.ts";
+import { isAccountId } from "../../../../packages/crypto/account-records.ts";
 import { blockMade, saveLocalRevokes } from "../../account/legacy-state.ts";
 import { RevokeAllIntent } from "../../account/revoke-all-intent.ts";
 import type { AccessAnswer, AccountRow, AccountRowSource, ListCommit } from "../../account/account-devices.ts";
-import { accountOpensAll, OVIS_ACCOUNT_OPENS_ALL } from "../../../../shared/account-devices-api.ts";
-import { accountDeviceId, AccountRecordError, isIsoTime, parseAccountRecord, type AddRecord, type RemoveRecord } from "../../../../shared/account-records.ts";
+import { accountOpensAll, OVIS_ACCOUNT_OPENS_ALL } from "../../../../packages/protocol/account-devices-api.ts";
+import { accountDeviceId, AccountRecordError, isIsoTime, parseAccountRecord, type AddRecord, type RemoveRecord } from "../../../../packages/crypto/account-records.ts";
 import { verifyRelayProof } from "../../relay/auth-proof.ts";
 import { logAccess } from "../../platform/connection-diagnostics.ts";
-import { deviceKindFromUserAgent, inferDeviceKind, isDeviceKind, type DeviceKind } from "../../../../shared/access.ts";
-import { type AccountPairing, type AccountPairingEnd, type AccountPairingState, type AccountPairingTurnedAway, type DevicePairedEvent, type DeviceRemovedEvent, type DevicePairToken, type DeviceRole, type DevicesRevokedAll, type PairedDevice, type DeviceConnection, STREAM_COOKIE_PREFIX } from "../../../../shared/protocol.ts";
-import type { MuxClock } from "../../../../shared/relay-mux-engine.ts";
+import { deviceKindFromUserAgent, inferDeviceKind, isDeviceKind, type DeviceKind } from "../../../../packages/protocol/access.ts";
+import { type AccountPairing, type AccountPairingEnd, type AccountPairingState, type AccountPairingTurnedAway, type DevicePairedEvent, type DeviceRemovedEvent, type DevicePairToken, type DeviceRole, type DevicesRevokedAll, type PairedDevice, type DeviceConnection, STREAM_COOKIE_PREFIX } from "../../../../packages/protocol/protocol.ts";
+import type { MuxClock } from "../../../../packages/mux/relay-mux-engine.ts";
 import { ownerAccess, type Access } from "./access.ts";
 import { listedDevices, managesDevices } from "./listed-devices.ts";
 import { COOKIE_MAX_AGE_SECONDS, DEVICE_COOKIE_CLEARED, deviceCookie, isSecureRequest, noContent, parseCookies } from "./auth.ts";
@@ -306,7 +306,7 @@ interface UnconfirmedFirstPair {
 }
 
 /**
- * A browser's stream keys (shared/protocol.ts, "Browser stream keys"): HttpOnly cookies named
+ * A browser's stream keys (packages/protocol/protocol.ts, "Browser stream keys"): HttpOnly cookies named
  * `ovis_stream_<32 hex>` with the value `1`. They grant nothing. The key is in the NAME, so
  * two answers that each issue one (two tabs opening at once, before either had a key) add two
  * cookies instead of the second overwriting the first: every later request of that browser,
@@ -1662,7 +1662,7 @@ export class DeviceStore {
     return this.pending === pinned ? this.pending.named?.account ?? null : null;
   }
 
-  /** Whether `code` is the six digits of a code that pinnedCode names now: its offer carries the mark (shared/relay-offer.ts `admission`). */
+  /** Whether `code` is the six digits of a code that pinnedCode names now: its offer carries the mark (packages/mux/relay-offer.ts `admission`). */
   isPinnedCode(code: string): boolean {
     return this.pinnedCode() !== null && this.pending !== null && same(code, this.pending.code);
   }

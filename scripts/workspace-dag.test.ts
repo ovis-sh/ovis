@@ -57,13 +57,13 @@ describe("packages/hc", () => {
 
   it("finds a value, a type, a dynamic and every computed import that leave hc, keeps literal ones, and does not follow protocol", () => {
     const graph: Record<string, string> = {
-      "server/herdr-core/a.ts": 'import { b } from "./b.ts";\nimport type { T } from "../../apps/host/panes/conversation.ts";\nimport { p } from "../../shared/protocol.ts";\nimport { m } from "../../shared/relay-mux.ts";',
+      "server/herdr-core/a.ts": 'import { b } from "./b.ts";\nimport type { T } from "../../apps/host/panes/conversation.ts";\nimport { p } from "../../packages/protocol/protocol.ts";\nimport { m } from "../../packages/mux/relay-mux.ts";',
       "server/herdr-core/b.ts": 'export const b = () => import("../../apps/host/index.ts");\nexport const c = (name: string) => import(name);\nexport const d = (name: string) => import("../" + name + ".ts");\nexport const e = (name: string) => import(`../${name}.ts`);\nexport const f = () => import(`./a.ts`);',
-      "shared/protocol.ts": 'import "./account-records.ts";',
+      "packages/protocol/protocol.ts": 'import "./account-records.ts";',
     };
     expect(hcLeaks(new Set(["server/herdr-core/a.ts", "server/herdr-core/b.ts"]), new Set(), (path) => graph[path])).toEqual([
       "server/herdr-core/a.ts:2: ../../apps/host/panes/conversation.ts (apps/host/panes/conversation.ts)",
-      "server/herdr-core/a.ts:4: ../../shared/relay-mux.ts (shared/relay-mux.ts)",
+      "server/herdr-core/a.ts:4: ../../packages/mux/relay-mux.ts (packages/mux/relay-mux.ts)",
       "server/herdr-core/b.ts:1: ../../apps/host/index.ts (apps/host/index.ts)",
       "server/herdr-core/b.ts:2: an import with a computed name",
       "server/herdr-core/b.ts:3: an import with a computed name",

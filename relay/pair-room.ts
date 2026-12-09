@@ -11,7 +11,7 @@
  * Durable Object evicted between frames picks up as it was.
  *
  * A host may offer its PC's key (`&server_id=<32 hex>&public_key=<64 hex>`): it then answers a server
- * challenge for role `pair-host` and the nameplate (shared/relay-server-proof.ts) before it holds the
+ * challenge for role `pair-host` and the nameplate (packages/crypto/relay-server-proof.ts) before it holds the
  * nameplate, and while it proves no device finds the code and no other host takes it. A relay that
  * asks for relay passes (pass.ts) lets in, while enforced, only a host whose pass holds for the key
  * it offers, and a host keeps its nameplate only while that holds: once passes are enforced (grace
@@ -19,8 +19,8 @@
  * joins never needs a pass.
  */
 import { IDLE_MS, KEEPALIVE_PING, KEEPALIVE_PONG, WIRE_VERSION, passRefusal, type Frame } from "./core.ts";
-import { RELAY_PASS_CLOSE, RELAY_PASS_EXPIRED, RELAY_PASS_INVALID, RELAY_PASS_REQUIRED, RELAY_PASS_SKEW_S } from "../shared/relay-pass.ts";
-import { SERVER_KEY_INVALID, SERVER_KEY_MISMATCH, SERVER_PROOF_CLOSE, SERVER_PROOF_MS, deriveServerId, proofKey, serverChallenge, verifyServerProof } from "../shared/relay-server-proof.ts";
+import { RELAY_PASS_CLOSE, RELAY_PASS_EXPIRED, RELAY_PASS_INVALID, RELAY_PASS_REQUIRED, RELAY_PASS_SKEW_S } from "../packages/protocol/relay-pass.ts";
+import { SERVER_KEY_INVALID, SERVER_KEY_MISMATCH, SERVER_PROOF_CLOSE, SERVER_PROOF_MS, deriveServerId, proofKey, serverChallenge, verifyServerProof } from "../packages/crypto/relay-server-proof.ts";
 import { passMode, type PassPolicy, type PassResult } from "./pass.ts";
 
 export const ATTEMPT_BYTES = 16;

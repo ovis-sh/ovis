@@ -58,8 +58,8 @@ it("loads nested include_only registrations with path resolution and excludes", 
   const home = temp(), repo = join(home, "repo"), cwd = join(repo, "sub");
   put(join(repo, ".git"), "gitdir: fixture");
   mkdirSync(cwd, { recursive: true });
-  skill(join(repo, "shared", "category", "nested"));
-  skill(join(repo, "shared", "category", "excluded"));
+  skill(join(repo, "packages", "protocol", "category", "nested"));
+  skill(join(repo, "packages", "protocol", "category", "excluded"));
   skill(join(home, "extra", "home-skill"));
   skill(join(home, "absolute", "absolute-skill"));
   put(join(repo, ".agents", "skills.json"), JSON.stringify({ entries: [

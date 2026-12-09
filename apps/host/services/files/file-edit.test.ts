@@ -13,7 +13,7 @@ import { setFilePoolOptions } from "../../platform/file-pool.ts";
 import { runFileTask } from "./file-tasks.ts";
 import * as herdr from "../../herdr/client.ts";
 import { createServer } from "../../index.ts";
-import { MAX_EDITABLE_TEXT_BYTES, type EditableText } from "../../../../shared/files.ts";
+import { MAX_EDITABLE_TEXT_BYTES, type EditableText } from "../../../../packages/protocol/files.ts";
 
 const sha = (bytes: string | Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
@@ -119,7 +119,7 @@ describe.skipIf(process.platform !== "linux")("editing a text file (#771)", () =
     // a folder that passes an access list on to new files: the saved file takes none the file did not have
     mkdirSync(join(folder, "shared"));
     expect(Bun.spawnSync(["setfacl", "-d", "-m", "u:nobody:r--", join(folder, "shared")]).exitCode).toBe(0);
-    const plain = file("shared/plain.md", "plain\n");
+    const plain = file("packages/protocol/plain.md", "plain\n");
     expect(Bun.spawnSync(["setfacl", "-b", plain]).exitCode).toBe(0);
     expect(read(plain, "system.posix_acl_access")).toBeNull();
     expect((await save(plain, sha("plain\n"), "y\n")).status).toBe(200);

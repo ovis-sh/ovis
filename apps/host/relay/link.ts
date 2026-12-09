@@ -1,19 +1,19 @@
-import { importPublicKey, importSecretKey, openDaemonSecureChannel } from "../../../shared/relay-e2ee.ts";
-import type { Transport } from "../../../shared/relay-e2ee.ts";
-import type { MuxClock } from "../../../shared/relay-mux-engine.ts";
+import { importPublicKey, importSecretKey, openDaemonSecureChannel } from "../../../packages/mux/relay-e2ee.ts";
+import type { Transport } from "../../../packages/mux/relay-e2ee.ts";
+import type { MuxClock } from "../../../packages/mux/relay-mux-engine.ts";
 import type { RequestServices } from "../routes/dispatch.ts";
 import type { RelayIdentity } from "./identity.ts";
-import { PAIR_APPROVAL_MS } from "../../../shared/relay-pair-sas.ts";
+import { PAIR_APPROVAL_MS } from "../../../packages/crypto/relay-pair-sas.ts";
 import { RelaySession, relayClock } from "./session.ts";
 import type { RelaySocketHandlers } from "./virtual-socket.ts";
 import { appBuild } from "../services/updates/app-revision.ts";
 import { MIN_SUPPORTED_CLIENT_VERSION } from "./client-floor.ts";
 import { bytesToHex } from "@noble/hashes/utils.js";
-import { answerServerChallenge, PERMANENT_SERVER_PROOF_REFUSALS, SERVER_PROOF_CLOSE } from "../../../shared/relay-server-proof.ts";
-import { RELAY_PASS_CLOSE, RELAY_PASS_HEADER, parseRelayPass, relayPassAdmitsNewSessions } from "../../../shared/relay-pass.ts";
+import { answerServerChallenge, PERMANENT_SERVER_PROOF_REFUSALS, SERVER_PROOF_CLOSE } from "../../../packages/crypto/relay-server-proof.ts";
+import { RELAY_PASS_CLOSE, RELAY_PASS_HEADER, parseRelayPass, relayPassAdmitsNewSessions } from "../../../packages/protocol/relay-pass.ts";
 import { SignedInSessions } from "./admissions.ts";
-import type { RelayErrorCode } from "../../../shared/protocol.ts";
-import { startWakeDetector, type WakeDetector } from "../../../shared/relay-wake.ts";
+import type { RelayErrorCode } from "../../../packages/protocol/protocol.ts";
+import { startWakeDetector, type WakeDetector } from "../../../packages/mux/relay-wake.ts";
 
 export type LinkErrorCode = Extract<RelayErrorCode, "relay_unreachable" | "server_key_refused" | "pass_required">;
 
@@ -41,7 +41,7 @@ export interface RelayLinkOptions {
   readonly port: number;
   /** Opens a socket; `headers` carries the relay pass on Ovis's relays. */
   readonly connect?: (url: string, headers?: Record<string, string>) => WebSocket;
-  /** This PC's relay pass for this relay, or null: sent with every PC socket (shared/relay-pass.ts). */
+  /** This PC's relay pass for this relay, or null: sent with every PC socket (packages/protocol/relay-pass.ts). */
   readonly pass?: () => string | null;
   /**
    * The pass this relay may still hold the PC to, read only for what it says of new client sessions: `pass`, and once
@@ -472,7 +472,7 @@ export class RelayLink {
 
   /**
    * Whether this relay refuses new client sessions to this PC now: it enforces passes (relayEnforcesPasses), and the
-   * pass it may hold this PC to is a v2 pass that says `new` 0 (shared/relay-pass.ts). That pass is the latest this PC
+   * pass it may hold this PC to is a v2 pass that says `new` 0 (packages/protocol/relay-pass.ts). That pass is the latest this PC
    * was given, whether or not it reached the relay yet (a renewal waits its turn, a control socket reconnects): the
    * relay refuses only whom this PC names, so what the PC holds decides, and a relay still holding an older pass
    * refuses nobody by itself. How long the pass counts is its keeper's to say (`honoredPass`), not read from its `exp`
