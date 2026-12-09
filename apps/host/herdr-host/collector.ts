@@ -125,6 +125,31 @@ export interface StatusCollector {
 }
 
 /**
+ * Until the collector's first baseline, a client's snapshot is that baseline's own read, without waiting for the
+ * subscriptions to start: a status that changes after it is then the collector's to tell (its replay), where a read of
+ * the client's own could show it work the baseline never saw, and no change would ever be told.
+ */
+export function shareStartupSnapshot<S>(read: () => Promise<S>, identity: () => string | null) {
+  let first: { identity: string | null; snapshot?: Promise<S> } | undefined;
+  let baselined = false;
+  const collect = (): Promise<S> => {
+    if (baselined) return read();
+    const current = identity();
+    if (first?.identity !== current) first = { identity: current };
+    const attempt = first;
+    return attempt.snapshot ??= read().then(
+      (snapshot) => current === identity() ? snapshot : collect(),
+      (error: unknown) => { delete attempt.snapshot; throw error; },
+    );
+  };
+  return {
+    collect,
+    client: () => first === undefined ? read() : collect(),
+    baseline() { baselined = true; first = undefined; },
+  };
+}
+
+/**
  * `displayAgent` is the line a plugin reports for the agent (`report-metadata --display-agent`), absent from the frame when none is.
  */
 export function parseStatusFrame(frame: EventFrame): { paneId: string; status: AgentStatus; agent: string | null; displayAgent: string | null; time?: CoreStatusTime } | null {

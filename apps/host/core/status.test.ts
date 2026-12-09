@@ -25,6 +25,49 @@ import { createPendingDelivery } from "./pending.ts";
 import { at, claude, collectorSnapshot, handlers, hub, line, opencode, originalCollector, root, workingClaude } from "./status.fake.ts";
 import { notePaneFolders, otherHostsShare } from "../platform/windows-share.ts";
 
+it("does not leave the first client showing work that ends before the collector baseline", async () => {
+  const h = hub();
+  const pane: HerdrPane = {
+    pane_id: "w1:p1", terminal_id: "t1", workspace_id: "w1", tab_id: "w1:t1",
+    agent: "pi", agent_status: "working", focused: false, revision: 0,
+  };
+  const finish = Promise.withResolvers<void>();
+  let firstRead = true;
+  const snapshot = spyOn(herdr, "sessionSnapshot").mockImplementation(async () => {
+    if (firstRead) {
+      firstRead = false;
+      await finish.promise;
+    }
+    return { panes: [{ ...pane }], agents: [], layouts: [], protocol: 1, tabs: [], version: "test", workspaces: [] };
+  });
+  const subscribed = Promise.withResolvers<void>();
+  const collector = originalCollector({
+    onBaseline: handlers.onBaseline, onStatus: handlers.onStatus,
+    onPaneEnded: handlers.onPaneEnded, onStructureChange() {},
+  }, {
+    snapshot: collectorSnapshot,
+    subscribe: (subscriptions, callbacks) => {
+      if (subscriptions[0]?.type === "pane.agent_status_changed") {
+        void subscribed.promise.then(() => callbacks.onStarted?.());
+      } else queueMicrotask(() => callbacks.onStarted?.());
+      return { close() {} };
+    },
+  });
+  try {
+    const firstPaint = h.status.clientSnapshot();
+    pane.agent_status = "done";
+    finish.resolve();
+    const shown = (await firstPaint).panes[0]?.agent_status;
+    subscribed.resolve();
+    await collector.ready;
+    expect(h.last().status ?? shown).toBe("done");
+    expect(h.alerts).toEqual([]);
+  } finally {
+    collector.stop();
+    snapshot.mockRestore();
+  }
+});
+
 it.skipIf(process.platform !== "linux")("exposes a Copilot badge change without announcing a Chat session change", async () => {
   jest.useFakeTimers();
   const h = hub(undefined, undefined, undefined, () => "copilot-herdr");

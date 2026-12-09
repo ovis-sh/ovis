@@ -17,7 +17,7 @@ import { codexLastTurnEnd, codexOpenRollout, paneCodexHome } from "../agents/cod
 import { ClaudeTurnEnds } from "../agents/claude/claude-turn-ends.ts";
 import { CodexTurnEnds } from "../agents/codex/codex-turn-ends.ts";
 import { onServedStatus, servedStatus, servedTurnEnd } from "../approvals/codex.ts";
-import { startStatusCollector } from "../herdr-host/collector.ts";
+import { shareStartupSnapshot, startStatusCollector } from "../herdr-host/collector.ts";
 import type { TurnEvent } from "../approvals/hub.ts";
 import { CompletionTracker, type OmoRest } from "../panes/completion.ts";
 import { CopilotActivity } from "../panes/copilot-activity.ts";
@@ -668,19 +668,17 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     if (agent === "opencode") return opencodeAgents.countOf(paneId);
     return 0;
   };
-  /**
-   * The snapshot a send is checked against, each status as its agent reported it. A card's wait is not in it: the send
-   * reads the screen itself (apps/host/core/pending.ts), and a wait outlives its card by a read or more.
-   */
-  const deliverySnapshot = async (): Promise<SessionSnapshot> => {
+  const startup = shareStartupSnapshot(rawSnapshot, () => finishes.herdrIdentity());
+  // Sends read the screen themselves (pending.ts), so card waits are not part of the delivery snapshot.
+  const deliverySnapshot = async (readRaw = rawSnapshot): Promise<SessionSnapshot> => {
     const order = options.orderSequence?.read();
     const epoch = finishes.epoch;
     const identity = finishes.herdrIdentity();
     const snapshot = await completions.readSnapshot(async () => {
-      const raw = await rawSnapshot();
+      const raw = await readRaw();
       return { ...raw, panes: raw.panes.map((pane) => ({ ...pane, agent_status: resting(pane.pane_id, pane.agent, pane.agent_status) })) };
     });
-    if (epoch !== finishes.epoch) return deliverySnapshot();
+    if (epoch !== finishes.epoch) return deliverySnapshot(readRaw);
     // the same herdr before and after the read: its panes are that herdr's. Without that proof the
     // snapshot names none, rather than give one herdr's pane IDs to another's drafts
     const lifetime = identity !== null && identity === finishes.herdrIdentity() ? herdrLifetime(identity) : undefined;
@@ -699,7 +697,7 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
   };
   // clients see a card a pane waits on over what its agent reported, which the finishes and the turns were read from
   const clientSnapshot = async (): Promise<SessionSnapshot> => {
-    const snapshot = copilotActivity.apply(await deliverySnapshot());
+    const snapshot = copilotActivity.apply(await deliverySnapshot(startup.client));
     if (toldFailures.size === 0) return cards.apply(snapshot);
     const display = <T extends { pane_id: string; agent?: string | null; agent_status: AgentStatus }>(pane: T): T =>
       toldFailures.get(pane.pane_id)?.agent === pane.agent ? { ...pane, agent_status: displayStatus(pane.pane_id, pane.agent_status) } : pane;
@@ -1305,6 +1303,7 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
       alert(paneId, alertStatus("idle", waitingOn(paneId)));
     },
     onBaseline: (panes, newer = new Set(), askedAt = Date.now(), created = new Map(), tabs: readonly TabInfo[] = []) => {
+      startup.baseline();
       // A roster may already show a terminal under its new pane ID while its move event is in transit.
       const roster = new Map<string, string | null>();
       for (const pane of panes) {
@@ -1424,7 +1423,7 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     onStructureChange: () => broadcastAll({ type: "session-changed" }),
   }, { snapshot: async () => {
     const checkpoint = openCodeVerificationCheckpoint();
-    const snapshot = await rawSnapshot();
+    const snapshot = await startup.collect();
     if (stopped) return snapshot;
     for (const pane of snapshot.panes) snapshotVerifications.set(pane, checkpoint);
     // Windows reports only the shell even while its agent runs; it supplies no foreground proof.
