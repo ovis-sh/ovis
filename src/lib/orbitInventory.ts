@@ -65,9 +65,10 @@ export function orbitInventory(machines: readonly Machine[], devices: readonly P
   const viewerKey = accountDevices?.find(d => d.current)?.key;
   const pairs = new Map<string, PairedDevice>();
   // an older PC (0.5.15) lists the account's devices without their key: each such row is one of them, the caller's own
-  // by `current`, another by its name where exactly one device of the account has that name and no row of its own
+  // by `current`, another by its name where exactly one other device of the account has that name and no row of its own.
+  // Two others of one name, or a label the PC keeps that differs from the account's, tie to none: that row is not drawn
   const named = (label: string) => {
-    const match = accountDevices?.filter(d => d.label === label && !devices.some(row => row.account_device_key === d.key)) ?? [];
+    const match = accountDevices?.filter(d => !d.current && d.label === label && !devices.some(row => row.account_device_key === d.key)) ?? [];
     return match.length === 1 ? match[0]!.key : undefined;
   };
   const paired = devices.filter(d => {

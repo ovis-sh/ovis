@@ -217,6 +217,16 @@ describe("satellites", () => {
     expect([model.center.deviceCount, model.center.devicesOnCount]).toEqual([3, 2]);
   });
 
+  it("ties an older PC's keyless row to the one other device of its name, though this device has that name too", () => {
+    // this device and the phone both say "Chrome (Linux)": this device's row is its own (current), so the name names one other
+    const accountDevices = [{ key: "viewer", no: 1, label: "Chrome (Linux)", os: null, lastUse: "2026-12-09", current: true },
+      { key: "phone", no: 2, label: "Chrome (Linux)", os: null, lastUse: "2026-12-09", current: false }];
+    const oldRows = [device({ id: "row-viewer", label: "Chrome (Linux)", through_account: true, current: true }),
+      device({ id: "row-phone", label: "Chrome (Linux)", through_account: true, connection: { route: "relay", rtt_ms: 9, since: iso(now) } })];
+    const model = draw(rosterB, oldRows, accountPcs([A]), view([]), accountDevices);
+    expect(model.nodes.filter(n => n.kind !== "pc").map(n => [n.id, n.status]).sort()).toEqual([["account-device:phone", "ready"], ["account-device:viewer", "ready"]]);
+  });
+
   it("dots an account device only from live answers of PCs that are on, and this device always, and counts the dots", () => {
     const keys = ["viewer", "phone", "tablet"];
     const accountDevices = keys.map((key, i) => ({ key, no: i + 1, label: key, os: null, lastUse: "2026-12-08", current: key === "viewer" }));

@@ -22,6 +22,9 @@ it("draws no running check and offers Check again for a newly joined PC while no
   // the account's own pending check of a PC is under way: its row keeps the running dot and no button
   const asking = pcRow({ accountCheck: { state: undefined, adding: false }, canRecheck: true });
   expect([asking.word, asking.dot, asking.actions.recheck]).toEqual(["checking", "checking", false]);
+  // an account check that could not be made (an older PC's server) says nothing, so nothing of it runs either
+  const unanswerable = pcRow({ pc, accountCheck: { state: "unreachable", adding: false }, canRecheck: true });
+  expect([unanswerable.word, unanswerable.dot, unanswerable.actions.recheck]).toEqual(["checking", undefined, true]);
 });
 
 it("keeps the live finding while rechecking a newly listed PC", () => {

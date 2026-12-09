@@ -206,8 +206,9 @@ export function pcRow(facts: GateFacts | DisplayOnly): PcRow | (PcRow & { readon
   const known = rowWord({ ...facts, removed: false, ...(outranked ? { failure: undefined } : {}) }, status.reach, firstCheck, failure);
   const word = facts.removed ? "removed" : known;
   // a newly joined PC says Checking… before its first finding on every list, but no check of it may be under way (the
-  // sweep's budget, a relay that refused it, no shared locks): then nothing spins and the person can start one
-  const idle = word === "checking" && !status.checking && facts.accountCheck === undefined;
+  // sweep's budget, a relay that refused it, no shared locks, an account check that could not be made): then nothing
+  // spins and the person can start one
+  const idle = word === "checking" && !status.checking && (facts.accountCheck === undefined || facts.accountCheck.state === "unreachable");
   const row: PcRow = {
     failure,
     actions: {
