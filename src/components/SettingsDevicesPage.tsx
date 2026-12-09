@@ -194,9 +194,11 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
     {accountService === null && <HostedAccountGroup signIn={hostedSignIn} watching={watching} />}
     <AccountSection watching={watching} onAccount={setAccount} recheck={accountChecks} signInElsewhere={(relayOffered(relay) || relayPending(relay)) && !relayReadOnly} {...(opensAll === undefined ? {} : { opensAll })} {...(withdrawn === undefined ? {} : { withdrawn })} />
   </>;
-  // while the stored sign-in is read again, the row it showed last holds its place, drawn hidden (accountRowHint.ts)
+  // while the stored sign-in is read again, the row it showed last holds its place, drawn hidden (accountRowHint.ts),
+  // and goes as the row itself is drawn
   const rowHint = useAccountRowHint();
-  const heldRow = !searching && rowHint !== null && (accountService !== null || shellAccountActions() !== null) ? rowHint : null;
+  const rowDrawn = account.signedIn || hostedSignIn !== null;
+  const heldRow = !searching && !rowDrawn && rowHint !== null && (accountService !== null || shellAccountActions() !== null) ? rowHint : null;
 
   // the released app's Devices and PCs: the account, then one card of this PC, the PCs it reaches and the devices on
   // it, with one Add a connection whose sheet holds every way (the relay, Tailscale, SSH)
