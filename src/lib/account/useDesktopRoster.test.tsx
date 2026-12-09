@@ -43,7 +43,7 @@ it("hides the account's PCs once the read finds no sign-in, and at once on Sign 
     expect(shown).toEqual({ ids: ["local", tree.id], visible: true });
 
     reply = Promise.withResolvers<AccountSession | undefined>();
-    await act(async () => { window.dispatchEvent(new page.window.Event(ACCOUNT_SIGN_OUT_EVENT)); });
+    await act(async () => { page.window.dispatchEvent(new page.window.Event(ACCOUNT_SIGN_OUT_EVENT)); });
     expect(shown).toEqual({ ids: ["local"], visible: false });
     await act(async () => { reply.resolve(undefined); await reply.promise; });
     expect(shown).toEqual({ ids: ["local"], visible: false });
