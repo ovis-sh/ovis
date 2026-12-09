@@ -1130,6 +1130,27 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
   ([#5343](https://github.com/ovis-sh/ovis/pull/5343) by @Feiyuyu0503)
 - Your PCs in the phone app says Removed for a PC that removed this phone, as the drawer and the PC switch do, instead of Relay · On.
   ([#5635](https://github.com/ovis-sh/ovis/pull/5635))
+- A device that a PC removed now sees one removal screen, whether the PC ended its session or refused its next sign-in. The screen offers the way back that fits how the device got in: Ask again, which the PC approves, for a device that came in through its account, or a new QR code for a code pairing.
+  ([#5719](https://github.com/ovis-sh/ovis/pull/5719))
+- The desktop shows Reconnecting instead of asking for a new pairing when a PC revokes a saved
+  pairing and the app is reopening it with the account key. The removal advice still shows when
+  the account key cannot open that PC, or once its account connection ends.
+  ([#5722](https://github.com/ovis-sh/ovis/pull/5722))
+- Disconnecting an account device from a PC page now asks reachable account PCs to refresh even
+  when their sidebar rows are folded, just as Disconnect from My PCs does.
+  ([#5725](https://github.com/ovis-sh/ovis/pull/5725))
+- A PC that was just added to the account now reads "Checking…" in My PCs, the sidebar, the PC
+  switch, Settings and the connection map until its first check, instead of a different word (or
+  none) on each. While no check of it is running, its row shows no spinner and offers Check again.
+  ([#5726](https://github.com/ovis-sh/ovis/pull/5726))
+- Before its first check, an account PC in the sidebar or the PC switch now says what My PCs and
+  Settings say of it, in the browser and in the desktop app: "Seen recently" when the account heard
+  from it lately and "Off" when it did not, instead of "Unknown".
+  ([#5726](https://github.com/ovis-sh/ovis/pull/5726))
+- When a PC refuses a saved pairing, its status says so instead of suggesting it could not be reached.
+  ([#5729](https://github.com/ovis-sh/ovis/pull/5729))
+- In PCs & devices, the connection map and device list no longer jump when the account row loads.
+  ([#5728](https://github.com/ovis-sh/ovis/pull/5728))
 
 ### Maintenance
 - Update the DOMPurify that Mermaid's diagram sanitizer uses to 3.5.1, clearing the two advisories the audit reported for 3.4.17.

@@ -2,7 +2,7 @@
   "0.5.16": {
     "en": {
       "new": [
-        "PCs & devices opens on a map that looks the same on every device.",
+        "The connection map lists the same PCs and devices on every device.",
         "An SSH PC that Tailscale holds for approval shows its approve link.",
         "Chat shows replies as they are written for Codex, OpenCode and Pi.",
         "A device you trust can approve a new device's pairing from anywhere.",
@@ -25,7 +25,7 @@
     },
     "ko": {
       "new": [
-        "PC와 기기 설정이 모든 기기에서 똑같은 지도로 열려요.",
+        "연결 지도가 모든 기기에서 같은 PC와 기기를 보여 줘요.",
         "Tailscale이 승인을 기다리는 SSH PC에 승인 링크가 보여요.",
         "Codex·OpenCode·Pi의 답이 쓰이는 대로 채팅에 나타나요.",
         "믿는 기기에서 어디서든 새 기기의 페어링을 승인할 수 있어요.",
@@ -48,7 +48,7 @@
     },
     "ja": {
       "new": [
-        "PCとデバイスの設定が、どの端末でも同じマップで開きます。",
+        "接続マップが、どの端末でも同じ PC と端末を表示します。",
         "Tailscale が承認待ちにした SSH PC に承認リンクが出ます。",
         "Codex・OpenCode・Pi の返答が書かれるそばからチャットに出ます。",
         "信頼した端末から、どこでも新しい端末のペアリングを承認できます。",
@@ -71,7 +71,7 @@
     },
     "zh": {
       "new": [
-        "电脑和设备设置在每台设备上都以同一张地图打开。",
+        "连接地图在每台设备上显示相同的电脑和设备。",
         "被 Tailscale 挂起等待批准的 SSH PC 会显示批准链接。",
         "Codex、OpenCode 和 Pi 的回复边写边显示在聊天里。",
         "受信任的设备可以随时随地批准新设备的配对。",
