@@ -2,7 +2,8 @@
 - Terminal-only slash commands and the **Terminal commands** group are no longer listed in the
   Chat `/` menu; disk-discovered skills, Chat-usable built-ins, dialog-backed commands, and
   `/resume` (for agents with Earlier sessions) remain available, and hand-typed slash commands
-  still send as text.
+  still send as text. Copilot and Letta have no Earlier sessions, so `/resume` is gone from their
+  Chat menus.
 - Sending a slash command from Chat no longer opens the terminal over the chat.
 
 ### Changed

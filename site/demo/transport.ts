@@ -665,7 +665,15 @@ const CLAUDE_LATER: SlashCommand[] = [
   { name: "advisor", description: "Choose the advisor model", source: "builtin", forms: [{ match: "other", interaction: "none" }] },
 ];
 
-const DEMO_TERMINAL_PANELS = new Set(["config", "cost", "doctor", "help", "release-notes", "status", "terminal-setup", "settings", "copy"]);
+/**
+ * The terminal screens the demo draws, by agent (site/demo/agentScreens.ts): Claude's panels Chat leaves out of
+ * its menu, and omp's /settings panel and /copy in an empty session (server/skills/omp.ts). Another agent's
+ * `/help` is a message.
+ */
+const DEMO_TERMINAL_PANELS: Readonly<Record<string, ReadonlySet<string>>> = {
+  claude: DEMO_OMITTED_CLAUDE,
+  omp: new Set(["settings", "copy"]),
+};
 
 function paneCommandRows(paneId: string): SlashCommand[] {
   const rows = (commandsFixture as { commands: SlashCommand[] }).commands;
@@ -836,7 +844,7 @@ function submitToChat(paneId: string, text: string): void {
     setTimeout(() => { outcome.result_text = printed; settleOutcome(outcome, "result-observed", "recognized-result"); }, OUTCOME_PREVIEW_MS);
     return;
   }
-  if (command !== null && DEMO_TERMINAL_PANELS.has(command.name)) {
+  if (command !== null && DEMO_TERMINAL_PANELS[agentOf(paneId)]?.has(command.name)) {
     const outcome = recordOutcome(paneId, text, "terminal-required");
     const closes = agentOf(paneId) === "claude" ? CLAUDE_PANEL_CLOSED[command.name] : undefined;
     if (closes !== undefined) openPanels.set(paneId, closes); else openPanels.delete(paneId);

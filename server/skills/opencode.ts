@@ -50,12 +50,16 @@ const V2_BUILTINS: readonly Builtin[] = [
   { name: "terminal", description: "New terminal" },
   { name: "update", description: "Update OpenCode" },
 ];
-/** Terminal-only builtins omitted from Chat, kept here so discover() still filters colliding custom commands/skills. */
+/**
+ * Terminal-only builtins omitted from Chat, kept so discover() still filters the custom commands and skills they
+ * shadow; like the extras, each version filters only the names its own TUI registers.
+ */
 const OMITTED_BUILTINS: readonly string[] = [
   "agents", "connect", "debug", "diff", "editor", "help", "mcps", "models", "sessions", "skills", "status", "themes",
-  "variants", "copy", "export", "fork", "org", "thinking", "timeline", "timestamps", "warp", "workspaces", "btw",
-  "open", "plugins", "settings", "worktrees",
+  "variants", "copy", "export", "fork", "timeline",
 ];
+const V1_OMITTED: readonly string[] = ["org", "rename", "thinking", "timestamps", "warp", "workspaces"];
+const V2_OMITTED: readonly string[] = ["btw", "open", "plugins", "settings", "worktrees"];
 
 /**
  * The names and aliases OpenCode 2.2.2's TUI runs itself before it asks its server (`argumentSlash` in
@@ -192,7 +196,7 @@ export const source: AgentCommandSource = {
       name, description, source: "builtin", visibility: "offered", forms: forms ?? [{ match: "bare", interaction: "unknown" }],
       provenance: { transport: "static", verified: !!ctx.version && majorMinor(ctx.version) === majorMinor(pin) },
     }));
-    const builtinNames = new Set<string>([...source.builtins, ...extras.map((row) => row.name), ...OMITTED_BUILTINS]);
+    const builtinNames = new Set<string>([...source.builtins, ...extras.map((row) => row.name), ...OMITTED_BUILTINS, ...(v2 ? V2_OMITTED : V1_OMITTED)]);
     return [
       ...extras,
       ...[...commands.values()].filter((command) => !builtinNames.has(command.name)),

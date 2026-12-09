@@ -196,6 +196,17 @@ describe("OpenCode v1 catalog", () => {
     }
   });
 
+  it("filters custom commands and skills only by the omitted builtins of the pane's own version", () => {
+    const r = fixture();
+    for (const name of ["open", "btw", "settings", "org", "timestamps", "diff"]) {
+      put(join(r.config, "commands", `${name}.md`), "---\ndescription: Custom\n---\nRun");
+    }
+    const custom = (version: string | null) => source.discover({ ...ctx(r, null), version })
+      .filter((row) => row.source === "user").map((row) => row.name).sort();
+    expect(custom(null)).toEqual(["btw", "open", "settings"]);
+    expect(custom("2.0.32")).toEqual(["org", "timestamps"]);
+  });
+
   it("honors XDG_CONFIG_HOME for the config directory", () => {
     const r = fixture();
     const xdg = join(r.root, "xdg");

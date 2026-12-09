@@ -26,6 +26,18 @@ const PI_AGENT_HIDDEN = ["debug", "arminsayshi", "dementedelves"];
 const PI_BUILTINS = [
   "model", "thinking", "name", "clone", "new", "compact", "resume", ...PI_AGENT_HIDDEN,
 ];
+/**
+ * Every builtin Pi's submit handler runs itself at that commit, listed in Chat or not, and whether it also runs
+ * with an argument (`/export out.html`). piRunsCommand reads it to know a typed `/reload` leaves no record, and
+ * an extension's command named like one stays out of the menu, as Pi's own menu leaves it out.
+ */
+export const PI_BUILTIN_REGISTRY: ReadonlyMap<string, boolean> = new Map([
+  ...["model", "thinking", "compact", "name", "login", "import", "export", "bug"].map((name) => [name, true] as const),
+  ...[
+    "settings", "tree", "scoped-models", "share", "copy", "session", "changelog", "hotkeys", "fork", "clone",
+    "trust", "logout", "new", "resume", "reload", "quit", ...PI_AGENT_HIDDEN,
+  ].map((name) => [name, false] as const),
+]);
 const PI_FORMS: NonNullable<AgentCommandSource["forms"]> = {
   model: [{ match: "bare", interaction: "dialog", dialog: "pi-model" }, { match: "other", interaction: "none" }],
   thinking: [{ match: "bare", interaction: "dialog", dialog: "pi-thinking" }, { match: "other", interaction: "none" }],

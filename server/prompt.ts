@@ -16,6 +16,7 @@ import { isKiroChatProcess, kiroRecordStillOpenInFile } from "./kiro.ts";
 import { plainPosixShell } from "./shell-agent.ts";
 import { kiroRecord } from "./dialogs/kiro-record.ts";
 import { isPiProcess, piTranscriptPath } from "./pi.ts";
+import { PI_BUILTIN_REGISTRY } from "./skills/pi.ts";
 import { heldOmoProcess } from "./omo.ts";
 import { OmoAskReader, ompAsksAfter, type OmoAsks } from "./omo-ask.ts";
 import { ompCallPrompt, ompFormPrompt, ompMarkdownPrompt, ompOpenCall, ompStepPrompt } from "./omp-ask.ts";
@@ -230,18 +231,15 @@ export function prepareCommandSend(pane: HerdrPane, text: string, screen = ""): 
  * template or an extension's command depends on what that Pi loaded, which no catalog proves, and
  * pi-delivery.ts settles it on the first record Pi writes after it. A skill is read back from its record.
  */
-export function piRunsCommand(pane: HerdrPane, text: string): boolean {
+export function piRunsCommand(text: string): boolean {
   const typed = piRecordText(text);
   if (typed.startsWith("!")) return (typed.startsWith("!!") ? typed.slice(2) : typed.slice(1)).trim().length > 0;
   const name = /^\/(\S+)(?:\s|$)/u.exec(typed)?.[1];
   if (!name) return false;
-  const cached = cachedPaneCommands(pane);
-  const commands = cached?.agent === "pi" ? cached.commands : builtinCommands("pi");
-  return commands.some((row) => {
-    if (row.trigger !== undefined || row.source !== "builtin" || row.name !== name) return false;
-    if (typed === `/${name}`) return true;
-    return typed.startsWith(`/${name} `) && (row.forms ?? []).some((form) => form.match !== "bare");
-  });
+  // the full registry, not the Chat menu: a builtin Chat leaves unlisted (`/reload`) still runs when typed
+  const takesArgument = PI_BUILTIN_REGISTRY.get(name);
+  if (takesArgument === undefined) return false;
+  return typed === `/${name}` || (takesArgument && typed.startsWith(`/${name} `));
 }
 
 /** A hint only: what that Pi loaded may differ, so the receipt stays (pi-delivery.ts settles it on the first record after it). */
