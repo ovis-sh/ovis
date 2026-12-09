@@ -179,7 +179,7 @@ export function createSocket({ clients, present, stopped, admit, setRole, watcha
       countVisit(snapshot, { surface: client.data.surface, ingress: client.data.ingress });
       try {
         const read = await snapshot;
-        // listed again: a feature can change while the snapshot is read (the browser downloaded meanwhile)
+        // listed again: a feature can change while the snapshot is read
         send(client, { type: "snapshot", snapshot: client.data.bridge ? read : browserSnapshot(read), features: featuresOf(client), connection: client.data.connectionId });
       } catch (error) {
         const fault = faultOf(error, "snapshot_failed", herdrFailure);

@@ -375,7 +375,7 @@ export function SettingsRow({ label, description, keywords, held = false, htmlFo
   onReset?: () => void;
   resetAlso?: { changed: boolean; restore: () => void };
   icon?: LucideIcon;
-  /** an agent's own mark in the icon's place (Settings → Permissions, Models, Browser) */
+  /** an agent's own mark in the icon's place (Settings → Permissions, Models) */
   mark?: ReactNode;
   preview?: ReactNode;
   condition?: ReactNode;
