@@ -11,14 +11,15 @@ import type { Machine } from "../../shared/machines.ts";
 import type { HerdrPane, RelayStatus } from "../../shared/protocol.ts";
 import { routeWords } from "../components/ConnectionLine.tsx";
 import { machineStatusDot } from "../components/MachineSidebar.tsx";
-import { isOrbitPc, orbitCounts, orbitDeviceConnected } from "../components/RelayOrbitMap.tsx";
+import { isRemoteRosterPc } from "../components/PagePcs.tsx";
+import { orbitCounts, orbitDeviceConnected } from "../components/RelayOrbitMap.tsx";
 import type { StatusDotState } from "../components/StatusDot.tsx";
 import { fallbackInitial } from "./agentMark.ts";
 import { currentLocale, type Translate } from "./i18n.ts";
 import { lastSeen } from "./lastSeen.ts";
 import { nameTails, tailedName } from "./pcNames.ts";
 import { pcWay, pcWayWord } from "./pcWay.ts";
-import { rowOnline, type PcRow } from "./relay/pcRow.ts";
+import { pcRowLatency, rowOnline, rowSessionUp, type PcRow } from "./relay/pcRow.ts";
 import { labelDevice } from "./phone.ts";
 import { paneStatus } from "./status.ts";
 
@@ -81,6 +82,11 @@ export type OrbitRouteKind = "relay" | "lan" | "tailscale" | "ssh" | "address" |
 /** True only when the connection is confirmed over a direct non-relay transport. */
 export function isDirectOrbitRoute(route: OrbitRouteKind): boolean {
   return route === "lan" || route === "tailscale" || route === "ssh" || route === "address" || route === "direct";
+}
+
+/** True when a PC is reached over an independent SSH tunnel rather than Ovis's relay/direct mesh. */
+export function isSshOrbitRoute(route: OrbitRouteKind): boolean {
+  return route === "ssh";
 }
 
 export interface OrbitAgent {
@@ -149,6 +155,8 @@ export interface OrbitLayout {
   readonly center: OrbitPoint;
   readonly inner: { readonly rx: number; readonly ry: number };
   readonly outer: { readonly rx: number; readonly ry: number };
+  /** Shared 1-hop gateway point for connected relay nodes; null when no placed node uses the relay. */
+  readonly relayHub: OrbitPoint | null;
   readonly compact: boolean;
   readonly labelChars: number;
   readonly nodes: readonly PlacedOrbitNode[];
@@ -166,6 +174,88 @@ export function orbitEdge(center: OrbitPoint, point: OrbitPoint): string {
   const cx = round((center.x + point.x) / 2 - (dy / length) * bend);
   const cy = round((center.y + point.y) / 2 + (dx / length) * bend);
   return `M${round(center.x)} ${round(center.y)} Q${cx} ${cy} ${round(point.x)} ${round(point.y)}`;
+}
+
+/** Straight path between two orbit points (used for SSH tunnels and the center-to-relay-hub trunk). */
+export function orbitLine(from: OrbitPoint, to: OrbitPoint): string {
+  return `M${round(from.x)} ${round(from.y)} L${round(to.x)} ${round(to.y)}`;
+}
+
+/** Gentle quadratic arc from the relay gateway hub to a connected relay node. */
+export function orbitRelayLeg(hub: OrbitPoint, target: OrbitPoint): string {
+  const dx = target.x - hub.x;
+  const dy = target.y - hub.y;
+  const length = Math.hypot(dx, dy) || 1;
+  const bend = Math.min(18, 0.14 * length);
+  const cx = round((hub.x + target.x) / 2 - (dy / length) * bend);
+  const cy = round((hub.y + target.y) / 2 + (dx / length) * bend);
+  return `M${round(hub.x)} ${round(hub.y)} Q${cx} ${cy} ${round(target.x)} ${round(target.y)}`;
+}
+
+/**
+ * Places the shared 1-hop relay gateway between this PC and its connected relay nodes, choosing the clearest
+ * spot that avoids overlapping the center PC, its two-line label below, and any placed node's icon or label.
+ */
+export function orbitRelayHub(
+  center: OrbitPoint,
+  relayPoints: readonly OrbitPoint[],
+  inner: { readonly rx: number; readonly ry: number },
+  compact: boolean,
+  obstacles: readonly OrbitPoint[] = [],
+): OrbitPoint | null {
+  if (relayPoints.length === 0) return null;
+  let ux = 0;
+  let uy = 0;
+  for (const point of relayPoints) {
+    const dx = point.x - center.x;
+    const dy = point.y - center.y;
+    const len = Math.hypot(dx, dy) || 1;
+    ux += dx / len;
+    uy += dy / len;
+  }
+  const mag = Math.hypot(ux, uy);
+  // Opposite relay nodes cancel out to the center: prefer above center, clear of its label below.
+  const preferred = mag > 0.25 ? Math.atan2(uy, ux) : -Math.PI / 2;
+  const scale = compact ? 0.52 : 0.5;
+  const minClear = compact ? 40 : 52;
+  const rx = Math.max(minClear, inner.rx * scale);
+  const ry = Math.max(minClear, inner.ry * scale);
+  const hubHalfW = compact ? 13 : 46;
+  const hubHalfH = 13;
+
+  // Signed clearance from a point to a node's icon + 2-line label box (negative = overlap).
+  const boxClearance = (hx: number, hy: number, cx: number, cy: number, halfW: number, top: number, bottom: number): number => {
+    const dx = Math.abs(hx - cx) - (halfW + hubHalfW);
+    const dy = hy < cy + (bottom - top) / 2
+      ? (cy - top) - (hy + hubHalfH)
+      : (hy - hubHalfH) - (cy + bottom);
+    const outX = Math.max(0, dx);
+    const outY = Math.max(0, dy);
+    return outX > 0 || outY > 0 ? Math.hypot(outX, outY) : Math.max(dx, dy);
+  };
+
+  // Sample angles around the preferred direction so we stay close to the relay nodes while clearing labels.
+  const deltas = [0, 0.35, -0.35, 0.7, -0.7, 1.05, -1.05, 1.4, -1.4, Math.PI / 2, -Math.PI / 2, 2.0, -2.0, 2.5, -2.5, Math.PI];
+  let best = { x: round(center.x + rx * Math.cos(preferred)), y: round(center.y + ry * Math.sin(preferred)) };
+  let bestScore = -Infinity;
+
+  for (const delta of deltas) {
+    const angle = preferred + delta;
+    const hx = center.x + rx * Math.cos(angle);
+    const hy = center.y + ry * Math.sin(angle);
+    // Clearance from center PC icon + its 2-line label below (y = -22 .. +58).
+    let minGap = boxClearance(hx, hy, center.x, center.y, compact ? 36 : 46, 22, 58);
+    for (const node of obstacles) {
+      minGap = Math.min(minGap, boxClearance(hx, hy, node.x, node.y, compact ? 42 : 52, 18, 45));
+    }
+    // Strongly prefer non-overlapping spots; among clear spots, stay close to the preferred relay side.
+    const score = (minGap >= 0 ? 1000 + Math.min(minGap, 32) : minGap * 20) - Math.abs(delta) * 18;
+    if (score > bestScore) {
+      bestScore = score;
+      best = { x: round(hx), y: round(hy) };
+    }
+  }
+  return best;
 }
 
 function deviceKindOf(label: string): OrbitNodeKind {
@@ -249,7 +339,7 @@ export function buildOrbitModel({
   readonly now?: number;
 }): OrbitModel {
   const local = machines.find((machine) => machine.kind === "local");
-  const remotes = machines.filter(isOrbitPc);
+  const remotes = machines.filter(isRemoteRosterPc);
   // two PCs of one name told apart by the start of their relay IDs, over the PCs the map draws (the roster and its
   // link and account rows), as the sidebar and My PCs tell them
   const tails = nameTails([
@@ -302,11 +392,11 @@ export function buildOrbitModel({
     const way = pcWay(machine);
     // the dot and the words of this PC's row in the list, so the two never disagree
     const row = rowOf(machine);
-    const connected = rowOnline(machine, row);
+    const connected = rowOnline(row);
     const status = machineStatusDot(machine, row);
     const offline = !connected && status !== "checking" && status !== "needs-you";
     const route: OrbitRouteKind = !connected
-      ? (status === "checking" ? "unknown" : "offline")
+      ? (offline ? "offline" : "unknown")
       : way !== null
         ? way
         : machine.kind === "relay" && machine.route === "direct"
@@ -317,14 +407,15 @@ export function buildOrbitModel({
     // an open PC by the way it is reached, which its row in the list names beside it
     const state = pcWordText(row.word, t);
     const words = row.word === "on" && way !== null ? pcWayWord(way, t) : state;
-    const { agents, working, blocked } = connected ? extractAgents(machine.snapshot?.panes) : { agents: [], working: 0, blocked: 0 };
+    // agents are the open session's: a folded tree that is On has none to show
+    const { agents, working, blocked } = rowSessionUp(machine, row) ? extractAgents(machine.snapshot?.panes) : { agents: [], working: 0, blocked: 0 };
     nodes.push({
       id: `machine:${machine.id}`,
       kind: "pc",
       label: tailedName(machine.name, tails.get(`machine:${machine.id}`)),
       ...tailOf(`machine:${machine.id}`),
       route,
-      rttMs: null,
+      rttMs: pcRowLatency(row),
       status,
       state,
       subtitle: words,
@@ -341,7 +432,7 @@ export function buildOrbitModel({
 
   for (const { kind = "link", server_id, name, row } of links) {
     // Both lists say the checked word. A ready account PC has not opened a route yet.
-    const connected = row.word === "on";
+    const connected = rowOnline(row);
     const offline = row.word === "off";
     const state = pcWordText(row.word, t);
     nodes.push({
@@ -350,8 +441,7 @@ export function buildOrbitModel({
       label: name === null ? t("Unnamed PC") : tailedName(name, tails.get(`${kind}:${server_id}`)),
       ...(name === null ? {} : tailOf(`${kind}:${server_id}`)),
       route: connected ? row.answer?.route ?? (kind === "account" ? "unknown" : "relay") : offline ? "offline" : "unknown",
-      // a time only for a PC that is on: a check that answered says nothing of one that would not open
-      rttMs: connected ? row.answer?.rttMs ?? null : null,
+      rttMs: pcRowLatency(row),
       status: row.dot ?? null,
       state,
       subtitle: state,
@@ -449,7 +539,12 @@ export function layoutOrbit(
     return { node, x, y, edge: orbitEdge(center, { x, y }), agents };
   });
 
-  return { width, height, center, inner, outer, compact, labelChars: compact ? 13 : staggered ? 14 : 18, nodes: placed, foldedCount: nodes.length - shown.length };
+  const relayPoints = placed
+    .filter(({ node }) => node.connected && !node.offline && node.route === "relay")
+    .map(({ x, y }) => ({ x, y }));
+  const relayHub = orbitRelayHub(center, relayPoints, inner, compact, placed);
+
+  return { width, height, center, inner, outer, relayHub, compact, labelChars: compact ? 13 : staggered ? 14 : 18, nodes: placed, foldedCount: nodes.length - shown.length };
 }
 
 export function truncateOrbitLabel(text: string, max: number): string {

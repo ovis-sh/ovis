@@ -47,21 +47,22 @@ Messages say only what the person needs now, not everything the app knows:
   beside its existing name. For a lone PC, use the desktop status bar or the phone drawer's top
   bar, where that PC is already named. The tooltip gives the fix; no row or control is added.
 - One situation, one message, one place.
-- A registered device signing in is one account event, not one question per PC. Use the existing
-  device notice row: the sign-in first, its name, system, place, time and method below. **That was
-  me** closes it here and confirms matching open admissions on connected PCs; **Not me** is
-  available only to an older device. Keep both controls in place while sending. Each PC decides
-  whether to accept its admission answer; the card does not authorize commands.
-- A PC's optional new-device approval belongs in **PCs & devices** as one switch.
-  The approval card names the waiting device and the target PC; the older device shows
-  the system, location and time beside its single Allow action. The PC's own card
-  also offers Decline to revoke the key here. Turning the switch off does not decide
-  cards already waiting. Use the existing Ovis
-  pairing card rather than a terminal permission dialog: this decision is about a PC
-  connection, not an agent tool call.
+- A device signing in to the account asks nothing: it opens every PC of the account. There is
+  no sign-in card to confirm.
 - A device waiting at a PC may also be approved from an already trusted device connected to
-  that PC. Show one modal card with the three candidate numbers, Approve disabled until one is
-  picked, and Not now. Not now only hides it there; the PC screen and `ovis approve` stay open.
+  that PC. This is optional, never a gate. Show one modal card with the three candidate numbers,
+  Approve disabled until one is picked, and Not now. Not now only hides it there; the PC screen
+  and `ovis approve` stay open. Use the existing Ovis pairing card rather than a terminal
+  permission dialog: this decision is about a PC connection, not an agent tool call.
+  A wrong pick ends the request: the card closes and one line among the device notices names the
+  device that was turned away and says why, until it is dismissed or that device is approved.
+  The numbers stack in one column; in a window too short for three rows (a phone on its side)
+  they sit side by side, so all three and both buttons show without scrolling.
+  The waiting device says both ways in, the PC or a device already in use, wherever a trusted
+  device may approve; a number typed from the PC's screen and a first join name the PC alone.
+- Letting a device in by pairing is **Approve** on every surface: the PC's button, the trusted
+  device's card, and each line on the waiting device that points at it. **Allow** is only for a
+  Tailscale device that a PC removed and that asks to get back in.
 - The resting screen is calm: a destructive control looks neutral until it asks to confirm;
   danger color is for the moment of risk. PC removal is the exception: its red tint and border
   stay visible before and after the first click arms the second, so the destructive consequence is

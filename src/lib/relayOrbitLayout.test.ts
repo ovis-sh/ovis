@@ -15,8 +15,10 @@ import {
   COMPACT_NODE_LIMIT,
   INLINE_ORBIT_NODES,
   isDirectOrbitRoute,
+  isSshOrbitRoute,
   layoutOrbit,
   MAX_ORBIT_NODES,
+  orbitRelayHub,
   orbitSize,
   PULL_REACH,
   rubberBand,
@@ -265,6 +267,14 @@ describe("buildOrbitModel", () => {
       makeMachine({ id: "starting", name: "starting", kind: "ssh", state: "connecting" }),
       makeMachine({ id: "retry", name: "retry", kind: "ssh", state: "reconnecting" }),
       makeMachine({ id: "refused", name: "refused", kind: "ssh", state: "reconnecting", error: "ssh: connect to host 10.0.0.9 port 22: Connection refused" }),
+      makeMachine({ id: "no-name", name: "no-name", kind: "ssh", state: "reconnecting", error: "ssh: Could not resolve hostname macbook: Name or service not known" }),
+      makeMachine({ id: "key-refused", name: "key-refused", kind: "ssh", state: "reconnecting", error: "devswha@macbook: Permission denied (publickey)." }),
+      // ssh got in and what came after kept failing: failing once the server's tries failed for 10 s, never Reconnecting for good
+      makeMachine({ id: "herdr-away", name: "herdr-away", kind: "ssh", state: "reconnecting", failing_ms: 10_000, error: "Remote herdr unavailable (503)" }),
+      makeMachine({ id: "herdr-restarting", name: "herdr-restarting", kind: "ssh", state: "reconnecting", failing_ms: 4_000, error: "Remote herdr unavailable (503)" }),
+      // this app's own words after ssh got in are no ssh refusal: waited for as any failure after it
+      makeMachine({ id: "slow-forward", name: "slow-forward", kind: "ssh", state: "reconnecting", failing_ms: 2_000, error: "SSH port forward timed out" }),
+      makeMachine({ id: "lost", name: "lost", kind: "ssh", state: "reconnecting", error: "SSH connection ended" }),
       makeMachine({ id: "broken", name: "broken", kind: "ssh", state: "error" }),
       makeMachine({ id: "off", name: "off", kind: "ssh", state: "disconnected" }),
       makeMachine({ id: "old-bridge", name: "old-bridge", kind: "ssh", state: "disconnected", action_required: "update_bridge" }),
@@ -281,6 +291,8 @@ describe("buildOrbitModel", () => {
 
     const words = Object.fromEntries(model.nodes.map((node) => [node.targetId, node.subtitle]));
     expect(words).toMatchObject({ starting: "Connecting…", retry: "Reconnecting…", refused: "Could not reach this machine",
+      "no-name": "Could not reach this machine", "key-refused": "Could not reach this machine", "herdr-away": "Could not reach this machine",
+      "herdr-restarting": "Reconnecting…", "slow-forward": "Reconnecting…", lost: "Reconnecting…",
       // a session that merely ended says nothing of the PC: Disconnected, as its list row says, never Off
       broken: "Could not reach this machine", off: "Disconnected", "old-bridge": "Update needed", signin: "Reconnecting…", conflict: "Disconnected", saved: "Disconnected", setup: "Disconnected" });
     expect([words["ok"], words["core"], words["legacy"]]).toEqual(["SSH", "On", "On"]);
@@ -322,6 +334,34 @@ describe("buildOrbitModel", () => {
     const timed = buildOrbitModel({ rowOf: sessionRow, machines, devices: [], relayStatus: onlineRelay, watching: false, guest: false, t,
       links: [{ server_id: "e".repeat(32), name: "Hung", row: pcRow({ probe: answered, failure: "pc-unresponsive" }) }, { server_id: "c".repeat(32), name: "Lab", row: pcRow({ probe: answered }) }] });
     expect(timed.nodes.filter((node) => node.targetKind === "link").map((node) => [node.label, node.rttMs])).toEqual([["Hung", null], ["Lab", 20]]);
+  });
+
+  it("draws a folded tree a check found on by its row alone: dot, ring, line and count say one thing", () => {
+    // another PC this page opens itself, folded: its session is closed on purpose, and the page's check found it on
+    const folded = makeMachine({ id: `shell-pc-${"f".repeat(32)}`, name: "Thin", kind: "relay", state: "disconnected" });
+    const machines = [makeMachine({ id: "local", name: "Desk", kind: "local" }), folded, makeMachine({ id: "retry", name: "retry", kind: "ssh", state: "reconnecting" })];
+    const rowOf = (machine: Machine) => machine.id === folded.id
+      ? pcRow({ session: pcSession(machine), probe: { kind: "answered", route: "relay", rttMs: 20 } })
+      : sessionRow(machine);
+    const links = [{ kind: "account" as const, server_id: "a".repeat(32), name: "Mac", row: pcRow({ probe: { kind: "answered", route: "relay", rttMs: 9 } }) }];
+    const model = buildOrbitModel({ rowOf, links, machines, devices: [], relayStatus: onlineRelay, watching: false, guest: false, t });
+
+    const node = model.nodes.find((drawn) => drawn.targetId === folded.id)!;
+    expect(rowOf(folded).word).toBe("on");
+    expect({ status: node.status, subtitle: node.subtitle, connected: node.connected, offline: node.offline, route: node.route })
+      .toEqual({ status: "ready", subtitle: "Relay", connected: true, offline: false, route: "relay" });
+    // the head counts exactly the green dots it draws
+    const green = model.nodes.filter((drawn) => drawn.status === "ready").length;
+    expect(orbitCounts(machines, [], rowOf, links)).toEqual({ connected: green, total: model.nodes.length });
+    expect([model.center.connectedCount, green]).toEqual([2, 2]);
+  });
+
+  it("draws a session's agents only while its row says nothing against it", () => {
+    const busy = makeMachine({ id: "busy", name: "busy", kind: "relay", snapshot: { workspaces: [], panes: [makePane("Claude", "working")] } as unknown as Machine["snapshot"] });
+    const agentsWith = (row: ReturnType<typeof pcRow>) => buildOrbitModel({ rowOf: () => row, links: [], machines: [makeMachine({ id: "local", name: "Desk", kind: "local" }), busy], devices: [], relayStatus: onlineRelay, watching: false, guest: false, t }).nodes[0]!.agents.length;
+    expect(agentsWith(sessionRow(busy))).toBe(1);
+    // a kept open failure over a roster that still says connected: the stale session's agents are not drawn
+    expect(agentsWith(pcRow({ session: pcSession(busy), failure: "pc-unresponsive" }))).toBe(0);
   });
 
   it("leaves a device the account let in, seen by a Portal visitor, neither connected nor offline", () => {
@@ -473,5 +513,30 @@ describe("layoutOrbit", () => {
     ]);
     expect(layoutOrbit(model.nodes, 680, 600, { compact: false, showAgents: false }).nodes[0]!.agents).toHaveLength(0);
     expect(layoutOrbit(model.nodes, 680, 600, { compact: false, showAgents: true }).nodes[0]!.agents).toHaveLength(1);
+  });
+
+  it("places a shared 1-hop relay hub only for connected relay nodes, clear of center and its label", () => {
+    expect(isSshOrbitRoute("ssh")).toBe(true);
+    expect(isSshOrbitRoute("tailscale")).toBe(false);
+    expect(isSshOrbitRoute("relay")).toBe(false);
+
+    const directOnly = modelOf([
+      makeMachine({ id: "ts", name: "ts", kind: "relay", route: "direct", direct_via: "tailscale" }),
+      makeMachine({ id: "ssh", name: "ssh", kind: "ssh" }),
+      makeMachine({ id: "off", name: "off", kind: "relay", route: "relay", state: "disconnected" }),
+    ]);
+    expect(layoutOrbit(directOnly.nodes, 680, 400, { compact: false, showAgents: false }).relayHub).toBeNull();
+
+    // Two connected relay nodes on opposite sides cancel out to center; hub parks cleanly above center, clear of the label below.
+    const center = { x: 340, y: 200 };
+    const inner = { rx: 210, ry: 120 };
+    const opposite = orbitRelayHub(center, [{ x: 130, y: 200 }, { x: 550, y: 200 }], inner, false);
+    expect(opposite).not.toBeNull();
+    expect(opposite!.y).toBeLessThan(center.y - 40);
+
+    // A relay node directly below center nudges the hub out of the center label band.
+    const bottom = orbitRelayHub(center, [{ x: 340, y: 320 }], inner, false);
+    expect(bottom).not.toBeNull();
+    expect(Math.abs(bottom!.x - center.x)).toBeGreaterThan(25);
   });
 });

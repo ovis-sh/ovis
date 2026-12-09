@@ -6,6 +6,7 @@ import { promptSet } from "../../shared/secret-prompt.ts";
 import { opensZstdStream, TERMINAL_ZSTD, zstdStream } from "../../shared/terminal-zstd.ts";
 import type { BrowserInput } from "../../shared/browser-input.ts";
 import { ConnectionTrace } from "./connectionTrace.ts";
+import { snapshotTimeoutMs } from "./snapshot.ts";
 import { abandonNativeReads, getTransport, type Transport, type WebSocketLike } from "./transport.ts";
 
 type Handler = (message: ServerMessage) => void;
@@ -301,6 +302,23 @@ export class HerdrSocket {
 
   private readonly trace: ConnectionTrace;
   private connectionEpoch = 0;
+  private missedSnapshot: number | null = null;
+  private checkingSnapshot = false;
+
+  get snapshotFailed(): boolean { return this.missedSnapshot !== null; }
+
+  /** A press checks herdr first, then reopens only the failed terminal stream, never its relay carrier. */
+  async retrySnapshot(check: () => Promise<unknown>): Promise<void> {
+    const socket = this.socket;
+    if (!socket || !this.connected || this.missedSnapshot !== this.connectionEpoch || this.checkingSnapshot) return;
+    this.checkingSnapshot = true;
+    try {
+      await check();
+      if (this.socket !== socket || this.missedSnapshot !== this.connectionEpoch) return;
+      socket.close();
+      this.connect();
+    } finally { this.checkingSnapshot = false; }
+  }
   private probeRefusalRecorded = false;
 
   constructor(url: string = defaultUrl()) {
@@ -434,6 +452,7 @@ export class HerdrSocket {
     });
 
     let earlyNoticeOffer = false;
+    let receivedSnapshot = false;
     const pendingNotices: Extract<ServerMessage, { type: "device-notice-replay" | "device-notice" }>[] = [];
     socket.addEventListener("message", (event) => {
       if (this.socket !== socket) return;
@@ -446,6 +465,18 @@ export class HerdrSocket {
         message = JSON.parse(String(event.data)) as ServerMessage;
       } catch {
         return;
+      }
+      if (message.type === "snapshot") {
+        receivedSnapshot = true;
+        this.missedSnapshot = null;
+      } else if (!receivedSnapshot && message.type === "error" && message.pane_id === undefined) {
+        // A connect_failed counts only on a retry, from any PC: on a first connection herdr may be
+        // restarting, and the page's own reconnect wait handles that. Older PCs do not identify the
+        // operation; an unrelated command error never makes a pending snapshot fail.
+        const missed = message.code === "connect_failed" ? this.missedSnapshot !== null
+          : message.operation === "session.snapshot" || message.code === "snapshot_failed"
+            || (message.code === "timeout" && snapshotTimeoutMs(message.message) > 0);
+        if (missed) this.missedSnapshot = epoch;
       }
       if (message.type === "pty-data") {
         const output = this.inflate(message);

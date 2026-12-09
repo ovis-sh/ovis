@@ -1621,8 +1621,8 @@ export type MachineEventsFallback = "sse" | "poll";
 export type ServerMessage =
   | { type: "machine-event"; event: MachineEvent }
   /** the subscription ended because a machine event would overrun this socket's output budget: the page takes them over SSE
-   * until its next connection, or, `use: "poll"`, reads GET /api/machines instead, the one roster read this PC allows a device
-   * the account let in (server/account/dispatch-rights.ts refuses it the stream as local_only). Older PCs name nothing. */
+   * until its next connection, or, `use: "poll"`, reads GET /api/machines instead, which a PC from before account devices
+   * had a paired device's rights names for one the account let in (it refused that device the stream). Older PCs name nothing. */
   | { type: "machine-events-ended"; use?: MachineEventsFallback }
   /** the roster changed (a subscription that asked for `notify`): `revision` counts this subscription's rosters from 1 */
   | { type: "machines-changed"; revision: number }
@@ -1747,8 +1747,8 @@ export type ServerMessage =
   /** feature "browser-control": the tab's page opened a file chooser while this connection held it. The device picks
    * files and sends them under `ticket` (server/browser-host/routes.ts), at most 200 MB in all */
   | { type: "browser-file-chooser"; tab: string; ticket: string; multiple: boolean }
-  /** `pane_id` names the pane an error is about, when it is about one (`attach_held`) */
-  | { type: "error"; code: string; message: string; pane_id?: string };
+  /** `pane_id` names an affected pane; `operation` identifies the opening snapshot even when its fault code varies. */
+  | { type: "error"; code: string; message: string; pane_id?: string; operation?: "session.snapshot" };
 
 export type { SessionHistoryAgent, SessionResumeSource, SessionHistoryRow, SessionResumeRequest, SessionResumeResponse, SessionHistoryResponse } from "./session-history.ts";
 

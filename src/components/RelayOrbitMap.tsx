@@ -12,7 +12,7 @@ import { useT, type Translate } from "../lib/i18n.ts";
 import { lazyComponent } from "../lib/lazyChunk.ts";
 import type { OrbitLink } from "../lib/relayOrbitLayout.ts";
 import { deviceListWords } from "./DevicesPanel.tsx";
-import { useLinkPcs, useMachineRow, usePagePcDemand, usePagePcs } from "./PagePcs.tsx";
+import { isRemoteRosterPc, useLinkPcs, useMachineRow, usePagePcDemand, usePagePcs } from "./PagePcs.tsx";
 import { RenderBoundary } from "./RenderBoundary.tsx";
 import { SettingsGroup, SettingsQuery, SettingsRow, Toggle } from "./SettingsControls.tsx";
 import { StatusDot } from "./StatusDot.tsx";
@@ -75,11 +75,6 @@ export function createDeviceListStore(): DeviceListStore {
 
 const NO_DEVICES: readonly PairedDevice[] = [];
 
-/** A PC of the roster the map draws around this one: any other one the sidebar lists, the hosted app's trees too. */
-export function isOrbitPc(machine: Machine): boolean {
-  return machine.kind !== "local";
-}
-
 /** PCs without roster groups, with the same rows the page shows in its link and account lists. */
 export function useOrbitLinks(machines: readonly Machine[]): readonly OrbitLink[] {
   const links = useLinkPcs(machines);
@@ -94,13 +89,13 @@ export function orbitDeviceConnected(device: PairedDevice): boolean {
 }
 
 /**
- * How many of the devices and PCs around this one are connected, counted as the map draws them (buildOrbitModel): a PC
- * by its row in the list (`rowOf`, PagePcs.useMachineRow), a link row's PC by its row being On.
+ * How many of the devices and PCs around this one are connected, counted as the map draws them (buildOrbitModel): every
+ * PC by its row in the list being On (`rowOnline`; `rowOf`, PagePcs.useMachineRow), the word its green dot is drawn from.
  */
 export function orbitCounts(machines: readonly Machine[], devices: readonly PairedDevice[], rowOf: (machine: Machine) => PcRow, links: readonly OrbitLink[]): { readonly connected: number; readonly total: number } {
-  const pcs = machines.filter(isOrbitPc);
+  const pcs = machines.filter(isRemoteRosterPc);
   return {
-    connected: devices.filter(orbitDeviceConnected).length + pcs.filter((machine) => rowOnline(machine, rowOf(machine))).length + links.filter((link) => link.row.word === "on").length,
+    connected: devices.filter(orbitDeviceConnected).length + pcs.filter((machine) => rowOnline(rowOf(machine))).length + links.filter((link) => rowOnline(link.row)).length,
     total: devices.length + pcs.length + links.length,
   };
 }
@@ -191,6 +186,10 @@ export function OrbitLegend() {
       <span className="relay-orbit-legend-item">
         <span className="relay-orbit-legend-line is-relay" aria-hidden="true" />
         {t("Relay")}
+      </span>
+      <span className="relay-orbit-legend-item">
+        <span className="relay-orbit-legend-line is-ssh" aria-hidden="true" />
+        SSH
       </span>
       <span className="relay-orbit-legend-item">
         <StatusDot state="ready" size="inline" />
