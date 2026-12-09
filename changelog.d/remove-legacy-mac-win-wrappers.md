@@ -1,5 +1,5 @@
 ### Removed
-- Retired the legacy `app/mac` and `app/windows` native WebView wrappers and their release
-  workflows (`mac-dmg.yml`, `windows-app.yml`) in favor of the Electron desktop app; legacy
-  `/Ovis.dmg` and `/Ovis.exe` download URLs now redirect to the desktop installers.
+- Retired the legacy Ovis for Mac app (`app/mac`) and Ovis for Windows setup app (`app/windows`) and
+  their release workflows in favor of the desktop app. Installed copies keep working and their server
+  keeps updating; `/Ovis.dmg` and `/Ovis.exe` now download the desktop installers.
 - Removed the legacy `herdrweb.dev` root redirect stubs from `site/` while keeping `site/demo/`.
