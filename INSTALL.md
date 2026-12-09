@@ -90,7 +90,7 @@ them as `& ([scriptblock]::Create((irm https://ovis.sh/install.ps1))) -NoService
 
 <a id="binary-or-source"></a>**Binary or source.** Ovis builds from source instead (`bun install`, `bun run build`,
 and `apps/cli/plugin.ts` run by Bun) with `OVIS_FROM_SOURCE=1`, for a release with no `ovis-server.json`
-(up to v0.5.3), and for a checkout whose `server/` and `shared/` are not the sources the signed manifest
+(up to v0.5.3), and for a checkout whose host, CLI or shared sources do not match the trees the signed manifest
 names (a branch, or `main` between releases). A manifest that fails its signature, version, size or
 SHA-256 check fails the install, and so do a server error and a network failure. When `install.sh`'s
 manifest probe gets an HTTP error, it reads the release as one from before the compiled server: it

@@ -2,10 +2,10 @@ import { captureStatusline, MAX_PAYLOAD_BYTES } from "../agents/claude/statuslin
 
 /**
  * `approval-hook ... --statusline --statusline-command <base64>`: the status line of a Claude Ovis started
- * (apps/host/approvals/claude.ts). It draws the line the user set, the command the launch found (base64), run as Claude
+ * (server/approvals/claude.ts). It draws the line the user set, the command the launch found (base64), run as Claude
  * runs it (`/bin/sh -c`, the whole payload on its stdin, its output and exit Claude's line); then it keeps what the
  * payload says of the session's context window and of the account's limits, as the installed capture does
- * (apps/host/agents/claude/statusline-capture.ts), where the context ring and Subscription usage read them: Claude hands this line the
+ * (server/statusline-capture.ts), where the context ring and Subscription usage read them: Claude hands this line the
  * limits whether or not the Settings switch wraps the user's own line, so they are kept either way, and usage reads
  * them before asking Claude's endpoint. It talks to no hub.
  */

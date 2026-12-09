@@ -11,13 +11,17 @@ const bun = process.platform === "win32" ? "C:\\Users\\me\\.bun\\bin\\bun.exe" :
 const binary = join(checkout, ".ovis", "server", "releases", "0.5.4-abcd", process.platform === "win32" ? "ovis-server.exe" : "ovis-server");
 
 it("knows the source form's server and the binary's as this plugin's", () => {
-  expect(startedByThisPlugin(bun, [bun, join(checkout, "server", "managed.ts")], env)).toBe(true);
+  for (const host of ["server", "apps/host"]) {
+    expect(startedByThisPlugin(bun, [bun, join(checkout, host, "managed.ts")], env)).toBe(true);
+  }
   expect(startedByThisPlugin(binary, [binary, "managed"], env)).toBe(true);
 });
 
 it("knows the Rust launcher running either form's launch plan as this plugin's", () => {
   const launcher = join(checkout, "bin", process.platform === "win32" ? "ovis-launcher.exe" : "ovis-launcher");
-  expect(startedByThisPlugin(launcher, [launcher, bun, join(checkout, "server", "launch-plan.ts")], env)).toBe(true);
+  for (const host of ["server", "apps/host"]) {
+    expect(startedByThisPlugin(launcher, [launcher, bun, join(checkout, host, "launch-plan.ts")], env)).toBe(true);
+  }
   expect(startedByThisPlugin(launcher, [launcher, binary, "launch-plan"], env)).toBe(true);
   expect(startedByThisPlugin(launcher, [launcher, binary, "serve"], env)).toBe(false);
   expect(startedByThisPlugin(launcher, [launcher, bun, join(checkout, "server", "managed.ts")], env)).toBe(false);

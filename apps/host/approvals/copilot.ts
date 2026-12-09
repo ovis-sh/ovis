@@ -1,5 +1,5 @@
 /**
- * GitHub Copilot CLI's adapter to the approval hub (apps/host/approvals/hub.ts): the session it runs and its turns, told by
+ * GitHub Copilot CLI's adapter to the approval hub (server/approvals/hub.ts): the session it runs and its turns, told by
  * its own hooks. The hooks come in a plugin of Ovis's own, mounted read-only for this launch alone with `--plugin-dir`
  * (a folder in the hub's private one), never in the user's settings, hooks folder or installed plugins. Copilot then
  * keeps only an empty data folder for it under its own home (`plugin-data/_direct/<hash>`).
@@ -56,7 +56,7 @@ export const copilotApprovals: ApprovalAdapter = {
 
   toCard: () => null,
 
-  /** Copilot names no prompt: a Stop ends the oldest prompt still open (apps/host/core/status.ts). */
+  /** Copilot names no prompt: a Stop ends the oldest prompt still open (server/core/status.ts). */
   turn(event) {
     const input = eventOf(event);
     if (input?.name === "UserPromptSubmit") return { turn: "began", prompt: null };

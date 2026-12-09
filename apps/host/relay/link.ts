@@ -46,7 +46,7 @@ export interface RelayLinkOptions {
   /**
    * The pass this relay may still hold the PC to, read only for what it says of new client sessions: `pass`, and once
    * the PC stopped sending that (shortly before it runs out) the same one until the relay stops honoring it
-   * (apps/host/relay/pass.ts honored). Whoever gives it times it; `pass` when not given.
+   * (server/relay/pass.ts honored). Whoever gives it times it; `pass` when not given.
    */
   readonly honoredPass?: () => string | null;
   readonly onPassNotice?: (notice: RelayPassNotice | null) => void;

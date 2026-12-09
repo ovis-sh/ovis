@@ -26,7 +26,7 @@ export const RULE: Record<Layer, string> = {
 export const FOLDERS: Record<string, Layer> = {
   "platform": "platform",
   "herdr": "herdr", "herdr-core": "herdr", "herdr-host": "herdr", "runtime": "herdr", "pty": "herdr", "terminal": "herdr",
-  "agents": "agents", "dialogs": "agents", "approvals": "agents", "skills": "agents", "skill-invocations": "agents",
+  "agents": "agents", "dialogs": "agents", "approvals": "agents", "skills": "agents", "skill-invocations": "agents", "integrations": "agents",
   "panes": "panes", "pane-models": "panes",
   "services": "services", "account": "services", "relay": "services",
   "core": "core",
@@ -40,7 +40,7 @@ export const FOLDERS: Record<string, Layer> = {
  * helper the tests of every folder share.
  */
 export const TOP_LEVEL: readonly string[] = [
-  "index.ts", "main.ts", "managed.ts", "supervisor.ts", "launch-plan.ts", "remote-entry.ts", "machine-entry.ts",
+  "index.ts", "managed.ts", "supervisor.ts", "launch-plan.ts", "remote-entry.ts", "machine-entry.ts",
   "ssh-askpass.ts", "windows-launch.ts", "file-worker.ts", "layers.ts", "server-test-helpers.ts",
 ];
 
@@ -60,7 +60,4 @@ export const FILE_LAYER: Record<string, Layer> = {
  * as the layer of that folder. `bun scripts/server-move.ts <folder>` moves a folder's rows and deletes them; rows
  * only ever leave, and the table goes when it is empty. One row per line: the mover deletes lines.
  */
-export const PENDING: Record<string, string> = {
-  "agent-identity.ts": "herdr-host",
-  "user-home.ts": "platform",
-};
+export const PENDING: Record<string, string> = {};

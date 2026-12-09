@@ -31,7 +31,7 @@ export const ACCOUNT_ID = /^[A-Za-z0-9_-]{1,64}$/;
 /**
  * No account was named for this PC (RelayService.setRelayAccount), so no code is made for the relay tab's QR code
  * (RelayService.offer `noAccountOnly`): a device that pairs with that code is taken into the named account alone
- * (apps/host/account/records.ts applyLink).
+ * (server/account/records.ts applyLink).
  */
 export class NoAccountNamedError extends Error {
   readonly code = "no_account_named";
@@ -47,7 +47,7 @@ export class ResetRegistryUnavailableError extends Error {
 
 /**
  * The account service is turned off on this PC (OVIS_ACCOUNT_SERVICE_URL=off), so no code is made that puts it in an
- * account: a device that pairs with one is let in only on its account's word (apps/host/account/records.ts applyLink).
+ * account: a device that pairs with one is let in only on its account's word (server/account/records.ts applyLink).
  */
 export class AccountServiceOffError extends Error {
   readonly code = "account_service_off";
@@ -72,17 +72,17 @@ export interface RelayServiceOptions {
   readonly regionalRelays?: readonly string[];
   readonly probe?: (relay: string, signal: AbortSignal) => Promise<number | null>;
   /**
-   * The relay typed pairing codes meet on (apps/host/relay/pair-code.ts): Ovis's global one, where
+   * The relay typed pairing codes meet on (server/relay/pair-code.ts): Ovis's global one, where
    * app.ovis.sh looks for them, when this PC is on it; a relay of its own when this PC also names an
    * app of its own, built to look there (`ovis-relay` in scripts/shell-build.ts); else none. Tests name theirs.
    */
   readonly pairCodeRelay?: string;
   /**
-   * Direct connections on this PC's networks while the relay is on (apps/host/relay/direct.ts), once
+   * Direct connections on this PC's networks while the relay is on (server/relay/direct.ts), once
    * turned on: the real entrypoint passes `{}`; without it (tests) nothing listens on the network.
    */
   readonly direct?: Pick<DirectCarrierOptions, "addresses" | "peerAllowed" | "preferredPort" | "refreshMs" | "advertise" | "tailnetIp" | "tailnetAddresses">;
-  /** The account service a relay pass comes from (apps/host/relay/pass.ts), or why none can be used; none is asked without it. */
+  /** The account service a relay pass comes from (server/relay/pass.ts), or why none can be used; none is asked without it. */
   readonly accountService?: string | Error;
   readonly accountFetch?: (request: Request) => Promise<Response>;
   readonly passClock?: RelayPassClock;
@@ -265,7 +265,7 @@ export class RelayService {
    * `new_sessions: false` while the pass the global relay holds this PC to says new client sessions to it are not
    * allowed (the one sent, or the one last sent while that relay still honors it), and only while that relay says
    * passes are on and this one holds (`relay` ok): a relay with passes off ignores it. With `enforced` it is what the
-   * global link refuses a new device on (apps/host/relay/link.ts).
+   * global link refuses a new device on (server/relay/link.ts).
    */
   private newSessions(): { new_sessions?: false } {
     if (this.passNotice?.state !== "ok") return {};
@@ -302,7 +302,7 @@ export class RelayService {
 
   /**
    * The account this PC's signed-in owner named for it (setRelayAccount), or null for none. While the PC has no
-   * member it is also the account its first member comes from (apps/host/account/records.ts applyLink), and the relay
+   * member it is also the account its first member comes from (server/account/records.ts applyLink), and the relay
    * tab's QR code is made only once one is named (offer).
    */
   savedRelayAccount(): string | null {
@@ -655,7 +655,7 @@ export class RelayService {
   }
 
   /**
-   * A code to type on the device being paired (apps/host/relay/pair-code.ts), replacing any showing, with the
+   * A code to type on the device being paired (server/relay/pair-code.ts), replacing any showing, with the
    * app to type it in and the relay it waits on; null when no app looks for codes on this PC's relay (its own
    * relay, Ovis's app). `account`: the code is made for it (DeviceStore.startAccountPairing),
    * and a PC in an account refuses that before the relay is asked (PcInAccountError). The machine profile makes no
@@ -721,7 +721,7 @@ export class RelayService {
 
   /**
    * A pairing link without a code: the phone that opens it pairs by comparing six digits with this
-   * PC, and the owner approves it here (apps/host/relay/session.ts). It holds nothing secret; asking for it
+   * PC, and the owner approves it here (server/relay/session.ts). It holds nothing secret; asking for it
    * opens the window in which this PC takes comparisons (pairing-approvals.ts PAIRING_WINDOW_MS).
    */
   pairingLink(options: { localOnly?: boolean } = {}): { url: string; window_id: string } {

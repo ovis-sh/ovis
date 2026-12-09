@@ -1,5 +1,5 @@
 /**
- * DeviceStore as apps/host/index.ts builds it: this PC's account state and the account's rows, nothing else. Every
+ * DeviceStore as server/index.ts builds it: this PC's account state and the account's rows, nothing else. Every
  * expected value below is what such a store answers today, written out, so a change to the store that changes a
  * sign-in, a write's notice, a response or an older app's answer fails here.
  */
@@ -77,7 +77,7 @@ async function outcome(devices: DeviceStore, serverId: string, id: string, signe
 const SIGNS_IN = { relay: "match:drive", account: null, session: "drive", keptOut: null };
 const OUT = { relay: null, account: null, session: null, keptOut: null };
 
-describe("sign-in outcomes on a store built as apps/host/index.ts builds it", () => {
+describe("sign-in outcomes on a store built as server/index.ts builds it", () => {
   test("a PC in an account: every kind of row answers both AUTH calls, its session, its cookie and a new pairing as today", async () => {
     const k = Object.fromEntries(await Promise.all(["relay", "member", "listedMember", "unlistedMember", "heldListed", "heldUnlisted", "untrusted", "revoked", "listed", "expired"]
       .map(async (name) => [name, await key()] as const))) as Record<string, Key>;

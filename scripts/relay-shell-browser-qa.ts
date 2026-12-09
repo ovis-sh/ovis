@@ -14,7 +14,7 @@ import { visitPcList } from "./relay-qa-list.ts";
  * (lib/account/service.ts shellAccountServiceOf): that part routes https://app.ovis.sh to the same built shell and
  * https://account.ovis.sh to the in-memory account service (shared/account-service-fake.ts), which its PCs use too.
  *
- * Headless Chrome has no push service: each PC's server pushes to a fake one (apps/host/services/notify/push.fake.ts,
+ * Headless Chrome has no push service: each PC's server pushes to a fake one (server/push.fake.ts,
  * which decrypts what it gets as a browser would), and the page's PushManager hands over that
  * fake's subscription for its PC's scope.
  */
@@ -1636,7 +1636,7 @@ async function legacyRelayShellQa(tree: RelayServerTree): Promise<void> {
 
     {
       const shot19 = async (page: Page, name: string): Promise<void> => { if (evidence) await page.screenshot({ path: join(evidence, `task-19-${name}.png`) }); };
-      /** `floor`: the oldest client it says it supports in WELCOME (apps/host/relay/client-floor.ts), this checkout's servers only */
+      /** `floor`: the oldest client it says it supports in WELCOME (server/relay/client-floor.ts), this checkout's servers only */
       const skewPc = async (version: string, updates?: UpdateService, floor?: string) => {
         const dir = mkdtempSync(join(tmpdir(), "ovis-relay-skew-qa-"));
         const ready = deferred<void>();

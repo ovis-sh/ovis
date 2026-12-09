@@ -1,6 +1,6 @@
 /**
- * pi's adapter to the approval hub (apps/host/approvals/hub.ts). pi has no approvals of its own: it runs every tool call.
- * Its extension (apps/host/approvals/extension.ts) holds a shell command before it runs (a `tool_call` handler, which may
+ * pi's adapter to the approval hub (server/approvals/hub.ts). pi has no approvals of its own: it runs every tool call.
+ * Its extension (server/approvals/extension.ts) holds a shell command before it runs (a `tool_call` handler, which may
  * block the call) and asks it twice at once: on pi's own screen, as a dialog drawn like OmO's permission dialog
  * (`Permission required: bash`, then `Command: $ <command>`, which dialogs/pi.ts reads), and through the hub, for
  * Ovis's card. Whichever answers first wins and closes the other. The dialog is what keeps a request Ovis can no longer

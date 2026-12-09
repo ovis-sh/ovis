@@ -94,7 +94,7 @@ Never add to ${scripts}/ratchets/layer-violations.json, and never re-export thro
 
 /** Every file directly in a folder of the server that is there, of any kind, but a hidden one. */
 const topFiles = (): string[] => hostFolders.filter((folder) => existsSync(join(repo, folder))).flatMap((folder) => readdirSync(join(repo, folder), { withFileTypes: true })
-  .filter((entry) => entry.isFile() && !entry.name.startsWith(".")).map((entry) => `${folder}/${entry.name}`)).sort();
+  .filter((entry) => entry.isFile() && !entry.name.startsWith(".") && entry.name !== "package.json").map((entry) => `${folder}/${entry.name}`)).sort();
 
 /** Files of the server no layer claims, a file at the top level that is no entry, and rows of the tables that name nothing. */
 export function unplaced(code: readonly string[] = serverCode(), exists: (file: string) => boolean = (file) => existsSync(join(repo, file)), top: readonly string[] = topFiles()): string[] {

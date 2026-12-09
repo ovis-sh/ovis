@@ -232,7 +232,7 @@ describe("check", () => {
     releasePr(dir);
     expect(check(dir, false, "HEAD^1").version).toBe("1.1.0");
     run(dir, "tag", "remote-v2");
-    writeFileSync(join(dir, "server/other.ts"), "c");
+    writeFileSync(join(dir, "apps/host/other.ts"), "c");
     run(dir, "add", "-A");
     run(dir, "commit", "-qm", "feature");
     expect(check(dir, false, "HEAD^1")).toEqual({ version: null, problems: [] });

@@ -59,7 +59,7 @@ const HOLD_RETRY_MAX_MS = 30_000;
 /**
  * How long a page waits before it tries a PC once more that answered this device's account key with a bare auth_failed
  * (D5): the PC reads the account's list at most once a minute for such sign-ins, waiting 5 seconds for that read
- * (apps/host/account/mailbox.ts SIGN_IN_PULL_MS, SIGN_IN_WAIT_MS). The PC itself tells no wait: #5327 took that out.
+ * (server/account/mailbox.ts SIGN_IN_PULL_MS, SIGN_IN_WAIT_MS). The PC itself tells no wait: #5327 took that out.
  */
 const UNSEEN_KEY_RETRY_MS = 65_000;
 /** How many such tries a page makes before it says the PC has not added this device yet: past the PC's own five-minute read (MAILBOX_PULL_MS). */
@@ -983,7 +983,7 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
   };
   /**
    * D5: the waits for a PC to read this device's sign-in from the account, saying so meanwhile. UNSEEN_KEY_TRIES tries,
-   * UNSEEN_KEY_RETRY_MS apart: past the PC's read for refused sign-ins, at most once a minute (apps/host/account/mailbox.ts
+   * UNSEEN_KEY_RETRY_MS apart: past the PC's read for refused sign-ins, at most once a minute (server/account/mailbox.ts
    * SIGN_IN_PULL_MS), and its own read every five minutes (MAILBOX_PULL_MS). An automatic open starts them once per
    * sign-in and PC, across tabs; a Try again always does. After the last one the page says the PC has not
    * added this device yet, with Try again.
@@ -1054,7 +1054,7 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
       }
     }
     const refusal = attempt.paired ? openRefusalOf(error, attempt.accountOpen !== undefined) : null;
-    // a PC answers a key it does not list with a bare auth_failed (apps/host/relay/session.ts). It means removal only if this
+    // a PC answers a key it does not list with a bare auth_failed (server/relay/session.ts). It means removal only if this
     // device previously opened the PC with this account: only one that did says it removed this device
     const bareRefusal = error instanceof MuxProtocolError && error.code === "auth_failed";
     let seen = false;
@@ -1069,7 +1069,7 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     if (last !== attempt) return;
     // this device's account key (every open key is one the service confirmed) that the PC has not read yet gets the same
     // bare auth_failed as a key it will never let in. It stays an account sign-in: the codeless join, which a PC takes only
-    // while its own QR code is shown (apps/host/relay/session.ts accountJoin), would end where nobody showed one
+    // while its own QR code is shown (server/relay/session.ts accountJoin), would end where nobody showed one
     if (bareRefusal && attempt.accountOpen !== undefined && !seen) { await waitForPcRead(attempt, attempt.accountOpen); return; }
     const step = (attempt.accountOpen !== undefined && error instanceof AccountOpenUnsupportedError) ? { kind: "pair" as const }
       : refusal === null ? null : nextOpenStep(refusal, attempt.retriedAccountOpen === true);

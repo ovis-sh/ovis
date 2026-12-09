@@ -8,7 +8,7 @@
  */
 import { AccountSnapshotError, parseAdmissionOrigin, type AdmissionFrom, type AdmissionHow, type AdmissionOrigin } from "../../../shared/account-snapshot.ts";
 
-/** This PC's account state (P12, apps/host/account/pc-binding.ts), which holds `next_admit`. */
+/** This PC's account state (P12, server/account/pc-binding.ts), which holds `next_admit`. */
 export const ADMISSION_FILE = "account-pc.json";
 
 export type OriginFrom = AdmissionFrom;

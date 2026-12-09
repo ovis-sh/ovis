@@ -1,4 +1,4 @@
-/// <reference path="../tui/emulator/wasm.d.ts" />
+/// <reference path="../../tui/emulator/wasm.d.ts" />
 
 /**
  * The compiled binary's entry `tui` (apps/cli/main.ts): Ovis's terminal screen, tui/main.ts. apps/cli/main.ts reaches it

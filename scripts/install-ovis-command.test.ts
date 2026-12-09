@@ -122,8 +122,8 @@ class Pc {
   plugin(name: string, knows: "add" | "link" | "neither" = "add", id = "devswha.ovis", reader: "new" | "old" | "before-account" = "new"): string {
     const root = join(this.scratch, name);
     mkdirSync(join(root, "scripts"), { recursive: true });
-    writeFileSync(join(root, "apps", "cli", "plugin.ts"), pluginScript(knows));
-    if (knows !== "neither") writeFileSync(join(root, "apps", "cli", "plugin-link.ts"), readerScript(reader));
+    writeFileSync(join(root, "scripts", "plugin.ts"), pluginScript(knows));
+    if (knows !== "neither") writeFileSync(join(root, "scripts", "plugin-link.ts"), readerScript(reader));
     writeFileSync(join(this.scratch, "plugin-id"), id);
     writeFileSync(join(this.scratch, "plugin-root"), root);
     return root;
@@ -299,7 +299,7 @@ describe.skipIf(platform() === "win32")("the ovis launcher install.sh writes", (
   it("tells a release by words the real apps/cli/plugin.ts has", () => {
     // install.sh and the launcher grep the installed script for these: a refactor that drops them would
     // make --add print its hint, and the launcher say link, with every stand-in here still passing
-    const real = readFileSync(join(ROOT, "apps", "cli", "plugin.ts"), "utf8");
+    const real = readFileSync(join(ROOT, "scripts", "plugin.ts"), "utf8");
     expect(real).toContain("COMMAND_ALIASES");
     expect(real).toContain('"link"');
     expect(real).toContain('"phone"');
@@ -452,7 +452,7 @@ describe.skipIf(platform() === "win32")("the ovis launcher install.sh writes", (
   it("runs tui on a checkout that knows it, from that checkout", () => {
     const pc = new Pc().written();
     const root = pc.checkout("current");
-    writeFileSync(join(root, "apps", "cli", "plugin.ts"), pluginScript("add", true));
+    writeFileSync(join(root, "scripts", "plugin.ts"), pluginScript("add", true));
     expect(JSON.parse(pc.ovis(["tui"]).out)).toMatchObject({ root: join(root, "scripts"), command: "tui" });
   });
 
@@ -591,7 +591,7 @@ describe.skipIf(platform() === "win32")("the ovis launcher install.sh writes", (
     expect(picked()).toBe(realpathSync(right));
     for (const port of [7317, 27317, 8081, 9999]) {
       const active = activePluginScript(root, port, state);
-      expect(picked({ PORT: String(port) })).toBe(active === join(root, "apps", "cli", "plugin.ts") ? root : dirname(dirname(active)));
+      expect(picked({ PORT: String(port) })).toBe(active === join(root, "scripts", "plugin.ts") ? root : dirname(dirname(active)));
     }
     expect(picked({ PORT: "9999" })).toBe(root);
     writeFileSync(join(state, "plugin-port"), "17317\n");

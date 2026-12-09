@@ -83,7 +83,7 @@ describe("account records", () => {
   test("record and AUTH signatures cannot stand in for each other", async () => {
     const serverId = "0123456789abcdef0123456789abcdef";
     const nonce = crypto.getRandomValues(new Uint8Array(32));
-    // AUTH as apps/host/services/access/devices.ts matchRelay verifies it: `ovis-relay-auth/1 || nonce || server_id`
+    // AUTH as server/devices.ts matchRelay verifies it: `ovis-relay-auth/1 || nonce || server_id`
     const auth = new Uint8Array([...new TextEncoder().encode("ovis-relay-auth/1"), ...nonce, ...new TextEncoder().encode(serverId)]);
     const authSignature = new Uint8Array(await crypto.subtle.sign(SIGN, signer.pair.privateKey, auth));
     for (const kind of ["add", "remove", "link"] as const) {

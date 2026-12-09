@@ -45,7 +45,7 @@ import type { RemoteAccess } from "../../shared/protocol.ts";
 import { canServe, FALLBACK_PORTS, freePort, originOf, savedPort, settledPort } from "./plugin-port.ts";
 import type { OwnJoin, WaitingDevice } from "./plugin-link.ts";
 import { activePluginScript, releaseCheckout } from "./plugin-runtime.ts";
-import { isBareTui, runBareTui, runTui } from "./plugin-tui.ts";
+import { dispatchBareCommand, isBareTui, runTui } from "./plugin-tui.ts";
 import { parseCommand, shortAccount, unknownCommand, type CliContext } from "./plugin-cli.ts";
 import { discardTyped } from "../../scripts/libc.ts";
 import { desktopCommandRecord, ENV_FILES, fileSettings, LEGACY_PLUGIN_ID, ownDir, PLUGIN_ID, pluginConfigDir, readEnvFile, renameLegacySettings } from "./plugin-settings.ts";
@@ -69,10 +69,7 @@ if (early.kind === "help" && (words[0] === "tui" || words[1] === "tui")) {
   process.exit(0);
 }
 if (early.kind === "run" && early.command === "tui") process.exit(await runTui(early.args));
-if (import.meta.main || COMPILED) {
-  const opened = await runBareTui(words);
-  if (opened !== null) process.exit(opened);
-}
+if (import.meta.main) await dispatchBareCommand(words);
 
 let desktopPort: number | null = null;
 let desktopListenerIsCurrent: (() => Promise<boolean>) | undefined;
@@ -1132,7 +1129,7 @@ function startsEntry(path: string, argv: string[], name: "managed" | "launch-pla
   if (same(path, process.execPath) && same(argv[1], entryCommand(name, ROOT)[1])) return true;
   const checkout = env["OVIS_PLUGIN_CHECKOUT"] ?? env["HERDR_PLUGIN_ROOT"];
   if (!checkout) return false;
-  if (same(argv[1], join(checkout, ...ENTRIES[name].split("/"))) && /^bun(\.exe)?$/i.test(basename(path))) return true;
+  if ((same(argv[1], join(checkout, ENTRIES[name])) || same(argv[1], join(checkout, "server", `${name}.ts`))) && /^bun(\.exe)?$/i.test(basename(path))) return true;
   const installed = `${join(checkout, ".ovis", "server").toLowerCase()}${sep}`;
   return argv[1] === name && path.toLowerCase().startsWith(installed) && /^ovis-server(\.exe)?$/i.test(basename(path));
 }

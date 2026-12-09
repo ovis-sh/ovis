@@ -678,7 +678,7 @@ describe("the hosted shell's front page", () => {
     });
 
     /**
-     * The new row has no account (apps/host/services/access/devices.ts, enrollRelay), so the status lists it as unlinked until its
+     * The new row has no account (server/devices.ts, enrollRelay), so the status lists it as unlinked until its
      * `link` (accountRows), and the link ends the row's other sessions, the app's among them (linkAccountKey,
      * onLinked: `auth_changed`).
      */

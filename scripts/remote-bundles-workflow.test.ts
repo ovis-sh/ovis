@@ -33,14 +33,14 @@ function ran(event: string, ref: string): Record<string, Job> {
 }
 
 const withScripts = (run: string): string => [run, ...[...run.matchAll(/\bscripts\/[\w-]+\.sh\b/g)].map((match) => readFileSync(join(root, match[0]), "utf8"))].join("\n");
-const checks = (jobs: Record<string, Job>): string[] => [...new Set(Object.values(jobs).flatMap((job) => (job.steps ?? []).map((step) => withScripts(step.run ?? "")).flatMap((run) => [...run.matchAll(/scripts\/(remote-bundle-smoke|ssh-integration|ssh-password-docker)\.ts|server\/(?:[\w-]+\/)*windows-native\.test\.ts/g)].map((match) => match[0]))))].sort();
+const checks = (jobs: Record<string, Job>): string[] => [...new Set(Object.values(jobs).flatMap((job) => (job.steps ?? []).map((step) => withScripts(step.run ?? "")).flatMap((run) => [...run.matchAll(/scripts\/(remote-bundle-smoke|ssh-integration|ssh-password-docker)\.ts|apps\/host\/(?:[\w-]+\/)*windows-native\.test\.ts/g)].map((match) => match[0]))))].sort();
 const smokedOn = (jobs: Record<string, Job>): string[] => Object.entries(jobs).filter(([, job]) => (job.steps ?? []).some((step) => (step.run ?? "").includes("scripts/remote-bundle-smoke.ts"))).map(([, job]) => String(job["runs-on"])).sort();
 const sshParts = (job: Job): string[] => (job.steps ?? []).flatMap((step) => [...(step.run ?? "").matchAll(/scripts\/ci-ssh-checks\.sh (\w+)/g)].map((match) => match[1]!));
 const at = (steps: Step[], found: (step: Step) => boolean): number => steps.findIndex(found);
 const runs = (text: string) => (step: Step): boolean => (step.run ?? "").includes(text);
 
 describe("remote-bundles.yml", () => {
-  const EVERY_CHECK = ["scripts/remote-bundle-smoke.ts", "scripts/ssh-integration.ts", "scripts/ssh-password-docker.ts", "apps/host/services/machines/windows-native.test.ts"];
+  const EVERY_CHECK = ["apps/host/services/machines/windows-native.test.ts", "scripts/remote-bundle-smoke.ts", "scripts/ssh-integration.ts", "scripts/ssh-password-docker.ts"];
 
   it("reads every job condition it has", () => {
     expect(Object.entries(workflow.jobs).filter(([, job]) => job.if !== undefined && CONDITIONS[job.if] === undefined).map(([id, job]) => `${id}: ${job.if}`)).toEqual([]);

@@ -56,8 +56,8 @@ describe("import closure of tui/main.ts", () => {
     expect(reached).toEqual(expect.arrayContaining(["server/herdr-core/worktree-info.ts", "server/herdr-core/layout-ops.ts"]));
     expect(offenders).toEqual([
       "tui/model/a.ts:2: ../../apps/host/herdr-core/not-written-yet.ts (apps/host/herdr-core/not-written-yet.ts)",
-      "server/herdr-core/snapshot.ts:4: ../herdr/client.ts (apps/host/herdr/client.ts)",
-      "server/herdr-core/snapshot.ts:5: ../foreground-job.ts (apps/host/platform/foreground-job.ts)",
+      "server/herdr-core/snapshot.ts:4: ../herdr/client.ts (server/herdr/client.ts)",
+      "server/herdr-core/snapshot.ts:5: ../foreground-job.ts (server/foreground-job.ts)",
       "server/herdr-core/worktree-info.ts:1: ../../src/lib/status.ts (src/lib/status.ts)",
     ]);
   });

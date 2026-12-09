@@ -1,6 +1,6 @@
 /**
  * A relay device's key for one PC, as the hosted app keeps it (src/lib/relay/device.ts, IndexedDB) and as a PC's
- * server keeps one for a PC it added through the relay (apps/host/services/machines/relay-pc.ts, a private file): signing in and pinning.
+ * server keeps one for a PC it added through the relay (server/relay-pc.ts, a private file): signing in and pinning.
  */
 import type { RelayOffer } from "./relay-offer.ts";
 

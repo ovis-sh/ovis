@@ -33,7 +33,7 @@ describe("this PC, with no token and no configuration", () => {
     expect(started.status).toBe(200);
     expect((await started.json() as { code: string }).code).toMatch(/^\d{6}$/);
     // the gate is still open to strangers here: nothing is paired and no token exists,
-    // which is why the address is refused outside this PC (apps/host/services/access/access.ts)
+    // which is why the address is refused outside this PC (server/access.ts)
     expect(new DeviceStore(root).gated).toBe(false);
   });
 });

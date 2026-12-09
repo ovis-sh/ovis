@@ -639,7 +639,7 @@ describe("the scripts a change to the server alone leaves out", () => {
   /** A repository of `files`, with the demo app's entries unless `files` names them. */
   const repoOf = (files: Record<string, string>): string => {
     const root = mkdtempSync(join(tmpdir(), "demo-only-"));
-    const app = { "scripts/demo-build.ts": "", "vite.config.ts": "import './apps/cli/plugin.ts';", "apps/cli/plugin.ts": "", "src/main.tsx": "import '../shared/protocol.ts';", "src/pwa.ts": "", "site/demo/transport.ts": "import '../../src/lib/api';", "src/lib/api.ts": "", "shared/protocol.ts": "" };
+    const app = { "scripts/demo-build.ts": "", "vite.config.ts": "import './scripts/build-plugin.ts';", "scripts/build-plugin.ts": "", "src/main.tsx": "import '../shared/protocol.ts';", "src/pwa.ts": "", "site/demo/transport.ts": "import '../../src/lib/api';", "src/lib/api.ts": "", "shared/protocol.ts": "" };
     for (const [file, text] of Object.entries({ ...app, ...files })) {
       mkdirSync(join(root, file, ".."), { recursive: true });
       writeFileSync(join(root, file), text);
@@ -685,10 +685,10 @@ describe("the scripts a change to the server alone leaves out", () => {
       expect(demoOnlyScripts(["scripts/pure-demo-regression.ts"], root)).toEqual([]);
     });
     // an entry vite.config.ts's plugin bundles, and a config that reads a server file as it builds
-    withRepo({ "scripts/pure-demo-regression.ts": "", "apps/cli/plugin.ts": "const entry = new URL('../src/boot.ts', import.meta.url);", "src/boot.ts": "import { on } from '../apps/host/flags';", "apps/host/flags.ts": "" }, (root) => {
+    withRepo({ "scripts/pure-demo-regression.ts": "", "scripts/build-plugin.ts": "const entry = new URL('../src/boot.ts', import.meta.url);", "src/boot.ts": "import { on } from '../apps/host/flags';", "apps/host/flags.ts": "" }, (root) => {
       expect(demoOnlyScripts(["scripts/pure-demo-regression.ts"], root)).toEqual([]);
     });
-    withRepo({ "scripts/pure-demo-regression.ts": "", "apps/cli/plugin.ts": "const name = '../src/boot.ts'; const entry = new URL(name, import.meta.url);", "src/boot.ts": "" }, (root) => {
+    withRepo({ "scripts/pure-demo-regression.ts": "", "scripts/build-plugin.ts": "const name = '../src/boot.ts'; const entry = new URL(name, import.meta.url);", "src/boot.ts": "" }, (root) => {
       expect(demoOnlyScripts(["scripts/pure-demo-regression.ts"], root)).toEqual([]);
     });
     withRepo({ "scripts/pure-demo-regression.ts": "", "vite.config.ts": "const revision = readFileSync('apps/host/services/updates/app-revision.ts', 'utf8');" }, (root) => {

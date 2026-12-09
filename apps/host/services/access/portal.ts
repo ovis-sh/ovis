@@ -20,7 +20,7 @@
  * rest of the state and a relaunch goes ahead only while it is unchanged. Two secrets reach the
  * Portal's environment and nothing else: the OIDC client secret, OVIS_PORTAL_OIDC_CLIENT_SECRET,
  * read at each start, and a proof made at each launch of a Portal with a sign-in, which Portal sends
- * with the identity it vouches for (`vouches`, apps/host/services/access/access.ts). Neither is in an argument (`ps`
+ * with the identity it vouches for (`vouches`, server/access.ts). Neither is in an argument (`ps`
  * shows those), a saved file, a log or an answer.
  *
  * Portal keeps retrying a relay it cannot use and never exits for it (v2.6.1), so the relay's
@@ -211,7 +211,7 @@ export function proofMatches(proof: string | null, given: string | null): boolea
  * Who may open the address, as `portal expose` takes it. With no sign-in, a visitor's own
  * X-Portal-* headers are dropped before they reach this server, so none can ever pass for Portal's.
  * With one, Portal drops them itself and sets both from the sign-in it verified
- * (`--auth-identity-headers`), which is all apps/host/services/access/access.ts trusts; Portal refuses to strip them
+ * (`--auth-identity-headers`), which is all server/access.ts trusts; Portal refuses to strip them
  * as well. Values join their flag with `=`, so none can read as another flag. The OIDC client secret
  * and the proof are not here: arguments show in `ps`.
  */
@@ -522,7 +522,7 @@ export class PortalService {
 
   /**
    * Whether a request's X-Portal-Proof is the proof of the Portal running now with a sign-in. Only
-   * such a request carries an identity this server believes (apps/host/services/access/access.ts): Portal sends the
+   * such a request carries an identity this server believes (server/access.ts): Portal sends the
    * proof with the identity it vouches for and drops a visitor's copy, and nothing else has it.
    */
   vouches(given: string | null): boolean {

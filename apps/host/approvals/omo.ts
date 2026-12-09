@@ -1,7 +1,7 @@
 /**
- * OmO's adapter to the approval hub (apps/host/approvals/hub.ts). OmO asks its own permissions (its permission system,
+ * OmO's adapter to the approval hub (server/approvals/hub.ts). OmO asks its own permissions (its permission system,
  * under the user's preset and rules) in a dialog of its own; Ovis makes no policy of its own here. Its extension
- * (apps/host/approvals/extension.ts) answers that very dialog for a shell command: the permission system announces each
+ * (server/approvals/extension.ts) answers that very dialog for a shell command: the permission system announces each
  * request (`permission_asked`, with the command and the tool call it is for), then opens its dialog with
  * `ctx.ui.select`, which the extension runs alongside the hub, for Ovis's card. Whichever answers first wins and closes
  * the other; the dialog stays as OmO draws it, every option of it. Any other request (a file, a folder, a fetch) and

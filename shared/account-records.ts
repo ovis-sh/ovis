@@ -84,7 +84,7 @@ const checks: Record<string, (value: unknown) => boolean> = {
   key: isAccountKeyEncoding,
   signer: isAccountKeyEncoding,
   old_key: isAccountKeyEncoding,
-  // the form normalizeLabel (apps/host/services/access/devices.ts) leaves, so a PC stores exactly what was signed
+  // the form normalizeLabel (server/devices.ts) leaves, so a PC stores exactly what was signed
   // a lone surrogate encodes as U+FFFD, so two labels would share one signature
   label: (v) => typeof v === "string" && v.length >= 1 && v.length <= ACCOUNT_LABEL_MAX
     && !/[\p{Cc}\p{Cs}]/u.test(v) && v === v.replace(/\s+/g, " ").trim(),

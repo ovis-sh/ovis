@@ -8,7 +8,8 @@ import { pathToFileURL } from "node:url";
 // Each entry's file only: what runs it is in apps/cli/main.ts, so a module that starts an entry (the supervisor, which an
 // update copies and runs by what it imports) does not import every entry's code with this table
 export const ENTRIES = {
-  serve: "apps/host/index.ts",
+  // A source supervisor or launcher may start a different release. Both layouts expose this path.
+  serve: "server/index.ts",
   managed: "apps/host/managed.ts",
   supervisor: "apps/host/supervisor.ts",
   "launch-plan": "apps/host/launch-plan.ts",
@@ -36,7 +37,7 @@ export const ROOT = serverRoot();
  * one bundled file, and a thread's entry is bundled beside it (scripts/server-artifact.ts); from source it is the file.
  */
 export function threadEntry(file: string, compiled = COMPILED): URL {
-  return compiled ? new URL(file, import.meta.url) : pathToFileURL(join(ROOT, "server", file));
+  return compiled ? new URL(file, import.meta.url) : pathToFileURL(join(import.meta.dir, "..", file));
 }
 
 export function assetsRoot(env: Record<string, string | undefined> = process.env, root = ROOT): string {

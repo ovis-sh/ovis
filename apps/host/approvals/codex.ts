@@ -283,7 +283,7 @@ export function launcherScript(dir: string, server: readonly string[], tui: read
   const words = (args: readonly string[]) => args.length ? ` ${shellCommandLine("posix", args[0]!, args.slice(1))}` : "";
   return [
     "#!/bin/sh",
-    "# Written by Ovis for one Codex launch (apps/host/approvals/codex.ts); removed with its folder when Codex ends.",
+    "# Written by Ovis for one Codex launch (server/approvals/codex.ts); removed with its folder when Codex ends.",
     `dir=${shellCommandLine("posix", dir, [])}`,
     `socket="$dir/${SOCKET_NAME}"`,
     "server=",

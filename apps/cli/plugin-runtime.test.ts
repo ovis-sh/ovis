@@ -26,9 +26,9 @@ function save(source_revision = revision, directory = release) {
 it("follows only this checkout and port's active release", () => {
   save();
   expect(activePluginScript(root, 7317, state)).toBe(join(release, "scripts", "plugin.ts"));
-  expect(activePluginScript(root, 7318, state)).toBe(join(root, "apps", "cli", "plugin.ts"));
+  expect(activePluginScript(root, 7318, state)).toBe(join(root, "scripts", "plugin.ts"));
   save("old-revision");
-  expect(activePluginScript(root, 7317, state)).toBe(join(root, "apps", "cli", "plugin.ts"));
+  expect(activePluginScript(root, 7317, state)).toBe(join(root, "scripts", "plugin.ts"));
 });
 
 it("finds the checkout a release was cloned from only while that checkout runs it", () => {
@@ -50,11 +50,11 @@ it("finds the checkout a release was cloned from only while that checkout runs i
 });
 
 it("falls back for a missing, malformed or escaped release", () => {
-  expect(activePluginScript(root, 7317, state)).toBe(join(root, "apps", "cli", "plugin.ts"));
+  expect(activePluginScript(root, 7317, state)).toBe(join(root, "scripts", "plugin.ts"));
   writeFileSync(join(updates, "current.json"), "broken");
-  expect(activePluginScript(root, 7317, state)).toBe(join(root, "apps", "cli", "plugin.ts"));
+  expect(activePluginScript(root, 7317, state)).toBe(join(root, "scripts", "plugin.ts"));
   save(revision, root);
-  expect(activePluginScript(root, 7317, state)).toBe(join(root, "apps", "cli", "plugin.ts"));
+  expect(activePluginScript(root, 7317, state)).toBe(join(root, "scripts", "plugin.ts"));
   save(); rmSync(join(release, "scripts", "plugin.ts"));
-  expect(activePluginScript(root, 7317, state)).toBe(join(root, "apps", "cli", "plugin.ts"));
+  expect(activePluginScript(root, 7317, state)).toBe(join(root, "scripts", "plugin.ts"));
 });

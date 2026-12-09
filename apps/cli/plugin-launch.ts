@@ -29,7 +29,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { constants } from "node:os";
 import { join, resolve } from "node:path";
-import { hostPlatform, installServer, NoBinaryRelease, releasesBase } from "../../scripts/server-install.ts";
+import { installServer, NoBinaryRelease } from "../../scripts/server-install.ts";
 import { sourceTrees } from "../../scripts/server-manifest.ts";
 
 const root = resolve(import.meta.dir, "../..");
@@ -122,7 +122,6 @@ export async function main(args: string[], { home = join(root, ".ovis", "server"
     return command === undefined ? 2 : 0;
   }
   const { version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { version: string };
-  const platform = hostPlatform();
   // The build step's choice of source, whatever made it (OVIS_FROM_SOURCE=1, which install.sh sets for a branch, or a
   // release without ovis-server.json), is remembered for this checkout's version, and every later command, which herdr
   // runs without that variable, keeps it. The next build step (a later install, or herdr plugin update) decides anew:

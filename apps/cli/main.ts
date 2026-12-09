@@ -7,7 +7,7 @@ const RUN: Record<EntryName, () => Promise<unknown>> = {
   "launch-plan": () => import("../host/launch-plan.ts").then((entry) => entry.runLaunchPlan()),
   remote: () => import("../host/remote-entry.ts"),
   machine: () => import("../host/machine-entry.ts"),
-  plugin: () => import("./plugin.ts").then((entry) => entry.runPlugin()),
+  plugin: () => import("./plugin-entry.ts").then((entry) => entry.runPluginEntry()),
   askpass: () => import("../host/ssh-askpass.ts"),
   "windows-launch": () => import("../host/windows-launch.ts"),
   "approval-hook": () => import("../host/approvals/relay.ts").then((entry) => entry.runApprovalRelay()),

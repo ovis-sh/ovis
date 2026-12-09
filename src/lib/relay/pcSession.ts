@@ -5,10 +5,10 @@ import type { KeptPcLink } from "./pcLinksCache.ts";
 
 type SessionMachine = Pick<Machine, "state"> & Partial<Pick<Machine, "kind" | "enabled" | "error" | "action_required" | "updating" | "herdr_profile_id" | "failing_ms" | "pairing_refused">>;
 
-// the server's words for a relay PC's failed connection (shared/relay-channel.ts, apps/host/services/machines/relay-pc.ts)
+// the server's words for a relay PC's failed connection (shared/relay-channel.ts, server/relay-pc.ts)
 const RELAY_UNREACHABLE = /^(The relay (could not be reached|connection failed|closed the connection|did not answer)|Relay carrier lost during admission)/;
 const RELAY_PC_SILENT = /^The PC did not answer through the relay/;
-// the PC answered and its herdr did not (apps/host/services/machines/machines.ts refresh): a session read the server keeps trying
+// the PC answered and its herdr did not (server/machines.ts refresh): a session read the server keeps trying
 const RELAY_HERDR_AWAY = /^Remote herdr unavailable/;
 
 /**

@@ -141,7 +141,7 @@ describe.skipIf(!posix)("launchArgs", () => {
   // the adversarial review of #4480: Claude runs the hook in the project, where Bun read bunfig.toml and .env
   it("runs the relay with Ovis's own Bun config and no env file, not the project's", () => {
     expect(relayCommand("/opt/ovis", true)).toEqual([process.execPath, "approval-hook"]);
-    expect(relayCommand("/opt/ovis", false)).toEqual([process.execPath, "--config=/opt/ovis/bunfig.toml", "--no-env-file", join("/opt/ovis", "server", "approvals", "relay.ts")]);
+    expect(relayCommand("/opt/ovis", false)).toEqual([process.execPath, "--config=/opt/ovis/bunfig.toml", "--no-env-file", join("/opt/ovis", "apps", "host", "approvals", "relay.ts")]);
     expect(relayCommand()).toEqual([process.execPath, `--config=${join(ROOT, "bunfig.toml")}`, "--no-env-file", join(ROOT, "apps", "host", "approvals", "relay.ts")]);
   });
 });

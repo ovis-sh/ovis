@@ -106,7 +106,7 @@ test("a Disconnect on the desktop ends the device's session on a PC its own serv
     { account: ACCOUNT, sign_in_id: "desktop", no, key: { private_key: signer.keys.privateKey, public_spki: signer.spki } });
   // the desktop window's own server: it holds the other PC as a connected PC and passes its routes on (machine-api.ts)
   // that PC as the own window's roster lists it: opened with the window's sign-in key, so watched by everyone else
-  // (apps/host/services/machines/machines.ts), and a PC this window only watches, which is asked nothing
+  // (server/machines.ts), and a PC this window only watches, which is asked nothing
   const driven = windowPcId(other.serverId);
   const roster = [{ id: driven, kind: "relay", name: "Other PC", state: "connected", view_only: true, own_window_drives: true },
     { id: "watched", kind: "relay", name: "Watched PC", state: "connected", view_only: true }];

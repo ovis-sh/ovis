@@ -111,7 +111,7 @@ export interface RelaySessionOptions {
   readonly onChosen?: () => void;
   readonly relayHints?: () => readonly string[];
   /**
-   * This PC's direct carriers (apps/host/relay/direct.ts), told in AUTH_OK to a phone that offered DIRECT_CARRIER;
+   * This PC's direct carriers (server/relay/direct.ts), told in AUTH_OK to a phone that offered DIRECT_CARRIER;
    * with `tailnet` (it also offered DIRECT_TAILNET) its Tailscale one too.
    */
   readonly directCarriers?: (tailnet: boolean) => readonly string[];
@@ -125,7 +125,7 @@ export interface RelaySessionOptions {
   /**
    * Asked once a pairing on this carrier would make a device new to this PC (a code that holds, or a comparison both
    * people confirmed), before the device is made: true when its relay refuses new client sessions to this PC now
-   * (apps/host/relay/link.ts). The session then makes no device and says nothing more: the relay closes the client.
+   * (server/relay/link.ts). The session then makes no device and says nothing more: the relay closes the client.
    */
   readonly refuseNewDevice?: () => boolean;
 }
@@ -161,7 +161,7 @@ export class RelaySession {
   private key = "";
   /** Whether the device signed in with AUTH, the only admission that proves it holds its key. */
   private keyProven = false;
-  /** the device offered KEY_PROOF_FEATURE: it can prove the key it pairs with (apps/host/account/key-proof.ts) */
+  /** the device offered KEY_PROOF_FEATURE: it can prove the key it pairs with (server/account/key-proof.ts) */
   private keyProof = false;
   private pcCodeAdd = false;
   /** this session's pairing that waits for the proof, then for this PC's screen */
@@ -381,7 +381,7 @@ export class RelaySession {
   /** The pairing would have made a device while new client sessions are refused: nothing is answered from here on. */
   private get refused(): boolean { return this.state === "refused"; }
 
-  /** The device store's last question before a pairing makes a device (apps/host/services/access/devices.ts pairRelay): false makes none. */
+  /** The device store's last question before a pairing makes a device (server/devices.ts pairRelay): false makes none. */
   private readonly admitNewDevice = (): boolean => {
     if (!this.options.refuseNewDevice?.()) return true;
     this.state = "refused";
@@ -643,7 +643,7 @@ export class RelaySession {
     this.enter(device);
   }
 
-  /** Once per comparison: one that made no device counts against relay pairing (apps/host/services/access/devices.ts), unless admitNewDevice refused it. */
+  /** Once per comparison: one that made no device counts against relay pairing (server/devices.ts), unless admitNewDevice refused it. */
   private endPairing(counted: boolean): void {
     this.options.services.relay.approvals.releaseVouched(this.sessionId);
     delete this.proofChallenge;
@@ -707,7 +707,7 @@ export class RelaySession {
   /**
    * A sign-in a PC in an account would refuse: a member may have added the device on another PC a
    * moment ago, so the PC reads its mailbox first (bounded per ID, waiting for at most 5 seconds,
-   * apps/host/account/mailbox.ts); the caller then checks the sign-in as ever. Whatever fails, an id with
+   * server/account/mailbox.ts); the caller then checks the sign-in as ever. Whatever fails, an id with
    * no row here or a signature that does not hold, takes this same way, so how long the refusal takes
    * does not tell which ids have a row. A sign-in that holds calls nothing. False when the session
    * ended meanwhile.

@@ -298,13 +298,15 @@ console.log(JSON.stringify({ install, stamp, status, calls, trees: sourceTrees()
   function checkout({ packages = true, client = true, stamp, git = false, key }: { packages?: boolean; client?: boolean; stamp?: string; git?: boolean; key?: string } = {}): string {
     const dir = join(scratch, "checkout");
     mkdirSync(join(dir, "scripts"), { recursive: true });
-    for (const file of ["plugin-launch.ts", "server-install.ts", "install-keeper.ts", "server-release-files.ts", "server-manifest.ts", "release-assets.ts", "pty-sidecar.ts"]) copyFileSync(join(import.meta.dir, file), join(dir, "scripts", file));
+    mkdirSync(join(dir, "apps/cli"), { recursive: true });
+    copyFileSync(join(import.meta.dir, "plugin-launch.ts"), join(dir, "apps/cli/plugin-launch.ts"));
+    for (const file of ["server-install.ts", "install-keeper.ts", "server-release-files.ts", "server-manifest.ts", "release-assets.ts", "pty-sidecar.ts"]) copyFileSync(join(import.meta.dir, "../../scripts", file), join(dir, "scripts", file));
     if (key !== undefined) {
       const manifest = join(dir, "scripts", "server-manifest.ts");
       writeFileSync(manifest, readFileSync(manifest, "utf8").replace(/export const RELEASE_PUBLIC_KEY = "[^"]*";/, `export const RELEASE_PUBLIC_KEY = ${JSON.stringify(key)};`));
     }
     copyFileSync(join(import.meta.dir, "../../package.json"), join(dir, "package.json"));
-    writeFileSync(join(dir, "scripts", "plugin.ts"), `import { existsSync, readFileSync, rmSync } from "node:fs";
+    writeFileSync(join(dir, "apps/cli", "plugin.ts"), `import { existsSync, readFileSync, rmSync } from "node:fs";
 await Bun.write(${JSON.stringify(join(dir, "ran"))}, process.argv.slice(2).join(" "));
 const record = ${JSON.stringify(join(dir, "server.pid"))};
 const pid = existsSync(record) ? Number(readFileSync(record, "utf8")) : null;
@@ -321,6 +323,10 @@ if (process.argv[2] === "status") console.log(pid === null ? "down" : \`running 
       writeFileSync(join(dir, ".ovis", "server", "source-build"), `${stamp}\n`);
     }
     if (git) {
+      for (const folder of ["server", "apps/host", "shared"]) {
+        mkdirSync(join(dir, folder), { recursive: true });
+        writeFileSync(join(dir, folder, "index.ts"), "export {};\n");
+      }
       for (const args of [["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "x"]]) {
         expect(Bun.spawnSync(["git", "-C", dir, ...args]).exitCode).toBe(0);
       }
@@ -332,7 +338,7 @@ if (process.argv[2] === "status") console.log(pid === null ? "down" : \`running 
     mkdirSync(bin, { recursive: true });
     rmSync(join(dir, "ran"), { force: true });
     const script = `
-const { main } = await import(${JSON.stringify(pathToFileURL(join(dir, "scripts", "plugin-launch.ts")).href)});
+const { main } = await import(${JSON.stringify(pathToFileURL(join(dir, "apps/cli", "plugin-launch.ts")).href)});
 const asked = [];
 const fetchFile = async (url) => { asked.push(String(url)); throw new TypeError("fetch failed"); };
 const code = await main([${JSON.stringify(command)}], { fetchFile${sources ? `, sources: ${JSON.stringify(sources)}` : ""} });

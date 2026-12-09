@@ -1,6 +1,6 @@
 /**
  * `ovis-server approval-hook --socket <address> --launch-file <path>`: the command an agent Ovis starts runs for each approval
- * its hook asks (apps/host/approvals/hub.ts). It sends the event on stdin to the hub at `address` (a unix socket, a named
+ * its hook asks (server/approvals/hub.ts). It sends the event on stdin to the hub at `address` (a unix socket, a named
  * pipe on Windows) and prints the hub's answer. No hub, a refusal, an answer not sealed with this launch's key, or any
  * other failure prints nothing and exits 0, which the agent reads as no decision: its own dialog stands. It has no time
  * limit of its own; the agent's hook timeout ends it.
@@ -82,7 +82,7 @@ export function relayOptions(argv: readonly string[]): { socket: string; launchF
 /**
  * Whether Bun was told to load a module before this one (its flags, or BUN_OPTIONS): code from wherever the agent runs
  * the hook. Such a run answers nothing. A bunfig.toml's preload does not show here; the hook's command keeps Bun from
- * reading the working folder's (relayCommand in apps/host/approvals/hub.ts).
+ * reading the working folder's (relayCommand in server/approvals/hub.ts).
  */
 export const preloaded = (execArgv: readonly string[]): boolean => execArgv.some((arg) => /^(?:-r|--preload|--require|--import)(?:=|$)/.test(arg));
 

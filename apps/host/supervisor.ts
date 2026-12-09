@@ -7,7 +7,7 @@ import { readUpdateIpcRequest } from "../../shared/update.ts";
 import { restoreRuntime } from "./herdr-core/runtime-file.ts";
 import { defaultStateDir, HANDOVER_EXIT, updateStateDir } from "./platform/update-state.ts";
 import { herdrMayListen, herdrSocketPath } from "./herdr/client.ts";
-import { COMPILED, ENTRIES, entryCommand, ROOT } from "./platform/entries.ts";
+import { COMPILED, entryCommand, ROOT } from "./platform/entries.ts";
 import { installedBinaryAt, pluginBinaryOf } from "./services/updates/updater.ts";
 import { acquireOwnerDirectory } from "./platform/owner-guard.ts";
 import { profileFolderRefusal } from "./platform/profile-marker.ts";
@@ -84,7 +84,8 @@ export async function runSupervisor(root = ROOT) {
     if (stopping) throw new Error("Server is stopping");
     const bootId = crypto.randomUUID();
     const settings = { OVIS_MANAGED: "1", OVIS_RUNTIME_SWITCH: "1", OVIS_BOOT_ID: bootId, OVIS_STATE_DIR: appStateDir, OVIS_REVISION: release?.revision ?? "" };
-    const candidate = Bun.spawn(COMPILED ? entryCommand("serve") : [process.execPath, ENTRIES.serve], {
+    // The selected release can be older than this supervisor. Both layouts expose this installed entry.
+    const candidate = Bun.spawn(entryCommand("serve", "."), {
       cwd: release?.directory ?? root, windowsHide: true, stdin: "ignore", stdout: "inherit", stderr: "inherit",
       env: { ...process.env, ...settings, HERDR_SOCKET: socketPath },
       ipc(message) {

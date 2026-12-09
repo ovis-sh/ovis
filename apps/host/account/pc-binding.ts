@@ -3,7 +3,7 @@
  * The PC's account is this file's binding, not "some row names an account": the first link binds it in the turn that
  * writes its row (T13, T59), the last member leaving changes nothing (T30), and only Revoke all, a relay identity
  * reset or a person at the PC clears it. A clear is kept in `clears`, which is never cut, and the file is never deleted.
- * `next_admit` numbers the admissions on this PC (P22, apps/host/account/admission-order.ts).
+ * `next_admit` numbers the admissions on this PC (P22, server/account/admission-order.ts).
  *
  * Fails closed (S19): a file that cannot be read, that is missing beside a device journal, or rows of two accounts at
  * the one-time migration (T50). Read only while OVIS_ACCOUNT_OPENS_ALL is on.

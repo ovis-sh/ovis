@@ -180,7 +180,7 @@ jobs:
           # A pull request that changes the Windows installer, or what it runs and checks it with, runs it for real in
           # Native Windows install at its head (installer: that commit); the Windows install workflow runs the published
           # one on a schedule. Not a fork's: its head is not among this repository's refs, which herdr's plugin install clones
-          if [ "$HEAD_REPO" = "$REPOSITORY" ] && [ -n "$HEAD_SHA" ] && grep -qE '^(install\.ps1|herdr-plugin\.toml|scripts/(plugin\.ps1|plugin-launch\.ts|windows-install-e2e\.ps1))$' <<< "$CHANGED"; then
+          if [ "$HEAD_REPO" = "$REPOSITORY" ] && [ -n "$HEAD_SHA" ] && grep -qE '^(install\.ps1|herdr-plugin\.toml|scripts/(plugin\.ps1|windows-install-e2e\.ps1)|(scripts|apps/cli)/plugin(-launch|-link)?\.ts|apps/cli/plugin-entry\.ts|(server|apps/host)/(managed|supervisor|index)\.ts)$' <<< "$CHANGED"; then
             echo "installer=$HEAD_SHA" >> "$GITHUB_OUTPUT"
           fi
           # Only a pull request may skip herdr-core live contract, Rust PTY host and Native macOS session identity, and

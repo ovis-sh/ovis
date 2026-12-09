@@ -44,7 +44,7 @@ export class RelayPcOutdated extends Error {
   }
 }
 
-/** The port a PC's direct listener asks for first (apps/host/relay/direct.ts DIRECT_PORT, not imported: that module listens). */
+/** The port a PC's direct listener asks for first (server/relay/direct.ts DIRECT_PORT, not imported: that module listens). */
 const DIRECT_LISTENER_PORT = 7319;
 
 /**

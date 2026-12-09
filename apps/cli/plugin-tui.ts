@@ -512,8 +512,9 @@ export async function runTui(args: readonly string[], kernel: () => string | nul
   return launchTui(args, Object.assign(systemParts(caller, caller["HOME"] || account()), { handOver: execWaiter }));
 }
 
-export function runBareTui(args: readonly string[]): Promise<number | null> {
-  if (!isBareTui(args) || process.platform === "win32" || !isatty(0) || !isatty(1)) return Promise.resolve(null);
+export async function dispatchBareCommand(args: readonly string[]): Promise<void> {
+  if (!isBareTui(args) || process.platform === "win32" || !isatty(0) || !isatty(1)) return;
   const caller = callerEnv({ kernel: kernelEnv, env: process.env, cwd: process.cwd() });
-  return launchBareTui(args, Object.assign(systemParts(caller, caller["HOME"] || accountHome()), { handOver: execWaiter }));
+  const opened = await launchBareTui(args, Object.assign(systemParts(caller, caller["HOME"] || accountHome()), { handOver: execWaiter }));
+  if (opened !== null) process.exit(opened);
 }

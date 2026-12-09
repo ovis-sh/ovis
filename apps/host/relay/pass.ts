@@ -95,7 +95,7 @@ export class RelayPassKeeper {
   /**
    * The pass a relay that took it may still hold this PC to: `current`, and after that the same pass until the relay
    * stops honoring it, RELAY_PASS_SKEW_S past its expiry (`current` stops that long before it, so twice that after).
-   * Never sent: read only for what it says of new client sessions (apps/host/relay/link.ts), so a renewal that fails
+   * Never sent: read only for what it says of new client sessions (server/relay/link.ts), so a renewal that fails
    * leaves no last minutes in which the PC forgets a limit the relay still holds. Timed from receipt, as `current` is.
    */
   honored(): string | null { return this.kept(2 * RELAY_PASS_SKEW_S * 1000); }
@@ -230,7 +230,7 @@ export class RelayPassKeeper {
 
   /**
    * A pass the account service issued this PC outside this keeper: a PC move asks for one under its new account before
-   * it switches (apps/host/account/account-move.ts), and that one is kept rather than a second asked for. False when it
+   * it switches (server/account/account-move.ts), and that one is kept rather than a second asked for. False when it
    * is not one this keeper would take.
    */
   adopt(body: unknown): boolean {

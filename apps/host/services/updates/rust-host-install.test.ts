@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { closeSync, constants, createReadStream, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, watch, writeFileSync } from "node:fs";
+import { closeSync, constants, copyFileSync, createReadStream, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { updateStateDir } from "../../platform/update-state.ts";
@@ -19,7 +19,10 @@ describe("supervisor Rust PTY host install and state dir migration", () => {
     const directory = mkdtempSync(join(tmpdir(), "ovis-rust-host-install-"));
     roots.push(directory);
     const root = join(directory, "checkout"), config = join(directory, "config");
-    mkdirSync(root);
+    mkdirSync(join(root, "server"), { recursive: true });
+    mkdirSync(join(root, "apps/host"), { recursive: true });
+    copyFileSync(join(import.meta.dir, "../../../../server/index.ts"), join(root, "server/index.ts"));
+    writeFileSync(join(root, "apps/host/index.ts"), 'export function serve() { process.stdout.write(process.env.OVIS_BOOT_ID); }');
     git(root, "init", "-q", "-b", "main");
     writeFileSync(join(root, "package.json"), JSON.stringify({ name: "supervisor-fixture", version: "0.5.0" }));
     git(root, "add", ".");
@@ -44,12 +47,14 @@ describe("supervisor Rust PTY host install and state dir migration", () => {
       const launches = [];
       let bootId = "";
       Bun.spawn = ((argv, options) => {
-        if (argv[1] !== "apps/host/index.ts") return realSpawn(argv, options);
+        if (argv[1] !== "server/index.ts") return realSpawn(argv, options);
         const fallback = options.cwd === process.env.OVIS_SOURCE_ROOT;
         launches.push({ cwd: options.cwd, stateDir: options.env.OVIS_STATE_DIR, managed: options.env.OVIS_MANAGED, revision: options.env.OVIS_REVISION });
         writeFileSync(${JSON.stringify(record)}, JSON.stringify(launches));
         if (${failing} && !fallback) return { exitCode: 1, kill() {}, exited: Promise.resolve(1), send() {} };
-        bootId = options.env.OVIS_BOOT_ID;
+        const entry = Bun.spawnSync(argv, { cwd: options.cwd, env: options.env });
+        if (entry.exitCode !== 0) throw new Error(entry.stderr.toString());
+        bootId = entry.stdout.toString();
         return { exitCode: null, kill() {}, exited: Promise.resolve(0), send() {} };
       }) as typeof Bun.spawn;
       globalThis.fetch = (async () => ({ ok: true, json: async () => ({ web_ui: { boot_id: bootId } }) })) as unknown as typeof fetch;

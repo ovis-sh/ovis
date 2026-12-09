@@ -177,7 +177,7 @@ export function takeDesktopOwnerFd(argv: string[]): number | null {
 }
 
 /**
- * For a process that is not the server (apps/host/supervisor.ts): the argument is removed and the socket it names closed,
+ * For a process that is not the server (server/supervisor.ts): the argument is removed and the socket it names closed,
  * so it is neither passed on nor held by a child; a number that names no socket closes nothing. Only a directly
  * started `serve` takes the channel.
  */
@@ -191,7 +191,7 @@ export function dropDesktopOwnerFd(argv: string[]): void {
 
 /**
  * The first argument `serve` does not take, or undefined: it takes only the desktop app's `--desktop-owner-fd <n>` (or
- * `=<n>`), and is otherwise set up by its environment. apps/cli/main.ts refuses the rest, so a word meant for a command
+ * `=<n>`), and is otherwise set up by its environment. server/main.ts refuses the rest, so a word meant for a command
  * (`serve --port 8080`) is not ignored by a server that starts anyway.
  */
 export function unknownServeArgument(args: readonly string[]): string | undefined {

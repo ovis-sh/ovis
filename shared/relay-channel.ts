@@ -243,7 +243,7 @@ export interface RelayServerInfo {
   readonly version: string;
   readonly relayProtocol: number;
   readonly features?: readonly string[];
-  /** WELCOME's `min_supported_client`: the oldest client this PC supports (apps/host/relay/client-floor.ts) */
+  /** WELCOME's `min_supported_client`: the oldest client this PC supports (server/relay/client-floor.ts) */
   readonly minSupportedClient?: string;
 }
 

@@ -129,7 +129,7 @@ export class MachineRelay {
       }
       if (!pasteDir && message.type === "features") return JSON.stringify(message);
     }
-    // a watch-only browser is not told the PC's upload folder (apps/host/core/socket.ts), whatever its bridge says
+    // a watch-only browser is not told the PC's upload folder (server/core/socket.ts), whatever its bridge says
     if (message.type === "features" && pasteDir) { const { paste_dir: _folder, ...features } = message; return JSON.stringify(features); }
     if (message.type !== "snapshot") return raw;
     const snapshot = this.browserSnapshot(message.snapshot);

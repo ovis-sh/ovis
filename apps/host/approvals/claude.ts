@@ -1,5 +1,5 @@
 /**
- * Claude Code's adapter to the approval hub (apps/host/approvals/hub.ts): its approvals of a shell command, a file it
+ * Claude Code's adapter to the approval hub (server/approvals/hub.ts): its approvals of a shell command, a file it
  * writes or edits, a page it fetches and an MCP tool through its own PermissionRequest hook, its turns through its
  * UserPromptSubmit and Stop hooks, and the commands it ran through its PostCompact, SessionStart and UserPromptExpansion
  * hooks. The hooks go in a `--settings` file (0600, in the hub's folder), never the user's
@@ -56,7 +56,7 @@ function settingSources(flags: readonly string[]): SettingSource[] {
 
 /**
  * The status line of a Claude Ovis starts in `cwd`, which hands Ovis the payload Claude gives its status line (its
- * context window, among the rest) and draws the user's own line (`approval-hook --statusline`, apps/host/approvals/
+ * context window, among the rest) and draws the user's own line (`approval-hook --statusline`, server/approvals/
  * statusline.ts): the one Claude would draw, from the `--settings` the launch had or else the settings files it reads,
  * with its own members (padding, refreshInterval). Only where the user set one: Claude 2.1.330 drops the `? for
  * shortcuts` hint from its footer under any status line, even one that prints nothing, and a pane must look as it would

@@ -32,6 +32,6 @@ export function releaseCheckout(root: string, port: number, stateDir: string): s
     const checkout = /\tclone: from (.+)$/.exec(first)?.[1];
     if (checkout === undefined || !isAbsolute(checkout)) return null;
     const active = activePluginScript(checkout, port, stateDir);
-    return active !== join(resolve(checkout), "scripts", "plugin.ts") && realpathSync(active) === realpathSync(join(root, "apps", "cli", "plugin.ts")) ? resolve(checkout) : null;
+    return active !== join(resolve(checkout), "scripts", "plugin.ts") && realpathSync(active) === realpathSync(join(root, "scripts", "plugin.ts")) ? resolve(checkout) : null;
   } catch { return null; }
 }

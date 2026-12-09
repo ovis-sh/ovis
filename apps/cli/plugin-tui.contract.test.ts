@@ -218,12 +218,12 @@ else process.exit(await (await import(${JSON.stringify(join(ROOT, "apps", "cli",
     console.log(`from source: the folder's preload ran in ${marker.split("\n").filter(Boolean).length} process(es): the launcher's own Bun, not the screen`);
   }, CASE_MS);
 
-  it.each(["source", "compiled"])("bare ovis from %s joins an already running core without asking to start it", async (entry) => {
+  it.each(["source", "installed shim", "compiled"])("bare ovis from %s joins an already running core without asking to start it", async (entry) => {
     const at = scene();
     const core = new IsolatedCore(HC, at.folder);
     cores.push(core);
     await core.start();
-    const run = launch(at, entry === "source" ? `bun '${PLUGIN}'` : `'${join(built, "ovis-server")}' plugin`);
+    const run = launch(at, entry === "compiled" ? `'${join(built, "ovis-server")}' plugin` : `bun '${entry === "source" ? PLUGIN : join(ROOT, "scripts/plugin.ts")}'`);
     try {
       await run.until(FIRST_FRAME_END, "the first frame");
       await run.until(basename(at.project), "the folder the command was typed in");

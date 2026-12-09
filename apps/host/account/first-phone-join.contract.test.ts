@@ -169,7 +169,7 @@ test("#16: a members join waits in the PC's own window for the typed number, one
 
 });
 
-/** What `ovis approve` sends from this PC's terminal (apps/cli/plugin.ts approvePairings): loopback, the same origin, x-herdr-machine. */
+/** What `ovis approve` sends from this PC's terminal (scripts/plugin.ts approvePairings): loopback, the same origin, x-herdr-machine. */
 const terminal = (pc: Pc) => ({ ...own, "x-herdr-machine": "1", "x-herdr-update": "1", origin: `http://127.0.0.1:${pc.app.port}` });
 
 test("#28: ovis approve, at this PC's terminal, lists a members join without its digits and lets it in with the six digits typed", async () => {

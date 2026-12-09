@@ -107,7 +107,7 @@ export interface ConfirmProof { readonly codeId: string; readonly key: string; r
 /**
  * Why a key is kept out of a join: this PC cannot trust its account state (`closed`); a row of the key here has a pairing
  * time it cannot trust (`untrusted`); it was revoked here (`revoked`, never for a pairing on this PC); or the account
- * holds the key back (`account_hold`, apps/host/relay/join-verdict.ts).
+ * holds the key back (`account_hold`, server/relay/join-verdict.ts).
  */
 export type KeptOut = "closed" | "untrusted" | "account_hold" | "revoked";
 /** How long a key waiting to replace a screen-approved key waits for its confirm (P22). */
@@ -208,7 +208,7 @@ export interface StoredDevice {
    * not know is kept as it is and counts as `word`.
    */
   joined_by?: JoinedBy;
-  /** where this PC admitted the row from, and its place in this PC's own order (apps/host/account/admission-order.ts) */
+  /** where this PC admitted the row from, and its place in this PC's own order (server/account/admission-order.ts) */
   origin?: RowOrigin;
   /** A clock-ahead legacy stamp has no authority, even after the clock catches up. */
   untrusted_created_at?: string;
@@ -296,7 +296,7 @@ export const VOUCHED: ReadonlySet<unknown> = new Set<JoinedBy>(["code", "service
  * account vouched for, so a flood of one kind cannot pause the others.
  */
 export type PairingPath = "code" | "account" | "vouched";
-/** The relay's paths, and codes typed on the LAN HTTPS listener (apps/host/services/access/lan-https.ts), counted apart so LAN guessing cannot pause relay pairing. */
+/** The relay's paths, and codes typed on the LAN HTTPS listener (server/lan-https.ts), counted apart so LAN guessing cannot pause relay pairing. */
 export type PairingFailurePath = PairingPath | "lan";
 
 interface UnconfirmedFirstPair {
@@ -355,7 +355,7 @@ export interface DeviceMatch {
   role: DeviceRole;
   /**
    * Set by the relay session on one request, never kept: the row waited to link when that request began
-   * (apps/host/relay/session.ts), so the request is one of its two calls.
+   * (server/relay/session.ts), so the request is one of its two calls.
    */
   provisional?: true;
 }
@@ -623,7 +623,7 @@ export class DeviceStore {
   /** `accountBlocked`: why account records cannot be trusted here (a sibling dir's tombstones that could not be merged). */
   /**
    * `account`: the account-opens-all state, with OVIS_ACCOUNT_OPENS_ALL on. `pc`, this PC's account state
-   * (apps/host/account/pc-binding.ts): while it fails closed no device signs in or pairs and account records are refused,
+   * (server/account/pc-binding.ts): while it fails closed no device signs in or pairs and account records are refused,
    * so only this PC itself gets in. With `pc`, every row admitted gets its origin and the PC's account is its binding,
    * not its rows.
    */
@@ -869,7 +869,7 @@ export class DeviceStore {
 
   /**
    * Why admits() would refuse a pairing of `key` with no key confirm, read and nothing written; null when it would let it
-   * in (apps/host/relay/join-verdict.ts). `pairingHere`: approved on this PC itself, which a Revoke here does not keep out.
+   * in (server/relay/join-verdict.ts). `pairingHere`: approved on this PC itself, which a Revoke here does not keep out.
    */
   keptOut(key: string, options?: { pairingHere?: boolean }): KeptOut | null {
     return this.admissionVerdict(key, undefined, options);
@@ -1472,7 +1472,7 @@ export class DeviceStore {
 
   /**
    * The rows one whole read let in (AccountRowPorts.admitted). Not announced as a pairing is (onPaired): only this PC's
-   * own window is told (apps/host/services/access/join-notices.ts).
+   * own window is told (server/join-notices.ts).
    */
 
 
@@ -1490,7 +1490,7 @@ export class DeviceStore {
 
   /**
    * Hears of every new six-digit code, which replaces the one pending, and of a code ended (endPairing):
-   * either way a typed relay code bound to the old one goes (apps/host/relay/pair-code.ts).
+   * either way a typed relay code bound to the old one goes (server/relay/pair-code.ts).
    */
   onPairingStarted(listener: () => void): () => void {
     this.codeStarts.add(listener);
@@ -1617,7 +1617,7 @@ export class DeviceStore {
   /**
    * A fresh code made for `account`, replacing any code pending. It is the code of the QR code that puts this PC in
    * an account (pairingForNoAccount), with one difference: a device that pairs with it and waits to link is taken
-   * into `account` alone, whatever account was named for this PC (apps/host/account/records.ts applyLink). So it is made
+   * into `account` alone, whatever account was named for this PC (server/account/records.ts applyLink). So it is made
    * only while the PC is in no account (PcInAccountError otherwise, and the code pending stays as it was). Its id
    * names it for a read of its state (accountPairingState). `by` as in startPairing.
    */
@@ -1899,7 +1899,7 @@ export class DeviceStore {
   }
 
   /**
-   * Step 2 (S2-25): the account-joined rows (apps/host/account/account-devices.ts), set only while Step 2 is on.
+   * Step 2 (S2-25): the account-joined rows (server/account/account-devices.ts), set only while Step 2 is on.
    * They never enter devices.json (P1); they sign in by relay AUTH with their registered key and are drive principals
    * once usable, judged by the same Revokes as a devices.json row.
    */
@@ -2237,7 +2237,7 @@ export class DeviceStore {
   /**
    * No cookie is issued: even the first relay pairing is durable and closes the gate at once. `admit` is asked once
    * the code holds and nothing else refuses the key, before any device is made: false makes none, spends no code and
-   * counts no failure (apps/host/relay/session.ts, a relay pass that allows no new sessions). It is asked only for a
+   * counts no failure (server/relay/session.ts, a relay pass that allows no new sessions). It is asked only for a
    * key new to this PC (isNewKey).
    */
   pairRelay(code: string, label: string, publicKey: string, now = Date.now(), admit?: () => boolean, kind?: DeviceKind): { device: DeviceMatch } | null {
@@ -2327,7 +2327,7 @@ export class DeviceStore {
   }
 
   /**
-   * A pairing by comparing digits that was approved (apps/host/relay/session.ts): on this PC, or by the
+   * A pairing by comparing digits that was approved (server/relay/session.ts): on this PC, or by the
    * device `addedBy` through the relay. No code is spent. `admit` as in pairRelay: asked last and only for
    * a key new to this PC, false makes no device and counts no failure.
    */
@@ -2662,7 +2662,7 @@ export class DeviceStore {
 
   /**
    * Told on every revokeAll, after the empty registry is saved: a relay pairing by comparing digits
-   * that is still under way (apps/host/relay/session.ts) ends there, approved or not, so no device is
+   * that is still under way (server/relay/session.ts) ends there, approved or not, so no device is
    * made from a comparison the owner's "revoke all" came after.
    */
   onRevokeAll(listener: () => void): () => void {

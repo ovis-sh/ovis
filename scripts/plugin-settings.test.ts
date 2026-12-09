@@ -3,8 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { adoptLegacyEnv } from "../host/platform/legacy-env.ts";
-import { ENV_FILES, fileSettings, ownDir, readEnvFile, readPluginSettings, renameLegacySettings } from "./plugin-settings.ts";
+import { adoptLegacyEnv } from "../apps/host/platform/legacy-env.ts";
+import { ENV_FILES, fileSettings, ownDir, readEnvFile, readPluginSettings, renameLegacySettings } from "../apps/cli/plugin-settings.ts";
 
 const dirs: string[] = [];
 afterEach(() => {

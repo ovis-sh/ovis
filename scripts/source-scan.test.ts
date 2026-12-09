@@ -15,7 +15,7 @@ describe("isTestCode", () => {
 describe("resolveSource", () => {
   it("finds the file an import loads as Bun does, whatever extension it is written with", () => {
     const known = new Set(["apps/host/a.ts", "apps/host/b.tsx", "apps/host/c.mts", "apps/host/d.js", "apps/host/dir/index.ts"]);
-    expect(["./a.ts", "./a.js", "./a", "./b.js", "./b.jsx", "./c.mjs", "./c", "./d.js", "./dir", "./e.js"].map((specifier) => resolveSource(`server/${specifier.slice(2)}`, known)))
+    expect(["./a.ts", "./a.js", "./a", "./b.js", "./b.jsx", "./c.mjs", "./c", "./d.js", "./dir", "./e.js"].map((specifier) => resolveSource(`apps/host/${specifier.slice(2)}`, known)))
       .toEqual(["apps/host/a.ts", "apps/host/a.ts", "apps/host/a.ts", "apps/host/b.tsx", "apps/host/b.tsx", "apps/host/c.mts", "apps/host/c.mts", "apps/host/d.js", "apps/host/dir/index.ts", undefined]);
   });
 });

@@ -68,7 +68,7 @@ export async function applyAccountRecords(store: DeviceStore, values: readonly u
 
 export type LinkRefusal = RecordRefusal | "key_in_use" | "link_required" | "unverified_device" | "pairing_ended" | "replacement_needs_app";
 
-/** What a link is held to on this PC besides its devices (apps/host/account/routes.ts). */
+/** What a link is held to on this PC besides its devices (server/account/routes.ts). */
 export interface LinkRules {
   /** what holds a key back here (mailbox.ts `gates`) */
   gates?: AddGates;

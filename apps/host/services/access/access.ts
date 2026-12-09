@@ -274,7 +274,7 @@ export function portalLogin(input: Pick<AccessInput, "portal">): PortalLogin | n
 
 /**
  * The owner, from any device he signed in or paired himself, for actions that change what runs on this PC's PCs
- * (updates, installs, approving a setup, apps/host/routes/machine-api.ts): a driving sign-in on this PC, its token, its
+ * (updates, installs, approving a setup, server/machine-api.ts): a driving sign-in on this PC, its token, its
  * Tailscale login, or a driving device paired with this install, directly or over the relay (his phone, his other
  * PCs). Never a visitor of an open install (nothing paired), a Portal visitor, or a device that only watches.
  */

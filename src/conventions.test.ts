@@ -160,7 +160,7 @@ function designReferences(markdown: string): DesignReference[] {
   for (const [index, text] of markdown.split("\n").entries()) {
     for (const [, span] of text.matchAll(/\x60([^\x60\n]+)\x60/g)) {
       const line = index + 1;
-      for (const [, path] of span!.matchAll(/(?<![\w./-])((?:src|lib|components|server|shared|scripts)\/[\w./-]*\w\.[a-z]+)(?![\w/-])/g)) {
+      for (const [, path] of span!.matchAll(/(?<![\w./-])((?:src|lib|components|apps\/(?:host|cli)|server|shared|scripts)\/[\w./-]*\w\.[a-z]+)(?![\w/-])/g)) {
         found.push({ kind: "path", name: /^(?:lib|components)[/]/.test(path!) ? `src/${path}` : path!, prefix: false, line });
       }
       for (const [, name, star] of span!.matchAll(/(?<![\w-]\s*)(?<![\w-])(--[a-zA-Z][\w-]*)(\*?)/g)) found.push({ kind: "token", name: name!, prefix: star === "*", line });

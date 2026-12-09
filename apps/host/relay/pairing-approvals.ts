@@ -65,7 +65,7 @@ function decoys(digits: string): [string, string, string] {
 }
 
 /**
- * The phones waiting for approval after both screens showed the same digits (apps/host/relay/session.ts).
+ * The phones waiting for approval after both screens showed the same digits (server/relay/session.ts).
  * Held in memory only: a restart drops them with their sessions. The PC's own windows hear of every
  * change with the digits (`relay-pairings`); eligible driving devices connected through the relay hear
  * of it with three candidates instead (`remote-pairings`, docs/account.md "Who may admit a device").

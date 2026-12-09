@@ -224,7 +224,7 @@ describe("agent command catalog conventions", () => {
   });
 
   it("does not declare unrepresentable catalog entries or terminal-only lists", () => {
-    const candidates = [...files("server/**/*.{ts,mjs,js}"), ...files("src/**/*.{ts,tsx,mjs,js}")];
+    const candidates = [...files("{apps/cli,apps/host,server}/**/*.{ts,mjs,js}"), ...files("src/**/*.{ts,tsx,mjs,js}")];
     for (const file of candidates) {
       expect(forbiddenDeclarations(read(file), file), `${file} declares forbidden catalog state`).toEqual([]);
     }
@@ -232,7 +232,8 @@ describe("agent command catalog conventions", () => {
 
   it("keeps non-test code inside the agent command boundaries", () => {
     const candidates = [
-      ...files("server/**/*.{ts,tsx,mjs,js}"),
+      ...files("{apps/host,server}/**/*.{ts,tsx,mjs,js}"),
+      "apps/cli/main.ts",
       ...files("src/**/*.{ts,tsx,mjs,js}"),
       ...files("shared/**/*.{ts,tsx,mjs,js}"),
     ].filter((file) => !/\.(?:test|spec)\.[^.]+$/.test(file));
@@ -260,7 +261,7 @@ describe("agent command catalog conventions", () => {
 
   it("keeps catalog readers and process metadata free of child processes", () => {
     const candidates = [
-      ...files("server/skills/*.ts"),
+      ...files("apps/host/skills/*.ts"),
       ...["apps/host/panes/session-history.ts", "apps/host/agents/common/agent-version.ts", "apps/host/agents/codex/codex-daemon.ts", "apps/host/agents/common/catalog-sources.ts"].filter((file) =>
         files(file).includes(file),
       ),

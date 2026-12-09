@@ -5,7 +5,7 @@
  * The hub owns the channel and everything about a request once it arrives: the listener (a unix socket in a 0700
  * folder of this server's state, a named pipe on Windows), a key per launch that names the pane the agent was started
  * in, the held requests and their ids, releasing them, and answering them. The hook runs `ovis-server approval-hook`
- * (apps/host/approvals/relay.ts), which seals its request with the launch's key and takes only an answer sealed with it.
+ * (server/approvals/relay.ts), which seals its request with the launch's key and takes only an answer sealed with it.
  * A loopback port would not do: once this server stopped, another account could take the port and answer for it; a
  * named pipe's name can be taken the same way, which the sealing covers. The unix socket's path stays the same
  * across restarts; a request under a key a restarted server does not know gets no decision.
@@ -809,7 +809,7 @@ export class ApprovalHub {
   }
 
   /**
-   * Holds a request an agent asks Ovis directly, rather than through a hook (apps/host/approvals/codex.ts): its card's
+   * Holds a request an agent asks Ovis directly, rather than through a hook (server/approvals/codex.ts): its card's
    * Yes or No goes to `answer`, and so does no decision (null) when the pane is forgotten or the hub stops. The screen
    * does not release it: the returned function does, once the agent says the request was answered elsewhere. Null when
    * the card could not show it whole or as it is: the agent's own dialog is then the only way to answer it.

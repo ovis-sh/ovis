@@ -12,7 +12,7 @@ import type { LocalConfirms } from "./local-confirm.ts";
 import type { PendingRedemption, PendingRedemptions, PendingVia } from "./pending.ts";
 import { PendingLimitError } from "./pending.ts";
 
-/** The admission seams of apps/host/services/access/devices.ts this flow uses (Track A, S2-08). */
+/** The admission seams of server/devices.ts this flow uses (Track A, S2-08). */
 export interface RedeemSeams {
   redeemCode(code: string, how: "code" | "qr", key: string): { ok: true; codeId: string; origin: "pc" | "relay" } | { ok: false; reason: string };
   releaseRedemption(codeId: string, key: string): void;

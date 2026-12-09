@@ -20,7 +20,7 @@ export interface Layout {
 
 export function layout(root: string, platform: NodeJS.Platform = process.platform): Layout {
   const exe = platform === "win32" ? ".exe" : "";
-  return { bun: join(root, "bin", `bun${exe}`), hc: join(root, "bin", `herdr-core${exe}`), server: join(root, "apps", "host"), serverBinary: join(root, "server", `ovis-server${exe}`) };
+  return { bun: join(root, "bin", `bun${exe}`), hc: join(root, "bin", `herdr-core${exe}`), server: join(root, "server"), serverBinary: join(root, "server", `ovis-server${exe}`) };
 }
 
 /** hc's session for the app's own core, apart from the `default` one another hc client may run. */
@@ -279,7 +279,10 @@ export async function endLeftover(saved: Saved["server"], probe?: ProcessProbe):
   if (line === null) return false;
   const command = line.startsWith('"') ? line.slice(1) : line;
   // the binary's `serve`, or the server's source on Bun as an app from before the binary ran it
-  if (!command.startsWith(saved.bun) || !(SERVES.test(command.slice(saved.bun.length)) || command.includes(join("apps", "host", "index.ts")))) return false;
+  if (!command.startsWith(saved.bun)) return false;
+  const args = command.slice(saved.bun.length);
+  if (!SERVES.test(args) && !/^"?\s+/.test(args)) return false;
+  if (!SERVES.test(args) && !/(?:^|[\s"/\\])(?:server|apps[/\\]host)[/\\]index\.ts"?$/.test(args)) return false;
   // without a start time it cannot be told from another process that got the pid since: left alone
   if (saved.started === null) return false;
   // Records made before the CLI used them stored ps's time in the desktop app's local time zone.

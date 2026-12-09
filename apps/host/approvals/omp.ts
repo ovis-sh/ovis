@@ -1,7 +1,7 @@
 /**
- * omp's adapter to the approval hub (apps/host/approvals/hub.ts). omp asks its own tool approvals (its approval mode and
+ * omp's adapter to the approval hub (server/approvals/hub.ts). omp asks its own tool approvals (its approval mode and
  * `tools.approval` rules, the user's) in a dialog of its own, opened through its UI context's `approve`; Ovis makes no
- * policy of its own here. Its extension (apps/host/approvals/extension.ts) wraps that `approve` in omp's terminal UI and,
+ * policy of its own here. Its extension (server/approvals/extension.ts) wraps that `approve` in omp's terminal UI and,
  * for a shell command, runs omp's own dialog alongside the hub, for Ovis's card. Whichever answers first wins and
  * closes the other; the dialog stays as omp draws it, every option of it, and stays on its own when Ovis can no longer
  * answer (stopped, or restarted with other keys).
