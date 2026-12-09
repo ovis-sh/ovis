@@ -35,6 +35,8 @@ export const MACHINES_JA: Record<string, string> = {
   "Tailscale holds this PC's SSH login until you approve it in a browser. Open the link and approve it; this PC then connects by itself.": "Tailscale は、ブラウザーで承認されるまでこの PC の SSH ログインを保留します。リンクを開いて承認すると、この PC は自動的に接続します。",
   "Review startup options": "起動方法を確認",
   "{name} is waiting for Windows sign-in{others}.": "{name} は Windows へのサインインを待機しています{others}。",
+  "{name} waits for you to approve its SSH login in Tailscale{others}.": "{name} は Tailscale で SSH ログインの承認を待っています{others}。",
+  "Approve in Tailscale": "Tailscale で承認",
   "Start without Windows sign-in": "Windows にサインインせず起動",
   "Signing out of Windows ends herdr and its panes; lock the PC instead.": "Windows からサインアウトすると herdr とそのペインが終了します。代わりに PC をロックしてください。",
   "Starting without Windows sign-in can break Codex sandbox commands, and desktop-control tools may be unavailable. This choice applies to one start.": "Windows にサインインせず起動すると、Codex のサンドボックスコマンドが失敗したり、デスクトップ操作ツールを利用できなかったりする場合があります。この選択は今回の起動にのみ適用されます。",

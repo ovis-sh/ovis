@@ -6,7 +6,7 @@ import type { Machine } from "../../shared/machines.ts";
 import type { AppActions } from "../lib/actions.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { PagePcs } from "./PagePcs.tsx";
-import { MachineSidebar } from "./MachineSidebar.tsx";
+import { MachineActionBanner, MachineSidebar } from "./MachineSidebar.tsx";
 import { RECHECK_HOLD_MS } from "./MachineOffLine.tsx";
 import { getTransport, setTransport } from "../lib/transport.ts";
 import type { DesktopKeyPcs } from "../lib/account/desktopPcs.ts";
@@ -128,6 +128,15 @@ it("asks for the Tailscale approval an SSH PC's login waits on, with its link, n
   expect(group.textContent).not.toContain("Could not reach this machine");
   expect(group.textContent).not.toContain("did not finish connecting");
   expect(recheckButtons()).toEqual([]);
+});
+
+it("says above the page that an SSH PC waits on its Tailscale approval, with the link, where the sidebar is folded away", async () => {
+  const check = "# Tailscale SSH requires an additional check.\n# To authenticate, visit: https://login.tailscale.com/a/l15fd6b00309cea";
+  await page.render(createElement(SettingsProvider, null, createElement(MachineActionBanner, { machines: [local, sshPc({ id: "check", error: check, action_required: "tailscale_check" })], onSetup: () => {} })));
+  const notice = page.one(".update-notice");
+  expect(notice.querySelector("span")?.textContent).toBe("HostHatch waits for you to approve its SSH login in Tailscale.");
+  expect([...notice.querySelectorAll<HTMLAnchorElement>("a")].map((link) => [link.textContent, link.href])).toEqual([["Approve in Tailscale", "https://login.tailscale.com/a/l15fd6b00309cea"]]);
+  expect(notice.textContent).not.toContain("web access setup");
 });
 
 it("says on the off row how long until the server tries the PC again on its own, counting down, and nothing once the time has come", async () => {
