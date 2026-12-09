@@ -932,7 +932,8 @@ describe("demo transport", () => {
 
 describe("names from before Ovis", () => {
   const CARRY_OVER: Record<string, string> = {
-    [`${host}/legacy-env.test.ts`]: "tests that a setting under its old name moves to its new one",
+    // a pattern, so the file keeps its place here when a move puts it in a layer folder
+    [`${host}/**/legacy-env.test.ts`]: "tests that a setting under its old name moves to its new one",
     [`${scripts}/plugin-settings.test.ts`]: "tests that Ovis's settings files and a shell's old names move once, the token above all",
     [`${docs}/guide.md`]: "tells users their old names are renamed on the first start",
     "install.sh": "an install the plugin has not started since the rename still names its state dir, ref and runtime under the old names",
@@ -948,7 +949,8 @@ describe("names from before Ovis", () => {
   it("appear only where an older install hands them in", () => {
     const grep = spawnSync("git", ["grep", "--untracked", "-I", "-l", "-E", "HERDR_WEB_[A-Z0-9_]+|herdr_web_(token|device)|herdr-web-ui[:]|[/\"'`][.]herdr-web-ui([^a-z.-]|$)", "--", ".", ...HISTORY], { cwd: repo, encoding: "utf8" });
     if (grep.status === null || grep.status > 1) return;
-    const offenders = grep.stdout.split("\n").filter((file) => file !== "" && !(file in CARRY_OVER));
+    const carried = new Set(Object.keys(CARRY_OVER).flatMap((path) => path.includes("*") ? files(path) : [path]));
+    const offenders = grep.stdout.split("\n").filter((file) => file !== "" && !carried.has(file));
     fail(offenders, `Use the Ovis names: OVIS_* for settings, ovis_token and ovis_device for cookies, ovis:* for browser storage keys, .ovis for pasted files. The old names are read only by the files in CARRY_OVER (${scripts}/conventions.test.ts), which carry an older install over.`);
   });
 });
