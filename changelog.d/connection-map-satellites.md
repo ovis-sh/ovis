@@ -12,8 +12,8 @@
   account's PCs says what the account says of that PC in the sidebar, the list, Manage account and
   the map. A route that fails, or a saved pairing that PC refused, shows as a detail of that route
   ("SSH: could not connect"), so a PC that is on through another route reads On.
-- On a phone, a map with more PCs and devices than fit keeps this device and every one that is on,
-  and folds the ones that are off or failed first.
+- On a phone, a map with more PCs and devices than fit keeps this device first, then the ones that
+  are on, and folds the ones that are off or failed first.
 - Every device of your account shows the same "Last used" date for another device, in Manage
   account and on the map, taken from whichever of your PCs or the account knows it; only the device
   you are using reads "In use now".
