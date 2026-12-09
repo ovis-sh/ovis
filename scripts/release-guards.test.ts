@@ -127,12 +127,12 @@ describe("workerProblems", () => {
     expect(workerFingerprint([worker("../shared/", "export default { fetch, scheduled };"), "export const schema = 1;"])).not.toBe(before);
     expect(workerFingerprint([worker("../shared/"), "export const schema = 2;"])).not.toBe(before);
     // an import of a different file, wherever it sits
-    expect(workerFingerprint([worker("../shared/").replace('"../packages/protocol/telemetry.ts"', '"../packages/protocol/telemetry-v2.ts"'), "export const schema = 1;"])).not.toBe(before);
+    expect(workerFingerprint([worker("../packages/protocol/").replace('"../packages/protocol/telemetry.ts"', '"../packages/protocol/telemetry-v2.ts"'), "export const schema = 1;"])).not.toBe(before);
     // import-looking text inside a string is what the Worker answers, not an import
     const answers = (path: string) => `export default { fetch: () => new Response(\`import("${path}schema.ts")\`) };\n`;
     expect(workerFingerprint([answers("./old/"), "s"])).not.toBe(workerFingerprint([answers("./new/"), "s"]));
     // a package import is code, not a place: it is kept as written
-    expect(workerFingerprint([worker("../shared/").replace('"../packages/protocol/telemetry.ts"', '"telemetry.ts"'), "export const schema = 1;"])).not.toBe(before);
+    expect(workerFingerprint([worker("../packages/protocol/").replace('"../packages/protocol/telemetry.ts"', '"telemetry.ts"'), "export const schema = 1;"])).not.toBe(before);
   });
 });
 

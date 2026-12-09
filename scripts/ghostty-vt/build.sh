@@ -27,5 +27,5 @@ git -C "$work/ghostty" apply "$here/kitty-on-wasm.patch"
 git -C "$work/ghostty" apply "$here/screen-generation.patch"
 git -C "$work/ghostty" apply "$here/erase-ends-wrap.patch"
 (cd "$work/ghostty" && "$zig" build -Demit-lib-vt -Dtarget=wasm32-freestanding -Doptimize=ReleaseSmall --prefix "$work/out")
-cp "$work/out/bin/ghostty-vt.wasm" "$repo/shared/ghostty/ghostty-vt.wasm"
-sha256sum "$repo/shared/ghostty/ghostty-vt.wasm"
+cp "$work/out/bin/ghostty-vt.wasm" "$repo/packages/ghostty-wasm/ghostty-vt.wasm"
+sha256sum "$repo/packages/ghostty-wasm/ghostty-vt.wasm"

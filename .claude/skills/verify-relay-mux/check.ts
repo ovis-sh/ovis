@@ -1,6 +1,6 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { MuxEngine } from "../../../packages/mux/relay-mux-engine.ts";
 import { explore, type Bound } from "./explore.ts";
 import type { Rule } from "./oracle.ts";
@@ -46,7 +46,7 @@ export async function check(run: Run) {
   const scratch = mkdtempSync(join(tmpdir(), "verify-relay-mux-"));
   try {
     const file = join(scratch, "engine.ts");
-    writeFileSync(file, source.replace(/from "\.\/([^"]+)"/g, (_match, path: string) => `from ${JSON.stringify(join(root, "shared", path))}`));
+    writeFileSync(file, source.replace(/from "(\.\.?\/[^"]+)"/g, (_match, path: string) => `from ${JSON.stringify(resolve(root, dirname(enginePath), path))}`));
     const copy: { MuxEngine: typeof MuxEngine } = await import(file);
     return await explore(run, copy.MuxEngine);
   } finally { rmSync(scratch, { recursive: true, force: true }); }
