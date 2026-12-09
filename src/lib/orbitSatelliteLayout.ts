@@ -1,3 +1,4 @@
+import type { OrbitCounts } from "./orbitInventory.ts";
 import { satelliteFold, SATELLITES_SHOWN, type OrbitSatellite, type OrbitSatelliteLine, type OrbitTie } from "./orbitSatellites.ts";
 import { orbitBoxGap, orbitCenterBox, orbitEdge, orbitHubBox, orbitLine, orbitNodeBox, type OrbitBox, type OrbitLayout, type OrbitModel, type OrbitPoint } from "./relayOrbitLayout.ts";
 
@@ -92,4 +93,16 @@ function emptiestSide(layout: OrbitLayout): number {
     if (clear > bestGap) { best = angle; bestGap = clear; }
   }
   return best;
+}
+
+/**
+ * What a card's head says: the dots that card draws, and nothing else. Its ring nodes and satellites, each counted on by
+ * the very status its dot is drawn from; the nodes it folds are said by its "N of M shown", never here. `signedIn`: the
+ * account's map, which counts PCs and devices apart (OrbitModel `center.deviceCount`).
+ */
+export function orbitDrawnCounts(layout: Pick<OrbitLayout, "nodes">, satellites: readonly Pick<PlacedSatellite, "satellite">[], signedIn: boolean): OrbitCounts {
+  const marks = [...layout.nodes.map(({ node }) => node), ...satellites.map(({ satellite }) => satellite)];
+  const pcs = marks.filter(mark => mark.kind === "pc"), devices = marks.filter(mark => mark.kind !== "pc");
+  const on = (list: readonly { readonly status: string | null }[]) => list.filter(mark => mark.status === "ready").length;
+  return signedIn ? { connected: on(pcs), total: marks.length, devices: devices.length, devicesOn: on(devices) } : { connected: on(marks), total: marks.length };
 }

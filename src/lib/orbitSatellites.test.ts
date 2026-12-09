@@ -203,6 +203,20 @@ describe("satellites", () => {
     }
   });
 
+  it("draws each device of the account once on an older PC's page, whose own rows of them carry no key, green while that PC has it connected", () => {
+    // close-qa K2: a 0.5.15 PC lists the account's devices as rows of its own, without their account key
+    const accountDevices = [{ key: "viewer", no: 1, label: "Chrome (Linux)", os: null, lastUse: "2026-12-09", current: true },
+      { key: "phone", no: 2, label: "Chrome (Android)", os: null, lastUse: "2026-12-09", current: false },
+      { key: "tablet", no: 3, label: "Tablet", os: null, lastUse: "2026-12-08", current: false }];
+    const oldRows = [device({ id: "row-viewer", label: "Chrome (Linux)", through_account: true, current: true }),
+      device({ id: "row-phone", label: "Chrome (Android)", through_account: true, connection: { route: "relay", rtt_ms: 9, since: iso(now) } }),
+      device({ id: "row-other", label: "Some phone", through_account: true })];
+    const model = draw(rosterB, oldRows, accountPcs([A]), view([]), accountDevices);
+    const devices = model.nodes.filter(n => n.kind !== "pc").map(n => [n.id, n.status]).sort();
+    expect(devices).toEqual([["account-device:phone", "ready"], ["account-device:tablet", null], ["account-device:viewer", "ready"]]);
+    expect([model.center.deviceCount, model.center.devicesOnCount]).toEqual([3, 2]);
+  });
+
   it("dots an account device only from live answers of PCs that are on, and this device always, and counts the dots", () => {
     const keys = ["viewer", "phone", "tablet"];
     const accountDevices = keys.map((key, i) => ({ key, no: i + 1, label: key, os: null, lastUse: "2026-12-08", current: key === "viewer" }));

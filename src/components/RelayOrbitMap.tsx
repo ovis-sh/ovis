@@ -242,12 +242,14 @@ function OrbitCard({ machines, devices, accountDevices, relayStatus, watching, g
   const pcLinks = useOrbitPcLinks(accountDevices);
   const { map, open, opener, openMap, close, showList } = useMapDialog(onShowList);
   const drawn = { machines, devices, accountDevices, pcLinks, relayStatus, watching, guest, openGate, selectedTarget, onSelectTarget };
+  // the head says the dots the drawing under it draws (orbitDrawnCounts); the whole inventory only until it has drawn
+  const [shown, setShown] = useState<OrbitCounts | null>(null);
   return (
     <SettingsGroup title={t("Connection map")} section="connection-map">
       <div className="relay-orbit-card" data-testid="relay-orbit-map">
         <div className="relay-orbit-head">
           {/* one line whatever it says: the head is as tall before the devices are read as after */}
-          <span className="relay-orbit-summary">{orbitSummary(t, list, orbitCounts(orbitInventory(machines, list ?? NO_DEVICES, links, { accountDevices, read: pcLinks }), rowOf))}</span>
+          <span className="relay-orbit-summary">{orbitSummary(t, list, shown ?? orbitCounts(orbitInventory(machines, list ?? NO_DEVICES, links, { accountDevices, read: pcLinks }), rowOf))}</span>
           <div className="relay-orbit-actions">
             <button ref={opener} type="button" className="icon-button" aria-label={t("Open map")} title={t("Open map")} aria-haspopup="dialog" aria-expanded={open} disabled={map === "failed"} data-testid="relay-orbit-open" onClick={openMap}>
               <Maximize2 aria-hidden="true" />
@@ -256,7 +258,7 @@ function OrbitCard({ machines, devices, accountDevices, relayStatus, watching, g
         </div>
         <RenderBoundary resetKey={null} fallback={() => <StageFailed />}>
           <Suspense fallback={<div className="relay-orbit-stage" aria-busy="true" />}>
-            <RelayOrbitStage {...drawn} covered={open} onShowList={onShowList} />
+            <RelayOrbitStage {...drawn} covered={open} onShowList={onShowList} onDrawn={setShown} />
           </Suspense>
         </RenderBoundary>
         <div className="relay-orbit-footer"><OrbitLegend /></div>

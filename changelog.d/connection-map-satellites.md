@@ -19,7 +19,8 @@
   you are using reads "In use now".
 
 ### Fixed
-- On the page of a PC that runs Ovis 0.5.15, the other PCs no longer read "Could not reach this
-  machine" when that PC cannot check them; they read what this page's own check found.
+- On the page of a PC that runs Ovis 0.5.15, which cannot check the account's other PCs, those PCs
+  no longer read "Could not reach this machine" because of that. They read as they do on any other
+  PC's page: Checking… while this page checks them, then On or Off as its check finds them.
 - A PC that answered and was then stopped reads Off on the map as soon as the list does, and the
   map's count drops with it.

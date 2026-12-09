@@ -64,9 +64,17 @@ export function orbitInventory(machines: readonly Machine[], devices: readonly P
   const keys = new Set(accountDevices?.map(d => d.key));
   const viewerKey = accountDevices?.find(d => d.current)?.key;
   const pairs = new Map<string, PairedDevice>();
+  // an older PC (0.5.15) lists the account's devices without their key: each such row is one of them, the caller's own
+  // by `current`, another by its name where exactly one device of the account has that name and no row of its own
+  const named = (label: string) => {
+    const match = accountDevices?.filter(d => d.label === label && !devices.some(row => row.account_device_key === d.key)) ?? [];
+    return match.length === 1 ? match[0]!.key : undefined;
+  };
   const paired = devices.filter(d => {
     // A code-paired row has no account key. Only the current caller can identify itself on both lists.
-    const key = d.account_device_key ?? (!d.through_account && d.current ? viewerKey : undefined);
+    const key = d.account_device_key ?? (d.current ? viewerKey : d.through_account ? named(d.label) : undefined);
+    // a device of the account no key or name ties to one of its devices is drawn by the account's own list, never twice
+    if (key === undefined && d.through_account && accountDevices !== undefined) return false;
     if (key === undefined || !keys.has(key)) return true;
     if (!pairs.has(key) || d.connection) pairs.set(key, d);
     return false;
@@ -77,8 +85,9 @@ export function orbitInventory(machines: readonly Machine[], devices: readonly P
   const connected = new Set([...read?.connectedDevices ?? [], ...own?.devices.filter(d => d.connected).map(d => d.account_device_key) ?? []]);
   // the newest day any source has for each device: every PC's answer, this PC's own (its rows), and the account's list
   const days = keepNewestDays(new Map(read?.deviceDays), own?.devices ?? []);
+  // on: this device, one a PC that is on has connected now, or one this PC's own row of it (keyed or not) has connected now
   const registered = (accountDevices ?? []).map(row => ({ row: { ...row, lastUse: accountDeviceDay(row, devices, days) }, paired: pairs.get(row.key),
-    on: row.current || connected.has(pcLinksDeviceKey(row.key)) }));
+    on: row.current || connected.has(pcLinksDeviceKey(row.key)) || pairs.get(row.key)?.connection !== undefined }));
   const viewer = registered.find(({ row }) => row.current);
   // the node of each PC drawn, by its server ID, which satellites hang off and links between PCs join
   const nodeOf = new Map<string, string>([[local?.server_id ?? "", "center"]]);

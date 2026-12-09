@@ -626,7 +626,16 @@ it("draws an account PC with two registrations here, before the account's first 
   expect(seen[0]?.pick).toEqual({ kind: "machine", id: tree.id });
 });
 
-it("words the account PCs an older PC's page reaches On on the sidebar, the list and the map, though that PC's server cannot check them", async () => {
+// B1: what an older PC's page says of the others is what its own check found, never a failure of the account check it
+// cannot make; checked before its own check answers, while it runs, and once it found each on or off
+const oldPageChecks: { name: string; status: PcStatus | null; word: string; head: string }[] = [
+  // the word a folded tree no check has answered says on any PC's page
+  { name: "its own check not answered yet", status: null, word: "Unknown", head: "0 of 3 PCs on" },
+  { name: "its own check running", status: { kind: "checking" }, word: "Checking…", head: "0 of 3 PCs on" },
+  { name: "its own check found them on", status: answered, word: "On", head: "3 of 3 PCs on" },
+  { name: "its own check found them off", status: off, word: "Off", head: "0 of 3 PCs on" },
+];
+it.each(oldPageChecks)("words the account PCs an older PC's page lists by its own check on the sidebar, the list and the map, though that PC's server cannot check them: $name", async ({ status, word, head }) => {
   // B1 (release-0516-prep, real relays): the page of a 0.5.15 PC, whose server fails the account check it is asked for
   const own = "c".repeat(32);
   page.window.history.replaceState({}, "", `/s/${own}/`);
@@ -637,10 +646,10 @@ it("words the account PCs an older PC's page reaches On on the sidebar, the list
   const devices = createDeviceListStore();
   devices.set([]);
   const others = [["N3", "d"], ["N4", "e"], ["O4", "f"]].map(([name, c]) => ({ name: name!, server_id: c!.repeat(32) }));
-  // the PCs this page lists as trees, folded, and its own check of each through the relay answered
+  // the PCs this page lists as trees, folded, and its own check of each through the relay as the case has it
   const trees: Machine[] = others.map(pc => ({ ...machine, id: `shell-pc-${pc.server_id}`, kind: "relay", name: pc.name, server_id: undefined, state: "disconnected",
     relay: { server_id: pc.server_id, relay: "wss://relay.example" } }));
-  const checked = { pcs: others, failures: new Map(), status: new Map<string, PcStatus>(others.map(pc => [pc.server_id, answered])), accountOff: new Set<string>(), signInAgain: null,
+  const checked = { pcs: others, failures: new Map(), status: new Map<string, PcStatus>(status === null ? [] : others.map(pc => [pc.server_id, status])), accountOff: new Set<string>(), signInAgain: null,
     recheck: noop, fallbackFor: () => false } as unknown as Parameters<typeof PagePcs>[0]["desktop"];
   const roster: Machine[] = [{ ...machine, id: "local", kind: "local", name: "O3", server_id: own }, ...trees];
   const directory = [{ ...desk, ...desk.join, server_id: own, name: "O3" }, ...others.map(pc => ({ ...desk, ...desk.join, ...pc }))];
@@ -659,11 +668,12 @@ it("words the account PCs an older PC's page reaches On on the sidebar, the list
       <RelayOrbitMap machines={roster} devices={devices} accountDevices={[]} relayStatus={null} watching={false} guest={false} selectedTarget={null} onSelectTarget={noop} />
     </PagePcs>);
     for (let i = 0; i < 20; i++) await act(async () => {});
-    const sidebar = trees.map(pc => [...page.container.querySelectorAll(`.machine-list [aria-label="PC ${pc.name}"] .machine-state-word`)].map(el => el.textContent)[0] ?? "On");
-    const list = trees.map(pc => page.container.querySelector(`.my-pcs [data-machine="${pc.id}"] .settings-description`)?.textContent);
+    const sidebar = trees.map(pc => page.container.querySelector(`.machine-list [aria-label="PC ${pc.name}"] .machine-state`)?.textContent?.split(" · ")[0] ?? "");
+    const list = trees.map(pc => page.container.querySelector(`.my-pcs [data-machine="${pc.id}"] .settings-description`)?.textContent?.split(" · ")[0]);
     const map = others.map(pc => page.container.querySelector(`[data-orbit-node="account:${pc.server_id}"]`)?.getAttribute("aria-label")?.split(", ")[1]);
-    expect({ sidebar, list, map }).toEqual({ sidebar: ["On", "On", "On"], list: ["On", "On", "On"], map: ["On", "On", "On"] });
-    expect(page.one(".relay-orbit-summary").textContent).toStartWith("3 of 3 PCs on");
+    const all = Array(3).fill(word);
+    expect({ sidebar, list, map }).toEqual({ sidebar: all, list: all, map: all });
+    expect(page.one(".relay-orbit-summary").textContent).toStartWith(head);
   } finally { globalThis.fetch = fetched; await page.render(null); lookup.mockRestore(); saved.mockRestore(); }
 });
 
@@ -1249,10 +1259,12 @@ it("keeps the account retry above its own row separator, outside the link", asyn
   expect(getComputedStyle(link).borderBottomStyle).not.toBe("solid");
 });
 
-it("draws distinct account sidebar glyphs for off, failed and on PCs", () => {
+it("draws distinct account sidebar glyphs for off and on PCs, and none for an account check that could not be made", () => {
   const glyph = (state: AccountPcState) => markup(<SidebarRow state={state} />)
     .querySelector(".machine-title .status-dot")?.getAttribute("data-state");
-  expect([glyph("outdated"), glyph("offline"), glyph("unreachable"), glyph("ready")]).toEqual(["needs-you", "offline", "failed", "ready"]);
+  // "unreachable": the check itself did not finish (an older PC's server, a relay close), which says nothing of the PC:
+  // the row draws what it would with no account check (lead, #5732 r3 HIGH-1); a failed glyph comes from a failed probe
+  expect([glyph("outdated"), glyph("offline"), glyph("unreachable"), glyph("ready")]).toEqual(["needs-you", "offline", undefined, "ready"]);
 });
 
 it("keeps a failed tree readable without offering a watching viewer Check again", async () => {

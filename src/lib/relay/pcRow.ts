@@ -128,14 +128,13 @@ function rowWord(facts: PcRowFacts, reach: PcReachability["reach"], firstCheck: 
       case "connecting": case "reconnecting": return session.state;
     }
   }
-  if (facts.accountCheck) {
+  // an account check that could not be made (an older PC's server fails the request) says nothing of the PC: the row
+  // words what it would with no account check at all, this page's own check and the directory's word
+  if (facts.accountCheck && facts.accountCheck.state !== "unreachable") {
     if (facts.accountCheck.adding) return "connecting";
     switch (facts.accountCheck.state) {
       case "ready": return foundOff ? "off" : "on";
       case "offline": return "off";
-      // the account check could not be made (an older PC's server fails the request): it says nothing of the PC, so this
-      // page's own live check of it, where it answered, is the word, and only without one is it a failure
-      case "unreachable": return reach.kind === "on" ? (facts.awaitingRegistration ? "connecting" : "on") : "failed";
       case undefined: return "checking";
     }
   }
