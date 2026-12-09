@@ -1,27 +1,38 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { type EventFrame, HerdrError, herdrMayListen, herdrRpc, type SubscribeHandlers, subscribeEvents } from "./client.ts";
-import { type HerdrWire, serveWire, type WireReply } from "./wire.ts";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { checkHerdrSockets, type EventFrame, HerdrError, herdrAcceptsConnection, herdrMayListen, herdrRpc, LINE_BYTES, type SubscribeHandlers, subscribeEvents } from "./client.ts";
+import { type HerdrWire, serveWire, wireAt, type WireReply } from "./wire.ts";
 
 const ADDRESS = "/nonexistent/ovis-wire-test/herdr-core.sock";
 
-let unserve: (() => void) | null = null;
-afterEach(() => { unserve?.(); unserve = null; });
+const cleanups: (() => void)[] = [];
+afterEach(() => { for (const cleanup of cleanups.splice(0)) cleanup(); });
 
-/** A runtime served in this process that answers from `answer` and hands each subscription's handlers to the test. */
-function served(answer: (method: string, params: Record<string, unknown>) => WireReply | Promise<WireReply> = () => ({ result: null })) {
-  const calls: { method: string; params: Record<string, unknown> }[] = [];
-  const subscribers: { handlers: SubscribeHandlers; closed: boolean }[] = [];
+interface Served { calls: { method: string; params: Record<string, unknown> }[]; subscribers: { handlers: SubscribeHandlers; closed: boolean }[]; unserve: () => void }
+
+/**
+ * A runtime served in this process that answers from `answer` and hands each subscription's handlers to the test;
+ * `onSubscribe` runs inside the wire's own subscribe, before it returns.
+ */
+function served(answer: (method: string, params: Record<string, unknown>) => WireReply | Promise<WireReply> = () => ({ result: null }), onSubscribe?: (handlers: SubscribeHandlers) => void, address = ADDRESS): Served {
+  const calls: Served["calls"] = [];
+  const subscribers: Served["subscribers"] = [];
   const wire: HerdrWire = {
     call: async (method, params) => { calls.push({ method, params }); return answer(method, params); },
     subscribe: (_subscriptions, handlers) => {
       const subscriber = { handlers, closed: false };
       subscribers.push(subscriber);
+      onSubscribe?.(handlers);
       return { close: () => { subscriber.closed = true; } };
     },
   };
-  unserve = serveWire(ADDRESS, wire);
-  return { calls, subscribers };
+  const unserve = serveWire(address, wire);
+  cleanups.push(unserve);
+  return { calls, subscribers, unserve };
 }
+
+const failure = (promise: Promise<unknown>) => promise.then(() => null, (error: unknown) => error);
 
 describe("a call to a runtime served in this process", () => {
   it("asks the sender's guard only on a later turn of the event loop than the call", async () => {
@@ -34,27 +45,63 @@ describe("a call to a runtime served in this process", () => {
     expect(order).toEqual(["caller", "turn", "guard"]);
   });
 
-  it("sends nothing when the guard refuses, as cancelled", async () => {
+  it("asks the sender's confirm before its guard, and sends nothing when either refuses", async () => {
     const { calls } = served();
-    await expect(herdrRpc("test.call", {}, ADDRESS, 1000, () => false)).rejects.toMatchObject({ code: "cancelled", fromReply: false });
-    expect(calls).toEqual([]);
+    const asked: string[] = [];
+    await herdrRpc("test.sent", {}, ADDRESS, 1000, () => { asked.push("guard"); return true; }, async () => { asked.push("confirm"); return true; });
+    expect(asked).toEqual(["confirm", "guard"]);
+    asked.length = 0;
+    expect(await failure(herdrRpc("test.unconfirmed", {}, ADDRESS, 1000, () => { asked.push("guard"); return true; }, async () => false))).toMatchObject({ code: "cancelled", fromReply: false });
+    expect(asked).toEqual([]);
+    expect(await failure(herdrRpc("test.unguarded", {}, ADDRESS, 1000, () => false))).toMatchObject({ code: "cancelled", fromReply: false });
+    expect(calls.map((call) => call.method)).toEqual(["test.sent"]);
   });
 
   it("sends nothing when its time runs out while the sender is confirmed", async () => {
     const { calls } = served();
+    const entered = Promise.withResolvers<void>();
     const confirmed = Promise.withResolvers<boolean>();
-    await expect(herdrRpc("test.call", {}, ADDRESS, 20, undefined, () => confirmed.promise)).rejects.toMatchObject({ code: "timeout" });
+    const call = failure(herdrRpc("test.call", {}, ADDRESS, 1000, undefined, () => { entered.resolve(); return confirmed.promise; }));
+    await entered.promise;
+    expect(await call).toMatchObject({ code: "timeout" });
     confirmed.resolve(true);
     // a call made after it reaches the wire only once the late confirm could have sent the first
     await herdrRpc("test.after", {}, ADDRESS);
     expect(calls.map((call) => call.method)).toEqual(["test.after"]);
   });
 
+  it("tells a failure of the sender's checks or of the runtime as socket_error, never as the runtime's reply", async () => {
+    const { calls } = served((method) => {
+      if (method === "test.rejects") return Promise.reject(new HerdrError("pane_not_found", "not a reply", true));
+      throw new Error("a runtime bug");
+    });
+    expect(await failure(herdrRpc("test.confirm", {}, ADDRESS, 1000, undefined, () => Promise.reject(new Error("confirm broke"))))).toMatchObject({ code: "socket_error", message: "confirm broke", fromReply: false });
+    expect(await failure(herdrRpc("test.guard", {}, ADDRESS, 1000, () => { throw new Error("guard broke"); }))).toMatchObject({ code: "socket_error", message: "guard broke", fromReply: false });
+    expect(calls).toEqual([]);
+    expect(await failure(herdrRpc("test.rejects", {}, ADDRESS))).toMatchObject({ code: "socket_error", fromReply: false });
+    expect(await failure(herdrRpc("test.throws", {}, ADDRESS))).toMatchObject({ code: "socket_error", fromReply: false });
+  });
+
   it("tells the runtime's refusal as a reply, as herdr's", async () => {
     served(() => ({ error: { code: "pane_not_found", message: "no pane t9" } }));
-    const refused = await herdrRpc("test.call", {}, ADDRESS).catch((error: unknown) => error);
+    const refused = await failure(herdrRpc("test.call", {}, ADDRESS));
     expect(refused).toBeInstanceOf(HerdrError);
     expect(refused).toMatchObject({ code: "pane_not_found", message: "no pane t9", fromReply: true });
+  });
+
+  it("cuts off a request or an answer longer than a line of herdr's socket", async () => {
+    const { calls } = served(() => ({ result: "x".repeat(LINE_BYTES) }));
+    expect(await failure(herdrRpc("test.long", { text: "x".repeat(LINE_BYTES) }, ADDRESS))).toMatchObject({ code: "closed" });
+    expect(calls).toEqual([]);
+    expect(await failure(herdrRpc("test.answer", {}, ADDRESS))).toMatchObject({ code: "bad_frame" });
+  });
+
+  it("reaches no runtime that left its address while the call waited for its turn", async () => {
+    const { calls, unserve } = served();
+    const call = failure(herdrRpc("test.call", {}, ADDRESS));
+    unserve();
+    expect(await call).toMatchObject({ code: "connect_failed" });
+    expect(calls).toEqual([]);
   });
 
   it("gives the runtime and the caller each a copy of their own", async () => {
@@ -68,9 +115,46 @@ describe("a call to a runtime served in this process", () => {
     expect(calls[0]!.params).toEqual({ pane_id: "t1", nested: { lines: 3 } });
   });
 
-  it("is listened for at its address, which no socket backs", async () => {
-    served();
+  it("is listened for at its address, which no socket backs, until it leaves it", async () => {
+    const { unserve } = served();
     expect(await herdrMayListen(ADDRESS)).toBe(true);
+    expect(await herdrAcceptsConnection(ADDRESS)).toBe(true);
+    unserve();
+    expect(await herdrMayListen(ADDRESS)).toBe(false);
+    expect(await herdrAcceptsConnection(ADDRESS)).toBe(false);
+  });
+});
+
+describe("the address a runtime is served under", () => {
+  it("ends one registration with its own end only, never a later one of the same runtime", () => {
+    const first = served();
+    const wire = wireAt(ADDRESS)!;
+    first.unserve();
+    cleanups.push(serveWire(ADDRESS, wire));
+    first.unserve();
+    expect(wireAt(ADDRESS)).toBe(wire);
+  });
+
+  it("is refused as herdr's own session is, before it is looked up", async () => {
+    const live = join(homedir(), ".config", "herdr", "herdr.sock");
+    const { calls } = served(undefined, undefined, live);
+    const saved = { session: process.env["HERDR_TEST_SESSION"], allow: process.env["OVIS_ALLOW_LIVE_HERDR"] };
+    process.env["HERDR_TEST_SESSION"] = "wire-test";
+    delete process.env["OVIS_ALLOW_LIVE_HERDR"];
+    cleanups.push(() => {
+      if (saved.session === undefined) delete process.env["HERDR_TEST_SESSION"]; else process.env["HERDR_TEST_SESSION"] = saved.session;
+      if (saved.allow !== undefined) process.env["OVIS_ALLOW_LIVE_HERDR"] = saved.allow;
+    });
+    expect(await failure(herdrRpc("test.call", {}, live))).toMatchObject({ code: "live_herdr_refused" });
+    expect(calls).toEqual([]);
+  });
+
+  it("asks a dial's checks once when nothing is served", async () => {
+    const asked: string[] = [];
+    checkHerdrSockets((path) => { asked.push(path); return path; });
+    cleanups.push(() => checkHerdrSockets((path) => path));
+    expect(await herdrAcceptsConnection(ADDRESS)).toBe(false);
+    expect(asked).toEqual([ADDRESS]);
   });
 });
 
@@ -87,7 +171,14 @@ describe("an events subscription to a runtime served in this process", () => {
     return { told, closed: closed.promise, subscription };
   }
 
-  it("tells the start, the events in order and the end once, none before subscribing returns", async () => {
+  it("tells nothing before subscribing returns, even what the runtime told while it subscribed", async () => {
+    served(undefined, (handlers) => { handlers.onStarted?.(); handlers.onEvent({ event: "pane.created", data: { pane_id: "t0" } }); });
+    const { told, subscription } = subscribe();
+    expect(told).toEqual([]);
+    subscription.close();
+  });
+
+  it("tells the start, the events in order and the end once", async () => {
     const { subscribers } = served();
     const { told, closed } = subscribe();
     const wire = subscribers[0]!.handlers;
@@ -134,11 +225,26 @@ describe("an events subscription to a runtime served in this process", () => {
       wire.onEvent({ event: "pane.created", data: { pane_id: "t2" } });
       wire.onClose?.();
     }).not.toThrow();
+    expect(seen).toEqual([]);
     await closed.promise;
     expect(seen).toEqual(["t1", "t2"]);
   });
 
-  it("hands each event over as a copy of its own", async () => {
+  it("ends with bad_frame on an event it cannot carry, and closes the runtime's side", async () => {
+    for (const data of [{ pane_id: "x".repeat(LINE_BYTES) }, { pane_id: 1n }]) {
+      const { subscribers } = served();
+      const { told, closed } = subscribe();
+      subscribers[0]!.handlers.onStarted?.();
+      subscribers[0]!.handlers.onEvent({ event: "pane.created", data });
+      subscribers[0]!.handlers.onEvent({ event: "pane.created", data: { pane_id: "late" } });
+      await closed;
+      expect(told).toEqual(["started", "error bad_frame", "closed"]);
+      expect(subscribers[0]!.closed).toBe(true);
+      cleanups.pop()!();
+    }
+  });
+
+  it("hands each event over as a copy of its own, made when it is told", async () => {
     const { subscribers } = served();
     const frames: EventFrame[] = [];
     const closed = Promise.withResolvers<void>();
@@ -149,5 +255,6 @@ describe("an events subscription to a runtime served in this process", () => {
     subscribers[0]!.handlers.onClose?.();
     await closed.promise;
     expect(frames).toEqual([{ event: "pane.created", data: { pane_id: "t1" } }]);
+    expect(Object.keys(frames[0]!.data!)).toEqual(["pane_id"]);
   });
 });

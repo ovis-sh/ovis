@@ -19,15 +19,24 @@ export interface HerdrWire {
   subscribe(subscriptions: HerdrSubscription[], handlers: SubscribeHandlers): Subscription;
 }
 
-const served = new Map<string, HerdrWire>();
+const served = new Map<string, { wire: HerdrWire }>();
 
-/** Serves `wire` under `address` until the returned function is called; an address serves one wire at a time. */
+/**
+ * Serves `wire` under `address` until the returned function is called; an address serves one wire at a time. Each
+ * registration ends only itself: a stale call does not end a later one of the same wire.
+ */
 export function serveWire(address: string, wire: HerdrWire): () => void {
   if (served.has(address)) throw new Error(`a herdr runtime is served at ${address} already`);
-  served.set(address, wire);
-  return () => { if (served.get(address) === wire) served.delete(address); };
+  const registration = { wire };
+  served.set(address, registration);
+  return () => { if (served.get(address) === registration) served.delete(address); };
+}
+
+/** Whether any runtime is served in this process: none on herdr, so its calls look nothing up. */
+export function anyServed(): boolean {
+  return served.size > 0;
 }
 
 export function wireAt(address: string): HerdrWire | null {
-  return served.get(address) ?? null;
+  return served.get(address)?.wire ?? null;
 }

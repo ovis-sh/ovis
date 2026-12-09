@@ -21,7 +21,7 @@ import { runtimeIdentity } from "../runtime/capabilities.ts";
 import { makeLineReader } from "../../../server/herdr-core/line-reader.ts";
 import type { WorktreeInfo } from "../../../server/herdr-core/worktree-info.ts";
 import { liveSessionsRefused, sameSocket } from "../../../server/herdr-core/test-session.ts";
-import { type HerdrWire, wireAt } from "./wire.ts";
+import { anyServed, type HerdrWire, wireAt, type WireReply } from "./wire.ts";
 
 const DEFAULT_TIMEOUT_MS = process.env["OVIS_HC_MACHINE"] ? 30_000 : 10_000;
 /**
@@ -262,8 +262,8 @@ export async function herdrRpc(
     phase: connectedAt === undefined ? "connect" as const : "response" as const,
   });
   try {
-    const wire = wireAt(checkedHerdrSocket(socketPath));
-    const result = wire !== null ? await wireCall(wire, method, params, timeoutMs, guard, confirm, () => { connectedAt = performance.now(); }) : await new Promise<unknown>((resolve, reject) => {
+    const served = servedWire(socketPath);
+    const result = served !== null ? await wireCall(served, method, params, timeoutMs, guard, confirm, () => { connectedAt = performance.now(); }) : await new Promise<unknown>((resolve, reject) => {
       let settled = false;
       let socket: { end: () => void; write: (data: Uint8Array) => number } | null = null;
       let timer: ReturnType<typeof setTimeout> | null = null;
@@ -389,20 +389,49 @@ export async function herdrRpc(
 }
 
 /**
+ * The runtime served in this process at `socketPath` (wire.ts), or null to dial it. Asked in the order a dial asks:
+ * the live-session refusal on the address as given, then the machine profile's check; with nothing served (herdr),
+ * nothing is asked here and the dial asks as before.
+ */
+function servedWire(socketPath: string): Served | null {
+  if (!anyServed()) return null;
+  refuseLiveHerdr(socketPath);
+  const address = checkedHerdrSocket(socketPath);
+  const wire = wireAt(address);
+  return wire === null ? null : { wire, address };
+}
+
+interface Served { wire: HerdrWire; address: string }
+
+/** What a failure in this process tells a caller, as a failure on herdr's socket does: `socket_error` with its message. */
+function socketError(error: unknown): HerdrError {
+  return new HerdrError("socket_error", error instanceof Error ? error.message : "herdr socket error");
+}
+
+/** Where a failure was, never what it carried: the error's kind and its stack frames, without its message. */
+function failedAt(error: unknown): string {
+  if (!(error instanceof Error)) return typeof error;
+  return [error.name, ...(error.stack ?? "").split("\n").filter((line) => line.trimStart().startsWith("at ")).slice(0, 4)].join(" ");
+}
+
+/**
  * An events subscription on a runtime served in this process, held to what a subscription over herdr's socket
  * promises its handlers. The wire's own calls only queue: each handler runs later, on a turn of its own and in
  * order, so none runs on the runtime's stack (where a throw would end hc's connection and every terminal on it),
  * none before this returns, and none after `close`. A handler that throws is logged and the next one still runs.
- * An event is a copy of its own, and `onClose` comes once, after any `onError`.
+ * An event is a copy of its own, made when it is told; one that cannot be copied, or is longer than a line of
+ * herdr's socket may be, ends the subscription with `bad_frame`, as on the socket, so the subscriber reads afresh.
+ * `onClose` comes once, after any `onError`.
  */
-function wireSubscription(wire: HerdrWire, subscriptions: HerdrSubscription[], handlers: SubscribeHandlers): Subscription {
+function wireSubscription(served: Served, subscriptions: HerdrSubscription[], handlers: SubscribeHandlers): Subscription {
   let closed = false;
   let ended = false;
+  let inner: Subscription | null = null;
   const queue: (() => void)[] = [];
   const drain = () => {
     while (queue.length > 0 && !closed) {
       try { queue.shift()!(); }
-      catch (error) { console.error("herdr wire: an events handler failed:", error); }
+      catch (error) { console.error(`herdr wire: an events handler failed: ${failedAt(error)}`); }
     }
     queue.length = 0;
   };
@@ -410,20 +439,29 @@ function wireSubscription(wire: HerdrWire, subscriptions: HerdrSubscription[], h
     if (ended) return;
     if (queue.push(told) === 1) setImmediate(drain);
   };
+  const closeInner = () => {
+    try { inner?.close(); }
+    catch (error) { console.error(`herdr wire: a subscription did not close: ${failedAt(error)}`); }
+  };
   const end = (error?: HerdrError) => {
     if (error) later(() => handlers.onError?.(error));
     later(() => { closed = true; handlers.onClose?.(); });
     ended = true;
   };
-  let inner: Subscription | null = null;
   try {
-    inner = wire.subscribe(copied(subscriptions), {
+    inner = served.wire.subscribe(copied(subscriptions), {
       onStarted: () => later(() => handlers.onStarted?.()),
       onEvent: (frame) => {
-        // copied as it is told, as herdr's socket wrote it then; a frame that cannot be copied is dropped, never thrown at the runtime
-        let copy: EventFrame;
-        try { copy = copied(frame); }
-        catch (error) { console.error("herdr wire: an event could not be copied:", error); return; }
+        if (ended) return;
+        let line: string;
+        try { line = JSON.stringify(frame); }
+        catch { line = ""; }
+        if (!line || Buffer.byteLength(line) > LINE_BYTES) {
+          end(new HerdrError("bad_frame", `herdr sent an invalid events.subscribe frame (${line ? `over the ${LINE_BYTES}-byte line limit` : "not a frame"}, ${Buffer.byteLength(line)} bytes)`));
+          closeInner();
+          return;
+        }
+        const copy = JSON.parse(line) as EventFrame;
         later(() => handlers.onEvent(copy));
       },
       onError: (error) => later(() => handlers.onError?.(error)),
@@ -437,7 +475,7 @@ function wireSubscription(wire: HerdrWire, subscriptions: HerdrSubscription[], h
       if (closed) return;
       closed = true;
       ended = true;
-      inner?.close();
+      closeInner();
     },
   };
 }
@@ -450,23 +488,40 @@ function copied<T>(value: T): T {
 /**
  * One request to a runtime served in this process (wire.ts), kept as a request over herdr's socket is: the time
  * limit runs from the start; like the socket's connect, the call goes on only on a later turn of the event loop, so
- * the sender's confirm and guard are never asked in the caller's turn (a caller may still change what they read);
- * one that refuses sends nothing (`cancelled`), nor does a call whose time ran out meanwhile; the wire and the caller
- * each hold their own copy of the params and the answer; and a refusal is a HerdrError from the reply, as herdr's.
+ * the sender's confirm and guard are never asked in the caller's turn (a caller may still change what they read),
+ * and a runtime that left its address meanwhile is not reached (`connect_failed`); a confirm or guard that refuses
+ * sends nothing (`cancelled`), nor does a call whose time ran out meanwhile; a request longer than a line of herdr's
+ * socket is cut off (`closed`), and so is an answer (`bad_frame`); the wire and the caller each hold their own copy;
+ * a refusal is a HerdrError from the reply, and any other failure on the way `socket_error`, as on the socket.
  */
-async function wireCall(wire: HerdrWire, method: string, params: object, timeoutMs: number, guard: (() => boolean) | undefined, confirm: (() => Promise<boolean>) | undefined, connected: () => void): Promise<unknown> {
+async function wireCall(served: Served, method: string, params: object, timeoutMs: number, guard: (() => boolean) | undefined, confirm: (() => Promise<boolean>) | undefined, connected: () => void): Promise<unknown> {
+  const timeout = new HerdrError("timeout", `herdr ${method} timed out after ${timeoutMs}ms`);
   const { promise: timedOut, reject } = Promise.withResolvers<never>();
-  const timer = setTimeout(() => {
-    reject(new HerdrError("timeout", `herdr ${method} timed out after ${timeoutMs}ms`));
-  }, timeoutMs);
+  const timer = setTimeout(() => reject(timeout), timeoutMs);
+  const ours = (error: unknown): HerdrError => error === timeout ? timeout : socketError(error);
   try {
     await Promise.race([new Promise<void>((resolve) => setImmediate(resolve)), timedOut]);
+    if (wireAt(served.address) !== served.wire) throw new HerdrError("connect_failed", `cannot reach herdr at ${served.address}: it is no longer served`);
     connected();
-    const confirmed = confirm ? await Promise.race([confirm(), timedOut]) : true;
-    if (!confirmed || (guard && !guard())) throw new HerdrError("cancelled", `herdr ${method} was not sent: the sender may no longer send`);
-    const reply = await Promise.race([wire.call(method, copied(params) as Record<string, unknown>), timedOut]);
-    if ("error" in reply) throw new HerdrError(reply.error.code, reply.error.message, true);
-    return copied(reply.result);
+    let allowed: boolean;
+    try { allowed = (confirm ? await Promise.race([confirm(), timedOut]) : true) && (!guard || guard()); }
+    catch (error) { throw ours(error); }
+    if (!allowed) throw new HerdrError("cancelled", `herdr ${method} was not sent: the sender may no longer send`);
+    let request: string;
+    try { request = JSON.stringify(params); }
+    catch (error) { throw socketError(error); }
+    if (Buffer.byteLength(request) > LINE_BYTES) throw new HerdrError("closed", `herdr closed the connection before answering ${method}`);
+    let reply: WireReply;
+    try { reply = await Promise.race([served.wire.call(method, JSON.parse(request) as Record<string, unknown>), timedOut]); }
+    catch (error) { throw ours(error); }
+    if ("error" in reply) throw new HerdrError(String(reply.error.code), String(reply.error.message), true);
+    if (reply.result === undefined) return undefined;
+    let answer: string;
+    try { answer = JSON.stringify(reply.result); }
+    catch (error) { throw socketError(error); }
+    const limit = LARGE_REPLY_METHODS.has(method) ? LARGE_REPLY_BYTES : LINE_BYTES;
+    if (Buffer.byteLength(answer) > limit) throw new HerdrError("bad_frame", `herdr sent an invalid reply to ${method} (over the ${limit}-byte line limit, ${Buffer.byteLength(answer)} bytes)`);
+    return JSON.parse(answer) as unknown;
   } finally {
     clearTimeout(timer);
   }
@@ -478,7 +533,8 @@ async function wireCall(wire: HerdrWire, method: string, params: object, timeout
  * else, a connect that does not settle within a second too, counts as listening.
  */
 export function herdrMayListen(socketPath: string = herdrSocketPath()): Promise<boolean> {
-  if (wireAt(checkedHerdrSocket(socketPath)) !== null) return Promise.resolve(true);
+  try { if (servedWire(socketPath) !== null) return Promise.resolve(true); }
+  catch (error) { return Promise.reject(error); }
   return new Promise((resolve) => {
     const settle = (listening: boolean) => { clearTimeout(timer); resolve(listening); };
     const timer = setTimeout(() => settle(true), 1000);
@@ -490,7 +546,8 @@ export function herdrMayListen(socketPath: string = herdrSocketPath()): Promise<
 
 /** Discovery offers only a socket this account actually connected to, never a permission error. */
 export async function herdrAcceptsConnection(socketPath: string): Promise<boolean> {
-  if (wireAt(checkedHerdrSocket(socketPath)) !== null) return true;
+  try { if (servedWire(socketPath) !== null) return true; }
+  catch { return false; }
   try {
     const socket = await Bun.connect({ unix: socketAddress(socketPath), socket: { data() {} } });
     socket.end();
@@ -1224,8 +1281,8 @@ export function subscribeEvents(
   socketPath: string = herdrSocketPath(),
 ): Subscription {
   if (rpcCounts) rpcCounts.set("events.subscribe", (rpcCounts.get("events.subscribe") ?? 0) + 1);
-  const wire = wireAt(checkedHerdrSocket(socketPath));
-  if (wire !== null) return wireSubscription(wire, subscriptions, handlers);
+  const served = servedWire(socketPath);
+  if (served !== null) return wireSubscription(served, subscriptions, handlers);
   let closed = false;
   let socket: { end: () => void } | null = null;
   let started = false;
