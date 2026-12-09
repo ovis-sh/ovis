@@ -62,6 +62,7 @@ it("does not leave the first client showing work that ends before the collector 
     await collector.ready;
     expect(h.last().status ?? shown).toBe("done");
     expect(h.alerts).toEqual([]);
+    expect(h.sessionChanges()).toBe(0);
   } finally {
     collector.stop();
     snapshot.mockRestore();
@@ -128,6 +129,12 @@ it("startup snapshot reads independently when the first collector read fails", a
       client: client.status === "fulfilled" ? client.value.panes[0]?.agent_status : client.status,
       collectorRetry: retry.panes[0]?.agent_status,
     }).toEqual({ client: "working", collectorRetry: "done" });
+    expect(h.sessionChanges()).toBe(0);
+    handlers.onBaseline(retry.panes);
+    expect(h.sessionChanges()).toBe(1);
+    expect((await h.status.clientSnapshot()).panes[0]?.agent_status).toBe("done");
+    handlers.onBaseline((await collectorSnapshot()).panes);
+    expect(h.sessionChanges()).toBe(1);
   } finally {
     source.mockRestore();
   }
@@ -140,13 +147,18 @@ it("startup snapshot does not wait again when the herdr identity changes", async
   const before = await h.status.clientSnapshot();
   identity = "replacement-herdr";
   const reconnect = holdCollectorRead();
+  const deadline = AbortSignal.timeout(1_000);
+  const expired = Promise.withResolvers<never>();
+  const timeout = () => expired.reject(new Error("Client snapshot stayed behind the replacement collector read"));
+  deadline.addEventListener("abort", timeout, { once: true });
   try {
     pane.agent_status = "blocked";
-    const after = await h.status.clientSnapshot();
+    const after = await Promise.race([h.status.clientSnapshot(), expired.promise]);
     expect(after.herdr_lifetime).toBeDefined();
     expect(after.herdr_lifetime).not.toBe(before.herdr_lifetime);
     expect(after.panes[0]?.agent_status).toBe("blocked");
   } finally {
+    deadline.removeEventListener("abort", timeout);
     reconnect.resolve();
     await reconnect.read;
     source.mockRestore();

@@ -130,18 +130,25 @@ export interface StatusCollector {
  */
 export function firstCollectorRead() {
   let started = false;
+  let failed = false;
   let pending: Promise<void> | undefined;
   return {
     track<T>(read: Promise<T>): Promise<T> {
       if (!started) {
         started = true;
         const settled = () => { pending = undefined; };
-        pending = read.then(settled, settled);
+        pending = read.then(settled, () => { failed = true; settled(); });
       }
       return read;
     },
     before<T>(read: () => Promise<T>): Promise<T> {
       return pending?.then(read) ?? read();
+    },
+    // The retry silently takes its baseline, so clients that read earlier need to refresh.
+    takeRecovery(): boolean {
+      const recovered = failed;
+      failed = false;
+      return recovered;
     },
   };
 }

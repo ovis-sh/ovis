@@ -1349,6 +1349,7 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
         if (read || status !== "working") pending.baseline(pane.pane_id, queueStatus(pane.pane_id, status), askedAt);
         drainPending(pane.pane_id);
       }
+      if (startup.takeRecovery()) broadcastAll({ type: "session-changed" });
     },
     onReconciled: (panes) => {
       const verified = new Set(openCodeNativeState().panes);
