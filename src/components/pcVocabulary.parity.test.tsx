@@ -120,7 +120,7 @@ it("the desktop window's link row, PC switch and Settings say one word before th
   const status = new Map<string, PcStatus>([[id, { kind: "checking" }]]);
   const roster: Machine[] = [{ ...machine, id: "here", kind: "local", name: "Local", server_id: "c".repeat(32) } as Machine];
   page.window.happyDOM.setViewport({ width: 390, height: 844 });
-  await view(<PagePcs shown desktop={{ pcs: windowLinkPcs(accountOpenablePcs(pcs)), failures: new Map(), status, accountOff: new Set(), signInAgain: null, account: "acct", remove: noop, restore: noop, recheck: noop }}>
+  await view(<PagePcs shown desktop={{ fallbackFor: () => false, pcs: windowLinkPcs(accountOpenablePcs(pcs)), failures: new Map(), status, accountOff: new Set(), signInAgain: null, account: "acct", remove: noop, restore: noop, recheck: noop }}>
     <HeaderPcSwitch name="Local" className="test" machines={roster} selectedMachineId="here" onPick={noop} />
     {tree(roster)}
     <ul>{pcs.map((pc) => <SettingsAccountRow key={pc.server_id} pc={pc} />)}</ul>
