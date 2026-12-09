@@ -82,6 +82,7 @@ What Google Play has:
 
 | Version (versionCode) | Built from | Where it went |
 |---|---|---|
+| 1.0.13 (21) | tag `v0.5.16` | internal testing |
 | 1.0.12 (20) | tag `v0.5.15` | internal testing |
 | 1.0.11 (19) | tag `v0.5.14` | internal testing |
 | 1.0.10 (18) | tag `v0.5.13` | internal testing |
