@@ -45,14 +45,16 @@ export function pluginConfigDir(env: Record<string, string | undefined>, home: s
   const pathName = process.platform === "win32" ? Object.keys(env).find((name) => name.toUpperCase() === "PATH") : "PATH";
   const herdr = Bun.which("herdr", { PATH: env[pathName ?? "PATH"] ?? "" });
   if (herdr !== null) {
-    try {
-      const result = Bun.spawnSync([herdr, "plugin", "config-dir", PLUGIN_ID], {
-        env, windowsHide: true, stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 3000,
-      });
-      const dir = result.exitCode === 0 ? result.stdout.toString().trim() : "";
-      if (dir !== "" && ENV_FILES.some((name) => existsSync(join(dir, name)))) return dir;
-    } catch {
-      // fall back to the default config dir
+    for (const id of [PLUGIN_ID, LEGACY_PLUGIN_ID]) {
+      try {
+        const result = Bun.spawnSync([herdr, "plugin", "config-dir", id], {
+          env, windowsHide: true, stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 3000,
+        });
+        const dir = result.exitCode === 0 ? result.stdout.toString().trim() : "";
+        if (dir !== "" && ENV_FILES.some((name) => existsSync(join(dir, name)))) return dir;
+      } catch {
+        break;
+      }
     }
   }
   return ownDir(join(home, ".config"));

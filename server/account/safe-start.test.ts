@@ -145,14 +145,15 @@ describe("a safe PC state before any listener (T41, T48)", () => {
   });
 
 
-  test("P24, T46: with the start blocked, a locally revoked row is refused at relay sign-in though it is still in devices.json", async () => {
+  test("P24, T46: with the start blocked, a row the journal removed is refused at relay sign-in though it is still in devices.json", async () => {
     const dir = stateDir();
     const first = relayFixture(false, { stateDir: dir, accountOpensAll: true });
     const device = await relayDevice(first);
     const kept = readFileSync(join(dir, "devices.json"));
-    first.app.context.services.devices.revoke(device.id);
     first.app.stop();
-    // Simulate a stop between persisting the local revoke and replacing devices.json.
+    // A previous release persisted the local removal in its device journal before its registry replacement.
+    writeFileSync(join(dir, "device-journal.json"), JSON.stringify({ v: 1, next_seq: 2, entries: [{ seq: 1, id: "1".repeat(32), at: new Date().toISOString(),
+      kind: "remove", how: "revoke", row: device.id, key: device.publicKey, account: null, no: null, label: "Phone", by: null }], seen: {}, open: [], trimmed: 0 }), { mode: 0o600 });
     writeFileSync(join(dir, "devices.json"), kept, { mode: 0o600 });
     // a sibling whose registry will not parse: the start is blocked and the finisher cannot write
     const sibling = stateDir();
