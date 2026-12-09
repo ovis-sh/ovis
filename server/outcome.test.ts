@@ -96,6 +96,29 @@ describe("evidence-only command outcomes", () => {
     expect(outcome({ ...send("/btw hi", "claude", [row("btw")]), terminalRequired: true }, { transcript: local("/btw") }).state).toBe("terminal-required");
     expect(outcome(send("/btw hi", "omp", [row("btw")])).state).toBe("terminal-required");
   });
+  it("marks a row with forms but no bare form terminal-required only when sent without an argument", () => {
+    const pane = { pane_id: "picker", workspace_id: "w", tab_id: "t", terminal_id: "picker-terminal", focused: false, revision: 0, agent: "claude", agent_status: "idle" } as HerdrPane;
+    const fast: SlashCommand = { name: "fast", description: "", source: "builtin", forms: claudeSource.forms?.fast };
+    const bare = commandSendFrom(pane, "claude", [fast], "/fast")!;
+    expect(bare.terminalRequired).toBe(true);
+    expect(commandOutcome("picker", bare, { now: bare.at + 100 }).state).toBe("terminal-required");
+    const valued = commandSendFrom(pane, "claude", [fast], "/fast on")!;
+    expect(valued.terminalRequired).toBeUndefined();
+    expect(commandOutcome("picker", valued, { now: valued.at + 100 }).state).toBe("accepted");
+    // a bare form of any interaction, or no forms at all, leaves it as sent
+    expect(commandSendFrom(pane, "claude", [row("context")], "/context")!.terminalRequired).toBeUndefined();
+    expect(commandSendFrom(pane, "claude", [{ name: "recap", description: "", source: "builtin" }], "/recap")!.terminalRequired).toBeUndefined();
+  });
+  it("withholds only a bare /resume for an agent whose sessions Ovis lists", () => {
+    const pane = { pane_id: "resume", workspace_id: "w", tab_id: "t", terminal_id: "resume-terminal", focused: false, revision: 0, agent: "codex", agent_status: "idle" } as HerdrPane;
+    const resume: SlashCommand = { name: "resume", description: "", source: "builtin" };
+    const bare = commandSendFrom(pane, "codex", [resume], " /resume ")!;
+    expect(bare).toMatchObject({ withheld: true, terminalRequired: true });
+    expect(bare.sessionChange).toBeUndefined();
+    expect(commandSendFrom(pane, "codex", [resume], "/resume fixture-session")).not.toHaveProperty("withheld");
+    expect(commandSendFrom(pane, "copilot", [resume], "/resume")).not.toHaveProperty("withheld");
+    expect(commandSendFrom(pane, "codex", [{ ...resume, source: "skill" }], "/resume")).not.toHaveProperty("withheld");
+  });
   it("requires a matching persisted state value after the send", () => {
     const sent = send("/model test-model", "pi", [row("model")]);
     const record = (modelId: string, timestamp = at + 1) => JSON.stringify({ type: "model_change", timestamp: new Date(timestamp).toISOString(), modelId, provider: "test" });

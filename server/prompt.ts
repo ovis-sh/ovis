@@ -10,6 +10,7 @@ import { resolveAgent } from "./pane-context.ts";
 import { processAlive, processStartedAt, processStartUpperBoundAsync } from "./process-start.ts";
 import { commandInvocations, commandOutcome, CommandReservations, dialogSettlingScreen, ownsCommandDialog, WINDOW_MS as COMMAND_WINDOW_MS, type CommandSend } from "./outcome.ts";
 import { codexTranscriptPath, paneCodexHomePlaced, unansweredCodexQuestions } from "./codex.ts";
+import { isSessionHistoryAgent } from "./session-history.ts";
 import { HerdrError, paneGet, paneProcessInfo, paneRead, paneScrollInfo, paneSendKeys, paneSendText, type ProcessInfo } from "./herdr/client.ts";
 import { isKiroChatProcess, kiroRecordStillOpenInFile } from "./kiro.ts";
 import { plainPosixShell } from "./shell-agent.ts";
@@ -100,6 +101,8 @@ type PaneCommandSend = CommandSend & {
     replaced?: true;
   };
   sessionChange?: { readonly terminalId: string; identity?: string };
+  /** an older app's bare `/resume` (olderAppResume): recorded as terminal-required and never typed */
+  readonly withheld?: true;
 };
 /** What the chat last sent to each pane: Claude Code puts that text back in its input box when the send is cancelled right after it. */
 const chatSent = new Map<string, { text: string; commands: PaneCommandSend[]; reservations: CommandReservations }>();
@@ -249,14 +252,33 @@ export function piListsTemplate(pane: HerdrPane, text: string): boolean {
     row.trigger === undefined && row.source !== "builtin" && row.source !== "skill" && row.name === name);
 }
 
+/**
+ * Bare `/resume` from Chat to an agent whose sessions Ovis lists. Today's Chat opens Earlier sessions for it and never
+ * sends it; an app of 0.5.16 or older (the Android 1.0.13 shell bundles one) still sends it as plain text since the
+ * catalog stopped marking `/resume` terminal-only. The PC answers it as a pane-only command and types nothing, so
+ * the agent's own session picker never opens under Chat.
+ */
+function olderAppResume(agent: string, commands: readonly SlashCommand[], text: string): boolean {
+  return /^\/resume$/iu.test(text.trim()) && isSessionHistoryAgent(agent)
+    && commands.some((row) => (row.trigger ?? "/") === "/" && row.source === "builtin" && row.name === "resume");
+}
+
 export function commandSendFrom(pane: HerdrPane, agent: string, commands: SlashCommand[], text: string, screen = ""): PaneCommandSend | undefined {
   const invocations = commandInvocations(agent, text, commands);
   if (invocations.length === 0) return undefined;
-  const sessionChange = /^\/(?:clear|new|reset|resume)(?:\s|$)/iu.test(text.trim())
-    && commands.some((row) => row.source === "builtin" && row.name === invocations[0]?.name);
+  const first = invocations[0]!;
+  const withheld = olderAppResume(agent, commands, text);
+  // a row whose every form takes an argument, sent without one, opens the agent's own picker in the pane
+  const row = text.trim().toLocaleLowerCase() === `/${first.name.toLocaleLowerCase()}`
+    ? commands.find((row) => (row.trigger ?? "/") === "/" && row.name.toLocaleLowerCase() === first.name.toLocaleLowerCase()) : undefined;
+  const pickerOnly = (row?.forms?.length ?? 0) > 0 && !row!.forms!.some((form) => form.match === "bare");
+  const sessionChange = !withheld && /^\/(?:clear|new|reset|resume)(?:\s|$)/iu.test(text.trim())
+    && commands.some((row) => row.source === "builtin" && row.name === first.name);
   return { id: randomBytes(12).toString("hex"), text, at: Date.now(), agent, identity: outcomeIdentity(pane),
     visibility: { terminalId: pane.terminal_id, discovering: pane.agent_session == null, identity: outcomeIdentity(pane), label: pane.agent },
-    screen, invocations, form: invocations[0]?.form ?? null, store: null,
+    screen, invocations, form: first.form ?? null, store: null,
+    ...(withheld ? { withheld: true as const } : {}),
+    ...(withheld || pickerOnly ? { terminalRequired: true as const } : {}),
     ...(sessionChange ? { sessionChange: { terminalId: pane.terminal_id } } : {}) };
 }
 

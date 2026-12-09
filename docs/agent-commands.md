@@ -66,8 +66,23 @@ those rows are never native and never verified.
 
 Terminal-only slash commands (interactive TUI pickers, panels, forms or editors with no Chat card
 reader) are omitted from the Chat `/` catalog. Typing one by hand still sends it like any other
-text, and its outcome falls back to `terminal-required` if the pane blocks or settles without a
-recognized dialog. Clicking **Open Terminal** on a `terminal-required` outcome opens a terminal
+text. Its outcome ends as `unknown` unless herdr reports the pane waiting for more than two
+seconds, which marks it `terminal-required`.
+
+Some listed commands only work with an argument: their row has forms, none of them `bare`
+(Claude's `/fast`, Codex's `/review`, Hermes' `/new`, cmd's `/model`). Sent without one, the agent
+opens its own picker in the pane, so the send is marked `terminal-required` from the start
+([`commandSendFrom`](../server/prompt.ts)). It still goes to the agent.
+
+Chat opens **Earlier sessions** for a bare `/resume` and never sends it. An app of 0.5.16 or older
+(the Android 1.0.13 shell bundles one) still sends it as plain text, because it only caught
+`/resume` while the catalog marked it terminal-only. The submit frame is the same as today's, so
+the PC goes by what it says: a Chat message (not the terminal's own input line) that is exactly
+`/resume`, for an agent whose sessions Ovis lists and whose catalog has the builtin `resume` row.
+The PC types nothing, queues nothing and answers it as `terminal-required`, so the agent's
+session picker never opens under Chat.
+
+Clicking **Open Terminal** on a `terminal-required` outcome opens a terminal
 peek ([`src/lib/terminalPeek.ts`](../src/lib/terminalPeek.ts)) over the chat, in this browser
 only: the lens and the address stay Chat, nothing attaches anew and herdr's focus never moves.
 

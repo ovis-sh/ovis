@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import type { SlashCommand } from "../../shared/protocol.ts";
 import type { CaseRun } from "../skill-menu-case.ts";
+import { openLens } from "../header-lens.ts";
 
 export const agent = "claude";
 const builtin = (name: string, description: string, rest: Partial<SlashCommand> = {}): SlashCommand => ({ name, description, source: "builtin", ...rest });
@@ -57,5 +58,32 @@ export const expect = async ({ page, width, scheme, box, menu, scenario, clear, 
     assert.equal(await chat.count(), 1);
     assert.deepEqual(await submits(), ["/heapdump"]);
     await capture();
+  });
+
+  // the demo answers a typed /config as terminal-required: its chip opens a peek, never the send itself
+  await scenario(`Open Terminal on a terminal-required chip at ${tag}`, `terminal-${tag}.png`, async (capture) => {
+    const peek = page.locator(".terminal-stack.is-chat.is-peek");
+    const hint = page.locator(".terminal-banner-command");
+    const open = page.locator('.chat-outcome[data-outcome-state="terminal-required"] .chat-outcome-action');
+    await page.locator('.composer-status[data-status="done"], .composer-status[data-status="idle"]').waitFor();
+    await box.fill("/config");
+    await send.click();
+    await open.waitFor();
+    assert.equal(await peek.count(), 0, "sending opens no terminal over the chat");
+    assert.deepEqual(await submits(), ["/heapdump", "/config"]);
+    await open.click();
+    await peek.waitFor();
+    await hint.getByText("/config ran", { exact: true }).waitFor();
+    await capture();
+    await hint.getByRole("button", { name: "Back to Chat", exact: true }).click();
+    await chat.waitFor();
+    assert.equal(await hint.count(), 0, "the chat's return clears the head");
+    await open.click();
+    await hint.getByRole("button", { name: "Keep Terminal", exact: true }).click();
+    await page.locator(".terminal-stack:not(.is-chat) .xterm-screen").waitFor();
+    assert.equal(await hint.count(), 0, "the terminal lens has no peek head");
+    assert.deepEqual(await submits(), ["/heapdump", "/config"]);
+    await openLens(page, "chat");
+    await chat.waitFor();
   });
 };
