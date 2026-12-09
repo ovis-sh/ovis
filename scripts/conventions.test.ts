@@ -148,6 +148,19 @@ describe("the frontend build", () => {
       ["tools/a.ts", "./back-build.ts"], ["tools/a.ts", "node:path"],
     ].map(([file, specifier]) => reaches(file!, specifier!, folders))).toEqual([undefined, undefined, undefined, undefined, undefined]);
   });
+
+  it("tells an import that reaches a folder, however it is written, from one that does not", () => {
+    // made-up folders: a directory import, a deeper root like a workspace package, and a name that only starts alike
+    const folders = ["packages/back", "back", "wire"];
+    expect([
+      ["tools/a.ts", "../back"], ["tools/a.ts", "../back/http.ts"], ["build.config.ts", "./back/index.ts"],
+      ["tools/a.ts", "../packages/back/index.ts"], ["apps/web/build.ts", "../../packages/back"], ["tools/a.ts", "../wire/core.ts"],
+    ].map(([file, specifier]) => reaches(file!, specifier!, folders))).toEqual(["back", "back", "back", "packages/back", "packages/back", "wire"]);
+    expect([
+      ["tools/a.ts", "../common/policy.ts"], ["tools/a.ts", "../packages/backend/x.ts"], ["tools/a.ts", "../backless.ts"],
+      ["tools/a.ts", "./back-build.ts"], ["tools/a.ts", "node:path"],
+    ].map(([file, specifier]) => reaches(file!, specifier!, folders))).toEqual([undefined, undefined, undefined, undefined, undefined]);
+  });
 });
 
 describe("what the browser loads", () => {
