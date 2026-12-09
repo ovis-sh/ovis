@@ -22,11 +22,6 @@ export function Artifacts(props: { paneId: string; status: AgentStatus | undefin
   return settings.composerArtifacts ? <ArtifactsChip {...props} /> : null;
 }
 
-/**
- * The pages a Claude Code pane published, read again whenever `refresh` changes (its status, a list
- * opening); empty for another pane until its own answer comes. It asks again every 3 s while the
- * answer is empty, for a chip that has nothing to reopen.
- */
 function usePaneArtifacts(paneId: string, refresh: unknown): ClaudeArtifact[] {
   const { fetchPaneArtifacts } = useMachineApi();
   const machineId = useMachineId();

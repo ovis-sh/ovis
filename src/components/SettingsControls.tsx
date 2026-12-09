@@ -117,7 +117,6 @@ export function placeSentence(row: ScreenBox, name: ScreenBox, clear: number, un
   return { left, top: Math.max(SENTENCE_EDGE, Math.min(under + SENTENCE_GAP, screen.height - size.height - SENTENCE_EDGE)), side: "below" };
 }
 
-/** what a press on a row is the control's own, not a question about the row */
 const CONTROLS = "button, a, input, select, textarea";
 const SENTENCE_REST_MS = 450;
 const SENTENCE_FOLLOW_MS = 400;
@@ -375,7 +374,6 @@ export function SettingsRow({ label, description, keywords, held = false, htmlFo
   onReset?: () => void;
   resetAlso?: { changed: boolean; restore: () => void };
   icon?: LucideIcon;
-  /** an agent's own mark in the icon's place (Settings → Permissions, Models) */
   mark?: ReactNode;
   preview?: ReactNode;
   condition?: ReactNode;

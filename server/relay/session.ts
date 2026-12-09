@@ -247,8 +247,6 @@ export class RelaySession {
           request: new Request(RELAY_ORIGIN + stream.request.target, {
             headers: relayHeaders(stream.request.headers), signal: abort.signal,
           }),
-          // a route's deadline (dispatch.ts gives every /api/ request one) is the request's, as Bun's own: it ends at the
-          // upgrade, and an open socket lasts as long as its ends keep it
           context: this.context(device, (_request, seconds) => {
             if (exchange.upgrade) return;
             timer?.();
