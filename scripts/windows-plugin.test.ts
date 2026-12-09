@@ -158,13 +158,14 @@ it.skipIf(process.platform !== "win32")("starts after its launcher exits, stops 
   const steps: string[] = [];
   const step = (what: string) => { steps.push(`${Date.now() - began} ms ${what}`); };
   let finished = false;
-  onTestFinished(() => {
-    if (finished) return;
-    const log = join(scratch, "plugin-state", "server.log");
-    console.error([`the test did not finish; its steps:`, ...steps, ...(existsSync(log) ? ["server.log:", readFileSync(log, "utf8").slice(-4000)] : [])].join("\n"));
-  });
   const root = join(import.meta.dir, "..");
   const scratch = mkdtempSync(join(tmpdir(), "herdr windows plugin "));
+  onTestFinished(() => {
+    if (finished) return;
+    console.error(["the test ended before its cleanup did; its steps:", ...steps].join("\n"));
+    const log = join(scratch, "plugin-state", "server.log");
+    if (existsSync(log)) console.error(`server.log:\n${readFileSync(log, "utf8").slice(-4000)}`);
+  });
   const bin = join(scratch, ".bun", "bin");
   mkdirSync(bin, { recursive: true });
   copyFileSync(process.execPath, join(bin, "bun.exe"));
@@ -316,7 +317,9 @@ it.skipIf(process.platform !== "win32")("starts after its launcher exits, stops 
         `);
         const stop = Bun.spawn([process.execPath, "--preload", preload, join(root, "scripts", "plugin.ts"), "stop"],
           { cwd: root, windowsHide: true, env, stdout: "pipe", stderr: "pipe" });
+        step("stop on a reused pid started");
         const [out, err, code] = await Promise.all([new Response(stop.stdout).text(), new Response(stop.stderr).text(), stop.exited]);
+        step("stop on a reused pid exited");
         expect(out, "regression (fails on main): taskkill was sent to a number another process holds now").not.toContain("simulated tree termination");
         expect(code, out + err).toBe(1);
         expect(err).toContain("could not stop Ovis: pid");
@@ -331,6 +334,7 @@ it.skipIf(process.platform !== "win32")("starts after its launcher exits, stops 
       }
     }
   } finally {
+    step("cleanup");
     if (existsSync(join(state, "server.pid"))) await run("stop");
     await new Promise<void>(resolve => peer.close(() => resolve()));
     await removeScratch(scratch);
