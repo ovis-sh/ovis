@@ -10,7 +10,7 @@ export function asksWhatToConnect(machine: Machine): boolean {
 
 /** Setup and failures belong to the session. A closed session alone is not evidence that the account PC is off. */
 export function machineStatusDot(machine: Machine, row = pcRow({ session: pcSession(machine) }), directory?: ReadonlyMap<string, { readonly row: PcRow }>): StatusDotState | null {
-  if (machine.action_required === "setup" || machine.action_required === "tailscale_check" || asksWhatToConnect(machine)) return "needs-you";
+  if (machine.action_required === "setup" || asksWhatToConnect(machine)) return "needs-you";
   const id = machine.relay?.server_id ?? machine.server_id;
   const account = id === undefined ? undefined : directory?.get(id);
   if (account && (row.dot === undefined || (row.word === "disconnected" && account.row.dot === undefined))) return null;

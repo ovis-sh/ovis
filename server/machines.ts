@@ -1372,7 +1372,11 @@ export class MachineManager {
           job.public.error_code = e instanceof MachineActionRequired ? e.code ?? null : null;
           if (moving) { if (!switchingSession && ownsRuntime && runtime.machine.enabled && !this.stopped) { runtime.machine.error = null; runtime.machine.action_required = null; this.retryLater(runtime); } }
           else if (ownsRuntime && existing && runtime.machine.enabled && !this.stopped && e instanceof MachineActionRequired && e.action === "windows_login") { runtime.machine.error = error; runtime.machine.action_required = e.action; this.retryLater(runtime); }
-          else if (ownsRuntime && existing && runtime.machine.enabled && !this.stopped && !(e instanceof MachineActionRequired) && (unreachable || resumeRetry || runtime.machine.action_required === "windows_login")) { runtime.machine.error = error; runtime.machine.action_required = null; runtime.failingSince ??= this.now(); this.retryLater(runtime); }
+          else if (ownsRuntime && existing && runtime.machine.enabled && !this.stopped && !(e instanceof MachineActionRequired) && (unreachable || resumeRetry || runtime.machine.action_required === "windows_login")) {
+            runtime.machine.error = error;
+            if (!this.waitsOnApproval(runtime, error)) { runtime.machine.action_required = null; runtime.failingSince ??= this.now(); }
+            this.retryLater(runtime);
+          }
           else if (ownsRuntime) { runtime.machine.state = "error"; runtime.machine.error = error; runtime.machine.action_required = e instanceof MachineActionRequired ? e.action : job.update && existing ? "update_bridge" : null; runtime.machine.found_herdr_sessions = e instanceof MachineActionRequired ? e.foundHerdrSessions : undefined; runtime.machine.found_ovis = e instanceof MachineActionRequired ? e.foundOvis : undefined; }
           job.public.action_required = e instanceof MachineActionRequired ? e.action : job.update ? "update_bridge" : null;
           job.public.found_herdr_sessions = e instanceof MachineActionRequired ? e.foundHerdrSessions : undefined;
@@ -2418,10 +2422,8 @@ export class MachineManager {
     if (generation !== runtime.generation || !runtime.machine.enabled || this.stopped) return;
     this.remoteDiagnostics.failed(runtime.machine.id, error instanceof MachineActionRequired ? "action_required" : "connection_lost", { operation: "bridge", machine_id: runtime.machine.id });
     const message = error instanceof Error ? error.message : String(error);
-    // a login Tailscale held for an approval that did not come in time: it waits on a person, as a sign-in does
-    const tailscale = runtime.machine.kind === "ssh" && !(error instanceof MachineActionRequired) && waitsOnTailscale(message);
     // a session that was up and is lost may come back on the first try again; a try that failed has said something
-    if (runtime.machine.state === "connected" || error instanceof MachineActionRequired || tailscale) runtime.failingSince = undefined;
+    if (runtime.machine.state === "connected" || error instanceof MachineActionRequired) runtime.failingSince = undefined;
     else runtime.failingSince ??= this.now();
     this.disconnect(runtime);
     runtime.machine.error = message;
@@ -2442,8 +2444,18 @@ export class MachineManager {
       if (error.action === "update_bridge" && this.preferences.auto_update_bridges && this.mayManageBridge(runtime) && !runtime.updateCancelled) this.queueAutoUpdate(runtime.machine.id);
       return;
     }
-    runtime.machine.action_required = error instanceof MachineActionRequired ? error.action : tailscale ? "tailscale_check" : null;
+    runtime.machine.action_required = error instanceof MachineActionRequired ? error.action : null;
+    if (!(error instanceof MachineActionRequired)) this.waitsOnApproval(runtime, message);
     this.retryLater(runtime);
+  }
+  /**
+   * A try Tailscale held for the person's approval (Tailscale SSH in check mode): the PC waits on them, as on a sign-in, so no
+   * failed try is counted, and the try after it comes at once, since the approval is the person's and lets the next try in.
+   */
+  private waitsOnApproval(runtime: Runtime, message: string): boolean {
+    if (runtime.machine.kind !== "ssh" || !waitsOnTailscale(message)) return false;
+    runtime.machine.action_required = "tailscale_check"; runtime.failingSince = undefined; runtime.attempts = 0;
+    return true;
   }
   private retryLater(runtime: Runtime): void {
     runtime.machine.state = "reconnecting";
@@ -2465,7 +2477,8 @@ export class MachineManager {
     if (this.stopped || !runtime.machine.enabled) return;
     this.disconnect(runtime);
     runtime.triedAt = this.now();
-    runtime.machine.state = "reconnecting"; runtime.machine.action_required = null; this.emit();
+    // a PC that waits on its Tailscale approval goes on asking through the next try, which prints the new link
+    runtime.machine.state = "reconnecting"; if (runtime.machine.action_required !== "tailscale_check") runtime.machine.action_required = null; this.emit();
     const generation = runtime.generation;
     if (runtime.hc) {
       const hc = runtime.hc;
@@ -2523,8 +2536,8 @@ export class MachineManager {
     runtime.ssh = new SshConnection(runtime.machine.target!, this.sshDir, join(this.sshDir, runtime.machine.id));
     // Tailscale holding this login for an approval is said while ssh still waits, with its link: a try after the approval gets in
     runtime.ssh.onOutput = (text) => {
-      if (generation !== runtime.generation || this.stopped || !waitsOnTailscale(text) || (runtime.machine.action_required === "tailscale_check" && runtime.machine.error === text)) return;
-      runtime.machine.action_required = "tailscale_check"; runtime.machine.error = text; runtime.failingSince = undefined;
+      if (generation !== runtime.generation || this.stopped || (runtime.machine.action_required === "tailscale_check" && runtime.machine.error === text) || !this.waitsOnApproval(runtime, text)) return;
+      runtime.machine.error = text;
       this.emit();
     };
     try {
@@ -2690,7 +2703,7 @@ export class MachineManager {
     if (patch.enabled !== undefined) {
       if (typeof patch.enabled !== "boolean") throw new Error("enabled must be boolean");
       runtime.machine.enabled = patch.enabled;
-      if (!patch.enabled && runtime.machine.action_required === "windows_login") { runtime.machine.action_required = null; runtime.machine.error = null; }
+      if (!patch.enabled && (runtime.machine.action_required === "windows_login" || runtime.machine.action_required === "tailscale_check")) { runtime.machine.action_required = null; runtime.machine.error = null; }
       this.disconnect(runtime);
       for (const [id, job] of this.jobs) if (job.public.machine_id === runtime.machine.id) this.cancelJob(id);
       if (!patch.enabled) this.dropUpdate(runtime);
