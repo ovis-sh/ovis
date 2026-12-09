@@ -41,7 +41,7 @@ What App Store Connect has:
 Check App Store Connect for a later build before uploading. The App and OvisNotifications targets
 inherit the same project-level build number in Debug and Release.
 
-The app carries the hosted shell of a release ([The shell inside the app](../../docs/native-app.md#the-shell-inside-the-app-ios)),
+The app carries the hosted shell of a release,
 and Xcode archives `sh.ovis.app` only with one: the tag's `dist-shell.tar.gz`, checked against the SHA-256 the release
 published with it, never a shell built on this Mac, and never none. Build from the same tag, as the Android app is
 (`app/store/android.md`), so the native code and the shell it serves are one release's:
@@ -226,7 +226,6 @@ natively that no website can:
 ## 9. Every upload
 
 - Raise `CURRENT_PROJECT_VERSION`; raise `MARKETING_VERSION` for each public release. Both are the
-  project's build settings, so the app and its extension keep one version
-  ([docs/native-app.md](../../docs/native-app.md#the-app-app)).
+  project's build settings, so the app and its extension keep one version.
 - Archive and upload as in section 3, and try the build in TestFlight on a phone.
 - For review: select the build on the version page > Add for Review > Submit.

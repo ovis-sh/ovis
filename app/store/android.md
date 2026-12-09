@@ -47,7 +47,7 @@ Play holds the app signing key.
 `OVIS_UPLOAD_PROPERTIES` names that file. A missing file or a missing entry fails a release
 build with what is wrong, never a debug build.
 
-The app carries the hosted shell of a release ([The bundled shell](../../docs/native-app.md#the-bundled-shell-android)),
+The app carries the hosted shell of a release,
 and Gradle builds the store app only from one: the tag's `dist-shell.tar.gz`, checked against the SHA-256 the
 release published with it, never a shell built on this machine, which would carry this machine's environment
 (`OVIS_ACCOUNT_SERVICE_URL` and the like) into the app. Build from the same tag:

@@ -1,6 +1,6 @@
 # ovis-push: Android push through FCM
 
-The Android half of the phone app's push (docs/native-app.md, "Notifications"). The PC's
+The Android half of the phone app's push (push-relay/README.md). The PC's
 `server/push.ts` sends Web Push as it does to a browser; the push relay (`push-relay/`) hands
 each push to Firebase Cloud Messaging (FCM) as a data message holding the PC's ciphertext; this
 module receives it, decrypts it with keys only the phone holds, and shows it. Neither the relay
@@ -9,8 +9,7 @@ nor Google can read a push.
 ## What is here
 
 The `OvisPush` Capacitor plugin (`OvisPushPlugin`) answers the client's `src/lib/push.ts` like a
-browser's push manager, as the iOS app's plugin does (`app/ios/App/App/OvisPushPlugin.swift`;
-docs/native-app.md, "Push in the app"). `OvisMessagingService` receives the FCM data messages,
+browser's push manager, as the iOS app's plugin does (`app/ios/App/App/OvisPushPlugin.swift`). `OvisMessagingService` receives the FCM data messages,
 decrypts them (`WebPushDecrypt`, RFC 8291 / RFC 8188 `aes128gcm`) and shows them.
 
 The module is wired in from `app/android/settings.gradle`, which includes it and adds it to
