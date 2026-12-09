@@ -2405,7 +2405,8 @@ describe("#16 sweep, folded into My PCs: a signed-in front page with nothing on 
     expect(unanswered).not.toContain("Not approved");
     const removed = failed("revoked");
     expect(plain(removed)).toBe("removed");
-    expect(removed).toContain("This device was removed from Mac. Ask again to join it.");
+    expect(removed).toContain("This device was removed from Mac");
+    expect(removed).toContain('data-action="ask-again"');
     // refused before anybody was asked (a PC in no account yet, one paused after too many tries): nobody declined it
     const refused = failed("pair-unavailable");
     expect(plain(refused)).toBe("refused");
@@ -2422,5 +2423,15 @@ describe("#16 sweep, folded into My PCs: a signed-in front page with nothing on 
     const html = render({ ...props({ kind: "failed", failure: "revoked", name: "Mac", detail: null, server_id: id }), signedIn: true, onAskAgain: none });
     expect(plain(html)).toBe("removed");
     expect(html).toContain('data-action="ask-again"');
+  });
+
+  it("shows the same removal and Back action before and after account sign-out is known", () => {
+    const screen = props({ kind: "failed", failure: "revoked", accountSignIn: true, name: "Mac", detail: null, server_id: id });
+    const signedOut = render({ ...screen, signedIn: false, onAskAgain: none });
+    const stillShowingSignedIn = render({ ...screen, signedIn: true, onAskAgain: none });
+    expect(signedOut).toContain("This device was removed from Mac");
+    expect(signedOut).toMatch(/<button[^>]*>Back<\/button>/);
+    expect(signedOut).not.toContain("scan a new QR code");
+    expect(stillShowingSignedIn).toBe(signedOut);
   });
 });

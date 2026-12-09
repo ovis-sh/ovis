@@ -402,8 +402,9 @@ export function RelayShell(props: RelayShellProps) {
     );
   }
 
-  // #16: a signed-in device removed from a PC it had opened says so in one line, with Ask again
-  if (scoped && state.kind === "failed" && state.failure === "revoked" && props.signedIn === true && props.onAskAgain) {
+  // A revoked account-key open goes to the same failure card before and after sign-out is known.
+  // Only a revoked pairing can offer to rejoin using the still-signed-in account as a separate way in.
+  if (scoped && state.kind === "failed" && state.failure === "revoked" && state.accountSignIn !== true && props.signedIn === true && props.onAskAgain) {
     return (
       <main className="relay-shell-screen" data-relay-state={stateName}>
         <PcApprovalWait reason="removed" name={pc} onQr={qrOrCode(onCodeStart)} onAskAgain={props.onAskAgain} />

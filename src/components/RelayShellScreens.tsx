@@ -45,7 +45,7 @@ export function PcApprovalWait({ reason, name, digits = null, onQr, onCheck, onA
       // the PC turned the request down before anybody was asked (in no account yet, paused after too many tries): nobody declined it
       case "refused": return t("{name} cannot take this device yet", { name: name ?? t("this PC") });
       case "unanswered": return t("No answer from {name}", { name: name ?? t("this PC") });
-      case "removed": return t("This device was removed from {name}. Ask again to join it.", { name: name ?? t("this PC") });
+      case "removed": return relayFailureText(t, "revoked", name ?? t("this PC")).title;
       default: {
         const exhaustive: never = reason;
         return exhaustive;
