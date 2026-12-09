@@ -86,6 +86,8 @@ interface Graph {
   leaves: string[];
   /** importer app -> imported app -> globs of the imported app's paths it may import */
   appImports: Record<string, Record<string, string[]>>;
+  /** file -> why it must name a module at run time (the graph cannot follow such an import, so each one is reviewed here) */
+  computedImports: Record<string, string>;
   /** every import of a non-test file inside a workspace: the file, its line, and the repository path it names, or no path when its name is computed */
   imports: WorkspaceImport[];
 }
@@ -152,6 +154,7 @@ function workspaceProblems(graph: Graph): string[] {
   for (const { file, line, target } of graph.imports) {
     const from = workspaceOf(file);
     if (from !== undefined && target === undefined) {
+      if (file in graph.computedImports) continue;
       problems.push(`${file}:${line} imports a module whose name is computed: write the path as one literal string, so the workspace graph can check where it leads.`);
       continue;
     }
@@ -166,6 +169,10 @@ function workspaceProblems(graph: Graph): string[] {
       const inside = target === to ? "" : target.slice(to.length + 1);
       if (!globs.some((glob) => new Bun.Glob(glob).match(inside))) problems.push(`${file}:${line} imports ${target}, outside what ${from} may import from ${to} (${globs.join(", ")} in ${DAG}). Move the code into a package, or take it through a path the list allows.`);
     }
+  }
+  const computed = new Set(graph.imports.filter(({ target }) => target === undefined).map(({ file }) => file));
+  for (const file of Object.keys(graph.computedImports)) {
+    if (!computed.has(file)) problems.push(`${file} is listed in ${DAG} "computedImports" but imports no module by a computed name any more: remove its entry.`);
   }
   return problems;
 }
@@ -182,7 +189,7 @@ function realGraph(): Graph {
   const code = root.workspaces.flatMap((dir) => [...new Bun.Glob(`${dir}/**/*.{${extensions}}`).scanSync({ cwd: repo })])
     .filter((file) => !file.split("/").includes("node_modules") && !isTestCode(file)).sort();
   const imports = code.flatMap((file) => workspaceImports(file, read(file), dirOf));
-  const dag = JSON.parse(read(DAG)) as Pick<Graph, "leaves" | "appImports">;
+  const dag = JSON.parse(read(DAG)) as Pick<Graph, "leaves" | "appImports" | "computedImports">;
   return { workspaces, imports, ...dag };
 }
 
@@ -202,6 +209,7 @@ describe("the workspace graph", () => {
       workspaces: [ws("packages/crypto"), ws("packages/protocol", ["packages/crypto"]), ws("packages/mux", ["packages/protocol"]), ws("apps/host", ["packages/mux"]), ws("apps/web"), ws("apps/cli", ["apps/host", "apps/web"])],
       leaves: ["packages/crypto"],
       appImports: { "apps/cli": { "apps/host": ["**"], "apps/web": ["src/lib/account/**"] } },
+      computedImports: {},
       imports: [
         { file: "apps/host/a.ts", line: 1, target: "packages/mux/m.ts" },
         { file: "apps/cli/main.ts", line: 2, target: "apps/web/src/lib/account/service.ts" },
@@ -266,6 +274,15 @@ describe("the workspace graph", () => {
         "apps/host/a.ts:5 imports apps/web from apps/web, which apps/host/package.json does not list: add \"@ovis/web\": \"workspace:*\" there if the graph allows it (packages never import apps, leaves import only leaves), else move the code into a package apps/host may import.",
         "apps/cli/main.ts:6 imports apps/web/src/App.tsx, outside what apps/cli may import from apps/web (src/lib/account/** in scripts/ratchets/workspace-dag.json). Move the code into a package, or take it through a path the list allows.",
         "apps/host/a.ts:7 imports a module whose name is computed: write the path as one literal string, so the workspace graph can check where it leads.",
+      ]);
+    });
+
+    it("lets a reviewed computed import through, and refuses a stale entry", () => {
+      const graph = clean();
+      graph.imports.push({ file: "apps/host/launch.ts", line: 3 });
+      graph.computedImports = { "apps/host/launch.ts": "runs the launcher file its caller names", "apps/host/gone.ts": "no longer computed" };
+      expect(workspaceProblems(graph)).toEqual([
+        "apps/host/gone.ts is listed in scripts/ratchets/workspace-dag.json \"computedImports\" but imports no module by a computed name any more: remove its entry.",
       ]);
     });
 
