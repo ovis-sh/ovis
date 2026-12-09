@@ -4,6 +4,8 @@ import type { CaseRun } from "../skill-menu-case.ts";
 import { openLens } from "../header-lens.ts";
 
 export const agent = "claude";
+/** the demo's own idle Claude pane: its transport answers this pane's commands as Claude's */
+export const pane = "flaky";
 const builtin = (name: string, description: string, rest: Partial<SlashCommand> = {}): SlashCommand => ({ name, description, source: "builtin", ...rest });
 export const commands: SlashCommand[] = [
   builtin("compact", "Compact conversation context", { forms: [{ match: "bare", interaction: "none" }, { match: "other", interaction: "none" }] }),
