@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { existsSync } from "node:fs";
 import { join, posix } from "node:path";
 import ts from "typescript-api";
-import { HOME, fail, files, folders, importClosure, isTestCode, lineOf, read, relativeImports, repo, stripComments } from "../../scripts/source-scan.ts";
+import { HOME, fail, files, folders, importClosure, isTestCode, lineOf, read, relativeImports, repo, stripComments, under } from "../../scripts/source-scan.ts";
 
 const serverCode = (): string[] => [...new Set(["apps/host/agents/**/*.{ts,mjs,js}", "apps/host/services/**/*.{ts,mjs,js}", "apps/host/account/**/*.{ts,mjs,js}", "apps/host/panes/**/*.{ts,mjs,js}", "apps/host/platform/**/*.{ts,mjs,js}", "apps/host/dialogs/**/*.{ts,mjs,js}", "apps/host/core/**/*.{ts,mjs,js}", "apps/host/*.{ts,mjs,js}", "apps/host/routes/**/*.{ts,mjs,js}", "apps/host/relay/**/*.{ts,mjs,js}", "apps/host/herdr-core/**/*.{ts,mjs,js}", "apps/host/skills/**/*.{ts,mjs,js}", "server/**/*.{ts,mjs,js}", "apps/host/approvals/**/*.{ts,mjs,js}", "apps/host/terminal/**/*.{ts,mjs,js}", "apps/host/herdr-host/**/*.{ts,mjs,js}", "apps/host/pane-models/**/*.{ts,mjs,js}", "apps/host/herdr/**/*.{ts,mjs,js}", "apps/host/pty/**/*.{ts,mjs,js}", "apps/host/skill-invocations/**/*.{ts,mjs,js}", "apps/host/fixtures/**/*.{ts,mjs,js}", "apps/host/runtime/**/*.{ts,mjs,js}", "apps/cli/main.ts"].flatMap((pattern) => files(pattern)))].sort().filter((file) => !/\.test\.ts$|\.fake\.ts$/.test(file));
 
@@ -20,8 +20,17 @@ describe("PTY sidecar boundary", () => {
   // node-pty panics Bun (oven-sh/bun#18546); terminals run on the Rust PTY host instead
   const LOAD = /\bfrom\s*["'](?:@lydell\/)?node-pty[^"']*["']|\bimport\s*\(?\s*["'](?:@lydell\/)?node-pty[^"']*["']|\b(?:require|createRequire\s*\([^()]*(?:\([^()]*\))?[^()]*\))\s*\(\s*["'](?:@lydell\/)?node-pty[^"']*["']/;
 
+  // every folder that runs under Bun, by role, so a move of the host, the hc package or the plugin keeps them scanned
+  const scanned = (): string[] => [...under([HOME.host, HOME.hc, HOME.web, HOME.shared, HOME.scripts, HOME.site, HOME.telemetry, HOME.tui], "**/*.{ts,tsx,mjs,cjs,js}"), "vite.config.ts"]
+    .filter((file) => file !== "apps/host/conventions.test.ts");
+
+  it("reads the PTY host's code and the plugin wherever they sit", () => {
+    const code = scanned();
+    expect([`${HOME.host}/pty/session.ts`, ...folders(HOME.scripts).map((folder) => `${folder}/plugin-launch.ts`).filter((file) => existsSync(join(repo, file)))].filter((file) => !code.includes(file))).toEqual([]);
+  });
+
   it("never loads node-pty", () => {
-    const code = [...files("{server,src,shared,scripts,site,telemetry,tui}/**/*.{ts,tsx,mjs,cjs,js}"), "vite.config.ts"].filter((file) => file !== "apps/host/conventions.test.ts");
+    const code = scanned();
     const loads = matches(code, LOAD);
     fail(loads.map((load) => load.at),
       "node-pty must never load inside Bun: it panics the runtime (oven-sh/bun#18546). PTY work goes through PtySession (apps/host/pty/session.ts) on the Rust PTY host (crates/pty-sidecar).");
@@ -308,7 +317,8 @@ describe("conversations told by their text", () => {
 describe("remote PC bundle boundary", () => {
   // scripts/build-remote-bundle.ts ships server/, shared/ and apps/host/integrations/ but not src/ or relay/: code
   // there that imports either loads from a checkout, where every check runs, and not on a remote PC (#2220)
-  const SRC_IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*)["']((?:\.\.\/)+(?:src|relay)\/[^"']*)["']/;
+  // every import that climbs out of its folder; leavesBundle then decides by role whether it leaves the bundle
+  const SRC_IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*)["']((?:\.\.\/)+[^"']+)["']/;
   const outsideBundle = [...folders(HOME.web), ...folders(HOME.relay)];
   const leavesBundle = (file: string, spec: string) => {
     const path = posix.normalize(posix.join(posix.dirname(file), spec));
@@ -316,14 +326,17 @@ describe("remote PC bundle boundary", () => {
   };
 
   it("never imports src/ or relay/ from code the remote bundle carries", () => {
-    const shipped = [...serverCode(), ...files("{shared,integrations}/**/*.{ts,mjs,js}").filter((file) => !file.endsWith(".test.ts"))];
+    const shipped = [...serverCode(), ...under([HOME.shared, HOME.integrations], "**/*.{ts,mjs,js}").filter((file) => !file.endsWith(".test.ts"))];
     fail(matches(shipped, SRC_IMPORT).filter((found) => leavesBundle(found.file, SRC_IMPORT.exec(found.code.slice(found.index))![1]!)).map((found) => found.at),
       "The remote PC bundle (scripts/build-remote-bundle.ts) carries server/, shared/ and apps/host/integrations/, not src/ or relay/: move what this code needs into shared/, as shared/markdown.ts was.");
   });
 
   it("knows an import of src/ from a mention", () => {
     expect(SRC_IMPORT.test("import { parseInline } from \"../src/lib/markdown.ts\";")).toBe(true);
-    expect(SRC_IMPORT.test("import { a } from \"../shared/markdown.ts\";")).toBe(false);
+    expect(SRC_IMPORT.test("import { a } from \"./markdown.ts\";")).toBe(false);
+    // from the integrations' folder, wherever it sits, to the browser code is out of the bundle; to the shared code is not
+    expect(leavesBundle(`${HOME.integrations}/pi-ask.ts`, posix.relative(HOME.integrations, `${HOME.web}/lib/markdown.ts`))).toBe(true);
+    expect(leavesBundle(`${HOME.integrations}/pi-ask.ts`, posix.relative(HOME.integrations, `${HOME.shared}/markdown.ts`))).toBe(false);
     // the specifier from the host's relay/ folder to the top-level relay/, however deep the host sits
     expect(leavesBundle(`${HOME.host}/relay/pair-code.ts`, posix.relative(`${HOME.host}/relay`, `${HOME.relay}/pair-room.ts`))).toBe(true);
     expect(leavesBundle(`${HOME.host}/account/mailbox.ts`, "../relay/identity.ts")).toBe(false);
