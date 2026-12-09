@@ -22,7 +22,8 @@ export async function buildBinary(platform: ServerPlatform, outfile: string, ent
   const statusline = Object.fromEntries(["apps/host/agents/claude/statusline-context.ts", "apps/host/agents/claude/statusline-capture.ts"].map((file) => [basename(file), readFileSync(join(root, file), "utf8")]));
   const build = Bun.spawn([
     process.execPath, "build", "--compile", "--minify", "--bytecode", "--format=esm", `--target=bun-${platform}`,
-    "--no-compile-autoload-bunfig", "--no-compile-autoload-dotenv",
+    // threadEntry resolves the worker beside the compiled dispatcher, not in its source folder.
+    "--entry-naming", "[name].[ext]", "--no-compile-autoload-bunfig", "--no-compile-autoload-dotenv",
     "--define", `OVIS_STATUSLINE_SOURCES=${JSON.stringify(statusline)}`,
     entry, "apps/host/file-worker.ts", "--outfile", outfile,
   ], { cwd: root, stdin: "ignore", stdout: "inherit", stderr: "inherit" });
