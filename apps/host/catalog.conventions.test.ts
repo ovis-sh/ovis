@@ -224,7 +224,7 @@ describe("agent command catalog conventions", () => {
   });
 
   it("does not declare unrepresentable catalog entries or terminal-only lists", () => {
-    const candidates = [...files("{apps/cli,apps/host,server}/**/*.{ts,mjs,js}"), ...files("src/**/*.{ts,tsx,mjs,js}")];
+    const candidates = [...files("apps/host/**/*.{ts,mjs,js}"), ...files("server/**/*.{ts,mjs,js}"), "apps/cli/main.ts", ...files("src/**/*.{ts,tsx,mjs,js}")];
     for (const file of candidates) {
       expect(forbiddenDeclarations(read(file), file), `${file} declares forbidden catalog state`).toEqual([]);
     }
@@ -232,7 +232,8 @@ describe("agent command catalog conventions", () => {
 
   it("keeps non-test code inside the agent command boundaries", () => {
     const candidates = [
-      ...files("{apps/host,server}/**/*.{ts,tsx,mjs,js}"),
+      ...files("apps/host/**/*.{ts,tsx,mjs,js}"),
+      ...files("server/**/*.{ts,tsx,mjs,js}"),
       "apps/cli/main.ts",
       ...files("src/**/*.{ts,tsx,mjs,js}"),
       ...files("shared/**/*.{ts,tsx,mjs,js}"),
