@@ -53,13 +53,21 @@ describe.skipIf(!bin || process.platform === "win32")("terminals Ovis starts on 
     return Object.fromEntries(readFileSync(out, "utf8").split("\n").filter((line) => line.includes("=")).map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]));
   }
 
-  const expected = { GH_TOKEN: "from-profile", NO_COLOR: "", TERM: "xterm-256color", COLORTERM: "truecolor" };
+  // hc before 0.1.23 hands every terminal the agent's NO_COLOR, which Ovis sets empty; 0.1.23 starts the core from the
+  // login's environment (its CHANGELOG, herdr-core#86), so there is none to turn back, and an empty one would turn colour off
+  const [major = 0, minor = 0, patch = 0] = (Bun.spawnSync([bin ?? "true", "--version"]).stdout.toString().match(/(\d+)\.(\d+)\.(\d+)/)?.slice(1) ?? []).map(Number);
+  const loginCore = major > 0 || minor > 1 || (minor === 1 && patch >= 23);
+  const expected = { GH_TOKEN: "from-profile", TERM: "xterm-256color", COLORTERM: "truecolor", ...(loginCore ? {} : { NO_COLOR: "" }) };
+  const colour = (env: Record<string, string>) => {
+    expect(env).toMatchObject(expected);
+    if (loginCore) expect(env["NO_COLOR"]).toBeUndefined();
+  };
 
   it("gives the move's panes the user's login environment in colour", async () => {
     const destination = await coreDestination(join(root, "ovis-state"), "env-move");
     try {
       const made = await destination.createWorkspace("env-move", join(root, "home"), "moved");
-      expect(await paneEnv(made.paneId)).toMatchObject(expected);
+      colour(await paneEnv(made.paneId));
     } finally { destination.close(); }
   }, TEST_MS);
 
@@ -69,7 +77,7 @@ describe.skipIf(!bin || process.platform === "win32")("terminals Ovis starts on 
     if (!adapter) throw new Error("runtime did not start");
     try {
       const made = await workspaceCreate({ cwd: join(root, "home"), label: "served" }, adapter.socketPath);
-      expect(await paneEnv(made.root_pane.pane_id)).toMatchObject(expected);
+      colour(await paneEnv(made.root_pane.pane_id));
     } finally { adapter.stop(); }
   }, TEST_MS);
 });
