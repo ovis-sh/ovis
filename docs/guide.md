@@ -896,9 +896,9 @@ The one-line install on Linux and macOS, and `bun run start`, look for a newer *
 
 An update is installed beside the running server, which keeps serving meanwhile: on Linux and macOS, the compiled server the one-line installer put in place downloads the new release's server and checks its signature, and a source install builds and typechecks the release in a private checkout. The new server must pass a health check, or the previous one comes back. herdr and your agents keep running, and a **Reload app** notice lets you save drafts before the new frontend loads.
 
-On Windows, the one-line install does not update itself: **Settings → About** says to run the installer again (`irm https://ovis.sh/install.ps1 | iex`), which stops the running server, puts the new release in its place and starts it.
+On Windows, the one-line install of the compiled server does not update itself: **Settings → About** says to run the installer again (`irm https://ovis.sh/install.ps1 | iex`), which stops the running server, puts the new release in its place and starts it.
 
-After a `git pull` and a build in the checkout the app runs from, reloading the page cannot bring the update in: the server keeps running its old code. The page says so in place of the **Reload app** notice and asks you to restart Ovis on the PC. The one-line install restarts with its actions in herdr:
+After a `git pull` and a build in the checkout the app runs from, reloading the page cannot bring the update in: the server keeps running its old code. The page says so in place of the **Reload app** notice and asks you to restart Ovis on the PC. On herdr-core, the one-line install restarts with `ovis stop`, then `ovis start`; on herdr, with its actions in herdr:
 
 ```sh
 herdr plugin action invoke devswha.ovis.stop

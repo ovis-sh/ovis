@@ -251,7 +251,7 @@ it holds push keys, device subscriptions and saved PCs.
 ## Update
 
 - Settings → **About** → **Update and restart** when a new release (`vX.Y.Z`) is out. It works for
-  the install from step 2 and for a source checkout. The new
+  the Linux or macOS install from step 2 and for a source checkout. The new
   version is built separately and the app restarts only if the build and health check pass.
   An install of the compiled server on Linux or macOS downloads the new release's checked binary
   instead of building it. A new version that keeps stopping in its first minutes is replaced by the
@@ -266,7 +266,7 @@ Stop Ovis, take it out of herdr, and remove the compiled server:
 
 ```bash
 # an install from before the rename runs, or is registered, under its old id until the installer moves it
-herdr plugin action invoke devswha.ovis.stop || herdr plugin action invoke devswha.herdr-web-ui.stop
+ovis stop || herdr plugin action invoke devswha.ovis.stop || herdr plugin action invoke devswha.herdr-web-ui.stop
 herdr plugin uninstall devswha.ovis || herdr plugin uninstall devswha.herdr-web-ui
 rm -rf ~/.local/share/ovis/bin ~/.local/share/ovis/releases ~/.local/share/ovis/plugin   # Linux and macOS
 ```
@@ -287,7 +287,7 @@ disabled in launchd's per-user overrides, which is harmless.
 An install on herdr-core (no herdr) is not in herdr: stop it and remove its service and checkout.
 
 ```bash
-bun ~/.local/share/ovis/app/scripts/plugin.ts stop
+ovis stop
 systemctl --user disable --now ovis && rm ~/.config/systemd/user/ovis.service   # Linux
 launchctl bootout gui/$(id -u)/sh.ovis.server; rm ~/Library/LaunchAgents/sh.ovis.server.plist   # macOS
 rm -rf ~/.local/share/ovis/app

@@ -153,7 +153,7 @@ export function sanitizedVerifyEnv(
   Object.assign(env, overrides);
   const host = env["HOST"]?.trim();
   if (host && bindScope(host) === "other") {
-    throw new Error(`Refusing HOST=${host}: 0.0.0.0 or a LAN address opens the server beyond this PC and the tailnet. Bind 127.0.0.1 or the Tailscale IP.`);
+    throw new Error(`Refusing HOST=${host}: bind 127.0.0.1 or the Tailscale IP, never 0.0.0.0 or a LAN address, which open the server beyond this PC and the tailnet.`);
   }
   return env;
 }
