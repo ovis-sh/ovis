@@ -198,6 +198,17 @@ describe("server-move", () => {
     expect(tree(spread)).toBe(before);
   });
 
+  it("refuses a target that any file in the working tree holds, and moves nothing", () => {
+    const root = repoOf(FILES);
+    // untracked, and the second of the run's moves: the first would be done when the second failed
+    mkdirSync(join(root, "server/panes"), { recursive: true });
+    writeFileSync(join(root, "server/panes/gadget.ts"), "export const mine = 1;\n");
+    const { code, out } = move(root, "platform", "panes");
+    expect(code).toBe(1);
+    expect(out).toContain("server/gadget.ts -> server/panes/gadget.ts: a file is already there.");
+    expect(git(root, "status", "--porcelain")).toBe("?? server/panes/\n");
+  });
+
   it("refuses a row whose file is gone", () => {
     const root = repoOf({ ...FILES, "server/layers.ts": LAYERS.replace('"widget.ts": "platform",', '"widget.ts": "platform",\n  "gone.ts": "platform",') });
     const { code, out } = move(root, "platform");

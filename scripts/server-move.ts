@@ -16,9 +16,9 @@
  *     CI workflows, ratchet records, formal-model pin keys (their hashes do not change) and docs
  *   - a glob over server/ that matched a moved file, to the one form that matches the same files after the move
  * It never rewrites the text KEEP holds, which users' disks or the wire keep as it was written, and lists each it kept.
- * It refuses, changing nothing (exit 1): a row whose file is gone, a target already taken, a glob no rewrite keeps,
- * a PENDING row it cannot read or delete, and a moved file that names a thread's entry from its own place (in the
- * compiled binary that place is the bundle).
+ * It refuses, changing nothing (exit 1): a row whose file is gone, a target where the working tree holds a file,
+ * tracked or not, a glob no rewrite keeps, a PENDING row it cannot read or delete, and a moved file that names a
+ * thread's entry from its own place (in the compiled binary that place is the bundle).
  * What it cannot read it leaves as written and lists under "check by hand" (exit 2): a moved file's other uses of its
  * own place, a relative path kept in a string, a join of a server folder and a computed name, and a regular
  * expression that matches a moved file on one side of its move only.
@@ -26,7 +26,7 @@
  * Rerunnable: what it moved has left PENDING, so a second run changes nothing, and a reviewer who runs the same
  * command on a move PR's base gets the PR's tree.
  */
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, posix, resolve } from "node:path";
 import ts from "typescript-api";
 import { folderLayer, own, pendingTable } from "./layer-scan.ts";
@@ -81,6 +81,17 @@ const dirs = new Set<string>(["."]);
 for (const file of tracked) for (let dir = posix.dirname(file); dir !== "."; dir = posix.dirname(dir)) dirs.add(dir);
 const read = (file: string): string => readFileSync(join(root, file), "utf8");
 
+/**
+ * Whether the working tree holds anything at `file`, tracked or not, or a file where one of its folders goes: git mv
+ * would fail there after the moves before it were done.
+ */
+const occupied = (file: string): boolean => {
+  for (let path = file; path !== "."; path = posix.dirname(path)) {
+    const entry = lstatSync(join(root, path), { throwIfNoEntry: false });
+    if (entry !== undefined) return path === file || !entry.isDirectory();
+  }
+  return false;
+};
 const refused: string[] = [];
 const byHand: string[] = [];
 const kept: string[] = [];
@@ -102,7 +113,7 @@ for (const path of Object.keys(PENDING)) {
   if (!trackedSet.has(from)) {
     // a file already at its target is a row an earlier run left behind
     if (!trackedSet.has(to)) refused.push(`${PLAN} PENDING names ${from}, which is not here: delete the row.`);
-  } else if (trackedSet.has(to)) refused.push(`${from} -> ${to}: a file is already there.`);
+  } else if (occupied(to)) refused.push(`${from} -> ${to}: a file is already there.`);
   else moves.set(from, to);
 }
 
@@ -141,7 +152,7 @@ for (const test of tracked.filter((file) => file.startsWith("server/") && isTest
   if (placed === null || placed.home === posix.dirname(test)) continue;
   const to = posix.join(placed.home, posix.basename(test));
   if (!inSelection(to)) continue;
-  if (trackedSet.has(to)) refused.push(`${test} -> ${to}: a file is already there.`);
+  if (occupied(to)) refused.push(`${test} -> ${to}: a file is already there.`);
   else { moves.set(test, to); why.set(test, placed.why); }
 }
 const taken = new Map<string, string>();
