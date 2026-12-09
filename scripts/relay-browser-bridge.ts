@@ -1,16 +1,16 @@
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { WebSocketRoute } from "playwright-core";
-import type { createServer } from "../server/index.ts";
-import type { RelayService } from "../server/relay/service.ts";
+import type { createServer } from "../apps/host/index.ts";
+import type { RelayService } from "../apps/host/relay/service.ts";
 
 export interface RelayServerTree { dir: string; createServer: typeof createServer; RelayService: typeof RelayService }
 
 export async function relayServerTree(dir = process.env["RELAY_E2E_SERVER_DIR"] || join(import.meta.dir, "..")): Promise<RelayServerTree> {
   const tree = resolve(dir);
-  if (!existsSync(join(tree, "server/relay/service.ts"))) throw new Error(`${tree} holds no server/relay/: not a relay-capable server tree`);
-  const { createServer } = await import(join(tree, "server/index.ts")) as typeof import("../server/index.ts");
-  const { RelayService } = await import(join(tree, "server/relay/service.ts")) as typeof import("../server/relay/service.ts");
+  if (!existsSync(join(tree, "server/relay/service.ts"))) throw new Error(`${tree} holds no apps/host/relay/: not a relay-capable server tree`);
+  const { createServer } = await import(join(tree, "server/index.ts")) as typeof import("../apps/host/index.ts");
+  const { RelayService } = await import(join(tree, "server/relay/service.ts")) as typeof import("../apps/host/relay/service.ts");
   return { dir: tree, createServer, RelayService };
 }
 

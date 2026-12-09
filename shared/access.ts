@@ -56,7 +56,7 @@ export function inferDeviceKind(label: string): DeviceKind | undefined {
   return undefined;
 }
 
-/** Who Portal's own sign-in let in, as it states it to the app (server/access.ts `portalLogin`). */
+/** Who Portal's own sign-in let in, as it states it to the app (apps/host/services/access/access.ts `portalLogin`). */
 export interface PortalLogin {
   /** the wallet address, link name, or verified email or sub:<id> that signed in */
   readonly user: string;
@@ -84,7 +84,7 @@ export interface HealthAuth {
 /**
  * GET /api/health, authenticated requests only: this server answers on an address beyond this
  * PC while no access token is set and no device has ever been paired, so anything that can
- * reach that address is let in (`open` in `server/access.ts`). It is a warning, never a gate:
+ * reach that address is let in (`open` in `apps/host/services/access/access.ts`). It is a warning, never a gate:
  * nothing about who is let in changes because this field exists.
  *
  * Never sent to a request that did not get in. "This host runs Ovis with no token"
@@ -112,9 +112,9 @@ export interface DirectExposure {
   readonly host: string;
 }
 
-/** The configured bind address, read from its literal (`bindScope` in server/access.ts): never a DNS lookup or the request's Host. */
+/** The configured bind address, read from its literal (`bindScope` in apps/host/services/access/access.ts): never a DNS lookup or the request's Host. */
 export type BindScope = "loopback" | "tailnet" | "other";
-/** How this one request arrived, as far as it proves (`observedIngress` in server/access.ts); not how every device reaches the server. `direct`: no proxy said it forwarded the request, which a proxy that adds nothing (an SSH tunnel, nginx's bare `proxy_pass`) also looks like. `portal`: Portal vouched for the request with its proof, whatever signed it in (the token or a paired device too), or, running with no sign-in and so with no proof, it came from this PC in the shape Portal forwards to an address that Portal serves. */
+/** How this one request arrived, as far as it proves (`observedIngress` in apps/host/services/access/access.ts); not how every device reaches the server. `direct`: no proxy said it forwarded the request, which a proxy that adds nothing (an SSH tunnel, nginx's bare `proxy_pass`) also looks like. `portal`: Portal vouched for the request with its proof, whatever signed it in (the token or a paired device too), or, running with no sign-in and so with no proof, it came from this PC in the shape Portal forwards to an address that Portal serves. */
 export type ObservedIngress = "direct" | "proxy" | "tailscale" | "funnel" | "unknown" | "relay" | "portal";
 
 /**

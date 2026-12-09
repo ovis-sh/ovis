@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { readSaved } from "../../../shared/desktop-command-listener.ts";
 import { processStart, processStartSync, runProcess, windowsProcessQuery, withoutInherited } from "../../../shared/desktop-process.ts";
-import { RENAMED } from "../../../server/legacy-env.ts";
+import { RENAMED } from "../../../apps/host/platform/legacy-env.ts";
 import { choosePort, compareVersions, coreEnv, endLeftover, installCore, layout, openLog, portFree, processCommand, serverEnv, startCore, startServer, stopServer, writeSaved } from "./children.ts";
 
 const dirs: string[] = [];
@@ -23,10 +23,10 @@ function tempDir(): string {
 
 function fakeServer(script: string): ReturnType<typeof layout> {
   const root = tempDir();
-  mkdirSync(join(root, "server"), { recursive: true });
+  mkdirSync(join(root, "apps", "host"), { recursive: true });
   writeFileSync(join(root, "script.ts"), script);
-  writeFileSync(join(root, "server", "ovis-server"), `#!/bin/sh\n[ "$1" = serve ] || exit 64\nexec "${process.execPath}" "${join(root, "script.ts")}"\n`);
-  chmodSync(join(root, "server", "ovis-server"), 0o755);
+  writeFileSync(join(root, "apps", "host", "ovis-server"), `#!/bin/sh\n[ "$1" = serve ] || exit 64\nexec "${process.execPath}" "${join(root, "script.ts")}"\n`);
+  chmodSync(join(root, "apps", "host", "ovis-server"), 0o755);
   return layout(root);
 }
 

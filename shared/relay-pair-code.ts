@@ -11,7 +11,7 @@
  *   PC -> device   M3 { box }                 the offer, ChaCha20-Poly1305 under HKDF(ISK, "offer")
  *
  * The PC checks `confirm` before it sends anything that depends on the password, so a wrong guess
- * costs the guesser one live try (server/relay/pair-code.ts counts them).
+ * costs the guesser one live try (apps/host/relay/pair-code.ts counts them).
  */
 import { chacha20poly1305 } from "@noble/ciphers/chacha.js";
 import { ristretto255, ristretto255_hasher } from "@noble/curves/ed25519.js";

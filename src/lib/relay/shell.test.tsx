@@ -13,8 +13,8 @@ import { RelayShellCardContent } from "../../components/RelayShellScreens.tsx";
 import { KEY_APPROVAL_CAUSES } from "../../../shared/pair-fingerprint.ts";
 
 import { exportPublicKey, generateKeyPair, openDaemonSecureChannel, type Transport as NoiseTransport } from "../../../shared/relay-e2ee.ts";
-import { RelaySession } from "../../../server/relay/session.ts";
-import { bounded, relayDevice, relayFixture } from "../../../server/relay/test-helpers.ts";
+import { RelaySession } from "../../../apps/host/relay/session.ts";
+import { bounded, relayDevice, relayFixture } from "../../../apps/host/relay/test-helpers.ts";
 import { unitHerdrOnly } from "../../../scripts/test-herdr.ts";
 import { encodeOffer } from "../../../shared/relay-offer.ts";
 import { deriveServerId } from "../../../shared/relay-server-proof.ts";
@@ -678,7 +678,7 @@ describe("the hosted shell's front page", () => {
     });
 
     /**
-     * The new row has no account (server/devices.ts, enrollRelay), so the status lists it as unlinked until its
+     * The new row has no account (apps/host/services/access/devices.ts, enrollRelay), so the status lists it as unlinked until its
      * `link` (accountRows), and the link ends the row's other sessions, the app's among them (linkAccountKey,
      * onLinked: `auth_changed`).
      */

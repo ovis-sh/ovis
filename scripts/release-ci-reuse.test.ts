@@ -822,7 +822,7 @@ describe("ci.yml", () => {
   ];
 
   it("reads the event from the runner's environment only where a push run may differ from Release's own", () => {
-    const reading = files("{src,shared,server,scripts,telemetry,push-relay,relay,integrations,tui}/**/*.{ts,tsx,js,mjs,cjs,sh}")
+    const reading = [...new Set(["{src,shared,server,scripts,telemetry,push-relay,relay,integrations,tui}/**/*.{ts,tsx,js,mjs,cjs,sh}", "apps/host/agents/**/*.{ts,tsx,js,mjs,cjs,sh}", "apps/host/services/**/*.{ts,tsx,js,mjs,cjs,sh}", "apps/host/account/**/*.{ts,tsx,js,mjs,cjs,sh}", "apps/host/panes/**/*.{ts,tsx,js,mjs,cjs,sh}", "apps/host/platform/**/*.{ts,tsx,js,mjs,cjs,sh}", "apps/host/dialogs/**/*.{ts,tsx,js,mjs,cjs,sh}", "apps/host/core/**/*.{ts,tsx,js,mjs,cjs,sh}", "apps/host/*.{ts,tsx,js,mjs,cjs,sh}", "apps/host/routes/**/*.{ts,tsx,js,mjs,cjs,sh}", "apps/host/relay/**/*.{ts,tsx,js,mjs,cjs,sh}", "apps/host/herdr-core/**/*.{ts,tsx,js,mjs,cjs,sh}", "apps/host/skills/**/*.{ts,tsx,js,mjs,cjs,sh}", "apps/cli/*.{ts,tsx,js,mjs,cjs,sh}", "apps/host/approvals/**/*.{ts,tsx,js,mjs,cjs,sh}", "apps/host/terminal/**/*.{ts,tsx,js,mjs,cjs,sh}", "apps/host/herdr-host/**/*.{ts,tsx,js,mjs,cjs,sh}", "apps/host/pane-models/**/*.{ts,tsx,js,mjs,cjs,sh}", "apps/host/herdr/**/*.{ts,tsx,js,mjs,cjs,sh}", "apps/host/integrations/**/*.{ts,tsx,js,mjs,cjs,sh}", "apps/host/pty/**/*.{ts,tsx,js,mjs,cjs,sh}", "apps/host/skill-invocations/**/*.{ts,tsx,js,mjs,cjs,sh}", "apps/host/fixtures/**/*.{ts,tsx,js,mjs,cjs,sh}", "apps/host/runtime/**/*.{ts,tsx,js,mjs,cjs,sh}"].flatMap((pattern) => files(pattern)))].sort()
       .filter((file) => file !== "scripts/release-ci-reuse.test.ts" && /\bGITHUB_EVENT_(?:NAME|PATH)\b/.test(read(file)));
     expect(reading, "A script or a test reads the event from the runner's environment somewhere new, or no longer where it did. What it does with it differs between main's push run and the Release run's own ci.yml: list the file in EVENT_VARIABLE_READS with why a Release run may still take main's run").toEqual([...EVENT_VARIABLE_READS].sort());
     expect(read(".github/actions/setup-ci/action.yml")).not.toMatch(/\bgithub\.event|\bGITHUB_EVENT_/);
@@ -863,19 +863,19 @@ describe("ci.yml", () => {
       const docsCommit = git("rev-parse", "HEAD");
       mkdirSync(join(dir, "server/fixtures"), { recursive: true });
       writeFileSync(join(dir, "server/fixtures/prompt.txt"), "Continue?\n");
-      git("add", "server/fixtures/prompt.txt");
+      git("add", "apps/host/fixtures/prompt.txt");
       git("commit", "-q", "-m", "update prompt fixture");
       expect(await decided({ EVENT_NAME: "pull_request", PR_DRAFT: "false", BASE_SHA: docsCommit })).toBe("draft=false\ncode=true\nbrowser=true\nserver=true\n");
 
       const fixtureCommit = git("rev-parse", "HEAD");
-      git("mv", "server/fixtures/prompt.txt", "docs/prompt.txt");
+      git("mv", "apps/host/fixtures/prompt.txt", "docs/prompt.txt");
       git("commit", "-q", "-m", "move prompt to docs");
       expect(await decided({ EVENT_NAME: "pull_request", PR_DRAFT: "false", BASE_SHA: fixtureCommit })).toBe("draft=false\ncode=true\nbrowser=true\nserver=true\n");
 
       const moved = git("rev-parse", "HEAD");
       mkdirSync(join(dir, "server"), { recursive: true });
       writeFileSync(join(dir, "server/store.test.ts"), "export {};\n");
-      git("add", "server/store.test.ts");
+      git("add", "apps/host/store.test.ts");
       git("commit", "-q", "-m", "a unit test");
       expect(await decided({ EVENT_NAME: "pull_request", PR_DRAFT: "false", BASE_SHA: moved })).toBe("draft=false\ncode=true\nbrowser=false\nserver=true\n");
       const tested = git("rev-parse", "HEAD");
@@ -900,7 +900,7 @@ describe("ci.yml", () => {
         git("commit", "-q", "-m", "another pull request, merged meanwhile");
         git("merge", "-q", "--no-ff", "-m", "the run's merge commit", branch);
       };
-      merged("unit-test-only", "server/other.test.ts", "src/Other.tsx");
+      merged("unit-test-only", "apps/host/other.test.ts", "src/Other.tsx");
       expect(await decided({ EVENT_NAME: "pull_request", PR_DRAFT: "false", BASE_SHA: seen })).toBe("draft=false\ncode=true\nbrowser=false\nserver=true\n");
       merged("docs-only", "docs/other.md", "src/Another.tsx");
       expect(await decided({ EVENT_NAME: "pull_request", PR_DRAFT: "false", BASE_SHA: seen })).toBe("draft=false\ncode=false\nbrowser=true\nserver=true\n");

@@ -49,7 +49,7 @@ export interface BrowserSurface {
   readonly scripts: RegExp;
 }
 
-// A server file matches by its name, at server/'s top or in the folders server/layers.ts moves files to: a move never
+// A server file matches by its name, at server/'s top or in the folders apps/host/layers.ts moves files to: a move never
 // renames a file, so it keeps its surfaces. machines also keeps the files that left herdr-core/ for their layer.
 export const BROWSER_SURFACES: readonly BrowserSurface[] = [
   {

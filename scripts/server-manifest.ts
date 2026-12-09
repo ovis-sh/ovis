@@ -27,7 +27,7 @@ export const KEY_FILE = "ovis-server-signing-key.pem";
 export const DIST_ARCHIVE = "ovis-dist.tar.gz";
 /**
  * The public half of OVIS_SERVER_SIGNING_KEY: the release's sign and publish jobs refuse a manifest it does not verify,
- * and install.sh, install.ps1 and scripts/plugin-launch.ts trust no other key. A new key changes this line and the two
+ * and install.sh, install.ps1 and apps/cli/plugin-launch.ts trust no other key. A new key changes this line and the two
  * installers' copies of it (scripts/server-manifest.test.ts holds them equal).
  */
 export const RELEASE_PUBLIC_KEY = "C8+dOD0gpFHoy008ZqHO89vXutaLqlt5uWyIh250OiY=";

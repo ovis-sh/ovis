@@ -1,9 +1,9 @@
 import { expect, it } from "bun:test";
 import { join } from "node:path";
-import { startedByThisPlugin } from "./plugin.ts";
+import { startedByThisPlugin } from "../apps/cli/plugin.ts";
 
-// After herdr plugin update moves a plugin from source to the compiled server (scripts/plugin-launch.ts), Stop runs as
-// the binary while the server running is Bun's server/managed.ts, and the other way round: each form must recognise
+// After herdr plugin update moves a plugin from source to the compiled server (apps/cli/plugin-launch.ts), Stop runs as
+// the binary while the server running is Bun's apps/host/managed.ts, and the other way round: each form must recognise
 // the other's server as this plugin's, and nothing else.
 const checkout = join(import.meta.dir, "..", "plugin checkout");
 const env = { OVIS_PLUGIN_CHECKOUT: checkout };

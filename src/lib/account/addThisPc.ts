@@ -20,7 +20,7 @@ import { AccountServiceError, sameSignIn, SIGN_IN_AGAIN_CODES, type AccountServi
 import type { AccountSession } from "./store.ts";
 
 /**
- * Whether this window is this PC's own window, as the server's ownWindow judges it (server/dispatch.ts): its owner
+ * Whether this window is this PC's own window, as the server's ownWindow judges it (apps/host/routes/dispatch.ts): its owner
  * socket, or the access token on a loopback address (localhost and 127.x included, as the server sees a loopback peer). The server still decides; this only keeps a press it would refuse
  * from costing the account a daily add (one-press PC add, docs/account.md).
  */

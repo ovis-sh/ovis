@@ -526,7 +526,7 @@ async function unseenKeyPc(answers: readonly ("refuse" | "admit")[]) {
   const run = await accountPc({ newUntil: inADay(), open: async (offer, options) => {
     if (options?.accountOpensAll !== true) { joins++; throw new MuxProtocolError("auth_failed", ""); }
     keys.push((await options.store?.get(offer.server_id))?.public_spki);
-    // what a PC answers a key it has not read from the account yet (server/relay/session.ts): a bare auth_failed
+    // what a PC answers a key it has not read from the account yet (apps/host/relay/session.ts): a bare auth_failed
     if ((answers[keys.length - 1] ?? answers.at(-1)) === "refuse") throw new MuxProtocolError("auth_failed", "");
     return new Admitted(offer);
   } });
@@ -684,7 +684,7 @@ it("clearing every cache does not turn a previously admitted PC's refusal into a
 
 it("D5: a PC that answers its page's account sign-in with auth_failed, and never let this device in, is tried again after each of its reads of the account, saying so, then says it has not added this device: no join, and nothing says this device was removed", async () => {
   // a key the account service confirmed as this device's (its number, 7) that the PC has not read yet: the PC reads the
-  // account's list at most once a minute for such sign-ins (server/account/mailbox.ts), and tells no wait (#5327)
+  // account's list at most once a minute for such sign-ins (apps/host/account/mailbox.ts), and tells no wait (#5327)
   const attempts: boolean[] = [];
   const run = await accountPc({ open: async (_offer, options) => {
     attempts.push(options?.accountOpensAll === true);

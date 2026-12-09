@@ -73,7 +73,7 @@ export const LARGE_WS_MESSAGES = "large-ws-messages";
 export const SERVER_TIME_HEADER = "server-time-header";
 /**
  * A 4 MiB outgoing queue (relay-mux-engine.ts) holds one such message and, behind it, the 1 MiB a PC's
- * core still sends to a client while it drains (server/output-window.ts OUTPUT_HARD_BYTES).
+ * core still sends to a client while it drains (apps/host/terminal/output-window.ts OUTPUT_HARD_BYTES).
  */
 export const MAX_LARGE_WS_MESSAGE_BYTES = 3 * 1024 * 1024;
 export const HTTP_END_FLAGS = { STOPPED: 0x0001 } as const;

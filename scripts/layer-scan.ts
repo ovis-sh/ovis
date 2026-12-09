@@ -1,7 +1,7 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join, posix } from "node:path";
 import ts from "typescript-api";
-import { FILE_LAYER, FOLDERS, LAYERS, PENDING, TOP_LEVEL, type Layer } from "../server/layers.ts";
+import { FILE_LAYER, FOLDERS, LAYERS, PENDING, TOP_LEVEL, type Layer } from "../apps/host/layers.ts";
 import { HOME, folderOf, folders, isTestCode, read, relativeImports, repo, resolveSource, under } from "./source-scan.ts";
 
 const { host, scripts } = HOME;
@@ -131,7 +131,7 @@ export function unplaced(code: readonly string[] = serverCode(), exists: (file: 
 export interface PendingRow { path: string; folder: string; start: number; end: number }
 
 /**
- * The rows of PENDING in a text of server/layers.ts as TypeScript reads the object, whatever its quotes, spacing or
+ * The rows of PENDING in a text of apps/host/layers.ts as TypeScript reads the object, whatever its quotes, spacing or
  * comments, with where each sits; `unread` lists what in it is no `"file": "folder"` row, and what does not parse.
  */
 export function pendingTable(text: string): { rows: PendingRow[]; unread: string[] } {

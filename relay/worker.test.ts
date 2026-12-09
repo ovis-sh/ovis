@@ -214,9 +214,9 @@ describe("relay warm sockets", () => {
  * Each wake gets a fresh instance, as if every one were evicted in between.
  */
 describe("relay Durable Object hibernation", () => {
-  /** how often a PC's relay sockets send their keepalive (README; server/relay/link.ts) */
+  /** how often a PC's relay sockets send their keepalive (README; apps/host/relay/link.ts) */
   const PING_MS = 10_000;
-  /** how often a PC's pairing code host sends its keepalive (server/relay/pair-code.ts) */
+  /** how often a PC's pairing code host sends its keepalive (apps/host/relay/pair-code.ts) */
   const PAIR_PING_MS = 30_000;
   /** the closest two alarms of a room with nothing to do may come: each alarm wakes the object */
   const IDLE_WAKE_FLOOR_MS = 60_000;
@@ -355,7 +355,7 @@ describe("relay Durable Object hibernation", () => {
   test("registers the keepalive PCs send as the runtime's auto-response, the same answer the room gives", async () => {
     const fake = fakeState();
     const room = new RelayRoom(fake.state);
-    // the exact frames PCs already out there send and expect (server/relay/link.ts, pair-code.ts):
+    // the exact frames PCs already out there send and expect (apps/host/relay/link.ts, pair-code.ts):
     // a different request would wake the object for every keepalive of every PC
     expect(fake.state.autoResponse).toBeInstanceOf(FakeAutoResponse);
     expect(fake.state.autoResponse).toEqual({ request: '{"type":"ping"}', response: '{"type":"pong"}' });

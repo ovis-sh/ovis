@@ -375,8 +375,8 @@ describe("DESIGN.md", () => {
       .toEqual(["class drawer-toggle", "class is-mark", "class header-tabs", "class browser-tabs", "class modal*"]);
     expect(named(["--accent", "color-mix(in srgb, var(--accent) 9%, var(--bg))", "--syntax-*", "claude --resume"].map(span).join(" ")))
       .toEqual(["token --accent", "token --accent", "token --bg", "token --syntax-*"]);
-    expect(named(["lib/sheets.ts", "server/dispatch.ts:223-243", "bun scripts/check.ts", "app/electron/src/browsers.ts", "scripts/"].map(span).join(" ")))
-      .toEqual(["path src/lib/sheets.ts", "path server/dispatch.ts", "path scripts/check.ts"]);
+    expect(named(["lib/sheets.ts", "apps/host/routes/dispatch.ts:223-243", "bun scripts/check.ts", "app/electron/src/browsers.ts", "scripts/"].map(span).join(" ")))
+      .toEqual(["path src/lib/sheets.ts", "path apps/host/routes/dispatch.ts", "path scripts/check.ts"]);
     expect(named("lib/sheets.ts outside a span")).toEqual([]);
   });
 });

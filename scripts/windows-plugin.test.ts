@@ -3,9 +3,9 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync,
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { socketAddress } from "../server/herdr/client.ts";
-import { descendantProcesses, windowsProcessTable } from "../server/windows-processes.ts";
-import { updateStateDir } from "../server/update-state.ts";
+import { socketAddress } from "../apps/host/herdr/client.ts";
+import { descendantProcesses, windowsProcessTable } from "../apps/host/platform/windows-processes.ts";
+import { updateStateDir } from "../apps/host/platform/update-state.ts";
 
 /**
  * Removes a fixture's scratch folder, again while Windows still holds something in it: a process the
@@ -105,12 +105,12 @@ it("waits for every snapshotted Windows tree member after termination returns", 
   let childAlive = true;
   let polls = 0;
   try {
-    const { stop } = await import("./plugin.ts");
+    const { stop } = await import("../apps/cli/plugin.ts");
     const rootRow = {
       pid: rootPid,
       parent: 0,
       path: process.execPath,
-      commandLine: `"${process.execPath}" "${join(root, "server", "managed.ts")}"`,
+      commandLine: `"${process.execPath}" "${join(root, "apps", "host", "managed.ts")}"`,
       started: 1,
     };
     const childRow = {
@@ -301,7 +301,7 @@ it.skipIf(process.platform !== "win32")("starts after its launcher exits, stops 
       const preload = join(scratch, "stop-boundaries.ts");
       {
         writeFileSync(join(state, "server.pid"), String(unrelated.pid));
-        const row = { pid: unrelated.pid, parent: 0, path: process.execPath, commandLine: `"${process.execPath}" "${join(root, "server", "managed.ts")}"`, started: 1 };
+        const row = { pid: unrelated.pid, parent: 0, path: process.execPath, commandLine: `"${process.execPath}" "${join(root, "apps", "host", "managed.ts")}"`, started: 1 };
         // the table is read through kernel32, not a command a stand-in could answer (#5555): the stop is handed this one
         writeFileSync(preload, `
           Bun.spawnSync = ({ cmd }) => {
@@ -315,7 +315,7 @@ it.skipIf(process.platform !== "win32")("starts after its launcher exits, stops 
               contents: (await Bun.file(path).text()) + ${JSON.stringify(`\nwindowsProcessTable = async () => [${JSON.stringify(row)}];\n`)} }));
           } });
         `);
-        const stop = Bun.spawn([process.execPath, "--preload", preload, join(root, "scripts", "plugin.ts"), "stop"],
+        const stop = Bun.spawn([process.execPath, "--preload", preload, join(root, "apps", "cli", "plugin.ts"), "stop"],
           { cwd: root, windowsHide: true, env, stdout: "pipe", stderr: "pipe" });
         step("stop on a reused pid started");
         const [out, err, code] = await Promise.all([new Response(stop.stdout).text(), new Response(stop.stderr).text(), stop.exited]);

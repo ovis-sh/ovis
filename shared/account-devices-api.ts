@@ -10,7 +10,7 @@ import { PAIR_FINGERPRINT_PATTERN } from "./pair-fingerprint.ts";
  * accountOpensAll, by the PC's server and the account service; an app follows what a PC advertises
  * (ACCOUNT_OPENS_ALL_CAPABILITY) and has no switch of its own.
  */
-/** How long this PC's screen keeps an asked act open (server/account/local-confirm.ts); the app shows its deadline. */
+/** How long this PC's screen keeps an asked act open (apps/host/account/local-confirm.ts); the app shows its deadline. */
 export const CONFIRM_MS = 2 * 60_000;
 
 export { accountOpensAll, OVIS_ACCOUNT_OPENS_ALL } from "./account-opens-all.ts";
@@ -25,7 +25,7 @@ function fail(message: string): never {
   throw new AccountDevicesApiError(message);
 }
 
-/** Device table P15: the journal kinds a notice can carry; `release` and `admit` are the recovery's own (R11), `tailnet` a block or Allow of a tailnet node (server/tailnet-nodes.ts). */
+/** Device table P15: the journal kinds a notice can carry; `release` and `admit` are the recovery's own (R11), `tailnet` a block or Allow of a tailnet node (apps/host/services/access/tailnet-nodes.ts). */
 export type NoticeKind = "admit" | "drop" | "remove" | "block" | "lift" | "promote" | "confirm" | "lock" | "unlock" | "account" | "method" | "merge" | "release" | "tailnet";
 
 /** Device table P18, T34, T58: the registering sign-in provider for a list admission, if the snapshot still names it. */
@@ -158,7 +158,7 @@ export type RecoveryStanding = {
 const HEX64 = /^[0-9a-f]{64}$/;
 const HEX32 = /^[0-9a-f]{32}$/;
 const LIFT_ID = /^(?:f:)?[0-9a-f]{64}$/;
-/** A row id of either device file: 16 lowercase hex (server/devices.ts, accountDeviceId). */
+/** A row id of either device file: 16 lowercase hex (apps/host/services/access/devices.ts, accountDeviceId). */
 const ROW_ID = /^[0-9a-f]{16}$/;
 const ids = (value: unknown, pattern: RegExp): value is string[] =>
   Array.isArray(value) && value.length >= 1 && value.length <= 64 && value.every((entry) => typeof entry === "string" && pattern.test(entry));

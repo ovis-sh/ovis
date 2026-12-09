@@ -40,7 +40,7 @@ const at = (steps: Step[], found: (step: Step) => boolean): number => steps.find
 const runs = (text: string) => (step: Step): boolean => (step.run ?? "").includes(text);
 
 describe("remote-bundles.yml", () => {
-  const EVERY_CHECK = ["scripts/remote-bundle-smoke.ts", "scripts/ssh-integration.ts", "scripts/ssh-password-docker.ts", "server/windows-native.test.ts"];
+  const EVERY_CHECK = ["scripts/remote-bundle-smoke.ts", "scripts/ssh-integration.ts", "scripts/ssh-password-docker.ts", "apps/host/services/machines/windows-native.test.ts"];
 
   it("reads every job condition it has", () => {
     expect(Object.entries(workflow.jobs).filter(([, job]) => job.if !== undefined && CONDITIONS[job.if] === undefined).map(([id, job]) => `${id}: ${job.if}`)).toEqual([]);
@@ -121,8 +121,8 @@ describe("remote-bundles.yml", () => {
   };
 
   it("leaves out a pull request that changes only the server's unit tests or notes, which no bundle carries", () => {
-    for (const path of ["server/store.test.ts", "server/relay/service.test.ts", "server/machine-api.contract.test.ts", "shared/protocol.test.ts", "server/AGENTS.md"]) expect([path, triggers(path)]).toEqual([path, false]);
-    for (const path of ["server/index.ts", "server/relay/service.ts", "server/machine-profile.test-helpers.ts", "server/fixtures/prompt.txt", "shared/protocol.ts", "server/windows-native.test.ts", "bun.lock", "scripts/ci-ssh-checks.sh", ".github/workflows/remote-bundles.yml"]) expect([path, triggers(path)]).toEqual([path, true]);
+    for (const path of ["apps/host/store.test.ts", "apps/host/relay/service.test.ts", "apps/host/machine-api.contract.test.ts", "shared/protocol.test.ts", "apps/host/AGENTS.md"]) expect([path, triggers(path)]).toEqual([path, false]);
+    for (const path of ["apps/host/index.ts", "apps/host/relay/service.ts", "apps/host/services/machines/machine-profile.test-helpers.ts", "apps/host/fixtures/prompt.txt", "shared/protocol.ts", "apps/host/services/machines/windows-native.test.ts", "bun.lock", "scripts/ci-ssh-checks.sh", ".github/workflows/remote-bundles.yml"]) expect([path, triggers(path)]).toEqual([path, true]);
   });
 });
 

@@ -3,20 +3,20 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readProcessBirth } from "../server/process-owner.ts";
-import { terminateWindowsTree } from "../server/windows-processes.ts";
+import { readProcessBirth } from "../apps/host/platform/process-owner.ts";
+import { terminateWindowsTree } from "../apps/host/platform/windows-processes.ts";
 
 /**
  * herdr plugin update builds the new version in a new installation folder while the server the old folder started
  * runs on. Stop, run from the new folder (HERDR_PLUGIN_ROOT) with the same plugin state folder, must stop that server
  * by the identity start recorded (pid and birth), and nothing else. Each case runs in a process of its own, as
- * scripts/plugin.ts reads its state folder once.
+ * apps/cli/plugin.ts reads its state folder once.
  */
 const root = join(import.meta.dir, "..");
 
 async function runStop(scratch: string, body: string, argv?: string[]): Promise<{ code: number; out: string; err: string }> {
   const script = join(scratch, "stop.ts");
-  writeFileSync(script, `const { stop } = await import(${JSON.stringify(join(root, "scripts", "plugin.ts"))});\n${body}`);
+  writeFileSync(script, `const { stop } = await import(${JSON.stringify(join(root, "apps", "cli", "plugin.ts"))});\n${body}`);
   const newFolder = join(scratch, "new installation", "checkout");
   mkdirSync(newFolder, { recursive: true });
   const child = Bun.spawn([process.execPath, ...argv ?? [script]], {
@@ -36,7 +36,7 @@ function scratchWithRecord(pid: number, birth?: { platform: string; value: strin
 }
 
 const windowsCase = (rowStarted: number, commandLine: string) => `
-  const own = '"' + process.execPath + '" "' + ${JSON.stringify(join(root, "server", "managed.ts"))}.replace(${JSON.stringify(root)}, process.env.HERDR_PLUGIN_ROOT) + '"';
+  const own = '"' + process.execPath + '" "' + ${JSON.stringify(join(root, "apps", "host", "managed.ts"))}.replace(${JSON.stringify(root)}, process.env.HERDR_PLUGIN_ROOT) + '"';
   const pid = Number((await Bun.file(process.env.HERDR_PLUGIN_STATE_DIR + "/server.pid").text()).trim()), rows = [{ pid, parent: 0, path: process.execPath, commandLine: ${JSON.stringify(commandLine)} === "OWN" ? own : ${JSON.stringify(commandLine)}, started: ${rowStarted} }];
   let target = 0, checked, terminated = false;
   const result = await stop({ isWindows: true, isAlive: () => !terminated, processTable: async () => terminated ? [] : rows,
@@ -59,7 +59,7 @@ it("stops, from a new installation folder, the server another folder started: by
 
 // Ovis for Windows' Start goes on to start for this line alone (it exits 0), and reports every failed stop
 it("leaves alone a process that only holds the recorded pid, even one whose command line names this plugin's server, and says the pid is another process's", async () => {
-  for (const commandLine of [oldFolderServer, `"${process.execPath}" "${join(root, "server", "managed.ts")}"`]) {
+  for (const commandLine of [oldFolderServer, `"${process.execPath}" "${join(root, "apps", "host", "managed.ts")}"`]) {
     const scratch = scratchWithRecord(process.pid, { platform: "win32", value: "1700000000000" });
     try {
       const { code, out, err } = await runStop(scratch, windowsCase(1700000009999, commandLine));
@@ -72,7 +72,7 @@ it("leaves alone a process that only holds the recorded pid, even one whose comm
   }
 }, 60_000);
 
-// the cases scripts/plugin.ts recordedServer calls replaced, where the start goes on: Ovis for Windows' Start must not
+// the cases apps/cli/plugin.ts recordedServer calls replaced, where the start goes on: Ovis for Windows' Start must not
 // stop at the stop before it, also with herdr down
 it("says a record without a creation time names another process now, when that process started after the record or the record is from before this boot (#4006)", async () => {
   for (const [shape, rowStarted, aged] of [["started after the record", Date.now() + 60_000, false], ["record from before this boot", 1, true]] as const) {
@@ -150,9 +150,9 @@ it("stops a real process recorded the way start records it, from another folder,
 }, 60_000);
 
 // install.ps1 decides whether the repair's stop stopped a server ($said -match '^stopped ') by this line, from the stop of
-// the checkout's sources and from the release binary's (`ovis-server plugin stop`, whose entry is server/main.ts)
+// the checkout's sources and from the release binary's (`ovis-server plugin stop`, whose entry is apps/cli/main.ts)
 it("says `stopped ` at the start of a stdout line for the server it stopped, and only then, from source and as the release binary runs it", async () => {
-  for (const entry of [[join(root, "scripts", "plugin.ts"), "stop"], [join(root, "server", "main.ts"), "plugin", "stop"]]) {
+  for (const entry of [[join(root, "apps", "cli", "plugin.ts"), "stop"], [join(root, "apps", "cli", "main.ts"), "plugin", "stop"]]) {
     const server = spawn(process.execPath, ["-e", "setInterval(() => {}, 1 << 30)"], { detached: true, stdio: "ignore", windowsHide: true });
     let scratch = "";
     try {

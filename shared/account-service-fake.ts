@@ -1,5 +1,5 @@
 /**
- * Test support only: nothing in production imports it (server/conventions.test.ts).
+ * Test support only: nothing in production imports it (apps/host/conventions.test.ts).
  * It checks what the real service must check (record shape and signature, the caller's directory,
  * server proof with the `account` role), so tests fail where a PC or app relies on something the
  * service would refuse.

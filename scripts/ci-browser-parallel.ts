@@ -99,14 +99,14 @@ export function importClosure(root: string, entry: string, cache = new Map<strin
 
 /** What scripts/demo-build.ts builds the demo from: the client's entries and the demo transport. */
 const DEMO_APP = ["scripts/demo-build.ts", "vite.config.ts", "src/main.tsx", "src/pwa.ts", "site/demo/transport.ts"];
-/** A string with server as one of its path's names: "server", "server/…", `${root}/server/…`, "cat server/x", "//server/share". */
+/** A string with server as one of its path's names: "server", "server/…", `${root}/server/…`, "cat apps/host/x", "//server/share". */
 const NAMES_SERVER = /(["'`])(?:(?:[^"'`\n]*\/)?server|(?:[^"'`\n]*[\s/])?server\/[^"'`\n]*)\1/;
 
 /**
  * The scripts of `scripts` that check the static demo alone (named *-demo-regression.ts) and load
  * no file of server/: none of the files they import, through any chain, is under server/, none of
  * those outside the client and the demo names a server path, and every import resolves. A change to server/ alone
- * cannot reach them. None at all when the demo app itself loads a file of server/.
+ * cannot reach them. None at all when the demo app itself loads a file of apps/host/.
  */
 export function demoOnlyScripts(scripts: string[], root = repo): string[] {
   const cache = new Map<string, string[] | null>();

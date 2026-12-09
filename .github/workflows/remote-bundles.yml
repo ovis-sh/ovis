@@ -2,17 +2,82 @@ name: Remote PC bundles
 on:
   pull_request:
     paths:
+      - 'apps/host/fixtures/**'
+      - 'apps/host/agents/**'
+      - 'apps/host/services/**'
+      - 'apps/host/account/**'
+      - 'apps/host/panes/**'
+      - 'apps/host/platform/**'
+      - 'apps/host/dialogs/**'
+      - 'apps/host/core/**'
+      - 'apps/host/routes/**'
+      - 'apps/host/relay/**'
+      - 'apps/host/herdr-core/**'
+      - 'apps/host/skills/**'
       - 'server/**'
+      - 'apps/host/approvals/**'
+      - 'apps/host/terminal/**'
+      - 'apps/host/herdr-host/**'
+      - 'apps/host/pane-models/**'
+      - 'apps/host/herdr/**'
+      - 'apps/host/pty/**'
+      - 'apps/host/skill-invocations/**'
+      - 'apps/host/runtime/**'
+      - 'apps/host/api.contract.test.ts'
+      - 'apps/host/attach-held.contract.test.ts'
+      - 'apps/host/catalog.conventions.test.ts'
+      - 'apps/host/chat-read-timeout.test.ts'
+      - 'apps/host/compiled-server.contract.test.ts'
+      - 'apps/host/conventions.test.ts'
+      - 'apps/host/device-access.contract.test.ts'
+      - 'apps/host/file-worker.ts'
+      - 'apps/host/find.contract.test.ts'
+      - 'apps/host/machine-entry.ts'
+      - 'apps/host/index.ts'
+      - 'apps/host/input-membership.contract.test.ts'
+      - 'apps/host/ipv6-loopback.contract.test.ts'
+      - 'apps/host/keys-lifecycle.contract.test.ts'
+      - 'apps/host/launch-plan.ts'
+      - 'apps/host/layers.ts'
+      - 'apps/host/machine-actions.contract.test.ts'
+      - 'apps/host/machine-owner-guard.test.ts'
+      - 'apps/cli/main.ts'
+      - 'apps/host/managed.ts'
+      - 'apps/host/open-access.test.ts'
+      - 'apps/host/output.contract.test.ts'
+      - 'apps/host/own-window.contract.test.ts'
+      - 'apps/host/page-media.contract.test.ts'
+      - 'apps/host/pane-canvas.contract.test.ts'
+      - 'apps/host/pane-layout.contract.test.ts'
+      - 'apps/host/pane-tokens.contract.test.ts'
+      - 'apps/host/ping.contract.test.ts'
+      - 'apps/host/plugins.contract.test.ts'
+      - 'apps/host/reattach.contract.test.ts'
+      - 'apps/host/remote-entry.contract.test.ts'
+      - 'apps/host/remote-entry.test.ts'
+      - 'apps/host/remote-entry.ts'
+      - 'apps/host/route-envelope.contract.test.ts'
+      - 'apps/host/rpc-diagnostics.test.ts'
+      - 'apps/host/secret.contract.test.ts'
+      - 'apps/host/server-test-helpers.ts'
+      - 'apps/host/ssh-askpass.ts'
+      - 'apps/host/submit.contract.test.ts'
+      - 'apps/host/supervisor.ts'
+      - 'apps/host/take-over.contract.test.ts'
+      - 'apps/host/terminal-insert.contract.test.ts'
+      - 'apps/host/windows-launch.ts'
+      - 'apps/host/ws-diagnostics.test.ts'
+      - 'apps/host/ws-proxy-origin.contract.test.ts'
       - 'shared/**'
       # no bundle carries a unit test or a note: the Windows smoke's own test file is the one they run
       - '!server/**/*.test.ts'
       - '!shared/**/*.test.ts'
       - '!server/**/*.md'
-      - 'server/windows-native.test.ts'
+      - 'apps/host/services/machines/windows-native.test.ts'
       - 'scripts/build-remote-bundle.ts'
       - 'scripts/server-artifact.ts'
       - 'scripts/install-*-integration.ts'
-      - 'integrations/**'
+      - 'apps/host/integrations/**'
       - 'scripts/remote-bundle-smoke.ts'
       - 'scripts/pty-sidecar.ts'
       - 'crates/pty-sidecar/**'
@@ -162,13 +227,13 @@ jobs:
         run: curl.exe -fsSLo install.cmd https://herdr.dev/install.cmd && install.cmd && del install.cmd
       - run: bun run scripts/remote-bundle-smoke.ts
         shell: pwsh
-      # what only a real Windows PC shows: its process table and its path rules (server/windows-native.test.ts)
+      # what only a real Windows PC shows: its process table and its path rules (apps/host/services/machines/windows-native.test.ts)
       - run: bun install --frozen-lockfile
       - name: Windows-only code on Windows
         shell: pwsh
         env:
           HERDR_TEST_MODE: unit
-        run: bun test ./server/windows-native.test.ts
+        run: bun test ./apps/host/services/machines/windows-native.test.ts
   ssh:
     if: github.event_name != 'pull_request'
     timeout-minutes: 20

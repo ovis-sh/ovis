@@ -55,7 +55,7 @@ export function shellAccountServiceOf(document: { querySelector(selector: string
 
 /**
  * The account service a PC's own page signs in with (GitHub's device flow, lib/account/deviceSignIn.ts),
- * from `<meta name="ovis-pc-account-service">`, which only the PC's server writes (server/static.ts):
+ * from `<meta name="ovis-pc-account-service">`, which only the PC's server writes (apps/host/routes/static.ts):
  * an https origin, and only on a secure page, where WebCrypto works and no one on the network could
  * have rewritten the script that holds the sign-in. The hosted shell has its own meta and redirect.
  */
