@@ -382,9 +382,21 @@ TypeError: closed
   // Every process here is one this test started for the purpose, its handle kept: nothing else is signalled.
   it.skipIf(process.platform !== "linux" && process.platform !== "darwin")("ends a recorded stand-in only, never another process its pid names", async () => {
     const start = (command: string[]) => Bun.spawn(command, { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
-    const recorded = start(STAND_IN);
-    const later = start(STAND_IN);
-    const other = start(["sleep", "999"]);
+    // Spawn returns before the child has exec'd: /proc/<pid>/cmdline then reads empty (2408 of 3000 reads
+    // right after spawn on a loaded VM), and standIn would refuse the very process it should end.
+    const started = async (command: string[]) => {
+      const child = start(command);
+      const wanted = command.join("\0");
+      const deadline = Date.now() + 10_000;
+      while (commandLine(child.pid)?.join("\0") !== wanted) {
+        if (Date.now() > deadline) throw new Error(`${command.join(" ")} (pid ${child.pid}) has not exec'd: ${commandLine(child.pid)?.join(" ")}`);
+        await Bun.sleep(5);
+      }
+      return child;
+    };
+    const recorded = await started(STAND_IN);
+    const later = await started(STAND_IN);
+    const other = await started(["sleep", "999"]);
     const startOf = (pid: number) => processStart(pid) ?? "";
     const records = [
       `${recorded.pid} ${startOf(recorded.pid)}\n`,
