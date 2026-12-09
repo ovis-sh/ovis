@@ -31,7 +31,7 @@ export interface PcRowFacts {
 
 type GateFacts = PcRowFacts & { readonly pc: MyPc; readonly here: PcOpenHere };
 type DisplayOnly = PcRowFacts & { readonly here?: never };
-export type PcRowWord = "on" | "off" | "seen" | "checking" | "unknown" | "update" | "removed" | "connecting" | "reconnecting" | "failed" | "disconnected";
+export type PcRowWord = "on" | "off" | "seen" | "checking" | "unknown" | "update" | "removed" | "connecting" | "reconnecting" | "failed" | "pairing-refused" | "disconnected";
 
 export interface PcRow extends PcReachability {
   /** The open failure still relevant to this row, not one superseded by a definitive off check. */
@@ -49,7 +49,7 @@ export interface PcRow extends PcReachability {
 }
 
 const DOT: Readonly<Record<PcRowWord, PcRow["dot"]>> = {
-  disconnected: "offline", connecting: "checking", reconnecting: "checking", failed: "failed",
+  disconnected: "offline", connecting: "checking", reconnecting: "checking", failed: "failed", "pairing-refused": "failed",
   on: "ready", off: "offline", checking: "checking", update: "needs-you", seen: undefined, unknown: undefined, removed: undefined,
 };
 
@@ -65,6 +65,7 @@ function rowWord(facts: PcRowFacts, reach: PcReachability["reach"], firstCheck: 
   // `pc.outdated` is this device's own record of a version it saw too old (shell.tsx), not the directory's word: it
   // gives way only to a newer observation on the pairing itself (`savedOutdated` false) that the check confirms
   if (facts.pc?.outdated && (facts.savedOutdated === undefined || reach.kind === "unknown" || (reach.kind === "off" && reach.reason === "account"))) return "update";
+  if (facts.session?.pairingRefused) return "pairing-refused";
   if (facts.failure && !facts.openReason) {
     // A newer definitive off check can replace the open failure even when a stale roster still says connected.
     return failure === undefined || failure === "pc-offline" ? "off" : "failed";
@@ -132,8 +133,8 @@ export function pcRow(facts: GateFacts | DisplayOnly): PcRow | (PcRow & { readon
   const status = pcReachability({ probe: facts.probe, accountOff: !facts.unread && facts.pc?.offline === true });
   const found = facts.probe?.kind === "checking" ? facts.probe.previous : facts.probe;
   const firstCheck = status.checking && status.reach.kind === "unknown" && status.reach.reason === "unchecked";
-  // A check that reached the relay and found no PC supersedes a kept open failure; an account hint alone does not.
-  const failure = facts.openReason !== undefined || (status.reach.kind === "off" && status.reach.reason === "pc") ? undefined : facts.failure;
+  // A saved pairing's explicit refusal or a check that found no PC supersedes a kept open failure; an account hint does not.
+  const failure = facts.session?.pairingRefused || facts.openReason !== undefined || (status.reach.kind === "off" && status.reach.reason === "pc") ? undefined : facts.failure;
   // a removed PC's Add is the way back to it: offered when the PC is ready, as for any other
   const known = rowWord({ ...facts, removed: false }, status.reach, firstCheck, failure);
   const word = facts.removed ? "removed" : known;
