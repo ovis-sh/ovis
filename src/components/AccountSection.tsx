@@ -991,6 +991,8 @@ export interface AccountState {
   provider: AccountProvider | null;
   noPcs: boolean;
   reachable: boolean;
+  /** this page's first read of the stored sign-in has not answered yet (one with an account service to read it) */
+  loading: boolean;
 }
 
 export function AccountSection({ onAccount, recheck = 0, opensAll, withdrawn, signInElsewhere = false, watching = false }: {
@@ -1129,8 +1131,9 @@ export function AccountSection({ onAccount, recheck = 0, opensAll, withdrawn, si
   useEffect(() => {
     const signedIn = view.kind === "signed-in" ? view : null;
     onAccount?.({ signedIn: signedIn !== null, account: signedIn?.account ?? null, pcs: signedIn?.pcs ?? null, provider: signedIn?.provider ?? null,
-      noPcs: signedIn !== null && signedIn.pcs !== null && signedIn.pcs.length === 0 && signedIn.error === null, reachable: !unreachable });
-  }, [onAccount, view, unreachable]);
+      noPcs: signedIn !== null && signedIn.pcs !== null && signedIn.pcs.length === 0 && signedIn.error === null, reachable: !unreachable,
+      loading: offered && view.kind === "loading" });
+  }, [onAccount, view, unreachable, offered]);
   // closing Settings ends a device sign-in still waiting: its session is then never kept
   useEffect(() => () => { deviceSignIn.current?.abort(); loads.current++; }, []);
   // the link page's one button says what it leads to, only where the sign-in does add the PC: one in no account,
@@ -1583,8 +1586,10 @@ export function AccountSection({ onAccount, recheck = 0, opensAll, withdrawn, si
     </AccountMethods>
   );
 
+  // nothing is known before the first read answers: no empty card (Settings → PCs & devices holds the row's place)
+  if (view.kind === "loading") return null;
   // signed out where the relay tab signs in: no card here, only why the last sign-in ended
-  if (signInElsewhere && !unreachable && (view.kind === "loading" || view.kind === "signed-out")) {
+  if (signInElsewhere && !unreachable && view.kind === "signed-out") {
     const said = view.kind === "signed-out" ? view.error ?? view.notice ?? null : null;
     return said === null ? null : <p className="settings-item settings-hint" role="status">{said}</p>;
   }

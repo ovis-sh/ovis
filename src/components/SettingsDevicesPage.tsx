@@ -34,7 +34,7 @@ import { AccountSection, type AccountState } from "./AccountSection.tsx";
 import { AccountHead, HostedAccountGroup } from "./AccountHead.tsx";
 import { useAccountRowHint } from "../lib/account/accountRowHint.ts";
 import { useAccountDevices } from "../lib/account/removeDevice.ts";
-import { shellAccountActions, useHostedSignIn } from "../lib/account/hostedSignIn.ts";
+import { shellAccountActions, useHostedAccount } from "../lib/account/hostedSignIn.ts";
 import { AccountPcRows, NameTail, NoAccountPcHint } from "./AccountPcs.tsx";
 import { nameTails, tailedName } from "../lib/pcNames.ts";
 import { machineStatusDot } from "./machineStatusDot.ts";
@@ -103,7 +103,7 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
   const closesGate = security.state === "known" && security.summary.pairing_gate === "open" && !security.summary.token_configured;
   const [connecting, setConnecting] = useState(false);
   const [connectAsked, setConnectAsked] = useState<AddConnectionTab | null>(null);
-  const [account, setAccount] = useState<AccountState>({ signedIn: false, account: null, pcs: null, provider: null, noPcs: false, reachable: true });
+  const [account, setAccount] = useState<AccountState>({ signedIn: false, account: null, pcs: null, provider: null, noPcs: false, reachable: true, loading: true });
   const [accountChecks, setAccountChecks] = useState(0);
   // AccountSection, drawn below, reads the account's state for the relay card and the PCs
   // the setup checklist's Connect your phone: Add a connection, on the tab it asked for, as soon as this page is up
@@ -127,7 +127,8 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
   const holdPairing = useCallback((held: boolean) => { pairingHeld.current = held; }, []);
   const closeConnectOnPair = useCallback(() => { if (!pairingHeld.current) setConnecting(false); }, []);
   const accountService = accountServiceHere();
-  const hostedSignIn = useHostedSignIn();
+  const hosted = useHostedAccount();
+  const hostedSignIn = hosted.signIn;
   const { refreshOwnId, accountCheck } = usePagePcs();
   const accountList = useAccountDevices(!relayReadOnly || accountCheck !== null, undefined, accountCheck?.account);
   const tellsQrNotice = accountService !== null && account.reachable && relayOffered(relay) && !relayReadOnly;
@@ -194,11 +195,11 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
     {accountService === null && <HostedAccountGroup signIn={hostedSignIn} watching={watching} />}
     <AccountSection watching={watching} onAccount={setAccount} recheck={accountChecks} signInElsewhere={(relayOffered(relay) || relayPending(relay)) && !relayReadOnly} {...(opensAll === undefined ? {} : { opensAll })} {...(withdrawn === undefined ? {} : { withdrawn })} />
   </>;
-  // while the stored sign-in is read again, the row it showed last holds its place, drawn hidden (accountRowHint.ts),
-  // and goes as the row itself is drawn
+  // while this page's first read of the stored sign-in is out, the row the last read showed holds its place, drawn
+  // hidden (accountRowHint.ts); a later state (signing in again, adding a way in) holds nothing
   const rowHint = useAccountRowHint();
-  const rowDrawn = account.signedIn || hostedSignIn !== null;
-  const heldRow = !searching && !rowDrawn && rowHint !== null && (accountService !== null || shellAccountActions() !== null) ? rowHint : null;
+  const firstRead = accountService !== null ? account.loading : shellAccountActions() !== null && !hosted.read;
+  const heldRow = !searching && firstRead && rowHint !== null ? rowHint : null;
 
   // the released app's Devices and PCs: the account, then one card of this PC, the PCs it reaches and the devices on
   // it, with one Add a connection whose sheet holds every way (the relay, Tailscale, SSH)

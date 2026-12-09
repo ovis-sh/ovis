@@ -78,7 +78,13 @@ export function shellAccountActions(): ShellAccount | null {
  * sign-in alone, never the PC's account or this device's pairing, and keeps every unsent block (AccountService.signOut).
  */
 export function useHostedSignIn(): HostedSignIn | null {
-  const [signedIn, setSignedIn] = useState<AccountSession | null>(null);
+  return useHostedAccount().signIn;
+}
+
+/** `useHostedSignIn` with whether its first read of the stored sign-in has answered (`read`), on the hosted app; true off it. */
+export function useHostedAccount(): { readonly signIn: HostedSignIn | null; readonly read: boolean } {
+  // undefined until the stored sign-in has been read once
+  const [signedIn, setSignedIn] = useState<AccountSession | null | undefined>(undefined);
   const actions = shellAccountActions();
   useEffect(() => {
     if (actions === null) { setSignedIn(null); return; }
@@ -104,8 +110,9 @@ export function useHostedSignIn(): HostedSignIn | null {
     };
   }, [actions]);
   // its Sign out names the account it shows, so a sign-in another tab stored meanwhile is not the one ended
-  return actions === null || signedIn === null ? null : {
+  const signIn = actions === null || signedIn === null || signedIn === undefined ? null : {
     ...actions, provider: signedIn.provider, account: signedIn.account, session: signedIn,
     signOut: () => actions.signOut({ account: signedIn.account }),
   };
+  return { signIn, read: actions === null || signedIn !== undefined };
 }

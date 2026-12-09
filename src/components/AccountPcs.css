@@ -186,7 +186,7 @@
   visibility: hidden;
 }
 
-.settings-account-slot:has(> [data-section="account"]) > .settings-account-held {
+.settings-account-slot:has(> [data-section="account"] .account-head) > .settings-account-held {
   display: none;
 }
 
