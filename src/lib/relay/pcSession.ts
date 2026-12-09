@@ -51,6 +51,10 @@ export function machineAway(machine: SessionMachine): MachineAway | null {
   return (machine.failing_ms ?? 0) >= NO_ROSTER_MS ? "unresponsive" : null;
 }
 
+/** Remote entries of the live roster, including trees this hosted page opens but cannot manage on its PC. */
+export function isRemoteRosterPc(machine: Machine): boolean {
+  return machine.kind !== "local";
+}
 export function machineOnline(machine: Pick<Machine, "state">): boolean {
   return machine.state === "connected";
 }

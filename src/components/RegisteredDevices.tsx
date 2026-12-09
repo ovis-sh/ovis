@@ -141,7 +141,7 @@ export function RegisteredDevices({ account, pcHere, settling, legacy, onSignedO
       {list === "loading" ? <li role="status">{t("Loading…")}</li> : list === "failed"
         ? <li role="alert">{t("Devices could not be loaded.")} <button type="button" className="btn" onClick={() => void read()}>{t("Try again")}</button></li>
         : list.rows.length === 0 && !leaveButton ? <li className="account-manage-dim">{t("No registered devices.")}</li>
-        : list.rows.map((row) => <li key={row.key} className="account-manage-row" data-account-device={row.key}>
+        : list.rows.map((row) => <li key={row.key} className="account-manage-row">
           <span className="account-manage-name">{name(row)}{row.current && <> · {t("This device")}</>}
             <small className="account-device-meta">{[row.os && ACCOUNT_OS_NAMES[row.os], registeredDeviceLastUse(row, t)].filter(Boolean).join(" · ")}</small>
           </span>

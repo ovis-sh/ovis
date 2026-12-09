@@ -10,7 +10,7 @@ import type { PairedDevice } from "../../shared/access.ts";
 import type { Machine } from "../../shared/machines.ts";
 import type { HerdrPane, RelayStatus } from "../../shared/protocol.ts";
 import { routeWords } from "../components/ConnectionLine.tsx";
-import { machineStatusDot } from "../components/MachineSidebar.tsx";
+import { machineStatusDot } from "../components/machineStatusDot.ts";
 import { registeredDeviceLastUse, registeredDeviceName, type RegisteredDevice } from "./account/registeredDevices.ts";
 import { hostRoutes, orbitCounts, orbitDeviceConnected, orbitInventory, type HostRoute, type OrbitLink } from "./orbitInventory.ts";
 import type { StatusDotState } from "../components/StatusDot.tsx";
@@ -96,7 +96,7 @@ export interface OrbitAgent {
   readonly state: "working" | "blocked" | "idle";
 }
 
-export interface OrbitNode {
+export type OrbitNode = {
   readonly id: string;
   readonly kind: OrbitNodeKind;
   /** its name, with the tail that tells it from a PC of the same name (`tail`) */
@@ -119,10 +119,8 @@ export interface OrbitNode {
   readonly connected: boolean;
   /** True only when confirmed offline/disconnected/errored (never true for unverified watch/portal/cookie devices). */
   readonly offline: boolean;
-  /** Selector attribute value to highlight the matching row in PCs & devices; a link row's PC has none there. */
-  readonly targetKind: "machine" | "device" | "link" | "account" | "account-device";
-  readonly targetId: string;
-}
+} & ({ readonly targetKind: "machine" | "device" | "link" | "account"; readonly targetId: string }
+  | { readonly targetKind: null; readonly targetId: null });
 
 export interface OrbitCenter {
   readonly label: string;
@@ -360,7 +358,7 @@ export function buildOrbitModel({
     nodes.push({ id: `account-device:${row.key}`, label, kind: deviceKindOf(label), route: "unknown", hostRoutes: conn ? [conn.route] : [],
       state, subtitle: state, routeLabel: conn ? routeWords(conn.route, conn.relay, t) : state, rttMs: conn?.rtt_ms ?? null,
       status: null, connected: false, offline: false, agents: [], working: 0, blocked: 0,
-      targetKind: paired ? "device" : "account-device", targetId: paired?.id ?? row.key });
+      ...(paired ? { targetKind: "device", targetId: paired.id } as const : { targetKind: null, targetId: null }) });
   }
 
   for (const device of inventory.paired) {
@@ -451,7 +449,7 @@ export function buildOrbitModel({
     const registrations = inventory.registrations.get(server_id) ?? [];
     const machine = registrations.find(m => hostRoutes(m).length > 0) ?? registrations[0];
     const routes = [...new Set(registrations.flatMap(hostRoutes))];
-    const session = registrations.find(m => rowSessionUp(m, row));
+    const session = registrations.find(m => rowSessionUp(m, rowOf(m)));
     nodes.push({
       id: `${kind}:${server_id}`,
       kind: "pc",

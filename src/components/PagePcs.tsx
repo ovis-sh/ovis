@@ -137,10 +137,10 @@ export function PagePcs({ machines = NO_ROWS, onAdded = () => {}, desktop: suppl
   const directory = accountCheck?.pcs.directory.filter(pc => ownId !== null && !self.has(pc.server_id)).map(pc => {
     const target = checking.get(pc.server_id);
     // A reread makes new objects, but a changed key or relay must earn its own check.
-    const checked = !listed.has(pc.server_id) && accountCheck.joined && "server_public_key" in pc && target?.server_public_key === pc.server_public_key && target.relay === pc.relay;
+    const checked = accountCheck.joined && "server_public_key" in pc && target?.server_public_key === pc.server_public_key && target.relay === pc.relay;
     return { pc, row: pagePcRow(facts, pc.server_id, checked
-      ? { accountCheck: { state: accountCheck.pcs.stateOf(pc.server_id), adding: accountCheck.pcs.pairing?.server_id === pc.server_id }, canAdd: true }
-      : { pc: "last_seen_at" in pc ? pc : { offline: facts.accountOff.has(pc.server_id) }, awaitingRegistration: desktop?.awaitingRegistration?.has(pc.server_id) }) };
+      ? { accountCheck: { state: accountCheck.pcs.stateOf(pc.server_id), adding: accountCheck.pcs.pairing?.server_id === pc.server_id }, canAdd: !listed.has(pc.server_id) }
+      : "last_seen_at" in pc ? { pc } : {}) };
   }) ?? [];
   const directoryRows = new Map(directory.map(entry => [entry.pc.server_id, entry]));
   const accountPcs = directory.filter(({ pc }) => !listed.has(pc.server_id));
@@ -193,11 +193,6 @@ function useSessionLossCheck(others: OtherPcs | null, check: (serverId: string) 
 }
 
 export const usePagePcs = () => useContext(PageContext);
-
-/** Remote entries of the live roster, including trees this hosted page opens but cannot manage on its PC. */
-export function isRemoteRosterPc(machine: Machine): boolean {
-  return machine.kind !== "local";
-}
 
 /** Register a surface only while its PC state is visible (several menus or a map may coexist). */
 export function usePagePcDemand(shown: boolean): void {
@@ -290,17 +285,12 @@ function pagePcRow(page: PageFacts, id: string | undefined, given: PcRowFacts): 
 export function useMachineRow() {
   const page = usePagePcs();
   const pageRow = usePagePcRow();
-  return (machine: Parameters<typeof pcSession>[0] & Pick<Machine, "id" | "relay" | "server_id">, facts: Omit<PcRowFacts, "session"> = {}) => {
-    const id = (machine.id === "local" ? page.ownPc : null) ?? machine.relay?.server_id ?? machine.server_id;
-    const entry = id === undefined ? undefined : page.directoryRows.get(id);
-    if (entry) return entry.row;
-    return pageRow(id, {
-      session: (machine.id === "local" ? page.ownSession : undefined) ?? pcSession(machine),
-      // a removal is this device's own way to the PC: a tree another PC's server holds to it is that server's connection
-      ...(otherPcServer(machine.id) === null && !isWindowPc(machine.id) ? { removed: false } : {}),
-      ...facts,
-    });
-  };
+  return (machine: Parameters<typeof pcSession>[0] & Pick<Machine, "id" | "relay" | "server_id">, facts: Omit<PcRowFacts, "session"> = {}) => pageRow((machine.id === "local" ? page.ownPc : null) ?? machine.relay?.server_id ?? machine.server_id, {
+    session: (machine.id === "local" ? page.ownSession : undefined) ?? pcSession(machine),
+    // a removal is this device's own way to the PC: a tree another PC's server holds to it is that server's connection
+    ...(otherPcServer(machine.id) === null && !isWindowPc(machine.id) ? { removed: false } : {}),
+    ...facts,
+  });
 }
 
 function pageLinks(page: PageFacts, listed: readonly Pick<Machine, "server_id" | "relay" | "view_only">[]) {
@@ -318,7 +308,7 @@ export function useLinkPcs(listed: readonly Pick<Machine, "server_id" | "relay" 
     pcs: pageLinks(page, listed),
     status: page.status, accountOff: page.accountOff, recheck: page.recheck, removed: page.removed, addBack: page.addBack, awaitingRegistration: page.desktop?.awaitingRegistration,
   };
-  return { ...view, rowOf: (serverId: string): PcRow => page.directoryRows.get(serverId)?.row ?? rowReach(view, serverId, page.failures.get(serverId), page.reasons.get(serverId)) };
+  return { ...view, rowOf: (serverId: string): PcRow => rowReach(view, serverId, page.failures.get(serverId), page.reasons.get(serverId)) };
 }
 
 export function CheckOpenAgain({ retry }: { retry: (() => void) | undefined }) {

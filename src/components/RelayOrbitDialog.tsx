@@ -412,7 +412,7 @@ const OrbitCanvas = memo(function OrbitCanvas({ model, pending, nothing, showAge
                 {edges.map(({ route, edge, tone }) => <g key={route}>
                   {tone === "is-ssh" && <path d={edge} className={`relay-orbit-edge-sleeve is-ssh${selected ? " is-active" : ""}${dim ? " is-dim" : ""}`} />}
                   <path d={edge} className={`relay-orbit-edge ${tone}${pulsing && tone === "is-checking" ? " is-pulsing" : ""}${selected ? " is-active" : ""}${dim ? " is-dim" : ""}`} />
-                  {flowing && !dim && (route === "relay" ? <OrbitFlow kind="relay-leg" path={edge} slow={relaySlow} />
+                  {flowing && !dim && (route === "relay" && layout.relayHub !== null ? <OrbitFlow kind="relay-leg" path={edge} slow={relaySlow} />
                     : tone === "is-ssh" ? <OrbitFlow kind="ssh" path={edge} reversePath={orbitLine(at, layout.center)} />
                     : tone === "is-direct" ? <OrbitFlow kind={route === "lan" ? "lan" : "direct"} path={edge} /> : null)}
                 </g>)}
@@ -493,7 +493,8 @@ const OrbitCanvas = memo(function OrbitCanvas({ model, pending, nothing, showAge
 
           {placed.map(({ node, at }) => {
             const selected = selectedId === node.id;
-            const onActivate = () => onSelect(selected ? null : node);
+            const selectable = node.targetKind !== null;
+            const onActivate = () => { if (selectable) onSelect(selected ? null : node); };
             const onKeyDown = (event: ReactKeyboardEvent<SVGGElement>) => {
               if (event.key === "Enter" || event.key === " ") {
                 event.preventDefault();
@@ -512,16 +513,16 @@ const OrbitCanvas = memo(function OrbitCanvas({ model, pending, nothing, showAge
             return (
               <g
                 key={node.id}
-                role="button"
-                tabIndex={0}
-                aria-pressed={selected}
+                role={selectable ? "button" : "img"}
+                tabIndex={selectable ? 0 : undefined}
+                aria-pressed={selectable ? selected : undefined}
                 aria-label={words.join(", ")}
                 data-orbit-node={node.id}
                 data-sheet-stroke="own"
                 transform={`translate(${at.x} ${at.y})`}
                 className={`relay-orbit-node${node.offline ? " is-away" : ""}${selectedId !== null && !selected ? " is-dim" : ""}`}
                 onClick={() => { if (!consumeDragClick(node.id)) onActivate(); }}
-                onKeyDown={onKeyDown}
+                onKeyDown={selectable ? onKeyDown : undefined}
                 onPointerDown={(event) => press(node.id, event)}
                 onPointerMove={move}
                 onPointerUp={(event) => { release(event); }}
@@ -625,7 +626,7 @@ function useOrbit({ machines, devices: deviceList, accountDevices, relayStatus, 
     [model.nodes, selectedTarget],
   );
   const onSelect = useCallback((node: OrbitNode | null) => {
-    onSelectTarget(node === null ? null : { kind: node.targetKind, id: node.targetId });
+    if (node?.targetKind !== null) onSelectTarget(node === null ? null : { kind: node.targetKind, id: node.targetId });
   }, [onSelectTarget]);
   return { model, devices, pending: devices === null, nothing: orbitNothing(t, devices, openGate, model.center.totalCount), selected, onSelect };
 }

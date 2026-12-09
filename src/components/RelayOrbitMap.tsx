@@ -28,7 +28,7 @@ export const RelayOrbitStage = lazyComponent(() => import("./RelayOrbitDialog.ts
 export const RelayOrbitDialog = lazyComponent(() => import("./RelayOrbitDialog.tsx").then((m) => m.RelayOrbitDialog));
 
 export interface OrbitTarget {
-  readonly kind: "machine" | "device" | "link" | "account" | "account-device";
+  readonly kind: "machine" | "device" | "link" | "account";
   readonly id: string;
 }
 
@@ -42,7 +42,7 @@ export function useOrbitSelection(): readonly [OrbitTarget | null, (target: Orbi
   useLayoutEffect(() => {
     if (selected === null || selected.kind === "link") return;
     const attrs = selected.kind === "account" ? ["data-account-pc", "data-pc-link"]
-      : [selected.kind === "machine" ? "data-machine" : selected.kind === "account-device" ? "data-account-device" : "data-device"];
+      : [selected.kind === "machine" ? "data-machine" : "data-device"];
     for (const row of document.querySelectorAll<HTMLElement>(attrs.map(attr => `.settings-dialog [${attr}]`).join(","))) {
       if (!attrs.some(attr => row.getAttribute(attr) === selected.id)) continue;
       row.scrollIntoView?.({ block: "nearest" });
@@ -90,7 +90,12 @@ export function useOrbitLinks(machines: readonly Machine[]): readonly OrbitLink[
  */
 export function orbitSummary(t: Translate, devices: readonly PairedDevice[] | null, counts: OrbitCounts): string {
   if (devices === null) return deviceListWords(devices, t);
-  if (counts.devices !== undefined) return t("{on} of {pcs} PCs on · {devices} devices", { on: counts.connected, pcs: counts.total - counts.devices, devices: counts.devices });
+  if (counts.devices !== undefined) {
+    const pcs = counts.total - counts.devices;
+    const on = pcs === 1 ? t("{on} of 1 PC on", { on: counts.connected }) : t("{on} of {pcs} PCs on", { on: counts.connected, pcs });
+    const devicesWord = counts.devices === 1 ? t("1 device") : t("{devices} devices", { devices: counts.devices });
+    return `${on} · ${devicesWord}`;
+  }
   return counts.total === 0 ? "" : t("{connected} of {total} connected", { connected: counts.connected, total: counts.total });
 }
 

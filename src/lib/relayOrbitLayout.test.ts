@@ -4,7 +4,7 @@ import type { PairedDevice } from "../../shared/access.ts";
 import type { Machine } from "../../shared/machines.ts";
 import type { HerdrPane, RelayStatus } from "../../shared/protocol.ts";
 import { GLOBAL_RELAY, SEOUL_RELAY } from "../../shared/relay-regions.ts";
-import { machineStatusDot } from "../components/MachineSidebar.tsx";
+import { machineStatusDot } from "../components/machineStatusDot.ts";
 import { orbitCounts, orbitInventory } from "./orbitInventory.ts";
 import { pcWordText } from "../components/relayPcState.tsx";
 import { pcRow } from "./relay/pcRow.ts";
@@ -119,7 +119,7 @@ describe("buildOrbitModel", () => {
     }
     expect(a.nodes.map(n => n.hostRoutes)).toEqual([["ssh"], [], ["relay"], []]);
     expect(b.nodes.map(n => n.hostRoutes)).toEqual([[], [], [], []]);
-    expect(a.nodes.map(n => n.targetId)).toEqual(["ssh-b", "C", "local-phone", "viewer"]);
+    expect(a.nodes.map(n => n.targetId)).toEqual(["ssh-b", "C", "local-phone", null]);
   });
 
   it("keeps same-name registrations separate and draws no route for a reconnect or viewer-opened tree", () => {

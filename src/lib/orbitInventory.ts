@@ -1,8 +1,9 @@
 import type { PairedDevice } from "../../shared/access.ts";
 import type { Machine } from "../../shared/machines.ts";
-import { machineStatusDot } from "../components/MachineSidebar.tsx";
+import { machineStatusDot } from "../components/machineStatusDot.ts";
 import type { RegisteredDevice } from "./account/registeredDevices.ts";
 import { pcWay, type PcWay } from "./pcWay.ts";
+import { isRemoteRosterPc } from "./relay/pcSession.ts";
 import { otherPcServer } from "./relay/otherPcs.ts";
 import { rowOnline, type PcRow } from "./relay/pcRow.ts";
 
@@ -29,7 +30,7 @@ export function orbitInventory(machines: readonly Machine[], devices: readonly P
   const accounts = new Set(links.filter(l => accountDevices !== undefined && l.kind === "account").map(l => l.server_id));
   const registrations = new Map<string, Machine[]>();
   const remotes = machines.filter(machine => {
-    if (machine.kind === "local") return false;
+    if (!isRemoteRosterPc(machine)) return false;
     const id = machine.relay?.server_id ?? machine.server_id;
     if (accountDevices !== undefined && id !== undefined && id === local?.server_id) return false;
     if (!id || !accounts.has(id)) return true;
@@ -38,11 +39,12 @@ export function orbitInventory(machines: readonly Machine[], devices: readonly P
   });
   const pcs = links.filter(l => accountDevices === undefined || (l.server_id !== local?.server_id && (!accounts.has(l.server_id) || l.kind === "account")));
   const keys = new Set(accountDevices?.map(d => d.key));
+  const viewerKey = accountDevices?.find(d => d.current)?.key;
   const pairs = new Map<string, PairedDevice>();
   const paired = devices.filter(d => {
-    const key = d.account_device_key;
-    if (accountDevices === undefined || !d.through_account) return true;
-    if (!key || !keys.has(key)) return false;
+    // A code-paired row has no account key. Only the current caller can identify itself on both lists.
+    const key = d.account_device_key ?? (!d.through_account && d.current ? viewerKey : undefined);
+    if (key === undefined || !keys.has(key)) return true;
     if (!pairs.has(key) || d.connection) pairs.set(key, d);
     return false;
   });

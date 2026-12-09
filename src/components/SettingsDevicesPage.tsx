@@ -1,5 +1,6 @@
+import { isRemoteRosterPc } from "../lib/relay/pcSession.ts";
 import { rowOnline, rowSessionUp } from "../lib/relay/pcRow.ts";
-import { CheckOpenAgain, AddBack, isRemoteRosterPc, keepRemovedHere, useLinkPcs, useMachineRow, usePagePcs } from "./PagePcs.tsx";
+import { CheckOpenAgain, AddBack, keepRemovedHere, useLinkPcs, useMachineRow, usePagePcs } from "./PagePcs.tsx";
 import { pcWordText } from "./relayPcState.tsx";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Download, EyeOff, Pencil, Plug, Plus, RefreshCw, Trash2, Unplug } from "lucide-react";
@@ -35,7 +36,8 @@ import { useAccountDevices } from "../lib/account/removeDevice.ts";
 import { useHostedSignIn } from "../lib/account/hostedSignIn.ts";
 import { AccountPcRows, NameTail, NoAccountPcHint } from "./AccountPcs.tsx";
 import { nameTails, tailedName } from "../lib/pcNames.ts";
-import { machineStatusDot, manageActions } from "./MachineSidebar.tsx";
+import { machineStatusDot } from "./machineStatusDot.ts";
+import { manageActions } from "./MachineSidebar.tsx";
 import { RowMenu, type RowMenuItem } from "./RowMenu.tsx";
 import { StatusDot } from "./StatusDot.tsx";
 import { pcWay, usePcWayWord } from "../lib/pcWay.ts";
@@ -427,8 +429,7 @@ export function MyPcRow({ machine, outside, items, rename = null, tail, selected
   // the runtime only once the PC said which: an older one says nothing, and is not taken for herdr TUI
   const row = useMachineRow()(machine);
   const directory = usePagePcs().directoryRows;
-  const serverId = machine.relay?.server_id ?? machine.server_id;
-  const dot = serverId !== undefined && directory.has(serverId) ? row.dot : machineStatusDot(machine, row);
+  const dot = machineStatusDot(machine, row, directory);
   // the row recedes unless it is On, the word its green dot is drawn from, as the map counts it and as this list's link rows recede
   const online = rowOnline(row);
   const runtime = rowSessionUp(machine, row) && machine.runtime !== undefined ? [machine.runtime === "herdr-core" ? "herdr-core" : "herdr TUI", machine.herdr?.version].filter(Boolean).join(" ") : null;

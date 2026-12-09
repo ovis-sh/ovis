@@ -68,7 +68,7 @@ function SidebarRow({ state }: { state: AccountPcState }) {
   const pc = { server_id: id, name: "Desk", ...desk.join! };
   const row = usePagePcRow()(id, { accountCheck: { state, adding: false }, canAdd: true });
   return <Sidebar.AccountPcRow pc={pc} row={row} tail={undefined} hidden={false} declined={false} failedWith={undefined} onAdd={noop}
-    pcs={{ pcs: [], added: () => undefined, stateOf: () => state, pairing: null, failure: null, add: async () => {} }} />;
+    pcs={{ pcs: [], stateOf: () => state, pairing: null, failure: null, add: async () => {} }} />;
 }
 
 // Read only the rendered status and real controls. A list-wide refresh or a manual pairing flow is not a row recheck/add.
@@ -316,32 +316,78 @@ it.each(mapCases)("the map words and dots a PC as its row in the list and its tr
   if (patch.snapshot) expect(drawn.agentTip).toBe(word);
 });
 
-it("uses the viewer's account word for a matching SSH machine in the map and list", async () => {
+async function matchedRoster(pc: Machine, directory: MyPc) {
+  const local: Machine = { ...machine, id: "local", kind: "local", name: "Center", server_id: "c".repeat(32) };
+  const source = { account: async () => "acct", list: async () => ({ account: "acct", pcs: [directory] }), admit: async () => {} };
+  const list = createDeviceListStore();
+  list.set([]);
+  await RelayOrbitStage.preload();
+  await view(<PagePcs shown machines={[local, pc]} accountSource={source}>
+    {tree([pc])}<MyPcRow machine={pc} outside={false} items={[]} />
+    <RelayOrbitMap machines={[local, pc]} devices={list} relayStatus={null} watching={false} guest={false} selectedTarget={null} onSelectTarget={noop} />
+  </PagePcs>);
+}
+
+it.each(["ssh", "phone tree"])("keeps the live matched roster session out of the offline fold: %s", async kind => {
+  const pc: Machine = { ...machine, ...(kind === "ssh" ? { kind: "ssh" as const } : { id: `shell-pc-${id}` }), runtime: "herdr-core" };
+  await matchedRoster(pc, { ...desk, offline: true });
+  expect(page.one(`[data-orbit-node="account:${id}"]`).getAttribute("aria-label")).toBe("Desk, Off");
+  expect(page.one(".machine-group").hidden).toBe(false);
+  expect([...page.container.querySelectorAll("[data-machine] .settings-description")].map(el => el.textContent)).toEqual(["On", "herdr-core"]);
+});
+
+it("keeps the matched roster retry and does not apply a viewer removal to the host's SSH registration", async () => {
+  window.localStorage.setItem("ovis:removed-pcs", JSON.stringify([{ server_id: id, account: null, why: "revoked", at: 1 }]));
+  await matchedRoster({ ...machine, kind: "ssh", state: "reconnecting", error: "ssh: connect to host desk port 22: Connection refused" }, desk);
+  expect(page.one(`[data-orbit-node="account:${id}"]`).getAttribute("aria-label")).toBe("Desk, Removed");
+  expect(page.one("[data-machine] .settings-description").textContent).toBe("Could not reach this machine");
+  expect(page.one(".machine-group .machine-recheck").textContent).toBe("Check again");
+});
+
+it("draws no offline dot for an unchecked matched PC when its SSH session is disconnected", async () => {
+  await matchedRoster({ ...machine, kind: "ssh", enabled: false, state: "disconnected" }, desk);
+  const node = page.one(`[data-orbit-node="account:${id}"]`);
+  expect(node.getAttribute("aria-label")).toBe("Desk, Seen recently");
+  expect([page.one(".machine-header").querySelectorAll(".machine-dot").length, page.one("[data-machine]").querySelectorAll(".status-dot").length,
+    node.querySelectorAll(".relay-orbit-status").length]).toEqual([0, 0, 0]);
+  expect(page.one("[data-machine] .settings-description").textContent).toBe("Disconnected");
+});
+
+it("counts the checked matched PC once with both host routes and selects its live list row", async () => {
   await RelayOrbitStage.preload();
   const devices = createDeviceListStore();
   devices.set([]);
   const ssh: Machine = { ...machine, id: "ssh-desk", kind: "ssh", name: "Registration" };
   const roster: Machine[] = [{ ...machine, id: "local", kind: "local", name: "Here", server_id: "c".repeat(32) }, ssh, { ...machine, id: "relay-desk", route: "relay" }];
-  const source = { account: async () => "acct", list: async () => ({ account: "acct", pcs: [desk] }), admit: async () => {} };
+  const source = { account: async () => "acct", list: async () => ({ account: "acct", pcs: [{ ...desk, ...desk.join }] }), admit: async () => {} };
   function Surface() {
     const [picked, select] = useOrbitSelection();
     return <div className="settings-dialog">
       <MyPcRow machine={ssh} outside={false} items={[]} selected={picked?.kind === "machine" && picked.id === ssh.id} />
-      <RelayOrbitMap machines={roster} devices={devices} relayStatus={null} watching guest={false} selectedTarget={picked} onSelectTarget={select} />
+      <RelayOrbitMap machines={roster} devices={devices} relayStatus={null} watching={false} guest={false} selectedTarget={picked} onSelectTarget={select} />
     </div>;
   }
-  await view(<PagePcs shown watching machines={roster} accountSource={source}><Surface /></PagePcs>);
+  const saved = globalThis.fetch;
+  globalThis.fetch = Object.assign(async (input: RequestInfo | URL) => {
+    const path = String(input);
+    if (path.endsWith("/relay/account/check")) return Response.json({ pcs: [{ server_id: id, state: "ready" }] });
+    if (path.endsWith("/api/relay")) return Response.json({ phase: "online", blocked: null });
+    if (path.endsWith("/api/account/status")) return Response.json({ account: "acct" });
+    return new Response(null, { status: 404 });
+  }, { preconnect: saved.preconnect });
+  try { await view(<PagePcs shown machines={roster} accountSource={source}><Surface /></PagePcs>); }
+  finally { globalThis.fetch = saved; }
   const word = page.one("[data-machine] .settings-description").textContent;
-  expect(word).toBe("Seen recently");
+  expect(word).toBe("On");
   const nodes = page.container.querySelectorAll("[data-orbit-node]");
   expect(nodes).toHaveLength(1);
   expect(nodes[0]?.getAttribute("aria-label")).toBe(`Desk, ${word}`);
   expect(nodes[0]?.getAttribute("data-orbit-node")).toBe(`account:${id}`);
-  expect(nodes[0]?.querySelector(".relay-orbit-status")).toBeNull();
+  expect(nodes[0]?.querySelector(".relay-orbit-status")?.getAttribute("data-state")).toBe("ready");
   expect(page.container.querySelectorAll(".relay-orbit-edge.is-ssh")).toHaveLength(1);
   expect(page.container.querySelectorAll(".relay-orbit-edge-sleeve.is-ssh")).toHaveLength(1);
   expect(page.container.querySelectorAll(".relay-orbit-edge.is-relay")).toHaveLength(2);
-  expect(page.one(".relay-orbit-summary").textContent).toBe("0 of 1 PCs on · 0 devices");
+  expect(page.one(".relay-orbit-summary").textContent).toBe("1 of 1 PC on · 0 devices");
   const row = page.one<HTMLElement>("[data-machine]");
   const scrolled: string[] = [];
   row.scrollIntoView = () => { scrolled.push(row.className); };

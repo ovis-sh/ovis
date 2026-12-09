@@ -158,9 +158,8 @@ export function rowReach(view: Pick<ShellPcsView, "status" | "accountOff"> & { r
  * instead; a tap on the row still opens its page. `tails`: the start of a PC's relay ID by `pc:<server_id>`, where another PC
  * listed has its name (lib/pcNames.ts).
  */
-export function ShellPcs({ pcs, status, accountOff, recheck, tails, failures, reasons, removed, addBack, awaitingRegistration, rowOf }: Omit<ShellPcsView, "found"> & {
+export function ShellPcs({ pcs, status, accountOff, recheck, tails, failures, reasons, removed, addBack, awaitingRegistration }: Omit<ShellPcsView, "found"> & {
   readonly awaitingRegistration?: ReadonlySet<string> | undefined;
-  readonly rowOf?: (serverId: string) => PcRow;
   readonly tails?: ReadonlyMap<string, string>; readonly failures?: ReadonlyMap<string, RelayFailure>;
   readonly reasons?: ReadonlyMap<string, PcOpenReason>; readonly removed?: (serverId: string) => boolean;
   /** a PC removed here: its Add back (PagePcs.addBack) */
@@ -172,7 +171,7 @@ export function ShellPcs({ pcs, status, accountOff, recheck, tails, failures, re
     <ul className="shell-pcs" aria-label={t("Other PCs")}>
       {pcs.map((pc) => {
         const held = reasons?.get(pc.server_id);
-        const { word, dot, checking, actions, failure } = rowOf?.(pc.server_id) ?? rowReach({ status, accountOff, removed, awaitingRegistration }, pc.server_id, failures?.get(pc.server_id), held);
+        const { word, dot, checking, actions, failure } = rowReach({ status, accountOff, removed, awaitingRegistration }, pc.server_id, failures?.get(pc.server_id), held);
         const name = pc.name ?? t("Unnamed PC");
         const text = pcWordText(word, t);
         const why = held !== undefined ? pcOpenReasonText(t, held, name) : failure ? relayFailureText(t, failure, name) : null;
