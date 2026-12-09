@@ -362,7 +362,7 @@ describe("server/core/", () => {
   });
 
   it("tells an import through server/core/index.ts from one past it", () => {
-    expect(pastTheDoor("server/x/y.ts", "import { a } from \"../core/index.ts\";\nimport type { B } from \"../core/status.ts\";\nimport { c } from \"../herdr-core/core.ts\";")).toEqual(["server/x/y.ts:2: ../core/status.ts"]);
+    expect(pastTheDoor("server/x/y.ts", "import { a } from \"../core/index.ts\";\nimport type { B } from \"../core/status.ts\";\nimport { c } from \"../herdr-core/core.ts\";\nconst d = require(\"../core/pending.ts\");")).toEqual(["server/x/y.ts:2: ../core/status.ts", "server/x/y.ts:4: ../core/pending.ts"]);
   });
 });
 
@@ -384,9 +384,14 @@ describe("process.env writes", () => {
       ts.isPropertyAccessExpression(node) && node.name.text === "env" && ts.isIdentifier(node.expression) && /^(?:process|Bun)$/.test(node.expression.text);
     const inEnv = (node: ts.Node): boolean =>
       isEnv(node) || ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && isEnv(node.expression));
+    // a destructuring target writes each env key it names: ({ X: process.env.X } = v), [process.env.Y] = w
+    const writesEnv = (target: ts.Node): boolean => inEnv(target)
+      || ((ts.isObjectLiteralExpression(target) || ts.isArrayLiteralExpression(target)) && (ts.forEachChild(target, function holds(node): boolean | undefined {
+        return inEnv(node) || ts.forEachChild(node, holds);
+      }) ?? false));
     const found: string[] = [];
     const visit = (node: ts.Node): void => {
-      if ((ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment && inEnv(node.left))
+      if ((ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment && writesEnv(node.left))
         || (ts.isDeleteExpression(node) && inEnv(node.expression))
         || (ts.isCallExpression(node) && WRITE_CALL.test(node.expression.getText(source)) && node.arguments[0] !== undefined && isEnv(node.arguments[0]))) {
         found.push(`${file}:${source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1}: ${node.getText(source).slice(0, 120)}`);
@@ -413,8 +418,9 @@ describe("process.env writes", () => {
     const code = [
       "process.env.A = \"1\";", "process.env[\"B\"] ??= \"2\";", "delete process.env.C;", "Object.assign(process.env, { D: \"4\" });", "Bun.env.E = \"5\";",
       "const f = process.env.F;", "const g = Object.entries(process.env);", "spawn(cmd, { env: { ...process.env, H: \"8\" } });",
+      "({ I: process.env.I } = v);", "[process.env.J] = w;", "const { K } = process.env;",
     ].join("\n");
-    expect(envWrites("server/x.ts", code).map((write) => write.split(":")[1])).toEqual(["1", "2", "3", "4", "5"]);
+    expect(envWrites("server/x.ts", code).map((write) => write.split(":")[1])).toEqual(["1", "2", "3", "4", "5", "9", "10"]);
   });
 });
 

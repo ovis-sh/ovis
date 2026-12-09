@@ -459,7 +459,10 @@ function valueImports(sources: readonly string[], source: (file: string) => stri
   return new Map(sources.map((file) => [file, parsers[file.endsWith(".tsx") ? "tsx" : "ts"].scanImports(source(file))
     .filter(({ path, kind }) => path.startsWith(".") && kind !== "require-resolve")
     .map(({ path }) => posix.normalize(posix.join(posix.dirname(file), path.replace(/\?.*$/, ""))))
-    .filter((target) => known.has(target))]));
+    // as Bun and the bundler resolve it: `./b.js` and `./b` name `b.ts` or `b.tsx`, `./dir` its index.ts
+    .map((target) => [target, ...[".ts", ".tsx"].map((ext) => target.replace(/\.js$/, ext)), `${target}.ts`, `${target}.tsx`, `${target}/index.ts`]
+      .find((candidate) => known.has(candidate)))
+    .filter((target): target is string => target !== undefined)]));
 }
 
 /** The groups of two files or more that reach each other through `graph` (its strongly connected components), each sorted. */
@@ -547,9 +550,11 @@ describe("import cycles", () => {
       "server/c.ts": "import type { D } from \"./d.ts\";\nimport { type E } from \"./e.ts\";\nexport type C = D | E | import(\"./e.ts\").E;",
       "server/d.ts": "import { c } from \"./c.ts\";\nexport type D = typeof c;",
       "server/e.ts": "export { type C } from \"./c.ts\";\nexport type E = 1;",
+      "server/f.ts": "import { g } from \"./g.js\";\nexport const f = g;",
+      "server/g.ts": "import { f } from \"./f\";\nexport const g = () => f;",
     };
     const graph = valueImports(Object.keys(code), (file) => code[file]!);
-    expect(importCycles(graph)).toEqual([["server/a.ts", "server/b.ts"]]);
+    expect(importCycles(graph)).toEqual([["server/a.ts", "server/b.ts"], ["server/f.ts", "server/g.ts"]]);
     expect(loopThrough("server/b.ts", graph, ["server/a.ts", "server/b.ts"])).toEqual(["server/b.ts", "server/a.ts", "server/b.ts"]);
   });
 });
