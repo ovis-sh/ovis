@@ -871,7 +871,9 @@ describe("the browser typecheck", () => {
 
 describe("the server typecheck", () => {
   const config = JSON.parse(read("tsconfig.server.json")) as { include?: unknown; exclude?: unknown; files?: unknown; references?: unknown; compilerOptions?: unknown };
-  const LEFT_OUT = [...folders(host).flatMap((folder) => [`${folder}/**/*.test.ts`, `${folder}/**/*.fixture.ts`, `${folder}/**/*.fake.ts`, `${folder}/**/*test-helpers.ts`]), `${host}/main.ts`];
+  // main.ts, whose plugin and TUI entries reach browser code, is left out where it sits in the server's folders; a move may take it elsewhere
+  const LEFT_OUT = [...folders(host).flatMap((folder) => [`${folder}/**/*.test.ts`, `${folder}/**/*.fixture.ts`, `${folder}/**/*.fake.ts`, `${folder}/**/*test-helpers.ts`]),
+    ...folders(host).map((folder) => `${folder}/main.ts`).filter((file) => existsSync(join(repo, file)))];
 
   it(`checks all of ${named(host)} without the DOM library, leaving out only test code and ${host}/main.ts`, () => {
     expect([sorted(config.include), config.files], `tsconfig.server.json checks ${named(host)} whole and names no files.`).toEqual([sorted(folders(host)), undefined]);
