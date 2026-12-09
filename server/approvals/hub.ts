@@ -137,6 +137,12 @@ export interface ApprovalAdapter {
   readonly toldOnly?: true;
   /** The CLI cannot draw its own prompt while its hook waits. No connected client means pass. */
   readonly chatWaitMs?: number;
+  /**
+   * its agent shows one approval dialog at a time and asks the hub for the next only once the one before is answered
+   * (omp): a launch's newer request lets go of its older ones, which the agent's own dialog answered before the hub saw
+   * their relay close, so that the cards are never two
+   */
+  readonly asksOneAtATime?: true;
   /** whether this version of the agent takes the hook as launchArgs adds it; an unknown version gets none */
   supports(version: string): boolean;
   /**
@@ -174,7 +180,10 @@ interface Launch {
   key: string;
   paneId: string;
   adapter: ApprovalAdapter;
-  /** the mode its launch pinned (a FAP preset's): a prompt told in another is refused there (pinMode) */
+  /**
+   * the mode Ovis 0.5.16 pinned for its launch (an agent another agent started in a preset), read back from the saved
+   * launches: a prompt told in another is refused there. Nothing pins one now.
+   */
   pinned?: string;
   /**
    * the files of this folder its arguments name (a Claude's `--settings`): kept through a restart while the launch is taken
@@ -209,6 +218,8 @@ interface Pending extends ApprovalRequest {
   at: number;
   /** released only by whoever holds it (hold), never by a read of the screen */
   pinned: boolean;
+  /** the launch whose hook asked it, for a request a launch's hook sent */
+  launch?: Launch;
   settle: (decision: ApprovalDecision | null, answered?: QuestionAnswer) => void;
 }
 
@@ -333,13 +344,6 @@ export class ApprovalHub {
 
   private now(): number {
     return (this.options.now ?? Date.now)();
-  }
-
-  /** Pins the mode the agent launched for `paneId` must tell when a prompt begins; one told in another is refused (refusePrompt). */
-  pinMode(paneId: string, mode: string): void {
-    let changed = false;
-    for (const launch of this.launches.values()) if (launch.paneId === paneId && launch.pinned !== mode) { launch.pinned = mode; changed = true; }
-    if (changed) this.saveLaunches();
   }
 
   /** The permission mode the hook of the agent started in `paneId` last told, and in which of its sessions, or null. */
@@ -590,45 +594,6 @@ export class ApprovalHub {
     }
   }
 
-  /**
-   * Moves the launches made for `from` to the terminal `to`.
-   */
-  rebind(from: string, to: string): void {
-    if (from === to) return;
-    if (this.contexts.has(to)) this.dropContext(to);
-    for (const launch of this.launches.values()) {
-      if (launch.paneId === to) this.retireDelta(launch);
-    }
-    let moved = false;
-    const resetKinds: string[] = [];
-    for (const launch of this.launches.values()) {
-      if (launch.paneId !== from) continue;
-      if (launch.streamActive === true || launch.streamed === true) {
-        launch.streamActive = false;
-        launch.streamed = false;
-        launch.activeStream = undefined;
-        resetKinds.push(launch.adapter.kind);
-      }
-      launch.paneId = to;
-      moved = true;
-    }
-    if (moved) this.saveLaunches();
-    for (const kind of resetKinds) this.options.onDelta?.(from, kind, { reset: true });
-    // what the hook told before the address was known (its mode, its session) is the terminal's too
-    for (const told of [this.contexts, this.modes, this.sessions] as Map<string, unknown>[]) {
-      const value = told.get(from);
-      if (value !== undefined) { told.delete(from); told.set(to, value); }
-    }
-    // a request held before the terminal's address was known (a Codex server comes up beside its TUI) shows there now
-    const held = this.pending.get(from);
-    if (held !== undefined) {
-      this.pending.delete(from);
-      this.pending.set(to, [...this.pending.get(to) ?? [], ...held]);
-      for (const entry of held) this.paneOf.set(entry, to);
-      this.options.onHeld?.(to);
-    }
-  }
-
   private receive(socket: Socket): void {
     if (this.stopped || this.initialSockets.size >= INITIAL_SOCKETS_MAX) {
       socket.destroy();
@@ -802,10 +767,14 @@ export class ApprovalHub {
     const wait = launch.adapter.chatWaitMs;
     if (wait !== undefined && !this.options.chatConnected?.(launch.paneId)) { reply(null); return null; }
     const card = launch.adapter.toCard(parsed);
+    // the agent asks for the next only once it answered the one before: what this launch still holds is answered already
+    if (card !== null && launch.adapter.asksOneAtATime) {
+      for (const older of this.pending.get(launch.paneId) ?? []) if (older.launch === launch) older.settle(null);
+    }
     // an event the adapter does not take, or a command the card could not show whole or as it is, is the terminal's: a
     // Yes allows only what the card showed
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const entry = card === null ? null : this.add(launch.paneId, card, launch.adapter, wait !== undefined, (decision, answered) => { clearTimeout(timer); reply(decision, answered); });
+    const entry = card === null ? null : this.add(launch.paneId, card, launch.adapter, wait !== undefined, (decision, answered) => { clearTimeout(timer); reply(decision, answered); }, launch);
     if (entry === null) { reply(null); return null; }
     timer = setTimeout(() => entry.settle(null), this.options.heldMs ?? wait ?? HELD_MS);
     // the agent ended its hook (answered in the terminal, or timed out)
@@ -819,13 +788,13 @@ export class ApprovalHub {
   }
 
   /** A held request of `paneId`, or null for a card that could not show it whole or as it is. */
-  private add(paneId: string, card: ApprovalRequest, adapter: ApprovalSource, pinned: boolean, reply: (decision: ApprovalDecision | null, answered?: QuestionAnswer) => void): Pending | null {
+  private add(paneId: string, card: ApprovalRequest, adapter: ApprovalSource, pinned: boolean, reply: (decision: ApprovalDecision | null, answered?: QuestionAnswer) => void, launch?: Launch): Pending | null {
     const body = heldBody(card);
     if (body.length > CARD_BODY_MAX || !showable(body)) return null;
     if (card.question !== undefined && !card.question.options.every((label) => label.length <= CARD_BODY_MAX && showable(label))) return null;
     let done = false;
     const entry: Pending = {
-      ...card, adapter, pinned, nonce: randomBytes(16).toString("hex"), at: this.now(),
+      ...card, adapter, pinned, ...(launch === undefined ? {} : { launch }), nonce: randomBytes(16).toString("hex"), at: this.now(),
       settle: (decision, answered) => {
         if (done) return;
         done = true;
