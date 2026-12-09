@@ -19,8 +19,8 @@ const TRANSLATIONS: Record<string, string> = {
 /** Each language's own name, as the links between the READMEs read: allowed in any file. */
 const LANGUAGE_NAMES = ["简体中文", "日本語", "한국어"];
 
-const OWN = spawnSync("git", ["ls-files", "--cached", "--others", "--exclude-standard"], { cwd: repo, encoding: "utf8" }).stdout
-  .split("\n").filter((file) => file !== "" && existsSync(join(repo, file)));
+const OWN = spawnSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { cwd: repo, encoding: "utf8" }).stdout
+  .split("\0").filter((file) => file !== "" && existsSync(join(repo, file)));
 const MARKDOWN = OWN.filter((file) => file.endsWith(".md"));
 
 function notEnglish(file: string, text: string): string[] {
