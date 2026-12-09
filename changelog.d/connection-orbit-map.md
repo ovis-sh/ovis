@@ -14,3 +14,11 @@
   the two, and a PC another one reaches over a live SSH link reads On everywhere.
 - Your account's devices get a dot on the map: green while one of your PCs that is on has the
   device connected, and always for the device you are using. The map's header counts them too.
+
+### Changed
+- An SSH, address or relay entry of a PC that is also one of your account's PCs says what the
+  account says of that PC in the sidebar, the list and the map, the same on every PC. A route
+  that fails says so as a detail of that route ("SSH: could not connect"), so a PC that is on
+  through the relay reads On even while its SSH route is down.
+- On a phone, a map with more PCs and devices than fit keeps this device and every one that is
+  on, and folds the ones that are off or failed first.
