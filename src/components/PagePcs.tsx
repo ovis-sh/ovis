@@ -133,14 +133,25 @@ export function PagePcs({ machines = NO_ROWS, onAdded = () => {}, desktop: suppl
   const self = new Set([ownId, rosterId, relayPage ? serverIdOfPath(window.location.pathname) : null]);
   const listed = new Set([...machines.flatMap(machine => [machine.server_id, machine.relay?.server_id]),
     ...pageLinks(facts, machines).map(pc => pc.server_id)]);
+  // An open session proves presence, not the host's retry/failure word. A roster kept after carrier loss
+  // is not live evidence, but a tree the viewer opened itself has its own connection.
+  const live = new Map<string, ReturnType<typeof pcSession>>();
+  for (const { id, state, relay, server_id } of machines) {
+    const serverId = relay?.server_id ?? server_id;
+    if (serverId && state === "connected" && (!carrierLost || otherPcServer(id) !== null)) live.set(serverId, pcSession({ id, state }));
+  }
   const checking = new Map(accountCheck?.pcs.pcs?.map(pc => [pc.server_id, pc]));
   const directory = accountCheck?.pcs.directory.filter(pc => ownId !== null && !self.has(pc.server_id)).map(pc => {
     const target = checking.get(pc.server_id);
     // A reread makes new objects, but a changed key or relay must earn its own check.
     const checked = accountCheck.joined && "server_public_key" in pc && target?.server_public_key === pc.server_public_key && target.relay === pc.relay;
-    return { pc, row: pagePcRow(facts, pc.server_id, checked
-      ? { accountCheck: { state: accountCheck.pcs.stateOf(pc.server_id), adding: accountCheck.pcs.pairing?.server_id === pc.server_id }, canAdd: !listed.has(pc.server_id) }
-      : "last_seen_at" in pc ? { pc } : {}) };
+    const canAdd = !listed.has(pc.server_id);
+    const session = live.get(pc.server_id);
+    return { pc, row: pagePcRow(facts, pc.server_id, {
+      ...(session && { session }),
+      ...(checked ? { accountCheck: { state: accountCheck.pcs.stateOf(pc.server_id), adding: canAdd && accountCheck.pcs.pairing?.server_id === pc.server_id }, canAdd }
+        : "last_seen_at" in pc ? { pc } : {}),
+    }) };
   }) ?? [];
   const directoryRows = new Map(directory.map(entry => [entry.pc.server_id, entry]));
   const accountPcs = directory.filter(({ pc }) => !listed.has(pc.server_id));

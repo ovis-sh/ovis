@@ -626,7 +626,7 @@ function useOrbit({ machines, devices: deviceList, accountDevices, relayStatus, 
     [model.nodes, selectedTarget],
   );
   const onSelect = useCallback((node: OrbitNode | null) => {
-    if (node?.targetKind !== null) onSelectTarget(node === null ? null : { kind: node.targetKind, id: node.targetId });
+    if (node === null || node.targetKind !== null) onSelectTarget(node === null ? null : { kind: node.targetKind, id: node.targetId });
   }, [onSelectTarget]);
   return { model, devices, pending: devices === null, nothing: orbitNothing(t, devices, openGate, model.center.totalCount), selected, onSelect };
 }

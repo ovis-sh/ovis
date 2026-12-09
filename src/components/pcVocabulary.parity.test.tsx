@@ -331,7 +331,11 @@ async function matchedRoster(pc: Machine, directory: MyPc) {
 it.each(["ssh", "phone tree"])("keeps the live matched roster session out of the offline fold: %s", async kind => {
   const pc: Machine = { ...machine, ...(kind === "ssh" ? { kind: "ssh" as const } : { id: `shell-pc-${id}` }), runtime: "herdr-core" };
   await matchedRoster(pc, { ...desk, offline: true });
-  expect(page.one(`[data-orbit-node="account:${id}"]`).getAttribute("aria-label")).toBe("Desk, Off");
+  const node = page.one(`[data-orbit-node="account:${id}"]`);
+  expect(node.getAttribute("aria-label")).toBe("Desk, On");
+  expect(node.classList.contains("is-away")).toBe(false);
+  expect(node.querySelector(".relay-orbit-status")?.getAttribute("data-state")).toBe("ready");
+  expect(page.one(".relay-orbit-summary").textContent).toBe("1 of 1 PC on · 0 devices");
   expect(page.one(".machine-group").hidden).toBe(false);
   expect([...page.container.querySelectorAll("[data-machine] .settings-description")].map(el => el.textContent)).toEqual(["On", "herdr-core"]);
 });

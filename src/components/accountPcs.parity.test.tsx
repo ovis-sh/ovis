@@ -73,6 +73,27 @@ it("checks the same directory PC from two centers without granting Add for a reg
   } finally { await page.close(); globalThis.fetch = saved; }
 });
 
+it("uses a live registration over an offline probe, but a retry contributes no presence", async () => {
+  const page = openPage();
+  const saved = globalThis.fetch;
+  globalThis.fetch = Object.assign(async () => Response.json({ account: "acct" }), { preconnect: saved.preconnect });
+  const source = { account: async () => "acct", list: async () => ({ account: "acct", pcs }), admit: async () => {} };
+  const devices = createDeviceListStore();
+  devices.set([]);
+  try {
+    await RelayOrbitStage.preload();
+    for (const state of ["connected", "reconnecting"] as const) {
+      const roster: Machine[] = [...machines, ...pcs.map(pc => ({ ...machines[0]!, kind: "ssh" as const, id: `ssh-${pc.name}`, server_id: pc.server_id, state }))];
+      await page.render(<SettingsProvider><PagePcs shown machines={roster} accountSource={source}>
+        <RelayOrbitMap machines={roster} devices={devices} relayStatus={null} watching={false} guest={false} selectedTarget={null} onSelectTarget={noop} />
+      </PagePcs></SettingsProvider>);
+      expect(words(page).map).toEqual([["Desk", "On"], ["Lab", state === "connected" ? "On" : "Off"]]);
+      expect(page.one(".relay-orbit-summary").textContent).toBe(`${state === "connected" ? 2 : 1} of 2 PCs on · 0 devices`);
+      expect(page.container.querySelectorAll(".relay-orbit-edge.is-ssh")).toHaveLength(state === "connected" ? 2 : 0);
+    }
+  } finally { await page.close(); globalThis.fetch = saved; }
+});
+
 it("reads the page's account rows when Settings finds a sign-in after page load", async () => {
   const page = openPage();
   let account: string | null = null;
