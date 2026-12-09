@@ -154,7 +154,7 @@ it("says On for a link-row PC another PC reaches live in the sidebar, Settings a
   // the desktop window opens both by its key: Desk as a tree, Lab only a link row, which its check finds off
   const roster: Machine[] = [...machines, { ...machines[0]!, id: windowPcId(desk), kind: "relay", name: "Desk", server_id: undefined, relay: { server_id: desk, relay: "wss://relay.example" } }];
   const desktop = { pcs: [{ server_id: desk, name: "Desk" }, { server_id: lab, name: "Lab" }], failures: new Map(), accountOff: new Set<string>(), account: "acct", signInAgain: null,
-    status: new Map([[lab, { kind: "offline" as const, reason: "pc" as const, at: 1 }]]), recheck: noop, remove: noop, restore: noop };
+    status: new Map([[lab, { kind: "offline" as const, reason: "pc" as const, at: 1 }]]), recheck: noop, remove: noop, restore: noop, fallbackFor: () => false };
   const answer: PcLinks = { v: 1, checked_at: new Date().toISOString(), browsers: [], devices: [],
     links: [{ id: "to-lab", name: "Lab link", kind: "ssh", state: "connected", server_id: lab }] };
   setTransport({ ...before, fetch: async () => Response.json(answer) });
@@ -245,7 +245,7 @@ it("reads the page's account rows when Settings finds a sign-in after page load"
     expect(list).not.toHaveBeenCalled();
     account = "acct"; // The sign-in was stored without a focus or session event on this page.
     await draw(true);
-    expect(words(page).settings).toEqual([["Desk", "Unknown"], ["Lab", "Unknown"]]);
+    expect(words(page).settings).toEqual([["Desk", "Checking…"], ["Lab", "Checking…"]]);
     await draw(true);
     expect(list).toHaveBeenCalledTimes(1);
   } finally {
@@ -295,7 +295,7 @@ it("lists the same account-only PCs with their checked words in the sidebar, My 
     const desk: Machine = { id: "desk", name: "Desk", kind: "relay", enabled: true, state: "connected", error: null, snapshot: null,
       relay: { server_id: "b".repeat(32), relay: "wss://relay.example" } };
     const lab = { server_id: "c".repeat(32), name: "Lab" };
-    await draw([...machines, desk], { pcs: [lab], status: new Map(), failures: new Map(), accountOff: new Set(), account: "acct", signInAgain: null, recheck: noop, remove: noop, restore: noop });
+    await draw([...machines, desk], { fallbackFor: () => false, pcs: [lab], status: new Map(), failures: new Map(), accountOff: new Set(), account: "acct", signInAgain: null, recheck: noop, remove: noop, restore: noop });
     expect(page.container.querySelectorAll(".account-pc-group, .my-pcs [data-account-pc]")).toHaveLength(0);
     expect([...page.container.querySelectorAll(".my-pcs .settings-label")].map(label => label.firstChild?.textContent)).toEqual(["Desk", "Lab"]);
     expect([...page.container.querySelectorAll("[data-orbit-node]")].map(node => node.getAttribute("data-orbit-node")).sort()).toEqual([`account:${pcs[0]?.server_id}`, `account:${lab.server_id}`]);
@@ -328,7 +328,7 @@ it("waits for this PC's identity and excludes the hosted, roster and freshly res
       <RelayOrbitMap machines={roster} devices={devices} relayStatus={null} guest={false} watching selectedTarget={null} onSelectTarget={noop} />
     </PagePcs></SettingsProvider>);
     const expectRows = (names: readonly string[]) => {
-      const rows = names.map(name => [name, "Unknown"]);
+      const rows = names.map(name => [name, "Checking…"]);
       expect(words(page)).toEqual({ sidebar: rows, settings: rows, map: rows });
     };
     readRoster.mockResolvedValueOnce([]);

@@ -96,7 +96,8 @@ it("words a PC's SSH link on another device exactly as that PC's own sidebar wor
   const machines: Machine[] = [base, { ...base, id: "off", enabled: false }, { ...base, id: "updating", updating: { job_id: "j", step: "upload", progress: null } },
     { ...base, id: "profile", herdr_profile_id: "p1" }, { ...base, id: "forward", error: "SSH port forward timed out", failing_ms: 2_000 },
     { ...base, id: "forward-long", error: "SSH port forward timed out", failing_ms: 12_000 }, { ...base, id: "auth", error: "Too many authentication failures" },
-    { ...base, id: "update", action_required: "update_bridge", state: "connected", error: null }];
+    { ...base, id: "update", action_required: "update_bridge", state: "connected", error: null },
+    { ...base, id: "approve", action_required: "tailscale_check", error: null }, { ...base, id: "left", enabled: false, state: "disconnected", action_required: "tailscale_check", error: null }];
   const sidebar = machines.map(m => [m.id, pcRow({ session: pcSession(m) }).word]);
   const seen = pcLinksAnswer(JSON.parse(JSON.stringify(pcLinks(machines, []))))!.links
     .map(link => [link.id, link.state === null ? "unknown" : pcRow({ session: linkSession({ ...link, state: link.state }) }).word]);

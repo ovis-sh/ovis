@@ -6,7 +6,18 @@ import { type PcOpenReason, pcOpenability, type PcOpenability, type PcOpenHere }
 import { pcReachability, type PcReachability } from "./pcReachability.ts";
 import type { PcFinding, PcStatus } from "./pcStatus.ts";
 
-type AccountFacts = Partial<Pick<MyPc, "paired" | "offline" | "outdated" | "listed" | "last_seen_at">>;
+type AccountFacts = Partial<Pick<MyPc, "paired" | "offline" | "outdated" | "listed" | "joined" | "last_seen_at">>;
+
+/**
+ * The account's word on a PC a page lists without a directory row of its own (a link row, a folded tree), the one way
+ * every such surface builds it: not heard from lately (`accountOff`), and, from a joined account row
+ * (AccountOtherPc `lastSeenAt`), its last check-in, null before its first. No `lastSeenAt` (no fresh account read) says
+ * nothing of the check-in.
+ */
+export function accountRowFacts(accountOff: ReadonlySet<string>, pc: { readonly server_id: string; readonly lastSeenAt?: string | null | undefined }): AccountFacts {
+  const offline = accountOff.has(pc.server_id);
+  return pc.lastSeenAt === undefined ? { offline } : { offline, listed: true, joined: true, last_seen_at: pc.lastSeenAt };
+}
 
 export interface PcRowFacts {
   readonly pc?: AccountFacts | undefined;
@@ -21,6 +32,8 @@ export interface PcRowFacts {
   readonly probe?: PcStatus | undefined;
   /** The desktop open expired before the server listed the tunnel; its retry has no verdict yet. */
   readonly awaitingRegistration?: boolean | undefined;
+  /** A refused saved pairing is being replaced by an account-key open, not waiting for a new pairing. */
+  readonly accountFallback?: boolean | undefined;
   /** A pairing's current version observation. A definitive check also outranks an older directory read of that pairing. */
   readonly savedOutdated?: boolean;
   /** removed here, or this device removed by the PC (removedPcs): the row says Removed whatever else it knows */
@@ -36,7 +49,7 @@ export interface PcRowFacts {
 
 type GateFacts = PcRowFacts & { readonly pc: MyPc; readonly here: PcOpenHere };
 type DisplayOnly = PcRowFacts & { readonly here?: never };
-export type PcRowWord = "on" | "off" | "seen" | "checking" | "unknown" | "update" | "removed" | "connecting" | "reconnecting" | "failed" | "disconnected";
+export type PcRowWord = "on" | "off" | "seen" | "checking" | "unknown" | "update" | "removed" | "connecting" | "reconnecting" | "failed" | "disconnected" | "approval";
 
 export interface PcRow extends PcReachability {
   /** The open failure still relevant to this row, not one superseded by a definitive off check. */
@@ -57,10 +70,10 @@ export interface PcRow extends PcReachability {
 
 const DOT: Readonly<Record<PcRowWord, PcRow["dot"]>> = {
   disconnected: "offline", connecting: "checking", reconnecting: "checking", failed: "failed",
-  on: "ready", off: "offline", checking: "checking", update: "needs-you", seen: undefined, unknown: undefined, removed: undefined,
+  on: "ready", off: "offline", checking: "checking", update: "needs-you", approval: "needs-you", seen: undefined, unknown: undefined, removed: undefined,
 };
 
-const REACHED = { resting: false, state: "connected", away: null } as const;
+const REACHED = { resting: false, state: "connected", away: null, approval: false } as const;
 
 /** The directory sort, independent of a check changing while someone is reading the list. */
 export function pcRowRank(pc: AccountFacts): number {
@@ -85,7 +98,11 @@ function rowWord(facts: PcRowFacts, reach: PcReachability["reach"], firstCheck: 
     // A session that is not up says only that it is trying; a check that reached the relay and found no PC says the PC is
     // off, however long the session goes on trying (a stale reconnect never hides a fresh pc_online=false).
     if (session.state !== "connected" && reach.kind === "off" && reach.reason === "pc") return "off";
+    // its login waits on the person's approval: neither a failure nor a try that is still under way
+    if (session.approval && session.state !== "connected") return "approval";
     if (session.away) return session.away === "off" ? "off" : "failed";
+    // after the server's own reason: the account key's try replaces only the refused pairing's error, never a reason it knows
+    if (facts.accountFallback && session.state !== "connected") return "reconnecting";
     switch (session.state) {
       case "connected": return "on";
       case "disconnected": return "disconnected";
@@ -107,7 +124,11 @@ function rowWord(facts: PcRowFacts, reach: PcReachability["reach"], firstCheck: 
     case "off": return "off";
     case "unknown":
       if (reach.reason !== "unchecked") return "failed";
-      if (!facts.unread && facts.pc?.listed && facts.pc.last_seen_at != null) return "seen";
+      if (!facts.unread && facts.pc?.listed) {
+        if (facts.pc.last_seen_at != null) return "seen";
+        // An added PC that has never checked in is waiting for its first finding, even before the sweep starts.
+        if (facts.pc.joined && facts.pc.last_seen_at === null) return "checking";
+      }
       return firstCheck ? "checking" : "unknown";
     default: return reach satisfies never;
   }
@@ -159,15 +180,18 @@ export function pcRow(facts: GateFacts | DisplayOnly): PcRow | (PcRow & { readon
   // a removed PC's Add is the way back to it: offered when the PC is ready, as for any other
   const known = rowWord({ ...facts, removed: false }, status.reach, firstCheck, failure);
   const word = facts.removed ? "removed" : known;
+  // a newly joined PC says Checking… before its first finding on every list, but no check of it may be under way (the
+  // sweep's budget, a relay that refused it, no shared locks): then nothing spins and the person can start one
+  const idle = word === "checking" && !status.checking && facts.accountCheck === undefined;
   const row: PcRow = {
     failure,
     actions: {
       add: facts.canAdd === true && known === "on",
-      recheck: facts.canRecheck === true && ((facts.failure !== undefined && facts.openReason === undefined) || !facts.session || facts.session.away !== null || ((word === "off" || facts.retrySession === true) && facts.session.state !== "connected")) && (word === "off" || word === "failed" || word === "unknown" || (word === "update" && failure === "needs-update"))
+      recheck: facts.canRecheck === true && ((facts.failure !== undefined && facts.openReason === undefined) || !facts.session || facts.session.away !== null || ((word === "off" || facts.retrySession === true) && facts.session.state !== "connected")) && (word === "off" || word === "failed" || word === "unknown" || idle || (word === "update" && failure === "needs-update"))
         // a folded tree nothing is known of yet waits for the page's check, which comes by itself: no line, no button
         && !(facts.session?.resting === true && word === "unknown"),
     },
-    ...status, off: status.reach.kind === "off", firstCheck, word, dot: DOT[word], check: found ?? facts.probe,
+    ...status, off: status.reach.kind === "off", firstCheck, word, dot: idle ? undefined : DOT[word], check: found ?? facts.probe,
     answer: found?.kind === "answered" ? found : undefined,
     checkedAt: found?.kind === "offline" ? found.at : undefined,
   };

@@ -2,6 +2,28 @@ import { expect, it } from "bun:test";
 import type { MyPc } from "../account/myPcs.ts";
 import { pcRow } from "./pcRow.ts";
 
+it("says Checking for a newly joined PC until its first relay finding", () => {
+  const pc = { listed: true, joined: true, last_seen_at: null } as const;
+  expect(pcRow({ pc }).word).toBe("checking");
+  expect(pcRow({ pc, probe: { kind: "checking" } }).word).toBe("checking");
+  expect(pcRow({ pc, probe: { kind: "answered", route: "relay", rttMs: 8 } }).word).toBe("on");
+  expect(pcRow({ pc, probe: { kind: "offline", reason: "pc" } }).word).toBe("off");
+  expect(pcRow({ pc: { ...pc, last_seen_at: "2026-12-01" } }).word).toBe("seen");
+  expect(pcRow({ pc, unread: true }).word).toBe("unknown");
+});
+
+it("draws no running check and offers Check again for a newly joined PC while no check of it is under way", () => {
+  const pc = { listed: true, joined: true, last_seen_at: null } as const;
+  // the sweep skipped it (budget, a refused relay, no shared locks): nothing runs, so the person can start one
+  const idle = pcRow({ pc, canRecheck: true });
+  expect([idle.word, idle.dot, idle.actions.recheck]).toEqual(["checking", undefined, true]);
+  const running = pcRow({ pc, canRecheck: true, probe: { kind: "checking" } });
+  expect([running.word, running.dot, running.actions.recheck]).toEqual(["checking", "checking", false]);
+  // the account's own pending check of a PC is under way: its row keeps the running dot and no button
+  const asking = pcRow({ accountCheck: { state: undefined, adding: false }, canRecheck: true });
+  expect([asking.word, asking.dot, asking.actions.recheck]).toEqual(["checking", "checking", false]);
+});
+
 it("keeps the live finding while rechecking a newly listed PC", () => {
   const pc = {
     server_id: "desk", name: "Desk", paired: false, offline: true, outdated: false,
@@ -57,6 +79,21 @@ it("offers Check again on a session in error only where the page can check or re
   expect(pcRow({ session: error, canRecheck: true, retrySession: true })).toMatchObject({ word: "failed", actions: { recheck: true } });
   expect(pcRow({ session: error, canRecheck: false, retrySession: true }).actions.recheck).toBe(false);
   expect(pcRow({ session: { ...error, errorState: false, state: "connected" }, canRecheck: true, retrySession: true }).actions.recheck).toBe(false);
+});
+
+it("shows reconnection instead of a failed pairing while the account takes over", () => {
+  const facts = {
+    session: { resting: false, errorState: true, state: "error" as const, away: null, update: false },
+    accountFallback: true,
+    canRecheck: true,
+    retrySession: true,
+  };
+  expect(pcRow(facts)).toMatchObject({ word: "reconnecting", actions: { recheck: false } });
+  expect(pcRow({ ...facts, accountFallback: false })).toMatchObject({ word: "failed", actions: { recheck: true } });
+  expect(pcRow({ ...facts, removed: true }).word).toBe("removed");
+  expect(pcRow({ ...facts, probe: { kind: "offline", reason: "pc" } }).word).toBe("off");
+  const unreachable = { ...facts.session, errorState: false, state: "reconnecting" as const, away: "unreachable" as const };
+  expect(pcRow({ ...facts, session: unreachable }).word).toBe("failed");
 });
 
 it("words a folded tree's PC as its check found it, and as a link row with no check before one answers", () => {

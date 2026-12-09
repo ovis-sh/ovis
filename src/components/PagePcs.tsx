@@ -3,7 +3,7 @@ import { isWindowPc, type Machine } from "../../shared/machines.ts";
 import { usePageAccountCheck, type ListedAccountPc, type AccountPcsSource } from "../lib/account/useAccountPcs.ts";
 import { useDesktopKeyPcs, type DesktopKeyPcs } from "../lib/account/desktopPcs.ts";
 import { currentOtherPcs, otherPcServer, useAccountOtherPcs, useAccountPcsSettled, useOtherPcFailures, type AccountOtherPc, type OtherPcs } from "../lib/relay/otherPcs.ts";
-import { pcRow, sameMachine, type PcRow, type PcRowFacts } from "../lib/relay/pcRow.ts";
+import { accountRowFacts, pcRow, sameMachine, type PcRow, type PcRowFacts } from "../lib/relay/pcRow.ts";
 import { connectedPcSessions, pcSession } from "../lib/relay/pcSession.ts";
 import { forgetAnswer, forgetOpenFailure, keepOpenFailure, keptOpenFailure, onKeptPcFacts } from "../lib/relay/keptPcFacts.ts";
 import { NO_ROSTER_MS } from "../lib/relay/pcHub.ts";
@@ -298,8 +298,14 @@ export function useMachineRow() {
   const pageRow = usePagePcRow();
   return (machine: Parameters<typeof pcSession>[0] & Pick<Machine, "id" | "relay" | "server_id">, facts: Omit<PcRowFacts, "session"> = {}) => {
     const id = (machine.id === "local" ? page.ownPc : null) ?? machine.relay?.server_id ?? machine.server_id;
+    const session = (machine.id === "local" ? page.ownSession : undefined) ?? pcSession(machine);
+    const listed = id === undefined ? undefined : page.account.find(pc => pc.server_id === id);
     const own = pageRow(id, {
-      session: (machine.id === "local" ? page.ownSession : undefined) ?? pcSession(machine),
+      session,
+      accountFallback: page.desktop?.fallbackFor(machine.id),
+      // a folded tree, or a PC the account lists, knows the account's word on it exactly as its link row does (rowReach);
+      // an open session's word is its own
+      ...(id !== undefined && (session.resting || listed !== undefined) ? { pc: accountRowFacts(page.accountOff, listed ?? { server_id: id }) } : {}),
       // a removal is this device's own way to the PC: a tree another PC's server holds to it is that server's connection
       ...(otherPcServer(machine.id) === null && !isWindowPc(machine.id) ? { removed: false } : {}),
       ...facts,
@@ -324,7 +330,8 @@ export function useLinkPcs(listed: readonly Pick<Machine, "server_id" | "relay" 
     status: page.status, accountOff: page.accountOff, recheck: page.recheck, removed: page.removed, addBack: page.addBack, awaitingRegistration: page.desktop?.awaitingRegistration, reached: page.reached,
     accountRowOf: (serverId: string) => page.directoryRows.get(serverId)?.row,
   };
-  return { ...view, rowOf: (serverId: string): PcRow => rowReach(view, serverId, page.failures.get(serverId), page.reasons.get(serverId)) };
+  const byId = new Map(view.pcs.map(pc => [pc.server_id, pc]));
+  return { ...view, rowOf: (serverId: string): PcRow => rowReach(view, byId.get(serverId) ?? { server_id: serverId }, page.failures.get(serverId), page.reasons.get(serverId)) };
 }
 
 export function CheckOpenAgain({ retry }: { retry: (() => void) | undefined }) {

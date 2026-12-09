@@ -56,10 +56,20 @@ export function machineSessionEnded(machine: Pick<Machine, "state">): boolean {
   return machine.state === "disconnected" || machine.state === "error";
 }
 
-export function pcSession(machine: SessionMachine & Pick<Machine, "id">) {
+export interface PcSession {
+  readonly resting: boolean;
+  readonly errorState: boolean;
+  readonly state: Machine["state"];
+  readonly away: MachineAway | null;
+  readonly update: boolean;
+  /** its login waits on the person's approval (Tailscale SSH in check mode): no failure, and no try fixes it but theirs */
+  readonly approval?: boolean;
+}
+
+export function pcSession(machine: SessionMachine & Pick<Machine, "id">): PcSession {
   // An intentionally closed session has no observation about whether the PC itself is off.
   const resting = machine.state === "disconnected" && otherPcServer(machine.id) !== null;
-  return { resting, errorState: machine.state === "error", state: machine.state, away: machineAway(machine), update: machine.action_required === "update_bridge" };
+  return { resting, errorState: machine.state === "error", state: machine.state, away: machineAway(machine), update: machine.action_required === "update_bridge", approval: machine.enabled !== false && machine.action_required === "tailscale_check" };
 }
 
 /**
@@ -68,13 +78,14 @@ export function pcSession(machine: SessionMachine & Pick<Machine, "id">) {
  * only `error_kind`, for any failure ssh worded; a refusal, an unreachable host or an unknown name is ssh not getting in
  * however the PC words it, a timeout or a refused sign-in may come after, so those wait as one after it does.
  */
-export function linkSession(link: Pick<KeptPcLink, "kind" | "failing_ms" | "error_kind" | "action_required" | "away"> & { readonly state: MachineState }) {
+export function linkSession(link: Pick<KeptPcLink, "kind" | "failing_ms" | "error_kind" | "action_required" | "away"> & { readonly state: MachineState }): PcSession {
   const legacy = link.kind === "ssh" && link.state === "reconnecting" && link.action_required === undefined
     ? link.error_kind !== undefined && link.error_kind !== "timeout" && link.error_kind !== "auth" ? "unreachable"
       : (link.failing_ms ?? 0) >= NO_ROSTER_MS ? "unresponsive" : null
     : null;
+  // a PC the server was told to leave (Disconnect) is disconnected, which no approval its login waits on changes
   return { resting: false, errorState: link.state === "error", state: link.state, away: link.away === undefined ? legacy : link.away,
-    update: link.action_required === "update_bridge" };
+    update: link.action_required === "update_bridge", approval: link.action_required === "tailscale_check" && link.state !== "disconnected" };
 }
 
 /** The host roster is stale after carrier loss; viewer-opened trees have independent connections. */
