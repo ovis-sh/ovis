@@ -1,6 +1,6 @@
 const api = "https://api.github.com";
 const redirectStatuses = new Set([301, 302, 303, 307, 308]);
-/** how long the anonymous try may take before the job's token is tried, inside the caller's own deadline */
+/** how long the anonymous try may wait for an answer before the job's token is tried, inside the caller's own deadline */
 const ANONYMOUS_MS = 30_000;
 
 export class ReleaseAssetMissing extends Error {}
@@ -31,8 +31,8 @@ function told(response: Response, target: URL): string {
  */
 export async function releaseAsset(
   source: string,
-  { token = ciToken(), signal = AbortSignal.timeout(90_000), get = fetch, log = (line: string) => console.error(line) }: {
-    token?: string; signal?: AbortSignal; get?: Get; log?: (line: string) => void;
+  { token = ciToken(), signal = AbortSignal.timeout(90_000), get = fetch, log = (line: string) => console.error(line), anonymousMs = ANONYMOUS_MS }: {
+    token?: string; signal?: AbortSignal; get?: Get; log?: (line: string) => void; anonymousMs?: number;
   } = {},
 ): Promise<Response> {
   const url = new URL(source);
@@ -46,12 +46,18 @@ export async function releaseAsset(
   };
   let anonymous: Response | null = null;
   let refused: string;
+  // the limit is on the answer only: once it came, the body may take the caller's whole deadline (a 30 MB binary on a slow link)
+  const unanswered = new AbortController();
+  const timer = setTimeout(() => unanswered.abort(), anonymousMs);
   try {
-    anonymous = await request(url, {}, AbortSignal.any([signal, AbortSignal.timeout(ANONYMOUS_MS)]));
+    anonymous = await request(url, {}, AbortSignal.any([signal, unanswered.signal]));
     if (anonymous.ok) return anonymous;
     refused = told(anonymous, url);
+    void anonymous.body?.cancel();
   } catch (error) {
     refused = error instanceof Error ? error.message : `${url.host}: release request failed`;
+  } finally {
+    clearTimeout(timer);
   }
   const status = anonymous?.status;
   if (status === 404) throw new ReleaseAssetMissing(`${refused} while fetching a release asset`);
@@ -113,12 +119,20 @@ if (import.meta.main) {
     console.error("Usage: bun ./scripts/release-asset.ts <release-download-url> [output-file]");
     process.exit(2);
   }
-  try {
-    const asset = await releaseAsset(url);
-    if (output) await Bun.write(output, asset);
-    else await Bun.write(Bun.stdout, asset);
-  } catch (error) {
-    console.error(error instanceof Error ? error.message : "Release download failed");
-    process.exit(error instanceof ReleaseAssetMissing ? 3 : 1);
+  // three tries on what curl --retry 3 tried again (no answer, 408, 429, 5xx), as the curl calls this replaced did
+  // the last refusal decides: a token refused after a 503 is not tried again
+  const transient = (error: unknown): boolean => error instanceof Error && !(error instanceof ReleaseAssetMissing)
+    && /before an HTTP response|HTTP (?:408|429|5\d\d)\b/.test(error.message.split(", then ").at(-1) ?? "");
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const asset = await releaseAsset(url);
+      if (output) await Bun.write(output, asset);
+      else await Bun.write(Bun.stdout, asset);
+      break;
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : "Release download failed");
+      if (attempt < 3 && transient(error)) continue;
+      process.exit(error instanceof ReleaseAssetMissing ? 3 : 1);
+    }
   }
 }

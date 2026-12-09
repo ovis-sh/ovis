@@ -61,11 +61,11 @@ test("takes a refused download through the API with the job token, which never r
 
 test("fails with both statuses and the rate limit when the token is refused too, and never logs the token", async () => {
   using fixture = standIn({
-    anonymous: () => new Response(null, { status: 429, headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1765400000" } }),
-    api: () => new Response(`do not log ${token}`, { status: 401 }),
+    anonymous: () => new Response(null, { status: 403 }),
+    api: () => new Response(`do not log ${token}`, { status: 401, headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1765400000" } }),
   });
   const failed = releaseAsset(source, { token, get: fixture.get, log: fixture.log });
-  await expect(failed).rejects.toThrow("github.com: HTTP 429 (rate limit remaining 0, reset 1765400000), then api.github.com: HTTP 401 while fetching a release asset");
+  await expect(failed).rejects.toThrow("github.com: HTTP 403, then api.github.com: HTTP 401 (rate limit remaining 0, reset 1765400000) while fetching a release asset");
   await failed.catch((error: Error) => expect(error.message).not.toContain(token));
   expect(fixture.seen.storage).toEqual([]);
   expect(fixture.lines).toEqual([]);
@@ -103,6 +103,37 @@ test("without a token, a refused download fails with its status and asks the API
   using fixture = standIn({ anonymous: () => new Response(null, { status: 403 }), api: apiServes });
   await expect(releaseAsset(source, { token: "", get: fixture.get })).rejects.toThrow("github.com: HTTP 403 while fetching a release asset");
   expect(fixture.seen.api).toEqual([]);
+});
+
+test("limits the wait for an answer, never the body that follows it: a slow download of a big file still arrives", async () => {
+  // time is what is under test here: the answer comes at once and the body after the 50 ms limit
+  using fixture = standIn({ anonymous: () => new Response(new ReadableStream({
+    start(controller) { controller.enqueue(new TextEncoder().encode("arch")); setTimeout(() => { controller.enqueue(new TextEncoder().encode("ive")); controller.close(); }, 200); },
+  })), api: apiServes });
+  const response = await releaseAsset(source, { token, get: fixture.get, anonymousMs: 50 });
+  expect(await response.text()).toBe("archive");
+  expect(fixture.seen.api).toEqual([]);
+});
+
+test("takes the token route when the ordinary URL gives no answer in time", async () => {
+  using fixture = standIn({ anonymous: () => new Promise<Response>(() => {}) as unknown as Response, api: apiServes });
+  const response = await releaseAsset(source, { token, get: fixture.get, log: fixture.log, anonymousMs: 50 });
+  expect(await response.text()).toBe("archive");
+  expect(fixture.lines).toEqual(["github.com: release request failed before an HTTP response on the release download; fetched it through api.github.com with the job token instead"]);
+});
+
+test("tries nothing more once the caller's own deadline has passed", async () => {
+  using fixture = standIn({ anonymous: () => new Response("archive"), api: apiServes });
+  await expect(releaseAsset(source, { token, get: fixture.get, signal: AbortSignal.abort() })).rejects.toThrow("github.com: release request failed before an HTTP response while fetching a release asset");
+  expect(fixture.seen.api).toEqual([]);
+});
+
+test("fails an answer that is no refusal (401, 410) with its status, without the token", async () => {
+  for (const status of [401, 410]) {
+    using fixture = standIn({ anonymous: () => new Response(null, { status }), api: apiServes });
+    await expect(releaseAsset(source, { token, get: fixture.get })).rejects.toThrow(`github.com: HTTP ${status} while fetching a release asset`);
+    expect(fixture.seen.api).toEqual([]);
+  }
 });
 
 test("takes the job's token only inside a GitHub Actions job, never a token a person keeps in their shell", () => {
