@@ -144,7 +144,7 @@ const googleSignIn: AccountSession = { service: "https://account.fixture.test", 
 
 it("holds the place of the account row the last read showed while a hosted PC page reads its stored sign-in again", async () => {
   // every read of the stored sign-in waits for the test to answer it; nothing else is stored
-  const reads: PromiseWithResolvers<AccountSession | undefined>[] = [];
+  const reads: { readonly resolve: (session: AccountSession | undefined) => void }[] = [];
   const stored = spyOn(indexedAccountStore, "get").mockImplementation(((name: string) => {
     if (name !== "session") return Promise.resolve(undefined);
     const read = Promise.withResolvers<AccountSession | undefined>();
