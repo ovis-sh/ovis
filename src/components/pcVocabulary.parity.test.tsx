@@ -290,11 +290,11 @@ async function listTreeAndMap(pc: Machine, desktop: Parameters<typeof PagePcs>[0
 }
 
 const mapCases: { name: string; patch: Partial<Machine>; status?: PcStatus; failure?: RelayFailure; word: string; tree?: string }[] = [
-  { name: "on", patch: {}, status: answered, word: "On" },
+  { name: "on", patch: { runtime: "herdr", herdr: { protocol: 1, version: "0.9.5" } }, status: answered, word: "On" },
   { name: "off with its reason, over a session still trying", patch: { state: "reconnecting", snapshot: { workspaces: [{ workspace_id: "w1", label: "main", number: 1, focused: false, pane_count: 1, tab_count: 1, active_tab_id: "t1" }], tabs: [], layouts: [], agents: [], protocol: 1, version: "test", panes: [{ pane_id: "p1", workspace_id: "w1", tab_id: "t1", terminal_id: "term-1", focused: false, revision: 1, agent: "claude", display_agent: "Claude", agent_status: "working" }] } as unknown as Machine["snapshot"] }, status: off, word: "Off" },
   // another PC this page opens itself, folded: no session, and the page's check found it on
   { name: "a folded tree a check found on", patch: { id: `shell-pc-${id}`, state: "disconnected" }, status: answered, word: "On" },
-  { name: "failed to open", patch: {}, status: answered, failure: "pc-unresponsive", word: "Could not reach this machine" },
+  { name: "failed to open", patch: { runtime: "herdr", herdr: { protocol: 1, version: "0.9.5" } }, status: answered, failure: "pc-unresponsive", word: "Could not reach this machine" },
   { name: "off after a failed open", patch: {}, status: off, failure: "pc-unresponsive", word: "Off" },
   { name: "not checked yet, its session ended by hand", patch: { state: "disconnected" }, word: "Disconnected" },
   { name: "its session failing", patch: { state: "error", error: "boom" }, word: "Could not reach this machine" },
@@ -310,6 +310,9 @@ it.each(mapCases)("the map words and dots a PC as its row in the list and its tr
   expect(drawn.counted[0]).toBe(drawn.counted[1]);
   // the list recedes exactly the rows whose dot is not green, which are the ones the map's head does not count
   expect(drawn.counted[1]).toBe(listDot === "ready" ? "1 of 1 connected" : "0 of 1 connected");
+  // a session's runtime is said only while it is up and its row says nothing against it
+  const descriptions = [...page.container.querySelectorAll(`li.devices-row[data-machine="${pc.id}"] .settings-description`)].map((el) => el.textContent);
+  if (patch.runtime) expect(descriptions).toEqual(word === "On" ? [word, "herdr TUI 0.9.5"] : [word]);
   if (patch.snapshot) expect(drawn.agentTip).toBe(word);
 });
 

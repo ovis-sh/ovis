@@ -19,8 +19,7 @@ import { currentLocale, type Translate } from "./i18n.ts";
 import { lastSeen } from "./lastSeen.ts";
 import { nameTails, tailedName } from "./pcNames.ts";
 import { pcWay, pcWayWord } from "./pcWay.ts";
-import { pcRowLatency, rowOnline, type PcRow } from "./relay/pcRow.ts";
-import { machineOnline } from "./relay/pcSession.ts";
+import { pcRowLatency, rowOnline, rowSessionUp, type PcRow } from "./relay/pcRow.ts";
 import { labelDevice } from "./phone.ts";
 import { paneStatus } from "./status.ts";
 
@@ -308,7 +307,7 @@ export function buildOrbitModel({
     const status = machineStatusDot(machine, row);
     const offline = !connected && status !== "checking" && status !== "needs-you";
     const route: OrbitRouteKind = !connected
-      ? (status === "checking" ? "unknown" : "offline")
+      ? (offline ? "offline" : "unknown")
       : way !== null
         ? way
         : machine.kind === "relay" && machine.route === "direct"
@@ -320,7 +319,7 @@ export function buildOrbitModel({
     const state = pcWordText(row.word, t);
     const words = row.word === "on" && way !== null ? pcWayWord(way, t) : state;
     // agents are the open session's: a folded tree that is On has none to show
-    const { agents, working, blocked } = machineOnline(machine) ? extractAgents(machine.snapshot?.panes) : { agents: [], working: 0, blocked: 0 };
+    const { agents, working, blocked } = rowSessionUp(machine, row) ? extractAgents(machine.snapshot?.panes) : { agents: [], working: 0, blocked: 0 };
     nodes.push({
       id: `machine:${machine.id}`,
       kind: "pc",

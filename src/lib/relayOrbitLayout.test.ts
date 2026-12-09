@@ -344,6 +344,14 @@ describe("buildOrbitModel", () => {
     expect([model.center.connectedCount, green]).toEqual([2, 2]);
   });
 
+  it("draws a session's agents only while its row says nothing against it", () => {
+    const busy = makeMachine({ id: "busy", name: "busy", kind: "relay", snapshot: { workspaces: [], panes: [makePane("Claude", "working")] } as unknown as Machine["snapshot"] });
+    const agentsWith = (row: ReturnType<typeof pcRow>) => buildOrbitModel({ rowOf: () => row, links: [], machines: [makeMachine({ id: "local", name: "Desk", kind: "local" }), busy], devices: [], relayStatus: onlineRelay, watching: false, guest: false, t }).nodes[0]!.agents.length;
+    expect(agentsWith(sessionRow(busy))).toBe(1);
+    // a kept open failure over a roster that still says connected: the stale session's agents are not drawn
+    expect(agentsWith(pcRow({ session: pcSession(busy), failure: "pc-unresponsive" }))).toBe(0);
+  });
+
   it("leaves a device the account let in, seen by a Portal visitor, neither connected nor offline", () => {
     const model = buildOrbitModel({
       rowOf: sessionRow, links: [],

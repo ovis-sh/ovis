@@ -1,5 +1,4 @@
-import { rowOnline } from "../lib/relay/pcRow.ts";
-import { machineOnline } from "../lib/relay/pcSession.ts";
+import { rowOnline, rowSessionUp } from "../lib/relay/pcRow.ts";
 import { CheckOpenAgain, AddBack, isRemoteRosterPc, keepRemovedHere, useLinkPcs, useMachineRow, usePagePcs } from "./PagePcs.tsx";
 import { pcWordText } from "./relayPcState.tsx";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -425,9 +424,9 @@ export function MyPcRow({ machine, outside, items, rename = null, tail, selected
   const managed = items.length > 0 && rename === null;
   // the runtime only once the PC said which: an older one says nothing, and is not taken for herdr TUI
   const row = useMachineRow()(machine);
-  // the row recedes unless it is On, the word its green dot is drawn from, as the map counts it and as link and account rows recede
+  // the row recedes unless it is On, the word its green dot is drawn from, as the map counts it and as this list's link rows recede
   const online = rowOnline(row);
-  const runtime = machineOnline(machine) && machine.runtime !== undefined ? [machine.runtime === "herdr-core" ? "herdr-core" : "herdr TUI", machine.herdr?.version].filter(Boolean).join(" ") : null;
+  const runtime = rowSessionUp(machine, row) && machine.runtime !== undefined ? [machine.runtime === "herdr-core" ? "herdr-core" : "herdr TUI", machine.herdr?.version].filter(Boolean).join(" ") : null;
   return (
     <>
     <li className={`devices-row${online ? "" : " is-away"}${managed ? " has-press-menu" : ""}${selected ? " is-orbit-selected" : ""}`} data-way={way ?? undefined} data-machine={machine.id}

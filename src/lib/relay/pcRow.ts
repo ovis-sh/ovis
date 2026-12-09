@@ -111,6 +111,14 @@ export function rowOnline(row: Pick<PcRow, "word">): boolean {
   return row.word === "on";
 }
 
+/**
+ * What only an open session has (its panes' agents, the runtime it runs) is shown while that session is up and its row
+ * says nothing against it: a kept open failure or a check that found the PC off hides a stale session's panes.
+ */
+export function rowSessionUp(machine: { readonly state: string }, row: Pick<PcRow, "failure" | "word">): boolean {
+  return machine.state === "connected" && row.failure === undefined && row.word !== "off";
+}
+
 /** A healthy row can show the check's measured time; a session's synthetic zero only proves reachability. */
 export function pcRowLatency(row: Pick<PcRow, "word" | "answer">): number | null {
   const ms = row.answer?.rttMs;
