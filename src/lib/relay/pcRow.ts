@@ -8,6 +8,14 @@ import type { PcFinding, PcStatus } from "./pcStatus.ts";
 
 type AccountFacts = Partial<Pick<MyPc, "paired" | "offline" | "outdated" | "listed" | "joined" | "last_seen_at">>;
 
+/**
+ * The account's word on a joined PC a list holds only as an account row (AccountOtherPc `lastSeenAt`): its last check-in,
+ * null before its first. Undefined (no fresh account read) says nothing, so the row keeps its own facts alone.
+ */
+export function joinedPcFacts(lastSeenAt: string | null | undefined): AccountFacts {
+  return lastSeenAt === undefined ? {} : { listed: true, joined: true, last_seen_at: lastSeenAt };
+}
+
 export interface PcRowFacts {
   readonly pc?: AccountFacts | undefined;
   readonly session?: ReturnType<typeof pcSession>;

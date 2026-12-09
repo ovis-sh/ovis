@@ -583,6 +583,26 @@ it("shows the same reachability on the map and list for a PC with no registered 
   } finally { await page.render(null); installOtherPcs(null); probe.mockRestore(); saved.mockRestore(); }
 });
 
+it("a folded tree of a newly joined account PC says Checking… before any check, as its link row and My PCs do", async () => {
+  page.window.history.replaceState({}, "", `/s/${"c".repeat(32)}/`);
+  document.head.insertAdjacentHTML("beforeend", '<meta name="ovis-shell" content="relay">');
+  const saved = spyOn(indexedDeviceStore, "list").mockResolvedValue([]);
+  // no check settles while the rows are read: each stays before its first check
+  const probe = spyOn(probes, "checkPc").mockReturnValue(new Promise(() => {}));
+  const row = { server_id: id, name: "NewPC", relay: "wss://relay.example", server_public_key: "key", open: true, off: false, lastSeenAt: null };
+  const others = new OtherPcs({ hidden: () => false, onVisibility: () => noop, setTimeout: () => noop, storage: null, foldKey: key => key,
+    open: () => new Promise(() => {}), events: () => noop, account: { read: async () => true, rows: () => [row] } });
+  await others.readAccount();
+  installOtherPcs(others);
+  try {
+    const folded: Machine = { ...machine, id: `shell-pc-${id}`, name: "NewPC", relay: { server_id: id, relay: "wss://relay.example" }, state: "disconnected" };
+    for (const shown of [false, true]) {
+      await view(<PagePcs shown={shown}>{tree([folded])}</PagePcs>);
+      expect(page.one('[aria-label="PC NewPC"] .machine-state').textContent).toBe("Checking…");
+    }
+  } finally { await page.render(null); others.dispose(); installOtherPcs(null); probe.mockRestore(); saved.mockRestore(); }
+});
+
 it("keeps an account twin without a trusted route as a link next to its namesake tree", async () => {
   const twin = "bbbb".repeat(8);
   page.window.history.replaceState({}, "", `/s/${"c".repeat(32)}/`);

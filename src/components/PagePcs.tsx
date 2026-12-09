@@ -3,7 +3,7 @@ import { isWindowPc, type Machine } from "../../shared/machines.ts";
 import { usePageAccountCheck, type ListedAccountPc, type AccountPcsSource } from "../lib/account/useAccountPcs.ts";
 import { useDesktopKeyPcs, type DesktopKeyPcs } from "../lib/account/desktopPcs.ts";
 import { currentOtherPcs, otherPcServer, useAccountOtherPcs, useAccountPcsSettled, useOtherPcFailures, type AccountOtherPc, type OtherPcs } from "../lib/relay/otherPcs.ts";
-import { pcRow, type PcRow, type PcRowFacts } from "../lib/relay/pcRow.ts";
+import { joinedPcFacts, pcRow, type PcRow, type PcRowFacts } from "../lib/relay/pcRow.ts";
 import { connectedPcSessions, pcSession } from "../lib/relay/pcSession.ts";
 import { forgetAnswer, forgetOpenFailure, keepOpenFailure, keptOpenFailure, onKeptPcFacts } from "../lib/relay/keptPcFacts.ts";
 import { NO_ROSTER_MS } from "../lib/relay/pcHub.ts";
@@ -290,12 +290,18 @@ function pagePcRow(page: PageFacts, id: string | undefined, given: PcRowFacts): 
 export function useMachineRow() {
   const page = usePagePcs();
   const pageRow = usePagePcRow();
-  return (machine: Parameters<typeof pcSession>[0] & Pick<Machine, "id" | "relay" | "server_id">, facts: Omit<PcRowFacts, "session"> = {}) => pageRow((machine.id === "local" ? page.ownPc : null) ?? machine.relay?.server_id ?? machine.server_id, {
-    session: (machine.id === "local" ? page.ownSession : undefined) ?? pcSession(machine),
-    // a removal is this device's own way to the PC: a tree another PC's server holds to it is that server's connection
-    ...(otherPcServer(machine.id) === null && !isWindowPc(machine.id) ? { removed: false } : {}),
-    ...facts,
-  });
+  return (machine: Parameters<typeof pcSession>[0] & Pick<Machine, "id" | "relay" | "server_id">, facts: Omit<PcRowFacts, "session"> = {}) => {
+    const id = (machine.id === "local" ? page.ownPc : null) ?? machine.relay?.server_id ?? machine.server_id;
+    // a folded tree of an account PC knows the account's word on it as its link row does (rowReach)
+    const lastSeenAt = id === undefined ? undefined : page.account.find(pc => pc.server_id === id)?.lastSeenAt;
+    return pageRow(id, {
+      session: (machine.id === "local" ? page.ownSession : undefined) ?? pcSession(machine),
+      ...(lastSeenAt === undefined ? {} : { pc: joinedPcFacts(lastSeenAt) }),
+      // a removal is this device's own way to the PC: a tree another PC's server holds to it is that server's connection
+      ...(otherPcServer(machine.id) === null && !isWindowPc(machine.id) ? { removed: false } : {}),
+      ...facts,
+    });
+  };
 }
 
 function pageLinks(page: PageFacts, listed: readonly Pick<Machine, "server_id" | "relay" | "view_only">[]) {
