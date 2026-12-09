@@ -21,6 +21,7 @@ import { runtimeIdentity } from "../runtime/capabilities.ts";
 import { makeLineReader } from "../../../server/herdr-core/line-reader.ts";
 import type { WorktreeInfo } from "../../../server/herdr-core/worktree-info.ts";
 import { liveSessionsRefused, sameSocket } from "../../../server/herdr-core/test-session.ts";
+import { type HerdrWire, wireAt } from "./wire.ts";
 
 const DEFAULT_TIMEOUT_MS = process.env["OVIS_HC_MACHINE"] ? 30_000 : 10_000;
 /**
@@ -261,7 +262,8 @@ export async function herdrRpc(
     phase: connectedAt === undefined ? "connect" as const : "response" as const,
   });
   try {
-    const result = await new Promise<unknown>((resolve, reject) => {
+    const wire = wireAt(checkedHerdrSocket(socketPath));
+    const result = wire !== null ? await wireCall(wire, method, params, timeoutMs, guard, confirm, () => { connectedAt = performance.now(); }) : await new Promise<unknown>((resolve, reject) => {
       let settled = false;
       let socket: { end: () => void; write: (data: Uint8Array) => number } | null = null;
       let timer: ReturnType<typeof setTimeout> | null = null;
@@ -387,11 +389,96 @@ export async function herdrRpc(
 }
 
 /**
+ * An events subscription on a runtime served in this process, held to what a subscription over herdr's socket
+ * promises its handlers. The wire's own calls only queue: each handler runs later, on a turn of its own and in
+ * order, so none runs on the runtime's stack (where a throw would end hc's connection and every terminal on it),
+ * none before this returns, and none after `close`. A handler that throws is logged and the next one still runs.
+ * An event is a copy of its own, and `onClose` comes once, after any `onError`.
+ */
+function wireSubscription(wire: HerdrWire, subscriptions: HerdrSubscription[], handlers: SubscribeHandlers): Subscription {
+  let closed = false;
+  let ended = false;
+  const queue: (() => void)[] = [];
+  const drain = () => {
+    while (queue.length > 0 && !closed) {
+      try { queue.shift()!(); }
+      catch (error) { console.error("herdr wire: an events handler failed:", error); }
+    }
+    queue.length = 0;
+  };
+  const later = (told: () => void) => {
+    if (ended) return;
+    if (queue.push(told) === 1) setImmediate(drain);
+  };
+  const end = (error?: HerdrError) => {
+    if (error) later(() => handlers.onError?.(error));
+    later(() => { closed = true; handlers.onClose?.(); });
+    ended = true;
+  };
+  let inner: Subscription | null = null;
+  try {
+    inner = wire.subscribe(copied(subscriptions), {
+      onStarted: () => later(() => handlers.onStarted?.()),
+      onEvent: (frame) => {
+        // copied as it is told, as herdr's socket wrote it then; a frame that cannot be copied is dropped, never thrown at the runtime
+        let copy: EventFrame;
+        try { copy = copied(frame); }
+        catch (error) { console.error("herdr wire: an event could not be copied:", error); return; }
+        later(() => handlers.onEvent(copy));
+      },
+      onError: (error) => later(() => handlers.onError?.(error)),
+      onClose: () => end(),
+    });
+  } catch (error) {
+    end(new HerdrError("connect_failed", error instanceof Error ? error.message : String(error)));
+  }
+  return {
+    close() {
+      if (closed) return;
+      closed = true;
+      ended = true;
+      inner?.close();
+    },
+  };
+}
+
+/** The same value, sharing nothing with it: what herdr's socket gave either side, a line of JSON. */
+function copied<T>(value: T): T {
+  return value === undefined ? value : JSON.parse(JSON.stringify(value)) as T;
+}
+
+/**
+ * One request to a runtime served in this process (wire.ts), kept as a request over herdr's socket is: the time
+ * limit runs from the start; like the socket's connect, the call goes on only on a later turn of the event loop, so
+ * the sender's confirm and guard are never asked in the caller's turn (a caller may still change what they read);
+ * one that refuses sends nothing (`cancelled`), nor does a call whose time ran out meanwhile; the wire and the caller
+ * each hold their own copy of the params and the answer; and a refusal is a HerdrError from the reply, as herdr's.
+ */
+async function wireCall(wire: HerdrWire, method: string, params: object, timeoutMs: number, guard: (() => boolean) | undefined, confirm: (() => Promise<boolean>) | undefined, connected: () => void): Promise<unknown> {
+  const { promise: timedOut, reject } = Promise.withResolvers<never>();
+  const timer = setTimeout(() => {
+    reject(new HerdrError("timeout", `herdr ${method} timed out after ${timeoutMs}ms`));
+  }, timeoutMs);
+  try {
+    await Promise.race([new Promise<void>((resolve) => setImmediate(resolve)), timedOut]);
+    connected();
+    const confirmed = confirm ? await Promise.race([confirm(), timedOut]) : true;
+    if (!confirmed || (guard && !guard())) throw new HerdrError("cancelled", `herdr ${method} was not sent: the sender may no longer send`);
+    const reply = await Promise.race([wire.call(method, copied(params) as Record<string, unknown>), timedOut]);
+    if ("error" in reply) throw new HerdrError(reply.error.code, reply.error.message, true);
+    return copied(reply.result);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
  * Whether herdr may be listening on its socket; sends no request. Only proof says it is stopped: no
  * socket, or one that refuses the connect (the file a killed herdr leaves behind, #2670). Anything
  * else, a connect that does not settle within a second too, counts as listening.
  */
 export function herdrMayListen(socketPath: string = herdrSocketPath()): Promise<boolean> {
+  if (wireAt(checkedHerdrSocket(socketPath)) !== null) return Promise.resolve(true);
   return new Promise((resolve) => {
     const settle = (listening: boolean) => { clearTimeout(timer); resolve(listening); };
     const timer = setTimeout(() => settle(true), 1000);
@@ -403,6 +490,7 @@ export function herdrMayListen(socketPath: string = herdrSocketPath()): Promise<
 
 /** Discovery offers only a socket this account actually connected to, never a permission error. */
 export async function herdrAcceptsConnection(socketPath: string): Promise<boolean> {
+  if (wireAt(checkedHerdrSocket(socketPath)) !== null) return true;
   try {
     const socket = await Bun.connect({ unix: socketAddress(socketPath), socket: { data() {} } });
     socket.end();
@@ -1136,6 +1224,8 @@ export function subscribeEvents(
   socketPath: string = herdrSocketPath(),
 ): Subscription {
   if (rpcCounts) rpcCounts.set("events.subscribe", (rpcCounts.get("events.subscribe") ?? 0) + 1);
+  const wire = wireAt(checkedHerdrSocket(socketPath));
+  if (wire !== null) return wireSubscription(wire, subscriptions, handlers);
   let closed = false;
   let socket: { end: () => void } | null = null;
   let started = false;
