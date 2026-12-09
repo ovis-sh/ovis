@@ -19,17 +19,13 @@ the release is put off).
    fragments; then add the `by @login` credits; a fragment merged later must be moved into the
    version by hand, since the release workflow refuses while one is left), and tells the release
    in [release-summaries.json](../release-summaries.json) the way a game's patch notes do: under
-   the version, for each language in `SUMMARY_LANGUAGES` (`shared/update.ts`: `en`, `ko`, `ja` and `zh`), the lists `new`, `improved` and `fixed` (a list with nothing to say is left out), the same number of
-   lines in every language. From 0.5.0 the notes are short: at most five lines in a list, each one
-   plain sentence of at most 70 characters in English (about as short in the other languages),
-   naming the change most people will notice first. A change that does not make the cut stays in
-   the changelog section, so no line joins two changes to fit it in. It is what an install shows
-   before and after the update, with the changelog section folded under it, so a line names what
-   changes for the people who use the app and leaves out PR numbers and internals. The unit suite and the release workflow fail without every language.
-   The GitHub release is written from the same files by `scripts/release-notes.ts`: the
-   English lists under New features, Improvements and Bug fixes, then the version's whole
-   changelog section folded under **Full changelog**.
-   When the release guards (below) say so, the same PR raises `REMOTE_BUNDLE_VERSION` in
+   the version, for each language in `SUMMARY_LANGUAGES` (`shared/update.ts`), the lists `new`,
+   `improved` and `fixed` (a list with nothing to say is left out). A list has at most five lines,
+   each one plain sentence of at most 70 characters in English, with the same number of lines in
+   every language. A change that does not make the cut stays in the changelog section, so no line
+   joins two changes to fit it in. It is what an install shows before and after the update, so a
+   line names what changes for the people who use the app and leaves out PR numbers and internals.
+   When `scripts/release-guards.ts` says so, the same PR raises `REMOTE_BUNDLE_VERSION` in
    `shared/machines.ts`, and after deploying the telemetry Worker
    ([telemetry/README.md](../telemetry/README.md#deploy)) commits `telemetry/deployed.json` written by
    `bun scripts/release-guards.ts --worker-deployed`.
@@ -42,9 +38,8 @@ the release is put off).
 4. Run **Actions → Release → Run workflow**, select `main`, and enter `X.Y.Z` without `v`.
    The CLI equivalent is `gh workflow run release.yml --ref main -f version=X.Y.Z`.
    Tick **revalidate** (`-f revalidate=true`) to run the whole CI in the Release run even when
-   main's own CI run already passed the commit. Run it once main's CI run of the release commit is
-   green and validation takes about four minutes (Fast checks alone); run earlier, it waits for that
-   run first.
+   main's own CI run already passed the commit. Run earlier than main's CI run of the release
+   commit finishes, it waits for that run first.
 
 The workflow validates the commit (reusing main's green CI run when it can,
 `.github/workflows/release-validate.yml`) and only then creates the tag and the GitHub release; a
@@ -68,8 +63,8 @@ environment) never holds it. Without the environment or its secret, `server-bina
 the secret, and `publish`, which needs it, does not run: no tag and no release are made, and nothing is published
 unsigned. In a fork the job is skipped, and so is `publish`.
 
-The committed key (`RELEASE_PUBLIC_KEY`, `C8+dOD0g…`) is the public half of the key the owner already made: the
-secret holds its private half, and nothing below runs again for it. Only a new key pair (a lost or replaced key) runs
+The committed key (`RELEASE_PUBLIC_KEY`, `C8+dOD0g…`) is the public half of the key in use: the secret holds its
+private half, and nothing below runs again for it. Only a new key pair (a lost or replaced key) runs
 these steps, on a Linux or macOS PC the owner trusts (`keygen` refuses to run on Windows, where a file mode does not
 keep the key to its owner), and then also commits the printed public key in `scripts/server-manifest.ts`
 (`RELEASE_PUBLIC_KEY`), `install.sh` (`RELEASE_PUBLIC_KEY=`) and `install.ps1` (`$releasePublicKey =`), before a
@@ -107,29 +102,14 @@ visible to them even without a GitHub release. Existing tags cannot be reused; f
 published version with a new patch release. If publishing fails after a tag was created,
 verify that tag's commit and repair its GitHub release rather than moving the tag.
 
-The hosted shell is then built and deployed in three jobs, so the Cloudflare token never shares a
-job with the build's dependencies. `shell-build` (no environment, no secrets, no Actions cache
-restored) checks out the release tag, fails unless the tag points at the commit this
-release published, builds the shell (`bun run build:shell`), fails if `dist-shell/` lacks
-`index.html` or `build.json`, and uploads `dist-shell.tar.gz` and `dist-shell.tar.gz.sha256`,
-passing the tarball's SHA-256 on as a job output. `shell-deploy`, on a GitHub-hosted runner with
-read-only repository access, checks nothing out and runs no repository code: it sets up Bun, checks
-the downloaded tarball against that SHA-256, refuses it if it holds a link, a special file, a path
-outside it, a `_worker.js`, a `functions/` or a `_routes.json` (Pages would run or route those as
-server code next to the token), unpacks it, installs wrangler from this commit's
-`.github/deploy-tools/package.json` and `bun.lock` with `bun install --frozen-lockfile
---ignore-scripts`, runs that binary as `wrangler pages deploy dist-shell --project-name ovis-app
---branch main --no-bundle` (the token reaches that step alone), and waits until `https://app.ovis.sh/build.json`
-answers 2xx with the tag's commit as its `revision`. The `shell-attach` job, the only one that may
-write, then attaches the tarball and its SHA-256 to the release, so anyone can compare what app.ovis.sh
-serves with what the tag builds; it runs only after a deploy that did not fail. Nothing else deploys
-app.ovis.sh: never from a branch or a developer machine. Until the owner setup below is done the
-deploy passes with a notice naming the missing secrets, the tarball is still attached, and app.ovis.sh
-stays as it was.
+The Release run then builds, deploys and attaches the hosted shell in separate jobs
+(`.github/workflows/release.yml`), so the Cloudflare token never shares a job with the build's
+dependencies. Nothing else deploys app.ovis.sh: never from a branch or a developer machine. Without
+the `production` secrets below the deploy passes with a notice naming them, the tarball is still
+attached, and app.ovis.sh stays as it was.
 
 To move the deploy to another wrangler, change the version in `.github/deploy-tools/package.json`,
-run `bun install` in that directory and commit both files; the deploy jobs refuse a lockfile that
-does not match the manifest.
+run `bun install` in that directory and commit both files.
 
 One-time owner setup for the shell deploy:
 
@@ -147,23 +127,13 @@ One-time owner setup for the shell deploy:
 
 To try the relay from a phone before a release, without Tailscale, deploy main to the Pages preview:
 **Actions → Shell preview → Run workflow** on `main`, approve the `production` environment, then open
-<https://preview.ovis-app.pages.dev>. The workflow (`.github/workflows/shell-preview.yml`, run by hand
-only) has the same two-job split as the release: `shell-build` builds the shell from main without
-secrets and fails if `dist-shell/` lacks `index.html` or `build.json`; `shell-deploy` checks the
-tarball's SHA-256, deploys it with the locked wrangler and `--branch preview` (never `main`, so
-app.ovis.sh keeps the release's build) and waits until the preview's `build.json` names main's commit.
-Run the PC's Ovis from the same main with `OVIS_RELAY_APP_URL=https://preview.ovis-app.pages.dev`, so its QR codes open the preview
-instead of app.ovis.sh. It uses the same secrets and approval as the release deploy.
+<https://preview.ovis-app.pages.dev> (`.github/workflows/shell-preview.yml` deploys to the branch
+`preview`, never `main`). Run the PC's Ovis from the same main with
+`OVIS_RELAY_APP_URL=https://preview.ovis-app.pages.dev`, so its QR codes open the preview instead of
+app.ovis.sh. It uses the same secrets and approval as the release deploy.
 
 Remote-PC runtime bundles are published by a `remote-vN` tag, and an app release requires the bundle
 that matches its server (step 3). See [remote PCs](remote-pcs.md).
-
-`scripts/release-guards.ts` fails a release PR (CI's Fast checks) and the Release run when the bundle's
-inputs changed since the published `remote-vN` without a raised `REMOTE_BUNDLE_VERSION`, when the raised
-one is not published yet (Release only), when `telemetry/worker.ts` or `shared/telemetry.ts` changed
-since the deploy recorded in `telemetry/deployed.json` ([telemetry/README.md](../telemetry/README.md#deploy)),
-or when the step 1 metadata is incomplete. In CI only the change that bumps the version is checked;
-PRs merged before the Release run pass, and the Release run checks the whole tree again.
 
 ## The merge queue
 
@@ -253,7 +223,7 @@ measure it, then widen the window in its adapter, in Codex's `tested.sdk`, or fo
 
 ## Stored-format changes
 
-These rules bind the next PR that changes the structure of a store this app owns: a browser record
+A PR that changes the structure of a store this app owns follows these rules: a browser record
 (an `ovis:` key in `localStorage`, such as `ovis:settings` or `ovis:themes`) or a bridge document in the
 state directory (`preferences.json`, `devices.json` and the others beside them). Renaming, moving,
 splitting or re-encoding a field, or changing what a stored value means, is structural. So is adding a field to a record an older
@@ -261,8 +231,8 @@ writer rewrites whole: an old tab's next unrelated save writes the record back w
 it does not know, and erases it. Only an addition an older writer cannot erase, such as a value
 kept in its own key or document, is not structural and needs none of this.
 
-Most stores carry no schema version today. What follows is what the format-changing PR has to
-bring, not a description of what every store already does. The `revision` in `preferences.json`
+Most stores carry no schema version. What follows is what the format-changing PR has to bring,
+not a description of what every store already does. The `revision` in `preferences.json`
 orders writes; it is not a schema version and says nothing about whether a reader understands
 the document. The layout check in [`server/session-history.ts`](../server/session-history.ts)
 validates a native agent transcript the bridge only reads; it is not a bridge-store migration and
