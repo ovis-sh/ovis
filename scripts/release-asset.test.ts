@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ciToken, releaseAsset } from "./release-asset.ts";
+import { ciToken, releaseAsset, ReleaseAssetMissing } from "./release-asset.ts";
 
 const source = "https://github.com/example/project/releases/download/v1/host.zip";
 const tagPath = "/repos/example/project/releases/tags/v1";
@@ -7,71 +7,102 @@ const assetPath = "/repos/example/project/releases/assets/42";
 const downloadPath = "/example/project/releases/download/v1/host.zip";
 const token = "fixture-api-token";
 
-function standIn(api: Response | ((request: Request) => Response), storage = new Response("archive")) {
-  const apiRequests: [string, string | null, string | null][] = [];
-  const storageRequests: [string, string | null][] = [];
-  const apiServer = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(request) {
-    apiRequests.push([new URL(request.url).pathname, request.headers.get("authorization"), request.headers.get("accept")]);
-    return typeof api === "function" ? api(request) : api;
+type Seen = [string, string | null];
+/** github.com, api.github.com and the storage host, each a local server that records the path and Authorization it got */
+function standIn({ anonymous, api, storage = () => new Response("archive") }: {
+  anonymous: (request: Request) => Response; api?: (request: Request) => Response; storage?: (request: Request) => Response;
+}) {
+  const seen = { anonymous: [] as Seen[], api: [] as Seen[], storage: [] as Seen[] };
+  const serve = (into: Seen[], answer: (request: Request) => Response) => Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(request) {
+    into.push([new URL(request.url).pathname, request.headers.get("authorization")]);
+    return answer(request);
   } });
-  const storageServer = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(request) {
-    storageRequests.push([new URL(request.url).pathname, request.headers.get("authorization")]);
-    return storage;
-  } });
+  const servers = {
+    "github.com": serve(seen.anonymous, anonymous),
+    "api.github.com": serve(seen.api, api ?? (() => new Response(null, { status: 500 }))),
+    storage: serve(seen.storage, storage),
+  };
+  const lines: string[] = [];
   return {
-    apiRequests, storageRequests,
+    seen, lines, log: (line: string) => lines.push(line),
     get(url: URL, init: RequestInit) {
-      const server = url.hostname === "api.github.com" ? apiServer : storageServer;
+      const server = url.hostname === "github.com" ? servers["github.com"] : url.hostname === "api.github.com" ? servers["api.github.com"] : servers.storage;
       return fetch(new URL(`${url.pathname}${url.search}`, server.url), init);
     },
-    [Symbol.dispose]() { void apiServer.stop(true); void storageServer.stop(true); },
+    [Symbol.dispose]() { for (const server of Object.values(servers)) void server.stop(true); },
   };
 }
+const apiServes = (request: Request): Response => {
+  const path = new URL(request.url).pathname;
+  if (path === tagPath) return Response.json({ assets: [{ name: "other.zip", id: 41 }, { name: "host.zip", id: 42 }] });
+  if (path === assetPath) return Response.redirect("https://objects.githubusercontent.com/archive?signature=fixture", 302);
+  return new Response(null, { status: 404 });
+};
 
-test("looks up the named asset and drops authorization at the storage redirect", async () => {
-  using fixture = standIn((request) => {
-    const path = new URL(request.url).pathname;
-    if (path === tagPath) return Response.json({ assets: [{ name: "other.zip", id: 41 }, { name: "host.zip", id: 42 }] });
-    if (path === assetPath) return Response.redirect("https://objects.githubusercontent.com/archive?signature=fixture", 302);
-    return new Response(null, { status: 404 });
+test("downloads from the ordinary URL first, and asks the API nothing when that answers", async () => {
+  using fixture = standIn({ anonymous: () => new Response("archive"), api: apiServes });
+  const response = await releaseAsset(source, { token, get: fixture.get, log: fixture.log });
+  expect(await response.text()).toBe("archive");
+  expect(fixture.seen).toEqual({ anonymous: [[downloadPath, null]], api: [], storage: [] });
+  expect(fixture.lines).toEqual([]);
+});
+
+test("takes a refused download through the API with the job token, which never reaches the storage host, and says so", async () => {
+  using fixture = standIn({ anonymous: () => new Response(null, { status: 403 }), api: apiServes });
+  const response = await releaseAsset(source, { token, get: fixture.get, log: fixture.log });
+  expect(await response.text()).toBe("archive");
+  expect(fixture.seen).toEqual({
+    anonymous: [[downloadPath, null]],
+    api: [[tagPath, `Bearer ${token}`], [assetPath, `Bearer ${token}`]],
+    storage: [["/archive", null]],
   });
+  expect(fixture.lines).toEqual(["github.com: HTTP 403 on the release download; fetched it through api.github.com with the job token instead"]);
+});
 
+test("fails with both statuses and the rate limit when the token is refused too, and never logs the token", async () => {
+  using fixture = standIn({
+    anonymous: () => new Response(null, { status: 429, headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1765400000" } }),
+    api: () => new Response(`do not log ${token}`, { status: 401 }),
+  });
+  const failed = releaseAsset(source, { token, get: fixture.get, log: fixture.log });
+  await expect(failed).rejects.toThrow("github.com: HTTP 429 (rate limit remaining 0, reset 1765400000), then api.github.com: HTTP 401 while fetching a release asset");
+  await failed.catch((error: Error) => expect(error.message).not.toContain(token));
+  expect(fixture.seen.storage).toEqual([]);
+  expect(fixture.lines).toEqual([]);
+});
+
+test("fails at once on a 404, without the token: there is no such asset", async () => {
+  using fixture = standIn({ anonymous: () => new Response(null, { status: 404 }), api: apiServes });
+  const failed = releaseAsset(source, { token, get: fixture.get });
+  await expect(failed).rejects.toBeInstanceOf(ReleaseAssetMissing);
+  await expect(failed).rejects.toThrow("github.com: HTTP 404 while fetching a release asset");
+  expect(fixture.seen.api).toEqual([]);
+});
+
+test("reports a refused storage download behind the API without its signed URL", async () => {
+  using fixture = standIn({ anonymous: () => new Response(null, { status: 503 }), api: apiServes, storage: () => new Response(null, { status: 403 }) });
+  await expect(releaseAsset(source, { token, get: fixture.get })).rejects.toThrow("github.com: HTTP 503, then objects.githubusercontent.com: HTTP 403 while fetching a release asset");
+});
+
+test("follows a relative redirect from the asset endpoint, still without the token", async () => {
+  using fixture = standIn({
+    anonymous: () => new Response(null, { status: 403 }),
+    api: (request) => {
+      const path = new URL(request.url).pathname;
+      if (path === tagPath) return Response.json({ assets: [{ name: "host.zip", id: 42 }] });
+      if (path === assetPath) return new Response(null, { status: 302, headers: { location: "/stored/archive" } });
+      return new Response("archive");
+    },
+  });
   const response = await releaseAsset(source, { token, get: fixture.get });
-
   expect(await response.text()).toBe("archive");
-  expect(fixture.apiRequests).toEqual([
-    [tagPath, `Bearer ${token}`, "application/vnd.github+json"],
-    [assetPath, `Bearer ${token}`, "application/octet-stream"],
-  ]);
-  expect(fixture.storageRequests).toEqual([["/archive", null]]);
+  expect(fixture.seen.api).toEqual([[tagPath, `Bearer ${token}`], [assetPath, `Bearer ${token}`], ["/stored/archive", null]]);
 });
 
-test("reports the API host and HTTP 401 without trying the anonymous download", async () => {
-  using fixture = standIn(new Response(`do not log ${token}`, { status: 401 }));
-
-  await expect(releaseAsset(source, { token, get: fixture.get })).rejects.toThrow(/^api\.github\.com: HTTP 401 while fetching a release asset$/);
-
-  expect(fixture.storageRequests).toEqual([]);
-});
-
-test("reports a storage HTTP error without logging its signed URL or falling back", async () => {
-  using fixture = standIn((request) => new URL(request.url).pathname === tagPath
-    ? Response.json({ assets: [{ name: "host.zip", id: 42 }] })
-    : Response.redirect("https://objects.githubusercontent.com/archive?signature=fixture", 302),
-  new Response(null, { status: 403 }));
-
-  await expect(releaseAsset(source, { token, get: fixture.get })).rejects.toThrow(/^objects\.githubusercontent\.com: HTTP 403 while fetching a release asset$/);
-  expect(fixture.storageRequests).toEqual([["/archive", null]]);
-});
-
-test("downloads from the ordinary release URL without a token", async () => {
-  using fixture = standIn(new Response(null, { status: 401 }));
-
-  const response = await releaseAsset(source, { token: "", get: fixture.get });
-
-  expect(await response.text()).toBe("archive");
-  expect(fixture.apiRequests).toEqual([]);
-  expect(fixture.storageRequests).toEqual([[downloadPath, null]]);
+test("without a token, a refused download fails with its status and asks the API nothing", async () => {
+  using fixture = standIn({ anonymous: () => new Response(null, { status: 403 }), api: apiServes });
+  await expect(releaseAsset(source, { token: "", get: fixture.get })).rejects.toThrow("github.com: HTTP 403 while fetching a release asset");
+  expect(fixture.seen.api).toEqual([]);
 });
 
 test("takes the job's token only inside a GitHub Actions job, never a token a person keeps in their shell", () => {

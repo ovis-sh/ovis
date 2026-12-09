@@ -1,5 +1,7 @@
 const api = "https://api.github.com";
 const redirectStatuses = new Set([301, 302, 303, 307, 308]);
+/** how long the anonymous try may take before the job's token is tried, inside the caller's own deadline */
+const ANONYMOUS_MS = 30_000;
 
 export class ReleaseAssetMissing extends Error {}
 
@@ -11,42 +13,74 @@ type Get = (url: URL, init: RequestInit) => Promise<Response>;
  */
 export const ciToken = (): string | undefined => process.env["GITHUB_ACTIONS"] === "true" ? process.env["GITHUB_TOKEN"] : undefined;
 
-/** Download an asset without sending the API credential to the asset storage host. */
+/** The answer's HTTP status, and the rate limit GitHub reports with a refusal (an empty quota reads like a permission error). */
+function told(response: Response, target: URL): string {
+  const host = response.redirected ? new URL(response.url).host : target.host;
+  const remaining = response.headers.get("x-ratelimit-remaining");
+  const reset = response.headers.get("x-ratelimit-reset");
+  const limit = remaining === null ? "" : ` (rate limit remaining ${remaining}${reset === null ? "" : `, reset ${reset}`})`;
+  return `${host}: HTTP ${response.status}${limit}`;
+}
+
+/**
+ * Downloads a GitHub release asset from its ordinary URL. Only when that is refused (403, 429, 5xx, or no answer in
+ * time; never a 404, which means there is no such asset) and the job's token is there, it is downloaded through the
+ * API with the token, which goes in an Authorization header to api.github.com alone: the API's redirect to the storage
+ * host is followed as a new request without it. API calls stay to those rare refusals: the job token's hourly quota is
+ * shared by the whole repository. A failure names each host and status, never the token or a signed storage URL.
+ */
 export async function releaseAsset(
   source: string,
-  { token = ciToken(), signal = AbortSignal.timeout(90_000), get = fetch }: {
-    token?: string; signal?: AbortSignal; get?: Get;
+  { token = ciToken(), signal = AbortSignal.timeout(90_000), get = fetch, log = (line: string) => console.error(line) }: {
+    token?: string; signal?: AbortSignal; get?: Get; log?: (line: string) => void;
   } = {},
 ): Promise<Response> {
   const url = new URL(source);
-  const request = async (target: URL, init: RequestInit = {}): Promise<Response> => {
+  const request = async (target: URL, init: RequestInit = {}, within: AbortSignal = signal): Promise<Response> => {
     try {
-      return await get(target, { ...init, signal });
+      return await get(target, { ...init, signal: within });
     } catch {
       // Fetch errors can contain the signed storage URL. Report only the host.
       throw new Error(`${target.host}: release request failed before an HTTP response`);
     }
   };
-  const checked = (response: Response, target: URL, probe = false): Response => {
-    if (response.ok) return response;
-    const host = response.redirected ? new URL(response.url).host : target.host;
-    const message = `${host}: HTTP ${response.status} while fetching a release asset`;
-    if (probe && response.status === 404) throw new ReleaseAssetMissing(message);
-    throw new Error(message);
-  };
-  if (!token) return checked(await request(url), url, true);
+  let anonymous: Response | null = null;
+  let refused: string;
+  try {
+    anonymous = await request(url, {}, AbortSignal.any([signal, AbortSignal.timeout(ANONYMOUS_MS)]));
+    if (anonymous.ok) return anonymous;
+    refused = told(anonymous, url);
+  } catch (error) {
+    refused = error instanceof Error ? error.message : `${url.host}: release request failed`;
+  }
+  const status = anonymous?.status;
+  if (status === 404) throw new ReleaseAssetMissing(`${refused} while fetching a release asset`);
+  const refusal = status === undefined || status === 403 || status === 429 || status >= 500;
+  if (!refusal || !token || signal.aborted) throw new Error(`${refused} while fetching a release asset`);
+  try {
+    const response = await throughApi(url, token, request);
+    log(`${refused} on the release download; fetched it through api.github.com with the job token instead`);
+    return response;
+  } catch (error) {
+    const then = error instanceof Error ? error.message : "the API download failed";
+    throw new Error(`${refused}, then ${then}`);
+  }
+}
 
+async function throughApi(url: URL, token: string, request: (target: URL, init?: RequestInit) => Promise<Response>): Promise<Response> {
   const match = /^\/([\w.-]+\/[\w.-]+)\/releases\/download\/([^/]+)\/([^/]+)$/.exec(url.pathname);
   const [, repo, tag, file] = match ?? [];
-  if (url.origin !== "https://github.com" || !repo || !tag || !file) {
-    throw new Error(`${url.host}: expected a GitHub release download URL`);
-  }
+  if (url.origin !== "https://github.com" || !repo || !tag || !file) throw new Error(`${url.host}: not a GitHub release download URL`);
+  const checked = (response: Response, target: URL): Response => {
+    if (response.ok) return response;
+    throw new Error(`${told(response, target)} while fetching a release asset`);
+  };
   const metadata = new URL(`/repos/${repo}/releases/tags/${tag}`, api);
   const authenticated = (target: URL, accept: string) => request(target, {
     redirect: "manual",
     headers: { Authorization: `Bearer ${token}`, Accept: accept },
   });
-  const release = checked(await authenticated(metadata, "application/vnd.github+json"), metadata, true);
+  const release = checked(await authenticated(metadata, "application/vnd.github+json"), metadata);
   let body: unknown;
   try {
     body = await release.json();
@@ -58,9 +92,8 @@ export async function releaseAsset(
   }
   const asset: unknown = body.assets.find((entry: unknown) => entry && typeof entry === "object"
     && "name" in entry && entry.name === decodeURIComponent(file));
-  if (!asset) throw new ReleaseAssetMissing(`${metadata.host}: HTTP ${release.status}, release does not list the requested asset`);
-  if (typeof asset !== "object" || !("id" in asset) || typeof asset.id !== "number" || !Number.isSafeInteger(asset.id) || asset.id <= 0) {
-    throw new Error(`${metadata.host}: HTTP ${release.status} returned an invalid release asset ID`);
+  if (!asset || typeof asset !== "object" || !("id" in asset) || typeof asset.id !== "number" || !Number.isSafeInteger(asset.id) || asset.id <= 0) {
+    throw new Error(`${metadata.host}: HTTP ${release.status}, the release lists no such asset`);
   }
   const endpoint = new URL(`/repos/${repo}/releases/assets/${asset.id}`, api);
   const response = await authenticated(endpoint, "application/octet-stream");
@@ -80,19 +113,12 @@ if (import.meta.main) {
     console.error("Usage: bun ./scripts/release-asset.ts <release-download-url> [output-file]");
     process.exit(2);
   }
-  // three tries on what curl --retry 3 tried again (no answer, 408, 429, 5xx), as the curl calls this replaced did
-  const transient = (error: unknown): boolean => error instanceof Error && !(error instanceof ReleaseAssetMissing)
-    && /before an HTTP response|HTTP (?:408|429|5\d\d) /.test(error.message);
-  for (let attempt = 1; ; attempt++) {
-    try {
-      const asset = await releaseAsset(url);
-      if (output) await Bun.write(output, asset);
-      else await Bun.write(Bun.stdout, asset);
-      break;
-    } catch (error) {
-      console.error(error instanceof Error ? error.message : "Release download failed");
-      if (attempt < 3 && transient(error)) continue;
-      process.exit(error instanceof ReleaseAssetMissing ? 3 : 1);
-    }
+  try {
+    const asset = await releaseAsset(url);
+    if (output) await Bun.write(output, asset);
+    else await Bun.write(Bun.stdout, asset);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : "Release download failed");
+    process.exit(error instanceof ReleaseAssetMissing ? 3 : 1);
   }
 }

@@ -202,12 +202,13 @@ function verifiedFor(target: string, crate: string): boolean {
   }
 }
 
+/** `downloadFailed`: a download refused in a CI job even through the job's token, which fails the job */
+type InstallResult = { ok: boolean; message: string; elsewhere?: boolean; downloadFailed?: boolean };
+
 /**
  * When it fails, a host already in place stays only when it is the one verified
  * for these very sources; any other is removed, so the server never runs a host it would not install.
  */
-type InstallResult = { ok: boolean; message: string; elsewhere?: boolean; downloadFailed?: boolean };
-
 export async function install(options: { releases?: string; target?: string; platform?: string; part?: Part } = {}): Promise<InstallResult> {
   const part = options.part ?? PTY_HOST;
   const target = options.target ?? join(root, "bin", `${part.name}${process.platform === "win32" ? ".exe" : ""}`);
@@ -251,8 +252,7 @@ export async function install(options: { releases?: string; target?: string; pla
       result.message += `; could not remove the unverified ${target} (${message(error)})`;
     }
   }
-  const { ok, message: outcome, downloadFailed } = result;
-  return { ok, message: outcome, ...(downloadFailed && { downloadFailed }) };
+  return result;
 }
 
 export const TREE_RELEASE = "pty-sidecar-";
