@@ -263,6 +263,9 @@ async function openFiles(page: Page, paneId: string, machine = "local", words: W
 async function closeFiles(page: Page, words: Words = EN): Promise<void> {
   await page.evaluate(() => window.repoDiffQA.closeFiles());
   await page.getByRole("dialog", { name: words.files, exact: true }).waitFor({ state: "detached" });
+  // on a phone the closed dialog then steps Back off its history entry (lib/sheetHistory.ts): a dialog opened before
+  // that Back lands hears it as its own and closes, so the next one waits for the entry to be gone
+  await page.waitForFunction(() => !Object.keys(history.state ?? {}).includes("ovis:sheet"));
 }
 async function changeRows(page: Page, scope = "workspace"): Promise<string[]> {
   const list = page.locator(`.repo-changes:not([aria-busy='true']) .repo-changes-list[data-scope='${scope}']`);
