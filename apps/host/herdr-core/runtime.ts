@@ -17,6 +17,7 @@ import { platformProcesses, ResumeReports } from "../agents/common/resume-report
 import { opencodeDatabasePath, opencodeRootSessions, opencodeSessionsTitled, opencodeTabsOn } from "../agents/opencode/opencode.ts";
 import { processEnvironment } from "../agents/letta/letta-store.ts";
 import { HERDR_CORE, serveRuntime } from "../runtime/capabilities.ts";
+import { holdForLife, OwnerGuardBusy } from "../platform/owner-guard.ts";
 import type { RuntimeName } from "../../../shared/machines.ts";
 
 export type Runtime = RuntimeName;
@@ -145,6 +146,10 @@ export function coreEnvironmentSettled(): Promise<void> {
 
 let connection: HcConnection | null = null;
 
+/** the file whose lock says which server serves herdr-core from a state folder */
+const STATE_OWNER = "herdr-core.own";
+let releaseState: (() => void) | null = null;
+
 let marker: SeenMarker | null = null;
 
 export function coreSeenMarker(): SeenMarker {
@@ -205,6 +210,15 @@ export async function startRuntime(stateDir: string, find: (onRefused?: (bin: st
     // Windows has no owner uid or mode bits to check: the folder is in the user's own profile
     if (unix && statSync(stateDir).uid !== process.geteuid?.()) throw new Error("the herdr-core state directory is not owned by this user");
     if (unix) chmodSync(stateDir, 0o700);
+    // one server serves herdr-core from a state folder: a second one's labels, resumes and moves would race the first's.
+    // A kernel lock on a file of the folder (owner-guard.ts: flock, LockFileEx on Windows), taken before this server
+    // touches the core, which a killed holder lets go of, and which a junction or another spelling of the folder reaches
+    // as the same file. The adapter's socket still refuses a server of the previous version, which takes no such lock
+    try { releaseState = holdForLife(join(stateDir, STATE_OWNER), "exclusive"); }
+    catch (error) {
+      if (error instanceof OwnerGuardBusy) throw new Error(`Another Ovis owns this state directory: ${join(stateDir, STATE_OWNER)} is held`);
+      throw error;
+    }
   } catch (error) {
     await reading;
     throw error;
@@ -230,9 +244,17 @@ export async function startRuntime(stateDir: string, find: (onRefused?: (bin: st
     }).catch((error: unknown) => console.warn(`[herdr-core] the running core's environment could not be fixed: ${error instanceof Error ? error.message : String(error)}`));
   }
   // on Windows the pipe is named after the folder itself: a junction or a short (8.3) spelling of it names the same pipe
-  const adapter = await startHerdrCoreAdapter(hc, adapterAddress(unix ? stateDir : realpathSync.native(stateDir), platform), (address, turn, labels) => coreSeenMarker().observe(address, turn, labels),
-    // another machine's OpenCode keeps its sessions there: none of its panes is bound to one here
-    hcMachine() !== null ? { otherMachine: true } : { opencodeTitled: (title) => opencodeSessionsTitled(opencodeDatabasePath(), title), opencodeRoots: (ids, pid) => opencodeTabsOn((pid === null ? null : processEnvironment(pid)) ?? process.env) ? [] : opencodeRootSessions(opencodeDatabasePath(), ids), terminalEnv: terminalEnvFor(hc, reading, hcEnv() ?? process.env, coreEnvironment, unix ? join(stateDir, "shell") : undefined) });
+  let adapter: HerdrCoreAdapter;
+  try {
+    adapter = await startHerdrCoreAdapter(hc, adapterAddress(unix ? stateDir : realpathSync.native(stateDir), platform), (address, turn, labels) => coreSeenMarker().observe(address, turn, labels),
+      // another machine's OpenCode keeps its sessions there: none of its panes is bound to one here
+      hcMachine() !== null ? { otherMachine: true } : { opencodeTitled: (title) => opencodeSessionsTitled(opencodeDatabasePath(), title), opencodeRoots: (ids, pid) => opencodeTabsOn((pid === null ? null : processEnvironment(pid)) ?? process.env) ? [] : opencodeRootSessions(opencodeDatabasePath(), ids), terminalEnv: terminalEnvFor(hc, reading, hcEnv() ?? process.env, coreEnvironment, unix ? join(stateDir, "shell") : undefined) });
+  } catch (error) {
+    // a start that fails here falls back to herdr in this process (apps/host/index.ts): it holds no state folder then
+    releaseState?.();
+    releaseState = null;
+    throw error;
+  }
   if (unix) chmodSync(adapter.socketPath, 0o600);
   // how its Claude or Codex comes back after hc lost a kept terminal, read off this PC's processes: another machine's are not here
   const processes = hcMachine() === null ? platformProcesses(platform) : null;
@@ -256,6 +278,8 @@ export async function startRuntime(stateDir: string, find: (onRefused?: (bin: st
   };
 
   function finish(): void {
+    releaseState?.();
+    releaseState = null;
     hc.close();
     connection = null;
     marker = null;
