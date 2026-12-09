@@ -14,7 +14,7 @@
  * name: an absolute socket path that, through every link, the socket's own included, lies under
  * ~/.cache/ovis-tmp/ (a trial's demo core, never someone's own).
  *
- * The command gets the caller's environment without any HC_*, XDG_* or OVIS_* name,
+ * The command gets the caller's environment without any HC_*, XDG_*, OVIS_* or HERDR_WEB_* name,
  * then the isolated core's (HC_SOCKET, HC_SESSION, XDG_*), a scratch HOME and HERDR_TEST_SESSION.
  * It does not inherit HERDR_SOCKET and uses scratch plugin folders and closed port 1.
  * It runs as the leader of a process group of its own (`detached: true`: Bun starts it through
@@ -141,7 +141,7 @@ function parse(args: string[]): Options {
 /** The caller's environment without anything that names a core, a session folder or an Ovis server. */
 function cleanedEnv(): Record<string, string> {
   return Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] =>
-    entry[1] !== undefined && entry[0] !== "HERDR_SOCKET" && !/^(HC_|XDG_|OVIS_)/.test(entry[0])));
+    entry[1] !== undefined && entry[0] !== "HERDR_SOCKET" && !/^(HC_|XDG_|OVIS_|HERDR_WEB_)/.test(entry[0])));
 }
 
 /** HC_SOCKET, HC_SESSION and XDG_* from a `KEY=value` (or `export KEY='value'`) file, refused unless the socket is a trial's. */
