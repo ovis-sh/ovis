@@ -5,6 +5,10 @@ import type { Machine } from "../../shared/machines.ts";
 import { pcLinks, pcLinksDeviceKey, type PcLinks } from "../../shared/pc-links.ts";
 import { orbitSummary } from "../components/RelayOrbitMap.tsx";
 import { translate } from "./i18n.ts";
+import { exportAccountKey } from "../../shared/account-records.ts";
+import { FakeAccountService } from "../../shared/account-service-fake.ts";
+import { AccountService } from "./account/service.ts";
+import { memoryAccountStore, memoryLock } from "./account/store.ts";
 import { placeSatellites } from "./orbitSatelliteLayout.ts";
 import { satelliteFold } from "./orbitSatellites.ts";
 import { orbitCounts, orbitInventory } from "./orbitInventory.ts";
@@ -117,6 +121,33 @@ describe("satellites", () => {
     // no server ID: nothing says they are one machine, whatever their names
     const apart = draw(rosterB, [], accountPcs([A, C]), view([[A, answer([link("n-a", "connected")]), true], [C, answer([link("n-c", "connected")]), true]]));
     expect(apart.satellites.map(s => s.id).sort()).toEqual([`${A}:link:n-a`, `${C}:link:n-c`]);
+  });
+
+  it("words an account's device the same from any viewer by the account's last-used day, and only a viewer's own device In use now", async () => {
+    const service = new FakeAccountService();
+    service.opensAll = service.deviceRemoval = true;
+    const spki = async () => exportAccountKey((await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"])).publicKey);
+    const viewers = await Promise.all(["Viewer A", "Viewer B"].map(async label => ({ label, token: service.issueToken("acct", { twoStep: true }), key: await spki() })));
+    for (const viewer of viewers) service.registerSessionKey(viewer.token, viewer.key, viewer.label);
+    const phone = await spki();
+    service.registerDevice("acct", phone, "Phone");
+    // the day a PC of the account last saw each, as the account keeps it
+    service.reportUsedDay("acct", phone, "2026-12-08");
+    service.reportUsedDay("acct", viewers[0]!.key, "2026-12-09");
+    service.reportUsedDay("acct", viewers[1]!.key, "2026-12-07");
+    const devicesOf = async (token: string) => {
+      const store = memoryAccountStore();
+      await store.set("session", { service: "https://account.test", account: "acct", provider: "google", access_token: token, refresh_token: "r", expires_at: Date.now() + 3_600_000, sign_in_id: token });
+      return (await new AccountService({ store, fetch: service.fetch, lock: memoryLock() }).registeredDevices())!.rows;
+    };
+    const seen = await Promise.all(viewers.map(async ({ token }, i) => {
+      const model = draw(i ? rosterB : rosterA, [], accountPcs([i ? A : B]), view([]), await devicesOf(token));
+      return Object.fromEntries(model.nodes.filter(n => n.id.startsWith("account-device:")).map(n => [n.label, [n.state, n.status]]));
+    }));
+    expect(seen).toEqual([
+      { Phone: ["Last used 2026-12-08", null], "Viewer A": ["In use now", "ready"], "Viewer B": ["Last used 2026-12-07", null] },
+      { Phone: ["Last used 2026-12-08", null], "Viewer A": ["Last used 2026-12-09", null], "Viewer B": ["In use now", "ready"] },
+    ]);
   });
 
   it("dots an account device only from live answers of PCs that are on, and this device always, and counts the dots", () => {

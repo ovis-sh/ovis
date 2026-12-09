@@ -291,7 +291,8 @@ function pagePcRow(page: PageFacts, id: string | undefined, given: PcRowFacts): 
 /**
  * The row of a PC of the roster, as every place that shows one says it (Settings' list, the tree, the header's switch, the
  * map): its session, and this page's check and failed open of it (usePagePcRow). `facts`: what one place adds, such as
- * whether its Check again may ask. An SSH or address PC that is a PC of the account is that PC (sameMachine).
+ * whether its Check again may ask. A registration of a PC of the account (SSH, address, a relay tree, one an older PC
+ * forwards) is that PC: its word and dot are the account row's, its own session a detail of its route (sameMachine).
  */
 export function useMachineRow() {
   const page = usePagePcs();
@@ -310,7 +311,8 @@ export function useMachineRow() {
       ...(otherPcServer(machine.id) === null && !isWindowPc(machine.id) ? { removed: false } : {}),
       ...facts,
     });
-    return machine.kind === "ssh" || machine.kind === "address" ? sameMachine(own, id === undefined ? undefined : page.directoryRows.get(id)?.row) : own;
+    // this PC itself is the one machine no account row speaks for here
+    return machine.id === "local" || id === undefined ? own : sameMachine(own, page.directoryRows.get(id)?.row);
   };
 }
 

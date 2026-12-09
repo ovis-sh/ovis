@@ -105,6 +105,8 @@ export type OrbitNode = {
   readonly connected: boolean;
   /** True only when confirmed offline/disconnected/errored (never true for unverified watch/portal/cookie devices). */
   readonly offline: boolean;
+  /** the device this map is looked at on: it always has a place on the map */
+  readonly viewer?: true;
 } & ({ readonly targetKind: "machine" | "device" | "link" | "account"; readonly targetId: string }
   | { readonly targetKind: null; readonly targetId: null });
 
@@ -249,10 +251,14 @@ function seenWhen(device: PairedDevice, now: number): string {
   return lastSeen(device.last_seen_at, now);
 }
 
+/**
+ * Which nodes a map with too little room keeps (layoutOrbit): the device it is looked at on, then every node that is on
+ * (a green dot), then the rest, a PC before a device; an off or failed node folds first. The head counts every node, and
+ * the map says how many it shows.
+ */
 function nodePriority(node: OrbitNode): number {
-  if (node.kind === "pc" && (node.status === "needs-you" || node.status === "failed")) return 0;
-  if (node.connected) return 1;
-  return node.kind === "pc" ? 2 : 3;
+  const place = node.viewer ? 0 : node.status === "ready" ? 1 : node.offline || node.status === "offline" || node.status === "failed" ? 3 : 2;
+  return place * 2 + (node.kind === "pc" ? 0 : 1);
 }
 
 export function drawnRoutes(node: OrbitNode): readonly OrbitRouteKind[] {
@@ -307,7 +313,7 @@ export function buildOrbitModel({
     const label = registeredDeviceName(row, t);
     nodes.push({ id: `account-device:${row.key}`, label, kind: deviceKindOf(label), route: "unknown", hostRoutes: conn ? [conn.route] : [],
       state, subtitle: state, routeLabel: conn ? routeWords(conn.route, conn.relay, t) : state, rttMs: conn?.rtt_ms ?? null,
-      status: on ? "ready" : null, connected: on, offline: false,
+      status: on ? "ready" : null, connected: on, offline: false, ...(row.current ? { viewer: true } : {}),
       ...(paired ? { targetKind: "device", targetId: paired.id } as const : { targetKind: null, targetId: null }) });
   }
 
@@ -340,6 +346,7 @@ export function buildOrbitModel({
       routeLabel: routeText,
       connected,
       offline,
+      ...(device.current ? { viewer: true } : {}),
       targetKind: "device",
       targetId: device.id,
     });
@@ -451,7 +458,7 @@ export function layoutOrbit(
   const { compact } = options;
   const limit = Math.min(options.limit ?? MAX_ORBIT_NODES, compact ? COMPACT_NODE_LIMIT : MAX_ORBIT_NODES);
   // Stable sort: equal priorities keep the list's input order, including same-name PCs at the cutoff.
-  const shown = nodes.length > limit ? (nodes[0]?.hostRoutes === undefined ? [...nodes].sort((a, b) => nodePriority(a) - nodePriority(b)) : nodes).slice(0, limit) : nodes;
+  const shown = nodes.length > limit ? [...nodes].sort((a, b) => nodePriority(a) - nodePriority(b)).slice(0, limit) : nodes;
 
   const center: OrbitPoint = { x: round(width / 2), y: round(height / 2) };
   const staggered = !compact && shown.length > SINGLE_RING_LIMIT;

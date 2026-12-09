@@ -402,7 +402,8 @@ it("keeps a connected bridge update visible in the account map and the roster ro
 it("keeps the matched roster retry and does not apply a viewer removal to the host's SSH registration", async () => {
   window.localStorage.setItem("ovis:removed-pcs", JSON.stringify([{ server_id: id, account: null, why: "revoked", at: 1 }]));
   await matchedRoster({ ...machine, kind: "ssh", state: "reconnecting", error: "ssh: connect to host desk port 22: Connection refused" }, desk);
-  expect(page.one(`[data-orbit-node="account:${id}"]`).getAttribute("aria-label")).toBe("Desk, Removed");
+  // the map reads the row the list reads for a machine the roster registers (lead, 2026-12-09): the host's SSH route's word
+  expect(page.one(`[data-orbit-node="account:${id}"]`).getAttribute("aria-label")).toBe("Desk, Could not reach this machine");
   expect(page.one("[data-machine] .settings-description").textContent).toBe("Could not reach this machine");
   expect(page.one(".machine-group .machine-recheck").textContent).toBe("Check again");
 });
@@ -528,6 +529,44 @@ it("words an account PC the account finds off Off everywhere while its SSH route
 it("words an SSH PC that is no account PC by its own session, as before", async () => {
   const drawn = await sshOfAccountPc("ready", "d".repeat(32));
   expect([drawn.sidebar, drawn.sidebars, drawn.list, drawn.listDetail]).toEqual(["Could not reach this machine", 1, "Could not reach this machine", []]);
+});
+
+it("draws the account PCs whose roster trees an older PC forwards with the word and dot its sidebar trees and list rows say, one node a machine", async () => {
+  await RelayOrbitStage.preload();
+  const devices = createDeviceListStore();
+  devices.set([]);
+  const lab = "b".repeat(32);
+  // a 0.5.15 PC's page: its roster forwards its relay trees to the account's PCs, and it answers no pc-links
+  const forwarded = (key: string, name: string, server: string, state: Machine["state"]): Machine =>
+    ({ ...machine, id: key, kind: "relay", name, server_id: undefined, relay: { server_id: server, relay: "wss://relay.example" }, state });
+  const trees = [forwarded("desk-tree", "Desk", id, "connecting"), forwarded("lab-tree", "Lab", lab, "connected")];
+  const roster: Machine[] = [{ ...machine, id: "local", kind: "local", name: "Old", server_id: "c".repeat(32) }, ...trees];
+  const directory = [{ ...desk, ...desk.join }, { ...desk, ...desk.join, server_id: lab, name: "Lab" }];
+  const source = { account: async () => "acct", list: async () => ({ account: "acct", pcs: directory }), admit: async () => {} };
+  const saved = globalThis.fetch;
+  globalThis.fetch = Object.assign(async (input: RequestInfo | URL) => {
+    const path = String(input);
+    if (path.endsWith("/relay/account/check")) return Response.json({ pcs: [{ server_id: id, state: "ready" }, { server_id: lab, state: "offline" }] });
+    if (path.endsWith("/api/relay")) return Response.json({ phase: "online", blocked: null });
+    if (path.endsWith("/api/account/status")) return Response.json({ account: "acct" });
+    return new Response(null, { status: 404 });
+  }, { preconnect: saved.preconnect });
+  try {
+    await view(<PagePcs shown machines={roster} accountSource={source}>
+      {tree(trees)}<ul className="my-pcs">{trees.map(pc => <MyPcRow key={pc.id} machine={pc} outside={false} items={[]} />)}</ul>
+      <RelayOrbitMap machines={roster} devices={devices} relayStatus={null} watching={false} guest={false} selectedTarget={null} onSelectTarget={noop} />
+    </PagePcs>);
+  } finally { globalThis.fetch = saved; }
+  const firstWord = (text: string | null | undefined) => text?.split(" · ")[0] ?? null;
+  const sidebar = Object.fromEntries([...page.container.querySelectorAll(".machine-list [aria-label^='PC ']")]
+    .map(group => [group.getAttribute("aria-label")!.slice("PC ".length), firstWord(group.querySelector(".machine-state")?.textContent)]));
+  const list = Object.fromEntries(trees.map(pc => [pc.name, page.container.querySelector(`.my-pcs [data-machine="${pc.id}"] .settings-description`)?.textContent]));
+  const map = Object.fromEntries([...page.container.querySelectorAll("[data-orbit-node]")].map(node => node.getAttribute("aria-label")!.split(", ", 2)));
+  expect({ sidebar, list, map }).toEqual({ sidebar: { Desk: "On", Lab: "On" }, list: { Desk: "On", Lab: "On" }, map: { Desk: "On", Lab: "On" } });
+  const listDots = trees.map(pc => page.one(`.my-pcs [data-machine="${pc.id}"]`).querySelector(".status-dot")?.getAttribute("data-state") ?? null);
+  const mapDots = [id, lab].map(server => page.one(`[data-orbit-node="account:${server}"]`).querySelector(".relay-orbit-status")?.getAttribute("data-state") ?? null);
+  expect(mapDots).toEqual(listDots);
+  expect(page.container.querySelectorAll("[data-orbit-node]")).toHaveLength(2);
 });
 
 it("words a PC no check has answered yet Checking… with the same checking dot in the sidebar and on the map, and counts it not On", async () => {

@@ -465,7 +465,27 @@ describe("layoutOrbit", () => {
     expect(layoutOrbit(modelOf(disconnected(5)).nodes, 360, 600, { compact: true }).foldedCount).toBe(0);
   });
 
-  it("keeps a failed open and PCs needing attention on a compact map, breaking twin ties by list order", () => {
+  it("keeps the device it is looked at on and every On node on a phone's map, folding Off and failed nodes first, its head the dots it draws", () => {
+    const answered = { kind: "answered", route: "relay", rttMs: 9 } as const;
+    const account = (name: string, row: ReturnType<typeof pcRow>) => ({ kind: "account" as const, server_id: name.padEnd(32, "0"), name, row });
+    const links = [account("A-off", pcRow({ probe: { kind: "offline", reason: "pc", at: 1 } })), account("B-off", pcRow({ probe: { kind: "offline", reason: "pc", at: 1 } })),
+      account("C-failed", pcRow({ probe: answered, failure: "pc-unresponsive" })), account("D-unknown", pcRow({})),
+      account("E-on", pcRow({ probe: answered })), account("F-on", pcRow({ probe: answered })), account("G-on", pcRow({ probe: answered }))];
+    const accountDevices = ["viewer", "laptop", "phone", "tablet"].map((key, i) => ({ key, no: i + 1, label: key, os: null, lastUse: "2026-12-08", current: key === "viewer" }));
+    const devices = [makeDevice({ id: "laptop-row", label: "laptop", through_account: true, account_device_key: "laptop", connection: { route: "relay", rtt_ms: 5, since: "2026-12-09T00:00:00Z" } })];
+    const machines = [makeMachine({ id: "local", kind: "local", name: "Phone host", server_id: "h".repeat(32) })];
+    const model = buildOrbitModel({ machines, devices, links, accountDevices, rowOf: sessionRow, relayStatus: null, watching: false, guest: false, t });
+    expect(model.nodes).toHaveLength(11);
+    const placed = layoutOrbit(model.nodes, 390, 600, { compact: true }).nodes.map(({ node }) => node);
+    const ids = placed.map(node => node.id);
+    expect(ids).toEqual(expect.arrayContaining(["account-device:viewer", "account-device:laptop", ...["E-on", "F-on", "G-on"].map(name => `account:${name.padEnd(32, "0")}`)]));
+    expect(placed.filter(node => node.status === "offline" || node.status === "failed")).toEqual([]);
+    // the head counts the green dots, every one of which the phone's map draws
+    const green = placed.filter(node => node.status === "ready").length;
+    expect([model.center.connectedCount, model.center.devicesOnCount, green]).toEqual([3, 2, 5]);
+  });
+
+  it("keeps On PCs on a compact map before the rest, folding a failed open first, breaking twin ties by list order", () => {
     const pc = (id: string, fields: Partial<Machine> = {}) => makeMachine({ id, name: id, kind: "ssh", ...fields });
     const machines = [
       pc("off-first", { state: "disconnected" }),
@@ -489,7 +509,8 @@ describe("layoutOrbit", () => {
       return layoutOrbit(model.nodes, 390, 600, { compact: true }).nodes.map(({ node }) => node.targetId);
     };
 
-    const expected = ["needs-you", "failed-open", "plain", "another", "also-on", "twin-z"];
+    // On PCs win a place first and a failed open folds first (lead, close-qa 2026-12-09); the rest keep the list's order
+    const expected = ["plain", "another", "also-on", "twin-z", "twin-a", "checking"];
     expect(draw(machines)).toEqual(expected);
     expect(draw(machines.map((machine) => ({ ...machine })))).toEqual(expected);
   });

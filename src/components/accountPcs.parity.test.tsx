@@ -182,6 +182,50 @@ it("says On for a link-row PC another PC reaches live in the sidebar, Settings a
   } finally { await page.close(); globalThis.fetch = saved; setTransport(before); }
 });
 
+it("gives each PC one word on the sidebar, the list and the map before the account's first answer after sign-in, and after it", async () => {
+  const page = openPage();
+  const saved = globalThis.fetch;
+  globalThis.fetch = Object.assign(async () => Response.json({ account: "acct" }), { preconnect: saved.preconnect });
+  const [desk, lab] = [pcs[0]!.server_id, pcs[1]!.server_id];
+  const source = { account: async () => "acct", list: async () => ({ account: "acct", pcs }), admit: async () => {} };
+  // Lab is also the desktop window's own link row; Desk only the account's
+  const desktop = { pcs: [{ server_id: lab, name: "Lab" }], failures: new Map(), accountOff: new Set<string>(), account: "acct", signInAgain: null,
+    status: new Map(), recheck: noop, remove: noop, restore: noop, fallbackFor: () => false };
+  const answer = Promise.withResolvers<{ pcs: { server_id: string; state: string }[] }>();
+  check.mockImplementationOnce(() => answer.promise);
+  const devices = createDeviceListStore();
+  devices.set([]);
+  function Sidebar() {
+    const { rowOf: _rowOf, ...links } = useLinkPcs(machines);
+    return <div className="sidebar-links"><SidebarAccountPcs /><ShellPcs {...links} /></div>;
+  }
+  const mapWord = (id: string) => page.container.querySelector(`[data-orbit-node="account:${id}"]`)?.getAttribute("aria-label")?.split(", ")[1];
+  const said = () => {
+    const first = (text: string | null | undefined) => text?.split(" · ")[0];
+    return {
+      sidebar: { Desk: first(page.container.querySelector(".account-pc-group .machine-state")?.textContent), Lab: first(page.container.querySelector(".sidebar-links li.shell-pc .shell-pc-off > span:first-child")?.textContent) },
+      list: { Desk: first(page.container.querySelector(`[data-account-pc="${desk}"] .settings-description`)?.textContent), Lab: first(page.container.querySelector(`[data-pc-link="${lab}"] .settings-description`)?.textContent) },
+      map: { Desk: mapWord(desk), Lab: mapWord(lab) },
+    };
+  };
+  try {
+    await RelayOrbitStage.preload();
+    await page.render(<SettingsProvider><PagePcs shown machines={machines} accountSource={source} desktop={desktop}>
+      <Sidebar />
+      <MyPcRows machines={machines} accountPcs={pcs} accountReachable onAccountChanged={noop} watching={false} relayKey="" onSetup={noop} />
+      <RelayOrbitMap machines={machines} devices={devices} accountDevices={[]} relayStatus={null} watching={false} guest={false} selectedTarget={null} onSelectTarget={noop} />
+    </PagePcs></SettingsProvider>);
+    await settle(() => check.mock.calls.length > 0);
+    const before = said();
+    expect(before.sidebar).toEqual(before.map);
+    expect(before.list).toEqual(before.map);
+    expect(Object.values(before.map)).not.toContain("On");
+    await act(async () => answer.resolve({ pcs: [{ server_id: desk, state: "ready" }, { server_id: lab, state: "offline" }] }));
+    const after = said();
+    expect(after).toEqual({ sidebar: { Desk: "On", Lab: "Off" }, list: { Desk: "On", Lab: "Off" }, map: { Desk: "On", Lab: "Off" } });
+  } finally { await page.close(); globalThis.fetch = saved; }
+});
+
 it("draws the same satellites, device dots and head from either PC, one shared machine as one node", async () => {
   const page = openPage();
   const saved = globalThis.fetch, before = getTransport();

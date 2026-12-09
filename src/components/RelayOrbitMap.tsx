@@ -85,9 +85,15 @@ const NO_DEVICES: readonly PairedDevice[] = [];
 /** PCs without roster groups, with the same rows the page shows in its link and account lists. */
 export function useOrbitLinks(machines: readonly Machine[]): readonly OrbitLink[] {
   const links = useLinkPcs(machines);
+  const rowOf = useMachineRow();
   const { directoryRows } = usePagePcs();
+  // an account PC the roster has a registration of says what that registration's list row and sidebar tree say
+  const registration = (serverId: string) => machines.find(m => m.id !== "local" && (m.relay?.server_id ?? m.server_id) === serverId);
   return [...links.pcs.map((pc) => ({ server_id: pc.server_id, name: pc.name, row: links.rowOf(pc.server_id) })),
-    ...[...directoryRows.values()].map(({ pc, row }) => ({ kind: "account" as const, server_id: pc.server_id, name: pc.name, row }))];
+    ...[...directoryRows.values()].map(({ pc, row }) => {
+      const listed = registration(pc.server_id);
+      return { kind: "account" as const, server_id: pc.server_id, name: pc.name, row: listed === undefined ? row : rowOf(listed) };
+    })];
 }
 
 /**
