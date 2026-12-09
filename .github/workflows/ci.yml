@@ -428,21 +428,24 @@ jobs:
           herdr_files=(
             ./server/runtime-move-service.contract.test.ts
           )
+          # a failed file is named at the end, and every file still runs and tells its time
+          failed=()
           while read -r version sha256; do
             [ -n "$version" ] || continue
             export OVIS_TEST_HC_BIN="$RUNNER_TEMP/hc/$version/herdr-core"
             "$OVIS_TEST_HC_BIN" --version | grep -Fx "hc $version"
             for file in "${files[@]}"; do
               started=$SECONDS
-              bun test "$file"
+              bun test "$file" || failed+=("hc $version $file")
               echo "hc $version $file: $((SECONDS - started)) s"
             done
             for file in "${herdr_files[@]}"; do
               started=$SECONDS
-              HERDR_TEST_MODE=integration HERDR_TEST_SESSION=ovis-hc-live bun test "$file"
+              HERDR_TEST_MODE=integration HERDR_TEST_SESSION=ovis-hc-live bun test "$file" || failed+=("hc $version $file")
               echo "hc $version $file: $((SECONDS - started)) s"
             done
           done <<< "$HC_RELEASES"
+          if [ "${#failed[@]}" -gt 0 ]; then printf 'failed: %s\n' "${failed[@]}"; exit 1; fi
   fast:
     name: Fast checks
     needs: changes
