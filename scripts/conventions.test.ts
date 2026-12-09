@@ -13,13 +13,15 @@ import { FOLDERS, HOME, fail, files, folderOf, folders, importClosure, isTestCod
 // The top-level folders, by role, each named by its home (ratchets/roots.json gives a role one folder or a list, its
 // home first). Every path in this file is written from them (the last describe holds it to that), so a move of a
 // folder changes its value in ratchets/roots.json and nothing here. A file is named in its role's home; a check reads
-// every folder of a role through under(), folders() and roleOf().
-const { web, host, shared, site, tui, native, scripts, integrations, telemetry, relay, crates, docs, changelog } = HOME;
+// every folder of a role through under(), folders() and roleOf(). shared's folders after its home are the packages it
+// splits into, which stay on its side; hc leaves the server for the terminal screen too, so it is a role of its own,
+// read beside host by every check but the server's layers and typecheck. A folder not there yet is passed over.
+const { web, host, shared, site, tui, native, scripts, integrations, telemetry, relay, crates, docs, changelog, hc } = HOME;
 
 /** A list's entries in order, so that two lists compare whatever order each is written in. */
 const sorted = (list: unknown): unknown => Array.isArray(list) ? [...list as unknown[]].sort() : list;
 
-const SOURCES = [...under([web, host, shared, scripts, site, telemetry, integrations, tui], "**/*.{ts,tsx,mjs,js}"), "vite.config.ts"];
+const SOURCES = [...under([web, host, shared, scripts, site, telemetry, integrations, tui, hc], "**/*.{ts,tsx,mjs,js}"), "vite.config.ts"];
 
 // A declaration never runs on into the next `import`: one that no semicolon ends would otherwise take the import
 // after it for its own `from`, and that import's specifier would go unread.
@@ -128,10 +130,10 @@ describe("the frontend build", () => {
   const reaches = (file: string, specifier: string, among: readonly string[]): string | undefined =>
     folderOf(specifier.startsWith(".") ? posix.normalize(posix.join(posix.dirname(file), specifier)) : specifier.replace(/^\/+/, ""), among);
 
-  it(`imports nothing from ${named(host)} or ${named(relay)}`, () => {
-    const server = [host, relay].flatMap((role) => folders(role));
+  it(`imports nothing from ${named(host)}, ${named(hc)} or ${named(relay)}`, () => {
+    const server = [host, hc, relay].flatMap((role) => folders(role));
     const offenders = BUILD_SCRIPTS.flatMap((file) => specifiers(file).filter(({ specifier }) => reaches(file, specifier, server) !== undefined).map(({ at }) => at));
-    fail(offenders, `The frontend build scripts import nothing from ${named(host)} or ${named(relay)} (they would load the server's environment): put what both need in ${shared}/ (${shared}/web-policy.ts) and import it from there.`);
+    fail(offenders, `The frontend build scripts import nothing from ${named(host)}, ${named(hc)} or ${named(relay)} (they would load the server's environment): put what both need in ${shared}/ (${shared}/web-policy.ts) and import it from there.`);
   });
 
   it("tells an import that reaches a folder, however it is written, from one that does not", () => {
@@ -149,7 +151,7 @@ describe("the frontend build", () => {
 });
 
 describe("what the browser loads", () => {
-  // src/ and site/ are bundled for the browser, and shared/ is loaded there and by the server both.
+  // src/ and site/ are bundled for the browser, and shared/ (with the packages it splits into) is loaded there and by the server both.
   // An import that leads out of them (server/, relay/, scripts/, app/ …) puts code written for Bun
   // or Node into that bundle, where the environment it reads is not there.
   const MAY_IMPORT: ReadonlyMap<string, readonly string[]> = new Map([[web, [shared]], [site, [web, shared]], [shared, []]]);
@@ -177,6 +179,9 @@ describe("what the browser loads", () => {
   it("knows the directory an import leads to", () => {
     expect(leadsTo(`${web}/lib/api.ts`, posix.relative(`${web}/lib`, `${shared}/protocol.ts`))).toBe(shared);
     expect(leadsTo(`${web}/${host}/list.ts`, `./${host}/row.ts`)).toBe(web);
+    // a folder of a role after its home leads to the role
+    expect(leadsTo(`${web}/lib/api.ts`, posix.relative(`${web}/lib`, `${folders(shared).at(-1)}/engine.ts`))).toBe(shared);
+    expect(leadsTo(`${web}/lib/api.ts`, posix.relative(`${web}/lib`, `${hc}/snapshot.ts`))).toBe(hc);
   });
 
   /** Each value import of shared/protocol.ts that `entries` load, directly or through other modules; type-only imports load nothing. */
@@ -349,7 +354,7 @@ function killsByName(file: string, text: string): string[] {
 }
 
 describe("killing by name", () => {
-  const KILL_FILES = under([host, web, shared, scripts, site, telemetry, integrations, tui, native], "**/*.{ts,tsx,mjs,js,sh}")
+  const KILL_FILES = under([host, web, shared, scripts, site, telemetry, integrations, tui, native, hc], "**/*.{ts,tsx,mjs,js,sh}")
     .filter((file) => file !== `${scripts}/conventions.test.ts`);
 
   it("names only what the run made", () => {
@@ -446,7 +451,7 @@ describe("long files", () => {
   ];
 
   it(`holds every file to its entry in ${LONG_FILES} or the limit, and lists only files over the limit`, () => {
-    const lengths = new Map(under([web, host, shared, tui], "**/*.{ts,tsx}").filter((file) => !isTestCode(file)).map((file) => {
+    const lengths = new Map(under([web, host, shared, tui, hc], "**/*.{ts,tsx}").filter((file) => !isTestCode(file)).map((file) => {
       const text = read(file);
       return [file, text.split("\n").length - (text.endsWith("\n") ? 1 : 0)];
     }));
@@ -657,8 +662,8 @@ describe("import cycles", () => {
   const within = (cycle: readonly string[], record: readonly (readonly string[])[]): boolean =>
     record.some((known) => cycle.every((file) => known.includes(file)));
 
-  it(`adds no cycle of value imports among ${named(host)}, ${named(web)} and ${named(shared)}, and records each as it is in ${CYCLES}`, () => {
-    const graph = valueImports(under([host, web, shared], "**/*.{ts,tsx}").filter((file) => !isTestCode(file)), read);
+  it(`adds no cycle of value imports among ${named(host)}, ${named(web)}, ${named(shared)} and ${named(hc)}, and records each as it is in ${CYCLES}`, () => {
+    const graph = valueImports(under([host, web, shared, hc], "**/*.{ts,tsx}").filter((file) => !isTestCode(file)), read);
     const cycles = importCycles(graph);
     fail(cycles.filter((cycle) => !within(cycle, recorded)).map((cycle) => {
       const known = recorded.filter((old) => old.some((file) => cycle.includes(file))).flat();

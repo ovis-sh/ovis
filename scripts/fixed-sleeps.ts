@@ -27,14 +27,14 @@
  */
 import { HOME, lineOf, read, stripComments, under } from "./source-scan.ts";
 
-const { web, host, shared, scripts, site, telemetry, tui, integrations, pushRelay, relay, native } = HOME;
+const { web, host, shared, scripts, site, telemetry, tui, integrations, pushRelay, relay, native, hc } = HOME;
 
 const SLEEP = /\bBun\.sleep(?:Sync)?\s*\(|\b\w+(?:\.\w+)*\.waitForTimeout\s*\(|\bnew Promise(?:<[^>]*>)?\(\s*(?:async\s*)?(?:function\s*)?\(?\s*(\w+)\s*\)?\s*(?:=>)?\s*\{?\s*(?:window\.|globalThis\.)?setTimeout\(\s*(?:\1|\(\s*\)\s*=>\s*\{?\s*\1\s*\(\s*\)\s*;?\s*\}?)\s*,(?!\s*0\s*\))/g;
 const BOUND = /Date\.now\(\)|performance\.now\(\)|[Dd]eadline|\b\w+\s*<=?\s*(?:\d|[A-Z][A-Z0-9_]*\b|\w*(?:[Tt]ries|[Aa]ttempts|[Rr]etries|[Mm]ax|[Ll]imit)\w*)/;
 /** `// fixed wait:` followed by the reason. */
 const MARKER = /\/\/\s*fixed wait:\s*\S/;
 
-export const sleepFiles = (): string[] => under([host, web, shared, scripts, site, telemetry, tui], "**/*.{ts,tsx,mjs,js}")
+export const sleepFiles = (): string[] => under([host, web, shared, scripts, site, telemetry, tui, hc], "**/*.{ts,tsx,mjs,js}")
   .filter((file) => file !== `${scripts}/fixed-sleeps.ts` && file !== `${scripts}/conventions.test.ts`);
 
 /** The innermost loop whose braces hold `at`: its condition line (a do's `while`) and body. Null outside one, or in a function inside one. */
@@ -129,7 +129,7 @@ export const markedWaitCounts = (): Record<string, number> => countsOf(markedWai
 /** A promise that one turn of the event loop resolves: `new Promise((r) => setImmediate(r))`, `setTimeout(r, 0)`, `new Promise(setImmediate)`. */
 const TURN = /\bnew Promise(?:<[^>]*>)?\(\s*(?:(?:async\s*)?(?:function\s*)?\(?\s*(\w+)\s*\)?\s*(?::\s*\w+\s*)?(?:=>)?\s*\{?\s*(?:window\.|globalThis\.)?(?:setImmediate\(\s*(?:\1|\(\s*\)\s*=>\s*\{?\s*\1\s*\(\s*\)\s*;?\s*\}?)\s*\)|setTimeout\(\s*(?:\1|\(\s*\)\s*=>\s*\{?\s*\1\s*\(\s*\)\s*;?\s*\}?)\s*(?:,\s*0\s*)?\))|setImmediate\s*\))/g;
 
-export const turnWaitFiles = (): string[] => under([host, web, shared, scripts, site, telemetry, tui, integrations, pushRelay, relay, native], "**/*.{ts,tsx,mjs,js}")
+export const turnWaitFiles = (): string[] => under([host, web, shared, scripts, site, telemetry, tui, integrations, pushRelay, relay, native, hc], "**/*.{ts,tsx,mjs,js}")
   .filter((file) => file !== `${scripts}/conventions.test.ts` && (/\.test\.[cm]?[jt]sx?$/.test(file) || (file.startsWith(`${scripts}/`) && /\/[^/]*-(?:regression|qa)\.ts$/.test(file))));
 
 /** Where the bracket opened at `open` closes. */
