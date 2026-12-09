@@ -10,13 +10,13 @@ import { root } from "./shell-workflow-rules.ts";
  */
 const HC_BIN = "OVIS_TEST_HC_BIN";
 
-/** The text of ci.yml's herdr-core-live job: from its key to the next job's. */
+/** The text of ci.yml's herdr-core-live job, from its key to the next job's, without its comments: a path named only in one runs nothing. */
 function liveJob(workflow: string): string {
   const lines = workflow.split("\n");
   const start = lines.findIndex((line) => line === "  herdr-core-live:");
   if (start < 0) return "";
   const end = lines.findIndex((line, index) => index > start && /^ {2}[\w-]+:\s*$/.test(line));
-  return lines.slice(start, end < 0 ? undefined : end).join("\n");
+  return lines.slice(start, end < 0 ? undefined : end).map((line) => line.replace(/(^|\s)#.*$/, "")).join("\n");
 }
 
 /** Each test file of `files` whose text reads OVIS_TEST_HC_BIN and that the live job does not name, sorted. */
@@ -38,12 +38,13 @@ describe("the tests that need a real hc", () => {
     expect(unnamedHcTests(new Map(readers.filter(([path]) => path !== "scripts/hc-live-files.test.ts")), readFileSync(join(root, ".github", "workflows", "ci.yml"), "utf8"))).toEqual([]);
   });
 
-  it("names a file that reads the hc and is not in the live job, and only within that job", () => {
+  it("names a file that reads the hc and is not in the live job, counting neither another job nor a comment", () => {
     const workflow = [
       "jobs:",
       "  herdr-core-live:",
       "    steps:",
       "      - run: bun test ./server/listed.contract.test.ts",
+      "      # bun test ./server/commented.contract.test.ts",
       "  fast:",
       "    steps:",
       "      - run: bun test ./server/elsewhere.contract.test.ts",
@@ -51,10 +52,11 @@ describe("the tests that need a real hc", () => {
     const files = new Map([
       ["server/listed.contract.test.ts", `const bin = process.env["${HC_BIN}"];`],
       ["server/elsewhere.contract.test.ts", `const bin = process.env["${HC_BIN}"];`],
+      ["server/commented.contract.test.ts", `const bin = process.env["${HC_BIN}"];`],
       ["server/missing.live.test.ts", `const bin = process.env["${HC_BIN}"];`],
       ["server/plain.test.ts", "const bin = null;"],
       ["server/helper.ts", `const bin = process.env["${HC_BIN}"];`],
     ]);
-    expect(unnamedHcTests(files, workflow)).toEqual(["server/elsewhere.contract.test.ts", "server/missing.live.test.ts"]);
+    expect(unnamedHcTests(files, workflow)).toEqual(["server/commented.contract.test.ts", "server/elsewhere.contract.test.ts", "server/missing.live.test.ts"]);
   });
 });

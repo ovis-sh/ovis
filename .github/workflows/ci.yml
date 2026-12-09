@@ -405,7 +405,7 @@ jobs:
         run: |
           set -euo pipefail
           # one file per line: a new live test file is added by adding its line. Every test file that reads
-          # OVIS_TEST_HC_BIN is named in this job, or it skips in CI without a word (scripts/hc-live-files.test.ts)
+          # OVIS_TEST_HC_BIN is named in this job, or it skips in CI without a word (the hc-live-files guard test)
           files=(
             ./scripts/plugin-tui.contract.test.ts
             ./tui/entry.contract.test.ts
@@ -424,7 +424,7 @@ jobs:
             ./tui/coexist.live.test.ts
             ./tui/view/mouse.live.test.ts
           )
-          # these read herdr's session as well: the test herdr's own isolated session (scripts/test-herdr.ts), never the browser scripts'
+          # these read herdr's session as well: the test herdr's own isolated session (the test-herdr preload), never the browser scripts'
           herdr_files=(
             ./server/runtime-move-service.contract.test.ts
           )
