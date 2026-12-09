@@ -6,6 +6,7 @@ import { chatReadDeadlineMs } from "./chatReadDeadline.ts";
 import { movingHerdrFocusOn } from "./followFocus.ts";
 import { setCurrentLanguage } from "./i18n.ts";
 import { DEFAULT_SETTINGS, telemetrySettingsSnapshot } from "./settings.ts";
+import { MACHINE_ACTIONS_QUERY } from "../../shared/machines.ts";
 
 const realFetch = globalThis.fetch;
 it.each([
@@ -320,7 +321,7 @@ it("proves a PC's source boot on a browser without AbortSignal.any, and lets go 
   const caller = new AbortController();
 
   const proof = verifySourceBoot("pc 2", caller.signal);
-  expect(requests.map((request) => request.url)).toEqual(["/api/machines?verify_source_boot=pc%202"]);
+  expect(requests.map((request) => request.url)).toEqual([`/api/machines?verify_source_boot=pc%202&${MACHINE_ACTIONS_QUERY}`]);
   requests[0]!.answer(Response.json({ machines: [], verified_source_boot: { machine_id: "pc 2", boot_id: "boot-b" } }));
   expect(await proof).toEqual({ machines: [], boot_id: "boot-b" });
 

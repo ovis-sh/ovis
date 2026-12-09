@@ -14,8 +14,8 @@ const held: Machine = { id: "tsheld", name: "TsHeld", kind: "ssh", target: { des
 const headers = { authorization: "Bearer test-token" };
 const shape = (machine: Machine | WireMachine | undefined) => ({ state: machine?.state, action_required: machine?.action_required ?? null, error: machine?.error });
 /** what a 0.5.15 PC sent for this wait, the only shape a 0.5.15 client words as "Reconnecting…" with ssh's lines and link */
-const OLD_SHAPE = { state: "reconnecting", action_required: null, error: CHECK };
-const NEW_SHAPE = { state: "reconnecting", action_required: "tailscale_check", error: CHECK };
+const OLD_SHAPE: ReturnType<typeof shape> = { state: "reconnecting", action_required: null, error: CHECK };
+const NEW_SHAPE: ReturnType<typeof shape> = { state: "reconnecting", action_required: "tailscale_check", error: CHECK };
 
 async function sseRoster(url: string, signal: AbortSignal): Promise<Machine[]> {
   const reader = (await fetch(url, { headers, signal })).body!.getReader();
