@@ -850,6 +850,42 @@ it("says the same word for a PC that never checked in on the sidebar, the list a
   } finally { await page.render(null); jest.useRealTimers(); globalThis.fetch = saved; }
 });
 
+it("keeps a newly joined PC's checking dot, with no Check again, on the list, its tree and the map while the account's check of it is still asking", async () => {
+  await RelayOrbitStage.preload();
+  const devices = createDeviceListStore();
+  devices.set([]);
+  const folded: Machine = { ...machine, id: `shell-pc-${id}`, state: "disconnected", relay: { server_id: id, relay: desk.join!.relay } };
+  const roster: Machine[] = [{ ...machine, id: "local", kind: "local", name: "Here", server_id: "c".repeat(32) }, folded];
+  const fresh: MyPc = { ...desk, last_seen_at: null, accountOpen: true };
+  const source = { account: async () => "acct", list: async () => ({ account: "acct", pcs: [{ ...fresh, ...fresh.join }] }), admit: async () => {} };
+  const saved = globalThis.fetch;
+  let asked!: () => void;
+  const asking = new Promise<void>((resolve) => { asked = resolve; });
+  globalThis.fetch = Object.assign(async (input: RequestInfo | URL) => {
+    const path = String(input);
+    // the account's check of Desk never answers while the rows are read
+    if (path.endsWith("/relay/account/check")) { asked(); return new Promise<Response>(() => {}); }
+    if (path.endsWith("/api/relay")) return Response.json({ phase: "online", blocked: null });
+    if (path.endsWith("/api/account/status")) return Response.json({ account: "acct" });
+    return new Response(null, { status: 404 });
+  }, { preconnect: saved.preconnect });
+  try {
+    await view(<PagePcs shown machines={roster} accountSource={source}>
+      {tree([folded])}<ul><MyPcRow machine={folded} outside={false} items={[]} /></ul>
+      <RelayOrbitMap machines={roster} devices={devices} relayStatus={null} watching={false} guest={false} selectedTarget={null} onSelectTarget={noop} />
+    </PagePcs>);
+    await act(async () => { await asking; });
+    const row = page.one(`[data-machine="${folded.id}"]`);
+    const node = page.one(`[data-orbit-node="account:${id}"]`);
+    expect({
+      list: [row.querySelector(".settings-description")?.textContent, row.querySelector(".status-dot")?.getAttribute("data-state")],
+      sidebar: page.one(".machine-group .machine-state").textContent?.split(" · ")[0],
+      map: [node.getAttribute("aria-label"), node.querySelector(".relay-orbit-status")?.getAttribute("data-state")],
+      recheck: [...page.window.document.querySelectorAll("button")].filter((button) => button.textContent === "Check again").length,
+    }).toEqual({ list: ["Checking…", "checking"], sidebar: "Checking…", map: ["Desk, Checking…", "checking"], recheck: 0 });
+  } finally { await page.render(null); globalThis.fetch = saved; }
+});
+
 /**
  * A page whose account check answers `state` of one newly joined Desk, shown as a folded tree: its tree's word, the asks
  * the check made, and the page's account read failing (`failList`) or coming back. Each wait is on the exact state, a

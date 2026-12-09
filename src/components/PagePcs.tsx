@@ -174,8 +174,10 @@ export function PagePcs({ machines = NO_ROWS, onAdded = () => {}, desktop: suppl
       ...(session && { session }),
       ...(sshUp.has(pc.server_id) ? { otherRouteUp: true } : {}),
       // a PC that never checked in has the account's answer only while it stands (accountAnswers, which lapses as the
-      // list's does), so this row, which the map and every route of the PC read, says what the list says after that
-      ...(checked.has(pc.server_id) && (!gapOf(pc) || accountAnswers.has(pc.server_id))
+      // list's does), so this row, which the map and every route of the PC read, says what the list says after that;
+      // a check still asking, or this page adding that PC now, is not a lapsed answer
+      ...(checked.has(pc.server_id) && (checked.get(pc.server_id) === undefined || accountCheck.pcs.pairing?.server_id === pc.server_id
+        || !gapOf(pc) || accountAnswers.has(pc.server_id))
         ? { accountCheck: { state: checked.get(pc.server_id), adding: canAdd && accountCheck.pcs.pairing?.server_id === pc.server_id }, canAdd }
         : "last_seen_at" in pc ? { pc, ...(checked.has(pc.server_id) ? { canAdd } : {}) } : {}),
     }) };
