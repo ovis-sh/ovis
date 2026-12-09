@@ -86,8 +86,8 @@ interface Graph {
   leaves: string[];
   /** importer app -> imported app -> globs of the imported app's paths it may import */
   appImports: Record<string, Record<string, string[]>>;
-  /** file -> why it must name a module at run time (the graph cannot follow such an import, so each one is reviewed here) */
-  computedImports: Record<string, string>;
+  /** file -> how many imports it names at run time, and why (the graph cannot follow such an import, so each one is reviewed here) */
+  computedImports: Record<string, { count: number; why: string }>;
   /** every import of a non-test file inside a workspace: the file, its line, and the repository path it names, or no path when its name is computed */
   imports: WorkspaceImport[];
 }
@@ -154,7 +154,7 @@ function workspaceProblems(graph: Graph): string[] {
   for (const { file, line, target } of graph.imports) {
     const from = workspaceOf(file);
     if (from !== undefined && target === undefined) {
-      if (file in graph.computedImports) continue;
+      if (file in graph.computedImports) continue; // counted against the reviewed number below
       problems.push(`${file}:${line} imports a module whose name is computed: write the path as one literal string, so the workspace graph can check where it leads.`);
       continue;
     }
@@ -170,9 +170,12 @@ function workspaceProblems(graph: Graph): string[] {
       if (!globs.some((glob) => new Bun.Glob(glob).match(inside))) problems.push(`${file}:${line} imports ${target}, outside what ${from} may import from ${to} (${globs.join(", ")} in ${DAG}). Move the code into a package, or take it through a path the list allows.`);
     }
   }
-  const computed = new Set(graph.imports.filter(({ target }) => target === undefined).map(({ file }) => file));
-  for (const file of Object.keys(graph.computedImports)) {
-    if (!computed.has(file)) problems.push(`${file} is listed in ${DAG} "computedImports" but imports no module by a computed name any more: remove its entry.`);
+  const computed = new Map<string, number>();
+  for (const { file, target } of graph.imports) if (target === undefined) computed.set(file, (computed.get(file) ?? 0) + 1);
+  for (const [file, { count }] of Object.entries(graph.computedImports)) {
+    const found = computed.get(file) ?? 0;
+    if (found === 0) problems.push(`${file} is listed in ${DAG} "computedImports" but imports no module by a computed name any more: remove its entry.`);
+    else if (found !== count) problems.push(`${file} imports ${found} modules by a computed name, and ${DAG} "computedImports" reviewed ${count}: write the new one as one literal path, or review it and set the count.`);
   }
   return problems;
 }
@@ -277,13 +280,15 @@ describe("the workspace graph", () => {
       ]);
     });
 
-    it("lets a reviewed computed import through, and refuses a stale entry", () => {
+    it("lets the reviewed number of computed imports through, and refuses a stale entry or one more", () => {
       const graph = clean();
       graph.imports.push({ file: "apps/host/launch.ts", line: 3 });
-      graph.computedImports = { "apps/host/launch.ts": "runs the launcher file its caller names", "apps/host/gone.ts": "no longer computed" };
+      graph.computedImports = { "apps/host/launch.ts": { count: 1, why: "runs the launcher file its caller names" }, "apps/host/gone.ts": { count: 1, why: "no longer computed" } };
       expect(workspaceProblems(graph)).toEqual([
         "apps/host/gone.ts is listed in scripts/ratchets/workspace-dag.json \"computedImports\" but imports no module by a computed name any more: remove its entry.",
       ]);
+      graph.imports.push({ file: "apps/host/launch.ts", line: 9 });
+      expect(workspaceProblems(graph)).toContain("apps/host/launch.ts imports 2 modules by a computed name, and scripts/ratchets/workspace-dag.json \"computedImports\" reviewed 1: write the new one as one literal path, or review it and set the count.");
     });
 
     it("refuses a workspace that is not MIT or misnamed", () => {
