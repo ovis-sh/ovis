@@ -458,8 +458,8 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Pair
  *         asked at once, 410 side_question_gone for a thread thrown away)
  *  POST   /api/pane/side-question/close { thread } -> { ok: true } (the card closed: its copy is thrown away)
  *  GET    /api/pane/model?pane_id=      -> PaneModelState (shared/pane-model.ts: the models and reasoning efforts
- *         the pane's agent offers and runs, read from it as data: an ACP child, a Codex on Ovis's own server, an
- *         OmO terminal; 404 no_model_control for any other pane)
+ *         the pane's agent offers and runs, read from it as data: a Codex on Ovis's own server, an OmO terminal;
+ *         404 no_model_control for any other pane)
  *  POST   /api/pane/model { pane_id, model } | { pane_id, effort } -> PaneModelChanged (one of the choices the
  *         GET listed, else 400 invalid_model_choice; what the agent reports after it; 409 model_change_failed when
  *         the agent refused it or did not answer)
@@ -988,7 +988,7 @@ export interface ConversationResponse {
    * fallback and from older bridges. A 200 and a 304 also carry it as the `x-server-time` header.
    */
   server_time?: string;
-  source: "acp" | "dsh-transcript" | "kiro-transcript" | "copilot-transcript" | "grok-transcript" | "agy-transcript" | "muse-transcript" | "letta-transcript" | "kimi-transcript" | "claude-transcript" | "omp-transcript" | "omo-transcript" | "gjc-transcript" | "pi-transcript" | "cmd-transcript" | "codex-transcript" | "devin-transcript" | "opencode-transcript" | "hermes-transcript" | "scrollback";
+  source: "dsh-transcript" | "kiro-transcript" | "copilot-transcript" | "grok-transcript" | "agy-transcript" | "muse-transcript" | "letta-transcript" | "kimi-transcript" | "claude-transcript" | "omp-transcript" | "omo-transcript" | "gjc-transcript" | "pi-transcript" | "cmd-transcript" | "codex-transcript" | "devin-transcript" | "opencode-transcript" | "hermes-transcript" | "scrollback";
   turns: ConversationTurn[];
   metadata?: ConversationMetadata;
   /**
@@ -1089,8 +1089,8 @@ export interface SlashCommand {
   origin?: "user" | "project" | "bundled" | "plugin";
   /** how the command behaves per typed form (bare, with a subcommand, anything else) */
   forms?: CommandForm[];
-  /** `terminal`: only works in the terminal; `agent-hidden`: the agent's own menu hides it, it still sends when typed */
-  visibility?: "offered" | "terminal" | "agent-hidden";
+  /** `agent-hidden`: the agent's own menu hides it, it still sends when typed */
+  visibility?: "offered" | "agent-hidden";
   /** Omit this ordinary live control from Chat suggestions without changing how typed commands run. */
   readonly chatPaletteHidden?: true;
   /** where this row came from, and whether it was checked against the running agent version */
@@ -1113,8 +1113,8 @@ export interface CommandForm {
     /** the subcommand this form applies to */
     sub: string;
   } | "other";
-  /** what the form needs from the user: `none` means its effect is persisted where the bridge reads it, `terminal` also covers output the agent never persists */
-  interaction: "none" | "dialog" | "terminal" | "unknown";
+  /** what the form needs from the user: `none` means its effect is persisted where the bridge reads it */
+  interaction: "none" | "dialog" | "unknown";
   /** the dialog this form opens, when `interaction` is `dialog` */
   dialog?: string;
 }
@@ -1348,8 +1348,6 @@ export type ClientRole = "interact" | "observe";
  * (`receipt_resume_id`) that sent it, for its exact id; it settles a saved copy and never sends input. */
 export interface PendingRemoval {
   id: string; outcome: "sent" | "discarded" | "consumed" | "dismissed"; resumed?: true;
-  /** a message sent from the queue: the FAP turn it became and its receipt, as a message typed at once gets in `submit-result` */
-  turn_id?: string; receipt?: Record<string, unknown>;
 }
 
 /** A follow-up accepted by this bridge, scoped to the connection that submitted it. */
