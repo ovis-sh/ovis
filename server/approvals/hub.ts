@@ -137,6 +137,12 @@ export interface ApprovalAdapter {
   readonly toldOnly?: true;
   /** The CLI cannot draw its own prompt while its hook waits. No connected client means pass. */
   readonly chatWaitMs?: number;
+  /**
+   * its agent shows one approval dialog at a time and asks the hub for the next only once the one before is answered
+   * (omp): a launch's newer request lets go of its older ones, which the agent's own dialog answered before the hub saw
+   * their relay close, so that the cards are never two
+   */
+  readonly asksOneAtATime?: true;
   /** whether this version of the agent takes the hook as launchArgs adds it; an unknown version gets none */
   supports(version: string): boolean;
   /**
@@ -151,6 +157,8 @@ export interface ApprovalAdapter {
   turn?(event: unknown): TurnEvent | null;
   /** The permission mode an event the hook sent was sent under, and the agent's session it was in, else null. */
   mode?(event: unknown): ToldMode | null;
+  /** what the hook prints to stop a prompt from running, with the reason the agent shows; absent: the agent cannot be stopped there */
+  refusePrompt?(reason: string): string;
   /** The command an event the hook sent says the agent ran (Claude's PostCompact), else null. */
   command?(event: unknown): CommandEvent | null;
   /** The session an event the hook sent says the agent runs, or ended (Copilot's sessionStart and sessionEnd), else null. */
@@ -172,6 +180,11 @@ interface Launch {
   key: string;
   paneId: string;
   adapter: ApprovalAdapter;
+  /**
+   * the mode Ovis 0.5.16 pinned for its launch (an agent another agent started in a preset), read back from the saved
+   * launches: a prompt told in another is refused there. Nothing pins one now.
+   */
+  pinned?: string;
   /**
    * the files of this folder its arguments name (a Claude's `--settings`): kept through a restart while the launch is taken
    * up, as the agent hc brings back after it lost the terminal starts with those arguments again (herdr-core/resume-report.ts)
@@ -205,6 +218,8 @@ interface Pending extends ApprovalRequest {
   at: number;
   /** released only by whoever holds it (hold), never by a read of the screen */
   pinned: boolean;
+  /** the launch whose hook asked it, for a request a launch's hook sent */
+  launch?: Launch;
   settle: (decision: ApprovalDecision | null, answered?: QuestionAnswer) => void;
 }
 
@@ -542,7 +557,7 @@ export class ApprovalHub {
     if (!Array.isArray(saved)) return;
     for (const entry of saved.slice(-LAUNCHES_MAX)) {
       if (typeof entry !== "object" || entry === null) continue;
-      const { digest, pane, kind, files, deltaRetired } = entry as Record<string, unknown>;
+      const { digest, pane, kind, pinned, files, deltaRetired } = entry as Record<string, unknown>;
       const adapter = typeof kind === "string" ? this.adapters.get(kind) : undefined;
       if (typeof digest !== "string" || !/^[0-9a-f]{64}$/.test(digest) || typeof pane !== "string" || pane === "" || adapter === undefined) continue;
       let key: string;
@@ -550,7 +565,7 @@ export class ApprovalHub {
       if (keyDigest(key) !== digest) continue;
       const named = Array.isArray(files) ? files.filter((file): file is string => typeof file === "string" && file === basename(file) && file !== "" && file !== LAUNCH_LIST && !file.endsWith(KEY_SUFFIX)) : [];
       const retired = deltaRetired === true;
-      const launch: Launch = { key, paneId: pane, adapter, ...(named.length > 0 && { files: named }), ...(retired && { deltaRetired: true }) };
+      const launch: Launch = { key, paneId: pane, adapter, ...(typeof pinned === "string" && { pinned }), ...(named.length > 0 && { files: named }), ...(retired && { deltaRetired: true }) };
       this.launches.set(digest, launch);
       if (!retired && (adapter.context !== undefined || adapter.delta !== undefined)) this.contexts.set(pane, { launch, seen: false });
     }
@@ -568,7 +583,7 @@ export class ApprovalHub {
   private saveLaunches(): void {
     // a hub that never listened has no launch, and no folder of its own to write into
     if (this.listener === null) return;
-    const list = [...this.launches].map(([digest, launch]) => ({ digest, pane: launch.paneId, kind: launch.adapter.kind, ...(launch.files !== undefined && { files: launch.files }), ...(launch.deltaRetired === true && { deltaRetired: true }) }));
+    const list = [...this.launches].map(([digest, launch]) => ({ digest, pane: launch.paneId, kind: launch.adapter.kind, ...(launch.pinned !== undefined && { pinned: launch.pinned }), ...(launch.files !== undefined && { files: launch.files }), ...(launch.deltaRetired === true && { deltaRetired: true }) }));
     try {
       writeStateDocument(join(this.dir, LAUNCH_LIST), JSON.stringify(list), false);
     } catch (error) {
@@ -722,6 +737,12 @@ export class ApprovalHub {
     if (session !== null) this.tellSession(launch, session, pid);
     // told, not asked: the hook prints nothing, so the agent goes on as it would without it
     const turn = launch.adapter.turn?.(parsed) ?? null;
+    // a prompt told in another mode than its launch pinned never runs: the agent may have started narrower, or moved
+    if (turn?.turn === "began" && launch.pinned !== undefined && mode?.mode !== launch.pinned && launch.adapter.refusePrompt) {
+      const said = launch.adapter.refusePrompt(`Ovis started this agent in its ${launch.pinned} mode, and it reports ${mode?.mode ?? "no mode"}: this prompt was not run.`);
+      socket.end(`${JSON.stringify({ sealed: seal(launch.key, "answer", nonce, said) })}\n`);
+      return null;
+    }
     const command = turn === null ? launch.adapter.command?.(parsed) ?? null : null;
     const context = launch.adapter.context?.(parsed);
     if (context !== undefined || turn !== null || command !== null || session !== null) {
@@ -744,10 +765,14 @@ export class ApprovalHub {
     const wait = launch.adapter.chatWaitMs;
     if (wait !== undefined && !this.options.chatConnected?.(launch.paneId)) { reply(null); return null; }
     const card = launch.adapter.toCard(parsed);
+    // the agent asks for the next only once it answered the one before: what this launch still holds is answered already
+    if (card !== null && launch.adapter.asksOneAtATime) {
+      for (const older of this.pending.get(launch.paneId) ?? []) if (older.launch === launch) older.settle(null);
+    }
     // an event the adapter does not take, or a command the card could not show whole or as it is, is the terminal's: a
     // Yes allows only what the card showed
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const entry = card === null ? null : this.add(launch.paneId, card, launch.adapter, wait !== undefined, (decision, answered) => { clearTimeout(timer); reply(decision, answered); });
+    const entry = card === null ? null : this.add(launch.paneId, card, launch.adapter, wait !== undefined, (decision, answered) => { clearTimeout(timer); reply(decision, answered); }, launch);
     if (entry === null) { reply(null); return null; }
     timer = setTimeout(() => entry.settle(null), this.options.heldMs ?? wait ?? HELD_MS);
     // the agent ended its hook (answered in the terminal, or timed out)
@@ -761,13 +786,13 @@ export class ApprovalHub {
   }
 
   /** A held request of `paneId`, or null for a card that could not show it whole or as it is. */
-  private add(paneId: string, card: ApprovalRequest, adapter: ApprovalSource, pinned: boolean, reply: (decision: ApprovalDecision | null, answered?: QuestionAnswer) => void): Pending | null {
+  private add(paneId: string, card: ApprovalRequest, adapter: ApprovalSource, pinned: boolean, reply: (decision: ApprovalDecision | null, answered?: QuestionAnswer) => void, launch?: Launch): Pending | null {
     const body = heldBody(card);
     if (body.length > CARD_BODY_MAX || !showable(body)) return null;
     if (card.question !== undefined && !card.question.options.every((label) => label.length <= CARD_BODY_MAX && showable(label))) return null;
     let done = false;
     const entry: Pending = {
-      ...card, adapter, pinned, nonce: randomBytes(16).toString("hex"), at: this.now(),
+      ...card, adapter, pinned, ...(launch === undefined ? {} : { launch }), nonce: randomBytes(16).toString("hex"), at: this.now(),
       settle: (decision, answered) => {
         if (done) return;
         done = true;

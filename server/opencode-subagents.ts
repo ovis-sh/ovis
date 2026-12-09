@@ -596,7 +596,7 @@ export class OpencodeSubagentStatus {
   start(): void {
     this.stopped = false;
     if (this.timer !== null) return;
-    this.timer = setInterval(() => this.poll(), this.deps.pollMs ?? 2000);
+    this.timer = setInterval(() => void this.poll(), this.deps.pollMs ?? 2000);
     this.timer.unref?.();
   }
 

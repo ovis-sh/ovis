@@ -872,7 +872,6 @@ describe("Ovis on the pane's Codex server", () => {
       expect(await sent).toMatchObject({ turn: "started" });
     });
 
-    /** A Codex whose TUI starts the thread as Ovis connects: told idle with no turn, and 0.171.0 refuses a resume before that turn. */
     async function fresh() {
       const { codex } = launched("0.171.0", [THREAD]);
       codex.refuseResume(THREAD);

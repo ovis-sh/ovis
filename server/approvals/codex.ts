@@ -609,7 +609,7 @@ class Connection {
    * not known, or `mayWrite` saying no right before the request). `unknown` when it went and no turn came back: no
    * answer in time, or an error, which does not say the input was not taken.
    */
-  async startTurn(threadId: string, input: string, clientId: string, mayWrite: () => boolean, outputSchema?: Record<string, unknown>): Promise<"unsent" | "unknown" | ServedTurn> {
+  async startTurn(threadId: string, input: string, clientId: string, mayWrite: () => boolean): Promise<"unsent" | "unknown" | ServedTurn> {
     const own = (): boolean => !this.closed && this.sure && this.thread === threadId;
     const quiet = (): boolean => this.waitsOnNone() || (this.fresh === threadId && this.questions().length === 0);
     const ready = (): boolean => own() && this.runs === false && quiet() && this.held.size === 0;
@@ -627,8 +627,7 @@ class Connection {
     if (!mayWrite()) return "unsent";
     // the shortcut of a thread as Codex announced it holds for one request: whatever comes back, a turn may run now
     this.fresh = null;
-    // an output schema constrains this turn's final message (0.171.0 TurnStartParams.outputSchema)
-    const reply = await this.within("turn/start", { threadId, clientUserMessageId: clientId, input: [{ type: "text", text: input, text_elements: [] }], ...(outputSchema && { outputSchema }) });
+    const reply = await this.within("turn/start", { threadId, clientUserMessageId: clientId, input: [{ type: "text", text: input, text_elements: [] }] });
     if (reply === "unknown") return "unknown";
     const turn = isObject(reply["result"]) ? reply["result"]["turn"] : null;
     if (!isObject(turn) || typeof turn["id"] !== "string") return "unknown";
@@ -1217,10 +1216,10 @@ export async function servedPlan(paneId: string, threadId: string, mayWrite: () 
  * Sends `input` as a new turn of thread `threadId` through the Codex server Ovis started in `paneId`
  * (Connection.startTurn): `unsent` where Ovis has no connection there.
  */
-export async function servedTurn(paneId: string, threadId: string, input: string, clientId: string, mayWrite: () => boolean, outputSchema?: Record<string, unknown>): Promise<"unsent" | "unknown" | ServedTurn> {
+export async function servedTurn(paneId: string, threadId: string, input: string, clientId: string, mayWrite: () => boolean): Promise<"unsent" | "unknown" | ServedTurn> {
   for (const servers of instances) {
     const connection = servers.connection(paneId);
-    if (connection) return await connection.startTurn(threadId, input, clientId, mayWrite, outputSchema);
+    if (connection) return await connection.startTurn(threadId, input, clientId, mayWrite);
   }
   return "unsent";
 }

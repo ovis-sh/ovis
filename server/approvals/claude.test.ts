@@ -687,6 +687,26 @@ describe("Claude's other tools on a card from the hook's request", () => {
     }
   });
 
+  it.skipIf(!posix)("refuses a prompt told in another mode than the one Ovis 0.5.16 pinned for its launch, so it never runs, and tells one in that mode", async () => {
+    const root = tempRoot();
+    const earlier = new ApprovalHub(join(root, "h"), [claudeApprovals]);
+    started.push(earlier);
+    const hook = ourHook(launch(earlier, "t9", undefined)!);
+    earlier.stop();
+    const saved = join(root, "h", "launches.json");
+    writeFileSync(saved, JSON.stringify((JSON.parse(readFileSync(saved, "utf8")) as Record<string, unknown>[]).map((entry) => ({ ...entry, pinned: "acceptEdits" }))));
+    const turns: string[] = [];
+    const hooks = new ApprovalHub(join(root, "h"), [claudeApprovals], { onTurn: (_paneId, _kind, { turn }) => { turns.push(turn); } });
+    started.push(hooks);
+    hooks.resume();
+    const stop = recorded.find((event) => event["hook_event_name"] === "Stop")!;
+    const prompt = (mode: string) => ({ ...stop, hook_event_name: "UserPromptSubmit", prompt_id: `p-${mode}`, prompt: "go", permission_mode: mode });
+    // Claude started in its ordinary mode (auto unavailable, say): the first prompt is stopped before it runs
+    expect(await ask(hook, prompt("default")).answer()).toEqual({ decision: "block", reason: expect.stringContaining("acceptEdits") });
+    expect(turns).toEqual([]);
+    expect(hooks.toldMode("t9")?.mode).toBe("default");
+    expect(await ask(hook, prompt("acceptEdits")).answer()).toBeNull();
+  });
   it("tells a turn that began or ended, with nothing printed for Claude", async () => {
     const root = tempRoot();
     const turns: string[] = [];
