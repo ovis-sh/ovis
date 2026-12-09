@@ -1,34 +1,23 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useReducer } from "react";
 import type { AccountPcState } from "../api.ts";
 import { OFFLINE_AFTER_MS } from "./myPcs.ts";
+import type { AccountPcAnswer } from "./useAccountPcs.ts";
 
 /**
- * The account check's answers, each for as long as this page's own answered finding of a PC would be (pcSweep lets it
- * lapse after OFFLINE_AFTER_MS): an answer is live evidence only while its source would still stand. A new answer of a
- * PC starts its own time.
+ * The account check's answers that are still live evidence: each for as long as this page's own answered finding of a PC
+ * would be (pcSweep lets it lapse after OFFLINE_AFTER_MS), counted from when that answer arrived (`at`). Every answer has
+ * its own time, the same word as the one before or not, and one older than that never comes back, also after the
+ * account's list was away for a while.
  */
-export function useLiveAnswers(answers: ReadonlyMap<string, AccountPcState>): ReadonlyMap<string, AccountPcState> {
-  const [lapsed, setLapsed] = useState<ReadonlyMap<string, AccountPcState>>(new Map());
-  const timers = useRef(new Map<string, { readonly state: AccountPcState; readonly timer: ReturnType<typeof setTimeout> }>());
-  const current = useRef(answers);
-  current.current = answers;
-  const key = [...answers].map(([id, state]) => `${id}:${state}`).join(" ");
+export function useLiveAnswers(answers: ReadonlyMap<string, AccountPcAnswer>): ReadonlyMap<string, AccountPcState> {
+  const [, lapse] = useReducer((count: number) => count + 1, 0);
+  const now = Date.now();
+  const live = [...answers].filter(([, answer]) => now < answer.at + OFFLINE_AFTER_MS);
+  const next = Math.min(...live.map(([, answer]) => answer.at + OFFLINE_AFTER_MS));
   useEffect(() => {
-    const answered = current.current;
-    for (const [id, kept] of timers.current) {
-      if (answered.get(id) === kept.state) continue;
-      clearTimeout(kept.timer);
-      timers.current.delete(id);
-    }
-    for (const [id, state] of answered) {
-      if (timers.current.has(id)) continue;
-      setLapsed((gone) => gone.has(id) ? new Map([...gone].filter(([other]) => other !== id)) : gone);
-      timers.current.set(id, { state, timer: setTimeout(() => setLapsed((gone) => new Map(gone).set(id, state)), OFFLINE_AFTER_MS) });
-    }
-  }, [key]);
-  useEffect(() => () => {
-    for (const { timer } of timers.current.values()) clearTimeout(timer);
-    timers.current.clear();
-  }, []);
-  return new Map([...answers].filter(([id, state]) => lapsed.get(id) !== state));
+    if (next === Infinity) return;
+    const timer = setTimeout(lapse, next - Date.now());
+    return () => clearTimeout(timer);
+  }, [next]);
+  return new Map(live.map(([id, answer]) => [id, answer.state]));
 }

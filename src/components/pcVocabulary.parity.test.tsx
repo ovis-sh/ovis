@@ -527,6 +527,79 @@ it("a newly joined PC whose first account check answered reads On in its tree, i
   } finally { await page.render(null); jest.useRealTimers(); globalThis.fetch = saved; }
 });
 
+/**
+ * A page whose account check answers `state` of one newly joined Desk, shown as a folded tree: its tree's word, the asks
+ * the check made, and the page's account read failing (`failList`) or coming back. Each wait is on the exact state, a
+ * bounded number of React flushes, never a timer.
+ */
+async function answeringPage(state: AccountPcState) {
+  const folded: Machine = { ...machine, id: `shell-pc-${id}`, state: "disconnected", relay: { server_id: id, relay: desk.join!.relay } };
+  const roster: Machine[] = [{ ...machine, id: "local", kind: "local", name: "Here", server_id: "c".repeat(32) }, folded];
+  const listed = { ...desk, last_seen_at: null, ...desk.join };
+  let failList = false, asks = 0, reads = 0;
+  const source = { account: async () => "acct", list: async () => { if (failList) throw new Error("the account service is down"); reads += 1; return { account: "acct", pcs: [listed] }; }, admit: async () => {} };
+  const saved = globalThis.fetch;
+  globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    if (path.endsWith("/relay/account/check")) {
+      asks += 1;
+      return Response.json({ pcs: (JSON.parse(String(init?.body)) as { pcs: { server_id: string }[] }).pcs.map((pc) => ({ server_id: pc.server_id, state })) });
+    }
+    if (path.endsWith("/api/relay")) return Response.json({ phase: "online", blocked: null });
+    if (path.endsWith("/api/account/status")) return Response.json({ account: "acct" });
+    return new Response(null, { status: 404 });
+  }, { preconnect: saved.preconnect });
+  await view(<PagePcs shown machines={roster} accountSource={source}>{tree([folded])}</PagePcs>);
+  const word = () => page.one(".machine-group .machine-state").textContent?.split(" · ")[0];
+  const until = async (done: () => boolean) => {
+    for (let flush = 0; flush < 50 && !done(); flush++) await act(async () => {});
+    expect(done()).toBe(true);
+  };
+  return {
+    word, until, asks: () => asks, reads: () => reads,
+    failList: (fails: boolean) => { failList = fails; },
+    reread: () => act(async () => { page.window.dispatchEvent(new page.window.Event(ACCOUNT_SESSION_EVENT)); }),
+    restore: () => { globalThis.fetch = saved; },
+  };
+}
+
+it("a new answer of a newly joined PC lives its own time, even when it says what the one before said", async () => {
+  jest.useFakeTimers({ now: Date.parse("2026-12-09T08:00:00Z") });
+  const at = await answeringPage("offline");
+  try {
+    await at.until(() => at.word() === "Off");
+    // 14 min on, a look at the page asks again (an answer that was not ready is asked again) and it says Off again
+    await act(async () => { jest.advanceTimersByTime(14 * 60_000); });
+    await at.reread();
+    await at.until(() => at.asks() === 2);
+    // the first answer's time is up, the second's is not
+    await act(async () => { jest.advanceTimersByTime(60_000 + 1_000); });
+    expect(at.word()).toBe("Off");
+    await act(async () => { jest.advanceTimersByTime(OFFLINE_AFTER_MS); });
+    expect(at.word()).toBe("Unknown");
+  } finally { at.restore(); await page.render(null); jest.useRealTimers(); }
+});
+
+it("an answer the account read lost for a while never comes back past its time", async () => {
+  jest.useFakeTimers({ now: Date.parse("2026-12-09T08:00:00Z") });
+  const at = await answeringPage("ready");
+  try {
+    await at.until(() => at.word() === "On");
+    await act(async () => { jest.advanceTimersByTime(60_000); });
+    at.failList(true);
+    await at.reread();
+    await at.until(() => at.word() === "Unknown");
+    // the account read comes back 16 min after the answer, which no one asked again (a ready PC is not)
+    await act(async () => { jest.advanceTimersByTime(15 * 60_000); });
+    at.failList(false);
+    const before = at.reads();
+    await at.reread();
+    await at.until(() => at.reads() > before);
+    await act(async () => {});
+    expect([at.word(), at.asks()]).toEqual(["Unknown", 1]);
+  } finally { at.restore(); await page.render(null); jest.useRealTimers(); }
+});
+
 /** Every other PC the sidebar lists, by name: its word (a tree's state word, a link row's first word), and the same on the map. */
 function sidebarAndMapPcs() {
   const firstWord = (text: string | null | undefined) => text?.split(" · ")[0] ?? null;

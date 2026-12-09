@@ -155,8 +155,8 @@ export function PagePcs({ machines = NO_ROWS, onAdded = () => {}, desktop: suppl
   const checked = new Map(accountCheck?.pcs.directory.flatMap(pc => checkedNow(pc) ? [[pc.server_id, accountCheck.pcs.stateOf(pc.server_id)] as const] : []));
   // the first-check gap: a PC that took its place but never checked in, and that the account does not call off
   const accountAnswers = useLiveAnswers(new Map(accountCheck?.pcs.directory.flatMap(pc => {
-    const state = checked.get(pc.server_id);
-    return state !== undefined && "last_seen_at" in pc && pc.last_seen_at === null && !pc.offline ? [[pc.server_id, state] as const] : [];
+    const answer = checked.has(pc.server_id) ? accountCheck.pcs.answerOf(pc.server_id) : undefined;
+    return answer !== undefined && "last_seen_at" in pc && pc.last_seen_at === null && !pc.offline ? [[pc.server_id, answer] as const] : [];
   })));
   const page = { ...facts, accountAnswers };
   const directory = accountCheck?.pcs.directory.filter(pc => ownId !== null && !self.has(pc.server_id)).map(pc => {
