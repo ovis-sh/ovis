@@ -1,8 +1,8 @@
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import type { DeviceRoute, PairedDevice } from "./access.ts";
-import type { Machine, MachineState } from "./machines.ts";
-import { sshFailure, type SshFailure } from "./ssh-failure.ts";
+import type { Machine, MachineAction, MachineState } from "./machines.ts";
+import { sshFailure, sshNotConnected, type SshFailure } from "./ssh-failure.ts";
 
 /** Display identity across PCs. No signing key or PC-specific admission id travels in the map. */
 export const pcLinksDeviceKey = (publicKey: string): string => bytesToHex(sha256(utf8ToBytes(publicKey)));
@@ -14,7 +14,10 @@ export interface PcLink {
   readonly server_id?: string;
   readonly state: MachineState;
   readonly failing_ms?: number;
+  /** present when ssh itself did not get in (sshNotConnected), the fact its words are drawn from on every device */
   readonly error_kind?: SshFailure["reason"];
+  /** what the PC waits on a person for (an update, a sign-in), which its own sidebar words instead of a failure */
+  readonly action_required?: MachineAction;
 }
 export interface PcLinks {
   readonly v: 1;
@@ -25,9 +28,10 @@ export interface PcLinks {
 }
 
 function link(machine: Machine): PcLink[] {
-  const { kind, id, target, name, server_id, state, failing_ms } = machine;
+  const { kind, id, target, name, server_id, state, failing_ms, action_required } = machine;
   if (kind !== "ssh" && kind !== "address") return [];
   const failure = kind === "ssh" && machine.error ? sshFailure(machine.error) : null;
+  const notConnected = kind === "ssh" && machine.error ? sshNotConnected(machine.error) : null;
   // Both kinds default their *display name* to their endpoint. A label containing it isn't safe either.
   const host = kind === "ssh" ? target?.destination.split("@").at(-1) : machine.address && URL.parse(machine.address)?.hostname;
   const privateParts = [host, target?.identity_file, target?.port?.toString(), failure?.host];
@@ -35,7 +39,7 @@ function link(machine: Machine): PcLink[] {
   const privateName = !host || /\S@\S|\S:\d|:\/\/\S/.test(name) || privateParts.some(part => part && name.toLowerCase().includes(part.toLowerCase()));
   return [{ id, name: privateName ? kind === "ssh" ? "SSH PC" : "Address PC" : name, kind, state,
     ...(server_id === undefined ? {} : { server_id }), ...(failing_ms === undefined ? {} : { failing_ms }),
-    ...(failure ? { error_kind: failure.reason } : {}) }];
+    ...(notConnected ? { error_kind: notConnected.reason } : {}), ...(action_required ? { action_required } : {}) }];
 }
 
 export function pcLinks(machines: readonly Machine[], rows: readonly PairedDevice[]): PcLinks {

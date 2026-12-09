@@ -1,6 +1,6 @@
 import { orbitCounts, orbitInventory, type OrbitCounts, type OrbitLink } from "../lib/orbitInventory.ts";
 import type { RegisteredDevice } from "../lib/account/registeredDevices.ts";
-import { Suspense, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { Maximize2 } from "lucide-react";
 
@@ -8,9 +8,12 @@ import "./RelayOrbitMap.css";
 
 import type { PairedDevice } from "../../shared/access.ts";
 import type { Machine } from "../../shared/machines.ts";
+import { pcLinksDeviceKey } from "../../shared/pc-links.ts";
 import type { RelayStatus } from "../../shared/protocol.ts";
 import { useT, type Translate } from "../lib/i18n.ts";
 import { lazyComponent } from "../lib/lazyChunk.ts";
+import { useMapPcLinks } from "../lib/relay/pcLinks.ts";
+import type { PcLinksRead } from "../lib/relay/pcLinksCache.ts";
 import { deviceListWords } from "./DevicesPanel.tsx";
 import { useLinkPcs, useMachineRow, usePagePcDemand, usePagePcs } from "./PagePcs.tsx";
 import { RenderBoundary } from "./RenderBoundary.tsx";
@@ -97,7 +100,9 @@ export function orbitSummary(t: Translate, devices: readonly PairedDevice[] | nu
   if (counts.devices !== undefined) {
     const pcs = counts.total - counts.devices;
     const on = pcs === 1 ? t("{on} of 1 PC on", { on: counts.connected }) : t("{on} of {pcs} PCs on", { on: counts.connected, pcs });
-    const devicesWord = counts.devices === 1 ? t("1 device") : t("{devices} devices", { devices: counts.devices });
+    const devicesOn = counts.devicesOn ?? 0;
+    const devicesWord = counts.devices === 0 ? t("{devices} devices", { devices: 0 })
+      : counts.devices === 1 ? t("{on} of 1 device on", { on: devicesOn }) : t("{on} of {devices} devices on", { on: devicesOn, devices: counts.devices });
     return `${on} · ${devicesWord}`;
   }
   return counts.total === 0 ? "" : t("{connected} of {total} connected", { connected: counts.connected, total: counts.total });
@@ -125,6 +130,16 @@ export interface RelayOrbitMapProps {
   readonly selectedTarget: OrbitTarget | null;
   readonly onSelectTarget: (target: OrbitTarget | null) => void;
   readonly onShowList?: () => void;
+}
+
+/**
+ * What every On PC of the account says of its own, read while the map is `shown` (useMapPcLinks): its satellites, and
+ * the account devices it has connected now. Only an account's map reads it.
+ */
+function useOrbitPcLinks(shown: boolean, machines: readonly Machine[], accountDevices: readonly RegisteredDevice[] | undefined): PcLinksRead {
+  const own = accountDevices?.find(device => device.current)?.key;
+  const selfKey = useMemo(() => own === undefined ? null : pcLinksDeviceKey(own), [own]);
+  return useMapPcLinks(shown && accountDevices !== undefined, machines, selfKey);
 }
 
 /**
@@ -218,14 +233,15 @@ function OrbitCard({ machines, devices, accountDevices, relayStatus, watching, g
   const t = useT();
   const rowOf = useMachineRow();
   const links = useOrbitLinks(machines);
+  const pcLinks = useOrbitPcLinks(true, machines, accountDevices);
   const { map, open, opener, openMap, close, showList } = useMapDialog(onShowList);
-  const drawn = { machines, devices, accountDevices, relayStatus, watching, guest, openGate, selectedTarget, onSelectTarget };
+  const drawn = { machines, devices, accountDevices, pcLinks, relayStatus, watching, guest, openGate, selectedTarget, onSelectTarget };
   return (
     <SettingsGroup title={t("Connection map")} section="connection-map">
       <div className="relay-orbit-card" data-testid="relay-orbit-map">
         <div className="relay-orbit-head">
           {/* one line whatever it says: the head is as tall before the devices are read as after */}
-          <span className="relay-orbit-summary">{orbitSummary(t, list, orbitCounts(orbitInventory(machines, list ?? NO_DEVICES, links, accountDevices), rowOf))}</span>
+          <span className="relay-orbit-summary">{orbitSummary(t, list, orbitCounts(orbitInventory(machines, list ?? NO_DEVICES, links, accountDevices, pcLinks), rowOf))}</span>
           <div className="relay-orbit-actions">
             <button ref={opener} type="button" className="icon-button" aria-label={t("Open map")} title={t("Open map")} aria-haspopup="dialog" aria-expanded={open} disabled={map === "failed"} data-testid="relay-orbit-open" onClick={openMap}>
               <Maximize2 aria-hidden="true" />
@@ -248,6 +264,7 @@ function OrbitCard({ machines, devices, accountDevices, relayStatus, watching, g
 function OrbitRow({ selectedTarget, onSelectTarget, onShowList, openGate = false, ...roster }: RelayOrbitMapProps) {
   const t = useT();
   const { map, open, opener, openMap, close, showList } = useMapDialog(onShowList);
+  const pcLinks = useOrbitPcLinks(open, roster.machines, roster.accountDevices);
 
   usePagePcDemand(open);
 
@@ -271,7 +288,7 @@ function OrbitRow({ selectedTarget, onSelectTarget, onShowList, openGate = false
         )}
       </SettingsRow>
       {open && (
-        <RelayOrbitDialog {...roster} openGate={openGate} selectedTarget={selectedTarget} onSelectTarget={onSelectTarget} onClose={close} onShowList={showList} />
+        <RelayOrbitDialog {...roster} pcLinks={pcLinks} openGate={openGate} selectedTarget={selectedTarget} onSelectTarget={onSelectTarget} onClose={close} onShowList={showList} />
       )}
     </SettingsGroup>
   );

@@ -5,6 +5,7 @@ import { windowPcId } from "../../../shared/machines.ts";
 import { openPage } from "../page.fixture.ts";
 import { getTransport, setTransport } from "../transport.ts";
 import { usePcLinks } from "./pcLinks.ts";
+import { pcLinksAnswer } from "./pcLinksCache.ts";
 
 const pc = "a".repeat(32), other = "b".repeat(32), key = `ovis:pc-links:${pc}`;
 const device = pcLinksDeviceKey("other device"), self = pcLinksDeviceKey("this device");
@@ -65,6 +66,16 @@ it("displays and caches only the known fields of a newer v1 answer", async () =>
     expect(view?.byPc.get(pc)?.links).toEqual(known.links.map(l => ({ ...l, connected: true })));
     expect(JSON.parse(page.window.localStorage.getItem(key) ?? "null")).toEqual(known);
   } finally { setTransport(before); await page.close(); }
+});
+
+it("reads a newer PC's unknown word as not known, keeping the rest of its answer", () => {
+  const known = answer();
+  const newer = { ...known, links: [{ id: "odd", kind: "tunnel", name: "Odd", state: "sleeping", error_kind: "quantum" }, ...known.links],
+    devices: [{ ...known.devices[0]!, route: "carrier-pigeon" }] };
+  expect(pcLinksAnswer(newer)).toEqual({ ...known, links: [{ id: "odd", kind: null, name: "Odd", state: null }, ...known.links],
+    devices: [{ account_device_key: device, connected: true }] });
+  // what is not a v1 answer at all is still nothing
+  expect(pcLinksAnswer({ ...known, links: [{ id: 1, kind: "ssh", name: "Odd", state: "connected" }] })).toBeNull();
 });
 
 it("drops a week-old answer and forgets a 404 without reading the roster", async () => {

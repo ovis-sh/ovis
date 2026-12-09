@@ -1,0 +1,116 @@
+import { describe, expect, it } from "bun:test";
+
+import type { PairedDevice } from "../../shared/access.ts";
+import type { Machine } from "../../shared/machines.ts";
+import { pcLinks, pcLinksDeviceKey, type PcLinks } from "../../shared/pc-links.ts";
+import { orbitSummary } from "../components/RelayOrbitMap.tsx";
+import { translate } from "./i18n.ts";
+import { placeSatellites } from "./orbitSatelliteLayout.ts";
+import { satelliteFold } from "./orbitSatellites.ts";
+import { orbitCounts, orbitInventory } from "./orbitInventory.ts";
+import { pcLinksShown } from "./relay/pcLinksCache.ts";
+import { pcRow } from "./relay/pcRow.ts";
+import { pcSession } from "./relay/pcSession.ts";
+import { buildOrbitModel, layoutOrbit, type OrbitModel } from "./relayOrbitLayout.ts";
+
+const t = (key: string, vars?: Record<string, string | number>) => translate("en", key, vars);
+const sessionRow = (machine: Machine) => pcRow({ session: pcSession(machine) });
+const [A, B, C] = ["a", "b", "c"].map(c => c.repeat(32)) as [string, string, string];
+const now = Date.parse("2026-12-09T03:00:00Z");
+const iso = (ms: number) => new Date(ms).toISOString();
+const machine = (m: Partial<Machine> & Pick<Machine, "id" | "name" | "kind">): Machine => ({ enabled: true, state: "connected", error: null, snapshot: null, ...m });
+const device = (d: Partial<PairedDevice> & Pick<PairedDevice, "id" | "label">): PairedDevice =>
+  ({ role: "drive", created_at: iso(now - 86_400_000), last_seen_at: iso(now - 3_600_000), current: false, ...d });
+
+// A's own: two SSH PCs of its own (one on, one refusing), an SSH link that reaches the account's PC B, a code-paired browser
+const rosterA = [machine({ id: "local", kind: "local", name: "A", server_id: A }),
+  machine({ id: "build", kind: "ssh", name: "Build", target: { destination: "me@build.lan" } }),
+  machine({ id: "nas", kind: "ssh", name: "Nas", target: { destination: "me@nas.lan" }, state: "reconnecting", error: "ssh: connect to host nas.lan port 22: Connection refused" }),
+  machine({ id: "to-b", kind: "ssh", name: "To B", target: { destination: "me@b.lan" }, server_id: B })];
+const devicesA = [device({ id: "chrome", label: "Chrome", connection: { route: "lan", rtt_ms: 3, since: iso(now) } })];
+const rosterB = [machine({ id: "local", kind: "local", name: "B", server_id: B })];
+const accountPcs = (ids: readonly string[], word: "on" | "off" = "on") => ids.map(server_id => ({ kind: "account" as const, server_id, name: server_id.slice(0, 1).toUpperCase(),
+  row: pcRow(word === "on" ? { probe: { kind: "answered", route: "relay", rttMs: 9 } } : { probe: { kind: "offline", reason: "pc", at: now } }) }));
+const view = (entries: readonly (readonly [string, PcLinks, boolean])[], connected: readonly string[] = []) =>
+  ({ byPc: new Map(entries.map(([id, answer, live]) => [id, pcLinksShown(answer, live, now)])), connectedDevices: new Set(connected) });
+function draw(machines: Machine[], devices: PairedDevice[], links: ReturnType<typeof accountPcs>, pcLinksView: ReturnType<typeof view>,
+  accountDevices: Parameters<typeof buildOrbitModel>[0]["accountDevices"] = []): OrbitModel {
+  return buildOrbitModel({ machines, devices, links, pcLinks: pcLinksView, accountDevices, rowOf: sessionRow, relayStatus: null, watching: false, guest: false, t, now });
+}
+const facts = (model: OrbitModel) => model.satellites.map(s => [s.ownerServer, s.id, s.label, s.state, s.status, s.dimmed, s.folded]).sort();
+
+describe("satellites", () => {
+  it("draws one PC's own links and browsers the same from any center, and a link to an account PC as a line between nodes", () => {
+    const fromA = draw(rosterA, devicesA, accountPcs([B]), view([[B, pcLinks(rosterB, []), true]]));
+    const fromB = draw(rosterB, [], accountPcs([A]), view([[A, pcLinks(rosterA, devicesA), true]]));
+    expect(facts(fromA)).toEqual(facts(fromB));
+    expect(facts(fromA)).toEqual([
+      [A, `${A}:browser:chrome`, "Chrome", "Connected", "ready", false, false],
+      [A, `${A}:link:build`, "Build", "On", "ready", false, false],
+      [A, `${A}:link:nas`, "Nas", "Could not reach this machine", "failed", false, false],
+    ]);
+    // the PCs themselves are the account's, on both maps; A's SSH PCs are no longer nodes of the ring on A's own map
+    expect([fromA.nodes.map(n => n.id), fromB.nodes.map(n => n.id)]).toEqual([[`account:${B}`], [`account:${A}`]]);
+    // the link to B: on A's map the host's own line to B (its registration), on B's map a line from A's node to the center
+    expect(fromA.ties).toEqual([]);
+    expect(fromA.nodes[0]?.hostRoutes).toEqual(["ssh"]);
+    expect(fromB.ties).toEqual([{ id: `${A}:${B}:ssh`, from: `account:${A}`, to: "center", route: "ssh" }]);
+    // only lines depend on the center: the browser's line is the host's route to it, the SSH PC's is A's own tunnel
+    expect(Object.fromEntries(fromA.satellites.map(s => [s.label, s.line]))).toEqual({ Chrome: "direct", Build: "ssh", Nas: null });
+    expect(Object.fromEntries(fromB.satellites.map(s => [s.label, s.line]))).toEqual({ Chrome: null, Build: "ssh", Nas: null });
+    // a list row to scroll to only where the list draws one: the host's own
+    expect(fromA.satellites.map(s => s.targetKind).sort()).toEqual(["device", "machine", "machine"]);
+    expect(fromB.satellites.map(s => s.targetKind)).toEqual([null, null, null]);
+  });
+
+  it("dims an Off or unanswered PC's satellites with when they were last checked, never On", () => {
+    const answer = { ...pcLinks(rosterA, devicesA), checked_at: iso(now - 600_000) };
+    const model = draw(rosterB, [], accountPcs([A], "off"), view([[A, answer, false]]));
+    expect(model.satellites.map(s => [s.label, s.state, s.status, s.dimmed, s.line])).toEqual([
+      ["Build", "Unknown", null, true, null], ["Nas", "Unknown", null, true, null], ["Chrome", "Last seen 1 h ago", null, true, null],
+    ]);
+    expect(new Set(model.satellites.map(s => s.subtitle))).toEqual(new Set([expect.stringMatching(/^Last checked /)]));
+    expect(model.ties).toEqual([]);
+  });
+
+  it("folds more than three satellites, and a browser not seen for 30 days, into +N", () => {
+    const links = Array.from({ length: 4 }, (_, i) => ({ id: `ssh-${i}`, name: `SSH ${i}`, kind: "ssh" as const, state: "connected" as const }));
+    const browsers = [{ id: "new", label: "New", connected: false, last_seen_at: iso(now - 86_400_000) },
+      { id: "old", label: "Old", connected: false, last_seen_at: iso(now - 31 * 86_400_000) }];
+    const model = draw(rosterB, [], accountPcs([A]), view([[A, { v: 1, checked_at: iso(now), links, browsers, devices: [] }, true]]));
+    expect(model.satellites.filter(s => s.folded).map(s => s.label)).toEqual(["Old"]);
+    const collapsed = satelliteFold(model.satellites, false), open = satelliteFold(model.satellites, true);
+    expect([collapsed.shown.map(s => s.label), collapsed.more]).toEqual([["SSH 0", "SSH 1", "SSH 2"], 3]);
+    expect([open.shown.length, open.more]).toEqual([6, 0]);
+    const two = satelliteFold(model.satellites.filter(s => s.label !== "SSH 3" && s.label !== "SSH 2" && s.label !== "SSH 1"), false);
+    expect([two.shown.map(s => s.label), two.more]).toEqual([["SSH 0", "New"], 1]);
+
+    for (const [width, height] of [[960, 480], [390, 320]] as const) {
+      const layout = layoutOrbit(model.nodes, width, height, { compact: width < 460 });
+      const placed = placeSatellites(layout, model, new Set());
+      expect([placed.satellites.length, placed.chips.map(c => c.more)]).toEqual([3, [3]]);
+      for (const at of [...placed.satellites, ...placed.chips]) {
+        expect(at.x).toBeGreaterThan(0);
+        expect(at.x).toBeLessThan(width);
+        expect(at.y).toBeGreaterThan(0);
+        expect(at.y).toBeLessThan(height);
+      }
+      expect(new Set([...placed.satellites, ...placed.chips].map(at => `${at.x},${at.y}`)).size).toBe(4);
+      expect(placeSatellites(layout, model, new Set([`account:${A}`])).satellites).toHaveLength(6);
+    }
+  });
+
+  it("dots an account device only from live answers of PCs that are on, and this device always, and counts the dots", () => {
+    const keys = ["viewer", "phone", "tablet"];
+    const accountDevices = keys.map((key, i) => ({ key, no: i + 1, label: key, os: null, lastUse: "2026-12-08", current: key === "viewer" }));
+    const model = draw(rosterB, [], accountPcs([A, C]), view([], [pcLinksDeviceKey("phone")]), accountDevices);
+    expect(model.nodes.filter(n => n.id.startsWith("account-device:")).map(n => [n.label, n.state, n.status])).toEqual([
+      ["phone", "Last used 2026-12-08", "ready"], ["tablet", "Last used 2026-12-08", null], ["viewer", "In use now", "ready"],
+    ]);
+    const inventory = orbitInventory(rosterB, [], accountPcs([A, C]), accountDevices, view([], [pcLinksDeviceKey("phone")]));
+    const counts = orbitCounts(inventory, sessionRow);
+    expect(counts).toEqual({ connected: 2, total: 5, devices: 3, devicesOn: 2 });
+    expect(orbitSummary(t, [], counts)).toBe("2 of 2 PCs on · 2 of 3 devices on");
+    expect([model.center.connectedCount, model.center.deviceCount, model.center.devicesOnCount]).toEqual([2, 3, 2]);
+  });
+});

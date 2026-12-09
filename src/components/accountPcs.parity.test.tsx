@@ -3,7 +3,9 @@ import { act, useLayoutEffect } from "react";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { generateKeyPair } from "../../shared/relay-e2ee.ts";
 import { deriveServerId } from "../../shared/relay-server-proof.ts";
-import type { Machine } from "../../shared/machines.ts";
+import { windowPcId, type Machine } from "../../shared/machines.ts";
+import { pcLinksDeviceKey, type PcLinks } from "../../shared/pc-links.ts";
+import { getTransport, setTransport } from "../lib/transport.ts";
 import type { DesktopKeyPcs } from "../lib/account/desktopPcs.ts";
 import * as api from "../lib/api.ts";
 import { memoryAccountStore } from "../lib/account/store.ts";
@@ -92,6 +94,46 @@ it("uses a live registration over an offline probe, but a retry contributes no p
       expect(page.container.querySelectorAll(".relay-orbit-edge.is-ssh")).toHaveLength(state === "connected" ? 2 : 0);
     }
   } finally { await page.close(); globalThis.fetch = saved; }
+});
+
+it("reads each On PC's links over its own session: a PC another reaches live is On everywhere, a device's dot is any PC's live answer", async () => {
+  const page = openPage();
+  const saved = globalThis.fetch, before = getTransport();
+  globalThis.fetch = Object.assign(async () => Response.json({ account: "acct" }), { preconnect: saved.preconnect });
+  const [desk, lab] = [pcs[0]!.server_id, pcs[1]!.server_id];
+  const source = { account: async () => "acct", list: async () => ({ account: "acct", pcs }), admit: async () => {} };
+  // Desk is open in this window; the check finds Lab off, but Desk holds an SSH session to Lab and a phone of the account
+  const roster: Machine[] = [...machines, { ...machines[0]!, id: windowPcId(desk), kind: "relay", name: "Desk", server_id: undefined, relay: { server_id: desk, relay: "wss://relay.example" } }];
+  const answer: PcLinks = { v: 1, checked_at: new Date().toISOString(), browsers: [],
+    links: [{ id: "to-lab", name: "Lab link", kind: "ssh", state: "connected", server_id: lab }],
+    devices: [{ account_device_key: pcLinksDeviceKey("phone-key"), connected: true, route: "relay" }] };
+  const paths: string[] = [];
+  setTransport({ ...before, fetch: async path => { paths.push(String(path)); return Response.json(answer); } });
+  const accountDevices = [{ key: "phone-key", no: 1, label: "Phone", os: null, lastUse: "2026-12-08", current: false },
+    { key: "viewer-key", no: 2, label: "Viewer", os: null, lastUse: null, current: true }, { key: "tablet-key", no: 3, label: "Tablet", os: null, lastUse: null, current: false }];
+  const devices = createDeviceListStore();
+  devices.set([]);
+  const settled = async (done: () => boolean) => {
+    for (let i = 0; i < 50 && !done(); i++) await act(async () => {});
+    expect(done()).toBe(true);
+  };
+  try {
+    await RelayOrbitStage.preload();
+    await page.render(<SettingsProvider><PagePcs shown machines={roster} accountSource={source}>
+      <MyPcRows machines={roster} accountPcs={pcs} accountReachable onAccountChanged={noop} watching={false} relayKey="" onSetup={noop} />
+      <RelayOrbitMap machines={roster} devices={devices} accountDevices={accountDevices} relayStatus={null} watching={false} guest={false} selectedTarget={null} onSelectTarget={noop} />
+    </PagePcs></SettingsProvider>);
+    await settled(() => page.window.localStorage.getItem(`ovis:pc-links:${desk}`) !== null);
+    await settled(() => page.container.querySelector("[data-orbit-tie]") !== null);
+    // the window's own session to Desk, never this PC's own read or a new one for Lab
+    expect(paths.filter(path => path.endsWith("pc-links"))).toEqual([`/api/machines/${windowPcId(desk)}/pc-links`]);
+    expect(words(page).settings).toEqual([["Lab", "On"]]);
+    expect(page.one(`[data-orbit-node="account:${lab}"]`).getAttribute("aria-label")).toBe("Lab, On");
+    expect(page.container.querySelectorAll("[data-orbit-tie]")).toHaveLength(1);
+    expect(["phone", "viewer", "tablet"].map(key => page.one(`[data-orbit-node="account-device:${key}-key"]`).querySelector(".relay-orbit-status")?.getAttribute("data-state") ?? null))
+      .toEqual(["ready", "ready", null]);
+    expect(page.one(".relay-orbit-summary").textContent).toBe("2 of 2 PCs on · 2 of 3 devices on");
+  } finally { await page.close(); globalThis.fetch = saved; setTransport(before); }
 });
 
 it("reads the page's account rows when Settings finds a sign-in after page load", async () => {

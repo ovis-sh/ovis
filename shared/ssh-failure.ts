@@ -18,6 +18,17 @@ const SSH_SERVER_TIMEOUT = /^Timeout,\s*server (\S+) not responding\.?$/i;
 const SSH_TIMEOUT = /^(?:Connection timed out during banner exchange|Timed out waiting for SSH identification string\.?|SSH (?:connection|port forward) timed out)$/i;
 const SSH_AUTH = /^(?:(?:[^:@]+@\S+:\s*)?Permission denied \((?=[^)]*\b(?:publickey|password|keyboard-interactive|gssapi|hostbased)\b)[\w@.,-]+\)\.?|Permission denied, please try again\.?|Received disconnect from \S+ port \d+(?::\d+)?:\s*(?:Too many authentication failures\b.*|Authentication failed\.?)|Too many authentication failures\b.*|(?:[^:@]+@\S+:\s*)?No more authentication methods to try\.?|SSH authentication (?:required|failed)\b.*)$/i;
 
+// ssh's own lines that it could not connect (its address, name or key did not get it in), never this app's words after it
+const SSH_DID_NOT_CONNECT = /connect to host|Could not resolve hostname|Permission denied \(/i;
+
+/**
+ * An SSH failure in which ssh itself did not get in, as opposed to one after it did (a forward timing out, a herdr away):
+ * what makes an SSH PC unreachable at once wherever its state is worded (pcSession, the PC's own pc-links answer).
+ */
+export function sshNotConnected(words: string): SshFailure | null {
+  return SSH_DID_NOT_CONNECT.test(words) ? sshFailure(words) : null;
+}
+
 /**
  * The sidebar's one-line reading of an SSH failure (G-031): ssh's own words name the host and port it tried
  * (`ssh: connect to host old-desktop port 22: Connection refused`), and a few SSH transport and auth lines are

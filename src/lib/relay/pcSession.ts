@@ -1,12 +1,10 @@
-import type { Machine } from "../../../shared/machines.ts";
+import type { Machine, MachineState } from "../../../shared/machines.ts";
+import { sshNotConnected } from "../../../shared/ssh-failure.ts";
 import { otherPcServer } from "./otherPcs.ts";
-import { sshFailure } from "../userError.ts";
 import { NO_ROSTER_MS } from "./pcHub.ts";
+import type { KeptPcLink } from "./pcLinksCache.ts";
 
 type SessionMachine = Pick<Machine, "state"> & Partial<Pick<Machine, "kind" | "enabled" | "error" | "action_required" | "updating" | "herdr_profile_id" | "failing_ms">>;
-
-// ssh's own lines that it could not connect (its address, name or key did not get it in), never this app's words after it
-const SSH_DID_NOT_CONNECT = /connect to host|Could not resolve hostname|Permission denied \(/i;
 
 // the server's words for a relay PC's failed connection (shared/relay-channel.ts, server/relay-pc.ts)
 const RELAY_UNREACHABLE = /^(The relay (could not be reached|connection failed|closed the connection|did not answer)|Relay carrier lost during admission)/;
@@ -45,10 +43,13 @@ export function relayAwayOnServer(machine: Pick<Machine, "state"> & Partial<Pick
 export function machineAway(machine: SessionMachine): MachineAway | null {
   if (!machine.enabled || machine.state !== "reconnecting" || machine.error == null || machine.action_required || machine.updating || machine.herdr_profile_id) return null;
   if (machine.kind === "relay") return relayAwayOnServer(machine);
-  if (machine.kind !== "ssh") return null;
-  if (SSH_DID_NOT_CONNECT.test(machine.error) && sshFailure(machine.error) !== null) return "unreachable";
+  return machine.kind === "ssh" ? sshAway(sshNotConnected(machine.error) !== null, machine.failing_ms) : null;
+}
+
+function sshAway(notConnected: boolean, failingMs = 0): MachineAway | null {
+  if (notConnected) return "unreachable";
   // ssh got in and what came after it kept failing: the PC answered and did not finish connecting
-  return (machine.failing_ms ?? 0) >= NO_ROSTER_MS ? "unresponsive" : null;
+  return failingMs >= NO_ROSTER_MS ? "unresponsive" : null;
 }
 
 /** Remote entries of the live roster, including trees this hosted page opens but cannot manage on its PC. */
@@ -68,6 +69,16 @@ export function pcSession(machine: SessionMachine & Pick<Machine, "id">) {
   // An intentionally closed session has no observation about whether the PC itself is off.
   const resting = machine.state === "disconnected" && otherPcServer(machine.id) !== null;
   return { resting, errorState: machine.state === "error", state: machine.state, away: machineAway(machine), update: machine.action_required === "update_bridge" };
+}
+
+/**
+ * The session of a link another PC reported (its pc-links answer, a state this viewer knows): what that PC's own sidebar
+ * says of it, from the facts it sent. The PC only says `error_kind` when ssh did not get in (sshNotConnected).
+ */
+export function linkSession(link: Pick<KeptPcLink, "kind" | "failing_ms" | "error_kind" | "action_required"> & { readonly state: MachineState }) {
+  const away = link.kind === "ssh" && link.state === "reconnecting" && link.action_required === undefined
+    ? sshAway(link.error_kind !== undefined, link.failing_ms) : null;
+  return { resting: false, errorState: link.state === "error", state: link.state, away, update: link.action_required === "update_bridge" };
 }
 
 /** The host roster is stale after carrier loss; viewer-opened trees have independent connections. */

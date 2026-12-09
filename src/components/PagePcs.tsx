@@ -9,6 +9,7 @@ import { forgetAnswer, forgetOpenFailure, keepOpenFailure, keptOpenFailure, onKe
 import { NO_ROSTER_MS } from "../lib/relay/pcHub.ts";
 import type { PcOpenReason } from "../lib/relay/pcOpenability.ts";
 import { pcRemoval, useRemovals } from "../lib/relay/removedPcs.ts";
+import { useReachedPcs } from "../lib/relay/pcLinksReach.ts";
 import type { RelayFailure } from "../lib/relay/shellState.ts";
 import { serverIdOfPath, serverScopePath, shellMode } from "../lib/shellMode.ts";
 import { otherPcRows, rowReach, useShellPcs, type ShellPcsView } from "./ShellPcs.tsx";
@@ -75,6 +76,7 @@ export function PagePcs({ machines = NO_ROWS, onAdded = () => {}, desktop: suppl
   const ownSession = usePagePcWorking(machines, carrierLost, ownPc, snapshotFailed);
   const reopenOwn = relayPage && carrierLost && getTransport().reconnectNow !== undefined;
   const unreached = useUnreached();
+  const reached = useReachedPcs();
   const [others] = useState(() => relayPage ? currentOtherPcs() : null);
   const [surfaces, setSurfaces] = useState(0);
   const addDemand = useCallback(() => {
@@ -134,7 +136,9 @@ export function PagePcs({ machines = NO_ROWS, onAdded = () => {}, desktop: suppl
   const self = new Set([ownId, rosterId, relayPage ? serverIdOfPath(window.location.pathname) : null]);
   const listed = new Set([...machines.flatMap(machine => [machine.server_id, machine.relay?.server_id]),
     ...pageLinks(facts, machines).map(pc => pc.server_id)]);
-  const live = connectedPcSessions(machines, carrierLost);
+  const live = new Map(connectedPcSessions(machines, carrierLost));
+  // another PC of the account holding a live link to it is the same evidence, read on whichever PC the map is drawn
+  for (const id of reached) if (!live.has(id)) live.set(id, pcSession({ id, state: "connected" }));
   const checking = new Map(accountCheck?.pcs.pcs?.map(pc => [pc.server_id, pc]));
   const directory = accountCheck?.pcs.directory.filter(pc => ownId !== null && !self.has(pc.server_id)).map(pc => {
     const target = checking.get(pc.server_id);

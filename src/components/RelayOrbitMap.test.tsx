@@ -131,7 +131,8 @@ it("retains the host device row when the signed-in account directory is unavaila
     const ids = nodes().map(el => el.getAttribute("data-orbit-node"));
     expect(ids).toContain(`device:${paired.id}`);
     expect(page.one(".relay-orbit-edge.is-direct")).toBeDefined();
-    expect(summary()).toBe(accountDevices?.length ? "0 of 0 PCs on · 2 devices" : "0 of 0 PCs on · 1 device");
+    // devices have dots now (lead, 2026-12-09), so the head counts the green ones among them
+    expect(summary()).toBe(accountDevices?.length ? "0 of 0 PCs on · 2 of 2 devices on" : "0 of 0 PCs on · 1 of 1 device on");
   }
 });
 
@@ -153,10 +154,13 @@ it("draws the code-paired viewer once, on its host route, without merging anothe
   const twin: PairedDevice = { ...iphone, id: "twin", label: registered.label, current: false };
   await page.render(signedIn({ accountDevices: [registered], devices: [lanPhone, twin], onSelectTarget: picked }));
   const id = `account-device:${registered.key}`;
-  expect(nodes().map(el => el.getAttribute("data-orbit-node")).sort()).toEqual([id, "device:twin"]);
+  // a code-paired browser of this PC is its satellite on an account's map, never merged into an account device's node
+  expect(nodes().map(el => el.getAttribute("data-orbit-node")).sort()).toEqual([id]);
+  expect(page.one('[data-orbit-satellite$=":browser:twin"]').getAttribute("aria-label")).toBe("Account phone, Connected");
   expect(node(id).getAttribute("aria-label")).toBe("Account phone, In use now");
   expect(node(id).querySelector(".relay-orbit-sub")?.textContent).toBe("In use now");
-  expect(node(id).querySelector(".relay-orbit-status")).toBeNull();
+  // this device is always on for itself (lead, 2026-12-09)
+  expect(node(id).querySelector(".relay-orbit-status")?.getAttribute("data-state")).toBe("ready");
   expect(page.container.querySelectorAll(".relay-orbit-edge.is-direct")).toHaveLength(1);
   await pick(id);
   expect(picked.mock.calls).toEqual([[{ kind: "device", id: lanPhone.id }]]);

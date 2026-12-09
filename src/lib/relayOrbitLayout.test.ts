@@ -6,6 +6,7 @@ import type { RelayStatus } from "../../shared/protocol.ts";
 import { GLOBAL_RELAY, SEOUL_RELAY } from "../../shared/relay-regions.ts";
 import { machineStatusDot } from "../components/machineStatusDot.ts";
 import { orbitCounts, orbitInventory } from "./orbitInventory.ts";
+import { pcLinksDeviceKey } from "../../shared/pc-links.ts";
 import { pcWordText } from "../components/relayPcState.tsx";
 import { pcRow } from "./relay/pcRow.ts";
 import { pcSession } from "./relay/pcSession.ts";
@@ -88,18 +89,20 @@ describe("buildOrbitModel", () => {
       row: pcRow({ probe: { kind: "answered", route: "lan", rttMs: 4 } }) }));
     const accountDevices = [{ key: "viewer", no: 2, label: "Viewer", os: null, lastUse: null, current: true },
       { key: "phone", no: 1, label: "Phone", os: null, lastUse: "2026-12-08", current: false }];
-    const draw = (host: string, roster: Machine[], devices: PairedDevice[]) => buildOrbitModel({
+    const draw = (host: string, roster: Machine[], devices: PairedDevice[], connectedDevices: readonly string[] = []) => buildOrbitModel({
       machines: [makeMachine({ id: "local", kind: "local", name: host, server_id: host }), ...roster],
       links, accountDevices, devices, rowOf: sessionRow, relayStatus: null, watching: false, guest: false, t,
+      pcLinks: { byPc: new Map(), connectedDevices: new Set(connectedDevices) },
     });
     const a = draw("A", [makeMachine({ id: "ssh-b", kind: "ssh", name: "Alias", server_id: "B" })],
       [makeDevice({ id: "local-phone", label: "Alias", account_device_key: "phone", through_account: true,
         connection: { route: "relay", rtt_ms: 5, since: "2026-12-09T00:00:00Z" } })]);
-    const b = draw("B", [], []);
+    // B reads A's live pc-links answer, which has the phone connected (devices have dots now, lead 2026-12-09)
+    const b = draw("B", [], [], [pcLinksDeviceKey("phone")]);
     for (const [model, peer] of [[a, "B"], [b, "A"]] as const) {
       expect(model.nodes.map(n => [n.id, n.state, n.status])).toEqual([
         [`account:${peer}`, "On", "ready"], ["account:C", "On", "ready"],
-        ["account-device:phone", "Last used 2026-12-08", null], ["account-device:viewer", "In use now", null],
+        ["account-device:phone", "Last used 2026-12-08", "ready"], ["account-device:viewer", "In use now", "ready"],
       ]);
       expect(model.center.connectedCount).toBe(model.nodes.filter(n => n.kind === "pc" && n.status === "ready").length);
     }
@@ -113,9 +116,11 @@ describe("buildOrbitModel", () => {
     const tree = makeMachine({ id: `shell-pc-${"b".repeat(32)}`, kind: "relay", name: "Phone tree" });
     const model = buildOrbitModel({ machines: [machine, tree], links: [{ kind: "account", server_id: "other", name: "Twin", row: pcRow({}) }],
       accountDevices: [], devices: [], rowOf: sessionRow, relayStatus: null, watching: false, guest: false, t });
+    // this PC's own SSH PC is its satellite on an account's map (spec c2), with its word and no line while it reconnects
     expect(model.nodes.map(n => [n.id, n.state, n.hostRoutes])).toEqual([
-      [`machine:${tree.id}`, "On", []], ["account:other", "Unknown", []], ["machine:ssh", "Reconnecting…", []],
+      [`machine:${tree.id}`, "On", []], ["account:other", "Unknown", []],
     ]);
+    expect(model.satellites.map(s => [s.id, s.state, s.line])).toEqual([[":link:ssh", "Reconnecting…", null]]);
   });
 
   it("builds nodes for paired devices and remote PCs, the hosted app's trees too, never this PC", () => {
