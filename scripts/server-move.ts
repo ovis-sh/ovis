@@ -8,7 +8,8 @@
  *     --plan    print what it would move, refuse and leave to a person, and change nothing
  *
  * What it rewrites, in every tracked text file but release history (binary files are left alone):
- *   - relative module specifiers: import, export … from, import(), import type, require, mock.module, import.meta.resolve
+ *   - relative module specifiers: import, export … from, import(), import type, require, mock.module, import.meta.resolve,
+ *     resolved as Bun resolves them, each kept as it is spelled (`./x.js` for x.ts stays `.js`)
  *   - paths a file builds from its own place: new URL("…", import.meta.url), join/resolve(import.meta.dir, "…"),
  *     import.meta.dir + "/…", a template's fixed head included
  *   - repository paths written out: `server/x.ts` alone or behind `./`, `../` or `${root}/`, a folder file's
@@ -30,7 +31,7 @@ import { lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, posix, resolve } from "node:path";
 import ts from "typescript-api";
 import { folderLayer, own, pendingTable } from "./layer-scan.ts";
-import { isTestCode, lineOf } from "./source-scan.ts";
+import { isTestCode, lineOf, resolveSource } from "./source-scan.ts";
 
 const PLAN = "server/layers.ts";
 /** Release history says where a file was when the release was made. */
@@ -181,9 +182,6 @@ function staleRelative(file: string, climb: string, tail: string): boolean {
   const named = posix.normalize(posix.join(posix.dirname(file), climb + tail));
   return !(trackedSet.has(named) && posix.relative(posix.dirname(at(file)), at(named)) === posix.normalize(climb + tail));
 }
-const resolveModule = (path: string): string | null =>
-  [path, `${path}.ts`, `${path}.tsx`, `${path}.js`, `${path}/index.ts`].find((candidate) => trackedSet.has(candidate)) ?? null;
-
 const OWN_FOLDER = "own folder";
 /**
  * `written`, a path relative to `file`, as it must read once `file` and what it names sit where they move to, with
@@ -194,11 +192,16 @@ function rebase(file: string, written: string, module: boolean, whole: boolean):
   const bare = written.slice(0, written.length - query.length);
   const from = posix.dirname(file);
   const absolute = posix.normalize(posix.join(from, bare));
-  let target: string, rest = "", suffixCut = 0;
-  const real = module ? resolveModule(absolute) : null;
+  let target: string, rest = "", loaded = "", spelled = "";
+  const real = module ? resolveSource(absolute, trackedSet) : undefined;
   if (trackedSet.has(absolute)) target = absolute;
-  else if (real !== null) { target = real; suffixCut = real.length - absolute.length; }
-  else if (dirs.has(absolute.replace(/\/$/, "") || ".")) {
+  else if (real !== undefined) {
+    // `./x` loads x.ts or x/index.ts, and `./x.js` loads x.ts: what Bun adds or swaps in stays as it is written
+    const stem = real.startsWith(absolute) ? absolute : absolute.replace(/\.[cm]?jsx?$/, "");
+    target = real;
+    loaded = real.slice(stem.length);
+    spelled = absolute.slice(stem.length);
+  } else if (dirs.has(absolute.replace(/\/$/, "") || ".")) {
     target = absolute.replace(/\/$/, "") || ".";
     rest = bare.endsWith("/") ? "/" : "";
     if (target === from && !whole) return OWN_FOLDER;
@@ -212,7 +215,7 @@ function rebase(file: string, written: string, module: boolean, whole: boolean):
   }
   if (!moving(file) && at(target) === target) return { text: written, target };
   let next = posix.relative(posix.dirname(at(file)), at(target)) || ".";
-  if (suffixCut > 0) next = next.slice(0, next.length - suffixCut);
+  next = next.slice(0, next.length - loaded.length) + spelled;
   if (!next.startsWith(".") && (bare.startsWith("./") || module)) next = `./${next}`;
   return { text: `${next}${rest}`.replace(/^\.\/\.\.\//, "../") + query, target };
 }

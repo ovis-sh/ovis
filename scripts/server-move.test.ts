@@ -209,6 +209,18 @@ describe("server-move", () => {
     expect(git(root, "status", "--porcelain")).toBe("?? server/panes/\n");
   });
 
+  it("rewrites a .js specifier of a moved .ts file, and keeps it .js", () => {
+    const root = repoOf({
+      ...FILES,
+      "server/index.ts": 'import { widget } from "./widget.js";\nexport const started = widget();\n',
+      "server/widget.ts": FILES["server/widget.ts"]!.replace('"./gadget.ts"', '"./gadget.js"'),
+    });
+    const { out } = move(root, "platform");
+    expect(read(root, "server/index.ts")).toContain('from "./platform/widget.js"');
+    expect(read(root, "server/platform/widget.ts")).toContain('from "../gadget.js"');
+    expect(out).not.toContain(".js");
+  });
+
   it("refuses a row whose file is gone", () => {
     const root = repoOf({ ...FILES, "server/layers.ts": LAYERS.replace('"widget.ts": "platform",', '"widget.ts": "platform",\n  "gone.ts": "platform",') });
     const { code, out } = move(root, "platform");
