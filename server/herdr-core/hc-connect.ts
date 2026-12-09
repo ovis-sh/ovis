@@ -19,7 +19,7 @@ import { userCore } from "./core-socket.ts";
  * socket): an agent in a core's pane would take that pane's reports (#3260). The rest is the user's
  * (LANG, SHELL, SSH_AUTH_SOCK, Windows' own) and stays.
  */
-export const SERVER_ENV = /^(?:PORT|HOST|OVIS_.*|HERDR_PLUGIN_.*|HERDR_(?:ENV|PANE_ID|TAB_ID|WORKSPACE_ID|SOCKET_PATH|AGENT|BIN_PATH))$/i;
+export const SERVER_ENV = /^(?:PORT|HOST|OVIS_.*|HERDR_WEB_.*|HERDR_PLUGIN_.*|HERDR_(?:ENV|PANE_ID|TAB_ID|WORKSPACE_ID|SOCKET_PATH|AGENT|BIN_PATH))$/i;
 
 /** what tells hc which core it is: the rest of a Windows core's environment is the user's own (startWindowsCore) */
 const CORE_SETTINGS = /^(?:HC_.*|XDG_.*)$/i;

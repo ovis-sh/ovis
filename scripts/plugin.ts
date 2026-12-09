@@ -48,7 +48,7 @@ import { activePluginScript, releaseCheckout } from "./plugin-runtime.ts";
 import { isBareTui, runBareTui, runTui } from "./plugin-tui.ts";
 import { parseCommand, shortAccount, unknownCommand, type CliContext } from "./plugin-cli.ts";
 import { discardTyped } from "./libc.ts";
-import { desktopCommandRecord, ENV_FILES, LEGACY_PLUGIN_ID, ownDir, PLUGIN_ID, pluginConfigDir, readEnvFile, renameLegacySettings } from "./plugin-settings.ts";
+import { desktopCommandRecord, ENV_FILES, fileSettings, LEGACY_PLUGIN_ID, ownDir, PLUGIN_ID, pluginConfigDir, readEnvFile, renameLegacySettings } from "./plugin-settings.ts";
 import { adoptLegacyEnv, logRenamed } from "../server/legacy-env.ts";
 import { accountServiceOrigin, DEFAULT_ACCOUNT_SERVICE } from "../server/static.ts";
 import { herdrStateDir } from "./plugin-state.ts";
@@ -163,7 +163,8 @@ function adoptLegacyConfig(dir: string): void {
 const CONFIG_FILES = ENV_FILES.map((name) => join(CONFIG_DIR, name)).filter((file) => existsSync(file));
 const fileVars = CONFIG_FILES.map(readEnvFile);
 const shadowed = fileVars.length === 2 ? Object.keys(fileVars[0]!).filter((key) => key in fileVars[1]! && fileVars[0]![key] !== fileVars[1]![key]) : [];
-const env: Record<string, string | undefined> = Object.assign({}, process.env, ...fileVars);
+// under the names now, as renameLegacySettings wrote them, or would have where a file could not be written
+const env: Record<string, string | undefined> = Object.assign({}, process.env, fileSettings(fileVars, startedWith));
 if (desktopPort !== null) {
   env["PORT"] = String(desktopPort);
   env["HOST"] = "127.0.0.1";

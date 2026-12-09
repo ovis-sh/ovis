@@ -1,3 +1,4 @@
+import "./adopt-legacy-env.ts";
 import { dropDesktopOwnerFd } from "./account/local-confirm.ts";
 import { mkdirSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";

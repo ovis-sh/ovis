@@ -14,6 +14,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import { isatty } from "node:tty";
 import { FFIType } from "bun:ffi";
 import { COMPILED, entryCommand, ROOT } from "../server/entries.ts";
+import { adoptLegacyEnv } from "../server/legacy-env.ts";
 import { coreLaunchEnv, withoutAskpass } from "../server/herdr-core/core-env.ts";
 import { coreSocket } from "../server/herdr-core/core-socket.ts";
 import { type Held, undoHeld } from "../tui/host/guard.ts";
@@ -31,8 +32,11 @@ type Env = Readonly<Record<string, string | undefined>>;
 /** The setting that named the old hc-tui program: the screen is part of Ovis now. */
 const TUI_BIN_VARIABLE = "OVIS_TUI_BIN";
 
-/** Ovis's own names: the server's settings, its tokens and keys. */
-const OVIS_OWN = /^OVIS_/;
+/**
+ * Ovis's own names, and the names they had before (server/legacy-env.ts): the server's settings, its tokens and keys.
+ * The caller's environment is the kernel's copy (callerEnv), which still holds an old name plugin.ts moved.
+ */
+const OVIS_OWN = /^(?:OVIS_|HERDR_WEB_)/;
 
 /**
  * The Ovis names the screen reads itself: where it keeps its state (tui/start.ts), and the switch of the guard that
@@ -323,7 +327,10 @@ async function launch(argv: readonly string[], parts: LaunchParts, mode: "bare" 
       origin = `http://127.0.0.1:${listener.port}`;
     } else origin = null;
   } else {
-    origin = loopbackOrigin(appOrigin({ ...parts.caller, ...parts.settings }, home));
+    // the caller's old names as the server it started reads them; the settings are already under the new ones
+    const named: Record<string, string | undefined> = { ...parts.caller };
+    adoptLegacyEnv(named);
+    origin = loopbackOrigin(appOrigin({ ...named, ...parts.settings }, home));
   }
   return runScreen([], { ...screenEnv, [SCREEN_SERVER]: origin ?? "" }, parts);
 }

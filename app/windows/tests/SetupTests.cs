@@ -181,14 +181,19 @@ namespace Ovis
                     Equal(null, Setup.UpdatesVersion("{\"error\":{\"code\":\"unauthorized\"}}"));
                     Equal(null, Setup.UpdatesVersion("<html>"));
                 }),
-                Case("the token the plugin's settings give the server: .env wins over env, files win over the environment", () =>
+                Case("the token the plugin's settings give the server: .env wins over env, the new name over the old", () =>
                 {
                     Equal("b", Setup.EnvToken(new[] { "OVIS_TOKEN=a\n", "# note\nOVIS_TOKEN=\"b\"\r\n" }));
                     Equal("a", Setup.EnvToken(new[] { "OVIS_TOKEN=a\n", "PORT=1\n" }));
+                    Equal("new", Setup.EnvToken(new[] { "HERDR_WEB_TOKEN=old\nOVIS_TOKEN=new\n" }));
+                    Equal("old", Setup.EnvToken(new[] { "HERDR_WEB_TOKEN=old\n" }));
+                    // as scripts/plugin.ts merges them: the new name in any layer over the old one in a later layer
+                    Equal("new", Setup.EnvToken(new[] { "OVIS_TOKEN=new\n", "HERDR_WEB_TOKEN=old\n" }));
                     Equal(null, Setup.EnvToken(new[] { "OVIS_TOKEN=\n", "PORT=1" }));
-                    var envOnly = new Dictionary<string, string> { { "OVIS_TOKEN", "env" } };
-                    Equal("env", Setup.EnvToken(new[] { Setup.EnvironmentLayer(name => envOnly.ContainsKey(name) ? envOnly[name] : null), "PORT=1\n" }));
-                    Equal("file", Setup.EnvToken(new[] { Setup.EnvironmentLayer(name => envOnly.ContainsKey(name) ? envOnly[name] : null), "OVIS_TOKEN=file\n" }));
+                    // the environment as a layer under the files: only the old name set there still counts
+                    var oldOnly = new Dictionary<string, string> { { "HERDR_WEB_TOKEN", "legacy" } };
+                    Equal("legacy", Setup.EnvToken(new[] { Setup.EnvironmentLayer(name => oldOnly.ContainsKey(name) ? oldOnly[name] : null), "PORT=1\n" }));
+                    Equal("file", Setup.EnvToken(new[] { Setup.EnvironmentLayer(name => oldOnly.ContainsKey(name) ? oldOnly[name] : null), "OVIS_TOKEN=file\n" }));
                     Equal("", Setup.EnvironmentLayer(name => null));
                 }),
                 Case("install.ps1's compiled server is asked through its run.ps1, which needs no Bun; a checkout through plugin.ts with Bun", () =>

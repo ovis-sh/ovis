@@ -4,11 +4,17 @@
  * set anywhere else (a shell, a service unit) is taken for the run that finds it and dropped from the environment, so
  * nothing that run starts (a terminal, an agent) is handed it. The token is the one that matters most: an install that
  * set it only under the old name would otherwise start with no token at all.
+ *
+ * Until this move, every `HERDR_WEB_*` name was read as its `OVIS_*` one, so the list is every setting a user may have
+ * set: the ones from before the rename, and each one the guide documents that was added after it. Names only a launcher
+ * or supervisor sets for its own child are not here: a launcher from before the rename is not run by this release.
  */
 const LEGACY_PREFIX = "HERDR_WEB_";
 const SETTINGS = [
-  "TOKEN", "TAILSCALE_SERVE_ONLY", "TAILSCALE_OWNER", "STATE_DIR", "AUTO_UPDATE", "TELEMETRY", "OPENAI_API_KEY",
-  "OPENAI_BASE_URL", "APP_NAME", "PUSH_SUBJECT", "PASTE_DIR", "MEDIA_ROOTS", "CSP", "NO_OPEN", "HERDR_BIN",
+  "TOKEN", "TAILSCALE_SERVE_ONLY", "TAILSCALE_OWNER", "TAILSCALE_HTTPS_PORT", "STATE_DIR", "AUTO_UPDATE", "UPDATE_CHANNEL",
+  "TELEMETRY", "OPENAI_API_KEY", "OPENAI_BASE_URL", "APP_NAME", "PUSH_SUBJECT", "PASTE_DIR", "MEDIA_ROOTS", "CSP",
+  "FRAME_ANCESTORS", "NO_OPEN", "HERDR_BIN", "RUNTIME", "HC_BIN", "LAN_HTTPS_PORT", "LAN_HTTPS_HOST", "LAN_HTTPS_CERT",
+  "LAN_HTTPS_KEY", "RELAY_URL", "RELAY_APP_URL", "RELAY_STAGING", "ACCOUNT_SERVICE_URL",
 ];
 
 /** old name to the name it goes by now */
