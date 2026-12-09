@@ -51,6 +51,10 @@ export function machineAway(machine: SessionMachine): MachineAway | null {
   return (machine.failing_ms ?? 0) >= NO_ROSTER_MS ? "unresponsive" : null;
 }
 
+/** Remote entries of the live roster, including trees this hosted page opens but cannot manage on its PC. */
+export function isRemoteRosterPc(machine: Machine): boolean {
+  return machine.kind !== "local";
+}
 export function machineOnline(machine: Pick<Machine, "state">): boolean {
   return machine.state === "connected";
 }
@@ -66,4 +70,16 @@ export function pcSession(machine: SessionMachine & Pick<Machine, "id">) {
   const errorState = machine.state === "error";
   return { resting, errorState, state: machine.state, away: machineAway(machine), update: machine.action_required === "update_bridge",
     ...(errorState && machine.pairing_refused === true ? { pairingRefused: true as const } : {}) };
+}
+
+/** The host roster is stale after carrier loss; viewer-opened trees have independent connections. */
+export function connectedPcSessions(machines: readonly Machine[], carrierLost: boolean): ReadonlyMap<string, ReturnType<typeof pcSession>> {
+  const live = new Map<string, ReturnType<typeof pcSession>>();
+  for (const machine of machines) {
+    const id = machine.relay?.server_id ?? machine.server_id;
+    if (!id || !machineOnline(machine) || (carrierLost && otherPcServer(machine.id) === null)) continue;
+    // A second healthy route to the same PC does not clear the first route's outstanding bridge update.
+    if (!live.get(id)?.update) live.set(id, pcSession(machine));
+  }
+  return live;
 }

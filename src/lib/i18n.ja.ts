@@ -35,6 +35,10 @@ import { APP_NAMES_JA } from "./i18n/app-names.ts";
  * in English. Placeholders in braces keep their English names.
  */
 const BASE: Record<string, string> = {
+  "Device {number}": "デバイス {number}",
+  "Last used {date}": "最終使用日 {date}",
+  "Last use unknown": "使用履歴なし",
+  "In use now|pc state": "使用中",
   "Connect devices": "デバイス接続",
   "PCs & devices": "PCとデバイス",
   "Rename…": "名前を変更…",
@@ -759,6 +763,7 @@ const BASE: Record<string, string> = {
   "Do this on that PC itself.": "そのPC本体で操作してください。",
   "This can only be done on that PC itself.": "これはそのPC本体でしかできません。",
   "This PC is locked: only devices approved on its own screen can open it.": "このPCはロックされています。このPCの画面で承認したデバイスだけが開けます。",
+  "Last checked {when}": "最終確認: {when}",
 };
 
 export const JA_PARTS: Record<string, Record<string, string>> = {
