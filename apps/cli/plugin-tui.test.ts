@@ -658,7 +658,7 @@ describe("the screen's start", () => {
   it("is the entry `tui` in the install's own folder: from source by its file and without a .env, compiled by name", () => {
     expect(ENTRIES.tui).toBe("apps/tui/main.ts");
     expect(existsSync(join(ROOT, ENTRIES.tui))).toBe(true);
-    expect(screenStart(false, "/src/ovis")).toEqual({ command: [process.execPath, "--no-env-file", "/src/ovis/tui/main.ts"], cwd: "/src/ovis", file: "/src/ovis/tui/main.ts" });
+    expect(screenStart(false, "/src/ovis")).toEqual({ command: [process.execPath, "--no-env-file", "/src/ovis/apps/tui/main.ts"], cwd: "/src/ovis", file: "/src/ovis/apps/tui/main.ts" });
     expect(screenStart(true, "/home/me/.local/share/ovis/bin")).toEqual({ command: [process.execPath, "tui"], cwd: "/home/me/.local/share/ovis/bin", file: null });
   });
 

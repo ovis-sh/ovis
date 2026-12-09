@@ -2,7 +2,7 @@
 
 The Cloudflare Worker that receives the app's anonymous install and update counts, its daily
 active message and its daily control counts. What the app sends and when is in
-[the guide](../docs/guide.md#anonymous-usage-counts); the sender is `apps/host/services/telemetry.ts`, the
+[the guide](../../docs/guide.md#anonymous-usage-counts); the sender is `apps/host/services/telemetry.ts`, the
 tables are in `schema.sql`, and the message shapes are in `shared/telemetry.ts`.
 
 What it keeps:

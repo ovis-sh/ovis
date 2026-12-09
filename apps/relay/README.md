@@ -26,7 +26,7 @@ upgrade, and a request that is not an upgrade is `426`.
 | warm | `role=server&warm=<generation>` | the PC, at most one: a data socket opened before its client arrives |
 
 `GET /v1/pair?nameplate=<3 Crockford base32>&role=host|guest&v=1`, a WebSocket upgrade: the
-rendezvous for pairing with a typed code (`pair-room.ts`, [docs/relay.md](../docs/relay.md#who-gets-in), "Pairing with a typed code").
+rendezvous for pairing with a typed code (`pair-room.ts`, [docs/relay.md](../../docs/relay.md#who-gets-in), "Pairing with a typed code").
 The PC holds a nameplate (`host`, one per nameplate, else `4409`; at most 11 minutes). A host that
 adds its PC's key (`&server_id=<id>&public_key=<64 hex>`) answers a server challenge for it first
 (role `pair-host`, `connection_id` the nameplate; `4401` otherwise) and holds the nameplate only
@@ -156,7 +156,7 @@ Turning passes on for Ovis's relays is the maintainer's call.
   nothing of the pass. `off` and `grace` let every client in whatever the pass says. An Ovis PC
   names a client once a pairing on its session would make a device new to it (a code that holds, or
   a comparison both people confirmed, with a key none of its devices holds), and only while `sync`
-  says passes are enforced ([docs/relay.md](../docs/relay.md#relay-pass)). The relay refuses only
+  says passes are enforced ([docs/relay.md](../../docs/relay.md#relay-pass)). The relay refuses only
   whom the PC names, so the pass the PC holds decides: a room still holding an older pass refuses
   nobody by itself. Where the PC refuses a device on a pass the room does not hold yet (a renewal
   still on its way, a control socket reconnecting), the relay drops the frame and the PC closes the

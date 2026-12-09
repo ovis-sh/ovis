@@ -40,13 +40,13 @@ describe("import closure of apps/tui/main.ts", () => {
       "apps/tui/main.ts": 'import "./invalid.mjs";',
       "apps/tui/invalid.mjs": "import {",
     };
-    expect(() => closure("apps/tui/main.ts", (path) => graph[path])).toThrow(/^tui\/invalid\.mjs:\d+: /);
+    expect(() => closure("apps/tui/main.ts", (path) => graph[path])).toThrow(/^apps\/tui\/invalid\.mjs:\d+: /);
   });
 
   it("follows listed server files and reports what they reach, type imports included", () => {
     const graph: Record<string, string> = {
-      "apps/tui/main.ts": "import { a } from \"./model/a.ts\";\nimport { version } from \"../package.json\";",
-      "apps/tui/model/a.ts": "export * from \"../../shared/x.ts\";\nimport \"../../apps/host/herdr-core/not-written-yet.ts\";",
+      "apps/tui/main.ts": "import { a } from \"./model/a.ts\";\nimport { version } from \"../../package.json\";",
+      "apps/tui/model/a.ts": "export * from \"../../../shared/x.ts\";\nimport \"../../host/herdr-core/not-written-yet.ts\";",
       "shared/x.ts": "import { snapshot } from \"../server/herdr-core/snapshot.ts\";\nimport { ops } from \"../server/herdr-core/layout-ops.ts\";",
       "server/herdr-core/snapshot.ts": "import { w } from \"./worktrees.ts\";\nimport { info } from \"./worktree-info.ts\";\n// import \"../herdr/commented.ts\";\nimport { call } from \"../herdr/client.ts\";\nimport type { JobProcess } from \"../foreground-job.ts\";",
       "server/herdr-core/worktrees.ts": "",
@@ -55,7 +55,7 @@ describe("import closure of apps/tui/main.ts", () => {
     const { reached, offenders } = closure("apps/tui/main.ts", (path) => graph[path]);
     expect(reached).toEqual(expect.arrayContaining(["server/herdr-core/worktree-info.ts", "server/herdr-core/layout-ops.ts"]));
     expect(offenders).toEqual([
-      "apps/tui/model/a.ts:2: ../../apps/host/herdr-core/not-written-yet.ts (apps/host/herdr-core/not-written-yet.ts)",
+      "apps/tui/model/a.ts:2: ../../host/herdr-core/not-written-yet.ts (apps/host/herdr-core/not-written-yet.ts)",
       "server/herdr-core/snapshot.ts:4: ../herdr/client.ts (server/herdr/client.ts)",
       "server/herdr-core/snapshot.ts:5: ../foreground-job.ts (server/foreground-job.ts)",
       "server/herdr-core/worktree-info.ts:1: ../../src/lib/status.ts (src/lib/status.ts)",

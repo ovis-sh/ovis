@@ -82,7 +82,7 @@ function forbiddenBoundaryLiterals(source: string, fileName?: string): string[] 
     if (text !== undefined && !(fileName === CODEX_APPROVALS.file && CODEX_APPROVALS.names.has(text))
       && !(fileName === OPENCODE_COMMAND.file && text === OPENCODE_COMMAND.text)) {
       if (
-        text.includes("/tui/") ||
+        (text.includes("/tui/") && !(fileName === "apps/host/platform/entries.ts" && text === "apps/tui/main.ts")) ||
         ["service.ensure", "turn/start", "thread/resume", "skill.invoke"].some((method) => text.includes(method)) ||
         /\/api\/session\/[^/]+\/command(?:[/?#]|$)/.test(text) ||
         // Only the terminal attachment may take over, after an explicit user request.
@@ -251,6 +251,7 @@ describe("agent command catalog conventions", () => {
 
   it("finds a forbidden command route, not an unrelated route", () => {
     expect(forbiddenBoundaryLiterals('const route = "/tui/command";')).toEqual(["/tui/command"]);
+    expect(forbiddenBoundaryLiterals('const entries = ["apps/tui/main.ts", "/tui/command"];', "apps/host/platform/entries.ts")).toEqual(["/tui/command"]);
     expect(forbiddenBoundaryLiterals('const route = "/api/pane/prompt/answer";')).toEqual([]);
   });
 
