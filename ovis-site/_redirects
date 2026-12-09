@@ -4,8 +4,9 @@
 # on ovis.sh/demo/.
 /install.sh https://herdrweb.dev/install.sh 302
 /install.ps1 https://herdrweb.dev/install.ps1 302
-# Legacy links from before the desktop app: redirect to the newest desktop installers.
-/Ovis.dmg https://github.com/ovis-sh/ovis/releases/latest/download/Ovis-mac-arm64.dmg 302
+# Legacy links from before the desktop app. The old Ovis.dmg ran on both Mac CPUs and a redirect
+# cannot tell them apart, so it opens the home page, whose download button picks the Mac's build.
+/Ovis.dmg / 302
 /Ovis.exe https://github.com/ovis-sh/ovis/releases/latest/download/Ovis-win-x64.exe 302
 # The desktop app: the newest release's build for each OS and CPU (.github/workflows/release.yml
 # attaches them under these names).

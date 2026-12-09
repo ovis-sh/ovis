@@ -363,13 +363,13 @@ describe("ovis.sh download links", () => {
     fail(desktop.filter((name) => !rules.has(`/${name}`)).map((name) => `${name}: no rule in ovis-site/_redirects`), "Give each desktop installer the release uploads an ovis.sh address in ovis-site/_redirects:");
   });
 
-  it("redirect legacy Ovis.dmg and Ovis.exe links to the desktop installers", () => {
+  it("redirect legacy Ovis.dmg to the home page, which picks the Mac's build, and Ovis.exe to the Windows installer", () => {
     const legacy: Array<[string, string]> = [
-      ["/Ovis.dmg", "https://github.com/ovis-sh/ovis/releases/latest/download/Ovis-mac-arm64.dmg"],
+      ["/Ovis.dmg", "/"],
       ["/Ovis.exe", "https://github.com/ovis-sh/ovis/releases/latest/download/Ovis-win-x64.exe"],
     ];
     fail(legacy.filter(([from, to]) => rules.get(from) !== to).map(([from, to]) => `${from}: points at ${rules.get(from) ?? "nothing"}, not ${to}`),
-      "Keep legacy /Ovis.dmg and /Ovis.exe redirects pointing at the newest desktop installers in ovis-site/_redirects:");
+      "Keep legacy /Ovis.dmg on the home page (the old dmg ran on both Mac CPUs) and /Ovis.exe on the newest Windows installer in ovis-site/_redirects:");
   });
 });
 
