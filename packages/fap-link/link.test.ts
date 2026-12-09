@@ -28,6 +28,9 @@ const hostFrames: HostFrame[] = [
   { jsonrpc: "2.0", method: "end", params: { sub: 4 } },
   // a host that speaks only link 2 is read, so its version can be refused
   { jsonrpc: "2.0", id: 1, result: { link: 2, ops: [], access: "read", preset_ceiling: "read-only" } },
+  // extensions: a `_`-prefixed enum value, and a kind this contract does not list, are kept
+  { jsonrpc: "2.0", method: "event", params: { sub: 4, event: { v: 2, kind: "message", seq: 10, turn_id: "t0002", at: "2026-01-01T10:00:03.000Z", message_id: "m1", role: "_automated" } } },
+  { jsonrpc: "2.0", method: "event", params: { sub: 4, event: { v: 2, kind: "_x_board", seq: 11, turn_id: "t0002", at: "2026-01-01T10:00:04.000Z", cells: 3 } } },
   { jsonrpc: "2.0", method: "event", params: { sub: 4, event: { v: 2, kind: "tool_call", seq: 9, turn_id: "t0002", at: "2026-01-01T10:00:02.000Z", tool_call_id: "c1", title: "bun test", tool_kind: "execute", status: "in_progress" } } },
 ];
 
@@ -51,8 +54,10 @@ const refusedHost: HostFrame[] = [
   { jsonrpc: "2.0", id: 3, result: { sub: 4, kind: "error" } },
   // @ts-expect-error a vocabulary 1 tool whose content is not a string
   { jsonrpc: "2.0", method: "event", params: { sub: 4, event: { kind: "tool", seq: 2, turn_id: "t1", at: "2026-01-01T00:00:00Z", name: "bash", content: { text: "x" } } } },
-  // @ts-expect-error a vocabulary 2 chunk without its message id and role
-  { jsonrpc: "2.0", method: "event", params: { sub: 4, event: { v: 2, kind: "message_chunk", seq: 3, turn_id: "t1", at: "2026-01-01T00:00:00Z", content: {} } } },
+  // @ts-expect-error a close reply that is not empty
+  { jsonrpc: "2.0", id: 5, result: { count: 1 } as Record<string, number> },
+  // @ts-expect-error a hello reply carrying a call result's kind
+  { jsonrpc: "2.0", id: 1, result: { link: 1, ops: [], access: "read", preset_ceiling: "read-only", kind: "error" } },
 ];
 // @ts-expect-error a cursor without its seq
 const noSeq: Delivered = { kind: "cursor" };
@@ -75,6 +80,6 @@ describe("packages/fap-link", () => {
 
   it("reads the spec's example frames as frames", () => {
     expect([...callerFrames, ...hostFrames].every((frame) => frame.jsonrpc === "2.0")).toBe(true);
-    expect([...refused, ...refusedHost, noSeq]).toHaveLength(10);
+    expect([...refused, ...refusedHost, noSeq]).toHaveLength(11);
   });
 });
