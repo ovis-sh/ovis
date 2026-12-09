@@ -17,6 +17,7 @@ import { ApiError, fetchBridgeHealth, fetchRelay, requestRelay } from "../lib/ap
 import { startDeviceSignIn, startLinkPageSignIn, type DeviceSignInProvider } from "../lib/account/deviceSignIn.ts";
 import { AccountPcError, within } from "../lib/account/join.ts";
 import { myPcs, type MyPc } from "../lib/account/myPcs.ts";
+import { noteAccountRow } from "../lib/account/accountRowHint.ts";
 import { addOwnSignInMethod, ownSignIn, ownWindowSignIn, pcServiceHere, useOwnWindowRedirect } from "../lib/account/ownWindow.ts";
 import { accountNow, AccountService, AccountServiceError, DEVICE_PROVIDERS, indexedAccountService, offeredProviders, sameSignIn, SignedOutError, type AccountIdentityList, type DeviceProvider, type OfferedProviders } from "../lib/account/service.ts";
 import { SignInError, type SignInPurpose } from "../lib/account/signin.ts";
@@ -1123,6 +1124,8 @@ export function AccountSection({ onAccount, recheck = 0, opensAll, withdrawn, si
   }, [view.kind, shownAccount, managedAccount]);
   /** the sheet is drawn for the account it was opened for, never while a search shows the rows on the page */
   const managing = managedAccount !== null && shownAccount === managedAccount && !searching;
+  const rowProvider = view.kind === "signed-in" ? view.provider : view.kind === "signed-out" ? null : undefined;
+  useEffect(() => { if (rowProvider !== undefined) noteAccountRow(rowProvider); }, [rowProvider]);
   useEffect(() => {
     const signedIn = view.kind === "signed-in" ? view : null;
     onAccount?.({ signedIn: signedIn !== null, account: signedIn?.account ?? null, pcs: signedIn?.pcs ?? null, provider: signedIn?.provider ?? null,

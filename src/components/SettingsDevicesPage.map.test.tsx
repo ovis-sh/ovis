@@ -12,7 +12,9 @@ import { windowPcId, type Machine } from "../../shared/machines.ts";
 import { exportPublicKey, generateKeyPair } from "../../shared/relay-e2ee.ts";
 import { deriveServerId } from "../../shared/relay-server-proof.ts";
 import type { DesktopKeyPcs } from "../lib/account/desktopPcs.ts";
+import { keepShellAccount } from "../lib/account/hostedSignIn.ts";
 import type { MyPc } from "../lib/account/myPcs.ts";
+import { indexedAccountStore, type AccountSession } from "../lib/account/store.ts";
 import { translate } from "../lib/i18n.ts";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 import { indexedDeviceStore, type SavedDevice } from "../lib/relay/device.ts";
@@ -132,6 +134,42 @@ function pickNode(node: SVGGElement): Promise<void> {
     node.dispatchEvent(new page.window.MouseEvent("click", { bubbles: true }) as unknown as Event);
   });
 }
+
+const heldRow = () => page.container.querySelector<HTMLElement>(".settings-account-held");
+const googleSignIn: AccountSession = { service: "https://account.fixture.test", account: "fixture", provider: "google",
+  access_token: "fixture-access", refresh_token: "fixture-refresh", expires_at: 1_900_000_000_000 };
+
+it("holds the place of the account row the last read showed while a hosted PC page reads its stored sign-in again", async () => {
+  // every read of the stored sign-in waits for the test to answer it; nothing else is stored
+  const reads: PromiseWithResolvers<AccountSession | undefined>[] = [];
+  const stored = spyOn(indexedAccountStore, "get").mockImplementation(((name: string) => {
+    if (name !== "session") return Promise.resolve(undefined);
+    const read = Promise.withResolvers<AccountSession | undefined>();
+    reads.push(read);
+    return read.promise;
+  }) as typeof indexedAccountStore.get);
+  const answer = (session: AccountSession | undefined) => act(async () => { for (const read of reads.splice(0)) read.resolve(session); });
+  keepShellAccount({ signOut: noop, leave: async () => ({ left: false, message: null }), deleteAccount: async () => null, signOutEverywhere: async () => null });
+  undo.push(() => { stored.mockRestore(); keepShellAccount(null); });
+
+  await page.render(settingsPage([host], gate("closed")));
+  await until(() => reads.length > 0, "the hosted sign-in to be read");
+  await answer(googleSignIn);
+  await until(() => page.container.querySelector('[data-section="account"] [data-action="manage-account"]') !== null, "the hosted account row");
+  // Settings closed, then opened again: its stored sign-in is read again
+  await page.render(<></>);
+  await page.render(settingsPage([host], gate("closed")));
+  await until(() => reads.length > 0, "the hosted sign-in to be read again");
+
+  // before any answer, the row the last read showed holds its place, hidden and out of reach
+  expect([heldRow()?.querySelector(".account-head .settings-label")?.textContent, heldRow()?.getAttribute("aria-hidden"), heldRow()?.hasAttribute("inert")])
+    .toEqual(["Signed in with Google", "true", true]);
+  expect(page.container.querySelector('[data-section="account"]')).toBeNull();
+
+  await answer(undefined);
+  // the read found nobody signed in: nothing holds a place any more
+  await until(() => heldRow() === null, "the held row to go once nobody is signed in");
+});
 
 it("lists and scrolls to a live roster PC before the Settings account read knows it", async () => {
   const here = "d".repeat(32);

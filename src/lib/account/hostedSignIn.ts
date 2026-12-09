@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 
+import { noteAccountRow } from "./accountRowHint.ts";
 import { ACCOUNT_SIGN_OUT_EVENT, type AccountIdentityList } from "./service.ts";
 import type { SignInPurpose } from "./signin.ts";
 import { ACCOUNT_SESSION_EVENT, indexedAccountStore, type AccountProvider, type AccountSession } from "./store.ts";
@@ -85,7 +86,11 @@ export function useHostedSignIn(): HostedSignIn | null {
     const read = (): void => {
       const mine = ++version;
       // read, never written: AccountService.session() writes the stored sign-in, whose event would read it again
-      indexedAccountStore.get("session").then((session) => { if (mine === version) setSignedIn(session ?? null); }, (error: unknown) => {
+      indexedAccountStore.get("session").then((session) => {
+        if (mine !== version) return;
+        setSignedIn(session ?? null);
+        noteAccountRow(session?.provider ?? null);
+      }, (error: unknown) => {
         if (mine !== version) return;
         console.warn("Ovis: the hosted sign-in could not be read", error instanceof Error ? error.name : error);
         setSignedIn(null);

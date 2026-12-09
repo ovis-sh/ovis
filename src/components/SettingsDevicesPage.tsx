@@ -30,8 +30,9 @@ import { createDeviceListStore, RelayOrbitMap, useOrbitSelection } from "./Relay
 import { SignOutRow } from "./SignOutRow.tsx";
 import { failureText, openOwnOffer, RelayDirectRow, statusText } from "./RelayPanel.tsx";
 import { AccountSection, type AccountState } from "./AccountSection.tsx";
-import { HostedAccountGroup } from "./AccountHead.tsx";
-import { useHostedSignIn } from "../lib/account/hostedSignIn.ts";
+import { AccountHead, HostedAccountGroup } from "./AccountHead.tsx";
+import { useAccountRowHint } from "../lib/account/accountRowHint.ts";
+import { shellAccountActions, useHostedSignIn } from "../lib/account/hostedSignIn.ts";
 import { AccountPcRows, NameTail, NoAccountPcHint } from "./AccountPcs.tsx";
 import { nameTails, tailedName } from "../lib/pcNames.ts";
 import { machineStatusDot, manageActions } from "./MachineSidebar.tsx";
@@ -65,6 +66,8 @@ export function changePcDescription(t: Translate, demo: boolean, host: string): 
 }
 
 export const DEVICES_SECTION = "devices";
+
+const noAction = (): void => {};
 
 export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines, pcSettings, pcSettingsError, onPcSettings, openAddPc, connectPc, onHome, onShowDevicesFromSearch, opensAll, withdrawn }: {
   /** closes Settings onto the main screen, after a sign-in in the sheet the setup checklist opened (closedBySignIn) */
@@ -187,13 +190,23 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
     {accountService === null && <HostedAccountGroup signIn={hostedSignIn} watching={watching} />}
     <AccountSection watching={watching} onAccount={setAccount} recheck={accountChecks} signInElsewhere={(relayOffered(relay) || relayPending(relay)) && !relayReadOnly} {...(opensAll === undefined ? {} : { opensAll })} {...(withdrawn === undefined ? {} : { withdrawn })} />
   </>;
+  // while the stored sign-in is read again, the row it showed last holds its place, drawn hidden (accountRowHint.ts)
+  const rowHint = useAccountRowHint();
+  const heldRow = !searching && rowHint !== null && (accountService !== null || shellAccountActions() !== null) ? rowHint : null;
 
   // the released app's Devices and PCs: the account, then one card of this PC, the PCs it reaches and the devices on
   // it, with one Add a connection whose sheet holds every way (the relay, Tailscale, SSH)
   const addConnection = (): void => { setConnectAsked(null); setConnecting(true); setAccountChecks((count) => count + 1); };
   return (
     <>
-      {accountGroups}
+      <div className="settings-account-slot">
+        {accountGroups}
+        {heldRow !== null && (
+          <div className="settings-account-held" aria-hidden="true" inert>
+            <SettingsGroup><AccountHead provider={heldRow} onManage={noAction} onSignOut={noAction} /></SettingsGroup>
+          </div>
+        )}
+      </div>
 
       {/* above the list, in a place it keeps from the page's first frame whatever is read: reading the devices moves nothing under it */}
       <RelayOrbitMap machines={machines} devices={pairedDevices} relayStatus={relay.status} watching={watching} guest={auth?.via === "portal"} openGate={auth?.via === "open"}
