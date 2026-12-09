@@ -152,15 +152,18 @@ export function pcRow(facts: GateFacts | DisplayOnly): PcRow | (PcRow & { readon
   // a removed PC's Add is the way back to it: offered when the PC is ready, as for any other
   const known = rowWord({ ...facts, removed: false }, status.reach, firstCheck, failure);
   const word = facts.removed ? "removed" : known;
+  // a newly joined PC says Checking… before its first finding on every list, but no check of it may be under way (the
+  // sweep's budget, a relay that refused it, no shared locks): then nothing spins and the person can start one
+  const idle = word === "checking" && !status.checking && facts.accountCheck === undefined;
   const row: PcRow = {
     failure,
     actions: {
       add: facts.canAdd === true && known === "on",
-      recheck: facts.canRecheck === true && ((facts.failure !== undefined && facts.openReason === undefined) || !facts.session || facts.session.away !== null || ((word === "off" || facts.retrySession === true) && facts.session.state !== "connected")) && (word === "off" || word === "failed" || word === "unknown" || (word === "update" && failure === "needs-update"))
+      recheck: facts.canRecheck === true && ((facts.failure !== undefined && facts.openReason === undefined) || !facts.session || facts.session.away !== null || ((word === "off" || facts.retrySession === true) && facts.session.state !== "connected")) && (word === "off" || word === "failed" || word === "unknown" || idle || (word === "update" && failure === "needs-update"))
         // a folded tree nothing is known of yet waits for the page's check, which comes by itself: no line, no button
         && !(facts.session?.resting === true && word === "unknown"),
     },
-    ...status, off: status.reach.kind === "off", firstCheck, word, dot: DOT[word], check: found ?? facts.probe,
+    ...status, off: status.reach.kind === "off", firstCheck, word, dot: idle ? undefined : DOT[word], check: found ?? facts.probe,
     answer: found?.kind === "answered" ? found : undefined,
     checkedAt: found?.kind === "offline" ? found.at : undefined,
   };

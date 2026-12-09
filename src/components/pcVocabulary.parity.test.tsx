@@ -105,9 +105,10 @@ it("the My PCs list and drawer say Checking for a newly joined PC, with or witho
   const pc = { ...desk, last_seen_at: null, accountOpen: true } satisfies MyPc;
   const pcs = accountOtherRows([pc], { devices: [], keyed: true });
   const checking = new Map<string, PcStatus>([[id, { kind: "checking" }]]);
-  for (const status of [new Map<string, PcStatus>(), checking]) {
+  // no check under way offers one; a running check offers none
+  for (const [status, actions] of [[new Map<string, PcStatus>(), ["Check again"]], [checking, []]] as const) {
     renders(<MyPcs devices={[]} accountPcs={[pc]} checked={status} phone={phone} />, ".my-pc-state", "Checking…");
-    renders(<ShellPcs pcs={pcs} status={status} accountOff={new Set()} recheck={noop} />, ".shell-pc-off > span:first-child", "Checking…");
+    renders(<ShellPcs pcs={pcs} status={status} accountOff={new Set()} recheck={noop} />, ".shell-pc-off > span:first-child", "Checking…", [...actions]);
   }
 });
 
@@ -601,7 +602,7 @@ it.each([
   await others.readAccount();
   installOtherPcs(others);
   try {
-    renders(<ShellPcs pcs={[row]} status={new Map()} accountOff={new Set(off ? [id] : [])} recheck={noop} />, ".shell-pc-off > span:first-child", word, off ? ["Check again"] : []);
+    renders(<ShellPcs pcs={[row]} status={new Map()} accountOff={new Set(off ? [id] : [])} recheck={noop} />, ".shell-pc-off > span:first-child", word, off || lastSeenAt === null ? ["Check again"] : []);
     renders(<MyPcs devices={[]} accountPcs={[{ ...desk, offline: off, last_seen_at: lastSeenAt }]} checked={new Map()} phone={phone} />, ".my-pc-state", word);
     const folded: Machine = { ...machine, id: `shell-pc-${id}`, name: "NewPC", relay: { server_id: id, relay: "wss://relay.example" }, state: "disconnected" };
     for (const shown of [false, true]) {
