@@ -857,12 +857,6 @@ class Connection {
     this.hub.tellTurn(this.paneId, SOURCE.kind, { turn: "ended", prompt: turnId, failed: true });
   }
 
-  /** The pane this server's TUI runs in moved its address (CodexServers.rebind): cards and turns go there from now on. */
-  moveTo(paneId: string): void {
-    if (this.paneId !== paneId) publishConversationDelta(this.paneId, { reset: true });
-    this.paneId = paneId;
-  }
-
   status(): ServedStatus | null {
     return this.thread === null ? null : {
       threadId: this.thread, context: this.context, model: this.rerouted?.model ?? null,
@@ -1355,21 +1349,6 @@ export class CodexServers {
     } catch {
       return finish(false);
     }
-  }
-
-  /**
-   * A launch written for a pane whose address was not known yet (a FAP child, launched before herdr-core names its
-   * terminal) now runs in `to`. Called right after the terminal starts, before its server can be up; a connection made
-   * already is moved to the new address too.
-   */
-  rebind(from: string, to: string): void {
-    const served = this.panes.get(from);
-    if (served === undefined || from === to) return;
-    this.forget(to);
-    this.panes.delete(from);
-    served.pane = to;
-    this.panes.set(to, served);
-    served.connection?.moveTo(to);
   }
 
   launchedHere(paneId: string): boolean {

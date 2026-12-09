@@ -151,8 +151,6 @@ export interface ApprovalAdapter {
   turn?(event: unknown): TurnEvent | null;
   /** The permission mode an event the hook sent was sent under, and the agent's session it was in, else null. */
   mode?(event: unknown): ToldMode | null;
-  /** what the hook prints to stop a prompt from running, with the reason the agent shows; absent: the agent cannot be stopped there */
-  refusePrompt?(reason: string): string;
   /** The command an event the hook sent says the agent ran (Claude's PostCompact), else null. */
   command?(event: unknown): CommandEvent | null;
   /** The session an event the hook sent says the agent runs, or ended (Copilot's sessionStart and sessionEnd), else null. */
@@ -174,8 +172,6 @@ interface Launch {
   key: string;
   paneId: string;
   adapter: ApprovalAdapter;
-  /** the mode its launch pinned (a FAP preset's): a prompt told in another is refused there (pinMode) */
-  pinned?: string;
   /**
    * the files of this folder its arguments name (a Claude's `--settings`): kept through a restart while the launch is taken
    * up, as the agent hc brings back after it lost the terminal starts with those arguments again (herdr-core/resume-report.ts)
@@ -298,8 +294,6 @@ export class ApprovalHub {
   private stopped = false;
   private readonly launches = new Map<string, Launch>();
   private readonly pending = new Map<string, Pending[]>();
-  /** the pane a held request moved to with its terminal (rebind), where it is no longer under the one it was held for */
-  private readonly paneOf = new Map<Pending, string>();
   /** each pane's agent's permission mode, as its hook last told */
   private readonly modes = new Map<string, ToldMode>();
   /** each pane's agent's session, as its hook last told, with the launch whose hook told it */
@@ -333,13 +327,6 @@ export class ApprovalHub {
 
   private now(): number {
     return (this.options.now ?? Date.now)();
-  }
-
-  /** Pins the mode the agent launched for `paneId` must tell when a prompt begins; one told in another is refused (refusePrompt). */
-  pinMode(paneId: string, mode: string): void {
-    let changed = false;
-    for (const launch of this.launches.values()) if (launch.paneId === paneId && launch.pinned !== mode) { launch.pinned = mode; changed = true; }
-    if (changed) this.saveLaunches();
   }
 
   /** The permission mode the hook of the agent started in `paneId` last told, and in which of its sessions, or null. */
@@ -555,7 +542,7 @@ export class ApprovalHub {
     if (!Array.isArray(saved)) return;
     for (const entry of saved.slice(-LAUNCHES_MAX)) {
       if (typeof entry !== "object" || entry === null) continue;
-      const { digest, pane, kind, pinned, files, deltaRetired } = entry as Record<string, unknown>;
+      const { digest, pane, kind, files, deltaRetired } = entry as Record<string, unknown>;
       const adapter = typeof kind === "string" ? this.adapters.get(kind) : undefined;
       if (typeof digest !== "string" || !/^[0-9a-f]{64}$/.test(digest) || typeof pane !== "string" || pane === "" || adapter === undefined) continue;
       let key: string;
@@ -563,7 +550,7 @@ export class ApprovalHub {
       if (keyDigest(key) !== digest) continue;
       const named = Array.isArray(files) ? files.filter((file): file is string => typeof file === "string" && file === basename(file) && file !== "" && file !== LAUNCH_LIST && !file.endsWith(KEY_SUFFIX)) : [];
       const retired = deltaRetired === true;
-      const launch: Launch = { key, paneId: pane, adapter, ...(typeof pinned === "string" && { pinned }), ...(named.length > 0 && { files: named }), ...(retired && { deltaRetired: true }) };
+      const launch: Launch = { key, paneId: pane, adapter, ...(named.length > 0 && { files: named }), ...(retired && { deltaRetired: true }) };
       this.launches.set(digest, launch);
       if (!retired && (adapter.context !== undefined || adapter.delta !== undefined)) this.contexts.set(pane, { launch, seen: false });
     }
@@ -581,51 +568,12 @@ export class ApprovalHub {
   private saveLaunches(): void {
     // a hub that never listened has no launch, and no folder of its own to write into
     if (this.listener === null) return;
-    const list = [...this.launches].map(([digest, launch]) => ({ digest, pane: launch.paneId, kind: launch.adapter.kind, ...(launch.pinned !== undefined && { pinned: launch.pinned }), ...(launch.files !== undefined && { files: launch.files }), ...(launch.deltaRetired === true && { deltaRetired: true }) }));
+    const list = [...this.launches].map(([digest, launch]) => ({ digest, pane: launch.paneId, kind: launch.adapter.kind, ...(launch.files !== undefined && { files: launch.files }), ...(launch.deltaRetired === true && { deltaRetired: true }) }));
     try {
       writeStateDocument(join(this.dir, LAUNCH_LIST), JSON.stringify(list), false);
     } catch (error) {
       // only a restart's taking up of these launches is lost
       console.error(`approval hub: the launches could not be written down: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
-
-  /**
-   * Moves the launches made for `from` to the terminal `to`.
-   */
-  rebind(from: string, to: string): void {
-    if (from === to) return;
-    if (this.contexts.has(to)) this.dropContext(to);
-    for (const launch of this.launches.values()) {
-      if (launch.paneId === to) this.retireDelta(launch);
-    }
-    let moved = false;
-    const resetKinds: string[] = [];
-    for (const launch of this.launches.values()) {
-      if (launch.paneId !== from) continue;
-      if (launch.streamActive === true || launch.streamed === true) {
-        launch.streamActive = false;
-        launch.streamed = false;
-        launch.activeStream = undefined;
-        resetKinds.push(launch.adapter.kind);
-      }
-      launch.paneId = to;
-      moved = true;
-    }
-    if (moved) this.saveLaunches();
-    for (const kind of resetKinds) this.options.onDelta?.(from, kind, { reset: true });
-    // what the hook told before the address was known (its mode, its session) is the terminal's too
-    for (const told of [this.contexts, this.modes, this.sessions] as Map<string, unknown>[]) {
-      const value = told.get(from);
-      if (value !== undefined) { told.delete(from); told.set(to, value); }
-    }
-    // a request held before the terminal's address was known (a Codex server comes up beside its TUI) shows there now
-    const held = this.pending.get(from);
-    if (held !== undefined) {
-      this.pending.delete(from);
-      this.pending.set(to, [...this.pending.get(to) ?? [], ...held]);
-      for (const entry of held) this.paneOf.set(entry, to);
-      this.options.onHeld?.(to);
     }
   }
 
@@ -774,12 +722,6 @@ export class ApprovalHub {
     if (session !== null) this.tellSession(launch, session, pid);
     // told, not asked: the hook prints nothing, so the agent goes on as it would without it
     const turn = launch.adapter.turn?.(parsed) ?? null;
-    // a prompt told in another mode than its launch pinned never runs: the agent may have started narrower, or moved
-    if (turn?.turn === "began" && launch.pinned !== undefined && mode?.mode !== launch.pinned && launch.adapter.refusePrompt) {
-      const said = launch.adapter.refusePrompt(`Ovis started this agent in its ${launch.pinned} mode, and it reports ${mode?.mode ?? "no mode"}: this prompt was not run.`);
-      socket.end(`${JSON.stringify({ sealed: seal(launch.key, "answer", nonce, said) })}\n`);
-      return null;
-    }
     const command = turn === null ? launch.adapter.command?.(parsed) ?? null : null;
     const context = launch.adapter.context?.(parsed);
     if (context !== undefined || turn !== null || command !== null || session !== null) {
@@ -829,13 +771,11 @@ export class ApprovalHub {
       settle: (decision, answered) => {
         if (done) return;
         done = true;
-        const pane = this.paneOf.get(entry) ?? paneId;
-        this.paneOf.delete(entry);
-        const left = (this.pending.get(pane) ?? []).filter((other) => other !== entry);
-        if (left.length) this.pending.set(pane, left);
-        else this.pending.delete(pane);
+        const left = (this.pending.get(paneId) ?? []).filter((other) => other !== entry);
+        if (left.length) this.pending.set(paneId, left);
+        else this.pending.delete(paneId);
         reply(decision, answered);
-        this.options.onSettled?.(pane);
+        this.options.onSettled?.(paneId);
       },
     };
     this.pending.set(paneId, [...this.pending.get(paneId) ?? [], entry]);

@@ -12,7 +12,7 @@ import * as darwinKernel from "./darwin-process.ts";
 import * as served from "./runtime/capabilities.ts";
 import { HERDR, HERDR_CORE } from "./runtime/capabilities.ts";
 import { terminalBreadcrumb } from "./gjc-runtime.ts";
-import { isOmpHelper, isOmpProcess, ompAgentDir, ompHeldOpen, ompHeldTranscript, ompLaunch, ompLaunchDir, ompLoadsIntegration, ompPaneRoute, ompRouteTranscript, ompStoreLayout, readOmpHeldFilesSetting } from "./omp.ts";
+import { isOmpHelper, isOmpProcess, ompConfigDir, ompHeldOpen, ompLaunch, ompLaunchDir, ompLoadsIntegration, ompPaneRoute, ompRouteTranscript, ompStoreLayout, readOmpHeldFilesSetting } from "./omp.ts";
 import layouts from "./fixtures/omp-18.8.7-store-layouts.json";
 import * as ompProbe from "./omp-process.ts";
 import * as omo from "./omo.ts";
@@ -30,21 +30,19 @@ it("recognizes native and interpreter-launched omp, not look-alikes", () => {
 
 it("keeps a process's sessions where its profile puts them, and nowhere it cannot tell", () => {
   const home = "/home/u";
-  expect(ompAgentDir(["omp", "--continue"], null, home)).toBe("/home/u/.omp/agent");
-  expect(ompAgentDir(["omp", "--profile", "personal", "--resume"], null, home)).toBe("/home/u/.omp/profiles/personal/agent");
-  expect(ompAgentDir(["omp", "--profile=work"], null, home)).toBe("/home/u/.omp/profiles/work/agent");
-  expect(ompAgentDir(["omp"], ["PATH=/bin", "OMP_PROFILE=personal"], home)).toBe("/home/u/.omp/profiles/personal/agent");
-  expect(ompAgentDir(["omp", "--profile", "work"], ["OMP_PROFILE=personal"], home)).toBe("/home/u/.omp/profiles/work/agent");
-  expect(ompAgentDir(["omp"], ["OMP_PROFILE="], home)).toBe("/home/u/.omp/agent");
-  // a store moved anywhere, or a name that leaves the profiles folder, is not trusted
-  expect(ompAgentDir(["omp", "--session-dir", "/tmp/s"], null, home)).toBeNull();
-  expect(ompAgentDir(["omp", "--session-dir=/tmp/s"], null, home)).toBeNull();
-  expect(ompAgentDir(["omp", "--profile", ".."], null, home)).toBeNull();
-  expect(ompAgentDir(["omp", "--profile", "a/../../x"], null, home)).toBeNull();
-  expect(ompAgentDir(["omp", "--profile"], null, home)).toBeNull();
+  expect(ompConfigDir(["omp", "--continue"], null, home)).toBe("/home/u/.omp/agent");
+  expect(ompConfigDir(["omp", "--profile", "personal", "--resume"], null, home)).toBe("/home/u/.omp/profiles/personal/agent");
+  expect(ompConfigDir(["omp", "--profile=work"], null, home)).toBe("/home/u/.omp/profiles/work/agent");
+  expect(ompConfigDir(["omp"], ["PATH=/bin", "OMP_PROFILE=personal"], home)).toBe("/home/u/.omp/profiles/personal/agent");
+  expect(ompConfigDir(["omp", "--profile", "work"], ["OMP_PROFILE=personal"], home)).toBe("/home/u/.omp/profiles/work/agent");
+  expect(ompConfigDir(["omp"], ["OMP_PROFILE="], home)).toBe("/home/u/.omp/agent");
+  // a name that leaves the profiles folder is not trusted
+  expect(ompConfigDir(["omp", "--profile", ".."], null, home)).toBeNull();
+  expect(ompConfigDir(["omp", "--profile", "a/../../x"], null, home)).toBeNull();
+  expect(ompConfigDir(["omp", "--profile"], null, home)).toBeNull();
   // omp ignores a cwd option without its value, so it says nothing about the store
-  expect(ompAgentDir(["omp", "--cwd"], null, home)).toBe("/home/u/.omp/agent");
-  expect(ompAgentDir(["omp", "--cwd", "--profile", "work"], null, home)).toBe("/home/u/.omp/agent");
+  expect(ompConfigDir(["omp", "--cwd"], null, home)).toBe("/home/u/.omp/agent");
+  expect(ompConfigDir(["omp", "--cwd", "--profile", "work"], null, home)).toBe("/home/u/.omp/agent");
 });
 
 it("sees herdr's omp integration wherever omp loads extensions from, and only there", () => {
@@ -310,6 +308,10 @@ describe("an omp pane's chat", () => {
   };
   const synthetic = [{ kind: "text" as const, text: "synthetic question" }, { kind: "text" as const, text: "synthetic answer" }];
   const otherAgent = { agent: "claude", kind: "id", value: "a-claude-session" };
+  const heldTranscript = async (paneId: string, cwd: string, core = false) => {
+    const route = await ompPaneRoute(paneId);
+    return route === null || route === "unproved" ? null : ompRouteTranscript(await ompHeldOpen(route, core), cwd);
+  };
 
   it.skipIf(process.platform !== "linux")("a relative --cwd finds the session in the directory omp moved into", async () => {
     const a = join(home, "A"), rel = join(a, "rel");
@@ -375,7 +377,7 @@ describe("an omp pane's chat", () => {
     pane.foreground_cwd = pane.cwd;
     agentSession = undefined;
     expect(await chat()).toEqual(synthetic);
-    expect(await ompHeldTranscript(pane.pane_id, pane.cwd!)).toBe(path);
+    expect(await heldTranscript(pane.pane_id, pane.cwd!)).toBe(path);
   });
 
   it.skipIf(process.platform !== "linux")("an empty or trailing --cwd leaves omp where it started", async () => {
@@ -393,7 +395,7 @@ describe("an omp pane's chat", () => {
     mkdirSync(b);
     const omp = await standIn(["--cwd", "", b], [storeTranscript(b)], { cwd: pane.cwd! });
     processes = [{ pid: omp.pid, name: "omp" }];
-    expect(await ompHeldTranscript(pane.pane_id, pane.cwd!)).toBeNull();
+    expect(await heldTranscript(pane.pane_id, pane.cwd!)).toBeNull();
   });
 
   it.skipIf(process.platform !== "linux")("omp processes that started in different directories show no chat", async () => {
@@ -410,7 +412,7 @@ describe("an omp pane's chat", () => {
     const one = await standIn([], [storeTranscript(pane.cwd!)]);
     const other = await standIn([], [storeTranscript(pane.cwd!, "2026-10-02_s2.jsonl")]);
     processes = [one, other].map((omp) => ({ pid: omp.pid, name: "omp", argv: omp.argv }));
-    expect(await ompHeldTranscript(pane.pane_id, pane.cwd!)).toBeNull();
+    expect(await heldTranscript(pane.pane_id, pane.cwd!)).toBeNull();
   });
 
   it.skipIf(process.platform !== "linux")("omp's own package installs leave the chat as it was", async () => {
@@ -446,10 +448,9 @@ describe("an omp pane's chat", () => {
     mkdirSync(target);
     const launched = await standIn(["--cwd", target], [storeTranscript(target)], { moveTo: target });
     let helperArgv: string[] = [];
-    const wsl = spyOn(ompProbe, "isWsl").mockReturnValue(true);
     const probe = spyOn(ompProbe, "ompProcessMemory").mockImplementation(async (pid: number) =>
       ({ argv: pid === install.pid ? helperArgv : launched.argv, environ: [`HOME=${home}`] }));
-    restores.push(() => wsl.mockRestore(), () => probe.mockRestore());
+    restores.push(() => probe.mockRestore());
     for (const argv of [[binary, "add", "--cwd", env, "--ignore-scripts", "lodash"], [binary, "__omp_worker_tts"]]) {
       helperArgv = argv;
       // herdr leaves out the argv of a process it takes for an agent, so the helper is read back
@@ -466,7 +467,7 @@ describe("an omp pane's chat", () => {
     const held = [storeTranscript(pane.cwd!), storeTranscript(pane.cwd!, "2026-10-02_s2.jsonl"), storeTranscript(target)];
     const omp = await standIn(["--cwd", target], held, { moveTo: target });
     processes = [{ pid: omp.pid, name: "omp", argv: omp.argv }];
-    expect(await ompHeldTranscript(pane.pane_id, pane.cwd!)).toBeNull();
+    expect(await heldTranscript(pane.pane_id, pane.cwd!)).toBeNull();
     forgetTranscriptState();
     await expect(paneConversation(pane.pane_id)).rejects.toThrow("no_session_path");
   });
@@ -554,7 +555,7 @@ describe("an omp pane's chat", () => {
       writeFileSync(marker, `${pane.cwd}\n${session}\n`);
       fs.utimesSync(marker, at / 1000, at / 1000);
     };
-    const held = () => { clock += 10_000; return ompHeldTranscript(pane.pane_id, pane.cwd!, true); };
+    const held = () => { clock += 10_000; return heldTranscript(pane.pane_id, pane.cwd!, true); };
     beforeEach(() => {
       const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
       Object.defineProperty(process, "platform", { value: "darwin" });
@@ -706,10 +707,10 @@ describe("an omp pane's chat", () => {
       const replacement = `${continued}.new`;
       writeFileSync(replacement, transcript(pane.cwd!));
       fs.renameSync(replacement, continued);
-      expect(await ompHeldTranscript(pane.pane_id, pane.cwd!, true)).toBeNull();
+      expect(await heldTranscript(pane.pane_id, pane.cwd!, true)).toBeNull();
       expect(lsofCalls).toHaveLength(1);
       listing = listed([continued]);
-      expect(await ompHeldTranscript(pane.pane_id, pane.cwd!, true)).toBe(continued);
+      expect(await heldTranscript(pane.pane_id, pane.cwd!, true)).toBe(continued);
       expect(lsofCalls).toHaveLength(2);
     });
 
@@ -773,7 +774,7 @@ describe("an omp pane's chat", () => {
       const session = storeTranscript(removed);
       listing = listed([session]);
       clock += 10_000;
-      expect(await ompHeldTranscript(pane.pane_id, removed, true)).toBeNull();
+      expect(await heldTranscript(pane.pane_id, removed, true)).toBeNull();
     });
 
     it("checks a held file's inode as lsof prints it, past 2^53", async () => {
@@ -816,10 +817,10 @@ describe("an omp pane's chat", () => {
       listing = listed([continued]);
       expect(await held()).toBe(continued);
       listing = listed([]);
-      expect(await ompHeldTranscript(pane.pane_id, pane.cwd!, true)).toBe(continued);
+      expect(await heldTranscript(pane.pane_id, pane.cwd!, true)).toBe(continued);
       expect(lsofCalls).toHaveLength(1);
       startOf = (asked) => asked === pid ? 3_000_000n : null;
-      expect(await ompHeldTranscript(pane.pane_id, pane.cwd!, true)).toBeNull();
+      expect(await heldTranscript(pane.pane_id, pane.cwd!, true)).toBeNull();
       expect(lsofCalls).toHaveLength(2);
       listing = listed([continued]);
       expect(await held()).toBe(continued);
@@ -834,7 +835,7 @@ describe("an omp pane's chat", () => {
       processes = [{ pid, name: "omp", argv: ["omp", "-c"] }, { pid: added, name: "omp", argv: ["omp"] }];
       startOf = (asked, read) => asked === added ? 7_000_000n : asked === pid ? (read <= 5 ? 1_000_000n : 2_000_000n) : null;
       listing = `p${added}\nfcwd\nn${pane.cwd}\n`;
-      expect(await ompHeldTranscript(pane.pane_id, pane.cwd!, true)).toBeNull();
+      expect(await heldTranscript(pane.pane_id, pane.cwd!, true)).toBeNull();
       expect(lsofCalls.at(-1)).toEqual(["/usr/sbin/lsof", "-nPbw", "-a", "-p", String(added), "-FpDin"]);
     });
 
@@ -857,7 +858,7 @@ describe("an omp pane's chat", () => {
       processes = [{ pid, name: "omp", argv: ["omp", "-c"] }, { pid: added, name: "omp", argv: ["omp"] }];
       startOf = (asked, read) => asked === added ? 7_000_000n : asked === pid ? (read <= 5 ? 1_000_000n : 2_000_000n) : null;
       lsof = () => { throw new Error("spawn failed"); };
-      expect(await ompHeldTranscript(pane.pane_id, pane.cwd!, true)).toBeNull();
+      expect(await heldTranscript(pane.pane_id, pane.cwd!, true)).toBeNull();
       expect(lsofCalls).toHaveLength(2);
     });
 
@@ -971,7 +972,7 @@ describe("an omp pane's chat", () => {
     const environ = spyOn(omo, "processEnviron").mockImplementation(() => { throw new Error("unsafe synchronous read"); });
     restores.push(() => environ.mockRestore());
     probe.mockClear();
-    expect(await ompHeldTranscript(pane.pane_id, pane.cwd!)).toBeNull();
+    expect(await heldTranscript(pane.pane_id, pane.cwd!)).toBeNull();
     expect(probe).toHaveBeenCalledWith(process.pid, false);
     expect(environ).not.toHaveBeenCalled();
   });
@@ -979,7 +980,6 @@ describe("an omp pane's chat", () => {
   it.skipIf(process.platform !== "linux")("a native Linux pane whose argv herdr supplies reads its environment through the bounded helper", async () => {
     const path = storeTranscript(pane.cwd!);
     const omp = await standIn([], [path]);
-    const wsl = spyOn(ompProbe, "isWsl").mockReturnValue(false);
     const probe = spyOn(ompProbe, "ompProcessMemory");
     const environ = spyOn(omo, "processEnviron").mockImplementation(() => { throw new Error("unsafe synchronous read"); });
     const read = fs.readFileSync;
@@ -987,9 +987,9 @@ describe("an omp pane's chat", () => {
       if (String(file).endsWith("/environ")) throw new Error(`unsafe synchronous read of ${String(file)}`);
       return read(file, options as never);
     }) as typeof fs.readFileSync);
-    restores.push(() => wsl.mockRestore(), () => probe.mockRestore(), () => environ.mockRestore(), () => files.mockRestore());
+    restores.push(() => probe.mockRestore(), () => environ.mockRestore(), () => files.mockRestore());
     processes = [{ pid: omp.pid, name: "omp", argv: omp.argv }];
-    expect(await ompHeldTranscript(pane.pane_id, pane.cwd!)).toBe(path);
+    expect(await heldTranscript(pane.pane_id, pane.cwd!)).toBe(path);
     expect(probe).toHaveBeenCalledWith(omp.pid, false);
     expect(environ).not.toHaveBeenCalled();
     expect(files.mock.calls.some(([file]) => String(file).endsWith("/environ"))).toBe(false);
@@ -1012,7 +1012,7 @@ describe("an omp pane's chat", () => {
     }) as typeof fs.readFileSync);
     restores.push(() => probe.mockRestore(), () => environ.mockRestore(), () => files.mockRestore());
     processes = [{ pid: process.pid, name: "omp" }];
-    expect(await ompHeldTranscript(pane.pane_id, pane.cwd!)).toBe(path);
+    expect(await heldTranscript(pane.pane_id, pane.cwd!)).toBe(path);
     expect(probe).toHaveBeenCalledWith(process.pid, true);
     expect(environ).not.toHaveBeenCalled();
     expect(files.mock.calls.some(([file]) => String(file).endsWith("/environ"))).toBe(false);
@@ -1052,7 +1052,7 @@ describe("an omp pane's chat", () => {
     agentSession = undefined;
     mkdirSync(join(home, ".omp/agent/terminal-sessions"), { recursive: true });
     writeFileSync(join(home, ".omp/agent/terminal-sessions/tmux-%4260"), `${pane.cwd}\n${path}\n`);
-    expect(await ompHeldTranscript(pane.pane_id, pane.cwd!)).toBeNull();
+    expect(await heldTranscript(pane.pane_id, pane.cwd!)).toBeNull();
     writeFileSync(join(state, "omp/terminal-sessions/tmux-%4260"), `${pane.cwd}\n${path}\n`);
     expect(await chat()).toEqual(synthetic);
     await reapAll();
@@ -1111,7 +1111,7 @@ describe("an omp pane's chat", () => {
     symlinkSync(outside, linked);
     await only(await standIn(["--session-dir", nested], [linked], { env }));
     breadcrumb(linked);
-    expect(await ompHeldTranscript(pane.pane_id, pane.cwd!)).toBeNull();
+    expect(await heldTranscript(pane.pane_id, pane.cwd!)).toBeNull();
     for (const value of [linked, outside]) {
       agentSession = { agent: "omp", kind: "path", value };
       await unavailable();
@@ -1123,12 +1123,12 @@ describe("an omp pane's chat", () => {
     await only(await standIn(["--session-dir", own], [subagent], { env }));
     breadcrumb(subagent);
     agentSession = undefined;
-    expect(await ompHeldTranscript(pane.pane_id, pane.cwd!)).toBeNull();
+    expect(await heldTranscript(pane.pane_id, pane.cwd!)).toBeNull();
     await reapAll();
     const future = writeTranscript(join(own, "2026-10-03_s3.jsonl"), pane.cwd!, { version: 4 });
     await only(await standIn(["--session-dir", own], [future], { env }));
     breadcrumb(future);
-    expect(await ompHeldTranscript(pane.pane_id, pane.cwd!)).toBeNull();
+    expect(await heldTranscript(pane.pane_id, pane.cwd!)).toBeNull();
     agentSession = { agent: "omp", kind: "path", value: future };
     await unavailable();
     writeTranscript(future, pane.cwd!);
@@ -1139,7 +1139,7 @@ describe("an omp pane's chat", () => {
     const own = join(home, "own-sessions");
     const path = writeTranscript(join(own, "2026-10-01_s1.jsonl"), pane.cwd!);
     await only(await standIn([], [], { env: { PI_CODING_AGENT_SESSION_DIR: own } }));
-    expect(await ompHeldTranscript(pane.pane_id, pane.cwd!)).toBeNull();
+    expect(await heldTranscript(pane.pane_id, pane.cwd!)).toBeNull();
     agentSession = { agent: "omp", kind: "path", value: path };
     expect(await chat()).toEqual(synthetic);
     // omp names its session file at start and writes it with the first answer
@@ -1182,7 +1182,7 @@ describe("an omp pane's chat", () => {
     processes = [{ pid: plain.pid, name: "omp", argv: plain.argv }, { pid: unread.pid, name: "omp" }];
     agentSession = { agent: "omp", kind: "path", value: storeTranscript(pane.cwd!) };
     await unavailable();
-    expect(await ompHeldTranscript(pane.pane_id, pane.cwd!)).toBeNull();
+    expect(await heldTranscript(pane.pane_id, pane.cwd!)).toBeNull();
     processes = [{ pid: unread.pid, name: "omp" }];
     await unavailable();
     await reapAll();
@@ -1198,7 +1198,7 @@ describe("an omp pane's chat", () => {
     const first = await standIn([], [mine], { env: { PI_CODING_AGENT_SESSION_DIR: a } });
     const second = await standIn([], [theirs], { env: { PI_CODING_AGENT_SESSION_DIR: b } });
     processes = [first, second].map((omp) => ({ pid: omp.pid, name: "omp", argv: omp.argv }));
-    expect(await ompHeldTranscript(pane.pane_id, pane.cwd!)).toBeNull();
+    expect(await heldTranscript(pane.pane_id, pane.cwd!)).toBeNull();
     for (const value of [mine, theirs]) {
       agentSession = { agent: "omp", kind: "path", value };
       await unavailable();
