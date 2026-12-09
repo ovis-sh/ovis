@@ -28,6 +28,7 @@ export const RelayOrbitStage = lazyComponent(() => import("./RelayOrbitDialog.ts
 export const RelayOrbitDialog = lazyComponent(() => import("./RelayOrbitDialog.tsx").then((m) => m.RelayOrbitDialog));
 
 export interface OrbitTarget {
+  /** `link`: a PC listed by server ID in Settings and the sidebar, without a roster tree */
   readonly kind: "machine" | "device" | "link" | "account";
   readonly id: string;
 }
@@ -40,8 +41,10 @@ export interface OrbitTarget {
 export function useOrbitSelection(): readonly [OrbitTarget | null, (target: OrbitTarget | null) => void] {
   const [selected, select] = useState<OrbitTarget | null>(null);
   useLayoutEffect(() => {
-    if (selected === null || selected.kind === "link") return;
+    if (selected === null) return;
+    // an account PC's row is its account row or, when this page opens it itself, its link row; an Off link PC has one too
     const attrs = selected.kind === "account" ? ["data-account-pc", "data-pc-link"]
+      : selected.kind === "link" ? ["data-pc-link"]
       : [selected.kind === "machine" ? "data-machine" : "data-device"];
     for (const row of document.querySelectorAll<HTMLElement>(attrs.map(attr => `.settings-dialog [${attr}]`).join(","))) {
       if (!attrs.some(attr => row.getAttribute(attr) === selected.id)) continue;
