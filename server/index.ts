@@ -28,6 +28,7 @@ import { readOmpHeldFilesSetting } from "./omp.ts";
 import { readAgentAliases, useApprovalHub } from "./agent-launch.ts";
 import { ApprovalHub } from "./approvals/hub.ts";
 import { useTerminalCommandDeps } from "./pane-models/type-command.ts";
+import { endLeftoverAcpKeepers } from "./acp-leftovers.ts";
 
 import { APPROVAL_ADAPTERS } from "./approvals/adapters.ts";
 import { CodexServers } from "./approvals/codex.ts";
@@ -819,6 +820,8 @@ export function createServer(
       freeInput: (pane, kind, sent, deadline, mayType) => core.freeAgentInput(pane, kind, sent, deadline, mayType),
       inputEmpty: (pane, kind) => core.inputEmpty(pane, kind),
     });
+    // keepers an older Ovis started for agent-called agents outlive it in their terminals: end them once
+    void endLeftoverAcpKeepers(stateDir).catch((error: unknown) => console.warn(`acp: an older Ovis's keepers were not ended: ${error instanceof Error ? error.message : String(error)}`));
   }
   // an agent an earlier run started keeps its hook for its whole life: once the core is here to
   // take what it tells, its launch is taken up again, so its turns still end and its cards still show (resume)
