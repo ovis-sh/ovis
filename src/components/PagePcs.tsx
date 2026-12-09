@@ -4,7 +4,7 @@ import { usePageAccountCheck, type ListedAccountPc, type AccountPcsSource } from
 import { useDesktopKeyPcs, type DesktopKeyPcs } from "../lib/account/desktopPcs.ts";
 import { currentOtherPcs, otherPcServer, useAccountOtherPcs, useAccountPcsSettled, useOtherPcFailures, type AccountOtherPc, type OtherPcs } from "../lib/relay/otherPcs.ts";
 import { pcRow, type PcRow, type PcRowFacts } from "../lib/relay/pcRow.ts";
-import { pcSession } from "../lib/relay/pcSession.ts";
+import { connectedPcSessions, pcSession } from "../lib/relay/pcSession.ts";
 import { forgetAnswer, forgetOpenFailure, keepOpenFailure, keptOpenFailure, onKeptPcFacts } from "../lib/relay/keptPcFacts.ts";
 import { NO_ROSTER_MS } from "../lib/relay/pcHub.ts";
 import type { PcOpenReason } from "../lib/relay/pcOpenability.ts";
@@ -133,13 +133,7 @@ export function PagePcs({ machines = NO_ROWS, onAdded = () => {}, desktop: suppl
   const self = new Set([ownId, rosterId, relayPage ? serverIdOfPath(window.location.pathname) : null]);
   const listed = new Set([...machines.flatMap(machine => [machine.server_id, machine.relay?.server_id]),
     ...pageLinks(facts, machines).map(pc => pc.server_id)]);
-  // An open session proves presence, not the host's retry/failure word. A roster kept after carrier loss
-  // is not live evidence, but a tree the viewer opened itself has its own connection.
-  const live = new Map<string, ReturnType<typeof pcSession>>();
-  for (const { id, state, relay, server_id } of machines) {
-    const serverId = relay?.server_id ?? server_id;
-    if (serverId && state === "connected" && (!carrierLost || otherPcServer(id) !== null)) live.set(serverId, pcSession({ id, state }));
-  }
+  const live = connectedPcSessions(machines, carrierLost);
   const checking = new Map(accountCheck?.pcs.pcs?.map(pc => [pc.server_id, pc]));
   const directory = accountCheck?.pcs.directory.filter(pc => ownId !== null && !self.has(pc.server_id)).map(pc => {
     const target = checking.get(pc.server_id);

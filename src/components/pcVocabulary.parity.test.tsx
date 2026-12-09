@@ -316,15 +316,16 @@ it.each(mapCases)("the map words and dots a PC as its row in the list and its tr
   if (patch.snapshot) expect(drawn.agentTip).toBe(word);
 });
 
-async function matchedRoster(pc: Machine, directory: MyPc) {
+async function matchedRoster(pc: Machine, directory: MyPc, otherRegistrations: readonly Machine[] = []) {
   const local: Machine = { ...machine, id: "local", kind: "local", name: "Center", server_id: "c".repeat(32) };
   const source = { account: async () => "acct", list: async () => ({ account: "acct", pcs: [directory] }), admit: async () => {} };
   const list = createDeviceListStore();
   list.set([]);
   await RelayOrbitStage.preload();
-  await view(<PagePcs shown machines={[local, pc]} accountSource={source}>
+  const roster = [local, pc, ...otherRegistrations];
+  await view(<PagePcs shown machines={roster} accountSource={source}>
     {tree([pc])}<MyPcRow machine={pc} outside={false} items={[]} />
-    <RelayOrbitMap machines={[local, pc]} devices={list} relayStatus={null} watching={false} guest={false} selectedTarget={null} onSelectTarget={noop} />
+    <RelayOrbitMap machines={roster} devices={list} relayStatus={null} watching={false} guest={false} selectedTarget={null} onSelectTarget={noop} />
   </PagePcs>);
 }
 
@@ -338,6 +339,20 @@ it.each(["ssh", "phone tree"])("keeps the live matched roster session out of the
   expect(page.one(".relay-orbit-summary").textContent).toBe("1 of 1 PC on · 0 devices");
   expect(page.one(".machine-group").hidden).toBe(false);
   expect([...page.container.querySelectorAll("[data-machine] .settings-description")].map(el => el.textContent)).toEqual(["On", "herdr-core"]);
+});
+
+it("keeps a connected bridge update visible in the account map and the roster row", async () => {
+  const ssh: Machine = { ...machine, kind: "ssh", id: "ssh-desk", action_required: "update_bridge" };
+  for (const other of [[], [machine]]) {
+    await matchedRoster(ssh, desk, other);
+    const word = page.one("[data-machine] .settings-description").textContent;
+    expect(word).toBe("Update needed");
+    const node = page.one(`[data-orbit-node="account:${id}"]`);
+    expect(node.getAttribute("aria-label")).toBe(`Desk, ${word}`);
+    expect(node.querySelector(".relay-orbit-status")?.getAttribute("data-state")).toBe("needs-you");
+    expect(page.one(".relay-orbit-summary").textContent).toBe("0 of 1 PC on · 0 devices");
+    expect(page.container.querySelectorAll(".relay-orbit-edge.is-ssh")).toHaveLength(1);
+  }
 });
 
 it("keeps the matched roster retry and does not apply a viewer removal to the host's SSH registration", async () => {
