@@ -836,7 +836,7 @@ function claudeInputBoxEndsScreen(screen: string): boolean {
   return /^[❯!]/.test(content) && !/^❯\s*\d+\./.test(content);
 }
 
-export async function readPrompt(paneId: string, codexHome?: string, openCodeStateDir?: string, openCodeState = defaultOpenCodeState, signal?: AbortSignal, settling?: (prompt: InteractivePrompt | null) => boolean): Promise<{ agent: string; status: string; prompt: InteractivePrompt | null; pane: HerdrPane; panes: HerdrPane[]; snapshot: SessionSnapshot; screen?: string; stale?: boolean; inputUnverified?: true }> {
+async function readPrompt(paneId: string, codexHome?: string, openCodeStateDir?: string, openCodeState = defaultOpenCodeState, signal?: AbortSignal, settling?: (prompt: InteractivePrompt | null) => boolean): Promise<{ agent: string; status: string; prompt: InteractivePrompt | null; pane: HerdrPane; panes: HerdrPane[]; snapshot: SessionSnapshot; screen?: string; stale?: boolean; inputUnverified?: true }> {
   const before = openCodeState.checkpoint();
   const snapshot = await openCodeState.snapshot();
   const { panes } = snapshot;
@@ -1706,16 +1706,9 @@ export interface PromptRequestOptions {
   readOnly?: boolean;
   openCodeStateDir?: string;
   openCodeState?: OpenCodePromptState;
-  /**
-   * told as an answer begins on a pane; what it gives back is told once the answer ended: the way it went when it was
-   * delivered (`native`: through the agent's service, hook, extension or ACP keeper; `record` or `screen`: as keys for a
-   * card read from the agent's session record or off the screen), else null
-   */
   onAnswering?: (paneId: string) => (way: AnswerWay | null) => void;
   /** the approvals an agent this server started holds through its hook */
   approvals?: ApprovalHub;
-  /** the owner who answers (the paired device, else how he got in) */
-  answeredBy?: string;
   answerDeadlineMs?: number;
   beforeKey?: (paneId: string, agent: string, deadline: AbortSignal) => Promise<void>;
 }
@@ -1755,15 +1748,6 @@ const heldOnly = (prompt: InteractivePrompt | null): boolean =>
 function heldRequestOf(prompt: InteractivePrompt, promptId: string, approvals: ApprovalHub | undefined): string | null {
   return approvals !== undefined && approvalDialog(prompt) !== null && promptId.startsWith(`${prompt.id}.`)
     ? promptId.slice(prompt.id.length + 1) : null;
-}
-
-/** The terminal card a device can see through FAP, without its answer controls. */
-export async function readRequestCard(paneId: string, signal: AbortSignal): Promise<InteractivePrompt | null> {
-  const cmd = cmdPending(approvalHub, paneId);
-  if (cmd) return cmdCard(cmd);
-  const read = await readPrompt(paneId, undefined, undefined, defaultOpenCodeState, signal);
-  if (read.stale || read.inputUnverified || !read.pane.agent || !read.prompt || read.prompt.fallback) return null;
-  return withHeldPermission(paneId, read.prompt, approvalHub ?? undefined);
 }
 
 /**
@@ -2617,6 +2601,19 @@ async function answerPrompt(request: Pick<Request, "signal">, body: PromptAnswer
               return agyCustomEditorMatches(screen, parsed, ticks, draft);
             case "fallback-gjc-menu":
               return gjcCustomEditorMatches(screen, parsed, draft);
+            case "agy-approval": case "agy-trust": case "claude-approval": case "claude-confirm":
+            case "claude-effort": case "claude-goal": case "claude-held": case "claude-model": case "claude-plan":
+            case "claude-question": case "claude-submit": case "cmd-question": case "codex-approval":
+            case "codex-async-question": case "codex-menu": case "codex-model": case "codex-question":
+            case "codex-queued-question": case "copilot-question": case "devin-trust": case "dsh-question":
+            case "fallback-keys": case "fallback-menu": case "hermes-approval": case "hermes-help":
+            case "hermes-input": case "hermes-profile": case "hermes-question": case "hermes-reload-skills":
+            case "hermes-status": case "hermes-version": case "kiro-approval": case "letta-effort":
+            case "letta-model": case "omo-model": case "omo-pending": case "omo-question": case "omo-review":
+            case "omo-typing": case "omp-approval": case "omp-form": case "omp-handoff": case "omp-model":
+            case "omp-question": case "omp-submit": case "opencode-permission": case "opencode-question":
+            case "opencode-v1-question": case "pi-ask-submit": case "pi-ask-user": case "pi-confirm": case "pi-input":
+            case "pi-model": case "pi-question": case "pi-questionnaire-submit": case "pi-thinking":
             default:
               return false;
           }

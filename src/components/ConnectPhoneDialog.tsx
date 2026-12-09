@@ -478,6 +478,7 @@ function addressFailureText(t: ReturnType<typeof useT>, error: unknown): string 
     case "not_ovis": return t("No Ovis that pairs devices answered at that address. Update Ovis there, or check the address.");
     case "added": return t("That PC is already added.");
     case "self": return t("That address is this PC's own Ovis.");
+    case undefined:
     default: return t("That PC could not be added. Try again.");
   }
 }
@@ -1643,7 +1644,7 @@ export function RelayRoute({ relay, readOnly, phone = false, pairHere = false, s
         <div className="connect-phone-self">
           <p className="settings-description">{t("Pairs this phone through the relay, so Ovis keeps working away from home.")}</p>
           {sameName !== null && <p className="settings-hint">{t("A device with this phone's name ({name}) is already paired through the relay.", { name: sameName })}</p>}
-          <div className="phone-actions"><button type="button" className="btn btn-primary" disabled={opening} onClick={pairThisPhone}>{t("Use the relay on this phone")}</button></div>
+          <div className="phone-actions"><button type="button" className="btn btn-primary" disabled={opening} onClick={() => void pairThisPhone()}>{t("Use the relay on this phone")}</button></div>
         </div>
       )}
       {error !== null && <p className="settings-hint relay-error" role="alert">{error}</p>}

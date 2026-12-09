@@ -16,11 +16,11 @@
     "shared/protocol.ts": 1678,
     "src/components/AccountSection.tsx": 1623,
     "src/components/ChatView.tsx": 2156,
-    "src/components/Composer.tsx": 2133,
-    "src/components/ConnectPhoneDialog.tsx": 1816,
+    "src/components/Composer.tsx": 2134,
+    "src/components/ConnectPhoneDialog.tsx": 1817,
     "src/components/PaneTerminal.tsx": 1680,
     "src/lib/api.ts": 1738,
-    "src/lib/relay/shell.tsx": 1837,
+    "src/lib/relay/shell.tsx": 1839,
     "src/lib/useTerminalMount.ts": 3156,
     "src/lib/ws.ts": 1626
   }

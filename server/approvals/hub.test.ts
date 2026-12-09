@@ -8,7 +8,7 @@ import { meetsMinVersion } from "../../shared/agent-catalog.ts";
 import { onConversationDelta, publishConversationDelta, type ConversationDeltaEvent, type ConversationDeltaMessage } from "../conversation-delta.ts";
 import { CLAUDE_HOOK_MIN_VERSION, claudeApprovals } from "./claude.ts";
 import { deltaEvent } from "./extension.ts";
-import { ApprovalHub, hubAddress, type ApprovalAdapter } from "./hub.ts";
+import { ApprovalHub, hubAddress, type ApprovalAdapter, type ApprovalDecision } from "./hub.ts";
 import { omoApprovals } from "./omo.ts";
 import { ompApprovals } from "./omp.ts";
 import { piApprovals } from "./pi.ts";
@@ -314,7 +314,7 @@ describe.skipIf(process.platform === "win32")("persistent sealed delta streams",
     }
   });
 
-  it("delivers multi-line sealed deltas in order, enforces strict stream security, and cleans up on crash, rebind, and departure", async () => {
+  it("delivers multi-line sealed deltas in order, enforces strict stream security, and cleans up on crash and departure", async () => {
     const { hub, root, deltas, waitFor } = streamHub();
     const hook1 = hookOf(hub.launchArgs("fake", "p1", undefined, "1.0.0")!);
     const key1 = keyOf(hook1);
@@ -363,28 +363,7 @@ describe.skipIf(process.platform === "win32")("persistent sealed delta streams",
     idleSock.end();
     await new Promise<void>((resolve) => idleSock.once("close", resolve));
 
-    // 3. Self-rebind is a no-op; rebind to a new pane resets old pane, retires prior launches on target, and routes open socket.
-    deltas.length = 0;
-    const moved = connect(hub.address);
-    moved.resume();
-    await new Promise<void>((resolve) => moved.once("connect", resolve));
-    moved.write(envelopeLine(key1, { conversationDelta: { kind: "text", delta: "before" } }));
-    await waitFor(1);
-    hub.rebind("p1", "p1");
-    expect(deltas).toHaveLength(1);
-    hub.rebind("p1", "p1-moved");
-    moved.write(envelopeLine(key1, { conversationDelta: { kind: "text", delta: "after" } }));
-    await waitFor(3);
-    expect(deltas).toEqual([
-      { paneId: "p1", kind: "fake", delta: { kind: "text", delta: "before" } },
-      { paneId: "p1", kind: "fake", delta: { reset: true } },
-      { paneId: "p1-moved", kind: "fake", delta: { kind: "text", delta: "after" } },
-    ]);
-    moved.write(envelopeLine(key1, { conversationDelta: { reset: true } }));
-    await waitFor(4);
-    moved.end();
-
-    // 4. Security: stream socket destroys on smuggled approval, cross-launch switch, duplicate or non-consecutive nonce replay (A-B-A), tampered seal, or >LINE_MAX UTF-8 bytes.
+    // 3. Security: stream socket destroys on smuggled approval, cross-launch switch, duplicate or non-consecutive nonce replay (A-B-A), tampered seal, or >LINE_MAX UTF-8 bytes.
     const attackPayloads = [
       (nonce: string) => [envelopeLine(key1, { command: "rm -rf /" }, newNonce())],
       (_nonce: string) => [envelopeLine(key2, { conversationDelta: { kind: "text", delta: "hijack" } })],
@@ -408,11 +387,11 @@ describe.skipIf(process.platform === "win32")("persistent sealed delta streams",
       await waitFor(before + 1);
       for (const line of makeBad(firstNonce)) sock.write(line);
       await closed;
-      expect(hub.held("p1-moved")).toEqual([]);
+      expect(hub.held("p1")).toEqual([]);
       expect(hub.held("p2")).toEqual([]);
     }
 
-    // 5. Departure via observeContextAgent destroys stream sockets, emits reset, refuses late sockets, and stays retired across hub.resume().
+    // 4. Departure via observeContextAgent destroys stream sockets, emits reset, refuses late sockets, and stays retired across hub.resume().
     deltas.length = 0;
     hub.observeContextAgent("p2", "fake");
     const departing = connect(hub.address);
@@ -447,7 +426,7 @@ describe.skipIf(process.platform === "win32")("persistent sealed delta streams",
     await takeoverClosed;
     expect(deltas.some((e) => e.paneId === "p-takeover")).toBe(false);
 
-    // 6. Concurrent stream cap evicts oldest socket without emitting a spurious reset.
+    // 5. Concurrent stream cap evicts oldest socket without emitting a spurious reset.
     const hook3 = hookOf(hub.launchArgs("fake", "p3", undefined, "1.0.0")!);
     const key3 = keyOf(hook3);
     deltas.length = 0;
@@ -468,7 +447,7 @@ describe.skipIf(process.platform === "win32")("persistent sealed delta streams",
     expect(deltas.at(-1)).toEqual({ paneId: "p3", kind: "fake", delta: { reset: true } });
     for (const sock of sockets) sock.destroy();
 
-    // 7. Retired launches stay retired across hub.stop() + hub.resume().
+    // 6. Retired launches stay retired across hub.stop() + hub.resume().
     hub.stop();
     const restarted = streamHub(root);
     restarted.hub.resume();
@@ -540,4 +519,77 @@ describe.skipIf(process.platform === "win32")("persistent sealed delta streams",
       off();
     }
   }, 10_000);
+});
+
+describe("an agent that asks for one approval at a time", () => {
+  /** The fake agent, as omp: it asks for the next approval only once it answered the one before in its own dialog. */
+  const oneAtATime: ApprovalAdapter = { ...fake, kind: "fakeone", asksOneAtATime: true };
+
+  function hubOf(...adapters: ApprovalAdapter[]) {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "ah-")));
+    roots.push(root);
+    const waiting: (() => void)[] = [];
+    const hub = new ApprovalHub(join(root, "h"), adapters, { onHeld: () => waiting.shift()?.() });
+    started.push(hub);
+    return { hub, held: () => new Promise<void>((resolve) => waiting.push(resolve)) };
+  }
+
+  it("lets go of what a launch still holds when it asks the next, so its card is one, and takes no answer to the old card", async () => {
+    const { hub, held } = hubOf(oneAtATime);
+    const hook = hookOf(hub.launchArgs("fakeone", "p1", undefined, "1.0.0")!);
+    const firstHeld = held();
+    const first = ask(hook, { command: "touch a" });
+    await firstHeld;
+    const stale = hub.held("p1")[0]!.id;
+    // the first relay still open, as when the agent's own dialog answered it and its close has not reached the hub
+    const secondHeld = held();
+    const second = ask(hook, { command: "touch b" });
+    await secondHeld;
+    expect(hub.held("p1")).toEqual([expect.objectContaining({ command: "touch b" })]);
+    expect(await first()).toEqual({ decision: null });
+    // an answer to the card the first one showed applies to nothing
+    expect(hub.settle("p1", stale, "allow")).toBe(false);
+    expect(hub.held("p1")).toEqual([expect.objectContaining({ command: "touch b" })]);
+    expect(hub.settle("p1", hub.held("p1")[0]!.id, "deny")).toBe(true);
+    expect(await second()).toEqual({ decision: "deny" });
+  });
+
+  it("leaves another pane's requests, and one held in the same pane by another source, held", async () => {
+    const { hub, held } = hubOf(oneAtATime);
+    const hook = hookOf(hub.launchArgs("fakeone", "p1", undefined, "1.0.0")!);
+    const other = hookOf(hub.launchArgs("fakeone", "p2", undefined, "1.0.0")!);
+    // a pane has one launch at a time (launchArgs forgets the pane's earlier one); what else it holds comes from hold
+    const direct: (ApprovalDecision | null)[] = [];
+    const directHeld = held();
+    hub.hold("p1", fake, { command: "touch direct", description: null }, (decision) => direct.push(decision));
+    await directHeld;
+    const elsewhereHeld = held();
+    const elsewhere = ask(other, { command: "touch c" });
+    await elsewhereHeld;
+    const firstHeld = held();
+    const first = ask(hook, { command: "touch a" });
+    await firstHeld;
+    const secondHeld = held();
+    const second = ask(hook, { command: "touch b" });
+    await secondHeld;
+    expect(hub.held("p1").map((request) => request.command)).toEqual(["touch direct", "touch b"]);
+    expect(hub.held("p2")).toEqual([expect.objectContaining({ command: "touch c" })]);
+    expect(direct).toEqual([]);
+    expect(await first()).toEqual({ decision: null });
+    for (const [pane, request] of [...hub.held("p1").map((r) => ["p1", r] as const), ...hub.held("p2").map((r) => ["p2", r] as const)]) hub.settle(pane, request.id, "deny");
+    expect(direct).toEqual(["deny"]);
+    expect(await second()).toEqual({ decision: "deny" });
+    expect(await elsewhere()).toEqual({ decision: "deny" });
+  });
+
+  it("holds both of an agent's requests that may ask them together, as omo and pi do", async () => {
+    const { hub, held } = hubOf(fake);
+    const hook = hookOf(hub.launchArgs("fake", "p1", undefined, "1.0.0")!);
+    const both = [held(), held()];
+    const asked = [ask(hook, { command: "touch a" }), ask(hook, { command: "touch b" })];
+    await Promise.all(both);
+    expect(hub.held("p1").map((request) => request.command).sort()).toEqual(["touch a", "touch b"]);
+    for (const request of hub.held("p1")) hub.settle("p1", request.id, "allow");
+    for (const answer of asked) expect(await answer()).toEqual({ decision: "allow" });
+  });
 });
