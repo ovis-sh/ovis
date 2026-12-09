@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { existsSync } from "node:fs";
 import { join, posix } from "node:path";
 import ts from "typescript-api";
-import { fail, files, importClosure, isTestCode, lineOf, read, relativeImports, repo, stripComments } from "../../scripts/source-scan.ts";
+import { HOME, fail, files, folders, importClosure, isTestCode, lineOf, read, relativeImports, repo, stripComments } from "../../scripts/source-scan.ts";
 
 const serverCode = (): string[] => [...new Set(["apps/host/agents/**/*.{ts,mjs,js}", "apps/host/services/**/*.{ts,mjs,js}", "apps/host/account/**/*.{ts,mjs,js}", "apps/host/panes/**/*.{ts,mjs,js}", "apps/host/platform/**/*.{ts,mjs,js}", "apps/host/dialogs/**/*.{ts,mjs,js}", "apps/host/core/**/*.{ts,mjs,js}", "apps/host/*.{ts,mjs,js}", "apps/host/routes/**/*.{ts,mjs,js}", "apps/host/relay/**/*.{ts,mjs,js}", "apps/host/herdr-core/**/*.{ts,mjs,js}", "apps/host/skills/**/*.{ts,mjs,js}", "server/**/*.{ts,mjs,js}", "apps/host/approvals/**/*.{ts,mjs,js}", "apps/host/terminal/**/*.{ts,mjs,js}", "apps/host/herdr-host/**/*.{ts,mjs,js}", "apps/host/pane-models/**/*.{ts,mjs,js}", "apps/host/herdr/**/*.{ts,mjs,js}", "apps/host/pty/**/*.{ts,mjs,js}", "apps/host/skill-invocations/**/*.{ts,mjs,js}", "apps/host/fixtures/**/*.{ts,mjs,js}", "apps/host/runtime/**/*.{ts,mjs,js}", "apps/cli/main.ts"].flatMap((pattern) => files(pattern)))].sort().filter((file) => !/\.test\.ts$|\.fake\.ts$/.test(file));
 
@@ -267,7 +267,9 @@ describe("runtime gates", () => {
   };
 
   it("asks the runtime for an ability, never for its name", () => {
-    const named = matches([...serverCode(), ...files("shared/**/*.ts")].filter((file) => !file.startsWith("server/herdr-core/") && file !== "apps/host/runtime/capabilities.ts"), NAMED);
+    // herdr-core is the runtime itself, wherever its files sit while they move: the host's folder or the hc package's
+    const herdrCore = [...folders(HOME.host), ...folders(HOME.hc)].map((folder) => `${folder}/herdr-core/`);
+    const named = matches([...serverCode(), ...files("shared/**/*.ts")].filter((file) => !herdrCore.some((folder) => file.startsWith(folder)) && file !== "apps/host/runtime/capabilities.ts"), NAMED);
     fail(named.filter((use) => !(use.file in RUNTIME_NAMED)).map((use) => use.at),
       "Do not branch on the runtime's name: read the ability the code needs from capabilities() (apps/host/runtime/capabilities.ts), adding a field to RuntimeCapabilities and to each runtime's record when none fits.");
     const users = new Set(named.map((use) => use.file));
@@ -307,7 +309,11 @@ describe("remote PC bundle boundary", () => {
   // scripts/build-remote-bundle.ts ships server/, shared/ and apps/host/integrations/ but not src/ or relay/: code
   // there that imports either loads from a checkout, where every check runs, and not on a remote PC (#2220)
   const SRC_IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*)["']((?:\.\.\/)+(?:src|relay)\/[^"']*)["']/;
-  const leavesBundle = (file: string, spec: string) => /^(?:src|relay)\//.test(posix.normalize(posix.join(posix.dirname(file), spec)));
+  const outsideBundle = [...folders(HOME.web), ...folders(HOME.relay)];
+  const leavesBundle = (file: string, spec: string) => {
+    const path = posix.normalize(posix.join(posix.dirname(file), spec));
+    return outsideBundle.some((folder) => path === folder || path.startsWith(`${folder}/`));
+  };
 
   it("never imports src/ or relay/ from code the remote bundle carries", () => {
     const shipped = [...serverCode(), ...files("{shared,integrations}/**/*.{ts,mjs,js}").filter((file) => !file.endsWith(".test.ts"))];
@@ -318,8 +324,9 @@ describe("remote PC bundle boundary", () => {
   it("knows an import of src/ from a mention", () => {
     expect(SRC_IMPORT.test("import { parseInline } from \"../src/lib/markdown.ts\";")).toBe(true);
     expect(SRC_IMPORT.test("import { a } from \"../shared/markdown.ts\";")).toBe(false);
-    expect(leavesBundle("apps/host/relay/pair-code.ts", "../../relay/pair-room.ts")).toBe(true);
-    expect(leavesBundle("apps/host/account/mailbox.ts", "../relay/identity.ts")).toBe(false);
+    // the specifier from the host's relay/ folder to the top-level relay/, however deep the host sits
+    expect(leavesBundle(`${HOME.host}/relay/pair-code.ts`, posix.relative(`${HOME.host}/relay`, `${HOME.relay}/pair-room.ts`))).toBe(true);
+    expect(leavesBundle(`${HOME.host}/account/mailbox.ts`, "../relay/identity.ts")).toBe(false);
   });
 });
 
