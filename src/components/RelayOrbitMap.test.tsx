@@ -398,9 +398,8 @@ it("does not draw direct edges or ready dots for unverified devices and reconnec
   );
 
   expect(summary()).toBe("0 of 3 connected");
-  expect(document.querySelectorAll(".relay-orbit-edge.is-direct")).toHaveLength(0);
-  expect(document.querySelectorAll(".relay-orbit-edge.is-unknown")).toHaveLength(2);
-  expect(document.querySelectorAll(".relay-orbit-edge.is-checking")).toHaveLength(1);
+  // a line is how this PC reaches a node now: none to a device not seen connected or a PC still reconnecting
+  expect(document.querySelectorAll(".relay-orbit-edge")).toHaveLength(0);
   expect(document.querySelectorAll('.relay-orbit-status[data-state="ready"]')).toHaveLength(0);
   const inspector = document.querySelector('[data-testid="orbit-inspector"]')!;
   expect(inspector.textContent).toContain("Last seen");

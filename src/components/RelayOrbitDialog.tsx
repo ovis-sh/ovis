@@ -411,8 +411,9 @@ const OrbitCanvas = memo(function OrbitCanvas({ model, pending, nothing, showAge
             const selected = selectedId === node.id;
             const dim = selectedId !== null && !selected;
             const tone = edgeToneClass(node);
-            // Confirmed offline nodes have no live transport, so omit any connecting wire to them.
-            const drawEdge = !node.offline;
+            // A line is how this PC reaches the node now: none to a node it does not reach (off, failing, checking or not
+            // known yet), whose own word says why, so a waiting line never reads as the legend's Relay or Direct.
+            const drawEdge = node.connected;
             return (
               <g key={`edge:${node.id}`}>
                 {drawEdge && tone === "is-ssh" && (
