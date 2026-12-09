@@ -6,7 +6,6 @@ import type { Machine, MachineEvent } from "../shared/machines.ts";
 import type { CompletionTracker } from "./completion.ts";
 import { MachineManager } from "./machines.ts";
 import type { PushService } from "./push.ts";
-import { SSH_START_MS, sshStartDeadline, TAILSCALE_CHECK_MS } from "./ssh.ts";
 
 type Runtime = { machine: Machine; generation: number };
 type Internals = { runtime(machine: Machine): Runtime; machines: Map<string, Runtime>; reconnect(runtime: Runtime): Promise<void>; lost(runtime: Runtime, generation: number, error: unknown): void };
@@ -69,11 +68,4 @@ it("says a saved SSH PC waits on its Tailscale approval while ssh still holds th
   void internals.reconnect(runtime);
   const pc = await asked.promise;
   expect([pc.state, pc.error]).toEqual(["reconnecting", "# Tailscale SSH requires an additional check.\n# To authenticate, visit: https://login.tailscale.com/a/check123"]);
-});
-
-it("holds an ssh login that waits on a Tailscale approval for as long as a person needs to give it, and no other", () => {
-  expect(sshStartDeadline(5_000, "", false)).toBe(5_000 + SSH_START_MS);
-  expect(sshStartDeadline(5_000, "debug1: Connecting to pc\n", false)).toBe(5_000 + SSH_START_MS);
-  expect(sshStartDeadline(5_000, CHECK, false)).toBe(5_000 + TAILSCALE_CHECK_MS);
-  expect(TAILSCALE_CHECK_MS).toBeGreaterThan(SSH_START_MS);
 });

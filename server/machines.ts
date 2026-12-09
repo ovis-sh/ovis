@@ -2521,7 +2521,7 @@ export class MachineManager {
       return;
     }
     runtime.ssh = new SshConnection(runtime.machine.target!, this.sshDir, join(this.sshDir, runtime.machine.id));
-    // Tailscale holding this login for an approval is said while ssh still waits, with its link: approving it lets this try in
+    // Tailscale holding this login for an approval is said while ssh still waits, with its link: a try after the approval gets in
     runtime.ssh.onOutput = (text) => {
       if (generation !== runtime.generation || this.stopped || !waitsOnTailscale(text) || runtime.machine.error === text) return;
       runtime.machine.action_required = "tailscale_check"; runtime.machine.error = text; runtime.failingSince = undefined;
