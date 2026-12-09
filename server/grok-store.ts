@@ -17,12 +17,6 @@ export interface GrokProcessInfo { foreground_processes?: { pid: number; argv?: 
 function isGrokLauncher(argv: readonly string[]): boolean {
   return LAUNCHER.test(argv[0] ?? "") && isGrokExecutable(argv[1] ?? "");
 }
-export function grokPaneProcesses(info: GrokProcessInfo): { pid: number }[] {
-  return (info.foreground_processes ?? []).filter((p) => {
-    const argv = p.argv ?? [];
-    return isGrokExecutable(argv[0] ?? "") || isGrokLauncher(argv);
-  });
-}
 
 /** True when this path's file name is Grok: `grok`, or `grok-` plus anything else
  * (`grok-1.0.52-linux-x86_64`, `grok.exe`). The session is the one Herdr reported, when that
@@ -209,7 +203,8 @@ export function grokHeldSessionsFromLsof(files: readonly GrokLsofFile[], home: s
 
 async function lsofListing(pid: number): Promise<string | null> {
   const child = Bun.spawn(["/usr/sbin/lsof", "-nPbw", "-a", "-p", String(pid), "-FfDin"], { stdout: "pipe", stderr: "ignore", timeout: 3000 });
-  const bytes = await new Response(child.stdout).bytes();
+  // Bun's Response has bytes(); its types declare it only with the DOM library
+  const bytes = await (new Response(child.stdout) as Response & Pick<Blob, "bytes">).bytes();
   return await child.exited === 0 && bytes.byteLength <= MAX_LISTING_BYTES ? new TextDecoder().decode(bytes) : null;
 }
 

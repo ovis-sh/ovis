@@ -511,6 +511,7 @@ export async function claudeStoreOf(
     case "override": dir = chosen.dir || join(home, ".claude"); launch = { CLAUDE_CONFIG_DIR: chosen.dir }; how = chosen.dir === "" ? "empty" : "explicit"; break;
     case "absent": dir = join(home, ".claude"); launch = null; how = "implicit"; break;
     case "store": dir = chosen.dir; launch = null; how = "unknown"; break;
+    case "ambiguous": case "unreadable":
     default: return null;
   }
   let id: { dev: bigint; ino: bigint } | null = null;
@@ -618,10 +619,6 @@ export async function hintedClaudeSource(processes: readonly { pid?: number | nu
   const differs = reads.find(({ read }) => read.source.state === "unreadable" || JSON.stringify(read) !== JSON.stringify(first.read));
   if (differs !== undefined) throw new AmbiguousClaudeStore(differs.pid);
   return { ...first.read, pids: reads.map(({ pid }) => pid) };
-}
-
-export async function hintedClaudeConfigDir(processes: readonly { pid?: number | null }[], proc = "/proc"): Promise<string | null> {
-  return (await hintedClaudeSource(processes, { proc }))?.legacy ?? null;
 }
 
 /** Only an absent path is a miss: an unreadable store is an error to report, not an empty one. */
