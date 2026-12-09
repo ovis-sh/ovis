@@ -179,6 +179,25 @@ it("counts in its head exactly the green dots it draws, this PC's own satellites
   expect(numbers.reduce((sum, n) => sum + n, 0)).toBe(green);
 });
 
+it("keeps the PCs that are on among more satellites than it draws, folds the failed ones first, and counts only what it draws", async () => {
+  const ssh = (id: string, up = true): Machine => ({ ...localPc, id, kind: "ssh", name: id, target: { destination: `me@${id}.lan` },
+    ...(up ? {} : { state: "reconnecting", error: `ssh: connect to host ${id}.lan port 22: Connection refused` }) } as Machine);
+  const list = createDeviceListStore();
+  list.set([]);
+  // listed failed first: an order that would draw them if the fold went by the list
+  const roster = [localPc, ssh("a-down", false), ssh("b-down", false), ssh("c-on"), ssh("d-on"), ssh("e-on"), ssh("f-on")];
+  await page.render(<SettingsProvider><PagePcs shown watching accountSource={{ account: async () => "viewer", list: async () => ({ account: "viewer", pcs: [] }), admit: async () => {} }}>
+    <RelayOrbitMap machines={roster} devices={list} accountDevices={[registered]} relayStatus={relayStatus} watching={false} guest={false} selectedTarget={null} onSelectTarget={select} />
+  </PagePcs></SettingsProvider>);
+  const drawn = [...card()!.querySelectorAll("[data-orbit-satellite]")];
+  expect(drawn.map(el => el.querySelector(".relay-orbit-status")?.getAttribute("data-state"))).toEqual(["ready", "ready", "ready"]);
+  expect(card()!.querySelector("[data-orbit-chip]")?.getAttribute("aria-label")).toBe("3 more");
+  const green = card()!.querySelectorAll('svg .relay-orbit-status[data-state="ready"]').length;
+  const numbers = [...summary()!.matchAll(/(\d+) of/g)].map(([, n]) => Number(n));
+  expect(summary()).toBe("3 of 3 PCs on · 1 of 1 device on");
+  expect(numbers.reduce((sum, n) => sum + n, 0)).toBe(green);
+});
+
 /** The map's place at the top of the page. */
 const card = () => document.querySelector<HTMLElement>('[data-testid="relay-orbit-map"]');
 const summary = () => card()?.querySelector(".relay-orbit-summary")?.textContent ?? null;

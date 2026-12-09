@@ -572,7 +572,7 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
   // why, when the session does not say: what this page's check found (an off PC), or the PC's own word on its herdr
   const failed = carrierWords?.reason ?? awayReason ?? (row.word === "off" ? outOfReachReason(row, null, t) : row.word === "failed" && machine.error !== null ? machineErrorText(machine.error, t) : null);
   // an account PC this host's route to fails: the PC's word, and the route's failure as a detail of that route
-  const routeWords = pcRouteText(row.route, pcWay(machine), t);
+  const routeWords = pcRouteText(row.route, row.routeWay ?? pcWay(machine), t);
   const reason = routeWords === null ? failed : [routeWords, failed].filter(Boolean).join(" · ");
   // a removed PC's tree says so with its one way back, Add back, where another would offer Check again
   const showRecheckLine = (quiet ? unreached : away !== null) || row.retryOpen !== undefined || row.addBack !== undefined;
@@ -675,7 +675,7 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
     {lostWords !== null ? <p className="machine-state visually-hidden" role="status">{lostWords.word}</p>
     : showRecheckLine ? <MachineOffLine word={words} reason={reason} nextStep={machine.kind === "local" && lost === null ? nextStep : null} title={reason ?? words} retryAt={retryDeadline(machine, Date.now())} checking={recheck.checking} failure={recheck.failure} onCheck={row.actions.recheck ? recheck.check : undefined} onAddBack={row.addBack} returnFocus={() => titleButton.current} />
     : quiet ? <p className="machine-state visually-hidden" role="status">{quietWords}</p>
-    : <p className={`machine-state is-${row.word === "failed" ? "error" : row.word}${online || stateWord === null ? " visually-hidden" : ""}`} role={session.errorState ? "alert" : "status"} title={noticed || machine.error === null ? undefined : machineErrorText(machine.error, t)}>
+    : <p className={`machine-state is-${row.word === "failed" ? "error" : row.word}${(online && routeWords === null) || stateWord === null ? " visually-hidden" : ""}`} role={session.errorState ? "alert" : "status"} title={noticed || machine.error === null ? undefined : machineErrorText(machine.error, t)}>
       <span className="machine-state-word">{stateWord}</span>
       {routeWords !== null && <span className="machine-state-detail">{routeWords}</span>}
       {!noticed && machine.error && <span className="machine-state-detail">{sshWords ?? machineErrorText(machine.error, t)}</span>}

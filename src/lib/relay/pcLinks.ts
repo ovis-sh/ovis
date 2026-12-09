@@ -7,7 +7,7 @@ import { usePageVisible } from "../visibility.ts";
 import { otherPcId } from "./otherPcs.ts";
 import { PC_RECHECK_MS } from "./pcHub.ts";
 import { keepPcLinks, keptPcLinks, pcLinksAnswer, pcLinksShown, prunePcLinks, type KeptPcLinks, type PcLinksRead } from "./pcLinksCache.ts";
-import { reportReached } from "./pcLinksReach.ts";
+import { reportRead, reportReached } from "./pcLinksReach.ts";
 import type { PcRowWord } from "./pcRow.ts";
 
 type PcLinksShown = ReturnType<typeof pcLinksShown>;
@@ -17,7 +17,8 @@ interface Target { readonly server_id: string; readonly word: PcRowWord; readonl
 /** One timer and one cancellation scope per visible On row, unaffected by changes to neighbouring rows. */
 export function usePcLinks(shown: boolean, targets: readonly Target[], selfDeviceKey: string | null): PcLinksRead {
   const visible = usePageVisible() && shown;
-  usePagePcDemand(visible);
+  // the page checks its PCs for this reader only while it has any On PC to read
+  usePagePcDemand(visible && targets.some(target => target.word === "on"));
   const work = useRef(new Map<string, { machineId: string; stop(): void; answer: KeptPcLinks | null }>());
   const [answers, changed] = useReducer((n: number) => n + 1, 0);
   // each PC's kept answer, read and parsed once until a live read replaces it, not on every draw
@@ -100,6 +101,17 @@ export function usePcLinks(shown: boolean, targets: readonly Target[], selfDevic
   }, [reachedKey]);
   useEffect(() => () => reportReached(work, null), []);
   return read;
+}
+
+/**
+ * The one reader of a page (PagePcs mounts it while the page is shown): every On PC's answer over the sessions this page
+ * already has, one request per PC a minute, which the list, the sidebar and the map all read (reached, usePageLinksRead).
+ */
+export function PageLinksReader({ shown, machines }: { readonly shown: boolean; readonly machines: readonly Machine[] }) {
+  const read = useMapPcLinks(shown, machines, null);
+  useEffect(() => { reportRead(read); }, [read]);
+  useEffect(() => () => reportRead(null), []);
+  return null;
 }
 
 /**

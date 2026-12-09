@@ -1,6 +1,6 @@
-import { orbitCounts, orbitInventory, type OrbitCounts, type OrbitLink } from "../lib/orbitInventory.ts";
+import { chosenRegistration, orbitCounts, orbitInventory, type OrbitCounts, type OrbitLink } from "../lib/orbitInventory.ts";
 import type { RegisteredDevice } from "../lib/account/registeredDevices.ts";
-import { Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Suspense, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { Maximize2 } from "lucide-react";
 
@@ -8,11 +8,10 @@ import "./RelayOrbitMap.css";
 
 import type { PairedDevice } from "../../shared/access.ts";
 import type { Machine } from "../../shared/machines.ts";
-import { pcLinksDeviceKey } from "../../shared/pc-links.ts";
 import type { RelayStatus } from "../../shared/protocol.ts";
 import { useT, type Translate } from "../lib/i18n.ts";
 import { lazyComponent } from "../lib/lazyChunk.ts";
-import { useMapPcLinks } from "../lib/relay/pcLinks.ts";
+import { usePageLinksRead } from "../lib/relay/pcLinksReach.ts";
 import type { PcLinksRead } from "../lib/relay/pcLinksCache.ts";
 import { deviceListWords } from "./DevicesPanel.tsx";
 import { useLinkPcs, useMachineRow, usePagePcDemand, usePagePcs } from "./PagePcs.tsx";
@@ -88,7 +87,7 @@ export function useOrbitLinks(machines: readonly Machine[]): readonly OrbitLink[
   const rowOf = useMachineRow();
   const { directoryRows } = usePagePcs();
   // an account PC the roster has a registration of says what that registration's list row and sidebar tree say
-  const registration = (serverId: string) => machines.find(m => m.id !== "local" && (m.relay?.server_id ?? m.server_id) === serverId);
+  const registration = (serverId: string) => chosenRegistration(machines.filter(m => m.id !== "local" && (m.relay?.server_id ?? m.server_id) === serverId));
   return [...links.pcs.map((pc) => ({ server_id: pc.server_id, name: pc.name, row: links.rowOf(pc.server_id) })),
     ...[...directoryRows.values()].map(({ pc, row }) => {
       const listed = registration(pc.server_id);
@@ -138,14 +137,15 @@ export interface RelayOrbitMapProps {
   readonly onShowList?: () => void;
 }
 
+const NO_LINKS: PcLinksRead = { byPc: new Map(), connectedDevices: new Set() };
+
 /**
- * What every On PC of the account says of its own, read while the map is `shown` (useMapPcLinks): its satellites, and
- * the account devices it has connected now. Only an account's map reads it.
+ * What every On PC of the account says of its own, as the page's one reader read it (PagePcs, usePageLinksRead): its
+ * satellites, and the account devices it has connected now. Only an account's map draws it.
  */
-function useOrbitPcLinks(shown: boolean, machines: readonly Machine[], accountDevices: readonly RegisteredDevice[] | undefined): PcLinksRead {
-  const own = accountDevices?.find(device => device.current)?.key;
-  const selfKey = useMemo(() => own === undefined ? null : pcLinksDeviceKey(own), [own]);
-  return useMapPcLinks(shown && accountDevices !== undefined, machines, selfKey);
+function useOrbitPcLinks(accountDevices: readonly RegisteredDevice[] | undefined): PcLinksRead {
+  const read = usePageLinksRead();
+  return accountDevices === undefined ? NO_LINKS : read;
 }
 
 /**
@@ -239,7 +239,7 @@ function OrbitCard({ machines, devices, accountDevices, relayStatus, watching, g
   const t = useT();
   const rowOf = useMachineRow();
   const links = useOrbitLinks(machines);
-  const pcLinks = useOrbitPcLinks(true, machines, accountDevices);
+  const pcLinks = useOrbitPcLinks(accountDevices);
   const { map, open, opener, openMap, close, showList } = useMapDialog(onShowList);
   const drawn = { machines, devices, accountDevices, pcLinks, relayStatus, watching, guest, openGate, selectedTarget, onSelectTarget };
   return (
@@ -270,7 +270,7 @@ function OrbitCard({ machines, devices, accountDevices, relayStatus, watching, g
 function OrbitRow({ selectedTarget, onSelectTarget, onShowList, openGate = false, ...roster }: RelayOrbitMapProps) {
   const t = useT();
   const { map, open, opener, openMap, close, showList } = useMapDialog(onShowList);
-  const pcLinks = useOrbitPcLinks(open, roster.machines, roster.accountDevices);
+  const pcLinks = useOrbitPcLinks(roster.accountDevices);
 
   usePagePcDemand(open);
 

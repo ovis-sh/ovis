@@ -43,6 +43,14 @@ export function machineAway(machine: SessionMachine): MachineAway | null {
   return machine.kind === "relay" && retryingAfterFailure(machine) ? relayAwayOnServer(machine) : null;
 }
 
+/**
+ * A PC this host reaches up right now over its own SSH or address registration: another route than a relay open the page
+ * may have kept a failure of (pcRow `otherRouteUp`).
+ */
+export function sshRouteUp(machine: Pick<Machine, "state"> & Partial<Pick<Machine, "kind">>): boolean {
+  return (machine.kind === "ssh" || machine.kind === "address") && machineOnline(machine);
+}
+
 /** Remote entries of the live roster, including trees this hosted page opens but cannot manage on its PC. */
 export function isRemoteRosterPc(machine: Machine): boolean {
   return machine.kind !== "local";

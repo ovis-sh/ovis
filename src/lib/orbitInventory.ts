@@ -5,7 +5,7 @@ import { machineStatusDot } from "../components/machineStatusDot.ts";
 import type { RegisteredDevice } from "./account/registeredDevices.ts";
 import { pcWay, type PcWay } from "./pcWay.ts";
 import { pcLinksShown, type PcLinksRead } from "./relay/pcLinksCache.ts";
-import { satelliteFacts } from "./orbitSatellites.ts";
+import { satelliteFacts, satelliteFold, type SatelliteFact } from "./orbitSatellites.ts";
 import { isRemoteRosterPc } from "./relay/pcSession.ts";
 import { otherPcServer } from "./relay/otherPcs.ts";
 import { rowOnline, type PcRow } from "./relay/pcRow.ts";
@@ -23,6 +23,14 @@ export function hostRoutes(machine: Machine): HostRoute[] {
   const way = pcWay(machine);
   if (way !== null) return [way === "address" ? "ssh" : way];
   return machine.route === "direct" ? ["direct"] : [];
+}
+
+/**
+ * Which of an account PC's registrations on this host speaks for it on the map (its node's row and the list row a pick
+ * goes to): one on a route that is up, else the first as the roster lists them, as the list does. The same on every draw.
+ */
+export function chosenRegistration<M extends Machine>(registrations: readonly M[]): M | undefined {
+  return registrations.find(m => hostRoutes(m).length > 0) ?? registrations[0];
 }
 
 export const orbitDeviceConnected = (device: PairedDevice) => device.connection !== undefined || device.current;
@@ -85,9 +93,17 @@ export function orbitInventory(machines: readonly Machine[], devices: readonly P
 
 export interface OrbitCounts { readonly connected: number; readonly total: number; readonly devices?: number; readonly devicesOn?: number }
 
-/** The head's numbers, which are the dots the map draws: a PC's or a device's, a satellite's among them. */
+/** The satellites a map draws before any +N is opened: each PC's few kept by satelliteFold, which the head counts. */
+function drawnSatellites(satellites: readonly SatelliteFact[]): SatelliteFact[] {
+  const owners = new Map<string, SatelliteFact[]>();
+  for (const satellite of satellites) owners.set(satellite.owner, [...owners.get(satellite.owner) ?? [], satellite]);
+  return [...owners.values()].flatMap(list => [...satelliteFold(list, false).shown]);
+}
+
+/** The head's numbers, which are the dots the map draws: a PC's or a device's, a satellite drawn among them. */
 export function orbitCounts(inventory: ReturnType<typeof orbitInventory>, rowOf: (m: Machine) => PcRow): OrbitCounts {
-  const { remotes, pcs, paired, registered, signedIn, satellites } = inventory;
+  const { remotes, pcs, paired, registered, signedIn } = inventory;
+  const satellites = drawnSatellites(inventory.satellites);
   const [moonPcs, moonDevices] = [satellites.filter(s => s.kind === "pc"), satellites.filter(s => s.kind !== "pc")];
   const green = (list: readonly { readonly status: string | null }[]) => list.filter(s => s.status === "ready").length;
   const devices = paired.length + registered.length + moonDevices.length;

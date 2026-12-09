@@ -4,12 +4,13 @@ import { usePageAccountCheck, type ListedAccountPc, type AccountPcsSource } from
 import { useDesktopKeyPcs, type DesktopKeyPcs } from "../lib/account/desktopPcs.ts";
 import { currentOtherPcs, otherPcServer, useAccountOtherPcs, useAccountPcsSettled, useOtherPcFailures, type AccountOtherPc, type OtherPcs } from "../lib/relay/otherPcs.ts";
 import { accountRowFacts, pcRow, sameMachine, type PcRow, type PcRowFacts } from "../lib/relay/pcRow.ts";
-import { connectedPcSessions, pcSession } from "../lib/relay/pcSession.ts";
+import { connectedPcSessions, pcSession, sshRouteUp } from "../lib/relay/pcSession.ts";
 import { forgetAnswer, forgetOpenFailure, keepOpenFailure, keptOpenFailure, onKeptPcFacts } from "../lib/relay/keptPcFacts.ts";
 import { NO_ROSTER_MS } from "../lib/relay/pcHub.ts";
 import type { PcOpenReason } from "../lib/relay/pcOpenability.ts";
 import { pcRemoval, useRemovals } from "../lib/relay/removedPcs.ts";
 import { useReachedPcs } from "../lib/relay/pcLinksReach.ts";
+import { PageLinksReader } from "../lib/relay/pcLinks.ts";
 import type { RelayFailure } from "../lib/relay/shellState.ts";
 import { serverIdOfPath, serverScopePath, shellMode } from "../lib/shellMode.ts";
 import { otherPcRows, rowReach, useShellPcs, type ShellPcsView } from "./ShellPcs.tsx";
@@ -139,6 +140,8 @@ export function PagePcs({ machines = NO_ROWS, onAdded = () => {}, desktop: suppl
   const listed = new Set([...machines.flatMap(machine => [machine.server_id, machine.relay?.server_id]),
     ...pageLinks(facts, machines).map(pc => pc.server_id)]);
   const live = connectedPcSessions(machines, carrierLost);
+  // the account PCs this host reaches up right now over its own SSH or address registration, another route than a relay open
+  const sshUp = new Set(machines.flatMap(m => sshRouteUp(m) && m.server_id !== undefined ? [m.server_id] : []));
   const checking = new Map(accountCheck?.pcs.pcs?.map(pc => [pc.server_id, pc]));
   const directory = accountCheck?.pcs.directory.filter(pc => ownId !== null && !self.has(pc.server_id)).map(pc => {
     const target = checking.get(pc.server_id);
@@ -148,13 +151,16 @@ export function PagePcs({ machines = NO_ROWS, onAdded = () => {}, desktop: suppl
     const session = live.get(pc.server_id);
     return { pc, row: pagePcRow(facts, pc.server_id, {
       ...(session && { session }),
+      ...(sshUp.has(pc.server_id) ? { otherRouteUp: true } : {}),
       ...(checked ? { accountCheck: { state: accountCheck.pcs.stateOf(pc.server_id), adding: canAdd && accountCheck.pcs.pairing?.server_id === pc.server_id }, canAdd }
         : "last_seen_at" in pc ? { pc } : {}),
     }) };
   }) ?? [];
   const directoryRows = new Map(directory.map(entry => [entry.pc.server_id, entry]));
   const accountPcs = directory.filter(({ pc }) => !listed.has(pc.server_id));
-  return <PageContext.Provider value={{ ...facts, ownId, ownSession, refreshOwnId, accountPcs, directoryRows, accountCheck, refreshAccount, addDemand }}>{children}</PageContext.Provider>;
+  return <PageContext.Provider value={{ ...facts, ownId, ownSession, refreshOwnId, accountPcs, directoryRows, accountCheck, refreshAccount, addDemand }}>
+    <PageLinksReader shown={shown} machines={machines} />{children}
+  </PageContext.Provider>;
 }
 
 /**
@@ -309,6 +315,8 @@ export function useMachineRow() {
       ...(id !== undefined && (session.resting || listed !== undefined) ? { pc: accountRowFacts(page.accountOff, listed ?? { server_id: id }) } : {}),
       // a removal is this device's own way to the PC: a tree another PC's server holds to it is that server's connection
       ...(otherPcServer(machine.id) === null && !isWindowPc(machine.id) ? { removed: false } : {}),
+      // its own session up over SSH or an address is another route than a relay open the page kept a failure of
+      ...(sshRouteUp(machine) ? { otherRouteUp: true } : {}),
       ...facts,
     });
     // this PC itself is the one machine no account row speaks for here

@@ -11,7 +11,7 @@ import type { RelayStatus } from "../../shared/protocol.ts";
 import { routeWords } from "../components/ConnectionLine.tsx";
 import { machineStatusDot } from "../components/machineStatusDot.ts";
 import { registeredDeviceLastUse, registeredDeviceName, type RegisteredDevice } from "./account/registeredDevices.ts";
-import { hostRoutes, orbitCounts, orbitDeviceConnected, orbitInventory, type HostRoute, type OrbitLink } from "./orbitInventory.ts";
+import { chosenRegistration, hostRoutes, orbitCounts, orbitDeviceConnected, orbitInventory, type HostRoute, type OrbitLink } from "./orbitInventory.ts";
 import type { StatusDotState } from "../components/StatusDot.tsx";
 import { currentLocale, type Translate } from "./i18n.ts";
 import { lastSeen } from "./lastSeen.ts";
@@ -396,7 +396,7 @@ export function buildOrbitModel({
     const offline = row.word === "off";
     const state = pcWordText(row.word, t);
     const registrations = inventory.registrations.get(server_id) ?? [];
-    const machine = registrations.find(m => hostRoutes(m).length > 0) ?? registrations[0];
+    const machine = chosenRegistration(registrations);
     const routes = [...new Set(registrations.flatMap(hostRoutes))];
     nodes.push({
       id: `${kind}:${server_id}`,

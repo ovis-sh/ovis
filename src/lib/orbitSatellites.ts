@@ -136,9 +136,15 @@ export function wordSatellite({ says, ...fact }: SatelliteFact, t: Translate, no
   return { ...fact, state, subtitle: fact.lastChecked ?? state, routeLabel: fact.lastChecked ?? state, rttMs: null };
 }
 
-/** One PC's satellites as drawn: the first few not folded, the rest behind its +N; all of them once that is opened. */
-export function satelliteFold<T extends Pick<SatelliteFact, "folded">>(list: readonly T[], expanded: boolean): { shown: readonly T[]; more: number } {
+const foldPlace = ({ status }: Pick<SatelliteFact, "status">) => status === "ready" ? 0 : status === "offline" || status === "failed" ? 2 : 1;
+
+/**
+ * One PC's satellites as drawn: the first few not folded, the rest behind its +N; all of them once that is opened. As the
+ * ring's nodes (nodePriority), the ones that are on keep their places first and the off or failed ones fold first; the
+ * head counts the ones drawn (orbitCounts).
+ */
+export function satelliteFold<T extends Pick<SatelliteFact, "folded" | "status">>(list: readonly T[], expanded: boolean): { shown: readonly T[]; more: number } {
   if (expanded) return { shown: list, more: 0 };
-  const shown = list.filter(satellite => !satellite.folded).slice(0, SATELLITES_SHOWN);
+  const shown = list.filter(satellite => !satellite.folded).sort((a, b) => foldPlace(a) - foldPlace(b)).slice(0, SATELLITES_SHOWN);
   return { shown, more: list.length - shown.length };
 }

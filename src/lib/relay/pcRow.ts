@@ -38,6 +38,11 @@ export interface PcRowFacts {
   readonly savedOutdated?: boolean;
   /** removed here, or this device removed by the PC (removedPcs): the row says Removed whatever else it knows */
   readonly removed?: boolean;
+  /**
+   * A live session to the PC on another route than the relay open `failure` is of (an SSH or address registration of an
+   * account PC): live evidence that outranks that kept failure, which then is the relay route's detail.
+   */
+  readonly otherRouteUp?: boolean | undefined;
   /** A failed directory read keeps the names, not the directory's word about presence. */
   readonly unread?: boolean;
   /**
@@ -66,6 +71,8 @@ export interface PcRow extends PcReachability {
   readonly firstCheck: boolean;
   /** this host's route to an account PC, where it says other than the PC itself (sameMachine): a detail of that route */
   readonly route?: PcRowWord | undefined;
+  /** which way `route` is, where it is not the row's own (a failed relay open of a PC another route reaches live) */
+  readonly routeWay?: "relay" | undefined;
 }
 
 const DOT: Readonly<Record<PcRowWord, PcRow["dot"]>> = {
@@ -118,7 +125,9 @@ function rowWord(facts: PcRowFacts, reach: PcReachability["reach"], firstCheck: 
     switch (facts.accountCheck.state) {
       case "ready": return foundOff ? "off" : "on";
       case "offline": return "off";
-      case "unreachable": return "failed";
+      // the account check could not be made (an older PC's server fails the request): it says nothing of the PC, so this
+      // page's own live check of it, where it answered, is the word, and only without one is it a failure
+      case "unreachable": return reach.kind === "on" ? (facts.awaitingRegistration ? "connecting" : "on") : "failed";
       case undefined: return "checking";
     }
   }
@@ -178,10 +187,14 @@ export function pcRow(facts: GateFacts | DisplayOnly): PcRow | (PcRow & { readon
   const status = pcReachability({ probe: facts.probe, accountOff: !facts.unread && facts.pc?.offline === true });
   const found = facts.probe?.kind === "checking" ? facts.probe.previous : facts.probe;
   const firstCheck = status.checking && status.reach.kind === "unknown" && status.reach.reason === "unchecked";
+  // live evidence of the PC (a session up on another route, a live link another PC holds to it) outranks a kept failed
+  // relay open: that failure is the relay route's, a detail of it, never the machine's word
+  const live = facts.otherRouteUp === true || facts.reached === true;
+  const outranked = live && facts.failure !== undefined && facts.openReason === undefined;
   // A check that reached the relay and found no PC supersedes a kept open failure; an account hint alone does not.
-  const failure = facts.openReason !== undefined || (status.reach.kind === "off" && status.reach.reason === "pc") ? undefined : facts.failure;
+  const failure = outranked || facts.openReason !== undefined || (status.reach.kind === "off" && status.reach.reason === "pc") ? undefined : facts.failure;
   // a removed PC's Add is the way back to it: offered when the PC is ready, as for any other
-  const known = rowWord({ ...facts, removed: false }, status.reach, firstCheck, failure);
+  const known = rowWord({ ...facts, removed: false, ...(outranked ? { failure: undefined } : {}) }, status.reach, firstCheck, failure);
   const word = facts.removed ? "removed" : known;
   // a newly joined PC says Checking… before its first finding on every list, but no check of it may be under way (the
   // sweep's budget, a relay that refused it, no shared locks): then nothing spins and the person can start one
@@ -197,6 +210,7 @@ export function pcRow(facts: GateFacts | DisplayOnly): PcRow | (PcRow & { readon
     ...status, off: status.reach.kind === "off", firstCheck, word, dot: idle ? undefined : DOT[word], check: found ?? facts.probe,
     answer: found?.kind === "answered" ? found : undefined,
     checkedAt: found?.kind === "offline" ? found.at : undefined,
+    ...(outranked && word === "on" ? { route: "failed" as const, routeWay: "relay" as const } : {}),
   };
   return facts.here === undefined ? row : { ...row, open: pcOpenability(facts.pc, facts.here) };
 }
