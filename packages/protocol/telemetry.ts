@@ -13,7 +13,7 @@
  *  GET  /api/telemetry  -> TelemetryStatus, no-store
  *  POST /api/telemetry  { enabled?: boolean, notice_seen?: true, notice_version?: number, settings?: TelemetrySettings } -> TelemetryStatus
  *       (same-origin, `x-herdr-update: 1`)
- *       The server accepts notice_seen only with notice_version === NOTICE_VERSION (packages/protocol/telemetry-notice.ts).
+ *       The server accepts notice_seen only with notice_version === NOTICE_VERSION (shared/telemetry-notice.ts).
  *
  * A server that sends nothing (tests, a remote PC's bridge, an older server) answers 404 to
  * both, and the app shows neither the notice nor the switch.
@@ -212,7 +212,7 @@ export type InstallMethod = "plugin" | "managed" | "source";
 /** The terminal runtime the server serves (apps/host/herdr-core/runtime.ts): herdr's TUI server, or herdr-core. */
 export type TelemetryRuntime = "herdr" | "herdr-core";
 
-/** Harness kinds an active message may name: the supported agents (packages/protocol/supported-agents.ts) and "other". A literal list, not an import, so the Worker's copy only changes with a deploy. */
+/** Harness kinds an active message may name: the supported agents (shared/supported-agents.ts) and "other". A literal list, not an import, so the Worker's copy only changes with a deploy. */
 export const TELEMETRY_HARNESSES = ["agy", "claude", "codex", "devin", "gjc", "grok", "hermes", "omo", "omp", "opencode", "other", "pi"] as const;
 export type TelemetryHarness = typeof TELEMETRY_HARNESSES[number];
 
