@@ -162,6 +162,28 @@ async function running(pid: number): Promise<boolean> {
 }
 
 /**
+ * Whether `pid` ends within `timeoutMs`: a pidfd (Linux) or a kqueue NOTE_EXIT (macOS) is woken by its exit, so a
+ * process another process will reap, which signal 0 still reaches as a zombie, counts as ended. For a process this test
+ * did not start: a SIGKILL sent to its group ends it a moment after the call returns, later still on a busy PC.
+ */
+async function ends(pid: number, timeoutMs = 5000): Promise<boolean> {
+  const wait = [
+    "import os, select, sys",
+    "pid, bound = int(sys.argv[1]), float(sys.argv[2])",
+    "try:",
+    "    if hasattr(os, 'pidfd_open'):",
+    "        ready = select.select([os.pidfd_open(pid)], [], [], bound)[0]",
+    "    else:",
+    "        exited = select.kevent(pid, select.KQ_FILTER_PROC, select.KQ_EV_ADD | select.KQ_EV_ONESHOT, select.KQ_NOTE_EXIT)",
+    "        ready = select.kqueue().control([exited], 1, bound)",
+    "except ProcessLookupError:",
+    "    sys.exit(0)",
+    "sys.exit(0 if ready else 1)",
+  ].join("\n");
+  return await Bun.spawn(["python3", "-c", wait, String(pid), String(timeoutMs / 1000)], { stdout: "ignore", stderr: "inherit" }).exited === 0;
+}
+
+/**
  * What a fixture shell writes into `file`, made here as a FIFO before the shell starts: the read
  * ends when the shell has written and closed it. Not a watched file: a PC near its inotify instance
  * limit (every agent's file watchers count) refuses fs.watch with EMFILE. Bounded, so a shell that
@@ -762,7 +784,8 @@ it("hung or oversized login probe is killed and reaped, and each miss says why",
   for (const pid of pids) expect(pid).toBeGreaterThan(0);
   stop.abort();
   expect((await stopping).path).toBeNull();
-  for (const pid of pids) expect(await running(Number(pid))).toBe(false);
+  // the shell is the probe's own child, reaped before it answers; its `sleep 30` is not, and ends once the group kill lands
+  for (const pid of pids) expect(await ends(pid)).toBe(true);
   const started = Date.now();
   const timedOut = await once(loginPathProbe({ shell: hung.shell, env: hung.env, timeoutMs: 300 }));
   expect(timedOut.path).toBeNull();
