@@ -214,8 +214,8 @@ this PC. Such a child is `drive: "terminal"`, `real_tui: "attached"`; a Codex ch
 app server and its results say `end_from: "sdk"`. A `place` of `{"workspace": "<your workspace>"}` puts it in a new tab
 there; another workspace answers `not_granted`. Its tasks are one line, and its results say
 `end_from: "hook"` with `turn_end: "strong"` when Claude's Stop hook and a second fact agree.
-Each agent's terminal wire is in `shared/agents/<id>.json`, checked against `TerminalWire` in
-`shared/harness-contract.schema.json`; `harnessCapabilities` in `server/agent-tools/harnesses.ts`
+Each agent's terminal wire is in `shared/agents/<id>.json`, in the shape `TerminalWire` in
+`shared/harness-contract.schema.json` describes (read with a type cast; nothing validates it); `harnessCapabilities` in `server/agent-tools/harnesses.ts`
 builds what `harnesses` reports from it.
 
 A start on another PC (`thread_create` with `device`: a PC `devices` lists, and an `idempotency_key`) shows a card on your

@@ -1,6 +1,6 @@
 import type { HerdrKeys } from "./herdr-keys.ts";
 import type { ACCOUNT_OPENS_ALL_CAPABILITY, BlockReceipt, DeviceNotice, NoticeAnswer, NoticeReplay, NoticeSeen, SignInMethod } from "./account-devices-api.ts";
-import type { MachineEvent } from "./machines.ts";
+import type { MachineAction, MachineEvent } from "./machines.ts";
 import type { BrowserInput } from "./browser-input.ts";
 export type { PcLinks } from "./pc-links.ts";
 /**
@@ -169,6 +169,9 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Pair
  * mutually exclusive with herdr_socket/start_new_herdr. choose_herdr offers found_ovis beside sessions.
  * Machine/SetupJob.runtime names the verified runtime (herdr or herdr-core); absent until known.
  * GET /api/machines -> MachineRoster { machines: Machine[] }; GET /api/machines/events -> MachineEvent SSE
+ *   `actions=` (MACHINE_ACTIONS_QUERY) names the actions the client words; an action it did not name, or every one past
+ *   0.5.15's when it names none, comes as `action_required: null`, the PC then read by its state and `error` alone. A POST
+ *   answering with one PC row (account open, address, relay, tailnet) takes the list as its body's `actions`.
  * GET /api/machines?verify_source_boot=:id -> MachineRoster with verified_source_boot { machine_id, boot_id }:
  *   the boot id of the server behind that PC, asked for during this request (the local one directly,
  *   a remote one by the manager's authenticated GET /api/health over its connection), never a cached
@@ -1382,8 +1385,9 @@ export type ClientMessage =
    * Subscribe to this connection server's authorized machine document; requires machine-events. `notify` (feature
    * "machine-events-notify"): each roster comes as its revision (machines-changed) for the client to read with GET
    * /api/machines, never whole; the other documents still come whole. An older server ignores it and sends the roster.
+   * `actions`: the PC actions this client words (MACHINE_ACTIONS, as a roster read's `actions=`); an older server ignores it.
    */
-  | { type: "machine-events"; enabled: boolean; compact_agents?: boolean; notify?: boolean }
+  | { type: "machine-events"; enabled: boolean; compact_agents?: boolean; notify?: boolean; actions?: readonly MachineAction[] }
   /** keep_size: the grid is covered (the chat lens), so the attach leaves the shared pty's size as it is */
   | { type: "attach"; pane_id: string; cols: number; rows: number; flow_control?: "ack"; /** Output of this stream may come zstd-compressed (shared/terminal-zstd.ts); an older server ignores it. */ compress?: "zstd"; keep_size?: boolean; /** Understands an explicit fixed:false geometry grant on a Windows mirror. Never grants authority by itself. */ windows_fit?: boolean; /** Opaque browser UUID for device-bound Pi presentation receipts only; never input authority. */ receipt_resume_id?: string }
   | { type: "detach"; pane_id: string }
@@ -1400,7 +1404,7 @@ export type ClientMessage =
   | { type: "prompt-watch"; pane_id: string; enabled: boolean }
   /**
    * FAP's events on this connection (servers listing "fap-events"): every session's facts, never text, as the agent tool's
-   * stream gives them (docs/harness-contract.md). `after` is the last `{epoch, seq}` seen, for what was missed since.
+   * stream gives them (`FapEvent` in shared/harness-contract.schema.json). `after` is the last `{epoch, seq}` seen, for what was missed since.
    */
   | { type: "fap-events"; enabled: boolean; after?: { epoch: string; seq: number } }
   /** a pane another web bridge holds (`attach_held`): take herdr's attach slot from it, here, now */
@@ -1669,7 +1673,7 @@ export type ServerMessage =
    * `typed_now`), the PC's clock (ISO 8601) before it typed anything, as a queued row's `sending_at`:
    * the message's turn is written after it on that clock. An older server never sends it. */
   | { type: "submit-result"; id: number; pane_id: string; ok: boolean; pending?: PendingMessage; replayed?: true; typed_now?: true; sending_at?: string; code?: string; message?: string; draft?: string; box?: string;
-    /** a message typed now into an agent's terminal: its FAP turn and receipt (docs/harness-contract.md), absent elsewhere */
+    /** a message typed now into an agent's terminal: its FAP turn and `Receipt` (shared/harness-contract.schema.json), absent elsewhere */
     turn_id?: string; receipt?: Record<string, unknown> }
   | { type: "pending-result"; id: number; pane_id: string; pending_id: string; ok: boolean; code?: string; message?: string }
   /** ok once herdr accepted the inserted bytes (`pane.send_text` answered), never that the program
