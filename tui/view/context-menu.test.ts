@@ -23,7 +23,7 @@ afterEach(async () => {
 });
 
 /**
- * herdr's right-click world (docs/tui/visual-parity.md R1-R8): a tab split in LEFT and RIGHT and a second tab, a second
+ * herdr's right-click world: a tab split in LEFT and RIGHT and a second tab, a second
  * workspace; with `git`, a repository and a linked worktree of it on disk, each shown by a workspace of its own.
  */
 async function start(options: { git?: boolean; mouse?: boolean; nested?: boolean; server?: OvisServer } = {}): Promise<Run> {

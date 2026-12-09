@@ -4,7 +4,7 @@ import { compare, comparedScene, copyToastShape, decisionsFor, herdrPicture, ovi
 import { SCENES, sizesOf, type WorldName } from "../testing/parity-scenes.ts";
 
 /**
- * The screen draws each scene of docs/tui/visual-parity.md as herdr's TUI does: its styled cell grid (text, attributes,
+ * The screen draws each scene of tui/testing/parity-scenes.ts as herdr's TUI does: its styled cell grid (text, attributes,
  * colour roles) and its host cursor equal herdr's stored capture (tui/testing/herdr-captures/, written only by
  * tui/testing/herdr-capture.ts) once that capture is carried through the lines the owner keeps or settles later
  * (tui/testing/parity.ts `decisionsFor` names each). A scene whose every cell those lines cover, or another case

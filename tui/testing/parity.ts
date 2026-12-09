@@ -1,5 +1,5 @@
 /**
- * The parity comparison (docs/tui/visual-parity.md): the screen's picture of a scene, drawn by the real loop over the
+ * The parity comparison: the screen's picture of a scene, drawn by the real loop over the
  * headless host and the fake core and read back through the same emulator herdr's captures were read through, against
  * herdr's stored capture of that scene, size and host palette (tui/testing/herdr-captures/, written only by
  * tui/testing/herdr-capture.ts).
@@ -427,7 +427,7 @@ export function comparedScene(scene: string, cols: number): boolean {
 }
 
 /**
- * What a scene's comparison leaves out or carries over, each by its line in docs/tui/visual-parity.md: C2's words (the
+ * What a scene's comparison leaves out or carries over, each by its line: C2's words (the
  * screen keeps its own: `Workspaces`, `Agents`, `Menu`, `Rename tab`, `New tab name`, `Copied`, and on the mode bar
  * `navigate` and `help`), S8's state glyphs, S7's agent rows, the picker's (`pickerHoles`) and herdr's opt-in toast card
  * (N2). C1's colours are carried by `compare` itself, which also takes

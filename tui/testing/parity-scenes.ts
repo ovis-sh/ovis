@@ -1,5 +1,5 @@
 /**
- * The scenes herdr's TUI and the screen are compared in (docs/tui/visual-parity.md): four worlds of workspaces, tabs
+ * The scenes herdr's TUI and the screen are compared in: four worlds of workspaces, tabs
  * and panes, the keys that open each scene from a world's first picture, and the sizes. Shared by the capture script
  * (tui/testing/herdr-capture.ts) and the parity cases (tui/view/parity.test.ts), so both sides get the same scene.
  */
@@ -43,7 +43,7 @@ export interface World {
 
 export type WorldName = "main" | "agents" | "ended" | "empty" | "git" | "rc" | "mouse";
 
-/** The right-click worlds were measured at the two wide sizes (docs/tui/visual-parity.md R1-R8). */
+/** The right-click worlds were measured at the two wide sizes. */
 const WIDE = [[120, 40], [80, 24]] as const;
 
 export const WORLDS: Readonly<Record<WorldName, World>> = {

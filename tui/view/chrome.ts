@@ -1,5 +1,5 @@
 /**
- * The terminal screen's chrome, drawn as herdr's own client draws its screen (docs/tui/visual-parity.md): the sidebar
+ * The terminal screen's chrome, drawn as herdr's own client draws its screen: the sidebar
  * (workspaces above, agents below, a rule between, the new and menu buttons, the collapse mark) or its collapsed rail,
  * the tab bar or the narrow screen's header, pane borders in box-drawing lines with a title only, the mode bar
  * over the panes' last row outside terminal mode, and the overlays (the help from the one key table, the text field and the
@@ -277,8 +277,8 @@ function workspaceLines(state: ModelState, world: CoreView): WorkspaceLine[] {
  */
 /**
  * herdr's own colours in its sidebar and rail: the values its default theme writes there on any host, dark or light, as
- * its captures show (tui/testing/herdr-captures/). The owner chose herdr's colours for the sidebar over the theme's
- * (docs/tui/visual-parity.md, row 76); everywhere else the screen keeps the theme's.
+ * its captures show (tui/testing/herdr-captures/). The sidebar takes herdr's colours; everywhere else the screen keeps
+ * the theme's.
  */
 const HERDR_SIDEBAR = {
   /** the name in the row in front */
@@ -1112,7 +1112,7 @@ function buildOverlays(input: ChromeInput, colors: Colors): { overlays: Part[]; 
 const CONTEXT_LEAST = 14;
 
 /**
- * A right-click menu (docs/tui/visual-parity.md R2): a box whose top left corner is the pressed cell, moved left and up
+ * A right-click menu: a box whose top left corner is the pressed cell, moved left and up
  * just enough to fit the screen; an accent frame on the panel, each entry in the first inner column, the chosen one in
  * bold on the accent across the box. Each entry is a click target.
  */
@@ -1416,8 +1416,8 @@ function menuPart(regions: Regions, menu: Extract<Overlay, { kind: "menu" }>, co
 }
 
 /**
- * The banner of a pane drawn without a border (a tab's only pane): why its picture is not live, or who sizes it
- * (docs/tui/parity.md). With no border to carry it, it goes in the row above the pane (the tab bar, or the narrow
+ * The banner of a pane drawn without a border (a tab's only pane): why its picture is not live, or who sizes it.
+ * With no border to carry it, it goes in the row above the pane (the tab bar, or the narrow
  * screen's header) at that row's right end, clear of the narrow header's menu mark, so it never covers the pane's own
  * text. herdr has no such state on a pane, so there is no herdr place for it.
  */

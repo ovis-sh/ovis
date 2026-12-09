@@ -353,7 +353,7 @@ const osc52Of = (text: string): string => `\x1b]52;c;${Buffer.from(text, "utf8")
 /**
  * The host's screen as the bytes written to it draw it: every write replayed into an emulator standing in for the host
  * terminal. `text` of row `row` from column `from` to `to`; `inverted` only the cells drawn selected: with inverse video, or
- * with a mouse selection's background (herdr's look for it, docs/tui/visual-parity.md P8).
+ * with a mouse selection's background (herdr's look for it).
  */
 async function hostScreen(run: Run) {
   const made = await createEmulator({ cols: 120, rows: 40, events: {} });
