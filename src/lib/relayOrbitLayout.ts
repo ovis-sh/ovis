@@ -11,8 +11,8 @@ import type { Machine } from "../../shared/machines.ts";
 import type { HerdrPane, RelayStatus } from "../../shared/protocol.ts";
 import { routeWords } from "../components/ConnectionLine.tsx";
 import { machineStatusDot } from "../components/MachineSidebar.tsx";
-import { isRemoteRosterPc } from "../components/PagePcs.tsx";
-import { orbitCounts, orbitDeviceConnected } from "../components/RelayOrbitMap.tsx";
+import { registeredDeviceLastUse, registeredDeviceName, type RegisteredDevice } from "./account/registeredDevices.ts";
+import { hostRoutes, orbitCounts, orbitDeviceConnected, orbitInventory, type HostRoute, type OrbitLink } from "./orbitInventory.ts";
 import type { StatusDotState } from "../components/StatusDot.tsx";
 import { fallbackInitial } from "./agentMark.ts";
 import { currentLocale, type Translate } from "./i18n.ts";
@@ -103,6 +103,8 @@ export interface OrbitNode {
   readonly label: string;
   readonly tail?: string;
   readonly route: OrbitRouteKind;
+  /** Present on an account map: only connections made by the host, independent of the viewer's state. */
+  readonly hostRoutes?: readonly HostRoute[];
   readonly rttMs: number | null;
   /** Null when live presence cannot be verified (cookie browser, Watch/Portal caller, or recently seen without an active session). */
   readonly status: StatusDotState | null;
@@ -118,7 +120,7 @@ export interface OrbitNode {
   /** True only when confirmed offline/disconnected/errored (never true for unverified watch/portal/cookie devices). */
   readonly offline: boolean;
   /** Selector attribute value to highlight the matching row in PCs & devices; a link row's PC has none there. */
-  readonly targetKind: "machine" | "device" | "link" | "account";
+  readonly targetKind: "machine" | "device" | "link" | "account" | "account-device";
   readonly targetId: string;
 }
 
@@ -127,6 +129,7 @@ export interface OrbitCenter {
   readonly tail?: string;
   readonly relayPhase: RelayStatus["phase"] | null;
   readonly relayLabel: string | null;
+  readonly deviceCount?: number;
   readonly connectedCount: number;
   readonly totalCount: number;
 }
@@ -307,12 +310,8 @@ function nodePriority(node: OrbitNode): number {
   return node.kind === "pc" ? 2 : 3;
 }
 
-/** A PC without a roster group: its own link, or an account row that can be picked in Settings. */
-export interface OrbitLink {
-  readonly kind?: "account";
-  readonly server_id: string;
-  readonly name: string | null;
-  readonly row: PcRow;
+export function drawnRoutes(node: OrbitNode): readonly OrbitRouteKind[] {
+  return node.hostRoutes ?? (node.connected ? [node.route] : []);
 }
 
 export function buildOrbitModel({
@@ -324,6 +323,7 @@ export function buildOrbitModel({
   t,
   rowOf,
   links,
+  accountDevices,
   now = Date.now(),
 }: {
   readonly machines: readonly Machine[];
@@ -336,15 +336,16 @@ export function buildOrbitModel({
   readonly rowOf: (machine: Machine) => PcRow;
   /** the other PCs the sidebar lists as link rows (PagePcs.useLinkPcs), each with its row */
   readonly links: readonly OrbitLink[];
+  readonly accountDevices?: readonly RegisteredDevice[] | undefined;
   readonly now?: number;
 }): OrbitModel {
-  const local = machines.find((machine) => machine.kind === "local");
-  const remotes = machines.filter(isRemoteRosterPc);
+  const inventory = orbitInventory(machines, devices, links, accountDevices);
+  const { local, remotes, signedIn } = inventory;
   // two PCs of one name told apart by the start of their relay IDs, over the PCs the map draws (the roster and its
   // link and account rows), as the sidebar and My PCs tell them
   const tails = nameTails([
-    ...machines.map((machine) => ({ key: `machine:${machine.id}`, name: machine.name, serverId: machine.relay?.server_id ?? machine.server_id })),
-    ...links.map((link) => ({ key: `${link.kind ?? "link"}:${link.server_id}`, name: link.name ?? "", serverId: link.server_id })),
+    ...[...(local ? [local] : []), ...remotes].map((machine) => ({ key: `machine:${machine.id}`, name: machine.name, serverId: machine.relay?.server_id ?? machine.server_id })),
+    ...inventory.pcs.map((link) => ({ key: `${link.kind ?? "link"}:${link.server_id}`, name: link.name ?? "", serverId: link.server_id })),
   ]);
   const tailOf = (key: string): { readonly tail?: string } => {
     const tail = tails.get(key);
@@ -352,7 +353,17 @@ export function buildOrbitModel({
   };
   const nodes: OrbitNode[] = [];
 
-  for (const device of devices) {
+  for (const { row, paired } of inventory.registered) {
+    const conn = paired?.connection;
+    const state = row.current ? t("This device") : registeredDeviceLastUse(row, t);
+    const label = registeredDeviceName(row, t);
+    nodes.push({ id: `account-device:${row.key}`, label, kind: deviceKindOf(label), route: "unknown", hostRoutes: conn ? [conn.route] : [],
+      state, subtitle: state, routeLabel: conn ? routeWords(conn.route, conn.relay, t) : state, rttMs: conn?.rtt_ms ?? null,
+      status: null, connected: false, offline: false, agents: [], working: 0, blocked: 0,
+      targetKind: paired ? "device" : "account-device", targetId: paired?.id ?? row.key });
+  }
+
+  for (const device of inventory.paired) {
     const conn = device.connection;
     const confirmed = conn !== undefined;
     const connected = orbitDeviceConnected(device);
@@ -373,6 +384,7 @@ export function buildOrbitModel({
       kind: deviceKindOf(device.label),
       label: device.label,
       route,
+      ...(signedIn ? { hostRoutes: conn ? [conn.route] : [] } : {}),
       rttMs: conn?.rtt_ms ?? null,
       status: connected ? "ready" : offline ? "offline" : null,
       state,
@@ -416,6 +428,7 @@ export function buildOrbitModel({
       ...tailOf(`machine:${machine.id}`),
       route,
       rttMs: pcRowLatency(row),
+      ...(signedIn ? { hostRoutes: hostRoutes(machine) } : {}),
       status,
       state,
       subtitle: words,
@@ -430,40 +443,45 @@ export function buildOrbitModel({
     });
   }
 
-  for (const { kind = "link", server_id, name, row } of links) {
+  for (const { kind = "link", server_id, name, row } of inventory.pcs) {
     // Both lists say the checked word. A ready account PC has not opened a route yet.
     const connected = rowOnline(row);
     const offline = row.word === "off";
     const state = pcWordText(row.word, t);
+    const registrations = inventory.registrations.get(server_id) ?? [];
+    const machine = registrations.find(m => hostRoutes(m).length > 0) ?? registrations[0];
+    const routes = [...new Set(registrations.flatMap(hostRoutes))];
+    const session = registrations.find(m => rowSessionUp(m, row));
     nodes.push({
       id: `${kind}:${server_id}`,
       kind: "pc",
       label: name === null ? t("Unnamed PC") : tailedName(name, tails.get(`${kind}:${server_id}`)),
       ...(name === null ? {} : tailOf(`${kind}:${server_id}`)),
-      route: connected ? row.answer?.route ?? (kind === "account" ? "unknown" : "relay") : offline ? "offline" : "unknown",
+      ...(signedIn ? { hostRoutes: routes } : {}),
+      route: signedIn ? "unknown" : connected ? row.answer?.route ?? (kind === "account" ? "unknown" : "relay") : offline ? "offline" : "unknown",
       rttMs: pcRowLatency(row),
       status: row.dot ?? null,
       state,
       subtitle: state,
       routeLabel: state,
-      agents: [],
-      working: 0,
-      blocked: 0,
+      ...extractAgents(session?.snapshot?.panes),
       connected,
       offline,
-      targetKind: kind,
-      targetId: server_id,
+      targetKind: machine ? "machine" : kind,
+      targetId: machine?.id ?? server_id,
     });
   }
 
   // the count the map's head says before any of this is worked out, so the two are one count
-  const counts = orbitCounts(machines, devices, rowOf, links);
+  const counts = orbitCounts(inventory, rowOf);
+  if (signedIn) nodes.sort((a, b) => Number(b.kind === "pc") - Number(a.kind === "pc") || a.label.localeCompare(b.label) || a.id.localeCompare(b.id));
   return {
     center: {
       label: local ? tailedName(local.name, tails.get(`machine:${local.id}`)) : t("This PC"),
       ...(local ? tailOf(`machine:${local.id}`) : {}),
       relayPhase: relayStatus?.phase ?? null,
       relayLabel: relayStatus && relayStatus.phase !== "off" ? routeWords("relay", relayStatus.relay, t) : null,
+      ...(counts.devices === undefined ? {} : { deviceCount: counts.devices }),
       connectedCount: counts.connected,
       totalCount: counts.total,
     },
@@ -493,7 +511,7 @@ export function layoutOrbit(
   const { compact, showAgents } = options;
   const limit = Math.min(options.limit ?? MAX_ORBIT_NODES, compact ? COMPACT_NODE_LIMIT : MAX_ORBIT_NODES);
   // Stable sort: equal priorities keep the list's input order, including same-name PCs at the cutoff.
-  const shown = nodes.length > limit ? [...nodes].sort((a, b) => nodePriority(a) - nodePriority(b)).slice(0, limit) : nodes;
+  const shown = nodes.length > limit ? (nodes[0]?.hostRoutes === undefined ? [...nodes].sort((a, b) => nodePriority(a) - nodePriority(b)) : nodes).slice(0, limit) : nodes;
 
   const center: OrbitPoint = { x: round(width / 2), y: round(height / 2) };
   const outer = {
@@ -540,7 +558,7 @@ export function layoutOrbit(
   });
 
   const relayPoints = placed
-    .filter(({ node }) => node.connected && !node.offline && node.route === "relay")
+    .filter(({ node }) => drawnRoutes(node).includes("relay"))
     .map(({ x, y }) => ({ x, y }));
   const relayHub = orbitRelayHub(center, relayPoints, inner, compact, placed);
 

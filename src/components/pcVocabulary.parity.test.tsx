@@ -33,7 +33,7 @@ import { RelayAdmissionTimeoutError } from "../../shared/relay-channel.ts";
 import { exportPublicKey, generateKeyPair } from "../../shared/relay-e2ee.ts";
 import { deriveServerId } from "../../shared/relay-server-proof.ts";
 import { ShellPcs } from "./ShellPcs.tsx";
-import { createDeviceListStore, RelayOrbitMap, RelayOrbitStage } from "./RelayOrbitMap.tsx";
+import { createDeviceListStore, RelayOrbitMap, RelayOrbitStage, useOrbitSelection } from "./RelayOrbitMap.tsx";
 import * as Sidebar from "./SidebarAccountPcs.tsx";
 
 const noop = () => {};
@@ -321,17 +321,34 @@ it("uses the viewer's account word for a matching SSH machine in the map and lis
   const devices = createDeviceListStore();
   devices.set([]);
   const ssh: Machine = { ...machine, id: "ssh-desk", kind: "ssh", name: "Registration" };
-  const roster: Machine[] = [{ ...machine, id: "local", kind: "local", name: "Here", server_id: "c".repeat(32) }, ssh];
+  const roster: Machine[] = [{ ...machine, id: "local", kind: "local", name: "Here", server_id: "c".repeat(32) }, ssh, { ...machine, id: "relay-desk", route: "relay" }];
   const source = { account: async () => "acct", list: async () => ({ account: "acct", pcs: [desk] }), admit: async () => {} };
-  await view(<PagePcs shown watching machines={roster} accountSource={source}>
-    <MyPcRow machine={ssh} outside={false} items={[]} />
-    <RelayOrbitMap machines={roster} devices={devices} relayStatus={null} watching guest={false} selectedTarget={null} onSelectTarget={noop} />
-  </PagePcs>);
+  function Surface() {
+    const [picked, select] = useOrbitSelection();
+    return <div className="settings-dialog">
+      <MyPcRow machine={ssh} outside={false} items={[]} selected={picked?.kind === "machine" && picked.id === ssh.id} />
+      <RelayOrbitMap machines={roster} devices={devices} relayStatus={null} watching guest={false} selectedTarget={picked} onSelectTarget={select} />
+    </div>;
+  }
+  await view(<PagePcs shown watching machines={roster} accountSource={source}><Surface /></PagePcs>);
   const word = page.one("[data-machine] .settings-description").textContent;
   expect(word).toBe("Seen recently");
   const nodes = page.container.querySelectorAll("[data-orbit-node]");
   expect(nodes).toHaveLength(1);
-  expect(nodes[0]?.getAttribute("aria-label")?.split(", ")[1]).toBe(word);
+  expect(nodes[0]?.getAttribute("aria-label")).toBe(`Desk, ${word}`);
+  expect(nodes[0]?.getAttribute("data-orbit-node")).toBe(`account:${id}`);
+  expect(nodes[0]?.querySelector(".relay-orbit-status")).toBeNull();
+  expect(page.container.querySelectorAll(".relay-orbit-edge.is-ssh")).toHaveLength(1);
+  expect(page.container.querySelectorAll(".relay-orbit-edge-sleeve.is-ssh")).toHaveLength(1);
+  expect(page.container.querySelectorAll(".relay-orbit-edge.is-relay")).toHaveLength(2);
+  expect(page.one(".relay-orbit-summary").textContent).toBe("0 of 1 PCs on · 0 devices");
+  const row = page.one<HTMLElement>("[data-machine]");
+  const scrolled: string[] = [];
+  row.scrollIntoView = () => { scrolled.push(row.className); };
+  await act(async () => { page.one("[data-orbit-node]").dispatchEvent(new window.MouseEvent("click", { bubbles: true })); });
+  expect(scrolled).toHaveLength(1);
+  expect(scrolled[0]).toContain("is-orbit-selected");
+  expect(page.one("[data-orbit-node]").getAttribute("aria-pressed")).toBe("true");
 });
 
 /** Every other PC the sidebar lists, by name: its word (a tree's state word, a link row's first word), and the same on the map. */

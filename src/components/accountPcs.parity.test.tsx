@@ -100,7 +100,7 @@ it("lists the same account-only PCs with their checked words in the sidebar, My 
       if (!state) throw new Error(`Missing list state for ${pc.name}`);
       expect(page.one(`[data-orbit-node="account:${pc.server_id}"] .relay-orbit-status > title`).textContent).toBe(state);
     }
-    expect(page.one(".relay-orbit-summary").textContent).toBe("1 of 2 connected");
+    expect(page.one(".relay-orbit-summary").textContent).toBe("1 of 2 PCs on · 0 devices");
     commits.length = 0;
     await act(async () => { page.window.dispatchEvent(new page.window.Event(ACCOUNT_PCS_CHANGED_EVENT)); });
     expect(commits.length).toBeGreaterThan(0);
@@ -113,7 +113,7 @@ it("lists the same account-only PCs with their checked words in the sidebar, My 
     await draw([...machines, desk], { pcs: [lab], status: new Map(), failures: new Map(), accountOff: new Set(), account: "acct", signInAgain: null, recheck: noop, remove: noop, restore: noop });
     expect(page.container.querySelectorAll(".account-pc-group, .my-pcs [data-account-pc]")).toHaveLength(0);
     expect([...page.container.querySelectorAll(".my-pcs .settings-label")].map(label => label.firstChild?.textContent)).toEqual(["Desk", "Lab"]);
-    expect([...page.container.querySelectorAll("[data-orbit-node]")].map(node => node.getAttribute("data-orbit-node")).sort()).toEqual([`link:${lab.server_id}`, "machine:desk"]);
+    expect([...page.container.querySelectorAll("[data-orbit-node]")].map(node => node.getAttribute("data-orbit-node")).sort()).toEqual([`account:${pcs[0]?.server_id}`, `account:${lab.server_id}`]);
   } finally {
     await page.close();
     globalThis.fetch = savedFetch;

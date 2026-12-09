@@ -23,6 +23,7 @@ export const SETTINGS_ACCESS_JA: Record<string, string> = {
   "Clear selection": "選択を解除",
   "Click a node to highlight · Esc to close": "ノードをクリックして強調 · Esc で閉じる",
   "{connected} of {total} connected": "{total}台のうち{connected}台が接続中",
+  "{on} of {pcs} PCs on · {devices} devices": "PC {pcs}台中{on}台がオン · デバイス{devices}台",
   "+{n} more": "ほか {n}件",
   "{shown} of {total} shown": "{total}台のうち{shown}台を表示",
   "{n} active agents": "稼働中のエージェント {n}件",

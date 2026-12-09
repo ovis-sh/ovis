@@ -23,6 +23,7 @@ export const SETTINGS_ACCESS_ZH: Record<string, string> = {
   "Clear selection": "清除选择",
   "Click a node to highlight · Esc to close": "点击节点以高亮 · 按 Esc 关闭",
   "{connected} of {total} connected": "已连接 {connected}/{total}",
+  "{on} of {pcs} PCs on · {devices} devices": "{pcs} 台电脑中有 {on} 台开机 · {devices} 台设备",
   "+{n} more": "另有 {n} 个",
   "{shown} of {total} shown": "显示 {shown}/{total}",
   "{n} active agents": "{n} 个活跃 Agent",

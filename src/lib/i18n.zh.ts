@@ -37,6 +37,9 @@ import { APP_NAMES_ZH } from "./i18n/app-names.ts";
  * Placeholders in braces keep their English names.
  */
 const BASE: Record<string, string> = {
+  "Device {number}": "设备 {number}",
+  "Last used {date}": "上次使用 {date}",
+  "Last use unknown": "无使用记录",
   "Connect devices": "连接设备",
   "PCs & devices": "电脑和设备",
   "Rename…": "重命名…",
