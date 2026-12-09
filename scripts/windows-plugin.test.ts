@@ -86,71 +86,6 @@ it.skipIf(process.platform !== "win32")("runs the Windows launcher with executab
   }
 }, 70_000);
 
-it("waits for every snapshotted Windows tree member after termination returns", async () => {
-  const root = join(import.meta.dir, "..");
-  const scratch = mkdtempSync(join(tmpdir(), "herdr windows stop tree "));
-  const state = join(scratch, "plugin-state");
-  mkdirSync(state);
-  const rootPid = process.pid;
-  const childPid = process.pid + 100_000_000;
-  const previousRoot = process.env["HERDR_PLUGIN_ROOT"];
-  const previousStateDir = process.env["HERDR_PLUGIN_STATE_DIR"];
-  const previousConfigDir = process.env["HERDR_PLUGIN_CONFIG_DIR"];
-  process.env["HERDR_PLUGIN_ROOT"] = root;
-  process.env["HERDR_PLUGIN_STATE_DIR"] = state;
-  process.env["HERDR_PLUGIN_CONFIG_DIR"] = join(scratch, "config");
-  mkdirSync(join(scratch, "config"));
-  writeFileSync(join(state, "server.pid"), `${rootPid}\n`);
-  let terminated = false;
-  let childAlive = true;
-  let polls = 0;
-  try {
-    const { stop } = await import("../apps/cli/plugin.ts");
-    const rootRow = {
-      pid: rootPid,
-      parent: 0,
-      path: process.execPath,
-      commandLine: `"${process.execPath}" "${join(root, "apps", "host", "managed.ts")}"`,
-      started: 1,
-    };
-    const childRow = {
-      pid: childPid,
-      parent: rootPid,
-      path: process.execPath,
-      commandLine: `"${process.execPath}" -e child`,
-      started: 2,
-    };
-    const result = await stop({
-      isWindows: true,
-      isAlive: pid => pid === rootPid ? !terminated : pid === childPid && childAlive,
-      processTable: async () => {
-        if (!terminated) return [rootRow, childRow];
-        polls += 1;
-        if (polls === 4) childAlive = false;
-        return childAlive ? [childRow] : [];
-      },
-      terminateTree: pid => {
-        expect(pid, "control: termination targets the recorded root process").toBe(rootPid);
-        terminated = true;
-        return { status: 0, error: undefined, stderr: "" };
-      },
-    });
-    expect(result, "control: stop returns success after the original tree is gone").toBe(0);
-    expect(childAlive, "regression (fails on main): stop must wait until every snapshotted member reports dead").toBe(false);
-    expect(polls, "control: process liveness was rechecked through the delayed exit").toBe(4);
-  } finally {
-    for (const [key, value] of [
-      ["HERDR_PLUGIN_ROOT", previousRoot],
-      ["HERDR_PLUGIN_STATE_DIR", previousStateDir],
-      ["HERDR_PLUGIN_CONFIG_DIR", previousConfigDir],
-    ] as const) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-    rmSync(scratch, { recursive: true, force: true });
-  }
-}, 15_000);
-
 it.skipIf(process.platform !== "win32")("starts after its launcher exits, stops its owned tree and restarts on Windows", async () => {
   // CI's runs take 15-21 s; one ran into the 90 s timeout with no word of where (#5454): a run that does not
   // finish prints every step it took, each with its time, and the server's log
@@ -311,7 +246,7 @@ it.skipIf(process.platform !== "win32")("starts after its launcher exits, stops 
           };
           Bun.spawn = () => { throw new Error("unexpected probe"); };
           Bun.plugin({ name: "stop-boundaries", setup(build) {
-            build.onLoad({ filter: /[\\\\/]server[\\\\/]windows-processes\\.ts$/ }, async ({ path }) => ({ loader: "ts",
+            build.onLoad({ filter: /[\\\\/]apps[\\\\/]host[\\\\/]platform[\\\\/]windows-processes\\.ts$/ }, async ({ path }) => ({ loader: "ts",
               contents: (await Bun.file(path).text()) + ${JSON.stringify(`\nwindowsProcessTable = async () => [${JSON.stringify(row)}];\n`)} }));
           } });
         `);

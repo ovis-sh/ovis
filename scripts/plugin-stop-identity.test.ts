@@ -35,8 +35,8 @@ function scratchWithRecord(pid: number, birth?: { platform: string; value: strin
   return scratch;
 }
 
-const windowsCase = (rowStarted: number, commandLine: string) => `
-  const own = '"' + process.execPath + '" "' + ${JSON.stringify(join(root, "apps", "host", "managed.ts"))}.replace(${JSON.stringify(root)}, process.env.HERDR_PLUGIN_ROOT) + '"';
+const windowsCase = (rowStarted: number, commandLine: string, host = "apps/host") => `
+  const own = '"' + process.execPath + '" "' + ${JSON.stringify(join(root, host, "managed.ts"))}.replace(${JSON.stringify(root)}, process.env.HERDR_PLUGIN_ROOT) + '"';
   const pid = Number((await Bun.file(process.env.HERDR_PLUGIN_STATE_DIR + "/server.pid").text()).trim()), rows = [{ pid, parent: 0, path: process.execPath, commandLine: ${JSON.stringify(commandLine)} === "OWN" ? own : ${JSON.stringify(commandLine)}, started: ${rowStarted} }];
   let target = 0, checked, terminated = false;
   const result = await stop({ isWindows: true, isAlive: () => !terminated, processTable: async () => terminated ? [] : rows,
@@ -44,6 +44,32 @@ const windowsCase = (rowStarted: number, commandLine: string) => `
   // ended through the creation time it verified, which the kill checks again on the process's handle
   console.log(JSON.stringify({ result, stopped: target === pid && checked === rows[0].started }));`;
 const oldFolderServer = `"${process.execPath}" "${join(tmpdir(), "old installation", "checkout", "server", "managed.ts")}"`;
+
+it("waits for every snapshotted Windows tree member after termination returns", async () => {
+  const pid = process.pid;
+  const scratch = scratchWithRecord(pid);
+  try {
+    const { code, out, err } = await runStop(scratch, `
+      const { join } = await import("node:path");
+      const pid = ${pid}, child = pid + 100_000_000;
+      const own = '"' + process.execPath + '" "' + join(process.env.HERDR_PLUGIN_ROOT, "apps", "host", "managed.ts") + '"';
+      const rootRow = { pid, parent: 0, path: process.execPath, commandLine: own, started: 1 };
+      const childRow = { pid: child, parent: pid, path: process.execPath, commandLine: '"' + process.execPath + '" -e child', started: 2 };
+      let target = 0, polls = 0, childAlive = true;
+      const result = await stop({ isWindows: true,
+        isAlive: p => p === pid ? !target : p === child && childAlive,
+        processTable: async () => {
+          if (!target) return [rootRow, childRow];
+          if (++polls === 4) childAlive = false;
+          return childAlive ? [childRow] : [];
+        },
+        terminateTree: p => { target = p; return { status: 0, error: undefined, stderr: "" }; },
+      });
+      console.log(JSON.stringify({ result, target, childAlive, polls }));`);
+    expect(code, err).toBe(0);
+    expect(JSON.parse(out.trim().split("\n").at(-1)!), err).toEqual({ result: 0, target: pid, childAlive: false, polls: 4 });
+  } finally { rmSync(scratch, { recursive: true, force: true }); }
+}, 15_000);
 
 it("stops, from a new installation folder, the server another folder started: by its recorded pid and birth", async () => {
   const scratch = scratchWithRecord(process.pid, { platform: "win32", value: "1700000000000" });
@@ -183,12 +209,12 @@ it("stops a server whose creation time matches exactly, though its pid record is
   } finally { rmSync(scratch, { recursive: true, force: true }); }
 }, 30_000);
 
-it("with no creation time recorded, stops this folder's server form only when its pid record is not older than its start", async () => {
+it.each(["server", "apps/host"])("with no creation time recorded, stops this folder's %s launcher only when its pid record is not older than its start", async (host) => {
   for (const aged of [false, true]) {
     const scratch = scratchWithRecord(process.pid);
     try {
       if (aged) utimesSync(join(scratch, "state", "server.pid"), new Date(0), new Date(0));
-      const { code, out, err } = await runStop(scratch, windowsCase(1700000000000, "OWN"));
+      const { code, out, err } = await runStop(scratch, windowsCase(1700000000000, "OWN", host));
       expect(code, err).toBe(0);
       expect(JSON.parse(out.trim().split("\n").at(-1)!), `aged: ${aged}\n${err}`).toEqual(aged ? { result: 1, stopped: false } : { result: 0, stopped: true });
       expect(existsSync(join(scratch, "state", "server.pid"))).toBe(aged);

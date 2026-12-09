@@ -1127,7 +1127,7 @@ export function startedByThisPlugin(path: string, argv: string[], env: Record<st
 function startsEntry(path: string, argv: string[], name: "managed" | "launch-plan", env: Record<string, string | undefined>): boolean {
   const same = (left: string | undefined, right: string) => left?.toLowerCase() === right.toLowerCase();
   if (same(path, process.execPath) && same(argv[1], entryCommand(name, ROOT)[1])) return true;
-  const checkout = env["OVIS_PLUGIN_CHECKOUT"] ?? env["HERDR_PLUGIN_ROOT"];
+  const checkout = env["OVIS_PLUGIN_CHECKOUT"] || env["HERDR_PLUGIN_ROOT"];
   if (!checkout) return false;
   if ((same(argv[1], join(checkout, ENTRIES[name])) || same(argv[1], join(checkout, "server", `${name}.ts`))) && /^bun(\.exe)?$/i.test(basename(path))) return true;
   const installed = `${join(checkout, ".ovis", "server").toLowerCase()}${sep}`;
