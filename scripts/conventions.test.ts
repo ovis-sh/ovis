@@ -518,13 +518,17 @@ describe("server layers", () => {
 
   it("reads an import as Bun loads it, and finds one of test code", () => {
     const sample: Record<string, string> = {
-      "server/platform/low.ts": 'import { high } from "../panes/high.js";\nimport { fake } from "./low.fake.ts";\nexport const low = [high, fake];',
+      "server/platform/low.ts": 'import { high } from "../panes/high.js";\nimport { fake } from "./low.fake.ts";\nimport { door } from "../core";\nexport const low = [high, fake, door];',
       "server/platform/low.fake.ts": 'export { high as fake } from "../panes/high";',
       "server/panes/high.tsx": "export const high = 1;",
+      "server/core/index.ts": "export const door = 1;",
     };
-    const code = ["server/platform/low.ts", "server/panes/high.tsx"];
+    const code = ["server/platform/low.ts", "server/panes/high.tsx", "server/core/index.ts"];
     const found = scanImports(code, (file) => sample[file]!, Object.keys(sample));
-    expect(found.wrongWay.map(say)).toEqual(["server/platform/low.ts:1 (platform) imports server/panes/high.tsx (panes)"]);
+    expect(found.wrongWay.map(say)).toEqual([
+      "server/platform/low.ts:1 (platform) imports server/panes/high.tsx (panes)",
+      "server/platform/low.ts:3 (platform) imports server/core/index.ts (core)",
+    ]);
     expect(found.testCode).toEqual([{ from: "server/platform/low.ts", to: "server/platform/low.fake.ts", line: 2 }]);
   });
 
@@ -646,7 +650,7 @@ describe("import cycles", () => {
       `${CYCLES} may only lose cycles and files: cut the loop instead of recording it. A file renamed with git mv takes its place in the record under the new name.`);
   });
 
-  it("finds a loop of value imports, a dynamic one included, and none through types alone", () => {
+  it("finds a loop of value imports, a dynamic one and one through a folder's index included, and none through types alone", () => {
     const code: Record<string, string> = {
       "server/a.ts": "import { b } from \"./b.ts\";\nexport const a = b;",
       "server/b.ts": "export const b = 1;\nexport const later = () => import(\"./a.ts\");",
@@ -655,9 +659,11 @@ describe("import cycles", () => {
       "server/e.ts": "export { type C } from \"./c.ts\";\nexport type E = 1;",
       "server/f.ts": "import { g } from \"./g.js\";\nexport const f = g;",
       "server/g.ts": "import { f } from \"./f\";\nexport const g = () => f;",
+      "server/h.ts": "import { i } from \"./i\";\nexport const h = () => i;",
+      "server/i/index.tsx": "import { h } from \"../h.ts\";\nexport const i = h;",
     };
     const graph = valueImports(Object.keys(code), (file) => code[file]!);
-    expect(importCycles(graph)).toEqual([["server/a.ts", "server/b.ts"], ["server/f.ts", "server/g.ts"]]);
+    expect(importCycles(graph)).toEqual([["server/a.ts", "server/b.ts"], ["server/f.ts", "server/g.ts"], ["server/h.ts", "server/i/index.tsx"]]);
     expect(loopThrough("server/b.ts", graph, ["server/a.ts", "server/b.ts"])).toEqual(["server/b.ts", "server/a.ts", "server/b.ts"]);
   });
 });
