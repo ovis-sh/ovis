@@ -383,7 +383,7 @@ it("names herdr-core as the runtime served while it runs, and herdr again once i
   expect(capabilities()).toBe(HERDR);
 });
 
-it.skipIf(platform !== "win32")("serves herdr-core on Windows through a named pipe the herdr client reaches", async () => {
+it.skipIf(platform !== "win32")("serves herdr-core on Windows through a named pipe the herdr client reaches, its folder held alone by a lock", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ovis-hc-windows-"));
   cleanup = () => rmSync(dir, { recursive: true, force: true });
   process.env["OVIS_RUNTIME"] = "herdr-core";
@@ -393,10 +393,11 @@ it.skipIf(platform !== "win32")("serves herdr-core on Windows through a named pi
     expect(adapter.socketPath).toMatch(/^\\\\\.\\pipe\\ovis-herdr-core-[0-9a-f]{32}$/);
     expect(process.env["HERDR_SOCKET"]).toBe(adapter.socketPath);
     expect(socketAddress(adapter.socketPath)).toBe(adapter.socketPath);
-    await expect(startRuntime(join(dir, "state"), standIn, noLogin)).rejects.toThrow(/Another Ovis owns this state directory/);
-    // and through a junction to the same folder, which names the same pipe
+    // refused by the folder's lock (LockFileEx), before the pipe is tried
+    await expect(startRuntime(join(dir, "state"), standIn, noLogin)).rejects.toThrow(/Another Ovis owns this state directory: .*herdr-core\.own is held/);
+    // and through a junction to the same folder, which reaches the same file
     symlinkSync(join(dir, "state"), join(dir, "alias"), "junction");
-    await expect(startRuntime(join(dir, "alias"), standIn, noLogin)).rejects.toThrow(/Another Ovis owns this state directory/);
+    await expect(startRuntime(join(dir, "alias"), standIn, noLogin)).rejects.toThrow(/Another Ovis owns this state directory: .*herdr-core\.own is held/);
   } finally {
     await adapter.stop();
   }

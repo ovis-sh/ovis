@@ -123,8 +123,9 @@ function lockGuard(path: string, wait = true, shared = false): () => void {
 export function guardPath(lockPath: string): string { return `${lockPath}.guard`; }
 
 /**
- * Holds the file `path` (made 0600 where absent, never through a link) for the rest of this process, POSIX
- * only: `shared` beside other shared holders, `exclusive` alone. The
+ * Holds the file `path` for the rest of this process. On POSIX an flock on the file (made 0600 where absent, never
+ * through a link): `shared` beside other shared holders, `exclusive` alone. On Windows a LockFileEx byte lock, which is
+ * always exclusive: a `shared` hold there keeps every other holder out too. The
  * kernel drops the hold when the process ends, however it ends, so a killed holder keeps nobody out.
  */
 export function holdForLife(path: string, kind: "shared" | "exclusive"): () => void {
