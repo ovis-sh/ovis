@@ -5,7 +5,7 @@
   "site": "site",
   "tui": "tui",
   "native": "app",
-  "scripts": "scripts",
+  "scripts": ["scripts", "apps/cli"],
   "integrations": "apps/host/integrations",
   "telemetry": "telemetry",
   "relay": "relay",
@@ -13,5 +13,5 @@
   "crates": "crates",
   "docs": "docs",
   "changelog": "changelog.d",
-  "hc": "packages/hc"
+  "hc": ["packages/hc", "server"]
 }
