@@ -1580,7 +1580,12 @@ describe("Claude scratch fallback served from what it opened in its folder (#225
         expect(held).toHaveLength(256);
         expect(next.headers.get("content-length")).toBeNull();
         expect(Buffer.from(await next.arrayBuffer()).equals(bytes)).toBe(true);
-      } finally { await server.stop(true); }
+      } finally {
+        await server.stop(true);
+        // Bun's collector also keeps what a stale stack slot points to: the array, and with it every
+        // body, could outlive this function; emptied, the bodies depend on no reference but their own
+        held.length = 0;
+      }
     })();
     await bodiesCollected();
   });
