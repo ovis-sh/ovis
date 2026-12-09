@@ -68,6 +68,91 @@ it("does not leave the first client showing work that ends before the collector 
   }
 });
 
+function startupReads(identity?: () => string) {
+  const h = hub(undefined, undefined, undefined, identity);
+  const pane: HerdrPane = {
+    pane_id: "w1:p1", terminal_id: "t1", workspace_id: "w1", tab_id: "w1:t1",
+    agent: "aider", agent_status: "working", focused: false, revision: 0,
+  };
+  let reply = Promise.resolve();
+  const source = spyOn(herdr, "sessionSnapshot").mockImplementation(async () => {
+    const read = { panes: [{ ...pane }], agents: [], layouts: [], protocol: 1, tabs: [], version: "test", workspaces: [] };
+    const answer = reply;
+    reply = Promise.resolve();
+    await answer;
+    return read;
+  });
+  return {
+    h, pane, source,
+    holdCollectorRead() {
+      const gate = Promise.withResolvers<void>();
+      reply = gate.promise;
+      return { ...gate, read: collectorSnapshot() };
+    },
+  };
+}
+
+it("startup snapshot does not overwrite a completion observed before the client read", async () => {
+  const { h, pane, source, holdCollectorRead } = startupReads();
+  const first = holdCollectorRead();
+  try {
+    pane.agent_status = "done";
+    handlers.onStatus(pane.pane_id, "done", pane.agent ?? null);
+    expect(h.last().status).toBe("done");
+    const client = h.status.clientSnapshot();
+    first.resolve();
+    const shown = (await client).panes[0];
+    expect(shown).toMatchObject({ agent_status: "done", finish_id: 1 });
+    pane.agent_status = "idle";
+    expect((await h.status.clientSnapshot()).panes[0]?.finish_id).toBe(1);
+  } finally {
+    first.resolve();
+    await first.read;
+    source.mockRestore();
+  }
+});
+
+it("startup snapshot reads independently when the first collector read fails", async () => {
+  const { h, pane, source, holdCollectorRead } = startupReads();
+  const first = holdCollectorRead();
+  const joining = h.status.clientSnapshot();
+  try {
+    const results = Promise.allSettled([first.read, joining]);
+    first.reject(new Error("first collector read failed"));
+    const [baseline, client] = await results;
+    expect(baseline.status).toBe("rejected");
+    expect((await h.status.clientSnapshot()).panes[0]?.agent_status).toBe("working");
+    pane.agent_status = "done";
+    const retry = await collectorSnapshot();
+    expect({
+      client: client.status === "fulfilled" ? client.value.panes[0]?.agent_status : client.status,
+      collectorRetry: retry.panes[0]?.agent_status,
+    }).toEqual({ client: "working", collectorRetry: "done" });
+  } finally {
+    source.mockRestore();
+  }
+});
+
+it("startup snapshot does not wait again when the herdr identity changes", async () => {
+  let identity = "first-herdr";
+  const { h, pane, source, holdCollectorRead } = startupReads(() => identity);
+  handlers.onBaseline((await collectorSnapshot()).panes);
+  const before = await h.status.clientSnapshot();
+  identity = "replacement-herdr";
+  const reconnect = holdCollectorRead();
+  try {
+    pane.agent_status = "blocked";
+    const after = await h.status.clientSnapshot();
+    expect(after.herdr_lifetime).toBeDefined();
+    expect(after.herdr_lifetime).not.toBe(before.herdr_lifetime);
+    expect(after.panes[0]?.agent_status).toBe("blocked");
+  } finally {
+    reconnect.resolve();
+    await reconnect.read;
+    source.mockRestore();
+  }
+});
+
 it.skipIf(process.platform !== "linux")("exposes a Copilot badge change without announcing a Chat session change", async () => {
   jest.useFakeTimers();
   const h = hub(undefined, undefined, undefined, () => "copilot-herdr");

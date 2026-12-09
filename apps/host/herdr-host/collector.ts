@@ -125,27 +125,24 @@ export interface StatusCollector {
 }
 
 /**
- * Until the collector's first baseline, a client's snapshot is that baseline's own read, without waiting for the
- * subscriptions to start: a status that changes after it is then the collector's to tell (its replay), where a read of
- * the client's own could show it work the baseline never saw, and no change would ever be told.
+ * Start each client read after the first collector attempt settles, without sharing its result or awaiting subscriptions.
+ * This is only for host startup: after a herdr replacement, the collector resyncs and tells clients to read again.
  */
-export function shareStartupSnapshot<S>(read: () => Promise<S>, identity: () => string | null) {
-  let first: { identity: string | null; snapshot?: Promise<S> } | undefined;
-  let baselined = false;
-  const collect = (): Promise<S> => {
-    if (baselined) return read();
-    const current = identity();
-    if (first?.identity !== current) first = { identity: current };
-    const attempt = first;
-    return attempt.snapshot ??= read().then(
-      (snapshot) => current === identity() ? snapshot : collect(),
-      (error: unknown) => { delete attempt.snapshot; throw error; },
-    );
-  };
+export function firstCollectorRead() {
+  let started = false;
+  let pending: Promise<void> | undefined;
   return {
-    collect,
-    client: () => first === undefined ? read() : collect(),
-    baseline() { baselined = true; first = undefined; },
+    track<T>(read: Promise<T>): Promise<T> {
+      if (!started) {
+        started = true;
+        const settled = () => { pending = undefined; };
+        pending = read.then(settled, settled);
+      }
+      return read;
+    },
+    before<T>(read: () => Promise<T>): Promise<T> {
+      return pending?.then(read) ?? read();
+    },
   };
 }
 
