@@ -123,6 +123,7 @@ it("asks for the Tailscale approval an SSH PC's login waits on, with its link, n
   await mount([local, sshPc({ id: "check", error: check, action_required: "tailscale_check", failing_ms: 60_000, retry_in_ms: 8_000 })]);
   const group = page.container.querySelector('[aria-label="PC HostHatch"]')!;
   expect(group.querySelector(".machine-action-text strong")?.textContent).toBe("Approve this SSH login in Tailscale");
+  expect(group.querySelector(".machine-dot")?.className).toBe("machine-dot is-setup");
   expect([...group.querySelectorAll<HTMLAnchorElement>(".machine-action a")].map((link) => link.href)).toEqual(["https://login.tailscale.com/a/l15fd6b00309cea"]);
   expect(group.textContent).not.toContain("Could not reach this machine");
   expect(group.textContent).not.toContain("did not finish connecting");
