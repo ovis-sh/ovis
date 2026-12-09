@@ -59,7 +59,8 @@ export function pcRowRank(pc: AccountFacts): number {
 }
 
 function rowWord(facts: PcRowFacts, reach: PcReachability["reach"], firstCheck: boolean, failure: RelayFailure | undefined): PcRowWord {
-  // Removed > update > failure > session > check/directory. None of these words grants admission.
+  // Removed > update > the PC's refusal of the saved pairing > failure > session > check/directory: a refusal also
+  // outranks a check that found the PC off. None of these words grants admission.
   if (facts.removed) return "removed";
   if (facts.savedOutdated || failure === "needs-update" || facts.session?.update || facts.accountCheck?.state === "outdated") return "update";
   // `pc.outdated` is this device's own record of a version it saw too old (shell.tsx), not the directory's word: it
