@@ -1,19 +1,22 @@
 import { describe, expect, it } from "bun:test";
-import { files, isTestCode, resolveSource } from "./source-scan.ts";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { files, isTestCode, resolveSource, roleOf, rolesOf, under, within } from "./source-scan.ts";
 
 describe("isTestCode", () => {
   it("tells tests, fakes, fixtures and test helpers from the code they test", () => {
-    const test = ["server/a.test.ts", "src/b.live.test.tsx", "server/core/status.fake.ts", "shared/account-service-fake.ts", "src/lib/settings.legacy-fixture.ts", "server/relay/test-helpers.ts", "src/lib/x/fixture.test-support.ts", "server/fixtures/launcher.ts", "tui/testing/pty.ts"];
+    const test = ["apps/host/a.test.ts", "src/b.live.test.tsx", "apps/host/core/status.fake.ts", "shared/account-service-fake.ts", "src/lib/settings.legacy-fixture.ts", "apps/host/relay/test-helpers.ts", "src/lib/x/fixture.test-support.ts", "apps/host/fixtures/launcher.ts", "tui/testing/pty.ts"];
     expect(test.filter((file) => !isTestCode(file))).toEqual([]);
-    expect(["server/a.ts", "src/testing.tsx", "server/test-session.ts", "src/lib/fixtureRows.ts"].filter(isTestCode)).toEqual([]);
+    expect(["apps/host/a.ts", "src/testing.tsx", "apps/host/test-session.ts", "src/lib/fixtureRows.ts"].filter(isTestCode)).toEqual([]);
   });
 });
 
 describe("resolveSource", () => {
   it("finds the file an import loads as Bun does, whatever extension it is written with", () => {
-    const known = new Set(["server/a.ts", "server/b.tsx", "server/c.mts", "server/d.js", "server/dir/index.ts"]);
-    expect(["./a.ts", "./a.js", "./a", "./b.js", "./b.jsx", "./c.mjs", "./c", "./d.js", "./dir", "./e.js"].map((specifier) => resolveSource(`server/${specifier.slice(2)}`, known)))
-      .toEqual(["server/a.ts", "server/a.ts", "server/a.ts", "server/b.tsx", "server/b.tsx", "server/c.mts", "server/c.mts", "server/d.js", "server/dir/index.ts", undefined]);
+    const known = new Set(["apps/host/a.ts", "apps/host/b.tsx", "apps/host/c.mts", "apps/host/d.js", "apps/host/dir/index.ts"]);
+    expect(["./a.ts", "./a.js", "./a", "./b.js", "./b.jsx", "./c.mjs", "./c", "./d.js", "./dir", "./e.js"].map((specifier) => resolveSource(`apps/host/${specifier.slice(2)}`, known)))
+      .toEqual(["apps/host/a.ts", "apps/host/a.ts", "apps/host/a.ts", "apps/host/b.tsx", "apps/host/b.tsx", "apps/host/c.mts", "apps/host/c.mts", "apps/host/d.js", "apps/host/dir/index.ts", undefined]);
   });
 });
 
@@ -27,5 +30,64 @@ describe("files", () => {
     expect(() => files("no-such-folder/**/*.ts")).toThrow("No file matches no-such-folder/**/*.ts");
     // a brace holding a "/" matches nothing in Bun.Glob, though both folders exist
     expect(() => files("{src/components,src/lib/relay}/**/*.ts")).toThrow("No file matches");
+  });
+});
+
+describe("roles", () => {
+  // made-up folders: a role moving from one folder to another, a package declared before its move, nested roles
+  const roles = rolesOf({ host: ["apps/host", "server"], web: "apps/web", site: "apps/web/site", hc: "packages/hc", docs: "docs" });
+
+  it("reads a role as one folder or a list, and refuses a role with no folder and a folder of two roles", () => {
+    expect([...roles]).toEqual([["apps/host", ["apps/host", "server"]], ["apps/web", ["apps/web"]], ["apps/web/site", ["apps/web/site"]], ["packages/hc", ["packages/hc"]], ["docs", ["docs"]]]);
+    expect(() => rolesOf({ host: [] })).toThrow("host in ratchets/roots.json names no folder");
+    expect(() => rolesOf({ host: ["apps/host", "server"], tools: "server" })).toThrow("gives server to two roles");
+  });
+
+  it("tells the role a path is in by its deepest folder, a folder after the first included", () => {
+    expect(["apps/host/herdr-core/a.ts", "apps/host", "apps/web/site/x.ts", "apps/web/lib/x.ts", "apps/webby/x.ts", "serverless/x.ts"].map((path) => roleOf(path, roles)))
+      .toEqual(["apps/host", "apps/host", "apps/web/site", "apps/web", undefined, undefined]);
+  });
+
+  it("finds a file in whichever folder of its role holds it, before a move and after", () => {
+    const root = mkdtempSync(join(tmpdir(), "ovis-within-"));
+    const place = (...paths: string[]) => {
+      for (const path of paths) {
+        mkdirSync(join(root, dirname(path)), { recursive: true });
+        writeFileSync(join(root, path), "");
+      }
+    };
+    const table = rolesOf({ shared: ["shared", "packages/protocol", "packages/crypto"] });
+    try {
+      place("shared/protocol.ts", "shared/vendor/paseo-e2ee/e2ee.ts");
+      expect([within("shared", "protocol.ts", table, root), within("shared", "vendor/paseo-e2ee", table, root)]).toEqual(["shared/protocol.ts", "shared/vendor/paseo-e2ee"]);
+      rmSync(join(root, "shared"), { recursive: true });
+      place("packages/protocol/protocol.ts", "packages/crypto/vendor/paseo-e2ee/e2ee.ts");
+      expect([within("shared", "protocol.ts", table, root), within("shared", "vendor/paseo-e2ee", table, root)]).toEqual(["packages/protocol/protocol.ts", "packages/crypto/vendor/paseo-e2ee"]);
+      expect(() => within("shared", "gone.ts", table, root)).toThrow("gone.ts is in no folder of the role shared");
+      place("shared/protocol.ts");
+      expect(() => within("shared", "protocol.ts", table, root)).toThrow("more than one folder (shared/protocol.ts, packages/protocol/protocol.ts)");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("lists the files of every folder of a role, passes over a folder that is not there, and refuses a scope with no file", () => {
+    const root = mkdtempSync(join(tmpdir(), "ovis-roles-"));
+    try {
+      for (const file of ["apps/host/index.ts", "server/herdr-core/snapshot.ts", "apps/web/main.tsx", "docs/guide.md"]) {
+        mkdirSync(join(root, dirname(file)), { recursive: true });
+        writeFileSync(join(root, file), "");
+      }
+      expect(under(["apps/host"], "**/*.ts", roles, root)).toEqual(["apps/host/index.ts", "server/herdr-core/snapshot.ts"]);
+      // packages/hc is not there yet: the scope reads the folders that are
+      expect(under(["apps/web", "packages/hc"], "**/*.{ts,tsx}", roles, root)).toEqual(["apps/web/main.tsx"]);
+      // docs/ is there and holds none, which the other folder of the scope makes up for
+      expect(under(["apps/host", "docs"], "**/*.ts", roles, root)).toEqual(["apps/host/index.ts", "server/herdr-core/snapshot.ts"]);
+      expect(() => under(["packages/hc"], "**/*.ts", roles, root)).toThrow("No file matches **/*.ts in a folder of packages/hc that is there (none)");
+      expect(() => under(["docs"], "**/*.ts", roles, root)).toThrow("No file matches **/*.ts in a folder of docs that is there (docs)");
+      expect(() => under(["server"], "**/*.ts", roles, root)).toThrow("server is the home of no role");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

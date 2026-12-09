@@ -1,12 +1,12 @@
 import { afterAll, afterEach, beforeAll, expect, it, jest } from "bun:test";
 import { unitHerdrOnly } from "../../../scripts/test-herdr.ts";
-import { PENDING_MS } from "../../../server/account/pending.ts";
+import { PENDING_MS } from "../../../apps/host/account/pending.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { DeviceStore } from "../../../server/devices.ts";
-import { RelaySession } from "../../../server/relay/session.ts";
-import { bounded, relayFixture } from "../../../server/relay/test-helpers.ts";
+import { DeviceStore } from "../../../apps/host/services/access/devices.ts";
+import { RelaySession } from "../../../apps/host/relay/session.ts";
+import { bounded, relayFixture } from "../../../apps/host/relay/test-helpers.ts";
 import type { RelayPairingRequest } from "../../../shared/machines.ts";
 import type { RelayOffer } from "../../../shared/relay-offer.ts";
 import { exportPublicKey, generateKeyPair, openDaemonSecureChannel } from "../../../shared/relay-e2ee.ts";
@@ -35,8 +35,11 @@ let restoreHerdr: (() => void) | undefined;
 beforeAll(() => { restoreHerdr = unitHerdrOnly(); });
 afterAll(() => { restoreHerdr?.(); restoreHerdr = undefined; });
 
-const cleanups: (() => void)[] = [];
-afterEach(() => { for (const cleanup of cleanups.splice(0)) cleanup(); jest.useRealTimers(); });
+const cleanups: (() => void | Promise<void>)[] = [];
+afterEach(async () => {
+  try { for (const cleanup of cleanups.splice(0)) await cleanup(); }
+  finally { jest.useRealTimers(); }
+});
 
 class FakeSocket implements RelaySocket {
   binaryType: BinaryType = "arraybuffer";

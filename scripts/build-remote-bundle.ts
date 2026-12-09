@@ -3,13 +3,14 @@
  * (HERDR_BUNDLE_PTY_SIDECAR, required on Linux and macOS) and checksum-pinned herdr. Every platform's bundle is assembled
  * from the compile and verified downloads on any OS; only one built for this PC runs its PTY smoke test here. A Windows
  * bundle is the server alone: herdr has no `terminal attach` there (no PTY), and herdr itself comes from its own
- * installer, which setup runs (server/remote-host.ts).
+ * installer, which setup runs (apps/host/services/machines/remote-host.ts).
  */
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { REMOTE_BUNDLE_VERSION } from "../shared/machines.ts";
 import { architectures, runsHere } from "./pty-sidecar.ts";
+import { releaseAsset } from "./release-asset.ts";
 import { binaryName, stageServerArtifact } from "./server-artifact.ts";
 import type { ServerPlatform } from "./server-manifest.ts";
 
@@ -36,8 +37,7 @@ const stage = join(output, `stage-${platform}`);
 rmSync(stage, { recursive: true, force: true });
 const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 async function download(url: string, sha256: string): Promise<Uint8Array> {
-  const response = await fetch(url, { signal: AbortSignal.timeout(120_000) });
-  if (!response.ok) throw new Error(`Runtime download failed (${response.status}): ${url}`);
+  const response = await releaseAsset(url, { signal: AbortSignal.timeout(120_000) });
   const bytes = new Uint8Array(await response.arrayBuffer());
   if (digest(bytes) !== sha256) throw new Error(`Runtime checksum mismatch: ${url}`);
   return bytes;
@@ -71,7 +71,7 @@ try {
   if (ptySidecar && !architectures(ptySidecar).includes(want)) throw new Error(`${ptySidecar} has no ${want} code: ${architectures(ptySidecar).join(", ")}`);
   // the bundle's only PTY host: without it no terminal of the PC could attach
   if (!ptySidecar && !windows) throw new Error(`${platform}: set HERDR_BUNDLE_PTY_SIDECAR to the Rust PTY host for it (bun scripts/pty-sidecar.ts build <asset> <dir> builds one, or take ovis-pty-sidecar-<asset> from a release)`);
-  // nothing native on Windows: without a PTY host the server mirrors panes (server/pty/sidecar.ts)
+  // nothing native on Windows: without a PTY host the server mirrors panes (apps/host/pty/sidecar.ts)
   await stageServerArtifact({
     platform: serverPlatform, dir: stage,
     ...(ptySidecar ? { ptySidecar: { binary: ptySidecar } } : {}),

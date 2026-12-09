@@ -167,7 +167,7 @@ jobs:
             echo "browser=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if grep -q '^server/fixtures/' <<< "$CHANGED" || grep -qvE '^docs/|\.(md|txt)$|^LICENSE$|^\.github/ISSUE_TEMPLATE/' <<< "$CHANGED"; then
+          if grep -q '^apps/host/fixtures/' <<< "$CHANGED" || grep -qvE '^docs/|\.(md|txt)$|^LICENSE$|^\.github/ISSUE_TEMPLATE/' <<< "$CHANGED"; then
             echo "code=true" >> "$GITHUB_OUTPUT"
           else
             echo "code=false" >> "$GITHUB_OUTPUT"
@@ -180,7 +180,7 @@ jobs:
           # A pull request that changes the Windows installer, or what it runs and checks it with, runs it for real in
           # Native Windows install at its head (installer: that commit); the Windows install workflow runs the published
           # one on a schedule. Not a fork's: its head is not among this repository's refs, which herdr's plugin install clones
-          if [ "$HEAD_REPO" = "$REPOSITORY" ] && [ -n "$HEAD_SHA" ] && grep -qE '^(install\.ps1|herdr-plugin\.toml|scripts/(plugin\.ps1|plugin-launch\.ts|windows-install-e2e\.ps1))$' <<< "$CHANGED"; then
+          if [ "$HEAD_REPO" = "$REPOSITORY" ] && [ -n "$HEAD_SHA" ] && grep -qE '^(install\.ps1|herdr-plugin\.toml|scripts/(plugin\.ps1|windows-install-e2e\.ps1)|(scripts|apps/cli)/plugin(-launch|-link)?\.ts|apps/cli/plugin-entry\.ts|(server|apps/host)/(managed|supervisor|index)\.ts)$' <<< "$CHANGED"; then
             echo "installer=$HEAD_SHA" >> "$GITHUB_OUTPUT"
           fi
           # Only a pull request may skip herdr-core live contract, Rust PTY host and Native macOS session identity, and
@@ -219,7 +219,7 @@ jobs:
         if: needs.changes.outputs.draft != 'true'
       - run: bun run build
         if: needs.changes.outputs.draft != 'true'
-      - run: bun test ./scripts/windows-plugin.test.ts ./scripts/plugin-stop-forms.test.ts ./scripts/plugin-stop-identity.test.ts ./scripts/plugin-runtime.test.ts ./scripts/phone-setup.test.ts ./server/windows-native.test.ts ./server/omp-images.test.ts ./server/claude-command-history.test.ts
+      - run: bun test ./scripts/windows-plugin.test.ts ./scripts/plugin-stop-forms.test.ts ./scripts/plugin-stop-identity.test.ts ./apps/cli/plugin-runtime.test.ts ./scripts/phone-setup.test.ts ./apps/host/services/machines/windows-native.test.ts ./apps/host/agents/omp/omp-images.test.ts ./apps/host/agents/claude/claude-command-history.test.ts
         if: needs.changes.outputs.draft != 'true'
       # This pull request's install.ps1 run on this runner as a user runs it, its plugin installed from the pull request's
       # head (scripts/windows-install-e2e.ps1): with herdr stopped (one an earlier step left is stopped first) it must
@@ -258,7 +258,7 @@ jobs:
           exit 0
       - run: bun install --frozen-lockfile
         if: needs.changes.outputs.draft != 'true'
-      - run: bun test ./server/claude-store.test.ts ./server/process-start.test.ts ./server/darwin-process.test.ts ./server/herdr-discovery.test.ts ./server/remote-entry.test.ts ./server/grok.test.ts ./server/omp-images.test.ts ./scripts/install-herdr-core.test.ts ./scripts/install-herdr-service.test.ts
+      - run: bun test ./apps/host/agents/claude/claude-store.test.ts ./apps/host/platform/process-start.test.ts ./apps/host/platform/darwin-process.test.ts ./apps/host/herdr-host/herdr-discovery.test.ts ./apps/host/remote-entry.test.ts ./apps/host/agents/grok/grok.test.ts ./apps/host/agents/omp/omp-images.test.ts ./scripts/install-herdr-core.test.ts ./scripts/install-herdr-service.test.ts
         if: needs.changes.outputs.draft != 'true'
       # The Mac runner's job-started.sh (scripts/self-hosted-runner/README.md "Mac runner") under macOS's bash and
       # jq: the job it allows, alone. Its refusals may kill and run only isolated, never on this host: in the Linux
@@ -323,13 +323,13 @@ jobs:
         if: needs.changes.outputs.draft != 'true'
         env:
           OVIS_LAUNCHER_BIN: ${{ github.workspace }}/crates/ovis-launcher/target/release/ovis-launcher
-        run: bun test ./server/launcher.test.ts
+        run: bun test ./apps/host/services/updates/launcher.test.ts
       - name: PtySession on the Rust PTY host
         if: needs.changes.outputs.draft != 'true'
-        run: bun test ./server/pty/host.test.ts
+        run: bun test ./apps/host/pty/host.test.ts
       - name: The session's own checks, on the Rust PTY host
         if: needs.changes.outputs.draft != 'true'
-        run: bun test ./server/pty/session.test.ts
+        run: bun test ./apps/host/pty/session.test.ts
   herdr-core-live:
     # hc is pinned by version and sha256 from herdr-core's
     # release server, and only this step sees it: a failed download or checksum fails the job.
@@ -344,7 +344,10 @@ jobs:
     # CI_VM_FIRST is "true" and one is free, scripts/ci-runner-route.sh) or GitHub-hosted. Fork pull requests stay
     # GitHub-hosted whatever either says (scripts/light-runner-workflow.test.ts)
     runs-on: ${{ inputs.hosted_only && 'ubuntu-24.04' || github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON(vars.CI_HC_LIVE_LABELS || needs.changes.outputs.hc || '"ubuntu-24.04"') }}
-    timeout-minutes: 10
+    # a hang guard sized to the measured runtime, not a pass gate: the hc step took 7.2-7.5 min on GitHub-hosted with
+    # the 13 files before the hc contracts joined (143 s per hc on a VM), and those add 29 s per hc. The step prints
+    # each file's time, so a slowdown shows there before it eats the margin
+    timeout-minutes: 13
     env:
       HERDR_TEST_MODE: unit
       # "<version> <sha256 of its linux-x86_64 archive>", one per line: a new hc is added by adding its line
@@ -361,6 +364,8 @@ jobs:
         if: needs.changes.outputs.draft != 'true'
         with:
           pty-host: 'true'
+          # the move's own contract reads herdr's session too (herdr_files below)
+          herdr: 'true'
           cache: ${{ inputs.hosted_only && 'none' || 'restore' }}
       - name: Skip heavy tests on draft PRs
         if: needs.changes.outputs.draft == 'true'
@@ -399,13 +404,16 @@ jobs:
         if: needs.changes.outputs.draft != 'true'
         run: |
           set -euo pipefail
-          # one file per line: a new live test file is added by adding its line
+          # one file per line: a new live test file is added by adding its line. Every test file that reads
+          # OVIS_TEST_HC_BIN is named in this job, or it skips in CI without a word (the hc-live-files guard test)
           files=(
-            ./server/herdr-core/live.test.ts
+            ./apps/cli/plugin-tui.contract.test.ts
+            ./tui/entry.contract.test.ts
+            ./apps/host/herdr-core/live.test.ts
             ./server/herdr-core/socket-transport.live.test.ts
             ./server/herdr-core/core.fake.live.test.ts
-            ./server/herdr-core/resume-report.live.test.ts
-            ./server/herdr-core/terminal-env.contract.test.ts
+            ./apps/host/agents/common/resume-report.live.test.ts
+            ./apps/host/herdr-core/terminal-env.contract.test.ts
             ./tui/testing/with-core.contract.test.ts
             ./tui/core/link.live.test.ts
             ./tui/core/pane.live.test.ts
@@ -416,12 +424,28 @@ jobs:
             ./tui/coexist.live.test.ts
             ./tui/view/mouse.live.test.ts
           )
+          # these read herdr's session as well: the test herdr's own isolated session (the test-herdr preload), never the browser scripts'
+          herdr_files=(
+            ./apps/host/services/machines/runtime-move-service.contract.test.ts
+          )
+          # a failed file is named at the end, and every file still runs and tells its time
+          failed=()
           while read -r version sha256; do
             [ -n "$version" ] || continue
             export OVIS_TEST_HC_BIN="$RUNNER_TEMP/hc/$version/herdr-core"
             "$OVIS_TEST_HC_BIN" --version | grep -Fx "hc $version"
-            bun test "${files[@]}"
+            for file in "${files[@]}"; do
+              started=$SECONDS
+              bun test "$file" || failed+=("hc $version $file")
+              echo "hc $version $file: $((SECONDS - started)) s"
+            done
+            for file in "${herdr_files[@]}"; do
+              started=$SECONDS
+              HERDR_TEST_MODE=integration HERDR_TEST_SESSION=ovis-hc-live bun test "$file" || failed+=("hc $version $file")
+              echo "hc $version $file: $((SECONDS - started)) s"
+            done
           done <<< "$HC_RELEASES"
+          if [ "${#failed[@]}" -gt 0 ]; then printf 'failed: %s\n' "${failed[@]}"; exit 1; fi
   fast:
     name: Fast checks
     needs: changes
@@ -465,6 +489,8 @@ jobs:
           git cat-file -e 'c482ad601132ebb80c0013f9d9063d474eac96c1^{commit}'
           git cat-file -e 'acab7685663bebc0ce2e93c75b4e3c4048d9f0bb^{commit}'
       - run: bun run check fast
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
       - name: Release guards
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -656,6 +682,8 @@ jobs:
           key: playwright-workspace-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright-version.outputs.version }}
       - name: Pinned ffmpeg for the relay media run
         if: needs.changes.outputs.draft != 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           ffmpeg="$(bash scripts/ci-ffmpeg.sh)"

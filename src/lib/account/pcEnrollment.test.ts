@@ -2,10 +2,10 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AccountMailbox as CurrentMailbox } from "../../../server/account/mailbox.ts";
-import { rotateRelayIdentity } from "../../../server/relay/identity.ts";
-import type { RelayIdentity } from "../../../server/relay/identity.ts";
-import type * as CurrentRelayHelpers from "../../../server/relay/test-helpers.ts";
+import type { AccountMailbox as CurrentMailbox } from "../../../apps/host/account/mailbox.ts";
+import { rotateRelayIdentity } from "../../../apps/host/relay/identity.ts";
+import type { RelayIdentity } from "../../../apps/host/relay/identity.ts";
+import type * as CurrentRelayHelpers from "../../../apps/host/relay/test-helpers.ts";
 import { accountDeviceId, exportAccountKey } from "../../../shared/account-records.ts";
 import { FakeAccountService } from "../../../shared/account-service-fake.ts";
 import { importPublicKey } from "../../../shared/relay-e2ee.ts";
@@ -46,7 +46,7 @@ afterAll(() => rmSync(releaseRoot, { recursive: true, force: true }));
 type Fixture = ReturnType<typeof relayFixture>;
 type Link = Awaited<ReturnType<typeof relayConnection>>;
 const fixtures: Fixture[] = [];
-afterEach(() => { for (const fixture of fixtures.splice(0)) fixture.close(); });
+afterEach(async () => { for (const fixture of fixtures.splice(0)) await fixture.close(); });
 
 function pc(options: Parameters<typeof relayFixture>[1] = {}): { f: Fixture; identity: RelayIdentity } {
   const f = relayFixture(false, { accountOpensAll: false, ...options });
