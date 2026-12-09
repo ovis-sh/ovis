@@ -21,6 +21,8 @@ export interface PcRowFacts {
   readonly probe?: PcStatus | undefined;
   /** The desktop open expired before the server listed the tunnel; its retry has no verdict yet. */
   readonly awaitingRegistration?: boolean | undefined;
+  /** A refused saved pairing is being replaced by an account-key open, not waiting for a new pairing. */
+  readonly accountFallback?: boolean | undefined;
   /** A pairing's current version observation. A definitive check also outranks an older directory read of that pairing. */
   readonly savedOutdated?: boolean;
   /** removed here, or this device removed by the PC (removedPcs): the row says Removed whatever else it knows */
@@ -75,6 +77,7 @@ function rowWord(facts: PcRowFacts, reach: PcReachability["reach"], firstCheck: 
     // A session that is not up says only that it is trying; a check that reached the relay and found no PC says the PC is
     // off, however long the session goes on trying (a stale reconnect never hides a fresh pc_online=false).
     if (facts.session.state !== "connected" && reach.kind === "off" && reach.reason === "pc") return "off";
+    if (facts.accountFallback && facts.session.state !== "connected") return "reconnecting";
     if (facts.session.away) return facts.session.away === "off" ? "off" : "failed";
     switch (facts.session.state) {
       case "connected": return "on";

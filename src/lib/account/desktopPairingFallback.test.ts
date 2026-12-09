@@ -26,8 +26,11 @@ it.each([
     let refused = false, reads = 0;
     const read = Promise.withResolvers<void>(), stream = Promise.withResolvers<void>(), offered = Promise.withResolvers<void>();
     const heldDevices = Promise.withResolvers<[]>();
+    const verdict = Promise.withResolvers<void>(), refusalVisible = Promise.withResolvers<void>();
+    const holdOpen = result === "open" || result === "key refused";
+    let fallback = false, replied = false;
     const { deps } = await desktopSignedIn("pairing", "fresh", () => {
-      if (!refused) return [row];
+      if (!refused) return result === "open" ? [] : [row];
       if (refreshLabel !== undefined) {
         const label = refreshLabel;
         refreshLabel = undefined;
@@ -64,6 +67,7 @@ it.each([
         const body = JSON.parse(String(init?.body));
         opens.push([body.refused_pairing, body.pc.relay]);
         offered.resolve();
+        if (holdOpen) await verdict.promise;
         return result === "open" || retries ? Response.json({ machine: { id: `account-${row.server_id}` } })
           : Response.json({ error: { code: "machine_unavailable", message: "second credential" } }, { status: 502 });
       }
@@ -72,9 +76,14 @@ it.each([
     const page = openPage();
     let recheck = () => {};
     function Probe({ refusal }: { refusal: boolean }) {
-      const machine = { ...saved, state: "connected" as const, ...(refusal ? { pairing_refused: true as const } : {}) };
+      const machine = { ...saved, state: refusal ? "error" as const : "connected" as const, ...(refusal ? { pairing_refused: true as const } : {}) };
       const view = useDesktopKeyPcs(true, true, load, [machine]);
       recheck = () => view.recheck(row.server_id);
+      const replacing = view.fallbackFor?.(saved.id) ?? false;
+      fallback = replacing;
+      useEffect(() => {
+        if (refusal && replied && !replacing) refusalVisible.resolve();
+      }, [refusal, replacing]);
       useEffect(() => {
         if (refresh !== undefined && view.pcs.some(pc => pc.name === refresh?.label)) refresh.displayed();
       }, [view.pcs]);
@@ -103,6 +112,15 @@ it.each([
       }
       const triesKey = result === "open" || result === "key refused" || result === "old new-PC window" || result === "before first heartbeat";
       if (triesKey) await bounded(offered.promise);
+      if (holdOpen) {
+        expect(fallback).toBe(true);
+        replied = true;
+        await act(async () => verdict.resolve());
+        if (result === "key refused") {
+          await bounded(refusalVisible.promise);
+          expect(fallback).toBe(false);
+        }
+      }
       await act(async () => recheck());
       expect(reads).toBe(1);
       expect(opens).toEqual(triesKey ? [[saved.id, "wss://fresh.example"]] : []);
@@ -118,6 +136,7 @@ it.each([
     } finally {
       if (result === "timed-out read then refresh") jest.useRealTimers();
       heldDevices.resolve([]);
+      verdict.resolve();
       await page.close();
       fetched.mockRestore();
     }
