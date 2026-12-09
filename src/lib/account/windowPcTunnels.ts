@@ -68,7 +68,8 @@ function listedWindowPc(listed: WindowList["listed"], serverId: string): WindowL
 
 export function useWindowPcTunnels({ enabled, publicKey, store, reread }: WindowSignIn, { targets, status, listed, directoryReady }: WindowList, checks: WindowChecks): WindowPcTunnels {
   const [outcomes, setOutcomes] = useState<ReadonlyMap<string, RelayFailure | "awaiting-registration">>(new Map());
-  const [finishedFallbacks, setFinishedFallbacks] = useState<ReadonlySet<string>>(new Set());
+  // refused saved pairings whose account-key try is in flight: from its directory read until its window PC is listed
+  const [fallbackTries, setFallbackTries] = useState<ReadonlyMap<string, string>>(new Map());
   const [readyKey, setReadyKey] = useState<string>();
   const view = useMemo(() => {
     const failures = new Map<string, RelayFailure>(), awaitingRegistration = new Set<string>();
@@ -100,8 +101,12 @@ export function useWindowPcTunnels({ enabled, publicKey, store, reread }: Window
     const lifetime = new AbortController();
     const previouslyOffered = new Set<string>();
     const triedPairings = new Map<string, PairingRead>();
-    const resetFallback = (id: string) => setFinishedFallbacks(current =>
-      current.has(id) ? new Set([...current].filter(machineId => machineId !== id)) : current);
+    const tryingFallback = (id: string, serverId: string) => setFallbackTries(current =>
+      current.get(id) === serverId ? current : new Map(current).set(id, serverId));
+    const endFallbacks = (ended: (id: string, serverId: string) => boolean) => setFallbackTries(current => {
+      const kept = [...current].filter(([id, serverId]) => !ended(id, serverId));
+      return kept.length === current.size ? current : new Map(kept);
+    });
     let retry: ReturnType<typeof setTimeout> | undefined;
     let retries = 0;
     const connect = async () => {
@@ -193,6 +198,7 @@ export function useWindowPcTunnels({ enabled, publicKey, store, reread }: Window
             rosterDeadlines.delete(serverId);
             if (signal.aborted || attempts.get(serverId)?.state !== "opened" || rosterCame(serverId) || (resumed.has(serverId) && !herdrAway(serverId))) return;
             attempts.set(serverId, { state: "failed", answered: checks.answered.get(serverId) ?? 0, reason: "pc-unresponsive", roster: true });
+            endFallbacks((_, pc) => pc === serverId);
             reasonFor(serverId, "pc-unresponsive");
             void closeAccountPc(serverId, requestSignal()).catch(() => {
               // an older server without /close keeps it listed: its group stays, the link row says why all the same
@@ -275,8 +281,10 @@ export function useWindowPcTunnels({ enabled, publicKey, store, reread }: Window
                 const row = saved.get(serverId);
                 if (row?.id === id && row.pairing_refused || !row && listedWindowIds.has(serverId)) continue;
                 triedPairings.delete(serverId);
-                resetFallback(id);
+                endFallbacks((machineId) => machineId === id);
               }
+              // a listed window PC is the try's own connection from here on: its state, not this try, says how it goes
+              endFallbacks((_, serverId) => listedWindowIds.has(serverId));
               for (const serverId of new Set([...attempts.keys(), ...previouslyOffered, ...listedWindowIds])) {
                 if (listedIds.has(serverId)) continue;
                 const last = attempts.get(serverId);
@@ -285,6 +293,7 @@ export function useWindowPcTunnels({ enabled, publicKey, store, reread }: Window
                 forgetRoster(serverId);
                 previouslyOffered.delete(serverId);
                 pressedRetries.delete(serverId);
+                endFallbacks((_, pc) => pc === serverId);
                 retried(serverId);
                 if ((last?.state !== "refused" || listedWindowIds.has(serverId)) && !closed.has(serverId)) {
                   closed.add(serverId);
@@ -302,7 +311,7 @@ export function useWindowPcTunnels({ enabled, publicKey, store, reread }: Window
                 if (!row.pairing_refused || last && (last.failedDirectory === undefined || last.failedDirectory === pcs)) continue;
                 const pairing: PairingRead = { id: row.id };
                 triedPairings.set(serverId, pairing);
-                resetFallback(row.id);
+                tryingFallback(row.id, serverId);
                 opening++;
                 void (async () => {
                   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -345,7 +354,7 @@ export function useWindowPcTunnels({ enabled, publicKey, store, reread }: Window
                   } finally {
                     if (!readSucceeded) pairing.failedDirectory = findings.current.targets;
                     if (!opened && !lifetime.signal.aborted && triedPairings.get(serverId) === pairing) {
-                      setFinishedFallbacks(current => new Set(current).add(row.id));
+                      endFallbacks((machineId) => machineId === row.id);
                     }
                     clearTimeout(timer);
                     releaseOpen();
@@ -436,7 +445,7 @@ export function useWindowPcTunnels({ enabled, publicKey, store, reread }: Window
       lifetime.abort();
       setOutcomes(new Map());
       setReadyKey(undefined);
-      setFinishedFallbacks(new Set());
+      setFallbackTries(new Map());
       clearTimeout(retry);
       offerAnswered.current = null;
     };
@@ -444,8 +453,15 @@ export function useWindowPcTunnels({ enabled, publicKey, store, reread }: Window
 
   return {
     ...view, retry: (serverId) => pressed.current?.(serverId),
-    // The fresh read after refusal, not the previous directory, decides whether the account can take over.
-    fallbackFor: (id) => enabled && pageShown && directoryReady && readyKey === publicKey && !finishedFallbacks.has(id) &&
-      listed.some(row => row.id === id && !isWindowPc(id) && row.pairing_refused && row.relay !== undefined),
+    // The fresh read after refusal, not the previous directory, decides whether the account can take over: while that
+    // try is in flight, or the window PC it opened is listed and not failed. Once that connection ends, the refusal shows.
+    fallbackFor: (id) => {
+      if (!enabled || !pageShown || !directoryReady || readyKey !== publicKey || isWindowPc(id)) return false;
+      const row = listed.find((machine) => machine.id === id);
+      if (!row?.pairing_refused || row.relay === undefined) return false;
+      if (fallbackTries.get(id) === row.relay.server_id) return true;
+      const opened = listedWindowPc(listed, row.relay.server_id);
+      return opened !== undefined && opened.state !== "error" && opened.state !== "disconnected";
+    },
   };
 }

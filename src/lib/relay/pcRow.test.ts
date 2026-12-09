@@ -70,6 +70,8 @@ it("shows reconnection instead of a failed pairing while the account takes over"
   expect(pcRow({ ...facts, accountFallback: false })).toMatchObject({ word: "failed", actions: { recheck: true } });
   expect(pcRow({ ...facts, removed: true }).word).toBe("removed");
   expect(pcRow({ ...facts, probe: { kind: "offline", reason: "pc" } }).word).toBe("off");
+  const unreachable = { ...facts.session, errorState: false, state: "reconnecting" as const, away: "unreachable" as const };
+  expect(pcRow({ ...facts, session: unreachable }).word).toBe("failed");
 });
 
 it("words a folded tree's PC as its check found it, and as a link row with no check before one answers", () => {

@@ -93,7 +93,7 @@ export interface DesktopKeyPcs {
   readonly status: ReadonlyMap<string, PcStatus>;
   readonly failures: ReadonlyMap<string, RelayFailure>;
   readonly awaitingRegistration?: ReadonlySet<string>;
-  readonly fallbackFor?: (machineId: string) => boolean;
+  readonly fallbackFor: (machineId: string) => boolean;
   /** the PCs the account has not heard from lately (AccountTarget `off`): off until a check finds them (pcReachability) */
   readonly accountOff: ReadonlySet<string>;
   readonly recheck: (serverId: string) => void;
