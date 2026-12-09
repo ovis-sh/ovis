@@ -3,43 +3,9 @@ import { spawnSync } from "node:child_process";
 import { closeSync, constants, createReadStream, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { adoptLegacyEnv, mergeEnvLayers, ovisName, withLegacyNames } from "./legacy-env.ts";
 import { updateStateDir } from "./update-state.ts";
 
-describe("settings under their names from before the rename", () => {
-  it("fill an unset OVIS_* variable", () => {
-    const env: Record<string, string | undefined> = { HERDR_WEB_TOKEN: "old", HERDR_WEB_UI_REF: "v1.2.3", HERDR_SOCKET: "/s" };
-    adoptLegacyEnv(env);
-    expect(env["OVIS_TOKEN"]).toBe("old");
-    expect(env["OVIS_REF"]).toBe("v1.2.3");
-    expect(Object.keys(env).filter((name) => name.startsWith("OVIS_")).sort()).toEqual(["OVIS_REF", "OVIS_TOKEN"]);
-  });
-
-  it("never override a variable set under the new name", () => {
-    const env: Record<string, string | undefined> = { HERDR_WEB_TOKEN: "old", OVIS_TOKEN: "new" };
-    adoptLegacyEnv(env);
-    expect(env["OVIS_TOKEN"]).toBe("new");
-  });
-
-  it("map only the app's own prefix", () => {
-    expect(ovisName("HERDR_WEB_STATE_DIR")).toBe("OVIS_STATE_DIR");
-    expect(ovisName("HERDR_TEST_SESSION")).toBeNull();
-  });
-
-  it("are handed back to a bridge from before the rename", () => {
-    expect(withLegacyNames({ OVIS_BOOT_ID: "b", OVIS_REF: "v1", HERDR_SOCKET: "/s" }))
-      .toEqual({ OVIS_BOOT_ID: "b", HERDR_WEB_BOOT_ID: "b", OVIS_REF: "v1", HERDR_WEB_UI_REF: "v1", HERDR_SOCKET: "/s" });
-  });
-
-  it("let a settings file's old name win over the parent's, as the file always did", () => {
-    const merged = mergeEnvLayers([{ HERDR_WEB_TOKEN: "first" }, { HERDR_WEB_TOKEN: "changed" }]);
-    expect(merged["OVIS_TOKEN"]).toBe("changed");
-    expect(mergeEnvLayers([{ OVIS_TOKEN: "parent" }, { HERDR_WEB_TOKEN: "file" }])["OVIS_TOKEN"]).toBe("file");
-    expect(mergeEnvLayers([{ HERDR_WEB_TOKEN: "parent" }, { OVIS_TOKEN: "file" }])["OVIS_TOKEN"]).toBe("file");
-  });
-});
-
-describe("a supervisor started by the launcher of an install from before the rename", () => {
+describe("supervisor Rust PTY host install and state dir migration", () => {
   const roots: string[] = [];
   afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
   const git = (cwd: string, ...args: string[]): string => {
@@ -49,16 +15,16 @@ describe("a supervisor started by the launcher of an install from before the ren
   };
   const port = 59_997;
 
-  function installedRelease() {
-    const directory = mkdtempSync(join(tmpdir(), "ovis-legacy-launcher-"));
+  function installedRelease(stateName: "ovis" | "herdr-web-ui" = "ovis") {
+    const directory = mkdtempSync(join(tmpdir(), "ovis-rust-host-install-"));
     roots.push(directory);
     const root = join(directory, "checkout"), config = join(directory, "config");
     mkdirSync(root);
     git(root, "init", "-q", "-b", "main");
-    writeFileSync(join(root, "package.json"), JSON.stringify({ name: "legacy-launcher-fixture", version: "0.4.13" }));
+    writeFileSync(join(root, "package.json"), JSON.stringify({ name: "supervisor-fixture", version: "0.5.0" }));
     git(root, "add", ".");
-    git(root, "commit", "-qm", "0.4.13");
-    const updates = updateStateDir(root, port, join(config, "herdr-web-ui"));
+    git(root, "commit", "-qm", "0.5.0");
+    const updates = updateStateDir(root, port, join(config, stateName));
     const release = join(updates, "release-next");
     mkdirSync(updates, { recursive: true });
     git(directory, "clone", "-q", root, release);
@@ -79,17 +45,10 @@ describe("a supervisor started by the launcher of an install from before the ren
       let bootId = "";
       Bun.spawn = ((argv, options) => {
         if (argv[1] !== "server/index.ts") return realSpawn(argv, options);
-        const old = options.cwd === process.env.HERDR_WEB_SOURCE_ROOT;
-        const read = (name) => options.env[old ? name.replace("OVIS_", "HERDR_WEB_") : name];
-        launches.push({ cwd: options.cwd, stateDir: read("OVIS_STATE_DIR"), managed: read("OVIS_MANAGED"), revision: read("OVIS_REVISION") });
+        const fallback = options.cwd === process.env.OVIS_SOURCE_ROOT;
+        launches.push({ cwd: options.cwd, stateDir: options.env.OVIS_STATE_DIR, managed: options.env.OVIS_MANAGED, revision: options.env.OVIS_REVISION });
         writeFileSync(${JSON.stringify(record)}, JSON.stringify(launches));
-        if (${failing} && !old) return { exitCode: 1, kill() {}, exited: Promise.resolve(1), send() {} };
-        // a bridge told another boot id never passes the health check: the supervisor would wait
-        // its whole deadline out and then fail
-        if (read("OVIS_BOOT_ID") !== options.env.OVIS_BOOT_ID) {
-          console.error(\`the bridge in \${options.cwd} cannot answer the boot id it was given\`);
-          process.exit(3);
-        }
+        if (${failing} && !fallback) return { exitCode: 1, kill() {}, exited: Promise.resolve(1), send() {} };
         bootId = options.env.OVIS_BOOT_ID;
         return { exitCode: null, kill() {}, exited: Promise.resolve(0), send() {} };
       }) as typeof Bun.spawn;
@@ -98,7 +57,7 @@ describe("a supervisor started by the launcher of an install from before the ren
       await runSupervisor(process.env.OVIS_SOURCE_ROOT);
       ${afterStart}
     `);
-    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("OVIS_") && !name.startsWith("HERDR_WEB_")));
+    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("OVIS_")));
     const child = Bun.spawn([process.execPath, script], { env: { ...env, ...launcherEnv, XDG_CONFIG_HOME: config,
       PORT: String(port), HOST: "127.0.0.1", HERDR_SOCKET: join(directory, "herdr.sock"), OVIS_AUTO_UPDATE: "0" },
     stdout: "pipe", stderr: "pipe" });
@@ -112,28 +71,6 @@ describe("a supervisor started by the launcher of an install from before the ren
       clearTimeout(timer);
     }
   }
-
-  it("runs the release it installed and keeps the state where that launcher looks", async () => {
-    // the v0.4.13 launcher names the checkout HERDR_WEB_SOURCE_ROOT, and it finds the active
-    // release, at every start and every handover after the next install, only under the old
-    // state dir: moved away, the update came back as the source checkout's old version
-    const { directory, root, config, release } = installedRelease();
-    const [bridge, ...more] = await startBridge(directory, config, { HERDR_WEB_SOURCE_ROOT: root });
-    expect(more).toEqual([]);
-    expect(bridge!.cwd).toBe(release);
-    expect(bridge!.stateDir).toBe(join(config, "herdr-web-ui"));
-    expect(lstatSync(join(config, "herdr-web-ui")).isDirectory()).toBe(true);
-  }, 20_000);
-
-  it("falls back from a release that fails to the 0.4.13 checkout, telling its bridge what it reads", async () => {
-    // after a second update, the 0.4.13 launcher's own fallback is the previous release's
-    // supervisor, which starts the source checkout the same way: a bridge that cannot answer
-    // the boot id or is not told it is managed leaves the app down or unable to update
-    const { directory, root, config, release } = installedRelease();
-    const launches = await startBridge(directory, config, { HERDR_WEB_SOURCE_ROOT: root }, true);
-    expect(launches.map((launch) => launch.cwd)).toEqual([release, root]);
-    expect(launches[1]).toEqual({ cwd: root, stateDir: join(config, "herdr-web-ui"), managed: "1", revision: git(root, "rev-parse", "HEAD") });
-  }, 20_000);
 
   function standInInstall(directory: string, release: string, body = ""): void {
     mkdirSync(join(release, "scripts"), { recursive: true });
@@ -160,13 +97,11 @@ describe("a supervisor started by the launcher of an install from before the ren
     });
   }
 
-  it.skipIf(process.platform === "win32")("fetches the Rust PTY host that the 0.4.13 updater left out of the release", async () => {
-    // 0.4.13's updater builds a release without scripts/pty-sidecar.ts install, so the release came
-    // up without its Rust PTY host: its terminals ran on Node, or were mirrored on a PC without Node
+  it.skipIf(process.platform === "win32")("fetches the Rust PTY host when the active release is missing it", async () => {
     const { directory, root, config, release } = installedRelease();
     standInInstall(directory, release);
     const installed = seen(directory, () => installs(directory).length > 0, "the release's Rust PTY host install");
-    await startBridge(directory, config, { HERDR_WEB_SOURCE_ROOT: root });
+    await startBridge(directory, config, { OVIS_SOURCE_ROOT: root, OVIS_LAUNCHER: "1" });
     await installed;
     const [record, ...more] = installs(directory);
     expect(more).toEqual([]);
@@ -177,17 +112,17 @@ describe("a supervisor started by the launcher of an install from before the ren
     const { directory, root, config, release } = installedRelease();
     standInInstall(directory, release);
     const first = seen(directory, () => installs(directory).length === 1, "the first install");
-    await startBridge(directory, config, { HERDR_WEB_SOURCE_ROOT: root });
+    await startBridge(directory, config, { OVIS_SOURCE_ROOT: root, OVIS_LAUNCHER: "1" });
     await first;
     const attempt = join(release, "bin", "ovis-pty-sidecar.attempt");
     writeFileSync(attempt, "kept\n");
-    await startBridge(directory, config, { HERDR_WEB_SOURCE_ROOT: root });
+    await startBridge(directory, config, { OVIS_SOURCE_ROOT: root, OVIS_LAUNCHER: "1" });
     expect(readFileSync(attempt, "utf8")).toBe("kept\n");
     expect(installs(directory)).toHaveLength(1);
     const past = Date.now() / 1000 - 7 * 60 * 60;
     utimesSync(attempt, past, past);
     const second = seen(directory, () => installs(directory).length === 2, "the install after the retry wait");
-    await startBridge(directory, config, { HERDR_WEB_SOURCE_ROOT: root });
+    await startBridge(directory, config, { OVIS_SOURCE_ROOT: root, OVIS_LAUNCHER: "1" });
     await second;
     expect(readFileSync(attempt, "utf8")).not.toBe("kept\n");
   }, 40_000);
@@ -203,7 +138,7 @@ describe("a supervisor started by the launcher of an install from before the ren
       setInterval(() => {}, 60_000);
     `);
     const stop = seen(directory, () => existsSync(stopped), "the install's stop");
-    await startBridge(directory, config, { HERDR_WEB_SOURCE_ROOT: root }, false, `
+    await startBridge(directory, config, { OVIS_SOURCE_ROOT: root, OVIS_LAUNCHER: "1" }, false, `
       const { existsSync, watch } = await import("node:fs");
       await new Promise((resolve) => {
         const look = () => { if (existsSync(${JSON.stringify(started)})) { watcher.close(); resolve(); } };
@@ -244,7 +179,7 @@ describe("a supervisor started by the launcher of an install from before the ren
       setInterval(() => {}, 60_000);
     `);
     try {
-      await startBridge(directory, config, { HERDR_WEB_SOURCE_ROOT: root }, false, `
+      await startBridge(directory, config, { OVIS_SOURCE_ROOT: root, OVIS_LAUNCHER: "1" }, false, `
         const { existsSync, watch } = await import("node:fs");
         await new Promise((resolve) => {
           const look = () => { if (existsSync(${JSON.stringify(started)})) { watcher.close(); resolve(); } };
@@ -279,7 +214,7 @@ describe("a supervisor started by the launcher of an install from before the ren
       setInterval(() => {}, 60_000);
     `);
     try {
-      await startBridge(directory, config, { HERDR_WEB_SOURCE_ROOT: root }, false, `
+      await startBridge(directory, config, { OVIS_SOURCE_ROOT: root, OVIS_LAUNCHER: "1" }, false, `
         const { existsSync, watch } = await import("node:fs");
         await new Promise((resolve) => {
           const look = () => { if (existsSync(${JSON.stringify(started)})) { watcher.close(); resolve(); } };
@@ -294,8 +229,8 @@ describe("a supervisor started by the launcher of an install from before the ren
     }
   }, 40_000);
 
-  it("moves the state dir once a launcher of this version starts it", async () => {
-    const { directory, root, config } = installedRelease();
+  it("moves the legacy state dir when started", async () => {
+    const { directory, root, config } = installedRelease("herdr-web-ui");
     const [bridge] = await startBridge(directory, config, { OVIS_SOURCE_ROOT: root, OVIS_LAUNCHER: "1" });
     expect(bridge!.stateDir).toBe(join(config, "ovis"));
     expect(lstatSync(join(config, "herdr-web-ui")).isSymbolicLink()).toBe(true);

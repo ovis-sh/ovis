@@ -4,7 +4,6 @@ import { chmodSync, copyFileSync, cpSync, createWriteStream, existsSync, mkdirSy
 import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { basename, dirname, join, posix } from "node:path";
-import { ovisName } from "../../../server/legacy-env.ts";
 import type { Saved } from "../../../shared/desktop-command-listener.ts";
 import { WINDOW_SECRET_ENV } from "../../../shared/machines.ts";
 import { isFile, processStart, runProcess, windowsProcessQuery, withoutInherited } from "../../../shared/desktop-process.ts";
@@ -82,8 +81,7 @@ export async function serverEnv(base: Env, options: { hc: string; stateDir: stri
   };
   // an endpoint the app did not name (none on Windows) is not taken from the environment it was started in
   const dropped = new Set(["HERDR_PLUGIN_ROOT", "HERDR_SOCKET", "OVIS_MANAGED", "OVIS_BOOT_ID", "OVIS_TOKEN", ...(options.browserDoor ? [] : ["OVIS_BROWSER_CDP"]), ...(options.windowSecret ? [] : [WINDOW_SECRET_ENV])]);
-  // the server would take a dropped setting back from its name before the rename (server/legacy-env.ts)
-  for (const name of Object.keys(env)) if (dropped.has(name) || dropped.has(ovisName(name) ?? "")) delete env[name];
+  for (const name of dropped) delete env[name];
   if (platform === "darwin" && options.terminalPath) {
     // A GUI launch may have only the system PATH. Keep the shell's search order without searching the working directory.
     try {

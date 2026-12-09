@@ -4,7 +4,6 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { mergeEnvLayers } from "../server/legacy-env.ts";
 
 /**
  * Read in this order, so `.env` wins: `env` is what this plugin read first, `.env` is what herdr's
@@ -65,5 +64,5 @@ export function pluginConfigDir(env: Record<string, string | undefined>, home: s
 /** Ovis's settings files, read without copying any legacy files. */
 export function readPluginSettings(env: Record<string, string | undefined>, home: string): Record<string, string | undefined> {
   const dir = pluginConfigDir(env, home);
-  return mergeEnvLayers(ENV_FILES.map((name) => join(dir, name)).filter((file) => existsSync(file)).map(readEnvFile));
+  return Object.assign({}, ...ENV_FILES.map((name) => join(dir, name)).filter((file) => existsSync(file)).map(readEnvFile));
 }

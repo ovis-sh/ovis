@@ -641,14 +641,10 @@ describe.skipIf(platform() === "win32")("the ovis launcher install.sh writes", (
 
     const moved = pc();
     moved.pc.release(moved.root, "add", { state: join(moved.pc.scratch, "state elsewhere"), label: "in OVIS_STATE_DIR" });
+    moved.pc.release(moved.root, "add", { state: join(moved.pc.scratch, "shell"), label: "in the shell's" });
     moved.pc.settings("env", `# the plugin's settings\n\nnot a setting\n=nothing\n  OVIS_STATE_DIR = "${join(moved.pc.scratch, "state elsewhere")}"  \nOVIS_TOKEN=secret\n`);
     expect(ran(moved.pc, moved.root)).toBe("in OVIS_STATE_DIR");
-
-    const legacy = pc();
-    legacy.pc.release(legacy.root, "add", { state: join(legacy.pc.scratch, "old-name"), label: "in HERDR_WEB_STATE_DIR" });
-    legacy.pc.release(legacy.root, "add", { state: join(legacy.pc.scratch, "shell"), label: "in the shell's" });
-    legacy.pc.settings("env", `HERDR_WEB_STATE_DIR='${join(legacy.pc.scratch, "old-name")}'\n`);
-    expect(ran(legacy.pc, legacy.root, { OVIS_STATE_DIR: join(legacy.pc.scratch, "shell") })).toBe("in HERDR_WEB_STATE_DIR");
+    expect(ran(moved.pc, moved.root, { OVIS_STATE_DIR: join(moved.pc.scratch, "shell") })).toBe("in OVIS_STATE_DIR");
 
     const port = pc();
     port.pc.release(port.root, "add", { label: "port 7317" });

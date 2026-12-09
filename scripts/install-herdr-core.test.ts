@@ -184,7 +184,7 @@ describe("core_settings", () => {
     const config = join(home, ".config", "ovis");
     mkdirSync(config, { recursive: true });
     writeFileSync(join(config, "env"), "PORT=7400\nOVIS_RUNTIME=herdr-core\n", { mode: 0o600 });
-    writeFileSync(join(config, ".env"), "OVIS_TOKEN=secret\nOVIS_RUNTIME=herdr\nHERDR_WEB_RUNTIME=herdr\n", { mode: 0o600 });
+    writeFileSync(join(config, ".env"), "OVIS_TOKEN=secret\nOVIS_RUNTIME=herdr\n", { mode: 0o600 });
     const result = sh("core_settings", env);
     expect(result.out).toContain(".env named another runtime");
     expect(readFileSync(join(config, "env"), "utf8")).toBe("PORT=7400\nOVIS_RUNTIME=herdr-core\n");

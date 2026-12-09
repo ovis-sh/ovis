@@ -423,7 +423,7 @@ Other PCs over SSH are added in Ovis (Settings → PCs & devices → **Add a con
 | `OVIS_AUTO_UPDATE` | `0` | `1` installs new versions automatically |
 | `OVIS_STATE_DIR` | `~/.config/ovis` | Push keys, device subscriptions, PC registrations, update builds. Keep it across reinstalls. |
 
-The old `HERDR_WEB_*` names still work. The [user guide](docs/guide.md#configuration) lists the rest.
+The [user guide](docs/guide.md#configuration) lists the rest.
 
 ## Update
 

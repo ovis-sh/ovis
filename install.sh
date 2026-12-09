@@ -238,7 +238,7 @@ open_app() {
   loopback=0
   case "$host" in 127.0.0.1 | localhost) loopback=1 ;; esac
   opener=""
-  if [ -z "${CI:-}" ] && [ -z "${OVIS_NO_OPEN:-${HERDR_WEB_NO_OPEN:-}}" ] && [ -z "${SSH_CONNECTION:-}" ] && [ -z "${SSH_TTY:-}" ] && [ "$loopback" = 1 ]; then
+  if [ -z "${CI:-}" ] && [ -z "${OVIS_NO_OPEN:-}" ] && [ -z "${SSH_CONNECTION:-}" ] && [ -z "${SSH_TTY:-}" ] && [ "$loopback" = 1 ]; then
     if [ "$os" = darwin ]; then
       ! command -v open >/dev/null 2>&1 || opener=open
     elif [ -n "${BROWSER:-}" ] && command -v "$BROWSER" >/dev/null 2>&1; then
@@ -264,8 +264,7 @@ open_app() {
 # JavaScript, with no single quote in it, since the launcher keeps it in one. It finds what
 # scripts/plugin.ts finds, the same way:
 # - the settings: the shell's own, then the plugin's `env` and `.env` files (KEY=value lines, read and
-#   never run; `.env` wins, and a file wins over the shell), each with its names from before the rename
-#   (readEnvFile, mergeEnvLayers). The files are in HERDR_PLUGIN_CONFIG_DIR, else the folder herdr
+#   never run; `.env` wins, and a file wins over the shell). The files are in HERDR_PLUGIN_CONFIG_DIR, else the folder herdr
 #   names for the plugin, else ~/.config/ovis;
 # - the release: updates/<the first 16 of sha256("<checkout>:<port>")>/current.json and no other
 #   folder, taken only while it names the checkout's commit and a release-* folder of its own
@@ -310,16 +309,7 @@ release_js() {
       }
       return vars;
     };
-    const env = {};
-    for (const layer of [process.env, ...FILES.map((name) => join(config, name)).filter((file) => existsSync(file)).map(read)]) {
-      const named = { ...layer };
-      for (const [name, value] of Object.entries(layer)) {
-        if (!name.startsWith("HERDR_WEB_") || value === undefined) continue;
-        const next = name === "HERDR_WEB_UI_REF" ? "OVIS_REF" : "OVIS_" + name.slice("HERDR_WEB_".length);
-        if (named[next] === undefined) named[next] = value;
-      }
-      Object.assign(env, named);
-    }
+    const env = Object.assign({}, process.env, ...FILES.map((name) => join(config, name)).filter((file) => existsSync(file)).map(read));
     const isDir = (path) => { try { return statSync(path).isDirectory(); } catch { return false; } };
     const same = (left, right) => { try { return readFileSync(left).equals(readFileSync(right)); } catch { return false; } };
     const COPIES = ["devices.json", "preferences.json", "muted-panes.json", "preferences-id.json", "state-merge.json", "state-merge-devices-incomplete.json"];
@@ -660,7 +650,7 @@ add_pc() {
     trap - INT
     return 0
   fi
-  [ "$terminal" = 1 ] && [ -z "${OVIS_NO_OPEN:-${HERDR_WEB_NO_OPEN:-}}" ] || return 0
+  [ "$terminal" = 1 ] && [ -z "${OVIS_NO_OPEN:-}" ] || return 0
   (exec 3<>/dev/tty) 2>/dev/null || return 0
   in_foreground || return 0
   trap ':' INT
@@ -697,7 +687,7 @@ join_takes() {
 # from, in its foreground (a background job that read it would be stopped), and no install run for someone else
 # (OVIS_NO_OPEN, which the app's SSH installer sets).
 join_answerable() {
-  [ "$terminal" = 1 ] && [ -z "${OVIS_NO_OPEN:-${HERDR_WEB_NO_OPEN:-}}" ] || return 1
+  [ "$terminal" = 1 ] && [ -z "${OVIS_NO_OPEN:-}" ] || return 1
   (exec 3<>/dev/tty) 2>/dev/null || return 1
   in_foreground
 }
@@ -1417,13 +1407,13 @@ core_settings() {
   core_dirs
   mkdir -p "$settings_dir"
   for settings_file in "$settings_dir/env" "$settings_dir/.env"; do
-    grep -Eqs '^[[:space:]]*(OVIS_RUNTIME|OVIS_HC_BIN|HERDR_WEB_RUNTIME|HERDR_WEB_HC_BIN)[[:space:]]*=' "$settings_file" || continue
-    if grep -Es '^[[:space:]]*(OVIS_RUNTIME|HERDR_WEB_RUNTIME)[[:space:]]*=' "$settings_file" | grep -qv '=[[:space:]]*["'\'']*herdr-core["'\'']*[[:space:]]*$'; then
+    grep -Eqs '^[[:space:]]*(OVIS_RUNTIME|OVIS_HC_BIN)[[:space:]]*=' "$settings_file" || continue
+    if grep -Es '^[[:space:]]*OVIS_RUNTIME[[:space:]]*=' "$settings_file" | grep -qv '=[[:space:]]*["'\'']*herdr-core["'\'']*[[:space:]]*$'; then
       say "$settings_file named another runtime; Ovis runs on herdr-core now"
     fi
     # a copy with the file's own mode, then moved over it: an interrupted run leaves the file whole
     cp -p "$settings_file" "$settings_file.new" || fail "could not write $settings_file"
-    grep -Ev '^[[:space:]]*(OVIS_RUNTIME|OVIS_HC_BIN|HERDR_WEB_RUNTIME|HERDR_WEB_HC_BIN)[[:space:]]*=' "$settings_file" >"$settings_file.new" || true
+    grep -Ev '^[[:space:]]*(OVIS_RUNTIME|OVIS_HC_BIN)[[:space:]]*=' "$settings_file" >"$settings_file.new" || true
     mv -f "$settings_file.new" "$settings_file" || fail "could not write $settings_file"
   done
   # a last line without its newline would run into the new one
@@ -1742,7 +1732,7 @@ herdr_failed() {
 }
 
 ref_not_moved() {
-  [ -n "${OVIS_REF:-${HERDR_WEB_UI_REF:-}}" ] || return 0
+  [ -n "${OVIS_REF:-}" ] || return 0
   # What git answers, by the rule scripts/plugin-launch.ts (checkoutCommit) and install.ps1 read the installed commit
   # by: a checkout's top level has its commit; a folder inside another repository (--show-prefix names its path there:
   # git would read that repository's commit, not the plugin's) or one git says is no repository has none; anything else
@@ -1824,7 +1814,7 @@ install_core() {
   elif [ -e "$APP_DIR" ]; then
     fail "$APP_DIR is there but is not an Ovis checkout; move it away and run this again"
   else
-    ref=${OVIS_REF:-${HERDR_WEB_UI_REF:-$(latest_release)}}
+    ref=${OVIS_REF:-$(latest_release)}
     [ -n "$ref" ] || fail "could not look up the latest release on github.com. Check the connection and run this again."
     say "found herdr-core ($core), so Ovis runs on it: no herdr or herdr plugin needed"
     say "installing Ovis $ref into $APP_DIR (about a minute)"
@@ -1857,7 +1847,7 @@ install_plugin() {
   move=1
   if ! herdr plugin list 2>/dev/null | grep -q "$PLUGIN "; then
     need git
-    ref=${OVIS_REF:-${HERDR_WEB_UI_REF:-$(latest_release)}}
+    ref=${OVIS_REF:-$(latest_release)}
     [ -n "$ref" ] || fail "could not look up the latest release on github.com. Check the connection and run this again."
     case "$(ref_plugin_id "$ref")" in
       "$LEGACY_PLUGIN") PLUGIN=$LEGACY_PLUGIN ;;
@@ -1952,7 +1942,7 @@ refuse_source_over_binary() {
 
 pick_install() {
   binary=0
-  ref=${OVIS_REF:-${HERDR_WEB_UI_REF:-}}
+  ref=${OVIS_REF:-}
   binary_home=0
   [ ! -e "$OVIS_HOME/bin/ovis-server" ] || binary_home=1
   if [ "${OVIS_FROM_SOURCE:-}" = 1 ]; then
@@ -1996,7 +1986,7 @@ pick_install() {
     22 | 37)
       [ "$old_shape" = 0 ] || say "Ovis $ref's signed ovis-server.json has the shape from before this installer"
       if [ "$binary_home" = 1 ]; then
-        [ -z "${OVIS_REF:-${HERDR_WEB_UI_REF:-}}" ] || refuse_source_over_binary "Ovis $ref ships no compiled server, so it would be a source install"
+        [ -z "${OVIS_REF:-}" ] || refuse_source_over_binary "Ovis $ref ships no compiled server, so it would be a source install"
         say "could not check the release $ref ($releases, curl exit $probe_status); the installed Ovis stays as it is, nothing was changed"
         exit 0
       fi

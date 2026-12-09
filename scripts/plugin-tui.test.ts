@@ -665,8 +665,8 @@ describe("the screen's start", () => {
     expect(reached.filter((file) => /^tui\/(view|emulator|core)\//.test(file))).toEqual([]);
   });
 
-  /** Ovis's own names as a shell that also runs the server exports them: a token, keys and secrets, by the name of today and the one before */
-  const SERVER = { OVIS_TOKEN: "exported", OVIS_URL: "http://127.0.0.1:9", OVIS_OPENAI_API_KEY: "sk-canary", OVIS_PORTAL_OIDC_CLIENT_SECRET: "canary", OVIS_HC_BIN: "/bin/hc", HERDR_WEB_TOKEN: "old-name", HERDR_WEB_PASSWORD: "old-name" };
+  /** Ovis's own names as a shell that also runs the server exports them: a token, keys and secrets */
+  const SERVER = { OVIS_TOKEN: "exported", OVIS_URL: "http://127.0.0.1:9", OVIS_OPENAI_API_KEY: "sk-canary", OVIS_PORTAL_OIDC_CLIENT_SECRET: "canary", OVIS_HC_BIN: "/bin/hc" };
 
   it("gives the screen the caller's environment with none of Ovis's own names but the two it reads", () => {
     expect(tuiEnv({ TERM: "xterm", HC_SESSION: "s", HERDR_CONFIG_PATH: "/keys.toml", ...SERVER, OVIS_TUI_STATE_DIR: "/state", OVIS_ALLOW_LIVE_HERDR: "1" }))
@@ -723,11 +723,11 @@ describe.skipIf(process.platform === "win32")("a recording stand-in hc", () => {
     const { bin, record } = standIn();
     mkdirSync(join(scratch, ".config", "ovis"), { recursive: true });
     writeFileSync(join(scratch, ".config", "ovis", "env"), `OVIS_HC_BIN=${bin}\nOVIS_TOKEN=only-in-the-settings\nPORT=7317\n`);
-    const caller = { PATH: process.env["PATH"] ?? "/usr/bin:/bin", HOME: scratch, HC_SOCKET: join(scratch, "run", "hc.sock"), OVIS_URL: "http://127.0.0.1:7317", HERDR_WEB_TOKEN: "old-name" };
+    const caller = { PATH: process.env["PATH"] ?? "/usr/bin:/bin", HOME: scratch, HC_SOCKET: join(scratch, "run", "hc.sock"), OVIS_URL: "http://127.0.0.1:7317" };
     const run = parts("y", caller);
     expect(await launchTui([], run.parts)).toBe(0);
     for (const file of [`${record}.version`, record]) {
-      expect(Object.keys(recorded(file)).filter((name) => /^(?:OVIS_|HERDR_WEB_|PORT$)/.test(name)), file).toEqual([]);
+      expect(Object.keys(recorded(file)).filter((name) => /^(?:OVIS_|PORT$)/.test(name)), file).toEqual([]);
     }
   });
 

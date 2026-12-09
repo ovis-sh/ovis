@@ -17,7 +17,7 @@
 # must be for, and the installer fails
 # unless the PC joined. -Help lists them.
 param(
-    [string]$Ref = $(if ($env:OVIS_REF) { $env:OVIS_REF } else { $env:HERDR_WEB_UI_REF }),
+    [string]$Ref = $env:OVIS_REF,
     [switch]$Add,
     [string]$Account = $env:OVIS_ADD_ACCOUNT,
     [switch]$NoService,
@@ -91,7 +91,7 @@ if ($joinGiven) {
     }
     # with no account named, the person at this terminal confirms the invite's account: where nobody can answer, the join
     # is refused now, not after the install
-    if (-not $Account -and (-not (Test-Terminal) -or $env:OVIS_NO_OPEN -or $env:HERDR_WEB_NO_OPEN)) {
+    if (-not $Account -and (-not (Test-Terminal) -or $env:OVIS_NO_OPEN)) {
         throw "A join where nobody can answer needs the account the invite is for: add -Account <id> (Settings -> Manage account in Ovis shows it, or ovis status --json on a PC already in it; OVIS_ADD_ACCOUNT=<id> for irm | iex). Nothing was installed. $usage"
     }
 }
@@ -245,7 +245,7 @@ function Find-Plugin([string]$Id = $pluginId) {
 # (server/herdr-core/runtime-file.ts: runtime-<port>.json in Ovis's state dir, the OVIS_STATE_DIR its settings name, else
 # ~\.config\ovis, for the port the plugin serves on: PORT in its settings, else scripts/plugin.ts's plugin-port there)
 function Get-AppLocation([string]$ConfigDir) {
-    $state = Get-Setting $ConfigDir 'OVIS_STATE_DIR', 'HERDR_WEB_STATE_DIR'
+    $state = Get-Setting $ConfigDir 'OVIS_STATE_DIR'
     if (-not $state) { $state = $env:OVIS_STATE_DIR }
     if (-not $state) { $state = if ($env:XDG_CONFIG_HOME) { Get-OwnDir $env:XDG_CONFIG_HOME } else { $coreSettings } }
     $port = Get-Setting $ConfigDir 'PORT'
@@ -255,7 +255,7 @@ function Get-AppLocation([string]$ConfigDir) {
 }
 function Get-PluginRuntime([string]$Id) {
     $dir = try { Run-Tool herdr @('plugin', 'config-dir', $Id) } catch { '' }
-    $set = Get-Setting $dir 'OVIS_RUNTIME', 'HERDR_WEB_RUNTIME'
+    $set = Get-Setting $dir 'OVIS_RUNTIME'
     if ($set) { return $set }
     $location = Get-AppLocation $dir
     try { "$((Get-Content -Raw -LiteralPath (Join-Path $location.State "runtime-$($location.Port).json") -ErrorAction Stop | ConvertFrom-Json).runtime)" } catch { '' }
@@ -267,7 +267,7 @@ if ($herdrHere -and $runtime -ne 'herdr') {
     if (-not $runtime -and $corePlugins) {
         $onCore = @($corePlugins | Where-Object { (Get-PluginRuntime $_.plugin_id) -eq 'herdr-core' })
         # the hc the plugin's own settings name, which it runs on
-        $core = Find-Core @($corePlugins | ForEach-Object { Get-Setting $(try { Run-Tool herdr @('plugin', 'config-dir', $_.plugin_id) } catch { '' }) 'OVIS_HC_BIN', 'HERDR_WEB_HC_BIN' })
+        $core = Find-Core @($corePlugins | ForEach-Object { Get-Setting $(try { Run-Tool herdr @('plugin', 'config-dir', $_.plugin_id) } catch { '' }) 'OVIS_HC_BIN' })
         if ($onCore -and $core) { $runtime = 'herdr-core' }
         elseif ($core) { Write-Host 'Ovis: found herdr-core (hc). Ovis runs as a herdr plugin on herdr''s terminals; to run it on the Herdr app''s terminals without herdr, switch in Settings > About > Terminals, then run this again' }
     }
@@ -1056,7 +1056,7 @@ function Stop-CompiledOvis([string]$ConfigDir, [string]$StateDir) {
 # Ovis on herdr-core's start (Write-CoreLauncher), its sign-in start, and what a move from herdr's plugin compares: a
 # folder's settings without the lines Write-CoreSettings writes
 $coreLauncher = Join-Path $ovisHome 'start-ovis.ps1'
-$runtimeLines = '^\s*(OVIS_RUNTIME|OVIS_HC_BIN|HERDR_WEB_RUNTIME|HERDR_WEB_HC_BIN)\s*='
+$runtimeLines = '^\s*(OVIS_RUNTIME|OVIS_HC_BIN)\s*='
 $utf8 = New-Object Text.UTF8Encoding $false
 if ($runtime -eq 'herdr-core') {
     $tokenWhere = "put OVIS_TOKEN=<token> in the file env in $coreSettings, then restart Ovis (ovis stop, then $windowsPowerShell -File `"$coreLauncher`")"
@@ -1845,7 +1845,7 @@ if ($herdrNow.Running) {
     $origin = [regex]::Match($status, '^running (\S+)').Groups[1].Value
     $opened = $false
     if ($newInstall -and $origin -match '^https?://(127\.0\.0\.1|localhost)(:\d+)?(?:/|$)' -and
-        -not $env:CI -and -not $env:OVIS_NO_OPEN -and -not $env:HERDR_WEB_NO_OPEN -and -not $env:SSH_CONNECTION -and
+        -not $env:CI -and -not $env:OVIS_NO_OPEN -and -not $env:SSH_CONNECTION -and
         [Environment]::UserInteractive) {
         try {
             Start-Process $origin
@@ -2135,7 +2135,7 @@ if ($wantAdd) {
             }
         }
     }
-    elseif (-not (Test-Terminal) -or $env:OVIS_NO_OPEN -or $env:HERDR_WEB_NO_OPEN) { $addResult = 'terminal' }
+    elseif (-not (Test-Terminal) -or $env:OVIS_NO_OPEN) { $addResult = 'terminal' }
     elseif (-not $readsAnswers) { $addResult = 'old' }
     else {
         Write-Host ''

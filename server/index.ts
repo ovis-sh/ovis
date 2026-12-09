@@ -1,6 +1,5 @@
 import type { TailnetPcsOptions } from "./tailnet-pcs.ts";
 import type { SshCandidatesOptions } from "./ssh-candidates.ts";
-import "./adopt-legacy-env.ts";
 import { LAUNCHED_BY_RUST } from "./launcher-channel.ts";
 import { launcherUpdates } from "./launcher-updates.ts";
 import { claimServerState, machineEngine, machineFailure, machineHerdrBinary, machineSnapshot, machineSocket, machineSocketRefusal, machineUnauthorized, MACHINE_DIRECT_CARRIER_ENABLED, ownerSocketPath } from "./machine-profile.ts";
@@ -54,7 +53,7 @@ import { AGENT_CATALOG, catalogPlatform } from "../shared/agent-catalog.ts";
 import { AgentInstaller } from "./agent-catalog-install.ts";
 import { type BackgroundAgentDeps } from "./background-agent.ts";
 import { herdrSocketPath, ping, sessionSnapshot } from "./herdr/client.ts";
-import { coreAcp, coreConnection, coreEnvironmentSettled, coreRestoreScreen, coreSeenMarker, hcBin, hcMachine, NoAltRuntimeError, NoHerdrCoreError, runtime, setRuntime, startRuntime } from "./herdr-core/runtime.ts";
+import { coreAcp, coreConnection, coreEnvironmentSettled, coreRestoreScreen, coreSeenMarker, hcBin, hcMachine, NoHerdrCoreError, runtime, setRuntime, startRuntime } from "./herdr-core/runtime.ts";
 import { capabilities } from "./runtime/capabilities.ts";
 import { chooseRuntime, runtimeService, type RuntimeChoice, type RuntimeService } from "./herdr-core/runtime-choice.ts";
 import { moveService, type HcInstaller } from "./runtime-move-service.ts";
@@ -1073,7 +1072,7 @@ export async function serve(): Promise<void> {
   const startEnv = { ...process.env };
   let herdrCore: Awaited<ReturnType<typeof startRuntime>>;
   let choice: RuntimeChoice;
-  let fallback: "no_herdr_core" | "no_alt_runtime" | undefined;
+  let fallback: "no_herdr_core" | undefined;
   let machineRefusal: () => string | null | Promise<string | null> = () => null;
   try {
     if (profile) {
@@ -1090,8 +1089,7 @@ export async function serve(): Promise<void> {
       try {
         herdrCore = await startRuntime(stateDir);
       } catch (err) {
-        const missing = choice.runtime === "herdr-core" && err instanceof NoHerdrCoreError ? "no_herdr_core"
-          : choice.runtime === "alt-runtime" && err instanceof NoAltRuntimeError ? "no_alt_runtime" : null;
+        const missing = choice.runtime === "herdr-core" && err instanceof NoHerdrCoreError ? "no_herdr_core" : null;
         if (choice.source !== "saved" || missing === null) throw err;
         console.error(`The ${choice.runtime} chosen in Settings cannot start (${err instanceof Error ? err.message : String(err)}); serving herdr.`);
         choice = { ...choice, runtime: "herdr" };

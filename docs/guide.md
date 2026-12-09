@@ -1250,7 +1250,7 @@ macOS). See [INSTALL.md](../INSTALL.md#2-choose-the-install-method).
 
 ## Configuration
 
-Each `OVIS_*` variable was called `HERDR_WEB_*` before Ovis took its name (`OVIS_REF` was `HERDR_WEB_UI_REF`). The old names still work; where both are set, the `OVIS_*` one wins. The state dir moved from `~/.config/herdr-web-ui` to `~/.config/ovis` the first time the new version ran, leaving a link at the old path.
+The state dir moved from `~/.config/herdr-web-ui` to `~/.config/ovis` the first time the new version ran, leaving a link at the old path.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |

@@ -173,7 +173,7 @@ namespace Ovis
 
         /// <summary>
         /// The token the plugin's settings files give the server (scripts/plugin.ts reads `env`, then `.env`, which wins),
-        /// so the app can ask a server behind one for its version. Its old name counts where the new one is unset.
+        /// so the app can ask a server behind one for its version.
         /// </summary>
         public static string EnvToken(IEnumerable<string> files)
         {
@@ -190,18 +190,18 @@ namespace Ovis
                     vars[line.Substring(0, eq).Trim()] = line.Substring(eq + 1).Trim().Trim('"', '\'');
                 }
                 string value;
-                if ((vars.TryGetValue("OVIS_TOKEN", out value) || vars.TryGetValue("HERDR_WEB_TOKEN", out value)) && value.Length > 0) token = value;
+                if (vars.TryGetValue("OVIS_TOKEN", out value) && value.Length > 0) token = value;
             }
             return token;
         }
 
         /// <summary>
-        /// The token names the environment sets, as one settings layer under the plugin's files. A name it does not set
-        /// stays out: written empty, it would hide the old name, which `plugin.ts` reads then.
+        /// The token the environment sets, as one settings layer under the plugin's files.
         /// </summary>
         public static string EnvironmentLayer(Func<string, string> variable)
         {
-            return string.Join("\n", new[] { "OVIS_TOKEN", "HERDR_WEB_TOKEN" }.Select(name => new { name, value = variable(name) }).Where(set => set.value != null).Select(set => set.name + "=" + set.value));
+            var value = variable("OVIS_TOKEN");
+            return value == null ? "" : "OVIS_TOKEN=" + value;
         }
 
         public static bool UpdatesUnmanaged(string json)

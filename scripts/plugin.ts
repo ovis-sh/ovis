@@ -20,7 +20,6 @@
  *   token and any overrides are read from `env` and `.env` in HERDR_PLUGIN_CONFIG_DIR.
  */
 
-import { mergeEnvLayers } from "../server/legacy-env.ts";
 import { sameSocket } from "../server/herdr/test-session.ts";
 import { acquireOwnerDirectory, guardPath, type OwnerLease } from "../server/owner-guard.ts";
 import { parseBirth, readProcessBirth } from "../server/process-owner.ts";
@@ -159,7 +158,7 @@ function adoptLegacyConfig(dir: string): void {
 const CONFIG_FILES = ENV_FILES.map((name) => join(CONFIG_DIR, name)).filter((file) => existsSync(file));
 const fileVars = CONFIG_FILES.map(readEnvFile);
 const shadowed = fileVars.length === 2 ? Object.keys(fileVars[0]!).filter((key) => key in fileVars[1]! && fileVars[0]![key] !== fileVars[1]![key]) : [];
-const env = mergeEnvLayers([process.env, ...fileVars]);
+const env: Record<string, string | undefined> = Object.assign({}, process.env, ...fileVars);
 if (desktopPort !== null) {
   env["PORT"] = String(desktopPort);
   env["HOST"] = "127.0.0.1";
@@ -169,12 +168,12 @@ if (desktopPort !== null) {
  * to the release Settings installed (handOn) is told it apart: its own environment is the merged one.
  */
 const GIVEN_STATE_DIR_VARIABLE = "OVIS_PLUGIN_GIVEN_STATE_DIR";
-const givenStateDir = process.env[GIVEN_STATE_DIR_VARIABLE] ?? mergeEnvLayers([process.env])["OVIS_STATE_DIR"] ?? "";
+const givenStateDir = process.env[GIVEN_STATE_DIR_VARIABLE] ?? process.env["OVIS_STATE_DIR"] ?? "";
 // resolved where the command was run: a handed-on release runs in the plugin's root. And told this process alone: a server
 // or command it starts reads its own
 const GIVEN_STATE_DIR = givenStateDir === "" ? "" : resolve(givenStateDir);
 delete env[GIVEN_STATE_DIR_VARIABLE];
-const configuredSocketValue = mergeEnvLayers(fileVars)["HERDR_SOCKET"] ?? "";
+const configuredSocketValue = Object.assign({}, ...fileVars)["HERDR_SOCKET"] ?? "";
 const configuredSocket = configuredSocketValue !== "";
 const PATH_KEY = platform() === "win32" ? Object.keys(env).sort().find(key => key.toLowerCase() === "path") ?? "PATH" : "PATH";
 const APP_STATE_DIR = defaultStateDir(env);
@@ -245,7 +244,7 @@ function stateDirWayOut(): string {
   const given = GIVEN_STATE_DIR;
   if (!machineProfile || given === "" || serverDoor() !== null || sameDir(given, APP_STATE_DIR)) return "";
   // the last file that sets it is the one that wins
-  const setting = CONFIG_FILES.filter((_, index) => "OVIS_STATE_DIR" in mergeEnvLayers([fileVars[index]!]));
+  const setting = CONFIG_FILES.filter((_, index) => "OVIS_STATE_DIR" in fileVars[index]!);
   const file = setting[setting.length - 1];
   if (file === undefined) return "";
   return `${file} sets OVIS_STATE_DIR to ${APP_STATE_DIR}, which wins over ${given}. Run it with that profile's HERDR_PLUGIN_CONFIG_DIR, or set the same OVIS_STATE_DIR in the file.\n`;
@@ -403,7 +402,7 @@ async function appOnPort(): Promise<boolean> {
 }
 
 function isNonHerdrRuntime(runtime: string | null | undefined): boolean {
-  return runtime === "herdr-core" || runtime === "alt-runtime";
+  return runtime === "herdr-core";
 }
 
 function defaultHerdrSocket(vars: Readonly<Record<string, string | undefined>>): string | null {
