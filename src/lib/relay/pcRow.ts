@@ -105,7 +105,7 @@ function rowWord(facts: PcRowFacts, reach: PcReachability["reach"], firstCheck: 
 
 /**
  * A PC is On, as every place that shows it says: its row's word, the one its dot is drawn from (DOT). A folded tree has no
- * session and is On when a check found it on; a session's own panes and runtime are the session's (pcSession.machineOnline).
+ * session and is On when a check found it on; a session's own panes and runtime are the session's (rowSessionUp).
  */
 export function rowOnline(row: Pick<PcRow, "word">): boolean {
   return row.word === "on";
