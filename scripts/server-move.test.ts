@@ -98,6 +98,15 @@ describe("server-move", () => {
     expect(tree(root)).toBe(before);
   });
 
+  it("keeps a resident workspace manifest outside the moved workflow filter", () => {
+    const root = repoOf({
+      "server/a.ts": "", "apps/host/package.json": "{}",
+      ".github/workflows/host.yml": "paths:\n  - 'server/**'\n",
+    });
+    expect(move(root, "--only", "host").code).toBe(0);
+    expect(read(root, ".github/workflows/host.yml")).toBe("paths:\n  - 'apps/host/a.ts'\n");
+  });
+
   it("does not move a more specific root in its parent's wave, or lose a file-only package's references", () => {
     const root = repoOf({
       "app/package.json": "{}", "app/electron/main.ts": "",
