@@ -64,11 +64,24 @@ export function machineSessionEnded(machine: Pick<Machine, "state">): boolean {
   return machine.state === "disconnected" || machine.state === "error";
 }
 
-export function pcSession(machine: SessionMachine & Pick<Machine, "id">) {
+export interface PcSession {
+  readonly resting: boolean;
+  readonly errorState: boolean;
+  readonly state: Machine["state"];
+  readonly away: MachineAway | null;
+  readonly update: boolean;
+  /** its login waits on the person's approval (Tailscale SSH in check mode): no failure, and no try fixes it but theirs */
+  readonly approval?: boolean;
+  /** the PC refused this saved pairing's key, and that ended the session (Machine.pairing_refused) */
+  readonly pairingRefused?: true;
+}
+
+export function pcSession(machine: SessionMachine & Pick<Machine, "id">): PcSession {
   // An intentionally closed session has no observation about whether the PC itself is off.
   const resting = machine.state === "disconnected" && otherPcServer(machine.id) !== null;
   const errorState = machine.state === "error";
   return { resting, errorState, state: machine.state, away: machineAway(machine), update: machine.action_required === "update_bridge",
+    approval: machine.enabled !== false && machine.action_required === "tailscale_check",
     ...(errorState && machine.pairing_refused === true ? { pairingRefused: true as const } : {}) };
 }
 
