@@ -1,5 +1,5 @@
 import { shownPairings, subscribeMachineEvents } from "./machine-events.ts";
-import { wireMachine, wireMachineEvent, type WireMachine } from "../shared/compact-agents.ts";
+import { rosterWire, wireMachine, wireMachineEvent, type WireMachine } from "../shared/compact-agents.ts";
 import { isForwardBind, type DevicePairedEvent, type DevicePairedSeenEvent, type DeviceRemovedEvent, type MachineForwardRequest, type MachineForwardResponse, type MachineRoster, type PcInstallJob, type PcInstallRequest, type PcUpdateAll, type PcUpdateStarted, type PendingRedemptionsEvent, type RelayPairingsEvent, type RemotePairingsEvent, type SetupAction, type SetupRequest } from "../shared/machines.ts";
 import type { AgentRowTokens } from "../shared/pane-tokens.ts";
 import type { SharedPreferences } from "../shared/preferences.ts";
@@ -99,7 +99,7 @@ async function handleWindowPc(request: Request, action: string, manager: Machine
   }
   try {
     return jsonResponse({ machine: wireMachine(await manager.openAccountPc(body.pc, body.public_key,
-      typeof body.refused_pairing === "string" ? body.refused_pairing : undefined), false) });
+      typeof body.refused_pairing === "string" ? body.refused_pairing : undefined), { ...rosterWire(new URL(request.url).searchParams), compact: false }) });
   } catch (error) {
     if (error instanceof AccountPcError && error.failure === "invalid") return fail("invalid_body", error.message, 400);
     if (!(error instanceof WindowPcError)) throw error;
@@ -254,10 +254,11 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
       // (withoutHiddenTokens), and without a PC's own agent_refs (wireMachine)
       // the PCs the own window opened are that window's alone (machine-events.ts `hidden`)
       const listed = () => ownWindow ? shownPairings(manager.list()) : manager.list().filter((machine) => !manager.ownWindowDrives(machine.id));
-      const shown = () => withoutHiddenTokens(herdrSidebar?.get() ?? null, listed()).map((machine) => wireMachine(machine, false));
+      const wire = rosterWire(url.searchParams);
+      const shown = () => withoutHiddenTokens(herdrSidebar?.get() ?? null, listed()).map((machine) => wireMachine(machine, { ...wire, compact: false }));
       if (asked.length === 0) {
-        if (url.searchParams.get("compact_agents") !== "1") return jsonResponse({ machines: shown() } satisfies MachineRoster);
-        return jsonResponse({ machines: shown().map((machine) => wireMachine(machine, true)) } satisfies { machines: WireMachine[] });
+        if (!wire.compact) return jsonResponse({ machines: shown() } satisfies MachineRoster);
+        return jsonResponse({ machines: shown().map((machine) => wireMachine(machine, wire)) } satisfies { machines: WireMachine[] });
       }
       if (asked.length > 1 || asked[0] === "") return fail("invalid_query", "verify_source_boot names one PC", 400);
       const machineId = asked[0]!;
@@ -349,8 +350,9 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
             if (bytes.byteLength > MACHINE_EVENTS_QUEUE_BYTES) large.push({ end: written, bytes: bytes.byteLength });
             retell();
           };
+          const wire = rosterWire(url.searchParams);
           stop = subscribeMachineEvents({ manager, preferences, herdrSidebar, seen, pairings, ...(ownWindow ? {} : { hidden: (id: string) => manager.ownWindowDrives(id) }) },
-            (event) => send(`data: ${JSON.stringify(wireMachineEvent(event, url.searchParams.get("compact_agents") === "1"))}\n\n`));
+            (event) => send(`data: ${JSON.stringify(wireMachineEvent(event, wire))}\n\n`));
           if (closed) { cleanup(); return; }
           // Named SSE event so EventSource clients can observe liveness via addEventListener("heartbeat")
           // without triggering onmessage or breaking existing data-only event parsers.

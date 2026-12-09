@@ -17,7 +17,7 @@ import type { EditableText, PaneDocuments, TextSaved, TextSaveRequest } from "..
 import { parseSystemReport } from "./systemReport.ts";
 import { TAILNET_NODE_ROUTES, type TailnetNodesAnswer } from "../../shared/tailnet-nodes.ts";
 import { otherPcServer } from "./relay/otherPcs.ts";
-import { LOCAL_MACHINE, machinePath, type OwnJoinRequest, type BridgeHealth, type HerdrCoreFacts, type HerdrIdentity, type HerdrRuntimeFacts, type Machine, type MachineRoster, type PcInstallJob, type PcInstallRequest, type PendingKey, type RuntimeName, type SetupAction, type SetupJob, type SetupRequest } from "../../shared/machines.ts";
+import { LOCAL_MACHINE, MACHINE_ACTIONS_QUERY, machinePath, type OwnJoinRequest, type BridgeHealth, type HerdrCoreFacts, type HerdrIdentity, type HerdrRuntimeFacts, type Machine, type MachineRoster, type PcInstallJob, type PcInstallRequest, type PendingKey, type RuntimeName, type SetupAction, type SetupJob, type SetupRequest } from "../../shared/machines.ts";
 import type {
   WorkspaceMoved,
   HerdrPane,
@@ -1587,7 +1587,7 @@ export async function fetchPushSubscriptionStatus(subscription: PushSubscription
 
 export function fetchBridgeHealth(): Promise<BridgeHealth> { return getJson("/api/health?scope=bridge"); }
 export async function fetchMachines(signal?: AbortSignal, full = false): Promise<Machine[]> {
-  const response = await apiFetch(full ? "/api/machines" : "/api/machines?compact_agents=1", { signal });
+  const response = await apiFetch(full ? `/api/machines?${MACHINE_ACTIONS_QUERY}` : `/api/machines?compact_agents=1&${MACHINE_ACTIONS_QUERY}`, { signal });
   if (!response.ok) throw await errorFrom("/api/machines", response);
   if (full) return ((await response.json()) as { machines: Machine[] }).machines;
   const { machines } = (await response.json()) as { machines: WireMachine[] };
@@ -1602,7 +1602,7 @@ export async function fetchMachines(signal?: AbortSignal, full = false): Promise
  * refusal, or an older server that ignored the query.
  */
 export async function verifySourceBoot(machineId: string, signal: AbortSignal): Promise<{ machines: Machine[]; boot_id: string } | null> {
-  const path = `/api/machines?verify_source_boot=${encodeURIComponent(machineId)}`;
+  const path = `/api/machines?verify_source_boot=${encodeURIComponent(machineId)}&${MACHINE_ACTIONS_QUERY}`;
   const bounded = new AbortController();
   const end = () => bounded.abort();
   const timer = setTimeout(end, 20_000);
