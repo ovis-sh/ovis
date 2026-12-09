@@ -130,7 +130,7 @@ it("marks a PC reached only from a live answer of an On PC, never a kept or time
   const page = openPage(), before = getTransport();
   const reachedId = "c".repeat(32), late = Promise.withResolvers<Response>(), deadline = new AbortController();
   const linked = { ...answer(), links: [{ id: "to-c", kind: "ssh" as const, name: "C", state: "connected" as const, server_id: reachedId }] };
-  let silent = false, reached: ReadonlySet<string> = new Set();
+  let silent = false, linkState: "connected" | "reconnecting" = "connected", reached: ReadonlySet<string> = new Set();
   function Probe({ on }: { on: boolean }) {
     usePcLinks(true, [{ server_id: pc, machineId: windowPcId(pc), word: on ? "on" : "off" }], self);
     reached = useReachedPcs();
@@ -138,13 +138,20 @@ it("marks a PC reached only from a live answer of an On PC, never a kept or time
   }
   const timeout = AbortSignal.timeout.bind(AbortSignal);
   const scope = spyOn(AbortSignal, "timeout").mockImplementation(ms => silent && ms === 5000 ? deadline.signal : timeout(ms));
-  setTransport({ ...before, fetch: async () => silent ? late.promise : Response.json(linked) });
+  setTransport({ ...before, fetch: async () => silent ? late.promise : Response.json({ ...linked, links: linked.links.map(l => ({ ...l, state: linkState })) }) });
   page.window.localStorage.setItem(key, JSON.stringify(linked));
   jest.useFakeTimers();
   try {
     await page.render(createElement(Probe, { on: false }));
     expect([...reached]).toEqual([]);
     await page.render(createElement(Probe, { on: true }));
+    expect([...reached]).toEqual([reachedId]);
+    // the PC it reached stopped: its next answer holds that link no more, and nothing else keeps it reached
+    linkState = "reconnecting";
+    await act(async () => jest.advanceTimersByTime(60_000));
+    expect([...reached]).toEqual([]);
+    linkState = "connected";
+    await act(async () => jest.advanceTimersByTime(60_000));
     expect([...reached]).toEqual([reachedId]);
     silent = true;
     await act(async () => jest.advanceTimersByTime(60_000));

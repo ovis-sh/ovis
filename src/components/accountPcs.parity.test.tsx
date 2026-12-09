@@ -33,9 +33,11 @@ const pcs = ["Desk", "Lab"].map((name, i) => ({
 const noop = () => {};
 const readRoster = mock(async () => machines);
 let relayPhase = "online";
-const check = mock(async (targets: readonly { server_id: string }[]) => ({
+const defaultCheck = async (targets: readonly { server_id: string }[]) => ({
   pcs: targets.map(({ server_id }) => ({ server_id, state: server_id === pcs[0]?.server_id ? "ready" : "offline" })),
-}));
+});
+const check = mock(defaultCheck);
+type PcStatusFixture = { kind: "answered"; route: "relay"; rttMs: number } | { kind: "offline"; reason: "pc"; at: number };
 await mock.module("../lib/api.ts", () => ({
   ...api, fetchMachines: readRoster, fetchRelay: async () => ({ phase: relayPhase, blocked: null }),
   checkAccountPcs: check,
@@ -224,6 +226,44 @@ it("gives each PC one word on the sidebar, the list and the map before the accou
     const after = said();
     expect(after).toEqual({ sidebar: { Desk: "On", Lab: "Off" }, list: { Desk: "On", Lab: "Off" }, map: { Desk: "On", Lab: "Off" } });
   } finally { await page.close(); globalThis.fetch = saved; }
+});
+
+it("says Off on the sidebar, the list and the map, and counts it no more, once a PC that answered On is found off", async () => {
+  const page = openPage();
+  const saved = globalThis.fetch;
+  globalThis.fetch = Object.assign(async () => Response.json({ account: "acct" }), { preconnect: saved.preconnect });
+  const lab = pcs[1]!.server_id;
+  const source = { account: async () => "acct", list: async () => ({ account: "acct", pcs }), admit: async () => {} };
+  // the account's check found both on; then this window's own check of Lab finds it off (it was stopped)
+  check.mockImplementation(async (targets: readonly { server_id: string }[]) => ({ pcs: targets.map(({ server_id }) => ({ server_id, state: "ready" })) }));
+  const desktopWith = (found: PcStatusFixture) => ({ pcs: [{ server_id: lab, name: "Lab" }], failures: new Map(), accountOff: new Set<string>(), account: "acct", signInAgain: null,
+    status: new Map([[lab, found]]), recheck: noop, remove: noop, restore: noop, fallbackFor: () => false });
+  const devices = createDeviceListStore();
+  devices.set([]);
+  function Sidebar() {
+    const { rowOf: _rowOf, ...links } = useLinkPcs(machines);
+    return <div className="sidebar-links"><ShellPcs {...links} /></div>;
+  }
+  const draw = (found: PcStatusFixture) => page.render(<SettingsProvider><PagePcs shown machines={machines} accountSource={source} desktop={desktopWith(found)}>
+    <Sidebar />
+    <MyPcRows machines={machines} accountPcs={pcs} accountReachable onAccountChanged={noop} watching={false} relayKey="" onSetup={noop} />
+    <RelayOrbitMap machines={machines} devices={devices} accountDevices={[]} relayStatus={null} watching={false} guest={false} selectedTarget={null} onSelectTarget={noop} />
+  </PagePcs></SettingsProvider>);
+  const lab3 = () => ({
+    sidebar: [page.container.querySelector(".sidebar-links li.shell-pc .shell-pc-off > span:first-child")?.textContent, page.container.querySelector(".sidebar-links li.shell-pc .status-dot")?.getAttribute("data-state") ?? null],
+    list: page.container.querySelector(`[data-pc-link="${lab}"] .settings-description`)?.textContent,
+    map: [page.container.querySelector(`[data-orbit-node="account:${lab}"]`)?.getAttribute("aria-label")?.split(", ")[1],
+      page.container.querySelector(`[data-orbit-node="account:${lab}"] .relay-orbit-status`)?.getAttribute("data-state") ?? null],
+    head: page.one(".relay-orbit-summary").textContent,
+  });
+  try {
+    await RelayOrbitStage.preload();
+    await draw({ kind: "answered", route: "relay", rttMs: 9 });
+    await settle(() => lab3().map[0] === "On");
+    expect(lab3()).toEqual({ sidebar: ["On", "ready"], list: "On", map: ["On", "ready"], head: "2 of 2 PCs on · 0 devices" });
+    await draw({ kind: "offline", reason: "pc", at: Date.now() });
+    expect(lab3()).toEqual({ sidebar: ["Off", "offline"], list: "Off", map: ["Off", "offline"], head: "1 of 2 PCs on · 0 devices" });
+  } finally { check.mockReset(); check.mockImplementation(defaultCheck); await page.close(); globalThis.fetch = saved; }
 });
 
 it("draws the same satellites, device dots and head from either PC, one shared machine as one node", async () => {

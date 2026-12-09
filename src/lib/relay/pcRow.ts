@@ -93,6 +93,9 @@ function rowWord(facts: PcRowFacts, reach: PcReachability["reach"], firstCheck: 
   }
   // a session closed on purpose (a folded tree) says nothing of the PC: its word is what a check found, and before any
   // check the not-yet-known word a link row says in that state (Checking…, Unknown), never Disconnected
+  // a check that reached the relay and found no PC outranks an account check's earlier "ready", so a stopped PC is never
+  // kept On by an answer older than that check; a live link another PC holds to it now is live evidence of its own
+  const foundOff = reach.kind === "off" && reach.reason === "pc";
   const session = facts.session && !facts.session.resting ? facts.session : facts.reached ? REACHED : undefined;
   if (session) {
     // A session that is not up says only that it is trying; a check that reached the relay and found no PC says the PC is
@@ -113,7 +116,7 @@ function rowWord(facts: PcRowFacts, reach: PcReachability["reach"], firstCheck: 
   if (facts.accountCheck) {
     if (facts.accountCheck.adding) return "connecting";
     switch (facts.accountCheck.state) {
-      case "ready": return "on";
+      case "ready": return foundOff ? "off" : "on";
       case "offline": return "off";
       case "unreachable": return "failed";
       case undefined: return "checking";
