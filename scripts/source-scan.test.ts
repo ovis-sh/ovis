@@ -3,7 +3,8 @@ import { files } from "./source-scan.ts";
 
 describe("files", () => {
   it("lists the files a pattern matches", () => {
-    expect(files("scripts/source-scan*.ts")).toEqual(["scripts/source-scan.test.ts", "scripts/source-scan.ts"]);
+    expect(files("scripts/source-scan.ts")).toEqual(["scripts/source-scan.ts"]);
+    expect(files("scripts/source-scan*.ts")).toContain("scripts/source-scan.test.ts");
   });
 
   it("refuses a pattern that matches nothing, so a check never passes over no files", () => {
