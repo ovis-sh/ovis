@@ -31,6 +31,8 @@ import { markPcRemoved, readRemovals } from "./removedPcs.ts";
 import { keepOpenFailure } from "./keptPcFacts.ts";
 import { shellAccountActions } from "../account/hostedSignIn.ts";
 import { refreshConnectedPcs } from "../account/removeDevice.ts";
+import { fakeIndexedDB } from "../indexedDB.fake.ts";
+import { currentOtherPcs, otherPcId } from "./otherPcs.ts";
 
 /** Whether this device keeps the PC as removed, in any record of it (removedPcs.readRemovals). */
 const removedMark = (serverId: string): "removed" | undefined => readRemovals().some((entry) => entry.server_id === serverId) ? "removed" : undefined;
@@ -248,6 +250,42 @@ it("Disconnect on a PC page reaches a folded account PC and refreshes its own se
   await refreshConnectedPcs();
   expect(hints.sort()).toEqual([run.serverId, deriveServerId(peerKey)].sort());
   expect(run.apps()).toBe(1);
+});
+
+it("Disconnect on a PC page hints a PC the sidebar holds open over that session and opens no second one", async () => {
+  const indexed = Object.getOwnPropertyDescriptor(globalThis, "indexedDB");
+  Object.defineProperty(globalThis, "indexedDB", { configurable: true, value: fakeIndexedDB().factory });
+  try {
+    const peerKey = generateKeyPair().publicKey, peer = deriveServerId(peerKey);
+    const opened: string[] = [], hints: string[] = [];
+    const sidebarOpened = Promise.withResolvers<void>();
+    const run = await accountPc({ peerKey, checkPc: async () => ({ kind: "answered", route: "relay", rttMs: 1 }), open: async offer => {
+      opened.push(offer.server_id);
+      if (offer.server_id === peer) sidebarOpened.resolve();
+      return new class extends Admitted {
+        override async fetch(input: RequestInfo | URL) {
+          const path = String(input);
+          if (path.includes("account/status?fresh=1&reason=disconnect")) hints.push(offer.server_id);
+          // no roster stream for the sidebar tree: the session itself is what this test is about
+          if (path.includes("/api/health")) return new Response(null, { status: 404 });
+          return Response.json(path.includes("/api/machines") ? { machines: [] } : {});
+        }
+      }(offer);
+    } });
+    await run.openPage();
+    await run.appOpened;
+    browser.setVisibility("visible");
+    const sidebar = currentOtherPcs()!;
+    await sidebar.readAccount();
+    sidebar.setCandidates([{ server_id: peer, name: "Folded PC", relay: RELAY }]);
+    sidebar.setFolded(otherPcId(peer), false);
+    await sidebarOpened.promise;
+    await shellAccountActions()!.refreshPcs!("acct_1");
+    expect(opened.filter(id => id === peer)).toHaveLength(1);
+    expect(hints).toEqual([peer]);
+  } finally {
+    if (indexed) Object.defineProperty(globalThis, "indexedDB", indexed); else Reflect.deleteProperty(globalThis, "indexedDB");
+  }
 });
 
 it.each([false, true])("a hosted account PC page distinguishes the absent wait from a later relay outage (outage: %s)", async outage => {
