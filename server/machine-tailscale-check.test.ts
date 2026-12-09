@@ -58,14 +58,23 @@ it("says a saved SSH PC waits on its Tailscale approval while ssh still holds th
   const runtime = internals.runtime({ id: "pc", kind: "ssh", name: "PC", target: { destination: "check-pc" }, enabled: true, state: "reconnecting", snapshot: null, error: null });
   internals.machines.set("pc", runtime);
 
-  const asked = Promise.withResolvers<Machine>();
-  const timeout = setTimeout(() => asked.reject(new Error("no Tailscale approval was asked for within 10 s")), 10_000);
+  // each try: the PC's word as the try starts (cleared), then what ssh printed
+  const nextTry = () => ({ cleared: false, asked: Promise.withResolvers<Machine>() });
+  let tries = nextTry();
+  const timeout = setTimeout(() => tries.asked.reject(new Error("no Tailscale approval was asked for within 4 s")), 4_000);
   const stop = manager.subscribe((event: MachineEvent) => {
     const pc = event.type === "machines" ? event.machines.find((machine) => machine.id === "pc") : undefined;
-    if (pc?.action_required === "tailscale_check") asked.resolve(pc);
+    if (pc && pc.action_required !== "tailscale_check") tries.cleared = true;
+    else if (pc && tries.cleared) tries.asked.resolve(pc);
   });
   cleanups.push(() => { clearTimeout(timeout); stop(); });
+  const banner = "# Tailscale SSH requires an additional check.\n# To authenticate, visit: https://login.tailscale.com/a/check123";
   void internals.reconnect(runtime);
-  const pc = await asked.promise;
-  expect([pc.state, pc.error]).toEqual(["reconnecting", "# Tailscale SSH requires an additional check.\n# To authenticate, visit: https://login.tailscale.com/a/check123"]);
+  const first = await tries.asked.promise;
+  expect([first.state, first.error]).toEqual(["reconnecting", banner]);
+  // the next try prints the same lines: it asks again, never leaving the PC on Reconnecting…
+  tries = nextTry();
+  void internals.reconnect(runtime);
+  const second = await tries.asked.promise;
+  expect([second.state, second.action_required, second.error]).toEqual(["reconnecting", "tailscale_check", banner]);
 });
