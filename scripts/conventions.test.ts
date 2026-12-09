@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, posix, relative } from "node:path";
 import { demoLaunchCounts, demoLaunches, directContextCounts, directContexts } from "./direct-contexts.ts";
 import { fixedSleepCounts, fixedSleeps, markedWaitCounts, markedWaits, turnWaitCounts, turnWaitFiles, turnWaits } from "./fixed-sleeps.ts";
+import { INSTEAD, say, serverCode, unplaced, wrongWay, type WrongWay } from "./layer-scan.ts";
 import { pcRowOffenders, pcSurfaces } from "./pc-row-convention.ts";
 import { fail, files, importClosure, isTestCode, lineOf, read, repo, stripComments } from "./source-scan.ts";
 
@@ -437,17 +438,58 @@ describe("long files", () => {
   });
 });
 
-describe("files at server/'s top", () => {
-  it("are no more than at the ratchets' base", () => {
+describe("server layers", () => {
+  const VIOLATIONS = "scripts/ratchets/layer-violations.json";
+  let scanned: WrongWay[] | undefined;
+  const edges = (): WrongWay[] => (scanned ??= wrongWay());
+  const counts = (): Record<string, number> => {
+    const byFile: Record<string, number> = {};
+    for (const edge of edges()) byFile[edge.from] = (byFile[edge.from] ?? 0) + 1;
+    return byFile;
+  };
+
+  it("gives every server file a layer, and keeps the top level for entries", () => {
+    fail(unplaced(), "Every file of the server's own code has a layer, by its folder (server/layers.ts):");
+  });
+
+  countRatchet({
+    json: VIOLATIONS, what: "wrong-way import", counts,
+    list: (file) => edges().filter((edge) => edge.from === file).map(say),
+    instead: `These files import a higher layer.\n${INSTEAD}`,
+  });
+
+  it(`lists in ${VIOLATIONS} no wrong-way import that nothing makes any more`, () => {
+    const now = counts();
+    const recorded = JSON.parse(read(VIOLATIONS)) as Record<string, number>;
+    fail(Object.entries(recorded).filter(([file, count]) => count > (now[file] ?? 0)).map(([file, count]) => `${file}: recorded ${count}, makes ${now[file] ?? 0}`),
+      `${VIOLATIONS} allows more wrong-way imports than these files make: lower each count to what the file makes now (delete the row at 0), so that the import cannot come back.`);
+  });
+
+  it("only lets rows leave PENDING in server/layers.ts", () => {
     const base = ratchetBase();
-    if (base === null) return;
-    const before = gitIn(repo, "ls-tree", "-z", base, "server/").stdout.split("\0").filter((entry) => entry.split(" ")[1] === "blob")
-      .map((entry) => entry.slice(entry.indexOf("\t") + 1)).filter((file) => !isTestCode(file));
-    const now = files("server/*").filter((file) => !isTestCode(file));
-    if (now.length > before.length) fail(now.filter((file) => !before.includes(file)),
-      `server/ holds ${now.length} files directly, ${before.length} at the ratchets' base (${base.slice(0, 10)}): put a new file in the subfolder of the part it belongs to (server/account/, server/herdr-core/ …) or in a new one, not at server/'s top. These are new there:`);
+    const text = base === null ? null : atBase(base, "server/layers.ts");
+    if (text === null) return;
+    const before = new Set(pendingRows(text));
+    fail(pendingRows(read("server/layers.ts")).filter((path) => !before.has(path)),
+      "PENDING in server/layers.ts lists files still to move, and rows only leave it. Put a new file straight into the folder of its layer, and move a listed one there instead of renaming it at the top level. These rows are new:");
+  });
+
+  it("tells a wrong-way import from a right one, a type from a value, and a test from the server's code", () => {
+    const sample: Record<string, string> = {
+      "server/platform/low.ts": 'import { high } from "../panes/high.ts";\nimport type { High } from "../panes/high.ts";\nexport const low = 1;',
+      "server/panes/high.ts": 'import { low } from "../platform/low.ts";\nexport const high = low; export type High = number;',
+    };
+    expect(wrongWay(Object.keys(sample), (file) => sample[file]!).map(say)).toEqual([
+      "server/platform/low.ts:1 (platform) imports server/panes/high.ts (panes)",
+      "server/platform/low.ts:2 (platform) imports server/panes/high.ts (panes), a type",
+    ]);
+    expect(serverCode().some((file) => file.endsWith(".test.ts"))).toBe(false);
   });
 });
+
+/** The files a server/layers.ts text lists in PENDING, one row per line. */
+const pendingRows = (text: string): string[] =>
+  [...text.slice(text.indexOf("export const PENDING")).matchAll(/^ {2}"([^"]+)": "[^"]*",$/gm)].map((row) => row[1]!);
 
 /**
  * Each file's relative imports among `sources` that load the file they name, read by Bun's parser: `import type`,
