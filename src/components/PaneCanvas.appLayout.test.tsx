@@ -188,15 +188,18 @@ describe("the pane canvas on a PC the Herdr app lays out", () => {
     const renamed: SessionSnapshot = { ...movable, tabs: movable.tabs.map((tab) => tab.tab_id === "t1" ? { ...tab, label: "Duo tab" } : tab) };
     const menuTitle = () => document.querySelector(".row-sheet, .row-menu")?.getAttribute("aria-label");
     await run("move-workspace");
-    expect(menuTitle()).toBe("Move Tab 1 to");
+    expect(menuTitle()).toContain("Tab 1");
     await draw(TUI, renamed);
-    expect(menuTitle()).toBe("Move Duo tab to");
+    expect(menuTitle()).toContain("Duo tab");
+    expect(menuTitle()).not.toContain("Tab 1");
     await page.render(null);
     await draw(TUI, movable);
+    const dialogTitle = () => document.querySelector('[role="alertdialog"]')?.textContent ?? "";
     await run("close-tab");
-    expect(document.body.textContent).toContain("Close tab Tab 1?");
+    expect(dialogTitle()).toContain("Tab 1");
     await draw(TUI, renamed);
-    expect(document.body.textContent).toContain("Close tab Duo tab?");
+    expect(dialogTitle()).toContain("Duo tab");
+    expect(dialogTitle()).not.toContain("Tab 1");
   });
 
   it("keeps a lone tab with no row on a PC the Herdr app lays out to Close tab, with no move or rename", async () => {

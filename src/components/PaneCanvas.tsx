@@ -527,7 +527,7 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
       onClose={() => setRenaming(null)}
       onCancel={() => { renameDrafts.current.delete(`pane:${renaming.pane_id}`); setRenaming(null); }}
       onSave={async (label) => { await api.renamePane(renaming.pane_id, label); renameDrafts.current.delete(`pane:${renaming.pane_id}`); onChanged(); }} />}
-    {renamingTab && shownRenamingTab && <RenameDialog title={`${t("Rename tab")} · ${tabLabel(shownRenamingTab, t, 1)}`} field={t("Tab name")} initial={renameDrafts.current.get(`tab:${renamingTab.tab_id}`) ?? customTabLabel(renamingTab, 1) ?? ""} placeholder={tabLabel(shownRenamingTab, t, 1)} maxLength={MAX_LABEL_CHARS} required={t("A tab needs a name.")}
+    {renamingTab && shownRenamingTab && <RenameDialog title={`${t("Rename tab")} · ${tabLabel(shownRenamingTab, t, 1)}`} field={t("Tab name")} initial={renameDrafts.current.get(`tab:${renamingTab.tab_id}`) ?? customTabLabel(shownRenamingTab, 1) ?? ""} placeholder={tabLabel(shownRenamingTab, t, 1)} maxLength={MAX_LABEL_CHARS} required={t("A tab needs a name.")}
       onDraft={(value) => renameDrafts.current.set(`tab:${renamingTab.tab_id}`, value)}
       onClose={() => setRenamingTab(null)}
       onCancel={() => { renameDrafts.current.delete(`tab:${renamingTab.tab_id}`); setRenamingTab(null); }}
