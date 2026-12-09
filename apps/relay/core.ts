@@ -294,7 +294,7 @@ export interface RoomHost<S extends object> {
   now(): number;
   /** the relay pass policy and this room's authorization; without it every PC is let in, as before */
   pass?: RoomPass;
-  /** optional monthly per-PC byte quota and control-channel bucket (apps/relay/meter.ts) */
+  /** optional monthly per-PC byte quota and control-channel bucket (relay/meter.ts) */
   meter?: RoomMeter;
 }
 

@@ -10,7 +10,7 @@
  * The payload is JSON with exactly `v` (1), `kid`, `aud`, `sid`, `iat` and `exp` (seconds), or a v2
  * payload: those fields with `v` 2 and `new`, 1 when new client sessions to the PC are allowed and 0
  * when they are not for the pass's lifetime. A v1 pass allows them. A relay that enforces passes
- * closes a client the PC identified as a device new to it (apps/relay/README.md "New sessions") with
+ * closes a client the PC identified as a device new to it (relay/README.md "New sessions") with
  * RELAY_NEW_SESSIONS_CLOSE while the room's pass says `new` 0; the PC's other clients stay. The prefix and signing prefix stay `1`: the signature covers the payload's
  * text, `v` and `new` included, so a v2 pass cannot be passed off as v1 or have `new` edited, and a
  * relay that knows only v1 refuses a v2 pass by its shape.

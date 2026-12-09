@@ -23,7 +23,7 @@
  * registered and last used, and the current rate window (schema.sql), and nothing else. An
  * endpoint unused for ENDPOINT_TTL_SECONDS is deleted by the daily cron. The sender's address is
  * read only as the key of Cloudflare's rate limiter for registrations, never stored, and nothing
- * is logged. Deploy: apps/push-relay/README.md.
+ * is logged. Deploy: push-relay/README.md.
  */
 
 interface D1Statement { bind(...values: unknown[]): { first<T>(): Promise<T | null>; run(): Promise<unknown> } }
