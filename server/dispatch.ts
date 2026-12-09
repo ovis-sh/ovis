@@ -1,5 +1,7 @@
 import { machineFailure, machineHealth, machineLayoutReason, machineReadError, machineRoster, machineRouteRestricted, machineTcpAnswer, machineUnauthorized } from "./machine-profile.ts";
 import { handleWorkspaceRequest } from "./workspace-routes.ts";
+import { pcLinks } from "../shared/pc-links.ts";
+import { listedDevices } from "./listed-devices.ts";
 import { handleAlertWebhookRequest } from "./alert-webhook.ts";
 import { connectionData, type createCore, type SocketData } from "./core/index.ts";
 import type { ClientConnectionLog } from "./client-connection-log.ts";
@@ -602,6 +604,14 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
       const identity = await bridgeIdentity(sidecar);
       return jsonResponse(discover ? { ...identity, found_herdr_sessions: await discoverHerdrSessions() } : identity);
     } catch (error) { return errorResponse(error); }
+  }
+  if (pathname === "/api/pc-links") {
+    setRequestRoute(pathname);
+    if (!sameOrigin(request)) return jsonResponse({ error: { code: "invalid_origin", message: "Use PC controls from this app" } }, 403);
+    if (request.method !== "GET") return badRequest("method_not_allowed", "use GET");
+    if (!ownWindow && (access.level !== "full" || !access.device)) return unauthorizedJson("pairing_required");
+    if (devices.error !== null) return jsonResponse({ error: { code: "device_store_unavailable", message: "Device list unavailable" } }, 503);
+    return jsonResponse(pcLinks(machines?.list() ?? [], listedDevices(devices, access, () => ctx.services.relay.connections())), 200, { "cache-control": "no-store" });
   }
   if (pathname === "/api/machines" || pathname.startsWith("/api/machines/")) {
     // the machine profile manages no other PC: its list is this machine alone, and every other route here was refused above
