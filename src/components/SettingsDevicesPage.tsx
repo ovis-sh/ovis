@@ -199,21 +199,24 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
   // hidden (accountRowHint.ts); a later state (signing in again, adding a way in) holds nothing
   const rowHint = useAccountRowHint();
   const firstRead = accountService !== null ? account.loading : shellAccountActions() !== null && !hosted.read;
-  const heldRow = !searching && firstRead && rowHint !== null ? rowHint : null;
+  const heldRow = firstRead && rowHint !== null ? rowHint : null;
 
   // the released app's Devices and PCs: the account, then one card of this PC, the PCs it reaches and the devices on
   // it, with one Add a connection whose sheet holds every way (the relay, Tailscale, SSH)
   const addConnection = (): void => { setConnectAsked(null); setConnecting(true); setAccountChecks((count) => count + 1); };
   return (
     <>
-      <div className="settings-account-slot">
-        {accountGroups}
-        {heldRow !== null && (
-          <div className="settings-account-held" aria-hidden="true" inert>
-            <SettingsGroup><AccountHead provider={heldRow} onManage={noAction} onSignOut={noAction} /></SettingsGroup>
-          </div>
-        )}
-      </div>
+      {/* a search lists the page's groups as its own children, so its account group stands alone there */}
+      {searching ? accountGroups : (
+        <div className="settings-account-slot">
+          {accountGroups}
+          {heldRow !== null && (
+            <div className="settings-account-held" aria-hidden="true" inert>
+              <SettingsGroup><AccountHead provider={heldRow} onManage={noAction} onSignOut={noAction} /></SettingsGroup>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* above the list, in a place it keeps from the page's first frame whatever is read: reading the devices moves nothing under it */}
       <RelayOrbitMap machines={machines} devices={pairedDevices} accountDevices={accountList.devices?.rows} relayStatus={relay.status} watching={watching} guest={auth?.via === "portal"} openGate={auth?.via === "open"}
