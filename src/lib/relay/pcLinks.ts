@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useReducer, useRef } from "react";
 import { machinePath, pcServerId, windowPcId, type Machine } from "../../../shared/machines.ts";
 import { SERVER_ID_PATTERN } from "../../../shared/relay-id.ts";
-import { useLinkPcs, useMachineRow, usePagePcDemand, usePagePcs } from "../../components/PagePcs.tsx";
+import { useLinkPcs, useMachineRow, usePagePcs } from "../../components/PagePcs.tsx";
 import { getTransport } from "../transport.ts";
 import { usePageVisible } from "../visibility.ts";
 import { otherPcId } from "./otherPcs.ts";
@@ -13,11 +13,13 @@ import type { PcRowWord } from "./pcRow.ts";
 
 interface Target { readonly server_id: string; readonly word: PcRowWord; readonly machineId: string | null }
 
-/** One timer and one cancellation scope per visible On row, unaffected by changes to neighbouring rows. */
+/**
+ * One timer and one cancellation scope per visible On row, unaffected by changes to neighbouring rows. `shown`: a surface
+ * showing other PCs' state is on screen, which is what makes the page check them; this reader asks for no check itself,
+ * so it stops once those surfaces close.
+ */
 export function usePcLinks(shown: boolean, targets: readonly Target[], selfDeviceKey: string | null): PcLinksRead {
   const visible = usePageVisible() && shown;
-  // the page checks its PCs for this reader only while it has any On PC to read
-  usePagePcDemand(visible && targets.some(target => target.word === "on"));
   const work = useRef(new Map<string, { machineId: string; stop(): void; answer: KeptPcLinks | null }>());
   const [answers, changed] = useReducer((n: number) => n + 1, 0);
   // each PC's kept answer, read and parsed once until a live read replaces it, not on every draw
@@ -98,8 +100,8 @@ export function usePcLinks(shown: boolean, targets: readonly Target[], selfDevic
 }
 
 /**
- * The one reader of a page (PagePcs mounts it while the page is shown): every On PC's answer over the sessions this page
- * already has, one request per PC a minute, which the list, the sidebar and the map all read (reached, usePageLinksRead).
+ * The one reader of a page (PagePcs mounts it, reading while any surface shows other PCs' state): every On PC's answer
+ * over the sessions this page already has, one request per PC a minute, which the list, the sidebar and the map all read (reached, usePageLinksRead).
  */
 export function PageLinksReader({ shown, machines }: { readonly shown: boolean; readonly machines: readonly Machine[] }) {
   const read = useMapPcLinks(shown, machines, null);

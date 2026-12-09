@@ -56,8 +56,11 @@ export function orbitInventory(machines: readonly Machine[], devices: readonly P
     if (!isRemoteRosterPc(machine)) return false;
     const id = machine.relay?.server_id ?? machine.server_id;
     if (signedIn && id !== undefined && id === local?.server_id) return false;
-    if (!id || !accounts.has(id)) return !signedIn || (machine.kind !== "ssh" && machine.kind !== "address");
-    registrations.set(id, [...(registrations.get(id) ?? []), machine]);
+    const satellite = signedIn && (machine.kind === "ssh" || machine.kind === "address");
+    if ((!id || !accounts.has(id)) && !satellite) return true;
+    // an SSH or address PC of no account is this PC's satellite, unless the map draws that machine as a node already (a
+    // relay tree, a link row of it): then, as an account PC's, it is a registration of that node, its route a line to it
+    if (id) registrations.set(id, [...(registrations.get(id) ?? []), machine]);
     return false;
   });
   const pcs = links.filter(l => accountDevices === undefined || (l.server_id !== local?.server_id && (!accounts.has(l.server_id) || l.kind === "account")));
@@ -72,8 +75,9 @@ export function orbitInventory(machines: readonly Machine[], devices: readonly P
     return match.length === 1 ? match[0]!.key : undefined;
   };
   const paired = devices.filter(d => {
-    // A code-paired row has no account key. Only the current caller can identify itself on both lists.
-    const key = d.account_device_key ?? (d.current ? viewerKey : d.through_account ? named(d.label) : undefined);
+    // A member row names its account key (as pcLinks does); a plain code-paired row none, and only the current caller can
+    // identify itself on both lists.
+    const key = d.account_device_key ?? d.account_key ?? (d.current ? viewerKey : d.through_account ? named(d.label) : undefined);
     // a device of the account no key or name ties to one of its devices is drawn by the account's own list, never twice
     if (key === undefined && d.through_account && accountDevices !== undefined) return false;
     if (key === undefined || !keys.has(key)) return true;

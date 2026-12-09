@@ -178,6 +178,21 @@ describe("satellites", () => {
       browsers: model.satellites.filter(s => s.kind !== "pc").map(s => s.label), count: [model.center.deviceCount, model.center.devicesOnCount] });
     expect(drawn(fromA)).toEqual({ devices: [["account-device:phone", "ready"], ["account-device:viewer", "ready"]], browsers: ["Chrome"], count: [3, 3] });
     expect(drawn(fromB)).toEqual(drawn(fromA));
+    // a member row names the device by its account key: A's line to the phone is A's own session, and a pick goes to its row
+    const phoneNode = (model: OrbitModel) => model.nodes.filter(n => n.id === "account-device:phone").map(n => [n.hostRoutes, n.targetKind, n.targetId]);
+    expect(phoneNode(fromA)).toEqual([[["relay"], "device", "phone-code"]]);
+    expect(phoneNode(fromB)).toEqual([[[], null, null]]);
+  });
+
+  it("draws this PC's SSH route to a machine the map has a node of already as that node's line, never dropping it", () => {
+    // X is no PC of the account: this PC has a relay tree of it and an SSH registration of it, one machine by its server ID
+    const X = "f".repeat(32);
+    const roster = [rosterA[0]!, machine({ id: "x-tree", kind: "relay", name: "X", route: "relay", relay: { server_id: X, relay: "wss://relay.example" } }),
+      machine({ id: "x-ssh", kind: "ssh", name: "X ssh", target: { destination: "me@x.lan" }, server_id: X })];
+    const model = draw(roster, [], accountPcs([B]), view([[B, pcLinks(rosterB, []), true]]));
+    expect(model.nodes.filter(n => n.id === "machine:x-tree").map(n => [...n.hostRoutes ?? []].sort())).toEqual([["relay", "ssh"]]);
+    expect(model.satellites.filter(s => s.id === `server:${X}` || s.label === "X ssh")).toEqual([]);
+    expect(model.ties).toEqual([]);
   });
 
   it("places every satellite and +N clear of each other, of every node, of the relay hub and of the words under them, inside the drawing", () => {

@@ -24,6 +24,7 @@ import type { PairedDevice } from "../../shared/access.ts";
 import { MyPcRows } from "./SettingsDevicesPage.tsx";
 import { DirectoryPcRow } from "./AccountManage.tsx";
 import { createDeviceListStore, RelayOrbitMap, RelayOrbitStage } from "./RelayOrbitMap.tsx";
+import { HeaderPcSwitch } from "./HeaderPcSwitch.tsx";
 
 const machines: Machine[] = [{ id: "local", kind: "local", name: "Home", server_id: "a".repeat(32), enabled: true, state: "connected", error: null, snapshot: null }];
 const pcs = ["Desk", "Lab"].map((name, i) => ({
@@ -224,6 +225,68 @@ it("says On for a PC another PC reaches live on the list and the sidebar while t
     await settle(() => page.container.querySelector(`[data-orbit-node="account:${lab}"]`) !== null);
     expect(lists()).toEqual(["On", "On"]);
     expect(page.one(`[data-orbit-node="account:${lab}"]`).getAttribute("aria-label")?.split(", ")[1]).toBe("On");
+  } finally { await page.close(); globalThis.fetch = saved; setTransport(before); }
+});
+
+it("says On for a PC another PC reaches live in the header's PC switch while the sidebar and Settings are closed, and reads nothing once it closes", async () => {
+  const page = openPage();
+  const saved = globalThis.fetch, before = getTransport();
+  globalThis.fetch = Object.assign(async () => Response.json({ account: "acct" }), { preconnect: saved.preconnect });
+  const [desk, lab] = [pcs[0]!.server_id, pcs[1]!.server_id];
+  const source = { account: async () => "acct", list: async () => ({ account: "acct", pcs }), admit: async () => {} };
+  // the desktop window opens both by its key: Desk as a tree, Lab only a link row, which its check finds off
+  const roster: Machine[] = [...machines, { ...machines[0]!, id: windowPcId(desk), kind: "relay", name: "Desk", server_id: undefined, relay: { server_id: desk, relay: "wss://relay.example" } }];
+  const desktop = { pcs: [{ server_id: desk, name: "Desk" }, { server_id: lab, name: "Lab" }], failures: new Map(), accountOff: new Set<string>(), account: "acct", signInAgain: null,
+    status: new Map([[lab, { kind: "offline" as const, reason: "pc" as const, at: 1 }]]), recheck: noop, remove: noop, restore: noop, fallbackFor: () => false };
+  const answer: PcLinks = { v: 1, checked_at: new Date().toISOString(), browsers: [], devices: [],
+    links: [{ id: "to-lab", name: "Lab link", kind: "ssh", state: "connected", server_id: lab }] };
+  const paths: string[] = [];
+  setTransport({ ...before, fetch: async path => { paths.push(String(path)); return Response.json(answer); } });
+  let reached: ReadonlySet<string> = new Set();
+  function Probe() { reached = usePagePcs().reached; return null; }
+  const hint = () => document.querySelector(`[data-item="link:${lab}"] .row-sheet-hint`)?.textContent ?? null;
+  // a phone: the switch opens as a sheet, as on the PC page this happens on
+  page.window.happyDOM.setViewport({ width: 390, height: 844 });
+  try {
+    // the sidebar is collapsed and Settings closed (App's `shown`); only the header's PC switch asks for the PCs' state
+    await page.render(<SettingsProvider><PagePcs shown={false} machines={roster} accountSource={source} desktop={desktop}>
+      <HeaderPcSwitch name="Home" className="test" machines={roster} selectedMachineId="local" onPick={noop} /><Probe />
+    </PagePcs></SettingsProvider>);
+    const reads = () => paths.filter(path => path.endsWith("pc-links"));
+    expect(reads()).toEqual([]);
+    await act(async () => page.one<HTMLButtonElement>(".pc-switch").click());
+    await settle(() => document.querySelector(`[data-item="link:${lab}"]`) !== null && hint() === null);
+    expect(reads()).toEqual([`/api/machines/${windowPcId(desk)}/pc-links`]);
+    await act(async () => page.one<HTMLButtonElement>(".pc-switch").click());
+    await settle(() => reached.size === 0);
+  } finally { await page.close(); globalThis.fetch = saved; setTransport(before); }
+});
+
+it("says On for an SSH PC of this host's that no account row lists while another PC reaches it live, this host's failing SSH a detail of its route, as the map says", async () => {
+  const page = openPage();
+  const saved = globalThis.fetch, before = getTransport();
+  globalThis.fetch = Object.assign(async () => Response.json({ account: "acct" }), { preconnect: saved.preconnect });
+  const [desk, nas] = [pcs[0]!.server_id, "e".repeat(32)];
+  const source = { account: async () => "acct", list: async () => ({ account: "acct", pcs }), admit: async () => {} };
+  // this host's SSH session to the NAS, an Ovis PC of no account here, keeps failing; Desk holds a live SSH link to it
+  const roster: Machine[] = [...machines, { ...machines[0]!, id: windowPcId(desk), kind: "relay", name: "Desk", server_id: undefined, relay: { server_id: desk, relay: "wss://relay.example" } },
+    { ...machines[0]!, id: "nas", kind: "ssh", name: "Nas", server_id: nas, target: { destination: "me@nas.lan" }, state: "reconnecting",
+      error: "ssh: connect to host nas.lan port 22: Connection refused" }];
+  const answer: PcLinks = { v: 1, checked_at: new Date().toISOString(), browsers: [], devices: [],
+    links: [{ id: "to-nas", name: "Nas", kind: "ssh", state: "connected", server_id: nas }] };
+  setTransport({ ...before, fetch: async () => Response.json(answer) });
+  const devices = createDeviceListStore();
+  devices.set([]);
+  try {
+    await RelayOrbitStage.preload();
+    await page.render(<SettingsProvider><PagePcs shown machines={roster} accountSource={source}>
+      <MyPcRows machines={roster} accountPcs={pcs} accountReachable onAccountChanged={noop} watching={false} relayKey="" onSetup={noop} />
+      <RelayOrbitMap machines={roster} devices={devices} accountDevices={[]} relayStatus={null} watching={false} guest={false} selectedTarget={null} onSelectTarget={noop} />
+    </PagePcs></SettingsProvider>);
+    await settle(() => page.window.localStorage.getItem(`ovis:pc-links:${desk}`) !== null);
+    await settle(() => page.container.querySelector(`[data-orbit-satellite="server:${nas}"]`) !== null);
+    expect(page.one(`[data-orbit-satellite="server:${nas}"]`).getAttribute("aria-label")).toBe("Nas, On");
+    expect([...page.container.querySelectorAll(`[data-machine="nas"] .settings-description`)].map(el => el.textContent)).toEqual(["On", "SSH: could not connect"]);
   } finally { await page.close(); globalThis.fetch = saved; setTransport(before); }
 });
 

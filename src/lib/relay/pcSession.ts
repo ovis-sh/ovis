@@ -45,10 +45,15 @@ export function machineAway(machine: SessionMachine): MachineAway | null {
 
 /**
  * A PC this host reaches up right now over its own SSH or address registration: another route than a relay open the page
- * may have kept a failure of (pcRow `otherRouteUp`).
+ * may have kept a failure of (pcRow `otherRouteUp`). Never from the host's roster kept after carrier loss (rosterLive).
  */
-export function sshRouteUp(machine: Pick<Machine, "state"> & Partial<Pick<Machine, "kind">>): boolean {
-  return (machine.kind === "ssh" || machine.kind === "address") && machineOnline(machine);
+export function sshRouteUp(machine: Pick<Machine, "id" | "state"> & Partial<Pick<Machine, "kind">>, carrierLost: boolean): boolean {
+  return (machine.kind === "ssh" || machine.kind === "address") && machineOnline(machine) && rosterLive(machine, carrierLost);
+}
+
+/** The host roster is stale after carrier loss; viewer-opened trees have independent connections. */
+function rosterLive(machine: Pick<Machine, "id">, carrierLost: boolean): boolean {
+  return !carrierLost || otherPcServer(machine.id) !== null;
 }
 
 /** Remote entries of the live roster, including trees this hosted page opens but cannot manage on its PC. */
@@ -101,12 +106,12 @@ export function linkSession(link: Pick<KeptPcLink, "kind" | "failing_ms" | "erro
     update: link.action_required === "update_bridge", approval: link.action_required === "tailscale_check" && link.state !== "disconnected" };
 }
 
-/** The host roster is stale after carrier loss; viewer-opened trees have independent connections. */
+/** Each PC's session that is up now, by server ID, of the live roster only (rosterLive). */
 export function connectedPcSessions(machines: readonly Machine[], carrierLost: boolean): ReadonlyMap<string, ReturnType<typeof pcSession>> {
   const live = new Map<string, ReturnType<typeof pcSession>>();
   for (const machine of machines) {
     const id = machine.relay?.server_id ?? machine.server_id;
-    if (!id || !machineOnline(machine) || (carrierLost && otherPcServer(machine.id) === null)) continue;
+    if (!id || !machineOnline(machine) || !rosterLive(machine, carrierLost)) continue;
     // A second healthy route to the same PC does not clear the first route's outstanding bridge update.
     if (!live.get(id)?.update) live.set(id, pcSession(machine));
   }

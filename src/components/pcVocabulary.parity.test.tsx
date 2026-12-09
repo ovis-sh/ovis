@@ -475,7 +475,7 @@ it("counts the checked matched PC once with both host routes and selects its liv
 });
 
 /** This host's SSH registration of a PC, worded in the sidebar's tree, Settings' list and the map, with the account's check of that PC. */
-async function sshOfAccountPc(state: "ready" | "offline", serverId = id, relayRoute = false, { sshUp = false, failedOpen = false } = {}) {
+async function sshOfAccountPc(state: "ready" | "offline", serverId = id, relayRoute = false, { sshUp = false, failedOpen = false, carrierLost = false } = {}) {
   await RelayOrbitStage.preload();
   const devices = createDeviceListStore();
   devices.set([]);
@@ -497,7 +497,7 @@ async function sshOfAccountPc(state: "ready" | "offline", serverId = id, relayRo
     return new Response(null, { status: 404 });
   }, { preconnect: saved.preconnect });
   try {
-    await view(<PagePcs shown machines={roster} accountSource={source} desktop={desktop}>
+    await view(<PagePcs shown machines={roster} accountSource={source} desktop={desktop} carrierLost={carrierLost}>
       {tree([ssh])}<ul className="my-pcs"><MyPcRow machine={ssh} outside={false} items={[]} /></ul>
       <RelayOrbitMap machines={roster} devices={devices} relayStatus={null} watching={false} guest={false} selectedTarget={null} onSelectTarget={noop} />
     </PagePcs>);
@@ -534,6 +534,12 @@ it("words an account PC On while this host's live SSH session to it is up, thoug
   expect(drawn.sidebarDetail).not.toContain("Could not reach this machine");
   expect(drawn.sidebarDetail).toContain("Relay: could not connect");
   expect(drawn.listDetail).toEqual(["Relay: could not connect"]);
+});
+
+it("keeps the window's failed relay open of an account PC once this host's carrier is lost, its last roster's SSH session no live route", async () => {
+  const drawn = await sshOfAccountPc("ready", id, false, { sshUp: true, failedOpen: true, carrierLost: true });
+  expect([drawn.list, drawn.map]).toEqual(["Could not reach this machine", ["P3, Could not reach this machine"]]);
+  expect(drawn.sidebarDetail).not.toContain("Relay: could not connect");
 });
 
 it("words an account PC On through its live relay route while its SSH route is down, drawing the relay line and no SSH line", async () => {

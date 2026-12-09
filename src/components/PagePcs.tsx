@@ -50,6 +50,8 @@ interface PageFacts extends Pick<ShellPcsView, "status" | "accountOff" | "rechec
   readonly addBack: (serverId: string) => (() => void) | undefined;
   /** the PCs another PC of the account reaches live now (pcLinksReach): every row of one reads it (pcRow `reached`) */
   readonly reached: ReadonlySet<string>;
+  /** this page's carrier to its host is lost: the host's roster is what it last said, no live route (sshRouteUp) */
+  readonly carrierLost: boolean;
 }
 export interface PageAccountRow {
   readonly pc: ListedAccountPc;
@@ -69,7 +71,7 @@ export interface PageAccountRoster {
   readonly onAdded: (machine: Machine) => void;
 }
 const empty: ShellPcsView = { pcs: [], status: new Map(), found: new Map(), accountOff: new Set(), recheck: () => {} };
-const PageContext = createContext<PagePcsView>({ ...empty, ownId: null, refreshOwnId: () => {}, accountPcs: [], directoryRows: new Map(), accountCheck: null, refreshAccount: () => {}, addDemand: () => () => {}, relayPage: false, ownPc: null, reopenOwn: false, hosted: empty, others: null, account: [], failures: new Map(), reasons: new Map(), accountAnswers: new Map(), watching: false, owns: () => false, removed: () => false, removedBy: () => undefined, addBack: () => undefined, reached: new Set() });
+const PageContext = createContext<PagePcsView>({ ...empty, ownId: null, refreshOwnId: () => {}, accountPcs: [], directoryRows: new Map(), accountCheck: null, refreshAccount: () => {}, addDemand: () => () => {}, relayPage: false, ownPc: null, reopenOwn: false, hosted: empty, others: null, account: [], failures: new Map(), reasons: new Map(), accountAnswers: new Map(), watching: false, owns: () => false, removed: () => false, removedBy: () => undefined, addBack: () => undefined, reached: new Set(), carrierLost: false });
 const NO_ROWS: readonly Machine[] = [];
 const noSubscription = () => () => {};
 
@@ -128,7 +130,7 @@ export function PagePcs({ machines = NO_ROWS, onAdded = () => {}, desktop: suppl
   useSessionLossCheck(others, hosted.recheck);
   const status = new Map([...(desktop?.status ?? []), ...hosted.status]);
   if (ownPc !== null && carrierLost && unreached === "relay") status.set(ownPc, { kind: "offline", reason: "relay" });
-  const facts = { desktop, relayPage, ownPc, reopenOwn, others, account, hosted, failures, reasons, recheck, watching, owns, removed, removedBy, addBack, reached,
+  const facts = { desktop, relayPage, ownPc, reopenOwn, others, account, hosted, failures, reasons, recheck, watching, owns, removed, removedBy, addBack, reached, carrierLost,
     status, accountOff: new Set([...(desktop?.accountOff ?? []), ...hosted.accountOff]) };
   const { accountCheck: checkedAccount, refreshAccount } = usePageAccountCheck(machines, onAdded, watching, accountSource);
   const accountCheck = desktopAccountVisible ? checkedAccount : null;
@@ -151,7 +153,7 @@ export function PagePcs({ machines = NO_ROWS, onAdded = () => {}, desktop: suppl
     ...pageLinks(facts, machines).map(pc => pc.server_id)]);
   const live = connectedPcSessions(machines, carrierLost);
   // the account PCs this host reaches up right now over its own SSH or address registration, another route than a relay open
-  const sshUp = new Set(machines.flatMap(m => sshRouteUp(m) && m.server_id !== undefined ? [m.server_id] : []));
+  const sshUp = new Set(machines.flatMap(m => sshRouteUp(m, carrierLost) && m.server_id !== undefined ? [m.server_id] : []));
   const checking = new Map(accountCheck?.pcs.pcs?.map(pc => [pc.server_id, pc]));
   // A reread makes new objects, but a changed key or relay must earn its own check.
   const checkedNow = (pc: ListedAccountPc) => {
@@ -185,7 +187,8 @@ export function PagePcs({ machines = NO_ROWS, onAdded = () => {}, desktop: suppl
   const directoryRows = new Map(directory.map(entry => [entry.pc.server_id, entry]));
   const accountPcs = directory.filter(({ pc }) => !listed.has(pc.server_id));
   return <PageContext.Provider value={{ ...page, ownId, ownSession, refreshOwnId, accountPcs, directoryRows, accountCheck, refreshAccount, addDemand }}>
-    <PageLinksReader shown={shown} machines={machines} />{children}
+    {/* read while any surface shows other PCs' state (the header's PC switch too), and the reader asks for nothing itself */}
+    <PageLinksReader shown={listShown} machines={machines} />{children}
   </PageContext.Provider>;
 }
 
@@ -343,11 +346,13 @@ export function useMachineRow() {
       // a removal is this device's own way to the PC: a tree another PC's server holds to it is that server's connection
       ...(otherPcServer(machine.id) === null && !isWindowPc(machine.id) ? { removed: false } : {}),
       // its own session up over SSH or an address is another route than a relay open the page kept a failure of
-      ...(sshRouteUp(machine) ? { otherRouteUp: true } : {}),
+      ...(sshRouteUp(machine, page.carrierLost) ? { otherRouteUp: true } : {}),
       ...facts,
     });
-    // this PC itself is the one machine no account row speaks for here
-    return machine.id === "local" || id === undefined ? own : sameMachine(own, page.directoryRows.get(id)?.row);
+    // this PC itself is the one machine no account row speaks for here; a PC no account row lists that another PC reaches
+    // live now is present all the same (a removal of it here still words it), this route's own word a detail of it
+    return machine.id === "local" || id === undefined ? own
+      : sameMachine(own, page.directoryRows.get(id)?.row ?? (page.reached.has(id) && own.word !== "removed" ? pcRow({ reached: true }) : undefined));
   };
 }
 

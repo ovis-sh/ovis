@@ -379,6 +379,9 @@ export function buildOrbitModel({
     // an open PC by the way it is reached, which its row in the list names beside it
     const state = pcWordText(row.word, t);
     const words = row.word === "on" && way !== null ? pcWayWord(way, t) : state;
+    // this PC's other registrations of the same machine (an SSH PC of it: orbitInventory) are more lines to this one node
+    const serverId = machine.relay?.server_id ?? machine.server_id;
+    const routes = [...new Set([machine, ...(serverId === undefined ? [] : inventory.registrations.get(serverId) ?? [])].flatMap(hostRoutes))];
     nodes.push({
       id: `machine:${machine.id}`,
       kind: "pc",
@@ -386,7 +389,7 @@ export function buildOrbitModel({
       ...tailOf(`machine:${machine.id}`),
       route,
       rttMs: pcRowLatency(row),
-      ...(signedIn ? { hostRoutes: hostRoutes(machine) } : {}),
+      ...(signedIn ? { hostRoutes: routes } : {}),
       status,
       state,
       subtitle: words,
