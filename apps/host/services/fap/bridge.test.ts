@@ -1,0 +1,152 @@
+import { afterEach, describe, expect, it } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { Delivered } from "../../../../packages/fap-link/link.ts";
+import { type Bridge, createBridge, FAILED_MS, QUIET_MS, type Timer } from "./bridge.ts";
+import { type ChildPipe, type Command, spawnLinkServe } from "./link-serve.ts";
+
+const fake = fileURLToPath(new URL("./link-serve.fake.ts", import.meta.url));
+const UUID = "00000000-0000-7000-8000-0000000000c1";
+
+/** A timer the test fires by hand: what the bridge would wait for runs only when the test says so. */
+function manualTimer() {
+  const timers = new Map<number, { run: () => void; ms: number }>();
+  let next = 0;
+  const timer: Timer = {
+    set: (run, ms) => { next += 1; timers.set(next, { run, ms }); return next; },
+    clear: (handle) => { timers.delete(handle as number); },
+  };
+  return {
+    timer,
+    waiting: (ms: number) => [...timers.values()].filter((entry) => entry.ms === ms).length,
+    fire(ms: number) {
+      for (const [handle, entry] of [...timers]) if (entry.ms === ms) { timers.delete(handle); entry.run(); }
+    },
+  };
+}
+
+let dirs: string[] = [];
+let bridges: Bridge[] = [];
+let children: ChildPipe[] = [];
+afterEach(async () => {
+  await Promise.all(bridges.map((bridge) => bridge.close()));
+  for (const child of children) child.kill();
+  await Promise.all(children.map((child) => child.exited));
+  for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+  dirs = []; bridges = []; children = [];
+});
+
+function setup(env: Record<string, string> = {}, options: { timer?: Timer; callMs?: number; command?: () => Command } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "fap-bridge-"));
+  dirs.push(dir);
+  const record = join(dir, "record.ndjson");
+  const bridge = createBridge({
+    command: options.command ?? (() => ({ argv: [process.execPath, fake] })),
+    spawn: (argv) => {
+      const child = spawnLinkServe(argv, { env: { ...process.env, FAKE_RECORD: record, FAKE_STATE: join(dir, "starts"), ...env }, cwd: dir });
+      if (!("reason" in child)) children.push(child);
+      return child;
+    },
+    ...(options.timer ? { timer: options.timer } : {}),
+    pipe: { callMs: options.callMs ?? 120_000 },
+  });
+  bridges.push(bridge);
+  const lines = () => readFileSync(record, "utf8").trimEnd().split("\n");
+  const sent = () => lines().filter((line) => line.startsWith("{\"jsonrpc\""));
+  return { bridge, lines, sent };
+}
+
+describe("the bridge to link serve", () => {
+  it("writes the frames as the spec writes them", async () => {
+    const { bridge, sent } = setup();
+    expect(await bridge.call("thread_create", { harness: "codex", prompt: "Run the full suite" })).toMatchObject({ kind: "ok", prompt: { turn_id: "t0001" } });
+    expect(await bridge.call("thread_list", {})).toMatchObject({ kind: "ok" });
+    expect(await bridge.call("thread_send", { thread: UUID, message: "hi" })).toMatchObject({ kind: "ok", turn_id: "t0002" });
+    await bridge.close();
+    const frames = sent();
+    expect(frames[0]).toBe("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"hello\",\"params\":{\"versions\":[1]}}");
+    expect(JSON.parse(frames[1] ?? "")).toEqual({ jsonrpc: "2.0", id: 2, method: "call", params: { op: "thread_create", params: { harness: "codex", prompt: "Run the full suite" }, env_given: false, selector: "bare" } });
+    expect(JSON.parse(frames[2] ?? "")).toEqual({ jsonrpc: "2.0", id: 3, method: "call", params: { op: "thread_list", params: {} } });
+    expect(JSON.parse(frames[3] ?? "")).toMatchObject({ params: { op: "thread_send", env_given: false, selector: "exact" } });
+    expect(frames.some((line) => line.includes("\"env\""))).toBe(false);
+  });
+
+  it("sends a call the host answered not dispatched once more on a fresh pipe, and it runs once", async () => {
+    const { bridge, sent } = setup({ FAKE_FIRST: "goodbye" });
+    expect(await bridge.call("thread_send", { thread: UUID, message: "hi" })).toMatchObject({ kind: "ok", turn_id: "t0002" });
+    const sends = sent().filter((line) => line.includes("thread_send"));
+    expect(sends).toHaveLength(2);
+    expect(await bridge.call("thread_list", {})).toMatchObject({ kind: "ok", start: 2 });
+  });
+
+  it("sends a read the pipe lost once more on a fresh pipe", async () => {
+    const { bridge } = setup({ FAKE_FIRST: "stall" }, { callMs: 300 });
+    expect(await bridge.call("thread_list", {})).toMatchObject({ kind: "ok", start: 2 });
+  });
+
+  it("answers a write the pipe lost as delivery_unknown and sends it once", async () => {
+    const { bridge, sent } = setup({ FAKE_FIRST: "stall" }, { callMs: 300 });
+    const answer = await bridge.call("thread_send", { thread: UUID, message: "hi" });
+    expect(answer).toMatchObject({ kind: "error", error: { code: "device_unavailable", details: { reason: "delivery_unknown", prior_effect: true, link: { phase: "unanswered" } } } });
+    expect(answer.kind === "error" && answer.error.details?.["lost"]).toBeUndefined();
+    expect(sent().filter((line) => line.includes("thread_send"))).toHaveLength(1);
+  });
+
+  it("starts a fresh child at the next request after the child exits", async () => {
+    const { bridge } = setup({ FAKE_FIRST: "exit_after_call" });
+    expect(await bridge.call("thread_list", {})).toMatchObject({ kind: "ok", start: 1 });
+    await children[0]?.exited;
+    expect(await bridge.call("thread_list", {})).toMatchObject({ kind: "ok", start: 2 });
+  });
+
+  it("retires a pipe quiet for QUIET_MS, and starts fresh at the next request", async () => {
+    const clock = manualTimer();
+    const { bridge } = setup({}, { timer: clock.timer });
+    expect(await bridge.call("thread_list", {})).toMatchObject({ kind: "ok", start: 1 });
+    expect(QUIET_MS).toBe(55_000);
+    expect(clock.waiting(QUIET_MS)).toBe(1);
+    clock.fire(QUIET_MS);
+    expect(await children[0]?.exited).toBe(0);
+    expect(await bridge.call("thread_list", {})).toMatchObject({ kind: "ok", start: 2 });
+  });
+
+  it("keeps the pipe while a stream is open, and lets it go quiet once the stream ends", async () => {
+    const clock = manualTimer();
+    const { bridge } = setup({}, { timer: clock.timer });
+    const seen: Delivered[] = [];
+    for await (const event of bridge.subscribe({ thread: UUID, replay: true })) {
+      if (seen.length === 0) expect(clock.waiting(QUIET_MS)).toBe(0);
+      seen.push(event);
+    }
+    expect(seen.map((event) => event.kind)).toEqual(["cursor", "turn_started", "assistant", "turn_ended"]);
+    expect(clock.waiting(QUIET_MS)).toBe(1);
+  });
+
+  it("remembers a start that failed for FAILED_MS, and resolves the command again after", async () => {
+    const clock = manualTimer();
+    let asked = 0;
+    const { bridge } = setup({}, { timer: clock.timer, command: () => { asked += 1; return { reason: "not_installed", detail: "/home/u/cli.ts" }; } });
+    const refusal = { kind: "error", error: { code: "device_unavailable", details: { reason: "not_installed", link: { phase: "not_reached" } } } };
+    expect(await bridge.call("thread_list", {})).toMatchObject(refusal);
+    expect(await bridge.call("thread_list", {})).toMatchObject(refusal);
+    expect(asked).toBe(1);
+    expect(bridge.status()).toEqual({ state: "failed", reason: "not_installed", detail: "/home/u/cli.ts" });
+    clock.fire(FAILED_MS);
+    await bridge.call("thread_list", {});
+    expect(asked).toBe(2);
+  });
+
+  it("answers link_serve_missing for a skill from before link serve: usage on stderr, nothing on stdout, exit 2", async () => {
+    const { bridge } = setup({}, { command: () => ({ argv: [process.execPath, "-e", "console.error('usage: cli.ts call <op>'); process.exit(2)"] }) });
+    expect(await bridge.call("thread_list", {})).toMatchObject({ kind: "error", error: { code: "unsupported", details: { reason: "link_serve_missing" } } });
+  });
+
+  it("refuses every call after close, starting nothing", async () => {
+    const { bridge } = setup();
+    await bridge.close();
+    expect(await bridge.call("thread_list", {})).toMatchObject({ kind: "error", error: { details: { reason: "link_closed" } } });
+    expect(children).toHaveLength(0);
+  });
+});
