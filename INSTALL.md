@@ -45,7 +45,7 @@ git --version
 
 Use A unless the user says otherwise. C is A plus the prerequisites and step 5 in one command,
 `curl -fsSL https://ovis.sh/install.sh | sh`: it installs herdr for the user only (no sudo) where it is
-missing, and the release's signed, compiled server into `~/.local/share/ovis`, with no Bun or Node,
+missing, and the release's signed, compiled server into `~/.local/share/ovis`, with no Bun or Node (a source install, below, installs Bun),
 linked into herdr as a plugin. When Tailscale runs on the PC, it serves the app to the tailnet
 (`tailscale serve`) and prints the address as a QR code. That changes the user's Tailscale
 configuration, so it needs the same **Ask** as step 5.
@@ -70,7 +70,7 @@ C installs neither herdr nor the plugin: Ovis runs on herdr-core, started at log
 plugin already runs Ovis, it adds no second one and says how to switch the plugin to herdr-core.
 
 On Windows x64, use `irm https://ovis.sh/install.ps1 | iex` in PowerShell. It requires Git for
-Windows, installs a missing herdr for the user (no Bun, Node or WSL), and starts the plugin when herdr
+Windows, installs a missing herdr for the user (no Node or WSL, and Bun only for a source install), and starts the plugin when herdr
 runs. Phone access stays optional: use the **Phone setup** action. Where herdr is installed, it
 installs the herdr plugin, even where herdr-core is installed; **Settings → Runtime** then switches to
 the Herdr app's terminals. On a PC with herdr-core and no herdr, or with `OVIS_RUNTIME=herdr-core`, it
@@ -127,8 +127,10 @@ version's signed, compiled server from its release. This takes about a minute.
 and `scripts/plugin.ts` run by Bun) with `OVIS_FROM_SOURCE=1`, for a release with no `ovis-server.json`
 (up to v0.5.3), and for a checkout whose `server/` and `shared/` are not the sources the signed manifest
 names (a branch, or `main` between releases). A manifest that fails its signature, version, size or
-SHA-256 check fails the install, and so do a server error and a network failure, except that
-`install.sh` also builds from source when its manifest probe gets any other HTTP error.
+SHA-256 check fails the install, and so do a server error and a network failure. When `install.sh`'s
+manifest probe gets an HTTP error, it reads the release as one from before the compiled server: it
+builds that tag from source, or, where a compiled server is already installed, leaves Ovis as it is and
+exits 0.
 
 - Success: the command exits 0 and `herdr plugin list` shows `devswha.ovis`.
 - The first build step is a check that prints, in one line, what is missing (`bun`, or a version
