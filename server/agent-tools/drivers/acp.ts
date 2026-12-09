@@ -1,4 +1,4 @@
-import { refuse, isRecord } from "../../../shared/harness-tool.ts";
+import { isRecord } from "../../../shared/harness-tool.ts";
 import { parseVersion } from "../../../shared/agent-catalog.ts";
 import { AcpStartFailed, AcpUnavailable, type AcpChildren } from "../../acp/children.ts";
 import { KeeperDisconnected, KeeperRequestError } from "../../acp/client.ts";
@@ -9,7 +9,8 @@ import { PANE_RUN, PEER_RUN, type RunStore } from "../runs.ts";
 import { ChildTurns, childRef, childState, delegatedMode } from "../turns.ts";
 import type { FapEvents } from "../events.ts";
 import type { Interrupted, Launch, Refusal, SessionDriver } from "./driver.ts";
-import { contentOf, contentRefusal } from "../fap-content.ts";
+import { contentOf } from "../fap-content.ts";
+import { refuse } from "../fap-errors.ts";
 
 /** how long an interrupt watches the turn end after `session/cancel` */
 const INTERRUPT_MS = 10_000;
@@ -167,7 +168,7 @@ export class AcpDriver implements SessionDriver {
         await acp.stop(child.id);
         ledger.finish(key.id);
         runs.forgetFailedStart(run.id, key.id);
-        return contentRefusal(unsupported);
+        return unsupported;
       }
       const row: ToolChild = { ...intent, ...(spec && { acpMode: startMode }), id: child.id, terminal: child.terminal, created: this.options.now(), held: false, turns: [] };
       ledger.children.set(child.terminal, row); ledger.save();

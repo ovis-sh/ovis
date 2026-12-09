@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FAP_CONTRACT, LEGACY_CONTRACT, isRecord } from "../../shared/harness-tool.ts";
+import { FAP_FACE, isRecord } from "../../shared/harness-tool.ts";
 import { AGENT_CATALOG } from "../../shared/agent-catalog.ts";
 import { FakeHcCore } from "../herdr-core/core.fake.ts";
 import { HcConnection } from "../herdr-core/connection.ts";
@@ -109,8 +109,8 @@ exec "${process.execPath}" "${REPLAY}" "${FIXTURE}" "${join(dir, "replay.jsonl")
     for (const proc of programs.values()) { proc.kill(); await proc.exited; }
     programs.clear(); connection.close(); serveRuntime(null); rmSync(dir, { recursive: true, force: true });
   });
-  async function call(verb: string, args: object) {
-    const value = await lineCall(hub.address, { id: 1, contract: LEGACY_CONTRACT, token, verb, args }, 10_000);
+  async function fap(verb: string, args: object): Promise<Record<string, any>> {
+    const value = await lineCall(hub.address, { id: 1, contract: FAP_FACE, token, verb, args }, 10_000);
     if (!isRecord(value)) throw new Error("invalid answer");
     return value;
   }
@@ -120,22 +120,22 @@ exec "${process.execPath}" "${REPLAY}" "${FIXTURE}" "${join(dir, "replay.jsonl")
     readonly startMode?: string; readonly openingAllowAll?: "on" | "off";
     readonly updatedMode?: string; readonly updatedAllowAll?: "on" | "off"; readonly refuseSetMode?: boolean;
   }) => writeFileSync(join(dir, "scenario.json"), JSON.stringify(options));
-  async function rejectEveryCard(session: string) {
-    const child = acp.forPane(session)!;
+  async function rejectEveryCard(thread: string) {
+    const child = acp.forPane(thread)!;
     for (const toolCall of asked) {
-      expect(await call("wait", { session, timeout_s: 5 })).toMatchObject({ state: { state: "waiting_human" } });
+      expect(await fap("thread_read", { thread, what: "state", wait_ms: 5000 })).toMatchObject({ kind: "ok", ovis: { state: { state: "waiting_human" } } });
       const card = child.client.pending()[0]!;
       expect(card.options.map(option => option.kind)).toEqual(["allow_once", "reject_once"]);
       expect(JSON.stringify(card)).toContain(toolCall);
       expect(await child.client.answer(card.keeperId, card.options.find(option => option.kind === "reject_once")!.optionId)).toBe("won");
     }
-    expect(await call("wait", { session, timeout_s: 5 })).toMatchObject({ state: { state: "done" } });
+    expect(await fap("thread_read", { thread, what: "state", wait_ms: 5000 })).toMatchObject({ kind: "ok", ovis: { state: { state: "done" } } });
   }
 
   it("accepts the mode reported at start and routes every recorded card to a person with one-time choices", async () => {
-    const started = await call("start", { harness, cwd: dir, task: "do the actions" });
-    if (!isRecord(started.session) || typeof started.session.address !== "string") throw new Error(JSON.stringify(started));
-    const session = started.session.address;
+    const started = await fap("thread_create", { harness, cwd: dir, wire: "acp", prompt: "do the actions" });
+    if (started.kind !== "ok" || !isRecord(started.thread) || typeof started.thread.thread !== "string") throw new Error(JSON.stringify(started));
+    const session = started.thread.thread;
     if (harness === "claude") {
       expect(replayed()[0]?.sessionNew).toMatchObject({
         configOptions: [{ configId: "mode", value: "default" }],
@@ -144,66 +144,60 @@ exec "${process.execPath}" "${REPLAY}" "${FIXTURE}" "${join(dir, "replay.jsonl")
     } else expect(replayed()[0]?.sessionNew).not.toHaveProperty("configOptions");
     // Kimi Code reports `default` whatever mode the person saved: the child sets it before its first task
     if (harness === "kimi") {
-      // `start` answers once the task is sent: the agent writes its prompt line when it takes it, then asks its first card
       await until(acp.forPane(session)!.client, "the task in the replay", () => replayed().some(row => "prompt" in row));
       expect(replayed().slice(1, 3)).toEqual([{ setMode: "default" }, { prompt: expect.stringContaining("do the actions") }]);
     }
     else expect(replayed().some(row => "setMode" in row)).toBe(false);
-    expect(started.session.version).toBe(version.match(/\d+\.\d+\.\d+/)?.[0]);
+    expect(started).toMatchObject({ thread: { ovis: { session: { version: version.match(/\d+\.\d+\.\d+/)?.[0] } } } });
     expect(acp.forPane(session)?.client.sessionMode).toBe(mode);
     await rejectEveryCard(session);
-    expect(await call("send", { session, task: "again" })).toMatchObject({ accepted: true });
+    expect(await fap("thread_send", { thread: session, message: "again" })).toMatchObject({ kind: "ok", delivery: "new_turn" });
     await rejectEveryCard(session);
     expect(acp.forPane(session)?.client.sessionMode).toBe(mode);
     expect(replayed().filter(row => row.answered).map(row => [row.answered, row.answer.outcome.optionId])).toEqual([...asked, ...asked].map(id => [id, rejectOf(id)]));
   });
 
   // the contract script drivers/contract.test.ts runs over the terminal wire's recordings, here over this adapter's
-  it("gives the recorded tier, receipt, turn id, end and answer through fap/1", async () => {
-    const fap = async (verb: string, args: object) => {
-      const value = await lineCall(hub.address, { id: 1, contract: FAP_CONTRACT, token, verb, args }, 10_000);
-      if (!isRecord(value)) throw new Error("invalid answer");
-      return value as Record<string, any>;
-    };
+  it("gives the recorded tier, receipt, turn id, end and answer through native FAP", async () => {
     const recorded = readFileSync(FIXTURE, "utf8").trim().split("\n").map(line => JSON.parse(line) as Record<string, any>);
     const answer = recorded.filter(m => m.params?.update?.sessionUpdate === "agent_message_chunk").map(m => m.params.update.content?.text ?? "").join("");
     const end = recorded.filter(m => typeof m.result?.stopReason === "string").at(-1)!.result.stopReason;
-    const opened = await fap("open", { harness, cwd: dir, task: "do the actions" });
-    expect(opened).toMatchObject({ kind: "session", session: { drive: "acp", tier: "A" }, receipt: { verb: "open", delivery: "confirmed" }, sent: { accepted: true } });
-    const session = opened.session.address, turn = opened.sent.turn_id;
+    const opened = await fap("thread_create", { harness, cwd: dir, wire: "acp", prompt: "do the actions" });
+    expect(opened).toMatchObject({ kind: "ok", thread: { ovis: { session: { drive: "acp", tier: "A" } } }, ovis: { receipt: { verb: "open", delivery: "confirmed" } }, prompt: { delivery: "new_turn" } });
+    const session = opened.thread.thread, turn = opened.prompt.turn_id;
     const child = acp.forPane(session)!;
     for (const _ of asked) {
-      expect(await fap("read", { session, what: "state", wait_s: 5 })).toMatchObject({ state: { state: "waiting_human" } });
+      expect(await fap("thread_read", { thread: session, what: "state", wait_ms: 5000 })).toMatchObject({ kind: "ok", ovis: { state: { state: "waiting_human" } } });
       const card = child.client.pending()[0]!;
       expect(await child.client.answer(card.keeperId, card.options.find(option => option.kind === "reject_once")!.optionId)).toBe("won");
     }
-    const result = await fap("read", { session, what: "result", turn, wait_s: 5 });
-    expect({ stop_reason: result.stop_reason, end_from: result.end_from, turn_end: result.turn_end, fidelity: result.fidelity, answer: result.final_message?.text ?? "" })
+    const result = await fap("thread_read", { thread: session, what: "result", turn, wait_ms: 5000 });
+    expect({ stop_reason: result.ovis.stop_reason, end_from: result.ovis.end_from, turn_end: result.ovis.turn_end, fidelity: result.ovis.fidelity, answer: result.ovis.final_message?.text ?? "" })
       .toEqual({ stop_reason: end, end_from: "acp", turn_end: "strong", fidelity: "exact", answer: answer || "all asked" });
-    expect(await fap("interrupt", { session })).toMatchObject({ outcome: "already_ended", turn_id: turn });
-    expect(await fap("close", { session })).toMatchObject({ kind: "closed" });
+    expect(await fap("thread_interrupt", { thread: session })).toMatchObject({ kind: "ok", interrupted: false, turn_id: turn, ovis: { outcome: "already_ended" } });
+    expect(await fap("thread_close", { thread: session })).toMatchObject({ kind: "ok", closed: true });
   });
 
   it("takes no new task once the child reports a wider mode", async () => {
-    const started = await call("start", { harness, cwd: dir });
-    if (!isRecord(started.session) || typeof started.session.address !== "string") throw new Error(JSON.stringify(started));
-    const session = started.session.address;
-    expect(await call("send", { session, task: "widen" })).toMatchObject({ accepted: true });
+    const started = await fap("thread_create", { harness, cwd: dir, wire: "acp" });
+    if (started.kind !== "ok" || !isRecord(started.thread) || typeof started.thread.thread !== "string") throw new Error(JSON.stringify(started));
+    const session = started.thread.thread;
+    expect(await fap("thread_send", { thread: session, message: "widen" })).toMatchObject({ kind: "ok", delivery: "new_turn" });
     const child = acp.forPane(session)!;
     await until(child.client, "the wider mode", () => child.client.sessionMode === "acceptEdits");
-    expect(await call("wait", { session, timeout_s: 5 })).toMatchObject({ state: { state: "done" } });
-    expect(await call("send", { session, task: "do the actions" })).toMatchObject({ error: { code: "not_granted" } });
+    expect(await fap("thread_read", { thread: session, what: "state", wait_ms: 5000 })).toMatchObject({ kind: "ok", ovis: { state: { state: "done" } } });
+    expect(await fap("thread_send", { thread: session, message: "do the actions" })).toMatchObject({ kind: "error", error: { code: "scope_denied", details: { ovis_code: "not_granted" } } });
     expect(replayed().filter(row => row.prompt)).toEqual([expect.objectContaining({ prompt: expect.stringContaining("widen") })]);
   });
 
   it("never hands the child a slash command as a task, which could change its permissions unasked", async () => {
     // Copilot 1.0.109 turns every card off on a prompt of `/allow-all` and keeps reporting the same mode
-    const started = await call("start", { harness, cwd: dir });
-    if (!isRecord(started.session) || typeof started.session.address !== "string") throw new Error(JSON.stringify(started));
-    const session = started.session.address;
-    expect(await call("send", { session, task: "/allow-all" })).toMatchObject({ error: { code: "bad_request" } });
-    expect(await call("send", { session, task: "  /permissions" })).toMatchObject({ error: { code: "bad_request" } });
-    expect(await call("start", { harness, cwd: dir, task: "/allow-all" })).toMatchObject({ error: { code: "bad_request" } });
+    const started = await fap("thread_create", { harness, cwd: dir, wire: "acp" });
+    if (started.kind !== "ok" || !isRecord(started.thread) || typeof started.thread.thread !== "string") throw new Error(JSON.stringify(started));
+    const session = started.thread.thread;
+    expect(await fap("thread_send", { thread: session, message: "/allow-all" })).toMatchObject({ kind: "error", error: { code: "invalid_arguments" } });
+    expect(await fap("thread_send", { thread: session, message: "  /permissions" })).toMatchObject({ kind: "error", error: { code: "invalid_arguments" } });
+    expect(await fap("thread_create", { harness, cwd: dir, wire: "acp", prompt: "/allow-all" })).toMatchObject({ kind: "error", error: { code: "invalid_arguments" } });
     expect(replayed().filter(row => row.prompt)).toEqual([]);
   });
 
@@ -211,10 +205,10 @@ exec "${process.execPath}" "${REPLAY}" "${FIXTURE}" "${join(dir, "replay.jsonl")
     writeFileSync(join(dir, "version"), version.replace(/\d+\.\d+\.\d+/, "99.1.2"));
     const defaultMode = harness === "codex" ? "agent" : mode;
     scenario(defaultMode === null ? {} : { startMode: defaultMode });
-    const started = await call("start", { harness, cwd: dir });
-    expect(started).toMatchObject({ kind: "session", session: { version: "99.1.2" } });
-    if (!isRecord(started.session) || typeof started.session.address !== "string") throw new Error("No child address");
-    expect(acp.forPane(started.session.address)?.client.sessionMode).toBe(defaultMode);
+    const started = await fap("thread_create", { harness, cwd: dir, wire: "acp" });
+    expect(started).toMatchObject({ kind: "ok", thread: { ovis: { session: { version: "99.1.2" } } } });
+    if (!isRecord(started.thread) || typeof started.thread.thread !== "string") throw new Error("No child address");
+    expect(acp.forPane(started.thread.thread)?.client.sessionMode).toBe(defaultMode);
   });
 
   const elevatedModes = new Map<string, readonly string[]>([
@@ -232,7 +226,8 @@ exec "${process.execPath}" "${REPLAY}" "${FIXTURE}" "${join(dir, "replay.jsonl")
   if (elevatedModes) {
     it.each([...elevatedModes])("stops a child in wider mode %s before sending its initial task", async (startMode) => {
       scenario({ startMode });
-      expect(await call("start", { harness, cwd: dir, task: "do the actions" })).toMatchObject({ kind: "refusal", error: { code: "not_granted" } });
+      expect(await fap("thread_create", { harness, cwd: dir, wire: "acp", prompt: "do the actions" }))
+        .toMatchObject({ kind: "error", error: { code: "scope_denied", details: { ovis_code: "not_granted" } } });
       expect((await acp.terminals()).filter(row => row.state === "live")).toHaveLength(0);
       expect(replayed().filter(row => !("setMode" in row))).toEqual([expect.objectContaining({ sessionNew: expect.any(Object) })]);
     });
@@ -240,20 +235,20 @@ exec "${process.execPath}" "${REPLAY}" "${FIXTURE}" "${join(dir, "replay.jsonl")
 
   if (harness === "prime-agent") {
     it("gives the child a daemon of its own in its private folder and shuts that daemon down once stopped", async () => {
-      const started = await call("start", { harness, cwd: dir, task: "do the actions" });
-      if (!isRecord(started.session) || typeof started.session.address !== "string") throw new Error(JSON.stringify(started));
-      const child = acp.forPane(started.session.address)!;
-      expect(await call("wait", { session: started.session.address, timeout_s: 5 })).toMatchObject({ state: { state: "done" } });
-      expect(await call("stop", { session: started.session.address })).toMatchObject({ stopped: true });
+      const started = await fap("thread_create", { harness, cwd: dir, wire: "acp", prompt: "do the actions" });
+      if (started.kind !== "ok" || !isRecord(started.thread) || typeof started.thread.thread !== "string") throw new Error(JSON.stringify(started));
+      const child = acp.forPane(started.thread.thread)!;
+      expect(await fap("thread_read", { thread: started.thread.thread, what: "state", wait_ms: 5000 })).toMatchObject({ kind: "ok", ovis: { state: { state: "done" } } });
+      expect(await fap("thread_close", { thread: started.thread.thread })).toMatchObject({ kind: "ok", closed: true });
       expect(readFileSync(join(dir, "shutdown.log"), "utf8")).toBe(`shutdown --force ${join(child.root, "pa.sock")} ${child.root}\n`);
     });
 
     it("keeps the child's folder while its daemon is not proven stopped, and stops it again on the next restore", async () => {
-      const started = await call("start", { harness, cwd: dir });
-      if (!isRecord(started.session) || typeof started.session.address !== "string") throw new Error(JSON.stringify(started));
-      const { root } = acp.forPane(started.session.address)!;
+      const started = await fap("thread_create", { harness, cwd: dir, wire: "acp" });
+      if (started.kind !== "ok" || !isRecord(started.thread) || typeof started.thread.thread !== "string") throw new Error(JSON.stringify(started));
+      const { root } = acp.forPane(started.thread.thread)!;
       writeFileSync(join(dir, "shutdown-fails"), "");
-      expect(await call("stop", { session: started.session.address })).toMatchObject({ stopped: true });
+      expect(await fap("thread_close", { thread: started.thread.thread })).toMatchObject({ kind: "ok", closed: true });
       expect(existsSync(root)).toBe(true);
       rmSync(join(dir, "shutdown-fails"));
       await acp.restore();
@@ -266,7 +261,8 @@ exec "${process.execPath}" "${REPLAY}" "${FIXTURE}" "${join(dir, "replay.jsonl")
     // Kimi Code reports `default` whatever mode the person saved, so only the mode it is set to proves the start
     it("does not start a child whose mode it could not set", async () => {
       scenario({ refuseSetMode: true });
-      expect(await call("start", { harness, cwd: dir, task: "do the actions" })).toMatchObject({ kind: "refusal", error: { code: "not_granted" } });
+      expect(await fap("thread_create", { harness, cwd: dir, wire: "acp", prompt: "do the actions" }))
+        .toMatchObject({ kind: "error", error: { code: "scope_denied", details: { ovis_code: "not_granted" } } });
       expect((await acp.terminals()).filter(row => row.state === "live")).toHaveLength(0);
       expect(replayed().some(row => "prompt" in row)).toBe(false);
     });
@@ -282,7 +278,8 @@ exec "${process.execPath}" "${REPLAY}" "${FIXTURE}" "${join(dir, "replay.jsonl")
         return child;
       });
       try {
-        expect(await call("start", { harness, cwd: dir })).toMatchObject({ kind: "refusal", error: { code: "not_granted" } });
+        expect(await fap("thread_create", { harness, cwd: dir, wire: "acp" }))
+          .toMatchObject({ kind: "error", error: { code: "scope_denied", details: { ovis_code: "not_granted" } } });
         expect((await acp.terminals()).filter(row => row.state === "live")).toHaveLength(0);
       } finally { wrapped.mockRestore(); }
     });
@@ -290,43 +287,45 @@ exec "${process.execPath}" "${REPLAY}" "${FIXTURE}" "${join(dir, "replay.jsonl")
 
   if (fixture === "copilot-1.0.109-ask") {
     it("lets the parent retry the same start key after a refused child is stopped", async () => {
-      const args = { harness, cwd: dir, key: "retry-start" };
+      const args = { harness, cwd: dir, wire: "acp", idempotency_key: "retry-start" };
       scenario({ openingAllowAll: "on" });
-      expect(await call("start", args)).toMatchObject({ kind: "refusal", error: { code: "not_granted" } });
+      expect(await fap("thread_create", args)).toMatchObject({ kind: "error", error: { code: "scope_denied", details: { ovis_code: "not_granted" } } });
       expect((await acp.terminals()).filter(row => row.state === "live")).toHaveLength(0);
 
       scenario({ openingAllowAll: "off" });
-      const started = await call("start", args);
+      const started = await fap("thread_create", args);
 
-      expect(started).toMatchObject({ kind: "session" });
-      expect(await call("start", args)).toMatchObject(started);
+      expect(started).toMatchObject({ kind: "ok", thread: { harness } });
+      expect(await fap("thread_create", args)).toMatchObject({ kind: "ok", thread: { thread: started.thread.thread } });
     });
 
     it("stops Copilot whose Allow All selector is on even in Agent mode", async () => {
       scenario({ openingAllowAll: "on" });
-      expect(await call("start", { harness, cwd: dir })).toMatchObject({ kind: "refusal", error: { code: "not_granted" } });
+      expect(await fap("thread_create", { harness, cwd: dir, wire: "acp" }))
+        .toMatchObject({ kind: "error", error: { code: "scope_denied", details: { ovis_code: "not_granted" } } });
       expect((await acp.terminals()).filter(row => row.state === "live")).toHaveLength(0);
     });
 
     it("refuses delegated prompts when only Copilot's Allow All selector changes", async () => {
       scenario({ openingAllowAll: "off" });
-      const started = await call("start", { harness, cwd: dir, task: "enable allow all" });
-      if (!isRecord(started.session) || typeof started.session.address !== "string") throw new Error(JSON.stringify(started));
-      const session = started.session.address;
-      expect(await call("wait", { session, timeout_s: 5 })).toMatchObject({ state: { state: "done" } });
+      const started = await fap("thread_create", { harness, cwd: dir, wire: "acp", prompt: "enable allow all" });
+      if (started.kind !== "ok" || !isRecord(started.thread) || typeof started.thread.thread !== "string") throw new Error(JSON.stringify(started));
+      const session = started.thread.thread;
+      expect(await fap("thread_read", { thread: session, what: "state", wait_ms: 5000 })).toMatchObject({ kind: "ok", ovis: { state: { state: "done" } } });
       const child = acp.forPane(session);
       if (!child) throw new Error("missing child");
       expect(child.client.sessionMode).toBe(mode);
       // Even a client behind on the keeper's update must not get its prompt through.
       await expect(child.client.submit("do the actions", mode ?? undefined)).rejects.toMatchObject({ code: -32004 });
-      expect(await call("send", { session, task: "do the actions" })).toMatchObject({ error: { code: "not_granted" } });
+      expect(await fap("thread_send", { thread: session, message: "do the actions" }))
+        .toMatchObject({ kind: "error", error: { code: "scope_denied", details: { ovis_code: "not_granted" } } });
       expect(replayed().filter(row => row.prompt)).toHaveLength(1);
     });
 
     it("reports the full prerelease version read in the child's folder and core environment", async () => {
       writeFileSync(join(dir, "require-version-context"), "");
       writeFileSync(join(dir, "version"), "GitHub Copilot CLI 99.1.2-alpha.10.2.\n");
-      expect(await call("start", { harness, cwd: dir })).toMatchObject({ session: { version: "99.1.2-alpha.10.2" } });
+      expect(await fap("thread_create", { harness, cwd: dir, wire: "acp" })).toMatchObject({ kind: "ok", thread: { ovis: { session: { version: "99.1.2-alpha.10.2" } } } });
     });
   }
 });

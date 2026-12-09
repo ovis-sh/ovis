@@ -77,7 +77,7 @@ export interface AuditRecord {
   run: string;
   stop_reason: string | null;
   turn_id: string | null;
-  verb: "answer" | "approve" | "claim" | "close" | "interrupt" | "model" | "open" | "report" | "send" | "start" | "stop" | "turn" | (string & {});
+  verb: "answer" | "approve" | "claim" | "close" | "interrupt" | "model" | "open" | "report" | "send" | "turn" | (string & {});
   via: Wire;
 }
 

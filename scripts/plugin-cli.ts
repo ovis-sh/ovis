@@ -69,7 +69,7 @@ const LOGIN: Spec = {
 };
 
 const SPECS: Readonly<Record<string, Spec>> = {
-  agent: { command: "agent", passThrough: true, summary: "Use this coding agent's local harness tools", usage: "ovis agent call <harnesses|devices|thread_create|thread_send|thread_read|thread_interrupt|thread_close|thread_rename|models|thread_set_model|thread_set_reasoning|thread_list|events> [--params '<json>']  (FAP; the JSON may come on stdin)\n  ovis agent <scope|machines|harnesses|ls|open|send|read|interrupt|close|events> [arguments] --json  (Ovis's earlier fap/1 names, for one release)\n  ovis agent events [--session <session>] [--after-epoch <epoch> --after-seq <seq>] --json  (one line per event until stopped)\n  ovis agent send <session> --question-id <id> [--choice <index>] --json  (when waiting_parent)\n  start, wait, result, ask, answer and stop still work for one release (ovis-harness/0)", more: HARNESS_SKILL },
+  agent: { command: "agent", passThrough: true, summary: "Use this coding agent's local harness tools", usage: "ovis agent call <scope|harnesses|devices|sessions|thread_create|thread_send|request_answer|thread_read|thread_interrupt|thread_close|thread_rename|models|thread_set_model|thread_set_reasoning|thread_list|ovis_report|ovis_claim|events> [--params '<json>']  (FAP; the JSON may come on stdin)\n  ovis agent events [--thread <thread>] [--until-idle] [--replay] [--from-turn <turn>] [--from-seq <seq>]  (one line per event until stopped)", more: HARNESS_SKILL },
   browser: { command: "browser", passThrough: true, summary: "Drive the Ovis browser from this coding agent's shell", usage: BROWSER_USAGE, more: BROWSER_SKILL },
   login: LOGIN,
   add: LOGIN,

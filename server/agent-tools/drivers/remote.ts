@@ -1,6 +1,7 @@
-import { answer, isRecord, refuse } from "../../../shared/harness-tool.ts";
+import { FAP_FACE, isRecord } from "../../../shared/harness-tool.ts";
 import type { SessionRef, SessionState } from "../../../shared/harness-contract.generated.ts";
 import { readCappedJson } from "../../remote-json.ts";
+import { isFailure, ovisCode, refuse } from "../fap-errors.ts";
 import type { ToolChild } from "../ledger.ts";
 import { PANE_RUN } from "../runs.ts";
 import type { Interrupted, Launch, Refusal, SessionDriver } from "./driver.ts";
@@ -19,9 +20,9 @@ export interface RemoteDriverOptions {
 
 /**
  * A child another PC's own Ovis runs (FAP stage 5): the driver there, on the PC that has the agent's files and hooks,
- * keeps its turns and every rule of its wire; this one carries the five calls there for the run that opened it, as the
+ * keeps its turns and every rule of its wire; this one carries the FAP calls there for the run that opened it, as the
  * `pc` principal (`caller`), with this PC's access to that one. Its session is `<PC id>/<address there>` here. What
- * that PC answers comes back as it is, its receipts included, with its addresses written as this PC's.
+ * that PC answers comes back as native FAP, its receipts included, with its addresses written as this PC's.
  */
 export class RemoteDriver implements SessionDriver {
   readonly wire = "terminal" as const;
@@ -31,7 +32,7 @@ export class RemoteDriver implements SessionDriver {
   opens(): boolean { return false; }
   takeOpened(session: string): Record<string, unknown> | undefined { const out = this.opened.get(session); this.opened.delete(session); return out; }
 
-  /** One FAP call on `machine` for `run`; a PC that does not answer, or answers no FAP, is a refusal that says so. */
+  /** One native FAP call on `machine` for `run`; a PC that does not answer, or answers no FAP, is a refusal that says so. */
   async call(machine: string, run: string, verb: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>> {
     const endpoint = this.options.reach(machine);
     if (!endpoint) return refuse("unavailable", "That PC is not connected now.");
@@ -39,7 +40,7 @@ export class RemoteDriver implements SessionDriver {
     try {
       response = await (this.options.fetch ?? fetch)(`${endpoint.url}/api/fap`, {
         method: "POST", headers: { authorization: `Bearer ${endpoint.token}`, "content-type": "application/json" },
-        body: JSON.stringify({ contract: "fap/1", verb, args, caller: { run } }),
+        body: JSON.stringify({ contract: FAP_FACE, verb, args, caller: { run } }),
         signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(CALL_MS)]) : AbortSignal.timeout(CALL_MS),
       });
     } catch { return refuse("unavailable", "That PC did not answer: it may or may not have acted. Read before trying again."); }
@@ -54,60 +55,117 @@ export class RemoteDriver implements SessionDriver {
   async open({ run, kind, cwd, args }: Launch): Promise<ToolChild | Refusal> {
     const machine = String(args.on);
     // the card's id is the key there (`args.key`): that PC starts at most once for one card
-    const opened = await this.call(machine, run.id, "open", {
-      harness: kind, ...(cwd && { cwd }), ...(typeof args.task === "string" && { task: args.task }), ...(typeof args.wire === "string" && { wire: args.wire }), key: String(args.key),
+    const opened = await this.call(machine, run.id, "thread_create", {
+      harness: kind, ...(cwd && { cwd }), ...(typeof args.task === "string" && { prompt: args.task }),
+      ...(typeof args.wire === "string" && { wire: args.wire }), idempotency_key: String(args.key),
     });
-    if (opened.kind !== "session" || !isRecord(opened.session)) return isRefusal(opened) ? opened : refuse("start_failed", "That PC did not start the agent.");
-    const ref = opened.session as unknown as SessionRef;
-    this.opened.set(ref.address, opened);
+    if (isFailure(opened)) return opened;
+    const thread = opened.kind === "ok" && isRecord(opened.thread) ? opened.thread : null;
+    const threadOvis = thread && isRecord(thread.ovis) ? thread.ovis : null;
+    if (!threadOvis || !isRecord(threadOvis.session)) return refuse("start_failed", "That PC did not start the agent.");
+    const ref = threadOvis.session as unknown as SessionRef;
+    const prompt = isRecord(opened.prompt) ? opened.prompt : null;
+    const promptOvis = prompt && isRecord(prompt.ovis) ? prompt.ovis : null;
+    const topOvis = isRecord(opened.ovis) ? opened.ovis : null;
+    this.opened.set(ref.address, {
+      state: threadOvis.state,
+      sent: prompt ? { accepted: true, turn_id: prompt.turn_id, key: promptOvis?.key ?? null, duplicate: promptOvis?.duplicate === true } : null,
+      ...(topOvis && isRecord(topOvis.send_error) && { send_error: topOvis.send_error }),
+    });
     const there = ref.address.slice(machine.length + 1);
     return { id: ref.uid ?? there, terminal: ref.address, harness: kind, ...(ref.version && { version: ref.version }), parent: run.self, starter: run.id, run: "",
       created: this.options.now(), held: false, turns: [], drive: ref.drive, principal: run.harness === PANE_RUN ? "pane" : "agent", machine, remote: { ...ref, address: there } };
   }
   async ready(row: ToolChild, signal: AbortSignal): Promise<boolean> {
-    const read = await this.call(row.machine!, row.starter, "read", { session: there(row), what: "state" }, signal);
-    return !(isRecord(read.state) && read.state.state === "gone") && !(isRefusal(read) && read.error.code === "unknown_session");
+    const read = await this.call(row.machine!, row.starter, "thread_read", { thread: there(row), what: "state" }, signal);
+    const ovis = isRecord(read.ovis) ? read.ovis : null;
+    return !(ovis && isRecord(ovis.state) && ovis.state.state === "gone") && !(isFailure(read) && ovisCode(read) === "unknown_session");
   }
   ref(row: ToolChild): SessionRef {
     return { ...row.remote!, address: row.terminal, machine: row.machine!, parent: row.parent, started_by: "agent", owner: "agent" };
   }
   async state(row: ToolChild): Promise<SessionState> {
-    const read = await this.call(row.machine!, row.starter, "read", { session: there(row), what: "state" });
-    return isRecord(read.state) ? read.state as unknown as SessionState : { state: "gone", turn: null };
+    const read = await this.call(row.machine!, row.starter, "thread_read", { thread: there(row), what: "state" });
+    const ovis = isRecord(read.ovis) ? read.ovis : null;
+    return ovis && isRecord(ovis.state) ? ovis.state as unknown as SessionState : { state: "gone", turn: null };
   }
-  send(row: ToolChild, args: Record<string, unknown>): Promise<object> { return this.forward(row, "send", args); }
+  async send(row: ToolChild, args: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>> {
+    const out = await this.call(row.machine!, row.starter, "thread_send", {
+      thread: there(row), message: args.task,
+      ...(typeof args.key === "string" && { idempotency_key: args.key }),
+      ...(typeof args.delivery === "string" && { delivery: args.delivery }),
+    }, signal);
+    if (isFailure(out)) return out;
+    const ovis = isRecord(out.ovis) ? out.ovis : null;
+    return {
+      kind: "accepted", session: row.terminal, accepted: true, turn_id: out.turn_id,
+      key: ovis?.key ?? null, duplicate: ovis?.duplicate === true,
+      ...(typeof out.delivery === "string" && { delivery: out.delivery }),
+      ...(ovis && "receipt" in ovis && { receipt: ovis.receipt }),
+    };
+  }
   async answer(): Promise<object> { return refuse("unsupported", "A child on another PC is answered by a person there."); }
-  wait(row: ToolChild, ms: number, signal: AbortSignal): Promise<object> {
-    return this.forward(row, "read", { what: "state", wait_s: Math.max(1, Math.min(45, Math.round(ms / 1000))) }, signal);
+  async read(row: ToolChild, args: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>> {
+    const out = await this.call(row.machine!, row.starter, "thread_read", {
+      thread: there(row), what: args.what,
+      ...(args.turn !== undefined && { turn: args.turn }),
+      ...(args.cursor !== undefined && { cursor: args.cursor }),
+      ...(args.wait_ms !== undefined && { wait_ms: args.wait_ms }),
+    }, signal);
+    if (isFailure(out)) return out;
+    return isRecord(out.ovis) ? out.ovis : refuse("unavailable", "That PC's answer could not be read.");
   }
-  result(row: ToolChild, turn: unknown): Promise<object> { return this.forward(row, "read", { what: "result", ...(turn !== undefined && { turn }) }); }
-  async interrupt(row: ToolChild, turn: unknown): Promise<Interrupted | Refusal> {
-    const out = await this.forward(row, "interrupt", turn === undefined ? {} : { turn });
-    return isRefusal(out) ? out : { outcome: out.outcome as Interrupted["outcome"], turn_id: typeof out.turn_id === "string" ? out.turn_id : null };
+  wait(row: ToolChild, ms: number, signal: AbortSignal): Promise<Record<string, unknown>> {
+    return this.read(row, { what: "state", wait_ms: Math.max(1000, Math.min(45_000, ms)) }, signal);
+  }
+  result(row: ToolChild, turn: unknown): Promise<Record<string, unknown>> {
+    return this.read(row, { what: "result", ...(turn !== undefined && { turn }) });
+  }
+  async interrupt(row: ToolChild, turn: unknown, signal?: AbortSignal): Promise<(Interrupted & { receipt?: unknown }) | Refusal> {
+    const out = await this.call(row.machine!, row.starter, "thread_interrupt", { thread: there(row), ...(turn !== undefined && { turn_id: turn }) }, signal);
+    if (isFailure(out)) return out;
+    const ovis = isRecord(out.ovis) ? out.ovis : null;
+    return {
+      outcome: (ovis?.outcome ?? "unknown") as Interrupted["outcome"],
+      turn_id: typeof out.turn_id === "string" ? out.turn_id : null,
+      ...(ovis && "receipt" in ovis && { receipt: ovis.receipt }),
+    };
   }
   async close(row: ToolChild, signal: AbortSignal): Promise<Refusal | null> {
-    const out = await this.forward(row, "close", {}, signal);
+    const out = await this.call(row.machine!, row.starter, "thread_close", { thread: there(row), force: true }, signal);
     // gone there already: nothing is left to close
-    return isRefusal(out) && out.error.code !== "unknown_session" ? out : null;
-  }
-  /** One of the five calls on the child, with its session written as that PC's, and the answer as this one's. */
-  forward(row: ToolChild, verb: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>> {
-    return this.call(row.machine!, row.starter, verb, { ...args, session: there(row) }, signal);
+    return isFailure(out) && ovisCode(out) !== "unknown_session" ? out : null;
   }
 }
 
-const isRefusal = (value: Record<string, unknown>): value is Refusal => value.kind === "refusal" && isRecord(value.error);
 const there = (row: ToolChild) => row.remote!.address;
 
-/** That PC's answer with each address it names written as this PC's (`<PC id>/<address>`), its own machine named. */
+/** That PC's native FAP answer with each address it names written as this PC's (`<PC id>/<address>`), its own machine named. */
 function here(machine: string, body: Record<string, unknown>): Record<string, unknown> {
+  if (body.kind !== "ok") return body;
+  const prefix = (addr: unknown) => typeof addr === "string" ? `${machine}/${addr}` : addr;
   const out: Record<string, unknown> = { ...body };
-  if (typeof out.session === "string") out.session = `${machine}/${out.session}`;
-  if (isRecord(out.session)) out.session = { ...out.session, address: `${machine}/${String(out.session.address)}`, machine, parent: null };
-  if (isRecord(out.receipt)) out.receipt = { ...out.receipt, session: `${machine}/${String(out.receipt.session)}` };
-  for (const field of ["final_message", "error"] as const) {
-    const words = out[field];
-    if (isRecord(words) && typeof words.from === "string") out[field] = { ...words, from: `${machine}/${words.from}` };
+  if (typeof out.address === "string") out.address = prefix(out.address);
+  if (typeof out.thread === "string") out.thread = prefix(out.thread);
+  if (isRecord(out.thread)) {
+    const thread: Record<string, unknown> = { ...out.thread, thread: prefix(out.thread.thread) };
+    if (isRecord(thread.ovis)) {
+      const ovis: Record<string, unknown> = { ...thread.ovis };
+      if (isRecord(ovis.session)) ovis.session = { ...ovis.session, address: prefix(ovis.session.address), machine, parent: null };
+      thread.ovis = ovis;
+    }
+    out.thread = thread;
   }
-  return out.kind === "refusal" || out.kind === undefined ? out : answer(String(out.kind), (({ contract: _c, kind: _k, ...rest }) => rest)(out));
+  if (isRecord(out.prompt)) out.prompt = { ...out.prompt, address: prefix(out.prompt.address), thread: prefix(out.prompt.thread) };
+  if (isRecord(out.ovis)) {
+    const ovis: Record<string, unknown> = { ...out.ovis };
+    if (typeof ovis.session === "string") ovis.session = prefix(ovis.session);
+    if (isRecord(ovis.receipt)) ovis.receipt = { ...ovis.receipt, session: prefix(ovis.receipt.session) };
+    for (const field of ["final_message", "error"] as const) {
+      const words = ovis[field];
+      if (isRecord(words) && typeof words.from === "string") ovis[field] = { ...words, from: prefix(words.from) };
+    }
+    out.ovis = ovis;
+  }
+  return out;
 }

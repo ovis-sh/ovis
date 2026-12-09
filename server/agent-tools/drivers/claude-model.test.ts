@@ -1,6 +1,6 @@
 import { expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
-import { refuse } from "../../../shared/harness-tool.ts";
+import { refuse } from "../fap-errors.ts";
 import { parseConversationMetadata } from "../../conversation-metadata.ts";
 import { ConversationReadPending } from "../../conversation-shared.ts";
 import { claudeChoices, claudeModelControl, claudeModelList, initializeModels, type ClaudeModelSources } from "./claude-model.ts";

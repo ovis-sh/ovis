@@ -1,4 +1,4 @@
-import { answer, isRecord } from "../../shared/harness-tool.ts";
+import { isRecord } from "../../shared/harness-tool.ts";
 import { fail, type Failure } from "./fap-errors.ts";
 
 export const MAX_MESSAGE_BYTES = 32_768;
@@ -130,6 +130,5 @@ export class ContentMessage {
   }
 }
 
-/** Content is passed only by the spec face, after the legacy call's arguments have been checked. */
+/** Content blocks attached to a thread_create or thread_send call after validation. */
 export const contentOf = (args: Record<string, unknown>) => args.content instanceof ContentMessage ? args.content : undefined;
-export const contentRefusal = (failure: Failure) => answer("refusal", { error: failure.error });

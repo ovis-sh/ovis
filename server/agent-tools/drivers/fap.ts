@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { answer, refuse } from "../../../shared/harness-tool.ts";
+import { refuse } from "../fap-errors.ts";
 import type { SessionRef, SessionState, TurnResult } from "../../../shared/harness-contract.generated.ts";
 import { nativeSpec, type NativeSpec } from "../fap-specs.ts";
 import type { FapEvents } from "../events.ts";
@@ -98,7 +98,7 @@ export class NativeFapDriver implements SessionDriver {
     const key = typeof args.key === "string" ? args.key : null, task = String(args.task);
     const duplicate = key === null ? undefined : row.turns.find(t => t.key === key);
     if (duplicate) return duplicate.task !== task ? refuse("bad_request", "This key named another task.") : duplicate.seq === null ? refuse("unavailable", "Original delivery was not confirmed.")
-      : answer("accepted", { session: row.terminal, accepted: true, turn_id: `${row.id}.${duplicate.n}`, key, duplicate: true });
+      : { kind: "accepted", session: row.terminal, accepted: true, turn_id: `${row.id}.${duplicate.n}`, key, duplicate: true };
     if (this.options.now() - row.created >= childLimitMs(row)) return refuse("time_limit", "This child no longer takes new work.");
     const active = this.active.get(row.id), last = row.turns.at(-1);
     if (active && last) {
@@ -107,7 +107,7 @@ export class NativeFapDriver implements SessionDriver {
       const taken = await until(active.runner.core.steer(task), REPLY_MS);
       if (taken !== "applied") return taken === "not_applied" ? refuse("busy", "Agent declined the steer.") : refuse("unavailable", "Steer delivery is unknown.");
       const record = this.options.ledger.audit(row, "send", last.n);
-      return answer("accepted", { session: row.terminal, accepted: true, turn_id: `${row.id}.${last.n}`, key, duplicate: false, delivery: "steer", receipt: receiptOf(record, "send", key, false, "confirmed") });
+      return { kind: "accepted", session: row.terminal, accepted: true, turn_id: `${row.id}.${last.n}`, key, duplicate: false, delivery: "steer", receipt: receiptOf(record, "send", key, false, "confirmed") };
     }
     if (args.delivery === "steer") return refuse("unsupported", "No turn is running to steer: send it as a new message.");
     const n = (last?.n ?? 0) + 1, turn_id = `${row.id}.${n}`;
@@ -150,7 +150,7 @@ export class NativeFapDriver implements SessionDriver {
       const record = this.options.ledger.audit(row, "send", n);
       this.options.events.emit({ session: row.terminal, type: "turn_started", turn_id });
       void pending.done.then(finish);
-      return answer("accepted", { session: row.terminal, accepted: true, turn_id, key, duplicate: false, status: ack.status, receipt: receiptOf(record, "send", key, false, "confirmed") });
+      return { kind: "accepted", session: row.terminal, accepted: true, turn_id, key, duplicate: false, status: ack.status, receipt: receiptOf(record, "send", key, false, "confirmed") };
     } catch (error) {
       const reason = error instanceof Error ? error.message : "The FAP process failed.";
       finish({ from: "process", status: "error", response: "", failures: 0, error: reason });
@@ -161,12 +161,12 @@ export class NativeFapDriver implements SessionDriver {
   async wait(row: ToolChild, ms: number, signal: AbortSignal) {
     const active = this.active.get(row.id);
     if (active && ms > 0) await until(active.ended, ms, signal);
-    return answer("state", { session: row.terminal, state: await this.state(row) });
+    return { kind: "state", session: row.terminal, state: await this.state(row) };
   }
   async result(row: ToolChild, id: unknown) {
     const turn = id === undefined ? row.turns.at(-1) : row.turns.find(t => `${row.id}.${t.n}` === id);
     if (id !== undefined && !turn) return refuse("unknown_session", "Unknown turn.");
-    return turn?.result ? answer("result", { session: row.terminal, ...turn.result }) : answer("state", { session: row.terminal, state: await this.state(row) });
+    return turn?.result ? { kind: "result", session: row.terminal, ...turn.result } : { kind: "state", session: row.terminal, state: await this.state(row) };
   }
   async interrupt(row: ToolChild, id: unknown): Promise<Interrupted | Refusal> {
     const turn = id === undefined ? row.turns.at(-1) : row.turns.find(t => `${row.id}.${t.n}` === id);

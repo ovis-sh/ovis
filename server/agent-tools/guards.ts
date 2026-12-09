@@ -1,6 +1,8 @@
-import { isRecord } from "../../shared/harness-tool.ts";
+import { FAP_CALL_SCHEMAS, FAP_STREAM_SCHEMAS, fapCallName, isRecord } from "../../shared/harness-tool.ts";
+import { ContentMessage } from "./fap-content.ts";
+import { fail, type Failure } from "./fap-errors.ts";
 
-/** The subset of JSON Schema the tool schemas use (shared/harness-contract.schema.json, `tools` and `legacy_tools`). */
+/** The subset of JSON Schema the FAP call schemas use (shared/harness-contract.schema.json, `fap_calls` and `fap_streams`). */
 interface Field {
   readonly type?: string; readonly enum?: readonly unknown[]; readonly pattern?: string; readonly minimum?: number; readonly maximum?: number;
   readonly minLength?: number; readonly maxLength?: number; readonly maxItems?: number; readonly items?: Field;
@@ -30,4 +32,32 @@ function valid(field: Field, val: unknown): boolean {
 }
 export function validArgs(schema: object, args: unknown): args is Record<string, unknown> {
   return valid({ ...schema as Field, type: "object" }, args);
+}
+
+/** The spec's rule for every call (Schema): a parameter given as `null` counts as left out. */
+export const givenArgs = (args: unknown): unknown => isRecord(args) ? Object.fromEntries(Object.entries(args).filter(([, value]) => value !== null)) : args;
+
+/**
+ * Why a FAP call cannot run as asked, or null (spec: Schema): a call Ovis does not offer is `unsupported` with
+ * `details.op`, a parameter the call does not take is `invalid_arguments` with `details.unknown` and `details.accepted`.
+ */
+export function callProblem(verb: unknown, args: unknown): Failure | null {
+  const schema = verb === "events" ? FAP_STREAM_SCHEMAS.events : fapCallName(verb) ? FAP_CALL_SCHEMAS[verb] : null;
+  if (!schema) return typeof verb === "string" && verb !== "" ? fail("unsupported", `Ovis does not offer ${verb}.`, "Call one of the calls scope lists.", { op: verb }) : fail("invalid_arguments", "Name a call.");
+  if ((verb === "thread_create" || verb === "thread_send") && isRecord(args)) {
+    const { content, ...rest } = args;
+    if (validArgs(schema, rest)) {
+      const choices = verb === "thread_create" ? [rest.prompt, content] : [rest.message, content, rest.answer];
+      const count = choices.filter(value => value !== undefined).length;
+      if (count > 1 || verb === "thread_send" && count === 0) return fail("invalid_arguments", `Send ${verb === "thread_create" ? "prompt or content" : "message, content or answer"}, not a combination.`);
+      if (content === undefined) return null;
+      const parsed = ContentMessage.parse(content);
+      return parsed instanceof ContentMessage ? null : parsed;
+    }
+  }
+  if (validArgs(schema, args)) return null;
+  const accepted = Object.keys(schema.properties);
+  const unknown = isRecord(args) ? Object.keys(args).filter(name => !accepted.includes(name)) : [];
+  return unknown.length > 0 ? fail("invalid_arguments", `Unknown parameter: ${unknown.join(", ")}.`, "Leave out what the call does not take.", { unknown, accepted })
+    : fail("invalid_arguments", "A parameter is missing, or has the wrong type or range.", "Check the call's parameters.", { accepted });
 }

@@ -3,9 +3,9 @@ import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CdpDoor, type CdpBack, type CdpCommand } from "../../shared/browser-cdp-door.ts";
-import { FAP_FACE, type HarnessToolSetting } from "../../shared/harness-tool.ts";
+import { type HarnessToolSetting } from "../../shared/harness-tool.ts";
 import { AcpChildren } from "../acp/children.ts";
-import { callProblem } from "./fap-face.ts";
+import { callProblem } from "./guards.ts";
 import { BROWSER_CALLS_PER_MINUTE, BrowserCalls, OUTLINE_BYTES, STEP_PANES, STEPS_PER_PANE, keyEvents, outline, webAddress, type AxNode, type BrowserCaller, type BrowserRefusal } from "./browser-calls.ts";
 import { AgentToolHub } from "./hub.ts";
 import { ownAsking } from "../browser-host/host.ts";
@@ -337,7 +337,7 @@ describe.skipIf(process.platform === "win32")("who calls the browser, as the hub
     const run = hub.runs.reserve();
     run.bind({ self: "t3", depth: 0, started_by: null, root: run.id, harness: "codex" });
     const door = { socket: hub.address, tokenFile: run.tokenFile };
-    await callHarness(door, "ovis_browser_tabs", { action: "list" }, FAP_FACE);
+    await callHarness(door, "ovis_browser_tabs", { action: "list" });
     expect(asked).toEqual([{ pane: "t3", kind: "codex" }]);
     const listed = async () => ((await mcpMessage(door, { method: "tools/list", id: 1 }))?.result as { tools: { name: string }[] }).tools.map((tool) => tool.name);
     expect(await listed()).toContain("ovis_browser_click");
@@ -348,7 +348,7 @@ describe.skipIf(process.platform === "win32")("who calls the browser, as the hub
   it("lists the calls to a child that asks before its run is bound, and to an agent whose agent tools were turned off as it ran", async () => {
     setting = { level: "start", depth: 1, harnesses: [] };
     const pending = hub.runs.reserve(1, "codex");
-    expect(await callHarness({ socket: hub.address, tokenFile: pending.tokenFile }, "scope", {})).toMatchObject({ verbs: expect.arrayContaining(["ovis_browser_click"]) });
+    expect(await callHarness({ socket: hub.address, tokenFile: pending.tokenFile }, "scope", {})).toMatchObject({ kind: "ok", calls: expect.arrayContaining(["ovis_browser_click"]) });
     const run = hub.runs.reserve(0, "claude");
     run.bind({ self: "t3", depth: 0, started_by: null, root: run.id, harness: "claude" });
     setting = { level: "off", depth: 1, harnesses: [] };
@@ -366,7 +366,7 @@ describe.skipIf(process.platform === "win32")("who calls the browser, as the hub
     const peer = hub.runs.bindPeer("0123456789abcdef", "lead");
     const run = hub.runs.reserve();
     run.bind({ self: "t5", depth: 1, started_by: peer.id, root: peer.id, harness: "claude" });
-    expect(await callHarness({ socket: hub.address, tokenFile: run.tokenFile }, "ovis_browser_snapshot", {}, FAP_FACE)).toMatchObject({ kind: "error", error: { code: "unsupported" } });
+    expect(await callHarness({ socket: hub.address, tokenFile: run.tokenFile }, "ovis_browser_snapshot", {})).toMatchObject({ kind: "error", error: { code: "unsupported" } });
     expect(asked).toEqual([]);
   });
 });

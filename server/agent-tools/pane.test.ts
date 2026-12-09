@@ -32,6 +32,7 @@ const runs = () => paneRuns(paneRegistry());
 const { callerEnv, inPane, outside, holdPane } = paneCallers(() => state, terminal => {
   terminals = [...terminals.filter(t => t.address !== terminal.address), terminal];
 });
+const fapCall = (op: string, params: object = {}) => ["call", op, "--params", JSON.stringify(params)];
 
 beforeEach(() => {
   state = mkdtempSync(join(tmpdir(), "athp-"));
@@ -47,8 +48,8 @@ describe.skipIf(process.platform !== "linux")("ovis agent from a pane hc started
   it("accepts concurrent first calls from one proven pane without asking for consent", async () => {
     const shell = await holdPane("t7");
     try {
-      const line = callerArgv(["ls", "--json"]).map(quote).join(" ");
-      expect((await shell.run(`${line} & ${line}; wait`, 2)).map(reply => reply.kind)).toEqual(["sessions", "sessions"]);
+      const line = callerArgv(fapCall("thread_list")).map(quote).join(" ");
+      expect((await shell.run(`${line} & ${line}; wait`, 2)).map(reply => reply.kind)).toEqual(["ok", "ok"]);
     } finally { await shell.close(); }
   });
 
@@ -71,12 +72,12 @@ describe.skipIf(process.platform !== "linux")("ovis agent from a pane hc started
     hub.listen();
     const shell = await holdPane("t7");
     try {
-      const started = await shell.call(["start", "--harness", "agy", "--cwd", state, "--task", "write a file", "--json"]);
-      expect(started).toMatchObject({ kind: "session", sent: { accepted: true } });
-      const session = started.session;
-      if (!session || typeof session !== "object" || !("address" in session) || typeof session.address !== "string") throw new Error("missing child address");
-      expect(await shell.call(["wait", session.address, "--timeout-s", "5", "--json"])).toMatchObject({ state: { state: "waiting_human" } });
-      expect(acp.forPane(session.address)?.client.pending()).toHaveLength(1);
+      const started = await shell.call(fapCall("thread_create", { harness: "agy", cwd: state, prompt: "write a file" }));
+      expect(started).toMatchObject({ kind: "ok", prompt: { delivery: "new_turn" } });
+      const thread = started.thread;
+      if (!thread || typeof thread !== "object" || !("thread" in thread) || typeof thread.thread !== "string") throw new Error("missing child address");
+      expect(await shell.call(fapCall("thread_read", { thread: thread.thread, what: "state", wait_ms: 5000 }))).toMatchObject({ kind: "ok", ovis: { state: { state: "waiting_human" } } });
+      expect(acp.forPane(thread.thread)?.client.pending()).toHaveLength(1);
     } finally {
       await shell.close();
       acp.close();
@@ -89,21 +90,21 @@ describe.skipIf(process.platform !== "linux")("ovis agent from a pane hc started
   it("shares one pane run and its call count across processes and an Ovis restart", async () => {
     const shell = await holdPane("t7", "t7");
     try {
-      expect(await shell.call(["ls", "--json"])).toMatchObject({ kind: "sessions" });
+      expect(await shell.call(fapCall("thread_list"))).toMatchObject({ kind: "ok", threads: [] });
       const [first] = runs();
       if (!first) throw new Error("missing first pane run");
       hub.close();
       hub = paneHub();
       await hub.reconcilePanes();
       hub.listen();
-      expect(await shell.call(["ls", "--json"])).toMatchObject({ kind: "sessions" });
+      expect(await shell.call(fapCall("thread_list"))).toMatchObject({ kind: "ok", threads: [] });
       expect(runs()).toEqual([{ id: first.id, self: "t7", calls: 2 }]);
     } finally { await shell.close(); }
   });
 
   it("refuses tokenless calls in a pane Ovis already manages", async () => {
     hub.runs.reserve().bind({ self: "t7", root: "0123456789abcdef", depth: 0, started_by: null, harness: "omo" });
-    expect(code((await inPane("t7", ["ls", "--json"])).reply)).toBe("not_granted");
+    expect(code((await inPane("t7", fapCall("thread_list"))).reply)).toBe("not_granted");
   });
 
   it("marks an Ovis-launched OpenCode pane before its tokenless process calls the tool", async () => {
@@ -116,13 +117,13 @@ describe.skipIf(process.platform !== "linux")("ovis agent from a pane hc started
     const start = spyOn(herdr, "agentStart").mockImplementationOnce(async () => {
       const { labels } = await hc.call("terminal.get", { terminal: terminal.address });
       terminals = terminals.map(t => t.address === terminal.address ? { ...t, labels } : t);
-      reply = await shell.call(["ls", "--json"]);
+      reply = await shell.call(fapCall("thread_list"));
     });
     serveRuntime(HERDR_CORE);
     try {
       expect(await agentLaunch(terminal.address, { kind: "opencode", name: "opencode-fixture" })).toEqual({ agent_started: true });
-      expect(reply).toMatchObject({ kind: "refusal", error: { code: "not_granted" } });
-      expect(await shell.call(["ls", "--json"])).toMatchObject({ error: { code: "not_granted" } });
+      expect(reply).toMatchObject({ kind: "error", error: { code: "scope_denied", details: { ovis_code: "not_granted" } } });
+      expect(await shell.call(fapCall("thread_list"))).toMatchObject({ kind: "error", error: { code: "scope_denied", details: { ovis_code: "not_granted" } } });
     } finally {
       start.mockRestore(); connection.mockRestore(); serveRuntime(null);
       await shell.close(); hc.close();
@@ -144,7 +145,7 @@ describe.skipIf(process.platform !== "linux")("ovis agent from a pane hc started
       write(path, text, keepDamaged);
     });
     try {
-      for (const shell of [first, second]) expect(await shell.call(["ls", "--json"])).toMatchObject({ kind: "sessions" });
+      for (const shell of [first, second]) expect(await shell.call(fapCall("thread_list"))).toMatchObject({ kind: "ok" });
       const previous = runs().map(row => row.id);
       const oldFile = readFileSync(paneRegistry(), "utf8");
       registryUnavailable = true;
@@ -156,7 +157,7 @@ describe.skipIf(process.platform !== "linux")("ovis agent from a pane hc started
       await hub.reconcilePanes();
       hub.listen();
       registryUnavailable = false;
-      for (const shell of [first, second]) expect(await shell.call(["ls", "--json"])).toMatchObject({ kind: "sessions" });
+      for (const shell of [first, second]) expect(await shell.call(fapCall("thread_list"))).toMatchObject({ kind: "ok" });
       expect(runs().filter(row => previous.includes(row.id))).toEqual([]);
     } finally { failed.mockRestore(); unsubscribe(); await first.close(); await second.close(); }
   });
@@ -176,7 +177,7 @@ describe.skipIf(process.platform !== "linux")("ovis agent from a pane hc started
       hub = paneHub();
       await hub.reconcilePanes();
       hub.listen();
-      expect(await shell.call(["ls", "--json"])).toMatchObject({ kind: "sessions" });
+      expect(await shell.call(fapCall("thread_list"))).toMatchObject({ kind: "ok" });
       expect(runs()).toEqual([{ id, self: key.pane, calls: 1 }]);
       expect(hub.runs.previousStart(id, "work")).toBe(child);
       expect(existsSync(grants)).toBe(false);
@@ -193,7 +194,7 @@ describe.skipIf(process.platform !== "linux")("ovis agent from a pane hc started
 
   it("refuses a process outside every pane", async () => {
     terminals = [{ address: "t7", state: "live", pid: 999_999_999, created_ms: 1, labels: {} }];
-    const reply = await outside(["ls", "--json"]);
+    const reply = await outside(fapCall("thread_list"));
     expect(reply.code).toBe(1);
     expect(code(reply.reply)).toBe("not_granted");
   });
@@ -201,11 +202,11 @@ describe.skipIf(process.platform !== "linux")("ovis agent from a pane hc started
   it("refuses another pane's process that claims to be pane X, and never grants it X's run", async () => {
     const shell = await holdPane("t7");
     try {
-      expect(await shell.call(["ls", "--json"])).toMatchObject({ kind: "sessions" });
-      const posing = await inPane("t9", ["ls", "--json"], { hint: "t7" });
+      expect(await shell.call(fapCall("thread_list"))).toMatchObject({ kind: "ok" });
+      const posing = await inPane("t9", fapCall("thread_list"), { hint: "t7" });
       expect(code(posing.reply)).toBe("not_granted");
       expect(runs()).toEqual([expect.objectContaining({ self: "t7", calls: 1 })]);
-      expect((await inPane("t9", ["ls", "--json"])).reply).toMatchObject({ kind: "sessions" });
+      expect((await inPane("t9", fapCall("thread_list"))).reply).toMatchObject({ kind: "ok" });
     } finally { await shell.close(); }
   });
 
@@ -213,28 +214,28 @@ describe.skipIf(process.platform !== "linux")("ovis agent from a pane hc started
     const shell = await holdPane("t7");
     let previous: string | undefined;
     try {
-      expect(await shell.call(["ls", "--json"])).toMatchObject({ kind: "sessions" });
+      expect(await shell.call(fapCall("thread_list"))).toMatchObject({ kind: "ok" });
       previous = runs()[0]?.id;
     } finally { await shell.close(); }
     terminals = [];
     await hub.reconcilePanes();
     expect(runs()).toEqual([]);
-    expect((await inPane("t7", ["ls", "--json"])).reply).toMatchObject({ kind: "sessions" });
+    expect((await inPane("t7", fapCall("thread_list"))).reply).toMatchObject({ kind: "ok" });
     expect(runs()[0]?.id).not.toBe(previous);
   });
 
   it("ends the old run when hc reports a different root for a pane that is still open", async () => {
     const previous = await holdPane("t7");
     try {
-      expect(await previous.call(["ls", "--json"])).toMatchObject({ kind: "sessions" });
+      expect(await previous.call(fapCall("thread_list"))).toMatchObject({ kind: "ok" });
       const prior = terminals.find(t => t.address === "t7");
       const replacement = await holdPane("t7");
       try {
         terminals = terminals.map(t => t.address === "t7" && prior ? { ...t, created_ms: prior.created_ms } : t);
         await hub.reconcilePanes();
         expect(runs()).toEqual([]);
-        expect(code(await previous.call(["ls", "--json"]))).toBe("not_granted");
-        expect(await replacement.call(["ls", "--json"])).toMatchObject({ kind: "sessions" });
+        expect(code(await previous.call(fapCall("thread_list")))).toBe("not_granted");
+        expect(await replacement.call(fapCall("thread_list"))).toMatchObject({ kind: "ok" });
       } finally { await replacement.close(); }
     } finally { await previous.close(); }
   });
@@ -242,10 +243,10 @@ describe.skipIf(process.platform !== "linux")("ovis agent from a pane hc started
   it.each([["view", "not_granted"], ["off", "tools_off"]] as const)("refuses a proved pane and ends its run at %s", async (level, reason) => {
     const shell = await holdPane("t7");
     try {
-      expect(await shell.call(["ls", "--json"])).toMatchObject({ kind: "sessions" });
+      expect(await shell.call(fapCall("thread_list"))).toMatchObject({ kind: "ok" });
       setting = { ...START, level };
       hub.settingsChanged();
-      expect(code(await shell.call(["ls", "--json"]))).toBe(reason);
+      expect(code(await shell.call(fapCall("thread_list")))).toBe(reason);
       expect(runs()).toEqual([]);
     } finally { await shell.close(); }
   });
@@ -253,7 +254,7 @@ describe.skipIf(process.platform !== "linux")("ovis agent from a pane hc started
   it("keeps the hub's limits: an unticked harness is not started for a pane", async () => {
     const shell = await holdPane("t7");
     try {
-      const request = ["start", "--harness", "opencode", "--cwd", state, "--json"];
+      const request = fapCall("thread_create", { harness: "opencode", cwd: state });
       setting = { ...START, harnesses: ["agy"] };
       expect(code(await shell.call(request))).toBe("not_granted");
       setting = START;
@@ -261,8 +262,8 @@ describe.skipIf(process.platform !== "linux")("ovis agent from a pane hc started
     } finally { await shell.close(); }
   });
 
-  it("still refuses starts on other machines for a proved local pane", async () => {
-    const reply = await inPane("t7", ["start", "--harness", "opencode", "--on", "other", "--json"]);
-    expect(reply.reply).toMatchObject({ error: { code: "approval_required", message: expect.stringContaining("another machine") } });
+  it("still refuses starts on unknown remote PCs for a proved local pane", async () => {
+    const reply = await inPane("t7", fapCall("thread_create", { harness: "opencode", device: "other" }));
+    expect(reply.reply).toMatchObject({ kind: "error", error: { code: "invalid_arguments", details: { ovis_code: "bad_request" } } });
   });
 });

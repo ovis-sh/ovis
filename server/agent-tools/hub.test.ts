@@ -5,11 +5,12 @@ import * as conversation from "../conversation.ts";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FAP_CONTRACT, FAP_FACE, LEGACY_CONTRACT, harnessToolSetting, type HarnessToolSetting } from "../../shared/harness-tool.ts";
+import { FAP_FACE, harnessToolSetting, type HarnessToolSetting } from "../../shared/harness-tool.ts";
 import { AcpChildren, AcpUnavailable, type AcpStart } from "../acp/children.ts";
 import { lineCall } from "../line-call.ts";
 import { PreferenceStore } from "../preferences.ts";
 import { AgentToolHub } from "./hub.ts";
+import { CrossPcCards } from "./cards.ts";
 
 let dir: string, hub: AgentToolHub, token: string;
 let setting: HarnessToolSetting;
@@ -23,47 +24,62 @@ beforeEach(() => {
   hub.listen();
 });
 afterEach(() => { hub.close(); rmSync(dir, { recursive: true, force: true }); });
-const call = (verb: string, args: object = {}, credential = token) =>
-  lineCall(hub.address, { id: 1, contract: LEGACY_CONTRACT, token: credential, verb, args }, 2000);
 const fap = (verb: string, args: object = {}, credential = token) =>
-  lineCall(hub.address, { id: 1, contract: FAP_CONTRACT, token: credential, verb, args }, 2000);
+  lineCall(hub.address, { id: 1, contract: FAP_FACE, token: credential, verb, args }, 2000);
 const start = () => { setting = { level: "start", depth: 1, harnesses: ["gjc"] }; };
 
-it("fap/1 offers the five calls and /0 its own verbs, each in its own envelope", async () => {
+it("speaks native fap only and rejects legacy contracts and verbs", async () => {
   start();
-  expect(await fap("scope")).toEqual({ contract: "fap/1", kind: "scope", verbs: ["machines", "harnesses", "ls", "open", "send", "read", "interrupt", "close", "model", "events"] });
-  expect(await call("scope")).toEqual({ contract: "ovis-harness/0", kind: "scope", verbs: ["machines", "harnesses", "ls", "read", "start", "send", "wait", "answer", "result", "ask", "stop"] });
-  expect(await lineCall(hub.address, { id: 1, contract: "ovis-harness/9", token, verb: "scope", args: {} }, 2000)).toMatchObject({ contract: "fap/1", error: { code: "unknown_contract" } });
-  // each contract knows only its own verbs
-  expect(await fap("start", { harness: "gjc" })).toMatchObject({ contract: "fap/1", error: { code: "bad_request" } });
-  expect(await call("open", { harness: "gjc" })).toMatchObject({ contract: "ovis-harness/0", error: { code: "bad_request" } });
-});
-it("fap/1 send takes a task or an answer, never both, and a key only with a task", async () => {
-  start();
-  for (const args of [{ session: "t9" }, { session: "t9", task: "x", answer: { question_id: "q" } }, { session: "t9", answer: { question_id: "q" }, key: "k" },
-    { session: "t9", answer: { question_id: "q", choice: "1" } }, { session: "t9", answer: { question_id: "q", other: 1 } }]) {
-    expect(await fap("send", args)).toMatchObject({ error: { code: "bad_request" } });
+  expect(await fap("scope")).toEqual({
+    kind: "ok",
+    calls: ["harnesses", "devices", "thread_list", "thread_read", "sessions", "thread_create", "thread_send", "thread_rename", "request_answer",
+      "thread_interrupt", "thread_close", "models", "thread_set_model", "thread_set_reasoning"],
+    stream: ["events"],
+  });
+  for (const contract of ["fap/1", "ovis-harness/0", "ovis-harness/9"]) {
+    expect(await lineCall(hub.address, { id: 1, contract, token, verb: "scope", args: {} }, 2000))
+      .toMatchObject({ kind: "error", error: { code: "invalid_arguments", details: { ovis_code: "unknown_contract" } } });
   }
-  expect(await fap("send", { session: "t9", answer: { question_id: "q", choices: [0, 2] } })).toMatchObject({ error: { code: "unknown_session" } });
-  expect(await fap("open", { harness: "gjc", wait_s: 5 })).toMatchObject({ error: { code: "bad_request" } });
-  expect(await fap("read", { session: "t9", what: "screen", wait_s: 5 })).toMatchObject({ error: { code: "bad_request" } });
+  for (const verb of ["start", "open", "stop", "send", "wait", "result"]) {
+    expect(await fap(verb, { harness: "gjc" })).toMatchObject({ kind: "error", error: { code: "unsupported", details: { op: verb } } });
+  }
 });
-it("fap/1 says unsupported, not unavailable, for a wire or place this child cannot have", async () => {
+
+it("thread_send takes a message, content, or answer, never a combination, and idempotency_key does not apply to an answer", async () => {
+  start();
+  for (const args of [
+    { thread: "t9" },
+    { thread: "t9", message: "x", answer: { question_id: "q" } },
+    { thread: "t9", answer: { question_id: "q" }, idempotency_key: "k" },
+    { thread: "t9", answer: { question_id: "q", choice: "1" } },
+    { thread: "t9", answer: { question_id: "q", other: 1 } },
+  ]) {
+    expect(await fap("thread_send", args)).toMatchObject({ kind: "error", error: { code: "invalid_arguments" } });
+  }
+  expect(await fap("thread_send", { thread: "t9", answer: { question_id: "q", choices: [0, 2] } }))
+    .toMatchObject({ kind: "error", error: { code: "not_found", details: { ovis_code: "unknown_session" } } });
+  expect(await fap("thread_read", { thread: "t9", what: "screen", turn: "t9.1" }))
+    .toMatchObject({ kind: "error", error: { code: "invalid_arguments", details: { ovis_code: "bad_request" } } });
+});
+
+it("says unsupported, not unavailable, for a wire or place this child cannot have", async () => {
   start();
   // what this PC has installed does not decide it: gjc has an ACP launch here, and no agent a terminal program
   hub.close();
   hub = new AgentToolHub({ dir, setting: () => setting, acp: new AcpChildren(join(dir, "acp")), resolve: () => ({ argv: ["/bin/true"] }), which: () => null });
   hub.listen();
-  expect(await fap("open", { harness: "gjc", wire: "terminal" })).toMatchObject({ error: { code: "unsupported" } });
+  expect(await fap("thread_create", { harness: "gjc", wire: "terminal" })).toMatchObject({ kind: "error", error: { code: "unsupported" } });
   // an agent that runs everything unasked has no mode that asks: not even read-only is a preset its ACP wire holds
   setting = { level: "start", depth: 1, harnesses: ["prime-agent"] };
-  expect(await fap("open", { harness: "prime-agent", wire: "acp", permission_preset: "read-only" })).toMatchObject({ error: { code: "unsupported", message: expect.stringContaining("holds no permission preset") } });
+  expect(await fap("thread_create", { harness: "prime-agent", wire: "acp", permission_preset: "read-only" }))
+    .toMatchObject({ kind: "error", error: { code: "unsupported", message: expect.stringContaining("holds no permission preset") } });
   setting = { level: "start", depth: 1, harnesses: ["gjc"] };
-  expect(await fap("open", { harness: "gjc", place: { workspace: "w1" } })).toMatchObject({ error: { code: "unsupported" } });
-  expect(await fap("open", { harness: "gjc", place: { in: "elsewhere" } })).toMatchObject({ error: { code: "bad_request" } });
-  expect(await fap("open", { harness: "gjc", place: { in: "parent", workspace: "w1" } })).toMatchObject({ error: { code: "bad_request" } });
+  expect(await fap("thread_create", { harness: "gjc", place: { workspace: "w1" } })).toMatchObject({ kind: "error", error: { code: "unsupported" } });
+  expect(await fap("thread_create", { harness: "gjc", place: { in: "elsewhere" } })).toMatchObject({ kind: "error", error: { code: "invalid_arguments" } });
+  expect(await fap("thread_create", { harness: "gjc", place: { in: "parent", workspace: "w1" } })).toMatchObject({ kind: "error", error: { code: "invalid_arguments" } });
 });
-it("every agent caller where a person ticked Antigravity reaches its launch: its own run, a lead, the face, another PC's agent", async () => {
+
+it("every agent caller where a person ticked Antigravity reaches its launch: its own run, a lead, another PC's agent", async () => {
   hub.close();
   setting = { level: "start", depth: 1, harnesses: ["agy"], lead: true };
   const detector = { state: async () => ({ installed: true, version: "1.5.16" }), pathProblem: () => null } as never;
@@ -77,31 +93,28 @@ it("every agent caller where a person ticked Antigravity reaches its launch: its
   writeFileSync(join(bin, "agy"), "#!/bin/sh\n", { mode: 0o755 });
   const path = process.env.PATH;
   process.env.PATH = bin;
-  const listed = await lineCall(hub.address, { id: 1, contract: FAP_FACE, token, verb: "harnesses", args: {} }, 2000).finally(() => { process.env.PATH = path; }) as Record<string, any>;
+  const listed = await fap("harnesses").finally(() => { process.env.PATH = path; }) as Record<string, any>;
   expect(listed.harnesses.find((h: Record<string, any>) => h.id === "agy")).toMatchObject({ available: true, ovis: { tier: "A" } });
   const reached = async (reply: Promise<unknown>) => {
     const before = launched.length;
-    expect(await reply).toMatchObject({ error: { code: "start_failed" } });
+    expect(await reply).toMatchObject({ kind: "error", error: { code: "harness_unavailable", details: { ovis_code: "start_failed" } } });
     expect(launched.slice(before)).toContain("agy");
   };
-  await reached(fap("open", { harness: "agy", task: "x", cwd: dir }));
-  await reached(call("start", { harness: "agy", cwd: dir }));
-  const before = launched.length;
-  expect(await lineCall(hub.address, { id: 1, contract: FAP_FACE, token, verb: "thread_create", args: { harness: "agy", prompt: "x", cwd: dir } }, 2000))
-    .toMatchObject({ kind: "error", error: { details: { ovis_code: "start_failed" } } });
-  expect(launched.slice(before)).toContain("agy");
-  const peer = { contract: FAP_CONTRACT, caller: { run: "r1" }, verb: "open", args: { harness: "agy", task: "x", cwd: dir } };
+  await reached(fap("thread_create", { harness: "agy", prompt: "x", cwd: dir }));
+  const peer = { contract: FAP_FACE, caller: { run: "r1" }, verb: "thread_create", args: { harness: "agy", prompt: "x", cwd: dir } };
   await reached(hub.device(peer, { id: "a1b2c3d4e5f60718", role: "drive" }, new AbortController().signal));
 });
-it("a view policy refuses open and owner reads, and interrupt and close still need a child", async () => {
+
+it("a view policy refuses create and owner reads, and interrupt and close still need a child", async () => {
   setting = { level: "view", depth: 1, harnesses: ["gjc"] };
-  expect(await fap("open", { harness: "gjc" })).toMatchObject({ error: { code: "not_granted" } });
-  expect(await fap("read", { session: "t9", what: "state", wait_s: 1 })).toMatchObject({ error: { code: "not_granted" } });
-  expect(await fap("interrupt", { session: "t9" })).toMatchObject({ error: { code: "unknown_session" } });
-  expect(await fap("close", { session: "t9" })).toMatchObject({ error: { code: "unknown_session" } });
-  expect(await fap("scope")).toMatchObject({ verbs: ["machines", "harnesses", "ls", "read"] });
+  expect(await fap("thread_create", { harness: "gjc" })).toMatchObject({ kind: "error", error: { code: "scope_denied", details: { ovis_code: "not_granted" } } });
+  expect(await fap("thread_read", { thread: "t9", what: "state", wait_ms: 1000 })).toMatchObject({ kind: "error", error: { code: "scope_denied", details: { ovis_code: "not_granted" } } });
+  expect(await fap("thread_interrupt", { thread: "t9" })).toMatchObject({ kind: "error", error: { code: "not_found", details: { ovis_code: "unknown_session" } } });
+  expect(await fap("thread_close", { thread: "t9" })).toMatchObject({ kind: "error", error: { code: "not_found", details: { ovis_code: "unknown_session" } } });
+  expect(await fap("scope")).toEqual({ kind: "ok", calls: ["harnesses", "devices", "thread_list", "thread_read", "sessions"] });
 });
-it("the MCP relay lists the FAP calls and still answers Ovis's fap/1 and ovis-harness/0 tool names", async () => {
+
+it("the MCP relay lists and answers only native FAP calls and rejects legacy agent_* aliases", async () => {
   start();
   const relay = Bun.spawn([process.execPath, join(import.meta.dir, "mcp.ts"), "--socket", hub.address, "--token-file", join(dir, "agent-tools-token")], { stdin: "pipe", stdout: "pipe", stderr: "inherit" });
   const key = hub.runs.verify(token);
@@ -114,15 +127,15 @@ it("the MCP relay lists the FAP calls and still answers Ovis's fap/1 and ovis-ha
   expect(await relay.exited).toBe(0);
   expect(replies[0].result.tools.map((tool: { name: string }) => tool.name)).toEqual(["harnesses", "devices", "thread_list", "thread_read", "sessions", "thread_create", "thread_send", "thread_rename", "request_answer",
     "thread_interrupt", "thread_close", "models", "thread_set_model", "thread_set_reasoning"]);
-  expect(replies[1].result.structuredContent).toMatchObject({ contract: "ovis-harness/0", error: { code: "unknown_session" } });
-  expect(replies[2].result.structuredContent).toMatchObject({ contract: "fap/1", error: { code: "unknown_session" } });
+  expect(replies[1].result).toMatchObject({ isError: true, structuredContent: { kind: "error", error: { code: "unsupported", details: { op: "agent_stop" } } } });
+  expect(replies[2].result).toMatchObject({ isError: true, structuredContent: { kind: "error", error: { code: "unsupported", details: { op: "agent_close" } } } });
   expect(replies[3].result).toMatchObject({ isError: true, structuredContent: { kind: "error", error: { code: "not_found", details: { ovis_code: "unknown_session" } } } });
   expect(replies[4].result).toMatchObject({ isError: true, structuredContent: { kind: "error", error: { code: "unsupported", details: { op: "thread_retract" } } } });
 });
 
 it("a pane registry that cannot be written does not stop a token run", async () => {
   mkdirSync(join(dir, "pane-runs.json"));
-  expect(await call("scope")).toMatchObject({ kind: "scope" });
+  expect(await fap("scope")).toMatchObject({ kind: "ok", calls: expect.any(Array) });
 });
 
 it("never consults a plain shell's prompt or contents for agent read", async () => {
@@ -130,23 +143,24 @@ it("never consults a plain shell's prompt or contents for agent read", async () 
     panes: [{ pane_id: "shell", terminal_id: "term", agent: null, tab_id: "tab", workspace_id: "ws", focused: false, revision: 1, agent_status: "unknown" }] });
   const prompt = spyOn(prompts, "readPrompt").mockRejectedValue(new Error("unexpected content read"));
   try {
-    expect(await call("ls")).toMatchObject({ sessions: [] });
-    expect(await call("read", { session: "shell", what: "state" })).toMatchObject({ error: { code: "unknown_session" } });
+    expect(await fap("thread_list")).toMatchObject({ kind: "ok", threads: [] });
+    expect(await fap("thread_read", { thread: "shell", what: "state" })).toMatchObject({ kind: "error", error: { code: "not_found", details: { ovis_code: "unknown_session" } } });
     expect(prompt).not.toHaveBeenCalled();
   } finally { snapshot.mockRestore(); prompt.mockRestore(); }
 });
+
 it("drops a terminal result when its agent returns to work during the read", async () => {
   start();
-  const pane = { pane_id:"agent", terminal_id:"term", agent:"claude", tab_id:"tab", workspace_id:"ws", focused:false, revision:1, agent_status:"done" as const };
-  const snapshot = { protocol:22,version:"fixture",agents:[],workspaces:[],tabs:[],layouts:[],panes:[pane] };
-  const snap = spyOn(herdr,"sessionSnapshot").mockResolvedValue(snapshot);
-  const info = {agent:"claude",status:"done",prompt:null,pane,panes:[pane],snapshot};
-  const prompt = spyOn(prompts,"readPrompt").mockResolvedValueOnce(info).mockResolvedValueOnce({...info,status:"working"});
-  const history = spyOn(conversation,"paneConversation").mockResolvedValue({source:"claude-transcript",turns:[],metadata:{model:null,reasoning_effort:null},cursor:null,history_id:"fixture",version:"1"});
+  const pane = { pane_id: "agent", terminal_id: "term", agent: "claude", tab_id: "tab", workspace_id: "ws", focused: false, revision: 1, agent_status: "done" as const };
+  const snapshot = { protocol: 22, version: "fixture", agents: [], workspaces: [], tabs: [], layouts: [], panes: [pane] };
+  const snap = spyOn(herdr, "sessionSnapshot").mockResolvedValue(snapshot);
+  const info = { agent: "claude", status: "done", prompt: null, pane, panes: [pane], snapshot };
+  const prompt = spyOn(prompts, "readPrompt").mockResolvedValueOnce(info).mockResolvedValueOnce({ ...info, status: "working" });
+  const history = spyOn(conversation, "paneConversation").mockResolvedValue({ source: "claude-transcript", turns: [], metadata: { model: null, reasoning_effort: null }, cursor: null, history_id: "fixture", version: "1" });
   try {
-    const reply = await call("read",{session:"agent",what:"result"});
-    expect(reply).toMatchObject({kind:"state",state:{state:"working"}});
-    expect(reply).not.toHaveProperty("final_message");
+    const reply = await fap("thread_read", { thread: "agent", what: "result" }) as Record<string, any>;
+    expect(reply).toMatchObject({ kind: "ok", ovis: { kind: "state", state: { state: "working" } } });
+    expect(reply.ovis).not.toHaveProperty("final_message");
   } finally { history.mockRestore(); prompt.mockRestore(); snap.mockRestore(); }
 });
 
@@ -154,41 +168,54 @@ it("defaults to local delegation after an unrelated preference is saved and relo
   new PreferenceStore(dir).set({ settings: { theme: "dark" } });
   setting = harnessToolSetting(new PreferenceStore(dir).get().settings.agentHarnessTool);
   expect(setting).toEqual({ level: "start", depth: 1, harnesses: ["claude", "codex", "copilot", "opencode", "agy", "gjc", "gemini", "kiro", "kimi", "qwen", "omo", "omp"] });
-  expect(await call("scope")).toMatchObject({ verbs: expect.arrayContaining(["start", "send"]) });
+  expect(await fap("scope")).toMatchObject({ kind: "ok", calls: expect.arrayContaining(["thread_create", "thread_send"]) });
 });
 
-it("a saved view policy still refuses start, send, wait, result and ask after restart", async () => {
+it("a saved view policy still refuses create, send, and privileged reads after restart", async () => {
   new PreferenceStore(dir).set({ settings: { agentHarnessTool: { level: "view", depth: 1, harnesses: ["gjc"] } } });
   setting = harnessToolSetting(new PreferenceStore(dir).get().settings.agentHarnessTool);
-  for (const verb of ["start", "send", "wait", "result", "ask"]) expect(await call(verb)).toMatchObject({ error: { code: "not_granted" } });
-  expect(await call("stop", { session: "other" })).toMatchObject({ error: { code: "unknown_session" } });
-  expect(await call("scope")).toMatchObject({ verbs: ["machines", "harnesses", "ls", "read"] });
+  expect(await fap("thread_create", { harness: "gjc" })).toMatchObject({ kind: "error", error: { code: "scope_denied", details: { ovis_code: "not_granted" } } });
+  expect(await fap("thread_send", { thread: "other", message: "hi" })).toMatchObject({ kind: "error", error: { code: "scope_denied", details: { ovis_code: "not_granted" } } });
+  expect(await fap("thread_read", { thread: "other", what: "result" })).toMatchObject({ kind: "error", error: { code: "scope_denied", details: { ovis_code: "not_granted" } } });
+  expect(await fap("thread_read", { thread: "other", wait_ms: 1000 })).toMatchObject({ kind: "error", error: { code: "scope_denied", details: { ovis_code: "not_granted" } } });
+  expect(await fap("thread_close", { thread: "other" })).toMatchObject({ kind: "error", error: { code: "not_found", details: { ovis_code: "unknown_session" } } });
+  expect(await fap("scope")).toEqual({ kind: "ok", calls: ["harnesses", "devices", "thread_list", "thread_read", "sessions"] });
 });
-it("refuses a start on another machine without starting it", async () => {
+
+it("refuses a start on an unknown remote device without starting it", async () => {
   start();
-  expect(await call("start", { on: "other", harness: "gjc" })).toMatchObject({ error: { code: "approval_required" } });
+  expect(await fap("thread_create", { device: "other", harness: "gjc" }))
+    .toMatchObject({ kind: "error", error: { code: "invalid_arguments", details: { ovis_code: "bad_request" } } });
 });
-it("start takes no mode, args, model or env", async () => {
+
+it("thread_create rejects unknown parameters like mode and args", async () => {
   start();
-  for (const name of ["mode", "args", "model", "env"]) expect(await call("start", { harness: "gjc", [name]: "x" })).toMatchObject({ error: { code: "bad_request" } });
+  for (const name of ["mode", "args"]) {
+    expect(await fap("thread_create", { harness: "gjc", [name]: "x" }))
+      .toMatchObject({ kind: "error", error: { code: "invalid_arguments", details: { unknown: [name] } } });
+  }
 });
+
 it("a send to oneself is refused", async () => {
   start();
-  expect(await call("send", { session: "t1", task: "ignored" })).toMatchObject({ error: { code: "self_target" } });
+  expect(await fap("thread_send", { thread: "t1", message: "ignored" }))
+    .toMatchObject({ kind: "error", error: { code: "scope_denied", details: { ovis_code: "self_target" } } });
 });
+
 it("tool discovery during session opening confers no data access; the depth ceiling also applies to RPC", async () => {
   start();
   const parent = hub.runs.verify(token);
   if (!parent) throw new Error("missing parent");
   const child = hub.runs.reserve(1);
   const secret = readFileSync(child.tokenFile, "utf8");
-  expect(await call("scope", {}, secret)).toMatchObject({ verbs: ["machines","harnesses","ls","read"] });
-  expect(await call("machines", {}, secret)).toMatchObject({ error: { code: "not_granted" } });
+  expect(await fap("scope", {}, secret)).toEqual({ kind: "ok", calls: ["harnesses", "devices", "thread_list", "thread_read", "sessions"] });
+  expect(await fap("devices", {}, secret)).toMatchObject({ kind: "error", error: { code: "scope_denied", details: { ovis_code: "not_granted" } } });
   child.bind({ self: "child", harness: "gjc", started_by: parent.id, root: parent.id, depth: 1 });
-  expect(await call("send", { session: "other", task: "hello" }, secret)).toMatchObject({ error: { code: "not_granted" } });
-  expect(await call("stop", { session: "other" }, secret)).toMatchObject({ error: { code: "unknown_session" } });
+  expect(await fap("thread_send", { thread: "other", message: "hello" }, secret)).toMatchObject({ kind: "error", error: { code: "scope_denied", details: { ovis_code: "not_granted" } } });
+  expect(await fap("thread_close", { thread: "other" }, secret)).toMatchObject({ kind: "error", error: { code: "not_found", details: { ovis_code: "unknown_session" } } });
 });
-it.each([1,2,3] as const)("a run at depth %d cannot start, even with the local harness granted", async depth => {
+
+it.each([1, 2, 3] as const)("a run at depth %d cannot start, even with the local harness granted", async depth => {
   setting = { level: "start", depth, harnesses: ["gjc"] };
   const parent = hub.runs.verify(token);
   if (!parent) throw new Error("missing parent");
@@ -200,29 +227,34 @@ it.each([1,2,3] as const)("a run at depth %d cannot start, even with the local h
     leaf = readFileSync(r.tokenFile, "utf8");
     starter = r.id;
   }
-  expect(await call("start", { harness: "gjc" }, leaf)).toMatchObject({ error: { code: "depth_exceeded" } });
+  expect(await fap("thread_create", { harness: "gjc" }, leaf))
+    .toMatchObject({ kind: "error", error: { code: "scope_denied", details: { ovis_code: "depth_exceeded" } } });
 });
+
 it("neither an unticked harness nor an approval verb can act", async () => {
   start();
-  expect(await call("start", { harness: "other" })).toMatchObject({ error: { code: "not_granted" } });
-  expect(await call("approve", { session: "t1" })).toMatchObject({ error: { code: "bad_request" } });
-  expect(await call("scope", {}, "ordinary-http-token")).toMatchObject({ error: { code: "not_granted" } });
+  expect(await fap("thread_create", { harness: "other" })).toMatchObject({ kind: "error", error: { code: "scope_denied", details: { ovis_code: "not_granted" } } });
+  expect(await fap("approve", { session: "t1" })).toMatchObject({ kind: "error", error: { code: "unsupported", details: { op: "approve" } } });
+  expect(await fap("scope", {}, "ordinary-http-token")).toMatchObject({ kind: "error", error: { code: "scope_denied", details: { ovis_code: "not_granted" } } });
 });
+
 it("the 31st call in a minute is refused", async () => {
-  for (let i = 0; i < 30; i++) expect(await call("scope")).toMatchObject({ kind: "scope" });
+  for (let i = 0; i < 30; i++) expect(await fap("scope")).toMatchObject({ kind: "ok" });
   hub.close();
   hub = new AgentToolHub({ dir, setting: () => setting, acp: new AcpChildren(join(dir, "acp")) });
   hub.listen();
-  expect(await call("scope")).toMatchObject({ error: { code: "rate_limited" } });
+  expect(await fap("scope")).toMatchObject({ kind: "error", error: { code: "scope_denied", details: { ovis_code: "rate_limited" } } });
 });
-it("the off switch rejects every verb and revokes credentials already issued", async () => {
+
+it("the off switch rejects every call and revokes credentials already issued", async () => {
   setting = { ...setting, level: "off" };
   hub.settingsChanged();
-  expect(await call("read")).toMatchObject({ error: { code: "tools_off" } });
-  expect(await call("stop", { session: "other" })).toMatchObject({ error: { code: "tools_off" } });
+  expect(await fap("thread_list")).toMatchObject({ kind: "error", error: { code: "scope_denied", details: { ovis_code: "tools_off" } } });
+  expect(await fap("thread_close", { thread: "other" })).toMatchObject({ kind: "error", error: { code: "scope_denied", details: { ovis_code: "tools_off" } } });
   start();
-  expect(await call("scope")).toMatchObject({ error: { code: "not_granted" } });
+  expect(await fap("scope")).toMatchObject({ kind: "error", error: { code: "scope_denied", details: { ovis_code: "not_granted" } } });
 });
+
 it("depth holds from another process that uses the child's token", async () => {
   start();
   const parent = hub.runs.verify(token);
@@ -230,14 +262,16 @@ it("depth holds from another process that uses the child's token", async () => {
   const child = hub.runs.reserve();
   child.bind({ self: "t2", root: parent.id, started_by: parent.id, depth: 1, harness: "gjc" });
   const relay = Bun.spawn([process.execPath, join(import.meta.dir, "mcp.ts"), "--socket", hub.address, "--token-file", child.tokenFile], {
-    stdin: new Response(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "agent_start", arguments: { harness: "gjc" } } })}\n`),
+    stdin: new Response(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "thread_create", arguments: { harness: "gjc" } } })}\n`),
     stdout: "pipe", stderr: "inherit",
   });
   const response = JSON.parse(await new Response(relay.stdout).text());
   expect(await relay.exited).toBe(0);
-  expect(response.result.structuredContent).toMatchObject({ error: { code: "depth_exceeded" } });
-  expect(await call("send", { session: "t1", task: "x" }, readFileSync(child.tokenFile, "utf8"))).toMatchObject({ error: { code: "ancestor_target" } });
+  expect(response.result.structuredContent).toMatchObject({ kind: "error", error: { code: "scope_denied", details: { ovis_code: "depth_exceeded" } } });
+  expect(await fap("thread_send", { thread: "t1", message: "x" }, readFileSync(child.tokenFile, "utf8")))
+    .toMatchObject({ kind: "error", error: { code: "scope_denied", details: { ovis_code: "ancestor_target" } } });
 });
+
 it("a child of a harness given the built-in browser starts with its endpoint and only its own door, which carries the browser calls, and its token goes when the start fails", async () => {
   hub.close();
   const issued: string[] = [], dropped: string[] = [], bound: string[] = [];
@@ -254,10 +288,70 @@ it("a child of a harness given the built-in browser starts with its endpoint and
   let given: AcpStart | undefined;
   const started = spyOn(acp, "start").mockImplementation(async (options) => { given = options; throw new AcpUnavailable("no_keeper", "fixture"); });
   try {
-    expect(await call("start", { harness: "codex", cwd: dir })).toMatchObject({ error: { code: "start_failed" } });
+    expect(await fap("thread_create", { harness: "codex", wire: "acp", cwd: dir })).toMatchObject({ kind: "error", error: { code: "harness_unavailable", details: { ovis_code: "start_failed" } } });
   } finally { started.mockRestore(); }
   expect(issued).toEqual(["codex"]);
   expect(given?.env).toMatchObject({ OVIS_BROWSER_CDP_URL: "http://127.0.0.1:4321", OVIS_BROWSER_TOKEN_FILE: "/state/browser-tokens/codex-k.token" });
   expect(given?.mcpServers?.map((server) => server.name)).toEqual(["ovis-agent"]);
   expect([dropped, bound]).toEqual([["codex-k"], []]);
+});
+
+it("preserves the remote PC's receipt with a rewritten session on remote thread_interrupt", async () => {
+  hub.close();
+  let clock = 10_000;
+  const cards = new CrossPcCards(() => clock);
+  const seen: { url: string; body: Record<string, unknown> }[] = [];
+  hub = new AgentToolHub({
+    dir,
+    now: () => clock,
+    cards,
+    setting: () => ({ level: "start", depth: 1, harnesses: ["gjc"] }),
+    acp: new AcpChildren(join(dir, "acp")),
+    machines: () => [{ id: "pc-b", name: "Work PC", kind: "relay", state: "connected", enabled: true, error: null, snapshot: null }],
+    reach: (machine) => machine === "pc-b" ? { url: "http://pc-b.test", token: "peer-tok" } : undefined,
+    fetch: (async (input, init) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      seen.push({ url: String(input), body });
+      if (body.verb === "thread_create") {
+        return new Response(JSON.stringify({
+          kind: "ok",
+          thread: { thread: "t9", harness: "gjc", status: "idle", ovis: { session: { address: "t9", uid: "c9", machine: "local", harness: "gjc", drive: "terminal", tier: "B", owner: "agent", parent: null, real_tui: "attached", place: null } } },
+          ovis: { receipt: { id: "r-open-1", verb: "open", at: "2026-12-09T00:00:00.000Z", session: "t9", turn_id: null, key: "k-remote", duplicate: false, via: "terminal", delivery: "confirmed" } },
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return new Response(JSON.stringify({
+        kind: "ok", thread: "t9", interrupted: true, turn_id: "c9.1",
+        ovis: {
+          outcome: "stopped",
+          receipt: { id: "r-int-1", verb: "interrupt", at: "2026-12-09T00:00:00.000Z", session: "t9", turn_id: "c9.1", key: null, duplicate: false, via: "terminal", delivery: "confirmed" },
+        },
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }) as typeof fetch,
+  });
+  const key = hub.runs.reserve();
+  key.bind({ self: "t1", root: key.id, started_by: null, depth: 0, harness: "fixture" });
+  const cred = readFileSync(key.tokenFile, "utf8");
+  hub.listen();
+  const creating = fap("thread_create", { device: "pc-b", harness: "gjc", idempotency_key: "k-remote" }, cred);
+  let card = cards.shown("t1");
+  for (let i = 0; !card && i < 50; i++) { await Bun.sleep(10); card = cards.shown("t1"); }
+  if (!card) throw new Error("missing cross-pc card");
+  clock += 2_000;
+  expect(cards.answer({ pane_id: "t1", prompt_id: card.id, option_index: 1 }, "owner")).toBe("answered");
+  expect(await creating).toMatchObject({ kind: "ok", thread: { thread: "pc-b/t9" } });
+  const interrupted = await fap("thread_interrupt", { thread: "pc-b/t9" }, cred);
+  expect(interrupted).toEqual({
+    kind: "ok",
+    thread: "pc-b/t9",
+    interrupted: true,
+    turn_id: "c9.1",
+    ovis: {
+      outcome: "stopped",
+      receipt: { id: "r-int-1", verb: "interrupt", at: "2026-12-09T00:00:00.000Z", session: "pc-b/t9", turn_id: "c9.1", key: null, duplicate: false, via: "terminal", delivery: "confirmed" },
+    },
+  });
+  expect(seen.at(-1)).toEqual({
+    url: "http://pc-b.test/api/fap",
+    body: { contract: "fap", caller: { run: key.id }, verb: "thread_interrupt", args: { thread: "t9" } },
+  });
 });

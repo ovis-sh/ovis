@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LEGACY_CONTRACT, HARNESS_TOOL_OFF, isRecord, type HarnessToolSetting } from "../../shared/harness-tool.ts";
+import { FAP_FACE, HARNESS_TOOL_OFF, isRecord, type HarnessToolSetting } from "../../shared/harness-tool.ts";
 import { AcpChildren, type AcpHc } from "../acp/children.ts";
 import { FAKE_AGENT, KEEPER_BUILD, keeperBuilt, until } from "../acp/keeper.fake.ts";
 import { HcConnection } from "../herdr-core/connection.ts";
@@ -97,10 +97,10 @@ describe.skipIf(!keeperBuilt)("stopping delegated work", () => {
       const parent = depth === 0 ? root : hub.runs.reserve(depth);
       if (depth > 0) parent.bind({ self: "parent", harness: "fixture", depth, root: root.id, started_by: root.id });
       const token = readFileSync(parent.tokenFile, "utf8");
-      const call = (verb: string, args: object = {}) => lineCall(hub.address, { id: 1, contract: LEGACY_CONTRACT, token, verb, args }, 5000);
-      const started = await call("start", { harness: "agy", cwd: dir, task: "do the recorded action" });
-      if (!isRecord(started) || !isRecord(started.session) || typeof started.session.address !== "string") throw new Error(JSON.stringify(started));
-      const session = started.session.address;
+      const call = (verb: string, args: object = {}) => lineCall(hub.address, { id: 1, contract: FAP_FACE, token, verb, args }, 5000);
+      const started = await call("thread_create", { harness: "agy", cwd: dir, prompt: "do the recorded action" });
+      if (!isRecord(started) || !isRecord(started.thread) || typeof started.thread.thread !== "string") throw new Error(JSON.stringify(started));
+      const session = started.thread.thread;
       const child = acp.forPane(session);
       if (!child) throw new Error("missing child");
       await until(child.client, "the pending approval", () => child.client.pending().length === 1);
@@ -108,9 +108,9 @@ describe.skipIf(!keeperBuilt)("stopping delegated work", () => {
       setting = { ...setting, ...policy };
       hub.settingsChanged();
       const scope = await call("scope");
-      expect(await call("stop", { session })).toMatchObject({ kind: "stopped", stopped: true, session });
-      expect(scope).toMatchObject({ verbs: expect.arrayContaining(["stop"]) });
-      expect(scope).not.toMatchObject({ verbs: expect.arrayContaining(["send"]) });
+      expect(await call("thread_close", { thread: session, force: true })).toMatchObject({ kind: "ok", closed: true, thread: session });
+      expect(scope).toMatchObject({ kind: "ok", calls: expect.arrayContaining(["thread_close"]) });
+      expect(scope).not.toMatchObject({ calls: expect.arrayContaining(["thread_send"]) });
       expect(child.client.pending()).toEqual([]);
       expect(acp.forPane(session)).toBeUndefined();
     } finally {

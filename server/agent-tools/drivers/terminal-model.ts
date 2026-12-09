@@ -8,7 +8,7 @@
  */
 import { servedModelChange, servedModels, servedStatus } from "../../approvals/codex.ts";
 import { codexDisagrees, omoPaneSocket } from "../../command-data-send.ts";
-import { refuse } from "../../../shared/harness-tool.ts";
+import { refuse } from "../fap-errors.ts";
 import { paneConversation } from "../../conversation.ts";
 import { paneGet } from "../../herdr/client.ts";
 import { piForegroundBridge } from "../../pi.ts";

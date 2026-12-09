@@ -2,8 +2,9 @@ import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { dirname } from "node:path";
 import { createInterface } from "node:readline";
-import { BROWSER_CALLS, FAP_CALL_SCHEMAS, FAP_CONTRACT, FAP_FACE, LEGACY_CONTRACT, VIEW_VERBS, browserCall, fapCallName, harnessVerb, isRecord, legacyVerb, refuse, type Contract } from "../../shared/harness-tool.ts";
-import { callProblem, faceAnswer, faceCalls } from "./fap-face.ts";
+import { BROWSER_CALLS, FAP_CALL_SCHEMAS, FAP_FACE, VIEW_CALLS, browserCall, fapCallName, isRecord } from "../../shared/harness-tool.ts";
+import { callProblem } from "./guards.ts";
+import { ovisCode, refuse } from "./fap-errors.ts";
 import { BROWSER_SKILL, HARNESS_SKILL } from "../../shared/harness-skill.ts";
 import { lineCall } from "../line-call.ts";
 
@@ -14,22 +15,20 @@ export interface ToolDoor { readonly socket: string; readonly tokenFile: string 
  */
 export interface PaneDoor { readonly socket: string; readonly pane: true }
 let next = 1;
-export async function callHarness(door: ToolDoor, verb: string, args: unknown, contract: Contract = FAP_CONTRACT) {
+export async function callHarness(door: ToolDoor, verb: string, args: unknown): Promise<Record<string, unknown>> {
   let token: string;
   try { token = readFileSync(door.tokenFile, "utf8").trim(); }
-  catch { return inContract(contract, refuse("not_granted", "This run has no current token.")); }
-  return hubCall(door.socket, { token }, verb, args, contract);
+  catch { return refuse("not_granted", "This run has no current token."); }
+  return hubCall(door.socket, { token }, verb, args);
 }
-/** A refusal made here, before the hub answered, in the envelope the caller asked for. */
-const inContract = (contract: Contract, reply: Record<string, unknown>): Record<string, unknown> => contract === FAP_FACE ? faceAnswer(reply) as Record<string, unknown> : reply;
 
 /**
  * A call with no token from a pane hc started: the server tells the pane from this process itself (hub.ts paneCall).
  * Only the owner's own private socket is called, so the task never goes to a socket another account put there.
  */
-export async function callAsPane(socket: string, verb: string, args: unknown, hint: string | undefined, contract: Contract = FAP_CONTRACT) {
-  if (!ownSocket(socket)) return inContract(contract, refuse("unavailable", "Ovis is not running on this PC, or its agent tools are off."));
-  return hubCall(socket, paneAuthority(hint), verb, args, contract);
+export async function callAsPane(socket: string, verb: string, args: unknown, hint: string | undefined): Promise<Record<string, unknown>> {
+  if (!ownSocket(socket)) return refuse("unavailable", "Ovis is not running on this PC, or its agent tools are off.");
+  return hubCall(socket, paneAuthority(hint), verb, args);
 }
 const paneAuthority = (hint: string | undefined) => ({ principal: "pane", ...(hint && /^[A-Za-z0-9_-]{1,64}$/.test(hint) ? { pane_hint: hint } : {}) });
 function ownSocket(socket: string): boolean {
@@ -40,24 +39,23 @@ function ownSocket(socket: string): boolean {
 }
 
 /**
- * The events stream (FAP design 1.9), with a launch's token (`door`) or as the hc pane this process runs in: each line
- * goes to `onLine` as it comes, until the hub or the caller ends the connection. A dropped stream is not reopened here:
- * the caller reconnects with the last `epoch` and `seq` it saw, and gets what it missed.
+ * The FAP events stream, with a launch's token (`door`) or as the hc pane this process runs in: each native FAP line
+ * goes to `onLine` as it comes, until the hub or the caller ends the connection.
  */
-export async function streamEvents(to: { door: ToolDoor } | { pane: string; hint: string | undefined }, args: object, onLine: (line: Record<string, unknown>) => void, contract: Contract = FAP_CONTRACT): Promise<void> {
+export async function streamEvents(to: { door: ToolDoor } | { pane: string; hint: string | undefined }, args: object, onLine: (line: Record<string, unknown>) => void): Promise<void> {
   let authority: object, socket: string;
   if ("door" in to) {
-    try { authority = { token: readFileSync(to.door.tokenFile, "utf8").trim() }; } catch { onLine(inContract(contract, refuse("not_granted", "This run has no current token."))); return; }
+    try { authority = { token: readFileSync(to.door.tokenFile, "utf8").trim() }; } catch { onLine(refuse("not_granted", "This run has no current token.")); return; }
     socket = to.door.socket;
   } else {
-    if (!ownSocket(to.pane)) { onLine(inContract(contract, refuse("unavailable", "Ovis is not running on this PC, or its agent tools are off."))); return; }
+    if (!ownSocket(to.pane)) { onLine(refuse("unavailable", "Ovis is not running on this PC, or its agent tools are off.")); return; }
     authority = paneAuthority(to.hint); socket = to.pane;
   }
   const { promise, resolve } = Promise.withResolvers<void>();
   let buffer = "";
   const s = createConnection(socket);
   s.setEncoding("utf8");
-  s.on("connect", () => s.write(`${JSON.stringify({ contract, id: next++, ...authority, verb: "events", args })}\n`));
+  s.on("connect", () => s.write(`${JSON.stringify({ contract: FAP_FACE, id: next++, ...authority, verb: "events", args })}\n`));
   s.on("data", (chunk: string) => {
     buffer += chunk;
     for (let at = buffer.indexOf("\n"); at >= 0; at = buffer.indexOf("\n")) {
@@ -66,17 +64,16 @@ export async function streamEvents(to: { door: ToolDoor } | { pane: string; hint
     }
   });
   s.on("close", () => resolve());
-  s.on("error", () => { onLine(inContract(contract, refuse("unavailable", "The Ovis server did not answer."))); resolve(); });
+  s.on("error", () => { onLine(refuse("unavailable", "The Ovis server did not answer.")); resolve(); });
   await promise;
 }
 
-async function hubCall(socket: string, authority: object, verb: string, args: unknown, contract: Contract) {
+async function hubCall(socket: string, authority: object, verb: string, args: unknown): Promise<Record<string, unknown>> {
   try {
-    const reply = await lineCall(socket, { contract, id: next++, ...authority, verb, args }, verb === "scope" ? 2000 : 95_000);
-    // the face's answers carry no contract: {kind: "ok"} or {kind: "error"}, or a refusal the hub gave before the face ran
-    if (isRecord(reply) && typeof reply.kind === "string" && (contract === FAP_FACE || reply.contract === contract)) return inContract(contract, reply);
+    const reply = await lineCall(socket, { contract: FAP_FACE, id: next++, ...authority, verb, args }, verb === "scope" ? 2000 : 95_000);
+    if (isRecord(reply) && typeof reply.kind === "string") return reply;
   } catch { /* A failed call must not be repeated automatically. */ }
-  return inContract(contract, refuse("unavailable", "The Ovis server did not answer."));
+  return refuse("unavailable", "The Ovis server did not answer.");
 }
 
 export async function mcpMessage(door: ToolDoor | PaneDoor, input: unknown) {
@@ -93,28 +90,24 @@ export async function mcpMessage(door: ToolDoor | PaneDoor, input: unknown) {
       // agent tools turned off since this agent started: its token is gone (taken back with them), and its browser calls go
       // as its pane, which the hub proves and checks as for `ovis browser`
       if (toolsOff(scope) || !existsSync(door.tokenFile)) { result = { tools: BROWSER_CALLS.map(name => ({ name, description: descriptions[name], inputSchema: FAP_CALL_SCHEMAS[name] })) }; break; }
-      const verbs = "verbs" in scope && Array.isArray(scope.verbs) ? scope.verbs.filter(verb => harnessVerb(verb) || browserCall(verb)) : scope.kind === "refusal" && "error" in scope && isRecord(scope.error) && scope.error.code !== "unavailable" ? [] : VIEW_VERBS;
-      result = { tools: faceCalls(verbs).map(name => ({ name, description: descriptions[name], inputSchema: FAP_CALL_SCHEMAS[name] })) }; break;
+      const calls = scope.kind === "ok" && Array.isArray(scope.calls) ? scope.calls.filter(fapCallName)
+        : scope.kind === "error" && ovisCode(scope) !== "unavailable" ? [] : [...VIEW_CALLS];
+      result = { tools: calls.map(name => ({ name, description: descriptions[name], inputSchema: FAP_CALL_SCHEMAS[name] })) }; break;
     }
     case "tools/call": {
       const params = isRecord(input.params) ? input.params : {};
       const name = typeof params.name === "string" ? params.name : "";
-      const verb = name.startsWith("agent_") ? name.slice(6) : "";
-      // Ovis's earlier tool names stay callable for one release, answered as before: fap/1's agent_open, agent_send, ...
-      // and ovis-harness/0's agent_start, agent_wait, ...
       // a browser call goes as the pane when its token is gone (taken back with agent tools: nothing was sent with it), or
       // when the hub refused it before it ran (agent tools off); a call the hub ran is never made again
-      const asPane = () => callAsPane(door.socket, name, params.arguments ?? {}, process.env["HC_TERMINAL_ID"], FAP_FACE) as Promise<Record<string, unknown>>;
+      const asPane = () => callAsPane(door.socket, name, params.arguments ?? {}, process.env["HC_TERMINAL_ID"]);
       const tokenless = browserCall(name) && !existsSync(door.tokenFile);
-      const asToken = fapCallName(name) && !tokenless ? await callHarness(door, name, params.arguments ?? {}, FAP_FACE) : null;
+      const asToken = fapCallName(name) && !tokenless ? await callHarness(door, name, params.arguments ?? {}) : null;
       const value = tokenless ? await asPane()
         : asToken && browserCall(name) && toolsOff(asToken) ? await asPane()
         : asToken ? asToken
-        : harnessVerb(verb) ? await callHarness(door, verb, params.arguments ?? {})
-        : legacyVerb(verb) ? await callHarness(door, verb, params.arguments ?? {}, LEGACY_CONTRACT)
         // a call Ovis does not offer is named in its refusal, as on every other door (FAP spec: Schema)
-        : callProblem(name, {}) ?? inContract(FAP_FACE, refuse("bad_request", "Unknown tool."));
-      result = { content: [{ type: "text", text: JSON.stringify(value) }, ...screenshotImage(name, value as Record<string, unknown>)], structuredContent: value, isError: value.kind === "refusal" || value.kind === "error" }; break;
+        : callProblem(name, {}) ?? refuse("bad_request", "Unknown tool.");
+      result = { content: [{ type: "text", text: JSON.stringify(value) }, ...screenshotImage(name, value)], structuredContent: value, isError: value.kind === "error" }; break;
     }
     default: return { jsonrpc: "2.0", id, error: { code: -32601, message: "Unknown method." } };
   }
@@ -145,11 +138,8 @@ const descriptions: Record<keyof typeof FAP_CALL_SCHEMAS, string> = {
   ovis_browser_evaluate: "Run a JavaScript expression in your current tab and answer its JSON value.",
 };
 
-/** the hub's answer that agent tools are off (fap/1 `tools_off`, the face's `ovis_code`) */
-function toolsOff(reply: Record<string, unknown>): boolean {
-  const error = isRecord(reply.error) ? reply.error : null;
-  return error?.code === "tools_off" || (isRecord(error?.details) && error.details.ovis_code === "tools_off");
-}
+/** the hub's answer that agent tools are off */
+const toolsOff = (reply: Record<string, unknown>): boolean => ovisCode(reply) === "tools_off";
 
 async function paneMessage(door: PaneDoor, input: Record<string, unknown>) {
   const { method, id } = input;
@@ -161,9 +151,9 @@ async function paneMessage(door: PaneDoor, input: Record<string, unknown>) {
     case "tools/call": {
       const params = isRecord(input.params) ? input.params : {};
       const name = typeof params.name === "string" ? params.name : "";
-      const value = browserCall(name) ? await callAsPane(door.socket, name, params.arguments ?? {}, process.env["HC_TERMINAL_ID"], FAP_FACE) as Record<string, unknown>
-        : callProblem(name, {}) ?? inContract(FAP_FACE, refuse("bad_request", "Unknown tool."));
-      result = { content: [{ type: "text", text: JSON.stringify(value) }, ...screenshotImage(name, value as Record<string, unknown>)], structuredContent: value, isError: value.kind === "error" }; break;
+      const value = browserCall(name) ? await callAsPane(door.socket, name, params.arguments ?? {}, process.env["HC_TERMINAL_ID"])
+        : callProblem(name, {}) ?? refuse("bad_request", "Unknown tool.");
+      result = { content: [{ type: "text", text: JSON.stringify(value) }, ...screenshotImage(name, value)], structuredContent: value, isError: value.kind === "error" }; break;
     }
     default: return { jsonrpc: "2.0", id, error: { code: -32601, message: "Unknown method." } };
   }

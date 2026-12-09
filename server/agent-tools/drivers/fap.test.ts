@@ -6,7 +6,7 @@ import { AcpChildren } from "../../acp/children.ts";
 import { lineCall } from "../../line-call.ts";
 import { AgentToolHub } from "../hub.ts";
 import { loadFapSpecs, type AcpSpec, type NativeSpec } from "../fap-specs.ts";
-import { isRecord, type HarnessToolSetting } from "../../../shared/harness-tool.ts";
+import { FAP_FACE, isRecord, type HarnessToolSetting } from "../../../shared/harness-tool.ts";
 
 let dir: string, folder: string, token: string, hub: AgentToolHub, level: HarnessToolSetting["level"], lead: boolean, granted: string[];
 const spec: NativeSpec = { fap: 1, id: "wire-test", label: "Wire fixture", wire: "fap", command: [process.execPath, join(import.meta.dir, "..", "fap-agent.fake.ts")], steer: true, resume: true };
@@ -20,9 +20,9 @@ beforeEach(() => {
   token = readFileSync(key.tokenFile, "utf8"); hub.listen();
 });
 afterEach(() => { hub.close(); rmSync(dir, { force: true, recursive: true }); });
-const call = (verb: string, args: object, credential = token) => lineCall(hub.address, { id: 1, contract: "fap/1", token: credential, verb, args }, 4000);
-const open = (args: object = {}) => call("open", { harness: spec.id, cwd: dir, ...args });
-const result = (session: string) => call("read", { session, what: "result", wait_s: 2 });
+const call = (verb: string, args: object, credential = token) => lineCall(hub.address, { id: 1, contract: FAP_FACE, token: credential, verb, args }, 4000);
+const create = (args: object = {}) => call("thread_create", { harness: spec.id, cwd: dir, ...args });
+const result = (thread: string) => call("thread_read", { thread, what: "result", wait_ms: 2000 });
 function text(reply: unknown, path: string): string {
   let value = reply;
   for (const key of path.split(".")) value = isRecord(value) ? value[key] : undefined;
@@ -31,71 +31,77 @@ function text(reply: unknown, path: string): string {
 }
 
 it("boots only at send, stops at idle, and resumes the agent's id and file in a new process", async () => {
-  const made = await open({ task: "first", wait_s: 2, model: "model-x", permission_preset: "read-only", reasoning: "low" });
-  expect(made).toMatchObject({ kind: "session", session: { drive: "fap", real_tui: "none" }, result: { end_from: "fap", answer_from: "fap", fidelity: "exact", turn_end: "strong",
+  const made = await create({ prompt: "first", model: "model-x", permission_preset: "read-only", reasoning: "low" });
+  expect(made).toMatchObject({ kind: "ok", thread: { ovis: { session: { drive: "fap", real_tui: "none" } } }, prompt: { delivery: "new_turn" } });
+  const session = text(made, "thread.thread");
+  const first = await result(session);
+  expect(first).toMatchObject({ kind: "ok", ovis: { kind: "result", end_from: "fap", answer_from: "fap", fidelity: "exact", turn_end: "strong",
     usage: { tokens: 17, cost: { amount: 0.004, currency: "USD" } } } });
-  const one = JSON.parse(text(made, "result.final_message.text"));
-  expect(one).toMatchObject({ task: "first", preface: true, thread: text(made, "session.uid"), version: "1", model: "model-x", preset: "read-only", reasoning: "low" });
+  const one = JSON.parse(text(first, "ovis.final_message.text"));
+  expect(one).toMatchObject({ task: "first", preface: true, thread: text(made, "thread.ovis.session.uid"), version: "1", model: "model-x", preset: "read-only", reasoning: "low" });
   expect(one.session).toBeUndefined();
-  const session = text(made, "session.address");
-  await call("send", { session, task: "second", key: "second" });
-  const two = JSON.parse(text(await result(session), "final_message.text"));
+  await call("thread_send", { thread: session, message: "second", idempotency_key: "second" });
+  const two = JSON.parse(text(await result(session), "ovis.final_message.text"));
   expect(two).toMatchObject({ task: "second", preface: false, thread: one.thread, session: `saved-${one.thread}`, file: "conversation.log" });
   expect(two.pid).not.toBe(one.pid);
-  expect(await call("send", { session, task: "second", key: "second" })).toMatchObject({ duplicate: true });
-  expect(await call("close", { session })).toMatchObject({ closed: true });
+  expect(await call("thread_send", { thread: session, message: "second", idempotency_key: "second" })).toMatchObject({ kind: "ok", ovis: { duplicate: true } });
+  expect(await call("thread_close", { thread: session })).toMatchObject({ kind: "ok", closed: true });
   expect(() => process.kill(two.pid, 0)).toThrow();
 });
 it("keeps a busy turn's identity through steers and abort, and never reports a declined steer as delivered", async () => {
-  const made = await open({ task: "hold" }), session = text(made, "session.address"), turn = text(made, "sent.turn_id");
-  expect(await call("send", { session, task: "regular" })).toMatchObject({ error: { code: "busy" } });
-  expect(await call("send", { session, task: "adjust", delivery: "steer" })).toMatchObject({ turn_id: turn, delivery: "steer" });
-  expect(await call("send", { session, task: "decline", delivery: "steer" })).toMatchObject({ error: { code: "busy" } });
-  expect(await call("interrupt", { session, turn })).toMatchObject({ outcome: "stopped" });
-  expect(await result(session)).toMatchObject({ stop_reason: "cancelled", end_from: "fap" });
-  await call("close", { session });
+  const made = await create({ prompt: "hold" }), session = text(made, "thread.thread"), turn = text(made, "prompt.turn_id");
+  expect(await call("thread_send", { thread: session, message: "adjust", delivery: "steer" })).toMatchObject({ kind: "ok", turn_id: turn, delivery: "steer" });
+  expect(await call("thread_send", { thread: session, message: "decline", delivery: "steer" })).toMatchObject({ kind: "error", error: { details: { ovis_code: "busy" } } });
+  expect(await call("thread_interrupt", { thread: session, turn_id: turn })).toMatchObject({ kind: "ok", interrupted: true, ovis: { outcome: "stopped" } });
+  expect(await result(session)).toMatchObject({ kind: "ok", ovis: { stop_reason: "cancelled", end_from: "fap" } });
+  await call("thread_close", { thread: session });
 });
 it("restores results and the session reference without making an older bridge read native rows", async () => {
-  const made = await open({ task: "first", wait_s: 2 }), session = text(made, "session.address");
+  const made = await create({ prompt: "first" }), session = text(made, "thread.thread");
+  await result(session);
   expect(JSON.parse(readFileSync(join(dir, "children.json"), "utf8"))).toEqual([]);
   hub.close(); hub = startHub(); hub.listen();
-  expect(await result(session)).toMatchObject({ turn_id: text(made, "sent.turn_id"), end_from: "fap" });
-  await call("send", { session, task: "after restart" });
-  expect(JSON.parse(text(await result(session), "final_message.text"))).toMatchObject({ task: "after restart", session: `saved-${text(made, "session.uid")}`, preface: false });
-  await call("close", { session });
+  expect(await result(session)).toMatchObject({ kind: "ok", ovis: { turn_id: text(made, "prompt.turn_id"), end_from: "fap" } });
+  await call("thread_send", { thread: session, message: "after restart" });
+  expect(JSON.parse(text(await result(session), "ovis.final_message.text"))).toMatchObject({ task: "after restart", session: `saved-${text(made, "thread.ovis.session.uid")}`, preface: false });
+  await call("thread_close", { thread: session });
 });
 it("preserves the agent error, rejects an unaccepted prompt, and distinguishes an early exit from a real end frame", async () => {
-  const made = await open({ task: "fail", wait_s: 2 }), session = text(made, "session.address");
-  expect(made).toMatchObject({ result: { end_from: "fap", error: { untrusted: true, text: "fixture quota exhausted" } } });
-  expect(await call("send", { session, task: "refuse" })).toMatchObject({ error: { message: "fixture refused input" } });
-  expect(await call("send", { session, task: "crash" })).toMatchObject({ kind: "accepted" });
-  expect(await result(session)).toMatchObject({ end_from: "process", answer_from: null, error: { text: expect.stringContaining("fixture lost its model") } });
-  await call("close", { session });
+  const made = await create({ prompt: "fail" }), session = text(made, "thread.thread");
+  expect(await result(session)).toMatchObject({ kind: "ok", ovis: { end_from: "fap", error: { untrusted: true, text: "fixture quota exhausted" } } });
+  expect(await call("thread_send", { thread: session, message: "refuse" })).toMatchObject({ kind: "error", error: { message: "fixture refused input" } });
+  expect(await call("thread_send", { thread: session, message: "crash" })).toMatchObject({ kind: "ok", delivery: "new_turn" });
+  expect(await result(session)).toMatchObject({ kind: "ok", ovis: { end_from: "process", answer_from: null, error: { text: expect.stringContaining("fixture lost its model") } } });
+  await call("thread_close", { thread: session });
   put("test.json", { ...spec, env: { FIXTURE_START: "broken", FIXTURE_KEY: "sk-fixture-secret" } });
-  const broken = await open({ task: "never delivered" });
-  expect(broken).toMatchObject({ sent: null, send_error: { message: expect.stringContaining("fixture cannot open its model with key [redacted]") } });
+  const broken = await create({ prompt: "never delivered" });
+  expect(broken).toMatchObject({ kind: "ok", ovis: { send_error: { message: expect.stringContaining("fixture cannot open its model with key [redacted]") } } });
   expect(JSON.stringify(broken)).not.toContain("sk-fixture-secret");
 });
 it("does not turn an installation into a grant for view, off, a deeper caller, or another owner", async () => {
-  for (const policy of ["view", "off"] as const) { level = policy; expect(await open()).toMatchObject({ kind: "refusal" }); }
+  for (const policy of ["view", "off"] as const) { level = policy; expect(await create()).toMatchObject({ kind: "error", error: { code: "scope_denied" } }); }
   level = "start";
-  const made = await open(), session = text(made, "session.address");
+  const made = await create(), session = text(made, "thread.thread");
   const stranger = hub.runs.reserve(); stranger.bind({ self: "parent2", started_by: null, depth: 0, root: stranger.id, harness: "fixture" });
-  expect(await call("send", { session, task: "other owner" }, readFileSync(stranger.tokenFile, "utf8"))).toMatchObject({ error: { code: "not_owner" } });
+  expect(await call("thread_send", { thread: session, message: "other owner" }, readFileSync(stranger.tokenFile, "utf8")))
+    .toMatchObject({ kind: "error", error: { code: "scope_denied", details: { ovis_code: "not_owner" } } });
   const leaf = hub.runs.reserve(); leaf.bind({ self: session, started_by: stranger.id, depth: 1, root: stranger.id, harness: spec.id });
-  expect(await call("open", { harness: spec.id, cwd: dir }, readFileSync(leaf.tokenFile, "utf8"))).toMatchObject({ error: { code: "depth_exceeded" } });
+  expect(await call("thread_create", { harness: spec.id, cwd: dir }, readFileSync(leaf.tokenFile, "utf8")))
+    .toMatchObject({ kind: "error", error: { code: "scope_denied", details: { ovis_code: "depth_exceeded" } } });
   put("test.json", { ...spec, default_model: "replacement" });
-  expect(await call("send", { session, task: "new binary must not inherit this thread" })).toMatchObject({ error: { code: "not_granted" } });
-  await call("close", { session });
+  expect(await call("thread_send", { thread: session, message: "new binary must not inherit this thread" }))
+    .toMatchObject({ kind: "error", error: { code: "driver_changed", details: { ovis_code: "not_granted" } } });
+  await call("thread_close", { thread: session });
 });
 it("opens an attached agent for a lead agent or one the person granted it to, read-only unless a lead asks wider", async () => {
   lead = false;
-  expect(await open()).toMatchObject({ error: { code: "not_granted" } });
+  expect(await create()).toMatchObject({ kind: "error", error: { code: "scope_denied", details: { ovis_code: "not_granted" } } });
   granted = [spec.id];
-  expect(await open({ permission_preset: "full-access" })).toMatchObject({ error: { code: "not_granted" } });
-  const made = await open({ task: "first", wait_s: 2 });
-  expect(JSON.parse(text(made, "result.final_message.text"))).toMatchObject({ preset: "read-only" });
-  await call("close", { session: text(made, "session.address") });
+  expect(await create({ permission_preset: "full-access" })).toMatchObject({ kind: "error", error: { code: "scope_denied", details: { ovis_code: "not_granted" } } });
+  const made = await create({ prompt: "first" });
+  const session = text(made, "thread.thread");
+  expect(JSON.parse(text(await result(session), "ovis.final_message.text"))).toMatchObject({ preset: "read-only" });
+  await call("thread_close", { thread: session });
 });
 it("runs an interpreter's script from the spec's folder, never code it would find from the caller's folder", () => {
   put("run.json", { ...spec, id: "by-run", command: ["bun", "run", "agent.ts"] });

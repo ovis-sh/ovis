@@ -16,6 +16,7 @@
 import { homedir } from "node:os";
 import type { PaneModelChoice, PaneModelState } from "../../../shared/pane-model.ts";
 import { coreConnection } from "../../herdr-core/runtime.ts";
+import { ovisCode } from "../fap-errors.ts";
 import { ModelChangeFailed, type ModelChange, type ModelControl, type Refusal } from "./driver.ts";
 
 /** One model of Claude's `initialize` answer, as much of it as is read here. */
@@ -155,7 +156,7 @@ export function claudeModelControl(sources: ClaudeModelSources): ModelControl {
       if (before === null) throw new ModelChangeFailed("Claude Code's conversation could not be read: pick again in a moment");
       if (says(before)) return;
       const refused = await sources.type("model" in change ? `/model ${change.model}` : `/effort ${change.effort}`);
-      if (refused) throw new ModelChangeFailed(NOT_TYPED[refused.error.code] ?? refused.error.message);
+      if (refused) throw new ModelChangeFailed(NOT_TYPED[ovisCode(refused) ?? refused.error.code] ?? refused.error.message);
       const deadline = Date.now() + (sources.confirmMs ?? CONFIRM_MS);
       // the confirmation dialog this pick saw first, and whether it is settled: answered, or gone unanswered (the
       // person answered it in the terminal: a dialog that shows after that is theirs, not this pick's)

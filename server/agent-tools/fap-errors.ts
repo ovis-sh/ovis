@@ -2,9 +2,13 @@ import { isRecord } from "../../shared/harness-tool.ts";
 
 type Json = Record<string, unknown>;
 /** The FAP spec's error envelope (docs/fap.md): one of its codes, what to do next, and Ovis's own code in `details`. */
-export interface Failure { readonly kind: "error"; readonly error: { code: string; message: string; next_action?: string; details?: Json } }
+export type Failure = { readonly kind: "error"; readonly error: { code: string; message: string; next_action?: string; details?: Json } };
+export const ok = (body: Json): Json => ({ kind: "ok", ...body });
 export const fail = (code: string, message: string, next_action?: string, details?: Json): Failure =>
   ({ kind: "error", error: { code, message, ...(next_action && { next_action }), ...(details && { details }) } });
+export const isFailure = (value: unknown): value is Failure => isRecord(value) && value.kind === "error" && isRecord(value.error);
+export const ovisCode = (value: unknown): string | undefined =>
+  isFailure(value) && isRecord(value.error.details) && typeof value.error.details.ovis_code === "string" ? value.error.details.ovis_code : undefined;
 
 /** Ovis's refusal codes as the spec's, each with what to do next; Ovis's own code stays in `details.ovis_code`. */
 const CODES: Readonly<Record<string, readonly [string, string?]>> = {
@@ -29,15 +33,16 @@ const CODES: Readonly<Record<string, readonly [string, string?]>> = {
   unavailable: ["device_unavailable", "Read the thread to confirm what happened before calling again."],
   unsupported: ["unsupported", "Open the agent's terminal in Ovis instead."],
 };
-/** A fap/1 refusal as the spec's error; `code` overrides the mapped one (a model the agent does not offer, say). */
-export function fromRefusal(reply: Json, code?: string, next_action?: string): Failure {
-  const error = isRecord(reply.error) ? reply.error : {};
-  if (isRecord(error.details) && error.details.reason === "content_unsupported")
-    return fail("unsupported", String(error.message), typeof error.next_action === "string" ? error.next_action : undefined, error.details);
-  const ovis = typeof error.code === "string" ? error.code : "unavailable";
-  const reason = typeof error.reason === "string" ? error.reason : ovis === "unavailable" ? "delivery_unknown" : undefined;
+
+/** Maps one of Ovis's internal refusal codes directly into the FAP spec's error envelope. */
+export function refuse(ovis: string, message: string, reason?: string): Failure {
+  const effectiveReason = reason ?? (ovis === "unavailable" ? "delivery_unknown" : undefined);
   // a pinned spec that changed is its own spec code; any other reason refines Ovis's mapped one
-  const [mapped, advice] = reason === "driver_changed" ? ["driver_changed", "Restore the spec file, or create a new thread."] : CODES[ovis] ?? ["unsupported"];
-  return fail(code ?? mapped, typeof error.message === "string" ? error.message : "Refused.", next_action ?? advice,
-    { ovis_code: ovis, ...(reason && { reason }) });
+  const [mapped, advice] = effectiveReason === "driver_changed" ? ["driver_changed", "Restore the spec file, or create a new thread."] : CODES[ovis] ?? ["unsupported"];
+  return fail(mapped, message, advice, { ovis_code: ovis, ...(effectiveReason && { reason: effectiveReason }) });
+}
+
+/** Overrides the spec code or next_action of an existing Failure (e.g. model_not_found, thinking_level_unsupported). */
+export function overrideFailure(failure: Failure, code?: string, next_action?: string): Failure {
+  return fail(code ?? failure.error.code, failure.error.message, next_action ?? failure.error.next_action, failure.error.details);
 }

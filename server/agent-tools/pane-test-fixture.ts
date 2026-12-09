@@ -6,7 +6,7 @@ import type { PaneTerminal } from "./pane-proof.ts";
 const CLI = join(import.meta.dir, "../../scripts/plugin-agent.ts");
 export const quote = (word: string): string => `'${word.replaceAll("'", "'\\''")}'`;
 export const callerArgv = (words: readonly string[]): string[] => [process.execPath, "-e", `const { runAgent } = await import(${JSON.stringify(CLI)}); process.exit(await runAgent(${JSON.stringify(words)}));`];
-export const code = (reply: Record<string, unknown>): unknown => isRecord(reply.error) ? reply.error.code : undefined;
+export const code = (reply: Record<string, unknown>): unknown => isRecord(reply.error) ? (isRecord(reply.error.details) && typeof reply.error.details.ovis_code === "string" ? reply.error.details.ovis_code : reply.error.code) : undefined;
 
 function parseReply(line: string): Record<string, unknown> {
   const reply: unknown = JSON.parse(line);

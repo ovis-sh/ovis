@@ -3,21 +3,21 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FAP_CONTRACT, FAP_FACE, type HarnessToolSetting } from "../../shared/harness-tool.ts";
+import { FAP_FACE, type HarnessToolSetting } from "../../shared/harness-tool.ts";
 import type { PaneInfo } from "../../shared/herdr-api.generated.ts";
 import type { PaneModelState } from "../../shared/pane-model.ts";
 import type { Terminal } from "../herdr-core/hc-api.generated.ts";
 import { AcpChildren } from "../acp/children.ts";
 import { AgentDetector } from "../agent-catalog-detect.ts";
 import { lineCall } from "../line-call.ts";
-import { LineStream } from "./connections.ts";
 import { handleSessionResumeRequest } from "../session-history-routes.ts";
 import { handleWorkspaceRequest } from "../workspace-routes.ts";
 import * as herdr from "../herdr/client.ts";
 import { useAgentToolHub } from "./launch.ts";
 import type { FapCore } from "./drivers/core.ts";
 import type { ModelControl } from "./drivers/driver.ts";
-import { callProblem, faceCall, faceEvents, type FacePort, watchCommand } from "./fap-face.ts";
+import { callProblem } from "./guards.ts";
+import { AgentToolHub, watchCommand } from "./hub.ts";
 
 it.skipIf(process.platform === "win32")("names a watch command that runs the ovis OVIS_CLI names where the shell's PATH has none", async () => {
   const folder = mkdtempSync(join(tmpdir(), "ovis watch "));
@@ -57,9 +57,8 @@ it("bounds decoded blocks, total content and the joined UTF-8 text independently
   expect(check([{ type: "text", text: "é".repeat(16_378) }, uri])).toBeNull();
   expect(check([{ type: "text", text: "é".repeat(16_379) }, uri])).toMatchObject({ error: { code: "message_too_large", details: { bytes: 32_769, limit: 32_768 } } });
 });
-import { AgentToolHub } from "./hub.ts";
 
-/** The FAP calls as the Sisyphus Labs spec names them, answered by Ovis's own (docs/fap.md). */
+/** Native FAP calls handled directly by AgentToolHub (docs/fap.md). */
 let dir: string, hub: AgentToolHub, token: string, runId: string, setting: HarnessToolSetting;
 let offered: PaneModelState;
 let now: number;
@@ -90,7 +89,7 @@ const control: ModelControl = {
   change: async change => { offered = { ...offered, current: { ...offered.current, ..."model" in change ? { model: change.model } : { effort: change.effort } } }; },
 };
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "fap-face-"));
+  dir = mkdtempSync(join(tmpdir(), "fap-native-"));
   now = Date.now();
   setting = { level: "start", depth: 1, harnesses: ["omo"] };
   offered = { via: "omo", models: [{ id: "anthropic/claude-haiku-4-5", label: "Haiku" }], efforts: [{ id: "low", label: "low" }, { id: "high", label: "high" }],
@@ -120,6 +119,24 @@ beforeEach(() => {
 });
 afterEach(() => { hub.close(); rmSync(dir, { recursive: true, force: true }); });
 const face = (verb: string, args: object = {}, caller = token) => lineCall(hub.address, { contract: FAP_FACE, id: 1, token: caller, verb, args }, 5000) as Promise<Record<string, any>>;
+const streamFrom = (address: string, caller: string, args: object, onOpen?: () => void) => new Promise<Record<string, any>[]>((done, failed) => {
+  const lines: Record<string, any>[] = [];
+  let buffer = "", fired = false;
+  const s = createConnection(address);
+  s.setEncoding("utf8");
+  s.on("connect", () => s.write(`${JSON.stringify({ contract: FAP_FACE, id: 1, token: caller, verb: "events", args })}\n`));
+  s.on("data", (chunk: string) => {
+    buffer += chunk;
+    const parts = buffer.split("\n");
+    buffer = parts.pop()!;
+    for (const part of parts) {
+      lines.push(JSON.parse(part));
+      if (!fired) { fired = true; onOpen?.(); }
+    }
+  });
+  s.on("close", () => done(lines));
+  s.on("error", failed);
+});
 
 describe("the calls", () => {
   it("lists content support, refuses unsupported blocks before launch or typing, and preserves joined text", async () => {
@@ -162,10 +179,11 @@ describe("the calls", () => {
     }
     expect(sent).toEqual([]);
   });
-  it("lists the spec's calls for what the run may do, and still answers fap/1 in its own envelope", async () => {
+  it("lists the spec's calls for what the run may do, and refuses fap/1", async () => {
     expect(await face("scope")).toEqual({ kind: "ok", calls: ["harnesses", "devices", "thread_list", "thread_read", "sessions", "thread_create", "thread_send", "thread_rename", "request_answer",
       "thread_interrupt", "thread_close", "models", "thread_set_model", "thread_set_reasoning"], stream: ["events"] });
-    expect(await lineCall(hub.address, { contract: FAP_CONTRACT, id: 1, token, verb: "scope", args: {} }, 5000)).toMatchObject({ contract: "fap/1", kind: "scope" });
+    expect(await lineCall(hub.address, { contract: "fap/1", id: 1, token, verb: "scope", args: {} }, 5000))
+      .toMatchObject({ kind: "error", error: { code: "invalid_arguments", details: { ovis_code: "unknown_contract" } } });
   });
   it("answers every refusal as the spec's error, with what to do next and Ovis's own code", async () => {
     expect(await face("thread_send", { thread: "t6", message: "x" })).toEqual({ kind: "error", error: { code: "scope_denied", message: "Not your child.",
@@ -238,8 +256,6 @@ describe("the calls", () => {
     expect(queued).toMatchObject({ kind: "ok", delivery: "follow_up", turn_id: "c5.q1" });
     expect(await face("thread_send", args)).toMatchObject({ kind: "ok", turn_id: "c5.q1", ovis: { duplicate: true } });
     expect(sent).toEqual([]);
-    // a caller of Ovis's earlier calls, which names no delivery, hears busy while a message waits
-    expect(await lineCall(hub.address, { contract: FAP_CONTRACT, id: 1, token, verb: "send", args: { session: "t5", task: "legacy" } }, 5000)).toMatchObject({ error: { code: "busy" } });
     const went = new Promise<void>(done => { onSend = done; });
     terminals.set("t5", { ...terminals.get("t5")!, status: { state: "idle" } });
     hub.events.emit({ session: "t5", type: "state", state: { state: "idle", turn: 0 } });
@@ -421,90 +437,109 @@ describe("the calls", () => {
     expect(await face("thread_close", { thread: "t5" })).toMatchObject({ kind: "ok" });
     expect(existsSync(join(dir, "fap", "t5"))).toBe(false);
   });
+  it("closes at once for a device, as a person does, and refuses a device's graceful close", async () => {
+    const snap = spyOn(herdr, "sessionSnapshot").mockResolvedValue({ protocol: 22, version: "fixture", agents: [], workspaces: [], tabs: [], layouts: [], panes: [] });
+    try {
+      const device = (verb: string, args: object) => hub.device({ contract: FAP_FACE, verb, args }, { id: "phone", role: "drive" }, new AbortController().signal);
+      expect(await device("thread_close", { thread: "t5", graceful: true })).toMatchObject({ kind: "error", error: { code: "unsupported" } });
+      expect(await device("thread_close", { thread: "t5" })).toMatchObject({ kind: "ok", thread: "t5", closed: true, reason: "closed" });
+    } finally { snap.mockRestore(); }
+  });
+  it("streams native FAP event lines to deviceEvents (WS fap-events)", async () => {
+    const lines: Record<string, unknown>[] = [];
+    const controller = new AbortController();
+    const running = hub.deviceEvents("phone", undefined, () => true, line => {
+      lines.push(line as Record<string, unknown>);
+      if ((line as Record<string, unknown>).kind === "turn_started") controller.abort();
+    }, controller.signal);
+    // wait for initial missed line, then emit a turn event
+    await new Promise<void>(resolve => {
+      const timer = setInterval(() => { if (lines.length > 0) { clearInterval(timer); resolve(); } }, 5);
+    });
+    hub.events.emit({ session: "t5", type: "turn_started", turn_id: "c5.1" });
+    await running;
+    expect(lines[0]).toMatchObject({ kind: "missed", ovis: { epoch: hub.events.epoch } });
+    expect(lines[0]).not.toHaveProperty("contract");
+    expect(lines[1]).toMatchObject({ kind: "turn_started", thread: "t5", turn_id: "c5.1" });
+    expect(lines[1]).not.toHaveProperty("contract");
+  });
 });
 
 describe("events until idle", () => {
-  /** a port whose stream writes `lines`, and whose result read says whether the turn already ended */
-  const port = (lines: object[], ended: boolean): FacePort => ({
-    exec: async () => ended ? { contract: "fap/1", kind: "result", turn_id: "c5.1", stop_reason: "end_turn", end_from: "hook", turn_end: "strong" } : { contract: "fap/1", kind: "state", state: { state: "working", turn: 1 } },
-    resolve: thread => thread, child: () => null, named: () => null, rename: () => null, files: () => null, epoch: () => "e1",
-    stream: () => new LineStream(async (write, signal) => {
-      for (const line of lines) write(line);
-      if (!signal.aborted) await new Promise<void>(done => signal.addEventListener("abort", () => done(), { once: true }));
-    }),
-  });
-  const collect = async (params: Record<string, unknown>, p: FacePort) => {
-    const stream = await faceEvents(params, p);
-    if (!(stream instanceof LineStream)) throw new Error(JSON.stringify(stream));
-    const out: Record<string, unknown>[] = [];
-    await stream.run(line => out.push(line as Record<string, unknown>), new AbortController().signal);
-    return out;
-  };
-  const missed = { contract: "fap/1", kind: "missed", epoch: "e1", seq: 3, sessions: [{ session: "t5", state: { state: "working", turn: 1 }, turn_id: "c5.1" }] };
   it("ends at the named turn's end, with its status", async () => {
-    const lines = await collect({ thread: "t5", until_idle: true, from_turn: "c5.1" }, port([missed,
-      { contract: "fap/1", kind: "event", type: "turn_ended", session: "t5", turn_id: "c5.0", seq: 4, epoch: "e1", at: "x", stop_reason: "end_turn" },
-      { contract: "fap/1", kind: "event", type: "turn_ended", session: "t5", turn_id: "c5.1", seq: 5, epoch: "e1", at: "x", stop_reason: "cancelled" }], false));
-    expect(lines.map(line => [line.kind, line.turn_id, line.status])).toEqual([["missed", undefined, undefined], ["turn_ended", "c5.0", "success"], ["turn_ended", "c5.1", "interrupted"], ["idle", undefined, undefined]]);
-  });
-  it("ends at once when armed after the turn ended", async () => {
-    const lines = await collect({ thread: "t5", until_idle: true, from_turn: "c5.1" }, port([missed], true));
-    expect(lines.map(line => line.kind)).toEqual(["missed", "turn_ended", "idle"]);
-    expect(lines[1]).toMatchObject({ thread: "t5", turn_id: "c5.1", status: "success" });
+    terminals.set("t5", { ...terminals.get("t5")!, status: { state: "working" } });
+    const lines = await streamFrom(hub.address, token, { thread: "t5", until_idle: true, from_turn: "c5.1" }, () => {
+      hub.events.emit({ session: "t5", type: "turn_ended", turn_id: "c5.0", stop_reason: "end_turn" });
+      hub.events.emit({ session: "t5", type: "turn_ended", turn_id: "c5.1", stop_reason: "cancelled" });
+    });
+    expect(lines.map(line => [line.kind, line.turn_id, line.status])).toEqual([
+      ["missed", undefined, undefined],
+      ["turn_ended", "c5.0", "success"],
+      ["turn_ended", "c5.1", "interrupted"],
+      ["idle", undefined, undefined],
+    ]);
   });
   it("wakes the caller when the child waits on a person", async () => {
-    const lines = await collect({ thread: "t5", until_idle: true, from_turn: "c5.1" }, port([missed,
-      { contract: "fap/1", kind: "event", type: "state", session: "t5", seq: 4, epoch: "e1", at: "x", state: { state: "waiting_human", on: "approval", turn: 1 } }], false));
+    terminals.set("t5", { ...terminals.get("t5")!, status: { state: "working" } });
+    const lines = await streamFrom(hub.address, token, { thread: "t5", until_idle: true, from_turn: "c5.1" }, () => {
+      hub.events.emit({ session: "t5", type: "state", state: { state: "waiting_human", on: "approval", turn: 1 } });
+    });
     expect(lines.at(-1)).toEqual({ kind: "idle", thread: "t5", ovis: { state: { state: "waiting_human", on: "approval", turn: 1 } } });
   });
   it("wakes the caller when the turn it watches already waits on a person as it subscribes", async () => {
-    const waiting = { ...missed, sessions: [{ session: "t5", state: { state: "waiting_human", on: "approval", turn: 1 }, turn_id: "c5.1" }] };
-    const lines = await collect({ thread: "t5", until_idle: true, from_turn: "c5.1" }, port([waiting], false));
+    terminals.set("t5", { ...terminals.get("t5")!, status: { state: "blocked", kind: "permission" } });
+    const lines = await streamFrom(hub.address, token, { thread: "t5", until_idle: true, from_turn: "c5.1" });
     expect(lines.at(-1)).toMatchObject({ kind: "idle", ovis: { state: { state: "waiting_human" } } });
   });
   it("ends a replay at the thread's rest now, never at an end in its history", async () => {
-    const history = { contract: "fap/1", kind: "event", type: "turn_ended", session: "t5", turn_id: "c5.0", seq: 2, epoch: "e1", at: "x", stop_reason: "end_turn" };
-    const resting = { ...port([history], false), seq: () => 5, exec: async () => ({ contract: "fap/1", kind: "state", state: { state: "idle", turn: 1 } }) };
-    const lines = await collect({ thread: "t5", until_idle: true, replay: true }, resting);
+    hub.events.emit({ session: "t5", type: "turn_ended", turn_id: "c5.0", stop_reason: "end_turn" });
+    terminals.set("t5", { ...terminals.get("t5")!, status: { state: "idle" } });
+    const lines = await streamFrom(hub.address, token, { thread: "t5", until_idle: true, replay: true });
     expect(lines.map(line => line.kind)).toEqual(["turn_ended", "idle"]);
     expect(lines.at(-1)).toMatchObject({ ovis: { state: { state: "idle" } } });
   });
-  it("needs a thread to end at its idle, and starts at from_seq itself, in the hub's epoch", async () => {
-    expect(await faceEvents({ until_idle: true }, port([], false))).toMatchObject({ kind: "error", error: { code: "invalid_arguments" } });
-    let asked: unknown;
-    const p = { ...port([], false), stream: (args: Record<string, unknown>) => { asked = args; return { contract: "fap/1", kind: "refusal", error: { code: "rate_limited", message: "Too many open event streams." } }; } };
-    expect(await faceEvents({ thread: "t5", from_seq: 7 }, p)).toMatchObject({ kind: "error", error: { code: "scope_denied", details: { ovis_code: "rate_limited" } } });
-    // the event numbered from_seq is told too (spec: Receipts and watching, the cursor): Ovis's after is the one before it
-    expect(asked).toEqual({ session: "t5", after: { epoch: "e1", seq: 6 } });
+  it("needs a thread to end at its idle, and replays starting at from_seq itself", async () => {
+    expect(await face("events", { until_idle: true })).toMatchObject({ kind: "error", error: { code: "invalid_arguments" } });
+    hub.events.emit({ session: "t5", type: "turn_started", turn_id: "c5.1" });
+    const seq = hub.events.seq;
+    hub.events.emit({ session: "t5", type: "turn_ended", turn_id: "c5.1", stop_reason: "end_turn" });
+    terminals.set("t5", { ...terminals.get("t5")!, status: { state: "idle" } });
+    const lines = await streamFrom(hub.address, token, { thread: "t5", until_idle: true, from_seq: seq });
+    expect(lines.map(line => [line.kind, line.seq])).toEqual([["turn_started", seq], ["turn_ended", seq + 1], ["idle", undefined]]);
   });
 });
 
 describe("an agent that speaks FAP itself", () => {
   let native: AgentToolHub, nativeToken: string, home: string, nativeLead: boolean;
   beforeEach(() => {
-    home = mkdtempSync(join(tmpdir(), "fap-face-native-"));
+    home = mkdtempSync(join(tmpdir(), "fap-native-driver-"));
     const folder = join(home, "drivers"); mkdirSync(folder);
     writeFileSync(join(folder, "wire-test.json"), JSON.stringify({ fap: 1, id: "wire-test", label: "Wire fixture", wire: "fap", steer: true, resume: true,
       command: [process.execPath, join(import.meta.dir, "fap-agent.fake.ts")] }));
+    writeFileSync(join(folder, "bad.json"), JSON.stringify({ fap: 2, id: "bad-spec", label: "Bad", wire: "fap", command: ["echo"] }));
     nativeLead = true;
-    native = new AgentToolHub({ dir: home, specsDir: folder, acp: new AcpChildren(join(home, "acp")), setting: () => ({ level: "start", depth: 1, harnesses: [], lead: nativeLead }) });
+    const which = (binary: string) => ["claude", "codex"].includes(binary) ? `/bin/${binary}` : null;
+    const detector = new AgentDetector({ locate: async binary => which(binary), home,
+      run: async () => ({ stdout: "2.1.330", stderr: "", exitCode: 0, timedOut: false }) });
+    native = new AgentToolHub({ dir: home, specsDir: folder, acp: new AcpChildren(join(home, "acp")), detector, which, resolve: () => null,
+      servers: { codex: { launch: () => null, rebind: () => {}, forget: () => {}, serving: () => false, lastEnd: () => null, startTurn: async () => "unsent" } },
+      setting: () => ({ level: "start", depth: 1, harnesses: [], lead: nativeLead }) });
     const key = native.runs.reserve();
     key.bind({ self: "parent1", harness: "fixture", started_by: null, depth: 0, root: key.id });
     nativeToken = readFileSync(key.tokenFile, "utf8");
     native.listen();
   });
   afterEach(() => { native.close(); rmSync(home, { recursive: true, force: true }); });
-  const call = (verb: string, args: object) => lineCall(native.address, { contract: FAP_FACE, id: 1, token: nativeToken, verb, args }, 5000) as Promise<Record<string, any>>;
-  /** every line of one events stream, until the hub ends it */
-  const stream = (args: object) => new Promise<Record<string, any>[]>((done, failed) => {
-    const lines: Record<string, any>[] = [];
-    let buffer = "";
-    const s = createConnection(native.address);
-    s.setEncoding("utf8");
-    s.on("connect", () => s.write(`${JSON.stringify({ contract: FAP_FACE, id: 1, token: nativeToken, verb: "events", args })}\n`));
-    s.on("data", (chunk: string) => { buffer += chunk; const parts = buffer.split("\n"); buffer = parts.pop()!; lines.push(...parts.map(line => JSON.parse(line))); });
-    s.on("close", () => done(lines));
-    s.on("error", failed);
+  const call = (verb: string, args: object = {}) => lineCall(native.address, { contract: FAP_FACE, id: 1, token: nativeToken, verb, args }, 5000) as Promise<Record<string, any>>;
+  const stream = (args: object) => streamFrom(native.address, nativeToken, args);
+
+  it("lists an attached agent with what its spec says, and the spec files that failed to load", async () => {
+    const listed = await call("harnesses");
+    expect(listed).toMatchObject({ kind: "ok", device: "local", rejected: [expect.objectContaining({ path: join(home, "drivers", "bad.json"), file: join(home, "drivers", "bad.json") })] });
+    expect(listed.harnesses).toContainEqual(expect.objectContaining({ id: "claude", origin: "builtin", capabilities: expect.objectContaining({ steer: false, structured_output: "prompted" }) }));
+    expect(listed.harnesses).toContainEqual(expect.objectContaining({ id: "wire-test", label: "Wire fixture", origin: "external", available: true,
+      capabilities: expect.objectContaining({ steer: true, resume: true, presets: ["full-access", "auto", "accept-edits", "read-only"] }) }));
+    expect(listed.harnesses).toContainEqual(expect.objectContaining({ id: "codex", capabilities: expect.objectContaining({ structured_output: "native", strict_schema: true }) }));
   });
   it("hands model, reasoning and preset over at launch, wakes the caller at the turn's end, and keeps its result", async () => {
     const made = await call("thread_create", { harness: "wire-test", cwd: home, prompt: "first", permission_preset: "auto", model: "model-x", reasoning: "low" });
@@ -517,6 +552,10 @@ describe("an agent that speaks FAP itself", () => {
     expect(read).toMatchObject({ kind: "ok", turn: { turn_id: turn, status: "success", cost_usd: 0.004, ovis: { end_from: "fap", turn_end: "strong", fidelity: "exact" } } });
     expect(JSON.parse(read.turn.response)).toMatchObject({ task: "first", model: "model-x", preset: "auto", reasoning: "low" });
     expect(JSON.parse(readFileSync(made.prompt.result_path, "utf8"))).toMatchObject({ turn_id: turn, status: "success" });
+    // arming after the turn already ended ends immediately with turn_ended + idle
+    const after = await stream({ thread, until_idle: true, from_turn: turn });
+    expect(after.map(l => l.kind)).toEqual(["missed", "turn_ended", "idle"]);
+    expect(after[1]).toMatchObject({ thread, turn_id: turn, status: "success" });
     expect(await call("thread_close", { thread })).toMatchObject({ kind: "ok", closed: true });
   });
   it("refuses as the spec names it: a long prompt, an unknown turn, a changed spec file, a turn-scoped level", async () => {
@@ -615,36 +654,4 @@ describe("an agent that speaks FAP itself", () => {
     expect((await watched).at(-1)).toEqual({ kind: "idle", thread });
     expect(await call("thread_send", { thread, message: "after close" })).toMatchObject({ kind: "error", error: { code: "not_found" } });
   });
-});
-
-it("lists an attached agent with what its spec says, and the spec files that failed to load", async () => {
-  const port: FacePort = {
-    exec: async () => ({ contract: "fap/1", kind: "harnesses", rejected: [{ file: "/d/bad.json", reason: "fap: Ovis speaks version 1" }], harnesses: [
-      { kind: "claude", installed: true, version: "2.1.330", signed_in: null, tier: "B", capabilities: { resume: false, model_switch: "none" } },
-      { kind: "wire-test", installed: true, version: null, signed_in: null, tier: "A", capabilities: { resume: true, model_switch: "launch" }, fap: { label: "Wire fixture", steer: true, usage: "tokens" } },
-      { kind: "codex", installed: true, version: "0.171.0", signed_in: null, tier: "A", capabilities: { resume: true, model_switch: "session" } },
-    ] }),
-    resolve: thread => thread, child: () => null, named: () => null, rename: () => null, files: () => null, epoch: () => "e1",
-    // the hub's word (structuredOn): Codex on its own server holds the schema itself
-    structured: harness => harness === "codex" ? { mode: "native", strict: true } : { mode: "prompted", strict: false },
-  };
-  const listed = await faceCall("harnesses", {}, port);
-  expect(listed).toMatchObject({ kind: "ok", device: "local", rejected: [{ path: "/d/bad.json", file: "/d/bad.json" }], harnesses: [
-    { id: "claude", origin: "builtin", available: true, capabilities: { steer: false, presets: ["read-only"] } },
-    { id: "wire-test", label: "Wire fixture", origin: "external", available: true, capabilities: { steer: true, resume: true, usage: "tokens", presets: ["full-access", "auto", "accept-edits", "read-only"] } },
-    { id: "codex", capabilities: { structured_output: "native", strict_schema: true } },
-  ] });
-  // strict_schema is said only where it is enforced
-  expect((listed as Record<string, any>).harnesses.map((h: Record<string, any>) => [h.capabilities.structured_output, h.capabilities.strict_schema])).toEqual([["prompted", undefined], ["prompted", undefined], ["native", true]]);
-});
-
-it("closes at once for a device, as a person does, and refuses a device's graceful close as before", async () => {
-  const calls: unknown[] = [];
-  const port: FacePort = {
-    exec: async (verb, args) => { calls.push([verb, args]); return { contract: "fap/1", kind: "closed", session: "t7", closed: true }; },
-    resolve: thread => thread, child: () => null, named: () => null, rename: () => null, files: () => null, epoch: () => "e1",
-  };
-  expect(await faceCall("thread_close", { thread: "t7", graceful: true }, port)).toMatchObject({ kind: "error", error: { code: "unsupported" } });
-  expect(await faceCall("thread_close", { thread: "t7" }, port)).toMatchObject({ kind: "ok", thread: "t7", closed: true, reason: "closed" });
-  expect(calls).toEqual([["close", { session: "t7" }]]);
 });

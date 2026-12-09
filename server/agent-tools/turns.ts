@@ -4,9 +4,10 @@ import { KeeperRequestError, type KeeperClient } from "../acp/client.ts";
 import { NO_MODES, allowsDelegatedMode, childTier } from "./harnesses.ts";
 import { receiptOf, type Ledger, type ToolChild } from "./ledger.ts";
 import type { FapEvents } from "./events.ts";
-import { HARNESS_LIMITS, UNASKED_HARNESSES, answer, harnessStopReason, refuse } from "../../shared/harness-tool.ts";
+import { HARNESS_LIMITS, UNASKED_HARNESSES, harnessStopReason } from "../../shared/harness-tool.ts";
 import type { SessionRef, SessionState, Untrusted } from "../../shared/harness-contract.generated.ts";
-import { contentOf, contentRefusal } from "./fap-content.ts";
+import { contentOf } from "./fap-content.ts";
+import { refuse } from "./fap-errors.ts";
 import { schemaPrompt } from "./json-schema.ts";
 import { requestAnswer } from "./fap-requests.ts";
 
@@ -89,7 +90,7 @@ export class ChildTurns {
     const expectedMode = delegatedMode(row.harness, child.client, row.acpMode);
     if (expectedMode === null) return refuse("not_granted", "Child permission mode is not allowed.");
     const key = typeof args.key === "string" ? args.key : null;
-    const accepted = (n: number, duplicate: boolean, receipt?: object) => answer("accepted", { session: row.terminal, accepted: true, turn_id: `${row.id}.${n}`, key, duplicate, ...(receipt && { receipt }) });
+    const accepted = (n: number, duplicate: boolean, receipt?: object) => ({ kind: "accepted", session: row.terminal, accepted: true, turn_id: `${row.id}.${n}`, key, duplicate, ...(receipt && { receipt }) });
     if (row.held || child.client.terminalReady) return refuse("taken_over", "A person holds this child.");
     if (child.client.pending().length) return refuse("waiting_human", "A person must answer the child's card.");
     const content = contentOf(args);
@@ -102,7 +103,7 @@ export class ChildTurns {
       return duplicate.seq === null ? refuse("unavailable", "Delivery of the original prompt is unconfirmed.") : accepted(duplicate.n, true);
     }
     const unsupported = content?.unsupported(row.harness, child.client.promptContent);
-    if (unsupported) return contentRefusal(unsupported);
+    if (unsupported) return unsupported;
     if (this.now() - row.created >= HARNESS_LIMITS.child_minutes * 60_000) {
       await this.acp.markTimeLimit(child.id);
       return refuse("time_limit", "This child no longer takes new work.");
@@ -140,7 +141,7 @@ export class ChildTurns {
     end.addEventListener("abort", close, { once: true });
     try { if (end.aborted) close(); else check(); await promise; }
     finally { off(); clearTimeout(timer); end.removeEventListener("abort", close); }
-    return row.held || child.client.terminalReady ? refuse("taken_over", "A person holds this child.") : answer("state", { session: row.terminal, state: childState(child, row, true) });
+    return row.held || child.client.terminalReady ? refuse("taken_over", "A person holds this child.") : { kind: "state", session: row.terminal, state: childState(child, row, true) };
   }
   async answerQuestion(child: AcpChild, row: ToolChild, args: Record<string, unknown>, request?: Record<string, unknown>) {
     const client = child.client, session = row.terminal, id = String(args.question_id);
@@ -167,24 +168,24 @@ export class ChildTurns {
     }
     if (args.choice === undefined && args.choices === undefined && args.text === undefined) {
       const record = client.questions.handoff(q.id) ? this.ledger.audit(row, "answer", row.turns.at(-1)?.n ?? null) : null;
-      return answer("state", { session, state: childState(child, row), ...(record && { receipt: receiptOf(record, "answer", null, false, "confirmed") }) });
+      return { kind: "state", session, state: childState(child, row), ...(record && { receipt: receiptOf(record, "answer", null, false, "confirmed") }) };
     }
     if (args.choices !== undefined && args.choice !== undefined) return refuse("bad_request", "Supply choice or choices, not both.");
     const indices = Array.isArray(args.choices) ? args.choices : typeof args.choice === "number" ? [args.choice] : [];
     const result = await client.questions.respond(q.id, expectedMode, { indices, ...(typeof args.text === "string" ? { text: args.text } : {}) });
     if (result !== "answered") return (request && answered()) || refuse(result === "invalid" ? "bad_request" : "unavailable", "The answer was not accepted.");
     const record = this.ledger.audit(row, "answer", row.turns.at(-1)?.n ?? null);
-    return answer("answered", { session, question_id: q.id, receipt: receiptOf(record, "answer", null, false, "confirmed") });
+    return { kind: "answered", session, question_id: q.id, receipt: receiptOf(record, "answer", null, false, "confirmed") };
   }
   result(child: AcpChild, row: ToolChild, id: unknown, parent = true) {
     if (child.client.status === "unknown") return refuse("taken_over", "ACP does not own this conversation.");
     const state = childState(child, row, parent);
     const turn = id === undefined ? row.turns.at(-1) : row.turns.find(t => `${row.id}.${t.n}` === id);
     if (id !== undefined && !turn) return refuse("unknown_session", "Unknown turn.");
-    if (!turn || state.on || turn.end === null || !child.client.connected) return answer("state", { session: row.terminal, state });
+    if (!turn || state.on || turn.end === null || !child.client.connected) return { kind: "state", session: row.terminal, state };
     const latest = turn.seq === child.client.turnSequence ? child.client.turn : null;
-    return answer("result", { session: row.terminal, turn_id: `${row.id}.${turn.n}`, stop_reason: harnessStopReason(turn.end), end_from: "acp", answer_from: latest ? "acp" : null, turn_end: "strong", fidelity: "exact",
+    return { kind: "result", session: row.terminal, turn_id: `${row.id}.${turn.n}`, stop_reason: harnessStopReason(turn.end), end_from: "acp", answer_from: latest ? "acp" : null, turn_end: "strong", fidelity: "exact",
       final_message: latest?.text ? untrusted(row.terminal, latest.text) : null, error: latest?.error ? untrusted(row.terminal, latest.error) : null, usage: latest ? child.client.usage : null,
-      model: latest && child.client.model && /^[\w.:-]+(?:\/[\w.:-]+)*$/.test(child.client.model) ? child.client.model : null });
+      model: latest && child.client.model && /^[\w.:-]+(?:\/[\w.:-]+)*$/.test(child.client.model) ? child.client.model : null };
   }
 }

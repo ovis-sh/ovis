@@ -1,7 +1,7 @@
 import type { ChildQuestion, FapRequest, Untrusted } from "../../shared/harness-contract.generated.ts";
 import { isRecord } from "../../shared/harness-tool.ts";
 import type { InteractivePrompt } from "../../shared/protocol.ts";
-import { fail, fromRefusal } from "./fap-errors.ts";
+import { fail, type Failure } from "./fap-errors.ts";
 
 type Json = Record<string, unknown>;
 const optionId = (index: number) => String(index);
@@ -60,20 +60,19 @@ export function requestAnswer(params: Json) {
   return { question_id, ...(choices.length && { choices }), ...(typeof text === "string" && { text }) };
 }
 
-export function requestRefusal(reply: Json, request_id: string) {
-  const refusal = fromRefusal(reply);
-  const details: Json = { ...refusal.error.details, request_id };
+export function requestRefusal(failure: Failure, request_id: string): Failure {
+  const details: Json = { ...failure.error.details, request_id };
   switch (details.ovis_code) {
     case "request_answered": {
       const { reason: outcome, ...known } = details;
-      return fail("already_answered", refusal.error.message, undefined, { ...known, outcome });
+      return fail("already_answered", failure.error.message, undefined, { ...known, outcome });
     }
     case "request_not_found":
-    case "unknown_session": return fail("not_found", refusal.error.message, undefined, details);
+    case "unknown_session": return fail("not_found", failure.error.message, undefined, details);
     case "unavailable":
     case "request_unavailable":
-    case "unsupported": return fail("approval_unavailable", refusal.error.message, "Read the thread or open its card in Ovis.", details);
-    case "waiting_human": return fail("scope_denied", refusal.error.message, refusal.error.next_action, details);
-    default: return refusal;
+    case "unsupported": return fail("approval_unavailable", failure.error.message, "Read the thread or open its card in Ovis.", details);
+    case "waiting_human": return fail("scope_denied", failure.error.message, failure.error.next_action, details);
+    default: return failure;
   }
 }

@@ -148,7 +148,7 @@ export function harnessPresets(kind: string): string[] {
 }
 
 /**
- * What `agent_harnesses` announces for one harness on this PC, built in this one place: its description file (what
+ * What `harnesses` announces for one harness on this PC, built in this one place: its description file (what
  * could work) intersected with what Ovis can prove here (an ACP launch it resolves, a TUI it can open with its mode
  * held, an approval hook the hub handles, the agent's version inside a measured window, the browser tool). A flag that
  * is not proven reports its safe value, which this function sets; `turn_end` is the best end a

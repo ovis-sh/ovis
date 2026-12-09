@@ -1,10 +1,10 @@
 import type { InterruptOutcome, SessionRef, SessionState, Wire } from "../../../shared/harness-contract.generated.ts";
-import type { refuse } from "../../../shared/harness-tool.ts";
+import type { Failure } from "../fap-errors.ts";
 import type { PaneModelState } from "../../../shared/pane-model.ts";
 import type { ToolChild } from "../ledger.ts";
 import type { Run, RunStore } from "../runs.ts";
 
-export type Refusal = ReturnType<typeof refuse>;
+export type Refusal = Failure;
 export interface Interrupted { readonly outcome: InterruptOutcome; readonly turn_id: string | null }
 /** One open asked of a driver, after the hub checked every rule that does not depend on the wire. */
 export interface Launch {

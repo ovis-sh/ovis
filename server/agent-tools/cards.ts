@@ -16,6 +16,7 @@ import type { CardText, InteractivePrompt, PromptAnswer } from "../../shared/pro
 import { isRecord } from "../../shared/harness-tool.ts";
 import { englishOf, own } from "../dialogs/shared.ts";
 import { showable } from "../approvals/hub.ts";
+import { refuse } from "./fap-errors.ts";
 import { writePrivate } from "./runs.ts";
 
 /** how long a card waits for a person before it lapses */
@@ -104,7 +105,7 @@ export class CrossPcCards {
       const state = row.state.state === "pending" ? { state: "withdrawn" as const, why: "Ovis restarted before a person answered." } : row.state as CardState;
       // a start that was under way when Ovis stopped is never made again: it may have gone through there
       const outcome = isRecord(row.outcome) ? row.outcome : state.state === "approved"
-        ? { contract: "fap/1", kind: "refusal", error: { code: "unavailable", message: "Ovis restarted while starting on that PC: it may or may not have started there. Look at that PC." } } : null;
+        ? refuse("unavailable", "Ovis restarted while starting on that PC: it may or may not have started there. Look at that PC.") : null;
       this.cards.set(row.id, { id: row.id, ask: row.ask as unknown as CardAsk, created: row.created, state, ...(typeof row.grant === "string" && { grant: row.grant }), settledAt: typeof row.settledAt === "number" ? row.settledAt : row.created, outcome, decided: Promise.resolve() });
     }
   }

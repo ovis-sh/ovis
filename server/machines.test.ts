@@ -155,13 +155,13 @@ describe("machine boundaries", () => {
     const dir = mkdtempSync(join(tmpdir(), "herdr-fap-proxy-"));
     const manager = new MachineManager(dir, {} as PushService, new CompletionTracker(null), async () => { throw new Error("fixture offline"); });
     const received: unknown[] = [];
-    const bridge = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: async request => { received.push(await request.json()); return Response.json({ contract: "fap/1", kind: "interrupted" }); } });
+    const bridge = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: async request => { received.push(await request.json()); return Response.json({ kind: "ok", thread: "t1", interrupted: true }); } });
     const endpoint = spyOn(manager, "endpoint").mockReturnValue({ url: `http://127.0.0.1:${bridge.port}`, token: "fixture" });
     const call = (body: object) => handleMachineRequest(new Request("http://localhost/api/machines/fixture/fap", { method: "POST", headers: { "x-herdr-machine": "1", "content-type": "application/json" }, body: JSON.stringify(body) }), manager);
     try {
-      const own = { contract: "fap/1", verb: "interrupt", args: { session: "t1" } };
+      const own = { contract: "fap", verb: "thread_interrupt", args: { thread: "t1" } };
       expect((await call(own)).status).toBe(200);
-      const asAgent = await call({ contract: "fap/1", verb: "open", args: { harness: "claude" }, caller: { run: "x" } });
+      const asAgent = await call({ contract: "fap", verb: "thread_create", args: { harness: "claude" }, caller: { run: "x" } });
       expect(asAgent.status).toBe(400);
       expect(received).toEqual([own]);
     } finally { endpoint.mockRestore(); bridge.stop(true); manager.stop(); rmSync(dir, { recursive: true, force: true }); }

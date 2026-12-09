@@ -1,13 +1,6 @@
 import type { Socket } from "node:net";
-import { FAP_FACE, HARNESS_LIMITS, LEGACY_CONTRACT, isRecord, refuse } from "../../shared/harness-tool.ts";
-import { fromRefusal } from "./fap-errors.ts";
-
-/** A refusal in the envelope of the request it answers: an ovis-harness/0 caller drops any other as unanswered. */
-const refuseIn = (request: unknown, code: string, message: string) => {
-  const reply = refuse(code, message);
-  if (!isRecord(request)) return reply;
-  return request.contract === LEGACY_CONTRACT ? { ...reply, contract: LEGACY_CONTRACT } : request.contract === FAP_FACE ? fromRefusal(reply) : reply;
-};
+import { FAP_FACE, HARNESS_LIMITS, isRecord } from "../../shared/harness-tool.ts";
+import { refuse } from "./fap-errors.ts";
 
 /**
  * An answer that is a stream of lines (`events`): its connection stays open past a call's deadline, and no longer holds
@@ -57,11 +50,11 @@ export class HubConnections {
       chunks.length = 0;
       if (bytes > 65536 && !(isRecord(request) && request.contract === FAP_FACE
         && (request.verb === "thread_create" || request.verb === "thread_send") && isRecord(request.args) && Array.isArray(request.args.content))) { end(); return; }
-      if (this.active >= 32) { s.end(`${JSON.stringify(refuseIn(request, "rate_limited", "Too many active calls."))}\n`); return; }
+      if (this.active >= 32) { s.end(`${JSON.stringify(refuse("rate_limited", "Too many active calls."))}\n`); return; }
       running = true; this.active++;
       let counted = true;
       const release = () => { if (counted) { counted = false; this.active--; running = false; releaseBytes(); } };
-      void call(request, controller.signal, s).catch(() => refuseIn(request, "unavailable", "The requested session is unavailable.")).then(async reply => {
+      void call(request, controller.signal, s).catch(() => refuse("unavailable", "The requested session is unavailable.")).then(async reply => {
         if (controller.signal.aborted) return;
         if (reply instanceof LineStream) {
           clearTimeout(deadline); release();
@@ -71,7 +64,7 @@ export class HubConnections {
           return;
         }
         const text = JSON.stringify(reply);
-        s.end(`${Buffer.byteLength(text) <= 262144 ? text : JSON.stringify(refuseIn(request, "unavailable", "This response is too large."))}\n`);
+        s.end(`${Buffer.byteLength(text) <= 262144 ? text : JSON.stringify(refuse("unavailable", "This response is too large."))}\n`);
       }).finally(release);
     };
     s.on("data", data);

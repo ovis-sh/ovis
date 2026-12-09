@@ -41,7 +41,7 @@ it("a verified agent run token is not an HTTP credential", async () => {
     finally { local.mockRestore(); }
     if (!key) throw new Error("The app did not issue an agent credential.");
     const token = readFileSync(key.tokenFile, "utf8");
-    expect(await lineCall(key.socket, { contract: "ovis-harness/0", id: 1, token, verb: "scope", args: {} }, 2000)).toMatchObject({ kind: "scope" });
+    expect(await lineCall(key.socket, { contract: "fap", id: 1, token, verb: "scope", args: {} }, 2000)).toMatchObject({ kind: "ok", calls: expect.any(Array) });
     const reply = await fetch(`http://127.0.0.1:${app.port}/api/session`, { headers: { authorization: `Bearer ${token}` } });
     expect(reply.status).toBe(401);
   } finally { app.stop(); registry.mockRestore(); hc.close(); rmSync(stateDir, { recursive: true, force: true }); }

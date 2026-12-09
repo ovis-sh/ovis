@@ -19,21 +19,8 @@ calls and answers are in `shared/harness-contract.schema.json`.
 | A program on the hub's socket | one line `{"contract": "fap", "token" or "principal": "pane", "verb": "<call>", "args": {...}}` |
 | A person's device | `POST /api/fap` with `{"contract": "fap", "verb", "args"}` |
 
-Each call rides on Ovis's own calls (`server/agent-tools/fap-face.ts`), so the same checks hold
-whichever name is used:
-
-| Spec call | Ovis's own call |
-| --- | --- |
-| `harnesses`, `devices` | `harnesses`, `machines` |
-| `thread_create` | `open`, then `model` for `model` and `reasoning` |
-| `thread_send` | `send` |
-| `request_answer` | `send` with a question `answer`, under the same checks |
-| `thread_read` | `read` of the state (with the wait), the result and the transcript |
-| `thread_interrupt`, `thread_close` | `interrupt`, `close` |
-| `thread_rename` | the name kept with the child in Ovis's ledger |
-| `thread_set_model`, `thread_set_reasoning` | `model` |
-| `thread_list` | `ls` |
-| `events` | the events stream |
+`AgentToolHub` (`server/agent-tools/hub.ts`) speaks official FAP (`"fap"`) natively and enforces
+the same safety checks directly on each call.
 
 ## Ovis's extensions
 
@@ -171,7 +158,7 @@ preset when a lead asks for one.
   only while the run that sent it still owns the child and may still send to it; one that can no longer
   go (the person took the child over, the grant or the run ended, Ovis stopped while sending it) ends
   as an `error` turn, readable under its queued id, and is never sent twice. A call from another PC's
-  run is never queued here: it answers `busy`, as Ovis's earlier calls without `delivery` do. `auto`
+  run is never queued here: it answers `busy`. `auto`
   to an attached FAP agent whose spec says `steer: true` steers the running turn instead (an unkeyed
   send, under the same checks as any send; one the agent declines is queued). `delivery: steer` works only on
   an agent that speaks FAP itself and said `steer: true`, and only while a turn runs;
@@ -281,12 +268,6 @@ preset when a lead asks for one.
   The events file stops growing at 1 MiB; the stream still tells every event. A watch wakes the caller
   once the turn's result file is written. A device gets its events on its WebSocket (`fap-events`), not from
   `events`.
-
-## Earlier names
-
-Ovis's earlier calls answer as before for one release: `fap/1` (`open`, `send`, `read`, `interrupt`,
-`close`, `model`, `report`, `claim`, the `agent_*` MCP tools and `ovis agent <verb>`) and
-`ovis-harness/0` (`start`, `wait`, `result`, `ask`, `answer`, `stop`).
 
 [schema]: https://github.com/sisyphuslabs/fap/blob/main/docs/protocol/schema.mdx
 [content]: https://github.com/sisyphuslabs/fap/blob/main/docs/protocol/content.mdx

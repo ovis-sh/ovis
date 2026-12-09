@@ -1,4 +1,4 @@
-import { refuse } from "../../shared/harness-tool.ts";
+import { refuse, type Failure } from "./fap-errors.ts";
 import { dirname, join } from "node:path";
 import { BROWSER_TOOL_SERVER, BUILT_IN_BROWSER_TOOL, browserToolChoices, browserToolCommand, isBrowserToolAgent, mcpLaunchArgs, mcpLaunchConfig, takesMcpArgs, withBrowserToolArgs, type BuiltInBrowserLaunch } from "../../shared/browser-tools.ts";
 import { coreConnection, hcMachine, terminalPath } from "../herdr-core/runtime.ts";
@@ -15,7 +15,7 @@ import type { PaneInfo } from "../../shared/herdr-api.generated.ts";
  * that run only (as the approval hooks do, server/approvals/extension.ts): it registers the relay as an MCP server of
  * the session (`pi.registerMcpServer`; measured on OmO 5.1.81 / senpi 2026.11.19-5 and pi 1.6.0). Nothing the user
  * set is edited. An agent without the call loads the extension and gets no tool; the shell's `ovis agent` still has
- * the run's token. The tools are few, so they are declared to the model (`direct`), and `agent_read` with `wait_s` holds a call up
+ * the run's token. The tools are few, so they are declared to the model (`direct`), and `thread_read` with `wait_ms` holds a call up
  * to 95 s (server/agent-tools/mcp.ts), longer than either agent's default request timeout; each names it its own way
  * and senpi refuses a field it does not know.
  */
@@ -91,7 +91,7 @@ export function personHeldReceipt(pane: string, who: string): object | null {
   catch (error) { console.warn(`Agent tools: the Stop could not be recorded (${error instanceof Error ? error.message : String(error)}).`); return null; }
 }
 /** Types a line of the agent's own into a terminal pane (AgentToolHub.typeCommand); null where agent tools are not running, so nothing can type it safely. */
-export function typeAgentCommand(pane: string, harness: string, text: string, runs: () => Promise<boolean>): Promise<ReturnType<typeof refuse> | null> | null {
+export function typeAgentCommand(pane: string, harness: string, text: string, runs: () => Promise<boolean>): Promise<Failure | null> | null {
   return hub?.typeCommand(pane, harness, text, runs) ?? null;
 }
 /** A person typed into `pane` through Ovis: a FAP terminal child there becomes theirs, since a person wins over the parent. Returns what hands it back when nothing they sent reached it. */

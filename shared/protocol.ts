@@ -1706,7 +1706,7 @@ export type ServerMessage =
   /** the prompt on a watched pane's screen (`prompt-watch`) opened, closed or became another one: read GET /api/pane/prompt
    * again. The first comes with the watch's first read. `signature` is opaque, the same for the same prompt text */
   | { type: "prompt-changed"; pane_id: string; signature: string }
-  /** one line of the FAP events stream (`missed`, `event`, `heartbeat`, or a refusal), as its fap/1 envelope */
+  /** one line of the FAP events stream (event type, `missed`, `heartbeat`, or an `error`), in native FAP format */
   | { type: "fap"; line: Record<string, unknown> }
   /** a pane's process exited (pushed even when nobody is attached to it) */
   | { type: "pane-exited"; pane_id: string }

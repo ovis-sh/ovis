@@ -1,4 +1,5 @@
-import { answer, isRecord, refuse } from "../../shared/harness-tool.ts";
+import { isRecord } from "../../shared/harness-tool.ts";
+import { refuse } from "./fap-errors.ts";
 import type { ToolChild } from "./ledger.ts";
 
 /**
@@ -35,7 +36,7 @@ export const sentAs = (row: ToolChild, turn: string): string | null => queuedEnt
 export const queuedAs = (row: ToolChild, turn: string): string | null => row.queue?.find(entry => entry.started === turn)?.id ?? null;
 
 const accepted = (row: ToolChild, entry: QueuedSend, duplicate: boolean) =>
-  answer("accepted", { session: row.terminal, accepted: true, turn_id: entry.id, key: entry.key, duplicate, delivery: "follow_up", receipt: null });
+  ({ kind: "accepted", session: row.terminal, accepted: true, turn_id: entry.id, key: entry.key, duplicate, delivery: "follow_up", receipt: null });
 
 /** Whether a key already named one of the child's sent turns: its retry goes to the driver, which answers the first. */
 export const keySent = (row: ToolChild, key: string | null): boolean => key !== null && row.turns.some(turn => turn.key === key);

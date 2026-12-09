@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { HARNESS_LIMITS, answer, isRecord, refuse } from "../../../shared/harness-tool.ts";
+import { HARNESS_LIMITS, isRecord } from "../../../shared/harness-tool.ts";
 import { meetsMinVersion, parseVersion } from "../../../shared/agent-catalog.ts";
 import { MAX_FIRST_MESSAGE_CHARS, hasNoControlCharacters } from "../../../shared/launch-rules.ts";
 import type { SessionRef, SessionState, TerminalWire } from "../../../shared/harness-contract.generated.ts";
@@ -22,7 +22,8 @@ import type { FapCore } from "./core.ts";
 import type { FapEvents } from "../events.ts";
 import type { Interrupted, Launch, Refusal, SessionDriver } from "./driver.ts";
 import { schemaPrompt, strictProblem } from "../json-schema.ts";
-import { contentOf, contentRefusal, MAX_CONTENT_BLOCK_BYTES } from "../fap-content.ts";
+import { contentOf, MAX_CONTENT_BLOCK_BYTES } from "../fap-content.ts";
+import { refuse } from "../fap-errors.ts";
 import { imageMention } from "../../../shared/attachments.ts";
 import { PasteImageError, pastedImage, pastedImagePath, storePastedImage } from "../../paste.ts";
 import { SESSION_ID } from "../../session-resume.ts";
@@ -580,7 +581,7 @@ export class TerminalDriver implements SessionDriver {
     // a line break is one LF where several lines may go; a CRLF is the same break, a lone CR is still refused
     const content = contentOf(args);
     const unsupported = content?.unsupported(row.harness, this.content(row.harness));
-    if (unsupported) return contentRefusal(unsupported);
+    if (unsupported) return unsupported;
     const given = multiline ? String(args.task).replaceAll("\r\n", "\n") : String(args.task), key = typeof args.key === "string" ? args.key : null;
     if (content && !multiline && /[\r\n]/.test(given)) return refuse("unsupported", "This terminal cannot safely send a message with several lines.", "multiline_unsupported");
     const sdk = this.server(row)?.serving(row.terminal) === true;
@@ -612,7 +613,7 @@ export class TerminalDriver implements SessionDriver {
     const guards = (this.options.guards?.send ?? SEND_GUARDS).filter(guard => !person || !PERSON_SKIPS.has(guard.id));
     for (const guard of guards) if (guard.stage === "before") { const refused = await guard.check(c); if (refused) return refused; }
     if (c.duplicate) return c.duplicate.seq === null ? refuse("unavailable", "Delivery of the original prompt is unconfirmed.")
-      : answer("accepted", { session: row.terminal, accepted: true, turn_id: `${row.id}.${c.duplicate.n}`, key, duplicate: true });
+      : { kind: "accepted", session: row.terminal, accepted: true, turn_id: `${row.id}.${c.duplicate.n}`, key, duplicate: true };
     for (const guard of guards) if (guard.stage === "after") { const refused = await guard.check(c); if (refused) return refused; }
     const n = (last?.n ?? 0) + 1;
     // the checks awaited: a person may have taken the child over meanwhile, or the chat typed a turn of its own
@@ -638,7 +639,7 @@ export class TerminalDriver implements SessionDriver {
         const record = this.options.ledger.audit(row, "send", n);
         confirmSidebar?.();
         this.started(row, turn);
-        return answer("accepted", { session: row.terminal, accepted: true, turn_id: `${row.id}.${n}`, key, duplicate: false, receipt: receiptOf(record, "send", key, false, "confirmed") });
+        return { kind: "accepted", session: row.terminal, accepted: true, turn_id: `${row.id}.${n}`, key, duplicate: false, receipt: receiptOf(record, "send", key, false, "confirmed") };
       }
       // nothing went: the thread is not at rest, another is shown, or a person took over. Never typed instead: typing
       // would go into whatever thread the TUI shows, or into the person's
@@ -669,8 +670,8 @@ export class TerminalDriver implements SessionDriver {
     if (sent.started === true) this.started(row, turn);
     // a short turn may have begun and ended while hc was still answering the send, its end left waiting for this count
     if (turn.term!.hook !== null) void this.observe(row).catch(() => undefined);
-    return answer("accepted", { session: row.terminal, accepted: true, turn_id: `${row.id}.${n}`, key, duplicate: false,
-      receipt: receiptOf(record, "send", key, false, sent.started === true ? "started" : "typed") });
+    return { kind: "accepted", session: row.terminal, accepted: true, turn_id: `${row.id}.${n}`, key, duplicate: false,
+      receipt: receiptOf(record, "send", key, false, sent.started === true ? "started" : "typed") };
   }
   /**
    * One line of the agent's own (Claude's `/model sonnet`) typed into pane `pane` for its model switch (claude-model.ts),
@@ -709,7 +710,7 @@ export class TerminalDriver implements SessionDriver {
     const deadline = this.options.now() + ms;
     for (;;) {
       const state = await this.state(row);
-      if (state.state !== "working" || this.options.now() >= deadline || signal.aborted) return answer("state", { session: row.terminal, state });
+      if (state.state !== "working" || this.options.now() >= deadline || signal.aborted) return { kind: "state", session: row.terminal, state };
       await sleep(Math.min(TICK_MS, Math.max(0, deadline - this.options.now())), signal);
     }
   }
@@ -718,7 +719,7 @@ export class TerminalDriver implements SessionDriver {
     const turn = id === undefined ? row.turns.at(-1) : row.turns.find(t => `${row.id}.${t.n}` === id);
     if (id !== undefined && !turn) return refuse("unknown_session", "Unknown turn.");
     const state = await this.state(row);
-    if (!turn || turn.end === null || !turn.term || state.on) return answer("state", { session: row.terminal, state });
+    if (!turn || turn.end === null || !turn.term || state.on) return { kind: "state", session: row.terminal, state };
     const term = turn.term;
     let reply = await this.answerOf(row, turn);
     const deadline = Date.now() + (this.options.answerGraceMs ?? ANSWER_GRACE_MS);
@@ -726,10 +727,10 @@ export class TerminalDriver implements SessionDriver {
       await Bun.sleep(TICK_MS);
       reply = await this.answerOf(row, turn);
     }
-    return answer("result", { session: row.terminal, turn_id: `${row.id}.${turn.n}`, stop_reason: turn.end, end_from: term.end_from ?? "terminal", answer_from: reply === null ? null : "reader",
+    return { kind: "result", session: row.terminal, turn_id: `${row.id}.${turn.n}`, stop_reason: turn.end, end_from: term.end_from ?? "terminal", answer_from: reply === null ? null : "reader",
       // on a machine with no Ovis the end is hc's count alone, tied to no entry of the agent's own: the weakest kind
       turn_end: term.turn_end ?? "weak", fidelity: row.machine ? "guess" : "derived", final_message: reply === null ? null : untrusted(row.terminal, reply),
-      error: term.hook === "failed" ? untrusted(row.terminal, "The agent reported that the turn failed.") : null, usage: null, model: null });
+      error: term.hook === "failed" ? untrusted(row.terminal, "The agent reported that the turn failed.") : null, usage: null, model: null };
   }
 
   /**
