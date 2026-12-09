@@ -402,15 +402,15 @@ export function RelayShell(props: RelayShellProps) {
     );
   }
 
-  // #16: one screen for a PC that removed this device, whether it ended the session or refused the next sign-in, and
-  // whether or not this page has heard of a sign-out yet. Its way back is the PC's approval: Ask again (a join the PC
-  // approves) for a device that came by its account or is signed in, the PC screen's QR code for any
-  if (scoped && state.kind === "failed" && state.failure === "revoked") {
-    const byAccount = state.accountSignIn === true;
+  // #16: a PC that removed this device says so on one screen, whether it ended the session or refused the next sign-in,
+  // and whether or not this page has heard of a sign-out yet, with its way back to the PC's approval: Ask again (a join
+  // the PC approves) for a device that came by its account or is signed in. A pairing with no sign-in has no join to
+  // ask: its card says to scan a new QR code on the PC, with Back
+  const byAccount = state.kind === "failed" && state.accountSignIn === true;
+  if (scoped && state.kind === "failed" && state.failure === "revoked" && (byAccount || props.signedIn === true) && props.onAskAgain) {
     return (
       <main className="relay-shell-screen" data-relay-state={stateName}>
-        <PcApprovalWait reason="removed" name={pc} flow={byAccount ? "account-key" : undefined} onQr={qrOrCode(onCodeStart)}
-          onAskAgain={byAccount || props.signedIn === true ? props.onAskAgain : undefined} />
+        <PcApprovalWait reason="removed" name={pc} flow={byAccount ? "account-key" : undefined} onQr={qrOrCode(onCodeStart)} onAskAgain={props.onAskAgain} />
         <OpenState open={scan} />
       </main>
     );

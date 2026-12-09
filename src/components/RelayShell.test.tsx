@@ -2434,12 +2434,11 @@ describe("#16 sweep, folded into My PCs: a signed-in front page with nothing on 
     expect(signedOut).toContain("This device was removed from Mac");
     expect(signedOut).toContain("Ask again, then press [Approve] on Mac.");
     expect(signedOut).toContain('data-action="ask-again"');
-    // a pairing on a signed-out device: the same screen, whose way back is a new QR code on the PC
+    // a pairing on a device with no sign-in has no join to ask: the same words, and its way back is a new QR code on the PC
     const paired = render({ ...props({ kind: "failed", failure: "revoked", name: "Mac", detail: null, server_id: id }), signedIn: false, onAskAgain: none });
-    expect(plain(paired)).toBe("removed");
-    expect(paired).toContain("This device was removed from Mac");
+    expect(paired).toContain(">This device was removed from Mac</h1>");
     expect(paired).toContain("To pair again, scan a new QR code on the PC.");
-    expect(paired).toContain('data-action="approval-wait-qr"');
+    expect(paired).toMatch(/<button[^>]*>Back<\/button>/);
     expect(paired).not.toContain('data-action="ask-again"');
   });
 });
