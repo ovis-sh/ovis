@@ -18,7 +18,8 @@ import { loadFoldedAgentGroups, saveFoldedAgentGroups, splitNamedGroups } from "
 import { paneMuteKey } from "../lib/paneMutes.ts";
 import { agentContext, agentTabName, paneMark, titleOnlyNamesAgent } from "../lib/sidebarAgents.ts";
 import { agentName } from "../lib/runtimeMove.ts";
-import { customTabLabel } from "../lib/tabName.ts";
+import { shownTabLabels, subscribeTabLabels } from "../lib/tabLabels.ts";
+import { customTabLabel, hasAgentConversationTitle, learnedAgentTitle } from "../lib/tabName.ts";
 import { useSettings, type Settings } from "../lib/settings.ts";
 import { SHEET_QUERY } from "../lib/sheets.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
@@ -160,17 +161,25 @@ function workspaceTabs({ machine, entry }: AgentRow): TabInfo[] {
   return machine.snapshot?.tabs.filter((candidate) => candidate.workspace_id === entry.workspace.workspace_id) ?? [];
 }
 
-export function agentRowTitle(row: AgentRow, oneLine: boolean): { own: string; title: string; replaced: boolean; drawn: string } {
+const EMPTY_TAB_LABELS: Readonly<Record<string, string>> = {};
+
+export function agentRowTitle(row: AgentRow, oneLine: boolean, labels: Readonly<Record<string, string>> = EMPTY_TAB_LABELS): { own: string; title: string; replaced: boolean; drawn: string } {
   const { pane, workspace, tab } = row.entry;
   const own = rowTitle(row.entry);
   const label = pane.label?.trim() || null;
+  const place = workspaceTabs(row).findIndex((candidate) => candidate.tab_id === tab?.tab_id) + 1 || tab?.number;
+  const customTab = tab ? customTabLabel(tab, place) : null;
+  const distinctCustomTab = customTab !== null && customTab !== workspace.label ? customTab : null;
+  const singlePaneTab = (row.machine.snapshot?.panes.filter((candidate) => candidate.tab_id === pane.tab_id).length ?? 1) === 1;
+  const hasOwnTitle = label !== null || hasAgentConversationTitle(pane, own, row.machine.id, row.entry.canonicalAgent);
+  const learned = label === null ? learnedAgentTitle(pane, own, row.machine.id, labels, row.entry.canonicalAgent) : null;
+  const fallback = (!hasOwnTitle && singlePaneTab ? distinctCustomTab : null) ?? learned ?? (!hasOwnTitle ? distinctCustomTab : null);
   const worktree = workspace.worktree?.is_linked_worktree === true;
-  const replaced = label === null && titleOnlyNamesAgent(own, markNames(row.entry));
-  const title = replaced ? worktree ? compactWorktreeName(workspace.label) : workspace.label : own;
+  const replaced = label === null && fallback === null && titleOnlyNamesAgent(own, markNames(row.entry));
+  const title = fallback ?? (replaced ? worktree ? compactWorktreeName(workspace.label) : workspace.label : own);
   if (!oneLine) return { own, title, replaced, drawn: title };
   // a tab herdr only numbers ("Tab 2") never stands in for what the agent is on: only one the user named does
-  const place = workspaceTabs(row).findIndex((candidate) => candidate.tab_id === tab?.tab_id) + 1 || tab?.number;
-  const named = label || (tab ? customTabLabel(tab, place) : null) || title;
+  const named = label || customTab || title;
   return { own, title, replaced, drawn: worktree && named === workspace.label ? compactWorktreeName(named) : named };
 }
 
@@ -300,6 +309,8 @@ export function AgentSidebar({ machines, selectedMachineId, selectedPaneId, stat
   const { pinned, muted, locked, togglePin } = ownMenu;
   // which `$name` tokens herdr's own sidebar draws, from this server's herdr config (server/herdr-sidebar.ts)
   const rowTokens = useSyncExternalStore(subscribeAgentRowTokens, currentAgentRowTokens, currentAgentRowTokens);
+  const firstLines = useSyncExternalStore(subscribeTabLabels, shownTabLabels, shownTabLabels);
+  const autoLabels = settings.autoTabNames ? firstLines : EMPTY_TAB_LABELS;
   const activity = useSidebarActivity();
   // Settings → Agents order: herdr's order, or Activity across PCs using the hub's change times;
   // the pinned rows stand first, in the order they were pinned (lib/agentRoster.ts)
@@ -313,8 +324,8 @@ export function AgentSidebar({ machines, selectedMachineId, selectedPaneId, stat
   const oneLineTitles = settings.sidebarRows === "one";
   const roster = useMemo(() => {
     const ordered = agentRoster(machines, { byActivity, reverse: byActivity && reverse, seqs: activity.seqs, pinned });
-    return byName ? { pinned: ordered.pinned, rest: nameOrder(ordered.rest, (row) => agentRowTitle(row, oneLineTitles).drawn, reverse) } : ordered;
-  }, [machines, byActivity, byName, reverse, oneLineTitles, activity, pinned]);
+    return byName ? { pinned: ordered.pinned, rest: nameOrder(ordered.rest, (row) => agentRowTitle(row, oneLineTitles, autoLabels).drawn, reverse) } : ordered;
+  }, [machines, byActivity, byName, reverse, oneLineTitles, autoLabels, activity, pinned]);
   const allRows = useMemo(() => [...roster.pinned, ...roster.rest], [roster]);
   const { filter } = useSidebarFilter();
   const split = useMemo(() => {
@@ -328,9 +339,9 @@ export function AgentSidebar({ machines, selectedMachineId, selectedPaneId, stat
   const byState = useCallback((list: readonly AgentRow[]) => groupAgentRows(list, {
     sort: settings.agentGroupSort,
     status: rowStatus,
-    name: (row) => agentRowTitle(row, settings.sidebarRows === "one").drawn,
+    name: (row) => agentRowTitle(row, settings.sidebarRows === "one", autoLabels).drawn,
     seqs: activity.seqs,
-  }), [settings.agentGroupSort, settings.sidebarRows, rowStatus, activity]);
+  }), [settings.agentGroupSort, settings.sidebarRows, autoLabels, rowStatus, activity]);
   const groupNames = settings.agentNamedGroups ? settings.agentGroupNames : [];
   const named = useMemo(() => {
     if (groupNames.length === 0) return null;
@@ -589,8 +600,8 @@ export function AgentSidebar({ machines, selectedMachineId, selectedPaneId, stat
     const tabs = workspaceTabs(row);
     const mark = paneMark(entry);
     const markAgent = mark && hasAgentMark(mark) ? mark : null;
-    const { own: said, title, replaced, drawn } = agentRowTitle(row, compact);
-    const ownTitle = replaced ? said : null;
+    const { own: said, title, replaced, drawn } = agentRowTitle(row, compact, autoLabels);
+    const ownTitle = replaced || title !== said ? said : null;
     const parts = { agentLabel: kindLabel !== null && titleOnlyNamesAgent(kindLabel, markNames(entry)) ? null : kindLabel, title, markAgent, machineName: machineName(machine), workspaceLabel: workspace.label, tabName: agentTabName(tab, tabs, t) };
     const contextParts = agentContext(parts).filter((part) => part !== title && !(replaced && part === workspace.label));
     const context = contextParts.join(" · ");
