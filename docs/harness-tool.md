@@ -179,8 +179,7 @@ A pane opened outside Ovis (`hc run omo`, a lane another tool started) has no to
 variable set, `ovis agent` calls `<state folder>/agent-tools/hub.sock` (`OVIS_STATE_DIR` from the
 environment or Ovis's settings file, else the default one) with no token, only while **Let agents call
 other agents** is on (Linux 6.5 or later, which has `SO_PEERPIDFD`, and macOS; an older Linux kernel
-proves no pane, so every call answers `not_granted`; Windows has no socket for it). The browser calls
-(`ovis browser`, [FAP in Ovis](fap.md)) prove the pane the same way, whatever this switch says:
+proves no pane, so every call answers `not_granted`; Windows has no socket for it):
 
 1. The server asks the kernel which process connected, walks its parents, and asks this PC's
    herdr-core for its live panes (`server/agent-tools/pane-proof.ts`). The caller's pane is the one
