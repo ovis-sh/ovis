@@ -9,7 +9,7 @@
  * to pick (omp, Copilot), and its pill stays display-only.
  */
 
-export type PaneModelVia = "acp" | "codex" | "omo" | "claude" | "pi";
+export type PaneModelVia = "codex" | "omo" | "claude" | "pi";
 
 /** One model or effort the agent offers, by the id it takes and the name it gives it. */
 export interface PaneModelChoice {

@@ -988,7 +988,7 @@ export interface ConversationResponse {
    * fallback and from older bridges. A 200 and a 304 also carry it as the `x-server-time` header.
    */
   server_time?: string;
-  source: "acp" | "dsh-transcript" | "kiro-transcript" | "copilot-transcript" | "grok-transcript" | "agy-transcript" | "muse-transcript" | "letta-transcript" | "kimi-transcript" | "claude-transcript" | "omp-transcript" | "omo-transcript" | "gjc-transcript" | "pi-transcript" | "cmd-transcript" | "codex-transcript" | "devin-transcript" | "opencode-transcript" | "hermes-transcript" | "scrollback";
+  source: "dsh-transcript" | "kiro-transcript" | "copilot-transcript" | "grok-transcript" | "agy-transcript" | "muse-transcript" | "letta-transcript" | "kimi-transcript" | "claude-transcript" | "omp-transcript" | "omo-transcript" | "gjc-transcript" | "pi-transcript" | "cmd-transcript" | "codex-transcript" | "devin-transcript" | "opencode-transcript" | "hermes-transcript" | "scrollback";
   turns: ConversationTurn[];
   metadata?: ConversationMetadata;
   /**
@@ -1348,8 +1348,6 @@ export type ClientRole = "interact" | "observe";
  * (`receipt_resume_id`) that sent it, for its exact id; it settles a saved copy and never sends input. */
 export interface PendingRemoval {
   id: string; outcome: "sent" | "discarded" | "consumed" | "dismissed"; resumed?: true;
-  /** a message sent from the queue: the FAP turn it became and its receipt, as a message typed at once gets in `submit-result` */
-  turn_id?: string; receipt?: Record<string, unknown>;
 }
 
 /** A follow-up accepted by this bridge, scoped to the connection that submitted it. */
