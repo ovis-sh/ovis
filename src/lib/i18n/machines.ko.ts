@@ -31,6 +31,8 @@ export const MACHINES_KO: Record<string, string> = {
   "Windows desktop startup failed": "Windows 데스크톱에서 시작하지 못했습니다",
   "Windows desktop startup failed on {name}{others}.": "{name}의 Windows 데스크톱에서 시작하지 못했습니다{others}.",
   "Sign in to Windows on this PC; Ovis will reconnect automatically.": "이 PC에서 Windows에 로그인하면 Ovis가 자동으로 다시 연결합니다.",
+  "Approve this SSH login in Tailscale": "Tailscale에서 이 SSH 로그인을 승인하세요",
+  "Tailscale holds this PC's SSH login until you approve it in a browser. Open the link and approve it; this PC then connects by itself.": "Tailscale은 브라우저에서 승인할 때까지 이 PC의 SSH 로그인을 붙잡아 둡니다. 링크를 열어 승인하면 이 PC가 알아서 연결됩니다.",
   "Review startup options": "시작 옵션 검토",
   "{name} is waiting for Windows sign-in{others}.": "{name}에서 Windows 로그인을 기다리고 있습니다{others}.",
   "Start without Windows sign-in": "Windows 로그인 없이 시작",

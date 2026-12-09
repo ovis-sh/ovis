@@ -31,6 +31,8 @@ export const MACHINES_JA: Record<string, string> = {
   "Windows desktop startup failed": "Windows デスクトップでの起動に失敗しました",
   "Windows desktop startup failed on {name}{others}.": "{name} の Windows デスクトップでの起動に失敗しました{others}。",
   "Sign in to Windows on this PC; Ovis will reconnect automatically.": "この PC で Windows にサインインすると、Ovis が自動的に再接続します。",
+  "Approve this SSH login in Tailscale": "Tailscale でこの SSH ログインを承認してください",
+  "Tailscale holds this PC's SSH login until you approve it in a browser. Open the link and approve it; this PC then connects by itself.": "Tailscale は、ブラウザーで承認されるまでこの PC の SSH ログインを保留します。リンクを開いて承認すると、この PC は自動的に接続します。",
   "Review startup options": "起動方法を確認",
   "{name} is waiting for Windows sign-in{others}.": "{name} は Windows へのサインインを待機しています{others}。",
   "Start without Windows sign-in": "Windows にサインインせず起動",

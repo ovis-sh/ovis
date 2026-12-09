@@ -27,7 +27,7 @@ import { detectHost, HERDR_INSTALL_CMD, installLockOwner, type RemoteHost } from
 import type { FoundHerdrSession, FoundOvis } from "../shared/machines.ts";
 import { DESKTOP_APP_UPDATES, REVISION, type UpdateStatus } from "../shared/update.ts";
 import { discard, readCappedJson, REMOTE_LIMITS } from "./remote-json.ts";
-import { SshConnection, sshClient, type SshForward } from "./ssh.ts";
+import { SshConnection, sshClient, waitsOnTailscale, type SshForward } from "./ssh.ts";
 import { WAITING_FOR_WINDOWS_LOGIN } from "./windows-herdr-start.ts";
 import { decodeOffer, SERVER_ID_PATTERN, isWssOrigin, type RelayOffer } from "../shared/relay-offer.ts";
 import { offerFromCode, TypedCodeError } from "../shared/relay-code-offer.ts";
@@ -2417,11 +2417,14 @@ export class MachineManager {
   private lost(runtime: Runtime, generation: number, error: unknown): void {
     if (generation !== runtime.generation || !runtime.machine.enabled || this.stopped) return;
     this.remoteDiagnostics.failed(runtime.machine.id, error instanceof MachineActionRequired ? "action_required" : "connection_lost", { operation: "bridge", machine_id: runtime.machine.id });
+    const message = error instanceof Error ? error.message : String(error);
+    // a login Tailscale held for an approval that did not come in time: it waits on a person, as a sign-in does
+    const tailscale = runtime.machine.kind === "ssh" && !(error instanceof MachineActionRequired) && waitsOnTailscale(message);
     // a session that was up and is lost may come back on the first try again; a try that failed has said something
-    if (runtime.machine.state === "connected" || error instanceof MachineActionRequired) runtime.failingSince = undefined;
+    if (runtime.machine.state === "connected" || error instanceof MachineActionRequired || tailscale) runtime.failingSince = undefined;
     else runtime.failingSince ??= this.now();
     this.disconnect(runtime);
-    runtime.machine.error = error instanceof Error ? error.message : String(error);
+    runtime.machine.error = message;
     const cause = error instanceof Error ? error.cause ?? error : error;
     if (!runtime.windowKey && runtime.machine.kind === "relay" && keyRefused(cause)) runtime.machine.pairing_refused = true;
     // the other PC turned this one away for good (revoked it, say): trying again could only fail the same way
@@ -2439,7 +2442,7 @@ export class MachineManager {
       if (error.action === "update_bridge" && this.preferences.auto_update_bridges && this.mayManageBridge(runtime) && !runtime.updateCancelled) this.queueAutoUpdate(runtime.machine.id);
       return;
     }
-    runtime.machine.action_required = error instanceof MachineActionRequired ? error.action : null;
+    runtime.machine.action_required = error instanceof MachineActionRequired ? error.action : tailscale ? "tailscale_check" : null;
     this.retryLater(runtime);
   }
   private retryLater(runtime: Runtime): void {
@@ -2518,6 +2521,12 @@ export class MachineManager {
       return;
     }
     runtime.ssh = new SshConnection(runtime.machine.target!, this.sshDir, join(this.sshDir, runtime.machine.id));
+    // Tailscale holding this login for an approval is said while ssh still waits, with its link: approving it lets this try in
+    runtime.ssh.onOutput = (text) => {
+      if (generation !== runtime.generation || this.stopped || !waitsOnTailscale(text) || runtime.machine.error === text) return;
+      runtime.machine.action_required = "tailscale_check"; runtime.machine.error = text; runtime.failingSince = undefined;
+      this.emit();
+    };
     try {
       await runtime.ssh.start(); await this.prepare(runtime);
       if (generation !== runtime.generation || this.stopped) return;

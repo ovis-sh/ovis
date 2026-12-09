@@ -165,6 +165,27 @@ function listening(port: number): Promise<boolean> {
   return promise;
 }
 
+/** how long a connection nobody is asked anything for may take to log in */
+export const SSH_START_MS = 25_000;
+/** how long a connection that asks the person (a password, a host key) may take to log in */
+const SSH_ASKED_START_MS = 300_000;
+/**
+ * Tailscale SSH in check mode holds a login until the person approves it in a browser (tailscaled itself waits up to 30
+ * minutes). It says so in the ssh banner, which ssh writes to stderr even with BatchMode, then nothing more arrives:
+ * such a login is held this long, so approving it lets this very connection in. One given up asks again with a new link.
+ */
+export const TAILSCALE_CHECK_MS = 10 * 60_000;
+const TAILSCALE_CHECK = /Tailscale SSH requires an additional check/;
+
+export function waitsOnTailscale(text: string | null | undefined): boolean {
+  return typeof text === "string" && TAILSCALE_CHECK.test(text);
+}
+
+/** When a login begun at `started` is given up, as ssh's stderr so far reads. */
+export function sshStartDeadline(started: number, stderr: string, asked: boolean): number {
+  return started + (waitsOnTailscale(stderr) ? TAILSCALE_CHECK_MS : asked ? SSH_ASKED_START_MS : SSH_START_MS);
+}
+
 /**
  * What ssh said last, for the setup dialog: some messages ask the user to act while ssh keeps
  * waiting (Tailscale SSH's browser check URL), and the exit error is too late for those.
@@ -358,15 +379,15 @@ export class SshConnection {
       try { for (;;) { const { done, value } = await reader.read(); if (done) break; this.stderr = (this.stderr + decoder.decode(value, { stream: true })).slice(-8192); this.onOutput?.(recentSshOutput(this.stderr)); } } finally { reader.releaseLock(); }
     })();
     void proc.exited.then(() => { if (!this.closed) this.onExit?.(); });
-    const until = Date.now() + (challenge ? 300_000 : 25_000);
+    const started = Date.now();
     while (!existsSync(this.control)) {
       if (this.closed) throw new Error("Connection cancelled");
-      if (proc.exitCode !== null || Date.now() > until) throw new Error(this.stderr.trim() || "SSH connection timed out");
+      if (proc.exitCode !== null || Date.now() > sshStartDeadline(started, this.stderr, !!challenge)) throw new Error(this.stderr.trim() || "SSH connection timed out");
       await Bun.sleep(100);
     }
   }
   private async startDirect(challenge?: (prompt: string, hostKey: boolean) => Promise<string>): Promise<void> {
-    const until = Date.now() + (challenge ? 300_000 : 25_000);
+    const until = sshStartDeadline(Date.now(), "", !!challenge);
     // `exit` ends the session in sh, cmd and PowerShell alike, whichever the account's shell is
     let probe = await this.attempt([...this.direct(challenge ? "no" : "yes"), "-T", this.target.destination, "exit"], until);
     if (probe.code !== 0 && challenge && UNKNOWN_HOST.test(probe.stderr)) {
@@ -384,7 +405,8 @@ export class SshConnection {
   private async attempt(args: string[], until: number, report = true): Promise<{ code: number; stderr: string }> {
     const proc = Bun.spawn(args, { stdin: "ignore", stdout: "ignore", stderr: "pipe", env: this.askEnv() });
     this.children.add(proc);
-    const timer = setTimeout(() => proc.kill(), Math.max(0, until - Date.now()));
+    const started = Date.now();
+    let timer = setTimeout(() => proc.kill(), Math.max(0, until - Date.now()));
     let stderr = "";
     try {
       const reader = proc.stderr.getReader();
@@ -394,6 +416,8 @@ export class SshConnection {
           const { done, value } = await reader.read();
           if (done) break;
           stderr = (stderr + decoder.decode(value, { stream: true })).slice(-8192);
+          const held = sshStartDeadline(started, stderr, false);
+          if (held > until) { until = held; clearTimeout(timer); timer = setTimeout(() => proc.kill(), Math.max(0, until - Date.now())); }
           if (report) this.onOutput?.(recentSshOutput(stderr));
         }
       } finally { reader.releaseLock(); }

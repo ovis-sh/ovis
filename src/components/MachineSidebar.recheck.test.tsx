@@ -118,6 +118,17 @@ it("says an SSH PC that got in and kept failing could not be reached once it fai
   expect(recheckButtons().map((button) => button.textContent)).toEqual(["Check again"]);
 });
 
+it("asks for the Tailscale approval an SSH PC's login waits on, with its link, never as a PC that could not be reached", async () => {
+  const check = "# Tailscale SSH requires an additional check.\n# To authenticate, visit: https://login.tailscale.com/a/l15fd6b00309cea";
+  await mount([local, sshPc({ id: "check", error: check, action_required: "tailscale_check", failing_ms: 60_000, retry_in_ms: 8_000 })]);
+  const group = page.container.querySelector('[aria-label="PC HostHatch"]')!;
+  expect(group.querySelector(".machine-action-text strong")?.textContent).toBe("Approve this SSH login in Tailscale");
+  expect([...group.querySelectorAll<HTMLAnchorElement>(".machine-action a")].map((link) => link.href)).toEqual(["https://login.tailscale.com/a/l15fd6b00309cea"]);
+  expect(group.textContent).not.toContain("Could not reach this machine");
+  expect(group.textContent).not.toContain("did not finish connecting");
+  expect(recheckButtons()).toEqual([]);
+});
+
 it("says on the off row how long until the server tries the PC again on its own, counting down, and nothing once the time has come", async () => {
   jest.useFakeTimers();
   const retryIn = () => page.container.querySelector(".machine-retry-in")?.textContent ?? null;

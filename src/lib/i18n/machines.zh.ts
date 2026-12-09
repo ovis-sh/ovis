@@ -31,6 +31,8 @@ export const MACHINES_ZH: Record<string, string> = {
   "Windows desktop startup failed": "Windows 桌面启动失败",
   "Windows desktop startup failed on {name}{others}.": "{name} 上的 Windows 桌面启动失败{others}。",
   "Sign in to Windows on this PC; Ovis will reconnect automatically.": "在此 PC 上登录 Windows 后，Ovis 将自动重新连接。",
+  "Approve this SSH login in Tailscale": "在 Tailscale 中批准此 SSH 登录",
+  "Tailscale holds this PC's SSH login until you approve it in a browser. Open the link and approve it; this PC then connects by itself.": "Tailscale 会暂停此 PC 的 SSH 登录，直到你在浏览器中批准。打开链接并批准后，此 PC 会自动连接。",
   "Review startup options": "查看启动选项",
   "{name} is waiting for Windows sign-in{others}.": "{name} 正在等待 Windows 登录{others}。",
   "Start without Windows sign-in": "不登录 Windows 直接启动",
