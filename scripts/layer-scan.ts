@@ -10,12 +10,15 @@ const SERVER_SOURCES = "server/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}";
 /** The server's own code: a test, and what only tests load, may set up any layer. */
 export const serverCode = (): string[] => files(SERVER_SOURCES).filter((file) => !isTestCode(file));
 
+/** A table's own row for `key`: a folder or a file named `constructor` or `__proto__` is no row of every object. */
+export const own = <T>(table: Readonly<Record<string, T>>, key: string): T | undefined => Object.hasOwn(table, key) ? table[key] : undefined;
+
 /** The layer of a folder under server/ ("" for the top level), or null when no row claims it. */
 export function folderLayer(folder: string, folders: Record<string, Layer> = FOLDERS): Layer | null {
   // the top level's row is for the files at the top level alone, never a fallback for an unclaimed folder
-  if (folder === "") return folders[""] ?? null;
+  if (folder === "") return own(folders, "") ?? null;
   for (let at = folder; at !== "."; at = posix.dirname(at)) {
-    const layer = folders[at];
+    const layer = own(folders, at);
     if (layer !== undefined) return layer;
   }
   return null;
@@ -24,7 +27,7 @@ export function folderLayer(folder: string, folders: Record<string, Layer> = FOL
 /** The layer of a server file by its folder, or by the folder PENDING sends it to. */
 export function layerOf(file: string): Layer | null {
   const path = file.replace(/^server\//, "");
-  return FILE_LAYER[path] ?? folderLayer(PENDING[path] ?? posix.dirname(path).replace(/^\.$/, ""));
+  return own(FILE_LAYER, path) ?? folderLayer(own(PENDING, path) ?? posix.dirname(path).replace(/^\.$/, ""));
 }
 
 export interface WrongWay { from: string; to: string; line: number; fromLayer: Layer; toLayer: Layer; typeOnly: boolean }
@@ -90,7 +93,7 @@ export function unplaced(code: readonly string[] = serverCode(), exists: (file: 
   // any file at all, test code too: only a test may sit beside the entries it tests
   for (const file of top) {
     const name = file.replace(/^server\//, "");
-    if (/\.test\.tsx?$/.test(name) || PENDING[name] !== undefined || entries.has(name)) continue;
+    if (/\.test\.tsx?$/.test(name) || own(PENDING, name) !== undefined || entries.has(name)) continue;
     problems.push(`${file}: the top level of server/ holds entries only (${TOP_LEVEL.join(", ")}), and tests. ${isTestCode(file) ? "Put this test code beside the code it serves" : "Put this file in the folder of its layer, the highest layer it imports from (server/layers.ts says what each is)"}.`);
   }
   for (const [path, folder] of Object.entries(PENDING)) {

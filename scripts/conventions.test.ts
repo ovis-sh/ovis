@@ -511,6 +511,12 @@ describe("server layers", () => {
       .toEqual(["server/stray-fake.ts", "server/stray.mts", "server/notes.md"]);
   });
 
+  it("places a file by the tables' own rows, never by a name every object has", () => {
+    const problems = unplaced(["server/constructor/job.ts"], () => true, ["server/constructor", "server/__proto__"]);
+    expect(problems.filter((problem) => !problem.startsWith("server/layers.ts")).map((problem) => problem.split(":")[0]))
+      .toEqual(["server/constructor/job.ts", "server/constructor", "server/__proto__"]);
+  });
+
   it("reads every PENDING row however it is written, and names what is no row", () => {
     const table = pendingTable([
       "export const PENDING: Record<string, string> = {",

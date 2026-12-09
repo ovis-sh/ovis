@@ -29,7 +29,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, posix, resolve } from "node:path";
 import ts from "typescript-api";
-import { folderLayer, pendingTable } from "./layer-scan.ts";
+import { folderLayer, own, pendingTable } from "./layer-scan.ts";
 import { isTestCode, lineOf } from "./source-scan.ts";
 
 const PLAN = "server/layers.ts";
@@ -89,7 +89,7 @@ refused.push(...pendingTable(read(PLAN)).unread.map((what) => `${PLAN} PENDING, 
 // ---- the moves: the rows of the selection, then each test beside the source it tests
 const inSelection = (to: string): boolean => folders.some((folder) => folder === "." ? posix.dirname(to) === "server" : to.startsWith(`server/${folder}/`));
 const pendingTo = (file: string): string => {
-  const folder = PENDING[file.replace(/^server\//, "")];
+  const folder = own(PENDING, file.replace(/^server\//, ""));
   return folder === undefined ? file : `server/${posix.join(folder, posix.basename(file))}`;
 };
 const moves = new Map<string, string>();
