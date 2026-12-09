@@ -13,8 +13,8 @@ Everything here rests on three rules. A change that breaks one of them is a bug,
 1. **The catalog describes forms, not just names.** Each row of `GET /api/pane/commands`
    ([`SlashCommand`](../shared/protocol.ts)) says how each typed form behaves: bare, with a given
    subcommand, or with any other argument. A form needs nothing (`none`), opens a dialog a reader
-   knows (`dialog`, naming the reader), only works in the terminal (`terminal`), or is not known
-   (`unknown`).
+   knows (`dialog`, naming the reader), or is not known (`unknown`). Terminal-only commands are
+   omitted from the Chat catalog rather than listed as a separate terminal group.
 2. **A command goes as data where the agent takes it as data, and is typed everywhere else.**
    Where the pane's own agent session has an API route for a command, and the bridge reaches that
    session, Chat sends the command there ([Commands sent as data](#commands-sent-as-data)).
@@ -62,32 +62,14 @@ evidence turns up. The new workspace and new tab dialogs list rows from
 `GET /api/agent/commands?agent=&cwd=`, which reads only the static tables and a folder scan, so
 those rows are never native and never verified.
 
-## The terminal group
+## Visibility and terminal fallback
 
-A typed form that leaves a screen waiting for a key (a picker, panel, form, confirmation, prompt
-or editor) that no reader turns into a card is `terminal`. The form decides, so Claude Code's bare
-`/fast` is a terminal command while `/fast off` is an ordinary send. A command that prints and
-returns to the agent's input stays an ordinary send. Check a new row by sending it in an isolated
-session of the pinned version; for a command that signs in, buys, uploads or installs, read its
-definition instead (Claude Code's `/ide` installs the editor extension on the PC, and agy updates
-its own binary when it starts).
-
-Terminal rows are listed apart in the composer ([`src/lib/compose.ts`](../src/lib/compose.ts)).
-Once a send of one is accepted, a terminal peek ([`src/lib/terminalPeek.ts`](../src/lib/terminalPeek.ts))
-shows the pane's own terminal over the chat, in this browser only: the lens and the address stay
-Chat, nothing attaches anew and herdr's focus never moves. Automatic queued delivery never opens a
-peek. View-only devices never send or peek. The peek ends by hand, or by itself for the commands
-`terminalPeek.ts` lists: Claude Code's from the `local_command` answer it writes when a panel
-closes, the other agents' when their empty input row is back
-([`src/lib/inputRow.ts`](../src/lib/inputRow.ts)). Its head says the chat may come back, never that
-it will.
-
-A peek ended while its command's screen is still open leaves the next message to be typed into
-that screen. Where the agent has a recognizer and it read the empty input row as the peek began
-(`inputRowSeen`), the composer then says the screen is still open,
-with **Show terminal**; Send keeps the message, with **Send anyway** to send it once, and quick
-replies and a queued message's **Send now** are held the same way. Messages the PC delivers by
-itself at the end of a turn are not held. Nothing is typed to close the screen.
+Terminal-only slash commands (interactive TUI pickers, panels, forms or editors with no Chat card
+reader) are omitted from the Chat `/` catalog. Typing one by hand still sends it like any other
+text, and its outcome falls back to `terminal-required` if the pane blocks or settles without a
+recognized dialog. Clicking **Open Terminal** on a `terminal-required` outcome opens a terminal
+peek ([`src/lib/terminalPeek.ts`](../src/lib/terminalPeek.ts)) over the chat, in this browser
+only: the lens and the address stay Chat, nothing attaches anew and herdr's focus never moves.
 
 Rows marked `agent-hidden` (hidden in the agent's own menu) and `chatPaletteHidden` are left out of
 suggestions only: typed, they still run.
@@ -97,9 +79,7 @@ suggestions only: typed, they still run.
 [`server/outcome.ts`](../server/outcome.ts) tracks each command sent from Chat per pane, found in
 the text by the per-agent syntax the composer uses
 ([`shared/skill-syntax.ts`](../shared/skill-syntax.ts)). Recording an outcome never delays the
-send. Ordinary commands show a chip under their bubble
-([`src/lib/outcomeChip.ts`](../src/lib/outcomeChip.ts)); terminal-only commands show one quiet
-**Ran in terminal** row instead.
+send. Commands show a chip under their bubble ([`src/lib/outcomeChip.ts`](../src/lib/outcomeChip.ts)).
 
 `result-observed` takes one of these evidence kinds, each tied to this send and seen after it:
 

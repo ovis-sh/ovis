@@ -364,7 +364,8 @@ async function commandOutcomes(paneId: string, pane: HerdrPane, prompt: Interact
   const watched = commands.filter((sent) => sent.visibility?.process && !sent.visibility.replaced
     && (sent.visibility.discovering || now < sent.at + COMMAND_WINDOW_MS));
   // The transcript can be megabytes; read it only while a send can still change from it.
-  const open = commands.some((sent) => sent.outcome?.state !== "result-observed" && sent.form?.interaction !== "terminal"
+  const open = commands.some((sent) => sent.outcome?.state !== "result-observed" && !sent.terminalRequired
+    && !(sent.agent === "omp" && sent.invocations[0]?.name.toLocaleLowerCase() === "btw")
     && now < sent.at + COMMAND_WINDOW_MS);
   // one read of the pane's processes serves the binding checks and the transcript's lookup alike; a read that
   // failed answers neither, and the lookup asks herdr itself (an attach client found there names the job's session)
