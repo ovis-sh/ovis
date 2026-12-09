@@ -3,22 +3,26 @@
  * JSON-RPC frames its pipe route carries, one object per line. Types only: this package holds no code and no
  * dependency, so the host's bridge and the web client name one contract and neither imports the other.
  *
- * Written from the public FAP spec, sisyphuslabs/fap at 4a91ea6 (MIT), docs/protocol/link.mdx: "A link is four
- * functions" and "Pipe frames". The host that answers runs in a process of its own; none of its code is here.
+ * Written from the public FAP spec, sisyphuslabs/fap at 4a91ea6 (MIT): docs/protocol/link.mdx ("A link is four
+ * functions", "Pipe frames"), events.mdx and schema/ops.json. The host that answers runs in a process of its own;
+ * none of its code is here. Where the wire wants a positive integer, the type says number and the comment says so.
  */
 
 export type Json = null | boolean | number | string | readonly Json[] | JsonObject;
 export interface JsonObject { readonly [key: string]: Json }
 
-/** The link versions a caller speaks; the host answers the one it speaks in `Hello.link`. */
+/** What a call or a stream can be stopped by: an AbortSignal in a browser and in Bun, named here without either's types. */
+export interface StopSignal {
+  readonly aborted: boolean;
+  addEventListener(type: "abort", listener: () => void, options?: { readonly once?: boolean }): void;
+}
+
+/** The link version this contract states. A caller offers versions; the host answers the one it speaks. */
 export type LinkVersion = 1;
 
-/** The host's access ceiling: a call whose op needs more is refused `scope_denied`, reason `access_ceiling`. */
 export type AccessCeiling = "read" | "operate" | "full";
-/** The most permissive preset a thread on that host may run with. */
 export type PresetCeiling = "read-only" | "accept-edits" | "auto" | "full-access";
 
-/** A host's answer to `hello`. */
 export interface Hello {
   readonly link: LinkVersion;
   /** Every op the host answers; a call to any other is refused before it is sent. */
@@ -28,17 +32,23 @@ export interface Hello {
   /** Absent from a host older than the host id. */
   readonly host_id?: string;
   /** The event vocabularies its streams serve; absent means vocabulary 1 alone. */
-  readonly vocabularies?: readonly number[];
-  /** The commit the host's checkout is at. */
+  readonly vocabularies?: readonly EventVocabulary[];
   readonly skill_head?: string;
 }
 
 /** What `hello` answers for a host from before the handshake. */
 export interface LegacyHello { readonly legacy: true }
 
-/** A refusal or failure: `code` is one of the spec's error codes, `details.reason` narrows it. */
+/** The error codes of the registry (schema/ops.json `errors`). */
+export type ErrorCode =
+  | "invalid_arguments" | "not_found" | "ambiguous_target" | "scope_denied" | "alias_taken" | "name_conflict"
+  | "model_not_found" | "model_ambiguous" | "thinking_level_unsupported" | "message_too_large" | "cursor_stale"
+  | "idempotency_conflict" | "unsupported" | "closed" | "harness_unavailable" | "device_unavailable"
+  | "expected_turn_mismatch" | "driver_changed" | "writes_held" | "already_answered" | "approval_unavailable";
+
+/** A refusal or failure; `details.reason` narrows the code. */
 export interface FapError {
-  readonly code: string;
+  readonly code: ErrorCode;
   readonly message: string;
   /** The call that fixes the problem. */
   readonly next_action?: string;
@@ -53,37 +63,50 @@ export type Result<T extends JsonObject = JsonObject> =
 /** Whether a thread is named by its whole id (`exact`) or by a name or unique prefix (`bare`). */
 export type Selector = "exact" | "bare";
 
+export type EventVocabulary = 1 | 2;
+
 export interface SubscribeParams {
   readonly thread: string;
-  /** Start after this position; one more than the last `seq` seen resumes a lost stream. */
+  /** Start at this `seq` (zero or more): one more than the last `seq` seen resumes a lost stream. */
   readonly from_seq?: number;
   readonly from_turn?: string;
   /** Replay the events already stored. */
   readonly replay?: boolean;
   /** End with `idle` once no runner holds the thread. */
   readonly until_idle?: boolean;
-  /** The event vocabulary to receive; the host lists what it serves in `Hello.vocabularies`. */
-  readonly vocabulary?: number;
-  readonly signal?: AbortSignal;
+  /** Reach every workspace's threads, not only the caller's. */
+  readonly all_scope?: boolean;
+  readonly vocabulary?: EventVocabulary;
+  readonly signal?: StopSignal;
 }
 
 /** A subscription's first value: the events after it start after `seq`. */
 export interface Cursor { readonly kind: "cursor"; readonly seq: number }
 
-/** A thread event in the vocabulary the subscription asked for; its fields are the kind's own. */
-export interface StreamEvent {
+interface Stored { readonly seq: number; readonly turn_id: string; readonly at: string }
+
+/** Vocabulary 1, and the turn lines vocabulary 2 keeps. */
+export type ThreadEvent =
+  | (Stored & { readonly kind: "turn_started"; readonly model: string })
+  | (Stored & { readonly kind: "tool"; readonly name: string; readonly content: Json; readonly failed?: boolean })
+  | (Stored & { readonly kind: "assistant"; readonly text: string })
+  | (Stored & { readonly kind: "steered"; readonly steer_id: string })
+  | (Stored & { readonly kind: "turn_ended"; readonly status: "success" | "error" | "canceled" | "interrupted" | "lost"; readonly response: string; readonly error?: string })
+  | { readonly kind: "idle" };
+
+/** A vocabulary 2 entity line (message, tool_call, terminal, plan, request, ...): its fields are the kind's own. */
+export interface EntityLine extends Stored {
+  readonly v: 2;
   readonly kind: string;
-  /** Its position in the thread; absent on `idle`. */
-  readonly seq?: number;
   readonly [field: string]: Json | undefined;
 }
 
-export type Delivered = Cursor | StreamEvent;
+export type Delivered = Cursor | ThreadEvent | EntityLine;
 
 /** The four functions. After `close()` every call, `hello` and subscription is refused `device_unavailable`, reason `link_closed`. */
 export interface Link {
   hello(): Promise<Hello | LegacyHello>;
-  call(op: string, params: JsonObject, limits?: { readonly signal?: AbortSignal }): Promise<Result>;
+  call(op: string, params: Json, limits?: { readonly signal?: StopSignal }): Promise<Result>;
   /** Yields the cursor first, then the thread's events. */
   subscribe(params: SubscribeParams): AsyncIterable<Delivered>;
   close(): Promise<void>;
@@ -93,37 +116,46 @@ export interface Link {
 // never reused; a subscription is known by its request's id. A line that is none of these, a key a frame does not
 // list, an id that does not increase, a frame before `hello` or a second `hello` makes the host close the pipe.
 
-export interface HelloRequest { readonly jsonrpc: "2.0"; readonly id: number; readonly method: "hello"; readonly params: { readonly versions: readonly LinkVersion[] } }
-
-export interface CallRequest {
+export interface HelloRequest {
   readonly jsonrpc: "2.0";
   readonly id: number;
-  readonly method: "call";
-  readonly params: {
-    readonly op: string;
-    readonly params: JsonObject;
-    /** Carried by thread_create, thread_send, thread_interrupt, harnesses, models and thread_receipt alone. */
-    readonly env_given?: boolean;
-    readonly env?: { readonly [name: string]: string };
-    /** Carried by every op that names a thread, and thread_create. */
-    readonly selector?: Selector;
-  };
+  readonly method: "hello";
+  /** Non-empty, each a positive integer: a caller may offer versions this contract does not state. */
+  readonly params: { readonly versions: readonly [number, ...number[]] };
 }
+
+/** The ops that carry `env_given` (and may carry `env`); no other op does. */
+export type EnvGivenOp = "thread_create" | "thread_send" | "thread_interrupt" | "harnesses" | "models" | "thread_receipt";
+/** The ops that name a thread, with `thread_create` and `thread_receipt`: each carries `selector`. */
+export type SelectorOp =
+  | "thread_create" | "thread_receipt" | "thread_send" | "thread_interrupt" | "thread_retract" | "thread_set_model"
+  | "thread_set_reasoning" | "thread_close" | "thread_read" | "thread_rename" | "request_answer" | "thread_config_get"
+  | "thread_config_set" | "entity_cancel";
+
+type CallFields<Op extends string> =
+  & { readonly op: Op; readonly params: JsonObject }
+  & (Op extends EnvGivenOp ? { readonly env_given: boolean; readonly env?: { readonly [name: string]: string } } : { readonly env_given?: never; readonly env?: never })
+  & (Op extends SelectorOp ? { readonly selector: Selector } : { readonly selector?: never });
+
+/** A call of a registry op: its `env_given` and `selector` are there exactly where the spec requires them. */
+export type CallParams = { [Op in EnvGivenOp | SelectorOp]: CallFields<Op> }[EnvGivenOp | SelectorOp] | CallFields<"thread_list" | "sessions" | "session_delete" | "account_login" | "account_logout" | "fleet" | "devices" | "install">;
+
+export interface CallRequest { readonly jsonrpc: "2.0"; readonly id: number; readonly method: "call"; readonly params: CallParams }
 
 export interface SubscribeRequest {
   readonly jsonrpc: "2.0";
   readonly id: number;
   readonly method: "subscribe";
-  readonly params: Omit<SubscribeParams, "signal"> & { readonly all_scope?: boolean; readonly selector?: Selector };
+  readonly params: Omit<SubscribeParams, "signal"> & { readonly selector?: Selector };
 }
 
 export interface CloseRequest { readonly jsonrpc: "2.0"; readonly id: number; readonly method: "close"; readonly params: Record<string, never> }
 
 export type LinkRequest = HelloRequest | CallRequest | SubscribeRequest | CloseRequest;
 
-/** Tops a subscription's window up by `n` events: a caller opens with 64 and tops up when 32 are left. */
+/** Tops a subscription's window up by `n` (a positive integer): a caller grants 64 and tops up when 32 are left. */
 export interface CreditNotification { readonly jsonrpc: "2.0"; readonly method: "credit"; readonly params: { readonly sub: number; readonly n: number } }
-/** Drops a call's answer (not its work) or ends a subscription with no `end`. */
+/** Drops a call's answer (not its work), or ends a subscription with no `end`. */
 export interface CancelNotification { readonly jsonrpc: "2.0"; readonly method: "cancel"; readonly params: { readonly id: number } }
 
 export type CallerFrame = LinkRequest | CreditNotification | CancelNotification;
@@ -131,14 +163,19 @@ export type CallerFrame = LinkRequest | CreditNotification | CancelNotification;
 export interface EventNotification { readonly jsonrpc: "2.0"; readonly method: "event"; readonly params: { readonly sub: number; readonly event: Delivered } }
 export interface EndNotification { readonly jsonrpc: "2.0"; readonly method: "end"; readonly params: { readonly sub: number; readonly error?: FapError } }
 
-/** `hello`'s reply carries `Hello`, `call`'s the call's `Result`, `subscribe`'s `{ sub }`, `close`'s `{}`. */
-export interface ResultReply { readonly jsonrpc: "2.0"; readonly id: number; readonly result: JsonObject }
+interface Reply<R> { readonly jsonrpc: "2.0"; readonly id: number; readonly result: R; readonly error?: never }
+export type HelloReply = Reply<Hello>;
+export type CallReply = Reply<Result>;
+export type SubscribeReply = Reply<{ readonly sub: number }>;
+export type CloseReply = Reply<Record<string, never>>;
 
 /**
- * Error replies: 1, the request failed on the host with an error of its own; 2, the host read it after its goodbye
- * and ran none of it (send it once more on a fresh pipe); 3, `hello` named no version the host speaks.
+ * 1: the request failed on the host with an error of its own. 2: the host read it after its goodbye and ran none of
+ * it; send it once more on a fresh pipe. 3: `hello` offered no version the host speaks, which it lists.
  */
-export type ErrorReplyCode = 1 | 2 | 3;
-export interface ErrorReply { readonly jsonrpc: "2.0"; readonly id: number; readonly error: { readonly code: ErrorReplyCode; readonly message: string; readonly data?: JsonObject } }
+export type ErrorReply = { readonly jsonrpc: "2.0"; readonly id: number; readonly result?: never } & (
+  | { readonly error: { readonly code: 1 | 2; readonly message: string; readonly data?: JsonObject } }
+  | { readonly error: { readonly code: 3; readonly message: string; readonly data: { readonly versions: readonly number[] } } }
+);
 
-export type HostFrame = ResultReply | ErrorReply | EventNotification | EndNotification;
+export type HostFrame = HelloReply | CallReply | SubscribeReply | CloseReply | ErrorReply | EventNotification | EndNotification;

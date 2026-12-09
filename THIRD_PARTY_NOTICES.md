@@ -2741,9 +2741,8 @@ Copyright 2015 Marco Castelluccio.
 `packages/fap-link/link.ts` states the Link (`hello`, `call`, `subscribe`, `close`) and its pipe
 frames as the public FAP specification describes them,
 [sisyphuslabs/fap](https://github.com/sisyphuslabs/fap) at revision
-`4a91ea69030fc625cc74df02824c151fed382f0b` (`docs/protocol/link.mdx`), under the MIT license
-below. The type shapes follow that document; no code was copied. Ovis speaks to omo-harness's
-`link serve` as a separate process and ships none of its code.
+`4a91ea69030fc625cc74df02824c151fed382f0b` (`docs/protocol/link.mdx`, `docs/protocol/events.mdx` and `schema/ops.json`), under the MIT
+license below. The type shapes follow those documents; no code was copied.
 
 ```
 MIT License
