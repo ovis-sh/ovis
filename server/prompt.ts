@@ -10,11 +10,13 @@ import { resolveAgent } from "./pane-context.ts";
 import { processAlive, processStartedAt, processStartUpperBoundAsync } from "./process-start.ts";
 import { commandInvocations, commandOutcome, CommandReservations, dialogSettlingScreen, ownsCommandDialog, WINDOW_MS as COMMAND_WINDOW_MS, type CommandSend } from "./outcome.ts";
 import { codexTranscriptPath, paneCodexHomePlaced, unansweredCodexQuestions } from "./codex.ts";
+import { isSessionHistoryAgent } from "./session-history.ts";
 import { HerdrError, paneGet, paneProcessInfo, paneRead, paneScrollInfo, paneSendKeys, paneSendText, type ProcessInfo } from "./herdr/client.ts";
 import { isKiroChatProcess, kiroRecordStillOpenInFile } from "./kiro.ts";
 import { plainPosixShell } from "./shell-agent.ts";
 import { kiroRecord } from "./dialogs/kiro-record.ts";
 import { isPiProcess, piTranscriptPath } from "./pi.ts";
+import { PI_BUILTIN_REGISTRY } from "./skills/pi.ts";
 import { heldOmoProcess } from "./omo.ts";
 import { OmoAskReader, ompAsksAfter, type OmoAsks } from "./omo-ask.ts";
 import { ompCallPrompt, ompFormPrompt, ompMarkdownPrompt, ompOpenCall, ompStepPrompt } from "./omp-ask.ts";
@@ -100,6 +102,8 @@ type PaneCommandSend = CommandSend & {
     replaced?: true;
   };
   sessionChange?: { readonly terminalId: string; identity?: string };
+  /** an older app's bare `/resume` (olderAppResume): recorded as terminal-required and never typed */
+  readonly withheld?: true;
 };
 /** What the chat last sent to each pane: Claude Code puts that text back in its input box when the send is cancelled right after it. */
 const chatSent = new Map<string, { text: string; commands: PaneCommandSend[]; reservations: CommandReservations }>();
@@ -227,18 +231,15 @@ export function prepareCommandSend(pane: HerdrPane, text: string, screen = ""): 
  * template or an extension's command depends on what that Pi loaded, which no catalog proves, and
  * pi-delivery.ts settles it on the first record Pi writes after it. A skill is read back from its record.
  */
-export function piRunsCommand(pane: HerdrPane, text: string): boolean {
+export function piRunsCommand(text: string): boolean {
   const typed = piRecordText(text);
   if (typed.startsWith("!")) return (typed.startsWith("!!") ? typed.slice(2) : typed.slice(1)).trim().length > 0;
   const name = /^\/(\S+)(?:\s|$)/u.exec(typed)?.[1];
   if (!name) return false;
-  const cached = cachedPaneCommands(pane);
-  const commands = cached?.agent === "pi" ? cached.commands : builtinCommands("pi");
-  return commands.some((row) => {
-    if (row.trigger !== undefined || row.source !== "builtin" || row.name !== name) return false;
-    if (typed === `/${name}`) return true;
-    return typed.startsWith(`/${name} `) && (row.forms ?? []).some((form) => form.match !== "bare");
-  });
+  // the full registry, not the Chat menu: a builtin Chat leaves unlisted (`/reload`) still runs when typed
+  const takesArgument = PI_BUILTIN_REGISTRY.get(name);
+  if (takesArgument === undefined) return false;
+  return typed === `/${name}` || (takesArgument && typed.startsWith(`/${name} `));
 }
 
 /** A hint only: what that Pi loaded may differ, so the receipt stays (pi-delivery.ts settles it on the first record after it). */
@@ -249,14 +250,33 @@ export function piListsTemplate(pane: HerdrPane, text: string): boolean {
     row.trigger === undefined && row.source !== "builtin" && row.source !== "skill" && row.name === name);
 }
 
+/**
+ * Bare `/resume` from Chat to an agent whose sessions Ovis lists. Today's Chat opens Earlier sessions for it and never
+ * sends it; an app of 0.5.16 or older (the Android 1.0.13 shell bundles one) still sends it as plain text since the
+ * catalog stopped marking `/resume` terminal-only. The PC answers it as a pane-only command and types nothing, so
+ * the agent's own session picker never opens under Chat.
+ */
+function olderAppResume(agent: string, commands: readonly SlashCommand[], text: string): boolean {
+  return /^\/resume$/iu.test(text.trim()) && isSessionHistoryAgent(agent)
+    && commands.some((row) => (row.trigger ?? "/") === "/" && row.source === "builtin" && row.name === "resume");
+}
+
 export function commandSendFrom(pane: HerdrPane, agent: string, commands: SlashCommand[], text: string, screen = ""): PaneCommandSend | undefined {
   const invocations = commandInvocations(agent, text, commands);
   if (invocations.length === 0) return undefined;
-  const sessionChange = /^\/(?:clear|new|reset|resume)(?:\s|$)/iu.test(text.trim())
-    && commands.some((row) => row.source === "builtin" && row.name === invocations[0]?.name);
+  const first = invocations[0]!;
+  const withheld = olderAppResume(agent, commands, text);
+  // a row whose every form takes an argument, sent without one, opens the agent's own picker in the pane
+  const row = text.trim().toLocaleLowerCase() === `/${first.name.toLocaleLowerCase()}`
+    ? commands.find((row) => (row.trigger ?? "/") === "/" && row.name.toLocaleLowerCase() === first.name.toLocaleLowerCase()) : undefined;
+  const pickerOnly = (row?.forms?.length ?? 0) > 0 && !row!.forms!.some((form) => form.match === "bare");
+  const sessionChange = !withheld && /^\/(?:clear|new|reset|resume)(?:\s|$)/iu.test(text.trim())
+    && commands.some((row) => row.source === "builtin" && row.name === first.name);
   return { id: randomBytes(12).toString("hex"), text, at: Date.now(), agent, identity: outcomeIdentity(pane),
     visibility: { terminalId: pane.terminal_id, discovering: pane.agent_session == null, identity: outcomeIdentity(pane), label: pane.agent },
-    screen, invocations, form: invocations[0]?.form ?? null, store: null,
+    screen, invocations, form: first.form ?? null, store: null,
+    ...(withheld ? { withheld: true as const } : {}),
+    ...(withheld || pickerOnly ? { terminalRequired: true as const } : {}),
     ...(sessionChange ? { sessionChange: { terminalId: pane.terminal_id } } : {}) };
 }
 
@@ -364,7 +384,8 @@ async function commandOutcomes(paneId: string, pane: HerdrPane, prompt: Interact
   const watched = commands.filter((sent) => sent.visibility?.process && !sent.visibility.replaced
     && (sent.visibility.discovering || now < sent.at + COMMAND_WINDOW_MS));
   // The transcript can be megabytes; read it only while a send can still change from it.
-  const open = commands.some((sent) => sent.outcome?.state !== "result-observed" && sent.form?.interaction !== "terminal"
+  const open = commands.some((sent) => sent.outcome?.state !== "result-observed" && !sent.terminalRequired
+    && !(sent.agent === "omp" && sent.invocations[0]?.name.toLocaleLowerCase() === "btw")
     && now < sent.at + COMMAND_WINDOW_MS);
   // one read of the pane's processes serves the binding checks and the transcript's lookup alike; a read that
   // failed answers neither, and the lookup asks herdr itself (an attach client found there names the job's session)
@@ -836,7 +857,7 @@ function claudeInputBoxEndsScreen(screen: string): boolean {
   return /^[❯!]/.test(content) && !/^❯\s*\d+\./.test(content);
 }
 
-export async function readPrompt(paneId: string, codexHome?: string, openCodeStateDir?: string, openCodeState = defaultOpenCodeState, signal?: AbortSignal, settling?: (prompt: InteractivePrompt | null) => boolean): Promise<{ agent: string; status: string; prompt: InteractivePrompt | null; pane: HerdrPane; panes: HerdrPane[]; snapshot: SessionSnapshot; screen?: string; stale?: boolean; inputUnverified?: true }> {
+async function readPrompt(paneId: string, codexHome?: string, openCodeStateDir?: string, openCodeState = defaultOpenCodeState, signal?: AbortSignal, settling?: (prompt: InteractivePrompt | null) => boolean): Promise<{ agent: string; status: string; prompt: InteractivePrompt | null; pane: HerdrPane; panes: HerdrPane[]; snapshot: SessionSnapshot; screen?: string; stale?: boolean; inputUnverified?: true }> {
   const before = openCodeState.checkpoint();
   const snapshot = await openCodeState.snapshot();
   const { panes } = snapshot;
@@ -1706,16 +1727,9 @@ export interface PromptRequestOptions {
   readOnly?: boolean;
   openCodeStateDir?: string;
   openCodeState?: OpenCodePromptState;
-  /**
-   * told as an answer begins on a pane; what it gives back is told once the answer ended: the way it went when it was
-   * delivered (`native`: through the agent's service, hook, extension or ACP keeper; `record` or `screen`: as keys for a
-   * card read from the agent's session record or off the screen), else null
-   */
   onAnswering?: (paneId: string) => (way: AnswerWay | null) => void;
   /** the approvals an agent this server started holds through its hook */
   approvals?: ApprovalHub;
-  /** the owner who answers (the paired device, else how he got in) */
-  answeredBy?: string;
   answerDeadlineMs?: number;
   beforeKey?: (paneId: string, agent: string, deadline: AbortSignal) => Promise<void>;
 }
@@ -1755,15 +1769,6 @@ const heldOnly = (prompt: InteractivePrompt | null): boolean =>
 function heldRequestOf(prompt: InteractivePrompt, promptId: string, approvals: ApprovalHub | undefined): string | null {
   return approvals !== undefined && approvalDialog(prompt) !== null && promptId.startsWith(`${prompt.id}.`)
     ? promptId.slice(prompt.id.length + 1) : null;
-}
-
-/** The terminal card a device can see through FAP, without its answer controls. */
-export async function readRequestCard(paneId: string, signal: AbortSignal): Promise<InteractivePrompt | null> {
-  const cmd = cmdPending(approvalHub, paneId);
-  if (cmd) return cmdCard(cmd);
-  const read = await readPrompt(paneId, undefined, undefined, defaultOpenCodeState, signal);
-  if (read.stale || read.inputUnverified || !read.pane.agent || !read.prompt || read.prompt.fallback) return null;
-  return withHeldPermission(paneId, read.prompt, approvalHub ?? undefined);
 }
 
 /**
@@ -2617,6 +2622,19 @@ async function answerPrompt(request: Pick<Request, "signal">, body: PromptAnswer
               return agyCustomEditorMatches(screen, parsed, ticks, draft);
             case "fallback-gjc-menu":
               return gjcCustomEditorMatches(screen, parsed, draft);
+            case "agy-approval": case "agy-trust": case "claude-approval": case "claude-confirm":
+            case "claude-effort": case "claude-goal": case "claude-held": case "claude-model": case "claude-plan":
+            case "claude-question": case "claude-submit": case "cmd-question": case "codex-approval":
+            case "codex-async-question": case "codex-menu": case "codex-model": case "codex-question":
+            case "codex-queued-question": case "copilot-question": case "devin-trust": case "dsh-question":
+            case "fallback-keys": case "fallback-menu": case "hermes-approval": case "hermes-help":
+            case "hermes-input": case "hermes-profile": case "hermes-question": case "hermes-reload-skills":
+            case "hermes-status": case "hermes-version": case "kiro-approval": case "letta-effort":
+            case "letta-model": case "omo-model": case "omo-pending": case "omo-question": case "omo-review":
+            case "omo-typing": case "omp-approval": case "omp-form": case "omp-handoff": case "omp-model":
+            case "omp-question": case "omp-submit": case "opencode-permission": case "opencode-question":
+            case "opencode-v1-question": case "pi-ask-submit": case "pi-ask-user": case "pi-confirm": case "pi-input":
+            case "pi-model": case "pi-question": case "pi-questionnaire-submit": case "pi-thinking":
             default:
               return false;
           }

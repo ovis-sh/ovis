@@ -406,7 +406,6 @@ export const CLAUDE_DIALOG_WAIT_MS = 10 * 60_000;
  * `authorize` throws once the sender may no longer send: it is asked before each Esc, and again
  * right before herdr is written to. A send with less than RESTORED_CLEAR_RESERVE_MS left before its
  * `deadline` clears nothing: it would erase the copy, then time out without sending.
- * `sent` is the last message the sender itself typed there: the chat's own by default, a FAP turn's when its driver asks.
  */
 export async function freeClaudeBox(paneId: string, working: boolean, authorize: () => void, deadline: number, automatic = false, sent = lastChatSubmitted(paneId)): Promise<void> {
   let refused: unknown;
@@ -701,6 +700,8 @@ export function createSubmitText({ options, lastTyped, attachments, terminalAtta
           inTime();
         }
         if (pane) command = prepareCommandSend(pane, text, beforeScreen);
+        // an older app's bare /resume (prompt.ts olderAppResume): answered as pane-only, nothing typed
+        if (command?.withheld) { noteSubmitted(paneId, text, recorded(command)); return; }
         const snapshotTop = pane?.scroll?.max_offset_from_bottom;
         if (command && beforeScreen !== undefined && snapshotTop !== undefined) {
           void paneScrollInfo(paneId).then((scroll) => {
