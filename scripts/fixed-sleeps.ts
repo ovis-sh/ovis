@@ -25,12 +25,9 @@
  * could. Counted in scripts/turn-waits.json, which may only shrink (`bun scripts/fixed-sleeps.ts --turns`);
  * not counted: a turn inside a loop that polls a condition, and one raced against the event.
  */
-import roots from "./ratchets/roots.json";
-import { files, lineOf, read, stripComments } from "./source-scan.ts";
+import { HOME, lineOf, read, stripComments, under } from "./source-scan.ts";
 
-const { web, host, shared, scripts, site, telemetry, tui, integrations, pushRelay, relay, native } = roots;
-/** The files matching `pattern` under each of `folders`, sorted as one list: a folder may sit deeper than the top, and Bun.Glob braces take no "/". */
-const under = (folders: readonly string[], pattern: string): string[] => folders.flatMap((folder) => files(`${folder}/${pattern}`)).sort();
+const { web, host, shared, scripts, site, telemetry, tui, integrations, pushRelay, relay, native } = HOME;
 
 const SLEEP = /\bBun\.sleep(?:Sync)?\s*\(|\b\w+(?:\.\w+)*\.waitForTimeout\s*\(|\bnew Promise(?:<[^>]*>)?\(\s*(?:async\s*)?(?:function\s*)?\(?\s*(\w+)\s*\)?\s*(?:=>)?\s*\{?\s*(?:window\.|globalThis\.)?setTimeout\(\s*(?:\1|\(\s*\)\s*=>\s*\{?\s*\1\s*\(\s*\)\s*;?\s*\}?)\s*,(?!\s*0\s*\))/g;
 const BOUND = /Date\.now\(\)|performance\.now\(\)|[Dd]eadline|\b\w+\s*<=?\s*(?:\d|[A-Z][A-Z0-9_]*\b|\w*(?:[Tt]ries|[Aa]ttempts|[Rr]etries|[Mm]ax|[Ll]imit)\w*)/;
