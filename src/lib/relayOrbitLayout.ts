@@ -353,7 +353,7 @@ export function buildOrbitModel({
 
   for (const { row, paired } of inventory.registered) {
     const conn = paired?.connection;
-    const state = row.current ? t("This device") : registeredDeviceLastUse(row, t);
+    const state = registeredDeviceLastUse(row, t);
     const label = registeredDeviceName(row, t);
     nodes.push({ id: `account-device:${row.key}`, label, kind: deviceKindOf(label), route: "unknown", hostRoutes: conn ? [conn.route] : [],
       state, subtitle: state, routeLabel: conn ? routeWords(conn.route, conn.relay, t) : state, rttMs: conn?.rtt_ms ?? null,

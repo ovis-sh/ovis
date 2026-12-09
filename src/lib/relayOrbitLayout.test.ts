@@ -113,7 +113,7 @@ describe("buildOrbitModel", () => {
     for (const [model, peer] of [[a, "B"], [b, "A"]] as const) {
       expect(model.nodes.map(n => [n.id, n.state, n.status])).toEqual([
         [`account:${peer}`, "On", "ready"], ["account:C", "On", "ready"],
-        ["account-device:phone", "Last used 2026-12-08", null], ["account-device:viewer", "This device", null],
+        ["account-device:phone", "Last used 2026-12-08", null], ["account-device:viewer", "In use now", null],
       ]);
       expect(model.center.connectedCount).toBe(model.nodes.filter(n => n.kind === "pc" && n.status === "ready").length);
     }

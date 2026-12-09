@@ -16,6 +16,7 @@ export function registeredDeviceName(row: RegisteredDevice, t: Translate): strin
 }
 
 export function registeredDeviceLastUse(row: RegisteredDevice, t: Translate): string {
+  if (row.current) return t("In use now|pc state");
   return row.lastUse ? t("Last used {date}", { date: row.lastUse }) : t("Last use unknown");
 }
 

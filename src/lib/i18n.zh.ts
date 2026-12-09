@@ -40,6 +40,7 @@ const BASE: Record<string, string> = {
   "Device {number}": "设备 {number}",
   "Last used {date}": "上次使用 {date}",
   "Last use unknown": "无使用记录",
+  "In use now|pc state": "正在使用",
   "Connect devices": "连接设备",
   "PCs & devices": "电脑和设备",
   "Rename…": "重命名…",

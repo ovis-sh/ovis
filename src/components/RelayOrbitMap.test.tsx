@@ -154,7 +154,8 @@ it("draws the code-paired viewer once, on its host route, without merging anothe
   await page.render(signedIn({ accountDevices: [registered], devices: [lanPhone, twin], onSelectTarget: picked }));
   const id = `account-device:${registered.key}`;
   expect(nodes().map(el => el.getAttribute("data-orbit-node")).sort()).toEqual([id, "device:twin"]);
-  expect(node(id).getAttribute("aria-label")).toBe("Account phone, This device");
+  expect(node(id).getAttribute("aria-label")).toBe("Account phone, In use now");
+  expect(node(id).querySelector(".relay-orbit-sub")?.textContent).toBe("In use now");
   expect(node(id).querySelector(".relay-orbit-status")).toBeNull();
   expect(page.container.querySelectorAll(".relay-orbit-edge.is-direct")).toHaveLength(1);
   await pick(id);
