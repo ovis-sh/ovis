@@ -56,6 +56,7 @@ const CHECKED: readonly (readonly [string, string, string])[] = [
   ["server/entries.ts", "new URL(file, import.meta.url)", "the compiled binary's place, which no move changes"],
   ["server/statusline-install.ts", "new URL(`./${name}`, import.meta.url)", "names statusline-context.ts and statusline-capture.ts, which move with it"],
   ["server/conversation.test.ts", "const agentDir = import.meta.dir;", "any folder that is there will do"],
+  ["server/conversation.test.ts", "fs.statSync(import.meta.dir)", "the stat of any folder will do"],
   ["scripts/server-move.ts", "/^(?:server\\/)?agents\\/([^/]+)/", "reads the agents' folders of the layout the moves make, never a file's place"],
 ];
 
@@ -274,10 +275,12 @@ function editsOf(file: string, code: string): Edit[] {
     if (fromPlace) entryFromHere(node, next.target, next.text !== literal.text);
     if (next.text !== literal.text) edits.push({ start: literal.start, end: literal.end, text: next.text });
   };
+  /** A join or a resolve of node:path, the only calls this tool reads as building a path from their arguments. */
+  const buildsPath = (node: ts.Node): node is ts.CallExpression => ts.isCallExpression(node)
+    && /^(?:join|resolve)$/.test(ts.isPropertyAccessExpression(node.expression) ? node.expression.name.text : node.expression.getText(source));
   /** Consecutive literals of a join or a resolve that spell a repository path out (`"server", "x.ts"`), and a moved folder joined to a computed name. */
   const repositoryParts = (call: ts.CallExpression): void => {
-    const callee = ts.isPropertyAccessExpression(call.expression) ? call.expression.name.text : call.expression.getText(source);
-    if (callee !== "join" && callee !== "resolve") return;
+    if (!buildsPath(call)) return;
     const args = call.arguments;
     for (let first = 0; first < args.length;) {
       if (!plain(args[first]!) || handled.has(args[first]!)) { first++; continue; }
@@ -317,8 +320,9 @@ function editsOf(file: string, code: string): Edit[] {
       } else if (callee === "Bun.resolveSync" && args[1] !== undefined && isMeta(args[1], "dir")) {
         handled.add(args[1]);
         if (args[0] !== undefined) rewrite(args[0], true, "module");
-      } else if (placeAt >= 0) {
-        // join(import.meta.dir, "a", "b", `c-${x}`): the literals after it, up to a template, are one path
+      } else if (placeAt >= 0 && placeAt < args.length - 1 && buildsPath(node)) {
+        // join(import.meta.dir, "a", "b", `c-${x}`): the literals after it, up to a template, are one path; any other
+        // use of the file's own place, join(import.meta.dir) alone and readdirSync(import.meta.dir) too, is left to a person
         handled.add(args[placeAt]!);
         const run: ts.Node[] = [];
         for (const arg of args.slice(placeAt + 1)) {
@@ -328,7 +332,7 @@ function editsOf(file: string, code: string): Edit[] {
           if (!literal.whole) break;
         }
         for (const arg of run) handled.add(arg);
-        if (run.length === 0) { if (moving(file) && args.length > placeAt + 1) flag(node, "a path from import.meta.dir that is not a literal"); }
+        if (run.length === 0) { if (moving(file)) flag(node, "a path from import.meta.dir that is not a literal"); }
         else {
           const first = head(run[0]!)!, last = head(run.at(-1)!)!;
           const written = run.map((arg) => head(arg)!.text).join("/");

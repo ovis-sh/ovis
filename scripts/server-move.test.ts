@@ -221,6 +221,17 @@ describe("server-move", () => {
     expect(out).not.toContain(".js");
   });
 
+  it("lists a moved file's own place handed to a call that builds no path from it", () => {
+    const root = repoOf({
+      ...FILES,
+      "server/widget.ts": `${FILES["server/widget.ts"]!}import { readdirSync } from "node:fs";\nexport const listed = readdirSync(import.meta.dir);\nexport const folder = join(import.meta.dir);\n`,
+    });
+    const { code, out } = move(root, "platform");
+    expect(code).toBe(2);
+    expect(out).toContain("server/platform/widget.ts:8: import.meta.dir used in a way this tool does not read");
+    expect(out).toContain("server/platform/widget.ts:9: import.meta.dir used in a way this tool does not read");
+  });
+
   it("refuses a row whose file is gone", () => {
     const root = repoOf({ ...FILES, "server/layers.ts": LAYERS.replace('"widget.ts": "platform",', '"widget.ts": "platform",\n  "gone.ts": "platform",') });
     const { code, out } = move(root, "platform");
