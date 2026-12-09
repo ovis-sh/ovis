@@ -200,6 +200,9 @@ async function setup(label: string, agent = "claude", screen = "› Message\n", 
   }
   const server = createServer({ ...options, port: 0, stateDir: join(root, `state-${id}`) });
   entry.stop = server.stop;
+  // herdr's status events are heard from here on: a report sent before, as the test's first one can be on a busy PC, lands
+  // before the collector's first snapshot, which then already holds it, and no change is ever told
+  await server.statusReady;
   const socket = new Socket(server.port); entry.sockets.push(socket);
   await socket.attach(pane);
   const bytes = () => readFileSync(log, "utf8").split("\n").slice(0, -1).filter(Boolean).map((line) => JSON.parse(line) as string).join("");
