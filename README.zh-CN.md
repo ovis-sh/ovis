@@ -71,7 +71,7 @@ irm https://ovis.sh/install.ps1 | iex
 - **真正的终端，一键即达。** 手机上还有按键栏。
 - **随时随地启动新智能体。** 在桌面或手机上选好文件夹即可。
 - **所有工作区，一个列表。** 也包括通过中继或 SSH 连接的你的其他电脑。
-- **用你选的浏览器。** 在 **设置 → 浏览器** 中给 Claude Code、Codex 或 GitHub Copilot 配上浏览器工具（Chrome DevTools MCP 或 Playwright MCP），桌面应用也能用你选的浏览器打开链接。
+- **用你选的浏览器打开链接。** 桌面应用可以用你选的浏览器打开网页链接（**设置 → 聊天 → 文件**）。
 
 [全部功能 →](docs/guide.md#features)
 
@@ -91,7 +91,7 @@ irm https://ovis.sh/install.ps1 | iex
 ## 文档
 
 - **[用户指南](docs/guide.md)：** [快速入门](docs/guide.md#quick-start) · [支持的智能体](docs/guide.md#supported-agents) · [手机](docs/guide.md#on-your-phone) · [远程电脑](docs/remote-pcs.md) · [终端界面（`ovis tui`）](docs/tui.md) · [配置](docs/guide.md#configuration) · [常见问题](docs/guide.md#faq)
-- **[INSTALL.md](INSTALL.md)：** 所有安装方式的分步说明。
+- **[INSTALL.md](INSTALL.md)：** 一行安装命令的分步说明。
 - **[用编程智能体设置电脑](docs/agent-setup.md)：** 一句可直接粘贴的话，以及智能体安装 Ovis 并把电脑加入你账户时遵循的 [Skill](skills/ovis-setup/SKILL.md)。
 - **[演示](https://ovis.sh/demo/)** · **[更新日志](CHANGELOG.md)**
 
@@ -99,7 +99,7 @@ irm https://ovis.sh/install.ps1 | iex
 
 ## 参与贡献
 
-环境准备和检查步骤见 [CONTRIBUTING.md](CONTRIBUTING.md)，另可参考[开发文档](docs/development.md)、[DESIGN.md](DESIGN.md) 和 [SECURITY.md](SECURITY.md)。编程智能体在帮人安装时遵循 [INSTALL.md](INSTALL.md)，设置电脑并加入账户时遵循 [ovis-setup Skill](skills/ovis-setup/SKILL.md)，修改仓库时遵循 [AGENTS.md](AGENTS.md) 和[评审规则](.github/REVIEW.md)。
+环境准备和检查步骤见 [CONTRIBUTING.md](CONTRIBUTING.md)，另可参考[开发文档](docs/development.md)、[DESIGN.md](DESIGN.md) 和 [SECURITY.md](SECURITY.md)。编程智能体在帮人安装时遵循 [INSTALL.md](INSTALL.md)，设置电脑并加入账户时遵循 [ovis-setup Skill](skills/ovis-setup/SKILL.md)。
 
 ## 致谢
 

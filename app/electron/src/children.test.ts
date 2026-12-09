@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { readSaved } from "../../../shared/desktop-command-listener.ts";
 import { processStart, processStartSync, withoutInherited } from "../../../shared/desktop-process.ts";
+import { RENAMED } from "../../../server/legacy-env.ts";
 import { choosePort, compareVersions, coreEnv, endLeftover, installCore, layout, openLog, portFree, processCommand, serverEnv, startCore, startServer, stopServer, writeSaved } from "./children.ts";
 
 const dirs: string[] = [];
@@ -98,11 +99,15 @@ describe("environments", () => {
     for (const name of ["HERDR_PLUGIN_ROOT", "OVIS_MANAGED", "HERDR_SOCKET", "OVIS_TOKEN"]) expect(env).not.toHaveProperty(name);
   });
 
-  it("passes the built-in browser's endpoint file only when the app names one, never one it was started with", async () => {
-    const inherited = { OVIS_BROWSER_CDP: "/elsewhere/cdp.json" };
-    expect(await serverEnv(inherited, { hc: "/hc", stateDir: "/s", port: 1 })).not.toHaveProperty("OVIS_BROWSER_CDP");
-    expect(await serverEnv(inherited, { hc: "/hc", stateDir: "/s", port: 1, browserDoor: "/app/cdp.json" })).toHaveProperty("OVIS_BROWSER_CDP", "/app/cdp.json");
-    expect(await serverEnv(inherited, { hc: "/hc", stateDir: "/s", port: 1, commandDir: "/app/cli" })).toHaveProperty("OVIS_TERMINAL_COMMAND_DIR", "/app/cli");
+  it("passes the terminal command folder when the app names one", async () => {
+    expect(await serverEnv({}, { hc: "/hc", stateDir: "/s", port: 1, commandDir: "/app/cli" })).toHaveProperty("OVIS_TERMINAL_COMMAND_DIR", "/app/cli");
+  });
+
+  it("drops a token set under its name from before the rename, which the server would take back", async () => {
+    const old = (name: string) => Object.keys(RENAMED).find((legacy) => RENAMED[legacy] === name)!;
+    const env = await serverEnv({ [old("OVIS_TOKEN")]: "t", [old("OVIS_TELEMETRY")]: "0" }, { hc: "/hc", stateDir: "/s", port: 1 });
+    expect(env).not.toHaveProperty(old("OVIS_TOKEN"));
+    expect(env).toHaveProperty(old("OVIS_TELEMETRY"), "0");
   });
 
   it("passes the own window's secret only when the app made one, never one it was started with", async () => {
