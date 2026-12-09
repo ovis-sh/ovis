@@ -324,6 +324,26 @@ describe("buildOrbitModel", () => {
     expect(timed.nodes.filter((node) => node.targetKind === "link").map((node) => [node.label, node.rttMs])).toEqual([["Hung", null], ["Lab", 20]]);
   });
 
+  it("draws a folded tree a check found on by its row alone: dot, ring, line and count say one thing", () => {
+    // another PC this page opens itself, folded: its session is closed on purpose, and the page's check found it on
+    const folded = makeMachine({ id: `shell-pc-${"f".repeat(32)}`, name: "Thin", kind: "relay", state: "disconnected" });
+    const machines = [makeMachine({ id: "local", name: "Desk", kind: "local" }), folded, makeMachine({ id: "retry", name: "retry", kind: "ssh", state: "reconnecting" })];
+    const rowOf = (machine: Machine) => machine.id === folded.id
+      ? pcRow({ session: pcSession(machine), probe: { kind: "answered", route: "relay", rttMs: 20 } })
+      : sessionRow(machine);
+    const links = [{ kind: "account" as const, server_id: "a".repeat(32), name: "Mac", row: pcRow({ probe: { kind: "answered", route: "relay", rttMs: 9 } }) }];
+    const model = buildOrbitModel({ rowOf, links, machines, devices: [], relayStatus: onlineRelay, watching: false, guest: false, t });
+
+    const node = model.nodes.find((drawn) => drawn.targetId === folded.id)!;
+    expect(rowOf(folded).word).toBe("on");
+    expect({ status: node.status, subtitle: node.subtitle, connected: node.connected, offline: node.offline, route: node.route })
+      .toEqual({ status: "ready", subtitle: "Relay", connected: true, offline: false, route: "relay" });
+    // the head counts exactly the green dots it draws
+    const green = model.nodes.filter((drawn) => drawn.status === "ready").length;
+    expect(orbitCounts(machines, [], rowOf, links)).toEqual({ connected: green, total: model.nodes.length });
+    expect([model.center.connectedCount, green]).toEqual([2, 2]);
+  });
+
   it("leaves a device the account let in, seen by a Portal visitor, neither connected nor offline", () => {
     const model = buildOrbitModel({
       rowOf: sessionRow, links: [],

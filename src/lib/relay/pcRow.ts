@@ -103,9 +103,12 @@ function rowWord(facts: PcRowFacts, reach: PcReachability["reach"], firstCheck: 
   }
 }
 
-/** A PC of the roster is open, as every place that shows it says: its session is up and its row says nothing against it. */
-export function rowOnline(machine: { readonly state: string }, row: Pick<PcRow, "failure" | "word">): boolean {
-  return machine.state === "connected" && row.failure === undefined && row.word !== "off";
+/**
+ * A PC is On, as every place that shows it says: its row's word, the one its dot is drawn from (DOT). A folded tree has no
+ * session and is On when a check found it on; a session's own panes and runtime are the session's (pcSession.machineOnline).
+ */
+export function rowOnline(row: Pick<PcRow, "word">): boolean {
+  return row.word === "on";
 }
 
 /** A healthy row can show the check's measured time; a session's synthetic zero only proves reachability. */
