@@ -8,9 +8,11 @@ export interface RelayServerTree { dir: string; createServer: typeof createServe
 
 export async function relayServerTree(dir = process.env["RELAY_E2E_SERVER_DIR"] || join(import.meta.dir, "..")): Promise<RelayServerTree> {
   const tree = resolve(dir);
-  if (!existsSync(join(tree, "server/relay/service.ts"))) throw new Error(`${tree} holds no apps/host/relay/: not a relay-capable server tree`);
-  const { createServer } = await import(join(tree, "server/index.ts")) as typeof import("../apps/host/index.ts");
-  const { RelayService } = await import(join(tree, "server/relay/service.ts")) as typeof import("../apps/host/relay/service.ts");
+  // The skew check supplies an older release tree. Load both modules from the same host.
+  const host = [join(tree, "apps/host"), join(tree, "server")].find((dir) => existsSync(join(dir, "relay/service.ts")));
+  if (!host) throw new Error(`${tree} is not a relay-capable server tree`);
+  const { createServer } = await import(join(host, "index.ts")) as typeof import("../apps/host/index.ts");
+  const { RelayService } = await import(join(host, "relay/service.ts")) as typeof import("../apps/host/relay/service.ts");
   return { dir: tree, createServer, RelayService };
 }
 

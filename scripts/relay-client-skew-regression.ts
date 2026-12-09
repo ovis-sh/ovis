@@ -1,12 +1,12 @@
 /**
  * An older client against this checkout's server, the reverse of `relay-e2e-regression.ts --skew`. The phone app
  * carries its own copy of the client (docs/development.md#the-phone-apps-client), so a PC must keep working
- * with every app build at or above the oldest client it supports (server/relay/client-floor.ts). This builds the
+ * with every app build at or above the oldest client it supports (apps/host/relay/client-floor.ts). This builds the
  * hosted shell of a release tag in a worktree of its own, serves it as Cloudflare Pages would (pages-static.ts) with
  * the app's contract set on the page (lib/appShell.ts), and opens this checkout's PC through the Bun relay: it pairs,
  * attaches a terminal, types, and reads the output back in the page and in herdr's own pane.
  *
- * The tag is by default the oldest client a store build carries (server/relay/store-app-versions.json) at or above the
+ * The tag is by default the oldest client a store build carries (apps/host/relay/store-app-versions.json) at or above the
  * floor; while no store build carries one, the latest release at or below this checkout's version, which the first store
  * build to carry the client will hold. A checkout without the tag (CI's shallow one) fetches it from the public repository.
  * The browser lane runs it (scripts/ci-browser.sh).

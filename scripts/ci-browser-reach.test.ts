@@ -128,9 +128,10 @@ describe("a pull request's reach into the browser jobs", () => {
       expect(demoOnly).not.toContain(live);
     }
     const loaded = new Set(demoOnly.flatMap((script) => [...importClosure(root, script).files]));
-    expect([...loaded].filter((file) => file.startsWith("server/")), "A script left out for a server-only change loads a file of the server").toEqual([]);
+    const hostFile = (path: string) => /^(?:server|apps\/(?:host|cli))\//.test(path);
+    expect([...loaded].filter(hostFile), "A script left out for a server-only change loads a file of the server").toEqual([]);
     const named = namedPaths([...loaded].filter((file) => file.startsWith("scripts/")));
-    expect([...named.keys()].filter((path) => path.startsWith("server/")), "A script left out for a server-only change names a file of the server").toEqual([]);
+    expect([...named.keys()].filter(hostFile), "A script left out for a server-only change names a file of the server").toEqual([]);
   });
 });
 
