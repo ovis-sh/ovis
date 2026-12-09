@@ -1768,6 +1768,7 @@ export function Composer({
                     case "skill-project": return t("Project skills");
                     case "skill-bundled": return t("Built-in skills");
                     case "skill-plugin": return t("Plugin skills");
+                    case "builtin": case "plugin": case "project": case "skill": case "user":
                     default: return t(SOURCE_LABEL[group]);
                   }
                 };
