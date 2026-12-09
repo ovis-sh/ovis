@@ -5,9 +5,11 @@ import { FILES, git, LAYERS, move, read, repoOf, tree } from "./server-move.fixt
 
 describe("server-move", () => {
   it("moves only the selected root and preserves imports across both sides, including directory imports", () => {
+    // a directory import, written out of a literal so this file's own import rule (extensions required) does not read it
+    const directory = "../src/lib";
     const root = repoOf({
       "src/lib/index.ts": 'export { x } from "../../shared/x.js";\n',
-      "shared/x.ts": 'export const x = 1; export const lib = () => import("../src/lib");\n',
+      "shared/x.ts": `export const x = 1; export const lib = () => import("${directory}");\n`,
     });
     expect(move(root, "--only", "web").code).toBe(0);
     expect(read(root, "apps/web/src/lib/index.ts")).toContain('"../../../../shared/x.js"');
