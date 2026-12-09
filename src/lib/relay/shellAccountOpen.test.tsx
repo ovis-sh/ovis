@@ -48,11 +48,12 @@ let browser: ReturnType<typeof createShellTestPage>;
 beforeEach(() => { browser = createShellTestPage(); browser.setVisibility("hidden"); });
 afterEach(() => { jest.useRealTimers(); setTransport(nativeTransport); browser.dispose(); });
 
-async function accountPc({ release = true, loseRegistrationReply = false, newUntil = null, seen = true, off = false, completed = false, addedAt = new Date().toISOString(), label, phoneSheet = false, admits = false, saved, legacyAdmission = false, countOpen, open, checkPc }: {
+async function accountPc({ release = true, loseRegistrationReply = false, newUntil = null, seen = true, off = false, completed = false, addedAt = new Date().toISOString(), label, phoneSheet = false, admits = false, saved, legacyAdmission = false, peerKey, countOpen, open, checkPc }: {
   legacyAdmission?: boolean; release?: boolean; loseRegistrationReply?: boolean; seen?: boolean; completed?: boolean;
   /** a pairing with the PC saved on this device: one that finished (its device id), or one that never did */
   saved?: "finished" | "unfinished" | "mismatch" | "pending";
   off?: boolean;
+  peerKey?: Uint8Array;
   checkPc?: RelayShellMount["checkPc"];
   /** what else counts the way each open went (the test's own counter), beside `counted` */
   countOpen?: (way: TelemetryOpenWay) => void;
@@ -70,6 +71,9 @@ async function accountPc({ release = true, loseRegistrationReply = false, newUnt
   const identity = generateKeyPair();
   const serverId = deriveServerId(identity.publicKey);
   const entry = { server_id: serverId, label: "Desk", public_key: Buffer.from(identity.publicKey).toString("hex"), relay: RELAY, added_at: addedAt, last_seen_at: seen ? new Date(Date.now() - (off ? 3_600_000 : 0)).toISOString() : null, new_until: newUntil, ...(completed ? { completed_at: new Date().toISOString() } : {}) };
+  const pcs = peerKey === undefined ? [entry] : [entry, {
+    ...entry, server_id: deriveServerId(peerKey), public_key: Buffer.from(peerKey).toString("hex"), label: "Folded PC",
+  }];
   const pairing = saved === undefined ? undefined : {
     server_id: serverId, server_public_key: exportPublicKey(saved === "mismatch" ? generateKeyPair().publicKey : identity.publicKey), relay: RELAY, name: "Desk", label: "Phone", public_spki: "fixture",
     device_id: saved === "unfinished" ? null : "paired-row",
@@ -140,7 +144,7 @@ async function accountPc({ release = true, loseRegistrationReply = false, newUnt
       const path = new URL(input instanceof Request ? input.url : input).pathname;
       requests.push(path);
       switch (path) {
-        case "/v1/pcs": await directoryHeld; return directoryFails ? new Response(null, { status: 503 }) : Response.json({ pcs: [entry] });
+        case "/v1/pcs": await directoryHeld; return directoryFails ? new Response(null, { status: 503 }) : Response.json({ pcs });
         case "/v1/admissions":
           if ((init?.method ?? (input instanceof Request ? input.method : undefined)) === "POST") {
             admissionPosts++;
@@ -227,12 +231,13 @@ it.each(["failed", "revoked", "off", "mismatch", "pending", "ready"] as const)(
   },
 );
 
-it("Disconnect on a PC page refreshes its session once across the shell and the connected roster", async () => {
+it("Disconnect on a PC page reaches a folded account PC and refreshes its own session only once", async () => {
+  const peerKey = generateKeyPair().publicKey;
   const hints: string[] = [];
-  const run = await accountPc({ open: async offer => new class extends Admitted {
+  const run = await accountPc({ peerKey, checkPc: async () => ({ kind: "answered", route: "relay", rttMs: 1 }), open: async offer => new class extends Admitted {
     override async fetch(input: RequestInfo | URL) {
       const path = String(input);
-      if (path.includes("account/status?fresh=")) hints.push(path);
+      if (path.includes("account/status?fresh=1&reason=disconnect")) hints.push(offer.server_id);
       return Response.json(path.includes("/api/machines") ? { machines: [] } : {});
     }
   }(offer) });
@@ -241,7 +246,8 @@ it("Disconnect on a PC page refreshes its session once across the shell and the 
   hints.length = 0;
   await shellAccountActions()!.refreshPcs!("acct_1");
   await refreshConnectedPcs();
-  expect(hints).toHaveLength(1);
+  expect(hints.sort()).toEqual([run.serverId, deriveServerId(peerKey)].sort());
+  expect(run.apps()).toBe(1);
 });
 
 it.each([false, true])("a hosted account PC page distinguishes the absent wait from a later relay outage (outage: %s)", async outage => {
