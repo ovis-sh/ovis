@@ -470,15 +470,32 @@ describe("server layers", () => {
       `${VIOLATIONS} allows more wrong-way imports than these files make: lower each count to what the file makes now (delete the row at 0), so that the import cannot come back.`);
   });
 
+  /** The rows of PENDING in `now` that `base` lacks or sends to another folder: the mover moves a file where its row says. */
+  const pendingGrowth = (base: string, now: string): string[] => {
+    const before = new Map(pendingTable(base).rows.map((row) => [row.path, row.folder]));
+    return pendingTable(now).rows.filter((row) => before.get(row.path) !== row.folder).map((row) => before.has(row.path)
+      ? `${row.path}: its row sent it to "${before.get(row.path)}", and now to "${row.folder}"`
+      : `${row.path}: a new row, to "${row.folder}"`);
+  };
+
   it("only lets rows leave PENDING in server/layers.ts", () => {
-    const now = pendingTable(read("server/layers.ts"));
-    fail(now.unread, "PENDING in server/layers.ts holds what is no row: write each row as \"file\": \"folder\".");
+    const now = read("server/layers.ts");
+    fail(pendingTable(now).unread, "PENDING in server/layers.ts holds what is no row: write each row as \"file\": \"folder\".");
     const base = ratchetBase();
     const text = base === null ? null : atBase(base, "server/layers.ts");
     if (text === null) return;
-    const before = new Set(pendingTable(text).rows.map((row) => row.path));
-    fail(now.rows.map((row) => row.path).filter((path) => !before.has(path)),
-      "PENDING in server/layers.ts lists files still to move, and rows only leave it. Put a new file straight into the folder of its layer, and move a listed one there instead of renaming it at the top level. These rows are new:");
+    fail(pendingGrowth(text, now),
+      "PENDING in server/layers.ts lists files still to move, and rows only leave it: no new row, and no row sent to another folder. Put a new file straight into the folder of its layer, and move a listed one there instead of renaming it at the top level. To send a listed file to another folder, move it there by hand (git mv, then the imports that name it) and delete its row. These rows changed:");
+  });
+
+  it("refuses a new PENDING row and a row sent to another folder, and lets a row leave", () => {
+    const table = (...rows: string[]): string => `export const PENDING: Record<string, string> = {\n${rows.map((row) => `  ${row},\n`).join("")}};\n`;
+    const base = table('"claude-store.ts": "agents/claude"', '"gone.ts": "platform"');
+    expect(pendingGrowth(base, table('"claude-store.ts": "agents/claude"'))).toEqual([]);
+    expect(pendingGrowth(base, table('"claude-store.ts": "agents/copilot"', '"new.ts": "panes"'))).toEqual([
+      'claude-store.ts: its row sent it to "agents/claude", and now to "agents/copilot"',
+      'new.ts: a new row, to "panes"',
+    ]);
   });
 
   it("tells a wrong-way import from a right one, a type from a value, and a test from the server's code", () => {
