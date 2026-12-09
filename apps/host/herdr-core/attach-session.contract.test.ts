@@ -9,6 +9,7 @@ import { createTerminalRegistry } from "../core/terminals.ts";
 import { ping, workspaceCreate } from "../herdr/client.ts";
 import { resetPtyHostForTests, rustSidecar } from "../pty/host.ts";
 import { attachableIdentity, sidecarAvailable } from "../pty/sidecar.ts";
+import { CoreAttachSession } from "./attach-session.ts";
 import { hcVersion } from "./discovery.ts";
 import { startRuntime } from "./runtime.ts";
 
@@ -46,12 +47,18 @@ describe.skipIf(!bin || process.platform === "win32")("a herdr-core attach where
   }, TEST_MS);
 
   afterAll(async () => {
-    await runtime?.stop();
-    const { killed, unproven, socketsLeft } = await stopTestCores(bin!, [{ env, pids }]);
-    for (const [name, value] of Object.entries(saved)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
-    resetPtyHostForTests();
-    rmSync(root, { recursive: true, force: true });
-    expect({ killed, unproven, socketsLeft }).toEqual({ killed: [], unproven: [], socketsLeft: [] });
+    let stopped: Awaited<ReturnType<typeof stopTestCores>> | null = null;
+    try {
+      await runtime?.stop();
+      // a setup that failed before the core's environment was made started no core
+      if (env["HC_SOCKET"]) stopped = await stopTestCores(bin!, [{ env, pids }]);
+    } finally {
+      for (const [name, value] of Object.entries(saved)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+      resetPtyHostForTests();
+      // the folder goes once nothing is proven left in it: a core still running there keeps its socket
+      if (stopped === null || (stopped.unproven.length === 0 && stopped.socketsLeft.length === 0)) rmSync(root, { recursive: true, force: true });
+    }
+    expect(stopped === null ? null : { killed: stopped.killed, unproven: stopped.unproven, socketsLeft: stopped.socketsLeft }).toEqual(env["HC_SOCKET"] ? { killed: [], unproven: [], socketsLeft: [] } : null);
   }, TEST_MS);
 
   it("finds no PTY host", () => {
@@ -67,8 +74,10 @@ describe.skipIf(!bin || process.platform === "win32")("a herdr-core attach where
 
     const made = await workspaceCreate({ cwd: join(root, "home"), label: "no-host" });
     const paneId = made.root_pane.pane_id;
-    const typed = Bun.spawn([bin!, "send", paneId, `printf 'H05-%s\\n' ready`], { env, stdout: "ignore", stderr: "pipe" });
-    expect({ exit: await typed.exited, stderr: await new Response(typed.stderr).text() }).toEqual({ exit: 0, stderr: "" });
+    // bounded, its error output read while it runs
+    const typed = Bun.spawn([bin!, "send", paneId, `printf 'H05-%s\\n' ready`], { env, stdout: "ignore", stderr: "pipe", timeout: WAIT_MS });
+    const [exit, stderr] = await Promise.all([typed.exited, new Response(typed.stderr).text()]);
+    expect({ exit, stderr }).toEqual({ exit: 0, stderr: "" });
 
     const frames: ServerMessage[] = [];
     const painted = () => frames.flatMap((frame) => frame.type === "pty-data" ? [frame.data] : []).join("");
@@ -95,6 +104,8 @@ describe.skipIf(!bin || process.platform === "win32")("a herdr-core attach where
       const deadline = setTimeout(() => shown.reject(new Error(`no ${MARK} within ${WAIT_MS}ms; painted: ${JSON.stringify(painted().slice(-400))}`)), WAIT_MS);
       try { await shown.promise; } finally { clearTimeout(deadline); }
       expect(frames.filter((frame) => frame.type === "error" || frame.type === "pty-exit")).toEqual([]);
+      // a stream on the server's hc connection, not a mirror of the pane's screen, which would show the same text
+      expect(registry.sight(client, paneId).pty).toBeInstanceOf(CoreAttachSession);
     } finally {
       registry.closeAttachment(paneId);
       registry.conversations.stop();
