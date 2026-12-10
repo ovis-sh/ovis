@@ -37,6 +37,8 @@ export const MAX_MESSAGE = 3500;
 export const MAX_LINE = 1000;
 export const MAX_NAME = 300;
 export const MAX_STRICT_RERUNS = 3;
+/** The most test names one record line holds; scripts/flake-runs.ts reads no line with more. */
+export const MAX_LINE_TESTS = 50;
 
 type Env = Record<string, string | undefined>;
 
@@ -89,9 +91,18 @@ export function failedTests(output: string): string[] {
 export const workflowData = (message: string): string =>
   message.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A");
 
-/** A name cut to about MAX_NAME characters, by code point so that no character is split, ending in the first 8 hex digits of the whole name's SHA-256. */
-export const cutName = (name: string): string =>
-  `${Array.from(name).slice(0, MAX_NAME - 13).join("")}... #${createHash("sha256").update(name).digest("hex").slice(0, 8)}`;
+/**
+ * A name cut to at most MAX_NAME UTF-16 units (what the reader counts), between code points so that no character is
+ * split, ending in the first 8 hex digits of the whole name's SHA-256.
+ */
+export function cutName(name: string): string {
+  let kept = "";
+  for (const point of name) {
+    if (kept.length + point.length > MAX_NAME - 13) break;
+    kept += point;
+  }
+  return `${kept}... #${createHash("sha256").update(name).digest("hex").slice(0, 8)}`;
+}
 
 /** A record as warning lines: its tests, names cut to MAX_NAME, split over as many lines as MAX_LINE needs. */
 export function recordLines(record: FlakeRecord): string[] {
@@ -101,7 +112,7 @@ export function recordLines(record: FlakeRecord): string[] {
   const lines: string[] = [];
   let chunk: string[] = [];
   for (const name of names) {
-    if (chunk.length > 0 && line([...chunk, name]).length > MAX_LINE) {
+    if (chunk.length > 0 && (chunk.length >= MAX_LINE_TESTS || line([...chunk, name]).length > MAX_LINE)) {
       lines.push(line(chunk));
       chunk = [];
     }

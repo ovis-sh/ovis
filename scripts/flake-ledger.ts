@@ -31,7 +31,7 @@ import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { gh } from "./ci-flakes.ts";
 import { failedFilesInLog, mergeRecords, morePastWarnings, recordsInLog, recordsOf, rerunPasses, resourcesInLog, type Annotation, type Job } from "./flake-runs.ts";
-import type { FlakeRecord } from "./queue-flakes.ts";
+import { workflowData, type FlakeRecord } from "./queue-flakes.ts";
 import type { Resources } from "./runner-resources.ts";
 
 export const LEDGER_LABEL = "flake";
@@ -52,8 +52,13 @@ export interface Sighting {
   readonly test: string;
   readonly file: string | null;
   readonly suite: string;
-  /** what the test did when run again: passed (a flake), failed or not-rerun (a soak run's failure), or its job passed rerun */
-  readonly retry: "passed" | "failed" | "not-rerun" | "job-rerun";
+  /**
+   * what the test did when run again: passed (a flake), failed or not-rerun (a soak run records those), its job passed
+   * rerun, or reported by hand on the old tracking issue
+   */
+  readonly retry: "passed" | "failed" | "not-rerun" | "job-rerun" | "reported";
+  /** the comment a sighting folded in from the old tracking issue came from */
+  readonly link?: string | null;
   /** the failed tests of a file-level sighting, at most 10 of `testCount` */
   readonly tests: readonly string[];
   readonly testCount?: number;
@@ -119,7 +124,8 @@ export function jobRerunSightings(job: Job, log: string, origin: Origin, recorde
   const failed = failedFilesInLog(log);
   const files = failed.filter((file) => !recorded.has(file));
   const base = { suite: "job", retry: "job-rerun" as const, tests: [], ...fromOrigin(origin), ...fromResources(resourcesInLog(log)), source: "job-rerun" as const };
-  if (failed.length > 0 && files.length === 0) return [];
+  // file evidence from either source: a strict lane's flaky browser script is recorded, though its log says FLAKY, not FAILED
+  if (recorded.size > 0 && files.length === 0) return [];
   if (files.length === 0 || files.length > MAX_TESTS_A_SIGHTING) return [{ ...base, test: `job: ${job.name}`, file: null }];
   return files.map((file) => ({ ...base, test: file, file }));
 }
@@ -148,14 +154,17 @@ export const issueTitle = (test: string): string => {
 
 const OUTCOME = {
   passed: "failed, then passed when run again",
-  failed: "failed in a soak run of main, and again when run again",
-  "not-rerun": "failed in a soak run of main (not run again)",
+  failed: "failed, and failed again when run again",
+  "not-rerun": "failed, and was not run again",
   "job-rerun": "failed, and its job passed when rerun",
+  reported: "was reported flaky by hand on the old tracking issue",
 } as const;
+// where, only as the run's metadata says (a soak run is read only when it is main's, scripts/flake-ledger.ts runSightings)
+const outcome = (sighting: Sighting): string => `${OUTCOME[sighting.retry]}${sighting.source === "soak" ? " in a soak run of main" : ""}`;
 
 export function issueBody(sighting: Sighting): string {
   return [
-    `${code(sighting.test)} ${OUTCOME[sighting.retry]}. It is tracked here: each sighting is a comment below, with its run, runner and the runner's CPU throttling and memory stalls.`,
+    `${code(sighting.test)} ${outcome(sighting)}. It is tracked here: each sighting is a comment below, with its run, runner and the runner's CPU throttling and memory stalls.`,
     "",
     "Fix the race in the test or the app in a pull request of its own that links this issue and waits on the exact state the test needs, never a fixed sleep; close this issue when it merges. A sighting marked infra-suspect ran on a runner throttled over 5% of the time, so the runner may be to blame too.",
     "",
@@ -170,7 +179,7 @@ export function commentBody(sighting: Sighting, repo: string): string {
   const memory = sighting.memorySomeSeconds === null ? "memory stalls not reported" : `${sighting.memoryScope === "host" ? "the host's " : ""}memory stalls ${sighting.memorySomeSeconds}s`;
   const count = sighting.testCount ?? sighting.tests.length;
   return [
-    `Seen in ${run} (attempt ${sighting.attempt ?? "-"}, ${sighting.event === null ? "-" : code(sighting.event)}): ${OUTCOME[sighting.retry]}. Runner ${sighting.runner === null ? "-" : code(sighting.runner)} (${sighting.hostType}); as it reported them, ${throttle}; ${memory}.${sighting.infraSuspect ? " **infra-suspect**" : ""}`,
+    `Seen in ${run} (attempt ${sighting.attempt ?? "-"}, ${sighting.event === null ? "-" : code(sighting.event)}): ${outcome(sighting)}.${sighting.link ? ` From ${sighting.link}.` : ""} Runner ${sighting.runner === null ? "-" : code(sighting.runner)} (${sighting.hostType}); as it reported them, ${throttle}; ${memory}.${sighting.infraSuspect ? " **infra-suspect**" : ""}`,
     ...(count > 1 ? ["", `Failed tests: ${sighting.tests.map(code).join(", ")}${count > sighting.tests.length ? `, and ${count - sighting.tests.length} more` : ""}`] : []),
     "",
     SIGHTING_MARK,
@@ -192,14 +201,33 @@ const trusted = (comment: IssueComment): boolean => comment.user?.login === BOT 
 // (JSON keeps a string's line breaks escaped, so text inside it cannot end a line there)
 const SIGHTING_BLOCK = new RegExp(`\\n${SIGHTING_MARK}\\n\`\`\`json\\n([^\\n]+)\\n\`\`\`\\s*$`);
 
-/** The sightings an issue's comments carry: the block a comment of the workflow's token or a maintainer ends with. */
-export function sightingsIn(comments: readonly IssueComment[]): Sighting[] {
+const RETRIES: readonly string[] = ["passed", "failed", "not-rerun", "job-rerun", "reported"];
+const SOURCES: readonly string[] = ["ci", "soak", "job-rerun", "pr-merge-log", "queue-issue"];
+const str = (value: unknown): boolean => typeof value === "string";
+const strOrNull = (value: unknown): boolean => value === null || value === undefined || typeof value === "string";
+const numOrNull = (value: unknown): boolean => value === null || value === undefined || (typeof value === "number" && Number.isFinite(value));
+
+/** Whether a stored block has a sighting's shape. */
+export function isSighting(value: unknown): value is Sighting {
+  if (typeof value !== "object" || value === null) return false;
+  const v = value as Record<string, unknown>;
+  return str(v["test"]) && strOrNull(v["file"]) && str(v["suite"]) && RETRIES.includes(v["retry"] as string) && Array.isArray(v["tests"]) && (v["tests"] as unknown[]).every(str)
+    && strOrNull(v["run"]) && numOrNull(v["attempt"]) && strOrNull(v["event"]) && strOrNull(v["sha"]) && strOrNull(v["runner"]) && str(v["hostType"])
+    && numOrNull(v["throttledPercent"]) && numOrNull(v["memorySomeSeconds"]) && numOrNull(v["memoryFullSeconds"]) && typeof v["infraSuspect"] === "boolean"
+    && SOURCES.includes(v["source"] as string) && str(v["at"]) && !Number.isNaN(Date.parse(v["at"] as string));
+}
+
+/**
+ * The sightings an issue's comments carry: the block a comment of the workflow's token or a maintainer ends with, when
+ * it has a sighting's shape and is of the issue's own test (`key`).
+ */
+export function sightingsIn(comments: readonly IssueComment[], key: string | null = null): Sighting[] {
   return comments.filter(trusted).flatMap(({ body }) => {
     const json = SIGHTING_BLOCK.exec(body ?? "")?.[1];
     if (json === undefined) return [];
     try {
-      const value = JSON.parse(json) as Sighting;
-      return typeof value.test === "string" && typeof value.at === "string" ? [value] : [];
+      const value: unknown = JSON.parse(json);
+      return isSighting(value) && (key === null || value.test === key) ? [value] : [];
     } catch { return []; }
   });
 }
@@ -237,7 +265,9 @@ export function issueByTest(issues: readonly LedgerIssue[]): Map<string, LedgerI
  * so that the same run gives the same set however often it is recorded; and how many sightings were left out.
  */
 export function accepted(sightings: readonly Sighting[], cap = MAX_TESTS_A_RUN): { sightings: Sighting[]; dropped: number } {
-  const order = (a: Sighting, b: Sighting): number => a.test.localeCompare(b.test) || (a.run ?? "").localeCompare(b.run ?? "") || (a.attempt ?? 0) - (b.attempt ?? 0) || a.at.localeCompare(b.at);
+  // code-unit order: localeCompare can call two different names equal
+  const unit = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+  const order = (a: Sighting, b: Sighting): number => unit(a.test, b.test) || unit(a.run ?? "", b.run ?? "") || (a.attempt ?? 0) - (b.attempt ?? 0) || unit(a.at, b.at);
   const sorted = [...sightings].sort(order);
   const tests = [...new Set(sorted.map((sighting) => sighting.test))].slice(0, cap);
   const kept = sorted.filter((sighting) => tests.includes(sighting.test));
@@ -249,85 +279,125 @@ export function accepted(sightings: readonly Sighting[], cap = MAX_TESTS_A_RUN):
 export const missing = (sightings: readonly Sighting[], held: readonly Sighting[]): Sighting[] =>
   sightings.filter((sighting) => !held.some((other) => sameSighting(other, sighting)));
 
-const pages = async <T>(path: string): Promise<T[]> => (JSON.parse(await gh(["api", path, "--paginate", "--slurp"])) as T[][]).flat();
+/** A GitHub call: gh's arguments, and what it gives back; `maxBytes` stops reading a response past that many bytes. */
+export type Api = (args: string[], options?: { attempts?: number; input?: string; maxBytes?: number }) => Promise<string>;
 
-export async function ledgerIssues(repo: string): Promise<LedgerIssue[]> {
-  return (await pages<LedgerIssue>(`repos/${repo}/issues?labels=${encodeURIComponent(LEDGER_LABEL)}&state=all&creator=${encodeURIComponent(BOT)}&per_page=100`)).filter(owned);
+/** gh itself; a response read up to `maxBytes` ends gh there and says so with a last line, which no record line is. */
+export const githubApi: Api = async (args, options = {}) => {
+  if (options.maxBytes === undefined) return gh(args, options);
+  const child = Bun.spawn(["gh", ...args], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  const reader = child.stdout.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  let cut = false;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    size += value.length;
+    if (size > options.maxBytes) { cut = true; child.kill("SIGKILL"); break; }
+  }
+  const [stderr, code] = await Promise.all([new Response(child.stderr).text(), child.exited]);
+  if (!cut && code !== 0) throw new Error(stderr.trim() || `gh exited ${code}`);
+  return Buffer.concat(chunks).toString("utf8") + (cut ? "\n" + CUT_MARK : "");
+};
+const CUT_MARK = "flake-ledger: the log was cut";
+const MAX_LOG_BYTES = 32 * 1024 * 1024;
+
+const pages = async <T>(api: Api, path: string): Promise<T[]> => (JSON.parse(await api(["api", path, "--paginate", "--slurp"])) as T[][]).flat();
+
+export async function ledgerIssues(repo: string, api: Api = githubApi): Promise<LedgerIssue[]> {
+  return (await pages<LedgerIssue>(api, `repos/${repo}/issues?labels=${encodeURIComponent(LEDGER_LABEL)}&state=all&creator=${encodeURIComponent(BOT)}&per_page=100`)).filter(owned);
 }
 
-const commentsOf = (repo: string, number: number, since?: string): Promise<IssueComment[]> =>
-  pages<IssueComment>(`repos/${repo}/issues/${number}/comments?per_page=100${since ? `&since=${since}` : ""}`);
+const commentsOf = (api: Api, repo: string, number: number, since?: string): Promise<IssueComment[]> =>
+  pages<IssueComment>(api, `repos/${repo}/issues/${number}/comments?per_page=100${since ? `&since=${since}` : ""}`);
 
-async function ensureLabels(repo: string): Promise<void> {
-  const have = new Set((await pages<{ name: string }>(`repos/${repo}/labels?per_page=100`)).map((label) => label.name));
+async function ensureLabels(api: Api, repo: string): Promise<void> {
+  const have = new Set((await pages<{ name: string }>(api, `repos/${repo}/labels?per_page=100`)).map((label) => label.name));
   const wanted = [[LEDGER_LABEL, "d93f0b", "A test that failed and then passed when run again (scripts/flake-ledger.ts)"], [OWNER_LABEL, "c5def5", "Owned by the lane that fixes flaky tests"]];
   for (const [name, color, description] of wanted) {
     if (have.has(name!)) continue;
-    // another run may have made it since the list was read
-    try { await gh(["api", "-X", "POST", `repos/${repo}/labels`, "--input", "-", "--silent"], { attempts: 1, input: JSON.stringify({ name, color, description }) }); }
-    catch (error) { if (!/already_exists|HTTP 422/.test(String(error))) throw error; }
+    // another run may have made it since the list was read: that one answer, and no other, is fine
+    try { await api(["api", "-X", "POST", `repos/${repo}/labels`, "--input", "-", "--silent"], { attempts: 1, input: JSON.stringify({ name, color, description }) }); }
+    catch (error) { if (!/already_exists/.test(String(error))) throw error; }
   }
 }
 
+/** A name for a log line: JSON-quoted, so that a test name holding a line break cannot start a workflow command. */
+const shown = (text: string): string => JSON.stringify(text);
+const warn = (log: (line: string) => void, title: string, message: string): void => log(`::warning title=${title}::${workflowData(message)}`);
+
 /**
  * Records `sightings` in the ledger, within the run's cap unless `cap` is null (an import): opens an issue for each new
- * test, keeps the oldest when another run opened one too, reopens a closed one seen again, and comments each sighting
- * its issue lacks. A write is not repeated on a server error (it may have been done), and one that fails does not stop
- * the others; the count of failed writes is returned.
+ * test; keeps each test's oldest issue and closes the newer open twins two runs opened at once (also ones an earlier
+ * run failed to close); reopens a closed one seen again; and comments each sighting its issue lacks. A write is not
+ * repeated on a server error (it may have been done); one that fails, or an issue whose comments cannot be read, does
+ * not stop the others, and the count of such failures is returned.
  */
-export async function record(repo: string, sightings: readonly Sighting[], options: { dryRun: boolean; cap: number | null }, log: (line: string) => void = console.log): Promise<number> {
+export async function record(repo: string, sightings: readonly Sighting[], options: { dryRun: boolean; cap: number | null }, log: (line: string) => void = console.log, api: Api = githubApi): Promise<number> {
   const { sightings: chosen, dropped } = accepted(sightings, options.cap ?? Number.POSITIVE_INFINITY);
-  if (dropped > 0) log(`::warning title=Flake ledger cap::${dropped} sightings of tests past the first ${options.cap} by name were not recorded; recording this run again records nothing more.`);
+  if (dropped > 0) warn(log, "Flake ledger cap", `${dropped} sightings of tests past the first ${options.cap} by name were not recorded; recording this run again records nothing more.`);
   if (chosen.length === 0) { log("No sighting to record."); return 0; }
   const tests = [...new Set(chosen.map((sighting) => sighting.test))];
-  let byTest = issueByTest(await ledgerIssues(repo));
-  const fresh = tests.filter((test) => !byTest.has(test));
+  let issues = await ledgerIssues(repo, api);
+  const fresh = tests.filter((test) => !issueByTest(issues).has(test));
   if (options.dryRun) {
-    for (const test of fresh) log(`Would open an issue for ${test}`);
-    for (const test of tests.filter((name) => byTest.has(name))) log(`Would comment on #${byTest.get(test)!.number} (${test})`);
+    for (const test of fresh) log(`Would open an issue for ${shown(test)}`);
+    for (const test of tests.filter((name) => !fresh.includes(name))) log(`Would comment on #${issueByTest(issues).get(test)!.number} (${shown(test)})`);
     return 0;
   }
   let failures = 0;
-  const attempt = async (what: string, write: () => Promise<void>): Promise<void> => {
-    try { await write(); } catch (error) { failures++; log(`::warning title=Flake ledger write failed::${what}: ${error instanceof Error ? error.message : String(error)}`); }
+  const attempt = async (what: string, write: () => Promise<void>): Promise<boolean> => {
+    try { await write(); return true; } catch (error) { failures++; warn(log, "Flake ledger write failed", `${what}: ${error instanceof Error ? error.message : String(error)}`); return false; }
   };
-  const opened = new Map<string, number>();
+  const opened: LedgerIssue[] = [];
   if (fresh.length > 0) {
-    await attempt("labels", () => ensureLabels(repo));
+    await attempt("labels", () => ensureLabels(api, repo));
     for (const test of fresh) {
       const first = chosen.find((sighting) => sighting.test === test)!;
-      await attempt(`open an issue for ${test}`, async () => {
-        const { number } = JSON.parse(await gh(["api", "-X", "POST", `repos/${repo}/issues`, "--input", "-"], { attempts: 1, input: JSON.stringify({ title: issueTitle(test), body: issueBody(first), labels: [LEDGER_LABEL, OWNER_LABEL] }) })) as { number: number };
-        opened.set(test, number);
-        log(`Opened #${number} for ${test}`);
+      await attempt(`open an issue for ${shown(test)}`, async () => {
+        const made = JSON.parse(await api(["api", "-X", "POST", `repos/${repo}/issues`, "--input", "-"], { attempts: 1, input: JSON.stringify({ title: issueTitle(test), body: issueBody(first), labels: [LEDGER_LABEL, OWNER_LABEL] }) })) as LedgerIssue;
+        opened.push(made);
+        log(`Opened #${made.number} for ${shown(test)}`);
       });
     }
-    // another run may have opened one for the same test meanwhile: the oldest stays, a newer one this run opened is closed
-    byTest = issueByTest(await ledgerIssues(repo));
-    for (const [test, number] of opened) {
-      const kept = byTest.get(test);
-      if (kept === undefined || kept.number === number) continue;
-      await attempt(`close #${number}`, async () => {
-        await gh(["api", "-X", "PATCH", `repos/${repo}/issues/${number}`, "--input", "-", "--silent"], { attempts: 1, input: JSON.stringify({ state: "closed", state_reason: "not_planned", body: `${issueBody(chosen.find((sighting) => sighting.test === test)!)}\n\nOpened at the same time as #${kept.number}, which tracks this test.` }) });
-        log(`Closed #${number}, a twin of #${kept.number}`);
+    // another run may have opened one for the same test meanwhile; the list may not show ours yet, so ours is added
+    const listed = await ledgerIssues(repo, api);
+    issues = [...listed, ...opened.filter((made) => owned(made) && !listed.some((issue) => issue.number === made.number))];
+  }
+  const byTest = issueByTest(issues);
+  for (const test of tests) {
+    const kept = byTest.get(test);
+    if (kept === undefined) continue;
+    for (const twin of issues.filter((issue) => owned(issue) && keyOf(issue.body) === test && issue.number > kept.number && issue.state === "open")) {
+      await attempt(`close #${twin.number}`, async () => {
+        await api(["api", "-X", "PATCH", `repos/${repo}/issues/${twin.number}`, "--input", "-", "--silent"], { attempts: 1, input: JSON.stringify({ state: "closed", state_reason: "not_planned", body: `${twin.body ?? ""}\n\nOpened at the same time as #${kept.number}, which tracks this test.` }) });
+        log(`Closed #${twin.number}, a twin of #${kept.number}`);
       });
     }
   }
   for (const test of tests) {
     const issue = byTest.get(test);
     if (issue === undefined) continue;
-    const want = missing(chosen.filter((sighting) => sighting.test === test), opened.get(test) === issue.number ? [] : sightingsIn(await commentsOf(repo, issue.number)));
+    let held: Sighting[] = [];
+    if (!opened.some((made) => made.number === issue.number)) {
+      // a sighting is never written without first knowing what the issue holds
+      const read = await attempt(`read #${issue.number}`, async () => { held = sightingsIn(await commentsOf(api, repo, issue.number), test); });
+      if (!read) continue;
+    }
+    const want = missing(chosen.filter((sighting) => sighting.test === test), held);
     if (want.length === 0) continue;
     if (issue.state === "closed") {
       await attempt(`reopen #${issue.number}`, async () => {
-        await gh(["api", "-X", "PATCH", `repos/${repo}/issues/${issue.number}`, "--input", "-", "--silent"], { attempts: 1, input: JSON.stringify({ state: "open" }) });
-        log(`Reopened #${issue.number}: ${test} was seen again`);
+        await api(["api", "-X", "PATCH", `repos/${repo}/issues/${issue.number}`, "--input", "-", "--silent"], { attempts: 1, input: JSON.stringify({ state: "open" }) });
+        log(`Reopened #${issue.number}: ${shown(test)} was seen again`);
       });
     }
     for (const sighting of want) {
       await attempt(`comment on #${issue.number}`, async () => {
-        await gh(["api", "-X", "POST", `repos/${repo}/issues/${issue.number}/comments`, "--input", "-", "--silent"], { attempts: 1, input: JSON.stringify({ body: commentBody(sighting, repo) }) });
-        log(`Commented on #${issue.number}: ${test}`);
+        await api(["api", "-X", "POST", `repos/${repo}/issues/${issue.number}/comments`, "--input", "-", "--silent"], { attempts: 1, input: JSON.stringify({ body: commentBody(sighting, repo) }) });
+        log(`Commented on #${issue.number}: ${shown(test)}`);
       });
     }
   }
@@ -340,59 +410,73 @@ interface RunInfo {
   readonly event: string;
   readonly head_sha: string;
   readonly head_branch: string | null;
+  readonly created_at: string;
   readonly repository: { readonly full_name: string };
   readonly head_repository: { readonly full_name: string } | null;
 }
 
 /**
- * What one run of the repository saw: its jobs' records and, from its second attempt on, its jobs that passed rerun;
- * `skipped` counts the jobs whose warnings or logs could not be read (the others are still recorded).
+ * What one run of the repository saw: its jobs' records and, from its second attempt on, its jobs that passed rerun.
+ * `partial` counts what could not be read whole (a job's warnings or log, a log past the budget, a record in no shape
+ * the reader takes); what was read is still recorded.
  */
-export async function runSightings(repo: string, runId: string, attempt: number, log: (line: string) => void = console.log): Promise<{ sightings: Sighting[]; skipped: number }> {
-  const run = JSON.parse(await gh(["api", `repos/${repo}/actions/runs/${runId}`])) as RunInfo;
+export async function runSightings(repo: string, runId: string, attempt: number, log: (line: string) => void = console.log, api: Api = githubApi): Promise<{ sightings: Sighting[]; partial: number }> {
+  const run = JSON.parse(await api(["api", `repos/${repo}/actions/runs/${runId}`])) as RunInfo;
   // a fork's run writes nothing into the ledger: its warnings and logs are text anyone could have written
-  if (run.head_repository?.full_name !== repo || run.repository.full_name !== repo) return { sightings: [], skipped: 0 };
+  if (run.head_repository?.full_name !== repo || run.repository.full_name !== repo) return { sightings: [], partial: 0 };
   // a soak run is main's only (.github/workflows/soak.yml)
   const soak = run.name === "Soak";
-  if (soak && (run.head_branch !== "main" || run.event !== "workflow_dispatch")) return { sightings: [], skipped: 0 };
+  if (soak && (run.head_branch !== "main" || run.event !== "workflow_dispatch")) return { sightings: [], partial: 0 };
   const source: Source = soak ? "soak" : "ci";
-  const jobsOf = async (n: number): Promise<Job[]> => (JSON.parse(await gh(["api", `repos/${repo}/actions/runs/${runId}/attempts/${n}/jobs?per_page=100`, "--paginate", "--slurp"])) as { jobs: Job[] }[]).flatMap((page) => page.jobs);
+  const jobsOf = async (n: number): Promise<Job[]> => (JSON.parse(await api(["api", `repos/${repo}/actions/runs/${runId}/attempts/${n}/jobs?per_page=100`, "--paginate", "--slurp"])) as { jobs: Job[] }[]).flatMap((page) => page.jobs);
   const origin = (job: Job, n: number): Origin => ({
     run: `https://github.com/${repo}/actions/runs/${runId}/attempts/${n}`, attempt: n, event: run.event, sha: run.head_sha, runner: job.runner_name,
-    at: job.completed_at ?? new Date().toISOString(),
+    // the job's own end; a job GitHub gives none for is dated by its run
+    at: job.completed_at ?? job.started_at ?? run.created_at,
   });
+  let partial = 0;
+  const note = (what: string, error?: unknown): void => { partial++; log(`${what}${error === undefined ? "" : `: ${error instanceof Error ? error.message : String(error)}`}`); };
   let logReads = 0;
   const jobLog = async (job: Job): Promise<string | null> => {
-    if (logReads >= MAX_LOG_READS) return null;
+    if (logReads >= MAX_LOG_READS) { note(`Job ${job.id}'s log was not read: ${MAX_LOG_READS} logs were read for this run`); return null; }
     logReads++;
-    return gh(["api", `repos/${repo}/actions/jobs/${job.id}/logs`]);
+    const text = await api(["api", `repos/${repo}/actions/jobs/${job.id}/logs`], { maxBytes: MAX_LOG_BYTES });
+    if (text.endsWith(CUT_MARK)) note(`Job ${job.id}'s log was read to ${MAX_LOG_BYTES} bytes only`);
+    return text;
   };
   const jobRecords = async (job: Job): Promise<FlakeRecord[]> => {
-    const annotations = (JSON.parse(await gh(["api", `repos/${repo}/check-runs/${job.id}/annotations?per_page=100`, "--paginate", "--slurp"])) as Annotation[][]).flat();
+    // one page: GitHub keeps at most 50 annotations a check run
+    const annotations = JSON.parse(await api(["api", `repos/${repo}/check-runs/${job.id}/annotations?per_page=100`])) as Annotation[];
+    const fromWarnings = annotations.map(recordsOf);
+    let read = { records: fromWarnings.flatMap(({ records }) => records), unreadable: fromWarnings.reduce((sum, { unreadable }) => sum + unreadable, 0) };
     if (morePastWarnings(annotations)) {
-      const text = await jobLog(job);
-      if (text !== null) return mergeRecords(recordsInLog(text).records);
+      try {
+        const text = await jobLog(job);
+        if (text !== null) read = recordsInLog(text);
+      } catch (error) { note(`Job ${job.id}'s log could not be read, so only its warnings' records are taken`, error); }
     }
-    return mergeRecords(annotations.flatMap((annotation) => recordsOf(annotation).records));
+    if (read.unreadable > 0) note(`Job ${job.id} wrote ${read.unreadable} record lines in no shape the ledger reads`);
+    return mergeRecords(read.records);
   };
   const sightings: Sighting[] = [];
-  let skipped = 0;
-  const current = await jobsOf(attempt);
+  let current: Job[] = [];
+  try { current = await jobsOf(attempt); } catch (error) { note(`The jobs of attempt ${attempt} could not be listed`, error); }
   for (const job of current) {
     try { sightings.push(...(await jobRecords(job)).flatMap((record) => sightingsOf(record, source, origin(job, attempt)))); }
-    catch (error) { skipped++; log(`Job ${job.id} (${job.name}) could not be read: ${error instanceof Error ? error.message : String(error)}`); }
+    catch (error) { note(`Job ${job.id} could not be read`, error); }
   }
   if (attempt > 1) {
-    for (const job of rerunPasses(await jobsOf(attempt - 1), current)) {
+    let previous: Job[] = [];
+    try { previous = await jobsOf(attempt - 1); } catch (error) { note(`The jobs of attempt ${attempt - 1} could not be listed`, error); }
+    for (const job of rerunPasses(previous, current)) {
       try {
         const recorded = new Set((await jobRecords(job)).map((record) => record.file));
         const text = await jobLog(job);
         if (text !== null) sightings.push(...jobRerunSightings(job, text, origin(job, attempt - 1), recorded));
-        else skipped++;
-      } catch (error) { skipped++; log(`Job ${job.id} (${job.name}) of attempt ${attempt - 1} could not be read: ${error instanceof Error ? error.message : String(error)}`); }
+      } catch (error) { note(`Job ${job.id} of attempt ${attempt - 1} could not be read`, error); }
     }
   }
-  return { sightings, skipped };
+  return { sightings, partial };
 }
 
 /** pr-merge's flakes.log, a line per job it reran: time, repository, run, attempt, job, file:line or -, head. */
@@ -410,39 +494,63 @@ export function logSightings(log: string, repo: string, repos: readonly string[]
   });
 }
 
-const LEGACY_MARK = /^<!-- queue-flake: ([^\s>]+) -->$/m;
+export const LEGACY_TITLE = "Flaky tests seen in the merge queue";
+const LEGACY_MARK = /^<!-- queue-flake: (.+?) -->$/m;
+const BOT_LAYOUT = /^`[^`]+` \((unit|integration|browser)\) failed, then passed when run again, in a merge queue run\./;
 
 /**
- * The old tracking issue's comments, one a test the first time the merge queue saw it, back to sightings: the test by
- * the comment's own key mark (exact, where its text cut or changed the name), from the workflow's token or a
- * maintainer, and a crashed file's tests of one run as one sighting, as sightingsOf makes it.
+ * The old tracking issue's comments, back to sightings: every comment of the workflow's token or a maintainer that
+ * holds a key mark is one entry, its test the mark's key as written (encoded by the token, often not by a hand), its
+ * run the first run page of the repository it names, and its comment's link kept. Only the token's own layout is read
+ * as a merge queue flake of a known suite; a hand-written one says only that it was reported. The token's entries of
+ * one file and run are one sighting (a crashed file's tests), as sightingsOf makes them. `unresolved` lists the links
+ * of marked comments whose key is empty, which keep the issue from being closed.
  */
-export function queueIssueSightings(comments: readonly (IssueComment & { readonly created_at: string })[], repo: string): Sighting[] {
-  const entries = comments.filter(trusted).flatMap(({ body, created_at }) => {
-    const text = body ?? "";
+export function queueIssueSightings(comments: readonly (IssueComment & { readonly created_at: string; readonly html_url?: string })[], repo: string): { sightings: Sighting[]; unresolved: string[]; marked: number } {
+  const runPage = new RegExp(`https://github\\.com/${repo.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/actions/runs/\\d+(?:/attempts/\\d+)?`);
+  const unresolved: string[] = [];
+  let marked = 0;
+  const entries = comments.filter(trusted).flatMap((comment) => {
+    const text = comment.body ?? "";
     const mark = LEGACY_MARK.exec(text)?.[1];
     if (mark === undefined) return [];
-    let key: string;
-    try { key = decodeURIComponent(mark); } catch { return []; }
+    marked++;
+    let key = mark.trim();
+    try { key = decodeURIComponent(key); } catch { /* written by hand: kept as written */ }
+    if (key === "") { unresolved.push(comment.html_url ?? "(a comment with no link)"); return []; }
     const split = key.indexOf(" > ");
-    const file = split < 0 ? key : key.slice(0, split);
-    const suite = /^`[^`]+` \((unit|integration|browser)\)/.exec(text)?.[1] ?? "unit";
-    const run = /^- Run: (https:\/\/github\.com\/\S+)$/m.exec(text)?.[1] ?? null;
-    const runner = /^- Runner: `([^`]*)`/m.exec(text)?.[1] ?? null;
-    return [{ file, suite, test: split < 0 ? null : key.slice(split + 3), run, runner, at: created_at }];
+    const layout = comment.user?.login === BOT ? BOT_LAYOUT.exec(text) : null;
+    return [{
+      file: split < 0 ? key : key.slice(0, split), test: split < 0 ? null : key.slice(split + 3), suite: layout?.[1] ?? null,
+      run: runPage.exec(text)?.[0] ?? null, runner: /^- Runner: `([^`]*)`/m.exec(text)?.[1] ?? null, at: comment.created_at, link: comment.html_url ?? null,
+    }];
   });
+  const sightings: Sighting[] = [];
   const grouped = new Map<string, typeof entries>();
-  for (const entry of entries) grouped.set(`${entry.file}\n${entry.run}`, [...(grouped.get(`${entry.file}\n${entry.run}`) ?? []), entry]);
-  return [...grouped.values()].flatMap((group) => {
+  for (const entry of entries) {
+    if (entry.suite === null) {
+      const n = /\/attempts\/(\d+)$/.exec(entry.run ?? "")?.[1];
+      sightings.push({
+        test: entry.test === null ? entry.file : `${entry.file} > ${entry.test}`, file: entry.file, suite: "unknown", retry: "reported", tests: entry.test === null ? [] : [entry.test],
+        run: entry.run, attempt: n ? Number(n) : null, event: null, sha: null, runner: entry.runner, hostType: hostType(entry.runner),
+        throttledPercent: null, memorySomeSeconds: null, memoryFullSeconds: null, memoryScope: null, infraSuspect: false, source: "queue-issue", at: entry.at, link: entry.link,
+      });
+      continue;
+    }
+    const key = `${entry.file}\n${entry.run}`;
+    grouped.set(key, [...(grouped.get(key) ?? []), entry]);
+  }
+  for (const group of grouped.values()) {
     const first = group[0]!;
     const n = /\/attempts\/(\d+)$/.exec(first.run ?? "")?.[1];
     const record: FlakeRecord = {
       suite: first.suite as FlakeRecord["suite"], file: first.file, tests: group.flatMap((entry) => (entry.test === null ? [] : [entry.test])), retry: "passed",
       run: first.run, attempt: n ? Number(n) : null, event: "merge_group", sha: null, runner: first.runner, job: null, resources: null,
     };
-    const run = first.run !== null && first.run.startsWith(`https://github.com/${repo}/actions/runs/`) ? first.run : null;
-    return sightingsOf(record, "queue-issue", { run, attempt: n ? Number(n) : null, event: "merge_group", sha: null, runner: first.runner, at: first.at });
-  });
+    sightings.push(...sightingsOf(record, "queue-issue", { run: first.run, attempt: n ? Number(n) : null, event: "merge_group", sha: null, runner: first.runner, at: first.at })
+      .map((sighting) => ({ ...sighting, link: first.link })));
+  }
+  return { sightings, unresolved, marked };
 }
 
 export interface Grouped {
@@ -532,9 +640,9 @@ export function reportBody(stale: readonly Stale[], groups: ReturnType<typeof we
   return render(0);
 }
 
-async function loadSightings(repo: string, issues: readonly LedgerIssue[], since: string): Promise<Sighting[]> {
+async function loadSightings(repo: string, issues: readonly LedgerIssue[], since: string, api: Api = githubApi): Promise<Sighting[]> {
   const all: Sighting[] = [];
-  for (const issue of issues) all.push(...sightingsIn(await commentsOf(repo, issue.number, since)));
+  for (const issue of issues) all.push(...sightingsIn(await commentsOf(api, repo, issue.number, since), keyOf(issue.body)));
   return all;
 }
 
@@ -554,9 +662,9 @@ async function main(): Promise<void> {
   switch (command) {
     case "record": {
       if (!values.run || !/^\d+$/.test(values.run) || !/^\d+$/.test(values.attempt)) throw new Error("Usage: bun scripts/flake-ledger.ts record --repo owner/name --run <id> [--attempt <n>] [--dry-run]");
-      const { sightings, skipped } = await runSightings(repo, values.run, Number(values.attempt));
-      console.log(`Run ${values.run}, attempt ${values.attempt}: ${sightings.length} sightings${skipped > 0 ? `, ${skipped} jobs not read` : ""}.`);
-      finish(await record(repo, sightings, { dryRun, cap: MAX_TESTS_A_RUN }) + skipped);
+      const { sightings, partial } = await runSightings(repo, values.run, Number(values.attempt));
+      console.log(`Run ${values.run}, attempt ${values.attempt}: ${sightings.length} sightings${partial > 0 ? `; ${partial} things were not read whole` : ""}.`);
+      finish(await record(repo, sightings, { dryRun, cap: MAX_TESTS_A_RUN }) + partial);
       return;
     }
     case "week": {
@@ -571,10 +679,10 @@ async function main(): Promise<void> {
       const issues = await ledgerIssues(repo);
       const states: { issue: LedgerIssue; openedAt: string; linked: boolean }[] = [];
       for (const issue of issues.filter((candidate) => candidate.state === "open")) {
-        states.push({ issue, ...openedAndLinked(issue, await pages<TimelineEvent>(`repos/${repo}/issues/${issue.number}/timeline?per_page=100`), repo) });
+        states.push({ issue, ...openedAndLinked(issue, await pages<TimelineEvent>(githubApi, `repos/${repo}/issues/${issue.number}/timeline?per_page=100`), repo) });
       }
       const body = reportBody(staleItems(states, Date.now()), weekGroups(await loadSightings(repo, issues, since), since), repo, days, new Date().toISOString());
-      const open = await pages<{ number: number; title: string; user: { login: string } | null; pull_request?: unknown }>(`repos/${repo}/issues?state=open&per_page=100&creator=${encodeURIComponent(BOT)}`);
+      const open = await pages<{ number: number; title: string; user: { login: string } | null; pull_request?: unknown }>(githubApi, `repos/${repo}/issues?state=open&per_page=100&creator=${encodeURIComponent(BOT)}`);
       const report = open.filter((issue) => issue.pull_request === undefined && issue.title === REPORT_TITLE && issue.user?.login === BOT).map((issue) => issue.number).sort((a, b) => a - b)[0];
       if (dryRun) { console.log(`Would ${report === undefined ? "create" : `replace the body of #${report} with`}:\n${body}`); return; }
       if (report === undefined) await gh(["api", "-X", "POST", `repos/${repo}/issues`, "--input", "-", "--silent"], { attempts: 1, input: JSON.stringify({ title: REPORT_TITLE, body }) });
@@ -593,12 +701,18 @@ async function main(): Promise<void> {
     }
     case "import-issue": {
       if (!argument || !/^\d+$/.test(argument)) throw new Error("Usage: bun scripts/flake-ledger.ts import-issue <number> --repo owner/name [--close] [--dry-run]");
-      const sightings = queueIssueSightings(await pages(`repos/${repo}/issues/${argument}/comments?per_page=100`), repo);
-      console.log(`${sightings.length} sightings in #${argument}.`);
+      // the one issue this folds in: the merge queue's old tracking issue, which the workflow's token opened; any other
+      // number leaves both it and the ledger untouched
+      const source = JSON.parse(await gh(["api", `repos/${repo}/issues/${argument}`])) as { title: string; user: { login: string } | null; pull_request?: unknown };
+      if (source.title !== LEGACY_TITLE || source.user?.login !== BOT || source.pull_request !== undefined) {
+        throw new Error(`#${argument} is not the old tracking issue "${LEGACY_TITLE}" that ${BOT} opened: nothing was written`);
+      }
+      const { sightings, unresolved, marked } = queueIssueSightings(await pages(githubApi, `repos/${repo}/issues/${argument}/comments?per_page=100`), repo);
+      console.log(`#${argument}: ${marked} marked comments of the token or a maintainer, ${sightings.length} sightings, ${unresolved.length} unresolved${unresolved.length > 0 ? `: ${unresolved.join(", ")}` : ""}.`);
       const failures = await record(repo, sightings, { dryRun, cap: null });
-      finish(failures);
-      if (values.close && failures === 0 && !dryRun) {
-        await gh(["api", "-X", "POST", `repos/${repo}/issues/${argument}/comments`, "--input", "-", "--silent"], { attempts: 1, input: JSON.stringify({ body: `Folded into the flake ledger: one issue per flaky test, labelled \`${LEDGER_LABEL}\` (scripts/flake-ledger.ts). New sightings go there.` }) });
+      finish(failures + unresolved.length);
+      if (values.close && failures === 0 && unresolved.length === 0 && !dryRun) {
+        await gh(["api", "-X", "POST", `repos/${repo}/issues/${argument}/comments`, "--input", "-", "--silent"], { attempts: 1, input: JSON.stringify({ body: `Folded into the flake ledger: one issue per flaky test, labelled \`${LEDGER_LABEL}\` (scripts/flake-ledger.ts). ${marked} marked comments became ${sightings.length} sightings. New sightings go there.` }) });
         await gh(["api", "-X", "PATCH", `repos/${repo}/issues/${argument}`, "--input", "-", "--silent"], { attempts: 1, input: JSON.stringify({ state: "closed", state_reason: "completed" }) });
         console.log(`Closed #${argument}.`);
       }

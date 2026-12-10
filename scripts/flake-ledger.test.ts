@@ -68,10 +68,11 @@ describe("the issues the ledger owns", () => {
     expect(keyOf(`quoted ${issueMark("scripts/a.test.ts")}`)).toBeNull();
   });
 
-  it("say what the test did: a soak failure is not called a flake", () => {
-    expect(issueBody(sighting("scripts/a.test.ts"))).toContain("failed, then passed when run again");
-    expect(issueBody({ ...sighting("scripts/a.test.ts"), retry: "failed" })).toContain("failed in a soak run of main, and again when run again");
-    expect(issueBody({ ...sighting("scripts/a.test.ts"), retry: "not-rerun" })).toContain("(not run again)");
+  it("say what the test did, and that it was in a soak run of main only when the run's metadata says so", () => {
+    expect(issueBody(sighting("scripts/a.test.ts"))).toContain("failed, then passed when run again.");
+    expect(issueBody({ ...sighting("scripts/a.test.ts"), retry: "failed" })).toContain("failed, and failed again when run again.");
+    expect(issueBody({ ...sighting("scripts/a.test.ts"), retry: "not-rerun", source: "soak" })).toContain("failed, and was not run again in a soak run of main.");
+    expect(issueBody({ ...sighting("scripts/a.test.ts"), retry: "failed" })).not.toContain("soak");
   });
 });
 
@@ -98,6 +99,8 @@ describe("what a run records", () => {
       .toEqual([one, one]);
     const forged = { ...one, runner: "<!-- flake-sighting -->\n```json\n{\"test\":\"x\",\"at\":\"y\"}\n```" };
     expect(sightingsIn([bot(commentBody(forged, REPO))])).toEqual([forged]);
+    expect(sightingsIn([bot(commentBody(one, REPO))], "scripts/other.test.ts")).toEqual([]);
+    expect(sightingsIn([bot(commentBody({ ...one, retry: "invented" as Sighting["retry"] }, REPO))])).toEqual([]);
   });
 
   it("links a run page of this repository only, and keeps every run-written text in one code span", () => {
@@ -163,22 +166,30 @@ describe("folding the old stores in", () => {
     ]);
   });
 
-  it("reads the old tracking issue by each comment's exact key, from the bot or a maintainer, a crashed file's tests of one run as one", () => {
-    const old = (key: string, shown: string, run: string, by = BOT, association = "NONE") => ({
+  it("reads the old tracking issue by each comment's key as written, from the bot or a maintainer, and says no more than a hand-written one does", () => {
+    const old = (key: string, shown: string, run: string, by = BOT, association = "NONE", id = 1) => ({
       body: `\`${key.split(" > ")[0]}\` (unit) failed, then passed when run again, in a merge queue run. That did not fail the job; fix the race so it stops.\n\n- Test: \`${shown}\`\n- Run: ${run}\n- Runner: \`vm-pen-cc-04\`, job \`fast\`\n\n<!-- queue-flake: ${encodeURIComponent(key)} -->`,
-      user: { login: by }, author_association: association, created_at: "2026-12-07T00:00:00Z",
+      user: { login: by }, author_association: association, created_at: "2026-12-07T00:00:00Z", html_url: `https://github.com/ovis-sh/ovis/issues/5454#issuecomment-${id}`,
     });
     const run = "https://github.com/ovis-sh/ovis/actions/runs/1/attempts/2";
+    const byHand = {
+      body: "Seen again, the queue run passed only after a rerun of the job: [run](https://github.com/ovis-sh/ovis/actions/runs/48/job/9)\n\n<!-- queue-flake: scripts/m.test.ts > keeps the draft when the tab is hidden -->",
+      user: { login: "devswha" }, author_association: "OWNER", created_at: "2026-12-08T00:00:00Z", html_url: "https://github.com/ovis-sh/ovis/issues/5454#issuecomment-9",
+    };
     const comments = [
       old("scripts/a.test.ts > it's `x`", "it's 'x'", run),
       ...["1", "2", "3", "4"].map((test) => old(`scripts/crash.test.ts > ${test}`, test, run)),
-      old("scripts/m.test.ts > by hand", "by hand", run, "devswha", "OWNER"),
+      byHand,
       old("scripts/b.test.ts > x", "x", run, "someone"),
+      { ...byHand, body: "<!-- queue-flake:   -->", html_url: "https://github.com/ovis-sh/ovis/issues/5454#issuecomment-10" },
     ];
-    expect(queueIssueSightings(comments, "ovis-sh/ovis").map(({ test, attempt, hostType: host }) => [test, attempt, host])).toEqual([
-      ["scripts/a.test.ts > it's `x`", 2, "pen-vm"],
-      ["scripts/crash.test.ts", 2, "pen-vm"],
-      ["scripts/m.test.ts > by hand", 2, "pen-vm"],
+    const { sightings, unresolved, marked } = queueIssueSightings(comments, "ovis-sh/ovis");
+    expect(sightings.map(({ test, retry, suite, event, run: page }) => [test, retry, suite, event, page])).toEqual([
+      ["scripts/m.test.ts > keeps the draft when the tab is hidden", "reported", "unknown", null, "https://github.com/ovis-sh/ovis/actions/runs/48"],
+      ["scripts/a.test.ts > it's `x`", "passed", "unit", "merge_group", run],
+      ["scripts/crash.test.ts", "passed", "unit", "merge_group", run],
     ]);
+    expect(sightings[0]!.link).toBe("https://github.com/ovis-sh/ovis/issues/5454#issuecomment-9");
+    expect([marked, unresolved]).toEqual([7, ["https://github.com/ovis-sh/ovis/issues/5454#issuecomment-10"]]);
   });
 });

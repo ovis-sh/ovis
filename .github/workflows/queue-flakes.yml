@@ -2,7 +2,8 @@ name: Flake ledger
 # Once a run of CI or Soak has ended: the flaky tests it recorded (scripts/queue-flakes.ts) and, from a run's second
 # attempt on, its jobs that failed and passed when rerun, written into the flake ledger, one issue per test and one
 # comment per sighting (scripts/flake-ledger.ts record). A first look, with gh alone, skips a green first attempt that
-# wrote no record (most runs) before anything is installed. A job of its own holds the issues: write token, so no test
+# wrote no record (most runs) before anything is installed, and only when it could read it all
+# (scripts/flake-ledger-probe.sh). A job of its own holds the issues: write token, so no test
 # job gets one. It reads the run's warnings and logs, never its artifacts, and as a workflow_run it runs main's copy of
 # this file and of the script, never the pull request's. A fork's run is never read.
 # Run by hand, it folds the old stores into the ledger with this workflow's token, which then owns every ledger issue:
@@ -49,28 +50,14 @@ jobs:
       RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
       RUN_NAME: ${{ github.event.workflow_run.name }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Look for anything to record
         id: look
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          found=false
-          if [ "$RUN_EVENT" = merge_group ] || [ "$RUN_CONCLUSION" != success ] || [ "$RUN_ATTEMPT" != 1 ] || [ "$RUN_NAME" = Soak ]; then
-            found=true
-          else
-            for job in $(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" --paginate --jq '.jobs[].id'); do
-              if gh api "repos/$REPO/check-runs/$job/annotations?per_page=100" --paginate --jq '.[].title' | grep -q -x -e 'Flaky test recorded' -e 'Flaky test in the merge queue'; then
-                found=true
-                break
-              fi
-            done
-          fi
-          echo "found=$found" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: steps.look.outputs.found == 'true'
-        with:
-          persist-credentials: false
+        run: bash scripts/flake-ledger-probe.sh >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/setup-ci
         if: steps.look.outputs.found == 'true'
         with:

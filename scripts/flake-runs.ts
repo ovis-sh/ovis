@@ -9,13 +9,13 @@
  * text the run's own code wrote, so a record is taken only in its shape and its sizes (MAX_FILE, MAX_TESTS, MAX_TEST,
  * well-formed Unicode); which run, attempt, commit and runner it came from is asked of GitHub, never taken from it.
  */
-import { FLAKE_TITLE, LEGACY_FLAKE_TITLE, MAX_NAME, MORE_PREFIX, RECORD_PREFIX, type FlakeRecord } from "./queue-flakes.ts";
+import { FLAKE_TITLE, LEGACY_FLAKE_TITLE, MAX_LINE_TESTS, MAX_NAME, MORE_PREFIX, RECORD_PREFIX, type FlakeRecord } from "./queue-flakes.ts";
 import { INFRA_SUSPECT_PERCENT, resourcesOf, type Resources } from "./runner-resources.ts";
 
 const SUITES: readonly string[] = ["unit", "integration", "browser"];
 const TITLES: readonly string[] = [FLAKE_TITLE, LEGACY_FLAKE_TITLE];
 export const MAX_FILE = 300;
-export const MAX_TESTS = 50;
+export const MAX_TESTS = MAX_LINE_TESTS;
 export const MAX_TEST = MAX_NAME + 20;
 const FILE = /^[\w@+.-]+(?:\/[\w@+.-]+)*$/;
 
@@ -104,6 +104,7 @@ export interface Job {
   readonly name: string;
   readonly conclusion: string | null;
   readonly runner_name: string | null;
+  readonly started_at?: string | null;
   readonly completed_at?: string | null;
 }
 
