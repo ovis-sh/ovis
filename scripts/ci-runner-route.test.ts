@@ -474,6 +474,16 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
       expect(moved({ ...ci, GITHUB_RUN_ID: "6", VM_RUNNERS: `${runners(10, 7)} 5`, FAKE_GH: before })).toEqual([hosted, ovis, ovis, ciLabels]);
     });
 
+    it("takes no shared runner off for a job queued for the CI-only label", () => {
+      // fourteen online, eight idle (none CI-only), six shared jobs running since before the heartbeat, three jobs queued
+      // for the CI-only label: the eight shared stay free, so a pull request's six browser jobs leave the reserve there
+      const queuedCi = actions({ in_progress: { 1: running(6, vmLabels) }, queued: { 2: waiting(3, 30, ciLabels) } });
+      expect(moved({ ...first, VM_CI_LABELS: JSON.stringify(ciLabels), VM_RUNNERS: `${runners(14, 8)} 0`, FAKE_GH: queuedCi })).toEqual([vmLabels, ovis, ovis, hosted]);
+      // three queued for the shared label instead: five are left there, too few
+      const queuedShared = actions({ in_progress: { 1: running(6, vmLabels) }, queued: { 2: waiting(3, 30, vmLabels) } });
+      expect(moved({ ...first, VM_CI_LABELS: JSON.stringify(ciLabels), VM_RUNNERS: `${runners(14, 8)} 0`, FAKE_GH: queuedShared })).toEqual([hosted, ovis, ovis, vmLabels]);
+    });
+
     it("closes each VM kind on its own queue alone", () => {
       const ci = { ...queueFirst, VM_CI_LABELS: JSON.stringify(ciLabels) };
       // a shared job waits 200 s (two shared runners busy): the six CI-only runners still take the queue's browser jobs

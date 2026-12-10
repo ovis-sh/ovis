@@ -280,17 +280,22 @@ vm_free_runners() {
   if (( ci_only > 10#$idle )); then ci_only=$(( 10#$idle )); fi
   free=$(( 10#$online - $1 + $6 ))
   if (( 10#$idle + $6 < free )); then free=$(( 10#$idle + $6 )); fi
+  local whole=$free cap
   free=$(( free - $2 ))
   if [[ "${ci_only:-}" =~ ^[0-9]+$ ]] && read -r _ _ _ c _ <<<"${VM_RUNNERS:-}" && [[ "$c" =~ ^[0-9]{1,4}$ ]]; then
     ci=$(( ci_only - $4 - $5 + $6 ))
     shared=$(( 10#$idle - ci_only - ($2 - $4) - ($3 - $5) ))
+    # a job queued for the CI-only label takes no shared runner
+    cap=$(( whole - ($2 - $4) ))
   else
     # no fourth count: which kind a job took is not known, so every one counts against the shared runners
     ci=0
     shared=$(( 10#$idle - $2 - $3 ))
+    cap=$free
   fi
-  # the shared ones also no more than the whole (a heartbeat behind the running jobs); the CI-only ones only their own
-  if (( shared > free )); then shared=$free; fi
+  # the shared ones also no more than the whole less the jobs queued for them (a heartbeat behind the running jobs);
+  # the CI-only ones only their own
+  if (( shared > cap )); then shared=$cap; fi
   echo "$(( free > 0 ? free : 0 )) $(( ci > 0 ? ci : 0 )) $(( shared > 0 ? shared : 0 ))"
 }
 
