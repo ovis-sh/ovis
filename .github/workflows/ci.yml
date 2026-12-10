@@ -94,11 +94,17 @@ jobs:
           # "true" sends the browser jobs and herdr-core live contract to the VM runners first, while few VM jobs run
           # (scripts/ci-runner-route.sh); unset keeps the rule above; in ci.yml's own runs only
           VM_FIRST: ${{ github.workflow == 'CI' && vars.CI_VM_FIRST || '' }}
-          # "<epoch> <online> <idle>" of the VM runners, written with CI_VM_RUNNER_SEEN: how many can take CI_VM_FIRST's jobs
+          # "<epoch> <online> <idle> [<idle CI-only>]" of the VM runners, written with CI_VM_RUNNER_SEEN: how many can take
+          # CI_VM_FIRST's jobs, and how many of those carry CI_VM_CI_LABELS
           VM_RUNNERS: ${{ vars.CI_VM_RUNNERS }}
+          # the labels of the VMs no lane uses (ovis-vm-ci instead of ovis-vm): a merge queue run's VM jobs first
+          VM_CI_LABELS: ${{ github.workflow == 'CI' && vars.CI_VM_CI_LABELS || '' }}
           # the last self-hosted tier before GitHub-hosted (the maintainer PC's own label) for the browser jobs CI_VM_FIRST
           # cannot place and herdr-core live contract (scripts/ci-runner-route.sh); unset keeps them hosted; ci.yml's own runs only
           OVERFLOW_LABELS: ${{ github.workflow == 'CI' && vars.CI_OVERFLOW_SELF_HOSTED_LABELS || '' }}
+          # the Linux runners' common label: what the preferred runners cannot take waits for any of them, never hosted
+          # (scripts/ci-runner-route.sh); ci.yml's own runs only
+          LINUX_COMMON_LABELS: ${{ github.workflow == 'CI' && vars.CI_LINUX_COMMON_LABELS || '' }}
           # winvm's runner, while it waits for a job (scripts/self-hosted-runner/winvm-runner.sh); in ci.yml's own runs only
           WINVM_READY: ${{ github.workflow == 'CI' && vars.CI_WINVM_READY || '' }}
           # a draft's Native Windows install fails at its first step: it must not take winvm's one round
@@ -664,7 +670,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(contains(needs.changes.outputs.linux, 'ovis-vm') && '[1,2,3,4,5]' || contains(needs.changes.outputs.linux, 'self-hosted') && '[1,2,3]' || '[1,2,3,4]') }}
+        shard: ${{ fromJSON(contains(needs.changes.outputs.linux, 'ovis-vm') && '[1,2,3,4,5]' || contains(needs.changes.outputs.linux, 'ovis-linux') && '[1,2,3,4,5]' || contains(needs.changes.outputs.linux, 'self-hosted') && '[1,2,3]' || '[1,2,3,4]') }}
     # a wait for a slot counts against it
     timeout-minutes: 50
     env:
