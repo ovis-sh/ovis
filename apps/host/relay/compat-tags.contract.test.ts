@@ -1,6 +1,6 @@
 import { afterEach, expect, it } from "bun:test";
 import { join } from "node:path";
-import { memoryDeviceStore, pingOverWs, relayCarrier, relayPc } from "../../../packages/mux/relay-carrier.test-helpers.ts";
+import { memoryDeviceStore, pingOverWs, relayCarrier, relayPc, runCleanups } from "../../../packages/mux/relay-carrier.test-helpers.ts";
 import type { RelayChannel, RelayChannelOptions } from "../../../packages/mux/relay-channel.ts";
 import { exportPublicKey, generateKeyPair, openDaemonSecureChannel } from "../../../packages/mux/relay-e2ee.ts";
 import { decodeFrame, FrameType } from "../../../packages/mux/relay-mux.ts";
@@ -15,9 +15,7 @@ interface TagClient {
 }
 
 const cleanups: (() => void | Promise<void>)[] = [];
-afterEach(async () => {
-  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
-});
+afterEach(() => runCleanups(cleanups));
 
 function features(data: string | ArrayBuffer, type: typeof FrameType.HELLO | typeof FrameType.WELCOME): string[][] {
   if (typeof data === "string") return [];
@@ -25,9 +23,9 @@ function features(data: string | ArrayBuffer, type: typeof FrameType.HELLO | typ
   return (frame.type === FrameType.HELLO || frame.type === FrameType.WELCOME) && frame.type === type ? [[...frame.payload.features]] : [];
 }
 
-for (const tag of RELAY_COMPAT_TAGS) {
+for (const [tag, commit] of RELAY_COMPAT_TAGS) {
   it(`an app from ${tag} pairs, signs in and echoes on a WS stream through this PC, on the classical protected handshake`, async () => {
-    const tree = await tagTree(tag, ["shared/relay-channel.ts"]);
+    const tree = await tagTree(tag, commit, ["shared/relay-channel.ts"]);
     cleanups.push(() => tree.remove());
     const client: TagClient = await import(join(tree.root, "shared/relay-channel.ts"));
     const fixture = relayFixture();
@@ -39,6 +37,7 @@ for (const tag of RELAY_COMPAT_TAGS) {
 
     const connect = async (through: RelayOffer) => {
       const carrier = relayCarrier();
+      cleanups.push(() => carrier.close());
       const offered: string[][] = [];
       const selected: string[][] = [];
       const pc = relayPc((deliver) => openDaemonSecureChannel(carrier.pc, {
@@ -52,9 +51,10 @@ for (const tag of RELAY_COMPAT_TAGS) {
           routingOverhead: 0, maxWireMessageBytes: 64 * 1024, websocket: services.core.socketHandlers,
         });
       });
-      const channel = await bounded(client.openRelayChannel(through, { store, socket: () => carrier.socket }), 10_000, `${tag}'s admission`);
+      // both ends at once, so a PC that fails is seen while the app still waits for admission
+      const [channel, { channel: secure }] = await bounded(Promise.all([client.openRelayChannel(through, { store, socket: () => carrier.socket }), pc]),
+        10_000, `${tag}'s admission and the PC's channel`);
       cleanups.push(() => channel.close());
-      const { channel: secure } = await bounded(pc, 10_000, "the PC's channel");
       expect(offered).toHaveLength(1);
       // this PC selected nothing the old app did not offer, in any WELCOME it sent
       expect(selected.length).toBeGreaterThan(0);

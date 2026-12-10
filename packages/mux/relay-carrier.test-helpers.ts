@@ -102,6 +102,15 @@ export function within<T>(promise: Promise<T>, what: string, ms = 10_000): Promi
   });
 }
 
+/** Runs every cleanup in `cleanups`, last first, and empties it; one that throws does not stop the rest, and their errors are thrown together. */
+export async function runCleanups(cleanups: (() => void | Promise<void>)[]): Promise<void> {
+  const errors: unknown[] = [];
+  for (const cleanup of cleanups.splice(0).reverse()) {
+    try { await cleanup(); } catch (error) { errors.push(error); }
+  }
+  if (errors.length > 0) throw new AggregateError(errors, "Relay test cleanup failed");
+}
+
 export function memoryDeviceStore(): RelayDeviceStore {
   const devices = new Map<string, RelayDevice>();
   return {

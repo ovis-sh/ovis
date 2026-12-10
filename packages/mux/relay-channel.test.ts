@@ -5,7 +5,7 @@ import { deriveServerId } from "../crypto/relay-server-proof.ts";
 import { GLOBAL_RELAY, SEOUL_RELAY } from "../protocol/relay-regions.ts";
 import { getDevice } from "./relay-device.ts";
 import type { RelayDevice, RelayDeviceStore } from "./relay-device.ts";
-import { decodeFrame, FrameType } from "./relay-mux.ts";
+import { decodeFrame, FrameType, MuxProtocolError } from "./relay-mux.ts";
 import type { RelayOffer } from "./relay-offer.ts";
 import { memoryDeviceStore, relayCarrier, within } from "./relay-carrier.test-helpers.ts";
 
@@ -154,8 +154,7 @@ it.each(["pc", "account", "vouched", undefined] as const)("offers at most 16 fea
   const base: RelayOffer = { v: 1, server_id: "cd".repeat(16), server_public_key: exportPublicKey(keys.publicKey), relay: "wss://relay.example" };
   const paired: RelayDevice = { ...await getDevice(base, memoryDeviceStore()), device_id: "ab".repeat(8) };
   const options = ["code", "paired", "compare", "accountOpensAll", "keyProof", "pcCodeAdd", "offerDirect", "offerTailnet"] as const;
-  const tooMany: string[] = [];
-  const refused: string[] = [];
+  const wrong: string[] = [];
   for (let set = 0; set < 1 << options.length; set++) {
     const on = (option: typeof options[number]): boolean => (set & 1 << options.indexOf(option)) !== 0;
     const named = options.filter(on).join(", ") || "no option";
@@ -176,14 +175,21 @@ it.each(["pc", "account", "vouched", undefined] as const)("offers at most 16 fea
       accountOpensAll: on("accountOpensAll"), pcCodeAdd: on("pcCodeAdd"), offerDirect: on("offerDirect"), offerTailnet: on("offerTailnet"),
     });
     const ended = opening.then(() => { throw new Error(`Opened with ${named} and no PC behind the carrier`); }, (error: unknown) => error);
-    const features = await within(Promise.race([hello.promise, ended.then((error) => error)]), `HELLO with ${named}`);
-    carrier.close();
-    const end = await within(ended, `the channel's end with ${named}`);
-    // a comparison with accountOpensAll requires account-opens-all without offering it, and the codec refuses that HELLO
-    if (!Array.isArray(features)) refused.push(`${named}: ${String(end)}`);
-    else if (features.length > 16) tooMany.push(`${named}: ${features.length}`);
+    let sent: readonly string[] | undefined;
+    let end: unknown;
+    try {
+      const first = await within(Promise.race([hello.promise, ended.then((error) => ({ error }))]), `HELLO with ${named}`);
+      if (Array.isArray(first)) sent = first;
+    } finally {
+      carrier.close();
+      end = await within(ended, `the channel's end with ${named}`);
+    }
+    // known bug: a comparison with accountOpensAll requires account-opens-all without offering it, and the codec refuses
+    // that HELLO before it is sent. Only that row may send none, and only with that refusal; it may also send a valid one.
+    const comparing = on("accountOpensAll") && !on("code") && !on("paired") && (on("compare") || intent === "vouched");
+    const knownRefusal = end instanceof MuxProtocolError && end.code === "protocol_error" && end.message === "Required features not offered";
+    if (sent === undefined && !(comparing && knownRefusal)) wrong.push(`${named}: no HELLO, ended with ${String(end)}`);
+    else if (sent !== undefined && sent.length > 16) wrong.push(`${named}: ${sent.length} features`);
   }
-  expect(tooMany).toEqual([]);
-  expect(refused.length).toBeLessThan(1 << options.length >> 1);
-  expect(refused.filter((line) => !/\baccountOpensAll\b.*: MuxProtocolError: Required features not offered$/.test(line))).toEqual([]);
+  expect(wrong).toEqual([]);
 }, 30_000);

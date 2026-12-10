@@ -2,9 +2,13 @@
  * A released tag's own modules, read from git into a temporary tree so a test can run them beside this checkout's: the
  * relay compatibility tests drive a tag's client against this PC and this client against a tag's PC.
  *
- * Only the files the entries load are read, with every relative import they make, at the tag's paths. Their packages
- * are taken from this checkout's node_modules: each one is listed with the files that import it, and one this checkout
- * lacks fails the read by name. A tag that is not in the checkout fails it too. Nothing here skips.
+ * Only the files the entries load are read, at the tag's paths, with the relative imports Bun's scanner finds in them
+ * (static and dynamic imports with a literal path; `require.resolve` and computed paths are not followed). A relative
+ * import resolves to the file it names, its `.js` name to the `.ts` or `.tsx` file, or with `.ts`, `.tsx` or
+ * `/index.ts` added: the forms the relay modules of the tags below use, not every form Bun loads. One that resolves to
+ * none fails the read rather than load this checkout's file. Their packages are taken from this checkout's
+ * node_modules: each one is listed with the files that import it, and one this checkout lacks fails the read by name.
+ * A tag that is not in the checkout, or that names another commit than the one expected, fails it too. Nothing here skips.
  */
 import { existsSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { isBuiltin } from "node:module";
@@ -15,9 +19,13 @@ const repo = join(import.meta.dir, "..");
 
 /**
  * The releases the relay compatibility tests run in both directions: v0.5.16, the oldest app this PC still serves in full,
- * and v0.5.0, the first with relay peers. ci.yml fetches each one in the jobs that run those tests.
+ * and v0.5.0, the first with relay peers, each with the commit it was released at. ci.yml fetches each one in the jobs
+ * that run those tests.
  */
-export const RELAY_COMPAT_TAGS = ["v0.5.16", "v0.5.0"] as const;
+export const RELAY_COMPAT_TAGS = [
+  ["v0.5.16", "8556abc1dba265355fd9d83a0ea121e3a887c142"],
+  ["v0.5.0", "347a989d1c2c71ab273c1a6d9c900054568f97b8"],
+] as const;
 const SCANNED = /\.(?:[cm]?[jt]s|tsx)$/;
 
 export interface TagTree {
@@ -48,13 +56,18 @@ function resolveIn(known: ReadonlySet<string>, from: string, specifier: string):
 /** The name a package is installed under: `@scope/name` or `name`, without a path into it. */
 const packageName = (specifier: string): string => specifier.split("/").slice(0, specifier.startsWith("@") ? 2 : 1).join("/");
 
-/** Reads `entries` of `tag`, and every file they load, into a new folder under the temporary directory. */
-export async function tagTree(tag: string, entries: readonly string[]): Promise<TagTree> {
-  const commit = Bun.spawnSync(["git", "rev-parse", "--verify", "--quiet", `refs/tags/${tag}^{commit}`], { cwd: repo, env: { ...process.env, GIT_MASTER: "1" }, stdout: "pipe", stderr: "pipe" });
-  if (commit.exitCode !== 0) throw new Error(`Tag ${tag} is not in this checkout, and the compatibility tests do not skip it: fetch it with \`${fetchHint(tag)}\`.`);
+/**
+ * Reads `entries` of `tag`, and every file they load, into a new folder under the temporary directory. `commit`: the
+ * commit the tag must name; every read is from that commit, so a tag moved meanwhile changes nothing that is read.
+ */
+export async function tagTree(tag: string, commit: string, entries: readonly string[]): Promise<TagTree> {
+  const peeled = Bun.spawnSync(["git", "rev-parse", "--verify", "--quiet", `refs/tags/${tag}^{commit}`], { cwd: repo, env: { ...process.env, GIT_MASTER: "1" }, stdout: "pipe", stderr: "pipe" });
+  if (peeled.exitCode !== 0) throw new Error(`Tag ${tag} is not in this checkout, and the compatibility tests do not skip it: fetch it with \`${fetchHint(tag)}\`.`);
+  const named = peeled.stdout.toString().trim();
+  if (named !== commit) throw new Error(`Tag ${tag} names commit ${named}, not the release commit ${commit}.`);
   const modules = join(repo, "node_modules");
   if (!existsSync(modules)) throw new Error(`This checkout has no node_modules for tag ${tag}'s packages: run \`bun install\` first.`);
-  const known = new Set(git(["ls-tree", "-r", "--name-only", `refs/tags/${tag}`]).toString().split("\n").filter(Boolean));
+  const known = new Set(git(["ls-tree", "-r", "--name-only", commit]).toString().split("\n").filter(Boolean));
   for (const entry of entries) if (!known.has(entry)) throw new Error(`Tag ${tag} has no ${entry}.`);
   const root = mkdtempSync(join(tmpdir(), `ovis-tag-${tag}-`));
   try {
@@ -65,7 +78,7 @@ export async function tagTree(tag: string, entries: readonly string[]): Promise<
     let level = [...new Set(entries)];
     while (level.length > 0) {
       for (const file of level) files.add(file);
-      await new Bun.Archive(git(["archive", `refs/tags/${tag}`, "--", ...level])).extract(root);
+      await new Bun.Archive(git(["archive", commit, "--", ...level])).extract(root);
       const next = new Set<string>();
       for (const file of level.filter((path) => SCANNED.test(path))) {
         const imports = parsers[file.endsWith(".tsx") ? "tsx" : "ts"].scanImports(await Bun.file(join(root, file)).text());
