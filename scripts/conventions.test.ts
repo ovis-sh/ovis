@@ -527,10 +527,14 @@ describe("long files", () => {
   type LongFiles = { limit: number; roles: string[]; files: Record<string, number> };
   const record = JSON.parse(read(LONG_FILES)) as LongFiles;
   const ceiling = (at: LongFiles, file: string): number => at.files[file] ?? at.limit;
-  /** The entries and limit of `now` above those of `base`, a renamed file's taken from its old path. */
+  /** Whether the check of `at` read `file`: one in a folder of a role it did not name enters at its size when that role is added. */
+  const readBy = (at: LongFiles, file: string): boolean =>
+    at.roles.some((role) => folders(HOME[role as keyof typeof HOME]).some((folder) => file.startsWith(`${folder}/`)));
+  /** The entries, limit and roles of `now` that loosen those of `base`, a renamed file's entry taken from its old path. */
   const raised = (now: LongFiles, base: LongFiles, renames: ReadonlyMap<string, string>): string[] => [
     ...now.limit > base.limit ? [`limit: ${now.limit}, the base has ${base.limit}`] : [],
-    ...Object.entries(now.files).filter(([file, lines]) => lines > ceiling(base, renames.get(file) ?? file))
+    ...base.roles.filter((role) => !now.roles.includes(role)).map((role) => `roles: ${role} is no longer read, the base reads it`),
+    ...Object.entries(now.files).filter(([file, lines]) => readBy(base, renames.get(file) ?? file) && lines > ceiling(base, renames.get(file) ?? file))
       .map(([file, lines]) => `${file}: ${lines}, the base allows ${ceiling(base, renames.get(file) ?? file)}`),
   ];
 
@@ -554,13 +558,21 @@ describe("long files", () => {
     const text = base === null ? null : atBase(base, LONG_FILES);
     if (base === null || text === null) return;
     fail(raised(record, JSON.parse(text) as LongFiles, renamesSince(base)),
-      `${LONG_FILES} may only shrink: split the file instead of raising its entry. A file renamed with git mv takes its entry along with the same count.`);
+      `${LONG_FILES} may only shrink: split the file instead of raising its entry, and keep every role the base reads. A file renamed with git mv takes its entry along with the same count; a role added to "roles" lists its files at their sizes.`);
   });
 
   it("lets a lower limit list the files it takes in, and nothing past the base's ceilings", () => {
     const base: LongFiles = { limit: 1500, roles: ["host"], files: { [`${host}/a.ts`]: 2000 } };
     expect(raised({ limit: 1000, roles: ["host"], files: { [`${host}/moved.ts`]: 2000, [`${host}/b.ts`]: 1200 } }, base, new Map([[`${host}/moved.ts`, `${host}/a.ts`]]))).toEqual([]);
     expect(raised({ limit: 1500, roles: ["host"], files: { [`${host}/a.ts`]: 2001, [`${host}/b.ts`]: 1600 } }, base, new Map())).toEqual([`${host}/a.ts: 2001, the base allows 2000`, `${host}/b.ts: 1600, the base allows 1500`]);
+  });
+
+  it("lets a role the base did not read list its files at their sizes, and no role the base reads go", () => {
+    const base: LongFiles = { limit: 1500, roles: ["host"], files: {} };
+    expect(raised({ limit: 1500, roles: ["host", "site"], files: { [`${site}/big.ts`]: 2983, [`${host}/new.ts`]: 1600 } }, base, new Map()))
+      .toEqual([`${host}/new.ts: 1600, the base allows 1500`]);
+    expect(raised({ limit: 1500, roles: ["site"], files: {} }, base, new Map())).toEqual(["roles: host is no longer read, the base reads it"]);
+    expect(raised({ limit: 1500, roles: ["host"], files: { [`${integrations}/big.ts`]: 1600 } }, base, new Map())).toEqual([`${integrations}/big.ts: 1600, the base allows 1500`]);
   });
 });
 
