@@ -114,6 +114,13 @@ function routeBecomes(transport: RelayTransport, route: RelayTransport["route"])
   }));
 }
 
+/** Settles once `transport`'s switch to a carrier admitted beside its relay is `pending` (true) or called off (false). */
+const switchPending = (transport: RelayTransport, pending: boolean): Promise<void> => bounded(new Promise<void>((resolve) => {
+  const check = (): void => { if (((transport as unknown as { adopted?: unknown }).adopted !== undefined) === pending) { stop(); resolve(); } };
+  const stop = transport.onRouteChange(check);
+  check();
+}));
+
 /** Keeps `done` in `probing` until it settles. */
 function awaited(probing: Set<Promise<void>>, done: Promise<void>): void {
   probing.add(done);
@@ -1023,6 +1030,9 @@ describe("a planned switch", () => {
     // the carrier admitted beside the relay; the terminal sent within three seconds, so the relay still carries it
     expect((await moved).direct).toBeDefined();
     expect(pc.channels.length).toBe(before + 1);
+    // adopted, and the quiet check made at once on adoption kept the relay: no switch has started
+    await switchPending(transport, true);
+    expect((transport as unknown as { switching?: unknown }).switching).toBeUndefined();
     expect(transport.route).toBe("relay");
     clock.advance(5_000);
     await routeBecomes(transport, "direct");
@@ -1030,13 +1040,6 @@ describe("a planned switch", () => {
 });
 
 describe("a carrier admitted beside the relay", () => {
-  /** Settles once `transport`'s switch to a carrier admitted beside its relay is `pending` (true) or called off (false). */
-  const switchPending = (transport: RelayTransport, pending: boolean): Promise<void> => bounded(new Promise<void>((resolve) => {
-    const check = (): void => { if (((transport as unknown as { adopted?: unknown }).adopted !== undefined) === pending) { stop(); resolve(); } };
-    const stop = transport.onRouteChange(check);
-    check();
-  }));
-
   // Sol, PR 11 final check 5: a carrier that passed admission dies while the switch waits for the relay to be quiet
   it("keeps the relay and its session when the carrier admitted beside it closes while the switch waits, and starts no race", async () => {
     const pc = await pcFixture();

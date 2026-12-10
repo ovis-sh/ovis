@@ -65,11 +65,13 @@ let describeState: () => string = () => "";
 
 /** Settles once `check` holds, checked now and at every signal; fails naming `what` and the harness's state after WAIT. */
 function until(check: () => boolean, what: string | (() => string)): Promise<void> {
+  let waiter = (): void => {};
+  // a wait that timed out is unregistered too: no later signal (a case's cleanup, the next case) runs its check
   return bounded(new Promise<void>((resolve) => {
-    const waiter = (): void => { if (check()) { waiters.delete(waiter); resolve(); } };
+    waiter = (): void => { if (check()) { waiters.delete(waiter); resolve(); } };
     waiters.add(waiter);
     waiter();
-  }), WAIT, () => `${typeof what === "function" ? what() : what}: ${describeState()}`);
+  }), WAIT, () => `${typeof what === "function" ? what() : what}: ${describeState()}`).finally(() => waiters.delete(waiter));
 }
 
 /**
