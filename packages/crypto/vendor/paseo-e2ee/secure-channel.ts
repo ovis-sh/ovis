@@ -1,4 +1,4 @@
-// Ovis fork of getpaseo/paseo@1aef1ec6 packages/relay/src/secure-channel.ts (Apache-2.0), modified by Ovis: enableRekey() and epochs() on the channel, strict transport cipher states, a failing protected channel closes its transport with the failure's code before its close callbacks run, the split's resume key handed to onResumeKey (or zeroed, with the split's keys, when the hook throws), and openKeyedSecureChannel() for a protected channel from a one-use key pair.
+// Ovis fork of getpaseo/paseo@1aef1ec6 packages/relay/src/secure-channel.ts (Apache-2.0), modified by Ovis: enableRekey() and epochs() on the channel, strict transport cipher states, a failing protected channel closes its transport with the failure's code before its close callbacks run, the split's resume key handed to onResumeKey (or zeroed, with the split's keys, when the hook throws), openKeyedSecureChannel() for a protected channel from given keys, and a protected channel whose transport refuses its callbacks clears both states and stays closed.
 /// <reference lib="dom" />
 /**
  * Endpoint security for relay-carried daemon sessions.
@@ -95,27 +95,21 @@ export interface DaemonSecureChannelOptions {
   events?: SecureChannelEvents;
   /**
    * Protected mode only: receives the split's resume key (output 3 of its HKDF, 32 bytes), once, before the channel
-   * opens. The callback owns the array and zeroes it when done. Without a callback the key is zeroed at the split.
+   * opens. A synchronous call: once it returns, the callback owns the array and zeroes it when done; a promise it returns
+   * is not awaited. When it throws, the key and both transport states are zeroed and the handshake fails. Without a
+   * callback the key is zeroed at the split.
    */
   onResumeKey?: (key: Uint8Array) => void;
 }
 
-/**
- * The two keys of one keyed channel, installable once. The opener takes them before it builds the channel's cipher
- * states, which own them from then on, and then names the channel that holds them.
- */
-export interface KeyedChannelKeys {
-  /** Both keys, oriented for `role`, handed over once; throws when they were handed over or wiped before. */
-  consume(role: "client" | "daemon"): { sendKey: Uint8Array; receiveKey: Uint8Array };
-  /** The channel that now owns the keys. */
-  installed(channel: SecureChannel): void;
-}
-
 /** A protected channel made from keys a resume derived, with no handshake on its transport. */
 export interface KeyedSecureChannelOptions {
-  /** The end this is: it orients the keys and picks the close code a failed record sends. */
+  /** The end this is: it picks the close code a failed record sends, as for a channel from a handshake. */
   role: "client" | "daemon";
-  keys: KeyedChannelKeys;
+  /** Key of the records this end sends. The channel's new cipher state owns it from the call on, and zeroes it. */
+  sendKey: Uint8Array;
+  /** Key of the records this end receives, owned the same way. */
+  receiveKey: Uint8Array;
   /** What the session's first handshake negotiated. */
   binaryCiphertext: boolean;
   events?: SecureChannelEvents;
@@ -577,23 +571,21 @@ function splitHandingOver(noise: NoiseHandshake, take: ((key: Uint8Array) => voi
 }
 
 /**
- * A protected channel that is open at once over `transport`, from a one-use key pair instead of a handshake. Each
- * key becomes a new strict cipher state at nonce 0; keys handed over before throw here. The transport carries no
- * hello or ready, and a hello on it is never answered.
+ * A protected channel that is open at once over `transport`, from two keys given by the caller instead of a
+ * handshake. Each key becomes a new strict cipher state at nonce 0, which owns it from the call on: when the channel
+ * cannot be built, both keys are zeroed before this throws. The transport carries no hello or ready, and a hello on it
+ * is never answered.
  */
 export function openKeyedSecureChannel(transport: Transport, options: KeyedSecureChannelOptions): SecureChannel {
-  const { sendKey, receiveKey } = options.keys.consume(options.role);
   const sender = new CipherState();
   const receiver = new CipherState();
-  sender.initializeKey(sendKey);
-  receiver.initializeKey(receiveKey);
-  const channel = new ProtectedChannel(transport, options.events ?? {}, sender, receiver,
+  sender.initializeKey(options.sendKey);
+  receiver.initializeKey(options.receiveKey);
+  return new ProtectedChannel(transport, options.events ?? {}, sender, receiver,
     { binaryCiphertext: options.binaryCiphertext }, {
       retry: null,
       failureCloseCode: options.role === "client" ? PROTECTED_RECORD_FAILED_CLOSE_CODE : DAEMON_RECORD_FAILURE_CLOSE_CODE,
     });
-  options.keys.installed(channel);
-  return channel;
 }
 
 async function acceptLegacyHello(
@@ -697,14 +689,22 @@ class ProtectedChannel implements InnerChannel {
     // A cleared state must never pass a record through in the clear.
     sender.strict();
     receiver.strict();
-    Object.assign(transport, {
-      onmessage: (message: TransportMessage) => this.handleMessage(message),
-      onclose: (code: number, reason: string) => {
-        this.markClosed();
-        this.events.onclose?.(code, reason);
-      },
-      onerror: (error: Error) => this.events.onerror?.(error),
-    });
+    try {
+      Object.assign(transport, {
+        onmessage: (message: TransportMessage) => this.handleMessage(message),
+        onclose: (code: number, reason: string) => {
+          this.markClosed();
+          this.events.onclose?.(code, reason);
+        },
+        onerror: (error: Error) => this.events.onerror?.(error),
+      });
+    } catch (error) {
+      // A transport that refused some callbacks may hold the others: this channel is closed and its keys are gone.
+      this.state = "closed";
+      sender.clear();
+      receiver.clear();
+      throw error;
+    }
   }
 
   private async handleMessage(message: TransportMessage): Promise<void> {

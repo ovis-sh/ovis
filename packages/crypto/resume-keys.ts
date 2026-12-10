@@ -15,7 +15,8 @@ import { expand, extract } from "@noble/hashes/hkdf.js";
 import { hmac } from "@noble/hashes/hmac.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { concatBytes, randomBytes, utf8ToBytes } from "@noble/hashes/utils.js";
-import type { KeyedChannelKeys, SecureChannel } from "./vendor/paseo-e2ee/secure-channel.ts";
+import type { SecureChannel, SecureChannelEvents, Transport } from "./vendor/paseo-e2ee/e2ee.ts";
+import { openKeyedSecureChannel } from "./vendor/paseo-e2ee/secure-channel.ts";
 
 /** The request is authenticated and not newer than the last accepted one. */
 export const RESUME_STALE_GENERATION = 4010;
@@ -377,44 +378,51 @@ class Secret {
 }
 
 /**
- * The two traffic keys of one resumed carrier, installable once: `openKeyedSecureChannel` takes them for its cipher
- * states, which own them from then on, and a second open throws.
+ * The two traffic keys of one resumed carrier, as an opaque handle with one owner at a time: the handle until `open()`,
+ * then the channel's cipher states. Nothing hands the raw keys out.
  */
-export class ResumeTrafficKeys implements KeyedChannelKeys {
+export class ResumeTrafficKeys {
   private c2h: Uint8Array | null;
   private h2c: Uint8Array | null;
   private channel: SecureChannel | null = null;
 
-  constructor(c2h: Uint8Array, h2c: Uint8Array) {
+  /** Made only in this module, from keys it derived: `MINT` is not exported. */
+  constructor(mint: typeof MINT, c2h: Uint8Array, h2c: Uint8Array) {
+    if (mint !== MINT) throw new Error("resume traffic keys are made only by a resume");
     this.c2h = c2h;
     this.h2c = h2c;
   }
 
-  consume(role: "client" | "daemon"): { sendKey: Uint8Array; receiveKey: Uint8Array } {
+  /**
+   * Opens the carrier's protected channel on these keys, oriented for `role`, once. The handle is spent before the
+   * channel is built, so another open throws whether this one opened or failed; when it fails, both keys are zeroed.
+   */
+  open(transport: Transport, options: { role: "client" | "daemon"; binaryCiphertext: boolean; events?: SecureChannelEvents }): SecureChannel {
     const { c2h, h2c } = this;
     if (!c2h || !h2c) throw new Error("resume keys already installed or wiped");
     this.c2h = null;
     this.h2c = null;
-    return role === "client" ? { sendKey: c2h, receiveKey: h2c } : { sendKey: h2c, receiveKey: c2h };
-  }
-
-  installed(channel: SecureChannel): void {
-    this.channel = channel;
+    const [sendKey, receiveKey] = options.role === "client" ? [c2h, h2c] : [h2c, c2h];
+    this.channel = openKeyedSecureChannel(transport, { ...options, sendKey, receiveKey });
+    return this.channel;
   }
 
   /**
-   * The carrier is given up or retired: keys not installed yet are zeroed, and a channel that holds them is closed,
-   * which clears the keys its cipher states use now, rekeyed or not. The keys can never be installed afterwards.
+   * The carrier is given up or retired: keys not installed yet are zeroed, and the channel that holds them is let go,
+   * then closed, which clears the keys its cipher states use now, rekeyed or not, and runs its close callbacks.
    */
   wipe(): void {
+    const channel = this.channel;
+    this.channel = null;
     this.c2h?.fill(0);
     this.h2c?.fill(0);
     this.c2h = null;
     this.h2c = null;
-    this.channel?.close();
-    this.channel = null;
+    channel?.close();
   }
 }
+
+const MINT: unique symbol = Symbol("resume traffic keys");
 
 /** What the PC accepted on one carrier: the answer to send, the carrier's keys, and the request bytes it answers. */
 export class AcceptedResume {
@@ -512,31 +520,48 @@ export class ResumeCandidates {
       return refused(RESUME_UNKNOWN_SESSION, true);
     }
     const { under, held: base } = verified;
+    let made: { pending: Secret; resume: AcceptedResume };
     try {
-      // The candidate the tag did not verify under is the one the client does not hold.
-      (under === "pending" ? this.base : this.pending)?.wipe();
-      this.base = base;
-      this.pending = null;
-      this.carrier?.retire();
-      this.carrier = null;
-      this.acceptedGen = request.gen;
-      const pcNonce = sized(this.random(RESUME_NONCE_BYTES), RESUME_NONCE_BYTES, "PC nonce");
-      const keys = deriveGeneration(base.secret, request.gen, request.nonce, pcNonce);
-      try {
-        this.pending = Secret.of(keys.next);
-        const answer = encodeResumeAnswer({
-          gen: request.gen, nonce: pcNonce, received: own.received, submitted: own.submitted,
-          tag: answerTag(base.macs.answer, this.root.rid, request.gen, request.nonce, pcNonce, own.received, own.submitted),
-        });
-        this.carrier = new AcceptedResume(request.gen, text, answer, new ResumeTrafficKeys(keys.c2h, keys.h2c));
-      } catch (error) {
-        keys.c2h.fill(0);
-        keys.h2c.fill(0);
-        throw error;
-      }
-      return { kind: "accepted", resume: this.carrier, under };
+      made = this.derive(request, text, base, own);
     } catch (error) {
       this.end();
+      throw error;
+    }
+    // The whole transition is committed before anything outside runs. The candidate the tag did not verify under is
+    // the one the client does not hold.
+    const previous = this.carrier;
+    (under === "pending" ? this.base : this.pending)?.wipe();
+    this.base = base;
+    this.pending = made.pending;
+    this.carrier = made.resume;
+    this.acceptedGen = request.gen;
+    // Closing the previous carrier runs its close callbacks, which may end this session or accept a newer request.
+    try {
+      previous?.retire();
+    } catch (error) {
+      this.end();
+      throw error;
+    }
+    if (this.carrier !== made.resume) return refused(this.ended ? RESUME_UNKNOWN_SESSION : RESUME_STALE_GENERATION, this.ended);
+    return { kind: "accepted", resume: made.resume, under };
+  }
+
+  /** The new pending candidate and what is accepted on the carrier; what it made so far is zeroed when it throws. */
+  private derive(request: ResumeRequest, text: string, base: Secret, own: ResumeCounts): { pending: Secret; resume: AcceptedResume } {
+    const pcNonce = sized(this.random(RESUME_NONCE_BYTES), RESUME_NONCE_BYTES, "PC nonce");
+    const keys = deriveGeneration(base.secret, request.gen, request.nonce, pcNonce);
+    let pending: Secret | null = null;
+    try {
+      pending = Secret.of(keys.next);
+      const answer = encodeResumeAnswer({
+        gen: request.gen, nonce: pcNonce, received: own.received, submitted: own.submitted,
+        tag: answerTag(base.macs.answer, this.root.rid, request.gen, request.nonce, pcNonce, own.received, own.submitted),
+      });
+      return { pending, resume: new AcceptedResume(request.gen, text, answer, new ResumeTrafficKeys(MINT, keys.c2h, keys.h2c)) };
+    } catch (error) {
+      keys.c2h.fill(0);
+      keys.h2c.fill(0);
+      pending?.wipe();
       throw error;
     }
   }
@@ -555,15 +580,19 @@ export class ResumeCandidates {
     return true;
   }
 
-  /** The session ended, for any reason, its deadline among them: every secret, MAC key and the carrier's keys are zeroed. */
+  /**
+   * The session ended, for any reason, its deadline among them: every secret, MAC key, the id and the carrier's keys are
+   * zeroed. The session is ended before the carrier is closed, so a close callback that throws leaves nothing behind.
+   */
   end(): void {
-    this.base?.wipe();
-    this.pending?.wipe();
-    this.carrier?.retire();
-    this.root.rid.fill(0);
+    const { base, pending, carrier } = this;
     this.base = null;
     this.pending = null;
     this.carrier = null;
+    base?.wipe();
+    pending?.wipe();
+    this.root.rid.fill(0);
+    carrier?.retire();
   }
 
   /** Pending first, then base, each compared in constant time. */
@@ -654,7 +683,7 @@ export class ResumeClient {
     }
     held.wipe();
     this.held = next;
-    return { kind: "resumed", keys: new ResumeTrafficKeys(keys.c2h, keys.h2c) };
+    return { kind: "resumed", keys: new ResumeTrafficKeys(MINT, keys.c2h, keys.h2c) };
   }
 
   private usable(attempt: ResumeAttempt): Secret {

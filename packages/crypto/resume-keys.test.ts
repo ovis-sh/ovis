@@ -10,7 +10,7 @@ import {
   RESUME_STALE_GENERATION, RESUME_UNKNOWN_SESSION, ResumeCandidates, ResumeClient, ResumeTrafficKeys,
   type ResumeAcceptance, type ResumeAttempt, type ResumeTake,
 } from "./resume-keys.ts";
-import { exportPublicKey, generateKeyPair, openClientSecureChannel, openDaemonSecureChannel } from "./vendor/paseo-e2ee/e2ee.ts";
+import { exportPublicKey, generateKeyPair, openClientSecureChannel, openDaemonSecureChannel, type Transport } from "./vendor/paseo-e2ee/e2ee.ts";
 import { openKeyedSecureChannel } from "./vendor/paseo-e2ee/secure-channel.ts";
 import { createNoiseInitiator, createNoiseResponder } from "./vendor/paseo-e2ee/noise/index.ts";
 import { CipherState } from "./vendor/paseo-e2ee/noise/cipher-state.ts";
@@ -72,9 +72,9 @@ describe("the split's third output", () => {
     clientCarrier.send = (data) => { wire.push(data); deliver(data); };
     const atPc: ArrayBuffer[] = [];
     const atClient: ArrayBuffer[] = [];
-    const client = openKeyedSecureChannel(clientCarrier, { role: "client", keys: new ResumeTrafficKeys(c2h.slice(), h2c.slice()), binaryCiphertext: true,
+    const client = openKeyedSecureChannel(clientCarrier, { role: "client", sendKey: c2h.slice(), receiveKey: h2c.slice(), binaryCiphertext: true,
       events: { onmessage: (data) => { if (typeof data !== "string") atClient.push(data); } } });
-    const pc = openKeyedSecureChannel(pcCarrier, { role: "daemon", keys: new ResumeTrafficKeys(c2h.slice(), h2c.slice()), binaryCiphertext: true,
+    const pc = openKeyedSecureChannel(pcCarrier, { role: "daemon", sendKey: h2c.slice(), receiveKey: c2h.slice(), binaryCiphertext: true,
       events: { onmessage: (data) => { if (typeof data !== "string") atPc.push(data); } } });
     client.enableRekey(64);
     pc.enableRekey(64);
@@ -89,13 +89,17 @@ describe("the split's third output", () => {
     expect(decodeProtectedRecord(new Uint8Array(wire[0] as ArrayBuffer), fresh).data).toEqual(Uint8Array.of(0));
   });
 
-  /** Runs `body` while every Noise split is recorded: its two transport states and its resume key. */
-  async function recordingSplits(body: (splits: [CipherState, CipherState, Uint8Array][]) => Promise<void>): Promise<void> {
-    const splits: [CipherState, CipherState, Uint8Array][] = [];
+  /** The three outputs of one Noise split, as the arrays the split made: both transport keys and the resume key. */
+  type Split = { send: Uint8Array; receive: Uint8Array; resume: Uint8Array };
+  const zeroed = ({ send, receive, resume }: Split): boolean[] => [isZero(resume), isZero(send), isZero(receive)];
+
+  /** Runs `body` while every Noise split is recorded. */
+  async function recordingSplits(body: (splits: Split[]) => Promise<void>): Promise<void> {
+    const splits: Split[] = [];
     const split = SymmetricState.prototype.split;
     const spy = spyOn(SymmetricState.prototype, "split").mockImplementation(function (this: SymmetricState) {
       const out = split.call(this);
-      splits.push(out);
+      splits.push({ send: out[0]["k"]!, receive: out[1]["k"]!, resume: out[2] });
       return out;
     });
     try {
@@ -120,8 +124,7 @@ describe("the split's third output", () => {
       const { client, daemon } = await handshake({});
       await daemon;
       expect(client.isOpen()).toBe(true);
-      expect(splits.length).toBe(2);
-      expect(splits.every(([, , resume]) => isZero(resume))).toBe(true);
+      expect(splits.map(zeroed)).toEqual([[true, false, false], [true, false, false]]);
     });
   });
 
@@ -129,9 +132,8 @@ describe("the split's third output", () => {
     await recordingSplits(async (splits) => {
       const { daemon, clientPipe } = await handshake({ daemon: () => { throw new Error("hook failed"); } });
       await expect(daemon).rejects.toThrow("hook failed");
-      // The client, with no hook, zeroed its key and keeps its live states; the PC cleared all three.
-      const state = ([send, receive, resume]: [CipherState, CipherState, Uint8Array]) => [isZero(resume), send["k"] === null, receive["k"] === null];
-      expect(splits.map(state).sort()).toEqual([[true, false, false], [true, true, true]]);
+      // The client, with no hook, zeroed its key and keeps its live keys; the PC zeroed all three.
+      expect(splits.map(zeroed).sort()).toEqual([[true, false, false], [true, true, true]]);
       clientPipe.close();
     });
   });
@@ -142,8 +144,7 @@ describe("the split's third output", () => {
       const { client, clientPipe } = await handshake({ daemon: (key) => daemonSplit.resolve(key), client: () => { throw new Error("hook failed"); } });
       const daemonKey = await daemonSplit.promise;
       expect([client.isOpen(), clientPipe.closedWith]).toEqual([false, 4002]);
-      const [send, receive, resume] = splits.find(([, , key]) => key !== daemonKey)!;
-      expect([isZero(resume), send["k"], receive["k"]]).toEqual([true, null, null]);
+      expect(zeroed(splits.find(({ resume }) => resume !== daemonKey)!)).toEqual([true, true, true]);
       expect(isZero(daemonKey)).toBe(false);
     });
   });
@@ -407,14 +408,25 @@ async function talk(clientKeys: ResumeTrafficKeys, pcKeys: ResumeTrafficKeys) {
   const [clientPipe, pcPipe] = pipePair();
   const read: { client: number[]; pc: number[] } = { client: [], pc: [] };
   const first = (data: string | ArrayBuffer): number => (typeof data === "string" ? -1 : new Uint8Array(data)[0] ?? -1);
-  const client = openKeyedSecureChannel(clientPipe, { role: "client", keys: clientKeys, binaryCiphertext: true,
+  const client = clientKeys.open(clientPipe, { role: "client", binaryCiphertext: true,
     events: { onmessage: (data) => { read.client.push(first(data)); } } });
-  const pc = openKeyedSecureChannel(pcPipe, { role: "daemon", keys: pcKeys, binaryCiphertext: true,
+  const pc = pcKeys.open(pcPipe, { role: "daemon", binaryCiphertext: true,
     events: { onmessage: (data) => { read.pc.push(first(data)); } } });
   await client.send(Uint8Array.of(1).buffer);
   await pc.send(Uint8Array.of(2).buffer);
   return { client, pc, clientPipe, read };
 }
+
+/** A session whose first resume was accepted and taken: the PC's and the client's key handles, not opened yet. */
+function resumedOnce() {
+  const { pc, client } = session();
+  const lane = next(client).lane(CLIENT);
+  const accept = accepted(pc.accept(lane.request, PC));
+  return { pc, client, accept, keys: resumed(lane.take(accept.resume.answer, CLIENT)) };
+}
+
+/** The cipher states a protected channel holds now. */
+const states = (channel: object): { sender: CipherState; receiver: CipherState } => channel as { sender: CipherState; receiver: CipherState };
 
 describe("the PC's candidates and the client's step", () => {
   it("accepts a request on its lane, and both ends get the same two keys, one per direction", async () => {
@@ -545,33 +557,97 @@ describe("the PC's candidates and the client's step", () => {
     expect(() => attempt.lane(CLIENT)).toThrow("resume attempt already took an answer");
   });
 
-  it("installs a key pair once, and a wipe after a rekey closes the channel and clears the key it uses now", async () => {
-    const { pc, client } = session();
-    const lane = next(client).lane(CLIENT);
-    const accept = accepted(pc.accept(lane.request, PC));
-    const keys = resumed(lane.take(accept.resume.answer, CLIENT));
+  it("opens a key handle once, and a wipe after a rekey lets the channel go, then closes it and zeroes the keys it used", async () => {
+    const { accept, keys } = resumedOnce();
     const carrier = await talk(keys, accept.resume.keys);
     const [again] = pipePair();
-    expect(() => openKeyedSecureChannel(again, { role: "client", keys, binaryCiphertext: true })).toThrow("resume keys already installed or wiped");
-    expect(() => openKeyedSecureChannel(again, { role: "daemon", keys: accept.resume.keys, binaryCiphertext: true }))
-      .toThrow("resume keys already installed or wiped");
+    expect(() => keys.open(again, { role: "client", binaryCiphertext: true })).toThrow("resume keys already installed or wiped");
+    expect(() => accept.resume.keys.open(again, { role: "daemon", binaryCiphertext: true })).toThrow("resume keys already installed or wiped");
     carrier.client.enableRekey(64);
     carrier.pc.enableRekey(64);
     for (let i = 0; i < 70; i++) await carrier.client.send(Uint8Array.of(i).buffer);
     expect(carrier.client.epochs().send).toBe(1);
-    const sender = (carrier.client as unknown as { sender: CipherState }).sender;
-    expect(sender["k"]).not.toBeNull();
+    const { sender, receiver } = states(carrier.client);
+    const inUse = [sender["k"]!, receiver["k"]!];
+    expect(inUse.some(isZero)).toBe(false);
+    let heldDuringClose: unknown = "not called";
+    carrier.client.onClose(() => { heldDuringClose = keys["channel"]; });
     keys.wipe();
-    expect([carrier.client.isOpen(), carrier.clientPipe.closedWith, sender["k"]]).toEqual([false, 1000, null]);
+    expect(heldDuringClose).toBeNull();
+    expect(inUse.every(isZero)).toBe(true);
+    expect([carrier.client.isOpen(), carrier.clientPipe.closedWith]).toEqual([false, 1000]);
     await expect(carrier.client.send(Uint8Array.of(0).buffer)).rejects.toThrow("Channel not open");
   });
 
-  it("zeroes a key pair never installed when its carrier is given up, and never installs it afterwards", () => {
-    const keys = new ResumeTrafficKeys(range(0xa0), range(0xc0));
+  it("zeroes a key handle never opened when its carrier is given up, and never opens it afterwards", () => {
+    const { keys } = resumedOnce();
     const arrays = raw(keys);
     keys.wipe();
     expect(arrays.every(isZero)).toBe(true);
-    expect(() => openKeyedSecureChannel(pipePair()[0], { role: "client", keys, binaryCiphertext: true })).toThrow("resume keys already installed or wiped");
+    expect(() => keys.open(pipePair()[0], { role: "client", binaryCiphertext: true })).toThrow("resume keys already installed or wiped");
+  });
+
+  it("makes key handles only from a resume: no caller's arrays become one", () => {
+    const forge = ResumeTrafficKeys as unknown as new (mint: symbol, c2h: Uint8Array, h2c: Uint8Array) => ResumeTrafficKeys;
+    expect(() => new forge(Symbol("resume traffic keys"), range(0xa0), range(0xc0))).toThrow("resume traffic keys are made only by a resume");
+  });
+
+  it("zeroes both keys and leaves no channel when the transport refuses a callback, and the handle stays spent", () => {
+    const { keys } = resumedOnce();
+    const arrays = raw(keys);
+    expect(arrays.some(isZero)).toBe(false);
+    const delivered: unknown[] = [];
+    const refusing = {
+      onmessage: null as Transport["onmessage"], onerror: null as Transport["onerror"],
+      get onclose(): Transport["onclose"] { return null; },
+      set onclose(_: Transport["onclose"]) { throw new Error("no close callback here"); },
+      send: () => {}, close: () => {},
+    };
+    expect(() => keys.open(refusing, { role: "client", binaryCiphertext: true, events: { onmessage: (data) => { delivered.push(data); } } }))
+      .toThrow("no close callback here");
+    expect(arrays.every(isZero)).toBe(true);
+    // The callback bound before the refusal belongs to a closed channel: it delivers nothing.
+    void refusing.onmessage?.({ data: new ArrayBuffer(40), isBinary: true });
+    expect(delivered).toEqual([]);
+    expect(() => keys.open(pipePair()[0], { role: "client", binaryCiphertext: true })).toThrow("resume keys already installed or wiped");
+  });
+
+  it("stops an accept when closing the previous carrier ends the session, and leaves nothing of it", async () => {
+    const { pc, client, accept, keys } = resumedOnce();
+    const carrier = await talk(keys, accept.resume.keys);
+    expect(pc.confirm(accept.resume)).toBe(true);
+    const base = held(pc["base"]);
+    carrier.pc.onClose(() => pc.end());
+    const result = pc.accept(next(client).lane(CLIENT).request, PC);
+    expect(result).toMatchObject({ kind: "refused", code: RESUME_UNKNOWN_SESSION, ended: true });
+    expect([pc["base"], pc["pending"], pc["carrier"], pc.ended]).toEqual([null, null, null, true]);
+    expect([...base, pc.rid].every(isZero)).toBe(true);
+    expect(carrier.pc.isOpen()).toBe(false);
+  });
+
+  it("stops an accept that a newer one, made while closing the previous carrier, superseded", async () => {
+    const { pc, client, accept, keys } = resumedOnce();
+    const carrier = await talk(keys, accept.resume.keys);
+    expect(pc.confirm(accept.resume)).toBe(true);
+    const older = next(client).lane(CLIENT).request;
+    const newer = next(client).lane(CLIENT).request;
+    const seen: { inner?: ResumeAcceptance } = {};
+    carrier.pc.onClose(() => { seen.inner = pc.accept(newer, PC); });
+    expect(pc.accept(older, PC)).toMatchObject({ kind: "refused", code: RESUME_STALE_GENERATION, ended: false });
+    const inner = accepted(seen.inner!);
+    expect(inner.under).toBe("base");
+    expect([pc.accepted, pc["carrier"]]).toEqual([3, inner.resume]);
+  });
+
+  it("ends the session before closing its carrier, so a close callback that throws leaves nothing behind", async () => {
+    const { pc, accept, keys } = resumedOnce();
+    const carrier = await talk(keys, accept.resume.keys);
+    const arrays = [...held(pc["base"]), ...held(pc["pending"]), pc.rid];
+    carrier.pc.onClose(() => { throw new Error("close failed"); });
+    expect(() => pc.end()).toThrow("close failed");
+    expect([pc["base"], pc["pending"], pc["carrier"], pc.ended]).toEqual([null, null, null, true]);
+    expect(arrays.every(isZero)).toBe(true);
+    expect(pc.accept("{}", PC)).toMatchObject({ kind: "refused", code: RESUME_UNKNOWN_SESSION });
   });
 
   it("never wraps the generation", () => {
@@ -683,16 +759,16 @@ describe("no key and nonce pair repeats", () => {
     const used = new Set<string>();
     let records = 0;
     const keysSeen = new Set<string>();
-    /** Opens each end's keyed channel, as each end installs its keys, and logs every key and nonce it sends under. */
+    /** Opens each end's keyed channel, as each end installs its keys, and logs the key and the nonce its cipher state sends under. */
     const carrier = (clientKeys: ResumeTrafficKeys, pcKeys: ResumeTrafficKeys) => {
       const sender = (keys: ResumeTrafficKeys, role: "client" | "daemon") => {
         const id = hex(raw(keys)[role === "client" ? 0 : 1]);
         keysSeen.add(id);
-        const channel = openKeyedSecureChannel(pipePair()[0], { role, keys, binaryCiphertext: true });
-        let nonce = 0;
+        const channel = keys.open(pipePair()[0], { role, binaryCiphertext: true });
+        const { sender: state } = states(channel);
         return async (count: number) => {
           for (let i = 0; i < count; i++) {
-            used.add(`${id}:${nonce++}`);
+            used.add(`${id}:${state.nonce()}`);
             records++;
             await channel.send(`record ${records}`);
           }

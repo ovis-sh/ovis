@@ -18,7 +18,7 @@ applying its stricter indexing policy.
 | File | Upstream SHA-256 | Ovis |
 | --- | --- | --- |
 | `e2ee.ts` | `70504448f5e6f685dba572a31d2fa5e87cd7dbd88a2bcba797fb13c6409475f2` | identical |
-| `secure-channel.ts` | `82baf0c15de951ec574329a61115d87c848ed98dff09b320395f9d9087074ae7` | `a847f2337fd38a05e7e59b0221d518ecfbdfa0bd0ff8d2bf4487deb675cd4245` |
+| `secure-channel.ts` | `82baf0c15de951ec574329a61115d87c848ed98dff09b320395f9d9087074ae7` | `88e3c2ae0169a146f756402e056d1fae53d28c1cc0d9587d04e30aa5d56499e1` |
 | `protected-records.ts` | `4405226de9f052df471370c79a5bae89b7d6040eafcff740f7a4689f2c63bdd7` | identical |
 | `encrypted-channel.ts` | `2b0d31520917d24993644fc30f065be4d46d3517475f8821388a2263ced3e6a6` | identical |
 | `crypto.ts` | `309d5cb94ceb236ced93a188d0a0bc3b42a0e347815b4dbe6679374d810db845` | identical |
