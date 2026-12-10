@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { existsSync } from "node:fs";
 import { join, posix } from "node:path";
 import ts from "typescript-api";
-import { HOME, fail, folders, importClosure, isTestCode, lineOf, ofRoles, read, relativeImports, repo, stripComments, under, within } from "../../scripts/source-scan.ts";
+import { HOME, fail, files, folders, importClosure, isTestCode, lineOf, ofRoles, read, relativeImports, repo, stripComments, under, within } from "../../scripts/source-scan.ts";
 
 // The top-level folders, by role (scripts/ratchets/roots.json), each named by its home: a move of a folder changes
 // roots.json and nothing here. A file of a role with several folders is found with within().
