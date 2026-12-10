@@ -72,6 +72,32 @@ describe("the web's agent link", () => {
     expect(await link.call("thread_list", cyclic as never)).toMatchObject({ kind: "error", error: { code: "invalid_arguments" } });
   });
 
+  it("sends the params as they were checked, whatever the caller does to them while hello waits", async () => {
+    const fake = fakeSocket();
+    const link = socketLink(() => fake.socket);
+    const params: Record<string, unknown> = { limit: 5 };
+    const answer = link.call("thread_list", params as never);
+    params["self"] = params;
+    fake.open();
+    expect(await fake.next()).toMatchObject({ id: 1, method: "hello" });
+    fake.answer({ jsonrpc: "2.0", id: 1, result: HELLO });
+    expect(await fake.next()).toEqual({ jsonrpc: "2.0", id: 2, method: "call", params: { op: "thread_list", params: { limit: 5 } } });
+    fake.answer({ jsonrpc: "2.0", id: 2, result: { kind: "ok" } });
+    expect(await answer).toEqual({ kind: "ok" } as never);
+  });
+
+  it("refuses a stream asked of a closed link, an aborted signal or not", async () => {
+    const fake = fakeSocket();
+    const link = socketLink(() => fake.socket);
+    await link.close();
+    const stop = new AbortController();
+    stop.abort();
+    for (const signal of [undefined, stop.signal]) {
+      const thrown = await link.subscribe({ thread: "t", ...(signal ? { signal } : {}) })[Symbol.asyncIterator]().next().catch((caught: unknown) => caught);
+      expect((thrown as StreamEndedError).error).toMatchObject({ code: "device_unavailable", details: { reason: "link_closed" } });
+    }
+  });
+
   it("says why a host has no link (101), and tries again next time", async () => {
     let opens = 0;
     const support = linkSupport(() => {

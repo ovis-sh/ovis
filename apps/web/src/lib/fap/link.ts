@@ -148,8 +148,10 @@ export function socketLink(open: (path: FapSocketPath) => WebSocketLike): Link &
   const call = async (op: string, params: Json, limits?: { readonly signal?: StopSignal }): Promise<Result> => {
     if (finished !== undefined) return local(finished.reason === "closed" ? "link_closed" : "link_lost", "not_reached", "This link is closed.");
     if (typeof params !== "object" || params === null || Array.isArray(params)) return local("params_not_object", "not_reached", "A call's params are an object.", "invalid_arguments");
+    // one JSON snapshot, taken now and sent as it is: what was checked is what goes out, whatever the caller does later
+    let snapshot: JsonObject;
     try {
-      JSON.stringify(params);
+      snapshot = JSON.parse(JSON.stringify(params)) as JsonObject;
     } catch {
       return local("params_not_json", "not_reached", "A call's params must be plain JSON.", "invalid_arguments");
     }
@@ -159,7 +161,7 @@ export function socketLink(open: (path: FapSocketPath) => WebSocketLike): Link &
       return local(error instanceof LinkUnavailableError ? error.why.reason : "hello_failed", "not_reached", "The agent link is not available here.");
     }
     if (limits?.signal?.aborted) return local("aborted", "not_reached", "The call was stopped before it was sent.");
-    const { id, answer } = request("call", { op, params });
+    const { id, answer } = request("call", { op, params: snapshot });
     const onAbort = () => { send({ jsonrpc: "2.0", method: "cancel", params: { id } }); const settle = waiting.get(id); waiting.delete(id); settle?.(undefined); };
     limits?.signal?.addEventListener("abort", onAbort, { once: true });
     try {
@@ -219,8 +221,11 @@ export function socketLink(open: (path: FapSocketPath) => WebSocketLike): Link &
           signal?.removeEventListener("abort", stop);
           for (const waiter of waiters.splice(0)) waiter.resolve({ done: true, value: undefined });
         };
-        if (signal?.aborted) done = true; else signal?.addEventListener("abort", stop, { once: true });
-        if (!done) {
+        if (finished?.reason === "closed") {
+          over = { error: { code: "device_unavailable", message: "This link is closed.", details: { reason: "link_closed" } } };
+        } else if (signal?.aborted) done = true;
+        else signal?.addEventListener("abort", stop, { once: true });
+        if (!done && over === undefined) {
           void (async () => {
             try {
               await hello();
