@@ -90,6 +90,7 @@ const otherUses = [
   "ci-flakes.yml/report/Update the CI flakes issue",
   "ci.yml/changes/Choose the Linux runner",
   "ci.yml/changes/Find the last main commit CI passed",
+  "ci.yml/verdict/Check the pull request's current title and description",
   "desktop-rollout.yml/plan/Work out the release's share",
   "desktop-rollout.yml/attach/Replace the release's update feeds",
   "desktop.yml/attach/Attach the desktop app to the release",
@@ -101,7 +102,9 @@ const otherUses = [
   "release-validate.yml/render/Find the last published Ovis release",
   "release.yml/publish/Publish the validated commit",
   "release.yml/shell-attach/Attach the shell tarball and its SHA-256 to the release",
+  "release.yml/shell-deploy/Fetch the previous release's shell",
   "remote-bundles.yml/release/Publish versioned bundles",
+  "shell-preview.yml/shell-deploy/Fetch the previous release's shell",
 ];
 
 function tokenReferences(value: unknown, at: string, steps = false): string[] {
