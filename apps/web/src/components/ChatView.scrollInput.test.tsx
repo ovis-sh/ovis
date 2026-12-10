@@ -606,6 +606,30 @@ async function mountLaidOutChat(paneId: string, turnCount: number) {
   return { runFrames, list, turns, render, scrollEnds, rowBox, rowAt, restore: () => { timers.mockRestore(); loader.mockRestore(); } };
 }
 
+test("a scroll to the end still waiting when the first finger landed ends when the second finger lands", async () => {
+  const chat = await mountLaidOutChat("waiting-end-second-finger", 1);
+  try {
+    scroller.scrollTop = scroller.scrollHeight;
+    await chat.render(0);
+    await act(async () => { scroll(); });
+    const rows = chat.list().getState().data.length;
+    await act(async () => { for (let index = 0; index < rows; index++) resize(chat.rowAt(index), 120); });
+    await act(async () => { for (const end of chat.scrollEnds.splice(0)) end(); });
+    expect(scroller.scrollTop).toBe(1242);
+    // a follow asked for just before the finger lands starts at the list's next commit, under the finger
+    await act(async () => { void chat.list().scrollToEnd({ animated: false }); fingers("touchstart", [200]); });
+    expect(chat.scrollEnds.length).toBeGreaterThan(0);
+    heldWrites = [];
+    await act(async () => { fingers("touchstart", [200, 300]); });
+    // the newest row grows, then the scroll's timer: a scroll to the end still under way would follow it
+    await act(async () => { scroller.scrollHeight += 300; resize(chat.rowAt(rows - 1), 400); });
+    await act(async () => { for (const end of chat.scrollEnds.splice(0)) end(); });
+    expect(heldWrites ?? []).toEqual([]);
+    heldWrites = null;
+    expect(scroller.scrollTop).toBe(1242);
+  } finally { chat.restore(); }
+});
+
 test("a touch that ends the list's running scroll to the end leaves a waiting row jump's promise to that jump", async () => {
   const chat = await mountLaidOutChat("jump-promise-touch", 3);
   try {

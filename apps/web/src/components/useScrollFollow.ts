@@ -184,8 +184,11 @@ export function useScrollFollow({
         if (event.type === "touchmove" && y !== undefined && touchY !== undefined && y !== touchY) scrollGesture(y > touchY ? -1 : 1);
         touchY = y;
         if (event.type === "touchstart" && y !== undefined) {
-          // a second finger joins the stroke the first began; its start ends a list scroll to the end already under way, not a move still waiting
-          if (strokeHold.current !== "touch" || stroke === null) { strokeHold.current = "touch"; stroke = { y, up: false }; strokeFrom = node.scrollTop; timeline.current?.endScrollToEnd(); }
+          // a second finger joins the stroke the first began
+          if (strokeHold.current !== "touch" || stroke === null) { strokeHold.current = "touch"; stroke = { y, up: false }; strokeFrom = node.scrollTop; }
+          // each finger ends a list scroll to the end under way, not a move still waiting: a follow that
+          // waited for the list's commit can start after the first finger landed
+          timeline.current?.endScrollToEnd();
           // a touch's end goes to the element it began on, even one a render has taken out of the page
           touched.add(event.target);
           event.target.addEventListener("touchend", lifted, { passive: true });
