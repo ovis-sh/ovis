@@ -67,7 +67,7 @@ const newBridge = bridge({ pid: 4200, port: 42000, token: token(2) });
 const SCENARIOS: Record<string, Scenario> = {
   "reconnect to a live bridge": { listed: [bridge()], alive: [4100] },
   "reconnect after the bridge died": { listed: [bridge()], started: newBridge },
-  "setup on a PC with nothing installed": { job: { auto: true }, listed: [], bundleReady: false, started: newBridge },
+  "setup on a PC without the bridge bundle": { job: { auto: true }, listed: [], bundleReady: false, started: newBridge },
   "setup that waits for the person's approval": { job: {}, listed: [], bundleReady: false, started: newBridge },
   "setup cancelled while the bundle installs": { job: { auto: true }, listed: [], bundleReady: false, started: newBridge, during: { step: "host.installBundle", then: "cancel" } },
   "a setup cancelled while the new bridge answers": { job: { auto: true }, listed: [], bundleReady: false, started: newBridge, during: { step: "fetch /api/bridge", then: "cancel" } },
@@ -278,7 +278,7 @@ const EXPECTED: Record<string, string[]> = {
     "connected",
     "endpoint of bridge 4200 at 127.0.0.1, on its tunnel",
   ],
-  "setup on a PC with nothing installed": [
+  "setup on a PC without the bridge bundle": [
     "detectHost session=- socket=-",
     "host.herdrVersion",
     "stage installing install_bundle {\"platform\":\"linux-x64\"}",
