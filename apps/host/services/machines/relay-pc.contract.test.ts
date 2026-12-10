@@ -826,6 +826,9 @@ it("names a PC that chose suite 1 after a kept best of 2 on its machine row once
   (await openRelayPcTunnel(offer, key, { socket: local as never, onLost: () => {} })).close();
   // a stronger suite this server had with that PC before, kept on its key's row
   await key.update(offer.server_id, (row) => ({ ...row!, suite: { best: 2 } }));
+  // the PC chooses suite 1 now: its kill switch, read as the next hello arrives (apps/host/relay/suites.ts pcSuites)
+  process.env["OVIS_RELAY_SUITE2"] = "0";
+  cleanup.push(() => { delete process.env["OVIS_RELAY_SUITE2"]; });
   const { code: _code, ...signIn } = offer;
   const named = deferred<void>();
   const tunnel = await openRelayPcTunnel(signIn, key, { socket: local as never, onLost: () => {}, onNotice: () => named.resolve() });

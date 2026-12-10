@@ -54,12 +54,13 @@ for (const [tag, commit] of RELAY_COMPAT_TAGS) {
       const offered: string[][] = [];
       const selected: string[][] = [];
       const sentKeys: string[][] = [];
-      // this PC has resume on, as a PC of this release does: an old app must still get none of it
+      // this PC with everything on, suite 2 and resume among it, as a PC of this release has: an app that never offered
+      // suite 2 is never answered with it, and an old app still gets none of resume
       let resumeKey: Uint8Array | undefined;
       // a provider this PC has, as every relay link does: asked only for a device that offered the strip check
       let recordsAsked = 0;
       const pc = relayPc((deliver) => openDaemonSecureChannel(carrier.pc, {
-        daemonKeyPair: keys, onResumeKey: (key) => { resumeKey = key; },
+        daemonKeyPair: keys, suites: () => [2, 1], onResumeKey: (key) => { resumeKey = key; },
         events: { onmessage: (data) => { offered.push(...features(data, FrameType.HELLO)); deliver(data); } },
       }), (channel) => {
         const send = channel.send.bind(channel);

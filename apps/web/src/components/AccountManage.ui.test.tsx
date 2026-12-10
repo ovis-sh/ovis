@@ -7,10 +7,12 @@ import * as Api from "../lib/api.ts";
 import * as Leave from "../lib/account/leave.ts";
 import { registeredDevices } from "../lib/account/registeredDevices.ts";
 import { ACCOUNT_PCS_CHANGED_EVENT } from "../lib/account/myPcs.ts";
-import * as Service from "../lib/account/service.ts";
+import { AccountService } from "../lib/account/service.ts";
+import { AccountServiceError, type DirectoryPc } from "../lib/account/service-wire.ts";
 import * as Store from "../lib/account/store.ts";
 import { SettingsProvider } from "../lib/settings.ts";
-import * as Shell from "../lib/relay/shell.tsx";
+import * as SavedPcs from "../lib/relay/updateFlow.ts";
+import * as SavedPcsLoader from "../lib/relay/savedPcs.ts";
 import * as UseRelay from "../lib/useRelay.ts";
 import { AccountManageLists } from "./AccountManage.tsx";
 import { DEVICES_REREAD_MS } from "./RegisteredDevices.tsx";
@@ -25,9 +27,9 @@ const ago = (minutes: number): string => new Date(NOW - minutes * 60_000).toISOS
 const device = (id: string, extra: Partial<PairedDevice> = {}): PairedDevice => ({ id, label: id, role: "drive", created_at: "", last_seen_at: "", current: false, ...extra });
 
 let devices: PairedDevice[] = [];
-let pcs: Service.DirectoryPc[] = [];
+let pcs: DirectoryPc[] = [];
 /** PCL-1: the PCs a sign-in code listed and no one added, which only an app's own sign-in (`own`) is given */
-let waiting: Service.DirectoryPc[] = [];
+let waiting: DirectoryPc[] = [];
 let own = true;
 const calls: string[] = [];
 let deleteFails = false;
@@ -42,7 +44,7 @@ let signedOutHere = false, accountUnavailable = false;
 let inShell = false;
 
 function stubAccount(store: Store.AccountStore, myKey: string) {
-  const service = Service.AccountService.prototype;
+  const service = AccountService.prototype;
   const forSignIn = service.forSignIn;
   return [
     spyOn(Api, "fetchDevices").mockImplementation(async () => { deviceReads++; await pcWait; if (readsFail) throw new Error("503 from the PC"); return devices; }),
@@ -61,17 +63,17 @@ function stubAccount(store: Store.AccountStore, myKey: string) {
       if (accountUnavailable) throw new Error("503 from the account");
       return registered === null ? null : { rows: registered };
     }),
-    spyOn(service, "forSignIn").mockImplementation(function (this: Service.AccountService, signIn: Store.AccountSession) {
+    spyOn(service, "forSignIn").mockImplementation(function (this: AccountService, signIn: Store.AccountSession) {
       const bound = forSignIn.call(this, signIn);
       bound.deletePc = async (id, listing) => {
         if (deleteFails) throw new Error("502 from the service");
-        if (refuseStale && signIn.sign_in_id !== "fresh") throw new Service.AccountServiceError(403, "reauth_required", "Sign in again first");
+        if (refuseStale && signIn.sign_in_id !== "fresh") throw new AccountServiceError(403, "reauth_required", "Sign in again first");
         calls.push(`remove ${id}${listing === undefined ? "" : ` listing ${listing}`}`);
       };
       return bound;
     }),
     spyOn(UseRelay, "inRelayShell").mockImplementation(() => inShell),
-    spyOn(Shell, "forgetSavedPc").mockImplementation(async (id) => { calls.push(`forget pairing ${id}`); }),
+    spyOn(SavedPcs, "forgetSavedPc").mockImplementation(async (id) => { calls.push(`forget pairing ${id}`); }),
   ];
 }
 
@@ -112,7 +114,7 @@ describe("Manage account's devices and PCs", () => {
     pcs = [
       { server_id: "a".repeat(32), label: "Desk", public_key: null, relay: null, added_at: ago(60 * 24 * 300), last_seen_at: ago(2) },
       { server_id: "b".repeat(32), label: "Dead box", public_key: null, relay: null, added_at: ago(60), last_seen_at: ago(30) },
-    ] as Service.DirectoryPc[];
+    ] as DirectoryPc[];
     page = openPage("https://pc.example/");
     for (const key of ["HTMLElement", "Event"] as const) {
       descriptors.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
@@ -313,7 +315,7 @@ describe("Manage account's devices and PCs", () => {
 
   it("lists a PC a sign-in code listed and no one added, whose card may be closed, and removes that listing after one confirm, forgetting no pairing", async () => {
     inShell = true;
-    waiting = [{ server_id: "c".repeat(32), label: "Stranger", public_key: null, relay: null, added_at: ago(60 * 24), last_seen_at: null, unconfirmed: true, listing_id: "l1" }] as Service.DirectoryPc[];
+    waiting = [{ server_id: "c".repeat(32), label: "Stranger", public_key: null, relay: null, added_at: ago(60 * 24), last_seen_at: null, unconfirmed: true, listing_id: "l1" }] as DirectoryPc[];
     try {
       const root = await mount();
       expect(rows(root, "account-pcs")).toEqual(["Seen recentlyDesk", "OffDead boxRemove", "Stranger · Not added: listed with a sign-in codeRemove"]);
@@ -325,14 +327,14 @@ describe("Manage account's devices and PCs", () => {
   });
 
   it("offers no Remove for a waiting PC the account service names no listing of, which only a removal of the whole PC could end", async () => {
-    waiting = [{ server_id: "c".repeat(32), label: "Stranger", public_key: null, relay: null, added_at: ago(60), last_seen_at: null, unconfirmed: true }] as Service.DirectoryPc[];
+    waiting = [{ server_id: "c".repeat(32), label: "Stranger", public_key: null, relay: null, added_at: ago(60), last_seen_at: null, unconfirmed: true }] as DirectoryPc[];
     const root = await mount();
     expect(rows(root, "account-pcs").at(-1)).toBe("Stranger · Not added: listed with a sign-in code");
   });
 
   it("lists no unconfirmed PC for a device code's sign-in, which removes none", async () => {
     own = false;
-    waiting = [{ server_id: "c".repeat(32), label: "Stranger", public_key: null, relay: null, added_at: ago(5), last_seen_at: null, unconfirmed: true }] as Service.DirectoryPc[];
+    waiting = [{ server_id: "c".repeat(32), label: "Stranger", public_key: null, relay: null, added_at: ago(5), last_seen_at: null, unconfirmed: true }] as DirectoryPc[];
     const root = await mount();
     expect(rows(root, "account-pcs")).toEqual(["Seen recentlyDesk", "OffDead boxRemove"]);
   });
@@ -346,12 +348,36 @@ describe("Manage account's devices and PCs", () => {
     expect(calls).toEqual([`remove ${"b".repeat(32)}`]);
   });
 
+  it("forgets this device's own pairing with a PC it removes in the relay shell, once the account let the PC go", async () => {
+    inShell = true;
+    try {
+      const root = await mount();
+      await act(async () => { action(root, "remove-pc").click(); });
+      await act(async () => { press(root, "Remove"); });
+      expect(calls).toEqual([`remove ${"b".repeat(32)}`, `forget pairing ${"b".repeat(32)}`]);
+    } finally { inShell = false; }
+  });
+
+  it("still removes a PC from the account when the saved PCs' module cannot load, and keeps this device's pairing", async () => {
+    inShell = true;
+    const failed = spyOn(SavedPcsLoader, "loadSavedPcs").mockImplementation(() => Promise.reject(new Error("chunk gone")));
+    try {
+      const root = await mount();
+      await act(async () => { action(root, "remove-pc").click(); });
+      await act(async () => { press(root, "Remove"); });
+      // the account let the PC go; the pairing is untouched, and the confirm stays open with the load's failure in it
+      expect(calls).toEqual([`remove ${"b".repeat(32)}`]);
+      expect(failed).toHaveBeenCalledTimes(1);
+      expect(textOf(one(dialog(root), '[role="alert"]'))).not.toBe("");
+    } finally { failed.mockRestore(); inShell = false; }
+  });
+
   it("tells two PCs of one name apart by the start of their relay IDs, in their rows and in Remove's confirm", async () => {
     pcs = [
       { server_id: `0105${"a".repeat(28)}`, label: "Desk", public_key: null, relay: null, added_at: ago(60), last_seen_at: ago(2) },
       { server_id: `29c6${"b".repeat(28)}`, label: "Desk", public_key: null, relay: null, added_at: ago(60), last_seen_at: ago(30) },
       { server_id: "c".repeat(32), label: "Laptop", public_key: null, relay: null, added_at: ago(60), last_seen_at: ago(2) },
-    ] as Service.DirectoryPc[];
+    ] as DirectoryPc[];
     const root = await mount();
     expect(rows(root, "account-pcs")).toEqual(["Seen recentlyDesk · 0105", "OffDesk · 29c6Remove", "Seen recentlyLaptop"]);
     await act(async () => { action(root, "remove-pc").click(); });

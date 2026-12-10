@@ -268,10 +268,10 @@ class FakePlugin implements DirectBridge {
  * `headStart`: no relay winner is cached, so a race gives the direct lanes their head start. `wall`: the transport's
  * sleep detector runs on the test clock, and `sleep(ms)` moves the wall clock alone, as a sleep the monotonic clock did
  * not count. `routed`: the socket reaches this PC through the shell's routed transport, as the page's own PC or as a
- * second PC the page routes to.
+ * second PC the page routes to. `suite`: 2 has the PC accept the hybrid suite 2 as well, as a PC with suite 2 on does.
  */
-async function setup({ direct = false, carriers = [DIRECT], plugin = false, headStart = false, wall = false, routed }: {
-  direct?: boolean; carriers?: readonly string[]; plugin?: boolean; headStart?: boolean; wall?: boolean; routed?: "own" | "second";
+async function setup({ direct = false, carriers = [DIRECT], plugin = false, headStart = false, wall = false, routed, suite = 1 }: {
+  direct?: boolean; carriers?: readonly string[]; plugin?: boolean; headStart?: boolean; wall?: boolean; routed?: "own" | "second"; suite?: 1 | 2;
 } = {}) {
   const fixture = relayFixture();
   cleanup.push(() => fixture.close());
@@ -332,7 +332,7 @@ async function setup({ direct = false, carriers = [DIRECT], plugin = false, head
     let session: RelaySession | undefined;
     const early: (string | ArrayBuffer)[] = [];
     void openDaemonCarrier(transport, {
-      daemonKeyPair: keys, onResumeKey: (key) => { ask = key; },
+      daemonKeyPair: keys, ...suite === 2 ? { suites: () => [2, 1] } : {}, onResumeKey: (key) => { ask = key; },
       events: { onmessage: (data) => { if (session) session.receive(data); else early.push(data); } },
       onResume: (text) => table.request(text, transport),
     }).then((channel) => {
@@ -544,6 +544,16 @@ describe("E-02 through the web's RelayTransport", () => {
     h.clock.advance(RETRY_FIRST_MS);
     await bounded(renewed, WAIT, "the renewed carrier");
     expect([h.opened("e2ee_hello"), h.opened("e2ee_resume")]).toEqual([2, 1]);
+  });
+
+  it("a session that negotiated suite 2 resumes on it: the web transport reports suite 2 before the cut and again after the resume, with one hello", async () => {
+    const h = await setup({ suite: 2 });
+    expect(h.transport.security?.suite).toBe(2);
+    await cutAndResume(h);
+    await h.resumed();
+    expect([h.opened("e2ee_hello"), h.opened("e2ee_resume")]).toEqual([1, 1]);
+    expect(h.disconnects).toBe(0);
+    expect(h.transport.security?.suite).toBe(2);
   });
 
   describe("Late actions (B2)", () => {

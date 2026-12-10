@@ -1,7 +1,7 @@
 import { inferDeviceKind, type DeviceKind } from "../../../packages/protocol/access.ts";
 import { randomBytes } from "node:crypto";
 import type { ReadableStreamDefaultReader } from "node:stream/web";
-import { channelBinding, helloDigest } from "../../../packages/mux/relay-e2ee.ts";
+import { acceptedSuites, channelBinding, helloDigest } from "../../../packages/mux/relay-e2ee.ts";
 import type { SuiteRecord } from "../../../packages/crypto/suite-record.ts";
 import type { SecureChannel } from "../../../packages/mux/relay-e2ee.ts";
 import { commitmentHolds, fromBase64Url, PAIR_APPROVAL_MS, pairDigits, randomPairNonce, toBase64Url } from "../../../packages/crypto/relay-pair-sas.ts";
@@ -137,10 +137,11 @@ export interface RelaySessionOptions {
   /** Records per direction under one key once the device's HELLO offered E2EE_REKEY; REKEY_EVERY by default. */
   readonly rekeyEvery?: number;
   /**
-   * This PC's signed suite record (suites.ts), read once for a HELLO that offers E2EE_SUITE and sent in the
-   * final WELCOME beside `hello_sha256`. Without it, or when it has none to give, the digest still goes and the device stores no record.
+   * This PC's signed suite record (suites.ts) over `suites`, the reading the channel took as its hello arrived
+   * (relay-e2ee.ts acceptedSuites): made once for a HELLO that offers E2EE_SUITE and sent in the final WELCOME beside
+   * `hello_sha256`. Without it, or when it has none to give, the digest still goes and the device stores no record.
    */
-  readonly suiteRecord?: () => SuiteRecord | undefined;
+  readonly suiteRecord?: (suites: readonly number[]) => SuiteRecord | undefined;
   /**
    * The resumable sessions of this PC (resume.ts). With it and `resumeKey`, a device that offers E2EE_RESUME and signs
    * in with AUTH keeps its session through a lost carrier for the table's window.
@@ -548,7 +549,7 @@ export class RelaySession implements ResumeHost {
         if (rekeyEvery !== undefined) this.options.channel.enableRekey(rekeyEvery);
         this.rekeyEvery = rekeyEvery;
         if (!this.welcomed || selected.length > 0) {
-          const suiteRecord = helloSha256 === undefined ? undefined : this.options.suiteRecord?.();
+          const suiteRecord = helloSha256 === undefined ? undefined : this.options.suiteRecord?.(acceptedSuites(this.options.channel));
           this.welcome(selected, false, { ...rekeyEvery === undefined ? {} : { rekey_every: rekeyEvery },
             ...this.resumeSelected && this.options.resumeTable ? { resume_window_ms: this.options.resumeTable.windowMs } : {},
             ...helloSha256 === undefined ? {} : { hello_sha256: helloSha256 }, ...suiteRecord === undefined ? {} : { suite_record: suiteRecord } });

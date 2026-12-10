@@ -12,7 +12,7 @@ import { directoryProbeTargets, matchesDirectoryTarget, newPcs, type MyPc } from
 import { noteSession, SEEN_PCS_MAX } from "../account/seenPcs.ts";
 import { keepFinding, keptAbsence, keptOpenFailure } from "./keptPcFacts.ts";
 import { importPublicKey } from "../../../../../packages/mux/relay-e2ee.ts";
-import { sameSignIn, SignedOutError } from "../account/service.ts";
+import { sameSignIn, SignedOutError } from "../account/service-wire.ts";
 import { indexedAccountStore, type AccountProvider, type AccountSession, type PendingPairing, type SignInKey } from "../account/store.ts";
 import { SIGN_IN_MS, signInReturn } from "../account/signin.ts";
 import { inNativeApp } from "../nativeApp.ts";
@@ -52,7 +52,6 @@ import { accountOpenablePcs, lastFirst, openablePcs, pcOpenability } from "./pcP
 import { PAGE_LEAVING_EVENT } from "../paneLifetime.ts";
 import { createUpdateFlow, loadObservedVersions, observedVersions, reloadPage, freshShellNext, forgetSavedPc } from "./updateFlow.ts";
 export type { RelayShellMount } from "./shellState.ts";
-export { forgetSavedPc } from "./updateFlow.ts";
 declare const __APP_VERSION__: string;
 const HOLD_RETRY_MIN_MS = 1_000;
 const HOLD_RETRY_MAX_MS = 30_000;

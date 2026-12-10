@@ -26,6 +26,7 @@ const split = (names: string[]): string[] => names.flatMap((name) => {
 const SELF_HOSTED = split([
   "Detect changes", "herdr-core live contract", "Browser regression (ui-regression)", "Native macOS session identity",
   ONE_JOB, "Integration tests", "Native Windows install", "Fast checks", "Rust PTY host", "Integration and browser",
+  "Hook kill tests (container)", "CI verdict",
 ]);
 const HOSTED = [...SELF_HOSTED.filter((name) => !name.startsWith("Browser regression (other scripts ")), ...[3, 4, 1, 2].map((shard) => `Browser regression (other scripts ${shard}/4)`)];
 
@@ -652,7 +653,7 @@ describe("runs of ovis-sh/ovis", () => {
   });
 
   it("takes a second-attempt green run with the current job names in a different order", () => {
-    const order = split(["Browser regression (ui-regression)", "Detect changes", "Integration tests", "Rust PTY host", ONE_JOB, "Native macOS session identity", "herdr-core live contract", "Fast checks", "Native Windows install", "Integration and browser"]);
+    const order = split(["Browser regression (ui-regression)", "Detect changes", "Integration tests", "Rust PTY host", ONE_JOB, "Native macOS session identity", "herdr-core live contract", "Fast checks", "Native Windows install", "Integration and browser", "CI verdict", "Hook kill tests (container)"]);
     expect(real(42754144490, "6cb6f6c787e6d02b55dfed36173cf9db5c7599c5", "completed", "success", 2, all(order))).toEqual({ answer: "yes", run: 42754144490 });
   });
 
@@ -704,8 +705,12 @@ describe("ci.yml", () => {
     if (typeof shard !== "string") throw new Error(UPDATE);
     const lists = [...shard.matchAll(/'(\[[\d,\s]*\])'/g)].map((match) => JSON.parse(match[1]!) as number[]);
     for (const list of lists) expect(list).toEqual(Array.from({ length: list.length }, (_, index) => index + 1));
-    expect(lists.map((list) => list.length).sort(), UPDATE).toEqual([...CI_SHARD_COUNTS].sort());
-    expect(shard.replace(/'\[[\d,\s]*\]'/g, "'[]'")).toBe("${{ fromJSON(contains(needs.changes.outputs.linux, 'ovis-vm') && '[]' || contains(needs.changes.outputs.linux, 'self-hosted') && '[]' || '[]') }}");
+    // two labels may share a count (the VMs and the Linux runners' common label take five)
+    expect([...new Set(lists.map((list) => list.length))].sort(), UPDATE).toEqual([...CI_SHARD_COUNTS].sort());
+    expect(shard.replace(/'\[[\d,\s]*\]'/g, "'[]'")).toBe("${{ fromJSON(contains(needs.changes.outputs.linux, 'ovis-vm') && '[]' || contains(needs.changes.outputs.linux, 'ovis-linux') && '[]' || contains(needs.changes.outputs.linux, 'self-hosted') && '[]' || '[]') }}");
+    // each label's count, in the expression's order: the VMs five, the Linux runners' common label five (sized for the
+    // VMs among them), the self-hosted PC three, GitHub-hosted four
+    expect(lists.map((list) => list.length)).toEqual([5, 5, 3, 4]);
   });
 
   it("calls no other workflow, whose jobs a run would list under another name", () => {
@@ -764,11 +769,12 @@ describe("ci.yml", () => {
     // GitHub-hosted unless CI_HC_LIVE_LABELS or the route's hc moves it; the event only keeps a fork's pull request hosted
     "jobs.herdr-core-live.runs-on": "${{ inputs.hosted_only && 'ubuntu-24.04' || github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON(vars.CI_HC_LIVE_LABELS || needs.changes.outputs.hc || '\"ubuntu-24.04\"') }}",
     "jobs.integration-browser.runs-on": LIGHT,
+    "jobs.verdict.runs-on": LIGHT,
+    // the pull request CI verdict checks the title of: none for a push to main and for a Release run alike
+    "jobs.changes.steps.pull.env.NUMBER": "${{ github.event.pull_request.number }}",
     "jobs.macos-session.runs-on": "${{ inputs.hosted_only && 'macos-15' || github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'macos-15' || fromJSON(github.workflow == 'CI' && vars.CI_MAC_LABELS || '\"macos-15\"') }}",
     "jobs.changes.steps.route.env.EVENT_NAME": "${{ github.event_name }}",
     "jobs.changes.steps.route.env.HEAD_REPO": "${{ github.event.pull_request.head.repo.full_name }}",
-    // only which machine a draft's Native Windows install fails on: empty for a push to main and for a Release run alike
-    "jobs.changes.steps.route.env.PR_DRAFT": "${{ github.event.pull_request.draft }}",
     "jobs.changes.steps.route.env.REQUESTED_LABELS": "${{ inputs.self_hosted_labels }}",
     "jobs.changes.steps.filter.env.EVENT_NAME": "${{ github.event_name }}",
     "jobs.changes.steps.filter.env.PR_DRAFT": "${{ github.event.pull_request.draft }}",
@@ -829,6 +835,9 @@ describe("ci.yml", () => {
     "scripts/build-cache.ts",
     "scripts/check-report.ts", "scripts/check.ts",
     "scripts/self-hosted-runner/job-started.sh",
+    // the title rules and CI verdict's tests: they check a pull request's title, which neither main's push run nor a
+    // Release run has
+    "scripts/pr-title-check.mjs", "scripts/ci-verdict.test.ts",
     "scripts/build-cache.test.ts", "scripts/check-report.test.ts", "scripts/check.test.ts", "scripts/pr-title.test.ts", "scripts/self-hosted-runner.test.ts",
     "scripts/self-hosted-runner/hook-test-harness.sh",
     // only a merge_group run lets a test that passes when run again pass its job; main's push run and a Release run

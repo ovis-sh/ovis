@@ -16,7 +16,8 @@ import { writePrivateState } from "../../platform/private-state.ts";
 import { PtySession } from "../../pty/session.ts";
 import { newOwnerRecord, ownerGone, parseBirth, type ProcessBirth } from "../../platform/process-owner.ts";
 import { processAlive } from "../../platform/process-start.ts";
-import { paneShell, shellCommandLine, type PaneShell } from "../../agents/common/shell-agent.ts";
+import { paneShell } from "../../agents/common/shell-agent.ts";
+import { shellCommandLine, type PaneShell } from "../../platform/shell-quote.ts";
 import { localSignInPlace, systemUsageContext, USAGE_PROVIDERS } from "./usage.ts";
 import type { UsageContext } from "./usage-read.ts";
 
@@ -200,6 +201,12 @@ export class UsageLoginService {
     const provider = this.panes.get(paneId);
     this.panes.delete(paneId);
     return provider;
+  }
+
+  /** Only herdr tabs are replaced; followed private sign-ins and their credential locks stay. */
+  forgetPanes(): void {
+    for (const [home, holder] of this.logins) if (isTab(holder)) this.release(home, holder);
+    this.panes.clear();
   }
 
   persistTo(stateDir: string): void { this.file = join(stateDir, "usage-logins.json"); }

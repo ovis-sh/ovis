@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import type { AgentStatus, SessionSnapshot } from "../../../packages/protocol/protocol.ts";
 import { finishHerdrIdentity } from "./finishes.ts";
 import { writeStateDocument } from "../platform/state-document.ts";
+import type { OmoRest } from "../agents/omo/omo-status.ts";
 
 /**
  * herdr reports `done` for an agent that went back to idle while its pane was not being
@@ -32,8 +33,6 @@ import { writeStateDocument } from "../platform/state-document.ts";
  * panes still working are not: what became of them while this server was down (finished,
  * and seen at herdr's terminal?) is unknown, and a DONE nobody needs is an alert too.
  */
-
-export type OmoRest = "failed" | "failed-before" | "answered";
 
 export class CompletionTracker {
   private readonly worked = new Map<string, string | null>();
@@ -151,14 +150,21 @@ export class CompletionTracker {
     return this.reported.get(paneId);
   }
 
-  async readSnapshot(read: () => Promise<SessionSnapshot>, label?: (snapshot: SessionSnapshot) => Promise<SessionSnapshot>): Promise<SessionSnapshot> {
+  reset(): void {
+    for (const history of [this.worked, this.finished, this.reported, this.failedRest, this.failedRestEnds, this.pending]) history.clear();
+  }
+
+  async readSnapshot(read: () => Promise<SessionSnapshot>, label?: (snapshot: SessionSnapshot) => Promise<SessionSnapshot>, current?: () => boolean): Promise<SessionSnapshot> {
     const order = ++this.order;
     const newer = new Map<string, AgentStatus | null>();
     this.pending.set(order, newer);
     try {
       const raw = await read();
       // Display labels such as omo must not replace the herdr identity used to match a finish.
-      return this.project(raw, newer, order, label ? await label(raw) : raw);
+      const display = label ? await label(raw) : raw;
+      // A client read overlapping a replacement retries in the new epoch. Its old
+      // answer must not seed the new tracker's work before that retry.
+      return current?.() !== false && this.pending.has(order) ? this.project(raw, newer, order, display) : display;
     }
     finally { this.pending.delete(order); }
   }

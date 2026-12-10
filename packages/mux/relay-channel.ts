@@ -12,7 +12,7 @@ import { ClientResume, isReceipt, ResumeAdapter } from "./relay-resume.ts";
 import type { ClientResumeAttempt } from "./relay-resume.ts";
 import { elapsedClock } from "./relay-wake.ts";
 import type { SuiteNotice } from "../crypto/suite-record.ts";
-import { admissionStamp, CHANNEL_SUITE, enqueue, keyHistory, logRecordChange, SUITE_PENDING_MAX, suiteHistory, writeObservations } from "./relay-channel/suite-history.ts";
+import { admissionStamp, enqueue, keyHistory, logRecordChange, SUITE_PENDING_MAX, suiteHistory, writeObservations } from "./relay-channel/suite-history.ts";
 import type { SuiteHistory } from "./relay-channel/suite-history.ts";
 import { fromBase64Url, PAIR_APPROVAL_MS, pairCommitment, pairDigits, randomPairNonce, toBase64Url } from "../crypto/relay-pair-sas.ts";
 import type { SecureChannel, Transport } from "./relay-e2ee.ts";
@@ -278,6 +278,11 @@ export interface RelayChannelOptions {
    * it moved and `clock` did not (relay-wake.ts elapsedClock), so its deadlines and window hold across a sleep.
    */
   readonly now?: () => number;
+  /**
+   * Leave suite 2 (hybrid X25519 + ML-KEM-768) out of the hello: only the classical suite 1 is offered. A PC that would
+   * run suite 2 then connects on suite 1 with no refusal, and nothing is shown for a weaker suite this client chose.
+   */
+  readonly noHybrid?: boolean;
   /**
    * Shows a weaker-suite notice for this PC (packages/crypto/suite-record.ts suiteNotice). It comes after admission, once
    * this connection's observation is in the suite history, never before the channel opens and never as a reason to refuse.
@@ -651,6 +656,9 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
       }
       // a PC that sent only a provisional WELCOME decides here, before the device store
       settleResume();
+      // the suite this connection negotiated: what it reports, and what its observation tells the history
+      const suite = secure?.suite() ?? 1;
+      security = { suite };
       // what this connection saw of the PC's suites, kept on its row with admission until the history has it
       const stamps = keyHistory(suiteHistory(store), `${offer.server_id} ${device.server_public_key}`);
       const made: { observation?: SuiteObservation } = {};
@@ -665,9 +673,10 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
         // in place of the PC's own preference: the next start opens there first
         const { relays: _named, ...rest } = kept;
         const relays = hintedRelays(kept.relay, frame.payload.relays);
-        // admission writes no history: the row's own suite only seeds a history by key that holds nothing yet
+        // admission writes no history: the row's own suite only seeds a history by key that holds nothing yet.
+        // A client that left suite 2 out chose the weaker suite itself: its observation says so (applyObservation)
         const observation: SuiteObservation = { id: crypto.randomUUID(), at: admissionStamp(stamps, kept), checked: stated !== undefined,
-          ...(stated?.record === undefined ? {} : { record: stated.record }) };
+          suite, ...(options.noHybrid ? { classical_only: true } : {}), ...(stated?.record === undefined ? {} : { record: stated.record }) };
         made.observation = observation;
         const pending = [...kept.suite_pending ?? [], observation];
         if (pending.length > SUITE_PENDING_MAX) console.warn(`Ovis: PC ${offer.server_id} has more suite observations waiting than are kept; the oldest go`);
@@ -744,11 +753,12 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
       if (core) core.lastRecordAt = core.clock.now();
       incoming = incoming.then(() => receive(data)).catch(failed);
     };
-    let security: { readonly suite: number; readonly notice?: SuiteNotice } = { suite: CHANNEL_SUITE };
+    // the negotiated suite is set at AUTH_OK; nothing reads this before the channel is handed over
+    let security: { readonly suite: number; readonly notice?: SuiteNotice } = { suite: 1 };
     const historySaved = Promise.withResolvers<void>();
     /** Shows `notice` (options.onSecurityNotice) and logs it; one that is shown once leaves the history only once it was shown. */
     const deliver = (notice: SuiteNotice, history: SuiteHistory): void => {
-      security = { suite: CHANNEL_SUITE, notice };
+      security = { suite: security.suite, notice };
       console.warn(`Ovis: the connection to PC ${offer.server_id} uses a weaker security suite (${notice})`);
       if (!options.onSecurityNotice) return;
       // a caller whose listener throws was not told: a notice owed stays owed
@@ -877,7 +887,7 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
         // stop() can close the carrier before `await opened.promise` is reached, rejecting `opened` synchronously
         opened.promise.catch(() => {});
         const channel = await openClientSecureChannel(transport, {
-          daemonPublicKeyB64: offer.server_public_key,
+          daemonPublicKeyB64: offer.server_public_key, hybrid: options.noHybrid !== true,
           ...offerResume ? { onResumeKey: (key: Uint8Array) => { ask = key; } } : {},
           events: {
             onopen: () => opened.resolve(),
@@ -886,7 +896,8 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
               if (phase !== "ready" && typeof data !== "string" && new Uint8Array(data)[1] === FrameType.AUTH_OK) countAtAuthOk = adapter.received + 1n;
               carried(data);
             },
-            onerror: (error) => { opened.reject(error); stop(error, 4000, firstSocket); },
+            // a failed protected handshake ends with its own close, 4002, which the vendor sends only after reporting it
+            onerror: (error) => { opened.reject(error); stop(error, secure?.isOpen() ? 4000 : PROTECTED_HANDSHAKE_FAILED_CLOSE_CODE, firstSocket); },
             onclose: () => { const error = new MuxProtocolError("internal_error", "Secure relay channel closed"); opened.reject(error); stop(error, 4000, firstSocket); },
           },
         });
