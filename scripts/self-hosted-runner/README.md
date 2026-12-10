@@ -182,8 +182,10 @@ The maintainer PC keeps them going and writes their heartbeat every minute:
 [Service]
 Type=oneshot
 ExecStart=/bin/bash -c 'for h in pen-cc-01 pen-cc-02 pen-cc-03 pen-cc-04 pen-cc-05 pen-cc-06 pen-cc-07 pen-cc-08 pen-cc-09 pen-cc-10; do timeout 60 ssh -o BatchMode=yes -o ConnectTimeout=15 "$h" "~/vm-runner.sh ensure" >/dev/null 2>&1 & done; wait; true'
-ExecStart=/usr/bin/env RUST_RUNNER_LABEL=ovis-vm HEARTBEAT_VARIABLE=CI_VM_RUNNER_SEEN COUNT_VARIABLE=CI_VM_RUNNERS /bin/bash %h/.local/share/ovis-ci-runner/rust-heartbeat.sh
+ExecStart=/usr/bin/env RUST_RUNNER_LABEL=ovis-vm HEARTBEAT_VARIABLE=CI_VM_RUNNER_SEEN COUNT_VARIABLE=CI_VM_RUNNERS CI_ONLY_RUNNERS=vm-pen-cc-02,vm-pen-cc-03 /bin/bash %h/.local/share/ovis-ci-runner/rust-heartbeat.sh
 ```
+
+`CI_ONLY_RUNNERS` names VMs kept for CI jobs (no `dori heavy` run goes there): `CI_VM_RUNNERS` gets their idle runners as a fourth count, and the route keeps its free runners for the lanes out of the other VMs only.
 
 The same VMs serve `dori heavy`, taking turns: while a heavy run holds the flock `~/ovis-remote/locks/slot.1` the supervisor offers no runner, and while a job runs it keeps `~/.ovis-ci/busy`, which the heavy pool's probe skips.
 

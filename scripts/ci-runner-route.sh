@@ -62,7 +62,9 @@ vm_queue_limit=120
 # GitHub-hosted when its vm_hc_jobs (one a supported hc version) fit so as well. The free runners come from the heartbeat CI_VM_RUNNERS (vm_free_runners below): a
 # VM a lane's remote check holds offers no runner, and a job sent to more VMs than are listening is never taken (seen
 # 2026-12-06: six parts and the live contract for five free runners). vm_reserve keeps VMs free for the lanes' remote
-# checks (dori heavy takes a VM whose runner has no job, and runs on the maintainer PC when none has). Browser jobs that
+# checks (dori heavy takes a VM whose runner has no job, and waits while none has), out of the shared VMs alone: the
+# runners the heartbeat counts as CI-only (no lane runs there) need none kept, so their idle ones count in full and the
+# reserve comes out of the rest (vm_kept). Browser jobs that
 # do not go there (too few free runners, or the VMs not ready: no heartbeat, a long queue, none running) go
 # GitHub-hosted, never to the pool: they take as long there (about 480 s a part), and the pool's host is the
 # maintainer's PC, which keeps Fast checks and Integration tests.
@@ -228,18 +230,28 @@ vm_unready() {
   fi
 }
 
-# How many VM runners can take a job now, or nothing when it is not known: the heartbeat CI_VM_RUNNERS ("<epoch> <online>
-# <idle>", written with CI_VM_RUNNER_SEEN by rust-heartbeat.sh from the runners list, which the workflow token cannot
-# read) for at most its idle runners and its online ones less the VM jobs running now, less the VM jobs queued now.
+# How many VM runners can take a job now, and how many of those are CI-only, or nothing when it is not known: the
+# heartbeat CI_VM_RUNNERS ("<epoch> <online> <idle> [<idle CI-only>]", written with CI_VM_RUNNER_SEEN by
+# rust-heartbeat.sh from the runners list, which the workflow token cannot read) for at most its idle runners and its
+# online ones less the VM jobs running now, less the VM jobs queued now. A value without the CI-only count has none.
 # Nothing when the value is unset, malformed or older than the VM heartbeat's limit. <running> <queued>
 vm_free_runners() {
-  local at online idle now="${ROUTE_NOW:-$(date +%s)}" free
-  read -r at online idle _ <<<"${VM_RUNNERS:-}"
-  [[ "$at" =~ ^[0-9]{1,12}$ && "$online" =~ ^[0-9]{1,4}$ && "$idle" =~ ^[0-9]{1,4}$ ]] || return 1
+  local at online idle ci_only now="${ROUTE_NOW:-$(date +%s)}" free
+  read -r at online idle ci_only _ <<<"${VM_RUNNERS:-}"
+  [[ "$at" =~ ^[0-9]{1,12}$ && "$online" =~ ^[0-9]{1,4}$ && "$idle" =~ ^[0-9]{1,4}$ && "${ci_only:-0}" =~ ^[0-9]{1,4}$ ]] || return 1
   (( now - 10#$at <= rust_seen_limit && 10#$at - now <= rust_seen_ahead )) || return 1
   free=$(( 10#$online - $1 ))
   if (( 10#$idle < free )); then free=$(( 10#$idle )); fi
-  echo $(( free - $2 ))
+  free=$(( free - $2 ))
+  ci_only=$(( 10#${ci_only:-0} < 10#$idle ? 10#${ci_only:-0} : 10#$idle ))
+  echo "$free $(( ci_only < free ? ci_only : (free > 0 ? free : 0) ))"
+}
+
+# How many free VM runners stay free for the lanes: vm_reserve, out of the shared ones only. <free> <CI-only free>
+vm_kept() {
+  local shared=$(( $1 - $2 ))
+  if (( shared < 0 )); then shared=0; fi
+  echo $(( shared < vm_reserve ? shared : vm_reserve ))
 }
 
 # Why the last self-hosted tier (CI_OVERFLOW_SELF_HOSTED_LABELS) cannot take a job now, or nothing when it can.
@@ -276,19 +288,22 @@ route_pull_request() {
   fi
   # The VMs' kernel has no UNIX_DIAG, so `ss` there names no Unix socket's peer, which Fast checks' and Integration
   # tests' Codex app server cases read: only the browser jobs go there (pool= keeps the others' route).
-  local vm_ready=false browser_vm=false free=""
+  local vm_ready=false browser_vm=false free="" ci_free=0 kept=$vm_reserve vm_free
   if [[ -z "$(vm_unready)" ]] && (( vm_wait <= vm_queue_limit )) && ! (( vm_live == 0 && vm_wait > offline_wait )); then vm_ready=true; fi
-  if [[ "$vm_first" == true && "$vm_ready" == true ]]; then free=$(vm_free_runners "$vm_live" "$vm_queued") || free=""; fi
+  if [[ "$vm_first" == true && "$vm_ready" == true ]] && vm_free=$(vm_free_runners "$vm_live" "$vm_queued"); then
+    read -r free ci_free <<<"$vm_free"
+    kept=$(vm_kept "$free" "$ci_free")
+  fi
   if [[ "$vm_first" == true ]]; then
-    if [[ -n "$free" ]] && (( free - vm_run_jobs >= vm_reserve )); then
+    if [[ -n "$free" ]] && (( free - vm_run_jobs >= kept )); then
       browser_vm=true
-      echo "Browser regression: self-hosted $vm_labels (CI_VM_FIRST: $free VM runners free, $vm_live VM jobs running, $vm_queued queued; $vm_reserve kept free)" >&2
+      echo "Browser regression: self-hosted $vm_labels (CI_VM_FIRST: $free VM runners free, $ci_free of them CI-only, $vm_live VM jobs running, $vm_queued queued; $kept kept free)" >&2
     elif [[ -z "$closed" ]]; then
-      echo "Browser regression: self-hosted $overflow_labels (CI_OVERFLOW_SELF_HOSTED_LABELS, the last self-hosted tier: ${free:-unknown} VM runners free for $vm_run_jobs jobs and $vm_reserve kept free; its longest wait ${overflow_wait}s)" >&2
+      echo "Browser regression: self-hosted $overflow_labels (CI_OVERFLOW_SELF_HOSTED_LABELS, the last self-hosted tier: ${free:-unknown} VM runners free for $vm_run_jobs jobs and $kept kept free; its longest wait ${overflow_wait}s)" >&2
       echo "linux=$overflow_labels"
       echo "pool=$pool"
     else
-      echo "Browser regression: ubuntu-24.04 (CI_VM_FIRST: ${free:-unknown} VM runners free for $vm_run_jobs jobs and $vm_reserve kept free; CI_VM_RUNNERS ${VM_RUNNERS:-unset}, $vm_live VM jobs running, $vm_queued queued; VM runners ready: $vm_ready, longest wait ${vm_wait}s${last_why})" >&2
+      echo "Browser regression: ubuntu-24.04 (CI_VM_FIRST: ${free:-unknown} VM runners free for $vm_run_jobs jobs and $kept kept free; CI_VM_RUNNERS ${VM_RUNNERS:-unset}, $vm_live VM jobs running, $vm_queued queued; VM runners ready: $vm_ready, longest wait ${vm_wait}s${last_why})" >&2
       echo "linux=$hosted"
       echo "pool=$pool"
     fi
@@ -299,11 +314,15 @@ route_pull_request() {
   if [[ "$browser_vm" == true ]]; then
     echo "linux=$vm_labels"
     echo "pool=$pool"
-    if [[ -n "$free" ]]; then free=$((free - vm_run_jobs)); fi
+    # counted as taking the CI-only runners first
+    if [[ -n "$free" ]]; then
+      free=$((free - vm_run_jobs)); ci_free=$(( ci_free > vm_run_jobs ? ci_free - vm_run_jobs : 0 ))
+      kept=$(vm_kept "$free" "$ci_free")
+    fi
   elif [[ "$vm_first" != true ]]; then
     echo "linux=$pool"
   fi
-  if [[ "$vm_first" == true && -n "$free" ]] && (( free - vm_hc_jobs >= vm_reserve )); then
+  if [[ "$vm_first" == true && -n "$free" ]] && (( free - vm_hc_jobs >= kept )); then
     echo "herdr-core live contract: self-hosted $vm_labels (CI_VM_FIRST, $free VM runners free after this run's browser jobs for its $vm_hc_jobs jobs)" >&2
     echo "hc=$vm_labels"
   elif [[ -z "$closed" ]]; then

@@ -383,7 +383,7 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
     it("sends a quiet pool's browser jobs to the VMs, and keeps Fast checks and Integration tests on the pool", () => {
       // ten free: six browser jobs leave four, too few for the live contract's three while two stay free
       expect(moved({ ...first, FAKE_GH: actions({}) })).toEqual([vmLabels, ovis, ovis, hosted]);
-      expect(route({ ...first, FAKE_GH: actions({}) }).stderr).toContain("CI_VM_FIRST: 10 VM runners free, 0 VM jobs running, 0 queued; 2 kept free");
+      expect(route({ ...first, FAKE_GH: actions({}) }).stderr).toContain("CI_VM_FIRST: 10 VM runners free, 0 of them CI-only, 0 VM jobs running, 0 queued; 2 kept free");
     });
 
     it("sends the six browser jobs only while eight VM runners are free, and herdr-core live contract's three jobs while five are, so two stay free for the lanes", () => {
@@ -412,8 +412,24 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
       expect(moved({ ...first, VM_RUNNERS: runners(10, 8), FAKE_GH: actions({}) })).toEqual([vmLabels, ovis, ovis, hosted]);
     });
 
+    it("keeps the two free runners out of the shared VMs alone: CI-only runners (the heartbeat's fourth count) need none kept", () => {
+      // seven free, six of them CI-only: the one shared free runner is all that stays kept, so the six browser jobs fit
+      expect(moved({ ...first, VM_RUNNERS: `${runners(10, 7)} 6`, FAKE_GH: actions({}) })).toEqual([vmLabels, ovis, ovis, hosted]);
+      expect(route({ ...first, VM_RUNNERS: `${runners(10, 7)} 6`, FAKE_GH: actions({}) }).stderr).toContain("CI_VM_FIRST: 7 VM runners free, 6 of them CI-only, 0 VM jobs running, 0 queued; 1 kept free");
+      // without the fourth count the same seven keep two, and the browser jobs go hosted
+      expect(moved({ ...first, VM_RUNNERS: runners(10, 7), FAKE_GH: actions({}) })).toEqual([hosted, ovis, ovis, vmLabels]);
+      // four free, all CI-only (every shared VM held by a lane): nothing to keep, the live contract's three fit
+      expect(moved({ ...first, VM_RUNNERS: `${runners(4, 4)} 4`, FAKE_GH: actions({}) })).toEqual([hosted, ovis, ovis, vmLabels]);
+      expect(route({ ...first, VM_RUNNERS: `${runners(4, 4)} 4`, FAKE_GH: actions({}) }).stderr).toContain("4 VM runners free for 6 jobs and 0 kept free");
+      // nine free, three CI-only: the six browser jobs take the CI-only three first and leave three shared, too few for the
+      // live contract's three while two stay kept
+      expect(moved({ ...first, VM_RUNNERS: `${runners(10, 9)} 3`, FAKE_GH: actions({}) })).toEqual([vmLabels, ovis, ovis, hosted]);
+      // a CI-only count above the idle one counts no more than the idle ones
+      expect(moved({ ...first, VM_RUNNERS: `${runners(10, 4)} 9`, FAKE_GH: actions({}) })).toEqual([hosted, ovis, ovis, vmLabels]);
+    });
+
     it("sends nothing there without a fresh, whole CI_VM_RUNNERS", () => {
-      for (const value of [undefined, "", "soon", `${now - 30} 10`, `${now - 30} ten 10`, runners(10, 10, 400), runners(10, 10, -200)]) {
+      for (const value of [undefined, "", "soon", `${now - 30} 10`, `${now - 30} ten 10`, `${runners(10, 10)} four`, runners(10, 10, 400), runners(10, 10, -200)]) {
         const env = { ...first, FAKE_GH: actions({}) } as Record<string, string>;
         if (value === undefined) delete env["VM_RUNNERS"];
         else env["VM_RUNNERS"] = value;
