@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
+import { CipherState } from "../../../packages/crypto/vendor/paseo-e2ee/noise/cipher-state.ts";
 import { deriveServerId } from "../../../packages/crypto/relay-server-proof.ts";
 import { openRelayChannel, RelayResumeRefusedError } from "../../../packages/mux/relay-channel.ts";
 import type { RelayChannel, RelaySocket } from "../../../packages/mux/relay-channel.ts";
@@ -6,7 +7,7 @@ import type { RelayDevice, RelayDeviceStore } from "../../../packages/mux/relay-
 import { exportPublicKey, generateKeyPair, openDaemonCarrier } from "../../../packages/mux/relay-e2ee.ts";
 import type { Transport } from "../../../packages/mux/relay-e2ee.ts";
 import type { WsStream } from "../../../packages/mux/relay-mux-engine.ts";
-import { decodeFrame, E2EE_RESUME, FrameType } from "../../../packages/mux/relay-mux.ts";
+import { E2EE_RESUME } from "../../../packages/mux/relay-mux.ts";
 import type { RelayOffer } from "../../../packages/mux/relay-offer.ts";
 import { nextResumeStep, RESUME_ANSWER_MS, RESUME_CONFIRM_MS, RESUME_WINDOW_MS } from "../../../packages/mux/relay-resume.ts";
 import type { AttemptReport, ClientResumeAttempt, SuspensionUse } from "../../../packages/mux/relay-resume.ts";
@@ -1388,3 +1389,71 @@ function memoryStore(): RelayDeviceStore {
   let saved: RelayDevice | undefined;
   return { get: async () => saved, update: async (_id, change) => (saved = change(saved)), list: async () => saved ? [saved] : [], remove: async () => { saved = undefined; } };
 }
+
+describe("E-02 resume: no key and nonce pair is used twice", () => {
+  it("No reuse (property): across three resumes, a lost reply, a lost confirmation, a lost proof, a repeated request and answer and a two-lane race", async () => {
+    const used: string[] = [];
+    const encrypt = CipherState.prototype.encryptWithAd;
+    const spy = spyOn(CipherState.prototype, "encryptWithAd").mockImplementation(function (this: CipherState, ad: Uint8Array, plaintext: Uint8Array) {
+      const key = (this as unknown as { k: Uint8Array | null }).k;
+      if (key) used.push(`${Buffer.from(key).toString("hex")}:${this.nonce()}`);
+      return encrypt.call(this, ad, plaintext);
+    });
+    cleanup.push(() => spy.mockRestore());
+    const h = await setup();
+    let n = 0;
+    const round = async (resume: () => Promise<void>): Promise<void> => {
+      h.print(++n);
+      await h.line(n);
+      await h.cut();
+      await resume();
+      h.print(++n);
+      await h.line(n);
+      h.stream.send(`c${n}`);
+      await h.read(`c${n}`);
+    };
+    for (let i = 0; i < 3; i++) await round(async () => { await bounded(h.lane(h.attempt()), WAIT, "a plain resume"); });
+    // a lost reply, then the next attempt
+    await round(async () => {
+      const accepted = h.next("accepted");
+      const lost = h.lane(h.attempt(), { setup: (tap) => { tap.swallowTexts.toPhone = true; } });
+      await accepted;
+      h.clock.advance(RESUME_ANSWER_MS);
+      await bounded(settle(lost), WAIT, "the lost reply's end");
+      await bounded(h.lane(h.attempt()), WAIT, "the resume after a lost reply");
+    });
+    // a lost confirmation: the phone ratcheted, its receipt never arrived
+    await round(async () => {
+      const unresolved = h.next("unresolved");
+      const lost = h.lane(h.attempt(), { setup: (tap) => { tap.swallow.toPc = true; tap.afterPass = (direction, data) => { if (direction === "toPhone" && typeof data === "string") queueMicrotask(() => tap.cut()); }; } });
+      await unresolved;
+      await bounded(settle(lost), WAIT, "the lost confirmation's end");
+      await bounded(h.lane(h.attempt()), WAIT, "the resume after a lost confirmation");
+    });
+    // a lost proof: the PC was live and the phone never knew
+    await round(async () => {
+      const confirmed = h.next("confirmed");
+      const lost = h.lane(h.attempt(), { setup: (tap) => { tap.swallow.toPhone = true; } });
+      await confirmed;
+      const again = h.next("suspended");
+      h.taps.at(-1)!.cut();
+      await again;
+      await bounded(settle(lost), WAIT, "the lost proof's end");
+      await bounded(h.lane(h.attempt()), WAIT, "the resume after a lost proof");
+    });
+    // a repeated request and its repeated answer
+    await round(async () => {
+      await bounded(h.lane(h.attempt(), { setup: (tap) => { tap.rule = (direction, data) => direction === "toPc" && typeof data === "string" ? "twice" : undefined; } }), WAIT, "the resume with a repeat");
+    });
+    // a two-lane race: the direct lane reads 4010
+    await round(async () => {
+      const attempt = h.attempt();
+      const relay = h.lane(attempt);
+      const direct = h.lane(attempt, { direct: true });
+      await bounded(Promise.any([relay, direct]), WAIT, "the race's resume");
+    });
+    expect(used.length).toBeGreaterThan(20);
+    expect(new Set(used).size).toBe(used.length);
+    expect(h.lines).toEqual(linesUpTo(n));
+  });
+});
