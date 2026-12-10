@@ -41,6 +41,9 @@ export function createPromptWatch({ clients, read, capture }: { clients: Set<Cli
           release(message.pane_id);
           return;
         }
+        // the herdr answering now, first: a replacement nobody observed yet ends the old herdr's watches and drops what
+        // they cached, before this watch is registered or told a prompt
+        capture();
         if (!watches.has(message.pane_id) && watches.size >= PROMPT_WATCHES) {
           send(client, { type: "error", code: "too_many_prompt_watches", message: `at most ${PROMPT_WATCHES} prompt watches per connection`, pane_id: message.pane_id });
           return;

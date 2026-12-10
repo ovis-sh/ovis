@@ -42,7 +42,7 @@ function unowned(code: string): string[] {
     if (ts.isCallExpression(node) && node.expression.getText(source) === "lifetime.onReplace") {
       const mark = (inner: ts.Node): void => {
         const target = assigned(inner);
-        if (target) reset.add(target);
+        if (target) reset.add(target.join("."));
         ts.forEachChild(inner, mark);
       };
       node.arguments.forEach(mark);
@@ -55,8 +55,12 @@ function unowned(code: string): string[] {
       const local = declared(node);
       if (local.length > 0) shadowed = new Set([...shadowed, ...local]);
     }
+    // a reset covers what it assigns and the fields under it, never the rest of the object (`state.active = undefined`
+    // leaves `state.cache` unregistered)
     const target = assigned(node);
-    if (target && names.has(target) && !shadowed.has(target) && !reset.has(target)) inspect((node as ts.BinaryExpression).right, target);
+    if (target && names.has(target[0]!) && !shadowed.has(target[0]!) && !target.some((_, end) => reset.has(target.slice(0, end + 1).join(".")))) {
+      inspect((node as ts.BinaryExpression).right, target.join("."));
+    }
     ts.forEachChild(node, child => assignments(child, shadowed));
   }
   assignments(hub.body, new Set());
@@ -65,12 +69,19 @@ function unowned(code: string): string[] {
 
 const ASSIGNMENTS = new Set([ts.SyntaxKind.EqualsToken, ts.SyntaxKind.QuestionQuestionEqualsToken, ts.SyntaxKind.BarBarEqualsToken, ts.SyntaxKind.AmpersandAmpersandEqualsToken]);
 
-/** The root variable an assignment writes (`cache` of `cache = …` and of `state.cache ??= …`), if any. */
-function assigned(node: ts.Node): string | undefined {
+/** The path an assignment writes, root variable first (`["cache"]` of `cache = …`, `["state", "cache"]` of
+ * `state.cache ??= …`; a computed key is `[]`), if it writes a variable. */
+function assigned(node: ts.Node): string[] | undefined {
   if (!ts.isBinaryExpression(node) || !ASSIGNMENTS.has(node.operatorToken.kind)) return undefined;
+  const path: string[] = [];
   let left: ts.Expression = node.left;
-  while (ts.isPropertyAccessExpression(left) || ts.isElementAccessExpression(left) || ts.isParenthesizedExpression(left)) left = left.expression;
-  return ts.isIdentifier(left) ? left.text : undefined;
+  for (;;) {
+    if (ts.isParenthesizedExpression(left)) left = left.expression;
+    else if (ts.isPropertyAccessExpression(left)) { path.unshift(left.name.text); left = left.expression; }
+    else if (ts.isElementAccessExpression(left)) { path.unshift("[]"); left = left.expression; }
+    else break;
+  }
+  return ts.isIdentifier(left) ? [left.text, ...path] : undefined;
 }
 
 function bound(name: ts.BindingName): string[] {
@@ -103,7 +114,7 @@ it("catches a store the hub creates later, in a callback or a closure", () => {
     ["const lookup = () => (cache ??= makeCache());", "cache: makeCache"],
     ["onChange(() => { cache ||= new Map(); });", "cache: Map"],
     ["onChange(() => { cache = ready ? makeCache() : undefined; });", "cache: makeCache"],
-    ["onChange(() => { state.cache = makeCache(); });", "state: makeCache"],
+    ["onChange(() => { state.cache = makeCache(); });", "state.cache: makeCache"],
     ["const remember = (() => { const seen = new Map<string, number>(); return (id: string) => seen.get(id); })();", "remember: (() => { const seen = new Map<string, number>(); return (id: string) => seen.get(id); })"],
     ["function remembering() { const seen = new Map<string, number>(); return (id: string) => seen.get(id); }\n  const remember = remembering();", "remember: remembering"],
   ];
@@ -112,6 +123,14 @@ it("catches a store the hub creates later, in a callback or a closure", () => {
   expect(hub("onChange(() => { cache = lifetime.map(); });")).toEqual([]);
   expect(hub("onChange(() => { cache = makeCache(); });\n  lifetime.onReplace(() => { cache = undefined; });")).toEqual([]);
   expect(hub("onChange((cache: Map<string, number>) => { cache = new Map(); });\n  onChange(() => { let cache; cache = makeCache(); });")).toEqual([]);
+});
+
+it("exempts only the fields the replacement resets, not the rest of their object", () => {
+  const hub = (body: string) => unowned(`function createStatusHub() {\n  const state: { active?: Map<string, number>; cache?: Map<string, number> } = {};\n${body}\n}`);
+  expect(hub("onChange(() => { state.cache ??= makeCache(); });\n  lifetime.onReplace(() => { state.active = undefined; });"))
+    .toEqual(["state.cache: makeCache"]);
+  expect(hub("onChange(() => { state.cache ??= makeCache(); state.active = makeCache(); });\n  lifetime.onReplace(() => { state.active = undefined; state.cache = undefined; });"))
+    .toEqual([]);
 });
 
 it("retires the actual store, its outstanding work and its timer exactly once per lifetime", () => {
