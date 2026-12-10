@@ -38,11 +38,28 @@ describe("a call to a runtime served in this process", () => {
   it("asks the sender's guard only once the caller's own code has returned, and hands the call over right after it", async () => {
     const { calls } = served();
     const order: string[] = [];
-    const call = herdrRpc("test.call", {}, ADDRESS, 1000, () => { order.push(`guard, ${calls.length} handed over`); return true; });
+    const call = herdrRpc("test.call", {}, ADDRESS, 1000, () => {
+      order.push(`guard, ${calls.length} handed over`);
+      // anything that waits after the guard would let this run first
+      queueMicrotask(() => order.push(`next microtask, ${calls.length} handed over`));
+      return true;
+    });
     order.push("caller");
     await call;
-    expect(order).toEqual(["caller", "guard, 0 handed over"]);
+    expect(order).toEqual(["caller", "guard, 0 handed over", "next microtask, 1 handed over"]);
     expect(calls.map((handed) => handed.method)).toEqual(["test.call"]);
+  });
+
+  it("hands over no call whose time ran out before its turn came, even if its timer has not run yet", async () => {
+    const { calls } = served();
+    const clock = spyOn(performance, "now");
+    cleanups.push(() => clock.mockRestore());
+    const started = performance.now();
+    const call = failure(herdrRpc("test.late", {}, ADDRESS, 50));
+    // the caller's own code runs past the call's time before it returns
+    clock.mockImplementation(() => started + 60_000);
+    expect(await call).toMatchObject({ code: "timeout" });
+    expect(calls).toEqual([]);
   });
 
   it("asks the sender's confirm before its guard, and sends nothing when either refuses", async () => {
