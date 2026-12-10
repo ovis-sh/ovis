@@ -13,12 +13,12 @@ import { codexTranscriptPath, paneCodexHomePlaced, unansweredCodexQuestions } fr
 import { isSessionHistoryAgent } from "./session-history.ts";
 import { HerdrError, paneGet, paneProcessInfo, paneRead, paneScrollInfo, paneSendKeys, paneSendText, type ProcessInfo } from "../herdr/client.ts";
 import { isKiroChatProcess, kiroRecordStillOpenInFile } from "../agents/kiro/kiro.ts";
-import { plainPosixShell } from "../agents/common/shell-agent.ts";
+import { plainPosixShell } from "../platform/shell-quote.ts";
 import { kiroRecord } from "../dialogs/kiro-record.ts";
 import { isPiProcess, piTranscriptPath } from "../agents/pi/pi.ts";
 import { PI_BUILTIN_REGISTRY } from "../skills/pi.ts";
 import { heldOmoProcess } from "../agents/omo/omo.ts";
-import { OmoAskReader, ompAsksAfter, type OmoAsks } from "../agents/omo/omo-ask.ts";
+import { OmoAskReader, ompAsksAfter, type OmoAsks } from "../agents/common/omo-ask.ts";
 import { ompCallPrompt, ompFormPrompt, ompMarkdownPrompt, ompOpenCall, ompStepPrompt } from "../agents/omp/omp-ask.ts";
 import { ompFormOnScreen, ompFormTextareaFocus } from "../dialogs/omp-form.ts";
 import { gjcCallStillOpen, gjcCallStillOpenInFile, withGjcFallback } from "./gjc-ask.ts";

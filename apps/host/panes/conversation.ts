@@ -52,7 +52,9 @@ import { AmbiguousClaudeStore, claudeAttachSession, claudeProcessSession, claude
 import { coreSocket } from "../../../packages/hc/core-socket.ts";
 import { coreSocketPath } from "../herdr-core/runtime.ts";
 import { capabilities } from "../runtime/capabilities.ts";
-import { forgetGjcPane, forgetGjcState, gjcPidUnderShell, gjcTranscriptFileForPane, isGjcProcess, recentProcessTable, storeRelative } from "../agents/gjc/gjc-runtime.ts";
+import { forgetGjcPane, forgetGjcState, gjcPidUnderShell, gjcTranscriptFileForPane, isGjcProcess } from "../agents/gjc/gjc-runtime.ts";
+import { recentProcessTable } from "../agents/common/agent-processes.ts";
+import { storeRelative } from "../agents/common/held-transcript.ts";
 import { isOmoProcess, omoProcessIdentity, omoSessionForPane, processInfo as omoPaneProcessInfo, withOmoDescendants, type ProcessInfo as OmoProcessInfo } from "../agents/omo/omo.ts";
 import { processAlive, processStartedAtAsync } from "../platform/process-start.ts";
 import { ompBlobStore, ompHeldOpen, ompPaneRoute, ompRouteOwns, ompRouteStore, ompRouteTranscript } from "../agents/omp/omp.ts";
@@ -87,11 +89,12 @@ import { answerVersion, bindFile, boundSteps, checkBoundFile, ConversationNotSta
 import { forgetHermesTranscriptState, hermesConversationPage, hermesToolOutput, hermesTranscriptForPane } from "../agents/hermes/hermes.ts";
 
 import { createOmpTranscriptParser, isContextClear, MAX_TURNS, omoTaskResults, parseOmpTranscript, PI_IMAGE_REF, PI_PROMPT_IMAGE_REF, piImageBlock, piMessage, piNotice, piPromptImages, piResults, type TranscriptParser, withHcNotes } from "../agents/common/transcript-records.ts";
-import { omoAnswerEntry, type OmoAskState, omoAskUpdates } from "../agents/omo/omo-ask.ts";
+import { omoAnswerEntry, type OmoAskState, omoAskUpdates } from "../agents/common/omo-ask.ts";
 import { skillPromptMessage } from "../agents/common/skill-activity.ts";
 import { CLAUDE_IMAGE_REF, claudeImageType, claudeResultText, createClaudeTranscriptParser, entryHostToolResults, isHostHandoff, parseClaudeTranscript, type TranscriptEntry } from "../agents/claude/claude-transcript.ts";
 import { POLL_TOOL, REPL_TOOL, replDeliveries, replDispatched, replOutput, virtualCallOutput } from "../agents/claude/claude-code-mode.ts";
-import { forgetSubagents, lineNotifications, subagentDetails, type SubagentDetail } from "../agents/claude/claude-subagents.ts";
+import { forgetSubagents, lineNotifications, subagentDetails } from "../agents/claude/claude-subagents.ts";
+import type { SubagentDetail } from "../agents/common/subagent-detail.ts";
 import { launchedAgents } from "./launched-agents.ts";
 import { opencodeStartScreenUnused, readsStartScreen, startScreenMetadata } from "../agents/common/start-screen.ts";
 import { commandTranscriptRecords, PI_EVIDENCE_TYPES, type CommandTranscriptRecord } from "./outcome.ts";
