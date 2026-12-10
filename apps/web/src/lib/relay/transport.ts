@@ -643,7 +643,8 @@ export class RelayTransport implements Transport {
     if (!socket) return undefined;
     // the direct budget counts from here: reading the saved route spends it too, so a store that never answers ends
     // with no direct carrier and leaves the outcome to the relay
-    const ends = performance.now() + DIRECT_BUDGET_MS;
+    const timers = this.options.clock ?? clock;
+    const ends = timers.now() + DIRECT_BUDGET_MS;
     let carriers: string[];
     if (offer.code !== undefined) {
       carriers = [...new Set(offerDirect)];
@@ -654,10 +655,10 @@ export class RelayTransport implements Transport {
         let gaveUp = (): void => {};
         // null: the read did not answer in time (a later attempt reads again); a failed read is an answer with no route
         const saved = await new Promise<readonly string[] | null>((resolve) => {
-          const timer = setTimeout(() => resolve(null), DIRECT_BUDGET_MS);
+          const cancel = timers.setTimeout(() => resolve(null), DIRECT_BUDGET_MS);
           const aborted = (): void => resolve(null);
           signal.addEventListener("abort", aborted, { once: true });
-          gaveUp = () => { clearTimeout(timer); signal.removeEventListener("abort", aborted); };
+          gaveUp = () => { cancel(); signal.removeEventListener("abort", aborted); };
           read.then((device) => resolve(device?.direct ?? []), () => resolve([]));
         }).finally(() => gaveUp());
         if (saved === null) return undefined;
@@ -676,6 +677,9 @@ export class RelayTransport implements Transport {
     const lanes = (proven && !isTailnetCarrier(carriers[0]!) ? byKind.reverse() : byKind).map((queue) => ({ queue, running: 0 }));
     let kept: string | undefined;
     let settled = false;
+    // the race is over once a carrier wins or fails it, the relay wins it, or the transport is closed
+    const won = new AbortController();
+    const over = AbortSignal.any([options.signal, ended, won.signal]);
     const attempts = new Map<string, AbortController>();
     const endOthers = (than?: string): void => { for (const [carrier, attempt] of attempts) if (carrier !== than) attempt.abort(); };
     const offerTailnet = this.options.directTailnet?.() === true;
@@ -686,14 +690,14 @@ export class RelayTransport implements Transport {
         for (;;) {
           if (settled || ended.aborted || this.stopped || running() >= DIRECT_SOCKETS) return;
           const lane = lanes.find((candidate) => candidate.queue.length > 0 && candidate.running < slots());
-          const left = ends - performance.now();
+          const left = ends - timers.now();
           if (!lane || left <= 0) return;
           const direct = lane.queue.shift()!;
           const rounds = proven && direct === carriers[0] ? 1 : Math.ceil((lane.queue.length + lane.running + 1) / slots());
           lane.running++;
           const attempt = new AbortController();
           attempts.set(direct, attempt);
-          const timer = setTimeout(() => attempt.abort(), left / rounds);
+          const cancelAttempt = timers.setTimeout(() => attempt.abort(), left / rounds);
           const signal = AbortSignal.any([options.signal, attempt.signal, ended]);
           const onClose = (error: Error): void => { if (kept === direct) options.onClose?.(error); };
           // the plugin counts a socket until its close is done (iOS: up to 5 s after asking): the lane's place frees only then
@@ -703,23 +707,29 @@ export class RelayTransport implements Transport {
           // KEY_PENDING: the PC proved itself and holds this code pairing for its screen, so the carrier is up and the
           // channel's own approval window (shared/relay-channel.ts) bounds the wait, not the direct budget
           const keyProof = options.keyProof;
-          const waiting = keyProof && ((fingerprint: string): void => { clearTimeout(timer); onPending?.(); keyProof(fingerprint); });
+          const waiting = keyProof && ((fingerprint: string): void => { cancelAttempt(); onPending?.(); keyProof(fingerprint); });
           (this.options.openChannel ?? openRelayChannel)(offer, { ...options, onClose, signal, direct, socket: counted, offerDirect: true, offerTailnet, ...(waiting ? { keyProof: waiting } : {}) }).then((channel) => {
             if (settled || ended.aborted) { channel.close(); return; }
             settled = true;
+            won.abort();
             kept = direct;
             endOthers(direct);
             resolve(channel);
           }, (error: unknown) => {
             // only a refusal by the PC itself, after Noise proved it is the PC, is final: the relay's own refusal of a
             // new device is no word of a direct carrier's
-            if (!settled && (this.stopped || (isFatalRelayError(error, this.options) && !(error instanceof DirectCarrierUnusableError) && !(error instanceof RelayNewSessionsRefusedError)))) { settled = true; endOthers(); reject(error); }
+            if (!settled && (this.stopped || (isFatalRelayError(error, this.options) && !(error instanceof DirectCarrierUnusableError) && !(error instanceof RelayNewSessionsRefusedError)))) { settled = true; won.abort(); endOthers(); reject(error); }
           }).finally(() => void (async () => {
-            clearTimeout(timer);
-            if (opened && !settled) {
-              let waitTimer: ReturnType<typeof setTimeout> | undefined;
-              try { await Promise.race([freed.promise, new Promise<void>((done) => { waitTimer = setTimeout(done, Math.max(0, ends - performance.now())); })]); }
-              finally { clearTimeout(waitTimer); }
+            cancelAttempt();
+            // the lane's place is waited for only while the race goes on, and no longer than its budget
+            if (opened && !over.aborted) {
+              await new Promise<void>((done) => {
+                let cancelWait = (): void => {};
+                const stop = (): void => { cancelWait(); over.removeEventListener("abort", stop); done(); };
+                cancelWait = timers.setTimeout(stop, Math.max(0, ends - timers.now()));
+                over.addEventListener("abort", stop, { once: true });
+                void freed.promise.then(stop);
+              });
             }
             lane.running--;
             next();

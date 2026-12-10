@@ -523,24 +523,105 @@ describe("racing the relay at the start", () => {
       websocket: { open: (socket) => { socket.send(JSON.stringify({ type: "assigned", connection_id: "ab".repeat(16) })); }, message() {} } });
     cleanup.push(() => silent.stop(true));
     const { pc, store, saved } = await paired();
-    const reachable = store.saved!.direct!.at(-1)!;
-    store.saved = { ...store.saved!, direct: ["ws://10.0.0.8:9", "ws://10.0.0.9:9", reachable] };
-    const openChannel = (channelOffer: RelayOffer, options?: RelayChannelOptions): Promise<RelayChannel> =>
-      options?.direct === undefined ? Promise.reject(new RelayUnreachableError(null, true)) : pc.openChannel(channelOffer, options);
+    // the third is the carrier the offer names too, so the race has three, not four
+    const third = store.saved!.direct!.at(-1)!;
+    store.saved = { ...store.saved!, direct: ["ws://10.0.0.8:9", "ws://10.0.0.9:9", third] };
+    const clock = new TestClock();
+    const silentAsked = [deferred<void>(), deferred<void>()];
+    const thirdAsked = deferred<{ at: number; closesDelivered: number }>();
+    const gaveUp: number[] = [];
+    let closesDelivered = 0;
+    const openChannel = (channelOffer: RelayOffer, options?: RelayChannelOptions): Promise<RelayChannel> => {
+      if (options?.direct === undefined) return Promise.reject(new RelayUnreachableError(null, true));
+      const signal = options.signal!;
+      signal.addEventListener("abort", () => gaveUp.push(clock.now()), { once: true });
+      const silent = ["ws://10.0.0.8:9", "ws://10.0.0.9:9"].indexOf(options.direct);
+      if (silent >= 0) {
+        silentAsked[silent]!.resolve();
+        return pc.openChannel(channelOffer, options);
+      }
+      // the third one opens its socket through the plugin as any attempt does, then is held until the race gives it up:
+      // what is checked is when it starts and how long it is given
+      thirdAsked.resolve({ at: clock.now(), closesDelivered });
+      const socket = options.socket!(`${options.direct}/v1/ws?v=1`);
+      return new Promise((_, reject) => signal.addEventListener("abort", () => { socket.close(); reject(signal.reason); }, { once: true }));
+    };
     // the plugin's count, as iOS keeps it: a socket holds its place until its close event, and a third at once is refused
     let open = 0;
     const refused: string[] = [];
     const socketFor = (url: string): WebSocket => {
       if (open >= 2) { refused.push(url); return new WebSocket("ws://127.0.0.1:1/v1/ws?v=1"); }
       open++;
-      const socket = url.startsWith(reachable) ? pc.directSocket(url) : new WebSocket(`ws://127.0.0.1:${silent.port}/v1/ws?v=1`);
-      socket.addEventListener("close", () => { open--; }, { once: true });
+      const socket = new WebSocket(`ws://127.0.0.1:${silent.port}/v1/ws?v=1`);
+      socket.addEventListener("close", () => { open--; closesDelivered++; }, { once: true });
       return socket;
     };
-    const transport = await transportFor(pc, store, saved, { openChannel, directSocket: socketFor });
+    const opening = openRelayTransport(saved, { store, openChannel, directSocket: socketFor, clock });
+    opening.then((transport) => cleanup.push(() => transport.close()), () => {});
+    await bounded(Promise.all(silentAsked.map((asked) => asked.promise)));
+    // the budget runs on the transport's clock, so however slow this machine is, it ends only when the clock does.
+    // Three carriers on two sockets take two rounds: each silent one has the first half, and the third starts as one of
+    // their sockets is let go
+    clock.advance(DIRECT_BUDGET_MS / 2);
+    expect(gaveUp).toEqual([DIRECT_BUDGET_MS / 2, DIRECT_BUDGET_MS / 2]);
+    // only once the plugin delivered a silent socket's close, which frees its place
+    expect(await bounded(thirdAsked.promise)).toEqual({ at: DIRECT_BUDGET_MS / 2, closesDelivered: 1 });
+    // and has the other half, to the end of the budget
+    clock.advance(DIRECT_BUDGET_MS / 2 - 1);
+    expect(gaveUp).toEqual([DIRECT_BUDGET_MS / 2, DIRECT_BUDGET_MS / 2]);
+    clock.advance(1);
+    expect(gaveUp).toEqual([DIRECT_BUDGET_MS / 2, DIRECT_BUDGET_MS / 2, DIRECT_BUDGET_MS]);
+    expect(await bounded(opening.then(() => null, (error: unknown) => error))).toBeInstanceOf(RelayUnreachableError);
     expect(refused).toEqual([]);
-    expect(transport.route).toBe("direct");
-    expect(pc.channels.at(-1)!.direct).toBe(reachable);
+  });
+
+  it("leaves no timer on its clock when the race ends while a lane waits for the plugin to let a socket go", async () => {
+    const silent = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (request, server) => server.upgrade(request) ? undefined : new Response(null, { status: 426 }),
+      websocket: { open: (socket) => { socket.send(JSON.stringify({ type: "assigned", connection_id: "ab".repeat(16) })); }, message() {} } });
+    cleanup.push(() => silent.stop(true));
+    const { pc, store, saved } = await paired();
+    store.saved = { ...store.saved!, direct: ["ws://10.0.0.8:9", "ws://10.0.0.9:9", "ws://10.0.0.10:9"] };
+    const clock = new TestClock();
+    const relay = deferred<void>();
+    const bothAsked = deferred<void>();
+    const silentEnded: Promise<unknown>[] = [];
+    const openChannel = async (channelOffer: RelayOffer, options?: RelayChannelOptions): Promise<RelayChannel> => {
+      if (options?.direct === undefined) { await relay.promise; return pc.openChannel(channelOffer, options); }
+      const attempt = pc.openChannel(channelOffer, options);
+      silentEnded.push(attempt.catch(() => {}));
+      if (silentEnded.length === 2) bothAsked.resolve();
+      return attempt;
+    };
+    // a plugin that keeps each socket's place past its close (iOS: up to 5 s): none is let go during this race
+    const held = (): RelaySocket => {
+      const inner = new WebSocket(`ws://127.0.0.1:${silent.port}/v1/ws?v=1`);
+      return {
+        get binaryType() { return inner.binaryType; }, set binaryType(value) { inner.binaryType = value; },
+        get readyState() { return inner.readyState; },
+        send: (data) => inner.send(data), close: (code, reason) => inner.close(code, reason),
+        get onmessage() { return inner.onmessage; }, set onmessage(value) { inner.onmessage = value; },
+        onclose: null,
+        get onerror() { return inner.onerror; }, set onerror(value) { inner.onerror = value; },
+      };
+    };
+    const opening = openRelayTransport(saved, { store, openChannel, directSocket: held, clock });
+    opening.then((transport) => cleanup.push(() => transport.close()), () => {});
+    await bounded(bothAsked.promise);
+    // the two silent carriers are given up at half the budget, and their lanes wait for the plugin to let them go
+    clock.advance(DIRECT_BUDGET_MS / 2);
+    await bounded(Promise.all(silentEnded));
+    await flush();
+    // both lanes wait, to the end of the budget at most
+    const waits = [...clock.tasks].filter(([, task]) => task.at === DIRECT_BUDGET_MS).map(([id]) => id);
+    expect(waits).toHaveLength(2);
+    // the relay wins meanwhile: the race is over, and neither lane waits on, before the transport is even closed
+    relay.resolve();
+    const transport = await bounded(opening);
+    expect(transport.route).toBe("relay");
+    expect(waits.filter((id) => clock.tasks.has(id))).toEqual([]);
+    transport.close();
+    await flush();
+    expect([...clock.tasks.values()].map((task) => task.at)).toEqual([]);
   });
 
   it("gives a switch a probe just earned the direct carriers' whole budget, without racing the relay again", async () => {
