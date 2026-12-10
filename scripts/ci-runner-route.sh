@@ -93,8 +93,9 @@ if jq -se 'length == 1 and (.[0] | type == "array" and length == 2 and all(.[]; 
 else
   vm_ci_labels='[]'
 fi
-# what the VM jobs' counts read: the VM runners' labels and the CI-only ones' alike
-vm_count_labels=$(jq -c --argjson ci "$vm_ci_labels" '. + $ci | unique' <<<"$vm_labels")
+# what the VM jobs' counts read: the VM runners' labels and the CI-only ones' alike, the latter even with
+# CI_VM_CI_LABELS unset, so jobs a batch sent there before it was unset still count
+vm_count_labels=$(jq -c 'if length > 0 then . + ["self-hosted","ovis-vm-ci"] | unique else . end' <<<"$vm_labels")
 # when the heartbeat counted the VM runners (CI_VM_RUNNERS' first field): VM jobs started since then are counted apart
 vm_counted_at=$(read -r at _ <<<"${VM_RUNNERS:-}"; [[ "$at" =~ ^[0-9]{1,12}$ ]] && echo "$((10#$at))" || echo 0)
 # The last self-hosted tier before GitHub-hosted (CI_OVERFLOW_SELF_HOSTED_LABELS, the maintainer PC's own label): a
