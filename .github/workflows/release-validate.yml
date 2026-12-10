@@ -34,8 +34,6 @@ jobs:
     permissions:
       contents: read
       actions: read
-      # a covered push run counts through its merge queue run only when that group's pull requests are this repository's
-      pull-requests: read
     outputs:
       green: ${{ steps.decide.outputs.green }}
       run: ${{ steps.decide.outputs.run }}

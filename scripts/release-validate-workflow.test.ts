@@ -51,8 +51,7 @@ describe("release-validate.yml", () => {
   test("gives each validation job only the permissions its work needs", () => {
     expect(Object.keys(wrapper.jobs)).toEqual(["reuse", "fast", "ci", "render", "verdict"]);
     expect(wrapper.permissions).toEqual({ contents: "read" });
-    // pull-requests: read so a covered push run counts through its merge queue run only for a group of this repository's pull requests
-    expect(reuse.permissions).toEqual({ ...READS, "pull-requests": "read" });
+    expect(reuse.permissions).toEqual(READS);
     expect(fast.permissions).toBeUndefined();
     // CI verdict reads a pull request's title: the called ci.yml asks for pull-requests: read
     expect(ci.permissions).toEqual({ ...READS, "pull-requests": "read" });

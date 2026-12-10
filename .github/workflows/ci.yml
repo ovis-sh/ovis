@@ -46,6 +46,8 @@ jobs:
     permissions:
       contents: read
       actions: read
+      # the merge queue group's pull requests, for covered (scripts/ci-queue-covered.ts)
+      pull-requests: read
     outputs:
       code: ${{ steps.filter.outputs.code }}
       browser: ${{ steps.filter.outputs.browser }}
@@ -158,24 +160,17 @@ jobs:
           echo "::warning::The Actions API did not list main's passed CI runs."
       # CI's own run of a push to main whose exact commit a merge queue run of this workflow passed: that run was its CI
       # (the queue makes main that very commit), so the heavy jobs do not run again and CI verdict names the run. Any
-      # other run, a workflow that calls ci.yml, or an API that does not answer, validates in full.
+      # other run, a workflow that calls ci.yml, or an API that does not answer, validates in full. A release still runs
+      # CI in full for such a commit (scripts/release-ci-reuse.ts takes strict push runs only).
       - id: covered
         name: Find the merge queue run that passed this commit
         env:
-          WORKFLOW: ${{ github.workflow }}
-          EVENT_NAME: ${{ github.event_name }}
-          REF: ${{ github.ref }}
-          REPOSITORY: ${{ github.repository }}
-          SHA: ${{ github.sha }}
           GH_TOKEN: ${{ github.token }}
+        # scripts/ci-queue-covered.ts checks the run (ci.yml's own, a push to main) from the runner's environment, then
+        # the merge queue run, its jobs and its group; anything else, or a failure, leaves covered empty
         run: |
-          if [ "$WORKFLOW" != CI ] || [ "$EVENT_NAME" != push ] || [ "$REF" != refs/heads/main ]; then exit 0; fi
-          [[ "$SHA" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || exit 0
-          run=$(gh api "repos/$REPOSITORY/actions/runs?event=merge_group&head_sha=$SHA&status=success&per_page=30" --jq \
-            "[.workflow_runs[] | select(.head_sha == \"$SHA\" and .path == \".github/workflows/ci.yml\" and .conclusion == \"success\")] | first | .id // empty" 2>/dev/null) || run=""
-          if [[ "$run" =~ ^[0-9]+$ ]]; then
-            echo "run=$run" >> "$GITHUB_OUTPUT"
-            echo "main's commit $SHA passed merge queue run $GITHUB_SERVER_URL/$REPOSITORY/actions/runs/$run: the heavy jobs do not run again"
+          if command -v bun > /dev/null && run=$(bun scripts/ci-queue-covered.ts) && [[ "$run" =~ ^run=[0-9]+$ ]]; then
+            echo "$run" >> "$GITHUB_OUTPUT"
           fi
       - id: filter
         env:
@@ -511,7 +506,9 @@ jobs:
       # Whether this run's event gives the ratchets of scripts/conventions.test.ts (fixed sleeps, the
       # tools typecheck's exclude list) a base to compare with: a pull request or a push to main does,
       # a Release run (or a manual one) does not.
-      EVENT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+      # A merge queue run compares with its commit's parent, as a pull request does: main's push of a commit it passed
+      # does not run Fast checks again (covered), so every commit of main is compared once.
+      EVENT_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

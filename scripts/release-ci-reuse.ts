@@ -4,10 +4,9 @@
  * it and passed. Anything else is a no, and release-validate.yml then runs ci.yml as it always
  * did: no such run or several, another event, branch, commit or repository, a job that failed, was
  * cancelled or skipped, a job this file does not list, a run waiting behind another run of main, or
- * an answer from GitHub that cannot be read. A push run that passed with its heavy jobs skipped because a merge queue
- * run of ci.yml passed the same commit (ci.yml's Detect changes, covered) counts through that run: the one merge
- * queue run of ci.yml that passed this exact commit, checked the same way, whose group holds only this repository's
- * pull requests (GH_TOKEN then also reads pull requests). A run still going is waited for until
+ * an answer from GitHub that cannot be read. A push run whose heavy jobs a merge queue run of the commit covered
+ * (ci.yml's Detect changes, scripts/ci-queue-covered.ts) is a no too: a merge queue run lets a test that passes when
+ * run again pass its job, and a release takes a strict run only. A run still going is waited for until
  * RELEASE_CI_WAIT_SECONDS have passed or one of its jobs ends without passing. A no only costs a
  * second CI run: it never fails a release.
  *
@@ -58,7 +57,7 @@ const API_ATTEMPTS = 3;
 export type Get = (url: string, init: RequestInit) => Promise<Response>;
 export interface Commit { repository: string; sha: string }
 export interface Run { id: number; status: string; conclusion: string | null; attempt: number; branch?: string }
-export type Finding = { answer: "yes"; run: number; queue?: true } | { answer: "wait"; why: string } | { answer: "no"; why: string; failed?: true };
+export type Finding = { answer: "yes"; run: number } | { answer: "wait"; why: string } | { answer: "no"; why: string; failed?: true };
 export interface Outcome { green: boolean; run: number | null; why: string; failed?: true }
 export interface Clock { now: () => number; sleep: (ms: number) => Promise<unknown>; log: (line: string) => void; timeout?: (ms: number) => AbortSignal }
 
@@ -112,20 +111,22 @@ export function pushRun(answer: unknown, commit: Commit): Run | string {
   return { id, status, conclusion, attempt };
 }
 
-const QUEUE_BRANCH = /^gh-readonly-queue\/main\/pr-[1-9][0-9]*-([0-9a-f]{40})$/;
+const QUEUE_BRANCH = /^gh-readonly-queue\/main\/pr-([1-9][0-9]*)-([0-9a-f]{40})$/;
 /** The group's commits, from the main commit it was built on (its branch's last part) to the one it tested. */
 export const comparePath = ({ repository }: Commit, base: string, sha: string): string => `/repos/${repository}/compare/${base}...${sha}`;
 export const pullsPath = ({ repository }: Commit, sha: string): string => `/repos/${repository}/commits/${sha}/pulls`;
 const MAX_GROUP = 20;
 
 /**
- * Why the group a merge queue run tested holds a change from outside this repository, or null: each commit from the
- * group's base to the release commit (the queue squashes each pull request into one) must belong to exactly one pull
- * request, from this repository into it. Anything GitHub does not say plainly is a no.
+ * Why the group a merge queue run tested is not main's queue of this repository's pull requests, or null: each commit
+ * from the group's base to this one (the queue squashes each pull request into one) must be the merge commit of exactly
+ * one pull request, from this repository, merged into main; the last one is the pull request the queue branch names.
+ * Anything GitHub does not say plainly is a no.
  */
 async function groupProblem(commit: Commit, branch: string, read: (path: string) => Promise<unknown>): Promise<string | null> {
-  const base = QUEUE_BRANCH.exec(branch)?.[1];
-  if (!base) return `${shown(branch)} names no base commit`;
+  const named = QUEUE_BRANCH.exec(branch);
+  const base = named?.[2];
+  if (!named || !base) return `${shown(branch)} names no pull request and base commit`;
   const compared = record(await read(comparePath(commit, base, commit.sha)));
   const commits = compared?.["commits"];
   if (!compared || compared["status"] !== "ahead" || !Array.isArray(commits) || commits.length === 0 || commits.length > MAX_GROUP
@@ -141,6 +142,10 @@ async function groupProblem(commit: Commit, branch: string, read: (path: string)
     const from = record(record(pull?.["head"])?.["repo"])?.["full_name"];
     const into = record(record(pull?.["base"])?.["repo"])?.["full_name"];
     if (from !== commit.repository || into !== commit.repository) return `commit ${sha} of the merge queue group came from ${shown(from)} into ${shown(into)}`;
+    if (record(pull?.["base"])?.["ref"] !== "main" || typeof pull?.["merged_at"] !== "string" || pull?.["merge_commit_sha"] !== sha) {
+      return `commit ${sha} of the merge queue group is not the merge commit of pull request ${shown(pull?.["number"])} into main`;
+    }
+    if (sha === commit.sha && String(pull?.["number"]) !== named[1]) return `the queue branch names pull request ${named[1]}, and this commit is ${shown(pull?.["number"])}'s`;
   }
   return null;
 }
@@ -174,14 +179,6 @@ export function queueRun(answer: unknown, commit: Commit): Run | string {
   const { status, conclusion, run_attempt: attempt } = run;
   if (status !== "completed" || !whole(attempt)) return `merge queue run ${id} is not completed, or has no run_attempt`;
   return { id, status, conclusion: conclusion as string, attempt, branch };
-}
-
-/** A push run whose heavy jobs were skipped as covered: Fast checks skipped, CI verdict passed. */
-function covered(answer: unknown): boolean {
-  const entries = record(answer)?.["jobs"];
-  if (!Array.isArray(entries)) return false;
-  const conclusion = (name: string) => entries.map(record).find((job) => job?.["name"] === name)?.["conclusion"];
-  return conclusion("Fast checks") === "skipped" && conclusion("CI verdict") === "success";
 }
 
 export function runProblem(run: Run): Finding | null {
@@ -243,16 +240,22 @@ export function jobsFinding(answer: unknown, run: Run, commit: Commit): Finding 
 export async function observe(commit: Commit, read: (path: string) => Promise<unknown>): Promise<Finding> {
   const run = pushRun(await read(runsPath(commit)), commit);
   if (typeof run === "string") return no(run);
-  const problem = runProblem(run);
-  if (problem) return problem;
-  const answer = await read(jobsPath(commit, run.id));
-  if (run.status !== "completed" || run.conclusion !== "success" || !covered(answer)) return jobsFinding(answer, run, commit);
+  return runProblem(run) ?? jobsFinding(await read(jobsPath(commit, run.id)), run, commit);
+}
+
+/**
+ * The merge queue run that stands for main's push run of this commit (ci.yml's Detect changes): the one merge queue run
+ * of ci.yml that passed this exact commit, on its first or second attempt, with every job of ci.yml passed, whose group
+ * is main's queue of pull requests from this repository merged into main, each commit of it the merge commit of its
+ * own. Anything else, or anything GitHub does not say plainly, is a no, and main's push run then validates in full.
+ */
+export async function queueCovers(commit: Commit, read: (path: string) => Promise<unknown>): Promise<Finding> {
   const queue = queueRun(await read(queueRunsPath(commit)), commit);
-  if (typeof queue === "string") return no(`main's run ${run.id} skipped its heavy jobs as covered, and ${queue}`);
+  if (typeof queue === "string") return no(queue);
   const finding = runProblem(queue) ?? jobsFinding(await read(jobsPath(commit, queue.id)), queue, commit);
   if (finding.answer !== "yes") return finding;
   const outside = await groupProblem(commit, queue.branch!, read);
-  return outside ? no(`merge queue run ${queue.id}: ${outside}`) : { ...finding, queue: true };
+  return outside ? no(`merge queue run ${queue.id}: ${outside}`) : finding;
 }
 
 /**
@@ -288,7 +291,7 @@ export async function reuse(commit: Commit, read: (path: string) => Promise<unkn
       finding = { answer: "wait", why };
       pause = Math.min(pollMs, RETRY_MS);
     }
-    if (finding.answer === "yes") return { green: true, run: finding.run, why: finding.queue ? `merge queue run ${finding.run}, main's CI for this commit, passed it` : `main's CI run ${finding.run} passed this commit` };
+    if (finding.answer === "yes") return { green: true, run: finding.run, why: `main's CI run ${finding.run} passed this commit` };
     if (finding.answer === "no") return { green: false, run: null, why: finding.why, ...(finding.failed ? { failed: true } : {}) };
     if (clock.now() >= deadline) return { green: false, run: null, why: `${finding.why}, ${Math.round(waitMs / 1000)} s after this check began` };
     clock.log(`${finding.why}; asking again`);
