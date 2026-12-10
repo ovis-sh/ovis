@@ -38,11 +38,16 @@ hook_down() {
     sudo -n kill "$pid"
     for _ in $(seq 50); do sudo -n test -e "/proc/$pid" || break; sleep 0.1; done
     sudo -n test -e "/proc/$pid" && { sudo -n kill -9 "$pid"; sleep 0.5; }
+    # the process this proxy was, by its pid: gone, or no job is taken
+    ! sudo -n test -e "/proc/$pid" || return 1
   fi
   sudo -n docker rm -f ovis-hook-kill-tests >/dev/null 2>&1
+  # gone by the daemon's own answer: a list it gave without error, with no such container in it
+  local left; left=$(sudo -n docker ps -aq --filter 'name=^/ovis-hook-kill-tests$') || return 1
+  [ -z "$left" ] || return 1
   if mountpoint -q "$HOOK_DIR"; then sudo -n umount "$HOOK_DIR" || return 1; fi
   sudo -n rm -rf "$HOOK_DIR" "$HOOK_SOCKET_DIR" "$HOOK_IMG"
-  ! sudo -n docker container inspect ovis-hook-kill-tests >/dev/null 2>&1 && [ ! -e "$HOOK_DIR" ] && [ -z "$(hook_proxy_pid || true)" ]
+  [ ! -e "$HOOK_DIR" ] && [ ! -e "$HOOK_IMG" ]
 }
 # before a job: a filesystem of its own (HOOK_SIZE, HOOK_INODES: what the job's checkout and the container's output
 # may take of the VM's disk) with an empty src and out the job user owns, and a proxy of its own

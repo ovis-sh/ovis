@@ -41,7 +41,7 @@ describe("the hook docker proxy's requests", () => {
     const body = JSON.parse(create.body!) as Record<string, unknown> & { HostConfig: Record<string, unknown> };
     expect(body).toEqual({ ...FIXED, Cmd: RECORDED.Cmd });
     expect(body.Image).toBe(IMAGE_ID);
-    expect(body.HostConfig).toMatchObject({ NetworkMode: "none", CapDrop: ["ALL"], SecurityOpt: ["no-new-privileges"], Binds: [`${HOOK}/src:/src:ro`, `${HOOK}/out:/out`] });
+    expect(body.HostConfig).toMatchObject({ NetworkMode: "none", CapDrop: ["ALL"], SecurityOpt: ["no-new-privileges"], Binds: [`${HOOK}/src:/src:ro`, `${HOOK}/out:/out`], ReadonlyRootfs: true, LogConfig: { Type: "none", Config: {} } });
     // whatever else the job puts in, in any letter case, never reaches the daemon
     const asked = { ...RECORDED, privileged: true, HostConfig: { ...RECORDED.HostConfig, Privileged: true, privileged: true, binds: ["/:/host"], networkmode: "host", CapAdd: ["SYS_ADMIN"] } };
     expect(JSON.parse(sent("POST", CREATE, asked).body!)).toEqual(body);

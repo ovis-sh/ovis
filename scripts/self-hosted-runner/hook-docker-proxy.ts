@@ -51,6 +51,8 @@ export function containerBody(cmd: string[], image: string, hookDir: string): st
       // nothing it writes reaches the VM's disk but out (its own filesystem, vm-runner.sh hook_up): the image is read-only
       // and the two places the hook test writes are size-capped memory
       ReadonlyRootfs: true,
+      // the daemon keeps none of its output on the VM's disk: the hook test writes its log to out
+      LogConfig: { Type: "none", Config: {} },
       // exec: the hook test's harness runs the stand-ins it writes there (Docker's tmpfs is noexec unless told)
       Tmpfs: { "/home/hooktest": "rw,exec,nosuid,nodev,size=1536m,uid=1001,gid=1001,mode=0755", "/tmp": "rw,exec,nosuid,nodev,size=256m,mode=1777" },
     },
