@@ -383,7 +383,7 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
     it("sends a quiet pool's browser jobs to the VMs, and keeps Fast checks and Integration tests on the pool", () => {
       // ten free: six browser jobs leave four, too few for the live contract's three while two stay free
       expect(moved({ ...first, FAKE_GH: actions({}) })).toEqual([vmLabels, ovis, ovis, hosted]);
-      expect(route({ ...first, FAKE_GH: actions({}) }).stderr).toContain("CI_VM_FIRST: 10 VM runners free, 0 of them CI-only, 0 VM jobs running, 0 queued; 2 kept free");
+      expect(route({ ...first, FAKE_GH: actions({}) }).stderr).toContain("CI_VM_FIRST: 10 VM runners free, 0 CI-only and 10 shared, 0 VM jobs running, 0 queued; 2 shared kept free");
     });
 
     it("sends the six browser jobs only while eight VM runners are free, and herdr-core live contract's three jobs while five are, so two stay free for the lanes", () => {
@@ -412,13 +412,16 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
       expect(moved({ ...first, VM_RUNNERS: runners(10, 8), FAKE_GH: actions({}) })).toEqual([vmLabels, ovis, ovis, hosted]);
     });
 
+    // a merge queue run, which takes the CI-only runners whenever they fit (a pull request's leaves a queue batch free)
+    const queueFirst = { ...first, EVENT_NAME: "merge_group", REF: "refs/heads/gh-readonly-queue/main/pr-1-0123abc", QUEUE_SELF_HOSTED: "true" };
+
     it("sends a batch the CI-only VMs (CI_VM_CI_LABELS) can take alone to their label, with no runner kept free, and any other batch to every VM under the reserve", () => {
       const ciLabels = ["self-hosted", "ovis-vm-ci"];
-      const ci = { ...first, VM_CI_LABELS: JSON.stringify(ciLabels) };
+      const ci = { ...queueFirst, VM_CI_LABELS: JSON.stringify(ciLabels) };
       // seven free, six of them CI-only: the six browser jobs go to the CI-only label; the live contract's three do not
       // fit there any more and would leave one free VM, below the reserve
       expect(moved({ ...ci, VM_RUNNERS: `${runners(10, 7)} 6`, FAKE_GH: actions({}) })).toEqual([ciLabels, ovis, ovis, hosted]);
-      expect(route({ ...ci, VM_RUNNERS: `${runners(10, 7)} 6`, FAKE_GH: actions({}) }).stderr).toContain("CI_VM_FIRST: 7 VM runners free, 6 of them CI-only, 0 VM jobs running, 0 queued");
+      expect(route({ ...ci, VM_RUNNERS: `${runners(10, 7)} 6`, FAKE_GH: actions({}) }).stderr).toContain("CI_VM_FIRST: 7 VM runners free, 6 CI-only and 1 shared, 0 VM jobs running, 0 queued");
       // without CI_VM_CI_LABELS the same seven keep two for the lanes and the browser jobs go hosted
       expect(moved({ ...first, VM_RUNNERS: `${runners(10, 7)} 6`, FAKE_GH: actions({}) })).toEqual([hosted, ovis, ovis, vmLabels]);
       // four free, all CI-only: the browser jobs do not fit, the live contract's three go to the CI-only label
@@ -436,7 +439,7 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
 
     it("counts a VM job started since the heartbeat counted the runners against the CI-only runners too", () => {
       const ciLabels = ["self-hosted", "ovis-vm-ci"];
-      const ci = { ...first, VM_CI_LABELS: JSON.stringify(ciLabels) };
+      const ci = { ...queueFirst, VM_CI_LABELS: JSON.stringify(ciLabels) };
       // the heartbeat 30 s ago: ten online, eight idle, six of those CI-only. Two jobs that started 120 s ago run (the
       // two it saw busy) and two more started 10 s ago, after it: those may hold CI-only runners, so four are left
       const since = actions({ in_progress: { 1: [...running(2, vmLabels), ...running(2, vmLabels, 10)] } });
@@ -445,8 +448,9 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
       const before = actions({ in_progress: { 1: running(4, vmLabels) } });
       expect(moved({ ...ci, VM_RUNNERS: `${runners(10, 6)} 6`, FAKE_GH: before })).toEqual([ciLabels, ovis, ovis, hosted]);
       // two shared jobs ended and two CI-only ones started since: the running count is unchanged, the started ones count
+      // against both kinds (either may have taken them), so four CI-only and no shared are left
       const swapped = actions({ in_progress: { 1: running(2, ciLabels, 10) } });
-      expect(moved({ ...ci, VM_RUNNERS: `${runners(10, 8)} 6`, FAKE_GH: swapped })).toEqual([vmLabels, ovis, ovis, hosted]);
+      expect(moved({ ...ci, VM_RUNNERS: `${runners(10, 8)} 6`, FAKE_GH: swapped })).toEqual([hosted, ovis, ovis, ciLabels]);
     });
 
     it("reads no fourth count without CI_VM_CI_LABELS, as main does, so a malformed one stops nothing", () => {
@@ -456,19 +460,21 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
     it("keeps one merge queue run's browser batch of CI-only runners free from a pull request's batches", () => {
       const ciLabels = ["self-hosted", "ovis-vm-ci"];
       const ci = { ...first, VM_CI_LABELS: JSON.stringify(ciLabels) };
-      const queue = { ...ci, EVENT_NAME: "merge_group", REF: "refs/heads/gh-readonly-queue/main/pr-1-0123abc", QUEUE_SELF_HOSTED: "true" };
-      // eight CI-only free: a queue run's six browser jobs take them; a pull request's would leave two, under the six kept,
-      // so they go to every VM under the reserve instead, and neither run's live contract then fits anywhere
+      const queue = { ...queueFirst, VM_CI_LABELS: JSON.stringify(ciLabels) };
+      // eight CI-only and two shared free: a queue run's six browser jobs take the CI-only ones; a pull request's would
+      // leave two there, under the six kept, and the two shared are the reserve: hosted, as is either live contract
       expect(moved({ ...queue, VM_RUNNERS: `${runners(10, 10)} 8`, FAKE_GH: actions({}) })).toEqual([ciLabels, ovis, ovis, hosted]);
-      expect(moved({ ...ci, VM_RUNNERS: `${runners(10, 10)} 8`, FAKE_GH: actions({}) })).toEqual([vmLabels, ovis, ovis, hosted]);
+      expect(moved({ ...ci, VM_RUNNERS: `${runners(10, 10)} 8`, FAKE_GH: actions({}) })).toEqual([hosted, ovis, ovis, hosted]);
       // twelve CI-only free: a pull request's six leave six for the queue, so they go there; its live contract's three
-      // would leave three, so they go to every VM (eight free, two kept)
-      expect(moved({ ...ci, VM_RUNNERS: `${runners(14, 14)} 12`, FAKE_GH: actions({}) })).toEqual([ciLabels, ovis, ovis, vmLabels]);
+      // would leave three, and the two shared are the reserve: hosted
+      expect(moved({ ...ci, VM_RUNNERS: `${runners(14, 14)} 12`, FAKE_GH: actions({}) })).toEqual([ciLabels, ovis, ovis, hosted]);
+      // eight shared free beside eight CI-only: a pull request's browser jobs take the shared ones, never the queue's
+      expect(moved({ ...ci, VM_RUNNERS: `${runners(16, 16)} 8`, FAKE_GH: actions({}) })).toEqual([vmLabels, ovis, ovis, hosted]);
     });
 
     it("takes CI_VM_CI_LABELS in any case or order", () => {
       const ciLabels = ["self-hosted", "ovis-vm-ci"];
-      expect(moved({ ...first, VM_CI_LABELS: '["OVIS-VM-CI","Self-Hosted"]', VM_RUNNERS: `${runners(10, 7)} 6`, FAKE_GH: actions({}) })).toEqual([ciLabels, ovis, ovis, hosted]);
+      expect(moved({ ...queueFirst, VM_CI_LABELS: '["OVIS-VM-CI","Self-Hosted"]', VM_RUNNERS: `${runners(10, 7)} 6`, FAKE_GH: actions({}) })).toEqual([ciLabels, ovis, ovis, hosted]);
     });
 
     it("takes no CI_VM_CI_LABELS without a label beyond the pool's and the VM runners'", () => {
@@ -482,8 +488,8 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
       const ciLabels = ["self-hosted", "ovis-vm-ci"];
       const queued = actions({ queued: { 2: waiting(2, 30, ciLabels) } });
       // seven free less two queued: five, too few for the six browser jobs anywhere; the CI-only six less two are four
-      expect(moved({ ...first, VM_CI_LABELS: JSON.stringify(ciLabels), VM_RUNNERS: `${runners(10, 7)} 6`, FAKE_GH: queued })).toEqual([hosted, ovis, ovis, ciLabels]);
-      expect(route({ ...first, VM_CI_LABELS: JSON.stringify(ciLabels), VM_RUNNERS: `${runners(10, 7)} 6`, FAKE_GH: queued }).stderr).toContain("2 queued");
+      expect(moved({ ...queueFirst, VM_CI_LABELS: JSON.stringify(ciLabels), VM_RUNNERS: `${runners(10, 7)} 6`, FAKE_GH: queued })).toEqual([hosted, ovis, ovis, ciLabels]);
+      expect(route({ ...queueFirst, VM_CI_LABELS: JSON.stringify(ciLabels), VM_RUNNERS: `${runners(10, 7)} 6`, FAKE_GH: queued }).stderr).toContain("2 queued");
     });
 
     it("sends nothing there without a fresh, whole CI_VM_RUNNERS", () => {
