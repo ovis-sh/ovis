@@ -20,29 +20,29 @@ import type { LoopOptions, Met } from "./loop.ts";
 /** what the render pass reads and sets of the loop, each time it is used: the loop owns all of it */
 export interface LoopPassState {
   ahead: (Met & { readonly of: ModelState }) | null;
-  behindWrite: BehindWrite | null;
-  draining: boolean;
+  readonly behindWrite: BehindWrite | null;
+  readonly draining: boolean;
   drawn: Map<string, PanePicture>;
-  ended: boolean;
+  readonly ended: boolean;
   foreignAhead: boolean;
-  foreignMoves: number;
+  readonly foreignMoves: number;
   hits: HitMap | null;
   inputAhead: boolean;
-  inputMoves: number;
+  readonly inputMoves: number;
   lastPass: number;
   overlayGeneration: number;
   paintedDelete: ModelState["overlays"][number] | undefined;
   paintedLayout: Pick<PointerScene, "tab" | "splits">;
   paintedOverlay: ModelState["overlays"][number] | undefined;
   paintedSpots: readonly PaneSpot[];
-  painter: Painter | null;
-  paneFocus: string | null;
+  readonly painter: Painter | null;
+  readonly paneFocus: string | null;
   passOwed: boolean;
   passes: number;
   presented: { readonly pane: string | null; readonly overlay: boolean };
-  shape: ScreenShape | null;
+  readonly shape: ScreenShape | null;
   state: ModelState;
-  theme: TuiThemeMode;
+  readonly theme: TuiThemeMode;
   writes: number;
 }
 
