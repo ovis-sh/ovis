@@ -254,13 +254,14 @@ export function useWindowPcTunnels({ enabled, publicKey, store, reread }: Window
         clearTimeout(openRetries.get(serverId));
         openRetries.set(serverId, setTimeout(() => void (async () => {
           openRetries.delete(serverId);
+          // a PC refused for a changed offer since this retry was armed is retried no more (pcRefusals): asked before the
+          // key read, so a store that cannot be read does not arm it again
+          if (pcRefusal(serverId) !== undefined) { retryStopped(serverId); return; }
           // another sign-in, or a PC the account no longer lists (looked up once the key is read), ends its retries
           // a store that could not be read says nothing: the next retry reads it again
           const key = await keyNow().catch(() => undefined);
           if (key === undefined) { if (!signal.aborted) retryLater(serverId); return; }
           if (signal.aborted) return;
-          // a PC refused for a changed offer since this retry was armed is retried no more (pcRefusals)
-          if (pcRefusal(serverId) !== undefined) { retryStopped(serverId); return; }
           const state = attempts.get(serverId)?.state;
           const pc = findings.current.targets.find((target) => target.server_id === serverId);
           if (key === null || state === "opened" || state === "refused" || pc === undefined) {
@@ -423,7 +424,8 @@ export function useWindowPcTunnels({ enabled, publicKey, store, reread }: Window
                       retried(pc.server_id);
                     } else {
                       const reason = windowOpenFailed(error);
-                      if (reason === "offer-changed") refusePc(pc.server_id, new SecurityOfferChangedError("relay"));
+                      // final: a retry already armed for this PC ends now, not when it next fires
+                      if (reason === "offer-changed") { refusePc(pc.server_id, new SecurityOfferChangedError("relay")); retryStopped(pc.server_id); }
                       attempts.set(pc.server_id, { state: "failed", answered, reason });
                       // A local request timeout can precede even the roster notification. The
                       // server still owns that open; the first retry is not a PC failure fact.

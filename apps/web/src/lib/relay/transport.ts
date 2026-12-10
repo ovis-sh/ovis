@@ -13,7 +13,7 @@ import { relayCandidates } from "../../../../../packages/protocol/relay-regions.
 import { openRefusalOf } from "../account/openPc.ts";
 import type { RelayChannel, RelayChannelOptions, RelayServerInfo, RelaySocket } from "./channel.ts";
 import { indexedDeviceStore, ServerIdentityChangedError, type RelayDevice } from "./device.ts";
-import { pcRefusal, refusePc } from "./pcRefusals.ts";
+import { pcRefusal, refusePc, refuseRoute, routeRefused } from "./pcRefusals.ts";
 import { relayResourceUrl, serveRelayResources } from "./resources.ts";
 import { startWakeDetector, type WakeDetector } from "../../../../../packages/mux/relay-wake.ts";
 
@@ -696,6 +696,8 @@ export class RelayTransport implements Transport {
       }
       carriers = [...new Set([...this.directCarriers, ...offerDirect])];
     }
+    // an address that refused for a changed offer is not tried again by itself (pcRefusals)
+    carriers = carriers.filter((carrier) => !routeRefused(offer.server_id, carrier));
     if (ended.aborted || carriers.length === 0) return undefined;
     onCandidates?.();
     // at most DIRECT_SOCKETS at once (the apps' plugins open no more), in two lanes: the PC's Tailscale carriers and
@@ -742,6 +744,7 @@ export class RelayTransport implements Transport {
             endOthers(direct);
             resolve(channel);
           }, (error: unknown) => {
+            if (error instanceof SecurityOfferChangedError) refuseRoute(offer.server_id, direct);
             // only a refusal by the PC itself, after Noise proved it is the PC, is final: the relay's own refusal of a
             // new device is no word of a direct carrier's
             if (!settled && (this.stopped || (isFatalRelayError(error, this.options) && !(error instanceof DirectCarrierUnusableError) && !(error instanceof RelayNewSessionsRefusedError)))) { settled = true; endOthers(); reject(error); }
@@ -778,7 +781,9 @@ export class RelayTransport implements Transport {
 
   private upgradeLane(channel: RelayChannel, lane: ProbeLane): void {
     const socket = this.options.directSocket;
-    const carriers = (this.directCarriers ?? []).filter((carrier) => isTailnetCarrier(carrier) === lane.tailnet);
+    // a probe stops before the protected hello: an address whose admission refused for a changed offer would still answer
+    // it, so it is never probed, and the carrier up now is never closed for it
+    const carriers = (this.directCarriers ?? []).filter((carrier) => isTailnetCarrier(carrier) === lane.tailnet && !routeRefused(this.offer.server_id, carrier));
     const timers = this.options.clock ?? clock;
     if (!socket || carriers.length === 0 || lane.running) return;
     const wait = nextDirectProbeAt(lane.probedAt, this.settledFrom, this.probeBackoff) - timers.now();

@@ -41,15 +41,20 @@ export function windowPcSuites(stateDir: string): NonNullable<RelayDeviceStore["
 }
 
 /**
- * The window opens whose PC refused for a changed security offer (DESIGN 2.3), by this server's state and the PC: what a
- * later open of the same PC answers until a press of Check again (`pressed`), so a window that gave up on its request
- * before the answer came (its own deadline) cannot turn the refusal into a retry.
+ * The routes of one PC that refused for a changed security offer (DESIGN 2.3), kept by the owner of its tunnels
+ * (MachineManager, one per PC) across every tunnel it opens. `relay`: the relay's refusal, after which no tunnel opens
+ * the PC by itself, so a direct recovery that drops later is not followed by the same refusal again. `routes`: the
+ * direct addresses whose own admission refused, which no race, probe or move tries again. Only a person clears it:
+ * turning the PC on again, or the window's Check again (`pressed`).
  */
-const windowRefusals = new Map<string, string>();
-export function windowRefusal(key: string, pressed: boolean, refused?: string): string | undefined {
-  if (refused !== undefined) windowRefusals.set(key, refused);
-  else if (pressed) windowRefusals.delete(key);
-  return windowRefusals.get(key);
+export class RouteRefusals {
+  relay: SecurityOfferChangedError | undefined;
+  readonly routes = new Set<string>();
+}
+export function routeRefusalsOf(owned: Map<string, RouteRefusals>, serverId: string): RouteRefusals {
+  let kept = owned.get(serverId);
+  if (!kept) owned.set(serverId, kept = new RouteRefusals());
+  return kept;
 }
 
 /** A refusal for a changed security offer (DESIGN 2.3): final, and nothing to update on either PC. */
@@ -354,7 +359,12 @@ export async function openRelayPcTunnel(offer: RelayOffer, key: RelayPcKey | Win
   pairing?: { identity: RelayIdentity; waiting(): void; signal: AbortSignal };
   /** the carrier's notice may have changed: its observation is in the history (RelayChannel historySaved) */
   onNotice?: () => void;
+  /** the PC's refused routes, kept by the owner of its tunnels across them (RouteRefusals); a fresh one by default */
+  refusals?: RouteRefusals;
 }): Promise<RelayPcTunnel> {
+  const refusals = options.refusals ?? new RouteRefusals();
+  // the relay refused this PC for a changed offer before: no tunnel opens it by itself, and no relay is dialed for it
+  if (refusals.relay !== undefined) throw new RelayPcRefused(refusal(refusals.relay, false), { cause: refusals.relay });
   const readNetwork = options.network ?? networkNow;
   const networkCheckMs = options.networkCheckMs ?? NETWORK_CHECK_MS;
   const probes = options.probes ?? newRouteProbes();
@@ -384,7 +394,7 @@ export async function openRelayPcTunnel(offer: RelayOffer, key: RelayPcKey | Win
    * The deadline is the admission's only:
    * an aborted signal ends an admitted channel too, so it is never handed to the channel itself.
    */
-  const openOn = async (direct: string | undefined, ms = 0, useOffer = false, raceSignal?: AbortSignal): Promise<RelayChannel> => {
+  const dial = async (direct: string | undefined, ms = 0, useOffer = false, raceSignal?: AbortSignal): Promise<RelayChannel> => {
     let channel: RelayChannel | undefined;
     const settings: RelayChannelOptions = { ...base(), onClose: (error) => {
       if (channel === undefined || channel !== current) return;
@@ -441,10 +451,16 @@ export async function openRelayPcTunnel(offer: RelayOffer, key: RelayPcKey | Win
     }
     return channel;
   };
+  // every open of a carrier, the relay's or a direct address's, records its refusal for a changed offer with the owner
+  const openOn = (direct: string | undefined, ms = 0, useOffer = false, raceSignal?: AbortSignal): Promise<RelayChannel> =>
+    dial(direct, ms, useOffer, raceSignal).catch((error: unknown) => {
+      if (error instanceof SecurityOfferChangedError) { if (direct === undefined) refusals.relay ??= error; else refusals.routes.add(direct); }
+      throw error;
+    });
   let paired = false;
   let learned: readonly string[] = [...new Set([...key.direct, ...(offer.direct ?? []).filter(serverDialable)])];
   let worked: string | undefined;
-  const routes = (): string[] => orderDirectRoutes(learned, worked);
+  const routes = (): string[] => orderDirectRoutes(learned, worked).filter((route) => !refusals.routes.has(route));
   const discoverLan = options.discoverLan ?? (!options.socket && !options.directSocket
     ? (serverId: string, signal: AbortSignal) => discoverDirectMdns(serverId, { timeoutMs: 300, signal }) : undefined);
   const tryCarriers = async (carriers: readonly string[], ends: number, useOffer = false, raceSignal?: AbortSignal): Promise<RelayChannel | undefined> => {
@@ -798,10 +814,9 @@ export async function openRelayPcTunnel(offer: RelayOffer, key: RelayPcKey | Win
   let checking = false;
   let recheck = false;
   let nextCheck: ReturnType<typeof setTimeout> | undefined;
-  // the direct routes a full admission found changing the security offer: no probe, which stops before HELLO, moves there again
-  const refusedRoutes = new Set<string>();
+  // a route whose admission refused for a changed offer is out of routes(): no probe, which stops before HELLO, moves there
   const earlier = (): string[] => {
-    const order = routes().filter((route) => !refusedRoutes.has(route));
+    const order = routes();
     const at = current?.direct === undefined ? -1 : order.indexOf(current.direct);
     return at < 0 ? (current?.direct === undefined ? order : []) : order.slice(0, at);
   };
@@ -822,14 +837,8 @@ export async function openRelayPcTunnel(offer: RelayOffer, key: RelayPcKey | Win
     moving = settled.promise;
     replaced = undefined;
     let next: RelayChannel | undefined;
-    try { next = await openOn(direct, DIRECT_BUDGET_MS * 4); } catch (error) {
-      next = undefined;
-      // a changed offer on this route is final for it (DESIGN 2.3): said once, and the healthy route stays as it is
-      if (error instanceof SecurityOfferChangedError && !refusedRoutes.has(direct)) {
-        refusedRoutes.add(direct);
-        console.warn(`Ovis: the network changed the security offer on a direct route to PC ${offer.server_id}; no move there`);
-      }
-    }
+    // a changed offer on this route leaves it out of routes() from now on (openOn), and the healthy route stays as it is
+    try { next = await openOn(direct, DIRECT_BUDGET_MS * 4); } catch { next = undefined; }
     const gone = replaced;
     moving = undefined;
     replaced = undefined;

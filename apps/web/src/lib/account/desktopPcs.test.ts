@@ -19,7 +19,8 @@ import { ACCOUNT_PCS_CHANGED_EVENT } from "./myPcs.ts";
 import { AccountService, SignedOutError } from "./service.ts";
 import { ACCOUNT_SESSION_EVENT, type AccountStore } from "./store.ts";
 import { markPcRemoved, readRemovals } from "../relay/removedPcs.ts";
-import { clearPcRefusal } from "../relay/pcRefusals.ts";
+import { clearPcRefusal, refusePc } from "../relay/pcRefusals.ts";
+import { SecurityOfferChangedError } from "../relay/channel.ts";
 import { keptFinding } from "../relay/keptPcFacts.ts";
 
 describe("the desktop app's own key to the account's PCs", () => {
@@ -916,6 +917,16 @@ describe("an open retry over time (a clock of the test's own)", () => {
       expect(results()).toEqual(refused);
       await press();
       expect(results().opens).toEqual([office.relay, office.relay, office.relay]);
+    });
+  });
+
+  // a refusal another opener of this app recorded (the page, the sidebar) while a retry was armed: it stands down as it fires
+  it("lets a retry armed before another opener recorded a refusal of the PC stand down when it fires, with no check or open", async () => {
+    await scenario(async ({ times, results }) => {
+      refusePc(office.server_id, new SecurityOfferChangedError("relay"));
+      const before = results();
+      await times(OPEN_RETRY_MS * 64);
+      expect(results()).toEqual(before);
     });
   });
 

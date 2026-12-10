@@ -38,7 +38,8 @@ type Lane = "relay" | "direct";
 /** What a lane's next open does: open a channel, refuse, or wait for the test (`held`). */
 type Step = "open" | "offer-changed" | "unreachable" | { readonly held: Promise<"open" | Error> };
 
-async function harness(plan: Record<Lane, Step[]>, options: Partial<RelayTransportOptions> = {}) {
+/** `learns`: the relay's AUTH_OK names the PC's LAN address, as the PC's own does (RelayChannel directCarriers) */
+async function harness(plan: Record<Lane, Step[]> & { readonly learns?: true }, options: Partial<RelayTransportOptions> = {}) {
   const app = relayFixture();
   cleanups.push(() => app.close());
   const device = await relayDevice(app);
@@ -68,6 +69,7 @@ async function harness(plan: Record<Lane, Step[]>, options: Partial<RelayTranspo
       server: { version: "0.5.16", relayProtocol: 1 },
       device: { server_id: offer.server_id, device_id: device.id, private_key: device.keys.privateKey, public_spki: device.publicKey, label: "Test", server_public_key: "", relay: offer.relay },
       ...(lane === "direct" ? { direct: LAN } : {}),
+      ...(lane === "relay" && plan.learns ? { directCarriers: [LAN] } : {}),
       close: () => connection.stop(),
     };
   };
@@ -125,6 +127,24 @@ describe("a security offer changed on the way (4012)", () => {
     relay.resolve(new TypeError("Network unreachable"));
     const refusal = await bounded(run.opening.then(() => null, (error: unknown) => error));
     expect(offerChangedOf(refusal, offer)).toMatchObject({ kind: "offer-changed", path: "network" });
+  });
+
+  // Sol, PR 11 final check 3: a direct address refused for a changed offer is that route's alone (pcRefusals refuseRoute)
+  it("keeps the relay session that won after a direct address refused for a changed offer, and never probes that address", async () => {
+    const probed: string[] = [];
+    const direct = deferred<"open" | Error>();
+    const relay = deferred<"open" | Error>();
+    const run = await harness({ relay: [{ held: relay.promise }], direct: [{ held: direct.promise }], learns: true },
+      { directSocket: (url) => { probed.push(url); throw new Error("no socket"); } });
+    await bounded(run.directAsked, 10_000, "the direct lane's open");
+    run.clock.advance(DIRECT_HEAD_START_MS);
+    await bounded(run.relayAsked, 10_000, "the relay lane's open");
+    direct.resolve(new SecurityOfferChangedError("network"));
+    relay.resolve("open");
+    const transport = await bounded(run.opening);
+    // every probe the upgrade would make, at its settle times and after
+    for (let minute = 0; minute < 10; minute++) run.clock.advance(PAST_EVERY_RETRY_MS);
+    expect({ route: transport.route, probed, opens: run.opens }).toEqual({ route: "relay", probed: [], opens: ["direct", "relay"] });
   });
 
   // the one refusal record (pcRefusals): after it, no retry or wake of this transport opens the PC again

@@ -25,7 +25,8 @@ afterEach(async () => {
 });
 
 const offer = { v: 1 as const, server_id: "0123456789abcdef0123456789abcdef", server_public_key: "", relay: "wss://relay.example" };
-const shown = (): string => browser.container.textContent ?? "";
+/** the notice's words, without its OK control */
+const shown = (): string => browser.container.querySelector(".security-notice-text")?.textContent ?? "";
 const draw = (pc: string | undefined, machineId = "local", row?: { id: string; security_notice?: "pc_older" | "pc_suite_off" }): Promise<void> => browser.render(createElement(SettingsProvider, null, createElement(SecurityNotice, { machineId, pc, ...(row ? { row } : {}) })));
 
 /** A relay transport whose every carrier reports `notice`, as the channel does after a weaker suite than this device had. */
@@ -180,8 +181,10 @@ describe("the notice of a weaker security suite", () => {
     return { transport, cleared };
   }
 
-  // Sol, PR 11 final review: a visible page with another PC selected draws that PC's banner, not this one's
-  it("leaves this page's PC's one-time notice owed while another PC is selected, and uses it up once its own banner drew it", async () => {
+  const ok = (): Promise<void> => act(async () => { browser.one<HTMLButtonElement>("button").click(); });
+
+  // DESIGN 2.3, Q13: a one-time notice is used up only by the person's OK on its banner, never by being drawn
+  it("leaves this page's PC's one-time notice owed while another PC is selected, and while its own banner is only drawn", async () => {
     const { transport, cleared } = await owedOnPagePc();
     setTransport(transport);
     const laptop = { route: "relay", security: { suite: 1 }, close: () => {}, fetch: async () => Response.json({}), onRouteChange: () => () => {} } as unknown as OtherPcTransport;
@@ -199,54 +202,53 @@ describe("the notice of a weaker security suite", () => {
     expect({ shown: shown(), cleared }).toEqual({ shown: "", cleared: [] });
     await browser.render(null);
     await draw("Desk PC");
-    expect({ shown: shown(), cleared }).toEqual({ shown: "Security downgraded: Desk PC turned its stronger encryption off.", cleared: ["cleared"] });
+    expect({ shown: shown(), cleared }).toEqual({ shown: "Security downgraded: Desk PC turned its stronger encryption off.", cleared: [] });
   });
 
-  // Sol, PR 11 final check: a visible page is not a presented banner. The phone's workspace drawer makes the pane column,
-  // banner and all, inert under it
-  /** The banner of this page's PC as App draws it, inside the pane column the open drawer makes inert. */
-  const drawUnderDrawer = (pc: string): Promise<void> => browser.render(createElement("div", { id: "pane-column", inert: true },
-    createElement(SettingsProvider, null, createElement(SecurityNotice, { machineId: "local", pc }))));
-  const closeDrawer = (): Promise<void> => act(async () => { browser.window.document.getElementById("pane-column")!.removeAttribute("inert"); });
-
-  it("leaves a notice drawn under the open drawer owed when its carrier ends before the drawer closes", async () => {
-    const { transport, cleared } = await owedOnPagePc();
-    setTransport(transport);
-    await drawUnderDrawer("Desk PC");
-    expect({ drawn: shown(), cleared }).toEqual({ drawn: "Security downgraded: Desk PC turned its stronger encryption off.", cleared: [] });
-    await act(async () => { transport.close(); });
-    await closeDrawer();
-    expect(cleared).toEqual([]);
+  // Sol, PR 11 final check 3: Settings is a sibling modal over the pane, not an inert ancestor of the banner
+  it("leaves a notice that came under the Settings overlay owed when its carrier is replaced first, and shows it with the next", async () => {
+    const first = await owedOnPagePc();
+    setTransport(first.transport);
+    await browser.render(createElement("div", null,
+      createElement(SettingsProvider, null, createElement(SecurityNotice, { machineId: "local", pc: "Desk PC" })),
+      createElement("div", { role: "dialog", "aria-modal": "true", className: "settings-dialog" }, "Settings")));
+    expect(first.cleared).toEqual([]);
+    await act(async () => { first.transport.close(); });
+    await browser.render(null);
+    const next = await owedOnPagePc();
+    setTransport(next.transport);
+    await draw("Desk PC");
+    expect({ shown: shown(), cleared: [...first.cleared, ...next.cleared] }).toEqual({ shown: "Security downgraded: Desk PC turned its stronger encryption off.", cleared: [] });
   });
 
-  it("uses a notice drawn under the open drawer up only once the drawer closes", async () => {
-    const { transport, cleared } = await owedOnPagePc();
-    setTransport(transport);
-    await drawUnderDrawer("Desk PC");
-    expect(cleared).toEqual([]);
-    await closeDrawer();
-    expect(cleared).toEqual(["cleared"]);
-  });
-
-  it("uses a notice drawn on a hidden page up only once the page is shown, and never for a notice its carrier did not name", async () => {
-    let hidden = true;
-    Object.defineProperty(browser.window.document, "visibilityState", { configurable: true, get: () => hidden ? "hidden" : "visible" });
+  it("uses the notice up exactly once, by OK, for the carrier whose notice the banner showed", async () => {
     const { transport, cleared } = await owedOnPagePc();
     setTransport(transport);
     await draw("Desk PC");
-    expect({ shown: shown(), cleared }).toEqual({ shown: "Security downgraded: Desk PC turned its stronger encryption off.", cleared: [] });
-    await act(async () => { hidden = false; browser.window.document.dispatchEvent(new browser.window.Event("visibilitychange")); });
-    expect(cleared).toEqual(["cleared"]);
+    await ok();
+    expect({ shown: shown(), cleared }).toEqual({ shown: "", cleared: ["cleared"] });
+    await browser.render(null);
+    await draw("Desk PC");
+    expect({ shown: shown(), cleared }).toEqual({ shown: "", cleared: ["cleared"] });
     // what another carrier named, or a notice no carrier names now, clears nothing
     transport.acknowledgeNotice({ suite: 1, notice: "pc_suite_off" });
     expect(cleared).toEqual(["cleared"]);
   });
 
-  it("shows the notice a relay PC this server opens names on its roster row, and tells the server once it is seen", async () => {
+  it("hides an older PC's notice for this carrier on OK and tells no history", async () => {
+    setTransport({ ...nativeTransport, security: { suite: 1, notice: "pc_older" }, acknowledgeNotice: () => { throw new Error("pc_older is not used up"); } });
+    await draw("Desk PC");
+    expect(shown()).toBe("Security downgraded. Update Ovis on Desk PC.");
+    await ok();
+    expect(shown()).toBe("");
+  });
+
+  it("shows the notice a relay PC this server opens names on its roster row, and tells the server once its OK is pressed", async () => {
     const posted: string[] = [];
     setTransport({ ...nativeTransport, security: { suite: 1 }, fetch: async (input, init) => { posted.push(`${init?.method} ${String(input)}`); return new Response(null, { status: 204 }); } });
     await draw("Laptop", "account-pc1", { id: "account-pc1", security_notice: "pc_suite_off" });
-    expect(shown()).toBe("Security downgraded: Laptop turned its stronger encryption off.");
+    expect({ shown: shown(), posted }).toEqual({ shown: "Security downgraded: Laptop turned its stronger encryption off.", posted: [] });
+    await ok();
     expect(posted).toEqual(["POST /api/machines/account-pc1/security-notice-seen"]);
     await browser.render(null);
     await draw("Laptop", "account-pc1", { id: "account-pc1" });
@@ -254,6 +256,7 @@ describe("the notice of a weaker security suite", () => {
     // an older PC is named on every connection: nothing to tell its server
     await browser.render(null);
     await draw("Laptop", "account-pc1", { id: "account-pc1", security_notice: "pc_older" });
-    expect({ shown: shown(), posted: posted.length }).toEqual({ shown: "Security downgraded. Update Ovis on Laptop.", posted: 1 });
+    await ok();
+    expect({ shown: shown(), posted: posted.length }).toEqual({ shown: "", posted: 1 });
   });
 });

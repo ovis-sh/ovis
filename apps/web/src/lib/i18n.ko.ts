@@ -143,6 +143,7 @@ const BASE: Record<string, string> = {
   "{current} of {total}": "{total}개 중 {current}",
   "Recent folders": "최근 폴더",
   "Dismiss": "닫기",
+  "OK": "확인",
   "Input line": "입력창",
   "Settings": "설정",
   "PCs": "PC",
