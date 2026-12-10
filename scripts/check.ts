@@ -18,6 +18,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { finished } from "node:stream/promises";
 import { actionlintArchive, actionlintSupported, cacheActionlint } from "./actionlint-asset.ts";
 import { DISPOSABLE_CONFIG_ENV, DISPOSABLE_CONFIG_FILE } from "./disposable-config.ts";
+import { refuseHeavyHere } from "./no-heavy-here.ts";
 import { testShellEnv } from "./test-shell.ts";
 import {
   artifactIdentity,
@@ -915,6 +916,7 @@ export async function main(groupSeams: GroupSeams & {
   probeSession?: (socket: string) => Promise<void>;
   scheduleDrainTimeout?: (expire: () => void, ms: number) => () => void;
 } = {}): Promise<void> {
+  refuseHeavyHere("bun run check");
   applyHostLimits(process.env);
   let todo: ReturnType<typeof plan>;
   const args = process.argv.slice(2);
