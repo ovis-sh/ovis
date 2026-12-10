@@ -88,6 +88,8 @@ export interface RowsRenderer {
    * one given last when it is left out
    */
   shift(pixels: number, above?: GhosttyRun[] | null): void;
+  /** draws with DOM from now on, for good (a terminal that asked for the native scroller) */
+  useDom(): void;
   dispose(): void;
 }
 
@@ -378,6 +380,9 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
       textLayer.paintAbove(pixels, rowAbove);
       const transform = pixels > 0 ? `translateY(${pixels}px)` : "";
       for (const part of [below, edge, textLayer.element, above, cursor]) part.style.transform = transform;
+    },
+    useDom() {
+      domLayer();
     },
     dispose() {
       stopDrop?.();

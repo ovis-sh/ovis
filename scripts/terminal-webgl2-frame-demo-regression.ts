@@ -10,7 +10,7 @@ import { appContext } from "./app-context.ts";
 import { withDemoBrowser } from "./demo-browser.ts";
 import { installGhosttyFixture } from "./ghostty-demo-fixture.ts";
 
-declare global { interface Window { ovisRendererTest?: { lose(): void; restore(): void } } }
+declare global { interface Window { ovisRendererTest?: { lose(): Promise<void>; restore(): Promise<void> } } }
 
 const PANE = ".pane-frame.is-current .pane-terminal[data-renderer='ghostty']";
 
@@ -74,13 +74,25 @@ await withDemoBrowser({
     const red = centre(await cellPixels(page, 0, 0));
     assert.ok(red.every((value, i) => Math.abs(value - [255, 0, 0][i]!) <= 2), `forced: cell (0, 0) is drawn red (${red})`);
     const empty = centre(await cellPixels(page, 6, 0));
-    const hangul = await cellPixels(page, 2, 0);
-    assert.ok(hangul.some((pixel) => differs(pixel, empty)), "forced: the Hangul cell holds ink");
+    // a Hangul syllable fills both of its columns: ink in each, not a narrow mark in one
+    for (const column of [2, 3]) {
+      const half = await cellPixels(page, column, 0);
+      assert.ok(half.filter((pixel) => differs(pixel, empty)).length >= 3, `forced: the Hangul cell holds ink in column ${column}`);
+    }
     assert.equal(await page.locator(`${PANE} .ghostty-canvas`).count(), 1, "forced: one canvas for the pane");
     assert.equal(await kind(page), "webgl2", "forced: still WebGL2 at the end");
     console.log(`PASS WebGL2 forced: a red cell is red (${red}), a Hangul cell has ink, data-renderer-kind=webgl2 at start and end`);
 
+    // a context that comes back at once keeps WebGL2, and the pane draws through it again
+    await page.evaluate(async () => { await window.ovisRendererTest!.lose(); await window.ovisRendererTest!.restore(); });
+    await print(page, "\x1b[48;2;0;0;255m \x1b[0mAFTER-RESTORE\r\n", "RESTORED");
+    assert.equal(await kind(page), "webgl2", "lost and restored: still WebGL2");
+    const blue = centre(await cellPixels(page, 0, 2));
+    assert.ok(blue.every((value, i) => Math.abs(value - [0, 0, 255][i]!) <= 2), `lost and restored: a blue cell is drawn blue (${blue})`);
+    console.log("PASS WebGL2 context lost and restored at once: the pane stays WebGL2 and draws");
+
     await page.evaluate(() => window.ovisRendererTest!.lose());
+    // not given back: past the second's wait the page drops to DOM for good
     await page.waitForFunction((pane) => document.querySelector(pane)?.getAttribute("data-renderer-kind") === "dom", PANE, { timeout: 5000 });
     await page.locator(`${PANE} .ghostty-row`, { hasText: "FRAME-DRAWN" }).first().waitFor();
     const rows = await page.evaluate((pane) => ({

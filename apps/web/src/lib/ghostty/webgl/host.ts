@@ -92,10 +92,13 @@ export class GlHost {
   private readonly losses: number[] = [];
   private restoreTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly dropListeners = new Set<() => void>();
-  private readonly restoreListeners = new Set<() => void>();
+  private readonly repaintListeners = new Set<() => void>();
+  /** taken before any loss: a lost context answers getExtension with null, so it could not be asked for then */
+  private readonly loseContext: WEBGL_lose_context | null;
 
   private constructor(private readonly canvas: OffscreenCanvas, private readonly gl: WebGL2RenderingContext) {
     this.gpu = probeGpu(gl);
+    this.loseContext = gl.getExtension("WEBGL_lose_context");
     this.programs = build(gl);
     canvas.addEventListener("webglcontextlost", (event) => {
       event.preventDefault();
@@ -103,15 +106,27 @@ export class GlHost {
       const now = performance.now();
       this.losses.push(now);
       while (this.losses.length > 0 && now - this.losses[0]! > LOSSES_IN) this.losses.shift();
-      if (this.losses.length >= MAX_LOSSES) this.drop();
-      else this.restoreTimer ??= setTimeout(() => this.drop(), RESTORE_WAIT_MS);
+      if (this.losses.length >= MAX_LOSSES) this.drop(`the context was lost ${MAX_LOSSES} times in a minute`);
+      else this.restoreTimer ??= setTimeout(() => this.drop("the context did not come back within a second"), RESTORE_WAIT_MS);
     });
     canvas.addEventListener("webglcontextrestored", () => {
       if (this.dropped) return;
+      try {
+        this.programs = build(gl);
+      } catch (error) {
+        // a context that came back but cannot build its programs draws nothing: the page goes to DOM now
+        this.drop(`the context came back but could not draw (${String(error)})`);
+        return;
+      }
       if (this.restoreTimer !== null) clearTimeout(this.restoreTimer);
       this.restoreTimer = null;
-      this.programs = build(gl);
-      for (const listener of this.restoreListeners) listener();
+      this.repaint();
+    });
+    // a face that loads late (the Hangul and icon fonts load on demand) changes glyphs a slot already holds: start over
+    document.fonts?.addEventListener("loadingdone", () => {
+      if (!this.programs || this.dropped) return;
+      this.programs.atlas.clear();
+      this.repaint();
     });
   }
 
@@ -139,9 +154,17 @@ export class GlHost {
     return () => this.dropListeners.delete(listener);
   }
 
-  onRestore(listener: () => void): () => void {
-    this.restoreListeners.add(listener);
-    return () => this.restoreListeners.delete(listener);
+  /** told when every pane must draw again: the context came back, or the glyphs were drawn again */
+  onRepaint(listener: () => void): () => void {
+    this.repaintListeners.add(listener);
+    return () => this.repaintListeners.delete(listener);
+  }
+
+  /** a frame that does not fit an empty atlas cannot be drawn this way: the page goes to DOM */
+  giveUp(): void { this.drop("a frame's glyphs do not fit an empty atlas"); }
+
+  private repaint(): void {
+    for (const listener of this.repaintListeners) listener();
   }
 
   /** draws `frame` and hands it to `target`; false when the context is lost (the pane keeps its last picture) */
@@ -184,13 +207,32 @@ export class GlHost {
     return true;
   }
 
-  /** for browser scripts: lose the context on purpose, and give it back */
-  loseForTest(): void { this.gl.getExtension("WEBGL_lose_context")?.loseContext(); }
-  restoreForTest(): void { this.gl.getExtension("WEBGL_lose_context")?.restoreContext(); }
+  /** for browser scripts: lose the context on purpose (resolved once the loss was handled), and give it back */
+  loseForTest(): Promise<void> {
+    // resolved in the task after the loss event: a context lets itself be restored only once that event's dispatch ended
+    const lost = new Promise<void>((resolve) => this.canvas.addEventListener("webglcontextlost", () => {
+      const next = new MessageChannel();
+      next.port1.onmessage = () => { next.port1.close(); resolve(); };
+      next.port2.postMessage(null);
+    }, { once: true }));
+    this.loseContext?.loseContext();
+    return lost;
+  }
+  /** resolved once the context came back and the panes drew again, or the page dropped to DOM instead */
+  restoreForTest(): Promise<void> {
+    const settled = new Promise<void>((resolve) => {
+      const done = (): void => { stopRepaint(); stopDrop(); resolve(); };
+      const stopRepaint = this.onRepaint(done);
+      const stopDrop = this.onDrop(done);
+    });
+    this.loseContext?.restoreContext();
+    return settled;
+  }
 
-  private drop(): void {
+  private drop(reason: string): void {
     if (this.dropped) return;
     this.dropped = true;
+    console.warn(`WebGL2 text layer: ${reason}; the page draws its terminals with DOM until it reloads`);
     if (this.restoreTimer !== null) clearTimeout(this.restoreTimer);
     this.restoreTimer = null;
     for (const listener of this.dropListeners) listener();

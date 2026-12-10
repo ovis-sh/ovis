@@ -221,6 +221,7 @@ export class GhosttyTerminal {
   private written = false;
   private announceUntil = 0;
   private nativeScrollWanted = false;
+  private domOnly = false;
   private nativeScrollOn = false;
   private nativeScrollNeedsTop = false;
   /** the rows the engine kept above the screen when the native scroller last laid them out */
@@ -280,6 +281,12 @@ export class GhosttyTerminal {
   /** Requests browser-native touch scrolling when local history is scrollable (not alternate screen or mouse reporting). */
   setNativeScroll(wanted: boolean): void {
     this.nativeScrollWanted = wanted;
+    // the native scroller scrolls DOM rows: a terminal that asked for it once draws with DOM for the rest of its life,
+    // across engine restarts, whether the scroller can turn on now or not
+    if (wanted && !this.domOnly) {
+      this.domOnly = true;
+      this.renderer?.useDom();
+    }
     this.syncNativeScrollMode();
   }
 
@@ -551,9 +558,11 @@ export class GhosttyTerminal {
     this.renderer = createRowsRenderer(this.screen!, vt, () => ({
       fontFamily: this.options.fontFamily, fontSize: this.options.fontSize, fontWeight: this.options.fontWeight,
       fontWeightBold: this.options.fontWeightBold, theme: this.options.theme, minimumContrastRatio: this.options.minimumContrastRatio,
-    }), pageRendererKind(), (kind) => {
+    }), this.domOnly ? "dom" : pageRendererKind(), (kind) => {
       // the text layer in use, beside data-renderer="ghostty": scripts check a forced run really drew with it
       this.host?.setAttribute("data-renderer-kind", kind);
+      // a new layer holds no row over the first: the next frame that sits between rows fetches it again
+      this.edgeFor = null;
       if (this.renderer) this.schedule(true);
     });
     vt.setScrollback(this.options.scrollback);

@@ -4,7 +4,7 @@ import type { RendererStyle } from "../renderer.ts";
 import type { Grid, RowSelection, TextLayer } from "../textLayer.ts";
 import { STYLE_BOLD, STYLE_ITALIC, STYLE_STRIKE, STYLE_UNDERLINE_MASK, type GhosttyColors, type GhosttyRun } from "../vt.ts";
 import { isColourGlyph, type GlyphAtlas } from "./atlas.ts";
-import type { GlHost } from "./host.ts";
+import type { GlFrame, GlHost } from "./host.ts";
 
 type Rgba = readonly [number, number, number, number];
 const TRANSPARENT: Rgba = [0, 0, 0, 0];
@@ -31,12 +31,19 @@ function rgba(css: string | null): Rgba {
   return value;
 }
 
-/** a row's plain text at its columns, for the mirror a screen reader and a script read */
+/**
+ * a row's plain text at its columns, for the mirror a screen reader and a script read: a gap between runs is spaces by
+ * columns (a wide cell takes two), and a Kitty placeholder is a blank, as the DOM rows show it
+ */
 function rowText(runs: readonly GhosttyRun[]): string {
   let text = "";
+  let column = 0;
   for (const run of runs) {
-    if (text.length < run.x) text = text.padEnd(run.x, " ");
-    for (const cell of run.cells) text += cell.text || " ";
+    if (column < run.x) { text += " ".repeat(run.x - column); column = run.x; }
+    for (const cell of run.cells) {
+      text += isKittyPlaceholder(cell.text) ? " " : cell.text || " ";
+      column += cell.wide ? 2 : 1;
+    }
   }
   return text;
 }
@@ -98,7 +105,8 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
         const ink = rgba(paint.fgAdjusted && keepsGlyphColor(cell.text) ? paint.ink(paint.original) : paint.ink(paint.foreground) ?? colors.foreground);
         if (!placeholder && cell.text.trim() !== "") {
           const slot = atlas.glyph(cell.text, (run.flags & STYLE_BOLD) !== 0, (run.flags & STYLE_ITALIC) !== 0, cells);
-          if (slot) out.glyphs.push(x0, top, slot.w, slot.h, slot.x, slot.y, slot.w, slot.h, ...ink, isColourGlyph(cell.text) ? 1 : 0);
+          // the slot is the font's own box: drawn at the cell's left edge on the row's baseline, never stretched
+          if (slot) out.glyphs.push(x0, top + baseline - atlas.baselinePx, slot.w, slot.h, slot.x, slot.y, slot.w, slot.h, ...ink, isColourGlyph(cell.text) ? 1 : 0);
         }
         if (!placeholder && run.flags & STYLE_UNDERLINE_MASK) out.over.push(x0, top + Math.min(height - line, baseline + line), x1 - x0, line, ...ink);
         if (!placeholder && run.flags & STYLE_STRIKE) out.over.push(x0, top + Math.round(height / 2), x1 - x0, line, ...ink);
@@ -113,12 +121,27 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
     if (!atlas || grid.cols === 0 || grid.rows === 0) return;
     const dpr = typeof devicePixelRatio === "number" && devicePixelRatio > 0 ? devicePixelRatio : 1;
     const style = currentStyle();
-    atlas.use({ family: style.fontFamily, size: style.fontSize * dpr, cellW: grid.cellW * dpr, cellH: grid.cellH * dpr });
+    atlas.use({ family: style.fontFamily, size: style.fontSize * dpr });
+    // a frame samples one generation of the atlas: one that filled while this frame encoded is encoded again from an
+    // empty atlas, and one that fills an empty atlas cannot be drawn this way
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const epoch = atlas.epoch;
+      const frame = encodeFrame(atlas, dpr);
+      if (atlas.epoch === epoch) {
+        host.present(target, frame);
+        return;
+      }
+    }
+    host.giveUp();
+  };
+
+  const encodeFrame = (atlas: GlyphAtlas, dpr: number): GlFrame => {
     const width = Math.round(grid.cols * grid.cellW * dpr), height = Math.round((grid.rows + 1) * grid.cellH * dpr);
     if (canvas.width !== width) canvas.width = width;
     if (canvas.height !== height) canvas.height = height;
     const rowTop = (y: number): number => Math.round((y + 1) * grid.cellH * dpr);
-    const baseline = atlas.baselinePx;
+    // the row's baseline as its line box puts it: the font's line box centred in the cell's height
+    const baseline = Math.round((grid.cellH * dpr - atlas.glyphHeight) / 2) + atlas.baselinePx;
     const under: number[] = [], glyphs: number[] = [], over: number[] = [];
     const add = (part: Encoded): void => { under.push(...part.under); glyphs.push(...part.glyphs); over.push(...part.over); };
     if (showEdge && edgeRuns) add(encode(edgeRuns, null, 0, rowTop(0), atlas, dpr, baseline));
@@ -134,10 +157,10 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
       }
       add(row);
     }
-    host.present(target, { width, height, under: new Float32Array(under), glyphs: new Float32Array(glyphs), over: new Float32Array(over) });
+    return { width, height, under: new Float32Array(under), glyphs: new Float32Array(glyphs), over: new Float32Array(over) };
   };
 
-  const stopRestore = host.onRestore(() => { cache.length = 0; render(); });
+  const stopRepaint = host.onRepaint(() => { cache.length = 0; render(); });
 
   return {
     kind: "webgl2",
@@ -196,7 +219,7 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
       }
     },
     dispose() {
-      stopRestore();
+      stopRepaint();
       canvas.remove();
       text.classList.remove("is-mirror");
     },
