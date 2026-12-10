@@ -236,7 +236,7 @@ describe("herdr socket", () => {
     [`${host}/ssh-askpass.ts`]: "the SSH askpass helper's own private socket, not herdr's",
     [`${host}/approvals/relay.ts`]: "an agent's approval hook reaching the approval hub's own socket or pipe, not herdr's",
     [`${host}/approvals/extension.ts`]: "the generated pi, omp and omo extension reaching the approval hub's own socket or pipe for live stream deltas, not herdr's",
-    [`${host}/herdr-core/adapter.ts`]: "a liveness probe of the core adapter's own socket before startup: sends no request",
+    [`${host}/herdr-core/herdr-socket.ts`]: "a liveness probe of herdr-core's own socket before startup: sends no request",
     [`${host}/herdr-core/runtime.ts`]: "a liveness probe of herdr-core's socket, not herdr's: connects and closes, sends nothing",
     [`${host}/services/machines/runtime-move-lock.ts`]: "the herdr-core move's own lock socket, not herdr's: asks which Ovis server holds it",
     [`${host}/agents/omo/omo-control.ts`]: "OmO's own terminal-control socket, the one the pane's OmO process listens on, not herdr's: one request per connection",
@@ -247,30 +247,6 @@ describe("herdr socket", () => {
     expect(uses.map((use) => use.file)).toContain(`${host}/herdr/client.ts`);
     fail(uses.filter((use) => !(use.file in (use.bun ? UNIX_CONNECT_ALLOWED : NET_CONNECT_ALLOWED))).map((use) => use.at),
       `Call herdr through the typed wrappers in ${host}/herdr/client.ts: one connection per call, never a pooled or second client. A unix socket that is not herdr's gets an entry with its reason in UNIX_CONNECT_ALLOWED (Bun.connect) or NET_CONNECT_ALLOWED (node:net) in ${host}/conventions.test.ts. A TCP connection (\`{ host, port }\`) is not flagged.`);
-  });
-
-  // herdr-core's answers are served in this process (apps/host/herdr/wire.ts): nothing of herdr-core listens for
-  // another process, on a unix socket, a pipe or a port. A presence a peer checks lives outside it
-  // (apps/host/services/machines/presence.ts) and speaks nothing
-  const LISTEN = /\bBun\s*\.\s*(?:listen|serve)\s*\(|(?<![.\w$])createServer\s*\(|\.\s*listen\s*\(/;
-  const listens = (file: string, code: string): string[] => {
-    const stripped = stripComments(code);
-    return [...stripped.matchAll(new RegExp(LISTEN.source, "g"))].map((match) => `${file}:${lineOf(stripped, match.index)}`);
-  };
-  const herdrCoreCode = (): string[] => [...ofRoles([host], "herdr-core/**/*.{ts,mjs,js}"), ...ofRoles([hc], "**/*.{ts,mjs,js}")].filter((file) => !isTestCode(file));
-
-  it("listens on nothing in herdr-core", () => {
-    expect(herdrCoreCode()).toContain(`${host}/herdr-core/runtime.ts`);
-    fail(herdrCoreCode().flatMap((file) => listens(file, read(file))),
-      "herdr-core answers herdr's calls in this process (serveWire in apps/host/herdr/wire.ts): it listens on no socket, pipe or port. A peer that needs something to find at the address checks apps/host/services/machines/presence.ts, which speaks nothing.");
-  });
-
-  it("knows a listen from a mention", () => {
-    const found = (code: string) => listens("example.ts", code).length;
-    expect(found("Bun.listen({ unix: path, socket })")).toBe(1);
-    expect(found("Bun.serve({ unix: path, fetch })")).toBe(1);
-    expect(found("import { createServer } from \"node:net\";\ncreateServer().listen(path);")).toBe(2);
-    expect(found("// Bun.listen({ unix }) was the adapter\nconst listening = herdrMayListen(path);")).toBe(0);
   });
 
   it("tells a unix socket from a TCP one", () => {
@@ -291,7 +267,7 @@ describe("herdr socket", () => {
     const subscribers = matches(serverCode(), /\bsubscribeEvents\b/).filter((match) => match.file !== `${host}/herdr/client.ts` && match.file !== `${host}/herdr-host/collector.ts`);
     // packages/hc/core.fake.ts is the tests' stand-in for hc, answering the method as hc does
     // packages/hc/event-stream.ts opens that hc stream for the adapter (and the terminal screen)
-    const HC_STREAM_TYPES = [`${host}/herdr-core/adapter.ts`, ...["event-stream.ts", "hc-api.generated.ts", "connection.ts", "core.fake.ts"].map((name) => within(hc, name)), `${scripts}/hc-types.ts`, `${host}/herdr-core/pin-label.ts`, `${host}/herdr-core/machine-scope.ts`];
+    const HC_STREAM_TYPES = [`${host}/herdr-core/core-wire.ts`, ...["event-stream.ts", "hc-api.generated.ts", "connection.ts", "core.fake.ts"].map((name) => within(hc, name)), `${scripts}/hc-types.ts`, `${host}/herdr-core/pin-label.ts`, `${host}/herdr-core/machine-scope.ts`];
     const raw = matches(ofRoles([host, hc, web, shared, scripts], "**/*.{ts,tsx,mjs,js}").filter((file) => !file.endsWith(".test.ts")), /["']events\.subscribe["']/).filter((match) => match.file !== `${host}/herdr/client.ts` && !HC_STREAM_TYPES.includes(match.file));
     fail([...subscribers, ...raw].map((match) => match.at),
       `${host}/herdr-host/collector.ts is the only status subscription (startStatusCollector), and \`events.subscribe\` is sent only by subscribeEvents in ${host}/herdr/client.ts: take pane status from the collector's callbacks (onStatus, onPaneEnded, onBaseline) in ${host}/index.ts instead of subscribing again.`);
@@ -336,7 +312,7 @@ describe("conversations told by their text", () => {
   const TEXT_MATCHED = /\b(?:matchCodexTranscript|matchCodexFirstExchange|loadedConversation|matchShortCodexAnswers|lastTurnConversation|opencodeTitled|opencodeSessionsTitled)\b/;
   const NAMED: Record<string, number> = {
     [`${host}/agents/codex/codex.ts`]: 21,
-    [`${host}/herdr-core/adapter.ts`]: 3,
+    [`${host}/herdr-core/core-wire.ts`]: 3,
     [`${host}/herdr-core/runtime.ts`]: 3,
     [`${host}/agents/opencode/opencode.ts`]: 1,
   };

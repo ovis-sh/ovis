@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { chmodSync, lstatSync, mkdirSync, realpathSync } from "node:fs";
-import { startHerdrCoreAdapter, type HerdrCoreAdapter } from "./adapter.ts";
+import { startHerdrCoreAdapter, type HerdrCoreAdapter } from "./herdr-socket.ts";
 import { coreWire } from "./core-wire.ts";
 import { serveWire } from "../herdr/wire.ts";
 import { HcConnection, HcReplyError } from "../../../packages/hc/connection.ts";

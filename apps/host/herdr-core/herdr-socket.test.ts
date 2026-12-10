@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type EventFrame, herdrRpc, type SubscribeHandlers, subscribeEvents } from "../herdr/client.ts";
 import type { HerdrWire } from "../herdr/wire.ts";
-import { startHerdrCoreAdapter } from "./adapter.ts";
+import { startHerdrCoreAdapter } from "./herdr-socket.ts";
 
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
