@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { repo } from "../source-scan.ts";
-import { AGENT_FOLDERS, CYCLES, LONG_FILES, VIOLATIONS } from "./measure.ts";
+import { AGENT_FOLDERS, CYCLES, LONG_FILES, SUPPRESSIONS, VIOLATIONS } from "./measure.ts";
 import { type Records, callerPaths, contains, heldMeasures, lowered, measuredEntries, parseOptions, recordText, regained, runCli, tighten, tightenCounts, tightenCycles, tightenLongFiles } from "./tighten.ts";
 
 describe("tightening long files", () => {
@@ -58,12 +58,12 @@ describe("tightening cycles", () => {
 });
 
 describe("the tighten report", () => {
-  const records: Records = { longFiles: { limit: 1500, roles: ["host"], files: { "a.ts": 2000 } }, violations: { "v.ts": 2 }, agentFolders: {}, cycles: [["c.ts", "d.ts", "e.ts", "f.ts"]] };
+  const records: Records = { longFiles: { limit: 1500, roles: ["host"], files: { "a.ts": 2000 } }, violations: { "v.ts": 2 }, agentFolders: {}, suppressions: { "s.ts": 3 }, cycles: [["c.ts", "d.ts", "e.ts", "f.ts"]] };
   const holder = `${CYCLES} c.ts d.ts e.ts f.ts`;
 
   it("measures each recorded entry, and a recorded cycle by the cycles it holds", () => {
-    expect(measuredEntries(records, { lengths: new Map([["a.ts", 1900], ["new.ts", 9000]]), violations: { "v.ts": 1, "w.ts": 4 }, agentFolders: {}, cycles: [["d.ts", "c.ts"], ["x.ts", "y.ts"]] }))
-      .toEqual({ counts: { [`${LONG_FILES} a.ts`]: 1900, [`${VIOLATIONS} v.ts`]: 1 }, cycles: { [holder]: [["c.ts", "d.ts"]] } });
+    expect(measuredEntries(records, { lengths: new Map([["a.ts", 1900], ["new.ts", 9000]]), violations: { "v.ts": 1, "w.ts": 4 }, agentFolders: {}, suppressions: { "s.ts": 2, "t.ts": 5 }, cycles: [["d.ts", "c.ts"], ["x.ts", "y.ts"]] }))
+      .toEqual({ counts: { [`${LONG_FILES} a.ts`]: 1900, [`${VIOLATIONS} v.ts`]: 1, [`${SUPPRESSIONS} s.ts`]: 2 }, cycles: { [holder]: [["c.ts", "d.ts"]] } });
   });
 
   it("names an entry that measures more than at the previous run, and no entry that is new or went down", () => {
@@ -81,10 +81,10 @@ describe("the tighten report", () => {
   });
 
   it("gives the records, the body and the measures, the regained slack only against a previous run", () => {
-    const now = { lengths: new Map([["a.ts", 1900]]), violations: { "v.ts": 2 }, agentFolders: {}, cycles: [["c.ts", "d.ts"]] };
+    const now = { lengths: new Map([["a.ts", 1900]]), violations: { "v.ts": 2 }, agentFolders: {}, suppressions: { "s.ts": 1 }, cycles: [["c.ts", "d.ts"]] };
     const result = tighten(records, now, { counts: { [`${VIOLATIONS} v.ts`]: 1 }, cycles: {} });
-    expect(result.records).toEqual({ longFiles: { limit: 1500, roles: ["host"], files: { "a.ts": 1900 } }, violations: { "v.ts": 2 }, agentFolders: {}, cycles: [["c.ts", "d.ts"]] });
-    expect(result.body.split("\n").filter((line) => line.startsWith("- "))).toEqual([`- ${LONG_FILES} a.ts: 2000 -> 1900`, `- ${holder}: c.ts d.ts`, `- ${VIOLATIONS} v.ts: 1 -> 2`]);
+    expect(result.records).toEqual({ longFiles: { limit: 1500, roles: ["host"], files: { "a.ts": 1900 } }, violations: { "v.ts": 2 }, agentFolders: {}, suppressions: { "s.ts": 1 }, cycles: [["c.ts", "d.ts"]] });
+    expect(result.body.split("\n").filter((line) => line.startsWith("- "))).toEqual([`- ${LONG_FILES} a.ts: 2000 -> 1900`, `- ${SUPPRESSIONS} s.ts: 3 -> 1`, `- ${holder}: c.ts d.ts`, `- ${VIOLATIONS} v.ts: 1 -> 2`]);
     expect(tighten(records, now).body).not.toContain("Regained");
   });
 });
@@ -92,9 +92,9 @@ describe("the tighten report", () => {
 describe("holding entries that open pull requests or an older main still need", () => {
   const records: Records = {
     longFiles: { limit: 1500, roles: ["host"], files: { "conversation.ts": 3934, "a.ts": 2000 } },
-    violations: { "v.ts": 2 }, agentFolders: { "f.ts": 3 }, cycles: [["c.ts", "d.ts", "e.ts", "f.ts"], ["x.ts", "y.ts"]],
+    violations: { "v.ts": 2 }, agentFolders: { "f.ts": 3 }, suppressions: {}, cycles: [["c.ts", "d.ts", "e.ts", "f.ts"], ["x.ts", "y.ts"]],
   };
-  const now = { lengths: new Map([["conversation.ts", 3926], ["a.ts", 1900]]), violations: { "v.ts": 1 }, agentFolders: { "f.ts": 1 }, cycles: [["c.ts", "d.ts"]] };
+  const now = { lengths: new Map([["conversation.ts", 3926], ["a.ts", 1900]]), violations: { "v.ts": 1 }, agentFolders: { "f.ts": 1 }, suppressions: {}, cycles: [["c.ts", "d.ts"]] };
 
   it("leaves the entry of a file a queued pull request grows under its old ceiling, so the merge group still passes", () => {
     const tight = tighten(records, now, undefined, { keep: new Set(["conversation.ts"]) });
@@ -129,10 +129,18 @@ describe("holding entries that open pull requests or an older main still need", 
   });
 
   it("leaves out an earlier cycle that no group the record holds now holds, so it joins no live cycles of a group since split", () => {
-    const split: Records = { longFiles: { limit: 1500, roles: ["host"], files: {} }, violations: {}, agentFolders: {}, cycles: [["a.ts", "b.ts"], ["c.ts", "d.ts"]] };
+    const split: Records = { longFiles: { limit: 1500, roles: ["host"], files: {} }, violations: {}, agentFolders: {}, suppressions: {}, cycles: [["a.ts", "b.ts"], ["c.ts", "d.ts"]] };
     const floor = { counts: {}, cycles: { [`${CYCLES} a.ts b.ts c.ts d.ts`]: [["b.ts", "c.ts"]] } };
-    const live = { lengths: new Map<string, number>(), violations: {}, agentFolders: {}, cycles: [["a.ts", "b.ts"], ["c.ts", "d.ts"]] };
+    const live = { lengths: new Map<string, number>(), violations: {}, agentFolders: {}, suppressions: {}, cycles: [["a.ts", "b.ts"], ["c.ts", "d.ts"]] };
     expect(tighten(split, live, undefined, { floor }).records.cycles).toEqual([["a.ts", "b.ts"], ["c.ts", "d.ts"]]);
+  });
+
+  it("holds and floors suppressions.json as the other count records", () => {
+    const withSuppressions: Records = { ...records, suppressions: { "s.ts": 4, "t.ts": 2 } };
+    const found = { ...now, suppressions: { "s.ts": 1, "t.ts": 1 } };
+    expect(tighten(withSuppressions, found).records.suppressions).toEqual({ "s.ts": 1, "t.ts": 1 });
+    expect(tighten(withSuppressions, found, undefined, { keep: new Set(["s.ts"]) }).records.suppressions).toEqual({ "s.ts": 4, "t.ts": 1 });
+    expect(tighten(withSuppressions, found, undefined, { floor: { counts: { [`${SUPPRESSIONS} t.ts`]: 2 }, cycles: {} } }).records.suppressions).toEqual({ "s.ts": 1, "t.ts": 2 });
   });
 
   it("never raises an entry or adds one, whatever is held and whatever the floor says", () => {
@@ -169,6 +177,7 @@ describe("the tighten command line", () => {
       [LONG_FILES]: recordText({ limit: 1500, roles: ["host"], files: { "a.ts": 2000 } }),
       [VIOLATIONS]: recordText({ "v.ts": 2 }),
       [AGENT_FOLDERS]: recordText({}),
+      [SUPPRESSIONS]: recordText({}),
       [CYCLES]: recordText([]),
       ...extra,
     };
@@ -176,7 +185,7 @@ describe("the tighten command line", () => {
     const io = {
       read: (path: string) => { if (!(path in files)) throw new Error(`no file ${path}`); return files[path]!; },
       write: (path: string, text: string) => { writes.push(path); files[path] = text; },
-      measure: () => ({ ...now, agentFolders: {}, cycles: [] }),
+      measure: () => ({ ...now, agentFolders: {}, suppressions: {}, cycles: [] }),
       inRepo: (path: string) => path in files && !path.startsWith("/out/"),
     };
     return { files, writes, io };
