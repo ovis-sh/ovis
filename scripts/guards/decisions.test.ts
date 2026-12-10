@@ -117,6 +117,14 @@ describe("the decision checks catch what they name", () => {
     expect(problems.join("\n")).toContain("Fix: ");
   });
 
+  it("takes a committed file as a link, and not a folder or an ignored file that only exists in this checkout", () => {
+    const linked = (path: string) => decisionProblems("0001-a-title.md", good.replace("https://github.com/ovis-sh/ovis/pull/1", path), inRepo, "2026-12-11");
+    for (const path of ["docs", "node_modules/react/package.json"]) expect(existsSync(join(repo, path))).toBe(true);
+    expect(linked("bun.lock")).toEqual([]);
+    expect(linked("docs").join("\n")).toContain("the link");
+    expect(linked("node_modules/react/package.json").join("\n")).toContain("the link");
+  });
+
   it("fails a gap or a repeat in the numbers", () => {
     expect(numberingProblems(["0001-a.md", "0003-c.md"])).toHaveLength(1);
     expect(numberingProblems(["0001-a.md", "0001-b.md"])).toHaveLength(1);
