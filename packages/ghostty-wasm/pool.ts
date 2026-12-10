@@ -41,6 +41,8 @@ export interface InstanceStats {
 interface Instance<M> {
   readonly loading: Promise<M>;
   readonly capacity: number;
+  /** asked for with `alone`: no other seat ever lands on it, whatever the pool's capacity */
+  readonly alone: boolean;
   module: M | null;
   lost: boolean;
   trap: unknown;
@@ -67,13 +69,13 @@ export class EnginePool<M extends PooledModule> {
 
   stats(): InstanceStats[] {
     return this.instances.map((each) => ({
-      terminals: each.leases.size, alone: each.capacity === 1 && this.capacity !== 1, lost: each.lost,
+      terminals: each.leases.size, alone: each.alone, lost: each.lost,
       bytes: each.module && this.options.bytes ? this.options.bytes(each.module) : 0,
     }));
   }
 
   async acquire({ alone = false }: { alone?: boolean } = {}): Promise<EngineLease<M>> {
-    const instance = alone ? this.start(1) : this.fullestWithRoom() ?? this.start(this.capacity);
+    const instance = alone ? this.start(1, true) : this.fullestWithRoom() ?? this.start(this.capacity, false);
     // the seat is taken before any await, so terminals opened in one tick fill one instance before the next starts
     const lease: Lease<M> = { listeners: [], released: false };
     instance.leases.add(lease);
@@ -102,14 +104,14 @@ export class EnginePool<M extends PooledModule> {
   private fullestWithRoom(): Instance<M> | undefined {
     let best: Instance<M> | undefined;
     for (const each of this.instances) {
-      if (each.lost || each.capacity === 1 || each.leases.size >= each.capacity) continue;
+      if (each.lost || each.alone || each.leases.size >= each.capacity) continue;
       if (!best || each.leases.size > best.leases.size) best = each;
     }
     return best;
   }
 
-  private start(capacity: number): Instance<M> {
-    const instance: Instance<M> = { loading: this.options.instantiate(), capacity, module: null, lost: false, trap: null, leases: new Set() };
+  private start(capacity: number, alone: boolean): Instance<M> {
+    const instance: Instance<M> = { loading: this.options.instantiate(), capacity, alone, module: null, lost: false, trap: null, leases: new Set() };
     instance.loading.then((module) => {
       instance.module = module;
       if (module.trap) {
@@ -131,8 +133,8 @@ export class EnginePool<M extends PooledModule> {
     // told after the trapping call unwinds, so the terminal that made it sees its own RuntimeError first
     queueMicrotask(() => {
       for (const lease of [...instance.leases]) {
-        if (lease.released) continue;
-        for (const listener of lease.listeners.splice(0)) tell(listener, trap);
+        // a listener that gave the seat back (its terminal restarted) ends what that lease hears
+        for (const listener of lease.listeners.splice(0)) if (!lease.released) tell(listener, trap);
       }
     });
   }
@@ -142,8 +144,8 @@ export class EnginePool<M extends PooledModule> {
     lease.released = true;
     instance.leases.delete(lease);
     if (instance.leases.size > 0) return;
-    const spare = instance.module !== null && !instance.lost && instance.capacity !== 1
-      && !this.instances.some((each) => each !== instance && each.module !== null && !each.lost && each.capacity !== 1);
+    const spare = instance.module !== null && !instance.lost && !instance.alone
+      && !this.instances.some((each) => each !== instance && each.module !== null && !each.lost && !each.alone);
     if (!spare) this.drop(instance);
   }
 

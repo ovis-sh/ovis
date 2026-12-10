@@ -96,6 +96,25 @@ test("a lease that subscribes after its instance was lost still hears it, once, 
   expect(heard).toEqual(["late"]);
 });
 
+test("a lease given back by its first loss listener hears no more", async () => {
+  const { pool, loaded } = counted();
+  const [lease, other] = await many(pool, 2);
+  const heard: string[] = [];
+  lease!.onLost(() => { heard.push("first"); lease!.release(); });
+  lease!.onLost(() => heard.push("second"));
+  const told = lost(other!);
+  loaded[0]!.trapNow();
+  await told;
+  expect(heard).toEqual(["first"]);
+});
+
+test("a seat asked for alone is reported alone, also in a pool of one seat per instance", async () => {
+  const { pool } = counted(1);
+  await pool.acquire();
+  await pool.acquire({ alone: true });
+  expect(pool.stats().map((each) => each.alone)).toEqual([false, true]);
+});
+
 test("a listener that throws is reported, and the other terminals still hear the loss", async () => {
   const { pool, loaded } = counted();
   const [first, second] = await many(pool, 2);
