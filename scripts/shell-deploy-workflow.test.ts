@@ -352,7 +352,7 @@ test("the shell is attested only after its production probe passed, and only the
  * Runs `script` (a fetch step) with a curl that serves `releases` as page 1 of the API (an empty page 2) and each asset's
  * body for its URL, and a gh whose `attestation verify` names `attested` as the commit (or fails when it is null).
  */
-const fetchPrevious = async (script: string, dir: string, releases: unknown, assets: Record<string, string>, env: Record<string, string>, attested: string | null = "c".repeat(40)) => {
+const fetchPrevious = async (script: string, dir: string, releases: unknown, assets: Record<string, string>, env: Record<string, string>, attested: string | null = "c".repeat(40), subject = "dist-shell.tar.gz") => {
   const bin = join(dir, "bin");
   mkdirSync(bin);
   writeFileSync(join(dir, "page1.json"), JSON.stringify(releases));
@@ -360,7 +360,7 @@ const fetchPrevious = async (script: string, dir: string, releases: unknown, ass
   writeFileSync(join(bin, "curl"), `#!/bin/bash\nout=''; for ((i = 1; i <= $#; i++)); do [ "\${!i}" = -o ] && { j=$((i + 1)); out=\${!j}; }; done; url=\${!#}\npage=''; for a in "$@"; do case $a in page=*) page=\${a#page=} ;; esac; done\ncase $url in *"/releases") if [ "$page" = 1 ]; then cp "${dir}/page1.json" "$out"; else [ -n "\${LIST_FAILS:-}" ] && exit 22; echo '[]' > "$out"; fi ;; *) f="${dir}/$(printf %s "$url" | tr '/:' '__')"; [ -f "$f" ] || exit 22; cp "$f" "$out" ;; esac\n`);
   writeFileSync(join(bin, "gh"), [
     "#!/bin/bash",
-    `if [ "$1 $2" = "attestation verify" ]; then ${attested === null ? "echo 'no attestation' >&2; exit 1" : `echo '[{"verificationResult":{"statement":{"predicate":{"buildDefinition":{"resolvedDependencies":[{"digest":{"gitCommit":"${attested}"}}]}}}}}]'; exit 0`}; fi`,
+    `if [ "$1 $2" = "attestation verify" ]; then ${attested === null ? "echo 'no attestation' >&2; exit 1" : `echo '[{"verificationResult":{"statement":{"subject":[{"name":"${subject}","digest":{"sha256":"'"$(sha256sum "$3" | cut -d ' ' -f 1)"'"}}],"predicate":{"buildDefinition":{"resolvedDependencies":[{"digest":{"gitCommit":"${attested}"}}]}}}}}]'; exit 0`}; fi`,
     `if [ "$1" = api ]; then case $2 in */commits/*) echo "\${TAGGED:-${"c".repeat(40)}}" ;; *) exit 9 ;; esac; exit 0; fi`,
     "exit 9",
     "",
@@ -375,7 +375,8 @@ const fetchPrevious = async (script: string, dir: string, releases: unknown, ass
 };
 const release = (tag: string, extra: Record<string, unknown> = {}, names = ["dist-shell.tar.gz", "dist-shell.tar.gz.sha256"]) =>
   ({ tag_name: tag, draft: false, prerelease: false, assets: names.map((name) => ({ name, browser_download_url: `https://github.com/ovis-sh/ovis/releases/download/${tag}/${name}` })), ...extra });
-const SUM = `${"b".repeat(64)}  dist-shell.tar.gz\n`;
+const TARBALL_SHA = new Bun.CryptoHasher("sha256").update("tarball").digest("hex");
+const SUM = `${TARBALL_SHA}  dist-shell.tar.gz\n`;
 const assetsOf = (tag: string) => ({ [`https://github.com/ovis-sh/ovis/releases/download/${tag}/dist-shell.tar.gz`]: "tarball", [`https://github.com/ovis-sh/ovis/releases/download/${tag}/dist-shell.tar.gz.sha256`]: SUM });
 const fetchStep = () => step("Fetch the previous release's shell").run!;
 const BOUND = { RELEASE_TAG: "v1.4.0", ANY_RELEASE: "false" };
@@ -385,15 +386,15 @@ test("the rollback takes the newest published release older than this one that c
     const releases = [release("v1.4.0"), release("v1.3.2", { prerelease: true }), release("v1.3.1", { draft: true }), release("v1.3.0", {}, ["dist-shell.tar.gz"]), release("v1.2.9"), release("v1.2.10"), release("beta/v1.3.5")];
     const result = await fetchPrevious(fetchStep(), dir, releases, { ...assetsOf("v1.2.10"), ...assetsOf("v1.2.9") }, BOUND);
     expect(result.code).toBe(0);
-    expect(result.outputs).toBe(`tag=v1.2.10\nsha256=${"b".repeat(64)}\nrevision=${"c".repeat(40)}\n`);
+    expect(result.outputs).toBe(`tag=v1.2.10\nsha256=${TARBALL_SHA}\nrevision=${"c".repeat(40)}\n`);
     expect(readFileSync(join(dir, "previous/shell/dist-shell.tar.gz"), "utf8")).toBe("tarball");
   });
 });
 
-test("the rollback fails closed: no attestation, an attestation of another commit than the tag's, a foreign or misnamed asset, a failed listing, no earlier release, or no release bound", async () => {
-  const fails = async (releases: unknown, assets: Record<string, string>, env: Record<string, string>, said: string, attested: string | null = "c".repeat(40)) => {
+test("the rollback fails closed: no attestation, one of another file or another commit than the tag's, a foreign or misnamed asset, a failed listing, no earlier release, or no release bound", async () => {
+  const fails = async (releases: unknown, assets: Record<string, string>, env: Record<string, string>, said: string, attested: string | null = "c".repeat(40), subject = "dist-shell.tar.gz") => {
     await withDir(async (dir) => {
-      const result = await fetchPrevious(fetchStep(), dir, releases, assets, env, attested);
+      const result = await fetchPrevious(fetchStep(), dir, releases, assets, env, attested, subject);
       expect(result.code).not.toBe(0);
       expect(result.output).toContain(said);
       expect(result.outputs).toBe("");
@@ -407,6 +408,8 @@ test("the rollback fails closed: no attestation, an attestation of another commi
   await fails([release("v1.2.0")], assetsOf("v1.2.0"), { ...BOUND, LIST_FAILS: "1" }, "the releases could not be listed (page 2)");
   await fails([release("v1.4.0"), release("v1.5.0")], {}, BOUND, "nothing to roll back to");
   await fails([release("v1.2.0")], assetsOf("v1.2.0"), { RELEASE_TAG: "", ANY_RELEASE: "false" }, "is not a release tag (vX.Y.Z)");
+  await fails([release("v1.4.0"), release("v1.2.0")], assetsOf("v1.2.0"), BOUND, "has no build attestation of these bytes as dist-shell.tar.gz", "c".repeat(40), "ovis-dist.tar.gz");
+  await fails([release("v1.2.0")], { ...assetsOf("v1.2.0"), "https://github.com/ovis-sh/ovis/releases/download/v1.2.0/dist-shell.tar.gz.sha256": `${"b".repeat(64)}  dist-shell.tar.gz\n` }, BOUND, "does not match its dist-shell.tar.gz.sha256");
   await fails([release("v1.4.0"), release("v1.2.0")], assetsOf("v1.2.0"), { ...BOUND, TAGGED: "e".repeat(40) }, `v1.2.0 names ${"e".repeat(40)}, its shell's attestation ${"c".repeat(40)}: no rollback`);
   await fails([release("v1.2.0")], assetsOf("v1.2.0"), { RELEASE_TAG: "1.4", ANY_RELEASE: "false" }, "is not a release tag (vX.Y.Z)");
 });

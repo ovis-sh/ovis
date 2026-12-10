@@ -228,8 +228,16 @@ jobs:
           gh attestation verify "$RUNNER_TEMP/previous/shell/dist-shell.tar.gz" --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" --format json > "$RUNNER_TEMP/previous/attestation.json" ||
             { echo "::error::$tag's dist-shell.tar.gz carries no build attestation from this repository's release.yml: no rollback." >&2; exit 1; }
           # shellcheck disable=SC2016 # JavaScript, not shell
-          revision=$(bun -e 'const [first] = JSON.parse(await Bun.file(process.argv[1]).text()); const commit = first?.verificationResult?.statement?.predicate?.buildDefinition?.resolvedDependencies?.[0]?.digest?.gitCommit; if (typeof commit === "string") console.log(commit)' "$RUNNER_TEMP/previous/attestation.json" 2>/dev/null) || revision=""
-          [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::$tag's build attestation names no commit." >&2; exit 1; }
+          # the attestation that names these bytes as dist-shell.tar.gz: release.yml attests other files of the same
+          # commit too (the web archive), and none of them may stand in for the probed shell
+          actual=$(sha256sum "$RUNNER_TEMP/previous/shell/dist-shell.tar.gz" | cut -d ' ' -f 1)
+          [ "$actual" = "$sha256" ] || { echo "::error::$tag's dist-shell.tar.gz does not match its dist-shell.tar.gz.sha256." >&2; exit 1; }
+          revision=$(bun -e '
+            const entries = JSON.parse(await Bun.file(process.argv[1]).text());
+            const shell = entries.find((entry) => (entry?.verificationResult?.statement?.subject ?? []).some((subject) => subject?.name === "dist-shell.tar.gz" && subject?.digest?.sha256 === process.argv[2]));
+            const commit = shell?.verificationResult?.statement?.predicate?.buildDefinition?.resolvedDependencies?.[0]?.digest?.gitCommit;
+            if (typeof commit === "string") console.log(commit);' "$RUNNER_TEMP/previous/attestation.json" "$actual" 2>/dev/null) || revision=""
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::$tag has no build attestation of these bytes as dist-shell.tar.gz: no rollback." >&2; exit 1; }
           # and that commit is the one the release's tag names: an attestation of another release's run vouches for nothing here
           tagged=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha) || { echo "::error::the commit of $tag could not be read." >&2; exit 1; }
           [ "$tagged" = "$revision" ] || { echo "::error::$tag names ${tagged:-no commit}, its shell's attestation $revision: no rollback." >&2; exit 1; }
