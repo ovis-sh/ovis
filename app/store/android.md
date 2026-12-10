@@ -67,7 +67,7 @@ keytool -printcert -jarfile app/build/outputs/bundle/release/app-release.aab   #
 ```
 
 `bundleRelease` refuses a shell that is not a release's (`app/bundled-shell/shell-provenance.json`), one whose
-`apps/web/index.html` misses a file it starts with, and a build that loads the shell from the network
+`shell/index.html` misses a file it starts with, and a build that loads the shell from the network
 (`OVIS_APP_SHELL=hosted`, the default with `OVIS_APP_URL`). The release that ships also adds its line to
 `apps/host/relay/store-app-versions.json`, which the PCs' app floor reads.
 
