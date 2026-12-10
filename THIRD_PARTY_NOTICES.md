@@ -45,7 +45,8 @@ You are solely responsible for determining the appropriateness of using and dist
 
 ## Herdr app tab bar and status line
 
-The desktop header's one row (`src/App.tsx` `stripInHeader`, `src/styles.css` `.header-tabs`) and
+The desktop header's one row (`src/App.tsx` `stripInHeader`, drawn by `src/AppHeader.tsx`, `src/styles.css`
+`.header-tabs`) and
 the pane column's status bar (`src/components/StatusBar.tsx`) follow the Herdr app,
 <https://github.com/herdrdev/herdr-app> (`defaults/mods/tabs/main.js` and
 `defaults/mods/workspace-status/main.js`, commit `cfcf836`): the workspace's tabs in the top row
@@ -291,7 +292,13 @@ Copyright (c) 2026 T3 Tools Inc.
   `apps/web/src/components/chat/ComposerSurface.tsx`,
   `apps/web/src/components/chat/ComposerControl.tsx`,
   `apps/web/src/components/chat/ChatComposer.tsx`
-- `src/lib/chatScrollMemory.ts`, `src/components/ChatView.tsx` <-
+- `src/lib/chatScrollMemory.ts`, `src/components/ChatView.tsx`,
+  `src/components/ChatFallback.tsx`, `src/components/ChatTranscriptRow.tsx`,
+  `src/components/chatViewScope.ts`, `src/components/chatViewState.ts`,
+  `src/components/useChatPrompt.ts`, `src/components/useChatRestore.ts`,
+  `src/components/useConversationReads.ts`, `src/components/useOlderTurns.ts`,
+  `src/components/useReplyAnnouncement.ts`, `src/components/useScrollFollow.ts`,
+  `src/components/useSendTimings.ts`, `src/components/useShownConversation.ts` <-
   `apps/web/src/components/chat/timelineScrollAnchoring.ts`,
   `apps/web/src/components/chat/MessagesTimeline.tsx`
 - `src/lib/chatMinimap.ts`, `src/components/ChatMinimap.tsx` <-
