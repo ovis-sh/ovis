@@ -26,7 +26,7 @@ export interface OwnUpdateManager {
   readonly stopped: boolean;
 }
 
-export const OWN_UPDATE_MS = 15 * 60_000;
+const OWN_UPDATE_MS = 15 * 60_000;
 
 const ownInstallRunning = (status: Partial<Pick<UpdateStatus, "phase">> | null): boolean => status?.phase === "building" || status?.phase === "restarting";
 
