@@ -1116,9 +1116,10 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
 
     it("reads past the run that sends the Linux jobs hosted until it knows whether winvm is taken", () => {
       const state = actions({ queued: { 1: waiting(1, 300), 2: waiting(1, 10, winvm) } });
-      expect(allOutputs({ ...pr, FAKE_GH: state, WINVM_READY: readyAgo(5) })).toMatchObject({ linux: "ubuntu-24.04", windows: "windows-latest" });
+      expect(allOutputs({ ...mq, FAKE_GH: state, WINVM_READY: readyAgo(5) })).toMatchObject({ linux: "ubuntu-24.04", windows: "windows-latest" });
+      expect(readFileSync(join(state, "calls"), "utf8")).toContain("/runs/2/jobs");
       const free = actions({ queued: { 1: [...waiting(1, 300), ...waiting(1, 10, winvm)], 2: waiting(1, 10) } });
-      expect(allOutputs({ ...pr, FAKE_GH: free, WINVM_READY: readyAgo(5) })).toMatchObject({ linux: "ubuntu-24.04", windows: "windows-latest" });
+      expect(allOutputs({ ...mq, FAKE_GH: free, WINVM_READY: readyAgo(5) })).toMatchObject({ linux: "ubuntu-24.04", windows: "windows-latest" });
       expect(readFileSync(join(free, "calls"), "utf8")).not.toContain("/runs/2/jobs");
     });
 
@@ -1147,7 +1148,7 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
       const odd: Job[] = [{ status: "queued", labels: ["self-hosted", "self-hosted-ovis-mac"], created_at: null as unknown as string }];
       expect(windows({ EVENT_NAME: "push", REF: "refs/heads/main", WINVM_READY: readyAgo(5), FAKE_GH: actions({ queued: { 1: odd } }) })).toEqual(winvm);
       const busy: Job[] = [{ status: "in_progress", labels: winvm, created_at: ago(30), started_at: null as unknown as string }];
-      expect(windows({ ...pr, WINVM_READY: readyAgo(5), FAKE_GH: actions({ in_progress: { 1: busy } }) })).toBe("windows-latest");
+      expect(windows({ ...mq, WINVM_READY: readyAgo(5), FAKE_GH: actions({ in_progress: { 1: busy } }) })).toBe("windows-latest");
     });
 
     it("does not follow the Linux jobs' route", () => {
