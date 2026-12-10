@@ -1,4 +1,4 @@
-import { layoutScroll } from "../lib/layoutScroll.ts";
+import { LAYOUT_SCROLL_END, LAYOUT_SCROLL_START, layoutScroll } from "../lib/layoutScroll.ts";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ArrowDown, SquareTerminal } from "lucide-react";
@@ -1367,7 +1367,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     let pointer: { x: number; y: number } | null = null;
     let touchY: number | undefined;
     let stroke: { y: number; up: boolean } | null = null;
-    let heldFrom = 0;
+    let strokeFrom = 0, layoutFrom = 0; // where the stroke found the view, moved by a layout write's own move under a finger
     let settle: ReturnType<typeof setTimeout> | null = null;
     // every element a finger of the stroke began on: each finger's end goes there
     const touched = new Set<EventTarget>();
@@ -1383,7 +1383,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
       touched.clear();
       const node = scroller.current;
       if (!follow || node === null || !stickToBottom.current || manualLayout.current || selecting.current) return;
-      if (heldFrom - node.scrollTop > READER_ALLOWANCE_PX) return;
+      if (strokeFrom - node.scrollTop > READER_ALLOWANCE_PX) return;
       if (node.scrollHeight - node.clientHeight - node.scrollTop > READER_ALLOWANCE_PX) layoutScroll(node, () => { node.scrollTop = node.scrollHeight; });
     };
     // a scroll that stopped without a scrollend (the browser scrolled nothing, another element took the stroke)
@@ -1392,7 +1392,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
       settle = setTimeout(() => { settle = null; if (strokeHold.current === "scroll") release(true); }, NO_SCROLL_MS);
     };
     const holdScroll = (node: HTMLDivElement): void => {
-      if (strokeHold.current === null) heldFrom = node.scrollTop;
+      if (strokeHold.current === null) strokeFrom = node.scrollTop;
       strokeHold.current = "scroll";
       settleLater();
     };
@@ -1400,6 +1400,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     // Paging keys record their direction; the scroll event confirms they moved the transcript.
     const mark = (event: Event): void => {
       const node = scroller.current;
+      if (event.type === LAYOUT_SCROLL_START || event.type === LAYOUT_SCROLL_END) { if (node !== null && event.target === node) { if (event.type === LAYOUT_SCROLL_START) layoutFrom = node.scrollTop; else if (strokeHold.current === "touch") strokeFrom += node.scrollTop - layoutFrom; } return; }
       // a scroll that never ended (it moved nothing) lets go at the next input
       if (strokeHold.current === "scroll" && (event.type === "keydown" || event.type === "touchstart" || (event instanceof PointerEvent && event.type === "pointerdown" && event.pointerType !== "touch"))) release();
       if (event instanceof KeyboardEvent) {
@@ -1459,8 +1460,8 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
         if (event.type === "touchmove" && y !== undefined && touchY !== undefined && y !== touchY) scrollGesture(y > touchY ? -1 : 1);
         touchY = y;
         if (event.type === "touchstart" && y !== undefined) {
-          // a second finger joins the stroke the first began
-          if (strokeHold.current !== "touch" || stroke === null) { strokeHold.current = "touch"; stroke = { y, up: false }; heldFrom = node.scrollTop; }
+          // a second finger joins the stroke the first began; its start ends a list scroll to the end already under way, not a move still waiting
+          if (strokeHold.current !== "touch" || stroke === null) { strokeHold.current = "touch"; stroke = { y, up: false }; strokeFrom = node.scrollTop; timeline.current?.endScrollToEnd(); }
           // a touch's end goes to the element it began on, even one a render has taken out of the page
           touched.add(event.target);
           event.target.addEventListener("touchend", lifted, { passive: true });
@@ -1487,7 +1488,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     const ended = (event: Event): void => { if (event.target === scroller.current && strokeHold.current === "scroll") release(); };
     const moved = (event: Event): void => { if (event.target === scroller.current && strokeHold.current === "scroll") settleLater(); };
     const options = { capture: true, passive: true } as const;
-    const types = ["wheel", "touchstart", "touchmove", "pointerdown", "pointermove", "pointerup", "pointercancel", "keydown"] as const;
+    const types = ["wheel", "touchstart", "touchmove", "pointerdown", "pointermove", "pointerup", "pointercancel", "keydown", LAYOUT_SCROLL_START, LAYOUT_SCROLL_END] as const;
     for (const type of types) document.addEventListener(type, mark, options);
     document.addEventListener("scrollend", ended, options);
     document.addEventListener("scroll", moved, options);
@@ -1546,10 +1547,9 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
       pagingAway.current = true;
       dropPendingListScroll(timeline.current);
     }
-    // A held scrollbar thumb may not send any pointermove: let pointerup resolve that gesture
-    // before correcting the view.
+    // A held scrollbar thumb may not send any pointermove: let pointerup resolve that gesture first. Under a finger the lift follows the end (release).
     if (layoutMoved && stickToBottom.current && !pagingAway.current && !manualLayout.current && !selecting.current
-      && scrollbarPress.current === null && distanceFromBottom > READER_ALLOWANCE_PX) {
+      && scrollbarPress.current === null && strokeHold.current !== "touch" && distanceFromBottom > READER_ALLOWANCE_PX) {
       if (!listEndPadded(node)) {
         layoutScroll(node, () => { node.scrollTop = node.scrollHeight; });
         followed(node.scrollTop);
