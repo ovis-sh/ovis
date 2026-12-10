@@ -69,6 +69,8 @@ interface Entry {
   /** Rises each time a deadline is set: the deadline's timer acts only for the window it was started for. */
   window: number;
   cancelDeadline?: () => void;
+  /** The live carrier a session that unregistered itself still reads until it closes; it never suspends again. */
+  teardown?: Attached;
 }
 
 /** A session's place in the table. */
@@ -152,8 +154,8 @@ export class ResumeTable {
     const carrier: Attached = { gen: resume.gen, channel: undefined as unknown as SecureChannel, confirmed: false,
       cutoff: now + RESUME_CONFIRM_MS, resume, peerReceived: parsed.received };
     carrier.channel = openKeyedChannel(transport, {
-      // copies: the channel's cipher states own theirs and clear them at its close, and the candidates wipe the originals
-      // when the resume settles or the session ends, while a live carrier may still send its last frames
+      // copies: the channel's cipher states own theirs, replace them at each rekey and clear them at its close; the
+      // originals are zeroed below, so no epoch-0 key outlives its cipher state
       role: "daemon", sendKey: resume.keys.h2c.slice(), receiveKey: resume.keys.c2h.slice(),
       events: {
         onmessage: (data) => this.record(entry, carrier, data),
@@ -161,6 +163,7 @@ export class ResumeTable {
       },
       onText: (repeat) => this.repeat(entry, carrier, transport, repeat),
     });
+    resume.keys.wipe();
     // from its first record, as the client's keyed channel does: both count from zero under the new keys
     if (entry.host.rekeyEvery !== undefined) carrier.channel.enableRekey(entry.host.rekeyEvery);
     entry.carrier = carrier;
@@ -188,7 +191,11 @@ export class ResumeTable {
 
   /** A record that authenticated on `carrier` (PC step 8): the first one on an unconfirmed carrier passes the gate and confirms. */
   private record(entry: Entry, carrier: Attached, data: string | ArrayBuffer): void {
-    if (entry.carrier !== carrier) return;
+    if (entry.carrier !== carrier) {
+      // a session that unregistered itself still reads its live carrier until that closes: the peer's close replies
+      if (entry.teardown === carrier) entry.host.receive(data);
+      return;
+    }
     if (carrier.confirmed) { entry.host.receive(data); return; }
     const now = this.options.clock.now();
     if (entry.deadline !== undefined && now >= entry.deadline) { this.end(entry, "deadline"); return; }
@@ -214,6 +221,12 @@ export class ResumeTable {
 
   /** The close of `carrier`: an unconfirmed one goes and leaves the session unresolved; a confirmed one starts a suspension. */
   private carrierClosed(entry: Entry, carrier: Attached): void {
+    if (entry.teardown === carrier) {
+      // the last carrier of a session that is no longer resumable: its loss ends the session, never a suspension
+      entry.teardown = undefined;
+      entry.host.end();
+      return;
+    }
     if (entry.carrier !== carrier) return;
     if (!carrier.confirmed) { this.retireUnconfirmed(entry, carrier); return; }
     this.detach(entry, carrier);
@@ -282,7 +295,8 @@ export class ResumeTable {
     const carrier = entry.carrier;
     if (carrier) {
       this.detach(entry, carrier);
-      if (!(keepLive && carrier.confirmed)) {
+      if (keepLive && carrier.confirmed) entry.teardown = carrier;
+      else {
         carrier.resume?.retire();
         carrier.channel.close(4000, "relay session ended");
       }

@@ -234,7 +234,9 @@ export class RelaySession implements ResumeHost {
     else options.resumeKey?.fill(0);
     this.carrier = options.channel;
     // the session's clock and the engine's stop while the session waits for a resume
-    this.adapter = new ResumeAdapter(options.clock ?? relayClock, this.candidates !== undefined, () => this.carrier.close(4000, "Relay carrier send failed"));
+    this.adapter = new ResumeAdapter(options.clock ?? relayClock, this.candidates !== undefined, () => this.carrier.close(4000, "Relay carrier send failed"),
+      // the frames to send again are gone: the next request gets 4011, and the device opens a fresh channel
+      () => this.forgetResume());
     this.clock = this.adapter.clock;
     this.mux = new MuxEngine({
       role: "server", clock: this.clock,

@@ -235,9 +235,11 @@ export class ResumeAdapter {
   /**
    * `keep`: copy counted frames from the start (an end that may make the session resumable); a session that is not
    * resumable writes straight to its carrier, and a failed write fails the engine as before. `lost`: a write to the live
-   * carrier failed while copies are kept; the owner treats it as a lost carrier.
+   * carrier failed while copies are kept; the owner treats it as a lost carrier. `overflowed`: the copies passed the
+   * engine's flight and were dropped, so the session must not be resumed; the owner ends its resumability.
    */
-  constructor(base: MuxClock, keep: boolean, private readonly lost: () => void = () => {}) {
+  constructor(base: MuxClock, keep: boolean, private readonly lost: () => void = () => {},
+    private readonly overflowed: () => void = () => {}) {
     this.clock = new ResumeClock(base);
     this.keeping = keep;
   }
@@ -272,7 +274,11 @@ export class ResumeAdapter {
         this.copies.push({ n: this.submittedCount, bytes: bytes.slice() });
         this.copyBytes += bytes.byteLength;
         // the engine bounds its flight; more than that here is a fault, and resume is turned off rather than a frame dropped
-        if (this.copyBytes > MUX_FLIGHT.total || this.copies.length > RESUME_MAX_FRAMES) this.stopKeeping();
+        if (this.copyBytes > MUX_FLIGHT.total || this.copies.length > RESUME_MAX_FRAMES) {
+          this.stopKeeping();
+          // the frames it no longer holds could not be sent again: the session is no longer resumable at all
+          this.overflowed();
+        }
       }
     }
     const carrier = this.carrier;
@@ -395,7 +401,7 @@ export class ClientResumeLane {
   /** The code of the refusal this lane read, if it read one. */
   get refusedWith(): ResumeRefusalCode | undefined { return this.refusal; }
 
-  /** The socket this lane asked for: closed at once when the lane already left its attempt. */
+  /** The socket this lane holds, or what stands for it until one is picked: closed at once when the lane already left its attempt. */
   bind(socket: LaneSocket): void {
     this.socket = socket;
     this.sample();
@@ -419,14 +425,15 @@ export class ClientResumeLane {
    */
   assigned(pcOnline: boolean | undefined): string | null {
     if (!this.owns("lane")) return null;
-    // at or after the deadline nothing is signed or sent: the PC must not accept, and retire its carrier, for nothing
+    // one reading decides both: at or after the deadline nothing is signed or sent (the PC must not accept, and retire its
+    // carrier, for nothing), and a direct lane has not opened in time
     if (!this.attempt.before()) {
       this.attempt.over();
       return null;
     }
     this.assignedRead = true;
     if (this.route === "relay" && pcOnline === true) this.attempt.pcOnline = true;
-    if (this.route === "direct" && this.attempt.before()) this.openedInTime = true;
+    if (this.route === "direct") this.openedInTime = true;
     if (this.attempt.phase !== "open") return null;
     this.requested = this.attempt.keys.lane(this.attempt.counts());
     return this.requested.request;
@@ -461,9 +468,10 @@ export class ClientResumeLane {
 
   /** The socket closed or failed, whoever closed it. */
   closed(): void {
+    // a lane that already ended closed its socket itself: that close is no failure of the network
+    if (this.role === "ended") return;
     this.sample();
     if (this.route === "direct" && !this.assignedRead && this.named) this.failedSocket = true;
-    if (this.role === "ended") return;
     const owned = this.attempt.current && this.role === "lane";
     const provisional = owned && this.attempt.taken?.lane === this;
     // ownership goes first, then the socket and any keys on it are closed, for an error as for a close

@@ -982,12 +982,17 @@ function openResumeLane(offer: RelayOffer, options: RelayChannelOptions, attempt
       if (assignedFrame !== undefined) socket.onmessage(new MessageEvent("message", { data: assignedFrame }));
     };
     if (candidates.length > 1) {
-      // the race belongs to the attempt: it ends with it, and never outlives its deadline
+      // the race belongs to its lane until it picks a socket: it ends when the lane or the attempt ends, or the caller
+      // aborts, and never outlives the attempt's deadline
       const race = new AbortController();
+      const callerAborted = (): void => race.abort();
+      if (options.signal?.aborted) race.abort();
+      else options.signal?.addEventListener("abort", callerAborted, { once: true });
       attempt.onOver(() => race.abort());
-      options.signal?.addEventListener("abort", () => race.abort(), { once: true });
+      lane.bind({ readyState: 0, close: () => race.abort() });
       const left = Math.max(0, Math.min(ASSIGNMENT_MS, attempt.deadline - host.clock.now()));
       void raceRelays(offer.server_id, candidates, socketFor, left, race.signal, options.raceHeadStartMs, options.channel)
+        .finally(() => options.signal?.removeEventListener("abort", callerAborted))
         .then((raced) => {
           if (lane.role === "ended") { raced.socket.close(4000, "relay race done"); done(new RelayResumeMissedError()); return; }
           serve(raced.socket, raced.assigned);
