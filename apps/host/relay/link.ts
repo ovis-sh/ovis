@@ -1,4 +1,4 @@
-import { importPublicKey, importSecretKey, openDaemonSecureChannel } from "../../../packages/mux/relay-e2ee.ts";
+import { importPublicKey, importSecretKey, openDaemonCarrier } from "../../../packages/mux/relay-e2ee.ts";
 import type { Transport } from "../../../packages/mux/relay-e2ee.ts";
 import type { MuxClock } from "../../../packages/mux/relay-mux-engine.ts";
 import type { RequestServices } from "../routes/dispatch.ts";
@@ -13,6 +13,7 @@ import { bytesToHex } from "@noble/hashes/utils.js";
 import { answerServerChallenge, PERMANENT_SERVER_PROOF_REFUSALS, SERVER_PROOF_CLOSE } from "../../../packages/crypto/relay-server-proof.ts";
 import { RELAY_PASS_CLOSE, RELAY_PASS_HEADER, parseRelayPass, relayPassAdmitsNewSessions } from "../../../packages/protocol/relay-pass.ts";
 import { SignedInSessions } from "./admissions.ts";
+import type { ResumeTable } from "./resume.ts";
 import type { RelayErrorCode } from "../../../packages/protocol/protocol.ts";
 import { startWakeDetector, type WakeDetector } from "../../../packages/mux/relay-wake.ts";
 
@@ -63,6 +64,8 @@ export interface RelayLinkOptions {
   readonly sessions?: SignedInSessions;
   /** This PC's signed suite record, for a device that offers the strip check (RelaySessionOptions.suiteRecord). */
   readonly suiteRecord?: () => SuiteRecord;
+  /** The resumable sessions, shared with the other links and the direct carriers like `sessions`. */
+  readonly resumeTable?: ResumeTable;
 }
 
 export interface RelayPassNotice { readonly state: "ok" | "missing" | "invalid" | "expired"; readonly enforce_at: string | null; readonly mode?: "grace" | "enforce" }
@@ -435,8 +438,8 @@ export class RelayLink {
     socket.onclose = (event) => {
       entry.cancelTimeout();
       entry.cancelKeepalive?.();
+      // a session held for a resume keeps its place: it is released when the session ends (onClose below)
       transport.onclose?.(event.code, event.reason);
-      entry.release?.();
       if (this.data.get(id) === entry) this.data.delete(id);
     };
     const heartbeat = () => {
@@ -446,17 +449,31 @@ export class RelayLink {
     };
     if (proven) entry.cancelKeepalive = this.clock.setTimeout(heartbeat, 10_000);
     else socket.onopen = () => { entry.cancelKeepalive = this.clock.setTimeout(heartbeat, 10_000); };
-    void openDaemonSecureChannel(transport, {
+    let resumeKey: Uint8Array | undefined;
+    const table = this.options.resumeTable;
+    void openDaemonCarrier(transport, {
       daemonKeyPair: {
         publicKey: importPublicKey(this.options.identity.public_key),
         secretKey: importSecretKey(this.options.identity.secret_key),
       },
       events: { onmessage: (data) => { if (!this.stopped) entry.session?.receive(data); } },
+      ...table ? {
+        onResumeKey: (key: Uint8Array) => { resumeKey = key; },
+        // a resumed carrier adopts the session it names: it holds that session's place, never a new one
+        onResume: (text: string) => table.request(text, transport, (deviceId) => {
+          if (this.data.get(id) !== entry) return;
+          entry.cancelTimeout();
+          entry.deviceId = deviceId;
+        }),
+      } : {},
     }).then((channel) => {
-      if (this.stopped || this.data.get(id) !== entry || !channel.isOpen()) { channel.close(); return; }
+      if (channel === null) return;
+      if (this.stopped || this.data.get(id) !== entry || !channel.isOpen()) { resumeKey?.fill(0); channel.close(); return; }
       const handlers = this.options.services.core.socketHandlers;
       entry.session = new RelaySession({
         channel, services: this.options.services, port: this.options.port, serverId: this.options.identity.server_id,
+        ...table && resumeKey ? { resumeTable: table, resumeKey } : {},
+        onClose: () => entry.release?.(),
         serverVersion: this.options.serverVersion ?? appBuild.version(), minSupportedClient: this.options.minSupportedClient ?? MIN_SUPPORTED_CLIENT_VERSION,
         routingOverhead: 0, maxWireMessageBytes: 64 * 1024,
         onAuthenticated: (deviceId) => this.authenticated(id, entry, deviceId),
@@ -506,7 +523,8 @@ export class RelayLink {
     if (this.data.get(id) !== entry) return;
     entry.cancelTimeout();
     entry.deviceId = deviceId;
-    const line = entry.session ? { route: "relay" as const, relay: this.options.relay, since: Date.now(), mux: entry.session.mux } : undefined;
+    const session = entry.session;
+    const line = session ? { route: "relay" as const, relay: this.options.relay, since: Date.now(), mux: session.mux, suspended: () => session.suspended } : undefined;
     const admission = this.signedIn.candidate(deviceId, () => entry.session?.close("resource_exhausted"), line);
     entry.release = admission.release;
     entry.chosen = admission.chosen;

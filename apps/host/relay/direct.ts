@@ -18,7 +18,7 @@ import { GATE_HEADER, openGate, PEER_HEADER } from "./direct-gate.ts";
 import { createSocket } from "node:dgram";
 import { networkInterfaces } from "node:os";
 import type { NetworkInterfaceInfo } from "node:os";
-import { importPublicKey, importSecretKey, MAX_CARRIER_TEXT_BYTES, openDaemonSecureChannel } from "../../../packages/mux/relay-e2ee.ts";
+import { importPublicKey, importSecretKey, MAX_CARRIER_TEXT_BYTES, openDaemonCarrier } from "../../../packages/mux/relay-e2ee.ts";
 import type { Transport } from "../../../packages/mux/relay-e2ee.ts";
 import type { MuxClock } from "../../../packages/mux/relay-mux-engine.ts";
 import { isDirectCarrier, isTailnetCarrier, MAX_DIRECT_CARRIERS } from "../../../packages/mux/relay-mux.ts";
@@ -27,6 +27,7 @@ import { inTailnet } from "../services/access/access.ts";
 import type { RequestServices } from "../routes/dispatch.ts";
 import { privateLanPeer } from "../services/access/lan-https.ts";
 import { SignedInSessions } from "./admissions.ts";
+import type { ResumeTable } from "./resume.ts";
 import type { RelayIdentity } from "./identity.ts";
 import type { SuiteRecord } from "../../../packages/crypto/suite-record.ts";
 import { DirectMdnsAdvertiser } from "./mdns.ts";
@@ -136,6 +137,8 @@ export interface DirectCarrierOptions {
   readonly mdns?: boolean;
   /** This PC's signed suite record, for a device that offers the strip check (RelaySessionOptions.suiteRecord). */
   readonly suiteRecord?: () => SuiteRecord;
+  /** The resumable sessions, shared with the relay links: a session may come back here from the relay, or leave. */
+  readonly resumeTable?: ResumeTable;
 }
 
 interface SocketData {
@@ -382,11 +385,23 @@ export class DirectCarrier {
     this.carriers.set(id, carrier);
     socket.send(JSON.stringify({ type: "assigned", connection_id: id }));
     const { identity, services } = this.options;
-    void openDaemonSecureChannel(transport, {
+    let resumeKey: Uint8Array | undefined;
+    const table = this.options.resumeTable;
+    void openDaemonCarrier(transport, {
       daemonKeyPair: { publicKey: importPublicKey(identity.public_key), secretKey: importSecretKey(identity.secret_key) },
       events: { onmessage: (data) => { if (!this.stopped) carrier.session?.receive(data); } },
+      ...table ? {
+        onResumeKey: (key: Uint8Array) => { resumeKey = key; },
+        // a resumed carrier adopts the session it names and holds that session's place, never a new one
+        onResume: (text: string) => table.request(text, transport, (deviceId) => {
+          if (this.carriers.get(id) !== carrier) return;
+          carrier.cancelTimeout();
+          carrier.deviceId = deviceId;
+        }),
+      } : {},
     }).then((channel) => {
-      if (this.stopped || this.carriers.get(id) !== carrier || !channel.isOpen()) { channel.close(); return; }
+      if (channel === null) return;
+      if (this.stopped || this.carriers.get(id) !== carrier || !channel.isOpen()) { resumeKey?.fill(0); channel.close(); return; }
       carrier.cancelTimeout();
       const deadline = (): void => {
         if (carrier.session?.verifying) carrier.cancelTimeout = this.clock.setTimeout(() => socket.close(), 5_000);
@@ -399,6 +414,8 @@ export class DirectCarrier {
         channel, services, port: this.options.port, serverId: identity.server_id,
         serverVersion: this.options.serverVersion ?? appBuild.version(), minSupportedClient: this.options.minSupportedClient ?? MIN_SUPPORTED_CLIENT_VERSION,
         routingOverhead: 0, maxWireMessageBytes: 64 * 1024, noSasPairing: true,
+        ...table && resumeKey ? { resumeTable: table, resumeKey } : {},
+        onClose: () => carrier.release?.(),
         directCarriers: (tailnet) => this.advertised(tailnet),
         ...(this.options.suiteRecord ? { suiteRecord: this.options.suiteRecord } : {}),
         onAuthenticated: (deviceId) => this.authenticated(id, carrier, deviceId),
@@ -423,8 +440,8 @@ export class DirectCarrier {
     const carrier = this.carriers.get(socket.data.id);
     if (!carrier) return;
     carrier.cancelTimeout();
-    carrier.release?.();
     this.carriers.delete(socket.data.id);
+    // a session held for a resume keeps its place: it is released when the session ends
     carrier.transport.onclose?.(code, reason);
   }
 
@@ -433,7 +450,8 @@ export class DirectCarrier {
     carrier.cancelTimeout();
     carrier.deviceId = deviceId;
     if (!inTailnet(carrier.source) && carrier.port !== undefined) this.provenPort = carrier.port;
-    const line = carrier.session ? { route: inTailnet(carrier.source) ? "tailscale" as const : "lan" as const, since: Date.now(), mux: carrier.session.mux } : undefined;
+    const session = carrier.session;
+    const line = session ? { route: inTailnet(carrier.source) ? "tailscale" as const : "lan" as const, since: Date.now(), mux: session.mux, suspended: () => session.suspended } : undefined;
     const admission = this.signedIn.candidate(deviceId, () => carrier.session?.close("resource_exhausted"), line);
     carrier.release = admission.release;
     carrier.chosen = admission.chosen;
