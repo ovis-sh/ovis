@@ -559,7 +559,8 @@ export class ResumeCandidates {
       }
       // The random source is the caller's and may change this session; if it did, the request is judged again.
       const before = this.transitions;
-      const pcNonce = this.random(RESUME_NONCE_BYTES).slice();
+      // A copy, not .slice(): on a Node Buffer that is a view of the source's memory.
+      const pcNonce = new Uint8Array(this.random(RESUME_NONCE_BYTES));
       if (this.transitions !== before) continue;
       const { under, held: base } = verified;
       const made = this.derive(request, text, base, own, pcNonce);
@@ -693,10 +694,10 @@ export class ResumeClient {
   request(attempt: ResumeAttempt, counts: { received: bigint; submitted: bigint }): { text: string; nonce: Uint8Array } {
     this.usable(attempt);
     // The counts are read once and the draw copied at once: the same values are signed and sent, and a source that
-    // reuses its buffer cannot change this lane's nonce later.
+    // reuses its buffer cannot change this lane's nonce later. new Uint8Array copies; a Node Buffer's .slice() would not.
     const received = counts.received;
     const submitted = counts.submitted;
-    const nonce = sized(this.random(RESUME_NONCE_BYTES), RESUME_NONCE_BYTES, "client nonce").slice();
+    const nonce = new Uint8Array(sized(this.random(RESUME_NONCE_BYTES), RESUME_NONCE_BYTES, "client nonce"));
     // The getters and the random source are the caller's: the attempt must still be usable after them.
     const held = this.usable(attempt);
     const tag = requestTag(held.macs.request, this.root.rid, attempt.gen, nonce, received, submitted);

@@ -1,4 +1,5 @@
 import { describe, expect, it, spyOn } from "bun:test";
+import { randomFillSync } from "node:crypto";
 import { x25519 } from "@noble/curves/ed25519.js";
 import { hmac } from "@noble/hashes/hmac.js";
 import { sha256 } from "@noble/hashes/sha2.js";
@@ -8,7 +9,7 @@ import {
   answerTag, deriveGeneration, deriveMacKeys, deriveResumeRoot, encodeResumeAnswer, encodeResumeRefusal, encodeResumeRequest,
   MAX_RESUME_COUNT, MAX_RESUME_GENERATION, parseResumeAnswer, parseResumeRefusal, parseResumeRequest, requestTag,
   RESUME_STALE_GENERATION, RESUME_UNKNOWN_SESSION, ResumeCandidates, ResumeClient, ResumeTrafficKeys,
-  type ResumeAcceptance, type ResumeAttempt, type ResumeTake,
+  type RandomBytes, type ResumeAcceptance, type ResumeAttempt, type ResumeTake,
 } from "./resume-keys.ts";
 import { exportPublicKey, generateKeyPair, openClientSecureChannel, openDaemonSecureChannel, type Transport } from "./vendor/paseo-e2ee/e2ee.ts";
 import { openKeyedSecureChannel } from "./vendor/paseo-e2ee/secure-channel.ts";
@@ -893,6 +894,26 @@ describe("the PC's candidates and the client's step", () => {
     const accept = accepted(pc.accept(first.request, PC));
     expect(second.take(accept.resume.answer, CLIENT)).toEqual({ kind: "refused", reason: "tag" });
     expect(first.take(accept.resume.answer, CLIENT).kind).toBe("resumed");
+  });
+
+  it("keeps each lane's own nonce when the random source refills one Node Buffer, whose slice is a view", () => {
+    const buffered = (): RandomBytes => {
+      const scratch = Buffer.alloc(32);
+      return (length) => {
+        expect(length).toBe(32);
+        return randomFillSync(scratch);
+      };
+    };
+    const pc = ResumeCandidates.fromHandshake(range(0x00), range(0x20), buffered());
+    const client = ResumeClient.fromHandshake(range(0x00), range(0x20), buffered());
+    const attempt = next(client);
+    const first = attempt.lane(CLIENT);
+    const second = attempt.lane(CLIENT);
+    expect(parseResumeRequest(first.request)!.nonce).not.toEqual(parseResumeRequest(second.request)!.nonce);
+    const accept = accepted(pc.accept(first.request, PC));
+    // The other lane refuses by its own nonce's tag and leaves the attempt unspent for the lane it belongs to.
+    expect(second.take(accept.resume.answer, CLIENT)).toEqual({ kind: "refused", reason: "tag" });
+    resumed(first.take(accept.resume.answer, CLIENT));
   });
 
   it("builds no request for an attempt that the random source replaced while drawing its nonce", () => {
