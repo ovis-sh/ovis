@@ -1237,6 +1237,31 @@ describe("E-02 attempts through the web's RelayTransport, a relay lane and a dir
     expect([h.taps.filter((tap) => tap.route === "relay" && tap.opening === "e2ee_hello").length, h.disconnects, h.pane.attaches]).toEqual([1, 0, attaches]);
   });
 
+  it("Q5 (Astra round 2): the planned resume tries the address the probe proved first, ahead of two saved ones that assign and stay silent: it resumes direct with no disconnect", async () => {
+    const lan = ["192.168.1.20", "192.168.1.21", "192.168.1.22"];
+    const h = await setup({ direct: true, carriers: lan.map((host) => `ws://${host}:7444`) });
+    // .22 is the PC; .20 and .21 close on a probe's hello at once, and take a resume's socket and never answer it
+    const silent = (tap: Tap): void => {
+      if (tap.url.includes(lan[2]!)) return;
+      tap.rule = (direction, data) => {
+        if (direction === "toPc" && typeof data === "string" && (JSON.parse(data) as { type?: string }).type === "e2ee_hello") queueMicrotask(() => tap.cut());
+        return "swallow";
+      };
+    };
+    for (let count = 0; count < 12; count++) h.plans.direct.push({ setup: silent });
+    const attaches = h.pane.attaches;
+    h.clock.advance(2_000);
+    await until(() => h.taps.some((tap) => tap.route === "direct" && tap.url.includes(lan[2]!) && !tap.open), "the probe that proved .22");
+    // no new relay carrier: the switch has the direct addresses alone
+    for (let count = 0; count < 4; count++) h.plans.relay.push({ refuse: true });
+    h.clock.advance(5_000);
+    const resumes = (): Tap[] => h.taps.filter((tap) => tap.route === "direct" && tap.opening === "e2ee_resume");
+    await until(() => resumes().length >= 2 || h.transport.route === "direct", "the planned resume's direct requests");
+    expect(resumes()[0]!.url).toContain(lan[2]!);
+    await until(() => h.transport.route === "direct", "the direct resume");
+    expect([h.taps.filter((tap) => tap.route === "relay" && tap.opening === "e2ee_hello").length, h.disconnects, h.pane.attaches]).toEqual([1, 0, attaches]);
+  });
+
   /** The blackholed first attempt: the relay keeps its answer and the direct lane reads 4010, so the recovery attempt is next. */
   async function blackholed(h: Harness): Promise<void> {
     let direct: Tap | undefined;

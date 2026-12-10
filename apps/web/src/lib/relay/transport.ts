@@ -812,6 +812,8 @@ export class RelayTransport implements Transport {
         if (opened) await this.released(freed.promise, ending.signal);
         if (!proven) continue;
         if (!current()) return;
+        // the address that proved the PC goes first in the next race, before the relay is let go for it
+        this.directCarriers = [direct, ...(this.directCarriers ?? []).filter((other) => other !== direct)];
         // a resumable session switches by resume (Q5), with the same quiet gates: the relay's carrier is let go and the
         // resume races again, the proven carrier first
         if (channel.resumable) {
@@ -822,7 +824,6 @@ export class RelayTransport implements Transport {
         // make before break: a probe only proves the PC's key, and stops before the protected hello. A carrier fully
         // admitted beside the relay (hello, strip check, admission) replaces it; one refused for a changed offer is that
         // address's alone (openDirect records it), and the relay stays as it is. One waits at a time: a later one goes
-        this.directCarriers = [direct, ...(this.directCarriers ?? []).filter((other) => other !== direct)];
         let next: AdmittedBeside | undefined;
         // its close before the switch, or a socket no longer open when the relay would go, calls the switch off: the relay stays
         const cancelSwitch = (): void => { if (next !== undefined && this.adopted === next) { this.adopted = undefined; this.routeChanged(); } };
