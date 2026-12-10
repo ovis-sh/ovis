@@ -167,8 +167,14 @@ if (import.meta.main) {
     // a new file, made under a name nothing holds yet, renamed over the old replaces its entry: a link elsewhere keeps its bytes
     write: (path, text) => {
       const temp = join(dirname(at(path)), `.${basename(path)}.${randomUUID()}.tmp`);
-      writeFileSync(temp, text, { flag: "wx" });
-      try { renameSync(temp, at(path)); } catch (error) { rmSync(temp, { force: true }); throw error; }
+      try {
+        writeFileSync(temp, text, { flag: "wx" });
+        renameSync(temp, at(path));
+      } catch (error) {
+        // EEXIST: "wx" found the name taken, by something not this call's, which stays; any other failure left this call's own file
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") rmSync(temp, { force: true });
+        throw error;
+      }
     },
     measure: (records) => ({ lengths: fileLengths(records.longFiles.roles), violations: countByFile(layerEdges()), agentFolders: countByFile(agentFolderCrossings()), cycles: importCycles(cycleGraph()) }),
     inRepo: (path) => contains(realRepo, real(at(path))),

@@ -354,6 +354,27 @@ function countRatchet({ json, what, counts, list, instead }: {
   });
 }
 
+/** The base entries two entries of `now` both take, a renamed file's under its old path: a rename moves an entry, it never copies one. */
+function claimedTwice(now: Readonly<Record<string, number>>, before: Readonly<Record<string, number>>, renames: ReadonlyMap<string, string>): string[] {
+  const takers = new Map<string, string[]>();
+  for (const file of Object.keys(now)) {
+    const from = renames.get(file) ?? file;
+    if (from in before) takers.set(from, [...takers.get(from) ?? [], file]);
+  }
+  return [...takers].filter(([, files]) => files.length > 1).map(([from, files]) => `${files.join(" and ")}: both take the base's entry for ${from}`);
+}
+
+/** Fails when two entries of `json` both take one entry of the base's: a ceiling no exact check holds may not be copied by a rename. */
+function noCopiedEntries(json: string): void {
+  it(`lets no two entries of ${json} take one entry of the base's`, () => {
+    const base = ratchetBase();
+    const text = base === null ? null : atBase(base, json);
+    if (base === null || text === null) return;
+    fail(claimedTwice(JSON.parse(read(json)) as Record<string, number>, JSON.parse(text) as Record<string, number>, renamesSince(base)),
+      `A file renamed with git mv takes its entry in ${json} along, and leaves its old path: take the old entry out.`);
+  });
+}
+
 const WAIT_FOR_THE_CONDITION = "Wait for the condition, not for a set time: poll in a loop bounded by a deadline (`const deadline = Date.now() + 10_000; while (!done()) { if (Date.now() > deadline) throw new Error(\"…\"); await Bun.sleep(25); }`), or race a timeout against the event (`Promise.race`).";
 
 describe("fixed sleeps", () => {
@@ -623,6 +644,13 @@ describe("server layers", () => {
     list: (file) => edges().filter((edge) => edge.from === file).map(say),
     instead: `These files import a higher layer.\n${INSTEAD}`,
   });
+  noCopiedEntries(VIOLATIONS);
+
+  it("finds two entries that take one base entry, and lets a renamed file take it alone", () => {
+    const moved = new Map([["c.ts", "a.ts"]]);
+    expect(claimedTwice({ "c.ts": 2 }, { "a.ts": 2, "b.ts": 2 }, moved)).toEqual([]);
+    expect(claimedTwice({ "a.ts": 2, "c.ts": 2 }, { "a.ts": 2, "b.ts": 2 }, moved)).toEqual(["a.ts and c.ts: both take the base's entry for a.ts"]);
+  });
 
   /** The rows of PENDING in `now` that `base` lacks or sends to another folder: the mover moves a file where its row says. */
   const pendingGrowth = (base: string, now: string): string[] => {
@@ -723,6 +751,7 @@ describe("agent folders", () => {
     list: (file) => crossings().filter((crossing) => crossing.from === file).map((crossing) => `${crossing.from}:${crossing.line} imports ${crossing.to}`),
     instead: INSTEAD,
   });
+  noCopiedEntries(AGENT_FOLDERS);
 
   it("counts a type, a re-export, an import(), a folder's index and a top-level table, never common or a test", () => {
     const a = `${AGENTS}/alpha`, b = `${AGENTS}/beta`, common = `${AGENTS}/common`;
