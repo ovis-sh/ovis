@@ -21,7 +21,12 @@ if (pullArg !== undefined) {
     console.log(`::error title=Pull request title::Pull request ${pullArg}'s current title could not be read (${response ? `HTTP ${response.status}` : "no answer"}).`);
     process.exit(1);
   }
-  const { title, body } = await response.json();
+  const { title, body, state, number } = await response.json();
+  // a queued pull request is open; a closed one, or another number, is no title of this run's
+  if (state !== "open" || String(number) !== pullArg) {
+    console.log(`::error title=Pull request title::Pull request ${pullArg} is not an open pull request (state: ${typeof state === "string" ? state : "unknown"}).`);
+    process.exit(1);
+  }
   current = { title, body };
 }
 if (current === undefined && file === undefined && process.env.GITHUB_EVENT_NAME !== "pull_request") {

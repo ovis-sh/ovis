@@ -834,8 +834,9 @@ describe("ci.yml", () => {
     "scripts/build-cache.ts",
     "scripts/check-report.ts", "scripts/check.ts",
     "scripts/self-hosted-runner/job-started.sh",
-    // the title rules: they check a pull request's title, which neither main's push run nor a Release run has
-    "scripts/pr-title-check.mjs",
+    // the title rules and CI verdict's tests: they check a pull request's title, which neither main's push run nor a
+    // Release run has
+    "scripts/pr-title-check.mjs", "scripts/ci-verdict.test.ts",
     "scripts/build-cache.test.ts", "scripts/check-report.test.ts", "scripts/check.test.ts", "scripts/pr-title.test.ts", "scripts/self-hosted-runner.test.ts",
     "scripts/self-hosted-runner/hook-test-harness.sh",
     // only a merge_group run lets a test that passes when run again pass its job; main's push run and a Release run

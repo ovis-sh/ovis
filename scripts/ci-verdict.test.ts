@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 // ci.yml's CI verdict: the one required check. Its decision step runs here with each needed job's result planted.
@@ -66,12 +66,27 @@ describe("CI verdict", () => {
     };
     expect(number({ NUMBER: "5951", GITHUB_REF: "refs/pull/5951/merge" })).toBe("number=5951");
     expect(number({ NUMBER: "", GITHUB_REF: "refs/heads/gh-readonly-queue/main/pr-5902-0123abcdef" })).toBe("number=5902");
-    expect(number({ NUMBER: "", GITHUB_REF: "refs/heads/main" })).toBe("");
+    expect(number({ NUMBER: "", GITHUB_REF: "refs/heads/main", GITHUB_EVENT_NAME: "push" })).toBe("");
+    // a merge queue run whose ref names no pull request fails Detect changes, so CI verdict cannot pass unchecked
+    const out = `${process.env.TMPDIR ?? "/tmp"}/verdict-pull-bad-${process.pid}`;
+    const bad = spawnSync("bash", ["-e", "-c", pullStep.run!], { env: { PATH: process.env.PATH ?? "", GITHUB_OUTPUT: out, NUMBER: "", GITHUB_REF: "refs/heads/gh-readonly-queue/main/odd", GITHUB_EVENT_NAME: "merge_group" } });
+    expect(bad.status).toBe(1);
+  });
+
+  it("is given pull-requests: read by every workflow that calls ci.yml, so the call is not refused", () => {
+    const dir = `${root}.github/workflows`;
+    const callers = readdirSync(dir).filter((name) => name.endsWith(".yml")).flatMap((name) => {
+      const workflow = Bun.YAML.parse(readFileSync(`${dir}/${name}`, "utf8")) as { jobs: Record<string, Job> };
+      return Object.entries(workflow.jobs).filter(([, job]) => job.uses === "./.github/workflows/ci.yml" || job.uses === "./.github/workflows/release-validate.yml").map(([id, job]) => [name, id, job.permissions?.["pull-requests"]]);
+    });
+    expect(callers.length).toBeGreaterThanOrEqual(4);
+    for (const caller of callers) expect(caller).toEqual([caller[0], caller[1], "read"]);
   });
 
   it("fails a title edited after the pull request's CI when the run decides, and passes a good one", async () => {
     let title = "fix(chat): keep the finished turn finished after Send";
-    const server = Bun.serve({ port: 0, fetch: (request) => new URL(request.url).pathname === "/repos/ovis-sh/ovis/pulls/7" ? Response.json({ title, body: "Opened by Dori lane test." }) : new Response("no", { status: 404 }) });
+    let state = "open";
+    const server = Bun.serve({ port: 0, fetch: (request) => new URL(request.url).pathname === "/repos/ovis-sh/ovis/pulls/7" ? Response.json({ title, body: "Opened by Dori lane test.", state, number: 7 }) : new Response("no", { status: 404 }) });
     try {
       const run = () => Bun.spawn(["node", `${root}scripts/pr-title-check.mjs`, "--pull", "7"], { env: { PATH: process.env.PATH ?? "", GITHUB_API_URL: `http://127.0.0.1:${server.port}`, GITHUB_REPOSITORY: "ovis-sh/ovis" }, stdout: "pipe", stderr: "pipe" }).exited;
       expect(await run()).toBe(0);
@@ -79,6 +94,12 @@ describe("CI verdict", () => {
       expect(await run()).toBe(1);
       title = "fix(chat): 끝난 턴 유지";
       expect(await run()).toBe(1);
+      // a good title on a closed pull request is no title of a queued run
+      title = "fix(chat): keep the finished turn finished after Send";
+      state = "closed";
+      expect(await run()).toBe(1);
+      state = "open";
+      expect(await run()).toBe(0);
       const missing = await Bun.spawn(["node", `${root}scripts/pr-title-check.mjs`, "--pull", "8"], { env: { PATH: process.env.PATH ?? "", GITHUB_API_URL: `http://127.0.0.1:${server.port}`, GITHUB_REPOSITORY: "ovis-sh/ovis" }, stdout: "pipe", stderr: "pipe" }).exited;
       expect(missing).toBe(1);
     } finally {
