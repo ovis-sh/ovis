@@ -168,7 +168,7 @@ export async function toCancel(repo: string, api: Gh = gh, nowMs = Date.now()): 
 }
 
 /** What GitHub has now beside the heartbeat; the run `self` (an admitting soak run) is not counted. */
-export async function activity(repo: string, heartbeat: Heartbeat | string, self: number | null = null, api: Gh = gh, nowMs = Date.now()): Promise<Activity> {
+export async function activity(repo: string, heartbeat: Heartbeat | string, self: number | null = null, api: Gh = gh, now: () => number = Date.now): Promise<Activity> {
   const runs = (await activeRuns(repo, api)).filter((run) => run.id !== self);
   const jobs: JobInfo[] = [];
   const queueJobs: JobInfo[] = [];
@@ -182,7 +182,8 @@ export async function activity(repo: string, heartbeat: Heartbeat | string, self
     queueRuns: runs.filter(isQueueRun).length,
     soakRuns: runs.filter(isSoakRun).length,
     soakRunIds: runs.filter(isSoakRun).map((run) => run.id),
-    queueWaiting: queueWaiting(queueJobs, nowMs),
+    // the clock read after the lists: a queue job that crossed its minute while they were read counts
+    queueWaiting: queueWaiting(queueJobs, now()),
   };
 }
 
@@ -199,7 +200,7 @@ export async function dispatchTick(repo: string, heartbeat: Heartbeat | string, 
   if (cancel.length > 0) return { act: "cancel", ids: cancel };
   let seen: Activity;
   try {
-    seen = await activity(repo, heartbeat, null, api, now());
+    seen = await activity(repo, heartbeat, null, api, now);
   } catch (error) {
     // a list it could not read admits nothing; but a queue job that has waited its minute since is still served
     const again = await toCancel(repo, api, now());

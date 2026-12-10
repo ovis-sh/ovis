@@ -175,7 +175,14 @@ describe("the merge queue comes first", () => {
       const id = Number(/runs\/(\d+)\/jobs/.exec(path)![1]);
       return JSON.stringify([{ jobs: id === 2 ? [] : [job("queued", 120)] }]);
     };
-    expect(await activity("o/r", parseHeartbeat(`${NOW / 1000} 30 12 9`), null, api, NOW)).toMatchObject({ queueRuns: 1, soakRuns: 1, soakRunIds: [2], queueWaiting: 1, ciQueued: 2 });
+    expect(await activity("o/r", parseHeartbeat(`${NOW / 1000} 30 12 9`), null, api, () => NOW)).toMatchObject({ queueRuns: 1, soakRuns: 1, soakRunIds: [2], queueWaiting: 1, ciQueued: 2 });
+    // the clock is read once the jobs are listed: a queue job that crossed its minute while they were read counts
+    let listed = false;
+    const slow = async (args: string[]) => {
+      if (args[1]!.includes("/jobs")) { listed = true; return JSON.stringify([{ jobs: args[1]!.includes("runs/1/") ? [job("queued", QUEUE_WAIT_S - 1)] : [] }]); }
+      return api(args);
+    };
+    expect((await activity("o/r", parseHeartbeat(`${NOW / 1000} 30 12 9`), null, slow, () => (listed ? NOW + 2_000 : NOW))).queueWaiting).toBe(1);
   });
 });
 
