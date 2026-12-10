@@ -208,7 +208,8 @@ function enqueue(kept: KeyHistory, serverId: string, step: () => Promise<void>):
  *
  * Whether an observation was applied is a fact the history keeps (`applied`), never read from stamps: a copy of one it
  * applied, left on a row, changes nothing when it is found again; any other is applied now by the record's own rule
- * (nextSuiteRecord), so a later authentic lower seq is still taken, and logged. No max-seq shortcut.
+ * (nextSuiteRecord), so a later authentic lower seq is still taken, and logged. No max-seq shortcut. A pc_older it decides
+ * is kept as `untold` until the write's follow-up said it (writeObservations), so a stop in between does not lose it.
  */
 function applyObservation(value: RelayDevice["suite"], observation: SuiteObservation, serverId: string, claimed: boolean) {
   if (value?.applied?.includes(observation.id)) return { suite: value, outcome: { notices: [] }, claimed };
@@ -220,17 +221,18 @@ function applyObservation(value: RelayDevice["suite"], observation: SuiteObserva
   let owns = claimed;
   if (decided.notice === "pc_suite_off") { unshown = decided.notice; notices.push(decided.notice); owns = true; }
   else if (unshown !== undefined && !owns) { notices.push(unshown); owns = true; }
-  if (decided.notice === "pc_older") notices.push(decided.notice);
+  let untold = value?.untold;
+  if (decided.notice === "pc_older") { notices.push(decided.notice); untold = [...untold ?? [], observation.id].slice(-SUITE_APPLIED_MAX); }
   const suite: NonNullable<RelayDevice["suite"]> = { best: decided.best, ...(next.record === undefined ? {} : { record: next.record }),
-    applied, ...(unshown === undefined ? {} : { unshown }) };
+    applied, ...(unshown === undefined ? {} : { unshown }), ...(untold === undefined ? {} : { untold }) };
   return { suite, outcome: { notices, ...(next.change === undefined ? {} : { change: next.change }) }, claimed: owns };
 }
-/** `value` without `ids` among the observations it names as applied; undefined when it names none of them. */
-function withoutApplied(value: RelayDevice["suite"], ids: readonly string[]): RelayDevice["suite"] {
-  if (!value?.applied?.some((id) => ids.includes(id))) return undefined;
-  const { applied, ...rest } = value;
-  const left = applied.filter((id) => !ids.includes(id));
-  return left.length === 0 ? rest : { ...rest, applied: left };
+/** `value` without `ids` among the observations it names in `field`; undefined when it names none of them there. */
+function withoutIds(value: RelayDevice["suite"], ids: readonly string[], field: "applied" | "untold" = "applied"): RelayDevice["suite"] {
+  if (!value?.[field]?.some((id) => ids.includes(id))) return undefined;
+  const { [field]: named = [], ...rest } = value;
+  const left = named.filter((id) => !ids.includes(id));
+  return left.length === 0 ? rest : { ...rest, [field]: left };
 }
 /**
  * The order of this device's admissions to one PC key: the clock, but always past every stamp it gave before, in this run
@@ -265,12 +267,15 @@ function writeObservations(store: RelayDeviceStore, history: SuiteHistory, serve
     const retiring = [...kept.retired];
     for (const observation of batch) kept.inFlight.add(observation.id);
     const outcomes = new Map<string, Outcome>();
+    // pc_older an earlier write applied and did not say: a client that stopped in between (RelayDevice suite `untold`)
+    let owed: readonly string[] = [];
     try {
       try {
         await history.update(serverId, serverPublicKey, (current) => {
           outcomes.clear();
           const base = current ?? row?.suite;
-          let value = withoutApplied(base, retiring) ?? base;
+          owed = base?.untold ?? [];
+          let value = withoutIds(base, retiring) ?? base;
           let claimed = false;
           for (const observation of batch) {
             const applied = applyObservation(value, observation, serverId, claimed);
@@ -297,7 +302,7 @@ function writeObservations(store: RelayDeviceStore, history: SuiteHistory, serve
       }).then(async () => {
         if (cleared.length === 0) return;
         for (const id of cleared) kept.retired.add(id);
-        await history.update(serverId, serverPublicKey, (current) => withoutApplied(current, cleared));
+        await history.update(serverId, serverPublicKey, (current) => withoutIds(current, cleared));
         for (const id of cleared) kept.retired.delete(id);
       }, (error: unknown) => {
         console.warn(`Ovis: the observations written to the suite history of PC ${serverId} stay on its row`, error instanceof Error ? error.name : error);
@@ -324,6 +329,14 @@ function writeObservations(store: RelayDeviceStore, history: SuiteHistory, serve
       } catch (error) {
         console.warn(`Ovis: a follow-up of the suite history of PC ${serverId} failed`, error instanceof Error ? error.name : error);
       }
+    }
+    // said only now, so a stop before this leaves them for the next write: a duplicate at worst, never a loss
+    owed.forEach(() => console.warn(`Ovis: an earlier connection to PC ${serverId} used a weaker security suite (pc_older)`));
+    const told = [...owed, ...batch.filter((observation) => outcomes.get(observation.id)?.notices.includes("pc_older")).map((observation) => observation.id)];
+    if (told.length > 0) {
+      await history.update(serverId, serverPublicKey, (current) => withoutIds(current, told, "untold")).catch((error: unknown) => {
+        console.warn(`Ovis: the suite history of PC ${serverId} still names a pc_older that was said`, error instanceof Error ? error.name : error);
+      });
     }
   });
 }

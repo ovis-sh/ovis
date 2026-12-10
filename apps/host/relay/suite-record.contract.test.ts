@@ -727,6 +727,42 @@ describe("E-03 strip check and suite record, real host session and real phone ch
     expect(values.get(phone.key)?.best).toBe(1);
   });
 
+  // Astra, confirm 6: a pc_older the history applied is said though the client stopped before its follow-up
+  it("logs an earlier older-PC connection's pc_older once after a restart that came between its history write and its row cleanup, and tells the new connection only its own", async () => {
+    const log = warnings();
+    const phone = await onePhone();
+    const values = new Map<string, NonNullable<RelayDevice["suite"]>>([[phone.key, { best: 2 }]]);
+    const keyed = keyedStore(values);
+    // the first run's row writes: admission goes through, the cleanup after the history write never lands
+    const rows = rowStore(phone.rows, keyed.suites);
+    const cleanupHeld = deferred<void>();
+    let rowWrites = 0;
+    const holdingCleanup: RelayDeviceStore = { ...rows, update: (serverId, change) => {
+      rowWrites += 1;
+      if (rowWrites === 1) return rows.update(serverId, change);
+      cleanupHeld.resolve();
+      return new Promise<never>(() => {});
+    } };
+    const earlier = await connect({ on: phone.fixture, device: phone.device, keys: phone.keys, store: holdingCleanup, editWelcome: asOlderPc });
+    (await earlier.opened(false)).close();
+    await bounded(cleanupHeld.promise, 10_000, "the row cleanup after the history write");
+    const copy = phone.rows.get(phone.serverId)?.suite_pending?.[0]?.id;
+    if (copy === undefined) throw new Error("The row lost its copy of the observation");
+    expect([values.get(phone.key)?.applied, values.get(phone.key)?.untold]).toEqual([[copy], [copy]]);
+    expect(earlier.notices).toEqual([]);
+    expect(log().filter((line) => line.includes("pc_older"))).toEqual([]);
+    // the client starts again, and a checked open on the same row writes next
+    const restarted = keyedStore(values);
+    const now = await connect({ on: phone.fixture, device: phone.device, keys: phone.keys, store: rowStore(phone.rows, restarted.suites) });
+    (await now.opened()).close();
+    // writes: the observations, the retired ids, the pc_older said, the pc_suite_off shown
+    await bounded(restarted.written(4), 10_000, "the writes after the follow-up");
+    expect(now.notices).toEqual(["pc_suite_off"]);
+    expect(log().filter((line) => line.includes("pc_older"))).toEqual([`Ovis: an earlier connection to PC ${phone.serverId} used a weaker security suite (pc_older)`]);
+    expect(values.get(phone.key)).toEqual({ best: 1, record: sign(phone.keys, [1], SEQ) });
+    expect(phone.rows.get(phone.serverId)?.suite_pending).toEqual([]);
+  });
+
   // Astra, fifth pass: two observations in one write make one move, so one pc_suite_off, told by its owner alone
   it("tells pc_suite_off once across two listening opens whose observations go in one write", async () => {
     const phone = await onePhone();
