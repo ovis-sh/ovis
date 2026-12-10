@@ -24,6 +24,7 @@ const allowed: Record<string, string> = {
     'echo "$RUNNER_TEMP/herdr-bin" >> "$GITHUB_PATH"',
   ].join("\n"),
   "ci.yml/browser-other/Pinned ffmpeg for the relay media run": "bash scripts/ci-ffmpeg.sh --pinned",
+  "soak.yml/soak/Pinned ffmpeg for the relay media run": "bash scripts/ci-ffmpeg.sh --pinned",
   "windows-terminal-qa.yml/qa/Install checksum-pinned herdr 0.9.3": [
     "$zip = Join-Path $env:RUNNER_TEMP 'herdr-windows-x86_64.zip'",
     "$dir = Join-Path $env:RUNNER_TEMP 'herdr-bin'",
@@ -91,6 +92,7 @@ const otherUses = [
   "ci-flakes.yml/report/Write the flake ledger's daily report",
   "ci.yml/changes/Choose the Linux runner",
   "ci.yml/changes/Find the last main commit CI passed",
+  "ci.yml/changes/Find the merge queue run that passed this commit",
   "ci.yml/verdict/Check the pull request's current title and description",
   "desktop-rollout.yml/plan/Work out the release's share",
   "desktop-rollout.yml/attach/Replace the release's update feeds",
@@ -102,6 +104,7 @@ const otherUses = [
   "queue-flakes.yml/import/Fold the old tracking issue in and close it",
   "queue-flakes.yml/record/Look for anything to record",
   "queue-flakes.yml/record/Record the run's flakes in the ledger",
+  "soak.yml/admit/Ask the runners again",
   "release-validate.yml/reuse/Ask whether main's CI already passed this commit",
   "release-validate.yml/render/Find the last published Ovis release",
   "release.yml/publish/Publish the validated commit",
