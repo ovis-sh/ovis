@@ -243,7 +243,7 @@ provider), and FCM carries the encrypted alerts, as service providers.
 usage counts, in the PC's browser and in the app alike, and the PC's owner can also block them with
 `OVIS_TELEMETRY=0` or `DO_NOT_TRACK=1`. Nothing goes out before the client has shown its one-line
 notice. They never include pane names, paths, terminal content, code or messages. What they hold
-is in [the guide](../../docs/guide.md#anonymous-usage-counts); `https://ovis.sh/privacy/` (and
+is in [the guide](../../../docs/guide.md#anonymous-usage-counts); `https://ovis.sh/privacy/` (and
 `/ko/privacy/`) says the same.
 
 ### PCs over SSH

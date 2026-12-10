@@ -141,7 +141,7 @@ turned off under Settings > About > Anonymous usage counts (in the app or on the
 `OVIS_TELEMETRY=0` on the PC. They hold a random ID made on the PC, the settings snapshot and how
 often the app's buttons were used (never what was typed or which pane), and the country the
 receiver reads from the PC's address (the address is not stored); the full list is in
-[the guide](../../docs/guide.md#anonymous-usage-counts).
+[the guide](../../../docs/guide.md#anonymous-usage-counts).
 A second route reaches the developer only once the user signs in (signing in is optional): the
 app signs in with the developer's account service, `account.ovis.sh` (`docs/account.md`), which
 keeps a random account ID and, for each sign-in method added, a one-way hash of that provider's
