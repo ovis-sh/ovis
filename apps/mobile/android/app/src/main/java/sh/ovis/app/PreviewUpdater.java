@@ -32,7 +32,7 @@ import org.json.JSONObject;
 /**
  * The preview build's and the Nightly's own updates (build types "preview" and "nightly" in build.gradle): only they
  * have a feed, BuildConfig.PREVIEW_FEED (OVIS_PREVIEW_FEED for a preview; the android-nightly prerelease for the
- * Nightly), and the permission to hand an APK to the system installer (src/preview, src/nightly AndroidManifest.xml).
+ * Nightly), and the permission to hand an APK to the system installer (apps/web/src/preview, apps/web/src/nightly AndroidManifest.xml).
  * Every other build has neither, and its state is "off". The feed is a folder with version.json, {"versionCode": 1021,
  * "versionName": "1.0.6-preview.21", "apk": "<file>", "sha256": "<hex>"}, beside the APK it names. The Nightly also has
  * Get beta updates in Settings → About: off, the app no longer checks by itself when it opens.

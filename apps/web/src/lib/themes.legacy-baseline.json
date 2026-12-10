@@ -837,8 +837,8 @@
   },
   "source": {
     "commit": "199df986f7db927452a8b097aa27c396f32e522a",
-    "css": "apps/web/src/styles.css",
-    "terminal": "apps/web/src/lib/settings.ts terminalTheme()",
-    "themeColor": "apps/web/src/lib/settings.ts themeColor()"
+    "css": "src/styles.css",
+    "terminal": "src/lib/settings.ts terminalTheme()",
+    "themeColor": "src/lib/settings.ts themeColor()"
   }
 }
