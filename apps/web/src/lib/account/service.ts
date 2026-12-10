@@ -18,6 +18,8 @@ import {
   deleteDoorbell, failure, holdsDoorbell, isRecord, listingChanged, parseAccountLimits, parsePc, requestToken, sameSignIn, signInIdOf,
   type AccountServiceOptions, type Admission, type DirectoryPc, type Fetch, type JoinedAccount, type PcAddProof, type PcApprovalRequest, type SendAgain, type SignInSnapshot,
 } from "./service-wire.ts";
+// apps/cli/plugin-link.ts sits at its long-files entry, so it keeps one import line from here
+export { AccountServiceError, DEVICE_PROVIDERS, offeredProviders, type DeviceProvider, type DirectoryPc } from "./service-wire.ts";
 
 /**
  * The account service's clock against this device's, in ms to add to Date.now(), as its last PC list said (`now`,
