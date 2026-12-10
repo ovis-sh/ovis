@@ -41,6 +41,10 @@ Runners register with `--disableupdate`, so `RUNNER_VERSION` in the Dockerfile s
 
 The launcher keeps a bare git mirror and Bun's install cache for the default branch's lockfile in `<--cache-dir>/OWNER/NAME` (default `~/.cache/ovis-ci-runner/OWNER/NAME`), mounted read-only at `/cache` in every runner container. A cache it cannot refresh only means more downloads; the journal says `[cache] ...`. The first runners wait for the first refresh up to `--cache-wait` seconds (default 120). `--no-cache` turns both off.
 
+## The runner image follows the default branch
+
+With the host caches on, every cache refresh (once a minute) compares the tree of the default branch's `scripts/self-hosted-runner` with the one the image `herdr-ci-runner:local` was built from (its label `org.ovis.runner-tree`). When they differ, the launcher builds the image again from that tree (`git archive` from the mirror, at the lowest CPU priority), and until an image of that tree is there no slot starts a runner: the slot logs "the runner image is not built from the default branch's scripts/self-hosted-runner yet" and retries. A job container always starts from the current tag, so the next job uses a new image without a restart. A host started with `--no-cache` keeps the image it has; build it again with `--build`.
+
 ## Build cache
 
 `run.sh --build-cache DIR --build-cache-writer LOGIN` lets the first job of a run that runs `bun run build` build it and the others restore its `dist/` (`scripts/build-cache.ts`). Point DIR at RAM (`/dev/shm/ovis-build-cache`); `--build-cache-mb` (default 2048) bounds it. Under SELinux the launcher's `container_file_t` label lasts only until the next `restorecon`, so give the cache directory and the outboxes (`~/.local/state/ovis-ci-runner/build-outbox`) a `semanage fcontext` rule for it.

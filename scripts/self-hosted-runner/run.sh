@@ -526,6 +526,27 @@ refresh_bun_cache() {
   find "$BUN_CACHES" -maxdepth 1 -name '.failed-*' -mmin +60 -delete 2>/dev/null || true
 }
 
+# The runner image follows the default branch's scripts/self-hosted-runner: an image built from an older one lacks
+# what that branch's jobs expect of it (a toolchain, a target) and fails them in ways that read as their own bugs. Each
+# refresh compares the tree it was built from (its label org.ovis.runner-tree) with the branch's and builds it again,
+# at the lowest priority, when they differ; until an image of the branch's tree is there no slot starts a runner. A
+# branch without that folder, or a tree that cannot be read, leaves the image as it is.
+refresh_image() {
+  local tree have
+  [ -n "$DEFAULT_REF" ] || return 1
+  tree="$(git -C "$MIRROR" rev-parse --verify -q "$DEFAULT_REF:scripts/self-hosted-runner")" || return 0
+  printf '%s\n' "$tree" > "$STATE_DIR/runner-tree"
+  have="$(docker image inspect -f '{{index .Config.Labels "org.ovis.runner-tree"}}' "$IMAGE" 2>/dev/null || true)"
+  [ "$have" = "$tree" ] && return 0
+  echo "[image] building $IMAGE from the default branch's scripts/self-hosted-runner ($tree); built from ${have:-an unknown tree}" >&2
+  git -C "$MIRROR" archive --format=tar "$tree" > "$STATE_DIR/runner-context.tar" || return 1
+  nice -n 19 docker build -q ${CGROUP_PARENT:+--cgroup-parent "$CGROUP_PARENT"} --label "org.ovis.runner-tree=$tree" -t "$IMAGE" - \
+    < "$STATE_DIR/runner-context.tar" >/dev/null
+  local status=$?
+  rm -f "$STATE_DIR/runner-context.tar"
+  return "$status"
+}
+
 # git and Docker write with the umask: the runner containers read the caches as another user.
 # The Bun cache is built only after this refresh confirmed the default branch: never from a stale or
 # initial HEAD. On a stop, the trap waits for the command running now (bash runs it after that
@@ -535,8 +556,13 @@ refresh_caches() (
   trap 'exit 143' TERM
   if ! refresh_mirror; then
     echo "[cache] could not refresh the git mirror $MIRROR from github.com/$REPO, or GitHub named no default branch it holds" >&2
-  elif ! refresh_bun_cache; then
+    return 0
+  fi
+  if ! refresh_bun_cache; then
     echo "[cache] could not build the Bun cache in $BUN_CACHES for the default branch's bun.lock" >&2
+  fi
+  if ! refresh_image; then
+    echo "[image] could not build $IMAGE from the default branch's scripts/self-hosted-runner: no runner starts on the old image" >&2
   fi
   return 0
 )
@@ -839,6 +865,8 @@ slot_loop() {
     if [ "$OFFER" = 1 ] && [ "$slot" -gt "$((10#$RESERVED))" ]; then offer_wait "$name" "https://github.com/$REPO $labels"; fi
     if ! start_slots; then problem="could not make the check slots in $SLOTS"
     elif ! slot_network "$name-net" "$slot"; then problem="$NETWORK_PROBLEM"
+    elif [ -s "$STATE_DIR/runner-tree" ] && [ "$(docker image inspect -f '{{index .Config.Labels "org.ovis.runner-tree"}}' "$IMAGE" 2>/dev/null)" != "$(cat "$STATE_DIR/runner-tree")" ]; then
+      problem="the runner image is not built from the default branch's scripts/self-hosted-runner yet"
     # bounded, so an offer claim (ten minutes) always outlives the attempt that made it
     elif ! token="$(timeout 120 gh api -X POST "repos/$REPO/actions/runners/registration-token" --jq .token)"; then problem="could not fetch a registration token"
     fi
