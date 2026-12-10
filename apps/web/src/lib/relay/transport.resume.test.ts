@@ -1262,6 +1262,40 @@ describe("E-02 attempts through the web's RelayTransport, a relay lane and a dir
     expect([h.taps.filter((tap) => tap.route === "relay" && tap.opening === "e2ee_hello").length, h.disconnects, h.pane.attaches]).toEqual([1, 0, attaches]);
   });
 
+  it("Q5 (Astra round 3): a relay lost before the quiet gate switched is no planned switch: the resume races the saved order, and reaches the address that serves the PC now", async () => {
+    const lan = ["192.168.1.20", "192.168.1.21", "192.168.1.22"];
+    const h = await setup({ direct: true, carriers: lan.map((host) => `ws://${host}:7444`) });
+    // before the handover .22 is the PC; after it .21 is, and the other two close on a probe's hello at once and take a
+    // resume's socket without ever answering it
+    let pc = lan[2]!;
+    const silent = (tap: Tap): void => {
+      if (tap.url.includes(pc)) return;
+      tap.rule = (direction, data) => {
+        if (direction === "toPc" && typeof data === "string" && (JSON.parse(data) as { type?: string }).type === "e2ee_hello") queueMicrotask(() => tap.cut());
+        return "swallow";
+      };
+    };
+    for (let count = 0; count < 12; count++) h.plans.direct.push({ setup: silent });
+    // the quiet gate a proof starts (closeWhenIdle): its first check runs as it is entered
+    const view = h.transport as unknown as { closeWhenIdle: (...args: never[]) => Promise<void> };
+    const gate = view.closeWhenIdle.bind(h.transport);
+    let gated = 0;
+    view.closeWhenIdle = (...args: never[]) => { const checks = gate(...args); gated++; signal(); return checks; };
+    const attaches = h.pane.attaches;
+    h.clock.advance(2_000);
+    await until(() => gated > 0, "the quiet gate the proof of .22 started");
+    // its first check found the relay busy: the relay still carries the session when it goes
+    expect(h.transport.route).toBe("relay");
+    pc = lan[1]!;
+    for (let count = 0; count < 4; count++) h.plans.relay.push({ refuse: true });
+    h.taps.find((tap) => tap.route === "relay" && tap.open)!.cut();
+    const resumes = (): Tap[] => h.taps.filter((tap) => tap.route === "direct" && tap.opening === "e2ee_resume");
+    await until(() => resumes().length >= 2 || h.transport.route === "direct", "the resume's direct requests");
+    expect(resumes().slice(0, 2).map((tap) => tap.url.replace(/^ws:\/\/([^:]+):.*$/, "$1"))).toEqual([lan[0]!, lan[1]!]);
+    await until(() => h.transport.route === "direct", "the direct resume on .21");
+    expect([h.taps.filter((tap) => tap.route === "relay" && tap.opening === "e2ee_hello").length, h.disconnects, h.pane.attaches]).toEqual([1, 0, attaches]);
+  });
+
   /** The blackholed first attempt: the relay keeps its answer and the direct lane reads 4010, so the recovery attempt is next. */
   async function blackholed(h: Harness): Promise<void> {
     let direct: Tap | undefined;
