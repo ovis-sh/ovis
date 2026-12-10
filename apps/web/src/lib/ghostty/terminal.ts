@@ -21,6 +21,7 @@ import { hookedStream, ParserHooks, type OscStringState } from "./hooks.ts";
 import { itermPictureWriter } from "./itermPictureWriter.ts";
 import { cellDimensions, measureChar, proposeGrid, type CellDimensions } from "./cellMetrics.ts";
 import { createRowsRenderer, themeColors, type RendererTheme, type RowsRenderer } from "./renderer.ts";
+import { pageRendererKind } from "./webgl/host.ts";
 import { GhosttyVt, rgb } from "./vt.ts";
 
 export interface Disposable { dispose(): void }
@@ -550,7 +551,11 @@ export class GhosttyTerminal {
     this.renderer = createRowsRenderer(this.screen!, vt, () => ({
       fontFamily: this.options.fontFamily, fontSize: this.options.fontSize, fontWeight: this.options.fontWeight,
       fontWeightBold: this.options.fontWeightBold, theme: this.options.theme, minimumContrastRatio: this.options.minimumContrastRatio,
-    }));
+    }), pageRendererKind(), (kind) => {
+      // the text layer in use, beside data-renderer="ghostty": scripts check a forced run really drew with it
+      this.host?.setAttribute("data-renderer-kind", kind);
+      if (this.renderer) this.schedule(true);
+    });
     vt.setScrollback(this.options.scrollback);
     this.fitEngine();
     this.syncNativeScrollMode();
@@ -1345,6 +1350,7 @@ export class GhosttyTerminal {
     this.vt = null;
     if (this.host) {
       delete this.host.dataset["renderer"];
+      this.host.removeAttribute("data-renderer-kind");
       this.host.removeAttribute("data-native-scroll");
     }
     this.element?.remove();

@@ -3,12 +3,15 @@ import type { GhosttyRun } from "./vt.ts";
 /** the columns of view row `y` a selection covers, end excluded, or null */
 export type RowSelection = (y: number) => readonly [number, number] | null;
 
+/** the grid a text layer draws, cells in CSS pixels */
+export interface Grid { readonly cols: number; readonly rows: number; readonly cellW: number; readonly cellH: number }
+
 type FrameRows = (visit: (y: number, runs: GhosttyRun[]) => void) => boolean;
 
 export interface TextLayer {
   readonly kind: "dom" | "webgl2";
   readonly element: HTMLElement;
-  fit(rows: number, cellW: number, nativeScrollActive: boolean): void;
+  fit(grid: Grid, nativeScrollActive: boolean): void;
   restyle(nativeScrollActive: boolean): void;
   /** Prepare each dirty row during the frame and commit the writes after the frame returns. */
   paint(frame: FrameRows, selection: RowSelection, onRow: (y: number, runs: GhosttyRun[]) => void): { changed: boolean; dirty: number[] };

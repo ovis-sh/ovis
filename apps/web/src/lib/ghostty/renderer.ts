@@ -3,9 +3,12 @@
  * spans, its Kitty pictures above and below the text, the cursor, and the new lines told to a screen reader. The
  * styling follows the folded mirror's and xterm's own rows (contrast, faint, wide glyphs fitted to their cells).
  */
-import { createDomRows, isKittyPlaceholder } from "./domRows.ts";
+import { createDomRows, isKittyPlaceholder, type DomRows } from "./domRows.ts";
 import { createNativeScroller, type NativeScrollSync } from "./nativeScroller.ts";
-import type { RowSelection } from "./textLayer.ts";
+import type { RendererKind } from "./rendererPick.ts";
+import type { RowSelection, TextLayer } from "./textLayer.ts";
+import { glHost } from "./webgl/host.ts";
+import { createGlRows } from "./webgl/rows.ts";
 import type { GhosttyColors, GhosttyImage, GhosttyRun, GhosttyVt } from "./vt.ts";
 
 const ANNOUNCED_LINES = 20;
@@ -88,7 +91,12 @@ export interface RowsRenderer {
   dispose(): void;
 }
 
-export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: () => RendererStyle): RowsRenderer {
+/**
+ * `kind` is the text layer asked for: WebGL2 where the page's host can draw, else DOM. `onKind` is told the kind in use
+ * when the layer is made and when it drops to DOM (the context lost for good, or the native scroller asked for), one way:
+ * nothing switches back.
+ */
+export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: () => RendererStyle, kind: RendererKind = "dom", onKind: (kind: RendererKind) => void = () => {}): RowsRenderer {
   const layer = document.createElement("div");
   layer.className = "ghostty-layer";
   const below = document.createElement("div");
@@ -154,7 +162,22 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
     Object.assign(layer.style, { fontFamily, fontSize: `${fontSize}px` });
   };
 
-  const textLayer = createDomRows(text, edge, currentStyle, () => cachedPalette);
+  const host = kind === "webgl2" ? glHost() : null;
+  let dom: DomRows | null = host ? null : createDomRows(text, edge, currentStyle, () => cachedPalette);
+  let textLayer: TextLayer = dom ?? createGlRows(text, host!, currentStyle, () => cachedPalette);
+  /** the DOM layer, swapped in for good where WebGL2 was drawing: its rows are filled by the next draw's full paint */
+  const domLayer = (): DomRows => {
+    if (dom) return dom;
+    textLayer.dispose();
+    text.textContent = "";
+    dom = createDomRows(text, edge, currentStyle, () => cachedPalette);
+    textLayer = dom;
+    if (cols > 0) dom.fit({ cols, rows: rowCount, cellW, cellH }, false);
+    needsFullPaint = true;
+    onKind("dom");
+    return dom;
+  };
+  const stopDrop = host?.onDrop(() => domLayer());
 
   const picture = (image: GhosttyImage): HTMLCanvasElement | null => {
     const key = `${image.id}:${image.generation}`;
@@ -245,11 +268,12 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
   const nativeScroller = createNativeScroller({
     container: textLayer.element,
     readRow: (screenY) => vt.rowRuns(screenY),
-    buildRowHtml: textLayer.buildRowHtml,
+    buildRowHtml: (runs, selected) => domLayer().buildRowHtml(runs, selected),
     onUserScroll: (fromBottom, subRow) => userScrollHandler?.(fromBottom, subRow),
   });
 
   applyStyle();
+  onKind(textLayer.kind);
   return {
     layer,
     get nativeScrollActive() { return nativeScroller.active; },
@@ -257,14 +281,15 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
       userScrollHandler = onUserScroll ?? null;
       if (enabled) {
         if (nativeScroller.active) return;
-        textLayer.setNativeScroll(true);
+        // the native scroller scrolls DOM rows: a terminal that asks for it draws with DOM for the rest of its life
+        domLayer().setNativeScroll(true);
         needsFullPaint = false;
         nativeScroller.activate();
       } else {
         if (!nativeScroller.active) return;
         nativeScroller.deactivate();
         needsFullPaint = true;
-        textLayer.setNativeScroll(false);
+        domLayer().setNativeScroll(false);
       }
     },
     resetNative() {
@@ -281,11 +306,11 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
       layer.style.setProperty("--ghostty-cw", `${cellW}px`);
       layer.style.setProperty("--ghostty-ch", `${cellH}px`);
       measureLetterSpacing();
-      textLayer.fit(rowCount, cellW, nativeScroller.active);
+      textLayer.fit({ cols, rows: rowCount, cellW, cellH }, nativeScroller.active);
       if (nativeScroller.active) nativeScroller.reset();
     },
     restyle() {
-      textLayer.clearMeasures();
+      dom?.clearMeasures();
       applyStyle();
       if (cellW > 0) measureLetterSpacing();
       textLayer.restyle(nativeScroller.active);
@@ -355,6 +380,7 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
       for (const part of [below, edge, textLayer.element, above, cursor]) part.style.transform = transform;
     },
     dispose() {
+      stopDrop?.();
       nativeScroller.dispose();
       textLayer.dispose();
       layer.remove();

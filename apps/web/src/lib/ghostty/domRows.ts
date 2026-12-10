@@ -16,7 +16,7 @@ export const isKittyPlaceholder = (glyph: string): boolean => glyph.charCodeAt(0
 /** distinct glyphs measured before the measures start over: a long session of ever new graphemes must not grow without end */
 const MEASURED_MAX = 4096;
 
-interface DomRows extends TextLayer {
+export interface DomRows extends TextLayer {
   clearMeasures(): void;
   setNativeScroll(enabled: boolean): void;
   buildRowHtml(runs: GhosttyRun[], selected: readonly [number, number] | null): string;
@@ -360,9 +360,9 @@ export function createDomRows(
         rebuildRows();
       }
     },
-    fit(rows, width, nativeScrollActive) {
-      rowCount = rows;
-      cellW = width;
+    fit(grid, nativeScrollActive) {
+      rowCount = grid.rows;
+      cellW = grid.cellW;
       rowRuns.length = Math.min(rowRuns.length, rowCount);
       if (nativeScrollActive) return;
       rebuildRows();
