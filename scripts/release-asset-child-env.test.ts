@@ -123,7 +123,8 @@ exec /usr/bin/git "$@"
 
 linux("the sidecar install's Git children do not inherit the job token", () => {
   using f = fixture();
-  f.plant("bin/git", "install-git", 'exec /usr/bin/git "$@"');
+  // a clean crate whatever the checkout holds: an edit to crates/pty-sidecar must not stop install() before its platform check
+  f.plant("bin/git", "install-git", 'case "$1" in rev-parse) echo 0123456789abcdef0123456789abcdef01234567 ;; status) ;; *) exec /usr/bin/git "$@" ;; esac');
   const ran = f.run([bin, "-e", `
     import { install } from ${JSON.stringify(join(root, "scripts/pty-sidecar.ts"))};
     const result = await install({ target: "./unused-sidecar", platform: "unsupported" });
