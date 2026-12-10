@@ -2098,7 +2098,8 @@ describe("check CLI", () => {
     git(cwd, "add", ".gitignore", "package.json");
     git(cwd, "commit", "-qm", "fixture");
     const script = checkWithActionlintFixture(cwd);
-    const env: Record<string, string | undefined> = { ...process.env, CHECK_DIR: ".check" };
+    // "0" from the caller, so the "1" typecheck gets can only come from check itself
+    const env: Record<string, string | undefined> = { ...process.env, CHECK_DIR: ".check", OVIS_PC_ROW_RULE: "0" };
     for (const name of ["CHECK_REPORT", "GITHUB_EVENT_NAME", "GITHUB_EVENT_PATH"]) delete env[name];
 
     const result = spawnSync(process.execPath, [script, "fast"], { cwd, env, encoding: "utf8", timeout: 30_000 });
