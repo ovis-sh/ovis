@@ -89,6 +89,15 @@ describe("server-move", () => {
     expect(JSON.parse(read(root, "apps/tui/tsconfig.json"))).toEqual({ extends: "../../tsconfig.json", include: ["../web/src"] });
   });
 
+  it("reads tsconfig files as JSONC, including a leading notice and trailing commas", () => {
+    const config = '/* Apache-2.0 notice */\n{\n  "include": ["src",],\n}\n';
+    const root = repoOf({ "src/x.ts": "", "tsconfig.json": config });
+    const planned = move(root, "--only", "web", "--plan");
+    expect(planned.out).not.toContain("JSON Parse error");
+    expect(planned.code).toBe(0);
+    expect(read(root, "tsconfig.json")).toBe(config);
+  });
+
   it("takes a per-file package row before its original root and retargets host layer rows exactly once", () => {
     const root = repoOf({
       "server/layers.ts": LAYERS, "server/widget.ts": 'import "../shared/x.ts";\n', "server/gadget.ts": "",
