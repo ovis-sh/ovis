@@ -534,6 +534,8 @@ async function wireCall(served: Served, id: string, method: string, params: obje
   const timeout = new HerdrError("timeout", `herdr ${method} timed out after ${timeoutMs}ms`);
   const { promise: timedOut, reject } = Promise.withResolvers<never>();
   const timer = setTimeout(() => reject(timeout), timeoutMs);
+  // the timer may not get a turn before a call that is due is handed over: the deadline is also read off the clock
+  const deadline = performance.now() + timeoutMs;
   const ours = (error: unknown): HerdrError => error === timeout ? timeout : socketError(error);
   try {
     // after the caller's own code has returned, without a timer: see wireSubscription
@@ -546,7 +548,9 @@ async function wireCall(served: Served, id: string, method: string, params: obje
     const request = lineOf({ id, method, params });
     if (request === null) throw socketError(new Error(`herdr ${method}'s request could not be written`));
     if (Buffer.byteLength(request) > LINE_BYTES) throw new HerdrError("closed", `herdr closed the connection before answering ${method}`);
-    // nothing is awaited from here to the hand-over: a registration that ended is never handed this call
+    // nothing is awaited from here to the hand-over: a call whose time ran out, or whose registration ended, is never
+    // handed over
+    if (performance.now() >= deadline) throw timeout;
     if (registrationAt(served.address) !== served.registration) throw new HerdrError("connect_failed", `cannot reach herdr at ${served.address}: it is no longer served`);
     let reply: WireReply;
     try { reply = await Promise.race([served.wire.call(method, (JSON.parse(request) as { params: Record<string, unknown> }).params), timedOut]); }
