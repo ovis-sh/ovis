@@ -9,6 +9,7 @@
 //   answers one call and exits 0; "mute" answers nothing, hello included; "linger" ignores SIGTERM and the end of its
 //   input, so only SIGKILL ends it
 // A subscription to the thread "many" holds 200 events, sent as credit allows; a cancel drops what is left of one.
+// thread_send to the thread "says-not-sent" is answered by the host itself with details.reason "not_sent".
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import type { HostFrame, JsonObject } from "../../../../packages/fap-link/link.ts";
 
@@ -98,6 +99,7 @@ function serve(line: string): boolean {
       else if (!threadOp && params["selector"] !== undefined) refuse(id, "selector", "unknown_field");
       else if (op === "thread_list") reply(id, { kind: "ok", threads: [{ thread: "00000000-0000-7000-8000-0000000000c1", name: "codex-c1" }], start: starts });
       else if (op === "thread_create") reply(id, { kind: "ok", thread: { thread: "00000000-0000-7000-8000-0000000000c2", name: "codex-c2", status: "running" }, prompt: { turn_id: "t0001", delivery: "new_turn" } });
+      else if (op === "thread_send" && args["thread"] === "says-not-sent") reply(id, { kind: "error", error: { code: "device_unavailable", message: "a host's own answer", details: { reason: "not_sent" } } });
       else if (op === "thread_send") reply(id, { kind: "ok", thread: args["thread"] ?? null, turn_id: "t0002", status: "queued" });
       else reply(id, { kind: "error", error: { code: "unsupported", message: `Unknown call "${op}".`, details: { op } } });
       if (mode === "exit_after_call") process.exit(0);

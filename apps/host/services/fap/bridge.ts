@@ -1,7 +1,7 @@
 import type { Delivered, FapError, Json, Link, Result, StopSignal, SubscribeParams } from "../../../../packages/fap-link/link.ts";
 import { type ChildPipe, linkServeCommand, spawnLinkServe, type Command, type Unavailable } from "./link-serve.ts";
 import { RETRY } from "./ops.ts";
-import { LinkError, linkFailure, pipeLink, type PipeLink, type PipeLinkOptions } from "./pipe-link.ts";
+import { LinkError, linkFailure, pipeLink, type PipeLink, type PipeLinkOptions, transportReason } from "./pipe-link.ts";
 
 export interface Timer {
   set(run: () => void, ms: number): unknown;
@@ -60,6 +60,8 @@ export function createBridge({ command = linkServeCommand, spawn = (argv) => spa
     failed = detail === undefined ? { reason } : { reason, detail };
     timer.set(() => { failed = undefined; }, FAILED_MS);
   };
+
+  const failedReason = (): Unavailable | undefined => failed?.reason;
 
   const unavailable = (): FapError => {
     const reason = failed?.reason ?? "hello_failed";
@@ -122,9 +124,11 @@ export function createBridge({ command = linkServeCommand, spawn = (argv) => spa
     }
     const pipe: Pipe = { child, link: pipeLink(child, pipeOptions), ready: false, busy: 1 };
     current = pipe;
+    // a pipe that ended (the child closed it, broke the protocol, stalled or was retired) leaves no child behind
     void pipe.link.ended.then(() => {
       if (current === pipe) current = undefined;
       timer.clear(pipe.quiet);
+      endChild(child);
     });
     try {
       await pipe.link.hello();
@@ -139,10 +143,11 @@ export function createBridge({ command = linkServeCommand, spawn = (argv) => spa
         fail("link_version");
         return unavailable();
       }
-      // the pipe ended or hello was late (and the child was then killed), so the child is ending: its exit code says
-      // whether it was a skill from before link serve, which prints its usage, writes nothing on stdout and exits 2
+      // remembered at once, so no other request starts a child while this one ends. Its exit code then says whether it
+      // was a skill from before link serve, which prints its usage, writes nothing on stdout and exits 2
+      fail("hello_failed");
       const code = await child.exited;
-      fail(code === 2 && pipe.link.linesRead() === 0 ? "link_serve_missing" : "hello_failed");
+      if (code === 2 && child.bytesRead() === 0 && failedReason() === "hello_failed") failed = { reason: "link_serve_missing" };
       return unavailable();
     }
   };
@@ -157,8 +162,8 @@ export function createBridge({ command = linkServeCommand, spawn = (argv) => spa
       settle(pipe);
     }
     if (answer.kind === "ok") return answer;
-    const reason = answer.error.details?.["reason"];
-    if (typeof reason !== "string" || resent) return answer;
+    const reason = transportReason(answer);
+    if (reason === undefined || resent) return answer;
     if (reason === "not_dispatched") retire(pipe);
     if (reason === "link_lost" && current === pipe) current = undefined;
     if (RAN_NOTHING.has(reason) || (reason === "link_lost" && RETRY[op] === "read")) return call(op, params, signal, true);
@@ -190,9 +195,12 @@ export function createBridge({ command = linkServeCommand, spawn = (argv) => spa
           let inner: AsyncIterator<Delivered> | undefined;
           let pipe: Pipe | undefined;
           let finished = false;
+          let stopped: () => void = () => undefined;
+          const stopping = new Promise<undefined>((resolve) => { stopped = () => resolve(undefined); });
           const finish = () => {
             if (finished) return;
             finished = true;
+            stopped();
             if (pipe !== undefined) settle(pipe);
           };
           const opening = open().then((opened) => {
@@ -202,10 +210,18 @@ export function createBridge({ command = linkServeCommand, spawn = (argv) => spa
             inner = opened.link.subscribe(params)[Symbol.asyncIterator]();
             return inner;
           });
+          // a refusal is the first next()'s to throw; one nobody asks for is not left unhandled
+          opening.catch(() => undefined);
           return {
             async next() {
-              const values = await opening.catch((error: unknown) => { finish(); throw error; });
-              if (values === undefined) return { done: true, value: undefined };
+              let values: AsyncIterator<Delivered> | undefined;
+              try {
+                values = await Promise.race([opening, stopping]);
+              } catch (error) {
+                finish();
+                throw error;
+              }
+              if (values === undefined || finished) return { done: true, value: undefined };
               try {
                 const next = await values.next();
                 if (next.done) finish();
@@ -216,9 +232,9 @@ export function createBridge({ command = linkServeCommand, spawn = (argv) => spa
               }
             },
             async return() {
-              await inner?.return?.();
-              if (inner === undefined) void opening.then((values) => values?.return?.()).catch(() => undefined);
               finish();
+              await inner?.return?.();
+              void opening.then((values) => values?.return?.(), () => undefined);
               return { done: true, value: undefined };
             },
           };

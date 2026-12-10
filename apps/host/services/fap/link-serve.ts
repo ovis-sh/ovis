@@ -64,6 +64,8 @@ export const MAX_LINE_BYTES = 8 * 1024 * 1024;
 export interface ChildPipe extends LinePipe {
   readonly exited: Promise<number>;
   kill(signal?: "SIGTERM" | "SIGKILL"): void;
+  /** How many bytes the child has written on its stdout, finished lines or not. */
+  bytesRead(): number;
 }
 
 /** Starts `argv` with its stdin and stdout as the pipe and its stderr into the server's log, or says why it could not. */
@@ -76,14 +78,16 @@ export function spawnLinkServe(argv: readonly string[], { env = childEnv(), cwd 
   }
   child.unref();
   const kill = (signal: "SIGTERM" | "SIGKILL" = "SIGTERM") => child.kill(signal);
+  const read = { bytes: 0 };
   return {
+    bytesRead: () => read.bytes,
     exited: child.exited,
     kill,
     async write(line) {
       await child.stdin.write(`${line}\n`);
       await child.stdin.flush();
     },
-    lines: readLines(child.stdout, kill),
+    lines: readLines(child.stdout, kill, read),
     async close() {
       try {
         await child.stdin.end();
@@ -95,11 +99,12 @@ export function spawnLinkServe(argv: readonly string[], { env = childEnv(), cwd 
 }
 
 /** Each line the child writes, measured in bytes: a line, or an unfinished one, past MAX_LINE_BYTES ends the child. */
-async function* readLines(stream: ReadableStream<Uint8Array>, kill: () => void): AsyncGenerator<string> {
+async function* readLines(stream: ReadableStream<Uint8Array>, kill: () => void, read: { bytes: number }): AsyncGenerator<string> {
   const decoder = new TextDecoder();
   let held: Uint8Array[] = [];
   let heldBytes = 0;
   for await (const chunk of stream) {
+    read.bytes += chunk.byteLength;
     let start = 0;
     for (let newline = chunk.indexOf(10); newline !== -1; newline = chunk.indexOf(10, start)) {
       const part = chunk.subarray(start, newline);

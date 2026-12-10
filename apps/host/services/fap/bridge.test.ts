@@ -98,6 +98,7 @@ describe("the bridge to link serve", () => {
     const { bridge } = setup({ FAKE_FIRST: "exit_after_call" });
     expect(await bridge.call("thread_list", {})).toMatchObject({ kind: "ok", start: 1 });
     await children[0]?.exited;
+    expect(children).toHaveLength(1);
     expect(await bridge.call("thread_list", {})).toMatchObject({ kind: "ok", start: 2 });
   });
 
@@ -180,6 +181,12 @@ describe("the bridge to link serve", () => {
     expect(clock.waiting(QUIET_MS)).toBe(1);
     expect(await bridge.call("thread_list", {})).toMatchObject({ kind: "ok" });
     expect(sent().map((line) => JSON.parse(line) as unknown)).toContainEqual({ jsonrpc: "2.0", method: "cancel", params: { id: 2 } });
+  });
+
+  it("never resends on a reason the host itself answered, even not_sent", async () => {
+    const { bridge, sent } = setup();
+    expect(await bridge.call("thread_send", { thread: "says-not-sent", message: "hi" })).toMatchObject({ kind: "error", error: { details: { reason: "not_sent" } } });
+    expect(sent().filter((line) => line.includes("thread_send"))).toHaveLength(1);
   });
 
   it("refuses every call after close, starting nothing", async () => {

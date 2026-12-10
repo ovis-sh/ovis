@@ -70,6 +70,33 @@ describe("the Link over a link serve child", () => {
     await link.close();
   });
 
+  it("keeps a second stream flowing while the first one is not read", async () => {
+    const child = start();
+    const link = pipeLink(child);
+    const paused = link.subscribe({ thread: "many", replay: true })[Symbol.asyncIterator]();
+    expect(await paused.next()).toMatchObject({ done: false, value: { kind: "cursor" } });
+    const kinds: string[] = [];
+    for await (const event of link.subscribe({ thread: UUID, replay: true })) kinds.push(event.kind);
+    expect(kinds).toEqual(["cursor", "turn_started", "assistant", "turn_ended"]);
+    await paused.return?.();
+    await link.close();
+  });
+
+  it("answers two next() calls that wait at once, and opens nothing for a signal already aborted", async () => {
+    const child = start();
+    const link = pipeLink(child);
+    const values = link.subscribe({ thread: UUID, replay: true })[Symbol.asyncIterator]();
+    const [first, second] = await Promise.all([values.next(), values.next()]);
+    expect([first.value?.kind, second.value?.kind]).toEqual(["cursor", "turn_started"]);
+    await values.return?.();
+    const stop = new AbortController();
+    stop.abort();
+    expect(await link.subscribe({ thread: "many", signal: stop.signal })[Symbol.asyncIterator]().next()).toEqual({ done: true, value: undefined });
+    expect(await link.call("thread_list", {})).toMatchObject({ kind: "ok" });
+    expect((child.sent() as { method?: string }[]).filter((frame) => frame.method === "subscribe")).toHaveLength(1);
+    await link.close();
+  });
+
   it("ends a stream whose pipe was lost after it opened with link_lost", async () => {
     const child = start();
     const link = pipeLink(child);
