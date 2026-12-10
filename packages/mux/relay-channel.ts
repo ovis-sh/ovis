@@ -430,6 +430,8 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
     let core: ClientResume | undefined;
     /** close() started: the channel is no longer resumable, whatever happens to its carrier. */
     let closing = false;
+    /** `from` is the carrier the channel speaks on now: its current socket, not held for a resume. */
+    const attached = (from: RelaySocket): boolean => from === socket && core?.state !== "suspended";
     const isClosed = (): boolean => phase === "closed";
     /**
      * Ends the channel, or, for an event of a carrier (`from` its socket), only that carrier: a resumable session keeps
@@ -437,8 +439,10 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
      */
     const stop = (error: Error, code = 4000, from?: RelaySocket): void => {
       if (phase === "closed") return;
-      if (from !== undefined && phase === "ready" && core && core.state !== "ended" && !closing) {
-        if (from !== socket || core.state !== "live") return;
+      // ownership first: an event of a socket that is not the attached carrier changes nothing, whatever the credentials
+      if (from !== undefined && phase === "ready" && !attached(from)) return;
+      // only then the choice: a live resumable session is held for a resume, anything else ends here
+      if (from !== undefined && phase === "ready" && core?.state === "live" && !closing) {
         if (core.lose()) {
           secure?.close(code, "relay carrier lost");
           from.close(code, "relay carrier lost");
@@ -680,7 +684,9 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
           const closed = new MuxProtocolError("internal_error", "Relay channel closed");
           // from here the channel ends: a carrier lost while the GOAWAY drains ends it too, and is never resumed
           closing = true;
-          if (core?.state !== "live" || !engine.active) { stop(closed); return; }
+          // an attached carrier says GOAWAY first, retired or not, so a PC still holding the session does not park it;
+          // a carrier that is already detached (held for a resume) has no one to tell
+          if (core === undefined || !attached(socket) || !engine.active) { stop(closed); return; }
           // said before the socket closes: the PC ends the session instead of holding it for the window
           engine.enqueueControl({ type: FrameType.GOAWAY, flags: 0, stream_id: 0, payload: { code: "shutdown", last_open_id: engine.stats.lastOpenId, drain_ms: 0 } });
           void engine.flush().then(() => stop(closed));
@@ -735,7 +741,7 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
      * An event of the first socket that no longer speaks for the channel: the carrier was lost and the session is held
      * for a resume, or a resumed carrier replaced it. Its close codes, errors and frames change nothing then.
      */
-    const firstStale = (): boolean => phase === "ready" && core !== undefined && (socket !== firstSocket || core.state !== "live");
+    const firstStale = (): boolean => phase === "ready" && !attached(firstSocket);
     socket.onclose = (event) => {
       if (firstStale()) return;
       // said first: the secure channel's own close below would report a plain lost socket. Only the relay says it,
