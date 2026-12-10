@@ -18,7 +18,7 @@ import { VirtualSocket } from "./virtual-socket.ts";
 import type { RelayOffer } from "../../../packages/mux/relay-offer.ts";
 import { nextResumeStep, RESUME_ANSWER_MS, RESUME_CONFIRM_MS, RESUME_MAX_FRAMES, RESUME_WINDOW_MS } from "../../../packages/mux/relay-resume.ts";
 import type { AttemptReport, ClientResumeAttempt, SuspensionUse } from "../../../packages/mux/relay-resume.ts";
-import { encodeResumeRequest, parseResumeRequest, ResumeClient, RESUME_STALE_GENERATION, RESUME_UNKNOWN_SESSION, ResumeTrafficKeys } from "../../../packages/crypto/resume-keys.ts";
+import { encodeResumeRequest, parseResumeRequest, ResumeCandidates, ResumeClient, RESUME_STALE_GENERATION, RESUME_UNKNOWN_SESSION, ResumeTrafficKeys } from "../../../packages/crypto/resume-keys.ts";
 import { ResumeTable } from "./resume.ts";
 import { SEOUL_RELAY } from "../../../packages/protocol/relay-regions.ts";
 import { encodeFrame } from "../../../packages/mux/relay-mux.ts";
@@ -250,16 +250,19 @@ class Tap {
   }
 }
 
-async function setup({ windowMs = RESUME_WINDOW_MS, resumable = true, pane = false, rekeyEvery, pcResumes = true, onStore }: {
+async function setup({ windowMs = RESUME_WINDOW_MS, resumable = true, pane = false, rekeyEvery, pcResumes = true, onStore, prepare }: {
   windowMs?: number; resumable?: boolean; pane?: boolean; rekeyEvery?: number;
   /** false: the PC has no resume table, as a PC that never selects resume. */
   pcResumes?: boolean;
   /** Runs at the entry of every device-store update, before the change. */
   onStore?: () => void;
+  /** Runs on the PC's fixture before the phone opens its channel. */
+  prepare?: (fixture: ReturnType<typeof relayFixture>) => void;
 } = {}) {
   // a pane mode PC serves /ws from its core, and its panes are in the isolated test herdr (scripts/test-herdr.ts)
   const fixture = relayFixture(false, pane ? { sidecar: true } : {});
   cleanup.push(() => fixture.close());
+  prepare?.(fixture);
   const device = await relayDevice(fixture);
   const keys = generateKeyPair();
   const offer: RelayOffer = { v: 1, server_id: deriveServerId(keys.publicKey), server_public_key: exportPublicKey(keys.publicKey), relay: "wss://relay.ovis.example" };
@@ -2604,16 +2607,59 @@ describe("E-02 resume: the final review follow-up (Sol final4 and Astra)", () =>
     expect(zero([held.secret])).toBe(false);
   });
 
-  it("D, a sign-in whose PC did not select resume: the client's resume credentials are ended before the device store is called", async () => {
+  /** The ResumeClient made at the handshake, if any, and whether it is ended (secret dropped, id zero), at each device signature and store update. */
+  const watchClient = () => {
     const made = spyOn(ResumeClient, "fromHandshake");
     cleanup.push(() => made.mockRestore());
-    let atStore: { made: boolean; ended: boolean } | undefined;
-    const h = await setup({ pcResumes: false, onStore: () => {
+    const state = () => {
       const client = made.mock.results.at(-1)?.value as { held: unknown; rid: Uint8Array } | undefined;
-      atStore ??= { made: client !== undefined, ended: client !== undefined && client.held === null && zero([client.rid]) };
+      return { made: client !== undefined, ended: client !== undefined && client.held === null && zero([client.rid]) };
+    };
+    const seen: { atSigner?: { made: boolean; ended: boolean }; atStore?: { made: boolean; ended: boolean } } = {};
+    const sign = crypto.subtle.sign.bind(crypto.subtle);
+    const signer = spyOn(crypto.subtle, "sign").mockImplementation(((...args: Parameters<SubtleCrypto["sign"]>) => {
+      // the phone's AUTH signature: the first one after its handshake made the resume owner
+      if (made.mock.results.length > 0) seen.atSigner ??= state();
+      return sign(...args);
+    }) as SubtleCrypto["sign"]);
+    cleanup.push(() => signer.mockRestore());
+    return { seen, onStore: () => { seen.atStore ??= state(); } };
+  };
+
+  it("D, a sign-in whose PC answered with a provisional WELCOME and did not select resume: the client signs with its credentials undecided, and they are ended before the device store is called", async () => {
+    const { seen, onStore } = watchClient();
+    const h = await setup({ pcResumes: false, onStore });
+    expect(h.channel.resumable).toBe(false);
+    // a provisional WELCOME selects nothing yet: it is no decision
+    expect(seen).toEqual({ atSigner: { made: true, ended: false }, atStore: { made: true, ended: true } });
+  });
+
+  it("D, a sign-in whose PC's final WELCOME did not select resume: the client's resume credentials are ended before the signer is called", async () => {
+    const { seen, onStore } = watchClient();
+    // an open pairing window: the PC sends no provisional WELCOME, its first is the final answer to HELLO
+    const h = await setup({ pcResumes: false, onStore, prepare: (fixture) => { fixture.app.context.services.relay.approvals.openWindow(); } });
+    expect(h.channel.resumable).toBe(false);
+    expect(seen).toEqual({ atSigner: { made: true, ended: true }, atStore: { made: true, ended: true } });
+  });
+
+  it("D, a HELLO that did not offer resume: the PC's resume candidates are ended before the device store verifies the AUTH", async () => {
+    const made = spyOn(ResumeCandidates, "fromHandshake");
+    cleanup.push(() => made.mockRestore());
+    let atMatch: { made: boolean; ended: boolean } | undefined;
+    const h = await setup({ resumable: false, prepare: (fixture) => {
+      const devices = fixture.app.context.services.devices;
+      const match = devices.matchRelay.bind(devices);
+      const verifier = spyOn(devices, "matchRelay").mockImplementation((...args: Parameters<typeof match>) => {
+        const candidates = made.mock.results.at(-1)?.value as ResumeCandidates | undefined;
+        atMatch ??= { made: candidates !== undefined, ended: candidates?.ended === true };
+        return match(...args);
+      });
+      cleanup.push(() => verifier.mockRestore());
     } });
     expect(h.channel.resumable).toBe(false);
-    expect(atStore).toEqual({ made: true, ended: true });
+    // the ordinary transport keys still carried the sign-in: the stream opened
+    expect(h.wsOpens).toBe(1);
+    expect(atMatch).toEqual({ made: true, ended: true });
   });
 
   it("E, a proof the PC's carrier drops in its send: that carrier is never installed, the suspension the drop started stands, and the next attempt resumes", async () => {
