@@ -580,6 +580,11 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
       const without = allOutputs(pushEnv);
       expect(allOutputs({ ...pushEnv, LINUX_COMMON_LABELS: '["self-hosted","ovis-linux"]' })).toEqual(without);
       expect([without.fast, without.integration]).toEqual([JSON.parse(dedicated), JSON.parse(dedicated)]);
+      // so does a pull request or an opted-in merge queue run that CI_SELF_HOSTED_LABELS routes, off the common route
+      for (const event of [{ EVENT_NAME: "pull_request", HEAD_REPO: repo }, { EVENT_NAME: "merge_group", REF: "refs/heads/gh-readonly-queue/main/pr-1-0123abc", QUEUE_SELF_HOSTED: "true" }]) {
+        const configured = { ...vm, ...event, CONFIGURED_LABELS: '["self-hosted","self-hosted-ovis"]', FAST_LABELS: dedicated, INTEGRATION_LABELS: dedicated, FAKE_GH: actions({}) };
+        expect(allOutputs({ ...configured, LINUX_COMMON_LABELS: '["self-hosted","ovis-linux"]' })).toEqual(allOutputs(configured));
+      }
       expect(routed({ ...vm, EVENT_NAME: "merge_group", REF: "refs/heads/gh-readonly-queue/main/pr-1-0123abc", ...set })).toBe("ubuntu-24.04");
     });
 

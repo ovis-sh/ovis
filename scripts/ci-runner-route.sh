@@ -336,6 +336,8 @@ overflow_closed() {
 }
 
 route_pull_request() {
+  # the common route: Fast checks, Integration tests and the live contract take no preferred label set (prefer)
+  if [[ "$linux_labels" != '[]' ]]; then echo "common=true"; fi
   local counts waited running vm_wait vm_live vm_queued overflow_wait overflow_live vm_started vm_ci_queued vm_ci_started vm_own_ci vm_shared_wait vm_shared_live vm_ci_wait vm_ci_live common_queued common_started closed who="pull request"
   if [[ "$queue_pool" == true ]]; then who="merge queue run"; fi
   if ! counts=$(pool_counts); then
@@ -540,7 +542,8 @@ pool_line=$(sed -n 's/^pool=//p' <<<"$line")
 # herdr-core live contract: the VM runners when CI_VM_FIRST sent it there, else GitHub-hosted (ci.yml reads
 # CI_HC_LIVE_LABELS first, and keeps a fork's run hosted before reading either)
 hc_line=$(sed -n 's/^hc=//p' <<<"$line")
-line=$(head -n 1 <<<"$line")
+common_route=$(sed -n 's/^common=//p' <<<"$line")
+line=$(grep -m 1 '^linux=' <<<"$line")
 rust_line=$(route_rust)
 echo "$line"
 # Fast checks and Integration tests: the Linux jobs' runners, or the labels of a repository variable naming the
@@ -559,9 +562,9 @@ prefer() {
     echo "$linux"; return
   fi
   if [[ "$chosen" == "$linux" ]]; then echo "$linux"; return; fi
-  # with the Linux runners' common label a pull request's or an opted-in merge queue run's jobs wait for the pool, or for
-  # the VMs-first route: a preferred label set (a VM's, the main runs' reserved one) is not taken; a push keeps it
-  if [[ "$linux_labels" != '[]' && "$event" != push ]]; then
+  # on the common route (route_pull_request with CI_LINUX_COMMON_LABELS) the jobs wait for the pool, or for the VMs-first
+  # route: a preferred label set (a VM's, the main runs' reserved one) is not taken; any other route keeps it
+  if [[ "$common_route" == true ]]; then
     echo "$name: self-hosted $linux (CI_LINUX_COMMON_LABELS: $variable is not taken)" >&2
     echo "$linux"; return
   fi
