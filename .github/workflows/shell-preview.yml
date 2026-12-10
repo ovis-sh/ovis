@@ -222,10 +222,11 @@ jobs:
           curl --fail --silent --show-error --location --retry 3 --max-time 30 -o "$RUNNER_TEMP/previous/shell/dist-shell.tar.gz.sha256" "$sum"
           sha256=$(cut -d ' ' -f 1 "$RUNNER_TEMP/previous/shell/dist-shell.tar.gz.sha256")
           [[ "$sha256" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::$tag's dist-shell.tar.gz.sha256 holds no SHA-256." >&2; exit 1; }
-          # The bytes must carry the build attestation release.yml of this repository made for them, which shell-attach
+          # The bytes must carry the build attestation release.yml of this repository made for them, run from main on a
+          # GitHub-hosted runner (the exact signer, release.yml@refs/heads/main), which shell-attach
           # makes only after the production probe passed; the revision to probe for comes from it, not from the archive.
           # A release from before attestations began has none: then there is no rollback (fail closed).
-          gh attestation verify "$RUNNER_TEMP/previous/shell/dist-shell.tar.gz" --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" --format json > "$RUNNER_TEMP/previous/attestation.json" ||
+          gh attestation verify "$RUNNER_TEMP/previous/shell/dist-shell.tar.gz" --repo "$GITHUB_REPOSITORY" --cert-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@refs/heads/main" --source-ref refs/heads/main --deny-self-hosted-runners --format json > "$RUNNER_TEMP/previous/attestation.json" ||
             { echo "::error::$tag's dist-shell.tar.gz carries no build attestation from this repository's release.yml: no rollback." >&2; exit 1; }
           # shellcheck disable=SC2016 # JavaScript, not shell
           # the attestation that names these bytes as dist-shell.tar.gz: release.yml attests other files of the same

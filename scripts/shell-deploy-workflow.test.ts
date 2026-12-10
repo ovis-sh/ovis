@@ -334,7 +334,7 @@ test("the rollback puts back only a release's attested artifact, by the deploy's
   expect(probe.run).toBe(step("Verify app.ovis.sh serves this revision").run);
   expect(probe.env).toEqual({ SHELL_BUILD_URL: "https://app.ovis.sh/build.json", EXPECTED_REVISION: "${{ steps.previous-revision.outputs.revision }}" });
   for (const name of ROLLBACK) expect(step(name).run ?? "").not.toMatch(/\b(git|bun (run|install|build)|actions\/checkout)\b/);
-  expect(step("Fetch the previous release's shell").run).toContain('gh attestation verify "$RUNNER_TEMP/previous/shell/dist-shell.tar.gz" --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"');
+  expect(step("Fetch the previous release's shell").run).toContain(`gh attestation verify "$RUNNER_TEMP/previous/shell/dist-shell.tar.gz" --repo "$GITHUB_REPOSITORY" --cert-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@refs/heads/main" --source-ref refs/heads/main --deny-self-hosted-runners --format json`);
 });
 
 test("the shell is attested only after its production probe passed, and only the attach job may sign", () => {
