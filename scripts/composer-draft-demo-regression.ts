@@ -515,9 +515,9 @@ await withComposerFitDemo(async ({ app, browser, withCard }) => {
             return node.selectionStart === 0 && node.scrollTop < end;
           }, endScroll, { timeout: 5_000 });
           await box.hover();
-          await page.mouse.wheel(0, -2000);
+          await withComposerDeadline(page, `${width}px: wheel up`, () => page.mouse.wheel(0, -2000));
           await page.waitForFunction(() => document.querySelector(".composer-text")!.scrollTop <= 1, undefined, { timeout: 5_000 });
-          await page.mouse.wheel(0, 400);
+          await withComposerDeadline(page, `${width}px: wheel down`, () => page.mouse.wheel(0, 400));
           await page.waitForFunction(() => document.querySelector(".composer-text")!.scrollTop > 1, undefined, { timeout: 5_000 });
           const wheelScroll = await withComposerDeadline(page, `${width}px: read the scroll after the wheel`, () => box.evaluate((node) => node.scrollTop));
           await box.press(endKey);
