@@ -124,6 +124,8 @@ function networkInformation(): NetworkInformationLike | undefined {
 }
 
 
+/** A direct carrier admitted beside the relay for an upgrade, and how its close is told to the attempt that adopts it. */
+interface AdmittedBeside { readonly channel: RelayChannel; bind(onClose: (error: Error) => void): void }
 /** One attempt `opening` runs: its abort, and whether the page was hidden at any time since it began. */
 interface Attempt { readonly abort: AbortController; hidden: boolean }
 
@@ -306,11 +308,8 @@ export class RelayTransport implements Transport {
   private settledFrom = -Infinity;
   private upgradeAbort: AbortController | undefined;
   private switching: RelayChannel | undefined;
-  /**
-   * A direct carrier an upgrade admitted beside the relay (make before break): the reconnect after the relay's planned
-   * close takes it in place of a new attempt, its close then told to that reconnect (`bind`).
-   */
-  private adopted: { readonly channel: RelayChannel; bind(onClose: (error: Error) => void): void } | undefined;
+  /** a direct carrier an upgrade admitted beside the relay: the reconnect after the relay's planned close takes it */
+  private adopted: AdmittedBeside | undefined;
   /** the channel was closed for a relay a re-race found faster: its reconnect races again, from that relay */
   private switchingRelay = false;
   /** the reconnects after such a close, until one opens: the relay it moved to (`relay`) gets RERACE_HEAD_START_MS */
@@ -823,16 +822,22 @@ export class RelayTransport implements Transport {
         // admitted beside the relay (hello, strip check, admission) replaces it; one refused for a changed offer is that
         // address's alone (openDirect records it), and the relay stays as it is
         this.directCarriers = [direct, ...(this.directCarriers ?? []).filter((other) => other !== direct)];
-        const next = await this.admitBeside(ending.signal);
+        let next: AdmittedBeside | undefined;
+        // its close before the switch, or a socket no longer open when the relay would go, calls the switch off: the relay stays
+        const cancelSwitch = (): void => { if (next !== undefined && this.adopted === next) { this.adopted = undefined; this.routeChanged(); } };
+        next = await this.admitBeside(ending.signal, cancelSwitch);
         if (next === undefined) continue;
         if (!current()) { next.channel.close(); return; }
+        const waiting = next;
         this.relayWinners.delete(this.offer.server_id);
-        this.adopted = next;
-        // a carrier waits to take the session over, the relay still carrying it
+        this.adopted = waiting;
         this.routeChanged();
-        await this.closeWhenIdle(channel, current, ending.signal);
-        // the relay was not closed for it (busy past the checks, or gone another way): the admitted carrier goes
-        if (this.adopted === next && this.switching !== channel) { this.adopted = undefined; next.channel.close(); }
+        await this.closeWhenIdle(channel, () => {
+          if (!waiting.channel.carrierOpen) cancelSwitch();
+          return current() && this.adopted === waiting;
+        }, ending.signal);
+        // the relay was not closed for it (busy past the checks, or gone another way): the carrier still waiting goes
+        if (this.adopted === waiting && this.switching !== channel) { this.adopted = undefined; waiting.channel.close(); }
         return;
       }
     })().finally(() => {
@@ -846,13 +851,14 @@ export class RelayTransport implements Transport {
 
   /**
    * A direct carrier admitted on the PC's carriers (a proven one first) while the relay carries the session: its close is
-   * told to whoever adopts it (`bind`). Undefined when none admits; a refusal for a changed offer is recorded per address.
+   * told to whoever adopts it (`bind`), or, before that, to `lostBefore`. Undefined when none admits; a refusal for a
+   * changed offer is recorded per address.
    */
-  private async admitBeside(ending: AbortSignal): Promise<{ readonly channel: RelayChannel; bind(onClose: (error: Error) => void): void } | undefined> {
+  private async admitBeside(ending: AbortSignal, lostBefore: () => void): Promise<AdmittedBeside | undefined> {
     let told: ((error: Error) => void) | undefined;
     const { code: _code, ...offer } = this.offer;
-    const options = { ...this.options, signal: this.abort.signal, pcAnswerMs: RECONNECT_PC_ANSWER_MS, onClose: (error: Error) => told?.(error) };
-    // the upgrade's end stops the admission, never a carrier it admitted: that one ends with the transport, or with its adopter
+    const options = { ...this.options, signal: this.abort.signal, pcAnswerMs: RECONNECT_PC_ANSWER_MS, onClose: (error: Error) => { if (told) told(error); else lostBefore(); } };
+    // the upgrade's end stops the admission, never a carrier it admitted
     const admitting = new AbortController();
     const stop = (): void => admitting.abort();
     if (ending.aborted) stop(); else ending.addEventListener("abort", stop, { once: true });

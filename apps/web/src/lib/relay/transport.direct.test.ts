@@ -1017,6 +1017,54 @@ describe("a planned switch", () => {
   });
 });
 
+describe("a carrier admitted beside the relay", () => {
+  /** Settles once `transport`'s switch to a carrier admitted beside its relay is `pending` (true) or called off (false). */
+  const switchPending = (transport: RelayTransport, pending: boolean): Promise<void> => bounded(new Promise<void>((resolve) => {
+    const check = (): void => { if (((transport as unknown as { adopted?: unknown }).adopted !== undefined) === pending) { stop(); resolve(); } };
+    const stop = transport.onRouteChange(check);
+    check();
+  }));
+
+  // Sol, PR 11 final check 5: a carrier that passed admission dies while the switch waits for the relay to be quiet
+  it("keeps the relay and its session when the carrier admitted beside it closes while the switch waits, and starts no race", async () => {
+    const pc = await pcFixture();
+    const clock = new TestClock();
+    let reachable = false;
+    let probed = deferred<void>();
+    const socketFor = (url: string): WebSocket => {
+      const socket = new WebSocket(reachable ? url.replace(`ws://${LAN}:`, "ws://127.0.0.1:") : "ws://127.0.0.1:1/v1/ws?v=1");
+      socket.addEventListener("close", () => probed.resolve());
+      return socket;
+    };
+    const admitted = deferred<RelayChannel>();
+    const openChannel = async (channelOffer: RelayOffer, options?: RelayChannelOptions): Promise<RelayChannel> => {
+      const channel = await pc.openChannel(channelOffer, options);
+      if (options?.direct !== undefined) admitted.resolve(channel);
+      return channel;
+    };
+    const transport = await transportFor(pc, new MemoryStore(), pc.offer, { openChannel, directSocket: socketFor, clock });
+    const relay = pc.channels[0]!;
+    await probed.promise;
+    // the relay carries traffic: the switch waits for three quiet seconds on the test's clock
+    const terminal = transport.openSocket("/ws");
+    cleanup.push(() => terminal.close());
+    await bounded(new Promise<void>((resolve, reject) => { terminal.onopen = () => resolve(); terminal.onclose = () => reject(new Error("closed")); }));
+    reachable = true;
+    terminal.send(JSON.stringify({ type: "ping" }));
+    globalThis.dispatchEvent(new Event("online"));
+    const candidate = await bounded(admitted.promise, 15_000);
+    await switchPending(transport, true);
+    const opened = pc.channels.length;
+    candidate.close();
+    await switchPending(transport, false);
+    // the relay is quiet now: nothing closes it, and nothing races
+    clock.advance(10_000);
+    await flush();
+    expect({ relayUp: relay.carrierOpen, route: transport.route, opened: pc.channels.length - opened, terminal: terminal.readyState })
+      .toEqual({ relayUp: true, route: "relay", opened: 0, terminal: WebSocket.OPEN });
+  });
+});
+
 describe("what holds a switch back", () => {
   it("counts a request that only mentions event streams in its Accept header", async () => {
     const pc = await pcFixture();
