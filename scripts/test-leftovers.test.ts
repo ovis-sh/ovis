@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { readFileSync } from "node:fs";
-import { collectOutput, endLeftovers, fileExit, findLeftovers, leftoverReport, parseStat, RUN_TOKEN, type Leftover } from "./test-leftovers.ts";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { collectOutput, endLeftovers, fileExit, findLeftovers, findLeftoversIn, leftoverReport, parseStat, RUN_TOKEN, type Leftover } from "./test-leftovers.ts";
 
 // no process group has this number: Linux pids stop at 2^22
 const NO_GROUP = 2 ** 30;
@@ -29,12 +31,12 @@ async function detachedSleep(token: string | null): Promise<Bun.Subprocess> {
   throw new Error(`pid ${child.pid} did not become sleep 30 within 5 s`);
 }
 
-const pids = (list: readonly { pid: number }[] | null) => (list ?? []).map(({ pid }) => pid);
+const pids = (list: readonly { pid: number }[] | null | undefined) => (list ?? []).map(({ pid }) => pid);
 
 describe("parseStat", () => {
   it("reads the state, group and start time past a command name that holds a parenthesis and spaces", () => {
     const stat = "42 (a) b (c) S 1 777 777 0 -1 4194560 100 0 0 0 5 3 0 0 20 0 1 0 98765 1234567 300";
-    expect(parseStat(42, stat)).toEqual({ pid: 42, state: "S", group: 777, started: "98765" });
+    expect(parseStat(42, stat)).toEqual({ pid: 42, state: "S", group: 777, started: "98765", flags: 4194560 });
     expect(parseStat(42, "42 (a) S 1 777")).toBeNull();
   });
 });
@@ -43,7 +45,7 @@ describe.skipIf(process.platform !== "linux")("on Linux", () => {
   it("finds a detached child, which left the group, by the run's token and names its pid and command", async () => {
     const token = `leftovers-test-${crypto.randomUUID()}`;
     const child = await detachedSleep(token);
-    expect(await findLeftovers(NO_GROUP, token)).toEqual([{ pid: child.pid, command: "sleep 30", started: expect.any(String), inGroup: false }]);
+    expect((await findLeftovers(NO_GROUP, token))?.found).toEqual([{ pid: child.pid, command: "sleep 30", started: expect.any(String), inGroup: false }]);
   });
 
   it("names a command as it was written, in UTF-8", async () => {
@@ -52,29 +54,29 @@ describe.skipIf(process.platform !== "linux")("on Linux", () => {
     const child = Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 30000)", "café"], { env, detached: true, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
     started.push(child);
     const deadline = Date.now() + 5_000;
-    let found = await findLeftovers(2 ** 30, token);
-    while (!(found ?? []).some(({ command }) => command.endsWith(" café")) && Date.now() < deadline) {
+    let found = (await findLeftovers(2 ** 30, token))?.found ?? [];
+    while (!found.some(({ command }) => command.endsWith(" café")) && Date.now() < deadline) {
       await Bun.sleep(10);
-      found = await findLeftovers(2 ** 30, token);
+      found = (await findLeftovers(2 ** 30, token))?.found ?? [];
     }
-    expect((found ?? []).map(({ pid, command }) => [pid, command.split(" ").at(-1)])).toEqual([[child.pid, "café"]]);
+    expect(found.map(({ pid, command }) => [pid, command.split(" ").at(-1)])).toEqual([[child.pid, "café"]]);
   });
 
   it("passes over a process that neither is in the group nor carries the token", async () => {
     const child = await detachedSleep(null);
-    expect(pids(await findLeftovers(NO_GROUP, `leftovers-test-${crypto.randomUUID()}`))).not.toContain(child.pid);
+    expect(pids((await findLeftovers(NO_GROUP, `leftovers-test-${crypto.randomUUID()}`))?.found)).not.toContain(child.pid);
   });
 
   it("passes over the processes it is told to, such as the group's anchor", async () => {
     const child = await detachedSleep(null);
     const token = `leftovers-test-${crypto.randomUUID()}`;
-    expect(pids(await findLeftovers(child.pid, token, [process.pid, child.pid]))).toEqual([]);
-    expect(pids(await findLeftovers(child.pid, token))).toEqual([child.pid]);
+    expect(pids((await findLeftovers(child.pid, token, [process.pid, child.pid]))?.found)).toEqual([]);
+    expect(pids((await findLeftovers(child.pid, token))?.found)).toEqual([child.pid]);
   });
 
   it("finds a process of the group with no token", async () => {
     const child = await detachedSleep(null);
-    expect(await findLeftovers(child.pid, `leftovers-test-${crypto.randomUUID()}`)).toEqual([{ pid: child.pid, command: "sleep 30", started: expect.any(String), inGroup: true }]);
+    expect((await findLeftovers(child.pid, `leftovers-test-${crypto.randomUUID()}`))?.found).toEqual([{ pid: child.pid, command: "sleep 30", started: expect.any(String), inGroup: true }]);
   });
 
   it("ends what is still running after the grace and reports it", async () => {
@@ -105,7 +107,7 @@ describe("a search that fails", () => {
 
   it("keeps what an earlier search found and says the processes could not be listed", async () => {
     let calls = 0;
-    const find = async () => (calls++ === 0 ? [seen] : null);
+    const find = async () => (calls++ === 0 ? { found: [seen], unsettled: 0 } : null);
     expect(await endLeftovers(1, "t", 5_000, find)).toEqual({ left: [seen], unknown: true });
   });
 
@@ -115,6 +117,51 @@ describe("a search that fails", () => {
     expect(fileExit(0, [], true, true)).toBe(1);
     expect(fileExit(0, [], false, false)).toBe(1);
     expect(fileExit(3, [], false, true)).toBe(3);
+  });
+});
+
+describe("a process caught in the middle of its exec", () => {
+  // /proc/<pid>/environ reads empty while execve has put in the new program's memory but not yet its environment
+  // (the kernel's env_end is still 0): a detached child of the file seen then shows neither the group nor the token
+  const STAT = (pid: number, flags: number) => `${pid} (sleep) S 1 ${pid} ${pid} 0 -1 ${flags} 0 0 0 0 0 0 0 0 20 0 1 0 4242 0 0`;
+  function fakeProc(entries: { pid: number; flags?: number; environ: string; cmdline?: string }[]): string {
+    const root = mkdtempSync(join(tmpdir(), "leftovers-proc-"));
+    for (const { pid, flags = 4_194_560, environ, cmdline = "" } of entries) {
+      mkdirSync(join(root, String(pid)));
+      writeFileSync(join(root, String(pid), "stat"), STAT(pid, flags));
+      writeFileSync(join(root, String(pid), "environ"), environ);
+      writeFileSync(join(root, String(pid), "cmdline"), cmdline);
+    }
+    return root;
+  }
+
+  it("counts this user's process whose environment reads empty as not yet settled, but no kernel thread", () => {
+    const token = "mid-exec";
+    const root = fakeProc([
+      { pid: 41, environ: "" },
+      // PF_KTHREAD: a kernel thread has no environment at all, ever
+      { pid: 42, flags: 0x0020_0040, environ: "" },
+      { pid: 43, environ: `PATH=/bin\0${RUN_TOKEN}=${token}\0`, cmdline: "sleep\x00300\x00" },
+      { pid: 44, environ: "PATH=/bin\0" },
+    ]);
+    try {
+      expect(findLeftoversIn(root, 2 ** 30, token, [])).toEqual({ found: [{ pid: 43, command: "sleep 300", started: "4242", inGroup: false }], unsettled: 1 });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("does not take an empty search for an answer while a process is still in its exec: it looks again", async () => {
+    const child: Leftover = { pid: 2 ** 30, command: "sleep 300", started: "1", inGroup: false };
+    // the first look sees the child mid-exec, every later one sees it whole: it is still running when the grace ends
+    let calls = 0;
+    const find = async () => (calls++ === 0 ? { found: [], unsettled: 1 } : { found: [child], unsettled: 0 });
+    expect(await endLeftovers(1, "t", 100, find)).toEqual({ left: [child], unknown: false });
+  });
+
+  it("stops looking at its deadline when a process stays unsettled", async () => {
+    const find = async () => ({ found: [], unsettled: 1 });
+    expect(await endLeftovers(1, "t", 100, find)).toEqual({ left: [], unknown: true });
   });
 });
 
