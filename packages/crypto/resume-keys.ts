@@ -382,42 +382,61 @@ class Secret {
  * then the channel's cipher states. Nothing hands the raw keys out.
  */
 export class ResumeTrafficKeys {
-  private c2h: Uint8Array | null;
-  private h2c: Uint8Array | null;
-  private channel: SecureChannel | null = null;
+  #c2h: Uint8Array | null;
+  #h2c: Uint8Array | null;
+  #channel: SecureChannel | null = null;
+  #opening = false;
+  #retiredWhileOpening = false;
 
   /** Made only in this module, from keys it derived: `MINT` is not exported. */
   constructor(mint: typeof MINT, c2h: Uint8Array, h2c: Uint8Array) {
     if (mint !== MINT) throw new Error("resume traffic keys are made only by a resume");
-    this.c2h = c2h;
-    this.h2c = h2c;
+    this.#c2h = c2h;
+    this.#h2c = h2c;
   }
 
   /**
-   * Opens the carrier's protected channel on these keys, oriented for `role`, once. The handle is spent before the
-   * channel is built, so another open throws whether this one opened or failed; when it fails, both keys are zeroed.
+   * Opens the carrier's protected channel on these keys, oriented for `role`, once. The options are read first, so a
+   * getter that throws leaves the handle as it was. Then the handle is spent, so another open throws whether this one
+   * opened or failed; when it fails, both keys are zeroed. When the carrier is retired while the channel binds its
+   * transport (a callback setter that ends the session), the channel is closed and this throws.
    */
   open(transport: Transport, options: { role: "client" | "daemon"; binaryCiphertext: boolean; events?: SecureChannelEvents }): SecureChannel {
-    const { c2h, h2c } = this;
+    const { role, binaryCiphertext, events } = options;
+    const c2h = this.#c2h;
+    const h2c = this.#h2c;
     if (!c2h || !h2c) throw new Error("resume keys already installed or wiped");
-    this.c2h = null;
-    this.h2c = null;
-    const [sendKey, receiveKey] = options.role === "client" ? [c2h, h2c] : [h2c, c2h];
-    this.channel = openKeyedSecureChannel(transport, { ...options, sendKey, receiveKey });
-    return this.channel;
+    this.#c2h = null;
+    this.#h2c = null;
+    const [sendKey, receiveKey] = role === "client" ? [c2h, h2c] : [h2c, c2h];
+    this.#opening = true;
+    let channel: SecureChannel;
+    try {
+      channel = openKeyedSecureChannel(transport, { role, binaryCiphertext, events, sendKey, receiveKey });
+    } finally {
+      this.#opening = false;
+    }
+    if (this.#retiredWhileOpening) {
+      channel.close();
+      throw new Error("resume carrier retired while its channel opened");
+    }
+    this.#channel = channel;
+    return channel;
   }
 
   /**
    * The carrier is given up or retired: keys not installed yet are zeroed, and the channel that holds them is let go,
-   * then closed, which clears the keys its cipher states use now, rekeyed or not, and runs its close callbacks.
+   * then closed, which clears the keys its cipher states use now, rekeyed or not, and runs its close callbacks. A
+   * retirement while `open()` runs is kept, and that open closes its channel.
    */
   wipe(): void {
-    const channel = this.channel;
-    this.channel = null;
-    this.c2h?.fill(0);
-    this.h2c?.fill(0);
-    this.c2h = null;
-    this.h2c = null;
+    if (this.#opening) this.#retiredWhileOpening = true;
+    const channel = this.#channel;
+    this.#channel = null;
+    this.#c2h?.fill(0);
+    this.#h2c?.fill(0);
+    this.#c2h = null;
+    this.#h2c = null;
     channel?.close();
   }
 }
@@ -475,6 +494,8 @@ export class ResumeCandidates {
   private pending: Secret | null = null;
   private carrier: AcceptedResume | null = null;
   private acceptedGen = 0;
+  /** Counts the changes of state, so that an accept can tell that a caller's callback changed the session under it. */
+  private transitions = 0;
 
   /** Takes ownership of both arrays of `root`. */
   constructor(private readonly root: ResumeRoot, private readonly random: RandomBytes = randomBytes) {
@@ -519,10 +540,14 @@ export class ResumeCandidates {
       this.end();
       return refused(RESUME_UNKNOWN_SESSION, true);
     }
+    // The random source is the caller's and may change this session; if it did, the request is judged again.
+    const before = this.transitions;
+    const pcNonce = this.random(RESUME_NONCE_BYTES);
+    if (this.transitions !== before) return this.accept(text, own);
     const { under, held: base } = verified;
     let made: { pending: Secret; resume: AcceptedResume };
     try {
-      made = this.derive(request, text, base, own);
+      made = this.derive(request, text, base, own, pcNonce);
     } catch (error) {
       this.end();
       throw error;
@@ -535,6 +560,7 @@ export class ResumeCandidates {
     this.pending = made.pending;
     this.carrier = made.resume;
     this.acceptedGen = request.gen;
+    this.transitions += 1;
     // Closing the previous carrier runs its close callbacks, which may end this session or accept a newer request.
     try {
       previous?.retire();
@@ -547,8 +573,8 @@ export class ResumeCandidates {
   }
 
   /** The new pending candidate and what is accepted on the carrier; what it made so far is zeroed when it throws. */
-  private derive(request: ResumeRequest, text: string, base: Secret, own: ResumeCounts): { pending: Secret; resume: AcceptedResume } {
-    const pcNonce = sized(this.random(RESUME_NONCE_BYTES), RESUME_NONCE_BYTES, "PC nonce");
+  private derive(request: ResumeRequest, text: string, base: Secret, own: ResumeCounts, nonce: Uint8Array): { pending: Secret; resume: AcceptedResume } {
+    const pcNonce = sized(nonce, RESUME_NONCE_BYTES, "PC nonce");
     const keys = deriveGeneration(base.secret, request.gen, request.nonce, pcNonce);
     let pending: Secret | null = null;
     try {
@@ -573,6 +599,7 @@ export class ResumeCandidates {
    */
   confirm(resume: AcceptedResume): boolean {
     if (resume !== this.carrier || resume.retired || !this.pending || !this.base) return false;
+    this.transitions += 1;
     this.base.wipe();
     this.base = this.pending;
     this.pending = null;
@@ -586,6 +613,7 @@ export class ResumeCandidates {
    */
   end(): void {
     const { base, pending, carrier } = this;
+    this.transitions += 1;
     this.base = null;
     this.pending = null;
     this.carrier = null;

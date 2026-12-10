@@ -15,7 +15,7 @@ import { openKeyedSecureChannel } from "./vendor/paseo-e2ee/secure-channel.ts";
 import { createNoiseInitiator, createNoiseResponder } from "./vendor/paseo-e2ee/noise/index.ts";
 import { CipherState } from "./vendor/paseo-e2ee/noise/cipher-state.ts";
 import { SymmetricState } from "./vendor/paseo-e2ee/noise/symmetric-state.ts";
-import { decodeProtectedRecord } from "./vendor/paseo-e2ee/protected-records.ts";
+import { decodeProtectedRecord, encodeProtectedRecord } from "./vendor/paseo-e2ee/protected-records.ts";
 import fixture from "./vendor/paseo-e2ee/noise/fixtures/nk-25519-chachapoly-sha256.json";
 
 // Every frozen value below was computed for this test by an independent implementation (Python's hmac and hashlib,
@@ -400,8 +400,29 @@ const next = (client: ResumeClient): ResumeAttempt => {
 const held = (secret: { secret: Uint8Array; macs: { request: Uint8Array; answer: Uint8Array } } | null): Uint8Array[] =>
   secret ? [secret.secret, secret.macs.request, secret.macs.answer] : [];
 
-/** The two arrays of a key pair that is not installed yet. */
-const raw = (keys: ResumeTrafficKeys): [Uint8Array, Uint8Array] => [keys["c2h"]!, keys["h2c"]!];
+/** The keys a handle carries, derived again from the secret the request verified under and the two messages. */
+function expectedKeys(base: Uint8Array, request: string, answer: string): { c2h: Uint8Array; h2c: Uint8Array } {
+  const { gen, nonce } = parseResumeRequest(request)!;
+  const { c2h, h2c, next } = deriveGeneration(base, gen, nonce, parseResumeAnswer(answer)!.nonce);
+  next.fill(0);
+  return { c2h, h2c };
+}
+
+/** Runs `body` and gives the bytes of every array zeroed meanwhile, as they were just before. */
+function zeroedDuring(body: () => void): Set<string> {
+  const zeroed = new Set<string>();
+  const fill = Uint8Array.prototype.fill;
+  const spy = spyOn(Uint8Array.prototype, "fill").mockImplementation(function (this: Uint8Array, value: number, start?: number, end?: number) {
+    if (value === 0) zeroed.add(hex(this));
+    return fill.call(this, value, start, end);
+  });
+  try {
+    body();
+  } finally {
+    spy.mockRestore();
+  }
+  return zeroed;
+}
 
 /** Opens both ends of a carrier on the two key pairs and sends one record each way; each end lists what it read. */
 async function talk(clientKeys: ResumeTrafficKeys, pcKeys: ResumeTrafficKeys) {
@@ -414,19 +435,61 @@ async function talk(clientKeys: ResumeTrafficKeys, pcKeys: ResumeTrafficKeys) {
     events: { onmessage: (data) => { read.pc.push(first(data)); } } });
   await client.send(Uint8Array.of(1).buffer);
   await pc.send(Uint8Array.of(2).buffer);
-  return { client, pc, clientPipe, read };
+  return { client, pc, clientPipe, pcPipe, read };
 }
 
-/** A session whose first resume was accepted and taken: the PC's and the client's key handles, not opened yet. */
+/**
+ * A session whose first resume was accepted and taken: the PC's and the client's key handles, not opened yet, and the
+ * keys they carry, derived again.
+ */
 function resumedOnce() {
   const { pc, client } = session();
   const lane = next(client).lane(CLIENT);
+  const base = held(pc["base"])[0]!.slice();
   const accept = accepted(pc.accept(lane.request, PC));
-  return { pc, client, accept, keys: resumed(lane.take(accept.resume.answer, CLIENT)) };
+  const expected = expectedKeys(base, lane.request, accept.resume.answer);
+  return { pc, client, accept, expected, keys: resumed(lane.take(accept.resume.answer, CLIENT)) };
+}
+
+/** A session whose PC random source runs a callback, once, when it is next asked for bytes. */
+function sessionWithDrawHook() {
+  let hook: (() => void) | null = null;
+  const draws = source(0x80);
+  const pc = ResumeCandidates.fromHandshake(range(0x00), range(0x20), (length) => {
+    const run = hook;
+    hook = null;
+    run?.();
+    return draws.random(length);
+  });
+  const client = ResumeClient.fromHandshake(range(0x00), range(0x20), source(0x10).random);
+  return { pc, client, beforeNextDraw: (run: () => void) => { hook = run; } };
+}
+
+/** A transport whose `onclose` setter keeps the callback and then runs `onBind`, and which counts its closes. */
+function binding(onBind: () => void) {
+  let onclose: Transport["onclose"] = null;
+  return {
+    onmessage: null as Transport["onmessage"], onerror: null as Transport["onerror"], closes: 0,
+    get onclose(): Transport["onclose"] { return onclose; },
+    set onclose(callback: Transport["onclose"]) { onclose = callback; onBind(); },
+    send: () => {},
+    close() { this.closes++; },
+  };
+}
+
+/** The first record the other end sends under `key`, as a carrier hands it over. */
+function firstRecord(key: Uint8Array): { data: ArrayBuffer; isBinary: true } {
+  const state = new CipherState();
+  state.initializeKey(key.slice());
+  const record = encodeProtectedRecord("binary", Uint8Array.of(7), state);
+  return { data: record.buffer.slice(record.byteOffset, record.byteOffset + record.byteLength) as ArrayBuffer, isBinary: true };
 }
 
 /** The cipher states a protected channel holds now. */
 const states = (channel: object): { sender: CipherState; receiver: CipherState } => channel as { sender: CipherState; receiver: CipherState };
+
+/** The key buffers a protected channel's cipher states use now. */
+const inUse = (channel: object): Uint8Array[] => [states(channel).sender["k"]!, states(channel).receiver["k"]!];
 
 describe("the PC's candidates and the client's step", () => {
   it("accepts a request on its lane, and both ends get the same two keys, one per direction", async () => {
@@ -436,8 +499,10 @@ describe("the PC's candidates and the client's step", () => {
     const accept = accepted(pc.accept(lane.request, PC));
     expect([accept.under, accept.resume.gen, pc.accepted]).toEqual(["base", 1, 1]);
     const keys = resumed(lane.take(accept.resume.answer, CLIENT));
-    expect(raw(keys)[0]).not.toEqual(raw(keys)[1]);
-    expect((await talk(keys, accept.resume.keys)).read).toEqual({ client: [2], pc: [1] });
+    const carrier = await talk(keys, accept.resume.keys);
+    expect(carrier.read).toEqual({ client: [2], pc: [1] });
+    const [send, receive] = inUse(carrier.client);
+    expect(send).not.toEqual(receive);
     expect(pc.confirm(accept.resume)).toBe(true);
   });
 
@@ -567,24 +632,48 @@ describe("the PC's candidates and the client's step", () => {
     carrier.pc.enableRekey(64);
     for (let i = 0; i < 70; i++) await carrier.client.send(Uint8Array.of(i).buffer);
     expect(carrier.client.epochs().send).toBe(1);
-    const { sender, receiver } = states(carrier.client);
-    const inUse = [sender["k"]!, receiver["k"]!];
-    expect(inUse.some(isZero)).toBe(false);
-    let heldDuringClose: unknown = "not called";
-    carrier.client.onClose(() => { heldDuringClose = keys["channel"]; });
+    const keysInUse = inUse(carrier.client);
+    expect(keysInUse.some(isZero)).toBe(false);
+    // The handle lets the channel go before closing it: wiping again from a close callback closes nothing twice.
+    let closes = 0;
+    const close = carrier.clientPipe.close.bind(carrier.clientPipe);
+    carrier.clientPipe.close = (code, reason) => { closes++; close(code, reason); };
+    carrier.client.onClose(() => keys.wipe());
     keys.wipe();
-    expect(heldDuringClose).toBeNull();
-    expect(inUse.every(isZero)).toBe(true);
+    expect(closes).toBe(1);
+    expect(keysInUse.every(isZero)).toBe(true);
     expect([carrier.client.isOpen(), carrier.clientPipe.closedWith]).toEqual([false, 1000]);
     await expect(carrier.client.send(Uint8Array.of(0).buffer)).rejects.toThrow("Channel not open");
   });
 
   it("zeroes a key handle never opened when its carrier is given up, and never opens it afterwards", () => {
-    const { keys } = resumedOnce();
-    const arrays = raw(keys);
-    keys.wipe();
-    expect(arrays.every(isZero)).toBe(true);
+    const { keys, expected } = resumedOnce();
+    const zeroed = zeroedDuring(() => keys.wipe());
+    expect([zeroed.has(hex(expected.c2h)), zeroed.has(hex(expected.h2c))]).toEqual([true, true]);
     expect(() => keys.open(pipePair()[0], { role: "client", binaryCiphertext: true })).toThrow("resume keys already installed or wiped");
+  });
+
+  it("keeps its keys and its channel slot in fields nothing outside can read or set", () => {
+    const { keys } = resumedOnce();
+    expect(Object.keys(keys)).toEqual([]);
+    expect(Object.getOwnPropertyNames(keys)).toEqual([]);
+    expect((keys as unknown as Record<string, unknown>)["c2h"]).toBeUndefined();
+  });
+
+  it("reads the options before it takes the keys: a getter that throws leaves the handle whole", async () => {
+    const { accept, keys } = resumedOnce();
+    const options = { binaryCiphertext: true, get role(): "client" { throw new Error("no role"); } };
+    expect(() => keys.open(pipePair()[0], options)).toThrow("no role");
+    expect((await talk(keys, accept.resume.keys)).read).toEqual({ client: [2], pc: [1] });
+  });
+
+  it("reads the raw opener's options before it binds anything, and leaves the caller's keys alone when one throws", () => {
+    const [transport] = pipePair();
+    const sendKey = range(0xa0);
+    const receiveKey = range(0xc0);
+    expect(() => openKeyedSecureChannel(transport, { role: "client", sendKey, receiveKey, binaryCiphertext: true,
+      get events(): undefined { throw new Error("no events"); } })).toThrow("no events");
+    expect([isZero(sendKey), isZero(receiveKey), transport.onmessage]).toEqual([false, false, null]);
   });
 
   it("makes key handles only from a resume: no caller's arrays become one", () => {
@@ -593,23 +682,32 @@ describe("the PC's candidates and the client's step", () => {
   });
 
   it("zeroes both keys and leaves no channel when the transport refuses a callback, and the handle stays spent", () => {
-    const { keys } = resumedOnce();
-    const arrays = raw(keys);
-    expect(arrays.some(isZero)).toBe(false);
+    const { keys, expected } = resumedOnce();
     const delivered: unknown[] = [];
-    const refusing = {
-      onmessage: null as Transport["onmessage"], onerror: null as Transport["onerror"],
-      get onclose(): Transport["onclose"] { return null; },
-      set onclose(_: Transport["onclose"]) { throw new Error("no close callback here"); },
-      send: () => {}, close: () => {},
-    };
-    expect(() => keys.open(refusing, { role: "client", binaryCiphertext: true, events: { onmessage: (data) => { delivered.push(data); } } }))
-      .toThrow("no close callback here");
-    expect(arrays.every(isZero)).toBe(true);
-    // The callback bound before the refusal belongs to a closed channel: it delivers nothing.
-    void refusing.onmessage?.({ data: new ArrayBuffer(40), isBinary: true });
+    const refusing = binding(() => { throw new Error("no close callback here"); });
+    const zeroed = zeroedDuring(() => expect(() => keys.open(refusing, { role: "client", binaryCiphertext: true,
+      events: { onmessage: (data) => { delivered.push(data); } } })).toThrow("no close callback here"));
+    expect([zeroed.has(hex(expected.c2h)), zeroed.has(hex(expected.h2c))]).toEqual([true, true]);
+    // The callback bound before the refusal belongs to a closed channel: a record the PC really sent delivers nothing.
+    void refusing.onmessage?.(firstRecord(expected.h2c));
     expect(delivered).toEqual([]);
     expect(() => keys.open(pipePair()[0], { role: "client", binaryCiphertext: true })).toThrow("resume keys already installed or wiped");
+  });
+
+  it.each([
+    ["ends the session", (pc: ResumeCandidates, newer: string) => { void newer; pc.end(); }],
+    ["accepts a newer request", (pc: ResumeCandidates, newer: string) => { accepted(pc.accept(newer, PC)); }],
+  ])("closes a channel whose carrier was retired while it bound its transport, by a setter that %s", (_, retire) => {
+    const { pc, client, accept, expected } = resumedOnce();
+    const newer = next(client).lane(CLIENT).request;
+    const delivered: unknown[] = [];
+    const transport = binding(() => retire(pc, newer));
+    const zeroed = zeroedDuring(() => expect(() => accept.resume.keys.open(transport, { role: "daemon", binaryCiphertext: true,
+      events: { onmessage: (data) => { delivered.push(data); } } })).toThrow("resume carrier retired while its channel opened"));
+    expect([zeroed.has(hex(expected.c2h)), zeroed.has(hex(expected.h2c))]).toEqual([true, true]);
+    expect(transport.closes).toBe(1);
+    void transport.onmessage?.(firstRecord(expected.c2h));
+    expect(delivered).toEqual([]);
   });
 
   it("stops an accept when closing the previous carrier ends the session, and leaves nothing of it", async () => {
@@ -623,6 +721,25 @@ describe("the PC's candidates and the client's step", () => {
     expect([pc["base"], pc["pending"], pc["carrier"], pc.ended]).toEqual([null, null, null, true]);
     expect([...base, pc.rid].every(isZero)).toBe(true);
     expect(carrier.pc.isOpen()).toBe(false);
+  });
+
+  it("judges a request again when the random source ends the session during the draw", () => {
+    const { pc, client, beforeNextDraw } = sessionWithDrawHook();
+    const lane = next(client).lane(CLIENT);
+    beforeNextDraw(() => pc.end());
+    expect(pc.accept(lane.request, PC)).toMatchObject({ kind: "refused", code: RESUME_UNKNOWN_SESSION });
+    expect([pc["base"], pc["pending"], pc["carrier"], pc.ended, pc.accepted]).toEqual([null, null, null, true, 0]);
+  });
+
+  it("judges a request again when the random source accepts a newer one during the draw", () => {
+    const { pc, client, beforeNextDraw } = sessionWithDrawHook();
+    const older = next(client).lane(CLIENT).request;
+    const newer = next(client).lane(CLIENT).request;
+    const seen: { inner?: ResumeAcceptance } = {};
+    beforeNextDraw(() => { seen.inner = pc.accept(newer, PC); });
+    expect(pc.accept(older, PC)).toMatchObject({ kind: "refused", code: RESUME_STALE_GENERATION });
+    const inner = accepted(seen.inner!);
+    expect([pc.accepted, pc["carrier"]]).toEqual([2, inner.resume]);
   });
 
   it("stops an accept that a newer one, made while closing the previous carrier, superseded", async () => {
@@ -645,6 +762,7 @@ describe("the PC's candidates and the client's step", () => {
     const arrays = [...held(pc["base"]), ...held(pc["pending"]), pc.rid];
     carrier.pc.onClose(() => { throw new Error("close failed"); });
     expect(() => pc.end()).toThrow("close failed");
+    expect(carrier.pcPipe.closedWith).toBe(1000);
     expect([pc["base"], pc["pending"], pc["carrier"], pc.ended]).toEqual([null, null, null, true]);
     expect(arrays.every(isZero)).toBe(true);
     expect(pc.accept("{}", PC)).toMatchObject({ kind: "refused", code: RESUME_UNKNOWN_SESSION });
@@ -665,13 +783,14 @@ describe("wipes", () => {
     const accept = accepted(pc.accept(lane.request, PC));
     const base = held(pc["base"]);
     const pending = held(pc["pending"]);
-    const carrierKeys = raw(accept.resume.keys);
+    const pcChannel = accept.resume.keys.open(pipePair()[1], { role: "daemon", binaryCiphertext: true });
+    const carrierKeys = inUse(pcChannel);
     resumed(lane.take(accept.resume.answer, CLIENT));
     pc.confirm(accept.resume);
     expect(base.every(isZero)).toBe(true);
     expect(pending.some(isZero)).toBe(false);
     expect(held(pc["base"])).toEqual(pending);
-    expect(carrierKeys.some(isZero)).toBe(false);
+    expect([pcChannel.isOpen(), carrierKeys.some(isZero)]).toEqual([true, false]);
   });
 
   it("zeroes the pending candidate and the retired carrier's keys at a newer request under the base", () => {
@@ -679,9 +798,11 @@ describe("wipes", () => {
     const accept = accepted(pc.accept(next(client).lane(CLIENT).request, PC));
     const base = held(pc["base"]);
     const pending = held(pc["pending"]);
-    const carrierKeys = raw(accept.resume.keys);
+    const pcChannel = accept.resume.keys.open(pipePair()[1], { role: "daemon", binaryCiphertext: true });
+    const carrierKeys = inUse(pcChannel);
     accepted(pc.accept(next(client).lane(CLIENT).request, PC));
     expect([...pending, ...carrierKeys].every(isZero)).toBe(true);
+    expect(pcChannel.isOpen()).toBe(false);
     expect(base.some(isZero)).toBe(false);
   });
 
@@ -691,7 +812,7 @@ describe("wipes", () => {
     const accept = accepted(pc.accept(lane.request, PC));
     const base = held(pc["base"]);
     const pending = held(pc["pending"]);
-    const carrierKeys = raw(accept.resume.keys);
+    const carrierKeys = inUse(accept.resume.keys.open(pipePair()[1], { role: "daemon", binaryCiphertext: true }));
     resumed(lane.take(accept.resume.answer, CLIENT));
     accepted(pc.accept(next(client).lane(CLIENT).request, PC));
     expect([...base, ...carrierKeys].every(isZero)).toBe(true);
@@ -701,7 +822,8 @@ describe("wipes", () => {
   it("zeroes both candidates, every MAC key, the carrier's keys and the id at the end, the deadline's way out among them", () => {
     const { pc, client } = session();
     const accept = accepted(pc.accept(next(client).lane(CLIENT).request, PC));
-    const arrays = [...held(pc["base"]), ...held(pc["pending"]), ...raw(accept.resume.keys), pc.rid];
+    const carrierKeys = inUse(accept.resume.keys.open(pipePair()[1], { role: "daemon", binaryCiphertext: true }));
+    const arrays = [...held(pc["base"]), ...held(pc["pending"]), ...carrierKeys, pc.rid];
     pc.end();
     expect(arrays.every(isZero)).toBe(true);
     expect(pc.ended).toBe(true);
@@ -713,18 +835,8 @@ describe("wipes", () => {
     const request = parseResumeRequest(lane.request)!;
     const base = held(pc["base"]);
     const baseSecret = base[0]!.slice();
-    const zeroed = new Set<string>();
-    const fill = Uint8Array.prototype.fill;
-    const spy = spyOn(Uint8Array.prototype, "fill").mockImplementation(function (this: Uint8Array, value: number, start?: number, end?: number) {
-      if (value === 0) zeroed.add(hex(this));
-      return fill.call(this, value, start, end);
-    });
-    try {
-      // The PC's own count past 2^64-1 makes the answer fail after the keys and the new candidate were derived.
-      expect(() => pc.accept(lane.request, { ...PC, submitted: 1n << 64n })).toThrow("count out of range");
-    } finally {
-      spy.mockRestore();
-    }
+    // The PC's own count past 2^64-1 makes the answer fail after the keys and the new candidate were derived.
+    const zeroed = zeroedDuring(() => expect(() => pc.accept(lane.request, { ...PC, submitted: 1n << 64n })).toThrow("count out of range"));
     const derived = deriveGeneration(baseSecret, 1, request.nonce, pcDraws[0]!);
     const macs = deriveMacKeys(derived.next.slice());
     for (const bytes of [derived.c2h, derived.h2c, derived.next, macs.request, macs.answer]) expect(zeroed.has(hex(bytes))).toBe(true);
@@ -742,7 +854,7 @@ describe("wipes", () => {
     const ratcheted = held(client["held"]);
     expect(ratcheted).toEqual(held(pc["pending"]));
     // A close and the deadline gate give up a provisional carrier the same way.
-    const arrays = raw(keys);
+    const arrays = inUse(keys.open(pipePair()[0], { role: "client", binaryCiphertext: true }));
     keys.wipe();
     expect(arrays.every(isZero)).toBe(true);
     expect(ratcheted.some(isZero)).toBe(false);
@@ -762,10 +874,10 @@ describe("no key and nonce pair repeats", () => {
     /** Opens each end's keyed channel, as each end installs its keys, and logs the key and the nonce its cipher state sends under. */
     const carrier = (clientKeys: ResumeTrafficKeys, pcKeys: ResumeTrafficKeys) => {
       const sender = (keys: ResumeTrafficKeys, role: "client" | "daemon") => {
-        const id = hex(raw(keys)[role === "client" ? 0 : 1]);
-        keysSeen.add(id);
         const channel = keys.open(pipePair()[0], { role, binaryCiphertext: true });
         const { sender: state } = states(channel);
+        const id = hex(state["k"]!);
+        keysSeen.add(id);
         return async (count: number) => {
           for (let i = 0; i < count; i++) {
             used.add(`${id}:${state.nonce()}`);
