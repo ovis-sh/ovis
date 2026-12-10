@@ -31,7 +31,7 @@ import { CommandToCopy } from "./CommandToCopy.tsx";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
 import { PROVIDER_NAMES } from "./AccountPcs.tsx";
 import { OtherAccountNotice, type OtherAccount } from "./OtherAccountNotice.tsx";
-import { AddThisPc, type SignedInHere } from "./AccountSection.tsx";
+import { AddThisPc, type SignedInHere } from "./AddThisPc.tsx";
 import { useSignInAgainHere } from "./useSignInAgainHere.ts";
 import { PhonePanel, QrReveal, ShareLink } from "./PhonePanel.tsx";
 import { QrCode } from "./QrCode.tsx";
