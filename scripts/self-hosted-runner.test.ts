@@ -19,17 +19,17 @@ const hookHarness = fileURLToPath(new URL("./self-hosted-runner/hook-test-harnes
  * 5 s timeout, which ends the parent spawnSync holds and nothing else. Every refusal the tests mean runs in
  * runHookIsolated.
  */
-/** job-started.sh with the merge queue list it reads at `heads` (its seam line replaced), waiting `wait` seconds for it. */
-function hookWithQueueHeads(dir: string, heads: string, wait = 0): string {
+/** job-started.sh with the merge queue list it reads at `heads` and its launcher's policy file at `policy` (its seam line replaced), waiting `wait` seconds for a list. */
+function hookWithQueueHeads(dir: string, heads: string, policy = join(dir, "no-policy"), wait = 0): string {
   const text = readFileSync(jobStarted, "utf8");
-  const seam = "\nqueue_heads=/cache/queue-heads queue_wait=60\n";
+  const seam = "\nqueue_heads=/cache/queue-heads queue_wait=60 queue_policy=/etc/ovis-runner/merge-queue-guard\n";
   expect(text.split(seam).length).toBe(2);
   const hook = join(dir, "job-started-queue.sh");
-  writeFileSync(hook, text.replace(seam, `\nqueue_heads='${heads}' queue_wait=${wait}\n`));
+  writeFileSync(hook, text.replace(seam, `\nqueue_heads='${heads}' queue_wait=${wait} queue_policy='${policy}'\n`));
   return hook;
 }
 
-function runJobStarted(eventName: string, payload: unknown, queueHeads?: string) {
+function runJobStarted(eventName: string, payload: unknown, queueHeads?: string | null, policy?: string) {
   const tempDir = mkdtempSync(join(tmpdir(), "herdr-runner-hook-test-"));
   try {
     const eventPath = join(tempDir, "event.json");
@@ -44,8 +44,9 @@ function runJobStarted(eventName: string, payload: unknown, queueHeads?: string)
     }
     let hook = jobStarted;
     if (queueHeads !== undefined) {
-      writeFileSync(join(tempDir, "queue-heads"), queueHeads);
-      hook = hookWithQueueHeads(tempDir, join(tempDir, "queue-heads"));
+      if (queueHeads !== null) writeFileSync(join(tempDir, "queue-heads"), queueHeads);
+      if (policy !== undefined) writeFileSync(join(tempDir, "policy"), policy);
+      hook = hookWithQueueHeads(tempDir, join(tempDir, "queue-heads"), join(tempDir, policy === undefined ? "no-policy" : "policy"));
     }
     const result = spawnSync(parent, ["-c", 'bash "$0"; echo "next step ran"', hook], {
       encoding: "utf8",
@@ -1367,13 +1368,19 @@ describe.skipIf(process.platform === "win32")("self-hosted runner launcher", () 
 
   it.skipIf(process.platform !== "linux")("lists the merge queue's heads up to the first entry from another repository before the first runner", () => {
     const cacheHome = mkdtempSync(join(tmpdir(), "herdr-runner-cache-"));
-    const entry = (oid: string | null, cross: boolean | null) => ({ headCommit: oid === null ? null : { oid }, pullRequest: { isCrossRepository: cross } });
+    let position = 0;
+    const entry = (oid: string | null, cross: boolean | null, at?: number) => ({ position: at ?? ++position, headCommit: oid === null ? null : { oid }, pullRequest: { isCrossRepository: cross } });
     const [a, b, c, d, e] = ["a", "b", "c", "d", "e"].map((x) => x.repeat(40));
     try {
       for (const [entries, heads] of [
-        [[entry(a, false), entry(null, false), entry(c, false), entry(d, true), entry(e, false)], [a, c]],
+        [[entry(a, false, 1), entry(null, false, 2), entry(c, false, 3), entry(d, true, 4), entry(e, false, 5)], [a, c]],
         // a pull request that does not say where it comes from counts as another repository's
-        [[entry(a, false), entry(b, null), entry(c, false)], [a]],
+        [[entry(a, false, 1), entry(b, null, 2), entry(c, false, 3)], [a]],
+        // by position, whatever order they come in; and only from the first on without a gap or a repeat
+        [[entry(c, false, 3), entry(a, false, 1), entry(b, false, 2)], [a, b, c]],
+        [[entry(a, false, 1), entry(c, false, 3)], [a]],
+        [[entry(b, false, 2), entry(c, false, 3)], []],
+        [[entry(a, false, 1), entry(b, false, 1), entry(c, false, 2)], [a]],
         [[], []],
       ] as const) {
         const queueJson = JSON.stringify({ data: { repository: { mergeQueue: { entries: { nodes: entries } } } } });
@@ -1892,6 +1899,12 @@ describe.skipIf(process.platform === "win32")("self-hosted runner job-started ho
       expect(result.stdout).toContain("next step ran");
     }
   });
+
+  it("runs a merge queue group with no list where its launcher's policy file says the cloud VMs rely on pr-merge", () => {
+    const result = runJobStarted("merge_group", { merge_group: { head_sha: "a".repeat(40) } }, null, "pr-merge\n");
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("next step ran");
+  });
 });
 
 const isolation = probeIsolation();
@@ -1959,6 +1972,8 @@ describe.skipIf(!isolation.ok)("self-hosted runner job-started hook, isolated", 
       // the launcher stops listing at the first entry from another repository: a group behind it is not listed
       [{ merge_group: { head_sha: group } }, `${now}\n`],
       [{ merge_group: { head_sha: group } }, `${now - 120}\n${group}\n`],
+      // a list from the future (a clock set back since) is not one of the last minute
+      [{ merge_group: { head_sha: group } }, `${now + 300}\n${group}\n`],
       [{ merge_group: { head_sha: group } }, `not a time\n${group}\n`],
       [{ merge_group: { head_sha: group } }, null],
       [{ merge_group: { head_sha: "abc" } }, `${now}\nabc\n`],

@@ -18,6 +18,9 @@ BUSY=$HOME/.ovis-ci/busy HEAVY_SLOT=$HOME/ovis-remote/locks/slot.1
 # held by the supervisor for its whole life: one supervisor per VM, and how `ensure` knows one runs
 SUPERVISOR_LOCK=$HOME/.ovis-ci/supervise.lock
 mkdir -p "$HOME/.ovis-ci"
+# these runners cannot read the merge queue (no token): their merge queue jobs rely on pr-merge refusing a fork's pull
+# request (job-started.sh, ovis-sh/ovis#5998)
+printf 'pr-merge\n' > "$HOME/.ovis-ci/merge-queue-guard"
 dockerd_up() {
   sudo -n docker info >/dev/null 2>&1 && return 0
   (sudo -n nohup dockerd >/tmp/dockerd.log 2>&1 &)
@@ -90,6 +93,7 @@ case "${1:?setup|register|supervise|stop}" in
         --pids-limit 8192 --ulimit core=0 --security-opt no-new-privileges --cap-drop ALL \
         --tmpfs /w:rw,exec,nosuid,size=4g,uid=1001,gid=1001,mode=0755 --tmpfs /tmp:rw,exec,nosuid,size=4g,mode=1777 \
         -e CHECK_HOST_MAX_RUNS=2 -e CHECK_HOST_TEST_SHARDS=3 -e CHECK_HOST_BROWSER_WORKERS=3 -e CHECK_HOST_UNIT_WORKERS=4 \
+        -v "$HOME/.ovis-ci/merge-queue-guard:/etc/ovis-runner/merge-queue-guard:ro" \
         -v "$VOL:/cred:ro" --entrypoint bash "$IMAGE" \
         -c 'cp /cred/.runner /cred/.credentials /cred/.credentials_rsaparams . && exec ./run.sh --once </dev/null' > "$out" 2>&1 9>&- &
       job=$!

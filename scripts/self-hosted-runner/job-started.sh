@@ -167,8 +167,11 @@ fi
 # commit must be one this host's launcher listed (run.sh queue_heads_loop, in the cache mount) within the last minute
 # as made of this repository's pull requests alone. A group the list does not name yet is waited for up to
 # queue_wait seconds; then, or with no list at all, the job is refused.
-queue_heads=/cache/queue-heads queue_wait=60
-if [[ "$event" == merge_group ]]; then
+# A launcher that cannot read the queue says so in a file it mounts read-only (no job can write it, and no workflow
+# setting reaches it): vm-runner.sh's cloud VMs put "pr-merge" there (they rely on pr-merge refusing a fork's pull
+# request, ovis-sh/ovis#5998); every other runner needs the list, and a missing one is never taken for that.
+queue_heads=/cache/queue-heads queue_wait=60 queue_policy=/etc/ovis-runner/merge-queue-guard
+if [[ "$event" == merge_group && "$(cat "$queue_policy" 2>/dev/null)" != pr-merge ]]; then
   # checked whole inside jq: the shell's $(...) would drop a newline at its end
   head_sha="$(jq -r '.merge_group.head_sha | if type == "string" and test("\\A[0-9a-f]{40}([0-9a-f]{24})?\\z") then . else "" end' "$event_path")"
   if [ -z "$head_sha" ]; then
@@ -176,7 +179,7 @@ if [[ "$event" == merge_group ]]; then
     exit 1
   fi
   deadline=$((SECONDS + queue_wait))
-  until { read -r listed_at && [[ "$listed_at" =~ ^[0-9]{1,12}$ ]] && (( $(date +%s) - listed_at <= 60 )) \
+  until { read -r listed_at && [[ "$listed_at" =~ ^[0-9]{1,12}$ ]] && age=$(( $(date +%s) - listed_at )) && (( age >= 0 && age <= 60 )) \
           && grep -qx "$head_sha"; } < "$queue_heads" 2>/dev/null; do
     if (( SECONDS >= deadline )); then
       reason="its merge queue group $head_sha is not one this host's launcher listed in the last minute as holding this repository's pull requests alone ($queue_heads)"
