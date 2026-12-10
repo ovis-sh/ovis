@@ -123,16 +123,18 @@ it("Real WebSockets: after a deliberate close the PC ends the session, and a res
   const channel = await f.signIn();
   await (await pinger(channel)).ping(1);
   const resume = channel.resume!;
+  // a request signed while the session stood: after the close the PC knows no such session
+  const counts = resume.adapter.counts();
+  const request = resume.keys.attempt()!.lane({ received: counts.received, submitted: counts.submitted }).request;
   const carrier = f.sockets.at(-1)!;
   // GOAWAY first, then the socket's close: the PC ends the session instead of holding it
   channel.close();
   await bounded(carrier.closed, WAIT, "the socket's close");
-  const keys = resume.keys.attempt()!;
   const raw = new WebSocket(`ws://127.0.0.1:${new URL(f.offer.relay).port}/v1/ws?server_id=${f.offer.server_id}&role=client&v=1`);
   const answer = deferred<string>();
   raw.onmessage = (event) => {
     if (typeof event.data !== "string") return;
-    if (event.data.includes("\"assigned\"")) raw.send(keys.lane({ received: 0n, submitted: 0n }).request);
+    if (event.data.includes("\"assigned\"")) raw.send(request);
     else answer.resolve(event.data);
   };
   cleanup.push(() => raw.close());

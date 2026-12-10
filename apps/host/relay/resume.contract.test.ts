@@ -14,6 +14,7 @@ import { herdrRpc, paneSendKeys, paneSendText } from "../herdr/client.ts";
 import { PtySession } from "../pty/session.ts";
 import { CoreAttachSession } from "../herdr-core/attach-session.ts";
 import { MirrorSession } from "../terminal/mirror.ts";
+import { VirtualSocket } from "./virtual-socket.ts";
 import type { RelayOffer } from "../../../packages/mux/relay-offer.ts";
 import { nextResumeStep, RESUME_ANSWER_MS, RESUME_CONFIRM_MS, RESUME_WINDOW_MS } from "../../../packages/mux/relay-resume.ts";
 import type { AttemptReport, ClientResumeAttempt, SuspensionUse } from "../../../packages/mux/relay-resume.ts";
@@ -1662,16 +1663,17 @@ for i in itertools.count(): sys.stdout.write("\\033[H"+(str(i%10)*79+"\\n")*23);
       const spy = spyOn(kind.prototype, "pause").mockImplementation(function (this: never) { if (gap) pauses++; return pause.call(this); });
       cleanup.push(() => spy.mockRestore());
     }
-    const core = h.fixture.app.context.services.core.socketHandlers;
+    // what the core asks of the away device's socket when it stops it
     const stalled = deferred<number>();
-    const close = core.close;
-    const closes = spyOn(core, "close").mockImplementation((socket, code, reason) => {
-      if ((socket as { data: { away?: boolean } }).data.away) stalled.resolve(code);
-      return close(socket, code, reason);
+    const close = VirtualSocket.prototype.close;
+    const closes = spyOn(VirtualSocket.prototype, "close").mockImplementation(function (this: VirtualSocket, code?: number, reason?: string) {
+      if (this.data.away && code !== undefined) stalled.resolve(code);
+      return close.call(this, code, reason);
     });
     cleanup.push(() => closes.mockRestore());
     const closed = deferred<number>();
     h.stream.onClose = ({ code }) => closed.resolve(code);
+    const replaysAtCut = away.state.replays;
     gap = true;
     await h.cut();
     // the core's own stall bound, on the real clock: the time is the behaviour here
@@ -1693,8 +1695,9 @@ for i in itertools.count(): sys.stdout.write("\\033[H"+(str(i%10)*79+"\\n")*23);
     await bounded(accepted.promise, WAIT, "the new terminal stream");
     reattached.attach();
     await reattached.until(() => reattached.state.frames > 2, "the reattached pane's frames");
+    // after the resume: no repaint on the stream that was away, and exactly one on the one it opened again
+    expect(away.state.replays).toBe(replaysAtCut);
     expect(reattached.state.replays).toBe(1);
-    expect(away.state.replays).toBe(1);
   }, 40_000);
 });
 
