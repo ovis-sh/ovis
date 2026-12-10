@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { morePastWarnings, recordsInLog, recordsOf } from "./flake-runs.ts";
-import { FLAKE_TITLE, MAX_MESSAGE, MAX_WARNINGS, cutName, failedTests, flakeRecord, flakeWarnings, passed, reportFlakes, type FlakeRecord } from "./queue-flakes.ts";
+import { FLAKE_TITLE, MAX_LINE_TESTS, MAX_MESSAGE, MAX_NAME, MAX_STRICT_RERUNS, MAX_WARNINGS, cutName, failedTests, flakeRecord, flakeWarnings, passed, recordLines, reportFlakes, retryAlone, type FlakeRecord } from "./queue-flakes.ts";
 
 const CI_TESTS = join(import.meta.dir, "ci-tests.ts");
 
@@ -182,5 +182,38 @@ describe("reading the records back from a run", () => {
     const resources = { seconds: 60, throttledPercent: 12.5, throttledSeconds: 7.5, memorySomeSeconds: 0.4, memoryFullSeconds: 0, memoryScope: "cgroup" as const, infraSuspect: true };
     expect(recordsOf({ title: FLAKE_TITLE, message: line({ ...record, resources }) }).records).toEqual([{ ...record, resources }]);
     expect(recordsOf({ title: FLAKE_TITLE, message: line({ ...record, resources: { ...resources, throttledPercent: "12" } }) }).records).toEqual([record]);
+  });
+});
+
+describe("a strict run's reruns", () => {
+  const pass = async () => ({ code: 0, output: " 1 pass\n 0 fail\n" });
+  it("runs up to MAX_STRICT_RERUNS failed files again and records each that passes, still failing them; past that, none", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "queue-flakes-strict-"));
+    try {
+      const env = { GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: "pull_request", CHECK_DIR: dir };
+      const failures = Array.from({ length: MAX_STRICT_RERUNS + 1 }, (_, n) => ({ file: `scripts/f${n}.test.ts`, output: "" }));
+      let reruns = 0;
+      const counted = async () => { reruns++; return pass(); };
+      const many = await retryAlone("unit", failures, counted, env, () => {});
+      expect([reruns, many.flakes.length, many.failed.length]).toEqual([0, 0, MAX_STRICT_RERUNS + 1]);
+      const some = await retryAlone("unit", failures.slice(0, MAX_STRICT_RERUNS), counted, env, () => {});
+      expect([reruns, some.flakes.length, some.failed.length]).toEqual([MAX_STRICT_RERUNS, MAX_STRICT_RERUNS, MAX_STRICT_RERUNS]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("the reader's limits, as the writer keeps them", () => {
+  it("puts at most MAX_LINE_TESTS names on a line, and cuts a long name to MAX_NAME UTF-16 units between characters", () => {
+    const many = flakeRecord("unit", "scripts/a.test.ts", Array.from({ length: MAX_LINE_TESTS + 1 }, (_, n) => `t${n}`), {});
+    const lines = recordLines(many);
+    expect(lines.length).toBe(2);
+    expect(lines.flatMap((line) => recordsOf({ title: FLAKE_TITLE, message: line }).records).flatMap(({ tests }) => tests).length).toBe(MAX_LINE_TESTS + 1);
+    const wide = "😀".repeat(200);
+    const cut = cutName(wide);
+    expect(cut.length).toBeLessThanOrEqual(MAX_NAME);
+    expect(cut.isWellFormed()).toBe(true);
+    expect(recordsOf({ title: FLAKE_TITLE, message: recordLines(flakeRecord("unit", "scripts/a.test.ts", [wide], {}))[0]! }).records.length).toBe(1);
   });
 });

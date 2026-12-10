@@ -37,6 +37,8 @@ export const MAX_MESSAGE = 3500;
 export const MAX_LINE = 1000;
 export const MAX_NAME = 300;
 export const MAX_STRICT_RERUNS = 3;
+/** The most test names one record line holds; scripts/flake-runs.ts reads no line with more. */
+export const MAX_LINE_TESTS = 50;
 
 type Env = Record<string, string | undefined>;
 
@@ -49,8 +51,8 @@ export interface FlakeRecord {
   readonly file: string;
   /** the tests that failed on the first run; empty when the run named none (a crash or a browser script) */
   readonly tests: readonly string[];
-  /** what the second run did: "failed" is recorded by a soak run only */
-  readonly retry: "passed" | "failed";
+  /** what the second run did: "failed" and "not-rerun" (stopped at its time limit, or reruns off) are recorded by a soak run only */
+  readonly retry: "passed" | "failed" | "not-rerun";
   readonly run: string | null;
   readonly attempt: number | null;
   readonly event: string | null;
@@ -89,9 +91,18 @@ export function failedTests(output: string): string[] {
 export const workflowData = (message: string): string =>
   message.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A");
 
-/** A name cut to about MAX_NAME characters, by code point so that no character is split, ending in the first 8 hex digits of the whole name's SHA-256. */
-export const cutName = (name: string): string =>
-  `${Array.from(name).slice(0, MAX_NAME - 13).join("")}... #${createHash("sha256").update(name).digest("hex").slice(0, 8)}`;
+/**
+ * A name cut to at most MAX_NAME UTF-16 units (what the reader counts), between code points so that no character is
+ * split, ending in the first 8 hex digits of the whole name's SHA-256.
+ */
+export function cutName(name: string): string {
+  let kept = "";
+  for (const point of name) {
+    if (kept.length + point.length > MAX_NAME - 13) break;
+    kept += point;
+  }
+  return `${kept}... #${createHash("sha256").update(name).digest("hex").slice(0, 8)}`;
+}
 
 /** A record as warning lines: its tests, names cut to MAX_NAME, split over as many lines as MAX_LINE needs. */
 export function recordLines(record: FlakeRecord): string[] {
@@ -101,7 +112,7 @@ export function recordLines(record: FlakeRecord): string[] {
   const lines: string[] = [];
   let chunk: string[] = [];
   for (const name of names) {
-    if (chunk.length > 0 && line([...chunk, name]).length > MAX_LINE) {
+    if (chunk.length > 0 && (chunk.length >= MAX_LINE_TESTS || line([...chunk, name]).length > MAX_LINE)) {
       lines.push(line(chunk));
       chunk = [];
     }
@@ -159,7 +170,7 @@ export function reportFlakes(suite: Suite, records: readonly FlakeRecord[], env:
   }
   if (env["GITHUB_STEP_SUMMARY"]) {
     const item = (record: FlakeRecord): string => `- \`${record.file}\`${record.tests.length > 0 ? `: ${record.tests.map((name) => `\`${name.replaceAll("`", "'")}\``).join(", ")}` : ""}`
-      + `${record.retry === "failed" ? " (failed when run again too)" : ""}${record.resources ? ` (runner: ${resourcesLine(record.resources)})` : ""}`;
+      + `${record.retry === "failed" ? " (failed when run again too)" : record.retry === "not-rerun" ? " (not run again)" : ""}${record.resources ? ` (runner: ${resourcesLine(record.resources)})` : ""}`;
     appendFileSync(env["GITHUB_STEP_SUMMARY"], `### ${FLAKE_TITLE}\n\n${consequence(env)} Recorded in \`${path}\`:\n\n${records.map(item).join("\n")}\n`);
   }
   log(`Recorded ${records.length} flaky ${suite} ${records.length === 1 ? "file" : "files"} in ${path}`);

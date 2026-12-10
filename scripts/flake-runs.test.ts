@@ -22,15 +22,25 @@ describe("a failed job's log", () => {
       "unit: runner CPU throttled in 1% of periods (0.2s); memory stalls 0s some, 0s full; over 30s",
       "integration: runner CPU throttled in 7.5% of periods (3.2s); memory stalls 0.4s some, 0.1s full; over 120s; over 5% throttled: infra-suspect",
     ]);
-    expect(resourcesInLog(log)).toEqual({ seconds: 120, throttledPercent: 7.5, throttledSeconds: 3.2, memorySomeSeconds: 0.4, memoryFullSeconds: 0.1, infraSuspect: true });
+    expect(resourcesInLog(log)).toEqual({ seconds: 120, throttledPercent: 7.5, throttledSeconds: 3.2, memorySomeSeconds: 0.4, memoryFullSeconds: 0.1, memoryScope: "cgroup", infraSuspect: true });
     expect(resourcesInLog(stamped(["browser: runner CPU throttling not reported (no quota, or no cgroup cpu.stat); memory pressure not reported (PSI off); over 9s"])))
-      .toEqual({ seconds: 9, throttledPercent: null, throttledSeconds: null, memorySomeSeconds: null, memoryFullSeconds: null, infraSuspect: false });
+      .toEqual({ seconds: 9, throttledPercent: null, throttledSeconds: null, memorySomeSeconds: null, memoryFullSeconds: null, memoryScope: null, infraSuspect: false });
+    expect(resourcesInLog(stamped(["unit: runner CPU throttled in 1% of periods (0.2s); the host's memory stalls 2s some, 0s full; over 30s"]))?.memoryScope).toBe("host");
     expect(resourcesInLog(stamped(["nothing here"]))).toBeNull();
   });
 
   it("reads every record line the job printed, after the runner's timestamp", () => {
     const record = flakeRecord("unit", "scripts/a.test.ts", ["t"], {});
     expect(recordsInLog(stamped(recordLines(record)))).toEqual({ records: [record], unreadable: 0 });
+  });
+});
+
+describe("a record's outcome", () => {
+  it("is passed when the field is absent (a record from before it), and no record when it holds anything else", () => {
+    const older: Record<string, unknown> = { ...flakeRecord("unit", "scripts/a.test.ts", ["t"], {}) };
+    delete older["retry"];
+    expect(recordsInLog(stamped([`ovis-flake: ${JSON.stringify(older)}`])).records.map(({ retry }) => retry)).toEqual(["passed"]);
+    expect(recordsInLog(stamped([`ovis-flake: ${JSON.stringify({ ...older, retry: "succeeded" })}`]))).toEqual({ records: [], unreadable: 1 });
   });
 });
 
