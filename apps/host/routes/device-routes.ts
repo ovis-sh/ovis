@@ -5,10 +5,6 @@ import { handlePendingRequest } from "../account/pending-routes.ts";
 import { handleJoinSeen, JOIN_SEEN_PATH } from "../services/access/join-notices.ts";
 import { handleTailnetNodeRequest } from "../services/access/tailnet-nodes.ts";
 import { handleDeviceRequest } from "../services/access/devices.ts";
-import { handlePortalRequest } from "../services/access/portal.ts";
-import { DEFAULT_PORT } from "../../../packages/protocol/protocol.ts";
-import { handleAccountRequest } from "../account/routes.ts";
-import { handleRelayRequest } from "../relay/routes.ts";
 import { NO_ROUTE, type RouteAnswer, type RouteRequest } from "./route-request.ts";
 
 /** Signing in and out, and the devices of this PC: waiting ones, joins seen, tailnet nodes and the paired ones. */
@@ -53,21 +49,6 @@ export async function deviceRoutes(route: RouteRequest): Promise<RouteAnswer> {
         }
       }, ctx.lanHttps === true, { list: () => ctx.services.relay.connections(), check: (ms) => ctx.services.relay.checkConnections(ms) }, ownWindow && !funnel);
     } catch (error) { return errorResponse(error); }
-  }
-  return NO_ROUTE;
-}
-
-/** Portal, the account and the relay. */
-export async function accountRoutes(route: RouteRequest): Promise<RouteAnswer> {
-  const { request, pathname, ctx, access, ownWindow } = route;
-  const { options, portalGuards } = ctx.services;
-  if (pathname === "/api/portal" || pathname.startsWith("/api/portal/")) {
-    return handlePortalRequest(request, pathname, options.portal, { port: ctx.port ?? DEFAULT_PORT, ...portalGuards() });
-  }
-  if (pathname.startsWith("/api/account/")) return handleAccountRequest(request, pathname, ctx, access);
-  if (pathname === "/api/relay" || pathname.startsWith("/api/relay/")) {
-    // the paired device that asks, when one does: a pairing code it starts or is handed goes with it (DeviceStore.revoke)
-    return handleRelayRequest(request, pathname, ctx, access.level === "full" ? access.device?.id ?? null : null, access.level === "full" && access.via === "local", ownWindow);
   }
   return NO_ROUTE;
 }

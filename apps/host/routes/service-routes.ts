@@ -1,4 +1,4 @@
-import { errorResponse, jsonResponse, setRequestRoute } from "../platform/http.ts";
+import { jsonResponse, setRequestRoute } from "../platform/http.ts";
 import { handleTelemetryRequest } from "../services/telemetry.ts";
 import { handlePreferencesRequest } from "../services/preferences.ts";
 import { handleSeenRequest } from "../services/notify/seen.ts";
@@ -6,11 +6,7 @@ import { handleSystemRequest } from "../services/system-stats.ts";
 import { USER_FONTS_PATH } from "../../../packages/protocol/user-fonts.ts";
 import { handleUserFontsRequest } from "../services/user-fonts.ts";
 import { handleStatuslineRequest, handleUsageRequest, legacyGrokPlaceKey } from "../services/usage/usage.ts";
-import { bearerMatches, isSecureRequest } from "../services/access/auth.ts";
-import { handleVoiceRequest } from "../services/voice.ts";
-import { handleAlertWebhookRequest } from "../services/notify/alert-webhook.ts";
-import { newStreamKey, streamCookie, streamKeys } from "../services/access/devices.ts";
-import { handlePushRequest } from "../services/notify/push.ts";
+import { bearerMatches } from "../services/access/auth.ts";
 import { NO_ROUTE, type RouteAnswer, type RouteRequest } from "./route-request.ts";
 
 /** What this PC keeps for its browsers: connection reports, telemetry, preferences, finishes seen, its load and fonts. */
@@ -130,40 +126,5 @@ export async function usageRoutes(route: RouteRequest): Promise<RouteAnswer> {
   if (pathname === "/api/usage/login") { setRequestRoute(pathname); ctx.timeout(request, 30); return usageLogin.handle(request, collector.trackPane, loginOwner); }
   // the browser's sign-in dialog: a followed login's prompt, the code its page showed, and stopping it (a watching device: none)
   if (pathname === "/api/usage/login/prompt" || pathname === "/api/usage/login/code" || pathname === "/api/usage/login/cancel") { setRequestRoute(pathname); return usageLogin.handlePrompt(request, readOnly, loginOwner); }
-  return NO_ROUTE;
-}
-
-/** CLIProxy, voice, and where alerts go: a webhook and push. */
-export async function notifyRoutes(route: RouteRequest): Promise<RouteAnswer> {
-  const { request, pathname, ctx, access } = route;
-  const { cliProxyRoutes, voice } = ctx.services;
-  const { push, alertWebhook } = ctx.services.core;
-  if (pathname === "/api/cliproxy" || pathname.startsWith("/api/cliproxy/")) { ctx.timeout(request, 60); return cliProxyRoutes.handle(request); }
-  // a long clip can keep a non-streaming provider silent past Bun's 10 s idle limit before the first line
-  if (pathname === "/api/voice" || pathname.startsWith("/api/voice/")) { ctx.timeout(request, 180); return handleVoiceRequest(request, pathname, voice); }
-
-  // Settings → Alerts → Also send to: one destination this PC also posts its alerts to (a watching device: none, above)
-  if (pathname === "/api/alerts/webhook" || pathname === "/api/alerts/webhook/test") {
-    // its owner as a push subscription's: a paired device, null for a local/token/Tailscale sign-in, undefined for the open LAN
-    const owner = access.level !== "full" ? null : access.device?.id ?? (access.via === "open" ? undefined : null);
-    try { return (await handleAlertWebhookRequest(request, pathname, alertWebhook, owner))!; } catch (error) { return errorResponse(error); }
-  }
-  if (pathname === "/api/push" || pathname.startsWith("/api/push/")) {
-    try {
-      // a paired device owns its alerts; the open LAN (before any pairing) owns them only while
-      // it stays open, like a subscription from before owners (undefined); a local/token/
-      // Tailscale sign-in is the owner (null)
-      const owner = access.level !== "full" ? null : access.device?.id ?? (access.via === "open" ? undefined : null);
-      // the subscription remembers its browser's stream keys, so that browser's own pairing is not
-      // pushed to it whoever owns the subscription; a browser without one gets one here
-      const presentedKeys = streamKeys(request);
-      const issuedKey = presentedKeys.length === 0 && request.method === "POST" && pathname === "/api/push/subscribe" ? newStreamKey() : null;
-      const answered = await handlePushRequest(request, pathname, push, owner, issuedKey === null ? presentedKeys : [issuedKey]);
-      if (answered && issuedKey !== null && answered.ok) answered.headers.append("set-cookie", streamCookie(issuedKey, isSecureRequest(request)));
-      if (answered) return answered;
-    } catch (error) {
-      return errorResponse(error);
-    }
-  }
   return NO_ROUTE;
 }
