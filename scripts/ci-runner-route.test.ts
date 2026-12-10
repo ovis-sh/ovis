@@ -489,6 +489,8 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
         // without CI_VM_FIRST the live contract would take it
         expect(allOutputs({ ...pr, OVERFLOW_LABELS: JSON.stringify(own), FAKE_GH: actions({}) }).hc).toBe(hosted);
       }
+      // the VM runners' own label stays refused while CI_VM_LABELS is unset: their runners still carry it
+      expect(moved({ ...first, VM_LABELS: "", OVERFLOW_LABELS: JSON.stringify(vmLabels), FAKE_GH: actions({}) })).toEqual([hosted, ovis, ovis, hosted]);
     });
 
     it("reads no further for CI_OVERFLOW_SELF_HOSTED_LABELS on a push to main, which never takes it", () => {

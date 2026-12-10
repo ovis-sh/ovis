@@ -101,10 +101,11 @@ choose_labels() {
 # a job that asks only for labels among these can take one of them
 pool_labels='["self-hosted","linux","x64","self-hosted-ovis"]'
 # The last tier needs a label of its own, in any case or order: one only among the pool's would let the live contract
-# take the shared pool, and one of the VM runners' would pass over their free-runner count and the runners kept free.
+# take the shared pool, and one of the VM runners' would pass over their free-runner count and the runners kept free
+# (ovis-vm, the label scripts/self-hosted-runner/vm-runner.sh's runners register with, even while CI_VM_LABELS is unset).
 overflow_labels=$(label_list "${OVERFLOW_LABELS:-}") \
   && jq -e --argjson pool "$pool_labels" --argjson vm "$vm_labels" \
-    '([.[] | ascii_downcase] - ["self-hosted"] - $pool) as $own | ($own | length) > 0 and ([$vm[] | ascii_downcase] - ["self-hosted"] | all(. as $x | $own | index($x) == null))' \
+    '([.[] | ascii_downcase] - ["self-hosted"] - $pool) as $own | ($own | length) > 0 and ([$vm[] | ascii_downcase] + ["ovis-vm"] - ["self-hosted"] | all(. as $x | $own | index($x) == null))' \
     <<<"$overflow_labels" >/dev/null || overflow_labels='[]'
 
 # Only a whole answer is printed: pages a failed attempt got before failing would be counted twice.
