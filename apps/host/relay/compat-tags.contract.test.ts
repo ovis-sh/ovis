@@ -54,8 +54,6 @@ for (const [tag, commit] of RELAY_COMPAT_TAGS) {
       const offered: string[][] = [];
       const selected: string[][] = [];
       const sentKeys: string[][] = [];
-      // a provider this PC has, as every relay link does: asked only for a device that offered the strip check
-      let recordsAsked = 0;
       // this PC has resume on, as a PC of this release does: an old app must still get none of it
       let resumeKey: Uint8Array | undefined;
       // a provider this PC has, as every relay link does: asked only for a device that offered the strip check
@@ -69,7 +67,6 @@ for (const [tag, commit] of RELAY_COMPAT_TAGS) {
         return new RelaySession({
           channel, services, port: fixture.app.port, serverId: through.server_id, serverVersion: "0.5.17", minSupportedClient: "0.4.20",
           routingOverhead: 0, maxWireMessageBytes: 64 * 1024, websocket: services.core.socketHandlers,
-          suiteRecord: () => { recordsAsked += 1; return undefined; },
           resumeTable: resumes, ...resumeKey ? { resumeKey } : {},
           suiteRecord: () => { recordsAsked += 1; return undefined; },
         });
