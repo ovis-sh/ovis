@@ -614,6 +614,29 @@ describe("E-03 strip check and suite record, real host session and real phone ch
     expect(log().filter((line) => line.includes("lower_seq"))).toHaveLength(1);
   });
 
+  // Astra, confirm 3: a row written before, opened again after a restart, gives a record that is new now its place
+  it.each([[2, 104], [1, 104], [0, 104], [2, 102], [1, 102], [0, 102]] as const)("stores a new record on row A after a restart though row B wrote later, with the clock at T+%p and the record %p", async (delta, seq) => {
+    const log = warnings();
+    const at = Date.now();
+    const phone = await onePhone();
+    const values = new Map<string, NonNullable<RelayDevice["suite"]>>();
+    const rowsA = new Map(phone.rows);
+    const rowsB = new Map(phone.rows);
+    const keyed = keyedStore(values);
+    const open = async (rows: Map<string, RelayDevice>, suites: RelayDeviceStore["suites"], record: number) =>
+      (await (await connect({ on: phone.fixture, device: phone.device, keys: phone.keys, store: rowStore(rows, suites), record: () => sign(phone.keys, [1], record) })).opened()).close();
+    stillClock(at);
+    await open(rowsA, keyed.suites, 101);
+    stillClock(at + 1);
+    await open(rowsB, keyed.suites, 103);
+    expect(values.get(phone.key)?.record?.seq).toBe(103);
+    // the client starts again, back on row A
+    stillClock(at + delta);
+    await open(rowsA, keyedStore(values).suites, seq);
+    expect(values.get(phone.key)?.record?.seq).toBe(seq);
+    expect(log().filter((line) => line.includes("lower_seq"))).toHaveLength(seq === 102 ? 1 : 0);
+  });
+
   // Astra, final: an earlier connection's notice, replayed after a restart, is said as that connection's and told to no one
   it.each([1, -1])("logs an earlier older-PC connection's pc_older when its observation is written after a restart, and tells the new connection only its own, with the clock moved %p ms between them", async (delta) => {
     const log = warnings();

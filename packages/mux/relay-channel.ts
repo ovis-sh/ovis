@@ -202,12 +202,15 @@ function enqueue(kept: KeyHistory, serverId: string, step: () => Promise<void>):
  * an observation from before that (a copy left on a row, replayed later) never changes it. One made after it applies by
  * the record's own rule (nextSuiteRecord), so a later authentic lower seq is still taken, and logged.
  */
-function applyObservation(value: RelayDevice["suite"], observation: SuiteObservation, serverId: string, claimed: boolean) {
+function applyObservation(value: RelayDevice["suite"], observation: SuiteObservation, serverId: string, claimed: boolean, live: boolean) {
   const decided = suiteNotice(value?.best, CHANNEL_SUITE, observation.checked);
-  const current = value?.recordObservedAt === undefined || observation.at > value.recordObservedAt;
+  // one this run admitted is new by its admission: it goes past whatever the history holds, though its stamp came from a
+  // row that saw less; one replayed from a row's list from an earlier run keeps its own stamp, so a stale copy stays stale
+  const at = live ? Math.max(observation.at, (value?.recordObservedAt ?? 0) + 1) : observation.at;
+  const current = value?.recordObservedAt === undefined || at > value.recordObservedAt;
   const next = observation.checked && current ? nextSuiteRecord(value?.record, observation.record, serverId) : { record: value?.record };
   // a valid record brought now, new or the same again, is the record as of now
-  const recordObservedAt = observation.checked && current && next.change !== "invalid" && next.record !== undefined ? observation.at : value?.recordObservedAt;
+  const recordObservedAt = observation.checked && current && next.change !== "invalid" && next.record !== undefined ? at : value?.recordObservedAt;
   const notices: SuiteNotice[] = [];
   let unshown = value?.unshown;
   let owns = claimed;
@@ -255,11 +258,13 @@ function writeObservations(store: RelayDeviceStore, history: SuiteHistory, serve
           let value = current ?? row?.suite;
           let claimed = false;
           for (const observation of batch) {
-            const applied = applyObservation(value, observation, serverId, claimed);
+            const applied = applyObservation(value, observation, serverId, claimed, kept.pending.has(observation.id));
             value = applied.suite;
             claimed = applied.claimed;
             outcomes.set(observation.id, applied.outcome);
           }
+          // this run's next admissions go past the history's time too
+          kept.lastStamp = Math.max(kept.lastStamp, value?.recordObservedAt ?? 0);
           return value;
         });
       } catch (error) {
