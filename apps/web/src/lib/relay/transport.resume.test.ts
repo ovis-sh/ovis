@@ -1822,4 +1822,16 @@ describe("Review round 4 (CodeRabbit): the pause between attempts, and a role ch
     await bounded(renewed, WAIT, "the renewed carrier");
     expect([h.opened("e2ee_hello"), h.opened("e2ee_resume")]).toEqual([2, 1]);
   });
+
+  it("a renew during a pause ends the pause with the session: the next carrier signs in again with a hello", async () => {
+    const h = await setup();
+    await offlinePause(h);
+    h.network.down = false;
+    const renewed = h.transport.renew();
+    await until(() => h.disconnects === 1, "the stream renew ends");
+    // past the pause the renew cut short, and past the reconnect's first backoff step
+    h.clock.advance(RETRY_FIRST_MS * 4);
+    await bounded(renewed, WAIT, "the renewed carrier");
+    expect([h.opened("e2ee_hello"), h.opened("e2ee_resume")]).toEqual([2, 0]);
+  });
 });

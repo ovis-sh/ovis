@@ -470,6 +470,8 @@ export class RelayTransport implements Transport {
         // a direct carrier lost on its own is most often a handover: it may answer again once the new network settles
         if (!switching && this.channel !== undefined && this.via !== undefined) this.settle();
         this.switching = undefined;
+        // a pause of the suspension this close ends (a renew) goes with it: the reconnect below takes the retry slot
+        if (this.resuming) this.cancelRetry?.();
         this.resuming = undefined;
         this.endUpgrade();
         this.stopCarrierProbe();
