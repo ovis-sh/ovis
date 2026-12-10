@@ -80,8 +80,46 @@ test("a synchronized frame whose close arrived before the hold's timeout is draw
   // the rest and the close reach the page before the timeout, but the page is busy: their parse runs 135 ms late
   priv.draining = setTimeout(() => priv.drainWrites(), 135);
   t.term.write(`\r\n${rowsOf(6, 12)}\x1b[?2026l`);
+  // drawn whole at the timeout itself, before the late parse would have run
+  t.until(1100);
+  expect(t.since(992).map((frame) => frame.filled)).toEqual([12]);
   t.until(1300);
   expect(t.since(992).map((frame) => frame.filled)).toEqual([12]);
+  t.term.dispose();
+});
+
+/** a block opened with six rows at 0 ms; at 992 ms one more write is queued whose parse would run 135 ms late */
+async function openBlockWithLateWrite(callback: (t: Awaited<ReturnType<typeof framedTerminal>>) => void) {
+  const t = await framedTerminal(40, 12, { holds: true });
+  const rowsOf = (from: number, to: number) => Array.from({ length: to - from }, (_, row) => `row ${from + row}`).join("\r\n");
+  const priv = t.term as unknown as { draining: ReturnType<typeof setTimeout> | null; drainWrites(): void };
+  t.at(0, `\x1b[?2026h\x1b[2J\x1b[H${rowsOf(0, 6)}`);
+  t.until(992);
+  priv.draining = setTimeout(() => priv.drainWrites(), 135);
+  // no close comes
+  t.term.write(`\r\n${rowsOf(6, 9)}`, () => callback(t));
+  return t;
+}
+
+test("a timed-out block catches up only on the writes queued before its timeout, not on what their callbacks write", async () => {
+  // whether the block was still held when the output a callback wrote was parsed
+  const heldAtLaterParse: boolean[] = [];
+  const t = await openBlockWithLateWrite((t) => {
+    // the mount writes its next frame from a write's callback
+    t.term.write("\r\nwritten from the callback", () => heldAtLaterParse.push(t.term.modes.synchronizedOutputMode));
+  });
+  t.until(1300);
+  expect(heldAtLaterParse).toEqual([false]);
+  expect(t.drawn.at(-1)?.filled).toBe(10);
+  t.term.dispose();
+});
+
+test("a write callback that throws while a timed-out block catches up still ends the block", async () => {
+  const t = await openBlockWithLateWrite(() => { throw new Error("callback broke"); });
+  expect(() => jest.advanceTimersByTime(16)).toThrow("callback broke");
+  t.until(1300);
+  expect(t.term.modes.synchronizedOutputMode).toBe(false);
+  expect(t.drawn.at(-1)?.filled).toBe(9);
   t.term.dispose();
 });
 
