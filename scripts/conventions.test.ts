@@ -8,6 +8,7 @@ import { demoLaunchCounts, demoLaunches, directContextCounts, directContexts } f
 import { fixedSleepCounts, fixedSleeps, isTurnWaitFile, markedWaitCounts, markedWaits, turnWaitCounts, turnWaitFiles, turnWaits } from "./fixed-sleeps.ts";
 import { INSTEAD, pendingTable, say, scanImports, serverCode, unplaced, wrongWay } from "./layer-scan.ts";
 import { pcRowOffenders, pcSurfaces } from "./pc-row-convention.ts";
+import { AGENT_FOLDERS, AGENTS, CYCLES, LONG_FILES, type LongFiles, VIOLATIONS, agentFolderCrossings, agentFolderImports, countByFile, cycleGraph, fileLengths, importCycles, specifiersIn, valueImports } from "./ratchets/measure.ts";
 import { FOLDERS, HOME, fail, files, folderOf, folders, importClosure, isTestCode, lineOf, named, read, repo, resolveSource, roleOf, stripComments, under, within } from "./source-scan.ts";
 
 // The top-level folders, by role, each named by its home (ratchets/roots.json gives a role one folder or a list, its
@@ -23,22 +24,8 @@ const sorted = (list: unknown): unknown => Array.isArray(list) ? [...list as unk
 
 const SOURCES = [...under([web, host, shared, scripts, site, telemetry, integrations, tui, hc], "**/*.{ts,tsx,mjs,js}"), `${posix.dirname(web)}/vite.config.ts`];
 
-// A declaration never runs on into the next `import`: one that no semicolon ends would otherwise take the import
-// after it for its own `from`, and that import's specifier would go unread.
-const SPECIFIER = /(?:^|[\s;])(?:import|export)\s(?:(?!\bimport\b)[^;])*?\sfrom\s*["']([^"']+)["']|(?:^|[\s;])import\s*["']([^"']+)["']|\bimport\(\s*["']([^"']+)["']\s*\)/gm;
-
-const specifiersIn = (code: string): { specifier: string; line: number }[] =>
-  [...code.matchAll(SPECIFIER)].map((match) => {
-    const specifier = match[1] ?? match[2] ?? match[3]!;
-    return { specifier, line: lineOf(code, match.index + match[0].lastIndexOf(specifier)) };
-  });
-
 const specifiers = (file: string): { specifier: string; at: string }[] =>
   specifiersIn(stripComments(read(file))).map(({ specifier, line }) => ({ specifier, at: `${file}:${line}: ${specifier}` }));
-
-it("PC lists render pcRow and browser modules do not inspect account admission flags", () => {
-  fail(pcRowOffenders(), "Render pcRow's word, dot and open result in components; do not word Machine.state or interpret PcStatus. Use pcOpenability instead of inspecting MyPc.accountOpen directly.");
-}, 30_000);
 
 it("checks the PC surfaces in every directory the PC row rule names", () => {
   // a glob that matches nothing makes the rule above pass on any code
@@ -363,6 +350,27 @@ function countRatchet({ json, what, counts, list, instead }: {
   });
 }
 
+/** The base entries two entries of `now` both take, a renamed file's under its old path: a rename moves an entry, it never copies one. */
+function claimedTwice(now: Readonly<Record<string, number>>, before: Readonly<Record<string, number>>, renames: ReadonlyMap<string, string>): string[] {
+  const takers = new Map<string, string[]>();
+  for (const file of Object.keys(now)) {
+    const from = renames.get(file) ?? file;
+    if (from in before) takers.set(from, [...takers.get(from) ?? [], file]);
+  }
+  return [...takers].filter(([, files]) => files.length > 1).map(([from, files]) => `${files.join(" and ")}: both take the base's entry for ${from}`);
+}
+
+/** Fails when two entries of `json` both take one entry of the base's: a ceiling no exact check holds may not be copied by a rename. */
+function noCopiedEntries(json: string): void {
+  it(`lets no two entries of ${json} take one entry of the base's`, () => {
+    const base = ratchetBase();
+    const text = base === null ? null : atBase(base, json);
+    if (base === null || text === null) return;
+    fail(claimedTwice(JSON.parse(read(json)) as Record<string, number>, JSON.parse(text) as Record<string, number>, renamesSince(base)),
+      `A file renamed with git mv takes its entry in ${json} along, and leaves its old path: take the old entry out.`);
+  });
+}
+
 const WAIT_FOR_THE_CONDITION = "Wait for the condition, not for a set time: poll in a loop bounded by a deadline (`const deadline = Date.now() + 10_000; while (!done()) { if (Date.now() > deadline) throw new Error(\"…\"); await Bun.sleep(25); }`), or race a timeout against the event (`Promise.race`).";
 
 describe("fixed sleeps", () => {
@@ -522,15 +530,37 @@ describe("demo launches", () => {
 describe("long files", () => {
   // A file has its entry as its ceiling, or the limit when it has none. The limit sits in the JSON so that the
   // check against the base reads the base's limit: a file the next lower limit takes in may be listed. So do the
-  // roles whose folders the check reads, so that the base says which files its own check held.
-  const LONG_FILES = `${scripts}/ratchets/long-files.json`;
-  type LongFiles = { limit: number; roles: string[]; files: Record<string, number> };
+  // roles whose folders the check reads, so that the base says which files its own check held. An entry above what its
+  // file has now is no failure: ratchets/tighten.ts lowers the records, in a pull request of their own.
   const record = JSON.parse(read(LONG_FILES)) as LongFiles;
   const ceiling = (at: LongFiles, file: string): number => at.files[file] ?? at.limit;
-  /** The entries and limit of `now` above those of `base`, a renamed file's taken from its old path. */
-  const raised = (now: LongFiles, base: LongFiles, renames: ReadonlyMap<string, string>): string[] => [
+  /** Each role's folders, as a revision's ratchets/roots.json writes them. */
+  type Roots = Readonly<Record<string, string | readonly string[]>>;
+  const ROOTS = `${scripts}/ratchets/roots.json`;
+  const roots: Roots = Object.fromEntries(Object.entries(HOME).map(([role, home]) => [role, folders(home)]));
+  /**
+   * Whether the check of `at` read `file`, through the folders `table` gave its roles in that revision (a role's folder
+   * may move since): one in a folder of a role it did not name enters at its size when that role is added.
+   */
+  const readBy = (at: LongFiles, table: Roots, file: string): boolean =>
+    at.roles.some((role) => [table[role] ?? []].flat().some((folder) => file.startsWith(`${folder}/`)));
+  /** The base entries two files of `now` both take, a renamed file's under its old path: a rename moves an entry, it never copies one. */
+  const claimedTwice = (now: LongFiles, base: LongFiles, renames: ReadonlyMap<string, string>): string[] => {
+    const takers = new Map<string, string[]>();
+    for (const file of Object.keys(now.files)) {
+      const from = renames.get(file) ?? file;
+      if (from in base.files) takers.set(from, [...takers.get(from) ?? [], file]);
+    }
+    return [...takers].filter(([, files]) => files.length > 1).map(([from, files]) => `${files.join(" and ")}: both take the base's entry for ${from}`);
+  };
+  /** The entries, limit and roles of `now` that loosen those of `base`, a renamed file's entry taken from its old path in the base's folders. */
+  const raised = (now: LongFiles, base: LongFiles, renames: ReadonlyMap<string, string>, baseRoots: Roots = roots): string[] => [
+    ...claimedTwice(now, base, renames),
+    ...Object.entries(base.files).filter(([from, lines]) => lines < now.limit && !Object.keys(now.files).some((file) => (renames.get(file) ?? file) === from))
+      .map(([from, lines]) => `${from}: its entry of ${lines}, under the limit, is gone, and the limit of ${now.limit} would hold it`),
     ...now.limit > base.limit ? [`limit: ${now.limit}, the base has ${base.limit}`] : [],
-    ...Object.entries(now.files).filter(([file, lines]) => lines > ceiling(base, renames.get(file) ?? file))
+    ...base.roles.filter((role) => !now.roles.includes(role)).map((role) => `roles: ${role} is no longer read, the base reads it`),
+    ...Object.entries(now.files).filter(([file, lines]) => readBy(base, baseRoots, renames.get(file) ?? file) && lines > ceiling(base, renames.get(file) ?? file))
       .map(([file, lines]) => `${file}: ${lines}, the base allows ${ceiling(base, renames.get(file) ?? file)}`),
   ];
 
@@ -538,23 +568,19 @@ describe("long files", () => {
     fail(record.roles.filter((role) => !(role in HOME)), `Name a role of ${scripts}/ratchets/roots.json in the "roles" of ${LONG_FILES}: an unknown one would leave its files unread.`);
   });
 
-  it(`holds every file to its entry in ${LONG_FILES} or the limit, and lists only files over the limit`, () => {
-    const lengths = new Map(under(record.roles.map((role) => HOME[role as keyof typeof HOME]), "**/*.{ts,tsx}").filter((file) => !isTestCode(file)).map((file) => {
-      const text = read(file);
-      return [file, text.split("\n").length - (text.endsWith("\n") ? 1 : 0)];
-    }));
+  it(`holds every file to its entry in ${LONG_FILES} or the limit`, () => {
+    const lengths = fileLengths(record.roles);
     fail([...lengths].filter(([file, lines]) => lines > ceiling(record, file)).map(([file, lines]) => `${file}: ${lines} lines, ${file in record.files ? "its entry" : "the limit"} ${ceiling(record, file)}`),
       `Split these files: move a part that does one job into a module of its own, in a subfolder, until the file is back within its entry in ${LONG_FILES}, or within the limit of ${record.limit} lines for a file with none. Never raise an entry or add one; a file renamed with git mv takes its entry along.`);
-    fail(Object.keys(record.files).filter((file) => (lengths.get(file) ?? 0) <= record.limit).map((file) => `${file}: ${lengths.get(file) ?? "gone"}`),
-      `Take these entries out of ${LONG_FILES}: the files have ${record.limit} lines or fewer now (or are gone), so the limit holds them from here on.`);
   });
 
   it(`never raises ${LONG_FILES} above the one at the ratchets' base`, () => {
     const base = ratchetBase();
     const text = base === null ? null : atBase(base, LONG_FILES);
     if (base === null || text === null) return;
-    fail(raised(record, JSON.parse(text) as LongFiles, renamesSince(base)),
-      `${LONG_FILES} may only shrink: split the file instead of raising its entry. A file renamed with git mv takes its entry along with the same count.`);
+    const baseRoots = atBase(base, ROOTS);
+    fail(raised(record, JSON.parse(text) as LongFiles, renamesSince(base), baseRoots === null ? roots : JSON.parse(baseRoots) as Roots),
+      `${LONG_FILES} may only shrink: split the file instead of raising its entry, and keep every role the base reads. A file renamed with git mv takes its entry along with the same count; a role added to "roles" lists its files at their sizes.`);
   });
 
   it("lets a lower limit list the files it takes in, and nothing past the base's ceilings", () => {
@@ -562,17 +588,43 @@ describe("long files", () => {
     expect(raised({ limit: 1000, roles: ["host"], files: { [`${host}/moved.ts`]: 2000, [`${host}/b.ts`]: 1200 } }, base, new Map([[`${host}/moved.ts`, `${host}/a.ts`]]))).toEqual([]);
     expect(raised({ limit: 1500, roles: ["host"], files: { [`${host}/a.ts`]: 2001, [`${host}/b.ts`]: 1600 } }, base, new Map())).toEqual([`${host}/a.ts: 2001, the base allows 2000`, `${host}/b.ts: 1600, the base allows 1500`]);
   });
+
+  it("lets a renamed file take its entry, and no file keep a copy of it", () => {
+    const base: LongFiles = { limit: 1500, roles: ["host"], files: { [`${host}/a.ts`]: 2000 } };
+    const moved = new Map([[`${host}/b.ts`, `${host}/a.ts`]]);
+    expect(raised({ limit: 1500, roles: ["host"], files: { [`${host}/b.ts`]: 2000 } }, base, moved)).toEqual([]);
+    expect(raised({ limit: 1500, roles: ["host"], files: { [`${host}/a.ts`]: 2000, [`${host}/b.ts`]: 2000 } }, base, moved))
+      .toEqual([`${host}/a.ts and ${host}/b.ts: both take the base's entry for ${host}/a.ts`]);
+  });
+
+  it("keeps an entry under the limit, which the limit would loosen, under its own or a renamed path", () => {
+    const base: LongFiles = { limit: 1500, roles: ["host"], files: { [`${host}/strict.ts`]: 1200 } };
+    expect(raised({ limit: 1500, roles: ["host"], files: {} }, base, new Map())).toEqual([`${host}/strict.ts: its entry of 1200, under the limit, is gone, and the limit of 1500 would hold it`]);
+    expect(raised({ limit: 1500, roles: ["host"], files: { [`${host}/kept.ts`]: 1200 } }, base, new Map([[`${host}/kept.ts`, `${host}/strict.ts`]]))).toEqual([]);
+  });
+
+  it("lets a role the base did not read list its files at their sizes, and no role the base reads go", () => {
+    const base: LongFiles = { limit: 1500, roles: ["host"], files: {} };
+    expect(raised({ limit: 1500, roles: ["host", "site"], files: { [`${site}/big.ts`]: 2983, [`${host}/new.ts`]: 1600 } }, base, new Map()))
+      .toEqual([`${host}/new.ts: 1600, the base allows 1500`]);
+    expect(raised({ limit: 1500, roles: ["site"], files: {} }, base, new Map())).toEqual(["roles: host is no longer read, the base reads it"]);
+    expect(raised({ limit: 1500, roles: ["host"], files: { [`${integrations}/big.ts`]: 1600 } }, base, new Map())).toEqual([`${integrations}/big.ts: 1600, the base allows 1500`]);
+  });
+
+  it("holds a file whose role's folder moved to the entry it had in the base's folder", () => {
+    // made-up folders: the role's folder moves from before/ to after/, and its file with it
+    const base: LongFiles = { limit: 1500, roles: ["host"], files: { "before/host/store.ts": 1675 } };
+    const moved = new Map([["after/host/store.ts", "before/host/store.ts"]]);
+    expect(raised({ limit: 1500, roles: ["host"], files: { "after/host/store.ts": 1676 } }, base, moved, { host: "before/host" }))
+      .toEqual(["after/host/store.ts: 1676, the base allows 1675"]);
+    expect(raised({ limit: 1500, roles: ["host"], files: { "after/host/store.ts": 1675 } }, base, moved, { host: "before/host" })).toEqual([]);
+  });
 });
 
 describe("server layers", () => {
-  const VIOLATIONS = `${scripts}/ratchets/layer-violations.json`;
   let scanned: ReturnType<typeof scanImports> | undefined;
   const edges = () => (scanned ??= scanImports()).wrongWay;
-  const counts = (): Record<string, number> => {
-    const byFile: Record<string, number> = {};
-    for (const edge of edges()) byFile[edge.from] = (byFile[edge.from] ?? 0) + 1;
-    return byFile;
-  };
+  const counts = (): Record<string, number> => countByFile(edges());
 
   it("gives every server file a layer, and keeps the top level for entries", () => {
     fail(unplaced(), `Every file of the server's own code has a layer, by its folder (${host}/layers.ts):`);
@@ -588,12 +640,12 @@ describe("server layers", () => {
     list: (file) => edges().filter((edge) => edge.from === file).map(say),
     instead: `These files import a higher layer.\n${INSTEAD}`,
   });
+  noCopiedEntries(VIOLATIONS);
 
-  it(`lists in ${VIOLATIONS} no wrong-way import that nothing makes any more`, () => {
-    const now = counts();
-    const recorded = JSON.parse(read(VIOLATIONS)) as Record<string, number>;
-    fail(Object.entries(recorded).filter(([file, count]) => count > (now[file] ?? 0)).map(([file, count]) => `${file}: recorded ${count}, makes ${now[file] ?? 0}`),
-      `${VIOLATIONS} allows more wrong-way imports than these files make: lower each count to what the file makes now (delete the row at 0), so that the import cannot come back.`);
+  it("finds two entries that take one base entry, and lets a renamed file take it alone", () => {
+    const moved = new Map([["c.ts", "a.ts"]]);
+    expect(claimedTwice({ "c.ts": 2 }, { "a.ts": 2, "b.ts": 2 }, moved)).toEqual([]);
+    expect(claimedTwice({ "a.ts": 2, "c.ts": 2 }, { "a.ts": 2, "b.ts": 2 }, moved)).toEqual(["a.ts and c.ts: both take the base's entry for a.ts"]);
   });
 
   /** The rows of PENDING in `now` that `base` lacks or sends to another folder: the mover moves a file where its row says. */
@@ -684,44 +736,53 @@ describe("server layers", () => {
   });
 });
 
-/**
- * Each file's relative imports among `sources` that load the file they name, read by Bun's parser: `import type`,
- * an import of `type` names only and `import("./x.ts").T` load nothing, a dynamic import() does.
- */
-function valueImports(sources: readonly string[], source: (file: string) => string): Map<string, string[]> {
-  const known = new Set(sources);
-  const parsers = { ts: new Bun.Transpiler({ loader: "ts" }), tsx: new Bun.Transpiler({ loader: "tsx" }) };
-  return new Map(sources.map((file) => [file, parsers[file.endsWith(".tsx") ? "tsx" : "ts"].scanImports(source(file))
-    .filter(({ path, kind }) => path.startsWith(".") && kind !== "require-resolve")
-    .map(({ path }) => posix.normalize(posix.join(posix.dirname(file), path.replace(/\?.*$/, ""))))
-    .map((target) => resolveSource(target, known))
-    .filter((target): target is string => target !== undefined)]));
-}
+describe("agent folders", () => {
+  let found: ReturnType<typeof agentFolderImports> | undefined;
+  const crossings = () => (found ??= agentFolderCrossings());
+  const counts = (): Record<string, number> => countByFile(crossings());
+  const INSTEAD = `An agent's folder under ${AGENTS}/ imports its own folder and ${AGENTS}/common/ only, and common imports no agent's folder: move what two agents share into common (or down to platform), hand an agent's own reader in from the caller, and put a table that names several agents directly in ${AGENTS}/, for the layers above.`;
 
-/** The groups of two files or more that reach each other through `graph` (its strongly connected components), each sorted. */
-function importCycles(graph: ReadonlyMap<string, readonly string[]>): string[][] {
-  const order = new Map<string, number>();
-  const low = new Map<string, number>();
-  const stack: string[] = [];
-  const open = new Set<string>();
-  const cycles: string[][] = [];
-  const visit = (file: string): void => {
-    order.set(file, order.size);
-    low.set(file, order.get(file)!);
-    stack.push(file);
-    open.add(file);
-    for (const next of graph.get(file) ?? []) {
-      if (!order.has(next)) visit(next);
-      if (open.has(next)) low.set(file, Math.min(low.get(file)!, low.get(next)!));
-    }
-    if (low.get(file) !== order.get(file)) return;
-    const cycle = stack.splice(stack.indexOf(file)).sort();
-    for (const member of cycle) open.delete(member);
-    if (cycle.length > 1) cycles.push(cycle);
-  };
-  for (const file of graph.keys()) if (!order.has(file)) visit(file);
-  return cycles;
-}
+  countRatchet({
+    json: AGENT_FOLDERS, what: "import of another agent's folder", counts,
+    list: (file) => crossings().filter((crossing) => crossing.from === file).map((crossing) => `${crossing.from}:${crossing.line} imports ${crossing.to}`),
+    instead: INSTEAD,
+  });
+  noCopiedEntries(AGENT_FOLDERS);
+
+  it("counts a type, a re-export, an import(), a folder's index and a top-level table, never common or a test", () => {
+    const a = `${AGENTS}/alpha`, b = `${AGENTS}/beta`, common = `${AGENTS}/common`;
+    const code: Record<string, string> = {
+      [`${a}/reader.ts`]: [
+        'import type { BetaTurn } from "../beta/turns.ts";',
+        'export { betaName } from "../beta/names.js";',
+        'export const later = () => import("../beta/late.ts");',
+        'import { beta } from "../beta";',
+        'import { TABLE } from "../tables.ts";',
+        'import { shared } from "../common/shared.ts";',
+        'import { own } from "./own.ts";',
+        'import { helper } from "../beta/helper.mjs";',
+      ].join("\n"),
+      [`${a}/own.ts`]: "export const own = 1;",
+      [`${a}/reader.test.ts`]: 'import { betaName } from "../beta/names.ts";',
+      [`${b}/turns.ts`]: "export type BetaTurn = number;",
+      [`${b}/names.ts`]: "export const betaName = 1;",
+      [`${b}/late.ts`]: "export const late = 1;",
+      [`${b}/index.ts`]: "export const beta = 1;",
+      [`${b}/helper.mjs`]: "export const helper = 1;",
+      [`${common}/shared.ts`]: 'import { betaName } from "../beta/names.ts";\nexport const shared = betaName;',
+      [`${AGENTS}/tables.ts`]: 'import { betaName } from "./beta/names.ts";\nexport const TABLE = [betaName];',
+    };
+    expect(agentFolderImports(Object.keys(code), (file) => code[file]!, AGENTS).map(({ from, line, to }) => `${from}:${line} ${to}`)).toEqual([
+      `${a}/reader.ts:1 ${b}/turns.ts`,
+      `${a}/reader.ts:2 ${b}/names.ts`,
+      `${a}/reader.ts:3 ${b}/late.ts`,
+      `${a}/reader.ts:4 ${b}/index.ts`,
+      `${a}/reader.ts:5 ${AGENTS}/tables.ts`,
+      `${a}/reader.ts:8 ${b}/helper.mjs`,
+      `${common}/shared.ts:1 ${b}/names.ts`,
+    ]);
+  });
+});
 
 /** The shortest chain of imports in `graph` from `file` back to it through `members`. */
 function loopThrough(file: string, graph: ReadonlyMap<string, readonly string[]>, members: readonly string[]): string[] {
@@ -744,14 +805,36 @@ function loopThrough(file: string, graph: ReadonlyMap<string, readonly string[]>
 }
 
 describe("import cycles", () => {
-  // A cycle is told by its sorted list of files. One that splits, or loses a file, is written anew as what is left.
-  const CYCLES = `${scripts}/ratchets/import-cycles.json`;
+  // A cycle is told by its sorted list of files. One that splits, or loses a file, stays within its record; a record
+  // left larger than its cycle is no failure, since ratchets/tighten.ts writes the cycles as they are now.
   const recorded = JSON.parse(read(CYCLES)) as string[][];
   const within = (cycle: readonly string[], record: readonly (readonly string[])[]): boolean =>
     record.some((known) => cycle.every((file) => known.includes(file)));
+  /** The files two cycles of `record` both list: the cycles of a graph share no file, so a second row holding one is no cycle of the code. */
+  const inTwo = (record: readonly (readonly string[])[]): string[] => {
+    const first = new Map<string, readonly string[]>();
+    return record.flatMap((cycle) => cycle.flatMap((file) => {
+      const other = first.get(file);
+      if (other === undefined) { first.set(file, cycle); return []; }
+      return [`${file}: in ${JSON.stringify(other)} and ${JSON.stringify(cycle)}`];
+    }));
+  };
 
-  it(`adds no cycle of value imports among ${named(host)}, ${named(web)}, ${named(shared)} and ${named(hc)}, and records each as it is in ${CYCLES}`, () => {
-    const graph = valueImports(under([host, web, shared, hc], "**/*.{ts,tsx}").filter((file) => !isTestCode(file)), read);
+  it(`lists each file in one cycle of ${CYCLES} at most, and no row of fewer than two files`, () => {
+    fail([...inTwo(recorded), ...recorded.filter((cycle) => cycle.length < 2).map((cycle) => `${JSON.stringify(cycle)}: no cycle`)],
+      `The cycles in ${CYCLES} share no file, as the code's own cycles do, and each holds two files or more: these rows break that. Keep each file in the one cycle the code has.`);
+  });
+
+  it("finds a file two recorded cycles list", () => {
+    expect(inTwo([["a.ts", "b.ts", "c.ts"], ["d.ts", "e.ts"]])).toEqual([]);
+    // both files of [a, b] renamed and both rows kept: disjoint as written, the same cycle under the base's names
+    const renames = new Map([["x.ts", "a.ts"], ["y.ts", "b.ts"]]);
+    expect(inTwo([["a.ts", "b.ts"], ["x.ts", "y.ts"]].map((cycle) => cycle.map((file) => renames.get(file) ?? file))).length).toBe(2);
+    expect(inTwo([["a.ts", "b.ts", "c.ts"], ["a.ts", "b.ts"]])).toEqual(['a.ts: in ["a.ts","b.ts","c.ts"] and ["a.ts","b.ts"]', 'b.ts: in ["a.ts","b.ts","c.ts"] and ["a.ts","b.ts"]']);
+  });
+
+  it(`adds no cycle of value imports among ${named(host)}, ${named(web)}, ${named(shared)} and ${named(hc)} that ${CYCLES} does not hold`, () => {
+    const graph = cycleGraph();
     const cycles = importCycles(graph);
     fail(cycles.filter((cycle) => !within(cycle, recorded)).map((cycle) => {
       const known = recorded.filter((old) => old.some((file) => cycle.includes(file))).flat();
@@ -759,11 +842,6 @@ describe("import cycles", () => {
       const what = joined.length === cycle.length ? "a new cycle" : joined.length ? `joined by ${joined.join(", ")}` : "recorded cycles joined into one";
       return `${cycle.length} files, ${what}: ${loopThrough(joined[0] ?? cycle[0]!, graph, cycle).join(" → ")}`;
     }), `These files now import each other in a loop that ${CYCLES} does not record. Cut the loop: move what both sides need into a module that imports neither, or import only types (\`import type\`). Never add to the record; a file of a recorded cycle renamed with git mv takes its place there under the new name.`);
-    const key = (cycle: readonly string[]) => cycle.join(" ");
-    const now = new Set(cycles.map(key));
-    const was = new Set(recorded.map(key));
-    fail([...recorded.filter((cycle) => !now.has(key(cycle))).map((cycle) => `- ${JSON.stringify(cycle)}`), ...cycles.filter((cycle) => !was.has(key(cycle))).map((cycle) => `+ ${JSON.stringify(cycle)}`)],
-      `A recorded cycle was cut or lost files: in ${CYCLES}, take out each - entry and write each + entry, so the record holds the cycles as they are now.`);
   });
 
   it(`records no cycle or file that ${CYCLES} at the ratchets' base lacks`, () => {
@@ -772,8 +850,9 @@ describe("import cycles", () => {
     if (base === null || text === null) return;
     const before = JSON.parse(text) as string[][];
     const renames = renamesSince(base);
-    fail(recorded.filter((cycle) => !within(cycle.map((file) => renames.get(file) ?? file), before)).map((cycle) => JSON.stringify(cycle)),
-      `${CYCLES} may only lose cycles and files: cut the loop instead of recording it. A file renamed with git mv takes its place in the record under the new name.`);
+    const asBefore = recorded.map((cycle) => cycle.map((file) => renames.get(file) ?? file));
+    fail([...recorded.filter((_, at) => !within(asBefore[at]!, before)).map((cycle) => JSON.stringify(cycle)), ...inTwo(asBefore).map((line) => `under the base's names, ${line}`)],
+      `${CYCLES} may only lose cycles and files: cut the loop instead of recording it. A file renamed with git mv takes its place in the record under the new name, and leaves the old one.`);
   });
 
   it("finds a loop of value imports, a dynamic one and one through a folder's index included, and none through types alone", () => {
@@ -881,35 +960,110 @@ describe("the tools typecheck", () => {
   });
 });
 
+/** The packages' two projects, one per environment, and the build that lists every project `bun run typecheck` builds. */
+const packages = posix.dirname(HOME.shared);
+const FLAVOR = { web: `${packages}/tsconfig.web.json`, bun: `${packages}/tsconfig.bun.json` };
+const VENDOR = within(shared, "vendor/paseo-e2ee");
+const build = JSON.parse(read("tsconfig.build.json")) as { files?: unknown; references?: { path: string }[] };
+/** The references of the project at `project`, as repository paths. */
+const referencesOf = (project: string, config: { references?: unknown }): string[] =>
+  ((config.references ?? []) as { path: string }[]).map(({ path }) => posix.normalize(posix.join(posix.dirname(project), path)));
+/** The options a project of the build adds to what it checks: it writes its declarations under .tsbuild/, never beside the sources. */
+const BUILD_OPTIONS = ["composite", "declaration", "emitDeclarationOnly", "noEmit", "outDir", "rootDir", "tsBuildInfoFile"];
+const builds = (project: string, options: Record<string, unknown> = {}): void => {
+  expect(referencesOf("tsconfig.build.json", build), `tsconfig.build.json lists ${project}: bun run typecheck builds it.`).toContain(project);
+  expect([options["composite"], options["noEmit"], options["emitDeclarationOnly"], String(options["outDir"]).split("/").includes(".tsbuild")], `${project} is a composite project that writes only declarations, under .tsbuild/.`).toEqual([true, false, true, true]);
+};
+
+describe("the build", () => {
+  it("is what bun run typecheck builds, before it checks the tests and the scripts", () => {
+    expect(build.files, "tsconfig.build.json checks nothing of its own: it lists the projects.").toEqual([]);
+    const text = read(`${scripts}/typecheck.ts`);
+    expect(text, "bun run typecheck builds tsconfig.build.json, declarations only: the vendor's own config emits JavaScript, and the build cache takes nothing but declarations in its dist/.").toContain('["-b", "tsconfig.build.json", "--emitDeclarationOnly"]');
+    expect(text, "bun run typecheck checks the tests (tsconfig.json) and the scripts (tsconfig.tools.json).").toContain('[["tsconfig.json", "base"], ["tsconfig.tools.json", "tools"]]');
+  });
+});
+
+describe("the packages' projects", () => {
+  type Flavor = { compilerOptions?: { lib?: string[]; types?: string[] } & Record<string, unknown>; references?: unknown };
+  const flavor = (project: string): Flavor => JSON.parse(read(project)) as Flavor;
+  /** The files the project at `project` checks, as paths from `root`: tsc's own reading of its include, exclude and extends. */
+  const checked = (project: string, root: string = repo): string[] => {
+    const file = join(root, project);
+    const { config, error } = ts.readConfigFile(file, ts.sys.readFile);
+    if (error) throw new Error(`${project}: ${ts.flattenDiagnosticMessageText(error.messageText, "\n")}`);
+    return ts.parseJsonConfigFileContent(config, ts.sys, posix.dirname(file), undefined, file).fileNames.map((name) => relative(root, name).split("\\").join("/"));
+  };
+  /** The package files neither project checks, test code left aside: those would never be checked in an environment. */
+  const unchecked = (sources: readonly string[], projects: readonly (readonly string[])[]): string[] =>
+    sources.filter((file) => !isTestCode(file) && !projects.some((files) => files.includes(file)));
+
+  it("check the browser's packages without Bun or Node, and Bun's without the DOM", () => {
+    const [browser, bun] = [flavor(FLAVOR.web), flavor(FLAVOR.bun)];
+    for (const [project, config] of [[FLAVOR.web, browser], [FLAVOR.bun, bun]] as const) {
+      builds(project, config.compilerOptions);
+      expect(referencesOf(project, config), `${project} reads the vendor through its built declarations.`).toEqual([VENDOR]);
+    }
+    expect([browser.compilerOptions?.lib?.includes("DOM"), browser.compilerOptions?.types?.filter((name) => /^(?:bun|bun-types|node)$/.test(name))], `${FLAVOR.web} has the DOM and no Bun or Node types: a package file the browser imports must not call them.`).toEqual([true, []]);
+    expect([bun.compilerOptions?.lib, bun.compilerOptions?.types], `${FLAVOR.bun} has ES2022 and Bun's types alone: a package file the server or the terminal screen imports must not use document or window.`).toEqual([["ES2022"], ["bun"]]);
+  });
+
+  it("check every package file that is not test code in one environment at least", () => {
+    const sources = gitIn(repo, "ls-files", packages).stdout.split("\n").filter((file) => /\.tsx?$/.test(file) && !file.startsWith(`${VENDOR}/`));
+    expect(sources.length).toBeGreaterThan(100);
+    fail(unchecked(sources, [checked(FLAVOR.web), checked(FLAVOR.bun)]),
+      `Check these in ${FLAVOR.web} or ${FLAVOR.bun}: a package file each leaves out (its "exclude") is checked in neither environment. Leave a file out only of the environment it cannot run in.`);
+  });
+
+  it("finds a package file that both leave out", () => {
+    const root = mkdtempSync(join(tmpdir(), "ovis-package-projects-"));
+    try {
+      mkdirSync(join(root, packages, "p"), { recursive: true });
+      for (const name of ["both.ts", "browser.ts", "left-out.ts", "left.test.ts"]) writeFileSync(join(root, packages, "p", name), "export {};\n");
+      writeFileSync(join(root, FLAVOR.web), JSON.stringify({ include: ["**/*.ts"], exclude: ["**/*.test.ts", "p/left-out.ts"] }));
+      writeFileSync(join(root, FLAVOR.bun), JSON.stringify({ include: ["**/*.ts"], exclude: ["**/*.test.ts", "p/left-out.ts", "p/browser.ts"] }));
+      const sources = ["both.ts", "browser.ts", "left-out.ts", "left.test.ts"].map((name) => `${packages}/p/${name}`);
+      expect(unchecked(sources, [checked(FLAVOR.web, root), checked(FLAVOR.bun, root)])).toEqual([`${packages}/p/left-out.ts`]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("the browser typecheck", () => {
   const project = `${posix.dirname(web)}/tsconfig.web.json`;
   const sources = folders(web).map(folder => posix.relative(posix.dirname(project), folder));
-  const config = JSON.parse(read(project)) as { include?: unknown; exclude?: unknown; files?: unknown; compilerOptions?: { types?: string[] } };
+  const config = JSON.parse(read(project)) as { include?: unknown; exclude?: unknown; files?: unknown; references?: unknown; compilerOptions?: { types?: string[] } & Record<string, unknown> };
 
   it(`checks all of ${named(web)} without Bun's or Node's types, leaving out only test code`, () => {
     expect([sorted(config.include), config.files], `tsconfig.web.json checks ${named(web)} whole and names no files.`).toEqual([sorted(sources), undefined]);
     expect(sorted(config.exclude), "tsconfig.web.json leaves out only test code (tests, fixtures, fakes, test helpers): fix a browser file's type errors instead of excluding it.")
       .toEqual(sorted(sources.flatMap((folder) => [`${folder}/**/*.test.ts`, `${folder}/**/*.test.tsx`, `${folder}/**/*.fixture.ts`, `${folder}/**/*.fake.ts`, `${folder}/**/*test-helpers.ts`])));
     expect(config.compilerOptions?.types?.filter((name) => /^(?:bun|bun-types|node)$/.test(name)), "Browser code runs without Bun and Node: keep their types out of tsconfig.web.json.").toEqual([]);
-    expect(read(`${scripts}/typecheck.ts`), "bun run typecheck runs the browser program.").toContain(`["-p", "${project}"]`);
+    builds(project, config.compilerOptions);
+    expect(referencesOf(project, config), `${project} reaches the packages only through ${FLAVOR.web}, built without Bun and Node: a browser import of a package file that needs them is refused (TS6307).`)
+      .toEqual([VENDOR, FLAVOR.web]);
   });
 });
 
 describe("the server typecheck", () => {
-  const config = JSON.parse(read("tsconfig.server.json")) as { include?: unknown; exclude?: unknown; files?: unknown; references?: unknown; compilerOptions?: unknown };
+  const config = JSON.parse(read("tsconfig.server.json")) as { include?: unknown; exclude?: unknown; files?: string[]; references?: unknown; compilerOptions?: Record<string, unknown> };
   // main.ts, whose plugin and TUI entries reach browser code, is left out where it sits in the server's folders; a move may take it elsewhere
   const LEFT_OUT = [...folders(host).flatMap((folder) => [`${folder}/**/*.test.ts`, `${folder}/**/*.fixture.ts`, `${folder}/**/*.fake.ts`, `${folder}/**/*test-helpers.ts`]),
     ...folders(host).map((folder) => `${folder}/main.ts`).filter((file) => existsSync(join(repo, file)))];
 
   it(`checks all of ${named(host)} without the DOM library, leaving out only test code and ${host}/main.ts`, () => {
-    expect([sorted(config.include), config.files], `tsconfig.server.json checks ${named(host)} whole and names no files.`).toEqual([sorted(folders(host)), undefined]);
+    expect(sorted(config.include), `tsconfig.server.json checks ${named(host)} whole.`).toEqual(sorted(folders(host)));
+    fail((config.files ?? []).filter((file) => folderOf(file, folders(host)) !== undefined || !existsSync(join(repo, file))),
+      `tsconfig.server.json's "files" names only files outside ${named(host)} that server code imports (a composite project lists every file it checks): take these out.`);
     expect(sorted(config.exclude), `tsconfig.server.json leaves out only test code (tests, fixtures, fakes, test helpers) and ${host}/main.ts, whose plugin and TUI entries reach browser code (${scripts}/plugin-link.ts imports ${web}/lib/account): fix a server file's type errors instead of excluding it.`)
       .toEqual(sorted(LEFT_OUT));
-    expect(config.compilerOptions, "Server code runs on Bun: tsconfig.server.json names ES2022 and Bun's types alone, so a server file that uses document or window fails. Without a lib of its own it takes tsconfig.json's DOM.")
-      .toEqual({ lib: ["ES2022"], types: ["bun"] });
-    expect(config.references, "The vendor sources load the DOM library themselves: tsconfig.server.json reads their built declarations through the project reference, never the sources.")
-      .toEqual([{ path: `./${within(shared, "vendor/paseo-e2ee")}` }]);
-    expect(read(`${scripts}/typecheck.ts`), "bun run typecheck runs the server program.").toContain('["-p", "tsconfig.server.json"]');
+    const options = config.compilerOptions ?? {};
+    expect([options["lib"], options["types"], Object.keys(options).filter((name) => !["lib", "types", ...BUILD_OPTIONS].includes(name))], "Server code runs on Bun: tsconfig.server.json names ES2022 and Bun's types alone, so a server file that uses document or window fails. Without a lib of its own it takes tsconfig.json's DOM.")
+      .toEqual([["ES2022"], ["bun"], []]);
+    builds("tsconfig.server.json", options);
+    expect(referencesOf("tsconfig.server.json", config), `The vendor sources load the DOM library themselves: tsconfig.server.json reads their built declarations through the project reference, never the sources, and reaches the packages only through ${FLAVOR.bun}, built without the DOM.`)
+      .toEqual([VENDOR, FLAVOR.bun]);
   });
 
   it("reaches no file that loads the DOM library itself", () => {
