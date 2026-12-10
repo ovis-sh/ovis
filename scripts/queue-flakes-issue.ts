@@ -107,7 +107,7 @@ export function commentBody(record: FlakeRecord, key: string, test: string | nul
     `- Test: ${test === null ? "the script as a whole" : code(test)}`,
     `- Run: ${run}`,
     `- Runner: ${record.runner === null ? "-" : code(record.runner)}, job ${record.job === null ? "-" : code(record.job)}`,
-    ...(record.resources ? [`- Runner resources: ${resourcesLine(record.resources)}`] : []),
+    ...(record.resources ? [`- Runner resources, as the runner reported them: ${resourcesLine(record.resources)}`] : []),
     "",
     mark(key),
   ].join("\n");

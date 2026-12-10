@@ -490,6 +490,8 @@ async function runScript(script: string, env: Record<string, string>, log: strin
 }
 
 async function main(): Promise<void> {
+  // from the lane's start, Chromium's and the build's setup included (scripts/runner-resources.ts)
+  const clock = resourceClock();
   const startedAt = Date.now();
   const timings = readTimings();
   const shard = process.env.BROWSER_SHARD?.trim();
@@ -538,7 +540,6 @@ async function main(): Promise<void> {
   }
   const results: ScriptResult[] = [];
   const lock = { active: 0 };
-  const clock = resourceClock();
 
   async function work(workerId: number): Promise<void> {
     while (queue.length > 0) {

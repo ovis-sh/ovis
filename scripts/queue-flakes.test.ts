@@ -213,10 +213,10 @@ describe("the tracking issue", () => {
   });
 
   it("carries the runner's resources, says when they make the runner a suspect, and drops numbers of another shape", () => {
-    const resources = { seconds: 60, throttledPercent: 12.5, throttledSeconds: 7.5, memorySomeSeconds: 0.4, memoryFullSeconds: 0, infraSuspect: true };
+    const resources = { seconds: 60, throttledPercent: 12.5, throttledSeconds: 7.5, memorySomeSeconds: 0.4, memoryFullSeconds: 0, memoryScope: "cgroup" as const, infraSuspect: true };
     const starved = { ...record, resources };
     expect(recordsOf({ title: FLAKE_TITLE, message: `ovis-flake: ${JSON.stringify(starved)}` }).records).toEqual([starved]);
-    expect(commentBody(starved, "apps/host/a.contract.test.ts > one", "one", "o/r")).toContain("- Runner resources: CPU throttled in 12.5% of periods (7.5s); memory stalls 0.4s some, 0s full; over 60s; over 5% throttled: infra-suspect");
+    expect(commentBody(starved, "apps/host/a.contract.test.ts > one", "one", "o/r")).toContain("- Runner resources, as the runner reported them: CPU throttled in 12.5% of periods (7.5s); memory stalls 0.4s some, 0s full; over 60s; over 5% throttled: infra-suspect");
     const forged = { ...record, resources: { ...resources, throttledPercent: "12" } };
     expect(recordsOf({ title: FLAKE_TITLE, message: `ovis-flake: ${JSON.stringify(forged)}` }).records).toEqual([record]);
   });
