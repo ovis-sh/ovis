@@ -6,9 +6,6 @@ import { nextSuiteRecord, suiteNotice } from "../../crypto/suite-record.ts";
 import type { SuiteNotice } from "../../crypto/suite-record.ts";
 import type { RelayDevice, RelayDeviceStore, SuiteObservation } from "../relay-device.ts";
 
-/** The Noise suite every channel opened here runs: NK, suite 1. */
-export const CHANNEL_SUITE = 1;
-
 export type SuiteHistory = NonNullable<RelayDeviceStore["suites"]>;
 
 /** What a write found for one observation: the notices it owns and the record's change. */
@@ -89,10 +86,15 @@ export function enqueue(kept: KeyHistory, serverId: string, step: () => Promise<
  * applied, left on a row, changes nothing when it is found again; any other is applied now by the record's own rule
  * (nextSuiteRecord), so a later authentic lower seq is still taken, and logged. No max-seq shortcut. A pc_older it decides
  * is kept as `untold` until the write's follow-up said it (writeObservations), so a stop in between does not lose it.
+ *
+ * The suite is the one the observation's connection negotiated (suite 1 for one saved before it said). A client that left
+ * suite 2 out (`classical_only`) and ran suite 1 chose the weaker suite itself: no notice, and `best` stays (Q30).
  */
 function applyObservation(value: RelayDevice["suite"], observation: SuiteObservation, serverId: string, claimed: boolean) {
   if (value?.applied?.includes(observation.id)) return { suite: value, outcome: { notices: [] }, claimed };
-  const decided = suiteNotice(value?.best, CHANNEL_SUITE, observation.checked);
+  const negotiated = observation.suite ?? 1;
+  const decided: { best: number; notice?: SuiteNotice } = observation.classical_only && negotiated === 1
+    ? { best: value?.best ?? negotiated } : suiteNotice(value?.best, negotiated, observation.checked);
   const next = observation.checked ? nextSuiteRecord(value?.record, observation.record, serverId) : { record: value?.record };
   const applied = [...value?.applied ?? [], observation.id].slice(-SUITE_APPLIED_MAX);
   const notices: SuiteNotice[] = [];

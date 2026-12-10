@@ -136,9 +136,11 @@ export interface DirectCarrierOptions {
   /** Whether to advertise LAN addresses over mDNS (`_ovis._tcp.local.`); enabled by default on real networks, off when tests name `addresses`. */
   readonly mdns?: boolean;
   /** This PC's signed suite record, for a device that offers the strip check (RelaySessionOptions.suiteRecord). */
-  readonly suiteRecord?: () => SuiteRecord | undefined;
+  readonly suiteRecord?: (suites: readonly number[]) => SuiteRecord | undefined;
   /** The resumable sessions, shared with the relay links: a session may come back here from the relay, or leave. */
   readonly resumeTable?: ResumeTable;
+  /** The suites this PC accepts, read once per connection as its hello arrives (suites.ts pcSuites); suite 1 alone without it. */
+  readonly suites?: () => readonly number[];
 }
 
 interface SocketData {
@@ -396,6 +398,7 @@ export class DirectCarrier {
     const table = this.options.resumeTable;
     void openDaemonCarrier(transport, {
       daemonKeyPair: { publicKey: importPublicKey(identity.public_key), secretKey: importSecretKey(identity.secret_key) },
+      ...(this.options.suites ? { suites: this.options.suites } : {}),
       events: {
         onmessage: (data) => { if (!this.stopped) carrier.session?.receive(data); },
         onerror: (error) => secure?.close(...retiredClose(error, 1011, "Relay carrier failed")),
