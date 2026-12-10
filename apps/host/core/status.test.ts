@@ -93,6 +93,82 @@ function startupReads(identity?: () => string) {
   };
 }
 
+it("does not replay a finish across a herdr replacement during the first collector read", async () => {
+  let identity = "original";
+  const { h, pane, source, holdCollectorRead } = startupReads(() => identity);
+  const first = holdCollectorRead();
+  let initial = true;
+  const collector = originalCollector(handlers, {
+    snapshot: () => {
+      if (!initial) return collectorSnapshot();
+      initial = false;
+      return first.read;
+    },
+    subscribe: (_subscriptions, callbacks) => {
+      queueMicrotask(() => callbacks.onStarted?.());
+      return { close() {} };
+    },
+  });
+  try {
+    identity = "replacement";
+    pane.agent_status = "idle";
+    first.resolve();
+    await collector.ready;
+    const snapshot = await h.status.clientSnapshot();
+    expect({
+      event: h.last().status,
+      status: snapshot.panes[0]?.agent_status,
+      finish: snapshot.panes[0]?.finish_id,
+      alerts: h.alerts,
+      refreshed: h.sessionChanges() > 0,
+    }).toEqual({ event: undefined, status: "idle", finish: 0, alerts: [], refreshed: true });
+  } finally {
+    collector.stop();
+    source.mockRestore();
+  }
+});
+
+it("refreshes a client that saw work on a pane created before the structure subscription started", async () => {
+  const h = hub();
+  const pane: HerdrPane = {
+    pane_id: "w1:p1", terminal_id: "t1", workspace_id: "w1", tab_id: "w1:t1",
+    agent: "aider", agent_status: "working", focused: false, revision: 0,
+  };
+  const structure = Promise.withResolvers<void>();
+  const reconciled = Promise.withResolvers<void>();
+  let statusLive = false;
+  const collector = originalCollector({
+    ...handlers,
+    onReconciled: () => { if (statusLive) reconciled.resolve(); },
+  }, {
+    snapshot: collectorSnapshot,
+    subscribe: (subscriptions, callbacks) => {
+      if (subscriptions[0]?.type === "workspace.created") void structure.promise.then(() => callbacks.onStarted?.());
+      else queueMicrotask(() => {
+        if (subscriptions[0]?.type === "pane.agent_status_changed") statusLive = true;
+        callbacks.onStarted?.();
+      });
+      return { close() {} };
+    },
+  });
+  try {
+    await collector.ready; // Empty roster; the structure subscription is still starting.
+    h.herdrSays(pane);
+    const firstPaint = await h.status.clientSnapshot();
+    expect(firstPaint.panes[0]?.agent_status).toBe("working");
+    h.herdrSays({ ...pane, agent_status: "done" });
+    structure.resolve();
+    await reconciled.promise;
+    const shown = h.sessionChanges() > 0 ? await h.status.clientSnapshot() : firstPaint;
+    expect(shown.panes[0]?.agent_status).toBe("done");
+    expect(h.sessionChanges()).toBe(1);
+    expect(h.last().status).toBeUndefined();
+    expect(h.alerts).toEqual([]);
+  } finally {
+    collector.stop();
+  }
+});
+
 it("startup snapshot does not overwrite a completion observed before the client read", async () => {
   const { h, pane, source, holdCollectorRead } = startupReads();
   const first = holdCollectorRead();

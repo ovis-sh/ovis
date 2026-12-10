@@ -1142,7 +1142,7 @@ describe("startStatusCollector recovery", () => {
     collector.stop();
   });
 
-  it("reads the panes again on the lifecycle subscription's first start: a pane made before it started sends no creation frame", async () => {
+  it("refreshes the roster once for a pane made before the lifecycle subscription's first start", async () => {
     const herdr = fakeHerdr([paneOf("w1:p1", "idle")]);
     const { log, handlers } = recorder();
     const collector = startStatusCollector(handlers, herdr.deps);
@@ -1153,7 +1153,7 @@ describe("startStatusCollector recovery", () => {
     herdr.lifecycle().start();
     await elapse(20);
     expect(herdr.status()?.paneIds).toEqual(["w1:p1", "w1:p2"]);
-    expect(log.structure).toBe(0);
+    expect(log.structure).toBe(1);
     collector.stop();
   });
 

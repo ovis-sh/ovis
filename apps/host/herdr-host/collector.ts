@@ -239,7 +239,11 @@ function resilientSubscription(
     attempted = true;
     const attemptedTo = liveness?.identity() ?? null;
     subscription = deps.subscribe(subscriptions, {
-      onEvent,
+      onEvent: (frame) => {
+        const now = liveness?.identity();
+        if (attemptedTo !== null && now != null && now !== attemptedTo) return;
+        onEvent(frame);
+      },
       onStarted: () => {
         delay = deps.reconnectMinMs;
         if (liveness) {
@@ -296,6 +300,7 @@ export function startStatusCollector(handlers: StatusCollectorHandlers, override
   let lifecycleSubscription: { close: () => void } | null = null;
   let focusSubscription: { close: () => void } | null = null;
   let recovering = false;
+  let herdrIdentity: string | null = null;
   let statusGeneration = 0;
   let resyncFor: number | null = null;
   let statusEvents = 0;
@@ -354,6 +359,20 @@ export function startStatusCollector(handlers: StatusCollectorHandlers, override
     statusSubscription = null;
   }
 
+  function changedHerdr(): boolean {
+    const identity = handlers.herdrLive?.identity() ?? null;
+    if (identity === null || identity === herdrIdentity) return false;
+    const replaced = herdrIdentity !== null;
+    herdrIdentity = identity;
+    if (!replaced) return false;
+    // A replacement can reuse every pane ID. Recover from its own snapshot, not from the old roster or events.
+    closeStatusSubscription();
+    recovering = true;
+    replayFor = resyncFor = null;
+    for (const history of [heard, lastEventOf, actedOn, trackedPanes, exitedAt, focusedAt, born, displayAgents]) history.clear();
+    return true;
+  }
+
   function openStatusSubscription(paneIds: readonly string[]): void {
     if (stopped || paneIds.length === 0) return;
     subscribedPaneIds = new Set(paneIds);
@@ -365,6 +384,9 @@ export function startStatusCollector(handlers: StatusCollectorHandlers, override
       paneIds.map((paneId) => ({ type: "pane.agent_status_changed", pane_id: paneId })),
       {
         onEvent: (frame) => {
+          if (statusSubscription !== subscription) return;
+          const identity = handlers.herdrLive?.identity();
+          if (herdrIdentity !== null && identity != null && identity !== herdrIdentity) { void reconcile(); return; }
           const parsed = parseStatusFrame(frame);
           if (!parsed) return;
           lastEventOf.set(parsed.paneId, ++statusEvents);
@@ -415,6 +437,7 @@ export function startStatusCollector(handlers: StatusCollectorHandlers, override
       return;
     }
     reconciling = true;
+    changedHerdr();
     const resync = resyncFor;
     resyncFor = null;
     const replay = replayFor;
@@ -424,11 +447,15 @@ export function startStatusCollector(handlers: StatusCollectorHandlers, override
     try {
       const snapshot = await deps.snapshot();
       if (stopped) return;
-      if (!structureLive) readBeforeStructure = true;
+      if (changedHerdr()) { reconcilePending = true; return; }
       // an exit since the snapshot was asked for is newer than it too. A focus is not: work that
       // ended during a loss is still to be settled, or it would read as going on for good
       const newer = new Set([...lastEventOf, ...actedOn].filter(([, seq]) => seq > askedAt).map(([paneId]) => paneId));
       const paneIds = snapshot.panes.map((pane) => pane.pane_id);
+      // A client can already have read a pane missed before the structure subscription started.
+      // Refresh once for the batch, without treating any pane's first status as a transition.
+      const missedCreation = readBeforeStructure && paneIds.some((id) => !heard.has(id) && !born.has(id));
+      readBeforeStructure = !structureLive;
       // a snapshot asked for before then may list a new pane that went (or, after a herdr started again, another pane
       // under its ID), and the snapshot asked for after may come after the alert's wait: it tells no first change, as for
       // any pane
@@ -443,13 +470,14 @@ export function startStatusCollector(handlers: StatusCollectorHandlers, override
       for (const [paneId, began] of born) if (began.seq <= askedAt && !paneIds.includes(paneId)) born.delete(paneId);
       handlers.onBaseline(snapshot.panes, newer, askedTime, created, snapshot.tabs ?? []);
       for (const pane of snapshot.panes) if (!displayAgents.has(pane.pane_id)) displayAgents.set(pane.pane_id, pane.display_agent ?? null);
-      const resynced = resync !== null && resync === statusGeneration && statusSubscription !== null;
+      const resynced = recovering && paneIds.length === 0
+        || resync !== null && resync === statusGeneration && statusSubscription !== null;
       if (resynced) {
         recovering = false;
         handlers.onResync?.(snapshot.panes, newer, askedTime);
         for (const pane of snapshot.panes) if (!newer.has(pane.pane_id)) displayAgents.set(pane.pane_id, pane.display_agent ?? null);
-        handlers.onStructureChange();
       }
+      if (resynced || missedCreation) handlers.onStructureChange();
       for (const [paneId, seq] of trackedPanes) {
         if (seq <= askedAt && !paneIds.includes(paneId)) {
           trackedPanes.delete(paneId);
@@ -477,6 +505,7 @@ export function startStatusCollector(handlers: StatusCollectorHandlers, override
         const generation = statusGeneration;
         await new Promise((resolve) => setTimeout(resolve, deps.replaySettleMs));
         if (stopped) return;
+        if (changedHerdr()) { reconcilePending = true; return; }
         const still = !recovering && generation === statusGeneration && statusSubscription !== null;
         for (const pane of still ? replays : []) {
           const before = heard.get(pane.pane_id);
@@ -584,14 +613,16 @@ export function startStatusCollector(handlers: StatusCollectorHandlers, override
       scheduleStructureChange();
     },
     () => {
+      structureLive = true;
       structureStarted.resolve();
+      readBeforeStructure = false; // Restart already invalidates the roster.
       handlers.onStructureChange();
       void reconcile();
     },
     () => stopped,
     // herdr's contract, as for the status subscription: subscribe, wait until it started, then snapshot. A snapshot read
     // before this started cannot tell of a pane made after it and before the start (a tab opened right after the
-    // server started), whose creation frame came to no subscription: read the panes again, with no structure change told
+    // server started), whose creation frame came to no subscription: read the panes again
     () => {
       structureLive = true;
       structureStarted.resolve();
