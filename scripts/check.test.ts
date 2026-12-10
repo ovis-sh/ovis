@@ -901,7 +901,7 @@ describe("slots", () => {
     for (const value of ["7201", "-1", "1.5", "ten", " 30"]) expect(() => waitSeconds({ CHECK_WAIT_SECONDS: value })).toThrow("CHECK_WAIT_SECONDS");
   });
 
-  it("reads CHECK_MAX_RUNS as 1 to 8, else one slot per eight cores, from 1 to 2", () => {
+  it("reads CHECK_MAX_RUNS as 1 to 12, else one slot per eight cores, from 1 to 2", () => {
     expect(maxRuns({}, 32)).toBe(2);
     expect(maxRuns({}, 64)).toBe(2);
     expect(maxRuns({}, 16)).toBe(2);
@@ -909,8 +909,8 @@ describe("slots", () => {
     expect(maxRuns({}, 4)).toBe(1);
     expect(maxRuns({ CHECK_MAX_RUNS: "" }, 32)).toBe(2);
     expect(maxRuns({ CHECK_MAX_RUNS: "1" }, 32)).toBe(1);
-    expect(maxRuns({ CHECK_MAX_RUNS: "8" }, 4)).toBe(8);
-    for (const value of ["0", "9", "-1", "1.5", "two", " 3"]) expect(() => maxRuns({ CHECK_MAX_RUNS: value }, 32)).toThrow("CHECK_MAX_RUNS");
+    expect(maxRuns({ CHECK_MAX_RUNS: "12" }, 4)).toBe(12);
+    for (const value of ["0", "13", "-1", "1.5", "two", " 3"]) expect(() => maxRuns({ CHECK_MAX_RUNS: value }, 32)).toThrow("CHECK_MAX_RUNS");
   });
 
   it("lets a CI host's own limits replace the workflow's, and leaves them when the host names none", () => {
@@ -922,7 +922,7 @@ describe("slots", () => {
     const plain: Record<string, string | undefined> = { ...workflow };
     applyHostLimits(plain);
     expect(plain).toEqual(workflow);
-    const bad: Record<string, string | undefined> = { CHECK_MAX_RUNS: "3", CHECK_HOST_MAX_RUNS: "12" };
+    const bad: Record<string, string | undefined> = { CHECK_MAX_RUNS: "3", CHECK_HOST_MAX_RUNS: "13" };
     applyHostLimits(bad);
     expect(() => maxRuns(bad, 32)).toThrow("CHECK_MAX_RUNS");
   });
@@ -937,7 +937,7 @@ describe("slots", () => {
     expect(maxRuns(unnamed, 32)).toBe(3);
     const before: Record<string, string | undefined> = { CHECK_MAX_RUNS: "3", CHECK_HOST_MAX_RUNS: sentence };
     applyHostLimits(before);
-    expect(() => maxRuns(before, 32)).toThrow(`CHECK_MAX_RUNS must be a whole number from 1 to 8, not "${sentence}"`);
+    expect(() => maxRuns(before, 32)).toThrow(`CHECK_MAX_RUNS must be a whole number from 1 to 12, not "${sentence}"`);
     const plain: Record<string, string | undefined> = { CHECK_MAX_RUNS: "3", CHECK_SLOTS_MAX_RUNS: "6" };
     applyHostLimits(plain);
     expect(maxRuns(plain, 32)).toBe(3);
@@ -952,14 +952,14 @@ describe("slots", () => {
   });
 
   it("applies a CI host's limits before a run takes a slot", () => {
-    const env: Record<string, string | undefined> = { ...process.env, CHECK_MAX_RUNS: "3", CHECK_HOST_MAX_RUNS: "12" };
+    const env: Record<string, string | undefined> = { ...process.env, CHECK_MAX_RUNS: "3", CHECK_HOST_MAX_RUNS: "13" };
     for (const name of ["CHECK_DIR", "CHECK_REPORT", ...SLOTS_DIR_ENV]) delete env[name];
     const result = spawnSync(process.execPath, [fileURLToPath(new URL("./check.ts", import.meta.url)), "run", "--", "true"], {
       env, encoding: "utf8", timeout: 30_000,
     });
     expect(result.error).toBeUndefined();
     expect(result.status).toBe(2);
-    expect(result.stderr).toContain("CHECK_MAX_RUNS must be a whole number from 1 to 8, not \"12\"");
+    expect(result.stderr).toContain("CHECK_MAX_RUNS must be a whole number from 1 to 12, not \"13\"");
   });
 
   it("refuses the paused contender when an earlier holder turns over to its checkout", async () => {

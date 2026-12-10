@@ -249,12 +249,12 @@ export function lockPort(env: Record<string, string | undefined>): number {
   if (!(port >= 1024 && port <= MAX_LOCK_PORT)) throw new Error(`CHECK_LOCK_PORT must be a whole number from 1024 to ${MAX_LOCK_PORT}, not "${asked}"`);
   return port;
 }
-export const MAX_RUNS_LIMIT = 8;
+export const MAX_RUNS_LIMIT = 12;
 export const QUEUE_TICKETS = 24;
 export const MAX_LOCK_PORT = 65535 - MAX_RUNS_LIMIT - 1 - QUEUE_TICKETS;
 
 /**
- * How many herdr-backed runs may share this PC: CHECK_MAX_RUNS (1 to 8), else one per eight cores,
+ * How many herdr-backed runs may share this PC: CHECK_MAX_RUNS (1 to 12), else one per eight cores,
  * at least one and at most two. On a 32-core PC two side by side stayed green; with three,
  * machine-conflict-regression.ts lost Chromium screenshots, and with four integration tests
  * that wait on live processes failed (measured for the PR that added slots).
