@@ -57,8 +57,8 @@ export function judge(config: Config, seen: Observation, before: State, now: Dat
   return { firing, state: { offlineSince } };
 }
 
-function api<T>(path: string): T {
-  const result = Bun.spawnSync(["gh", "api", "--paginate", "--slurp", path], { stdout: "pipe", stderr: "pipe" });
+function api<T>(path: string, every = true): T {
+  const result = Bun.spawnSync(["gh", "api", ...(every ? ["--paginate", "--slurp"] : []), path], { stdout: "pipe", stderr: "pipe" });
   if (result.exitCode !== 0) throw new Error(`gh api ${path}: ${result.stderr.toString().trim()}`);
   return JSON.parse(result.stdout.toString()) as T;
 }
@@ -66,8 +66,7 @@ function api<T>(path: string): T {
 function observe(repo: string, maxAgeHours: number, now: Date): Observation {
   type Run = { id: number; conclusion: string | null; run_attempt: number; html_url: string; head_sha: string; created_at: string };
   type Job = { name: string; status: string; html_url: string; labels: string[]; created_at: string };
-  const [mainPage] = api<{ workflow_runs: Run[] }[]>(`repos/${repo}/actions/workflows/ci.yml/runs?branch=main&event=push&status=completed&per_page=1`);
-  const last = mainPage?.workflow_runs[0];
+  const last = api<{ workflow_runs: Run[] }>(`repos/${repo}/actions/workflows/ci.yml/runs?branch=main&event=push&status=completed&per_page=1`, false).workflow_runs[0];
   const runners = api<{ runners: Runner[] }[]>(`repos/${repo}/actions/runners?per_page=100`).flatMap((page) => page.runners).map(({ name, status }) => ({ name, status }));
   const since = new Date(now.getTime() - maxAgeHours * 60 * MINUTE).toISOString();
   const open = ["queued", "in_progress"].flatMap((status) =>
