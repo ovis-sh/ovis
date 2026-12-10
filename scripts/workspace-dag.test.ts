@@ -179,14 +179,18 @@ function workspaceProblems(graph: Graph): string[] {
 
 function realGraph(): Graph {
   const root = JSON.parse(read("package.json")) as { workspaces: string[] };
-  const manifests = root.workspaces.map((dir) => ({ dir, json: JSON.parse(read(`${dir}/package.json`)) as { name: string; license?: unknown; dependencies?: Record<string, string> } }));
+  const manifests = root.workspaces.map((dir) => ({ dir, json: JSON.parse(read(`${dir}/package.json`)) as { name: string; license?: unknown; dependencies?: Record<string, string>; devDependencies?: Record<string, string> } }));
   const dirOf = new Map(manifests.map(({ dir, json }) => [json.name, dir]));
+  // an app that ships a bundle (the desktop app, the phone shell) lists what it bundles among its devDependencies, so
+  // electron-builder does not pack those workspaces' folders into the app: an edge either way
   const workspaces = manifests.map(({ dir, json }) => ({
     dir, name: json.name, license: json.license,
-    deps: Object.keys(json.dependencies ?? {}).filter((dep) => dep.startsWith("@ovis/")).map((dep) => dirOf.get(dep) ?? dep),
+    deps: Object.keys({ ...json.dependencies, ...json.devDependencies }).filter((dep) => dep.startsWith("@ovis/")).map((dep) => dirOf.get(dep) ?? dep),
   }));
-  const extensions = SOURCE_EXTENSIONS.map((ext) => ext.slice(1)).join(",");
-  const code = root.workspaces.flatMap((dir) => [...new Bun.Glob(`${dir}/**/*.{${extensions}}`).scanSync({ cwd: repo })])
+  // the files git keeps or would keep: a workspace's ignored build output (the phone shell's www/ and the pages copied
+  // into its native projects, the desktop bundle in out/) is no source of its own
+  const listed = Bun.spawnSync(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ...root.workspaces], { cwd: repo }).stdout.toString().split("\0");
+  const code = listed.filter((file) => SOURCE_EXTENSIONS.some((ext) => file.endsWith(ext)) && existsSync(join(repo, file)))
     .filter((file) => !file.split("/").includes("node_modules") && !isTestCode(file)).sort();
   const imports = code.flatMap((file) => workspaceImports(file, read(file), dirOf));
   return { workspaces, imports, ...policy };

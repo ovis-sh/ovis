@@ -16,6 +16,13 @@
       "apps/web": [
         "src/lib/account/**"
       ]
+    },
+    "apps/desktop": {
+      "apps/host": [
+        "platform/legacy-env.ts",
+        "platform/native-binary.ts",
+        "services/desktop-activity.ts"
+      ]
     }
   },
   "computedImports": {
