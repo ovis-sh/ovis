@@ -24,23 +24,28 @@ mkdir -p "$HOME/.ovis-ci"
 # HOOK_DIR is root's; its src and out are the job user's, emptied before every job and mounted at the same path, which
 # is what the binds the proxy allows name.
 CI_ONLY=$HOME/ovis-remote/ci-only HOOK_DIR=/var/lib/ovis-hookjob HOOK_SOCKET_DIR=/run/ovis-hook-docker HOOK_PROXY=/opt/ovis-hook-proxy/hook-docker-proxy.ts
+HOOK_IMAGE=ovis-hook-test:vm
 # the proxy's process, by the pid it wrote when it started: running while that pid runs the proxy
 hook_proxy_pid() {
   local pid; pid=$(sudo -n cat "$HOOK_SOCKET_DIR/proxy.pid" 2>/dev/null) || return 1
   [[ $pid =~ ^[0-9]+$ ]] && sudo -n tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null | grep -q "^/opt/ovis-hook-proxy/bun $HOOK_PROXY " && echo "$pid"
 }
-hook_proxy_up() {
-  [ -S "$HOOK_SOCKET_DIR/docker.sock" ] && hook_proxy_pid >/dev/null && return 0
-  sudo -n mkdir -p "$HOOK_SOCKET_DIR" && sudo -n chmod 0755 "$HOOK_SOCKET_DIR" && sudo -n rm -f "$HOOK_SOCKET_DIR/docker.sock"
-  (sudo -n setsid sh -c 'echo $$ > "$0/proxy.pid"; exec /opt/ovis-hook-proxy/bun "$1" --listen "$0/docker.sock" --upstream /var/run/docker.sock --hook-dir "$2"' \
-    "$HOOK_SOCKET_DIR" "$HOOK_PROXY" "$HOOK_DIR" </dev/null >>"$HOME/.ovis-ci/hook-proxy.log" 2>&1 &)
-  for _ in $(seq 50); do [ -S "$HOOK_SOCKET_DIR/docker.sock" ] && break; sleep 0.2; done
-  [ -S "$HOOK_SOCKET_DIR/docker.sock" ] && sudo -n chmod 0666 "$HOOK_SOCKET_DIR/docker.sock"
+# after a job: its hook container (by its fixed name), its proxy (by pid) and its directory go
+hook_down() {
+  local pid; pid=$(hook_proxy_pid || true); [ -z "$pid" ] || sudo -n kill "$pid"
+  sudo -n docker rm -f ovis-hook-kill-tests >/dev/null 2>&1 || true
+  sudo -n rm -rf "$HOOK_DIR" "$HOOK_SOCKET_DIR"
 }
-# before each job: an empty src and out the job user owns, in a directory only root writes
-hook_dir_fresh() {
-  sudo -n rm -rf "$HOOK_DIR" && sudo -n mkdir -m 0755 "$HOOK_DIR" && sudo -n mkdir -m 0755 "$HOOK_DIR/src" "$HOOK_DIR/out" \
-    && sudo -n chown 1001:1001 "$HOOK_DIR/src" "$HOOK_DIR/out"
+# before a job: an empty src and out the job user owns, in a directory only root writes, and a proxy of its own
+hook_up() {
+  local image; image=$(sudo -n docker image inspect -f '{{.Id}}' "$HOOK_IMAGE" 2>/dev/null) || return 1
+  hook_down
+  sudo -n mkdir -m 0755 "$HOOK_DIR" "$HOOK_SOCKET_DIR" && sudo -n mkdir -m 0755 "$HOOK_DIR/src" "$HOOK_DIR/out" \
+    && sudo -n chown 1001:1001 "$HOOK_DIR/src" "$HOOK_DIR/out" || return 1
+  (sudo -n setsid sh -c 'echo $$ > "$0/proxy.pid"; exec /opt/ovis-hook-proxy/bun "$1" --listen "$0/docker.sock" --upstream /var/run/docker.sock --hook-dir "$2" --image "$3"' \
+    "$HOOK_SOCKET_DIR" "$HOOK_PROXY" "$HOOK_DIR" "$image" </dev/null >>"$HOME/.ovis-ci/hook-proxy.log" 2>&1 &)
+  for _ in $(seq 50); do [ -S "$HOOK_SOCKET_DIR/docker.sock" ] && break; sleep 0.2; done
+  [ -S "$HOOK_SOCKET_DIR/docker.sock" ] && hook_proxy_pid >/dev/null && sudo -n chmod 0666 "$HOOK_SOCKET_DIR/docker.sock"
 }
 dockerd_up() {
   sudo -n docker info >/dev/null 2>&1 && return 0
@@ -78,9 +83,15 @@ case "${1:?setup|register|supervise|stop}" in
     src=$(mktemp -d); git clone -q --depth 1 https://github.com/ovis-sh/ovis.git "$src"
     t=$SECONDS; sudo -n docker build -q -t "$IMAGE" "$src/scripts/self-hosted-runner" >/dev/null
     echo "image built in $((SECONDS - t)) s from main $(git -C "$src" rev-parse --short HEAD)"
-    # the hook test's Docker API (CI-only VMs only start it): root's copies of the proxy and of bun, which jobs cannot change
-    sudo -n mkdir -p /opt/ovis-hook-proxy && sudo -n install -m 0644 -o 0 -g 0 "$src/scripts/self-hosted-runner/hook-docker-proxy.ts" "$HOOK_PROXY" \
-      && sudo -n install -m 0755 -o 0 -g 0 "$(command -v bun || echo "$HOME/.local/bin/bun")" /opt/ovis-hook-proxy/bun
+    # the hook test's Docker API (CI-only VMs only start it): root's copies of the proxy and of bun, which jobs cannot
+    # change, and the hook test's image, built here from main's Dockerfile: a job builds nothing
+    if [ -f "$CI_ONLY" ]; then
+      sudo -n mkdir -p /opt/ovis-hook-proxy \
+        && sudo -n install -m 0644 -o 0 -g 0 "$src/scripts/self-hosted-runner/hook-docker-proxy.ts" "$HOOK_PROXY" \
+        && sudo -n install -m 0755 -o 0 -g 0 "$(command -v bun || echo "$HOME/.local/bin/bun")" /opt/ovis-hook-proxy/bun \
+        && sudo -n docker build -q -t "$HOOK_IMAGE" -f "$src/scripts/self-hosted-runner/hook-test.Dockerfile" "$src/scripts/self-hosted-runner" >/dev/null \
+        || { echo "the hook test's proxy or image could not be installed" >&2; rm -rf "$src"; exit 1; }
+    fi
     rm -rf "$src"
     firewall
     sudo -n docker volume create "$VOL" >/dev/null
@@ -109,9 +120,11 @@ case "${1:?setup|register|supervise|stop}" in
       # a heavy run holds the VM: offer no runner until it ends
       if [ -e "$HEAVY_SLOT" ] && ! flock -n "$HEAVY_SLOT" true; then sleep 15; continue; fi
       hook=()
-      if [ -f "$CI_ONLY" ] && [ -f "$HOOK_PROXY" ] && hook_dir_fresh && hook_proxy_up; then
+      if [ -f "$CI_ONLY" ]; then
+        # a CI-only VM takes a job only with the hook test's proxy and directory ready for it
+        hook_up || { echo "$(date -u +%FT%TZ) the hook test's proxy could not start; no job taken" >> "$LOG"; hook_down; sleep 30; continue; }
         hook=(-v "$HOOK_DIR:$HOOK_DIR" -v "$HOOK_SOCKET_DIR:$HOOK_SOCKET_DIR:ro" -v /usr/bin/docker:/usr/local/bin/docker:ro
-          -e "HOOK_DOCKER_HOST=unix://$HOOK_SOCKET_DIR/docker.sock" -e "HOOK_JOB_DIR=$HOOK_DIR")
+          -e "HOOK_DOCKER_HOST=unix://$HOOK_SOCKET_DIR/docker.sock" -e "HOOK_JOB_DIR=$HOOK_DIR" -e "HOOK_IMAGE=$HOOK_IMAGE")
       fi
       sudo -n docker wait ovis-vm-job >/dev/null 2>&1
       started=$SECONDS
@@ -132,6 +145,7 @@ case "${1:?setup|register|supervise|stop}" in
         sleep 2
       done
       wait "$job"; rc=$?
+      [ -f "$CI_ONLY" ] && hook_down
       rm -f "$BUSY"
       cat "$out" >> "$LOG"
       echo "$(date -u +%FT%TZ) job container exit $rc" >> "$LOG"
@@ -148,6 +162,6 @@ case "${1:?setup|register|supervise|stop}" in
   stop)
     [ -f "$HOME/.ovis-ci/runner.pid" ] && kill "$(cat "$HOME/.ovis-ci/runner.pid")" 2>/dev/null || true
     sudo -n docker rm -f ovis-vm-job >/dev/null 2>&1 || true; rm -f "$HOME/.ovis-ci/runner.pid" "$BUSY"
-    pid=$(hook_proxy_pid || true); [ -z "$pid" ] || sudo -n kill "$pid"
+    hook_down
     echo stopped ;;
 esac

@@ -1,147 +1,132 @@
-// The Docker API a CI-only cloud VM gives ci.yml's Hook kill tests job, and nothing more (vm-runner.sh starts it as
-// root, beside the runner). The job builds scripts/self-hosted-runner/hook-test.Dockerfile with the classic builder
-// and runs scripts/self-hosted-runner/hook-test-container.sh, whose one container has no network, no capability and
-// two bind mounts in the job's own directory. Any other call is answered 403 and never reaches the daemon: a job that
-// could reach the daemon itself would be root on the VM, around its firewall (vm-runner.sh firewall).
-//   bun hook-docker-proxy.ts --listen <socket> --upstream <docker socket> --hook-dir <dir>
+// The Docker API a CI-only cloud VM gives ci.yml's Hook kill tests job, and nothing more. vm-runner.sh starts one per
+// job, as root, and ends it when the job ends. It answers the calls scripts/self-hosted-runner/hook-test-container.sh
+// makes for its one container, and writes every request it sends to the daemon itself: the method, path, query and
+// body come from this file, never from the job's bytes, so nothing the daemon would read differently from this parser
+// (a header, a body boundary, a JSON key in another case) reaches it. The container's image is the one vm-runner.sh
+// built from main's scripts/self-hosted-runner/hook-test.Dockerfile, by id; the job builds nothing. A job that reached
+// the daemon itself would be root on the VM, around its firewall (vm-runner.sh firewall), so any other call is 403.
+//   bun hook-docker-proxy.ts --listen <socket> --upstream <docker socket> --hook-dir <dir> --image <image id>
 import { lstatSync } from "node:fs";
 
-export const IMAGE = "ovis-hook-test:ci";
+export const IMAGE = "ovis-hook-test:vm";
 export const CONTAINER = "ovis-hook-kill-tests";
-export const DOCKERFILE = "hook-test.Dockerfile";
 /** The runner's user in the job container, who owns the job directory's src and out. */
 export const JOB_UID = 1001;
+/** The Docker API versions a request may name: Docker 29's oldest to a margin past the VMs' CLI. */
+const API_MIN = 44;
+const API_MAX = 60;
+const MAX_HEAD = 16 * 1024;
+const MAX_BODY = 64 * 1024;
+const MAX_CLIENTS = 16;
 
-export type Call = { method: string; path: string; query: URLSearchParams; body?: unknown };
-export type Verdict = { allow: true } | { allow: false; why: string };
-const no = (why: string): Verdict => ({ allow: false, why });
-const yes: Verdict = { allow: true };
+/** What a request asks for, read from the job's bytes; `send` is what goes to the daemon instead, or `why` it does not. */
+export type Plan = { send: { method: string; path: string; body?: string }; id?: "created" } | { why: string };
+const refuse = (why: string): Plan => ({ why });
 
-/** A value the Docker CLI sends for an option nobody set: null, false, 0, "", or an array or object of those. */
-export function unset(value: unknown): boolean {
-  if (value === null || value === undefined || value === false || value === 0 || value === "") return true;
-  if (Array.isArray(value)) return value.every(unset);
-  if (typeof value === "object") return Object.values(value as object).every(unset);
-  return false;
+/** The fixed configuration of the one container: only its command comes from the job. */
+export function containerBody(cmd: string[], image: string, hookDir: string): string {
+  return JSON.stringify({
+    Image: image,
+    User: "hooktest",
+    Entrypoint: ["bash"],
+    Cmd: cmd,
+    Env: null,
+    NetworkingConfig: { EndpointsConfig: {} },
+    HostConfig: {
+      NetworkMode: "none",
+      CapDrop: ["ALL"],
+      SecurityOpt: ["no-new-privileges"],
+      Init: true,
+      AutoRemove: true,
+      PidsLimit: 2048,
+      Memory: 2 * 1024 ** 3,
+      MemorySwap: 2 * 1024 ** 3,
+      NanoCpus: 2_000_000_000,
+      Binds: [`${hookDir}/src:/src:ro`, `${hookDir}/out:/out`],
+    },
+  });
 }
 
-// /build's query: each key the CLI sends, and the values it may have here. A key not listed is refused.
-const EMPTY_JSON = new Set(["", "{}", "[]", "null"]);
-const ZERO = new Set(["", "0"]);
-const FLAG = new Set(["", "0", "1", "true", "false"]);
-const BUILD_QUERY: Record<string, (value: string) => boolean> = {
-  t: (v) => v === IMAGE,
-  dockerfile: (v) => v === DOCKERFILE,
-  // the classic builder alone: BuildKit's (version 2) runs over a session this proxy does not pass
-  version: (v) => v === "" || v === "1",
-  // the default bridge, where vm-runner.sh's firewall drops traffic to private and link-local ranges
-  networkmode: (v) => v === "" || v === "default",
-  pull: (v) => FLAG.has(v), rm: (v) => FLAG.has(v), forcerm: (v) => FLAG.has(v), q: (v) => FLAG.has(v),
-  nocache: (v) => FLAG.has(v), squash: (v) => v === "" || v === "0" || v === "false",
-  buildargs: (v) => EMPTY_JSON.has(v), cachefrom: (v) => EMPTY_JSON.has(v), labels: (v) => EMPTY_JSON.has(v),
-  ulimits: (v) => EMPTY_JSON.has(v), extrahosts: (v) => EMPTY_JSON.has(v),
-  cpuperiod: (v) => ZERO.has(v), cpuquota: (v) => ZERO.has(v), cpushares: (v) => ZERO.has(v), memory: (v) => ZERO.has(v),
-  memswap: (v) => ZERO.has(v), shmsize: (v) => ZERO.has(v),
-  cpusetcpus: (v) => v === "", cpusetmems: (v) => v === "", cgroupparent: (v) => v === "", target: (v) => v === "",
-  platform: (v) => v === "", isolation: (v) => v === "",
-};
-
-function build(query: URLSearchParams): Verdict {
-  for (const [key, value] of query) {
-    const allowed = BUILD_QUERY[key];
-    if (!allowed) return no(`build option ${key} is not allowed`);
-    if (!allowed(value)) return no(`build option ${key}=${value} is not allowed`);
-  }
-  if (query.get("t") !== IMAGE) return no(`only ${IMAGE} is built`);
-  if (query.get("dockerfile") !== DOCKERFILE) return no(`only ${DOCKERFILE} is built`);
-  return yes;
-}
-
-// HostConfig: these keys must be exactly so; MaskedPaths and ReadonlyPaths must not be there at all (an empty list
-// unmasks /proc); a few keys may keep the CLI's own defaults; every other key must be unset.
-const HOST_EXACT: Record<string, (value: unknown, hookDir: string) => boolean> = {
-  NetworkMode: (v) => v === "none",
-  CapDrop: (v) => Array.isArray(v) && v.length === 1 && String(v[0]).toUpperCase() === "ALL",
-  SecurityOpt: (v) => Array.isArray(v) && v.length === 1 && v[0] === "no-new-privileges",
-  Init: (v) => v === true,
-  AutoRemove: (v) => v === true,
-  PidsLimit: (v) => typeof v === "number" && v > 0 && v <= 4096,
-  Binds: (v, hookDir) => Array.isArray(v) && v.length === 2 && [...v].sort().join("\n") === [`${hookDir}/out:/out`, `${hookDir}/src:/src:ro`].join("\n"),
-};
-const HOST_ABSENT = ["MaskedPaths", "ReadonlyPaths"];
-const HOST_DEFAULTS: Record<string, (value: unknown) => boolean> = {
-  RestartPolicy: (v) => typeof v === "object" && v !== null && ["", "no"].includes(String((v as { Name?: unknown }).Name ?? "")) && unset((v as { MaximumRetryCount?: unknown }).MaximumRetryCount),
-  LogConfig: (v) => unset(v),
-  IpcMode: (v) => v === "" || v === "private",
-  CgroupnsMode: (v) => v === "" || v === "private",
-  ConsoleSize: (v) => Array.isArray(v) && v.every((n) => typeof n === "number"),
-  MemorySwappiness: (v) => v === -1 || v === null,
-};
-
-function create(query: URLSearchParams, body: unknown, hookDir: string): Verdict {
-  for (const [key, value] of query) {
-    if (key === "name" ? value !== CONTAINER : !(key === "platform" && value === "")) return no(`create option ${key}=${value} is not allowed`);
-  }
-  if (query.get("name") !== CONTAINER) return no(`the container must be named ${CONTAINER}`);
-  if (typeof body !== "object" || body === null) return no("no container config");
+/** The job's create request, as Docker CLI 29 sends it for hook-test-container.sh: its command, or why it is refused. */
+function hookCommand(body: unknown, hookDir: string): string[] | string {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return "no container config";
   const config = body as Record<string, unknown>;
-  if (config["Image"] !== IMAGE) return no(`only ${IMAGE} runs`);
-  if (config["User"] !== "hooktest") return no("the container runs as hooktest");
-  const endpoints = (config["NetworkingConfig"] as { EndpointsConfig?: Record<string, unknown> } | null | undefined)?.EndpointsConfig ?? {};
-  if (Object.keys(endpoints).some((name) => name !== "none")) return no("the container joins no network");
-  const host = config["HostConfig"];
-  if (typeof host !== "object" || host === null) return no("no HostConfig");
-  const hostConfig = host as Record<string, unknown>;
-  for (const key of Object.keys(HOST_EXACT)) {
-    if (!HOST_EXACT[key]!(hostConfig[key], hookDir)) return no(`HostConfig.${key} must be the hook test's (${JSON.stringify(hostConfig[key])})`);
+  // the job must ask for what it gets, so a changed script fails here rather than run unlike its checks
+  const keys = Object.keys(config);
+  if (new Set(keys.map((key) => key.toLowerCase())).size !== keys.length) return "a config key named twice";
+  if (config["Image"] !== IMAGE) return `only ${IMAGE} runs`;
+  if (config["User"] !== "hooktest") return "the container runs as hooktest";
+  if (JSON.stringify(config["Entrypoint"]) !== '["bash"]') return "the entrypoint is bash";
+  const cmd = config["Cmd"];
+  if (!Array.isArray(cmd) || cmd.length !== 2 || cmd[0] !== "-c" || typeof cmd[1] !== "string") return "the command is bash -c <script>";
+  const host = config["HostConfig"] as Record<string, unknown> | undefined;
+  const binds = host?.["Binds"];
+  if (!Array.isArray(binds) || [...binds].sort().join("\n") !== [`${hookDir}/out:/out`, `${hookDir}/src:/src:ro`].join("\n")) return "the binds are the job directory's src (read-only) and out";
+  if (host?.["NetworkMode"] !== "none") return "the container has no network";
+  return cmd as string[];
+}
+
+const ID = /^[0-9a-f]{64}$/;
+const created = (id: string, ids: ReadonlySet<string>): string | undefined => (/^[0-9a-f]{12,64}$/.test(id) ? [...ids].find((full) => full.startsWith(id)) : undefined);
+const RFC3339 = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)$/;
+
+/**
+ * What the daemon is sent for one request of the job, from its parts. `ids` are the containers this proxy created;
+ * the full id is what goes on, never the job's text.
+ */
+export function plan(method: string, target: string, body: unknown, ids: ReadonlySet<string>, image: string, hookDir: string): Plan {
+  let url: URL;
+  try { url = new URL(target, "http://docker"); } catch { return refuse("unreadable target"); }
+  const rawPath = target.split("?")[0]!;
+  if (url.hash || /%|\/\/|\/\.\.?(\/|$)/.test(rawPath) || url.pathname !== rawPath) return refuse("an unusual path");
+  const version = /^\/v1\.(\d+)(?=\/)/.exec(url.pathname);
+  if (version && !(Number(version[1]) >= API_MIN && Number(version[1]) <= API_MAX)) return refuse(`API version 1.${version[1]}`);
+  const API = `v1.${version ? Number(version[1]) : API_MIN}`;
+  const path = url.pathname.replace(/^\/v1\.\d+(?=\/)/, "");
+  const query = url.searchParams;
+  const keys = [...query.keys()];
+  const only = (...allowed: string[]) => keys.every((key) => allowed.includes(key)) && new Set(keys).size === keys.length;
+  if ((method === "GET" || method === "HEAD") && path === "/_ping" && keys.length === 0) return { send: { method, path: "/_ping" } };
+  if (method === "GET" && path === "/version" && keys.length === 0) return { send: { method, path: `/${API}/version` } };
+  if (method === "POST" && path === "/containers/create") {
+    if (!only("name") || query.get("name") !== CONTAINER) return refuse(`the container is named ${CONTAINER}`);
+    const cmd = hookCommand(body, hookDir);
+    if (typeof cmd === "string") return refuse(cmd);
+    return { send: { method, path: `/${API}/containers/create?name=${CONTAINER}`, body: containerBody(cmd, image, hookDir) }, id: "created" };
   }
-  for (const key of HOST_ABSENT) if (hostConfig[key] !== undefined && hostConfig[key] !== null) return no(`HostConfig.${key} must not be set`);
-  for (const [key, value] of Object.entries(hostConfig)) {
-    if (key in HOST_EXACT || HOST_ABSENT.includes(key)) continue;
-    const allowed = HOST_DEFAULTS[key];
-    if (allowed ? !allowed(value) : !unset(value)) return no(`HostConfig.${key} is not allowed (${JSON.stringify(value)})`);
-  }
-  return yes;
-}
-
-/** The API path without its /v1.NN version prefix. */
-export function apiPath(path: string): string {
-  return path.replace(/^\/v1\.\d+(?=\/)/, "");
-}
-
-/** Whether `id` names a container this proxy created: its whole id, or a prefix of 12 characters or more. */
-function created(id: string, ids: ReadonlySet<string>): boolean {
-  return /^[0-9a-f]{12,64}$/.test(id) && [...ids].some((full) => full.startsWith(id));
-}
-
-/** Whether the call may reach the daemon. `ids` are the containers this proxy created. */
-export function decide(call: Call, ids: ReadonlySet<string>, hookDir: string): Verdict {
-  const path = apiPath(call.path);
-  const { method, query } = call;
-  if ((method === "GET" || method === "HEAD") && path === "/_ping") return yes;
-  if (method === "GET" && path === "/version") return yes;
-  if (method === "POST" && path === "/build") return build(query);
-  if (method === "POST" && path === "/containers/create") return create(query, call.body, hookDir);
   if (method === "GET" && path === "/containers/json") {
-    for (const key of query.keys()) if (!["all", "filters", "limit", "size"].includes(key)) return no(`list option ${key} is not allowed`);
-    let filters: unknown;
-    try { filters = JSON.parse(query.get("filters") ?? "null"); } catch { return no("unreadable list filters"); }
-    return JSON.stringify(filters) === JSON.stringify({ name: { [`^/${CONTAINER}$`]: true } }) ? yes : no(`only ${CONTAINER} is listed`);
+    if (!only("all", "filters") || (query.has("all") && query.get("all") !== "1")) return refuse("list options");
+    if (query.get("filters") !== JSON.stringify({ name: { [`^/${CONTAINER}$`]: true } })) return refuse(`only ${CONTAINER} is listed`);
+    return { send: { method, path: `/${API}/containers/json?all=1&filters=${encodeURIComponent(JSON.stringify({ name: { [`^/${CONTAINER}$`]: true } }))}` } };
   }
   if (method === "GET" && path === "/events") {
-    for (const key of query.keys()) if (!["since", "until", "filters"].includes(key)) return no(`events option ${key} is not allowed`);
-    let filters: Record<string, Record<string, boolean>>;
-    try { filters = JSON.parse(query.get("filters") ?? "{}"); } catch { return no("unreadable event filters"); }
-    const containers = Object.keys(filters["container"] ?? {});
-    if (containers.length === 0 || !containers.every((id) => created(id, ids))) return no("events of this proxy's containers only");
-    if (Object.keys(filters).some((key) => !["container", "event", "type"].includes(key))) return no("events filter not allowed");
-    return yes;
+    if (!only("since", "filters")) return refuse("events options");
+    const since = query.get("since") ?? "";
+    if (since && !RFC3339.test(since) && !/^\d{1,12}$/.test(since)) return refuse("events since");
+    let filters: unknown;
+    try { filters = JSON.parse(query.get("filters") ?? "null"); } catch { return refuse("unreadable event filters"); }
+    const parsed = filters as { container?: Record<string, unknown>; event?: Record<string, unknown> } | null;
+    const asked = Object.keys(parsed?.container ?? {});
+    const full = asked.length === 1 ? created(asked[0]!, ids) : undefined;
+    if (!full || JSON.stringify(Object.keys(parsed ?? {}).sort()) !== '["container","event"]' || JSON.stringify(parsed?.event) !== '{"destroy":true}') return refuse("events of this proxy's container only");
+    const send = new URLSearchParams();
+    if (since) send.set("since", since);
+    send.set("filters", JSON.stringify({ container: { [full]: true }, event: { destroy: true } }));
+    return { send: { method, path: `/${API}/events?${send}` } };
   }
-  const own = /^\/containers\/([^/]+)\/(start|wait|json|top)$/.exec(path);
-  if (own && ((["start", "wait"].includes(own[2]!) && method === "POST") || (["json", "top"].includes(own[2]!) && method === "GET"))) {
-    return created(own[1]!, ids) ? yes : no(`container ${own[1]} is not this proxy's`);
+  const own = /^\/containers\/([0-9a-f]{12,64})\/(start|wait|json|top)$/.exec(path);
+  if (own) {
+    const full = created(own[1]!, ids);
+    if (!full) return refuse(`container ${own[1]} is not this proxy's`);
+    const action = own[2]!;
+    if (action === "start" && method === "POST" && keys.length === 0) return { send: { method, path: `/${API}/containers/${full}/start` } };
+    if (action === "wait" && method === "POST" && only("condition") && ["", "not-running", "next-exit", "removed"].includes(query.get("condition") ?? "")) {
+      return { send: { method, path: `/${API}/containers/${full}/wait${query.get("condition") ? `?condition=${query.get("condition")}` : ""}` } };
+    }
+    if (action === "json" && method === "GET" && keys.length === 0) return { send: { method, path: `/${API}/containers/${full}/json` } };
+    if (action === "top" && method === "GET" && keys.length === 0) return { send: { method, path: `/${API}/containers/${full}/top` } };
   }
-  return no(`${method} ${path} is not allowed`);
+  return refuse(`${method} ${path} is not allowed`);
 }
 
 /** The job directory's src and out: real directories the runner's user owns, in a directory only root writes. */
@@ -159,33 +144,42 @@ export function hookDirSafe(hookDir: string): string | null {
   }
 }
 
-const HEAD_END = "\r\n\r\n";
-const decoder = new TextDecoder();
-const encoder = new TextEncoder();
+/** One request read from the job's bytes: a head of CRLF lines and a Content-Length body, nothing else, or why not. */
+export function parseRequest(bytes: Uint8Array): { method: string; target: string; body: Uint8Array } | { why: string } | null {
+  const text = new TextDecoder("latin1").decode(bytes);
+  const end = text.indexOf("\r\n\r\n");
+  if (end < 0) return bytes.length > MAX_HEAD ? { why: "request head too large" } : null;
+  if (end > MAX_HEAD) return { why: "request head too large" };
+  const [request, ...lines] = text.slice(0, end).split("\r\n");
+  const match = /^(GET|HEAD|POST) (\/[!-~]*) HTTP\/1\.1$/.exec(request ?? "");
+  if (!match) return { why: "unreadable request line" };
+  let length = 0;
+  let lengths = 0;
+  for (const line of lines) {
+    const header = /^([!#$%&'*+.^_`|~0-9A-Za-z-]+):[ \t]*(.*?)[ \t]*$/.exec(line);
+    if (!header) return { why: "unreadable header" };
+    const name = header[1]!.toLowerCase();
+    if (name === "transfer-encoding") return { why: "no chunked body" };
+    if (name === "content-length") {
+      lengths += 1;
+      if (!/^\d{1,6}$/.test(header[2]!)) return { why: "unreadable Content-Length" };
+      length = Number(header[2]);
+    }
+  }
+  if (lengths > 1) return { why: "Content-Length named twice" };
+  if (length > MAX_BODY) return { why: "request body too large" };
+  const start = end + 4;
+  if (bytes.length < start + length) return null;
+  // one request a connection: bytes after it would be a second request, which this proxy never reads
+  if (bytes.length > start + length) return { why: "more than one request" };
+  return { method: match[1]!, target: match[2]!, body: bytes.subarray(start, start + length) };
+}
 
+const encoder = new TextEncoder();
 function forbidden(why: string): Uint8Array {
   const body = JSON.stringify({ message: `hook docker proxy: ${why}` });
   return encoder.encode(`HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: ${encoder.encode(body).length}\r\nConnection: close\r\n\r\n${body}`);
 }
-
-type Head = { method: string; target: string; lines: string[]; length: number | null; chunked: boolean };
-function parseHead(text: string): Head | null {
-  const [request, ...lines] = text.split("\r\n");
-  const match = /^([A-Z]+) (\S+) HTTP\/1\.[01]$/.exec(request ?? "");
-  if (!match) return null;
-  const header = (name: string) => lines.find((line) => line.toLowerCase().startsWith(`${name}:`))?.slice(name.length + 1).trim();
-  const length = header("content-length");
-  return { method: match[1]!, target: match[2]!, lines, length: length === undefined ? null : Number(length), chunked: /chunked/i.test(header("transfer-encoding") ?? "") };
-}
-
-/** The request head sent on to the daemon: the same, with one request per connection. */
-function upstreamHead(head: Head, length: number | null): Uint8Array {
-  const lines = head.lines.filter((line) => !/^(connection|content-length):/i.test(line));
-  if (length !== null) lines.push(`Content-Length: ${length}`);
-  lines.push("Connection: close");
-  return encoder.encode(`${head.method} ${head.target} HTTP/1.1\r\n${lines.join("\r\n")}${HEAD_END}`);
-}
-
 function concat(a: Uint8Array<ArrayBufferLike>, b: Uint8Array<ArrayBufferLike>): Uint8Array<ArrayBufferLike> {
   const out = new Uint8Array(a.length + b.length);
   out.set(a, 0);
@@ -193,87 +187,68 @@ function concat(a: Uint8Array<ArrayBufferLike>, b: Uint8Array<ArrayBufferLike>):
   return out;
 }
 
-type Pipe = { write: (bytes: Uint8Array<ArrayBufferLike>) => void; end: () => void };
+type Writer = { write: (bytes: Uint8Array<ArrayBufferLike>) => void; end: () => void; drain: () => void };
 /** A socket writer that keeps what the socket did not take and sends it on drain. */
-function writer(socket: { write: (bytes: Uint8Array<ArrayBufferLike>) => number; end: () => void }): Pipe & { drain: () => void } {
+function writer(socket: { write: (bytes: Uint8Array<ArrayBufferLike>) => number; end: () => void }): Writer {
   let pending: Uint8Array<ArrayBufferLike> = new Uint8Array(0);
   let ending = false;
   const flush = () => {
-    if (pending.length > 0) {
-      const sent = socket.write(pending);
-      pending = pending.subarray(sent);
-    }
+    if (pending.length > 0) pending = pending.subarray(socket.write(pending));
     if (pending.length === 0 && ending) socket.end();
   };
-  return {
-    write: (bytes) => { pending = concat(pending, bytes); flush(); },
-    end: () => { ending = true; flush(); },
-    drain: flush,
-  };
+  return { write: (bytes) => { pending = concat(pending, bytes); flush(); }, end: () => { ending = true; flush(); }, drain: flush };
 }
 
-type Client = { buffer: Uint8Array<ArrayBufferLike>; head: Head | null; out: ReturnType<typeof writer>; upstream: Pipe | null; done: boolean; connecting: boolean; early: Uint8Array<ArrayBufferLike> };
+type Client = { buffer: Uint8Array<ArrayBufferLike>; out: Writer; busy: boolean };
 
-export function serve({ listen, upstream, hookDir, log = (line: string) => console.error(line) }: { listen: string; upstream: string; hookDir: string; log?: (line: string) => void }) {
+export function serve({ listen, upstream, hookDir, image, log = (line: string) => console.error(line) }: { listen: string; upstream: string; hookDir: string; image: string; log?: (line: string) => void }) {
+  if (!ID.test(image.replace(/^sha256:/, ""))) throw new Error(`--image must be an image id, not ${image}`);
   const ids = new Set<string>();
+  let clients = 0;
   return Bun.listen<Client>({
     unix: listen,
     socket: {
       open(socket) {
-        socket.data = { buffer: new Uint8Array(0), head: null, out: writer(socket), upstream: null, done: false, connecting: false, early: new Uint8Array(0) };
+        clients += 1;
+        socket.data = { buffer: new Uint8Array(0), out: writer(socket), busy: false };
+        if (clients > MAX_CLIENTS) { socket.data.busy = true; socket.data.out.write(forbidden("too many connections")); socket.data.out.end(); }
       },
       drain(socket) { socket.data.out.drain(); },
-      close(socket) { socket.data.done = true; socket.data.upstream?.end(); },
+      close() { clients -= 1; },
       async data(socket, chunk) {
         const state = socket.data;
-        if (state.upstream) { state.upstream.write(chunk); return; }
-        // what the client sends while the daemon's connection opens goes after the head, once it is open
-        if (state.connecting) { state.early = concat(state.early, chunk); return; }
-        if (state.done) return;
+        if (state.busy) return;
         state.buffer = concat(state.buffer, chunk);
-        const text = decoder.decode(state.buffer);
-        const end = text.indexOf(HEAD_END);
-        if (end < 0) { if (state.buffer.length > 65536) { state.done = true; state.out.write(forbidden("request head too large")); state.out.end(); } return; }
-        const head = state.head ?? parseHead(text.slice(0, end));
-        if (!head) { state.done = true; state.out.write(forbidden("unreadable request")); state.out.end(); return; }
-        state.head = head;
-        const headBytes = encoder.encode(text.slice(0, end + HEAD_END.length)).length;
-        const url = new URL(head.target, "http://docker");
-        const isCreate = head.method === "POST" && apiPath(url.pathname) === "/containers/create";
-        let body: Uint8Array<ArrayBufferLike> = state.buffer.subarray(headBytes);
-        let parsed: unknown;
-        if (isCreate) {
-          if (head.chunked || head.length === null) { state.done = true; state.out.write(forbidden("a container config needs a Content-Length")); state.out.end(); return; }
-          if (body.length < head.length) return;
-          body = body.subarray(0, head.length);
-          try { parsed = JSON.parse(decoder.decode(body)); } catch { parsed = null; }
+        const request = parseRequest(state.buffer);
+        if (request === null) return;
+        state.busy = true;
+        const refused = (why: string) => { log(`403 ${why}`); state.out.write(forbidden(why)); state.out.end(); };
+        if ("why" in request) return refused(request.why);
+        let body: unknown;
+        if (request.body.length > 0) {
+          try { body = JSON.parse(new TextDecoder().decode(request.body)); } catch { return refused("unreadable body"); }
         }
-        let verdict = decide({ method: head.method, path: url.pathname, query: url.searchParams, body: parsed }, ids, hookDir);
-        if (verdict.allow && isCreate) {
+        const chosen = plan(request.method, request.target, body, ids, image, hookDir);
+        if ("why" in chosen) return refused(`${request.method} ${request.target}: ${chosen.why}`);
+        if (chosen.id === "created") {
           const unsafe = hookDirSafe(hookDir);
-          if (unsafe) verdict = no(unsafe);
+          if (unsafe) return refused(unsafe);
         }
-        if (!verdict.allow) {
-          log(`403 ${head.method} ${url.pathname}${url.search}: ${verdict.why}`);
-          state.done = true;
-          state.out.write(forbidden(verdict.why));
-          state.out.end();
-          return;
-        }
-        log(`pass ${head.method} ${url.pathname}`);
-        state.connecting = true;
+        const { method, path, body: sent } = chosen.send;
+        log(`pass ${method} ${path}`);
+        const head = `${method} ${path} HTTP/1.1\r\nHost: docker\r\n${sent === undefined ? "" : `Content-Type: application/json\r\nContent-Length: ${encoder.encode(sent).length}\r\n`}Connection: close\r\n\r\n`;
         let response: Uint8Array<ArrayBufferLike> = new Uint8Array(0);
         const up = await Bun.connect<undefined>({
           unix: upstream,
           socket: {
-            data(_upstream, bytes) {
-              if (isCreate) response = concat(response, bytes);
+            data(_daemon, bytes) {
+              if (chosen.id === "created") response = concat(response, bytes);
               else state.out.write(bytes);
             },
             drain() { upWriter.drain(); },
             close() {
-              if (isCreate) {
-                const id = /"Id"\s*:\s*"([0-9a-f]{64})"/.exec(decoder.decode(response))?.[1];
+              if (chosen.id === "created") {
+                const id = /"Id"\s*:\s*"([0-9a-f]{64})"/.exec(new TextDecoder().decode(response))?.[1];
                 if (id) ids.add(id);
                 state.out.write(response);
               }
@@ -283,9 +258,7 @@ export function serve({ listen, upstream, hookDir, log = (line: string) => conso
           },
         });
         const upWriter = writer(up);
-        state.upstream = upWriter;
-        state.connecting = false;
-        upWriter.write(concat(concat(upstreamHead(head, isCreate ? body.length : head.length), body), isCreate ? new Uint8Array(0) : state.early));
+        upWriter.write(encoder.encode(head + (sent ?? "")));
       },
     },
   });
@@ -295,10 +268,10 @@ if (import.meta.main) {
   const arg = (name: string) => {
     const index = process.argv.indexOf(`--${name}`);
     const value = index > 0 ? process.argv[index + 1] : undefined;
-    if (!value) throw new Error(`usage: hook-docker-proxy.ts --listen <socket> --upstream <docker socket> --hook-dir <dir> (no --${name})`);
+    if (!value) throw new Error(`usage: hook-docker-proxy.ts --listen <socket> --upstream <docker socket> --hook-dir <dir> --image <image id> (no --${name})`);
     return value;
   };
   const listen = arg("listen");
-  serve({ listen, upstream: arg("upstream"), hookDir: arg("hook-dir") });
+  serve({ listen, upstream: arg("upstream"), hookDir: arg("hook-dir"), image: arg("image") });
   console.error(`hook docker proxy on ${listen}`);
 }
