@@ -46,6 +46,9 @@ describe("when a soak run starts", () => {
       // seen started 50 s before a stamp that may run 60 s ahead: the heartbeat may not have counted it
       job("in_progress", 50), job("in_progress", HEARTBEAT_AHEAD_S + 1), job("completed", 10),
     ], heartbeat)).toEqual({ ciQueued: 1, ciStartedSince: 1 });
+    // a job asking for the Linux runners' common label may take a CI-only VM, which carries it too
+    expect(ciJobs([job("queued", null, ["self-hosted", "ovis-linux"]), job("in_progress", 5, ["self-hosted", "ovis-linux"]), job("queued", null, ["ubuntu-24.04"])], heartbeat))
+      .toEqual({ ciQueued: 1, ciStartedSince: 1 });
   });
 
   it("finds the active runs on every page of the status lists and on the newest page unfiltered, however old their update", async () => {

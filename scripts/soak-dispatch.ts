@@ -7,7 +7,8 @@
  *       for its matrix, `slots=0` when the runners cannot spare one (its soak jobs are then skipped, and a run whose soak
  *       jobs never started counts as no run, scripts/flake-ledger.ts ranTests)
  * Both read the VM heartbeat, the repository variable CI_VM_RUNNERS (`<epoch> <online> <idle> <idle CI-only>`, written
- * by the runners' heartbeat every few minutes), and the jobs GitHub has for the CI-only label (ovis-vm-ci) now: those
+ * by the runners' heartbeat every few minutes), and the jobs GitHub has now that a CI-only VM may take, those asking for
+ * its own label (ovis-vm-ci) or the Linux runners' common one (ovis-linux), which it carries too: those
  * queued, and those started since the heartbeat counted (since HEARTBEAT_AHEAD_S before its stamp, the most its clock may
  * run ahead of GitHub's), are taken from its idle count. A soak may run only when:
  * - the heartbeat is four whole numbers, idle CI-only <= idle <= online, at most HEARTBEAT_MAX_AGE_S old and not ahead
@@ -26,6 +27,8 @@ export const HEARTBEAT_MAX_AGE_S = 600;
 export const HEARTBEAT_AHEAD_S = 60;
 export const MIN_IDLE = 4;
 export const CI_ONLY_LABEL = "ovis-vm-ci";
+/** The Linux runners' common label: the CI-only VMs carry it too, so a job asking for it may take one (scripts/ci-runner-route.sh). */
+export const COMMON_LABEL = "ovis-linux";
 
 export interface Heartbeat {
   readonly epoch: number;
@@ -103,14 +106,14 @@ export async function activeRuns(repo: string, api: Gh = gh): Promise<Run[]> {
 }
 
 /**
- * The CI-only jobs the heartbeat did not count: those queued, and those that started at or after its stamp less
+ * The jobs a CI-only VM may take (its own label or the common one) the heartbeat did not count: those queued, and those that started at or after its stamp less
  * HEARTBEAT_AHEAD_S (its clock may run that far ahead of GitHub's, so a job it saw start may look later than its stamp).
  */
 export function ciJobs(jobs: readonly JobInfo[], heartbeat: Heartbeat | string): { ciQueued: number; ciStartedSince: number } {
   const since = typeof heartbeat === "string" ? Number.NEGATIVE_INFINITY : (heartbeat.epoch - HEARTBEAT_AHEAD_S) * 1000;
   let ciQueued = 0;
   let ciStartedSince = 0;
-  for (const job of jobs.filter((candidate) => candidate.labels.some((label) => label.toLowerCase() === CI_ONLY_LABEL))) {
+  for (const job of jobs.filter((candidate) => candidate.labels.some((label) => [CI_ONLY_LABEL, COMMON_LABEL].includes(label.toLowerCase())))) {
     if (job.status === "queued") ciQueued++;
     else if (job.status === "in_progress" && job.started_at !== null && Date.parse(job.started_at) >= since) ciStartedSince++;
   }
