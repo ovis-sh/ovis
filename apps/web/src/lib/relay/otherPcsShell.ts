@@ -46,7 +46,7 @@ export function shellOtherPcs({ label, directSocket, directTailnet, account, ope
     if (pagePc !== null) pagePc = { ...pagePc, accountLabel: undefined };
   };
   const deps: OtherPcsDeps = {
-    open: async (serverId, signal, fatal, refused) => {
+    open: async (serverId, signal, fatal) => {
       const device = await indexedDeviceStore.get(serverId);
       // the key signed in now, of the account that listed the PC: a sign-out or another account since opens nothing
       const opens = byAccount.get(serverId), key = account?.openKey ?? null;
@@ -67,7 +67,7 @@ export function shellOtherPcs({ label, directSocket, directTailnet, account, ope
       const byPairing = async (way: "saved_pairing" | "saved_fallback") => {
         if (paired === undefined) throw new Error("not paired on this device");
         let opened: Awaited<ReturnType<typeof open>>;
-        try { opened = await open(offerOf(paired), { store: indexedDeviceStore, label, signal, onAssigned: onAssigned(paired), onFatal: (error) => { revoked(error); fatal(error); }, ...(refused ? { onOfferRefused: refused } : {}), ...direct }); }
+        try { opened = await open(offerOf(paired), { store: indexedDeviceStore, label, signal, onAssigned: onAssigned(paired), onFatal: (error) => { revoked(error); fatal(error); }, ...direct }); }
         catch (error) { if (error instanceof Error) revoked(error); throw error; }
         countOpen(way);
         if (!signal.aborted) forgetOfflineFinding(serverId);
@@ -77,7 +77,7 @@ export function shellOtherPcs({ label, directSocket, directTailnet, account, ope
       const offer = { v: 1 as const, server_id: serverId, server_public_key: accountWay.server_public_key, relay: accountWay.relay, ...(accountWay.name ? { name: accountWay.name } : {}) };
       let opened: Awaited<ReturnType<typeof open>>;
       try {
-        opened = await open(offer, { store: withAccountDevice(indexedDeviceStore, accountDevice(offer, accountWay.key.key)), accountOpensAll: true, label, signal, onAssigned: onAssigned(offer), onFatal: fatal, ...(refused ? { onOfferRefused: refused } : {}), ...direct });
+        opened = await open(offer, { store: withAccountDevice(indexedDeviceStore, accountDevice(offer, accountWay.key.key)), accountOpensAll: true, label, signal, onAssigned: onAssigned(offer), onFatal: fatal, ...direct });
       } catch (error) {
         if (paired !== undefined && pairingTakesOver(error)) return byPairing("saved_fallback");
         throw error;

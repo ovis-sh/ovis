@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { X } from "lucide-react";
 
 import type { Machine } from "../../../../packages/protocol/machines.ts";
@@ -21,8 +21,9 @@ async function noticeSeen(machineId: string): Promise<void> {
  * sees"): this page's own PC, another PC of the hosted sidebar (its own session), or a relay PC this server opens for the
  * desktop window (its roster row, Machine.security_notice). `pc_older`, the PC runs older Ovis, on every connection until
  * it is updated; `pc_suite_off`, its owner turned the stronger suite off, once: only this banner uses it up, once it drew it
- * on a visible page, for the very carrier that named it (Transport.acknowledgeNotice; a row's, its server). A notice of
- * a PC not shown, or drawn on a hidden page, stays owed. Dismissed, it stays away for this carrier alone.
+ * where the person sees it, for the very carrier that named it (Transport.acknowledgeNotice; a row's, its server). A notice
+ * of a PC not shown, drawn on a hidden page, or under a modal (the workspace drawer makes the pane column inert) stays
+ * owed until that changes. Dismissed, it stays away for this carrier alone.
  */
 export function SecurityNotice({ machineId, pc, row }: { readonly machineId: string; readonly pc: string | undefined; readonly row?: Pick<Machine, "id" | "security_notice"> | undefined }) {
   const t = useT();
@@ -34,7 +35,9 @@ export function SecurityNotice({ machineId, pc, row }: { readonly machineId: str
   const security = fromRow ?? (other ? others : own);
   const [dismissed, setDismissed] = useState<typeof security>(undefined);
   const notice = dismissed === security ? undefined : security?.notice;
-  // after the banner of this very notice was committed: drawn is not yet seen, so a page in the background waits to be shown
+  const banner = useRef<HTMLDivElement>(null);
+  // after the banner of this very notice was committed: drawn is not yet seen. A page in the background waits to be shown,
+  // and a banner under a modal (an inert or aria-hidden part of the page) waits for the modal to go
   useEffect(() => {
     if (notice !== "pc_suite_off") return;
     const acknowledge = (): void => {
@@ -45,13 +48,19 @@ export function SecurityNotice({ machineId, pc, row }: { readonly machineId: str
       const owner = other ? currentOtherPcs()?.transportOf(machineId) : getTransport();
       owner?.acknowledgeNotice?.(security as NonNullable<typeof own>);
     };
+    const presented = (): boolean => document.visibilityState === "visible" && banner.current !== null
+      && banner.current.closest('[inert], [aria-hidden="true"]') === null;
     const seen = (): void => {
-      if (document.visibilityState !== "visible") return;
+      if (!presented()) return;
       stop();
       acknowledge();
     };
-    const stop = (): void => document.removeEventListener("visibilitychange", seen);
+    // the banner's own window: a modal's attributes change in its document
+    const Observer = banner.current?.ownerDocument.defaultView?.MutationObserver;
+    const covers = Observer === undefined ? undefined : new Observer(seen);
+    const stop = (): void => { document.removeEventListener("visibilitychange", seen); covers?.disconnect(); };
     document.addEventListener("visibilitychange", seen);
+    covers?.observe(document.body, { attributes: true, subtree: true, attributeFilter: ["inert", "aria-hidden"] });
     seen();
     return stop;
   }, [notice, security, rowId, fromRow, other, machineId]);
@@ -61,7 +70,7 @@ export function SecurityNotice({ machineId, pc, row }: { readonly machineId: str
     ? t("Security downgraded. Update Ovis on {name}.", { name })
     : t("Security downgraded: {name} turned its stronger encryption off.", { name });
   return (
-    <div className="update-notice" role="alert" data-testid="security-notice" data-security-notice={notice}>
+    <div ref={banner} className="update-notice" role="alert" data-testid="security-notice" data-security-notice={notice}>
       <span>{text}</span>
       <div className="lan-exposure-actions">
         <button type="button" className="icon-button update-notice-dismiss" aria-label={t("Dismiss")} title={t("Dismiss")} onClick={() => setDismissed(security)}><X /></button>

@@ -202,6 +202,32 @@ describe("the notice of a weaker security suite", () => {
     expect({ shown: shown(), cleared }).toEqual({ shown: "Security downgraded: Desk PC turned its stronger encryption off.", cleared: ["cleared"] });
   });
 
+  // Sol, PR 11 final check: a visible page is not a presented banner. The phone's workspace drawer makes the pane column,
+  // banner and all, inert under it
+  /** The banner of this page's PC as App draws it, inside the pane column the open drawer makes inert. */
+  const drawUnderDrawer = (pc: string): Promise<void> => browser.render(createElement("div", { id: "pane-column", inert: true },
+    createElement(SettingsProvider, null, createElement(SecurityNotice, { machineId: "local", pc }))));
+  const closeDrawer = (): Promise<void> => act(async () => { browser.window.document.getElementById("pane-column")!.removeAttribute("inert"); });
+
+  it("leaves a notice drawn under the open drawer owed when its carrier ends before the drawer closes", async () => {
+    const { transport, cleared } = await owedOnPagePc();
+    setTransport(transport);
+    await drawUnderDrawer("Desk PC");
+    expect({ drawn: shown(), cleared }).toEqual({ drawn: "Security downgraded: Desk PC turned its stronger encryption off.", cleared: [] });
+    await act(async () => { transport.close(); });
+    await closeDrawer();
+    expect(cleared).toEqual([]);
+  });
+
+  it("uses a notice drawn under the open drawer up only once the drawer closes", async () => {
+    const { transport, cleared } = await owedOnPagePc();
+    setTransport(transport);
+    await drawUnderDrawer("Desk PC");
+    expect(cleared).toEqual([]);
+    await closeDrawer();
+    expect(cleared).toEqual(["cleared"]);
+  });
+
   it("uses a notice drawn on a hidden page up only once the page is shown, and never for a notice its carrier did not name", async () => {
     let hidden = true;
     Object.defineProperty(browser.window.document, "visibilityState", { configurable: true, get: () => hidden ? "hidden" : "visible" });

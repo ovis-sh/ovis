@@ -28,11 +28,11 @@ import { nativeDirectSocket, nativeDirectTailnet } from "./directSocket.ts";
 import { enrollmentOf, indexedDeviceStore, indexedPendingPush, ServerIdentityChangedError, type RelayDevice, type SavedDevice } from "./device.ts";
 import { holdWaitMs } from "./joinHold.ts";
 import { clearPcRemoved, markPcRemoved, pcRemoval, readRemovals } from "./removedPcs.ts";
-import { signInEntry, failureOf, forgedOffer, forgetsDevice, iosBrowserTab, keyMismatch, offerChangedOf, offerOf, pairsAgainWithoutKey, shellEntry, oldDashboardHash, markRemovedPc, offerDigest, openWayOf } from "./shellState.ts";
+import { signInEntry, failureOf, forgedOffer, forgetsDevice, iosBrowserTab, keyMismatch, offerChangedOf, offerOf, pairsAgainWithoutKey, shellEntry, oldDashboardHash, markRemovedPc, offerDigest, openWayOf, type AccountView, type Attempt, type RelayShellMount, type RelayShellState, type SheetJoin } from "./shellState.ts";
 import { LOCAL_MACHINE } from "../../../../../packages/protocol/machines.ts";
 import type { TelemetryOpenWay } from "../../../../../packages/protocol/telemetry.ts";
 import { usageCounters } from "../usageCounters.ts";
-import type { AccountView, Attempt, RelayShellMount, RelayShellState, SheetJoin } from "./shellState.ts";
+import { clearPcRefusal } from "./pcRefusals.ts";
 import { openRelayTransport, type RelayTransport } from "./transport.ts";
 import { currentOtherPcs, installOtherPcs, otherPcId, routedTransport } from "./otherPcs.ts";
 import { shellOtherPcs } from "./otherPcsShell.ts";
@@ -1537,7 +1537,7 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
   const retry = (): void => {
     if (shown?.kind === "ready" && shown.enrollment === "failed" && transport && last) { show({ ...shown, enrollment: "pending" }); enroll(transport, last); return; }
     if (last === null || !(shown?.kind === "failed" || shown?.kind === "outdated" || shown?.kind === "offer-changed" || shown?.kind === "compare" && shown.wrong)) return;
-    updates.cancel(); transport?.close(); transport = null;
+    updates.cancel(); transport?.close(); transport = null; clearPcRefusal(last.offer.server_id);
     // an account sign-in that ended on the PC not having read this device's sign-in, or on the account not answering: the
     // account sign-in again, by the one rule and the key a read made now gives, never the key the failed attempt carried
     if (shown.kind === "failed" && (shown.failure === "not-added-yet" || shown.failure === "account-unreachable") && last.accountOpen !== undefined) { void accountOpenAgain(last, 0); return; }

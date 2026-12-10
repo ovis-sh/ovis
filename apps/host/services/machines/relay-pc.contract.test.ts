@@ -908,3 +908,46 @@ it("tries the known direct route once after the relay changes the offer, though 
   await bounded(relay.refused);
   expect({ route: tunnel.route, relayOpens }).toEqual({ route: "direct", relayOpens: 1 });
 }, 60_000);
+
+// Sol, PR 11 final check: a direct route refused for a changed offer is final at once only with no relay behind it; a
+// relay sign-in already under way settles the open
+it("comes up on a relay sign-in under way when the known direct route is refused for a changed offer", async () => {
+  const { link, local, onLan } = await twoPcs({ direct: { reachable: () => true } });
+  const offer = withoutDirect(decodeOffer(link)!);
+  const key = await RelayPcKey.create(join(stateDir(), "key.json"), offer, () => true);
+  (await openRelayPcTunnel(offer, key, { socket: local as never, directSocket: onLan as never, onLost: () => {} })).close();
+  const { code: _code, ...signIn } = offer;
+  const relayDialed = deferred<void>();
+  const directRefused = deferred<void>();
+  // the relay sign-in starts, and its answers wait until the direct route refused: the refusal comes while it is under way
+  const relay = (url: string): WebSocket => {
+    relayDialed.resolve();
+    const socket = local(url);
+    const answer = Object.getOwnPropertyDescriptor(WebSocket.prototype, "onmessage")!;
+    let handler: ((event: MessageEvent) => void) | null = null;
+    answer.set!.call(socket, (event: MessageEvent) => { void directRefused.promise.then(() => handler?.(event)); });
+    Object.defineProperty(socket, "onmessage", { get: () => handler, set: (next) => { handler = next; } });
+    return socket;
+  };
+  // the direct route answers only once the relay sign-in started, and its hello was changed on the way
+  const direct = (url: string): WebSocket => {
+    const socket = onLan(url);
+    const send = socket.send.bind(socket);
+    let edited = false;
+    socket.send = (data) => {
+      if (!edited && typeof data === "string" && data.startsWith("{") && !data.includes('"ping"')) { edited = true; return send(`{ ${data.slice(1)}`); }
+      return send(data);
+    };
+    const close = socket.close.bind(socket);
+    socket.close = (code, reason) => { if (code === 4012) directRefused.resolve(); return close(code, reason); };
+    const answer = Object.getOwnPropertyDescriptor(WebSocket.prototype, "onmessage")!;
+    let handler: ((event: MessageEvent) => void) | null = null;
+    answer.set!.call(socket, (event: MessageEvent) => { void relayDialed.promise.then(() => handler?.(event)); });
+    Object.defineProperty(socket, "onmessage", { get: () => handler, set: (next) => { handler = next; } });
+    return socket;
+  };
+  const tunnel = await bounded(openRelayPcTunnel(signIn, key, { socket: relay as never, directSocket: direct as never, onLost: () => {} }), 20_000);
+  cleanup.push(() => tunnel.close());
+  await bounded(directRefused.promise);
+  expect(tunnel.route).toBe("relay");
+}, 60_000);

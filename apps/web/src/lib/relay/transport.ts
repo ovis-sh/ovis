@@ -13,6 +13,7 @@ import { relayCandidates } from "../../../../../packages/protocol/relay-regions.
 import { openRefusalOf } from "../account/openPc.ts";
 import type { RelayChannel, RelayChannelOptions, RelayServerInfo, RelaySocket } from "./channel.ts";
 import { indexedDeviceStore, ServerIdentityChangedError, type RelayDevice } from "./device.ts";
+import { pcRefusal, refusePc } from "./pcRefusals.ts";
 import { relayResourceUrl, serveRelayResources } from "./resources.ts";
 import { startWakeDetector, type WakeDetector } from "../../../../../packages/mux/relay-wake.ts";
 
@@ -27,11 +28,6 @@ export interface RelayTransportOptions extends RelayChannelOptions {
    * gone from the relay. Reconnecting goes on; the hosted shell may move to another PC (shell.tsx).
    */
   readonly onPcAway?: () => void;
-  /**
-   * The relay changed the security offer on an attempt and its one direct try runs now (DESIGN 2.3): whoever owns this
-   * transport keeps it open until that try ends, so a hidden page or a closed list does not throw the try away.
-   */
-  readonly onOfferRefused?: () => void;
   /**
    * Opens a socket to one of the PC's direct carriers (`ws://<private IPv4>:<port>`, docs/relay.md "Direct on the
    * same network"): the native apps' plugin, as a page on https cannot.
@@ -128,11 +124,8 @@ function networkInformation(): NetworkInformationLike | undefined {
 }
 
 
-/**
- * One attempt `opening` runs: its abort, whether the page was hidden at any time since it began, and whether the relay
- * refused it for a changed security offer, after which its one direct try runs to its end (DESIGN 2.3, the guard on 4012).
- */
-interface Attempt { readonly abort: AbortController; hidden: boolean; refused?: true }
+/** One attempt `opening` runs: its abort, and whether the page was hidden at any time since it began. */
+interface Attempt { readonly abort: AbortController; hidden: boolean }
 
 function deferred(): { readonly promise: Promise<void>; readonly resolve: () => void; readonly reject: (error: unknown) => void } {
   let resolve = (): void => {};
@@ -343,8 +336,8 @@ export class RelayTransport implements Transport {
       this.channel.close();
       return;
     }
-    // the relay changed the security offer and the one direct try is under way: a wake neither ends it nor starts another
-    if (this.opening && this.attempt?.refused) return;
+    // the PC refused for a changed security offer: a wake neither ends the one direct try under way nor starts another
+    if (this.standsDown()) return;
     if (this.opening) {
       ++this.generation;
       this.attempt?.abort.abort();
@@ -401,7 +394,8 @@ export class RelayTransport implements Transport {
       }
     }
     // its socket may still be connecting from before a freeze, and would fail only seconds from now: start again at once
-    if (!this.stopped && this.opening && this.attempt?.hidden && !this.attempt.refused) {
+    if (this.standsDown()) return;
+    if (!this.stopped && this.opening && this.attempt?.hidden) {
       ++this.generation;
       this.attempt.abort.abort();
       this.cancelRetry?.();
@@ -516,8 +510,10 @@ export class RelayTransport implements Transport {
       },
     };
     let opened: { channel: RelayChannel; relay: string; candidates: readonly string[]; missed?: string };
-    try { opened = await this.race(offer, options, () => !attempt.hidden, () => { attempt.refused = true; this.options.onOfferRefused?.(); }); }
+    try { opened = await this.race(offer, options, () => !attempt.hidden); }
     catch (error) {
+      // what ends refused for a changed offer is so for every opener of this PC (pcRefusals), whoever waits for it
+      if (error instanceof SecurityOfferChangedError) refusePc(offer.server_id, error);
       // dropped for a newer attempt (wake) or by close: its failure is no one's
       if (generation !== this.generation) return;
       throw error;
@@ -564,7 +560,7 @@ export class RelayTransport implements Transport {
     if (channel.direct === undefined && named !== undefined && relayCandidates([relay], named).some((other) => !candidates.includes(other))) this.rerace(channel, true);
   }
 
-  private race(offer: RelayOffer, options: RelayChannelOptions & { readonly signal: AbortSignal }, mayFallBack: () => boolean, refused: () => void = () => {}): Promise<{ channel: RelayChannel; relay: string; candidates: readonly string[]; missed?: string }> {
+  private race(offer: RelayOffer, options: RelayChannelOptions & { readonly signal: AbortSignal }, mayFallBack: () => boolean): Promise<{ channel: RelayChannel; relay: string; candidates: readonly string[]; missed?: string }> {
     const moved = this.movedRelay;
     const viaRelay = (signal: AbortSignal, onClose = options.onClose, onAssigned = options.onAssigned) => openRelayChannelWithFallback(offer,
       { ...options, signal, onClose, onAssigned, offerDirect: this.options.directSocket !== undefined, offerTailnet: this.options.directTailnet?.() === true,
@@ -628,12 +624,15 @@ export class RelayTransport implements Transport {
           relayFailure = { error };
           // a changed security offer ends the relay lane alone: a direct lane under way goes on, and is the one direct try
           if (error instanceof SecurityOfferChangedError) {
-            refused();
+            // recorded now, while the one direct try is under way: no opener of this PC acts on it until a press
+            refusePc(offer.server_id, error);
             console.warn(`Ovis: the relay changed the security offer to PC ${offer.server_id}; trying its direct carriers`);
-            if (directDone) directOnce(error);
+            // a direct lane that ended refused itself already was that try
+            if (directDone) { if (directFailure?.error instanceof SecurityOfferChangedError) fail(error); else directOnce(error); }
             return;
           }
-          if (directDone) fail(directFailure && !isFatalRelayError(error, this.options) ? directFailure.error : error);
+          // a direct lane's changed-offer refusal is the answer when the relay found no carrier either
+          if (directDone) fail(directFailure && (directFailure.error instanceof SecurityOfferChangedError || !isFatalRelayError(error, this.options)) ? directFailure.error : error);
           // the relay's byte cap is no word on the LAN: a direct attempt still under way goes on, and the cap is the
           // answer only if it cannot open
           else if (isFatalRelayError(error, this.options) && !codeRaceAuthFailed(error) && !(error instanceof RelayOverCapError)) fail(error);
@@ -659,6 +658,8 @@ export class RelayTransport implements Transport {
           else { cancelHeadStart?.(); startRelay(); }
           return;
         }
+        // a direct lane refused for a changed offer leaves a relay sign-in under way to settle: it may admit on its own
+        if (error instanceof SecurityOfferChangedError && relayStarted && relayFailure === undefined) { directFailure = { error }; return; }
         // once the relay changed the security offer, that refusal is the answer, whatever the direct lane met after it
         fail(relayFailure?.error instanceof SecurityOfferChangedError ? relayFailure.error : error);
       });
@@ -990,8 +991,19 @@ export class RelayTransport implements Transport {
     this.options.onFatal?.(error);
   }
 
+  /**
+   * The PC refused for a changed security offer (pcRefusals): nothing automatic opens it. With no carrier and no attempt
+   * under way the transport ends on that refusal, through onFatal, as an open that ended refused does. True: stand down.
+   */
+  private standsDown(): boolean {
+    const refusal = pcRefusal(this.offer.server_id);
+    if (refusal === undefined || this.stopped) return false;
+    if (!this.channel && !this.opening) { this.close(); this.options.onFatal?.(refusal); }
+    return true;
+  }
+
   private retry(noImmediate = false): void {
-    if (this.stopped || this.cancelRetry) return;
+    if (this.stopped || this.cancelRetry || this.standsDown()) return;
     const timers = this.options.clock ?? clock;
     const woke = this.wakeReconnect;
     this.wakeReconnect = false;
@@ -1002,6 +1014,7 @@ export class RelayTransport implements Transport {
     const step = globalThis.document?.visibilityState === "hidden" ? Math.max(RETRY_HIDDEN_FIRST_MS, this.delay) : steady ? 0 : this.delay;
     this.cancelRetry = timers.setTimeout(() => {
       this.cancelRetry = undefined;
+      if (this.standsDown()) return;
       void this.connect().catch((error: unknown) => this.failed(error));
     }, step < RETRY_JITTER_FROM_MS ? step : step * (0.5 + Math.random()));
     if (step > 0) this.delay = Math.min(RETRY_MAX_MS, step * 2);

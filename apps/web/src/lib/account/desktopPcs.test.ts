@@ -19,6 +19,7 @@ import { ACCOUNT_PCS_CHANGED_EVENT } from "./myPcs.ts";
 import { AccountService, SignedOutError } from "./service.ts";
 import { ACCOUNT_SESSION_EVENT, type AccountStore } from "./store.ts";
 import { markPcRemoved, readRemovals } from "../relay/removedPcs.ts";
+import { clearPcRefusal } from "../relay/pcRefusals.ts";
 import { keptFinding } from "../relay/keptPcFacts.ts";
 
 describe("the desktop app's own key to the account's PCs", () => {
@@ -823,6 +824,10 @@ describe("an open retry over time (a clock of the test's own)", () => {
     results: () => { probes: string[]; opens: string[]; listed: string[] };
     setCheck: (answer: (pc: Target) => Finding) => void;
     setOpen: (ok: boolean) => void;
+    /** the server answers the next opens with its kept refusal for a changed security offer (offer_changed) */
+    setRefused: (refused: boolean) => void;
+    /** Check again on the PC's row */
+    press: () => Promise<void>;
   }) => Promise<void>) {
     const { deps } = await desktopSignedIn("desk-retry-clock", "fresh");
     const page = openPage();
@@ -830,6 +835,7 @@ describe("an open retry over time (a clock of the test's own)", () => {
     const opens: string[] = [];
     let checkResult: (pc: Target) => Finding = () => answered;
     let willOpen = false;
+    let refuses = false;
     let targets: Target[] = [office];
     const load = async (): Promise<KeyPcsDeps> => ({ ...deps, openable: () => [...targets], check: async (pc) => {
       probes.push(pc.relay);
@@ -859,6 +865,7 @@ describe("an open retry over time (a clock of the test's own)", () => {
       if (path === `${relayApi}/signs`) return signs((tell) => tell({ ready: true }));
       if (path === `${relayApi}/open`) {
         opens.push(JSON.parse(String(init?.body)).pc.relay);
+        if (refuses) return Response.json({ error: { code: "offer_changed", message: "Connection blocked" } }, { status: 502 });
         return willOpen ? Response.json({ machine: { id: "account-office" } }) : Response.json({}, { status: 502 });
       }
       return new Response(null, { status: 404 });
@@ -887,12 +894,30 @@ describe("an open retry over time (a clock of the test's own)", () => {
         results: () => ({ probes: [...probes], opens: [...opens], listed: hook?.pcs.map((pc) => pc.name ?? "") ?? [] }),
         setCheck: (answer) => { checkResult = answer; },
         setOpen: (ok) => { willOpen = ok; },
+        setRefused: (refused) => { refuses = refused; },
+        press: async () => { await act(async () => { hook!.recheck(office.server_id); }); },
       });
     } finally {
+      clearPcRefusal(office.server_id);
       await page.close();
       server.mockRestore(); setSpy.mockRestore(); clearSpy.mockRestore(); clock.mockRestore();
     }
   }
+
+  // Sol, PR 11 final check: the server's kept refusal, read by a reopen a retry's answered check made, ends every retry
+  // and check of that PC here, the one already armed too, until Check again
+  it("checks and opens a PC no more once a reopen reads the server's refusal for a changed offer, until Check again", async () => {
+    await scenario(async ({ times, results, setRefused, press }) => {
+      setRefused(true);
+      await times(OPEN_RETRY_MS);
+      const refused = results();
+      expect(refused.opens).toEqual([office.relay, office.relay]);
+      await times(OPEN_RETRY_MS * 64);
+      expect(results()).toEqual(refused);
+      await press();
+      expect(results().opens).toEqual([office.relay, office.relay, office.relay]);
+    });
+  });
 
   it("checks a PC that moved to another relay at its new one", async () => {
     await scenario(async ({ times, directory, results, setCheck, setOpen }) => {

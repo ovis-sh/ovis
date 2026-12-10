@@ -591,6 +591,8 @@ export async function openRelayPcTunnel(offer: RelayOffer, key: RelayPcKey | Win
     let directOutcome: "pending" | "won" | "failed" = "pending";
     let relayError: unknown = undefined;
     let relayFailed = false;
+    // a direct try refused for a changed offer while a relay sign-in runs: that sign-in settles it, the refusal if it fails
+    let directRefusal: SecurityOfferChangedError | undefined;
     return new Promise<RelayChannel>((resolve, reject) => {
       const finish = (cb: () => void): void => {
         if (settled) return;
@@ -617,7 +619,8 @@ export async function openRelayPcTunnel(offer: RelayOffer, key: RelayPcKey | Win
           if (error instanceof SecurityOfferChangedError) {
             relayFailed = true;
             relayError = error;
-            if (directOutcome === "failed") {
+            if (directOutcome === "failed" && directRefusal !== undefined) finish(() => reject(error));
+            else if (directOutcome === "failed") {
               tryCarriers(known, performance.now() + DIRECT_BUDGET_MS, false, directRace.signal).then(
                 (channel) => { if (channel && settled) channel.close(); else if (channel) finish(() => resolve(channel)); else finish(() => reject(error)); },
                 () => finish(() => reject(error)));
@@ -625,12 +628,12 @@ export async function openRelayPcTunnel(offer: RelayOffer, key: RelayPcKey | Win
             return;
           }
           if (fatal(error)) {
-            finish(() => { directRace.abort(); reject(error); });
+            finish(() => { directRace.abort(); reject(directRefusal ?? error); });
             return;
           }
           relayFailed = true;
           relayError = error;
-          if (directOutcome === "failed") finish(() => reject(error));
+          if (directOutcome === "failed") finish(() => reject(directRefusal ?? error));
         });
       };
       headStart = setTimeout(startRelay, DIRECT_HEAD_START_MS);
@@ -651,6 +654,7 @@ export async function openRelayPcTunnel(offer: RelayOffer, key: RelayPcKey | Win
       }, (error: unknown) => {
         directOutcome = "failed";
         if (settled) return;
+        if (error instanceof SecurityOfferChangedError && relayAttempt !== undefined && !relayFailed) { directRefusal = error; return; }
         // once the relay changed the security offer, that refusal is the answer, whatever the direct try met
         finish(() => { relayRace.abort(); reject(relayError instanceof SecurityOfferChangedError ? relayError : error); });
       });
