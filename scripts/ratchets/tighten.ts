@@ -7,16 +7,25 @@
 //     --measured  writes what each recorded entry measures now, for the next run's --since
 //     --since     lists the entries that measure more than at that run (slack regained under the ceiling)
 import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { repo } from "../source-scan.ts";
 import { AGENT_FOLDERS, CYCLES, LONG_FILES, type LongFiles, VIOLATIONS, agentFolderCrossings, countByFile, cycleGraph, fileLengths, importCycles, layerEdges } from "./measure.ts";
 
-/** The long-file entries at their files' lengths, each file at or under the limit (or gone) left out. */
+export type Records = { longFiles: LongFiles; violations: Record<string, number>; agentFolders: Record<string, number>; cycles: string[][] };
+export type Measures = { lengths: ReadonlyMap<string, number>; violations: Record<string, number>; agentFolders: Record<string, number>; cycles: readonly (readonly string[])[] };
+/** What each recorded entry measures: a long file's lines and a file's count by record and entry, and the cycles each recorded cycle holds. */
+export type Measured = { counts: Record<string, number>; cycles: Record<string, string[][]> };
+
+/**
+ * The long-file entries at their files' lengths. An entry above the limit goes once its file is at or under the limit
+ * (or gone), since the limit then holds it lower; an entry at or under the limit stays, as the limit would loosen it.
+ */
 export function tightenLongFiles(record: LongFiles, lengths: ReadonlyMap<string, number>): LongFiles {
   const files: Record<string, number> = {};
   for (const [file, entry] of Object.entries(record.files)) {
     const lines = lengths.get(file);
-    if (lines !== undefined && lines > record.limit) files[file] = Math.min(entry, lines);
+    if (entry <= record.limit) files[file] = Math.min(entry, lines ?? entry);
+    else if (lines !== undefined && lines > record.limit) files[file] = Math.min(entry, lines);
   }
   return { ...record, files };
 }
@@ -33,32 +42,34 @@ export function tightenCounts(record: Readonly<Record<string, number>>, now: Rea
 
 const holderOf = (record: readonly (readonly string[])[], cycle: readonly string[]): number =>
   record.findIndex((known) => cycle.every((file) => known.includes(file)));
+const within = (cycle: readonly string[], groups: readonly (readonly string[])[]): boolean => holderOf(groups, cycle) >= 0;
 
 /** The cycles found now that lie within a recorded one, each in the place of the first recorded cycle that holds it. */
 export function tightenCycles(record: readonly (readonly string[])[], now: readonly (readonly string[])[]): string[][] {
-  return now.filter((cycle) => holderOf(record, cycle) >= 0).map((cycle) => [...cycle].sort())
+  return now.filter((cycle) => within(cycle, record)).map((cycle) => [...cycle].sort())
     .sort((a, b) => holderOf(record, a) - holderOf(record, b) || a.join(" ").localeCompare(b.join(" ")));
 }
 
-/**
- * What each recorded entry measures now, keyed by record and entry: a long file's lines, a file's count, and for a
- * recorded cycle the files of the cycles it holds now.
- */
-export function measuredEntries(records: { longFiles: LongFiles; violations: Record<string, number>; agentFolders: Record<string, number>; cycles: readonly (readonly string[])[] },
-  now: { lengths: ReadonlyMap<string, number>; violations: Record<string, number>; agentFolders: Record<string, number>; cycles: readonly (readonly string[])[] }): Record<string, number> {
-  const entries: Record<string, number> = {};
-  for (const file of Object.keys(records.longFiles.files)) entries[`${LONG_FILES} ${file}`] = now.lengths.get(file) ?? 0;
-  for (const file of Object.keys(records.violations)) entries[`${VIOLATIONS} ${file}`] = now.violations[file] ?? 0;
-  for (const file of Object.keys(records.agentFolders)) entries[`${AGENT_FOLDERS} ${file}`] = now.agentFolders[file] ?? 0;
+export function measuredEntries(records: Records, now: Measures): Measured {
+  const counts: Record<string, number> = {};
+  for (const file of Object.keys(records.longFiles.files)) counts[`${LONG_FILES} ${file}`] = now.lengths.get(file) ?? 0;
+  for (const file of Object.keys(records.violations)) counts[`${VIOLATIONS} ${file}`] = now.violations[file] ?? 0;
+  for (const file of Object.keys(records.agentFolders)) counts[`${AGENT_FOLDERS} ${file}`] = now.agentFolders[file] ?? 0;
+  const cycles: Record<string, string[][]> = {};
   records.cycles.forEach((known, at) => {
-    entries[`${CYCLES} ${known.join(" ")}`] = new Set(now.cycles.filter((cycle) => holderOf(records.cycles, cycle) === at).flat()).size;
+    cycles[`${CYCLES} ${known.join(" ")}`] = now.cycles.filter((cycle) => holderOf(records.cycles, cycle) === at).map((cycle) => [...cycle].sort());
   });
-  return entries;
+  return { counts, cycles };
 }
 
-/** The entries that measure more now than at an earlier run, each with both values. */
-export function regained(before: Readonly<Record<string, number>>, now: Readonly<Record<string, number>>): string[] {
-  return Object.entries(now).filter(([entry, value]) => entry in before && value > before[entry]!).map(([entry, value]) => `${entry}: ${before[entry]} -> ${value}`);
+/** The entries that measure more now than at an earlier run: a larger count, or a cycle no earlier cycle of its record held. */
+export function regained(before: Measured, now: Measured): string[] {
+  const groups = (cycles: readonly (readonly string[])[]): string => cycles.map((cycle) => `[${cycle.join(", ")}]`).join(" ") || "none";
+  return [
+    ...Object.entries(now.counts).filter(([entry, value]) => entry in before.counts && value > before.counts[entry]!).map(([entry, value]) => `${entry}: ${before.counts[entry]} -> ${value}`),
+    ...Object.entries(now.cycles).filter(([entry, cycles]) => entry in before.cycles && cycles.some((cycle) => !within(cycle, before.cycles[entry]!)))
+      .map(([entry, cycles]) => `${entry}: ${groups(before.cycles[entry]!)} -> ${groups(cycles)}`),
+  ];
 }
 
 /** The lines of a count record that tightening changed, each with its old and new value. */
@@ -66,46 +77,64 @@ export function lowered(path: string, before: Readonly<Record<string, number>>, 
   return Object.entries(before).filter(([file, count]) => after[file] !== count).map(([file, count]) => `${path} ${file}: ${count} -> ${after[file] ?? "removed"}`);
 }
 
-const readJson = <T>(path: string): T => JSON.parse(readFileSync(join(repo, path), "utf8")) as T;
-
-function writeRecord(path: string, value: unknown): void {
-  // long-files.json keeps its roles on one line
-  const text = `${JSON.stringify(value, null, 2).replace(/"roles": \[[^\]]*\]/, () => `"roles": ${JSON.stringify((value as LongFiles).roles).replaceAll(",", ", ")}`)}\n`;
-  if (readFileSync(join(repo, path), "utf8") !== text) writeFileSync(join(repo, path), text);
-}
-
-if (import.meta.main) {
-  const option = (name: string): string | undefined => { const at = process.argv.indexOf(name); return at < 0 ? undefined : process.argv[at + 1]; };
-  const records = { longFiles: readJson<LongFiles>(LONG_FILES), violations: readJson<Record<string, number>>(VIOLATIONS), agentFolders: readJson<Record<string, number>>(AGENT_FOLDERS), cycles: readJson<string[][]>(CYCLES) };
-  const now = { lengths: fileLengths(records.longFiles.roles), violations: countByFile(layerEdges()), agentFolders: countByFile(agentFolderCrossings()), cycles: importCycles(cycleGraph()) };
-  const tight = {
+/** The tightened records, the pull request's body and what each recorded entry measures, from the records and the measures. */
+export function tighten(records: Records, now: Measures, previous?: Measured): { records: Records; body: string; measured: Measured } {
+  const tight: Records = {
     longFiles: tightenLongFiles(records.longFiles, now.lengths),
     violations: tightenCounts(records.violations, now.violations),
     agentFolders: tightenCounts(records.agentFolders, now.agentFolders),
     cycles: tightenCycles(records.cycles, now.cycles),
   };
-  writeRecord(LONG_FILES, tight.longFiles);
-  writeRecord(VIOLATIONS, tight.violations);
-  writeRecord(AGENT_FOLDERS, tight.agentFolders);
-  writeRecord(CYCLES, tight.cycles);
   const kept = new Set(tight.cycles.map((cycle) => cycle.join(" ")));
   const changes = [
     ...lowered(LONG_FILES, records.longFiles.files, tight.longFiles.files),
     ...lowered(VIOLATIONS, records.violations, tight.violations),
     ...lowered(AGENT_FOLDERS, records.agentFolders, tight.agentFolders),
-    ...records.cycles.filter((cycle) => !kept.has(cycle.join(" "))).map((cycle) => `${CYCLES} ${cycle.join(" ")}: ${tight.cycles.filter((left) => holderOf([cycle], left) === 0).map((left) => left.join(" ")).join("; ") || "cut"}`),
+    ...records.cycles.filter((cycle) => !kept.has(cycle.join(" "))).map((cycle) => `${CYCLES} ${cycle.join(" ")}: ${tight.cycles.filter((left) => within(left, [cycle])).map((left) => left.join(" ")).join("; ") || "cut"}`),
   ];
   const measured = measuredEntries(records, now);
-  const measuredOut = option("--measured");
-  if (measuredOut !== undefined) writeFileSync(measuredOut, `${JSON.stringify(measured, null, 2)}\n`);
-  const since = option("--since");
-  const slack = since === undefined ? [] : regained(JSON.parse(readFileSync(since, "utf8")) as Record<string, number>, measured);
-  console.log([
+  const slack = previous === undefined ? undefined : regained(previous, measured);
+  const body = [
     "Lowers the ratchet records to what the code measures now (`bun scripts/ratchets/tighten.ts`); it never raises one.",
     "",
     "## Lowered",
     "",
     ...changes.length ? changes.map((line) => `- ${line}`) : ["Nothing: every record is at its measure."],
-    ...since === undefined ? [] : ["", "## Regained slack since the previous tighten", "", ...slack.length ? slack.map((line) => `- ${line}`) : ["None."]],
-  ].join("\n"));
+    ...slack === undefined ? [] : ["", "## Regained slack since the previous tighten", "", ...slack.length ? slack.map((line) => `- ${line}`) : ["None."]],
+  ].join("\n");
+  return { records: tight, body, measured };
+}
+
+/** The options, refused when one is unknown, has no value, or would write the measures over a record. */
+export function parseOptions(argv: readonly string[], recordPaths: readonly string[]): { measured?: string; since?: string } {
+  const options: { measured?: string; since?: string } = {};
+  for (let at = 0; at < argv.length; at += 2) {
+    const [name, value] = [argv[at]!, argv[at + 1]];
+    if (name !== "--measured" && name !== "--since") throw new Error(`unknown option ${name}: use --measured <out.json> or --since <previous.json>`);
+    if (value === undefined || value.startsWith("--")) throw new Error(`${name} needs a file`);
+    options[name === "--measured" ? "measured" : "since"] = value;
+  }
+  if (options.measured !== undefined && recordPaths.some((path) => resolve(path) === resolve(options.measured!))) throw new Error(`--measured ${options.measured} would write over a ratchet record`);
+  return options;
+}
+
+const readJson = <T>(path: string): T => JSON.parse(readFileSync(join(repo, path), "utf8")) as T;
+
+/** A record as the records are written: two-space JSON, long-files.json's roles on one line. */
+export function recordText(value: unknown): string {
+  return `${JSON.stringify(value, null, 2).replace(/"roles": \[[^\]]*\]/, () => `"roles": ${JSON.stringify((value as LongFiles).roles).replaceAll(",", ", ")}`)}\n`;
+}
+
+if (import.meta.main) {
+  const options = parseOptions(process.argv.slice(2), [LONG_FILES, VIOLATIONS, AGENT_FOLDERS, CYCLES].map((path) => join(repo, path)));
+  const previous = options.since === undefined ? undefined : JSON.parse(readFileSync(options.since, "utf8")) as Measured;
+  if (previous !== undefined && (typeof previous.counts !== "object" || typeof previous.cycles !== "object")) throw new Error(`--since ${options.since} holds no measures of an earlier run`);
+  const records: Records = { longFiles: readJson(LONG_FILES), violations: readJson(VIOLATIONS), agentFolders: readJson(AGENT_FOLDERS), cycles: readJson(CYCLES) };
+  const now: Measures = { lengths: fileLengths(records.longFiles.roles), violations: countByFile(layerEdges()), agentFolders: countByFile(agentFolderCrossings()), cycles: importCycles(cycleGraph()) };
+  const result = tighten(records, now, previous);
+  for (const [path, value] of [[LONG_FILES, result.records.longFiles], [VIOLATIONS, result.records.violations], [AGENT_FOLDERS, result.records.agentFolders], [CYCLES, result.records.cycles]] as const) {
+    if (readFileSync(join(repo, path), "utf8") !== recordText(value)) writeFileSync(join(repo, path), recordText(value));
+  }
+  if (options.measured !== undefined) writeFileSync(options.measured, `${JSON.stringify(result.measured, null, 2)}\n`);
+  console.log(result.body);
 }

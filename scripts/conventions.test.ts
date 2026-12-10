@@ -527,8 +527,18 @@ describe("long files", () => {
    */
   const readBy = (at: LongFiles, table: Roots, file: string): boolean =>
     at.roles.some((role) => [table[role] ?? []].flat().some((folder) => file.startsWith(`${folder}/`)));
+  /** The base entries two files of `now` both take, a renamed file's under its old path: a rename moves an entry, it never copies one. */
+  const claimedTwice = (now: LongFiles, base: LongFiles, renames: ReadonlyMap<string, string>): string[] => {
+    const takers = new Map<string, string[]>();
+    for (const file of Object.keys(now.files)) {
+      const from = renames.get(file) ?? file;
+      if (from in base.files) takers.set(from, [...takers.get(from) ?? [], file]);
+    }
+    return [...takers].filter(([, files]) => files.length > 1).map(([from, files]) => `${files.join(" and ")}: both take the base's entry for ${from}`);
+  };
   /** The entries, limit and roles of `now` that loosen those of `base`, a renamed file's entry taken from its old path in the base's folders. */
   const raised = (now: LongFiles, base: LongFiles, renames: ReadonlyMap<string, string>, baseRoots: Roots = roots): string[] => [
+    ...claimedTwice(now, base, renames),
     ...now.limit > base.limit ? [`limit: ${now.limit}, the base has ${base.limit}`] : [],
     ...base.roles.filter((role) => !now.roles.includes(role)).map((role) => `roles: ${role} is no longer read, the base reads it`),
     ...Object.entries(now.files).filter(([file, lines]) => readBy(base, baseRoots, renames.get(file) ?? file) && lines > ceiling(base, renames.get(file) ?? file))
@@ -558,6 +568,14 @@ describe("long files", () => {
     const base: LongFiles = { limit: 1500, roles: ["host"], files: { [`${host}/a.ts`]: 2000 } };
     expect(raised({ limit: 1000, roles: ["host"], files: { [`${host}/moved.ts`]: 2000, [`${host}/b.ts`]: 1200 } }, base, new Map([[`${host}/moved.ts`, `${host}/a.ts`]]))).toEqual([]);
     expect(raised({ limit: 1500, roles: ["host"], files: { [`${host}/a.ts`]: 2001, [`${host}/b.ts`]: 1600 } }, base, new Map())).toEqual([`${host}/a.ts: 2001, the base allows 2000`, `${host}/b.ts: 1600, the base allows 1500`]);
+  });
+
+  it("lets a renamed file take its entry, and no file keep a copy of it", () => {
+    const base: LongFiles = { limit: 1500, roles: ["host"], files: { [`${host}/a.ts`]: 2000 } };
+    const moved = new Map([[`${host}/b.ts`, `${host}/a.ts`]]);
+    expect(raised({ limit: 1500, roles: ["host"], files: { [`${host}/b.ts`]: 2000 } }, base, moved)).toEqual([]);
+    expect(raised({ limit: 1500, roles: ["host"], files: { [`${host}/a.ts`]: 2000, [`${host}/b.ts`]: 2000 } }, base, moved))
+      .toEqual([`${host}/a.ts and ${host}/b.ts: both take the base's entry for ${host}/a.ts`]);
   });
 
   it("lets a role the base did not read list its files at their sizes, and no role the base reads go", () => {
@@ -759,6 +777,24 @@ describe("import cycles", () => {
   const recorded = JSON.parse(read(CYCLES)) as string[][];
   const within = (cycle: readonly string[], record: readonly (readonly string[])[]): boolean =>
     record.some((known) => cycle.every((file) => known.includes(file)));
+  /** The files two cycles of `record` both list: the cycles of a graph share no file, so a second row holding one is no cycle of the code. */
+  const inTwo = (record: readonly (readonly string[])[]): string[] => {
+    const first = new Map<string, readonly string[]>();
+    return record.flatMap((cycle) => cycle.flatMap((file) => {
+      const other = first.get(file);
+      if (other === undefined) { first.set(file, cycle); return []; }
+      return [`${file}: in ${JSON.stringify(other)} and ${JSON.stringify(cycle)}`];
+    }));
+  };
+
+  it(`lists each file in one cycle of ${CYCLES} at most`, () => {
+    fail(inTwo(recorded), `The cycles in ${CYCLES} share no file, as the code's own cycles do: these files sit in two of them. Keep each in the one cycle the code has.`);
+  });
+
+  it("finds a file two recorded cycles list", () => {
+    expect(inTwo([["a.ts", "b.ts", "c.ts"], ["d.ts", "e.ts"]])).toEqual([]);
+    expect(inTwo([["a.ts", "b.ts", "c.ts"], ["a.ts", "b.ts"]])).toEqual(['a.ts: in ["a.ts","b.ts","c.ts"] and ["a.ts","b.ts"]', 'b.ts: in ["a.ts","b.ts","c.ts"] and ["a.ts","b.ts"]']);
+  });
 
   it(`adds no cycle of value imports among ${named(host)}, ${named(web)}, ${named(shared)} and ${named(hc)} that ${CYCLES} does not hold`, () => {
     const graph = cycleGraph();
