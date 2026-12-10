@@ -196,7 +196,7 @@ export interface ServedRuntime {
  * called for another machine's terminals.
  */
 export interface RuntimeAgents {
-  adapter: Omit<AdapterOptions, "otherMachine" | "platform" | "processTable" | "terminalEnv">;
+  adapter: Required<Omit<AdapterOptions, "otherMachine" | "platform" | "processTable" | "terminalEnv">>;
   resumeReports: (hc: HcConnection, platform: NodeJS.Platform) => { start(): void; stop(): void } | null;
 }
 
