@@ -37,11 +37,6 @@
     "apps/host/routes/agents-routes.ts"
   ],
   [
-    "apps/host/panes/command-data-send.ts",
-    "apps/host/panes/opencode-native.ts",
-    "apps/host/panes/prompt.ts"
-  ],
-  [
     "apps/host/account/account-devices.ts",
     "apps/host/account/account-row-source.ts"
   ],
