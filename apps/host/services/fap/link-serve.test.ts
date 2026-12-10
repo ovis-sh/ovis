@@ -1,32 +1,38 @@
 import { describe, expect, it } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { childEnv, linkServeCommand, type Look, spawnLinkServe } from "./link-serve.ts";
 
-const script = "/home/u/.agents/skills/omo-harness/scripts/cli.ts";
+const home = join("/", "home", "u");
+const script = join(home, ".agents", "skills", "omo-harness", "scripts", "cli.ts");
+const bunIn = (folder: string) => join(folder, process.platform === "win32" ? "bun.exe" : "bun");
+const pathOf = (...folders: string[]) => folders.join(delimiter);
 const disk = (files: string[], executables: string[] = []): Look => ({ isFile: (path) => files.includes(path), isExecutable: (path) => executables.includes(path) });
 
 describe("linkServeCommand", () => {
   it("runs the installed skill's link serve under the first executable bun on PATH, never the server's own executable", () => {
-    expect(linkServeCommand({ PATH: "relative/bin:/opt/bun/bin:/usr/bin" }, "/home/u", disk([script], ["/usr/bin/bun"])))
-      .toEqual({ argv: ["/usr/bin/bun", script, "link", "serve"] });
+    const usr = join("/", "usr", "bin");
+    expect(linkServeCommand({ PATH: pathOf("relative", join("/", "opt", "bun", "bin"), usr) }, home, disk([script], [bunIn(usr)])))
+      .toEqual({ argv: [bunIn(usr), script, "link", "serve"] });
   });
 
   it("looks in ~/.bun/bin and ~/.local/bin after PATH, and skips a relative PATH entry", () => {
-    expect(linkServeCommand({ PATH: "bin" }, "/home/u", disk([script], ["bin/bun", "/home/u/.local/bin/bun"]))).toEqual({ argv: ["/home/u/.local/bin/bun", script, "link", "serve"] });
+    const local = join(home, ".local", "bin");
+    expect(linkServeCommand({ PATH: "bin" }, home, disk([script], [bunIn("bin"), bunIn(local)]))).toEqual({ argv: [bunIn(local), script, "link", "serve"] });
   });
 
   it("says why there is no command: no skill file, or no executable bun", () => {
-    expect(linkServeCommand({ PATH: "/usr/bin" }, "/home/u", disk([], ["/usr/bin/bun"]))).toEqual({ reason: "not_installed", detail: script });
-    expect(linkServeCommand({ PATH: "/usr/bin" }, "/home/u", disk([script]))).toEqual({ reason: "runtime_missing" });
+    const usr = join("/", "usr", "bin");
+    expect(linkServeCommand({ PATH: usr }, home, disk([], [bunIn(usr)]))).toEqual({ reason: "not_installed", detail: script });
+    expect(linkServeCommand({ PATH: usr }, home, disk([script]))).toEqual({ reason: "runtime_missing" });
   });
 
   it("takes a JSON list of words from OVIS_FAP_LINK_COMMAND, and answers bad_command for anything else, an empty value included", () => {
-    expect(linkServeCommand({ OVIS_FAP_LINK_COMMAND: "[\"ssh\",\"box\",\"link-serve\"]" }, "/home/u", disk([]))).toEqual({ argv: ["ssh", "box", "link-serve"] });
+    expect(linkServeCommand({ OVIS_FAP_LINK_COMMAND: "[\"ssh\",\"box\",\"link-serve\"]" }, home, disk([]))).toEqual({ argv: ["ssh", "box", "link-serve"] });
     for (const bad of ["", "\"bun\"", "[]", "[1]", "[\"\"]", "not json"]) {
-      expect(linkServeCommand({ OVIS_FAP_LINK_COMMAND: bad }, "/home/u", disk([script], ["/usr/bin/bun"]))).toMatchObject({ reason: "bad_command" });
+      expect(linkServeCommand({ OVIS_FAP_LINK_COMMAND: bad }, home, disk([script], ["/usr/bin/bun"]))).toMatchObject({ reason: "bad_command" });
     }
   });
 });

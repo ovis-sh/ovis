@@ -23,6 +23,80 @@ function start(argv: readonly string[] = [process.execPath, fake], env: Record<s
   return Object.assign(child, { sent });
 }
 
+/** A pipe held in memory: the test sends the host's lines and reads what the link wrote, each write as it happens. */
+function memoryPipe() {
+  const written: Record<string, unknown>[] = [];
+  const writeWaiters: (() => void)[] = [];
+  const feed: string[] = [];
+  let wake: (() => void) | undefined;
+  let ended = false;
+  let killed = false;
+  const lines: AsyncIterable<string> = {
+    async *[Symbol.asyncIterator]() {
+      while (true) {
+        const line = feed.shift();
+        if (line !== undefined) { yield line; continue; }
+        if (ended) return;
+        await new Promise<void>((resolve) => { wake = resolve; });
+      }
+    },
+  };
+  return {
+    pipe: {
+      async write(line: string) { for (const one of line.split("\n")) written.push(JSON.parse(one) as Record<string, unknown>); for (const resolve of writeWaiters.splice(0)) resolve(); },
+      lines,
+      async close() { ended = true; wake?.(); },
+      kill() { killed = true; ended = true; wake?.(); },
+    },
+    written,
+    /** Resolves once the link has written `count` frames in all. */
+    wrote: (count: number) => written.length >= count ? Promise.resolve() : new Promise<void>((resolve) => { const check = () => { if (written.length >= count) resolve(); else writeWaiters.push(check); }; writeWaiters.push(check); }),
+    send(frame: unknown) { feed.push(JSON.stringify(frame)); wake?.(); },
+    killed: () => killed,
+  };
+}
+const HELLO = { link: 1, ops: ["thread_list", "thread_send"], access: "operate", preset_ceiling: "auto" };
+
+describe("the Link over a pipe held in memory", () => {
+  it("writes nothing for a call stopped while hello was pending, and answers it aborted, not reached", async () => {
+    const m = memoryPipe();
+    const link = pipeLink(m.pipe);
+    const stop = new AbortController();
+    const answer = link.call("thread_send", { thread: UUID, message: "hi" }, { signal: stop.signal });
+    await m.wrote(1);
+    stop.abort();
+    m.send({ jsonrpc: "2.0", id: 1, result: HELLO });
+    expect(await answer).toMatchObject({ kind: "error", error: { details: { reason: "aborted", link: { phase: "not_reached" } } } });
+    expect(m.written.map((frame) => frame["method"])).toEqual(["hello"]);
+  });
+
+  it("ends the pipe on a call result the spec does not know", async () => {
+    const m = memoryPipe();
+    const link = pipeLink(m.pipe);
+    const answer = link.call("thread_list", {});
+    await m.wrote(1);
+    m.send({ jsonrpc: "2.0", id: 1, result: HELLO });
+    await m.wrote(2);
+    m.send({ jsonrpc: "2.0", id: 2, result: {} });
+    expect(await answer).toMatchObject({ kind: "error", error: { details: { reason: "link_lost" } } });
+    expect(m.killed()).toBe(true);
+  });
+
+  it("answers every request on a stalled pipe at once, a write as delivery_unknown", async () => {
+    const m = memoryPipe();
+    const link = pipeLink(m.pipe, { callMs: 100 });
+    const ready = link.hello();
+    await m.wrote(1);
+    m.send({ jsonrpc: "2.0", id: 1, result: HELLO });
+    await ready;
+    const write = link.call("thread_send", { thread: UUID, message: "hi", wait_ms: 600_000 });
+    const read = link.call("thread_list", {});
+    expect(await read).toMatchObject({ kind: "error", error: { details: { reason: "link_lost" } } });
+    expect(await write).toMatchObject({ kind: "error", error: { details: { reason: "delivery_unknown", prior_effect: true } } });
+    expect(m.killed()).toBe(true);
+  });
+});
+
 describe("the Link over a link serve child", () => {
   it("round-trips hello, calls and a stream through a child process, and the child ends on close", async () => {
     const child = start();
