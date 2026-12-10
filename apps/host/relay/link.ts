@@ -63,7 +63,7 @@ export interface RelayLinkOptions {
   readonly directCarriers?: (tailnet: boolean) => readonly string[];
   readonly sessions?: SignedInSessions;
   /** This PC's signed suite record, for a device that offers the strip check (RelaySessionOptions.suiteRecord). */
-  readonly suiteRecord?: () => SuiteRecord;
+  readonly suiteRecord?: () => SuiteRecord | undefined;
   /** The resumable sessions, shared with the other links and the direct carriers like `sessions`. */
   readonly resumeTable?: ResumeTable;
 }

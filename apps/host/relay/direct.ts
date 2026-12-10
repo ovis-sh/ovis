@@ -136,7 +136,7 @@ export interface DirectCarrierOptions {
   /** Whether to advertise LAN addresses over mDNS (`_ovis._tcp.local.`); enabled by default on real networks, off when tests name `addresses`. */
   readonly mdns?: boolean;
   /** This PC's signed suite record, for a device that offers the strip check (RelaySessionOptions.suiteRecord). */
-  readonly suiteRecord?: () => SuiteRecord;
+  readonly suiteRecord?: () => SuiteRecord | undefined;
   /** The resumable sessions, shared with the relay links: a session may come back here from the relay, or leave. */
   readonly resumeTable?: ResumeTable;
 }
