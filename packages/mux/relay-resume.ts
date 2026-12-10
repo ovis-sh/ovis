@@ -589,11 +589,16 @@ export class ClientResume {
   }
 
   end(): void {
-    if (this.state === "ended") return;
+    if (this.retire()) this.adapter.end();
+  }
+
+  /** The session can no longer be resumed: its secrets are zeroed, and a live carrier carries on until it is lost. */
+  retire(): boolean {
+    if (this.state === "ended") return false;
     this.state = "ended";
     this.current?.over();
     this.keys.end();
-    this.adapter.end();
+    return true;
   }
 }
 

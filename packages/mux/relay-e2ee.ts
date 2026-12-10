@@ -342,8 +342,23 @@ function resumeRequestText(message: TransportMessage): string | undefined {
  */
 export function openDaemonCarrier(transport: Transport,
   options: DaemonSecureChannelOptions & { readonly onResume?: (text: string) => void }): Promise<Channel | null> {
-  const { onResume, ...daemon } = options;
-  if (!onResume) return openDaemonSecureChannel(transport, daemon);
+  const { onResume, onResumeKey, ...rest } = options;
+  // the split's resume key stays here until the channel is handed over: a handshake that fails after the split zeroes it
+  let exported: Uint8Array | undefined;
+  const daemon: DaemonSecureChannelOptions = onResumeKey ? { ...rest, onResumeKey: (key) => { exported = key; } } : rest;
+  const handOver = (channel: Channel | null): Channel | null => {
+    const key = exported;
+    exported = undefined;
+    if (key && channel && onResumeKey) onResumeKey(key);
+    else key?.fill(0);
+    return channel;
+  };
+  const wipe = (error: unknown): never => {
+    exported?.fill(0);
+    exported = undefined;
+    throw error;
+  };
+  if (!onResume) return openDaemonSecureChannel(transport, daemon).then(handOver, wipe);
   const hello: Transport = {
     send: (data) => transport.send(data), close: (code, reason) => transport.close(code, reason),
     onmessage: null, onclose: null, onerror: null,
@@ -373,7 +388,7 @@ export function openDaemonCarrier(transport: Transport,
     if (resumed) return null;
     throw error;
   });
-  return Promise.race([opening, taken.promise]);
+  return Promise.race([opening, taken.promise]).then(handOver, wipe);
 }
 
 /**

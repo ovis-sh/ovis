@@ -417,13 +417,19 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
         if (phase === "ready") callback();
         else stop(new RelayAdmissionTimeoutError(phase === "auth" ? "auth" : "welcome"));
       }, ms),
-    }, offerResume, () => socket.close(4000, "Relay carrier send failed"));
+    }, offerResume, () => socket.close(4000, "Relay carrier send failed"), () => {
+      // the copies to send again are gone: the session can no longer be resumed, and its live carrier carries on
+      if (core) core.retire();
+      else { resumeKeys?.end(); resumeKeys = undefined; }
+    });
     let ask: Uint8Array | undefined;
     let resumeKeys: ResumeClient | undefined;
     let resumeWindow: number | undefined;
     /** the adapter's count when the AUTH_OK record decrypted: the engine must have seen as many once the setup frames are in */
     let countAtAuthOk: bigint | undefined;
     let core: ClientResume | undefined;
+    /** close() started: the channel is no longer resumable, whatever happens to its carrier. */
+    let closing = false;
     const isClosed = (): boolean => phase === "closed";
     /**
      * Ends the channel, or, for an event of a carrier (`from` its socket), only that carrier: a resumable session keeps
@@ -431,7 +437,7 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
      */
     const stop = (error: Error, code = 4000, from?: RelaySocket): void => {
       if (phase === "closed") return;
-      if (from !== undefined && phase === "ready" && core && core.state !== "ended") {
+      if (from !== undefined && phase === "ready" && core && core.state !== "ended" && !closing) {
         if (from !== socket || core.state !== "live") return;
         if (core.lose()) {
           secure?.close(code, "relay carrier lost");
@@ -651,7 +657,7 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
       phase = "ready";
       clearTimeout(deadline);
       // resumable: selected with its window, signed in by AUTH, and the engine saw every frame that decrypted; else RS and RID go now
-      if (resumeKeys && resumeWindow !== undefined && server.features?.includes(E2EE_RESUME) && countAtAuthOk === mux.stats.receivedFrames) {
+      if (resumeKeys && adapter.resumable && resumeWindow !== undefined && server.features?.includes(E2EE_RESUME) && countAtAuthOk === mux.stats.receivedFrames) {
         core = new ClientResume(resumeKeys, adapter, baseClock, resumeWindow);
       } else {
         if (offerResume && server.features?.includes(E2EE_RESUME)) console.warn("Ovis: this relay channel is not resumable: the engine did not see every frame of its setup");
@@ -663,7 +669,8 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
       const channel: RelayChannel = { mux: engine, device: admitted, connectionId, sessionId: frame.payload.session_id, role: frame.payload.role, server,
         directCarriers: options.offerDirect ? frame.payload.direct ?? [] : [],
         ...(direct === undefined ? {} : { direct }),
-        get carrierOpen() { return phase === "ready" && (core === undefined || core.state === "live") && socket.readyState === OPEN; },
+        // a retired session (no longer resumable) carries on over its live carrier: only a held one reads down
+        get carrierOpen() { return phase === "ready" && core?.state !== "suspended" && socket.readyState === OPEN; },
         epochs: () => secure?.epochs() ?? { send: 0, receive: 0 },
         security,
         get resumable() { return core !== undefined && core.state !== "ended"; },
@@ -671,6 +678,8 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
         suspend: () => { stop(new MuxProtocolError("internal_error", "Relay carrier suspended"), 4000, socket); },
         close: () => {
           const closed = new MuxProtocolError("internal_error", "Relay channel closed");
+          // from here the channel ends: a carrier lost while the GOAWAY drains ends it too, and is never resumed
+          closing = true;
           if (core?.state !== "live" || !engine.active) { stop(closed); return; }
           // said before the socket closes: the PC ends the session instead of holding it for the window
           engine.enqueueControl({ type: FrameType.GOAWAY, flags: 0, stream_id: 0, payload: { code: "shutdown", last_open_id: engine.stats.lastOpenId, drain_ms: 0 } });
@@ -884,6 +893,8 @@ function openResumeLane(offer: RelayOffer, options: RelayChannelOptions, attempt
   const lane = host ? attempt.lane(direct === undefined ? "relay" : "direct") : null;
   if (!host || !lane) return Promise.reject(new RelayResumeMissedError());
   const refuse = (error: Error): Promise<RelayChannel> => { lane.closed(); return Promise.reject(error); };
+  // a caller that already gave up gets no socket, no request and no answer
+  if (options.signal?.aborted) return refuse(new DOMException("Relay connection aborted", "AbortError"));
   if (direct !== undefined && !isDirectCarrier(direct)) return refuse(new DirectCarrierUnusableError());
   if (typeof offer.relay !== "string" || !isWssOrigin(offer.relay) || options.carrier !== undefined && !isWssOrigin(options.carrier)) return refuse(new UnsafeRelayDestinationError("relay"));
   const socketFor = options.socket ?? ((address: string) => new WebSocket(address));
@@ -893,9 +904,17 @@ function openResumeLane(offer: RelayOffer, options: RelayChannelOptions, attempt
   return new Promise<RelayChannel>((resolve, reject) => {
     let settled = false;
     let proven = false;
+    // the caller's signal owns the whole pending lane, through its race, its assignment, its answer and its proof: an
+    // abort ends the lane first, so nothing of it signs, sends or installs afterwards, and then closes its socket
+    const cancelled = (): void => {
+      lane.closed();
+      done(new DOMException("Relay connection aborted", "AbortError"));
+    };
+    options.signal?.addEventListener("abort", cancelled, { once: true });
     const done = (outcome: RelayChannel | Error): void => {
       if (settled) return;
       settled = true;
+      options.signal?.removeEventListener("abort", cancelled);
       if (outcome instanceof Error) reject(outcome);
       else resolve(outcome);
     };
@@ -982,17 +1001,13 @@ function openResumeLane(offer: RelayOffer, options: RelayChannelOptions, attempt
       if (assignedFrame !== undefined) socket.onmessage(new MessageEvent("message", { data: assignedFrame }));
     };
     if (candidates.length > 1) {
-      // the race belongs to its lane until it picks a socket: it ends when the lane or the attempt ends, or the caller
-      // aborts, and never outlives the attempt's deadline
+      // the race belongs to its lane until it picks a socket: it ends when the lane (a caller's abort among the ways)
+      // or the attempt ends, and never outlives the attempt's deadline
       const race = new AbortController();
-      const callerAborted = (): void => race.abort();
-      if (options.signal?.aborted) race.abort();
-      else options.signal?.addEventListener("abort", callerAborted, { once: true });
       attempt.onOver(() => race.abort());
       lane.bind({ readyState: 0, close: () => race.abort() });
       const left = Math.max(0, Math.min(ASSIGNMENT_MS, attempt.deadline - host.clock.now()));
       void raceRelays(offer.server_id, candidates, socketFor, left, race.signal, options.raceHeadStartMs, options.channel)
-        .finally(() => options.signal?.removeEventListener("abort", callerAborted))
         .then((raced) => {
           if (lane.role === "ended") { raced.socket.close(4000, "relay race done"); done(new RelayResumeMissedError()); return; }
           serve(raced.socket, raced.assigned);
