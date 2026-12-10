@@ -495,7 +495,9 @@ export async function runSightings(repo: string, runId: string, attempt: number,
     } catch (error) { note(`Job ${job.id}'s warnings could not be read`, error); }
     // past the warnings' room, or a failed soak job, which may have ended (timed out) before writing them; or warnings
     // that could not be read at all
-    if (annotations === null || morePastWarnings(annotations) || (soak && job.conclusion !== "success")) {
+    // a soak part cancelled or skipped before it started has no log to read, nor any record
+    const neverStarted = soak && job.started_at === null && (job.conclusion === "cancelled" || job.conclusion === "skipped");
+    if (!neverStarted && (annotations === null || morePastWarnings(annotations) || (soak && job.conclusion !== "success"))) {
       try {
         const text = await jobLog(job);
         // both channels, joined: a log cut short may hold fewer records than the warnings, a whole one holds them all
@@ -720,9 +722,9 @@ export function reportBody(stale: readonly Stale[], groups: ReturnType<typeof we
       "",
       "### Soak runs of main (.github/workflows/soak.yml)",
       "",
-      "| Day (UTC) | Runs | Of them failed | Flaky tests first seen by the soak |",
-      "|---|---:|---:|---:|",
-      ...soak.map((row) => `| ${row.day} | ${row.runs} | ${row.failedRuns} | ${row.newFlakes} |`),
+      "| Day (UTC) | Runs | Of them failed | Cancelled for the merge queue | Flaky tests first seen by the soak |",
+      "|---|---:|---:|---:|---:|",
+      ...soak.map((row) => `| ${row.day} | ${row.runs} | ${row.failedRuns} | ${row.cancelledRuns} | ${row.newFlakes} |`),
     ].join("\n");
   };
   for (const rows of [100, 50, 25, 10, 5]) {
@@ -746,6 +748,8 @@ interface SoakJob {
   readonly run_attempt?: number;
 }
 
+const isPart = (job: SoakJob): boolean => job.name.startsWith("Soak (");
+
 /**
  * Soak runs of main (dispatched, on main) that ran tests in some attempt, each once, with the outcome of the latest
  * attempt that ran them: failure when one of its soak jobs failed, cancelled when none failed but one was cancelled (for
@@ -754,11 +758,13 @@ interface SoakJob {
  */
 export function ranTests(runs: readonly { readonly id: number; readonly created_at: string }[], jobs: ReadonlyMap<number, readonly SoakJob[]>): { created_at: string; conclusion: string }[] {
   return runs.flatMap((run) => {
-    const ran = (jobs.get(run.id) ?? []).filter((job) => job.name.startsWith("Soak (") && job.started_at !== null && job.conclusion !== "skipped" && job.conclusion !== null);
+    const parts = (jobs.get(run.id) ?? []).filter(isPart);
+    const ran = parts.filter((job) => job.started_at !== null && job.conclusion !== "skipped" && job.conclusion !== null);
     if (ran.length === 0) return [];
+    // the latest attempt that ran tests, read whole: a part of it cancelled before it started makes it unfinished too
     const last = Math.max(...ran.map((job) => job.run_attempt ?? 1));
-    const latest = ran.filter((job) => (job.run_attempt ?? 1) === last);
-    const failed = latest.some((job) => job.conclusion !== "success" && job.conclusion !== "cancelled");
+    const latest = parts.filter((job) => (job.run_attempt ?? 1) === last);
+    const failed = latest.some((job) => job.started_at !== null && job.conclusion !== null && !["success", "cancelled", "skipped"].includes(job.conclusion));
     const cancelled = latest.some((job) => job.conclusion === "cancelled");
     return [{ created_at: run.created_at, conclusion: failed ? "failure" : cancelled ? "cancelled" : "success" }];
   });

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { recordOf } from "./flake-runs.ts";
 import { sightingsOf } from "./flake-ledger.ts";
-import { activeRuns, activity, ciJobs, decide, HEARTBEAT_AHEAD_S, HEARTBEAT_MAX_AGE_S, MIN_IDLE, MIN_IDLE_BUSY, parseHeartbeat, preempted, QUEUE_WAIT_S, queueWaiting, type Activity } from "./soak-dispatch.ts";
+import { activeRuns, activity, ciJobs, decide, toCancel, HEARTBEAT_AHEAD_S, HEARTBEAT_MAX_AGE_S, MIN_IDLE, MIN_IDLE_BUSY, parseHeartbeat, preempted, QUEUE_WAIT_S, queueWaiting, type Activity } from "./soak-dispatch.ts";
 import { PARTS, seedRecord, stepOf, TUI_SEEDED, uiSuites, ZOOM_COPIES, zoomDir, zoomLanes, ZOOM_SCRIPT } from "./soak-part.ts";
 import { recordLines } from "./queue-flakes.ts";
 
@@ -92,10 +92,36 @@ describe("the merge queue comes first", () => {
     ], NOW)).toBe(2);
   });
 
+  it("starts no soak while a merge queue job waits, so that the job that had one cancelled does not let in the next", () => {
+    // the same waiting job: the soak it waited behind is gone, and 9 runners idle less that job leave 8 free
+    const waiting: Activity = { ...quiet, queueRuns: 1, ciQueued: 1, queueWaiting: 1 };
+    expect(decide(beat(60, 9), NOW, waiting)).toMatchObject({ start: false, why: expect.stringContaining("waited") });
+    // once it has a runner, the soak may come back
+    expect(decide(beat(60, 9), NOW, { ...waiting, ciQueued: 0, queueWaiting: 0 })).toMatchObject({ start: true, slots: 4 });
+  });
+
   it("cancels every soak run once a merge queue job waits, and nothing otherwise", () => {
     expect(preempted({ ...quiet, soakRuns: 1, soakRunIds: [7], queueWaiting: 1 })).toEqual([7]);
     expect(preempted({ ...quiet, soakRuns: 1, soakRunIds: [7], queueWaiting: 0 })).toEqual([]);
     expect(preempted({ ...quiet, queueWaiting: 3 })).toEqual([]);
+  });
+
+  it("cancels for a waiting queue job without reading the other runs' jobs, so that one it cannot read keeps nothing waiting", async () => {
+    const run = (id: number, path: string, event: string) => ({ id, status: "in_progress", path, event, updated_at: "2026-01-01T00:00:00Z" });
+    const runs = [run(1, ".github/workflows/ci.yml", "merge_group"), run(2, ".github/workflows/soak.yml", "workflow_dispatch"), run(3, ".github/workflows/ci.yml", "pull_request")];
+    const asked: string[] = [];
+    const api = async (args: string[]) => {
+      const path = args[1]!;
+      if (path.includes("/actions/runs?")) return path.includes("status=") ? JSON.stringify([{ workflow_runs: runs }]) : JSON.stringify({ workflow_runs: runs });
+      asked.push(path);
+      if (path.includes("runs/3/")) throw new Error("HTTP 502");
+      return JSON.stringify([{ jobs: [job("queued", 120)] }]);
+    };
+    expect(await toCancel("o/r", api, NOW)).toEqual([2]);
+    expect(asked).toEqual(["repos/o/r/actions/runs/1/jobs?filter=latest&per_page=100"]);
+    // no soak running: nothing to read beyond the run lists
+    const idle = async (args: string[]) => (args[1]!.includes("/jobs") ? Promise.reject(new Error("not asked")) : JSON.stringify(args[1]!.includes("status=") ? [{ workflow_runs: [runs[0]] }] : { workflow_runs: [runs[0]] }));
+    expect(await toCancel("o/r", idle, NOW)).toEqual([]);
   });
 
   it("reads which runs are the soak's and which waiting jobs are the merge queue's", async () => {
