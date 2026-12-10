@@ -506,7 +506,7 @@ await withComposerFitDemo(async ({ app, browser, withCard }) => {
             const node = document.querySelector<HTMLTextAreaElement>(".composer-text")!;
             return node.selectionStart === node.value.length && node.scrollTop > 0;
           }, undefined, { timeout: 5_000 });
-          const endScroll = await box.evaluate((node) => node.scrollTop);
+          const endScroll = await withComposerDeadline(page, `${width}px: read the scroll at the end`, () => box.evaluate((node) => node.scrollTop));
           await box.press(process.platform === "darwin" ? "Meta+ArrowUp" : "Control+Home");
           // Native caret scrolling trims different amounts of padding/leading across platforms.
           // Check keyboard movement independently from reaching the absolute wheel boundary.
@@ -519,7 +519,7 @@ await withComposerFitDemo(async ({ app, browser, withCard }) => {
           await page.waitForFunction(() => document.querySelector(".composer-text")!.scrollTop <= 1, undefined, { timeout: 5_000 });
           await page.mouse.wheel(0, 400);
           await page.waitForFunction(() => document.querySelector(".composer-text")!.scrollTop > 1, undefined, { timeout: 5_000 });
-          const wheelScroll = await box.evaluate((node) => node.scrollTop);
+          const wheelScroll = await withComposerDeadline(page, `${width}px: read the scroll after the wheel`, () => box.evaluate((node) => node.scrollTop));
           await box.press(endKey);
           await page.waitForFunction((before) => {
             const node = document.querySelector<HTMLTextAreaElement>(".composer-text")!;

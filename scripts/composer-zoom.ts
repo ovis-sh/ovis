@@ -20,6 +20,12 @@ function debugWithin<T>(step: string, run: () => Promise<T>): Promise<T> {
 
 const traced = new WeakSet<Page>();
 
+/** A Playwright wait that ran out, also when a step wrapped it (a zoom reflow rethrows its 5 s wait with the state). */
+function timedOut(error: unknown): boolean {
+  for (let cause = error; cause instanceof Error; cause = cause.cause) if (cause.name === "TimeoutError") return true;
+  return false;
+}
+
 /**
  * Records the card in a light Chrome trace, so a stall can name the native call its main thread is parked in. A
  * Playwright wait that times out anywhere in the card (a press, a locator, not only the bounded zoom steps) reports
@@ -29,17 +35,24 @@ export async function withZoomTrace<T>(page: Page, run: () => Promise<T>): Promi
   const browser = page.context().browser()!;
   await beforeDeadline(10_000, new Error("startTracing did not answer within 10 s"), () => browser.startTracing(page, { categories: ["toplevel", "fonts", "cc", "viz"] }));
   traced.add(page);
+  let failed = false;
   try {
     return await run();
   } catch (error) {
-    if (error instanceof Error && error.name === "TimeoutError" && traced.has(page)) {
-      const label = `card: ${error.message.split("\n")[0]}`;
+    failed = true;
+    if (timedOut(error) && traced.has(page)) {
+      const label = `card: ${(error as Error).message.split("\n")[0]}`;
       console.error(label);
       await zoomStack(page, label);
     }
     throw error;
   } finally {
-    if (traced.delete(page)) await beforeDeadline(10_000, new Error("stopTracing did not answer within 10 s"), () => browser.stopTracing());
+    if (traced.delete(page)) {
+      const stopped = beforeDeadline(10_000, new Error("stopTracing did not answer within 10 s"), () => browser.stopTracing());
+      // the card's own failure is the one that fails the run: a trace that will not stop is only said
+      if (failed) await stopped.catch((error: unknown) => console.error(`after the card failed: ${String(error)}`));
+      else await stopped;
+    }
   }
 }
 
@@ -54,20 +67,29 @@ async function frameThreads(page: Page, label: string): Promise<string> {
   if (!traced.delete(page)) return "not traced";
   const buffer = await beforeDeadline(10_000, new Error("stopTracing did not answer within 10 s"), () => page.context().browser()!.stopTracing());
   const evidence = process.env["UI_EVIDENCE_DIR"];
-  if (evidence) await Bun.write(join(evidence, `composer-zoom-stall-${label.replace(/[^\w.-]+/g, "_").slice(0, 80)}.json`), buffer);
-  const events = (JSON.parse(buffer.toString()) as { traceEvents: { pid: number; tid: number; ph: string; name: string; ts: number; args?: { name?: string } }[] }).traceEvents;
+  const kept = evidence
+    ? await beforeDeadline(10_000, new Error("writing the trace did not finish within 10 s"), () => Bun.write(join(evidence, `composer-zoom-stall-${label.replace(/[^\w.-]+/g, "_").slice(0, 80)}.json`), buffer))
+      .then(() => "", (error: unknown) => ` (trace not kept: ${String(error)})`)
+    : "";
+  const events = (JSON.parse(buffer.toString()) as { traceEvents: { pid: number; tid: number; ph: string; name: string; ts: number; dur?: number; args?: { name?: string } }[] }).traceEvents;
   const threads = new Map(events.filter((event) => event.ph === "M" && event.name === "thread_name" && FRAME_THREADS.test(event.args?.name ?? "")).map((event) => [`${event.pid}:${event.tid}`, event.args!.name!]));
-  const end = Math.max(...events.map((event) => event.ts || 0));
-  const state = new Map<string, { open: string[]; last: string }>();
+  // a complete (X) event ends at ts + dur; a trace this long would overflow Math.max(...events)
+  const endOf = (event: { ph: string; ts: number; dur?: number }): number => event.ph === "X" ? event.ts + (event.dur ?? 0) : event.ts;
+  let end = 0;
+  for (const event of events) if (event.ts && endOf(event) > end) end = endOf(event);
+  const state = new Map<string, { open: string[]; last: string; lastEnd: number }>();
   for (const event of events.filter((item) => threads.has(`${item.pid}:${item.tid}`) && item.ph !== "M").sort((a, b) => a.ts - b.ts)) {
     const key = `${threads.get(`${event.pid}:${event.tid}`)} ${event.pid}:${event.tid}`;
-    const thread = state.get(key) ?? { open: [], last: "" };
+    const thread = state.get(key) ?? { open: [], last: "", lastEnd: -1 };
     if (event.ph === "B") thread.open.push(event.name);
     else if (event.ph === "E") thread.open.pop();
-    thread.last = `${event.name} ${((end - event.ts) / 1000).toFixed(0)} ms before the end`;
+    if (endOf(event) >= thread.lastEnd) {
+      thread.lastEnd = endOf(event);
+      thread.last = `${event.name} ${((end - thread.lastEnd) / 1000).toFixed(0)} ms before the end`;
+    }
     state.set(key, thread);
   }
-  return JSON.stringify(Object.fromEntries([...state].map(([key, { open, last }]) => [key, open.length > 0 ? `in ${open.join(" > ")}` : `idle, last ${last}`])));
+  return JSON.stringify(Object.fromEntries([...state].map(([key, { open, last }]) => [key, open.length > 0 ? `in ${open.join(" > ")}` : `no open slice, last ${last}`]))) + kept;
 }
 
 /** Renderer CPU seconds by process id: a spinning page climbs, a parked one stays flat. */
