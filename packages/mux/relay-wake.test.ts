@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { TestClock } from "../../apps/host/relay/test-helpers.ts";
-import { startWakeDetector, WAKE_CHECK_MS, WAKE_JUMP_MS } from "./relay-wake.ts";
+import { elapsedClock, startWakeDetector, WAKE_CHECK_MS, WAKE_JUMP_MS } from "./relay-wake.ts";
 
 describe("relay OS sleep/wake detector", () => {
   it("fires when wall time jumps ahead of monotonic time past the jump threshold", () => {
@@ -51,26 +51,22 @@ describe("relay OS sleep/wake detector", () => {
     expect(pending).toBeUndefined();
   });
 
-  it("check() finds a wall-clock jump before the next tick, fires once, and the tick after it does not fire again", () => {
-    const clock = new TestClock();
+  it("elapsedClock counts the more of the two clocks between readings: a pause under the detector's threshold, a monotonic clock that ran on, and never a wall clock set back", () => {
+    const base = new TestClock();
     let wall = 1_000_000;
-    let wakes = 0;
-    const detector = startWakeDetector({ clock, wallNow: () => wall, onWake: () => { wakes++; } });
-
-    clock.advance(1_000);
-    wall += 1_000;
-    expect([detector.check(), wakes]).toEqual([false, 0]);
-
-    wall += 20_000;
-    expect([detector.check(), wakes]).toEqual([true, 1]);
-
-    wall += WAKE_CHECK_MS;
-    clock.advance(WAKE_CHECK_MS);
-    expect(wakes).toBe(1);
-
-    detector.stop();
-    wall += 60_000;
-    expect([detector.check(), wakes]).toEqual([false, 1]);
+    const elapsed = elapsedClock(base, () => wall);
+    expect(elapsed.now()).toBe(0);
+    base.advance(1_000); wall += 1_000;
+    expect(elapsed.now()).toBe(1_000);
+    // 7 s only the wall clock counted: under WAKE_JUMP_MS, and counted all the same
+    wall += 7_000;
+    expect(elapsed.now()).toBe(8_000);
+    // the monotonic clock ran on while the wall clock was set back: the monotonic time counts
+    base.advance(2_000); wall -= 60_000;
+    expect(elapsed.now()).toBe(10_000);
+    // from there the wall clock moves with the monotonic one again: nothing is counted twice
+    base.advance(500); wall += 500;
+    expect(elapsed.now()).toBe(10_500);
   });
 
   it("ignores backwards wall-clock adjustments and stops cleanly", () => {

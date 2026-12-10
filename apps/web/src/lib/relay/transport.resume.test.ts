@@ -1573,3 +1573,64 @@ describe("Review round 2 (Astra confirm)", () => {
     expect(h.opened("e2ee_hello")).toBe(2);
   });
 });
+
+describe("Review round 3 (Astra confirm 2): time a sleep took counts however short, wherever the attempt's time is read", () => {
+  /** An empty stream, the PC's last record at 3 s, then a cut: x typed while the next carrier is provisional, its proof held. */
+  async function waitingForProof(h: Harness) {
+    const pane = paneOf(h);
+    h.clock.advance(3_000);
+    await h.record();
+    const shown = h.provisional();
+    const tap = await cutAndResume(h, { setup: holdProof });
+    const notice = await shown;
+    pane.type("x");
+    await until(() => tap.kept.toPhone.length > 0, "the PC's proof, held");
+    return { pane, tap, notice };
+  }
+
+  it("astra12-release-clock (1): a proof taken in time, then a sleep of 20.5 s at the route change before the pane hears it: what waits goes to the draft, not to the PC", async () => {
+    const h = await setup({ wall: true });
+    const { pane, tap, notice } = await waitingForProof(h);
+    const core = (h.transport as unknown as { channel: { resume: { state: string } } }).channel.resume;
+    let slept = false;
+    // the route change resumed() publishes before the proven notice: the session is live by then
+    h.transport.onRouteChange(() => { if (!slept && core.state === "live") { slept = true; h.sleep(20_500); } });
+    tap.release("toPhone");
+    await until(() => h.notices.some((each) => each.state !== "provisional"), "the attempt's end");
+    expect([slept, h.clock.now(), notice.deadline]).toEqual([true, 3_000, 8_000]);
+    expect(h.notices.map((each) => each.state)).toEqual(["provisional", "proven"]);
+    expect(pane.draft.text).toBe("x");
+    await h.record();
+    expect(h.pane.received).toEqual([]);
+  });
+
+  it("astra12-release-clock (2): a pause of 7 s before the proof, under the wake detector's threshold and over the attempt's 5 s: the proof is a miss, and what waits goes to the draft", async () => {
+    const h = await setup({ wall: true });
+    const { pane, tap, notice } = await waitingForProof(h);
+    h.sleep(7_000);
+    tap.release("toPhone");
+    await until(() => h.notices.some((each) => each.state !== "provisional"), "the attempt's end");
+    expect([h.clock.now(), notice.deadline]).toEqual([3_000, 8_000]);
+    expect(h.notices.map((each) => each.state)).toEqual(["provisional", "given-up"]);
+    expect(pane.draft.text).toBe("x");
+    expect(h.pane.received).toEqual([]);
+  });
+
+  it("astra12-window-clock: offline, the detector sees a sleep that leaves 10 ms of the window: the next pause ends with the window, and 11 ms later the session is let go", async () => {
+    const h = await setup({ wall: true });
+    const view = h.transport as unknown as { resuming?: unknown; cancelRetry?: unknown; channel?: { resume?: { windowMs: number } } };
+    const lostAt = h.clock.now();
+    h.network.down = true;
+    h.live.cut();
+    await until(() => view.resuming !== undefined && view.cancelRetry !== undefined, "the loop's pause, offline");
+    const windowMs = view.channel!.resume!.windowMs;
+    const gen = attemptOf(h)!;
+    // at the detector's check at 5 s: 10 ms of the window left on the wall clock, 5 s since the loss on the monotonic one
+    h.sleep(windowMs - 10 - (5_000 - lostAt));
+    h.clock.advance(5_000 - h.clock.now());
+    await until(() => view.resuming === undefined || (attemptOf(h)! > gen && view.cancelRetry !== undefined), "the next attempt's pause, or the session let go");
+    h.clock.advance(11);
+    await until(() => view.resuming === undefined, "the session let go at the window's end");
+    expect(view.resuming).toBeUndefined();
+  });
+});

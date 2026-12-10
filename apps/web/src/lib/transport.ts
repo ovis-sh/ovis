@@ -70,8 +70,8 @@ export interface Transport {
 }
 
 /**
- * A resume's carrier (DESIGN 2.5, Q23, Sol4 M3): provisional, with its attempt and that attempt's deadline on the
- * transport's clock (`now` reads it); proven; or given up. Each names its attempt.
+ * A resume's carrier (DESIGN 2.5, Q23, Sol4 M3): provisional, with its attempt and that attempt's deadline on the resume
+ * session's clock, which counts the time a sleep took (`now` reads it); proven; or given up. Each names its attempt.
  */
 export type ResumeNotice =
   | { readonly state: "provisional"; readonly attempt: number; readonly deadline: number; readonly now: () => number }

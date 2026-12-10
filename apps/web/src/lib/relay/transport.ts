@@ -41,9 +41,7 @@ export interface RelayTransportOptions extends RelayChannelOptions {
   readonly directTailnet?: () => boolean;
   /** PCs whose last direct-vs-relay race was won by the relay (0 ms head start on the next race); module cache by default. */
   readonly relayWinners?: Set<string>;
-  /** Wall clock for OS sleep/wake detection; Date.now by default. */
-  readonly now?: () => number;
-  /** Clock for OS sleep/wake checks; real clock in production when `clock` is omitted. */
+  /** Clock for OS sleep/wake checks (with `now`, the wall clock, Date.now by default); real clock in production when `clock` is omitted. */
   readonly wakeClock?: MuxClock;
 }
 
@@ -986,24 +984,20 @@ export class RelayTransport implements Transport {
 
   /** The attempts of one suspension, each chosen by the rule of relay-resume.ts before it starts. */
   private async resumeLoop(channel: RelayChannel, suspension: number): Promise<void> {
-    const timers = this.options.clock ?? clock;
     const mine = (): boolean => !this.stopped && this.resuming === channel && this.suspensions === suspension;
     let used: SuspensionUse = { misses: 0, recovery: false };
     let last: AttemptReport | undefined;
-    // the wall clock at the loss: after a detected sleep it counts the time the monotonic clock may not have
-    const wallNow = this.options.now ?? Date.now;
-    const lostWall = wallNow();
     while (mine()) {
       const core = channel.resume;
-      // one reading: the gap mayResume is asked about, the window, and the attempt's start, which its deadline counts from
-      const now = timers.now();
-      const windowOver = core !== undefined && (core.windowOver(now) || (this.slept && wallNow() - lostWall >= core.windowMs));
+      // one reading of the session's clock, which counts the time a sleep took (elapsedClock): the gap mayResume is
+      // asked about, the window, and the attempt's start, which its deadline counts from
+      const now = core?.clock.now() ?? 0;
+      const windowOver = core !== undefined && core.windowOver(now);
       const next = core && nextResumeStep({ ...last ? { last } : {}, used, windowOver, genLeft: true, mayResume: this.mayResume(now - core.lastRecordAt) });
       // a PC refused for a changed security offer (pcRefusals): no lane of a resume opens it either, only a press
       const refused = pcRefusal(this.offer.server_id) !== undefined;
-      // no generation left reads as the hello too: attempt() gives none. An answer or a proof checks for a sleep the
-      // detector has not seen yet where it checks the deadline, so a proof never releases across one
-      const attempt = !refused && next && next.step !== "hello" ? core.attempt(now, next.step, () => this.wakeDetector?.check() === true) : null;
+      // no generation left reads as the hello too: attempt() gives none
+      const attempt = !refused && next && next.step !== "hello" ? core.attempt(now, next.step) : null;
       if (!core || !next || !attempt) { this.resumeEnded(channel); return; }
       used = next.used;
       const report = await this.runAttempt(attempt);
@@ -1020,7 +1014,7 @@ export class RelayTransport implements Transport {
       // a miss goes on at once, and so does an attempt a lane was refused in (something answered there) or the recovery
       // attempt (the rule says hello next); an attempt on every lane whose lanes found nothing waits the usual pause
       // (DESIGN 2.5 "What is counted")
-      if (report.kind === "every" && !attemptReached(report) && !report.lanes.some((lane) => lane.end.kind === "refused")) await this.pause((core.lostAt ?? now) + core.windowMs);
+      if (report.kind === "every" && !attemptReached(report) && !report.lanes.some((lane) => lane.end.kind === "refused")) await this.pause(core.clock, (core.lostAt ?? now) + core.windowMs);
     }
   }
 
@@ -1049,8 +1043,8 @@ export class RelayTransport implements Transport {
       if (typeof data === "string" || this.provisional === attempt || attempt.phase !== "provisional" || !attempt.current) return;
       this.provisional = attempt;
       this.provisionalVia = via;
-      const timers = this.options.clock ?? clock;
-      this.tell({ state: "provisional", attempt: attempt.gen, deadline: attempt.deadline, now: () => timers.now() });
+      // the pane's one release reads the clock the deadline is on, where it decides
+      this.tell({ state: "provisional", attempt: attempt.gen, deadline: attempt.deadline, now: () => attempt.session.clock.now() });
       attempt.onOver(() => { if (!attempt.proven) this.tell({ state: "given-up", attempt: attempt.gen }); });
     };
   }
@@ -1084,10 +1078,13 @@ export class RelayTransport implements Transport {
     return (gapMs <= LATE_INPUT_MS && !this.slept) || (![...this.unsafeHttp].some((owner) => owner.session === this.channel) && [...this.resumeChecks].every((check) => check()));
   }
 
-  /** The pause between attempts that did not reach the PC, as between reconnects, ending at `until` at the latest (the window); a wake ends it at once. */
-  private pause(until: number): Promise<void> {
+  /**
+   * The pause between attempts that did not reach the PC, as between reconnects, ending at `until` on `elapsed` (the
+   * window, on the session's clock) at the latest; a wake ends it at once.
+   */
+  private pause(elapsed: MuxClock, until: number): Promise<void> {
     const timers = this.options.clock ?? clock;
-    const step = Math.min(this.delay, Math.max(0, until - timers.now()));
+    const step = Math.min(this.delay, Math.max(0, until - elapsed.now()));
     this.delay = Math.min(RETRY_MAX_MS, this.delay * 2);
     return new Promise((done) => {
       const cancel = timers.setTimeout(() => { this.cancelRetry = undefined; done(); }, step);

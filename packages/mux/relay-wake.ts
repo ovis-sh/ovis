@@ -29,9 +29,29 @@ export interface WakeDetectorOptions {
 }
 
 export interface WakeDetector {
-  /** The tick's comparison, now: a decision that must not rest on time from before a sleep reads it where it is made. True when it found one (onWake has run). */
-  check(): boolean;
   stop(): void;
+}
+
+/**
+ * Time as long as it really took: between any two readings, the more of what `base` and `wallNow` moved by. A sleep the
+ * monotonic clock did not count is counted at the next reading, however short it was, and a wall clock set back counts
+ * for nothing. Its timers are `base`'s: a decision a timer starts reads `now()` where it is made.
+ */
+export function elapsedClock(base: MuxClock, wallNow: () => number): MuxClock {
+  let lastBase = base.now();
+  let lastWall = wallNow();
+  let ahead = 0;
+  return {
+    now() {
+      const at = base.now();
+      const wall = wallNow();
+      ahead += Math.max(0, (wall - lastWall) - (at - lastBase));
+      lastBase = at;
+      lastWall = wall;
+      return at + ahead;
+    },
+    setTimeout: (callback, ms) => base.setTimeout(callback, ms),
+  };
 }
 
 export function startWakeDetector(options: WakeDetectorOptions): WakeDetector {
@@ -71,11 +91,6 @@ export function startWakeDetector(options: WakeDetectorOptions): WakeDetector {
 
   arm();
   return {
-    check() {
-      if (stopped || !compare()) return false;
-      onWake();
-      return true;
-    },
     stop() {
       if (stopped) return;
       stopped = true;

@@ -5,7 +5,7 @@
  *   input within RESUME_INPUT_WAIT_MS (`flush`);
  * - a relay carrier that turned provisional in a resume (DESIGN 2.5 "Input and actions that were on their way", Q23,
  *   Sol4 M3): the keys wait for that attempt's proof, and go only in the one flush its notice starts, at a reading of
- *   the transport's clock before the attempt's deadline and through the open input gate (relay-resume.ts
+ *   the resume session's clock before the attempt's deadline and through the open input gate (relay-resume.ts
  *   releaseQueuedKeys). Anything else, the give-up, a refusal at the gate, the deadline, or the list's own timer (the
  *   earlier of its limit and that deadline), puts them in the held draft. Readiness never sends them.
  * A key typed at a masked prompt never waits: the caller sends it or refuses it at once.
@@ -15,7 +15,7 @@ import { RESUME_INPUT_WAIT_MS } from "./paneTerminalShared.ts";
 import { sendInOrder } from "./sendInOrder.ts";
 import type { ResumeNotice } from "./transport.ts";
 
-/** The attempt a list waits for: its generation and its deadline on the transport's clock, which `now` reads. */
+/** The attempt a list waits for: its generation and its deadline on the resume session's clock, which `now` reads. */
 interface AwaitedProof { readonly attempt: number; readonly deadline: number; readonly now: () => number }
 
 interface Waiting<T> { readonly pane: string; readonly items: T[]; readonly since: number; readonly proof?: AwaitedProof }
@@ -95,7 +95,7 @@ export class PaneWaitList<T> {
     if (notice.state === "given-up") { this.fail(); return; }
     const waiting = this.take();
     if (waiting === null || waiting.proof === undefined) return;
-    // the one release: a reading of the transport's clock before anything is sent, and the gate as it is now
+    // the one release: a reading of the resume session's clock before anything is sent, and the gate as it is now
     const now = waiting.proof.now();
     const verdict = releaseQueuedKeys({ list: { attempt: waiting.proof.attempt, flushed: false },
       proven: { attempt: notice.attempt, deadline: waiting.proof.deadline }, gateOpen: this.host.gateOpen(waiting.pane), now });
