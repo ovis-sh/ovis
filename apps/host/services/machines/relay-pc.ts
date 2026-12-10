@@ -88,6 +88,8 @@ interface SavedKey {
   suite?: RelayDevice["suite"];
   /** observations not in that history yet (RelayDevice `suite_pending`) */
   suite_pending?: SuiteObservation[];
+  /** the last admission stamp given an observation of this PC (RelayDevice `suite_stamp`) */
+  suite_stamp?: number;
 }
 
 function savedObservations(value: unknown): SuiteObservation[] {
@@ -145,6 +147,7 @@ export class RelayPcKey implements RelayDeviceStore {
       ...(relays === undefined ? {} : { relays }),
       ...(suite === undefined ? {} : { suite }),
       ...(pending.length === 0 ? {} : { suite_pending: pending }),
+      ...(Number.isSafeInteger(saved.suite_stamp) ? { suite_stamp: saved.suite_stamp } : {}),
       device_id: saved.device_id, label: saved.label, public_spki: saved.public_spki,
       private_key: await signingKey(saved.private_pkcs8),
     }, saved.private_pkcs8, wanted);
@@ -179,6 +182,7 @@ export class RelayPcKey implements RelayDeviceStore {
       ...(direct.length ? { direct } : {}), ...(next.relays?.length ? { relays: [...next.relays] } : {}),
       ...(next.suite === undefined ? {} : { suite: next.suite }),
       ...(next.suite_pending?.length ? { suite_pending: [...next.suite_pending] } : {}),
+      ...(next.suite_stamp === undefined ? {} : { suite_stamp: next.suite_stamp }),
     } satisfies SavedKey);
     this.device = { ...next, direct };
     return this.device;

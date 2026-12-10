@@ -46,10 +46,13 @@ export interface RelayDevice {
    * restart.
    */
   readonly suite_pending?: readonly SuiteObservation[];
+  /** the last admission stamp given an observation on this row (SuiteObservation `at`): the next one goes past it */
+  readonly suite_stamp?: number;
 }
 
 /**
- * One connection's observation: when it was made (this device's clock at admission), whether the PC stated the digest,
+ * One connection's observation: when it was made (an admission stamp: this device's clock, always past every stamp it gave
+ * the same PC key before, so it orders admissions though the clock repeats or goes back), whether the PC stated the digest,
  * and the record its final WELCOME carried, unchecked.
  */
 export interface SuiteObservation {
