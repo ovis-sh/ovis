@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, sep } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { repo } from "../source-scan.ts";
 import { AGENT_FOLDERS, CYCLES, LONG_FILES, VIOLATIONS } from "./measure.ts";
 import { type Records, callerPaths, contains, lowered, measuredEntries, parseOptions, recordText, regained, runCli, tighten, tightenCounts, tightenCycles, tightenLongFiles } from "./tighten.ts";
@@ -163,8 +163,9 @@ describe("the tighten command line", () => {
   });
 
   it("resolves the files the caller names against the caller's folder, and nothing else", () => {
-    expect(callerPaths(["--measured", "m.json", "--since", "../last.json"], "/home/me/elsewhere")).toEqual(["--measured", "/home/me/elsewhere/m.json", "--since", "/home/me/last.json"]);
-    expect(callerPaths(["--since", "--measured", "m.json"], "/x")).toEqual(["--since", "--measured", "/x/m.json"]);
+    const cwd = join(sep, "home", "me", "elsewhere");
+    expect(callerPaths(["--measured", "m.json", "--since", "../last.json"], cwd)).toEqual(["--measured", resolve(cwd, "m.json"), "--since", resolve(cwd, "..", "last.json")]);
+    expect(callerPaths(["--since", "--measured", "m.json"], cwd)).toEqual(["--since", "--measured", resolve(cwd, "m.json")]);
   });
 
   it("tells a path under the repository from one beside it, by the platform's separators", () => {
