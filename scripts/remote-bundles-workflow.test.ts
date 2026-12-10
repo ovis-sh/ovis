@@ -63,7 +63,8 @@ describe("remote-bundles.yml", () => {
     expect(checks(jobs)).toEqual(EVERY_CHECK);
     expect(smokedOn(jobs)).toEqual([LINUX_PULL_REQUEST, "windows-latest"].sort());
     expect(sshParts(jobs["bundle-linux"]!)).toEqual(["server", "integration"]);
-    expect(sshParts(jobs["ssh-password"]!)).toEqual(["password"]);
+    // the password flow itself there, not through ci-ssh-checks.sh, whose password part skips where Docker is missing
+    expect([sshParts(jobs["ssh-password"]!), checks({ password: jobs["ssh-password"]! })]).toEqual([[], ["scripts/ssh-password-docker.ts"]]);
     expect(jobs["ssh-password"]!["runs-on"]).toBe("ubuntu-24.04");
     expect(sshParts(workflow.jobs["ssh"]!)).toEqual(["server", "integration", "password"]);
   });
@@ -127,7 +128,14 @@ describe("remote-bundles.yml", () => {
     const steps = password.steps!;
     const download = steps.find((step) => (step.uses ?? "").startsWith("actions/download-artifact@"))!;
     expect(download.with).toEqual({ name: "remote-linux-x64", path: "remote-bundles" });
-    expect(at(steps, (step) => step === download)).toBeLessThan(at(steps, runs("ci-ssh-checks.sh password")));
+    // the flow itself, never a wrapper that may skip it, after a check that the bundle under test is this run's
+    const manifest = at(steps, (step) => step.run === "test -s remote-bundles/manifest-linux-x64.json");
+    const flow = at(steps, (step) => step.run === "bun run scripts/ssh-password-docker.ts");
+    expect(steps.some(runs("ci-ssh-checks.sh"))).toBe(false);
+    expect([at(steps, (step) => step === download) < manifest, manifest < flow, flow]).toEqual([true, true, steps.length - 1]);
+    // no step of it is conditional or allowed to fail
+    for (const step of steps) expect([step.name ?? step.run ?? step.uses, step.if, step["continue-on-error"]]).toEqual([step.name ?? step.run ?? step.uses, undefined, undefined]);
+    expect(password["continue-on-error"]).toBeUndefined();
   });
 
   it("fails a pull request's bundle checks unless the Linux bundle, its password flow and the Windows smoke all passed", () => {
@@ -135,6 +143,8 @@ describe("remote-bundles.yml", () => {
     expect(aggregate.if).toBe(REMOTE_CHECKS);
     expect(needsOf(aggregate).sort()).toEqual(["bundle-linux", "smoke-windows", "ssh-password"]);
     const step = aggregate.steps!.find((each) => each.env?.["RESULTS"] !== undefined)!;
+    // the verdict reads the results of exactly the jobs it needs
+    expect(step.env?.["RESULTS"]).toBe("${{ join(needs.*.result, ' ') }}");
     const verdict = (results: string): number => Bun.spawnSync(["bash", "-c", step.run!], { env: { ...process.env, RESULTS: results }, stdout: "ignore" }).exitCode;
     expect(verdict("success success success")).toBe(0);
     for (const results of ["success skipped success", "success failure success", "success cancelled success", "failure skipped success", "success success skipped"]) expect([results, verdict(results)]).toEqual([results, 1]);

@@ -172,7 +172,11 @@ jobs:
         with:
           name: remote-linux-x64
           path: remote-bundles
-      - run: bash scripts/ci-ssh-checks.sh password
+      # the bundle under test is this run's: without its manifest the flow would fetch the published release instead
+      - name: This run's Linux bundle
+        run: test -s remote-bundles/manifest-linux-x64.json
+      # straight to the flow, not ci-ssh-checks.sh password, which skips where Docker is missing: here it must run
+      - run: bun run scripts/ssh-password-docker.ts
   # One result for a pull request's bundle checks: it fails unless the Linux bundle, its password flow and the Windows
   # smoke all passed, so a skipped or missing password check never reads as a pass.
   remote-checks:
