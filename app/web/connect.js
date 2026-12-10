@@ -120,7 +120,7 @@ async function open(text) {
   if (url === null) { error.textContent = t("That is not an http or https address.", "http 또는 https 주소가 아니에요."); focusField(); return; }
   // the hosted app itself, saved once it loaded (a sign-in opens it): picked from this list, it opens on its front page
   // (#pcs, which the hosted app takes as the app's own way there: Add a PC, or its sign-in), not straight into the PC it
-  // opened last as a launch does (apps/web/src/lib/relay/shell.tsx, launchOrder): a new web view starts a new session, so a bare
+  // opened last as a launch does (src/lib/relay/shell.tsx, launchOrder): a new web view starts a new session, so a bare
   // address would count as a launch and loop back to the PC just left. Where the hosted screen is the app's first
   // screen, the app takes this as an attempt at it (Home.homeStart): nothing becomes the current PC before it loaded
   if (url.origin === new URL(APP_ORIGIN).origin && url.pathname === "/" && url.hash === "") {
@@ -134,7 +134,7 @@ async function open(text) {
   if (relay?.error) { error.textContent = relayErrors[relay.error](); focusField(); return; }
   if (relay) {
     error.textContent = "";
-    // #picked: the person chose this PC now, so the app does not move on to another one if it is off (apps/web/src/lib/relay/shell.tsx);
+    // #picked: the person chose this PC now, so the app does not move on to another one if it is off (src/lib/relay/shell.tsx);
     // a link that carries its own fragment (a pairing offer) is never a reopen, so it needs none
     const picked = new URL(relay.url);
     if (picked.hash === "") picked.hash = "picked";
@@ -214,7 +214,7 @@ if (!COLUMN) {
 // a machine reached over SSH from this phone: the app's OvisSsh plugin asks the rest on a screen of its own. An app
 // without it (an Android or iOS build before it) has no SSH to offer: the SSH tab's field takes addresses alone, and the
 // column has no SSH row
-// the plugins the app announces to the page before its first script runs (apps/web/src/lib/nativeApp.ts, hasNativePlugin)
+// the plugins the app announces to the page before its first script runs (src/lib/nativeApp.ts, hasNativePlugin)
 const sshOffered = (window.Capacitor?.PluginHeaders ?? []).some((header) => header.name === "OvisSsh");
 if (COLUMN) sshWay.hidden = !sshOffered;
 else sshAdd.hidden = !sshOffered;

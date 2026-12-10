@@ -15,7 +15,7 @@ export const ACCOUNT_PROVIDERS = ["github", "google", "apple"];
 
 /** The sign-ins a `/v1/providers` answer names, in the app's order, or null for an answer that names nothing readable. */
 export function listedProviders(body) {
-  // the hosted app's own reading (apps/web/src/lib/account/store.ts): an answer without both lists names nothing
+  // the hosted app's own reading (src/lib/account/store.ts): an answer without both lists names nothing
   if (typeof body !== "object" || body === null || !Array.isArray(body.providers) || !Array.isArray(body.device)) return null;
   return ACCOUNT_PROVIDERS.filter((provider) => body.providers.includes(provider));
 }
@@ -139,7 +139,7 @@ export function homeHost(hostname) {
 export const ANSWER_SECONDS = 20;
 
 /**
- * Why an address did not open, in the hosted page's words for the same failures (apps/web/src/lib/i18n/relay.ko.ts): where the PC
+ * Why an address did not open, in the hosted page's words for the same failures (src/lib/i18n/relay.ko.ts): where the PC
  * shows its address is Settings → Devices and PCs → Add a connection there.
  */
 export function openFailure(url, code, message) {
@@ -289,13 +289,13 @@ const OFFER = "#offer=";
 const SCOPE = /^\/s\/([0-9a-f]{32})\/?$/;
 /** a PC's page that asks for that provider's sign-in first (the QR code a PC in an account shows): no key, code or token */
 const SIGN_IN = /^#sign-in=[a-z]{1,32}$/;
-/** the user code of an account service's link page, as a PC's sign-in checks it (apps/web/src/lib/account/deviceSignIn.ts) */
+/** the user code of an account service's link page, as a PC's sign-in checks it (src/lib/account/deviceSignIn.ts) */
 const USER_CODE = /^[A-Z0-9-]{4,16}$/;
 
 /**
  * Whether `url` is an account service's link page with a sign-in's code, `/link?code=<code>` on any origin (the
  * service a build names, staging, or one this build has none of): the QR code a PC shows while it signs in, which a
- * phone's camera opens. The hosted page reads it the same way (apps/web/src/components/RelayAddPc.tsx `signInCode`).
+ * phone's camera opens. The hosted page reads it the same way (src/components/RelayAddPc.tsx `signInCode`).
  */
 export function signInCode(url) {
   return url.pathname === "/link" && [...url.searchParams.keys()].join() === "code" && USER_CODE.test(url.searchParams.get("code"));

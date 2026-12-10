@@ -1,14 +1,14 @@
 /*
  * The app's own pages (index.html, error.html) in the hosted Connect a PC screen's look (app.ovis.sh), so that going
- * from one to the other shows no seam. These pages cannot import apps/web/src/, so the values are copied, each block naming its
- * source: the colours are the Codex theme's (apps/web/src/styles.css, [data-theme="light"][data-palette="codex"] and its dark
- * block), light or dark as the phone is; the type, space and radius scale is apps/web/src/styles.css's :root at a phone's sizes
- * (a coarse pointer: every control 44 px); the parts are apps/web/src/components/RelayShell.css and RelayAddPc.css
+ * from one to the other shows no seam. These pages cannot import src/, so the values are copied, each block naming its
+ * source: the colours are the Codex theme's (src/styles.css, [data-theme="light"][data-palette="codex"] and its dark
+ * block), light or dark as the phone is; the type, space and radius scale is src/styles.css's :root at a phone's sizes
+ * (a coarse pointer: every control 44 px); the parts are src/components/RelayShell.css and RelayAddPc.css
  * (ConnectStart.tsx: My PCs and Add a PC). Change them there first, then here.
  */
 :root {
   color-scheme: light;
-  /* apps/web/src/styles.css, [data-theme="light"][data-palette="codex"] */
+  /* src/styles.css, [data-theme="light"][data-palette="codex"] */
   --bg: #ffffff;
   --bg-panel: #f9f9f9;
   --bg-elevated: #f3f3f3;
@@ -29,7 +29,7 @@
   --danger-text: #b12421;
   --scrim: rgba(26, 28, 31, 0.35);
 
-  /* apps/web/src/styles.css :root: type, weight, space, radius, sizes (a coarse pointer's control height) */
+  /* src/styles.css :root: type, weight, space, radius, sizes (a coarse pointer's control height) */
   --font-ui: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", "Malgun Gothic", sans-serif;
   --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
   --fs-xs: 12px;
@@ -37,7 +37,7 @@
   --fs-md: 14px;
   --fs-lg: 16px;
   --fs-display: 22px;
-  /* the one size iOS does not zoom a focused field from (apps/web/src/styles.css --fs-input) */
+  /* the one size iOS does not zoom a focused field from (src/styles.css --fs-input) */
   --fs-input: 16px;
   --fw-medium: 500;
   --fw-semibold: 600;
@@ -66,7 +66,7 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  /* apps/web/src/styles.css, [data-theme="dark"][data-palette="codex"] */
+  /* src/styles.css, [data-theme="dark"][data-palette="codex"] */
   :root {
     color-scheme: dark;
     --bg: #181818;
@@ -103,7 +103,7 @@ html, body {
   -webkit-text-size-adjust: 100%;
 }
 p { margin: 0; }
-/* apps/web/src/styles.css: Korean keeps each word whole (breaks at spaces and punctuation only), code keeps the browser's breaking.
+/* src/styles.css: Korean keeps each word whole (breaks at spaces and punctuation only), code keeps the browser's breaking.
    localize() (shell.js) sets <html lang="ko"> on a Korean phone */
 html:lang(ko) body { word-break: keep-all; }
 :is(pre, code) { word-break: normal; }
@@ -175,7 +175,7 @@ main[data-layout="tabs"] .sheep { width: 80px; height: 80px; margin-bottom: calc
   cursor: pointer;
 }
 
-/* buttons: apps/web/src/styles.css .btn, .btn-primary, .btn-ghost at a coarse pointer's height */
+/* buttons: src/styles.css .btn, .btn-primary, .btn-ghost at a coarse pointer's height */
 button {
   display: inline-flex;
   align-items: center;
@@ -197,7 +197,7 @@ button.ghost { background: transparent; border-color: transparent; color: var(--
 /* RelayShell.css .my-pcs-add > .btn: the screen's one action, the column's width */
 button.wide { width: 100%; }
 
-/* a field: apps/web/src/styles.css .input at the size iOS does not zoom from; in the column, with Connect inside (the approved F6 frame) */
+/* a field: src/styles.css .input at the size iOS does not zoom from; in the column, with Connect inside (the approved F6 frame) */
 input {
   width: 100%;
   min-height: var(--touch-target);
@@ -277,7 +277,7 @@ button.way {
 .chevron { flex: none; width: var(--space-4); height: var(--space-4); color: var(--text-dim); }
 button.way[aria-expanded="true"] .chevron { transform: rotate(90deg); }
 
-/* the tabs: apps/web/src/styles.css .segmented at a coarse pointer (a 44 px option, its pill drawn inside) and RelayShell.css .connect-start-tabs */
+/* the tabs: src/styles.css .segmented at a coarse pointer (a 44 px option, its pill drawn inside) and RelayShell.css .connect-start-tabs */
 .tabs {
   display: flex;
   gap: var(--space-half);

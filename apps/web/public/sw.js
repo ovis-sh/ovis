@@ -4,7 +4,7 @@
 // they are content-addressed or rarely change. The web manifest is not: its URL
 // never changes and the browser rereads it to update the installed app, so a
 // cached copy would pin every install to its first manifest.
-// Nothing is precached. The typefaces are /assets/ files too (apps/web/src/fonts/fonts.css): Pretendard
+// Nothing is precached. The typefaces are /assets/ files too (src/fonts/fonts.css): Pretendard
 // comes as 92 chunks split by unicode-range and the browser asks only for those whose characters
 // a page draws, so each is cached as it is first fetched and a phone that has shown Korean once
 // draws it offline. Never list them for install: that would download all 3 MB on every device.
@@ -309,7 +309,7 @@ self.addEventListener("fetch", (event) => {
 });
 
 // In the hosted shell every PC has a worker of its own, scoped to `/s/<server_id>/`
-// (apps/web/src/lib/shellMode.ts), with its own subscription: only that PC pushes to it, and
+// (src/lib/shellMode.ts), with its own subscription: only that PC pushes to it, and
 // only that PC's windows are this worker's to tell or to open.
 
 function shellServerId() {
@@ -479,7 +479,7 @@ self.addEventListener("notificationclick", (event) => {
         .filter((client) => isAppWindow(client.url) && ofThisPc(client.url));
       if (click !== latestNotificationClick) return;
       // the app's own path: the PC's scope in the hosted shell, whose host never hears which pane:
-      // there the pane rides in the fragment (apps/web/src/lib/pageQuery.ts)
+      // there the pane rides in the fragment (src/lib/pageQuery.ts)
       const home = shellServerId() === null ? "/" : `/s/${shellServerId()}/`;
       const url = paneId ? `${home}${shellServerId() === null ? "?" : "#"}machine=${encodeURIComponent(machineId)}${workspaceId ? `&ws=${encodeURIComponent(workspaceId)}` : ""}&pane=${encodeURIComponent(paneId)}&view=chat` : home;
       const selectLatest = (client) => { if (client && latestNotificationSelection) client.postMessage(latestNotificationSelection); };
