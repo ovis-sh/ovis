@@ -474,6 +474,16 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
       expect(moved({ ...ci, GITHUB_RUN_ID: "6", VM_RUNNERS: `${runners(10, 7)} 5`, FAKE_GH: before })).toEqual([hosted, ovis, ovis, ciLabels]);
     });
 
+    it("closes each VM kind on its own queue alone", () => {
+      const ci = { ...queueFirst, VM_CI_LABELS: JSON.stringify(ciLabels) };
+      // a shared job waits 200 s (two shared runners busy): the six CI-only runners still take the queue's browser jobs
+      const sharedWaits = actions({ in_progress: { 1: running(2, vmLabels) }, queued: { 2: waiting(1, 200, vmLabels) } });
+      expect(moved({ ...ci, VM_RUNNERS: `${runners(8, 6)} 6`, FAKE_GH: sharedWaits })).toEqual([ciLabels, ovis, ovis, hosted]);
+      // a CI-only job waits 200 s: the CI-only runners are closed, the eight shared take the browser jobs
+      const ciWaits = actions({ in_progress: { 1: running(2, ciLabels) }, queued: { 2: waiting(1, 200, ciLabels) } });
+      expect(moved({ ...ci, VM_RUNNERS: `${runners(16, 14)} 6`, FAKE_GH: ciWaits })).toEqual([vmLabels, ovis, ovis, hosted]);
+    });
+
     it("takes a malformed fourth count as none without CI_VM_CI_LABELS, so it stops nothing", () => {
       expect(moved({ ...first, VM_RUNNERS: `${runners(10, 10)} junk`, FAKE_GH: actions({}) })).toEqual([vmLabels, ovis, ovis, hosted]);
     });
