@@ -22,7 +22,8 @@ import { dirname, join } from "node:path";
 import type { PendingMessage, SessionSnapshot } from "../../packages/protocol/protocol.ts";
 import { DEFAULT_PORT } from "../../packages/protocol/protocol.ts";
 import { isLoopbackBind, lanExposed } from "./services/access/access.ts";
-import { DeviceStore, readDeviceRegistry, markBeforeMove, type StoredDevice } from "./services/access/devices.ts";
+import { DeviceStore, markBeforeMove } from "./services/access/devices.ts";
+import { readDeviceRegistry, type StoredDevice } from "./services/access/device-registry.ts";
 import { PreferenceStore } from "./services/preferences.ts";
 import { readOmpHeldFilesSetting } from "./agents/omp/omp.ts";
 import { readAgentAliases, useApprovalHub } from "./panes/agent-launch.ts";
@@ -43,7 +44,7 @@ import { AGENT_CATALOG, catalogPlatform } from "../../packages/protocol/agent-ca
 import { AgentInstaller } from "./panes/agent-catalog-install.ts";
 import { type BackgroundAgentDeps } from "./panes/background-agent.ts";
 import { herdrSocketPath, ping } from "./herdr/client.ts";
-import { coreConnection, coreRestoreScreen, coreSeenMarker, hcBin, hcMachine, NoHerdrCoreError, runtime, setRuntime, startRuntime } from "./herdr-core/runtime.ts";
+import { coreConnection, coreHistoryBudget, coreRestoreScreen, coreSeenMarker, hcBin, hcMachine, NoHerdrCoreError, runtime, setRuntime, startRuntime } from "./herdr-core/runtime.ts";
 import { capabilities } from "./runtime/capabilities.ts";
 import { chooseRuntime, runtimeService, type RuntimeChoice, type RuntimeService } from "./herdr-core/runtime-choice.ts";
 import { moveService, type HcInstaller } from "./services/machines/runtime-move-service.ts";
@@ -120,7 +121,7 @@ export const KEY_SETTLE_MS = 40;
  * Nothing of a composer message is typed once this long has passed since it reached the
  * server (it can wait behind a stalled one in the pane's queue): it answers submit_timeout
  * instead. A send that starts in time ends within two more 10s RPCs, before the client
- * stops waiting (SUBMIT_TIMEOUT_MS in src/lib/ws.ts), so a message it gave up on never
+ * stops waiting (SUBMIT_TIMEOUT_MS in apps/web/src/lib/ws.ts), so a message it gave up on never
  * reaches the pane later.
  */
 export const SUBMIT_DEADLINE_MS = 45_000;
@@ -132,7 +133,7 @@ const SHUTDOWN_DRAIN_MS = 4_000;
 /**
  * What Bun.serve admits before a route runs (64 MiB). The ~55.9 MB body of a 40 MiB file is under it,
  * so the attachment route answers it with its JSON reason. The browser refuses a file over
- * MAX_ATTACHMENT_BYTES before it uploads (src/lib/api.ts), so only a non-browser client that sends
+ * MAX_ATTACHMENT_BYTES before it uploads (apps/web/src/lib/api.ts), so only a non-browser client that sends
  * more than this can still see Bun's own empty 413.
  */
 const BUN_BODY_CEILING = 64 * 1024 * 1024;
@@ -375,7 +376,10 @@ export function createServer(
   if (options.profile === "machine") devices.closeGate();
   const preferences = new PreferenceStore(stateDir);
   readOmpHeldFilesSetting(() => preferences.get().settings.ompHeldFiles === true);
-  // hc's settings file is the person's own too: it takes only the choice they made here, never a default
+  // hc's settings file is the person's own too: it takes only the choice they made here, and the one amount it names
+  // where they named none, the history hc keeps for each terminal (as much as a browser keeps; coreHistoryBudget)
+  try { coreHistoryBudget(); }
+  catch (error) { console.warn(`herdr-core: history_mb could not be written: ${error instanceof Error ? error.message : String(error)}`); }
   let restoreLostScreen = preferences.get().settings.restoreLostScreen;
   const writeRestoreScreen = (on: unknown): void => {
     if (typeof on === "boolean") coreRestoreScreen(on).catch((error: unknown) => console.warn(`herdr-core: restore_screen could not be written: ${error instanceof Error ? error.message : String(error)}`));

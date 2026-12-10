@@ -23,7 +23,9 @@ class Clock implements MuxClock {
 }
 
 /** The first record a resumed carrier brings this end: the client's receipt at the PC, the PC's proof at the client. */
-interface Awaiting { readonly kind: "receipt" | "proof"; readonly peerReceived: bigint; readonly carrier: ResumeCarrier }
+interface Awaiting {
+  readonly kind: "receipt" | "proof"; readonly peerReceived: bigint; readonly peerSubmitted: bigint; readonly carrier: ResumeCarrier;
+}
 
 class Port {
   readonly clock = new Clock();
@@ -89,8 +91,14 @@ export class Pair {
 
   /** One record handed to `side`: counted at the carrier, then to the engine, as both ends' `onmessage` do. */
   private hand(side: Side, bytes: Uint8Array): void {
+    this.ports[side].adapter?.inbound(bytes.slice().buffer);
+    this.engage(side, bytes);
+  }
+
+  /** A counted record reaches the engine: a receipt that advances is credited first (session.ts receive, relay-channel.ts receive). */
+  private engage(side: Side, bytes: Uint8Array): void {
     const port = this.ports[side];
-    port.adapter?.inbound(bytes.slice().buffer);
+    port.adapter?.creditReceipt(bytes);
     port.account.arriving(decodeFrame(bytes), this.app.streams(side));
     this.engines[side].receive(bytes);
   }
@@ -112,20 +120,22 @@ export class Pair {
       port.awaiting = undefined;
       const adapter = port.adapter!;
       if (awaiting.kind === "receipt") {
-        // PC step 8 (apps/host/relay/session.ts confirm, then resume.ts record): the proof first, flight released, the
-        // buffer sent again, then the receipt is handed on like any record
+        // PC step 8 (apps/host/relay/session.ts confirm, then resume.ts record): the peer's replay granted, the proof
+        // first, flight released, the buffer sent again, and only a carrier that is still installed hands the receipt on
+        // like any record
+        adapter.grantReplay(awaiting.peerSubmitted);
         void awaiting.carrier.send(adapter.ownReceipt().slice().buffer);
         this.acknowledge(side, awaiting.peerReceived);
-        adapter.resume(awaiting.carrier, awaiting.peerReceived);
+        if (!adapter.resume(awaiting.carrier, awaiting.peerReceived)) return;
         this.hand(side, bytes);
       } else {
-        // client step 7 (packages/mux/relay-channel.ts adopt): flight released, the proof counted, the buffer sent again,
-        // then the proof reaches the engine
+        // client step 7 (packages/mux/relay-channel.ts adopt): the peer's replay granted, flight released, the proof
+        // counted, the buffer sent again, then the proof reaches the engine
+        adapter.grantReplay(awaiting.peerSubmitted);
         this.acknowledge(side, awaiting.peerReceived);
         adapter.inbound(bytes.slice().buffer);
         adapter.resume(awaiting.carrier, awaiting.peerReceived);
-        port.account.arriving(decodeFrame(bytes), this.app.streams(side));
-        this.engines[side].receive(bytes);
+        this.engage(side, bytes);
         this.cut = "done";
       }
     } };
@@ -159,11 +169,13 @@ export class Pair {
     } });
     const { client, server } = this.ports;
     if (this.cut === "cut" && client.lost && server.lost) steps.push({ side: "client", label: "resume on a new carrier", run: () => {
-      // the request carries the client's count and the answer the PC's: nothing reaches either end while both are suspended
+      // the request signs the client's counts and the answer the PC's. Nothing reaches either end while both are suspended,
+      // and a frame an engine sends meanwhile waits unnumbered, so the counts cannot move
       this.cut = "resuming";
       const carrier = this.carrier("client");
-      server.awaiting = { kind: "receipt", peerReceived: client.adapter!.received, carrier: this.carrier("server") };
-      client.awaiting = { kind: "proof", peerReceived: server.adapter!.received, carrier };
+      const signed = (port: Port) => ({ peerReceived: port.adapter!.received, peerSubmitted: port.adapter!.submitted });
+      server.awaiting = { kind: "receipt", ...signed(client), carrier: this.carrier("server") };
+      client.awaiting = { kind: "proof", ...signed(server), carrier };
       // the receipt: the client's first record on the new carrier, and all it sends before the proof
       void carrier.send(client.adapter!.ownReceipt().slice().buffer);
     } });

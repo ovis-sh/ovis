@@ -1,5 +1,5 @@
 /**
- * A relay device's key for one PC, as the hosted app keeps it (src/lib/relay/device.ts, IndexedDB) and as a PC's
+ * A relay device's key for one PC, as the hosted app keeps it (apps/web/src/lib/relay/device.ts, IndexedDB) and as a PC's
  * server keeps one for a PC it added through the relay (server/relay-pc.ts, a private file): signing in and pinning.
  */
 import type { RelayOffer } from "./relay-offer.ts";
@@ -23,7 +23,7 @@ export interface RelayDevice {
   readonly server_public_key: string;
   readonly relay: string;
   readonly name?: string;
-  /** the account key a link was sent for, before the PC's answer came: tried once if the PC refuses this key (src/lib/account/join.ts) */
+  /** the account key a link was sent for, before the PC's answer came: tried once if the PC refuses this key (apps/web/src/lib/account/join.ts) */
   readonly pending_key?: { readonly private_key: CryptoKey; readonly public_spki: string };
   /** the account this PC confirmed this pairing is a member of (a link it applied, or its account status): what leaving and disconnecting count as reached */
   readonly account?: string;
@@ -33,10 +33,37 @@ export interface RelayDevice {
   readonly relays?: readonly string[];
   /**
    * `best`: the strongest Noise suite this device negotiated with this PC's key (packages/crypto/suite-record.ts
-   * suiteNotice). `record`: the last suite record the PC signed that checked out (verifySuiteRecord). Neither ever refuses
-   * a connection.
+   * suiteNotice). `record`: the last suite record the PC signed that checked out (verifySuiteRecord). `unshown`: a notice that
+   * is shown once and was not shown yet (openRelayChannel onSecurityNotice). `applied`: the ids of observations this history
+   * applied while a row may still hold a copy of them, so a copy found later changes nothing, while one never applied is
+   * applied whatever its stamp. `untold`: the ids of observations it applied whose pc_older was not said yet, so a client
+   * that stopped before saying it says it on its next write, as the earlier connection's. None of them ever refuses a
+   * connection.
    */
-  readonly suite?: { readonly best: number; readonly record?: SuiteRecord };
+  readonly suite?: {
+    readonly best: number; readonly record?: SuiteRecord; readonly applied?: readonly string[];
+    readonly unshown?: "pc_suite_off"; readonly untold?: readonly string[];
+  };
+  /**
+   * What connections on this row saw of the PC's suites that is not in the suite history yet (openRelayChannel): kept
+   * with admission and cleared once a write of the history has it, so a write that fails loses nothing, also after a
+   * restart.
+   */
+  readonly suite_pending?: readonly SuiteObservation[];
+  /** the last admission stamp given an observation on this row (SuiteObservation `at`): the next one goes past it */
+  readonly suite_stamp?: number;
+}
+
+/**
+ * One connection's observation: when it was made (an admission stamp: this device's clock, always past every stamp it gave
+ * the same PC key before, so it orders admissions though the clock repeats or goes back), whether the PC stated the digest,
+ * and the record its final WELCOME carried, unchecked.
+ */
+export interface SuiteObservation {
+  readonly id: string;
+  readonly at: number;
+  readonly checked: boolean;
+  readonly record?: unknown;
 }
 
 export interface RelayDeviceStore {
@@ -45,6 +72,16 @@ export interface RelayDeviceStore {
   list(): Promise<RelayDevice[]>;
   /** Forgets a PC: its key is gone for good, and the PC's next pairing makes a new one; a push subscription kept for it goes too. */
   remove(serverId: string): Promise<void>;
+  /**
+   * The suite history by a PC's key (`RelayDevice.suite`), kept apart from any row: an account sign-in opens on a row made
+   * fresh each time, and the history of the same PC must outlive it. Where it is given, it is the one history: a row's own
+   * suite only seeds a key that holds nothing yet. A store without it keeps the history on the row. `update` applies
+   * `change` to the value it holds now and keeps what it returns (undefined: leave it as it is), as one step that no other
+   * write of that key lands inside.
+   */
+  readonly suites?: {
+    update(serverId: string, serverPublicKey: string, change: (current: RelayDevice["suite"]) => RelayDevice["suite"]): Promise<void>;
+  };
 }
 
 export function base64url(bytes: Uint8Array): string {

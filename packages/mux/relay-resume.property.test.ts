@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
 import { MuxEngine } from "./relay-mux-engine.ts";
 import type { MuxClock, WsStream } from "./relay-mux-engine.ts";
-import { FrameType } from "./relay-mux.ts";
+import { encodeFrame, FrameType } from "./relay-mux.ts";
 import { ResumeAdapter } from "./relay-resume.ts";
 
 /** A deterministic generator, so a failing seed is a schedule that can be read again. */
@@ -115,3 +115,31 @@ it.each(Array.from({ length: 40 }, (_, seed) => seed + 1))("Exactly once (proper
   expect(phoneRead).toEqual(Array.from({ length: sentByPc }, (_, i) => `c${i + 1}`));
   expect(resumes).toBeGreaterThanOrEqual(3);
 });
+
+it.each(Array.from({ length: 20 }, (_, seed) => seed + 1))("Receipt credit (property), seed %p: receipts are credited only when they acknowledge new frames, never more than this end sent", async (seed) => {
+  const random = generator(seed);
+  const clock = steppedClock();
+  const end_ = end("server", clock);
+  end_.adapter.bind(end_.engine, { send: async () => {} });
+  // frames this end sent, for receipts to name
+  const sent = 1 + Math.floor(random() * 50);
+  for (let n = 0; n < sent; n++) end_.engine.enqueueControl({ type: FrameType.PING, flags: 0, stream_id: 0, payload: BigInt(n) });
+  await end_.engine.flush();
+  const submitted = end_.engine.stats.submitted;
+  let credited = 0;
+  let advancing = 0;
+  for (let step = 0; step < 200 && end_.engine.active; step++) {
+    // fresh, duplicate, stale and, rarely, impossible counts
+    const through = BigInt(Math.floor(random() * (Number(submitted) + (random() < 0.05 ? 3 : 1))));
+    const before = end_.engine.stats.acknowledged;
+    if (through > before && through <= submitted) advancing++;
+    if (end_.adapter.creditReceipt(receiptBytes(through))) credited++;
+    end_.engine.receive(receiptBytes(through));
+  }
+  expect(credited).toBe(advancing);
+  expect(BigInt(credited)).toBeLessThanOrEqual(submitted);
+});
+
+function receiptBytes(through: bigint): Uint8Array {
+  return encodeFrame({ type: FrameType.RECEIVED, flags: 0, stream_id: 0, payload: through });
+}

@@ -18,8 +18,8 @@ import { GATE_HEADER, openGate, PEER_HEADER } from "./direct-gate.ts";
 import { createSocket } from "node:dgram";
 import { networkInterfaces } from "node:os";
 import type { NetworkInterfaceInfo } from "node:os";
-import { importPublicKey, importSecretKey, MAX_CARRIER_TEXT_BYTES, openDaemonCarrier } from "../../../packages/mux/relay-e2ee.ts";
-import type { Transport } from "../../../packages/mux/relay-e2ee.ts";
+import { importPublicKey, importSecretKey, MAX_CARRIER_TEXT_BYTES, openDaemonCarrier, retireCarrier, retiredClose } from "../../../packages/mux/relay-e2ee.ts";
+import type { SecureChannel, Transport } from "../../../packages/mux/relay-e2ee.ts";
 import type { MuxClock } from "../../../packages/mux/relay-mux-engine.ts";
 import { isDirectCarrier, isTailnetCarrier, MAX_DIRECT_CARRIERS } from "../../../packages/mux/relay-mux.ts";
 import { PAIR_APPROVAL_MS } from "../../../packages/crypto/relay-pair-sas.ts";
@@ -136,7 +136,7 @@ export interface DirectCarrierOptions {
   /** Whether to advertise LAN addresses over mDNS (`_ovis._tcp.local.`); enabled by default on real networks, off when tests name `addresses`. */
   readonly mdns?: boolean;
   /** This PC's signed suite record, for a device that offers the strip check (RelaySessionOptions.suiteRecord). */
-  readonly suiteRecord?: () => SuiteRecord;
+  readonly suiteRecord?: () => SuiteRecord | undefined;
   /** The resumable sessions, shared with the relay links: a session may come back here from the relay, or leave. */
   readonly resumeTable?: ResumeTable;
 }
@@ -161,6 +161,8 @@ interface Carrier {
   deviceId?: string;
   release?: () => void;
   chosen?: () => void;
+  /** Ends this carrier from this end: its owner retires it, its keys cleared, before its socket closes (relay-e2ee.ts retireCarrier). */
+  readonly retire: (code?: number, reason?: string) => void;
 }
 
 /**
@@ -366,8 +368,9 @@ export class DirectCarrier {
     carrier.cancelTimeout();
     this.carriers.delete(id);
     carrier.session?.close("resource_exhausted");
+    carrier.retire(1013, "Try again");
+    // its socket's close no longer finds it here: the owner hears it now
     carrier.transport.onclose?.(1013, "Try again");
-    carrier.socket.close(1013, "Try again");
   }
 
   private open(socket: Bun.ServerWebSocket<SocketData>): void {
@@ -378,18 +381,25 @@ export class DirectCarrier {
     const transport: Transport = {
       onmessage: null, onclose: null, onerror: null,
       // a record Bun dropped (0) would break the protected stream after it: the carrier ends instead
-      send: (data) => { if (socket.send(data) === 0) socket.close(1011, "Send dropped"); },
+      send: (data) => { if (socket.send(data) === 0) retire(1011, "Send dropped"); },
       close: (code, reason) => socket.close(code, reason),
     };
-    const carrier: Carrier = { socket, source, transport, order: ++this.opened, openedAt: this.clock.now(), port: this.bound?.port, sockets: new Set(), cancelTimeout: this.clock.setTimeout(() => socket.close(), HANDSHAKE_MS) };
+    const retire = (code?: number, reason = "Direct carrier retired"): void =>
+      retireCarrier(transport, (closeCode, closeReason) => { if (closeCode === undefined) socket.close(); else socket.close(closeCode, closeReason); }, code, reason);
+    const carrier: Carrier = { socket, source, transport, retire, order: ++this.opened, openedAt: this.clock.now(), port: this.bound?.port, sockets: new Set(), cancelTimeout: this.clock.setTimeout(() => retire(), HANDSHAKE_MS) };
     this.carriers.set(id, carrier);
     socket.send(JSON.stringify({ type: "assigned", connection_id: id }));
     const { identity, services } = this.options;
     let resumeKey: Uint8Array | undefined;
+    /** The channel of this carrier's handshake once open: an error retires it, which zeroes its keys, before the socket closes. */
+    let secure: SecureChannel | undefined;
     const table = this.options.resumeTable;
     void openDaemonCarrier(transport, {
       daemonKeyPair: { publicKey: importPublicKey(identity.public_key), secretKey: importSecretKey(identity.secret_key) },
-      events: { onmessage: (data) => { if (!this.stopped) carrier.session?.receive(data); } },
+      events: {
+        onmessage: (data) => { if (!this.stopped) carrier.session?.receive(data); },
+        onerror: (error) => secure?.close(...retiredClose(error, 1011, "Relay carrier failed")),
+      },
       ...table ? {
         onResumeKey: (key: Uint8Array) => { resumeKey = key; },
         // a resumed carrier adopts the session it names and holds that session's place, never a new one
@@ -402,11 +412,12 @@ export class DirectCarrier {
     }).then((channel) => {
       if (channel === null) return;
       if (this.stopped || this.carriers.get(id) !== carrier || !channel.isOpen()) { resumeKey?.fill(0); channel.close(); return; }
+      secure = channel;
       carrier.cancelTimeout();
       const deadline = (): void => {
-        if (carrier.session?.verifying) carrier.cancelTimeout = this.clock.setTimeout(() => socket.close(), 5_000);
+        if (carrier.session?.verifying) carrier.cancelTimeout = this.clock.setTimeout(() => retire(), 5_000);
         else if (carrier.session?.pairing) carrier.cancelTimeout = this.clock.setTimeout(deadline, PAIR_APPROVAL_MS);
-        else socket.close();
+        else retire();
       };
       carrier.cancelTimeout = this.clock.setTimeout(deadline, SIGN_IN_MS);
       const handlers = services.core.socketHandlers;
@@ -426,7 +437,7 @@ export class DirectCarrier {
           close: (peer, code, reason) => { carrier.sockets.delete(peer); handlers.close(peer, code, reason); },
         },
       });
-    }).catch(() => socket.close());
+    }).catch(() => retire());
   }
 
   private message(socket: Bun.ServerWebSocket<SocketData>, message: string | Buffer): void {
@@ -474,7 +485,7 @@ export class DirectCarrier {
         carrier.session.mux.goAway("shutdown", 0);
         await carrier.session.mux.flush();
       }
-      carrier.socket.close();
+      carrier.retire();
       carrier.release?.();
     }));
     this.carriers.clear();

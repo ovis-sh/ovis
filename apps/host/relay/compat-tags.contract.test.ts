@@ -56,6 +56,8 @@ for (const [tag, commit] of RELAY_COMPAT_TAGS) {
       const sentKeys: string[][] = [];
       // this PC has resume on, as a PC of this release does: an old app must still get none of it
       let resumeKey: Uint8Array | undefined;
+      // a provider this PC has, as every relay link does: asked only for a device that offered the strip check
+      let recordsAsked = 0;
       const pc = relayPc((deliver) => openDaemonSecureChannel(carrier.pc, {
         daemonKeyPair: keys, onResumeKey: (key) => { resumeKey = key; },
         events: { onmessage: (data) => { offered.push(...features(data, FrameType.HELLO)); deliver(data); } },
@@ -66,6 +68,7 @@ for (const [tag, commit] of RELAY_COMPAT_TAGS) {
           channel, services, port: fixture.app.port, serverId: through.server_id, serverVersion: "0.5.17", minSupportedClient: "0.4.20",
           routingOverhead: 0, maxWireMessageBytes: 64 * 1024, websocket: services.core.socketHandlers,
           resumeTable: resumes, ...resumeKey ? { resumeKey } : {},
+          suiteRecord: () => { recordsAsked += 1; return undefined; },
         });
       });
       // both ends at once, so a PC that fails is seen while the app still waits for admission
@@ -78,6 +81,7 @@ for (const [tag, commit] of RELAY_COMPAT_TAGS) {
       expect(selected.flat().filter((name) => !offered[0]!.includes(name))).toEqual([]);
       // nor any WELCOME key that only a feature it did not offer brings: no rekey interval, no strip check, no record
       expect(sentKeys.flat().filter((key) => ["rekey_every", "hello_sha256", "suite_record", "resume_window_ms"].includes(key))).toEqual([]);
+      expect(recordsAsked).toBe(0);
       // the classical hello and ready; protected mode, with no legacy box (Q6)
       expect(carrier.hello).toMatchObject({ type: "e2ee_hello", protected: { v: 1 } });
       expect(carrier.hello).not.toHaveProperty("ovis");

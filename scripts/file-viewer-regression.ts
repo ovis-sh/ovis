@@ -8,7 +8,7 @@ import { chromium, errors as playwrightErrors, type BrowserContext, type Locator
 import { createServer } from "../apps/host/index.ts";
 import { forgetPageMedia, PAGE_MEDIA_LIFETIME_MS, pageFileHooks, pageMediaResponse } from "../apps/host/services/files/file-view.ts";
 import { herdrRpc, workspaceClose, workspaceCreate } from "../apps/host/herdr/client.ts";
-import { openSettingsPage } from "./settings-page.ts";
+import { openSettingsPage, sheetRisen } from "./settings-page.ts";
 
 /**
  * Opens Settings from the keyboard with no pointer resting where it draws a row. A mouse left by an earlier click on a
@@ -144,7 +144,7 @@ async function activateWithPaneDiagnostic(page: Page, link: Locator, linkText: s
  * controlled stayed on "Loading Ovis" because a module preload it was answering failed (net::ERR_ABORTED, cancelled by
  * a cause the trace does not show) and the module graph never ran. No check here is about the worker
  * (scripts/pwa-update-browser-qa.ts is), so these pages take the app's no-worker paths, as on a plain-http address
- * (src/pwa.ts). Playwright's `serviceWorkers: "block"` is no substitute: its init script reads navigator.serviceWorker,
+ * (apps/web/src/pwa.ts). Playwright's `serviceWorkers: "block"` is no substitute: its init script reads navigator.serviceWorker,
  * which throws in the viewer's sandboxed frames, a page error.
  */
 async function withoutWorker(context: BrowserContext): Promise<BrowserContext> {
@@ -1927,7 +1927,7 @@ try {
     await reportFrame.getByRole("heading", { name: "Same-host report" }).waitFor();
     assert.equal(await reportPage.locator(".chat-transcript").count(), 1, "the conversation remains mounted under the report");
     if (close === "button") {
-      const opened = await reportPage.evaluate(() => history.length);
+      const opened = await sheetRisen(reportPage, ".web-panel-popup").then(() => reportPage.evaluate(() => history.length)); // a rising sheet moves the link
       await reportFrame.getByRole("link", { name: "Report details" }).tap();
       await reportHistoryWait("the report's own link adds one entry", reportPage.waitForFunction((length) => history.length === length + 1, opened));
       await popup.getByRole("button", { name: "Close page", exact: true }).tap();

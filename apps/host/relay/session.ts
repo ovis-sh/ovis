@@ -138,9 +138,9 @@ export interface RelaySessionOptions {
   readonly rekeyEvery?: number;
   /**
    * This PC's signed suite record (suites.ts), read once for a HELLO that offers E2EE_SUITE and sent in the
-   * final WELCOME beside `hello_sha256`. Without it the digest still goes, and the device stores no record.
+   * final WELCOME beside `hello_sha256`. Without it, or when it has none to give, the digest still goes and the device stores no record.
    */
-  readonly suiteRecord?: () => SuiteRecord;
+  readonly suiteRecord?: () => SuiteRecord | undefined;
   /**
    * The resumable sessions of this PC (resume.ts). With it and `resumeKey`, a device that offers E2EE_RESUME and signs
    * in with AUTH keeps its session through a lost carrier for the table's window.
@@ -234,7 +234,9 @@ export class RelaySession implements ResumeHost {
     else options.resumeKey?.fill(0);
     this.carrier = options.channel;
     // the session's clock and the engine's stop while the session waits for a resume
-    this.adapter = new ResumeAdapter(options.clock ?? relayClock, this.candidates !== undefined, () => this.carrier.close(4000, "Relay carrier send failed"));
+    this.adapter = new ResumeAdapter(options.clock ?? relayClock, this.candidates !== undefined, () => this.carrier.close(4000, "Relay carrier send failed"),
+      // the frames to send again are gone: the next request gets 4011, and the device opens a fresh channel
+      () => this.forgetResume());
     this.clock = this.adapter.clock;
     this.mux = new MuxEngine({
       role: "server", clock: this.clock,
@@ -252,6 +254,8 @@ export class RelaySession implements ResumeHost {
       requestTimeoutMs: () => 0,
       filterRequestHeaders: true,
       close: (code) => this.carrier.close(code),
+      // an engine that fails or shuts down on its own: the resume secrets go before any stream's cleanup or the close
+      onEnding: () => this.forgetResume(),
       onClose: (error) => {
         this.forgetResume();
         this.adapter.end();
@@ -362,12 +366,16 @@ export class RelaySession implements ResumeHost {
     for (const socket of this.sockets.values()) if (socket) socket.data.away = true;
   }
 
-  confirm(channel: SecureChannel, peerReceived: bigint): void {
-    this.carrier = channel;
+  confirm(channel: SecureChannel, peerReceived: bigint, peerSubmitted: bigint): void {
+    // the receipt that confirmed and the device's replay, which its counts name, before either reaches the engine
+    this.adapter.grantReplay(peerSubmitted);
     // the proof: this end's first record on the carrier, before any frame of the engine
     void channel.send(this.adapter.ownReceipt().slice().buffer).catch(() => {});
     this.adapter.acknowledge(peerReceived);
-    this.adapter.resume(channel, peerReceived);
+    // a carrier that died in the proof's send or in the replay (a record dropped, retired by its owner, which held the
+    // session again) is never installed: the suspension that loss started stands
+    if (!channel.isOpen() || !this.adapter.resume(channel, peerReceived)) return;
+    this.carrier = channel;
     for (const socket of this.sockets.values()) if (socket) socket.data.away = false;
   }
 
@@ -396,6 +404,7 @@ export class RelaySession implements ResumeHost {
     const bytes = new Uint8Array(data);
     // a client that closes on purpose says so first: its session ends at the carrier's loss instead of waiting a window
     if (bytes[1] === FrameType.GOAWAY && this.resumable) this.forgetResume();
+    this.adapter.creditReceipt(bytes);
     this.mux.receive(bytes);
     for (const socket of this.sockets.values()) socket?.drain();
     if (this.mux.active) this.touch(bytes);
@@ -517,7 +526,10 @@ export class RelaySession implements ResumeHost {
         const rekeyEvery = frame.payload.features.includes(E2EE_REKEY) ? this.options.rekeyEvery ?? REKEY_EVERY : undefined;
         if (rekeyEvery !== undefined) selected.push(E2EE_REKEY);
         this.resumeSelected = this.candidates !== undefined && this.options.resumeTable !== undefined && frame.payload.features.includes(E2EE_RESUME);
+        // this HELLO is the device's only offer: without resume, no later AUTH can use the candidates, so they go now,
+        // before the device store or the pairing service runs. The transport keys stay for the sign-in
         if (this.resumeSelected) selected.push(E2EE_RESUME);
+        else this.forgetResume();
         // the strip check is selected whenever it is offered, whatever else this PC selects: a device reads a WELCOME
         // without the digest as a PC from before it. Every channel this PC opens kept its hello's bytes
         const helloSha256 = frame.payload.features.includes(E2EE_SUITE) ? helloDigest(this.options.channel) : undefined;

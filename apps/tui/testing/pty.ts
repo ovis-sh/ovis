@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PtySession } from "../../host/pty/session.ts";
-import { GhosttyEngine, GhosttyModule } from "../../../packages/ghostty-wasm/engine.ts";
+import { GhosttyEngine } from "../../../packages/ghostty-wasm/engine.ts";
+import { GhosttyModule } from "../../../packages/ghostty-wasm/module.ts";
 
 /**
  * Runs a command on a real pseudo-terminal for tests, through apps/host/pty/session.ts on the Rust PTY
@@ -46,6 +47,8 @@ export interface PtyRun {
   readonly exited: Promise<number | null>;
   /** hangs the pty up through the PTY host and waits for the end */
   stop(): Promise<void>;
+  /** the transcript bound this run enforces (`PtyOptions.maxOutputChars`); undefined: unbounded */
+  readonly maxOutputChars: number | undefined;
 }
 
 const WASM = join(import.meta.dir, "../../../packages/ghostty-wasm/ghostty-vt.wasm");
@@ -152,6 +155,7 @@ export function runOnPty(options: PtyOptions): PtyRun {
   });
   live.add(stop);
   return {
+    maxOutputChars,
     output: () => output,
     type: (text) => { session.write(text); },
     resize: (cols, rows) => { session.resize(cols, rows); },

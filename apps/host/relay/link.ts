@@ -1,5 +1,5 @@
-import { importPublicKey, importSecretKey, openDaemonCarrier } from "../../../packages/mux/relay-e2ee.ts";
-import type { Transport } from "../../../packages/mux/relay-e2ee.ts";
+import { importPublicKey, importSecretKey, openDaemonCarrier, retireCarrier, retiredClose } from "../../../packages/mux/relay-e2ee.ts";
+import type { SecureChannel, Transport } from "../../../packages/mux/relay-e2ee.ts";
 import type { MuxClock } from "../../../packages/mux/relay-mux-engine.ts";
 import type { RequestServices } from "../routes/dispatch.ts";
 import type { RelayIdentity } from "./identity.ts";
@@ -63,7 +63,7 @@ export interface RelayLinkOptions {
   readonly directCarriers?: (tailnet: boolean) => readonly string[];
   readonly sessions?: SignedInSessions;
   /** This PC's signed suite record, for a device that offers the strip check (RelaySessionOptions.suiteRecord). */
-  readonly suiteRecord?: () => SuiteRecord;
+  readonly suiteRecord?: () => SuiteRecord | undefined;
   /** The resumable sessions, shared with the other links and the direct carriers like `sessions`. */
   readonly resumeTable?: ResumeTable;
 }
@@ -96,6 +96,8 @@ interface DataConnection {
   deviceId?: string;
   release?: () => void;
   chosen?: () => void;
+  /** Ends this data connection from this end: its owner retires it, its keys cleared, before its socket closes (relay-e2ee.ts retireCarrier). */
+  readonly retire: (code?: number, reason?: string) => void;
 }
 
 function boundConnection(frame: unknown): string | null {
@@ -266,7 +268,7 @@ export class RelayLink {
         }
       } else if ("connection_id" in value && typeof value.connection_id === "string" && /^[0-9a-f]{32}$/.test(value.connection_id)) {
         if (value.type === "connected") this.openData(value.connection_id);
-        else if (value.type === "disconnected") this.data.get(value.connection_id)?.socket.close();
+        else if (value.type === "disconnected") this.data.get(value.connection_id)?.retire();
         else socket.close();
       } else socket.close();
     };
@@ -399,12 +401,19 @@ export class RelayLink {
 
   private serveData(id: string, socket: WebSocket, proven: boolean): void {
     // Runs until the client signs in or pairs, not just until the protected channel opens.
-    const deadline = () => {
-      if (entry.session?.verifying) entry.cancelTimeout = this.clock.setTimeout(() => socket.close(), SIGN_IN_GRACE_MS);
-      else if (entry.session?.pairing) entry.cancelTimeout = this.clock.setTimeout(deadline, PAIR_APPROVAL_MS);
-      else socket.close();
+    const transport: Transport = {
+      onmessage: null, onclose: null, onerror: null,
+      send: (data) => { socket.send(data); },
+      close: (code, reason) => socket.close(code, reason),
     };
-    const entry: DataConnection = { socket, sockets: new Set(), cancelTimeout: this.clock.setTimeout(deadline, 15_000) };
+    const retire = (code?: number, reason = "Relay data connection retired"): void =>
+      retireCarrier(transport, (closeCode, closeReason) => { if (closeCode === undefined) socket.close(); else socket.close(closeCode, closeReason); }, code, reason);
+    const deadline = () => {
+      if (entry.session?.verifying) entry.cancelTimeout = this.clock.setTimeout(() => retire(), SIGN_IN_GRACE_MS);
+      else if (entry.session?.pairing) entry.cancelTimeout = this.clock.setTimeout(deadline, PAIR_APPROVAL_MS);
+      else retire();
+    };
+    const entry: DataConnection = { socket, retire, sockets: new Set(), cancelTimeout: this.clock.setTimeout(deadline, 15_000) };
     this.data.set(id, entry);
     // The relay refuses a client outright once 8 are answered, before this PC hears of it, so a room full
     // of clients that never sign in would turn everyone away. Keep a place free: the oldest client not
@@ -415,15 +424,10 @@ export class RelayLink {
       const oldest = waiting.find(([, candidate]) => !candidate.session?.pairing) ?? waiting[0];
       if (oldest) {
         this.data.delete(oldest[0]);
-        oldest[1].socket.close();
+        oldest[1].retire();
       }
     }
     let proofAnswered = proven;
-    const transport: Transport = {
-      onmessage: null, onclose: null, onerror: null,
-      send: (data) => { socket.send(data); },
-      close: (code, reason) => socket.close(code, reason),
-    };
     socket.onmessage = (event) => {
       if (!proofAnswered) {
         proofAnswered = this.prove(socket, event.data, "data", id);
@@ -432,9 +436,10 @@ export class RelayLink {
       if (event.data === '{"type":"pong"}') return;
       if (typeof event.data === "string" || event.data instanceof ArrayBuffer) {
         transport.onmessage?.({ data: event.data, isBinary: typeof event.data !== "string" });
-      } else socket.close();
+      } else retire();
     };
-    socket.onerror = () => { transport.onerror?.(new Error("Relay data connection failed")); socket.close(); };
+    // the carrier's owner hears the error first and retires it, its keys zeroed, before the socket is asked to close
+    socket.onerror = () => retire(1011, "Relay data connection failed");
     socket.onclose = (event) => {
       entry.cancelTimeout();
       entry.cancelKeepalive?.();
@@ -450,13 +455,18 @@ export class RelayLink {
     if (proven) entry.cancelKeepalive = this.clock.setTimeout(heartbeat, 10_000);
     else socket.onopen = () => { entry.cancelKeepalive = this.clock.setTimeout(heartbeat, 10_000); };
     let resumeKey: Uint8Array | undefined;
+    /** The channel of this carrier's handshake once open: an error retires it, which zeroes its keys, before the socket closes. */
+    let secure: SecureChannel | undefined;
     const table = this.options.resumeTable;
     void openDaemonCarrier(transport, {
       daemonKeyPair: {
         publicKey: importPublicKey(this.options.identity.public_key),
         secretKey: importSecretKey(this.options.identity.secret_key),
       },
-      events: { onmessage: (data) => { if (!this.stopped) entry.session?.receive(data); } },
+      events: {
+        onmessage: (data) => { if (!this.stopped) entry.session?.receive(data); },
+        onerror: (error) => secure?.close(...retiredClose(error, 1011, "Relay data connection failed")),
+      },
       ...table ? {
         onResumeKey: (key: Uint8Array) => { resumeKey = key; },
         // a resumed carrier adopts the session it names: it holds that session's place, never a new one
@@ -469,6 +479,7 @@ export class RelayLink {
     }).then((channel) => {
       if (channel === null) return;
       if (this.stopped || this.data.get(id) !== entry || !channel.isOpen()) { resumeKey?.fill(0); channel.close(); return; }
+      secure = channel;
       const handlers = this.options.services.core.socketHandlers;
       entry.session = new RelaySession({
         channel, services: this.options.services, port: this.options.port, serverId: this.options.identity.server_id,
@@ -488,7 +499,7 @@ export class RelayLink {
           close: (peer, code, reason) => { entry.sockets.delete(peer); handlers.close(peer, code, reason); },
         },
       });
-    }).catch(() => socket.close());
+    }).catch(() => retire());
   }
 
   /**
@@ -515,7 +526,7 @@ export class RelayLink {
     if (this.data.get(id) !== entry || !this.refusesNewDevices()) return false;
     if (this.proven && this.proven === this.control) this.proven.send(JSON.stringify({ type: "new_session", connection_id: id }));
     entry.cancelTimeout();
-    entry.cancelTimeout = this.clock.setTimeout(() => entry.socket.close(), NEW_SESSION_CLOSE_MS);
+    entry.cancelTimeout = this.clock.setTimeout(() => entry.retire(), NEW_SESSION_CLOSE_MS);
     return true;
   }
 
@@ -549,7 +560,7 @@ export class RelayLink {
         entry.session.mux.goAway("shutdown", 0);
         await entry.session.mux.flush();
       }
-      entry.socket.close();
+      entry.retire();
       entry.release?.();
     }));
     control?.close();

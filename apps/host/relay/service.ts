@@ -26,7 +26,7 @@ import type { RelayLinkOptions } from "./link.ts";
 import { RelayPairingApprovals } from "./pairing-approvals.ts";
 import { RelayPairCodes } from "./pair-code.ts";
 import { RelayPassKeeper, type RelayPassClock } from "./pass.ts";
-import { signedSuiteRecord, suitesPath } from "./suites.ts";
+import { forgetIssuedSeq, signedSuiteRecord, suitesPath } from "./suites.ts";
 import type { RelayPassNotice } from "./link.ts";
 
 export const ACCOUNT_ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -761,6 +761,7 @@ export class RelayService {
       this.identity = rotateRelayIdentity(this.options.stateDir);
       // the suite record's seq was this identity's: the next one starts again from the clock
       try { rmSync(suitesPath(this.options.stateDir), { force: true }); } catch {}
+      forgetIssuedSeq(this.options.stateDir);
       this.blocked = null;
     } finally { this.resetting = false; }
     return this.enabled ? this.start() : this.status();

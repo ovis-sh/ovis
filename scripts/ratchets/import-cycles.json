@@ -1,20 +1,12 @@
 [
   [
-    "src/components/AccountHead.tsx",
-    "src/components/AccountManage.tsx",
-    "src/components/AccountSection.tsx",
-    "src/components/ConnectStart.tsx",
-    "src/components/DesktopSignInAgain.tsx",
-    "src/components/MachineSidebar.tsx",
-    "src/components/RegisteredDevices.tsx",
-    "src/components/RelayShell.tsx",
-    "src/components/RelayShellScreens.tsx",
-    "src/components/UnconfirmedPcNotices.tsx",
-    "src/components/usePcRemoval.tsx",
-    "src/components/useSignInAgainToRemove.ts",
-    "src/lib/relay.ts",
-    "src/lib/relay/boot.ts",
-    "src/lib/relay/shell.tsx"
+    "apps/web/src/components/AccountHead.tsx",
+    "apps/web/src/components/AccountManage.tsx",
+    "apps/web/src/components/ConnectStart.tsx",
+    "apps/web/src/components/RelayShell.tsx",
+    "apps/web/src/lib/relay.ts",
+    "apps/web/src/lib/relay/boot.ts",
+    "apps/web/src/lib/relay/shell.tsx"
   ],
   [
     "apps/host/account/routes.ts",
@@ -32,16 +24,8 @@
     "apps/host/services/notify/alert-webhook.ts"
   ],
   [
-    "apps/host/agents/claude/claude-store.ts",
-    "apps/host/agents/codex/codex.ts",
-    "apps/host/agents/common/pane-context.ts",
-    "apps/host/agents/common/resume-report.ts",
-    "apps/host/agents/grok/grok-store.ts",
-    "apps/host/agents/letta/letta-store.ts",
-    "apps/host/agents/omp/omp.ts",
-    "apps/host/herdr-core/adapter.ts",
+    "apps/host/herdr-core/core-wire.ts",
     "apps/host/herdr-core/runtime.ts",
-    "apps/host/panes/conversation.ts",
     "apps/host/routes/agents-routes.ts"
   ],
   [
@@ -50,47 +34,15 @@
     "apps/host/panes/prompt.ts"
   ],
   [
-    "apps/host/account/account-devices.ts",
-    "apps/host/account/account-row-source.ts"
-  ],
-  [
-    "apps/host/account/legacy-state.ts",
-    "apps/host/services/access/devices.ts"
-  ],
-  [
     "apps/host/agents/claude/claude-command-history.ts",
     "apps/host/agents/claude/claude-subagents.ts"
-  ],
-  [
-    "apps/host/dialogs/interaction-plan.ts",
-    "apps/host/dialogs/shared.ts"
   ],
   [
     "packages/hc/layout-doc.ts",
     "packages/hc/snapshot.ts"
   ],
   [
-    "apps/host/services/usage/usage-kimi.ts",
-    "apps/host/services/usage/usage.ts"
-  ],
-  [
-    "packages/protocol/markdown.ts",
-    "packages/protocol/markdownHtml.ts"
-  ],
-  [
-    "src/components/FilesDialog.tsx",
-    "src/components/lazySurfaces.ts"
-  ],
-  [
-    "src/components/PagePcs.tsx",
-    "src/lib/relay/pcLinks.ts"
-  ],
-  [
-    "src/components/RelayOrbitDialog.tsx",
-    "src/components/RelayOrbitMap.tsx"
-  ],
-  [
-    "src/lib/i18n.ts",
-    "src/lib/settings.ts"
+    "apps/web/src/components/RelayOrbitDialog.tsx",
+    "apps/web/src/components/RelayOrbitMap.tsx"
   ]
 ]
