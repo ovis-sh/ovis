@@ -793,7 +793,16 @@ function suppressionChanges(base: string, cwd: string = repo): SuppressionChange
   const readNow = suppressionScope(cwd).reads;
   const readAtBase = suppressionScopeOf((file) => atBase(base, file, cwd))?.reads ?? (() => false);
   const keys = (code: string | null, file: string): string[] => code === null ? [] : suppressionKeys(code, file);
-  const now = (file: string): string | null => statSync(join(cwd, file), { throwIfNoEntry: false })?.isFile() ? readFileSync(join(cwd, file), "utf8") : null;
+  const now = (file: string): string | null => {
+    const path = join(cwd, file);
+    try {
+      return statSync(path).isFile() ? readFileSync(path, "utf8") : null;
+    } catch (error) {
+      // gone, or a folder on its path is a file now
+      if (error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "ENOTDIR")) return null;
+      throw error;
+    }
+  };
   const changed = new Set([...listed("diff", "-z", "--name-only", "--no-renames", base), ...listed("ls-files", "-z", "--others", "--exclude-standard"), ...renames.keys()]);
   const baseKeys = new Map<string, string[]>();
   const keysAtBase = (source: string): string[] => baseKeys.get(source) ?? baseKeys.set(source, keys(atBase(base, source, cwd), source)).get(source)!;
@@ -1011,6 +1020,8 @@ describe("suppression comments", () => {
           for (const [file, text] of Object.entries(tree)) {
             if (text === null) continue;
             mkdirSync(join(root, posix.dirname(file)), { recursive: true });
+            // a file written where a folder was replaces the folder
+            rmSync(join(root, file), { recursive: true, force: true });
             writeFileSync(join(root, file), `${text.join("\n")}\n`);
           }
         };
@@ -1154,6 +1165,13 @@ describe("suppression comments", () => {
       expect(judge({
         start: { "src/a.ts": [x, ...plain("a")] }, before: { "src/a.ts": 1 },
         change: { "src/a.ts": null, "src/a.ts/index.ts": [x, ...plain("index")] }, record: { "src/a.ts/index.ts": 1 },
+      })).toEqual({ grown: [], raised: [] });
+    });
+
+    it("reads a source whose folder is a file now as taken out", () => {
+      expect(judge({
+        start: { "src/old/a.ts": [x, ...plain("a")] }, before: { "src/old/a.ts": 1 },
+        change: { "src/old": ["the folder is a file now"], "src/b.ts": [x, ...plain("b")] }, record: { "src/b.ts": 1 },
       })).toEqual({ grown: [], raised: [] });
     });
   });
