@@ -75,12 +75,25 @@ const called = (name: string, args: readonly unknown[]) => {
     .filter((path) => /^\/(?:api\/|ws(?:\/|$))/.test(path) && path !== asked);
   trace.push(paths.length === 0 ? name : `${name}(${paths.join(",")})`);
 };
+/** a handler handed a way to hold the connection open uses it once, so the row shows what that callback sets */
+const holdOpen = (args: readonly unknown[]) => {
+  for (const arg of args) {
+    const hold = arg !== null && typeof arg === "object" ? (arg as { holdOpen?: unknown }).holdOpen : undefined;
+    if (typeof hold === "function") hold(7);
+  }
+};
 type Module = Record<string, any>;
 function answering(module: Module, name: string, result: () => unknown = answer, label = name) {
-  spyOn(module, name).mockImplementation((...args: unknown[]) => { called(label, args); return result(); });
+  spyOn(module, name).mockImplementation((...args: unknown[]) => { called(label, args); holdOpen(args); return result(); });
 }
+/**
+ * A handler the dispatcher asks in turn answers only its own sentinel path (SENTINEL), as the real ones answer only the
+ * paths they know: a row for that path shows the dispatcher stops at it.
+ */
+const SENTINEL: Record<string, string> = { handlePushRequest: "/api/push/pin-answer", handlePromptRequest: "/api/pane/prompt/pin-answer" };
+const sentinel = (label: string) => SENTINEL[label] ?? `/api/pin-answer/${label}`;
 function passing(module: Module, name: string, label = name) {
-  spyOn(module, name).mockImplementation(async (...args: unknown[]) => { called(label, args); return undefined; });
+  spyOn(module, name).mockImplementation(async (...args: unknown[]) => { called(label, args); holdOpen(args); return asked === sentinel(label) ? answer() : undefined; });
 }
 function failing(module: Module, name: string, label = name) {
   spyOn(module, name).mockImplementation(async (...args: unknown[]) => { called(label, args); throw new Error("pinned"); });
@@ -133,23 +146,39 @@ beforeAll(() => {
 
 afterAll(async () => {
   mock.restore();
-  await app.stop();
-  rmSync(stateDir, { recursive: true, force: true });
+  try { await app?.stop(); } finally { rmSync(stateDir, { recursive: true, force: true }); }
 });
 
-type Caller = "owner" | "anon";
-/** the owner: this PC's own loopback with the access token; anon: a LAN address with no credential */
+/**
+ * owner: this PC's own loopback with the access token. anon: a LAN address with no credential. bridge: another Ovis
+ * server with its bridge token. foreign: the owner, from a page of another origin. upgraded: the owner, whose socket
+ * upgrade is taken. remote-files: the owner of a server whose panes' files are on another machine. pending: the owner,
+ * with key approvals waiting for this PC's screen. machine: the machine profile's owner socket.
+ */
+type Caller = "owner" | "anon" | "bridge" | "foreign" | "upgraded" | "remote-files" | "pending" | "machine";
 async function row(caller: Caller, method: string, path: string): Promise<string> {
   trace = [];
   asked = new URL(path, origin).pathname;
+  const { services } = app.context;
   const context: ServerContext = {
     ...app.context,
-    requestIP: () => ({ address: caller === "owner" ? "127.0.0.1" : "192.168.1.20" }),
+    requestIP: () => ({ address: caller === "anon" ? "192.168.1.20" : "127.0.0.1" }),
     timeout: (_request, seconds) => { trace.push(`timeout(${seconds})`); },
-    upgrade: () => { trace.push("upgrade"); return false; },
+    upgrade: () => { trace.push("upgrade"); return caller === "upgraded"; },
+    ...(caller === "machine" ? { ownerSocket: true } : {}),
+    services: {
+      ...services,
+      ...(caller === "remote-files" ? { options: { ...services.options, localFiles: false, machineFiles: () => ({}) as never } } : {}),
+      ...(caller === "machine" ? { options: { ...services.options, profile: "machine" as const, machineEngine: "herdr", machineRefusal: () => null } } : {}),
+      ...(caller === "pending" ? { pendingRedemptions: {} as never } : {}),
+    },
   };
-  const host = new URL(origin).host;
-  const headers: Record<string, string> = { host, origin, "x-herdr-machine": "1", "content-type": "application/json", ...(caller === "owner" ? { authorization: `Bearer ${TOKEN}` } : {}) };
+  // the owner's socket of the machine profile lets in only a request whose Host is exactly localhost
+  const host = caller === "machine" ? "localhost" : new URL(origin).host;
+  const credential: Record<string, string> = caller === "anon" || caller === "machine" ? {} : { authorization: `Bearer ${caller === "bridge" ? services.bridgeToken : TOKEN}` };
+  // the machine profile's owner reads as a browser's same-origin GET does, with no Origin
+  const pageOrigin: Record<string, string> = caller === "machine" ? {} : { origin: caller === "foreign" ? "https://elsewhere.example" : origin };
+  const headers: Record<string, string> = { host, ...pageOrigin, "x-herdr-machine": "1", "content-type": "application/json", ...credential };
   const response = await handleRequest(new Request(`${origin}${path}`, { method, headers, ...(method === "GET" || method === "HEAD" ? {} : { body: "{}" }) }), context);
   const lines = readFileSync(join(stateDir, "http-requests.jsonl"), "utf8").trim().split("\n");
   const logged = JSON.parse(lines[lines.length - 1]!) as { route: string; status: number };
@@ -251,12 +280,55 @@ const REQUESTS: readonly (readonly [Caller, string, string])[] = [
   ["owner", "GET", "/api/nothing-here"],
   ["owner", "GET", "/"],
   ["owner", "GET", "/assets/app.js"],
+  // each handler asked in turn, at the one path it answers: the dispatcher stops there
+  ["owner", "GET", "/api/pin-answer/handleAgentsRequest"],
+  ["owner", "GET", "/api/pin-answer/agentInstaller.handle"],
+  ["owner", "GET", "/api/pin-answer/handleAgentCatalogRequest"],
+  ["owner", "GET", "/api/pin-answer/handleIntegrationsRequest"],
+  ["owner", "GET", "/api/pin-answer/handleFileRequest"],
+  ["owner", "GET", "/api/pin-answer/handleWorkspaceRequest"],
+  ["owner", "GET", "/api/pin-answer/handlePluginRequest"],
+  ["owner", "GET", "/api/pin-answer/handlePaneRequest"],
+  ["owner", "GET", "/api/pin-answer/handleTasksRequest"],
+  ["owner", "GET", "/api/pin-answer/handlePlanRequest"],
+  ["owner", "GET", "/api/pin-answer/handleArtifactsRequest"],
+  ["owner", "GET", "/api/pin-answer/handleBtwRequest"],
+  ["owner", "GET", "/api/pin-answer/handleSideQuestionRequest"],
+  ["owner", "GET", "/api/pin-answer/handlePaneModelRequest"],
+  ["owner", "POST", "/api/push/pin-answer"],
+  ["owner", "POST", "/api/pane/prompt/pin-answer"],
+  // other callers and server shapes
+  ["foreign", "POST", "/api/preferences"],
+  ["foreign", "GET", "/api/preferences"],
+  ["owner", "POST", "/api/runtime/move/install"],
+  ["bridge", "GET", "/api/bridge"],
+  ["bridge", "GET", "/api/session"],
+  ["bridge", "GET", "/api/health?scope=bridge"],
+  ["bridge", "GET", "/api/updates"],
+  ["bridge", "POST", "/api/updates/install"],
+  ["bridge", "POST", "/api/runtime/move/install"],
+  ["bridge", "GET", "/api/preferences"],
+  ["bridge", "GET", "/ws"],
+  ["upgraded", "GET", "/ws"],
+  ["upgraded", "GET", "/ws/fap"],
+  ["remote-files", "GET", "/api/fs/file"],
+  ["remote-files", "GET", "/api/workspace/diff/x"],
+  ["remote-files", "GET", "/api/pane/files"],
+  ["remote-files", "GET", "/api/session"],
+  ["pending", "GET", "/api/devices/pending"],
+  ["pending", "POST", "/api/devices/pending/abc"],
+  ["machine", "GET", "/api/health"],
+  ["machine", "GET", "/api/machines"],
+  ["machine", "GET", "/api/pc-links"],
+  ["machine", "GET", "/api/session"],
+  ["machine", "GET", "/ws"],
+  ["machine", "POST", "/api/updates/install"],
 ];
 
 /** the handlers the dispatcher asks in turn, each answering only the paths it knows, up to the tasks */
 const ASKED = "handleAgentsRequest agentInstaller.handle handleAgentCatalogRequest handleIntegrationsRequest handleFileRequest handleWorkspaceRequest handlePluginRequest handlePaneRequest handleTasksRequest";
-/** and the next ones it asks */
-const ASKED_AFTER_TASKS = "handlePlanRequest handleArtifactsRequest handleBtwRequest handleSideQuestionRequest";
+/** and the next ones it asks; timeout(7) is the side question's stand-in using the hold-open callback it is handed */
+const ASKED_AFTER_TASKS = "handlePlanRequest handleArtifactsRequest handleBtwRequest handleSideQuestionRequest timeout(7)";
 
 const EXPECTED: readonly string[] = [
   "owner GET /api/account/approval => 404 unmatched",
@@ -279,8 +351,8 @@ const EXPECTED: readonly string[] = [
   "owner POST /api/machines/m1/runtime/move/install => 299 unmatched timeout(60) timeout(210) handleMachineRequest",
   "owner POST /api/machines/m1/workspace/create => 299 unmatched timeout(60) timeout(80) handleMachineRequest",
   "owner GET /api/machines/local/session => 500 /api/session timeout(60) core.clientSnapshot",
-  "owner GET /api/machines/local/pane/snapshot => 404 unmatched timeout(60) handleAgentsRequest(/api/pane/snapshot) agentInstaller.handle(/api/pane/snapshot) handleAgentCatalogRequest(/api/pane/snapshot) handleIntegrationsRequest(/api/pane/snapshot) handleFileRequest(/api/pane/snapshot,/api/pane/snapshot) handleWorkspaceRequest(/api/pane/snapshot,/api/pane/snapshot) handlePluginRequest(/api/pane/snapshot,/api/pane/snapshot) handlePaneRequest(/api/pane/snapshot,/api/pane/snapshot) handleTasksRequest(/api/pane/snapshot,/api/pane/snapshot) handlePlanRequest(/api/pane/snapshot,/api/pane/snapshot) handleArtifactsRequest(/api/pane/snapshot,/api/pane/snapshot) handleBtwRequest(/api/pane/snapshot,/api/pane/snapshot) handleSideQuestionRequest(/api/pane/snapshot) handlePaneModelRequest(/api/pane/snapshot,/api/pane/snapshot)",
-  "owner GET /api/machines/local/agents => 404 unmatched timeout(60) handleAgentsRequest(/api/agents) agentInstaller.handle(/api/agents) handleAgentCatalogRequest(/api/agents) handleIntegrationsRequest(/api/agents) handleFileRequest(/api/agents,/api/agents) handleWorkspaceRequest(/api/agents,/api/agents) handlePluginRequest(/api/agents,/api/agents) handlePaneRequest(/api/agents,/api/agents) handleTasksRequest(/api/agents,/api/agents) handlePlanRequest(/api/agents,/api/agents) handleArtifactsRequest(/api/agents,/api/agents) handleBtwRequest(/api/agents,/api/agents) handleSideQuestionRequest(/api/agents) handlePaneModelRequest(/api/agents,/api/agents)",
+  "owner GET /api/machines/local/pane/snapshot => 404 unmatched timeout(60) handleAgentsRequest(/api/pane/snapshot) agentInstaller.handle(/api/pane/snapshot) handleAgentCatalogRequest(/api/pane/snapshot) handleIntegrationsRequest(/api/pane/snapshot) handleFileRequest(/api/pane/snapshot,/api/pane/snapshot) handleWorkspaceRequest(/api/pane/snapshot,/api/pane/snapshot) handlePluginRequest(/api/pane/snapshot,/api/pane/snapshot) handlePaneRequest(/api/pane/snapshot,/api/pane/snapshot) handleTasksRequest(/api/pane/snapshot,/api/pane/snapshot) handlePlanRequest(/api/pane/snapshot,/api/pane/snapshot) handleArtifactsRequest(/api/pane/snapshot,/api/pane/snapshot) handleBtwRequest(/api/pane/snapshot,/api/pane/snapshot) handleSideQuestionRequest(/api/pane/snapshot) timeout(7) handlePaneModelRequest(/api/pane/snapshot,/api/pane/snapshot)",
+  "owner GET /api/machines/local/agents => 404 unmatched timeout(60) handleAgentsRequest(/api/agents) agentInstaller.handle(/api/agents) handleAgentCatalogRequest(/api/agents) handleIntegrationsRequest(/api/agents) handleFileRequest(/api/agents,/api/agents) handleWorkspaceRequest(/api/agents,/api/agents) handlePluginRequest(/api/agents,/api/agents) handlePaneRequest(/api/agents,/api/agents) handleTasksRequest(/api/agents,/api/agents) handlePlanRequest(/api/agents,/api/agents) handleArtifactsRequest(/api/agents,/api/agents) handleBtwRequest(/api/agents,/api/agents) handleSideQuestionRequest(/api/agents) timeout(7) handlePaneModelRequest(/api/agents,/api/agents)",
   "owner GET /api/machines/local/unknown => 400 unmatched timeout(60)",
   "owner GET /ws => 426 /ws upgrade",
   "owner GET /ws?machine_id=m1 => 503 /ws",
@@ -341,12 +413,53 @@ const EXPECTED: readonly string[] = [
   `owner POST /api/pane/prompt => 404 unmatched timeout(60) ${ASKED} ${ASKED_AFTER_TASKS} handlePaneModelRequest handlePromptRequest`,
   `owner GET /api/pane/background-agent => 299 unmatched timeout(60) ${ASKED} handleBackgroundAgentRequest`,
   `owner GET /api/sessions/history => 299 /api/sessions/history timeout(60) ${ASKED} ${ASKED_AFTER_TASKS} handleSessionHistoryRequest`,
-  `owner POST /api/sessions/resume => 299 /api/sessions/resume timeout(60) ${ASKED} ${ASKED_AFTER_TASKS} handleSessionResumeRequest`,
+  `owner POST /api/sessions/resume => 299 /api/sessions/resume timeout(60) ${ASKED} ${ASKED_AFTER_TASKS} handleSessionResumeRequest timeout(7)`,
   `owner GET /api/agents/models => 400 /api/agents/models timeout(60) ${ASKED} ${ASKED_AFTER_TASKS} handlePaneModelRequest timeout(20)`,
   `owner GET /api/agents/models?agent= => 400 /api/agents/models timeout(60) ${ASKED} ${ASKED_AFTER_TASKS} handlePaneModelRequest timeout(20)`,
   `owner GET /api/nothing-here => 404 unmatched timeout(60) ${ASKED} ${ASKED_AFTER_TASKS} handlePaneModelRequest`,
   `owner GET / => 299 static ${ASKED} ${ASKED_AFTER_TASKS} handlePaneModelRequest serveStatic`,
   `owner GET /assets/app.js => 299 static ${ASKED} ${ASKED_AFTER_TASKS} handlePaneModelRequest serveStatic`,
+  "owner GET /api/pin-answer/handleAgentsRequest => 299 unmatched timeout(60) handleAgentsRequest",
+  "owner GET /api/pin-answer/agentInstaller.handle => 299 unmatched timeout(60) handleAgentsRequest agentInstaller.handle",
+  "owner GET /api/pin-answer/handleAgentCatalogRequest => 299 unmatched timeout(60) handleAgentsRequest agentInstaller.handle handleAgentCatalogRequest",
+  "owner GET /api/pin-answer/handleIntegrationsRequest => 299 unmatched timeout(60) handleAgentsRequest agentInstaller.handle handleAgentCatalogRequest handleIntegrationsRequest",
+  "owner GET /api/pin-answer/handleFileRequest => 299 unmatched timeout(60) handleAgentsRequest agentInstaller.handle handleAgentCatalogRequest handleIntegrationsRequest handleFileRequest",
+  "owner GET /api/pin-answer/handleWorkspaceRequest => 299 unmatched timeout(60) handleAgentsRequest agentInstaller.handle handleAgentCatalogRequest handleIntegrationsRequest handleFileRequest handleWorkspaceRequest",
+  "owner GET /api/pin-answer/handlePluginRequest => 299 unmatched timeout(60) handleAgentsRequest agentInstaller.handle handleAgentCatalogRequest handleIntegrationsRequest handleFileRequest handleWorkspaceRequest handlePluginRequest",
+  "owner GET /api/pin-answer/handlePaneRequest => 299 unmatched timeout(60) handleAgentsRequest agentInstaller.handle handleAgentCatalogRequest handleIntegrationsRequest handleFileRequest handleWorkspaceRequest handlePluginRequest handlePaneRequest",
+  "owner GET /api/pin-answer/handleTasksRequest => 299 unmatched timeout(60) handleAgentsRequest agentInstaller.handle handleAgentCatalogRequest handleIntegrationsRequest handleFileRequest handleWorkspaceRequest handlePluginRequest handlePaneRequest handleTasksRequest",
+  `owner GET /api/pin-answer/handlePlanRequest => 299 unmatched timeout(60) ${ASKED} handlePlanRequest`,
+  `owner GET /api/pin-answer/handleArtifactsRequest => 299 unmatched timeout(60) ${ASKED} handlePlanRequest handleArtifactsRequest`,
+  `owner GET /api/pin-answer/handleBtwRequest => 299 unmatched timeout(60) ${ASKED} handlePlanRequest handleArtifactsRequest handleBtwRequest`,
+  `owner GET /api/pin-answer/handleSideQuestionRequest => 299 unmatched timeout(60) ${ASKED} ${ASKED_AFTER_TASKS}`,
+  `owner GET /api/pin-answer/handlePaneModelRequest => 299 unmatched timeout(60) ${ASKED} ${ASKED_AFTER_TASKS} handlePaneModelRequest`,
+  "owner POST /api/push/pin-answer => 299 unmatched timeout(60) handlePushRequest",
+  `owner POST /api/pane/prompt/pin-answer => 299 unmatched timeout(60) ${ASKED} ${ASKED_AFTER_TASKS} handlePaneModelRequest handlePromptRequest`,
+  "foreign POST /api/preferences => 403 origin-refusal",
+  "foreign GET /api/preferences => 299 /api/preferences timeout(60) handlePreferencesRequest",
+  "owner POST /api/runtime/move/install => 403 /api/runtime/move/install timeout(60) timeout(180)",
+  "bridge GET /api/bridge => 200 /api/bridge timeout(60) bridgeIdentity",
+  "bridge GET /api/session => 500 /api/session timeout(60) core.clientSnapshot",
+  "bridge GET /api/health?scope=bridge => 200 /api/health",
+  "bridge GET /api/updates => 299 unmatched timeout(60) handleUpdateRequest",
+  "bridge POST /api/updates/install => 299 unmatched timeout(60) handleUpdateRequest",
+  "bridge POST /api/runtime/move/install => 403 /api/runtime/move/install timeout(60) timeout(180)",
+  "bridge GET /api/preferences => 401 auth-refusal",
+  "bridge GET /ws => 426 /ws upgrade",
+  "upgraded GET /ws => upgrade /ws upgrade",
+  "upgraded GET /ws/fap => 299 /ws/fap handleFapSocket",
+  "remote-files GET /api/fs/file => 299 /api/fs/file timeout(60) handleMachineFileRequest",
+  "remote-files GET /api/workspace/diff/x => 299 /api/workspace/diff/x timeout(60) handleMachineFileRequest",
+  "remote-files GET /api/pane/files => 299 /api/pane/files timeout(60) handleMachineFileRequest",
+  "remote-files GET /api/session => 500 /api/session timeout(60) core.clientSnapshot",
+  "pending GET /api/devices/pending => 299 unmatched timeout(60) handlePendingRequest",
+  "pending POST /api/devices/pending/abc => 299 unmatched timeout(60) handlePendingRequest",
+  "machine GET /api/health => 200 /api/health timeout(60) ping",
+  "machine GET /api/machines => 200 /api/machines timeout(60) machineRoster",
+  "machine GET /api/pc-links => 200 /api/pc-links timeout(60) machineRoster",
+  "machine GET /api/session => 500 /api/session timeout(60) core.clientSnapshot",
+  "machine GET /ws => 426 /ws upgrade",
+  "machine POST /api/updates/install => 299 unmatched timeout(60) handleUpdateRequest",
 ];
 
 test("every path and method reaches the handler it reached before, in the same order, under the same route name", async () => {
