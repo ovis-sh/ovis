@@ -756,7 +756,7 @@ const isPart = (job: SoakJob): boolean => job.name.startsWith("Soak (");
  * a merge queue job, scripts/soak-dispatch.ts). An attempt whose soak jobs all were skipped or never started (refused,
  * or its admission failed) ran nothing, and a run with no other is no run.
  */
-export function ranTests(runs: readonly { readonly id: number; readonly created_at: string; readonly run_attempt?: number; readonly conclusion?: string | null }[], jobs: ReadonlyMap<number, readonly SoakJob[]>): { created_at: string; conclusion: string }[] {
+export function ranTests(runs: readonly { readonly id: number; readonly created_at: string; readonly run_attempt?: number; readonly conclusion?: string | null; readonly attempts?: ReadonlyMap<number, string | null> }[], jobs: ReadonlyMap<number, readonly SoakJob[]>): { created_at: string; conclusion: string }[] {
   return runs.flatMap((run) => {
     const parts = (jobs.get(run.id) ?? []).filter(isPart);
     const ran = parts.filter((job) => job.started_at !== null && job.conclusion !== "skipped" && job.conclusion !== null);
@@ -765,14 +765,16 @@ export function ranTests(runs: readonly { readonly id: number; readonly created_
     const last = Math.max(...ran.map((job) => job.run_attempt ?? 1));
     const latest = parts.filter((job) => (job.run_attempt ?? 1) === last);
     const failed = latest.some((job) => job.started_at !== null && job.conclusion !== null && !["success", "cancelled", "skipped"].includes(job.conclusion));
-    // parts never started may be missing from the list: the attempt's own conclusion, when it is the run's latest, says so
-    const cancelled = latest.some((job) => job.conclusion === "cancelled") || (last === (run.run_attempt ?? 1) && run.conclusion === "cancelled");
+    // parts never started may be missing from the list: the selected attempt's own conclusion says so (the run's, when it is
+    // the latest; an earlier one's, read apart, when a later attempt was refused)
+    const own = last === (run.run_attempt ?? 1) ? run.conclusion : run.attempts?.get(last);
+    const cancelled = latest.some((job) => job.conclusion === "cancelled") || own === "cancelled";
     return [{ created_at: run.created_at, conclusion: failed ? "failure" : cancelled ? "cancelled" : "success" }];
   });
 }
 
 const soakRuns = async (repo: string, since: string): Promise<{ created_at: string; conclusion: string }[]> => {
-  type SoakRun = { id: number; created_at: string; status: string; run_attempt?: number; conclusion?: string | null };
+  type SoakRun = { id: number; created_at: string; status: string; run_attempt?: number; conclusion?: string | null; attempts?: Map<number, string | null> };
   let runs: SoakRun[];
   try {
     runs = (JSON.parse(await gh(["api", `repos/${repo}/actions/workflows/soak.yml/runs?per_page=100&branch=main&event=workflow_dispatch&created=>=${since.slice(0, 10)}`, "--paginate", "--slurp"])) as { workflow_runs: SoakRun[] }[]).flatMap((page) => page.workflow_runs);
@@ -785,6 +787,13 @@ const soakRuns = async (repo: string, since: string): Promise<{ created_at: stri
   // every attempt's jobs: a later attempt that was refused does not undo an earlier one that ran
   for (const run of runs.filter(({ status }) => status === "completed")) {
     jobs.set(run.id, (JSON.parse(await gh(["api", `repos/${repo}/actions/runs/${run.id}/jobs?filter=all&per_page=100`, "--paginate", "--slurp"])) as { jobs: SoakJob[] }[]).flatMap((page) => page.jobs));
+    // a run attempted again: each earlier attempt's own conclusion, for the one that ran tests
+    if ((run.run_attempt ?? 1) > 1) {
+      run.attempts = new Map();
+      for (let attempt = 1; attempt < run.run_attempt!; attempt++) {
+        run.attempts.set(attempt, (JSON.parse(await gh(["api", `repos/${repo}/actions/runs/${run.id}/attempts/${attempt}`])) as { conclusion: string | null }).conclusion);
+      }
+    }
   }
   return ranTests(runs, jobs);
 };

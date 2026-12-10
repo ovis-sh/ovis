@@ -191,12 +191,21 @@ export type Tick = { readonly act: "cancel"; readonly ids: readonly number[] } |
 /**
  * One tick of the timer: the queue first (a soak a queue job waits behind is cancelled before anything else is read or
  * started), then the full, fail-closed read for admission, which may itself find a queue job that crossed its minute
- * between the two reads (this tick then cancels too). `now` is read at each read.
+ * between the two reads (this tick then cancels too; when that read fails, the queue's own lists are read once more for
+ * it). `now` is read at each read.
  */
 export async function dispatchTick(repo: string, heartbeat: Heartbeat | string, api: Gh = gh, now: () => number = Date.now): Promise<Tick> {
   const cancel = await toCancel(repo, api, now());
   if (cancel.length > 0) return { act: "cancel", ids: cancel };
-  const seen = await activity(repo, heartbeat, null, api, now());
+  let seen: Activity;
+  try {
+    seen = await activity(repo, heartbeat, null, api, now());
+  } catch (error) {
+    // a list it could not read admits nothing; but a queue job that has waited its minute since is still served
+    const again = await toCancel(repo, api, now());
+    if (again.length > 0) return { act: "cancel", ids: again };
+    throw error;
+  }
   const late = preempted(seen);
   if (late.length > 0) return { act: "cancel", ids: late };
   // the clock read after the lists, so that their time does not age the heartbeat unseen

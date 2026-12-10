@@ -149,6 +149,20 @@ describe("the merge queue comes first", () => {
     const clock = [NOW, NOW + 2_000, NOW + 2_000];
     let reads = 0;
     expect(await dispatchTick("o/r", beat(60, 12), api, () => clock[Math.min(reads++, clock.length - 1)]!)).toEqual({ act: "cancel", ids: [2] });
+    // the same, with a pull request's job list that cannot be read in the admission's read: still cancelled
+    const withPr = [...runs, run(3, ".github/workflows/ci.yml", "pull_request")];
+    const failing = async (args: string[]) => {
+      const path = args[1]!;
+      if (path.includes("/actions/runs?")) return path.includes("status=") ? JSON.stringify([{ workflow_runs: withPr }]) : JSON.stringify({ workflow_runs: withPr });
+      if (path.includes("runs/3/")) throw new Error("HTTP 502");
+      return JSON.stringify([{ jobs: path.includes("runs/1/") ? [job("queued", QUEUE_WAIT_S - 1)] : [] }]);
+    };
+    reads = 0;
+    expect(await dispatchTick("o/r", beat(60, 12), failing, () => clock[Math.min(reads++, clock.length - 1)]!)).toEqual({ act: "cancel", ids: [2] });
+    // no queue job waiting: the read that failed admits nothing
+    const noWait = async (args: string[]) => (args[1]!.includes("runs/1/") ? JSON.stringify([{ jobs: [] }]) : failing(args));
+    reads = 0;
+    await expect(dispatchTick("o/r", beat(60, 12), noWait, () => NOW)).rejects.toThrow("HTTP 502");
   });
 
   it("reads which runs are the soak's and which waiting jobs are the merge queue's", async () => {
