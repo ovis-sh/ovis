@@ -211,15 +211,35 @@ it.skipIf(platform === "win32")("starts once a server that held the state folder
   // as hc's core outlives the server that started it: a child started the way that keeps every open file a program
   // did not mark close-on-exec (node:child_process, as hc connect's own children are) must not keep the lock
   const pidFile = join(dir, "..", `${dir.split("/").pop()}.heir`);
+  // owned before it can start: a run that fails before reading the pid still kills the child and removes the file
+  children.push({ kill: async () => {
+    try { process.kill(Number(readFileSync(pidFile, "utf8")), "SIGKILL"); } catch {}
+    rmSync(pidFile, { force: true });
+  } });
+  const previousHcSocket = process.env["HC_SOCKET"];
+  children.push({ kill: async () => { if (previousHcSocket === undefined) delete process.env["HC_SOCKET"]; else process.env["HC_SOCKET"] = previousHcSocket; } });
+  process.env["HC_SOCKET"] = `${dir}.hc.sock`;
   const holder = await holding(`const { holdFolderForLife } = await import(${JSON.stringify(join(import.meta.dir, "..", "platform", "owner-guard.ts"))});\nholdFolderForLife(${JSON.stringify(dir)});\nconst heir = (await import("node:child_process")).spawn("sleep", ["600"], { stdio: "ignore", detached: true });\nheir.unref();\nawait Bun.write(${JSON.stringify(pidFile)}, String(heir.pid));`);
   const heir = Number(readFileSync(pidFile, "utf8"));
-  children.push({ kill: async () => { try { process.kill(heir, "SIGKILL"); } catch {} rmSync(pidFile, { force: true }); } });
   await holder.kill();
   expect(() => process.kill(heir, 0)).not.toThrow();
   process.env["OVIS_RUNTIME"] = "herdr-core";
   const adapter = await startRuntime(dir, standIn, noLogin);
   if (!adapter) throw new Error("runtime did not start");
   await adapter.stop();
+});
+
+it.skipIf(platform === "win32")("refuses a state folder that is a link, and leaves what it points to as it was", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ovis-hc-link-"));
+  cleanup = () => rmSync(dir, { recursive: true, force: true });
+  const target = join(dir, "target");
+  mkdirSync(target, { mode: 0o755 });
+  chmodSync(target, 0o755);
+  symlinkSync(target, join(dir, "state"));
+  process.env["OVIS_RUNTIME"] = "herdr-core";
+  await expect(startRuntime(join(dir, "state"), standIn, noLogin)).rejects.toThrow(/state directory is a link/);
+  expect(statSync(target).mode & 0o777).toBe(0o755);
+  expect(readdirSync(target)).toEqual([]);
 });
 
 it.skipIf(platform === "win32")("lets go of the state folder when a server of the previous version still serves it", async () => {
