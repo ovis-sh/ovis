@@ -62,10 +62,6 @@
     "apps/host/agents/claude/claude-subagents.ts"
   ],
   [
-    "packages/hc/layout-doc.ts",
-    "packages/hc/snapshot.ts"
-  ],
-  [
     "packages/protocol/markdown.ts",
     "packages/protocol/markdownHtml.ts"
   ],
