@@ -12,6 +12,8 @@ export interface StreamResult {
   readonly writes: number;
   readonly writesPct: number;
   readonly framesPct: number;
+  /** from the last tick until every pane drew the end marker */
+  readonly drainMs: number;
   readonly rendererKind: string;
 }
 
@@ -77,8 +79,9 @@ async function setup(panes: number): Promise<void> {
 }
 
 // agent-like output for `seconds` worth of ticks: each pane gets three coloured lines (one with Hangul and a powerline
-// glyph) on every stride-th tick, staggered. The window ends with the last tick, so a page that makes the timer slip
-// takes longer and its share of writes delivered on time drops; the rAF cadence says how smooth it stayed
+// glyph) on every stride-th tick, staggered. The window ends once every pane drew a last marker written after the last
+// tick, so output a page parses or draws late is measured too, and a page that stops drawing fails. A page that makes
+// the timer slip takes longer and its share of writes delivered on time drops; the rAF cadence says how smooth it stayed
 async function stream(seconds: number, stride: number): Promise<StreamResult> {
   let tick = 0;
   let writes = 0;
@@ -106,14 +109,18 @@ async function stream(seconds: number, stride: number): Promise<StreamResult> {
     }, TICK_MS);
   });
   const elapsed = performance.now() - started;
+  const drawn = allDrew("BENCH-END", 30_000);
+  for (const { term } of terms) term.write("\r\nBENCH-END\r\n");
+  await drawn;
+  const drainMs = performance.now() - started - elapsed;
   running = false;
   const gaps = stamps.slice(1).map((at, i) => at - stamps[i]!).sort((a, b) => a - b);
   return {
-    stride, writes, frames: gaps.length,
+    stride, writes, frames: gaps.length, drainMs,
     frameP95: gaps[Math.min(gaps.length - 1, Math.floor(0.95 * gaps.length))] ?? Number.NaN,
     slowFramePct: (100 * gaps.filter((gap) => gap > 20).length) / Math.max(1, gaps.length),
     writesPct: (100 * writes) / ((elapsed / TICK_MS) * terms.length / stride),
-    framesPct: (100 * gaps.length) / ((elapsed / 1000) * 60),
+    framesPct: (100 * gaps.length) / (((elapsed + drainMs) / 1000) * 60),
     rendererKind: terms[0]?.host.querySelector("[data-renderer-kind]")?.getAttribute("data-renderer-kind") ?? "dom",
   };
 }

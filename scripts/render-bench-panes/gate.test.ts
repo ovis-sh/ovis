@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { confirmed, creep, EXIT, exitCode, judgeRow, ROUNDS, ROWS, runnerDrift, type Baseline, type Row, type Side } from "./gate.ts";
+import { baselineNote, confirmed, creep, exitCode, judgeRow, ROUNDS, ROWS, runnerDrift, type Baseline, type Row, type RowKind, type Side } from "./gate.ts";
 
 const side = (busyPct: number, { writesPct = 99, framesPct = 99, failures = 0, rounds = ROUNDS } = {}): Side => ({
   samples: Array.from({ length: rounds }, () => ({ busyPct, writesPct, framesPct })), failures,
@@ -15,6 +15,7 @@ describe("a row", () => {
     ["1", 14, 15.6, "regression"],
     ["1", 14, 15.3, "pass"],
     ["50/6", 52, 50, "pass"],
+    ["50/6", 52, 58, "regression"],
   ] as const)("%s panes: %d%% -> %d%% busy is a %s", (scene, base, candidate, kind) => {
     expect(judge(scene, side(base), side(candidate)).kind).toBe(kind);
   });
@@ -24,8 +25,15 @@ describe("a row", () => {
     expect(judge("15", side(50, { framesPct: 96 }), side(80)).kind).toBe("inconclusive");
   });
 
-  test("the stress row is reported, never gated", () => {
+  test("a candidate that falls behind where the base kept up is slower, even at a lower busy share", () => {
+    expect(judge("15", side(50), side(40, { writesPct: 80 })).kind).toBe("regression");
+    expect(judge("15", side(50), side(40, { framesPct: 90 })).kind).toBe("regression");
+  });
+
+  test("the stress row is reported, never gated, also when a page run failed", () => {
     expect(judge("50", side(83, { writesPct: 56 }), side(99)).kind).toBe("reported");
+    expect(judge("50", side(83), side(83, { failures: 1, rounds: 4 })).kind).toBe("reported");
+    expect(judge("50", side(83, { failures: 1, rounds: 4 }), side(83)).kind).toBe("reported");
   });
 
   test("a candidate page that fails while the base's does not is a failure, not inconclusive", () => {
@@ -44,26 +52,33 @@ describe("a row", () => {
 });
 
 describe("the confirm pass", () => {
-  test("a row that trips once and not again passes", () => {
-    expect(confirmed(judge("15", side(50), side(60)), judge("15", side(50), side(51))).kind).toBe("pass");
+  const tripped = () => judge("15", side(50), side(60));
+  const failed = () => judge("1", side(14), side(14, { failures: 1, rounds: 4 }));
+  test("a trip seen once and not again passes", () => {
+    expect(confirmed(tripped(), judge("15", side(50), side(51))).kind).toBe("pass");
   });
-  test("a row that trips twice is a regression", () => {
-    expect(confirmed(judge("15", side(50), side(60)), judge("15", side(50), side(59))).kind).toBe("regression");
+  test("a trip seen twice is a regression, and a failure seen twice is a failure", () => {
+    expect(confirmed(tripped(), judge("15", side(50), side(59))).kind).toBe("regression");
+    expect(confirmed(failed(), failed()).kind).toBe("failure");
   });
-  test("a trip with no confirm pass is not a regression", () => {
-    expect(confirmed(judge("15", side(50), side(60)), undefined).kind).toBe("inconclusive");
+  test("a candidate failure seen once and not again passes", () => {
+    expect(confirmed(failed(), judge("1", side(14), side(14))).kind).toBe("pass");
+  });
+  test("a confirm pass that says nothing, or says something else, stays inconclusive", () => {
+    expect(confirmed(tripped(), judge("15", side(50, { writesPct: 90 }), side(60))).kind).toBe("inconclusive");
+    expect(confirmed(tripped(), failed()).kind).toBe("inconclusive");
+    expect(confirmed(tripped(), undefined).kind).toBe("inconclusive");
   });
 });
 
 describe("the exit", () => {
-  const rows = (...kinds: ("pass" | "regression" | "inconclusive" | "failure" | "reported")[]) =>
-    kinds.map((kind, i) => ({ scene: String(i), kind, base: null, candidate: null, reason: "" }));
-  test("passes, fails on a regression or a failure, and fails an inconclusive run only on main", () => {
-    expect(exitCode(rows("pass", "reported"), false)).toBe(EXIT.pass);
-    expect(exitCode(rows("pass", "regression"), false)).toBe(EXIT.regression);
-    expect(exitCode(rows("regression", "failure"), false)).toBe(EXIT.failure);
-    expect(exitCode(rows("pass", "inconclusive"), false)).toBe(EXIT.pass);
-    expect(exitCode(rows("pass", "inconclusive"), true)).toBe(EXIT.inconclusive);
+  const rows = (...kinds: RowKind[]) => kinds.map((kind, i) => ({ scene: String(i), kind, base: null, candidate: null, reason: "" }));
+  test("0 passes, 3 is a regression, 1 a failure, and 4 an inconclusive run on main only", () => {
+    expect(exitCode(rows("pass", "reported"), false)).toBe(0);
+    expect(exitCode(rows("pass", "regression"), false)).toBe(3);
+    expect(exitCode(rows("regression", "failure"), false)).toBe(1);
+    expect(exitCode(rows("pass", "inconclusive"), false)).toBe(0);
+    expect(exitCode(rows("pass", "inconclusive"), true)).toBe(4);
   });
 });
 
@@ -71,15 +86,21 @@ describe("the baseline guards", () => {
   const baseline: Baseline = { fingerprint: { cpu: "Intel(R) Xeon(R) Processor", cpus: 4, chromeMajor: 157 }, busyPct: { "1": 13.7, "15": 58.4, "50/6": 52.6 } };
   const same = baseline.fingerprint;
   const other = { ...same, chromeMajor: 158 };
+  const recorded = { "1": 13.7, "15": 58.4, "50/6": 52.6 };
 
-  test("a base side far from the record on the same runner class is drift; another class is not judged", () => {
+  test("a base side far from the record on the same runner class is drift; another class is not judged, and says so", () => {
     expect(runnerDrift(baseline, same, { "1": 14, "15": 58, "50/6": 53 })).toEqual([]);
     expect(runnerDrift(baseline, same, { "1": 14, "15": 70, "50/6": 53 })).toHaveLength(1);
     expect(runnerDrift(baseline, other, { "1": 30, "15": 90, "50/6": 90 })).toEqual([]);
+    expect(baselineNote(baseline, other)).toContain("not this runner");
+    expect(baselineNote(baseline, same)).toContain("applies to this runner");
   });
 
-  test("main more than 10% over the record is creep", () => {
-    expect(creep(baseline, same, { "1": 14.5, "15": 63, "50/6": 55 })).toEqual([]);
-    expect(creep(baseline, same, { "1": 14.5, "15": 65, "50/6": 55 })).toEqual(["15: main measures 65.0% busy, recorded 58.4%"]);
+  test("main more than 10% over the record is creep, only where its base still measures as recorded", () => {
+    expect(creep(baseline, same, recorded, { "1": 14.5, "15": 63, "50/6": 55 })).toEqual([]);
+    expect(creep(baseline, same, recorded, { "1": 14.5, "15": 65, "50/6": 55 })).toEqual(["15: main measures 65.0% busy, recorded 58.4%"]);
+    // the runner moved: base and main both higher is drift, not creep
+    expect(creep(baseline, same, { ...recorded, "15": 68 }, { "1": 14.5, "15": 68, "50/6": 55 })).toEqual([]);
+    expect(creep(baseline, other, recorded, { "1": 30, "15": 90, "50/6": 90 })).toEqual([]);
   });
 });

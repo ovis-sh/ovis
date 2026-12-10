@@ -9,13 +9,13 @@ import { chromium, type Browser } from "playwright-core";
 import { appContext } from "../app-context.ts";
 import { chromePath } from "../chrome-path.ts";
 import {
-  confirmed, creep, EXIT, exitCode, judgeRow, median, ROUNDS, ROWS, runnerDrift, table,
+  baselineNote, confirmed, creep, EXIT, exitCode, judgeRow, median, needsConfirm, ROUNDS, ROWS, runnerDrift, table,
   type Baseline, type Fingerprint, type RowRuns, type RowVerdict, type Sample, type Side,
 } from "./gate.ts";
 
 interface Bench {
   setup(panes: number): Promise<void>;
-  stream(seconds: number, stride: number): Promise<{ writesPct: number; framesPct: number; rendererKind: string }>;
+  stream(seconds: number, stride: number): Promise<{ writesPct: number; framesPct: number; drainMs: number; rendererKind: string }>;
 }
 type BenchWindow = { renderBench?: Bench };
 
@@ -82,11 +82,12 @@ const sceneOf = (scene: string) => {
   return { panes: Number(panes), stride: Number(stride) };
 };
 
-async function runScene(browser: Browser, scene: string, origins: { base?: string; candidate: string }): Promise<RowRuns> {
+// `candidateFirst`: the confirm pass starts with the other side, so neither side always runs first
+async function runScene(browser: Browser, scene: string, origins: { base?: string; candidate: string }, candidateFirst = false): Promise<RowRuns> {
   const { panes, stride } = sceneOf(scene);
   const sides = { base: { samples: [] as Sample[], failures: 0 }, candidate: { samples: [] as Sample[], failures: 0 } };
   for (let round = 1; round <= ROUNDS; round++) {
-    const order = (["base", "candidate"] as const).filter((side) => origins[side] !== undefined);
+    const order = (candidateFirst ? ["candidate", "base"] as const : ["base", "candidate"] as const).filter((side) => origins[side] !== undefined);
     if (round % 2 === 0) order.reverse();
     for (const side of order) {
       try {
@@ -120,19 +121,24 @@ try {
       console.log(JSON.stringify({ ...record, chrome: browser.version(), recorded: new Date().toISOString().slice(0, 10) }, null, 2));
     } else {
       const verdicts: RowVerdict[] = [];
+      const confirms: RowRuns[] = [];
       for (const [i, row] of ROWS.entries()) {
         const first = judgeRow(row, runs[i]!);
-        verdicts.push(first.kind === "regression" ? confirmed(first, judgeRow(row, await runScene(browser, row.scene, origins))) : first);
+        if (!needsConfirm(first)) { verdicts.push(first); continue; }
+        const again = await runScene(browser, row.scene, origins, true);
+        confirms.push(again);
+        verdicts.push(confirmed(first, judgeRow(row, again)));
       }
       const baseline: Baseline = JSON.parse(readFileSync(join(import.meta.dir, "baseline.json"), "utf8"));
-      const drift = runnerDrift(baseline, fingerprint, Object.fromEntries(runs.map((row) => [row.scene, busyOf(row.base)])));
-      const crept = values.main ? creep(baseline, fingerprint, Object.fromEntries(runs.map((row) => [row.scene, busyOf(row.candidate)]))) : [];
+      const baseMedians = Object.fromEntries(runs.map((row) => [row.scene, busyOf(row.base)]));
+      const drift = runnerDrift(baseline, fingerprint, baseMedians);
+      const crept = values.main ? creep(baseline, fingerprint, baseMedians, Object.fromEntries(runs.map((row) => [row.scene, busyOf(row.candidate)]))) : [];
       code = exitCode(verdicts, values.main);
       if (code === EXIT.pass && crept.length > 0) code = EXIT.regression;
       if (code === EXIT.pass && values.main && drift.length > 0) code = EXIT.inconclusive;
       const report = [
         "## Terminal rendering at 1, 15 and 50 panes (DOM, base vs candidate)", "", table(verdicts), "",
-        `Runner: ${fingerprint.cpu}, ${fingerprint.cpus} CPUs, Chrome ${browser.version()}.`,
+        `Runner: ${fingerprint.cpu}, ${fingerprint.cpus} CPUs, Chrome ${browser.version()}. ${baselineNote(baseline, fingerprint)}`,
         ...(drift.length ? ["", `Runner drift against baseline.json: ${drift.join("; ")}.`] : []),
         ...(crept.length ? ["", `Creep on main against baseline.json: ${crept.join("; ")}.`] : []),
         "", `Exit ${code}.`, "",
@@ -140,7 +146,7 @@ try {
       console.log(report);
       const summary = process.env["GITHUB_STEP_SUMMARY"];
       if (summary) appendFileSync(summary, report);
-      if (values.out) writeFileSync(values.out, JSON.stringify({ fingerprint, runs, verdicts, drift, crept, code }, null, 2));
+      if (values.out) writeFileSync(values.out, JSON.stringify({ fingerprint, runs, confirms, verdicts, drift, crept, code }, null, 2));
     }
   } finally {
     await browser.close();
