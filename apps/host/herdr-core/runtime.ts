@@ -227,12 +227,13 @@ export async function startRuntime(stateDir: string, find: (onRefused?: (bin: st
     await reading;
     throw error;
   }
-  // on Windows the pipe is named after the folder itself: a junction or a short (8.3) spelling of it names the same pipe
-  const address = adapterAddress(unix ? stateDir : realpathSync.native(stateDir), platform);
   let adapter: HerdrCoreAdapter | null = null;
   let resumes: ResumeReports | null = null;
-  let hc: HcConnection;
+  let hc: HcConnection | null = null;
+  let address: string;
   try {
+    // on Windows the pipe is named after the folder itself: a junction or a short (8.3) spelling of it names the same pipe
+    address = adapterAddress(unix ? stateDir : realpathSync.native(stateDir), platform);
     // a server of the previous version takes no lock: its adapter's socket says it serves the folder. Asked before
     // this server reaches the core, so a refused start restarts nothing there
     if (await coreAnswers(address)) throw new Error("Another Ovis owns this state directory: the herdr-core socket is still listening");
@@ -270,9 +271,10 @@ export async function startRuntime(stateDir: string, find: (onRefused?: (bin: st
     // before the server reads its first snapshot: what it names the herdr by is fixed for the run
     reached = unix && hcMachine() === null ? await reachedCore(hc) : null;
   } catch (error) {
-    // a start that fails falls back to herdr in this process (apps/host/index.ts): it serves and holds nothing then
+    // a start that fails leaves nothing it started: no adapter, no line to the core, no hold on the folder, so a
+    // caller that goes on (a saved choice falls back to herdr in this process, apps/host/index.ts) starts afresh
     if (adapter !== null) await Promise.resolve().then(() => adapter!.stop()).catch(() => {});
-    release();
+    finish();
     throw error;
   }
   serveRuntime(HERDR_CORE);
@@ -294,7 +296,7 @@ export async function startRuntime(stateDir: string, find: (onRefused?: (bin: st
   function finish(): void {
     release();
     release = () => {};
-    hc.close();
+    hc?.close();
     connection = null;
     marker = null;
     terminalEnvironment = {};

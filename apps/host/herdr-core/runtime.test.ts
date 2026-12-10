@@ -194,8 +194,8 @@ async function holding(code: string): Promise<{ kill: () => Promise<void> }> {
 
 it.skipIf(platform === "win32")("refuses a state folder another server holds, and starts once that server is killed", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ovis-hc-held-"));
-  const holder = await holding(`const { holdFolderForLife } = await import(${JSON.stringify(join(import.meta.dir, "..", "platform", "owner-guard.ts"))});\nholdFolderForLife(${JSON.stringify(dir)});`);
   cleanup = () => rmSync(dir, { recursive: true, force: true });
+  const holder = await holding(`const { holdFolderForLife } = await import(${JSON.stringify(join(import.meta.dir, "..", "platform", "owner-guard.ts"))});\nholdFolderForLife(${JSON.stringify(dir)});`);
   process.env["OVIS_RUNTIME"] = "herdr-core";
   await expect(startRuntime(dir, standIn, noLogin)).rejects.toThrow(/Another Ovis owns this state directory: .* is held/);
   await holder.kill();
@@ -205,11 +205,27 @@ it.skipIf(platform === "win32")("refuses a state folder another server holds, an
   finally { await adapter.stop(); }
 });
 
+it.skipIf(platform === "win32")("starts once a server that held the state folder died, though a program it started lives on", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ovis-hc-heir-"));
+  cleanup = () => rmSync(dir, { recursive: true, force: true });
+  // as hc's core outlives the server that started it: the holder's child is told the holder's lock, never handed it
+  const pidFile = join(dir, "..", `${dir.split("/").pop()}.heir`);
+  const holder = await holding(`const { holdFolderForLife } = await import(${JSON.stringify(join(import.meta.dir, "..", "platform", "owner-guard.ts"))});\nholdFolderForLife(${JSON.stringify(dir)});\nconst heir = Bun.spawn(["sleep", "600"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });\nheir.unref();\nawait Bun.write(${JSON.stringify(pidFile)}, String(heir.pid));`);
+  const heir = Number(readFileSync(pidFile, "utf8"));
+  children.push({ kill: async () => { try { process.kill(heir, "SIGKILL"); } catch {} rmSync(pidFile, { force: true }); } });
+  await holder.kill();
+  expect(() => process.kill(heir, 0)).not.toThrow();
+  process.env["OVIS_RUNTIME"] = "herdr-core";
+  const adapter = await startRuntime(dir, standIn, noLogin);
+  if (!adapter) throw new Error("runtime did not start");
+  await adapter.stop();
+});
+
 it.skipIf(platform === "win32")("lets go of the state folder when a server of the previous version still serves it", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ovis-hc-old-"));
+  cleanup = () => rmSync(dir, { recursive: true, force: true });
   // as v0.5.16 serves herdr-core: its adapter's socket in the folder, and no lock
   const old = await holding(`Bun.listen({ unix: ${JSON.stringify(join(dir, "herdr-core.sock"))}, socket: { data() {} } });`);
-  cleanup = () => rmSync(dir, { recursive: true, force: true });
   process.env["OVIS_RUNTIME"] = "herdr-core";
   await expect(startRuntime(dir, standIn, noLogin)).rejects.toThrow(/socket is still listening/);
   await old.kill();
