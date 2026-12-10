@@ -1,5 +1,5 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test";
-import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { editHcConfig, withHistoryMb } from "./hc-config.ts";
@@ -70,6 +70,13 @@ describe("editHcConfig", () => {
       return `${text}# more\n`;
     });
     expect([readFileSync(path, "utf8"), statSync(path).mode & 0o777]).toEqual(["history_mb = 2\nnotes = false\n", 0o600]);
+    // the partial a stopped edit staged is gone
+    expect(readdirSync(join(dir, "herdr-core"))).toEqual(["config.toml"]);
+  });
+
+  it("throws a read that fails, rather than taking the file for one it may not edit", () => {
+    mkdirSync(path, { recursive: true });
+    expect(() => editHcConfig(path, withHistoryMb)).toThrow(/EISDIR|illegal operation on a directory/);
   });
 
   it("leaves a file that is not UTF-8 as it is, and leaves no partial file behind", () => {

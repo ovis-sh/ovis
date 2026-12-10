@@ -1,4 +1,5 @@
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -24,32 +25,39 @@ export function topLevelKeyLine(lines: string[], key: string): number {
  */
 export function editHcConfig(path: string, edit: (text: string) => string): void {
   const read = (): { text: string | null; mode: number } | null => {
+    let bytes: Buffer;
+    let mode: number;
     try {
-      // a file that is not UTF-8 is not one to rewrite: decoded loosely, its bytes would come back changed
-      let text: string | null;
-      try { text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readFileSync(path)); } catch { text = null; }
-      return { text, mode: statSync(path).mode & 0o777 };
-    } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; }
+      bytes = readFileSync(path);
+      mode = statSync(path).mode & 0o777;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw error;
+    }
+    // a file that is not UTF-8 is not one to rewrite: decoded loosely, its bytes would come back changed
+    try { return { text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes), mode }; }
+    catch { return { text: null, mode }; }
   };
   const before = read();
   if (before?.text === null) return;
   const next = edit(before?.text ?? "");
   if (next === (before?.text ?? "")) return;
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  // hc reads the file at any moment: it sees the old one or the new one, never half of it. The new one has the
-  // old one's mode from its first byte
-  const partial = `${path}.ovis-${process.pid}`;
+  // hc reads the file at any moment: it sees the old one or the new one, never half of it. The new one is this
+  // call's own (a name nothing else has, made only if it is not there) and has the old one's mode from its first byte
+  const partial = `${path}.ovis-${process.pid}-${randomUUID()}`;
+  let published = false;
   try {
-    rmSync(partial, { force: true });
-    writeFileSync(partial, next, { mode: before?.mode ?? 0o644 });
+    writeFileSync(partial, next, { mode: before?.mode ?? 0o644, flag: "wx" });
     if (before) chmodSync(partial, before.mode);
     // a save the person made since the read wins (its text or its mode): the file is replaced only while it is
     // still as it was read
     const now = read();
     if (now?.text !== before?.text || now?.mode !== before?.mode) return;
     renameSync(partial, path);
+    published = true;
   } finally {
-    rmSync(partial, { force: true });
+    if (!published) rmSync(partial, { force: true });
   }
 }
 
