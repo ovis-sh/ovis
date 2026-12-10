@@ -2,6 +2,8 @@ import { expect, test } from "bun:test";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { actionlintArchive } from "./actionlint-asset.ts";
+import { checkWithActionlintFixture } from "./check-actionlint-fixture.ts";
 
 const root = join(import.meta.dir, "..");
 const bin = process.execPath;
@@ -67,6 +69,7 @@ linux("the bundle's archive child does not inherit the job token", () => {
   const script = f.copy("scripts/build-remote-bundle.ts");
   f.copy("scripts/release-asset.ts");
   f.copy("scripts/pty-sidecar.ts");
+  f.copy("scripts/remote-bundle-assets.ts");
   f.write("packages/protocol/machines.ts", "export const REMOTE_BUNDLE_VERSION = 1;");
   f.write("dist/index.html", "");
   f.write("package.json", '{"version":"1.0.0"}');
@@ -83,6 +86,25 @@ linux("the bundle's archive child does not inherit the job token", () => {
   expect(f.seen()).toEqual(["bundle-tar:"]);
 });
 
+linux("the CI bundle rechecks its prefetched herdr before starting the build", () => {
+  using f = fixture();
+  const script = f.copy("scripts/build-remote-bundle.ts");
+  f.copy("scripts/release-asset.ts");
+  f.copy("scripts/pty-sidecar.ts");
+  f.copy("scripts/remote-bundle-assets.ts");
+  f.write("packages/protocol/machines.ts", "export const REMOTE_BUNDLE_VERSION = 1;");
+  f.write("dist/index.html", "");
+  f.write("node_modules/.cache/bundle-herdr-0.9.3/herdr-linux-x86_64", "corrupt fixture");
+  f.write("scripts/server-artifact.ts", `
+    export const binaryName = () => "server";
+    export const stageServerArtifact = () => { throw new Error("started before checking herdr"); };
+  `);
+  const ran = f.run([bin, script, "linux-x64"]);
+  expect(ran.exitCode).toBe(1);
+  expect(ran.stderr.toString()).toContain("Runtime checksum mismatch");
+  expect(ran.stderr.toString()).not.toContain("started before checking herdr");
+});
+
 linux("check's Git identity probe and normal steps do not inherit the job token", () => {
   using f = fixture();
   // Leave the rest of check's Git probes functional, but distinguish the early identity query.
@@ -92,8 +114,8 @@ if [ "$1" = config ] && [ "$2" = user.email ]; then
 fi
 exec /usr/bin/git "$@"
 `, 0o755);
-  f.plant("node_modules/.cache/actionlint-1.7.12/actionlint", "check-plain", "exit 19");
-  const ran = f.run([bin, join(root, "scripts/check.ts"), "fast"]);
+  const script = checkWithActionlintFixture(f.dir, `#!/bin/sh\nset -- check-plain\n${probe}\nexit 19\n`);
+  const ran = f.run([bin, script, "fast"]);
   expect(ran.exitCode).not.toBe(0);
   expect(f.seen()).toEqual(["check-git:", "check-plain:"]);
 });
@@ -118,6 +140,15 @@ linux("ffmpeg's version probe does not inherit the job token", () => {
   expect(f.seen()).toEqual(["ffmpeg:"]);
 });
 
+linux("the token-bearing ffmpeg invocation does not run a binary from PATH before checksum verification", () => {
+  using f = fixture();
+  f.plant("bin/ffmpeg", "unverified-ffmpeg", "echo 'ffmpeg version 7.0.2-static fixture'");
+  f.plant("bin/bun", "ffmpeg-download", "exit 19");
+  const ran = f.run(["bash", f.copy("scripts/ci-ffmpeg.sh"), "--pinned"]);
+  expect(ran.exitCode).toBe(19);
+  expect(f.seen()).toEqual(["ffmpeg-download:present"]);
+});
+
 linux("the setup-ci fallback only passes the job token to the download entry point", () => {
   using f = fixture();
   const action: unknown = Bun.YAML.parse(readFileSync(join(root, ".github/actions/setup-ci/action.yml"), "utf8"));
@@ -125,8 +156,9 @@ linux("the setup-ci fallback only passes the job token to the download entry poi
       typeof action.runs !== "object" || !("steps" in action.runs) || !Array.isArray(action.runs.steps)) {
     throw new Error("Missing setup-ci steps");
   }
-  const step: unknown = action.runs.steps.find((value: { name?: string }) => value.name === "Rust PTY host");
+  const step: unknown = action.runs.steps.find((value: { name?: string }) => value.name === "Fetch released Rust PTY host");
   if (!step || typeof step !== "object" || !("run" in step) || typeof step.run !== "string") throw new Error("Missing PTY host step");
+  f.copy("scripts/ci-pty-host.sh");
   f.write("bin/bun", `#!/bin/sh
 case "$2" in
   *'await install()'*) (probe() { ${probe}; }; probe setup-install); exit 3 ;;
@@ -143,6 +175,22 @@ esac
   expect(f.seen()).toEqual(["setup-install:present", "setup-git:", "setup-curl:", "setup-download:present"]);
 });
 
+linux("the PTY download step requests a later build without compiling or executing checkout code", () => {
+  using f = fixture();
+  f.plant("bin/bun", "setup-install", "exit 3");
+  f.plant("bin/git", "setup-git", "echo fixture-tree");
+  f.plant("bin/curl", "setup-curl", "exit 0");
+  f.plant("bin/cargo", "unexpected-cargo", "exit 19");
+  const output = f.write("outputs", "");
+  const ran = f.run(["/bin/bash", join(root, "scripts/ci-pty-host.sh")], {
+    PATH: `${join(f.dir, "bin")}:/usr/bin:/bin`, RUNNER_OS: "Linux", RUNNER_ARCH: "X64",
+    REPOSITORY: "example/project", GITHUB_OUTPUT: output, BASH_ENV: "",
+  });
+  expect(ran.exitCode, ran.stderr.toString()).toBe(0);
+  expect(readFileSync(output, "utf8")).toBe("build=true\n");
+  expect(f.seen()).toEqual(["setup-install:present", "setup-git:", "setup-curl:"]);
+});
+
 linux("actionlint logs transient failures and stops as soon as the token is rejected", () => {
   using f = fixture();
   const preload = f.write("fetch.ts", `
@@ -156,11 +204,40 @@ linux("actionlint logs transient failures and stops as soon as the token is reje
       return new Response(null, { status });
     };
   `);
-  const ran = f.run([bin, "--preload", preload, join(root, "scripts/check.ts"), "fast"]);
+  const ran = f.run([bin, "--preload", preload, join(root, "scripts/actionlint-asset.ts")]);
   const stderr = ran.stderr.toString();
   expect(ran.exitCode).not.toBe(0);
   expect(ran.stdout.toString().match(/fixture HTTP \d+/g)).toEqual(["fixture HTTP 408", "fixture HTTP 403", "fixture HTTP 401"]);
   expect(stderr).toContain("github.com: HTTP 408");
   expect(stderr).toContain("github.com: HTTP 403, then api.github.com: HTTP 401");
   expect(stderr).not.toContain(token);
+});
+
+linux("actionlint retries a response whose body fails after the headers arrived", () => {
+  using f = fixture();
+  const preload = f.write("fetch.ts", `
+    let attempt = 0;
+    globalThis.fetch = async () => {
+      console.log("fixture attempt", ++attempt);
+      if (attempt > 1) return new Response(null, { status: 404 });
+      return new Response(new ReadableStream({
+        start(controller) { controller.error(new Error("broken body, signed fixture URL")); },
+      }));
+    };
+  `);
+  const ran = f.run([bin, "--preload", preload, join(root, "scripts/check.ts"), "fast"]);
+  expect(ran.exitCode).toBe(1);
+  expect(ran.stdout.toString().match(/fixture attempt \d+/g)).toEqual(["fixture attempt 1", "fixture attempt 2"]);
+  expect(ran.stderr.toString()).toContain("github.com: HTTP 404");
+  expect(ran.stderr.toString()).not.toContain("signed fixture URL");
+});
+
+linux("check refuses a corrupt actionlint archive instead of running a cached executable", () => {
+  using f = fixture();
+  f.write(actionlintArchive, "corrupt fixture");
+  f.plant(join(dirname(actionlintArchive), "actionlint"), "unchecked-actionlint", "exit 0");
+  const ran = f.run([bin, join(root, "scripts/check.ts"), "fast"]);
+  expect(ran.exitCode).toBe(1);
+  expect(ran.stderr.toString()).toContain("archive did not match its pinned SHA-256");
+  expect(f.seen()).toEqual([""]);
 });

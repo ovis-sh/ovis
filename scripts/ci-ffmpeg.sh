@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Prints the path of the ffmpeg the relay media run encodes its test video with (FFMPEG in
 # scripts/relay-media-browser-qa.ts): a static Linux x64 build pinned by release and SHA-256, as
-# scripts/check.ts pins actionlint. An ffmpeg on PATH that reports the pinned version is used as it
-# is; otherwise the pinned archive is fetched once, checked and kept in node_modules/.cache.
+# actionlint-asset.ts pins actionlint. Locally, a matching ffmpeg on PATH or in the cache is fine.
+# The token-bearing CI step uses --pinned: never run a binary before verifying the downloaded bytes.
 set -euo pipefail
 
 release_token=${GITHUB_TOKEN-}
@@ -18,7 +18,7 @@ repo="$(cd -- "$script_dir/.." && pwd)"
 
 reports_pinned() { "$1" -hide_banner -version 2>/dev/null | head -n 1 | grep -q "^ffmpeg version $version "; }
 
-if found="$(command -v ffmpeg)" && reports_pinned "$found"; then
+if [ "${1-}" != "--pinned" ] && found="$(command -v ffmpeg)" && reports_pinned "$found"; then
   printf '%s\n' "$found"
   exit 0
 fi
@@ -29,7 +29,7 @@ fi
 
 dir="$repo/node_modules/.cache/ffmpeg-$release"
 binary="$dir/ffmpeg"
-if [ ! -x "$binary" ] || ! reports_pinned "$binary"; then
+if [ "${1-}" = "--pinned" ] || [ ! -x "$binary" ] || ! reports_pinned "$binary"; then
   mkdir -p "$dir"
   printf '%s\n' "[setup] Fetching ffmpeg $version (ffmpeg-static $release)..." >&2
   GITHUB_TOKEN="$release_token" bun "$script_dir/release-asset.ts" \

@@ -7,7 +7,8 @@ export class ReleaseAssetMissing extends Error {}
 
 type Get = (url: URL, init: RequestInit) => Promise<Response>;
 
-// Capture the CI token before any caller starts children, but keep it for subsequent downloads.
+// Keep the token out of the environment explicitly passed to children, but retain it for subsequent downloads.
+// This does not hide the process's initial environment from other processes; the CI step is the boundary.
 // A token in a person's shell must not change local anonymous downloads.
 const inActions = process.env["GITHUB_ACTIONS"] === "true";
 const jobToken = inActions ? process.env["GITHUB_TOKEN"] : undefined;
