@@ -129,6 +129,10 @@ class Bucket {
   rest(milliseconds: number): void {
     this.updated -= Math.max(0, milliseconds);
   }
+  /** Frames allowed on top of the balance, up to the burst. */
+  grant(frames: number): void {
+    this.tokens = Math.min(this.burst, this.tokens + Math.max(0, frames));
+  }
   capacity(): number {
     return this.burst;
   }
@@ -1343,6 +1347,14 @@ export class MuxEngine {
    */
   restAfterSuspension(milliseconds: number): void {
     this.frameBucket.rest(milliseconds);
+  }
+  /**
+   * A resume's flight, authenticated by its counts: `frames` the peer sends again at once, sent under its rate before the
+   * cut. They are granted on top of what the peer has left, up to its burst, once for that resume; whatever it sends
+   * past them is charged as always.
+   */
+  grantReceive(frames: number): void {
+    this.frameBucket.grant(frames);
   }
   /** The most frames the peer may send at one instant. */
   get receiveBurst(): number {

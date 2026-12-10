@@ -7,7 +7,7 @@ import { PENDING_MS, pairFingerprint, signPairProof } from "../protocol/pair-fin
 import { ACCOUNT_APPROVAL } from "./relay-mux.ts";
 import { channelBinding, helloDigest, openClientSecureChannel, openKeyedChannel, PROTECTED_HANDSHAKE_FAILED_CLOSE_CODE, PROTECTED_RECORD_FAILED_CLOSE_CODE } from "./relay-e2ee.ts";
 import { parseResumeRefusal, ResumeClient } from "../crypto/resume-keys.ts";
-import type { ResumeRefusalCode } from "../crypto/resume-keys.ts";
+import type { ResumeAnswer, ResumeRefusalCode } from "../crypto/resume-keys.ts";
 import { ClientResume, isReceipt, ResumeAdapter } from "./relay-resume.ts";
 import type { ClientResumeAttempt } from "./relay-resume.ts";
 import { nextSuiteRecord, suiteNotice } from "../crypto/suite-record.ts";
@@ -508,7 +508,7 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
       if (phase === "closed") return;
       if (typeof data === "string") throw new MuxProtocolError("protocol_error", "Expected binary mux frame");
       const bytes = new Uint8Array(data);
-      if (phase === "ready") { mux?.receive(bytes); return; }
+      if (phase === "ready") { adapter.creditReceipt(bytes); mux?.receive(bytes); return; }
       const frame = decodeFrame(bytes);
       if (options.accountOpensAll && phase === "welcome" && frame.type === FrameType.SESSION_ERROR && frame.payload.code === "unsupported_extension") throw new AccountOpenUnsupportedError();
       if (frame.type === FrameType.SESSION_ERROR) throw new MuxProtocolError(frame.payload.code, frame.payload.message, frame.payload.receipts, frame.payload.hold);
@@ -656,7 +656,7 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
       if (answered) mux.receive(answered);
       if (challenge) mux.receive(challenge);
       mux.receive(bytes);
-      if (receipt) mux.receive(receipt);
+      if (receipt) { adapter.creditReceipt(receipt); mux.receive(receipt); }
       mux.authenticate(admitted.device_id ?? frame.payload.device_id);
       phase = "ready";
       clearTimeout(deadline);
@@ -694,12 +694,14 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
       if (core) laneHosts.set(core, {
         channel, adapter, clock: baseClock, rekeyEvery: rekeyInterval,
         record: (data) => carried(data),
-        adopt: (next, carrier, peerReceived, proof) => {
-          adapter.acknowledge(peerReceived);
+        adopt: (next, carrier, peer, proof) => {
+          // the proof and the PC's replay, which its counts name, before either reaches the engine
+          adapter.grantReplay(peer.submitted);
+          adapter.acknowledge(peer.received);
           carried(proof);
           socket = next;
           secure = carrier;
-          adapter.resume({ send: (data) => carrier.send(data) }, peerReceived);
+          adapter.resume({ send: (data) => carrier.send(data) }, peer.received);
         },
         lost: (from) => stop(new MuxProtocolError("internal_error", "Relay socket closed"), 4000, from),
       });
@@ -872,7 +874,7 @@ interface LaneHost {
   /** A record of the live carrier, once a lane's carrier is adopted. */
   record(data: string | ArrayBuffer): void;
   /** The proof arrived in time on `socket`: its carrier becomes the channel's live one (client step 7). */
-  adopt(socket: RelaySocket, carrier: SecureChannel, peerReceived: bigint, proof: string | ArrayBuffer): void;
+  adopt(socket: RelaySocket, carrier: SecureChannel, peer: ResumeAnswer, proof: string | ArrayBuffer): void;
   /** The live carrier on `from` went. */
   lost(from: RelaySocket): void;
 }
@@ -990,7 +992,7 @@ function openResumeLane(offer: RelayOffer, options: RelayChannelOptions, attempt
               if (!isReceipt(data)) { lane.closed(); return; }
               if (!lane.firstRecord()) return;
               proven = true;
-              host.adopt(socket, carrier, taken.peer.received, data);
+              host.adopt(socket, carrier, taken.peer, data);
               done(host.channel);
             },
             onclose: () => ended(),

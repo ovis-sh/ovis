@@ -364,8 +364,10 @@ export class RelaySession implements ResumeHost {
     for (const socket of this.sockets.values()) if (socket) socket.data.away = true;
   }
 
-  confirm(channel: SecureChannel, peerReceived: bigint): void {
+  confirm(channel: SecureChannel, peerReceived: bigint, peerSubmitted: bigint): void {
     this.carrier = channel;
+    // the receipt that confirmed and the device's replay, which its counts name, before either reaches the engine
+    this.adapter.grantReplay(peerSubmitted);
     // the proof: this end's first record on the carrier, before any frame of the engine
     void channel.send(this.adapter.ownReceipt().slice().buffer).catch(() => {});
     this.adapter.acknowledge(peerReceived);
@@ -398,6 +400,7 @@ export class RelaySession implements ResumeHost {
     const bytes = new Uint8Array(data);
     // a client that closes on purpose says so first: its session ends at the carrier's loss instead of waiting a window
     if (bytes[1] === FrameType.GOAWAY && this.resumable) this.forgetResume();
+    this.adapter.creditReceipt(bytes);
     this.mux.receive(bytes);
     for (const socket of this.sockets.values()) socket?.drain();
     if (this.mux.active) this.touch(bytes);

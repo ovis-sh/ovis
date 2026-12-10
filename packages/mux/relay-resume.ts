@@ -319,6 +319,37 @@ export class ResumeAdapter {
     this.clock.freeze();
   }
 
+  /**
+   * At a resume, before the peer's proof or receipt reaches the engine: the peer sends that record and then every frame
+   * it kept above this end's count, at once. Their number is known from the authenticated counts, at most
+   * RESUME_MAX_FRAMES, and the engine takes exactly that many on top of its balance; the peer's live traffic after them
+   * meets the normal limit.
+   */
+  grantReplay(peerSubmitted: bigint): void {
+    const replay = peerSubmitted > this.receivedCount ? peerSubmitted - this.receivedCount : 0n;
+    this.engine?.grantReceive(1 + Number(replay > BigInt(RESUME_MAX_FRAMES) ? BigInt(RESUME_MAX_FRAMES) : replay));
+  }
+
+  /**
+   * Before a record of the peer's reaches the engine: a RECEIVED frame that acknowledges frames this end sent and the
+   * peer had not acknowledged yet is not charged against the peer's receive allowance (one token is granted for the one
+   * the engine takes). There is at most one such frame per frame this end sent, so it cannot add to the allowance; a
+   * duplicate, stale or impossible receipt and every other frame are charged as always. Returns whether it granted.
+   */
+  creditReceipt(bytes: Uint8Array): boolean {
+    if (!this.engine || bytes[1] !== FrameType.RECEIVED) return false;
+    let through: bigint;
+    try {
+      const frame = decodeFrame(bytes);
+      if (frame.type !== FrameType.RECEIVED) return false;
+      through = frame.payload;
+    } catch { return false; }
+    const { acknowledged, submitted } = this.engine.stats;
+    if (through <= acknowledged || through > submitted) return false;
+    this.engine.grantReceive(1);
+    return true;
+  }
+
   /** The adapter's own RECEIVED frame, the first record its end sends on a resumed carrier: the receipt or the proof. */
   ownReceipt(): Uint8Array {
     return receiptFrame(this.receivedCount);

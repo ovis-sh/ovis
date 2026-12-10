@@ -23,7 +23,7 @@ export interface ResumeHost {
   /** The session's confirmed carrier went: its engine parks and its clock stops, and its sockets read away. */
   suspend(): void;
   /** A resume was confirmed on `channel`: the proof goes first, then every frame above the client's `received`. */
-  confirm(channel: SecureChannel, peerReceived: bigint): void;
+  confirm(channel: SecureChannel, peerReceived: bigint, peerSubmitted: bigint): void;
   /** A record of the session's live carrier. */
   receive(data: string | ArrayBuffer): void;
   /** The table ended the session: its deadline passed, or a request with a valid tag carried impossible counts. */
@@ -56,6 +56,8 @@ interface Attached {
   readonly resume?: AcceptedResume;
   /** The client's `received` in the request this carrier was accepted on. */
   readonly peerReceived: bigint;
+  /** The client's `submitted` in that request: what it sends again above this end's count. */
+  readonly peerSubmitted: bigint;
   cancelConfirm?: () => void;
 }
 
@@ -103,7 +105,7 @@ export class ResumeTable {
   /** A resumable session that opened a stream, live on `channel`, the carrier of its handshake (generation 0). */
   register(host: ResumeHost, candidates: ResumeCandidates, channel: SecureChannel): ResumeRegistration {
     const entry: Entry = { rid: toBase64url(candidates.rid), host, candidates, window: 0, deadline: undefined,
-      carrier: { gen: 0, channel, confirmed: true, cutoff: Infinity, peerReceived: 0n } };
+      carrier: { gen: 0, channel, confirmed: true, cutoff: Infinity, peerReceived: 0n, peerSubmitted: 0n } };
     this.entries.set(entry.rid, entry);
     return {
       carrierClosed: (closed) => {
@@ -152,7 +154,7 @@ export class ResumeTable {
     this.options.observe?.({ type: "accepted", gen: resume.gen, under: result.under });
     // 6. the new carrier, its cutoff from the same reading, and the answer; 7. nothing else is sent on it yet
     const carrier: Attached = { gen: resume.gen, channel: undefined as unknown as SecureChannel, confirmed: false,
-      cutoff: now + RESUME_CONFIRM_MS, resume, peerReceived: parsed.received };
+      cutoff: now + RESUME_CONFIRM_MS, resume, peerReceived: parsed.received, peerSubmitted: parsed.submitted };
     carrier.channel = openKeyedChannel(transport, {
       // copies: the channel's cipher states own theirs, replace them at each rekey and clear them at its close; the
       // originals are zeroed below, so no epoch-0 key outlives its cipher state
@@ -209,7 +211,7 @@ export class ResumeTable {
     carrier.cancelConfirm = undefined;
     carrier.confirmed = true;
     this.options.observe?.({ type: "confirmed", gen: carrier.gen });
-    entry.host.confirm(carrier.channel, carrier.peerReceived);
+    entry.host.confirm(carrier.channel, carrier.peerReceived, carrier.peerSubmitted);
     entry.host.receive(data);
   }
 
