@@ -5,7 +5,6 @@
  * and the Ovis link page where the service has it, else the provider's device flow.
  */
 import { useCallback, useContext, useEffect, useEffectEvent, useRef, useState } from "react";
-
 import type { AccountLimits } from "../../../../packages/protocol/protocol.ts";
 import { keepAddPcWaiting, thisPcInNoAccount } from "../lib/account/addThisPc.ts";
 import { deleteAccount, holdingSessionStore, installSignInAgain } from "../lib/account/deleteAccount.ts";
@@ -17,7 +16,9 @@ import { within } from "../lib/account/join.ts";
 import { myPcs, type MyPc } from "../lib/account/myPcs.ts";
 import { noteAccountRow } from "../lib/account/accountRowHint.ts";
 import { addOwnSignInMethod, ownWindowSignIn, pcServiceHere, useOwnWindowRedirect } from "../lib/account/ownWindow.ts";
-import { accountNow, AccountService, AccountServiceError, DEVICE_PROVIDERS, indexedAccountService, offeredProviders, sameSignIn, SignedOutError, type AccountIdentityList, type DeviceProvider, type OfferedProviders } from "../lib/account/service.ts";
+import { accountNow, AccountService, indexedAccountService } from "../lib/account/service.ts";
+import { AccountServiceError, DEVICE_PROVIDERS, offeredProviders, sameSignIn, SignedOutError, type DeviceProvider, type OfferedProviders } from "../lib/account/service-wire.ts";
+import type { AccountIdentityList } from "../lib/account/identityAnswers.ts";
 import { SignInError } from "../lib/account/signin.ts";
 import { trySignInKey } from "../lib/account/signInKey.ts";
 import { indexedAccountStore, type AccountProvider, type AccountSession, type AccountStore } from "../lib/account/store.ts";
@@ -32,7 +33,6 @@ import { ADDED_POLL_MS, AddThisPc, ANSWER_MS, pageHidden, SIGNED_IN_RETRY_MS, wa
 import { QrCode } from "./QrCode.tsx";
 import { SettingsGroup, SettingsQuery, SettingsRow } from "./SettingsControls.tsx";
 import { signInAgainWith } from "./useSignInAgainHere.ts";
-
 /** A delete confirmed in this section, for the sign-in it was asked for (AccountSection's `deletion`). */
 interface Deletion { readonly session: AccountSession }
 
