@@ -81,7 +81,9 @@ if (suite === "unit") {
       env: { ...process.env, HERDR_TEST_MODE: suite },
       windowsHide: true, stdin: "inherit", stdout: "inherit", stderr: "inherit",
     });
-    process.exit(await child.exited);
+    const code = await child.exited;
+    reportResources(kind, clock.since());
+    process.exit(code);
   }
 
   console.log(`Running with ${effectiveWorkers} parallel workers`);

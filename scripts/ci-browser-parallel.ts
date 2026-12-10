@@ -505,6 +505,7 @@ async function main(): Promise<void> {
     // only a part the demo-only scripts alone would have filled passes empty
     if (shardScripts(selected, timings, shard).length === 0) throw new Error(`No browser scripts selected${shard ? ` for shard ${shard}` : ""}`);
     console.log(`Browser lane: no script left for this part${shard ? ` (shard ${shard})` : ""} once the demo-only ones are left out`);
+    reportResources("browser", clock.since());
     return;
   }
 

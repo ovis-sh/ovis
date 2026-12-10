@@ -1,14 +1,5 @@
 [
   [
-    "apps/web/src/components/AccountHead.tsx",
-    "apps/web/src/components/AccountManage.tsx",
-    "apps/web/src/components/ConnectStart.tsx",
-    "apps/web/src/components/RelayShell.tsx",
-    "apps/web/src/lib/relay.ts",
-    "apps/web/src/lib/relay/boot.ts",
-    "apps/web/src/lib/relay/shell.tsx"
-  ],
-  [
     "apps/host/account/routes.ts",
     "apps/host/core/index.ts",
     "apps/host/core/server-core.ts",
@@ -32,10 +23,6 @@
     "apps/host/panes/command-data-send.ts",
     "apps/host/panes/opencode-native.ts",
     "apps/host/panes/prompt.ts"
-  ],
-  [
-    "apps/host/agents/claude/claude-command-history.ts",
-    "apps/host/agents/claude/claude-subagents.ts"
   ],
   [
     "packages/hc/layout-doc.ts",
