@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
-import { collectOutput, endLeftovers, fileExit, findLeftovers, leftoverReport, parseStat, RUN_TOKEN, ticksNow, type Leftover } from "./test-leftovers.ts";
+import { collectOutput, endLeftovers, fileExit, findLeftovers, leftoverReport, parseStat, RUN_TOKEN, type Leftover } from "./test-leftovers.ts";
 
 // no process group has this number: Linux pids stop at 2^22
 const NO_GROUP = 2 ** 30;
@@ -51,11 +51,11 @@ describe.skipIf(process.platform !== "linux")("on Linux", () => {
     expect(pids(await findLeftovers(NO_GROUP, `leftovers-test-${crypto.randomUUID()}`))).not.toContain(child.pid);
   });
 
-  it("takes a member of the group only when it started before the search's moment: a later one may be a stranger's group", async () => {
+  it("passes over the processes it is told to, such as the group's anchor", async () => {
     const child = await detachedSleep(null);
     const token = `leftovers-test-${crypto.randomUUID()}`;
-    expect(pids(await findLeftovers(child.pid, token, process.pid, 0))).toEqual([]);
-    expect(pids(await findLeftovers(child.pid, token, process.pid, ticksNow()))).toEqual([child.pid]);
+    expect(pids(await findLeftovers(child.pid, token, [process.pid, child.pid]))).toEqual([]);
+    expect(pids(await findLeftovers(child.pid, token))).toEqual([child.pid]);
   });
 
   it("finds a process of the group with no token", async () => {

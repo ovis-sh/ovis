@@ -110,28 +110,48 @@ if (suite === "unit") {
     });
   }
 
+  // the group's leader: the tests in the background of its group (their stdin from nowhere, their stderr with their
+  // output), their exit on its own stderr once they end, then its stdout closed and nothing more until its stdin closes
+  const ANCHOR = '"$@" </dev/null 2>&1 & tests=$!; trap \'kill -TERM "$tests" 2>/dev/null\' TERM INT HUP; wait "$tests"; code=$?; exec 1>&-; echo "$code" >&2; read -r _; exit "$code"';
+  /** The tests' exit, as the anchor says it on its stderr; the anchor's own exit if it ended without saying. */
+  async function anchoredExit(stderr: ReadableStream<Uint8Array>, exited: Promise<number>): Promise<number> {
+    const reader = stderr.getReader();
+    let said = "";
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      said += new TextDecoder().decode(value);
+      const line = /^(\d+)\n/.exec(said);
+      if (line) { reader.releaseLock(); return Number(line[1]); }
+    }
+    return exited;
+  }
+
   // what the file left may hold its output open past every kill: the read stops this long after the leftovers are ended
   const OUTPUT_LIMIT_MS = 10_000;
   async function runFile(file: string, label: string): Promise<FileRun> {
     const fileStartedAt = Date.now();
     const token = randomUUID();
-    const child = Bun.spawn(["sh", "-c", 'exec "$@" 2>&1', "sh", process.execPath, "test", "--timeout", "60000", `./${file}`], {
+    const windows = process.platform === "win32";
+    // Windows (Git's sh on PATH) has no process groups: its sh is the test process. Elsewhere sh leads the group and
+    // anchors it (ANCHOR): it runs the tests, says their exit on stderr, and stays until this runner has searched the
+    // group and closes its stdin, so that no other process can be given the group's number meanwhile
+    const child = Bun.spawn(["sh", "-c", windows ? 'exec "$@" 2>&1' : ANCHOR, "sh", process.execPath, "test", "--timeout", "60000", `./${file}`], {
       env: { ...process.env, HERDR_TEST_MODE: suite!, [RUN_TOKEN]: token },
-      // Windows (Git's sh on PATH) has no process groups for the kills below to reach
-      stdin: "ignore", stdout: "pipe", stderr: "inherit", detached: process.platform !== "win32",
+      stdin: windows ? "ignore" : "pipe", stdout: "pipe", stderr: windows ? "inherit" : "pipe", detached: !windows,
     });
     running.set(child.pid, child.exited);
     const read = collectOutput(child.stdout);
-    const exit = await child.exited;
-    // what the file left running (Windows' sh has no groups to search)
-    const { left, unknown } = process.platform === "win32" ? { left: [], unknown: false } : await endLeftovers(child.pid, token);
+    const exit = windows ? await child.exited : await anchoredExit(child.stderr as ReadableStream<Uint8Array>, child.exited);
+    const { left, unknown } = windows ? { left: [], unknown: false } : await endLeftovers(child.pid, token, undefined, undefined, [process.pid, child.pid]);
+    if (!windows) { await (child.stdin as import("bun").FileSink).end(); await child.exited; }
     running.delete(child.pid);
     const { text, complete } = await read.within(OUTPUT_LIMIT_MS);
     const code = fileExit(exit, left, unknown, complete);
     const output = text + (left.length > 0 ? `\n${leftoverReport(left)}` : "")
       + (unknown ? "\nci-tests: the processes the file may have left could not be listed" : "")
       + (complete ? "" : `\nci-tests: the file's output was still held open ${OUTPUT_LIMIT_MS / 1000}s after its tests ended, by something it started that this runner did not find; the rest of it was not read`)
-      + (child.signalCode ? `\nci-tests: the file's test process was ended by ${child.signalCode}` : "");
+      + (windows ? (child.signalCode ? `\nci-tests: the file's test process was ended by ${child.signalCode}` : "") : exit > 128 ? `\nci-tests: the file's test process was ended by signal ${exit - 128}` : "");
     console.log(`\n--- ${file} (${label}, ${((Date.now() - fileStartedAt) / 1000).toFixed(1)}s, exit ${code})\n${output.trimEnd()}`);
     return { code, output };
   }

@@ -372,7 +372,9 @@ it("ends a lookup at its limit even when something ssh started holds its output 
   const ssh = join(dir, "ssh");
   const held = join(dir, "held.pid");
   // written whole or not at all (renamed into place), and read as a positive pid only: an empty one would be kill(0)
-  writeFileSync(ssh, `#!/bin/sh\nsleep 30 &\necho $! > '${held}.part' && mv '${held}.part' '${held}'\nexec sleep 30\n`, { mode: 0o755 });
+  // the held-open child carries a mark of this test on its command line, so that the cleanup ends it and nothing else
+  const mark = `ssh-holder-${crypto.randomUUID()}`;
+  writeFileSync(ssh, `#!/bin/sh\n'${process.execPath}' -e 'setTimeout(() => {}, 30000)' ${mark} &\necho $! > '${held}.part' && mv '${held}.part' '${held}'\nexec sleep 30\n`, { mode: 0o755 });
   const holder = (): number | null => {
     const pid = existsSync(held) ? readFileSync(held, "utf8").trim() : "";
     return /^[1-9]\d*$/.test(pid) ? Number(pid) : null;
@@ -380,10 +382,13 @@ it("ends a lookup at its limit even when something ssh started holds its output 
   cleanups.push(() => {
     const pid = holder();
     if (pid === null) return;
-    // where /proc tells, only the sleep this stand-in started: a pid given to another process meanwhile is left alone
-    let command = "sleep\u000030\u0000";
-    try { command = readFileSync(`/proc/${pid}/cmdline`, "utf8"); } catch { if (existsSync("/proc")) return; }
-    if (command === "sleep\u000030\u0000") try { process.kill(pid, "SIGKILL"); } catch {}
+    // only the child this stand-in started, by its mark, read from /proc or ps: a pid given to another process is left alone
+    let command = "";
+    try { command = readFileSync(`/proc/${pid}/cmdline`, "utf8"); } catch {
+      const ps = Bun.spawnSync(["ps", "-o", "args=", "-p", String(pid)], { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+      if (ps.exitCode === 0) command = ps.stdout.toString();
+    }
+    if (command.includes(mark)) try { process.kill(pid, "SIGKILL"); } catch {}
   });
   const before = process.env["OVIS_SSH"];
   process.env["OVIS_SSH"] = ssh;

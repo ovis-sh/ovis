@@ -8,8 +8,11 @@ import { MACHINE_PROXY_PATH } from "../../routes/machine-api.ts";
 import { PullRequestError, mergePullRequest, pullRequestLog, pullRequestView } from "./pull-request.ts";
 import { PULL_REQUEST_LOG_LINES } from "../../../../packages/protocol/pull-request.ts";
 
+/** A process's command line, from /proc or, without it, from ps; "" when neither tells. */
 const readCommand = (pid: number): string => {
-  try { return readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " "); } catch { return ""; }
+  try { return readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " "); } catch {}
+  const ps = Bun.spawnSync(["ps", "-o", "args=", "-p", String(pid)], { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+  return ps.exitCode === 0 ? ps.stdout.toString() : "";
 };
 
 type Answer = { stdout?: string; stderr?: string; code?: number; hold?: boolean };
@@ -20,6 +23,8 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 function fakeGh(scenario: Record<string, Answer>): { gh: string[]; calls: () => string[][]; holders: () => number[]; release: () => void } {
   const dir = mkdtempSync(join(scratch, "gh-"));
   const held = join(dir, "held.pids");
+  // on each holder's command line, so that release() ends only a holder of this stand-in, whatever reuses its pid
+  const mark = `gh-holder-${crypto.randomUUID()}`;
   writeFileSync(join(dir, "scenario.json"), JSON.stringify(scenario));
   writeFileSync(join(dir, "gh.ts"), `
     import { appendFileSync, readFileSync } from "node:fs";
@@ -30,7 +35,7 @@ function fakeGh(scenario: Record<string, Answer>): { gh: string[]; calls: () => 
     const answer = scenario[key] ?? { code: 1, stderr: "unexpected call" };
     if (answer.hold) {
       // a child that keeps gh's pipes open after gh itself is gone, as a hung git would; release() ends it by its pid
-      const child = Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 3000)"], { stdout: "inherit", stderr: "inherit" });
+      const child = Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 3000)", ${JSON.stringify(mark)}], { stdout: "inherit", stderr: "inherit" });
       // one whole line a holder, with its command, so that release() ends this process and no other given its pid
       appendFileSync(${JSON.stringify(held)}, child.pid + "\\n");
       await new Promise((done) => setTimeout(done, 3000));
@@ -46,8 +51,8 @@ function fakeGh(scenario: Record<string, Answer>): { gh: string[]; calls: () => 
     holders: (): number[] => existsSync(held) ? readFileSync(held, "utf8").split("\n").slice(0, -1).filter((line) => /^[1-9]\d*$/.test(line)).map(Number) : [],
     release(): void {
       for (const pid of this.holders()) {
-        // where /proc tells, only the holder this stand-in started: a pid given to another process meanwhile is left alone
-        if (existsSync("/proc") && !readCommand(pid).includes("setTimeout(() => {}, 3000)")) continue;
+        // only a holder this stand-in started, by the mark on its command line: a pid given to another process is left alone
+        if (!readCommand(pid).includes(mark)) continue;
         try { process.kill(pid, "SIGKILL"); } catch {}
       }
     },
