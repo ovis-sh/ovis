@@ -63,7 +63,7 @@ export function roleOf(path: string, roles: Roles = ROLES): string | undefined {
   return [...roles].find(([, list]) => folder !== undefined && list.includes(folder))?.[0];
 }
 
-/** The folders of `role` as a message names them: `src/`, or `{apps/host,server}/` for several. */
+/** The folders of `role` as a message names them: `apps/web/src/`, or `{apps/host,server}/` for several. */
 export const named = (role: string): string => {
   const list = folders(role);
   return list.length === 1 ? `${list[0]}/` : `{${list.join(",")}}/`;
@@ -120,15 +120,60 @@ export function fail(offenders: string[], instruction: string): void {
   if (offenders.length) throw new Error(`${instruction}\n  ${offenders.join("\n  ")}`);
 }
 
+/** The last token before `out`'s end allows a regular expression literal there, not division: an operator or keyword. */
+const regexMayStart = (out: string): boolean => {
+  let end = out.length;
+  while (end > 0 && /\s/.test(out[end - 1]!)) end -= 1;
+  if (end === 0) return true;
+  const last = out[end - 1]!;
+  if (/[\w$]/.test(last)) {
+    let start = end;
+    while (start > 0 && /[\w$]/.test(out[start - 1]!)) start -= 1;
+    // a keyword written as a property (`x.return / 2`) is a value; `of` is left out, as it names a variable as often
+    return out[start - 1] !== "." && /^(?:return|typeof|case|do|else|in|new|delete|void|throw|yield|await)$/.test(out.slice(start, end));
+  }
+  // `x++ / 2` divides; `<` is left out, as `</` closes a TSX tag; and so is `}`: it ends an object, a JSX attribute or a
+  // template's `${…}` (which this reader does not track) as often as a block
+  if ((last === "+" || last === "-") && out[end - 2] === last) return false;
+  return "(,=:[!&|?{;+-*%>~^".includes(last);
+};
+
+/** The end of the regular expression literal opening at `start`, flags included, or -1 when none closes on its line. */
+function regexEnd(text: string, start: number): number {
+  let inClass = false;
+  for (let j = start + 1; j < text.length; j++) {
+    const ch = text[j]!;
+    if (ch === "\n") return -1;
+    if (ch === "\\") j += 1;
+    else if (ch === "[") inClass = true;
+    else if (ch === "]") inClass = false;
+    else if (ch === "/" && !inClass) {
+      let end = j + 1;
+      while (end < text.length && /[a-z]/.test(text[end]!)) end += 1;
+      return end;
+    }
+  }
+  return -1;
+}
+
 /**
- * A `/` that starts a regular expression literal is not told apart from division, which only
- * matters for a regex holding a quote or `//`; the files these tests read have none that matter.
+ * A regular expression literal is told from division by the token before it, so a quote or backtick in one opens no
+ * string that would blank the code after it; `strings` blanks a regex's body as it does a string's.
  */
 export function stripComments(text: string, { strings = false } = {}): string {
   let out = "";
   for (let i = 0; i < text.length;) {
     const ch = text[i]!;
     const next = text[i + 1];
+    if (ch === "/" && next !== "/" && next !== "*" && regexMayStart(out)) {
+      const end = regexEnd(text, i);
+      if (end > 0) {
+        const close = text.lastIndexOf("/", end - 1);
+        out += strings ? "/" + text.slice(i + 1, close).replace(/[^\n]/g, " ") + text.slice(close, end) : text.slice(i, end);
+        i = end;
+        continue;
+      }
+    }
     if (ch === "/" && (next === "/" || next === "*")) {
       const close = next === "/" ? text.indexOf("\n", i) : text.indexOf("*/", i + 2);
       const end = close < 0 ? text.length : next === "/" ? close : close + 2;
@@ -155,7 +200,7 @@ export const lineOf = (text: string, index: number): number => text.slice(0, ind
  * Each literal relative import or re-export, as the repository path it names and its line.
  * `typeExpression` marks an `import("./y.ts")` used in a type, which compiles away.
  */
-export function relativeImports(file: string, code: string): { target: string; line: number; specifier: string; typeOnly: boolean; typeExpression: boolean }[] {
+export function relativeImports(file: string, code: string) {
   const source = ts.createSourceFile(file, code, ts.ScriptTarget.Latest);
   // SourceFile carries parser diagnostics at runtime, but its public type omits them.
   const diagnostic = (source as ts.SourceFile & { readonly parseDiagnostics: readonly ts.DiagnosticWithLocation[] }).parseDiagnostics[0];
@@ -163,7 +208,7 @@ export function relativeImports(file: string, code: string): { target: string; l
     const line = source.getLineAndCharacterOfPosition(diagnostic.start).line + 1;
     throw new Error(`${file}:${line}: ${ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n")}`);
   }
-  const imports: { target: string; line: number; specifier: string; typeOnly: boolean; typeExpression: boolean }[] = [];
+  const imports: { target: string; line: number; specifier: string; start: number; end: number; typeOnly: boolean; typeExpression: boolean }[] = [];
   function visit(node: ts.Node): void {
     let module: ts.Node | undefined;
     let typeOnly = false;
@@ -185,7 +230,7 @@ export function relativeImports(file: string, code: string): { target: string; l
       const specifier = module.text;
       const target = posix.normalize(posix.join(posix.dirname(file), specifier.replace(/\?.*$/, "")));
       const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
-      imports.push({ target, line, specifier, typeOnly, typeExpression });
+      imports.push({ target, line, specifier, start: module.getStart(source) + 1, end: module.getEnd() - 1, typeOnly, typeExpression });
     }
     ts.forEachChild(node, visit);
   }

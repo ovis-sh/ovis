@@ -10,7 +10,7 @@
  *     --root    the checkout to change, this script's own by default
  *     --plan    print what it would move, refuse and leave to a person, and change nothing
  *
- * What it rewrites, in every tracked text file but release history (binary files are left alone):
+ * What it rewrites, in every tracked text file but release history and frozen baselines (binary files are left alone):
  *   - relative module specifiers: import, export … from, import(), import type, require, mock.module, import.meta.resolve,
  *     resolved as Bun resolves them, each kept as it is spelled (`./x.js` for x.ts stays `.js`)
  *   - paths a file builds from its own place: new URL("…", import.meta.url), join/resolve(import.meta.dir, "…"),
@@ -41,7 +41,8 @@ import { moveScripts } from "./move-scripts.ts";
 import { moveTsconfig } from "./move-tsconfig.ts";
 
 /** Release notes and the recorded rehearsal name files at the time of the run. */
-const HISTORY = /^(?:CHANGELOG\.md|changelog\.d\/|release-summaries\.json|docs\/release-notes\/|docs\/root-map-rehearsal\.md$)/;
+// a frozen baseline records the paths it was taken from at its commit, so a move carries it as written
+const HISTORY = /^(?:CHANGELOG\.md|changelog\.d\/|release-summaries\.json|docs\/release-notes\/|docs\/root-map-rehearsal\.md$)|(?:^|\/)themes\.legacy-baseline\.json$/;
 const CODE = /\.(?:ts|tsx|mts|cts|mjs|js|cjs|jsx)$/;
 /** A cycle is told by its sorted list of files (scripts/conventions.test.ts), so a renamed member sorts anew. */
 const SORTED_LISTS = "scripts/ratchets/import-cycles.json";
@@ -283,7 +284,7 @@ for (const file of tracked) {
     for (const edit of edits) {
       const original = next.slice(edit.start, edit.end);
       if (edit.text !== original) specifiers++;
-      const placeholder = map ? `\uE020${protectedEdits.push(edit.text) - 1}${original.replace(/[^\n]/g, "")}\uE021` : edit.text;
+      const placeholder = `\uE020${protectedEdits.push(edit.text) - 1}${original.replace(/[^\n]/g, "")}\uE021`;
       next = next.slice(0, edit.start) + placeholder + next.slice(edit.end);
     }
   }
@@ -310,7 +311,6 @@ for (const file of tracked) {
       const update = mentionsOf(file, next);
       next = update.text; mentions += update.mentions;
     }
-    next = next.replace(/\uE020(\d+)\n*\uE021/g, (_, index) => protectedEdits[Number(index)]!);
   } else if (token !== null) next = next.replace(token, (path: string) => { mentions++; return formTo.get(path)!; });
   // a shell pattern's * crosses folders, so a move never changes what it matches
   if (!map && !/\.(?:sh|ps1)$/.test(file)) next = next.replace(GLOB, (glob: string) => {
@@ -320,6 +320,7 @@ for (const file of tracked) {
     if (rewritten !== glob) mentions++;
     return rewritten;
   });
+  next = next.replace(/\uE020(\d+)\n*\uE021/g, (_, index) => protectedEdits[Number(index)]!);
   if (aside) next = next.replace(ASIDE, (_, index: string) => KEEP[Number(index)]![0]);
   if (file === SORTED_LISTS && next !== text) next = `${JSON.stringify((JSON.parse(next) as string[][]).map((list) => list.sort()), null, 2)}\n`;
   if (next !== text) outputs.set(file, next);
