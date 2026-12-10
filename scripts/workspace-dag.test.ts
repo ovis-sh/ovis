@@ -206,7 +206,7 @@ describe("the workspace graph", () => {
     const clean = (): Graph => ({
       workspaces: [ws("packages/crypto"), ws("packages/protocol", ["packages/crypto"]), ws("packages/mux", ["packages/protocol"]), ws("apps/host", ["packages/mux"]), ws("apps/web"), ws("apps/cli", ["apps/host", "apps/web"])],
       leaves: ["packages/crypto"],
-      appImports: { "apps/cli": { "apps/host": ["**"], "apps/web": ["apps/web/src/lib/account/**"] } },
+      appImports: { "apps/cli": { "apps/host": ["**"], "apps/web": ["src/lib/account/**"] } },
       computedImports: {},
       imports: [
         { file: "apps/host/a.ts", line: 1, target: "packages/mux/m.ts" },
@@ -245,7 +245,7 @@ describe("the workspace graph", () => {
       graph.workspaces[3]!.deps.push("apps/web");
       expect(workspaceProblems(graph)).toEqual([
         "apps/host depends on the app apps/web: apps import packages, not each other; only the pairs in scripts/ratchets/workspace-dag.json \"appImports\" may. Move the shared code into a package.",
-        "apps/cli/main.ts:9 imports apps/web/src/App.tsx, outside what apps/cli may import from apps/web (apps/web/src/lib/account/** in scripts/ratchets/workspace-dag.json). Move the code into a package, or take it through a path the list allows.",
+        "apps/cli/main.ts:9 imports apps/web/src/App.tsx, outside what apps/cli may import from apps/web (src/lib/account/** in scripts/ratchets/workspace-dag.json). Move the code into a package, or take it through a path the list allows.",
       ]);
     });
 
@@ -270,7 +270,7 @@ describe("the workspace graph", () => {
       );
       expect(workspaceProblems(graph)).toEqual([
         "apps/host/a.ts:5 imports apps/web from apps/web, which apps/host/package.json does not list: add \"@ovis/web\": \"workspace:*\" there if the graph allows it (packages never import apps, leaves import only leaves), else move the code into a package apps/host may import.",
-        "apps/cli/main.ts:6 imports apps/web/src/App.tsx, outside what apps/cli may import from apps/web (apps/web/src/lib/account/** in scripts/ratchets/workspace-dag.json). Move the code into a package, or take it through a path the list allows.",
+        "apps/cli/main.ts:6 imports apps/web/src/App.tsx, outside what apps/cli may import from apps/web (src/lib/account/** in scripts/ratchets/workspace-dag.json). Move the code into a package, or take it through a path the list allows.",
         "apps/host/a.ts:7 imports a module whose name is computed: write the path as one literal string, so the workspace graph can check where it leads.",
       ]);
     });

@@ -29,7 +29,7 @@ describe("files", () => {
   it("refuses a pattern that matches nothing, so a check never passes over no files", () => {
     expect(() => files("no-such-folder/**/*.ts")).toThrow("No file matches no-such-folder/**/*.ts");
     // a brace holding a "/" matches nothing in Bun.Glob, though both folders exist
-    expect(() => [...new Set(["apps/web/src/lib/relay/**/*.ts", "apps/web/src/components/**/*.ts"].flatMap((pattern) => files(pattern)))].sort()).toThrow("No file matches");
+    expect(() => files("{apps/web/src/components,apps/web/src/lib/relay}/**/*.ts")).toThrow("No file matches");
   });
 });
 

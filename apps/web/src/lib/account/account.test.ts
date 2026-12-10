@@ -568,11 +568,11 @@ describe("the account key", () => {
   });
 
   it("lives in its own database: the service worker opens only ovis-relay, at the version the shell does", () => {
-    const root = join(import.meta.dir, "../../../../..");
+    const root = join(import.meta.dir, "../../..");
     const opens = (file: string) => [...readFileSync(join(root, file), "utf8").matchAll(/indexedDB\.open\(([^)]*)\)/g)].map(([, args]) => args);
-    expect(opens("apps/web/public/sw.js")).toEqual(['"ovis-relay", 2']);
-    expect(opens("apps/web/src/lib/relay/device.ts")).toEqual(['"ovis-relay", 2']);
-    expect(opens("apps/web/src/lib/account/store.ts")).toEqual(["DATABASE, 1"]);
+    expect(opens("public/sw.js")).toEqual(['"ovis-relay", 2']);
+    expect(opens("src/lib/relay/device.ts")).toEqual(['"ovis-relay", 2']);
+    expect(opens("src/lib/account/store.ts")).toEqual(["DATABASE, 1"]);
   });
 });
 

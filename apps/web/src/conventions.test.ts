@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import ts from "typescript-api";
 import { HOME, fail, folders, lineOf, read, repo, stripComments, under } from "../../../scripts/source-scan.ts";
 
@@ -406,29 +406,33 @@ const ICON_VERSIONS: Record<string, { sha256: string; cacheName: string }> = {
 };
 const CURRENT_ICONS = "mono1";
 
+const webRoot = posix.dirname(web);
+
 function iconFiles(): string[] {
-  const icons = readdirSync(join(repo, "apps", "web", "public", "icons")).filter((name) => /^[^.].*\.(?:png|ico|svg|webp)$/.test(name));
-  return ["apps/web/public/favicon.svg", "apps/web/public/favicon.ico", "apps/web/public/favicon.png", "apps/web/public/apple-touch-icon.png", ...icons.map((name) => `apps/web/public/icons/${name}`)].sort();
+  const icons = readdirSync(join(repo, webRoot, "public", "icons")).filter((name) => /^[^.].*\.(?:png|ico|svg|webp)$/.test(name));
+  return ["public/favicon.svg", "public/favicon.ico", "public/favicon.png", "public/apple-touch-icon.png", ...icons.map((name) => `public/icons/${name}`)].sort();
 }
 
 function iconHash(): string {
   const hasher = new Bun.CryptoHasher("sha256");
-  for (const file of iconFiles()) hasher.update(`${file}\0`).update(readFileSync(join(repo, file))).update("\0");
+  for (const file of iconFiles()) hasher.update(`${file}\0`).update(readFileSync(join(repo, webRoot, file))).update("\0");
   return hasher.digest("hex");
 }
 
 describe("icon cache", () => {
-  const sw = read("apps/web/public/sw.js");
+  const worker = `${webRoot}/public/sw.js`;
+  const page = `${webRoot}/index.html`;
+  const sw = read(worker);
   const cacheName = /const CACHE_NAME = "([^"]+)"/.exec(sw)?.[1];
-  const sources = ["index.html", "apps/web/public/manifest.webmanifest", "apps/web/public/sw.js", ...under([web], "**/*.{ts,tsx}").filter((file) => !file.endsWith(".test.ts"))];
+  const sources = [page, `${webRoot}/public/manifest.webmanifest`, worker, ...under([web], "**/*.{ts,tsx}").filter((file) => !file.endsWith(".test.ts"))];
   const iconPaths = new Set(iconFiles().map((file) => file.slice("public".length)));
   const queries = sources.flatMap((file) =>
     [...read(file).matchAll(/["'](\/[\w./-]+\.(?:png|ico|svg|webp))(?:\?v=([^"'&]*))?["']/g)]
-      .filter(([, url, query]) => iconPaths.has(url!) && !(file === "apps/web/public/sw.js" && query === undefined))
+      .filter(([, url, query]) => iconPaths.has(url!) && !(file === worker && query === undefined))
       .map(([, url, query]) => ({ file, url: url!, query: query ?? "" })));
 
   it("gives every icon URL the same ?v= query, the current one", () => {
-    expect(queries.filter((entry) => entry.file === "index.html").length).toBeGreaterThanOrEqual(3);
+    expect(queries.filter((entry) => entry.file === page).length).toBeGreaterThanOrEqual(3);
     expect(queries.some((entry) => entry.file.startsWith(`${web}/`))).toBe(true);
     fail(queries.filter((entry) => entry.query !== CURRENT_ICONS).map((entry) => `${entry.file}: ${entry.url}${entry.query ? `?v=${entry.query}` : " (no ?v=)"}`),
       `Every icon URL carries ?v=${CURRENT_ICONS} (CURRENT_ICONS in ${web}/conventions.test.ts): index.html, apps/web/public/manifest.webmanifest, apps/web/public/sw.js and the ${web}/ files that show an icon (${web}/App.tsx, ${web}/components/AccessGate.tsx, ${web}/lib/notifications.ts and any new one). Bump them all together.`);
