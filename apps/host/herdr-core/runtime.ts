@@ -1,8 +1,8 @@
 import { join } from "node:path";
 import { chmodSync, lstatSync, mkdirSync, realpathSync } from "node:fs";
-import { startHerdrCoreAdapter, type HerdrCoreAdapter } from "./herdr-socket.ts";
 import { coreWire } from "./core-wire.ts";
 import { serveWire } from "../herdr/wire.ts";
+import { holdPresence, type Presence } from "../services/machines/presence.ts";
 import { HcConnection, HcReplyError } from "../../../packages/hc/connection.ts";
 import { spawnHcConnect } from "./hc-connect.ts";
 import { MachineScopedConnection } from "./machine-scope.ts";
@@ -243,7 +243,7 @@ export async function startRuntime(stateDirGiven: string, find: (onRefused?: (bi
   }
   let core: ReturnType<typeof coreWire> | null = null;
   let unserve: (() => void) | null = null;
-  let adapter: HerdrCoreAdapter | null = null;
+  let presence: Presence | null = null;
   let resumes: ResumeReports | null = null;
   let hc: HcConnection | null = null;
   let address: string;
@@ -251,7 +251,8 @@ export async function startRuntime(stateDirGiven: string, find: (onRefused?: (bi
   try {
     // on Windows the pipe is named after the folder itself: a junction or a short (8.3) spelling of it names the same pipe
     address = adapterAddress(unix ? stateDir : realpathSync.native(stateDir), platform);
-    // a server of the previous version takes no lock: its adapter's socket says it serves the folder. Asked before
+    // a server of the previous version takes no lock: its adapter's socket (or this version's presence) says it serves
+    // the folder. Asked before
     // this server reaches the core, so a refused start restarts nothing there
     if (await coreAnswers(address)) throw new Error("Another Ovis owns this state directory: the herdr-core socket is still listening");
     // a core this server's `hc connect` may start keeps the environment it is started in: wait for the read.
@@ -263,19 +264,19 @@ export async function startRuntime(stateDirGiven: string, find: (onRefused?: (bi
     const reached_ = hc;
     if (coreRuns) void reading.then((env) => { if (connection === reached_) terminalEnvironment = env; });
     // herdr-core's answers (core-wire.ts): this server's own calls reach them in this process at the address
-    // (apps/host/herdr/wire.ts); herdr's socket there (adapter.ts) answers what dials it from outside
+    // (apps/host/herdr/wire.ts), and nothing listens for another process. On POSIX a presence at the address
+    // (services/machines/presence.ts) is what an SSH peer checks and what a server of the previous version probes
     core = coreWire(hc, (terminal, turn, labels) => coreSeenMarker().observe(terminal, turn, labels),
       // another machine's OpenCode keeps its sessions there: none of its panes is bound to one here
       hcMachine() !== null ? { otherMachine: true } : { opencodeTitled: (title) => opencodeSessionsTitled(opencodeDatabasePath(), title), opencodeRoots: (ids, pid) => opencodeTabsOn((pid === null ? null : processEnvironment(pid)) ?? process.env) ? [] : opencodeRootSessions(opencodeDatabasePath(), ids), terminalEnv: terminalEnvFor(hc, reading, hcEnv() ?? process.env, coreEnvironment, unix ? join(stateDir, "shell") : undefined) });
-    adapter = await startHerdrCoreAdapter(core.wire, address);
-    if (unix) chmodSync(adapter.socketPath, 0o600);
+    presence = unix ? await holdPresence(address) : null;
     unserve = serveWire(address, core.wire);
     // how its Claude or Codex comes back after hc lost a kept terminal, read off this PC's processes: another machine's are not here
     const processes = hcMachine() === null ? platformProcesses(platform) : null;
     resumes = processes === null ? null : new ResumeReports({ hc, processes });
     if (herdrSocketBefore === null || process.env["HERDR_SOCKET"] !== adapterSocket) herdrSocketBefore = { HERDR_SOCKET: process.env["HERDR_SOCKET"] };
-    adapterSocket = adapter.socketPath;
-    process.env["HERDR_SOCKET"] = adapter.socketPath;
+    adapterSocket = address;
+    process.env["HERDR_SOCKET"] = address;
     // before the server reads its first snapshot: what it names the herdr by is fixed for the run
     reached = unix && hcMachine() === null ? await reachedCore(hc) : null;
     serveRuntime(HERDR_CORE);
@@ -287,7 +288,7 @@ export async function startRuntime(stateDirGiven: string, find: (onRefused?: (bi
     // after it is logged
     resumes?.stop();
     unserve?.();
-    if (adapter !== null) await Promise.resolve().then(() => adapter!.stop()).catch((stopError: unknown) => console.warn(`[herdr-core] a failed start's adapter did not stop: ${stopError instanceof Error ? stopError.message : String(stopError)}`));
+    if (presence !== null) await Promise.resolve().then(() => presence!.stop()).catch((stopError: unknown) => console.warn(`[herdr-core] a failed start's presence did not stop: ${stopError instanceof Error ? stopError.message : String(stopError)}`));
     if (core !== null) await Promise.resolve().then(() => core!.stop()).catch((stopError: unknown) => console.warn(`[herdr-core] a failed start's answers did not stop: ${stopError instanceof Error ? stopError.message : String(stopError)}`));
     try { finish(); }
     catch (cleanupError) { console.warn(`[herdr-core] a failed start did not let go of everything: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`); }
@@ -308,17 +309,18 @@ export async function startRuntime(stateDirGiven: string, find: (onRefused?: (bi
       if (await fixCoreEnvironment(won, login)) console.log("[herdr-core] restarted the running core with the login shell's PATH and colour; its programs kept running");
     }).catch((error: unknown) => console.warn(`[herdr-core] the running core's environment could not be fixed: ${error instanceof Error ? error.message : String(error)}`));
   }
-  const served = adapter;
+  const held = presence;
   const answers = core!;
   const unserved = unserve!;
+  const served = address!;
   return {
-    socketPath: served.socketPath,
+    socketPath: served,
     stop: (options) => {
       resumes?.stop();
       let drained: void | Promise<void>;
       try {
         unserved();
-        served.stop();
+        held?.stop();
         // the labels it is still writing are let finish first when asked to (sessionLabeler's drain)
         drained = answers.stop(options);
       }
