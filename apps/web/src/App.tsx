@@ -4,7 +4,8 @@ import { Bell, ChevronDown, Eye, Plus, CircleHelp, Ellipsis, FolderOpen, Link, M
 
 import type { HerdrPane, PaneDirection } from "../../../packages/protocol/protocol.ts";
 import { OPENCODE_LAST_SEEN_SOURCE } from "../../../packages/protocol/opencode-session.ts";
-import { authenticate, createTab, declinePendingKey, movePaneBeside, moveTabToWorkspace, moveWorkspace, paneSessionKey, shareSeen, swapPaneWith } from "./lib/api.ts";
+import { authenticate, declinePendingKey, movePaneBeside, paneSessionKey, shareSeen, swapPaneWith } from "./lib/api.ts";
+import { createTab, moveTabToWorkspace, moveWorkspace } from "./lib/api/workspaces.ts";
 import { openGroupItems, useGroupClosedWhenEmpty, useMoreMenu } from "./lib/moreMenu.ts";
 import { layoutActions } from "./lib/layoutActions.ts";
 import { displayPaneTitle, storedBackgroundFolded, storedWorktreeCollapsed, tabPaneTitle } from "./components/Sidebar.tsx";
@@ -164,7 +165,8 @@ import { OvisMark } from "./components/OvisMark.tsx";
 import { catchTypeAhead } from "./lib/typeAhead.ts";
 import { goalStatusWord, sessionMenuLines, sizeWords, useSessionStats, workedWords } from "./lib/sessionStats.ts";
 import { LazyFilesHost, LazySurface } from "./components/LazySurface.tsx";
-import { FileViewer, FilesDialog, RepoDiffViewer, SettingsDialog, SetupGuide } from "./components/lazySurfaces.ts";
+import { FilesDialog, SettingsDialog, SetupGuide } from "./components/lazySurfaces.ts";
+import { FileViewer, RepoDiffViewer } from "./components/lazyViewers.ts";
 
 const APP_TITLE = "Ovis";
 const KEY_FOCUS_MS = 1000;
