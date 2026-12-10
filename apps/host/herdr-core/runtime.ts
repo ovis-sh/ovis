@@ -192,7 +192,7 @@ export async function startRuntime(stateDirGiven: string, find: (onRefused?: (bi
   const unix = platform !== "win32";
   // a trailing slash makes a path to a link name the folder it points to: it is checked, held and changed as written
   // without one, and nothing else of the spelling is changed
-  const stateDir = unix ? stateDirGiven.replace(/(?<=.)\/+$/, "") : stateDirGiven;
+  const stateDir = unix ? stateDirGiven.replace(/\/+$/, "") || (stateDirGiven === "" ? "" : "/") : stateDirGiven;
   // this start's hold on the state folder, let go of by its own failure or stop only
   let release: () => void = () => {};
   try {
@@ -212,7 +212,7 @@ export async function startRuntime(stateDirGiven: string, find: (onRefused?: (bi
     search = find;
     mkdirSync(stateDir, { recursive: true, mode: 0o700 });
     // Windows has no owner uid or mode bits to check: the folder is in the user's own profile. A folder that is a link
-    // is refused before anything is changed (its lock never follows one either), so a refused start changes nothing
+    // is refused before anything is changed (its lock never follows one either), so that refusal changes nothing
     if (unix && lstatSync(stateDir).isSymbolicLink()) throw new Error(`the herdr-core state directory is a link: ${stateDir}`);
     if (unix && lstatSync(stateDir).uid !== process.geteuid?.()) throw new Error("the herdr-core state directory is not owned by this user");
     // made the owner's alone before it is opened to be held: an owner's folder it may not read is repaired, not refused
