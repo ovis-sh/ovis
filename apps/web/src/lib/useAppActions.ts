@@ -2,7 +2,7 @@ import { useMemo, type Dispatch, type SetStateAction } from "react";
 
 import type { SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 import { LOCAL_MACHINE, pairedPc, paneStorageId } from "../../../../packages/protocol/machines.ts";
-import { createTab, moveTabToWorkspace, moveWorkspace } from "./api.ts";
+import { createTab, moveTabToWorkspace, moveWorkspace } from "./api/workspaces.ts";
 import { layoutActions } from "./layoutActions.ts";
 import { storedBackgroundFolded, storedWorktreeCollapsed } from "../components/Sidebar.tsx";
 import type { PaneActions } from "../components/PaneCanvas.tsx";
