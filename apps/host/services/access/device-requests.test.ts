@@ -13,7 +13,8 @@ import type { DeviceConnection } from "../../../../packages/protocol/access.ts";
 import * as http from "../../platform/http.ts";
 import type { Access } from "./access.ts";
 import { DEVICE_COOKIE_CLEARED, deviceCookie } from "./auth.ts";
-import { DeviceGoneError, DeviceStore, handleDeviceRequest, PairingRateLimitedError, streamCookie } from "./devices.ts";
+import { handleDeviceRequest } from "./device-requests.ts";
+import { DeviceGoneError, DeviceStore, PairingRateLimitedError, streamCookie } from "./devices.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "ovis-device-requests-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
