@@ -1380,7 +1380,10 @@ describe.skipIf(process.platform === "win32")("self-hosted runner launcher", () 
         [[entry(c, false, 3), entry(a, false, 1), entry(b, false, 2)], [a, b, c]],
         [[entry(a, false, 1), entry(c, false, 3)], [a]],
         [[entry(b, false, 2), entry(c, false, 3)], []],
-        [[entry(a, false, 1), entry(b, false, 1), entry(c, false, 2)], [a]],
+        // two entries at one position: which came first is unknown, so the list stops before it, whatever order they came in
+        [[entry(a, false, 1), entry(b, false, 1), entry(c, false, 2)], []],
+        [[entry(a, false, 1), entry(b, false, 2), entry(c, true, 2), entry(d, false, 3)], [a]],
+        [[entry(c, true, 2), entry(b, false, 2), entry(a, false, 1)], [a]],
         [[], []],
       ] as const) {
         const queueJson = JSON.stringify({ data: { repository: { mergeQueue: { entries: { nodes: entries } } } } });

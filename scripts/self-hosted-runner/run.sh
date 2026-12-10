@@ -553,8 +553,8 @@ cache_loop() {
 }
 
 # The merge queue groups this host's runners may run (job-started.sh): every QUEUE_HEADS_SECONDS, the head commits of
-# the queue's entries by position, from the first on without a gap, up to the first whose pull request comes from
-# another repository (or does not say),
+# the queue's entries by position, from the first on with exactly one entry at each and no gap, up to the first whose
+# pull request comes from another repository (or does not say),
 # written whole to queue-heads in the cache mount under the time they were read. One launcher of the repository on
 # this host writes it (a lock); a failed read leaves it to grow stale, and the guard then refuses a queue job.
 QUEUE_HEADS_SECONDS=15
@@ -568,11 +568,11 @@ queue_heads_loop() {
   while true; do
     if heads="$(timeout 60 gh api graphql -f owner="$owner" -f name="$name" -f query='query($owner: String!, $name: String!) {
         repository(owner: $owner, name: $name) { mergeQueue { entries(first: 100) { nodes { position headCommit { oid } pullRequest { isCrossRepository } } } } } }' \
-        --jq '[.data.repository.mergeQueue.entries.nodes // [] | .[]] | sort_by(.position)
-          | reduce .[] as $e ({stop: false, next: 1, heads: []};
-              .stop = (.stop or $e.position != .next or ($e.pullRequest.isCrossRepository != false))
+        --jq '[.data.repository.mergeQueue.entries.nodes // [] | .[]] | group_by(.position)
+          | reduce .[] as $g ({stop: false, next: 1, heads: []};
+              .stop = (.stop or ($g | length) != 1 or $g[0].position != .next or ($g[0].pullRequest.isCrossRepository != false))
               | .next += 1
-              | if .stop or ($e.headCommit.oid | type) != "string" then . else .heads += [$e.headCommit.oid] end)
+              | if .stop or ($g[0].headCommit.oid | type) != "string" then . else .heads += [$g[0].headCommit.oid] end)
           | .heads[]')"; then
       { date +%s; [ -z "$heads" ] || printf '%s\n' "$heads"; } > "$REPO_CACHE/queue-heads.new" && mv -f "$REPO_CACHE/queue-heads.new" "$REPO_CACHE/queue-heads"
     fi
