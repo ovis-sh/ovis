@@ -15,7 +15,7 @@ import { stat } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { basename, isAbsolute, join } from "node:path";
 import { HerdrError, paneProcessInfo, paneSendKeys, paneSendText } from "../../herdr/client.ts";
-import { isCmdProcess } from "../../../../packages/hc/agent-identity.ts";
+import { isCmdProcess, type SHELL_AGENT_KINDS } from "../../../../packages/hc/agent-identity.ts";
 import { isDshProcess } from "../dsh/dsh.ts";
 import { isGjcProcess } from "../gjc/gjc-runtime.ts";
 import { isOmoProcess, omoProcessIdentity } from "../omo/omo.ts";
@@ -32,7 +32,7 @@ export const SHELL_AGENTS: Record<string, (argv: readonly string[]) => boolean> 
   "dsh-tui": isDshProcess,
   // not on Windows (WINDOWS_SHELL_AGENTS), where `cmd` is cmd.exe
   cmd: isCmdProcess,
-};
+} satisfies Record<(typeof SHELL_AGENT_KINDS)[number], (argv: readonly string[]) => boolean>;
 /** The shell-started agents known to start on Windows; the others are not offered there. */
 const WINDOWS_SHELL_AGENTS = new Set(["omo", "gjc"]);
 
