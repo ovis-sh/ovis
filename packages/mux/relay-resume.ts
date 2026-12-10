@@ -22,10 +22,6 @@ export const RESUME_ANSWER_MS = 5_000;
 export const RESUME_CONFIRM_MS = 5_000;
 /** On thaw every pending timer of the session gets at least this much of its time left. */
 export const RESUME_TIMER_GRACE_MS = 10_000;
-/** How long after a resume what arrives is paced into the engine: the time a spent frame burst takes to refill (8192 at 4096 a second). */
-export const RESUME_PACE_MS = 2_000;
-/** The most records that wait for their turn; past it the peer sent a whole burst faster than the limit. */
-const RESUME_PACE_QUEUE = 8_192;
 /** The PC's resume window by default (WELCOME `resume_window_ms`). */
 export const RESUME_WINDOW_MS = 60_000;
 /**
@@ -180,9 +176,11 @@ export class ResumeClock implements MuxClock {
     }
   }
 
-  thaw(grace = RESUME_TIMER_GRACE_MS): void {
-    if (this.frozenAt === undefined) return;
-    this.offset += this.base.now() - this.frozenAt;
+  /** Runs time again, and returns how long it stood still. */
+  thaw(grace = RESUME_TIMER_GRACE_MS): number {
+    if (this.frozenAt === undefined) return 0;
+    const stood = this.base.now() - this.frozenAt;
+    this.offset += stood;
     this.frozenAt = undefined;
     const now = this.now();
     for (const timer of this.timers) {
@@ -190,6 +188,7 @@ export class ResumeClock implements MuxClock {
       timer.due = now + remaining;
       this.schedule(timer, remaining);
     }
+    return stood;
   }
 
   private schedule(timer: { readonly callback: () => void; due: number; cancel: CancelTimer | undefined }, milliseconds: number): void {
@@ -235,10 +234,6 @@ export class ResumeAdapter {
   private readonly parked: { resolve: () => void; reject: (error: Error) => void }[] = [];
   private keeping: boolean;
   private ended = false;
-  /** Until when, on the engine's clock, a resume's burst is paced into the engine, and what waits for its turn. */
-  private pacingUntil = -Infinity;
-  private readonly admitting: (() => void)[] = [];
-  private wake: CancelTimer | undefined;
 
   /**
    * `keep`: copy counted frames from the start (an end that may make the session resumable); a session that is not
@@ -253,6 +248,8 @@ export class ResumeAdapter {
   }
 
   bind(engine: MuxEngine, carrier: ResumeCarrier): void {
+    // a resume sends the proof, the receipt and every kept frame at once: one burst of the peer's must take them
+    if (RESUME_MAX_FRAMES + 2 > engine.receiveBurst) throw new Error("A resume's flight does not fit the peer's receive burst");
     this.engine = engine;
     this.carrier = carrier;
   }
@@ -336,40 +333,7 @@ export class ResumeAdapter {
     this.prune();
   }
 
-  /**
-   * After a resume both ends send at once what the other's allowance would have taken over time: the peer's proof or
-   * receipt, every frame above this end's count, and its acknowledgements of what this end sends again, while this
-   * end's allowance stood still as long as the session was held. For one burst's refill time from here, what arrives
-   * reaches the engine only as fast as its frame rate allows, in order; after that the normal limit applies alone.
-   */
-  paceAfterResume(): void {
-    this.pacingUntil = this.clock.now() + RESUME_PACE_MS;
-  }
 
-  /** A record decrypted on the live carrier goes to the engine through here: `pass` runs when the engine may take it. */
-  admit(pass: () => void): void {
-    const pacing = this.clock.now() < this.pacingUntil;
-    if (this.admitting.length === 0 && (!pacing || !this.engine || this.engine.receiveWait() === 0)) { pass(); return; }
-    // a peer that sends a whole burst faster than the limit is failed as the engine would fail it
-    if (this.admitting.length >= RESUME_PACE_QUEUE) {
-      this.admitting.length = 0;
-      this.engine?.fail("resource_exhausted", "Frame rate exceeded");
-      return;
-    }
-    this.admitting.push(pass);
-    this.admitNext();
-  }
-
-  private admitNext(): void {
-    while (this.admitting.length > 0 && this.engine && !this.wake) {
-      const wait = this.engine.receiveWait();
-      if (wait > 0) {
-        this.wake = this.clock.setTimeout(() => { this.wake = undefined; this.admitNext(); }, wait);
-        return;
-      }
-      this.admitting.shift()!();
-    }
-  }
 
   /**
    * On a resume proven or confirmed: every kept frame numbered above `peerReceived` goes again on `carrier`, in order,
@@ -382,7 +346,8 @@ export class ResumeAdapter {
       if (copy.n <= peerReceived) continue;
       void carrier.send(copy.bytes.slice().buffer).catch(() => { if (this.carrier === carrier) this.lost(); });
     }
-    this.clock.thaw(RESUME_TIMER_GRACE_MS);
+    // the peer could send nothing while the session was held: its receive allowance refilled for that time
+    this.engine?.restAfterSuspension(this.clock.thaw(RESUME_TIMER_GRACE_MS));
     for (const waiting of this.parked.splice(0)) waiting.resolve();
   }
 
@@ -390,9 +355,6 @@ export class ResumeAdapter {
   end(): void {
     this.ended = true;
     this.carrier = undefined;
-    this.admitting.length = 0;
-    this.wake?.();
-    this.wake = undefined;
     this.stopKeeping();
   }
 

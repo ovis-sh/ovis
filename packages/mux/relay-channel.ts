@@ -7,7 +7,7 @@ import { PENDING_MS, pairFingerprint, signPairProof } from "../protocol/pair-fin
 import { ACCOUNT_APPROVAL } from "./relay-mux.ts";
 import { channelBinding, helloDigest, openClientSecureChannel, openKeyedChannel, PROTECTED_HANDSHAKE_FAILED_CLOSE_CODE, PROTECTED_RECORD_FAILED_CLOSE_CODE } from "./relay-e2ee.ts";
 import { parseResumeRefusal, ResumeClient } from "../crypto/resume-keys.ts";
-import type { ResumeAnswer, ResumeRefusalCode } from "../crypto/resume-keys.ts";
+import type { ResumeRefusalCode } from "../crypto/resume-keys.ts";
 import { ClientResume, isReceipt, ResumeAdapter } from "./relay-resume.ts";
 import type { ClientResumeAttempt } from "./relay-resume.ts";
 import { nextSuiteRecord, suiteNotice } from "../crypto/suite-record.ts";
@@ -694,14 +694,12 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
       if (core) laneHosts.set(core, {
         channel, adapter, clock: baseClock, rekeyEvery: rekeyInterval,
         record: (data) => carried(data),
-        adopt: (next, carrier, peer, proof) => {
-          // the proof, the PC's replay and its acknowledgements reach the engine at this end's receive rate
-          adapter.paceAfterResume();
-          adapter.acknowledge(peer.received);
+        adopt: (next, carrier, peerReceived, proof) => {
+          adapter.acknowledge(peerReceived);
           carried(proof);
           socket = next;
           secure = carrier;
-          adapter.resume({ send: (data) => carrier.send(data) }, peer.received);
+          adapter.resume({ send: (data) => carrier.send(data) }, peerReceived);
         },
         lost: (from) => stop(new MuxProtocolError("internal_error", "Relay socket closed"), 4000, from),
       });
@@ -711,7 +709,7 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
     const carried = (data: string | ArrayBuffer): void => {
       adapter.inbound(data);
       if (core) core.lastRecordAt = baseClock.now();
-      incoming = incoming.then(() => new Promise<void>((admitted) => adapter.admit(admitted))).then(() => receive(data)).catch(failed);
+      incoming = incoming.then(() => receive(data)).catch(failed);
     };
     const failed = (error: unknown): void => stop(error instanceof Error ? error : new Error(String(error)),
       error instanceof SecurityOfferChangedError ? OFFER_CHANGED_CLOSE : undefined);
@@ -874,7 +872,7 @@ interface LaneHost {
   /** A record of the live carrier, once a lane's carrier is adopted. */
   record(data: string | ArrayBuffer): void;
   /** The proof arrived in time on `socket`: its carrier becomes the channel's live one (client step 7). */
-  adopt(socket: RelaySocket, carrier: SecureChannel, peer: ResumeAnswer, proof: string | ArrayBuffer): void;
+  adopt(socket: RelaySocket, carrier: SecureChannel, peerReceived: bigint, proof: string | ArrayBuffer): void;
   /** The live carrier on `from` went. */
   lost(from: RelaySocket): void;
 }
@@ -992,7 +990,7 @@ function openResumeLane(offer: RelayOffer, options: RelayChannelOptions, attempt
               if (!isReceipt(data)) { lane.closed(); return; }
               if (!lane.firstRecord()) return;
               proven = true;
-              host.adopt(socket, carrier, taken.peer, data);
+              host.adopt(socket, carrier, taken.peer.received, data);
               done(host.channel);
             },
             onclose: () => ended(),

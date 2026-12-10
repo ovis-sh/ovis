@@ -125,6 +125,13 @@ class Bucket {
     this.updated = now;
     return this.tokens >= 1;
   }
+  /** Time that passed without a frame and was not on the clock: it refills as if it had been, on the next refill. */
+  rest(milliseconds: number): void {
+    this.updated -= Math.max(0, milliseconds);
+  }
+  capacity(): number {
+    return this.burst;
+  }
   /** How long until the next token, as of the last refill. */
   untilNext(): number {
     return Math.max(1, Math.ceil((1 - this.tokens) * 1000 / this.rate));
@@ -1330,9 +1337,16 @@ export class MuxEngine {
   reconcile(through: bigint): void {
     this.receipt(through);
   }
-  /** How long until the peer's next frame fits the receive rate, 0 when one fits now; nothing is spent. */
-  receiveWait(): number {
-    return this.frameBucket.ready(this.options.clock.now()) ? 0 : this.frameBucket.untilNext();
+  /**
+   * The session was held for `milliseconds` with this engine's clock stopped, and the peer could send nothing: its
+   * receive allowance refills for that time as it would have, up to its burst. Every other timer keeps its frozen time.
+   */
+  restAfterSuspension(milliseconds: number): void {
+    this.frameBucket.rest(milliseconds);
+  }
+  /** The most frames the peer may send at one instant. */
+  get receiveBurst(): number {
+    return this.frameBucket.capacity();
   }
   carrierLost(error = new MuxProtocolError("internal_error", "Carrier lost")): void { this.shutdown(error); }
   private shutdown(error: MuxProtocolError): void {
