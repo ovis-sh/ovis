@@ -20,7 +20,9 @@ SUPERVISOR_LOCK=$HOME/.ovis-ci/supervise.lock
 mkdir -p "$HOME/.ovis-ci"
 # these runners cannot read the merge queue (no token): their merge queue jobs rely on pr-merge refusing a fork's pull
 # request (job-started.sh, ovis-sh/ovis#5998)
-printf 'pr-merge\n' > "$HOME/.ovis-ci/merge-queue-guard"
+# (written only when it says something else, and whole: a job reads it once, at its start)
+[ "$(cat "$HOME/.ovis-ci/merge-queue-guard" 2>/dev/null)" = pr-merge ] \
+  || { printf 'pr-merge\n' > "$HOME/.ovis-ci/merge-queue-guard.new" && mv -f "$HOME/.ovis-ci/merge-queue-guard.new" "$HOME/.ovis-ci/merge-queue-guard"; }
 # A CI-only VM (~/ovis-remote/ci-only: no `dori heavy` run comes here) gives ci.yml's Hook kill tests job a Docker API of
 # its own: hook-docker-proxy.ts, run by root, passes only the hook test's build and container (no network, no
 # capability, two binds in HOOK_DIR) and answers every other call 403, so the job never reaches the daemon itself.
