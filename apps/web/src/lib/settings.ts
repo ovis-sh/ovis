@@ -6,6 +6,7 @@
 import type { TelemetrySettings } from "../../../../packages/protocol/telemetry.ts";
 import { MAX_PINS, mirrorPalette, SHARED_SETTING_KEYS, type SharedSettingKey } from "../../../../packages/protocol/preferences.ts";
 import { cutText } from "../../../../packages/protocol/cut-text.ts";
+import { TERMINAL_SCROLLBACK_BYTES } from "../../../../packages/protocol/terminal-flow.ts";
 import { createContext, createElement, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { DEFAULT_THEME, terminalColors, themeColor as themeTableColor, type DrawnTheme, type ThemeId } from "./themes.ts";
 import { bootRows, drawnTheme, NO_CUSTOM_THEMES, sanitizeCustomThemes, type CustomThemes } from "./customThemes.ts";
@@ -154,6 +155,9 @@ export interface Settings {
   terminalFontSize: number;
   /** mouse reports sent to herdr per wheel event in the terminal: 1 is what xterm sends by itself */
   terminalWheelSpeed: number;
+  /** the history a herdr-core terminal pane keeps on this device, in MB (one of TERMINAL_SCROLLBACK_MB_CHOICES); a
+   *  terminal takes it as it opens. null: TERMINAL_SCROLLBACK_BYTES, Ghostty's 10 MB */
+  terminalScrollbackMb: number | null;
   terminalFontFamily: string;
   /** let a pane's OSC 52 sequence write the clipboard (lib/osc52.ts), as vim, tmux and Claude Code copy;
    *  on unless chosen off, since any process in the pane can then plant text the user pastes elsewhere.
@@ -281,7 +285,7 @@ type TelemetrySourceSettings = Omit<Settings,
   | "claudeLaunchModel" | "claudeLaunchEffort" | "codexLaunchModel" | "codexLaunchEffort"
   | "piApprovals" | "agentPermissions" | "agentModels"
   | "followHerdrFocus" | "sidebarPeek" | "sidebarBackgroundWorkspaces" | "codexDrag" | "composerArtifacts" | "composerPasteSend" | "composerAttachLongPaste" | "composerBtw" | "terminalMirrorWrap" | "sidebarFilter" | "sidebarContext" | "sidebarAgentTree" | "sidebarHideAgentsList" | "sidebarListSwitch" | "sidebarLists" | "foldHelpers" | "pcLoad"
-  | "expandThinking" | "foldWork" | "customThemes" | "markdownStyle" | "autoTabNames" | "voiceEngine" | "agentGroups" | "agentGroupSort" | "agentSort" | "terminalImages" | "terminalAttachButton"
+  | "expandThinking" | "foldWork" | "customThemes" | "markdownStyle" | "autoTabNames" | "voiceEngine" | "agentGroups" | "agentGroupSort" | "agentSort" | "terminalImages" | "terminalScrollbackMb" | "terminalAttachButton"
   | "terminalKeyboardOnRequest" | "terminalFoldKeyBar" | "chatKeyRow" | "terminalDoubleTapPaste" | "keyBarHaptics" | "terminalSecretField" | "fileFontSize" | "fileFontBase" | "editTextFiles" | "reopenFileOnReturn" | "phoneTabs" | "workingStyle">;
 
 function differsFromDefault(value: unknown, defaultValue: unknown): boolean {
@@ -357,6 +361,7 @@ export const SETTING_SCOPE = {
   terminalFontSize: "device",
   terminalWheelSpeed: "device", terminalFontFamily: "device", paneClipboard: "device", releasePaneAway: "device",
   terminalImages: "device",
+  terminalScrollbackMb: "device",
   terminalAttachButton: "device",
   terminalKeyboardOnRequest: "device",
   terminalFoldKeyBar: "device",
@@ -451,6 +456,7 @@ export const DEFAULT_SETTINGS: Settings = {
   terminalFontFamily: "",
   paneClipboard: true,
   terminalImages: null,
+  terminalScrollbackMb: null,
   terminalAttachButton: false,
   terminalKeyboardOnRequest: false,
   terminalFoldKeyBar: false,
@@ -557,6 +563,13 @@ export const TERMINAL_FONT_MIN = 9;
 export const TERMINAL_FONT_MAX = 22;
 export const TERMINAL_WHEEL_SPEED_MIN = 1;
 export const TERMINAL_WHEEL_SPEED_MAX = 10;
+/** the amounts of terminal history Settings offers, in MB: 2 is about 1,800 rows of 120 columns, 50 about 48,000 */
+export const TERMINAL_SCROLLBACK_MB_CHOICES: readonly number[] = [2, 5, 10, 20, 50];
+
+/** the bytes of history a terminal opened now keeps on this device */
+export function terminalScrollbackBytes(settings: Pick<Settings, "terminalScrollbackMb">): number {
+  return settings.terminalScrollbackMb === null ? TERMINAL_SCROLLBACK_BYTES : settings.terminalScrollbackMb * 1_000_000;
+}
 
 export const CHAT_FONT_MIN = 9;
 export const HISTORY_PROMPTS = 10;
@@ -685,6 +698,7 @@ export function sanitizeSettings(raw: unknown): Settings {
     uiFontFamily: sanitizeFontFamily(record["uiFontFamily"]),
     paneClipboard: typeof record["paneClipboard"] === "boolean" ? record["paneClipboard"] : DEFAULT_SETTINGS.paneClipboard,
     terminalImages: typeof record["terminalImages"] === "boolean" ? record["terminalImages"] : null,
+    terminalScrollbackMb: typeof record["terminalScrollbackMb"] === "number" && TERMINAL_SCROLLBACK_MB_CHOICES.includes(record["terminalScrollbackMb"]) ? record["terminalScrollbackMb"] : null,
     terminalAttachButton: record["terminalAttachButton"] === true,
     terminalKeyboardOnRequest: record["terminalKeyboardOnRequest"] === true,
     terminalFoldKeyBar: record["terminalFoldKeyBar"] === true,

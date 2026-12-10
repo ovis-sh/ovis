@@ -392,7 +392,7 @@ test("changing theme and clearing selection before the next draw still clears th
 test("a native scroll read before the frame that lays out new output counts the rows written since", async () => {
   const vt = await GhosttyVt.create(20, 4);
   vt.resize(20, 4, 8, 16);
-  vt.setScrollback(100);
+  vt.setScrollback(1_000_000);
   vt.write(Array.from({ length: 30 }, (_, i) => `L${i + 1}`).join("\r\n"));
   const term = new GhosttyTerminal({ cols: 20, rows: 4 });
   const priv = term as unknown as {
