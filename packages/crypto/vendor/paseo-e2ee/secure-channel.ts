@@ -1,4 +1,4 @@
-// Ovis fork of getpaseo/paseo@1aef1ec6 packages/relay/src/secure-channel.ts (Apache-2.0), modified by Ovis: enableRekey() and epochs() on the channel, strict transport cipher states, and a failing protected channel closes its transport with the failure's code before its close callbacks run.
+// Ovis fork of getpaseo/paseo@1aef1ec6 packages/relay/src/secure-channel.ts (Apache-2.0), modified by Ovis: enableRekey() and epochs() on the channel, strict transport cipher states, a failing protected channel closes its transport with the failure's code before its close callbacks run, the split's resume key handed to onResumeKey, and openKeyedSecureChannel() for a protected channel from given keys.
 /// <reference lib="dom" />
 /**
  * Endpoint security for relay-carried daemon sessions.
@@ -40,10 +40,10 @@ import {
 } from "./crypto.js";
 import { arrayBufferToBase64, base64ToArrayBuffer } from "./base64.js";
 import {
+  CipherState,
   createNoiseInitiator,
   createNoiseResponder,
   NoiseProtocolError,
-  type CipherState,
   type NoiseHandshake,
 } from "./noise/index.js";
 import {
@@ -80,6 +80,8 @@ export interface ClientSecureChannelOptions {
   /** Lowest mode this client accepts. "protected" refuses a daemon that only offers legacy. */
   minimumMode?: SecurityMode;
   events?: SecureChannelEvents;
+  /** See {@link DaemonSecureChannelOptions.onResumeKey}. */
+  onResumeKey?: (key: Uint8Array) => void;
 }
 
 export interface DaemonSecureChannelOptions {
@@ -90,6 +92,24 @@ export interface DaemonSecureChannelOptions {
    * change applies to every admission from that moment on.
    */
   minimumMode?: SecurityMode | (() => SecurityMode);
+  events?: SecureChannelEvents;
+  /**
+   * Protected mode only: receives the split's resume key (output 3 of its HKDF, 32 bytes), once, before the channel
+   * opens. The callback owns the array and zeroes it when done. Without a callback the key is zeroed at the split.
+   */
+  onResumeKey?: (key: Uint8Array) => void;
+}
+
+/** A protected channel made from keys a resume derived, with no handshake on its transport. */
+export interface KeyedSecureChannelOptions {
+  /** The end this is: it picks the close code a failed record sends, as for a channel from a handshake. */
+  role: "client" | "daemon";
+  /** Key of the records this end sends. The channel's new cipher state owns it, counts from zero and zeroes it. */
+  sendKey: Uint8Array;
+  /** Key of the records this end receives, owned the same way. */
+  receiveKey: Uint8Array;
+  /** What the session's first handshake negotiated. */
+  binaryCiphertext: boolean;
   events?: SecureChannelEvents;
 }
 
@@ -187,6 +207,7 @@ export async function openClientSecureChannel(
     noise,
     offered,
     legacySharedKey,
+    onResumeKey: options.onResumeKey,
   });
 
   let retry: ReturnType<typeof setInterval> | null = null;
@@ -229,6 +250,7 @@ interface ClientHandshakeState {
   noise: NoiseHandshake;
   offered: NegotiatedParams;
   legacySharedKey: Uint8Array;
+  onResumeKey: ((key: Uint8Array) => void) | undefined;
 }
 
 /**
@@ -296,6 +318,7 @@ class ClientSecureChannel implements SecureChannel {
       throw new NoiseProtocolError("daemon selected an unoffered parameter");
     }
     const keys = handshake.noise.split();
+    handOverResumeKey(keys.resume, handshake.onResumeKey);
     this.becomeOpen(
       new ProtectedChannel(this.transport, this.events, keys.send, keys.receive, selected, {
         retry: null,
@@ -466,6 +489,7 @@ export async function openDaemonSecureChannel(
                 options.daemonKeyPair,
                 parsed,
                 helloText,
+                options.onResumeKey,
               )
             : await acceptLegacyHello(
                 transport,
@@ -500,6 +524,7 @@ async function acceptProtectedHello(
   daemonKeyPair: KeyPair,
   hello: HelloEnvelope,
   helloText: string,
+  onResumeKey: ((key: Uint8Array) => void) | undefined,
 ): Promise<SecureChannel> {
   const envelope = hello.protected!;
   if (envelope.v !== PROTECTED_ENVELOPE_VERSION) {
@@ -517,10 +542,33 @@ async function acceptProtectedHello(
   const readyText = JSON.stringify(ready);
   await transport.send(readyText);
   const keys = noise.split();
+  handOverResumeKey(keys.resume, onResumeKey);
   return new ProtectedChannel(transport, events, keys.send, keys.receive, selected, {
     retry: { helloText, readyText },
     failureCloseCode: DAEMON_RECORD_FAILURE_CLOSE_CODE,
   });
+}
+
+function handOverResumeKey(key: Uint8Array, take: ((key: Uint8Array) => void) | undefined): void {
+  if (take) take(key);
+  else key.fill(0);
+}
+
+/**
+ * A protected channel that is open at once over `transport`, from two keys given by the caller instead of a
+ * handshake. Each key becomes a new strict cipher state at nonce 0. The transport carries no hello or ready, and a
+ * hello on it is never answered.
+ */
+export function openKeyedSecureChannel(transport: Transport, options: KeyedSecureChannelOptions): SecureChannel {
+  const sender = new CipherState();
+  const receiver = new CipherState();
+  sender.initializeKey(options.sendKey);
+  receiver.initializeKey(options.receiveKey);
+  return new ProtectedChannel(transport, options.events ?? {}, sender, receiver,
+    { binaryCiphertext: options.binaryCiphertext }, {
+      retry: null,
+      failureCloseCode: options.role === "client" ? PROTECTED_RECORD_FAILED_CLOSE_CODE : DAEMON_RECORD_FAILURE_CLOSE_CODE,
+    });
 }
 
 async function acceptLegacyHello(

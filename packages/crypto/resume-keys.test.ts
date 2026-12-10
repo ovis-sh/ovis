@@ -1,0 +1,606 @@
+import { describe, expect, it, spyOn } from "bun:test";
+import { x25519 } from "@noble/curves/ed25519.js";
+import { hmac } from "@noble/hashes/hmac.js";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex, concatBytes, hexToBytes, utf8ToBytes } from "@noble/hashes/utils.js";
+import { pipePair } from "./memory-pipe.test-helpers.ts";
+import {
+  answerTag, deriveGeneration, deriveMacKeys, deriveResumeRoot, encodeResumeAnswer, encodeResumeRefusal, encodeResumeRequest,
+  MAX_RESUME_COUNT, MAX_RESUME_GENERATION, parseResumeAnswer, parseResumeRefusal, parseResumeRequest, requestTag,
+  RESUME_STALE_GENERATION, RESUME_UNKNOWN_SESSION, ResumeCandidates, ResumeClient,
+  type ResumeAcceptance, type ResumeAttempt, type ResumeTake, type ResumeTrafficKeys,
+} from "./resume-keys.ts";
+import { exportPublicKey, generateKeyPair, openClientSecureChannel, openDaemonSecureChannel } from "./vendor/paseo-e2ee/e2ee.ts";
+import { openKeyedSecureChannel } from "./vendor/paseo-e2ee/secure-channel.ts";
+import { createNoiseInitiator, createNoiseResponder } from "./vendor/paseo-e2ee/noise/index.ts";
+import { CipherState } from "./vendor/paseo-e2ee/noise/cipher-state.ts";
+import { decodeProtectedRecord, encodeProtectedRecord } from "./vendor/paseo-e2ee/protected-records.ts";
+import fixture from "./vendor/paseo-e2ee/noise/fixtures/nk-25519-chachapoly-sha256.json";
+
+// Every frozen value below was computed for this test by an independent implementation (Python's hmac and hashlib,
+// RFC 5869 HKDF, and an RFC 7748 X25519 for the Noise split), not by the code under test.
+
+const range = (from: number, length = 32): Uint8Array => Uint8Array.from({ length }, (_, i) => from + i);
+const flipped = (bytes: Uint8Array): Uint8Array => {
+  const out = bytes.slice();
+  out[0] = (out[0] ?? 0) ^ 1;
+  return out;
+};
+const isZero = (bytes: Uint8Array): boolean => bytes.every((byte) => byte === 0);
+const hex = bytesToHex;
+
+describe("the split's third output", () => {
+  const vector = fixture.vectors[0]!;
+  const keyPair = (secret: string) => ({ secretKey: hexToBytes(secret), publicKey: x25519.getPublicKey(hexToBytes(secret)) });
+
+  it("is HKDF output 3 of the final chaining key, the same on both ends, beside upstream's two transport keys", () => {
+    const initiator = createNoiseInitiator({ remoteStatic: hexToBytes(vector.init_remote_static), prologue: hexToBytes(vector.init_prologue),
+      ephemeral: keyPair(vector.init_ephemeral) });
+    const responder = createNoiseResponder({ localStatic: keyPair(vector.resp_static), prologue: hexToBytes(vector.resp_prologue),
+      ephemeral: keyPair(vector.resp_ephemeral) });
+    responder.readMessage(initiator.writeMessage(hexToBytes(vector.messages[0]!.payload)));
+    initiator.readMessage(responder.writeMessage(hexToBytes(vector.messages[1]!.payload)));
+    const client = initiator.split();
+    const daemon = responder.split();
+    expect(hex(client.resume)).toBe("7f06e3090e2747c0ec0cd272859f3f7f947c3ecc11a7e92568e91cb5b53096c8");
+    expect(daemon.resume).toEqual(client.resume);
+    // Outputs 1 and 2 are untouched: the vector's first transport message still comes out of the initiator's send key.
+    const third = vector.messages[2]!;
+    expect(hex(client.send.encryptWithAd(new Uint8Array(0), hexToBytes(third.payload)))).toBe(third.ciphertext);
+  });
+
+  it("reaches onResumeKey on both ends of a protected channel, and a keyed channel counts each direction from nonce 0", async () => {
+    const [clientPipe, daemonPipe] = pipePair();
+    const keys = generateKeyPair();
+    const taken: { client?: Uint8Array; daemon?: Uint8Array } = {};
+    const opened = Promise.withResolvers<void>();
+    const daemon = openDaemonSecureChannel(daemonPipe, { daemonKeyPair: keys, minimumMode: "protected", onResumeKey: (key) => { taken.daemon = key; } });
+    await openClientSecureChannel(clientPipe, { daemonPublicKeyB64: exportPublicKey(keys.publicKey), minimumMode: "protected",
+      onResumeKey: (key) => { taken.client = key; }, events: { onopen: () => opened.resolve() } });
+    await opened.promise;
+    await daemon;
+    expect(taken.client?.byteLength).toBe(32);
+    expect(taken.daemon).toEqual(taken.client!);
+    expect(isZero(taken.client!)).toBe(false);
+
+    const c2h = range(0xa0);
+    const h2c = range(0xc0);
+    const [clientCarrier, pcCarrier] = pipePair();
+    const wire: (string | ArrayBuffer)[] = [];
+    const deliver = clientCarrier.send.bind(clientCarrier);
+    clientCarrier.send = (data) => { wire.push(data); deliver(data); };
+    const atPc: ArrayBuffer[] = [];
+    const atClient: ArrayBuffer[] = [];
+    const client = openKeyedSecureChannel(clientCarrier, { role: "client", sendKey: c2h.slice(), receiveKey: h2c.slice(), binaryCiphertext: true,
+      events: { onmessage: (data) => { if (typeof data !== "string") atClient.push(data); } } });
+    const pc = openKeyedSecureChannel(pcCarrier, { role: "daemon", sendKey: h2c.slice(), receiveKey: c2h.slice(), binaryCiphertext: true,
+      events: { onmessage: (data) => { if (typeof data !== "string") atPc.push(data); } } });
+    client.enableRekey(64);
+    pc.enableRekey(64);
+    for (let i = 0; i < 70; i++) await client.send(Uint8Array.of(i).buffer);
+    await pc.send(Uint8Array.of(200).buffer);
+    expect(atPc.map((data) => new Uint8Array(data)[0])).toEqual(Array.from({ length: 70 }, (_, i) => i));
+    expect(atClient.map((data) => new Uint8Array(data)[0])).toEqual([200]);
+    expect(client.epochs()).toEqual({ send: 1, receive: 0 });
+    // The first record on the carrier is record 0 under K_c2h itself.
+    const fresh = new CipherState();
+    fresh.initializeKey(c2h.slice());
+    expect(decodeProtectedRecord(new Uint8Array(wire[0] as ArrayBuffer), fresh).data).toEqual(Uint8Array.of(0));
+  });
+});
+
+type Output = "secret" | "rid" | "request" | "answer" | "c2h" | "h2c" | "next" | "requestTag" | "answerTag";
+
+interface Inputs {
+  ask: Uint8Array;
+  bind: Uint8Array;
+  gen: number;
+  clientNonce: Uint8Array;
+  pcNonce: Uint8Array;
+  request: [bigint, bigint];
+  answer: [bigint, bigint];
+  secret?: Uint8Array;
+  rid?: Uint8Array;
+}
+
+const BASELINE: Inputs = {
+  ask: range(0x00), bind: range(0x20), gen: 3, clientNonce: range(0x40), pcNonce: range(0x60), request: [1841n, 977n], answer: [975n, 1850n],
+};
+
+const KNOWN: Record<Output, string> = {
+  secret: "9a9c3b4676377bc7ee9af6e5a0a5f7f19a293d065a9c2aa4de90c52e777d97b3",
+  rid: "81c7247506affe0c41d1c9a9fa11fd83",
+  request: "69408e4d91b1984ce065d46142a3d432eb1edefe20a6905bf57eb14107a0a5e6",
+  answer: "162c432cc0129fdcd5e46a22b4e82a810975b3869d86a5e77288d2d38e5bea06",
+  c2h: "2f96c874c4313ec1299008241e9f17ffec3107c28628df40ad6948a5e51afced",
+  h2c: "e0b083f9040f69af71eeb3f019e0f4a835e676cc357e47dabe410d901cc20e45",
+  next: "da6b5486671187038e0669f1598bbe5fbdc033bd4b06bb6a75039fd871106fb6",
+  requestTag: "65c59515d05f464902c2e6f108d70215a10e67211be8930d3e7c1e39ab48f0c7",
+  answerTag: "222fea45f8fd2dce2ad4ac451fbc65b73ec1b451cc61d9a9700ec8d7a08e6cec",
+};
+
+/** One input changed at a time, with every output that must change and its value; every other output must not change. */
+const VARIANTS: Record<string, [Partial<Inputs>, Partial<Record<Output, string>>]> = {
+  ask: [{ ask: flipped(BASELINE.ask) }, {
+    secret: "a02a436cd0b4aebd08bbac80eefa900ec85982b9c046b8598815619bd133c2c6", rid: "970a5fa7573405f0dbbfdc1e8d86be83",
+    request: "6cd2167ca9d2c0b07f079c4b4bb90c2677e87962d5e3eb796e3efcf625c0e22d", answer: "02303e0833932eb4b37d4169d4d61753e416fd62df66f477c172c603efc34d30",
+    c2h: "c8948b9933aee6bb7e62adb13d7b71ad2c9e431fe51604de19e448ea7781bb82", h2c: "d849e6b4ae9a404502ee08b2f8805c47f7ddec09df81780563d50871df4b5651",
+    next: "32319948170ad0fcb2965d53543a6b1fe584b21ac329f48e2d89a832ad10e7d1",
+    requestTag: "5cbb593e7622fddfa049417207e79c751a8973f8c4439d21be138fcc5e297b14", answerTag: "58950d7bb42c5bb0d0874b08eff5eaebf594e4e9712157257d256053e38fd1e8",
+  }],
+  bind: [{ bind: flipped(BASELINE.bind) }, {
+    secret: "c70c2fd198424df1662d2e9ef88104f152f53329eb9a827d81976e934d494280", rid: "ea6335d02528eb17903e3380c1d7d7a7",
+    request: "96bfc83a0317e8f4575a266be66b1d7e3d4ec4e3423d3bbd7278faedfbdb7ef7", answer: "9e1e3ee6fe1936c420ad1608daf8753dcba0fb7f0a81cb68a56520d29b79c26f",
+    c2h: "5fb4b536444a0cd3972623f8b0ebdd5dfd1fcb84a361a5489b08c577bdba5a43", h2c: "80e2984b4ba19e83c99f8eedda5add2f6de1ad2010f5d0e8bb9515356dff6188",
+    next: "96d3aed3b5b95cc170ddd1bc7a721495720fb8c3500847367af7218ac2138433",
+    requestTag: "3bdc08780185ce687acaba0415bffd4ae83ab006a865f68156142f584ba1600b", answerTag: "ba9c1db535d799634a2c364eb364dcb13809f72d038c7b4d932659e563305d80",
+  }],
+  secret: [{ secret: flipped(hexToBytes(KNOWN.secret)), rid: hexToBytes(KNOWN.rid) }, {
+    secret: "9b9c3b4676377bc7ee9af6e5a0a5f7f19a293d065a9c2aa4de90c52e777d97b3",
+    request: "94859d2f9cfe9621ff789f8d43d667ae6d6c8127a211393610d5346dab62acd0", answer: "17dc4ad13dc2492829e364bb6f959feec42bccd12eb6b99d85a411387eae7b8c",
+    c2h: "7b8281301a7b1fcdd25eecc7a0315a978f7d3e1b0ca8a5924573790606f9b6f4", h2c: "da7a6cecc958b685ff420e358f3da5b2acc3713630e4935ca8254e91a0cd427f",
+    next: "0a4930ce78e51b43ff53f91fdf0aa0fd67c6a2aa307a55ec989e17f8320089da",
+    requestTag: "de1548ee2c257997c9f3074a5f4c62955cd25f9da352384678bcc91955b6df43", answerTag: "e44c9ed9a7d67bb7f6f219668651c4077682c995080d669b757f3b3352948f4f",
+  }],
+  rid: [{ secret: hexToBytes(KNOWN.secret), rid: flipped(hexToBytes(KNOWN.rid)) }, {
+    rid: "80c7247506affe0c41d1c9a9fa11fd83",
+    requestTag: "8005ada82b798b0878db4f6176b9c530ad6dbfce05f432167de6382031a04fe1", answerTag: "ec6a60832bc88d8dcac12cf3b7a87600ead6255ec8c1565a0847072ae617de40",
+  }],
+  gen: [{ gen: 4 }, {
+    c2h: "6aebb4293e826ea29f0331b1362778a42e9192710d7be085ef4574222d3682a0", h2c: "841435ed84cf0ecd83091feb7805752fcd3d3a5dae9140808dd5db82ff660696",
+    next: "cb8d438234150665600ba48dc8bfe931f6e8928c52662f62ccc2032ef00e9da1",
+    requestTag: "0ce8c724dcd70ad92063d58ae53259beec93ef3c646354249335dac1bebc8b44", answerTag: "5ed6a45dd6206bd7ab031b9ccd1766c4094c233339fc957eb37e43286604d67f",
+  }],
+  clientNonce: [{ clientNonce: flipped(BASELINE.clientNonce) }, {
+    c2h: "b2ce5f2502ffe65c51d4ad6b7a9fdb0aefe7e81533ddfca25d73f0d5d6a039bd", h2c: "ff29e5bb572c99d4b2eb86cde4525134b271778c0ecc726a58d8c549086f4ef8",
+    next: "9471051e1eaa3c265e7d25ad2a167bd74f452e7988691d5bd608283846f00163",
+    requestTag: "63f419b785115e40ef0c9433259c5c211d979438669b6bbe7506723c9779cac4", answerTag: "c091a8856cd1b051fdadb5b5539d2ddcbf4364159afe24c3631ab268abd122b9",
+  }],
+  pcNonce: [{ pcNonce: flipped(BASELINE.pcNonce) }, {
+    c2h: "e8f0efa1e04d8b3967e62cb9be94a474a5684ef8a0b44c0a7215909ccc735887", h2c: "0f036ca4458caa5d5eee65cc7d622dda43abd84947bc62c852055e2ec115a9c2",
+    next: "e4ab4901db0cb8ad618acfe2f7356355d7ca965c0b59aaeef5af77687cbb9ed3",
+    answerTag: "10bc17732caf17249c39eb28907818a2dd4eb0e6e6cb8050a2f5a1da14b98aba",
+  }],
+  requestReceived: [{ request: [1842n, 977n] }, { requestTag: "6d63484eb17c8459fce0dea7d41cee6ee80e2f99f1916afcf53f20ef7e55e8e5" }],
+  requestSubmitted: [{ request: [1841n, 978n] }, { requestTag: "c535ade5ce377c2bef0b99220c3bd9b777fca840045679a77b8fa7c5b511e756" }],
+  answerReceived: [{ answer: [976n, 1850n] }, { answerTag: "f4c6591acfa0f935672e619b76909f72e564bf01bcde17b80c369ff4d982b15b" }],
+  answerSubmitted: [{ answer: [975n, 1851n] }, { answerTag: "a9bfd06082ae3daed0d3c0b0e71d7d9c2f509bd13b0529621dd7334715fe2373" }],
+};
+
+function schedule(inputs: Inputs): Record<Output, string> {
+  const root = deriveResumeRoot(inputs.ask.slice(), inputs.bind);
+  const secret = inputs.secret ?? root.secret;
+  const rid = inputs.rid ?? root.rid;
+  const macs = deriveMacKeys(secret);
+  const keys = deriveGeneration(secret, inputs.gen, inputs.clientNonce, inputs.pcNonce);
+  return {
+    secret: hex(secret), rid: hex(rid), request: hex(macs.request), answer: hex(macs.answer), c2h: hex(keys.c2h), h2c: hex(keys.h2c), next: hex(keys.next),
+    requestTag: hex(requestTag(macs.request, rid, inputs.gen, inputs.clientNonce, ...inputs.request)),
+    answerTag: hex(answerTag(macs.answer, rid, inputs.gen, inputs.clientNonce, inputs.pcNonce, ...inputs.answer)),
+  };
+}
+
+describe("the key schedule", () => {
+  it("gives the known answers for every derivation and both tags", () => {
+    expect(schedule(BASELINE)).toEqual(KNOWN);
+  });
+
+  it.each(Object.keys(VARIANTS))("changes exactly the outputs that read %s", (name) => {
+    const [change, changed] = VARIANTS[name]!;
+    const expected = { ...KNOWN, ...changed };
+    expect(schedule({ ...BASELINE, ...change })).toEqual(expected);
+    for (const output of Object.keys(changed) as Output[]) expect(changed[output]).not.toBe(KNOWN[output]);
+  });
+
+  it("never uses one key in both directions, and zeroes the split's key it reads", () => {
+    const ask = BASELINE.ask.slice();
+    deriveResumeRoot(ask, BASELINE.bind);
+    expect(isZero(ask)).toBe(true);
+    expect(KNOWN.c2h).not.toBe(KNOWN.h2c);
+  });
+
+  it("tags the byte layout of each message, and a request tag never stands for an answer tag", () => {
+    const kreq = hexToBytes(KNOWN.request);
+    const kans = hexToBytes(KNOWN.answer);
+    const requestBody = hexToBytes("0081c7247506affe0c41d1c9a9fa11fd8300000003404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f"
+      + "000000000000073100000000000003d1");
+    const answerBody = hexToBytes("0081c7247506affe0c41d1c9a9fa11fd8300000003404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f"
+      + "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f00000000000003cf000000000000073a");
+    expect(hex(hmac(sha256, kreq, concatBytes(utf8ToBytes("ovis-e2ee/resume/1 request"), requestBody)))).toBe(KNOWN.requestTag);
+    expect(hex(hmac(sha256, kans, concatBytes(utf8ToBytes("ovis-e2ee/resume/1 answer"), answerBody)))).toBe(KNOWN.answerTag);
+    // The labels swapped under one key give other tags.
+    expect(hex(hmac(sha256, kreq, concatBytes(utf8ToBytes("ovis-e2ee/resume/1 answer"), requestBody)))).not.toBe(KNOWN.requestTag);
+    expect(hex(hmac(sha256, kans, concatBytes(utf8ToBytes("ovis-e2ee/resume/1 request"), answerBody)))).not.toBe(KNOWN.answerTag);
+  });
+});
+
+const REQUEST = {
+  rid: hexToBytes(KNOWN.rid), gen: 3, nonce: BASELINE.clientNonce, received: 1841n, submitted: 977n, tag: hexToBytes(KNOWN.requestTag),
+};
+
+describe("the messages", () => {
+  const request = JSON.parse(encodeResumeRequest(REQUEST)) as Record<string, unknown>;
+  const edited = (change: Record<string, unknown>, drop?: string): string => {
+    const copy: Record<string, unknown> = { ...request, ...change };
+    if (drop) delete copy[drop];
+    return JSON.stringify(copy);
+  };
+  const strayBits = (text: unknown): string => `${String(text).slice(0, -1)}B`;
+
+  it("writes the request's fields in order, with the lengths of the wire, and reads them back", () => {
+    expect(Object.keys(request)).toEqual(["type", "v", "rid", "gen", "nonce", "received", "submitted", "tag"]);
+    expect([String(request["rid"]).length, String(request["nonce"]).length, String(request["tag"]).length]).toEqual([22, 43, 43]);
+    expect(parseResumeRequest(encodeResumeRequest(REQUEST))).toEqual(REQUEST);
+    const answer = { gen: 3, nonce: BASELINE.pcNonce, received: 975n, submitted: 1850n, tag: hexToBytes(KNOWN.answerTag) };
+    expect(Object.keys(JSON.parse(encodeResumeAnswer(answer)) as object)).toEqual(["type", "v", "gen", "nonce", "received", "submitted", "tag"]);
+    expect(parseResumeAnswer(encodeResumeAnswer(answer))).toEqual(answer);
+  });
+
+  it("reads each count as an exact 64-bit integer, never through a floating-point number", () => {
+    expect(parseResumeRequest(edited({ received: "18446744073709551615", submitted: "9007199254740993" }))).toMatchObject(
+      { received: MAX_RESUME_COUNT, submitted: 9007199254740993n });
+    expect(parseResumeRequest(edited({ received: "0" }))?.received).toBe(0n);
+    expect(parseResumeRequest(edited({ gen: MAX_RESUME_GENERATION }))?.gen).toBe(MAX_RESUME_GENERATION);
+  });
+
+  it.each([
+    ["an extra field", edited({ extra: 1 })], ["a missing tag", edited({}, "tag")], ["another type", edited({ type: "e2ee_hello" })],
+    ["v 2", edited({ v: 2 })], ["v as text", edited({ v: "1" })],
+    ["a padded rid", edited({ rid: `${String(request["rid"])}==` })], ["a rid in base64", edited({ rid: `+${String(request["rid"]).slice(1)}` })],
+    ["a short rid", edited({ rid: String(request["rid"]).slice(1) })], ["a rid with stray bits", edited({ rid: strayBits(request["rid"]) })],
+    ["a nonce with stray bits", edited({ nonce: strayBits(request["nonce"]) })], ["a long nonce", edited({ nonce: `${String(request["nonce"])}A` })],
+    ["a short tag", edited({ tag: String(request["tag"]).slice(2) })],
+    ["gen 0", edited({ gen: 0 })], ["gen 2^32", edited({ gen: 2 ** 32 })], ["gen 1.5", edited({ gen: 1.5 })], ["gen as text", edited({ gen: "3" })],
+    ["a signed count", edited({ received: "-1" })], ["a plus sign", edited({ received: "+1" })], ["a leading zero", edited({ received: "01" })],
+    ["a decimal point", edited({ received: "1.0" })], ["an exponent", edited({ received: "1e3" })], ["a space", edited({ submitted: " 1" })],
+    ["an empty count", edited({ submitted: "" })], ["2^64", edited({ received: "18446744073709551616" })], ["a count as a number", edited({ received: 5 })],
+    ["not JSON", "{"], ["an array", "[]"], ["null", "null"],
+  ])("refuses a request with %s", (_, text) => {
+    expect(parseResumeRequest(text)).toBeNull();
+  });
+
+  it("refuses an answer that is not exactly one, and a refusal whose code and reason do not belong together", () => {
+    const answer = JSON.parse(encodeResumeAnswer({ gen: 3, nonce: BASELINE.pcNonce, received: 975n, submitted: 1850n, tag: hexToBytes(KNOWN.answerTag) })) as Record<string, unknown>;
+    expect(parseResumeAnswer(JSON.stringify({ ...answer, rid: request["rid"] }))).toBeNull();
+    expect(parseResumeAnswer(JSON.stringify({ ...answer, received: "0975" }))).toBeNull();
+    expect(parseResumeAnswer(JSON.stringify({ ...answer, type: "e2ee_resume" }))).toBeNull();
+    expect(parseResumeRefusal(encodeResumeRefusal(RESUME_STALE_GENERATION))).toBe(RESUME_STALE_GENERATION);
+    expect(JSON.parse(encodeResumeRefusal(RESUME_UNKNOWN_SESSION))).toEqual({ type: "e2ee_resume_refused", v: 1, code: 4011, reason: "unknown_session" });
+    expect(parseResumeRefusal(JSON.stringify({ type: "e2ee_resume_refused", v: 1, code: 4010, reason: "unknown_session" }))).toBeNull();
+    expect(parseResumeRefusal(JSON.stringify({ type: "e2ee_resume_refused", v: 1, code: 4012, reason: "stale_generation" }))).toBeNull();
+  });
+});
+
+/** The client's counts and the PC's, consistent with each other. */
+const CLIENT = { acknowledged: 15n, received: 10n, submitted: 20n };
+const PC = { acknowledged: 8n, received: 18n, submitted: 10n };
+
+/** A random source whose draws are distinct and recorded. */
+function source(seed: number) {
+  const drawn: Uint8Array[] = [];
+  const random = (length: number): Uint8Array => {
+    const out = Uint8Array.from({ length }, (_, i) => (seed + 31 * drawn.length + i) & 0xff);
+    drawn.push(out.slice());
+    return out;
+  };
+  return { random, drawn };
+}
+
+function session() {
+  const pcRandom = source(0x80);
+  const pc = ResumeCandidates.fromHandshake(range(0x00), range(0x20), pcRandom.random);
+  const client = ResumeClient.fromHandshake(range(0x00), range(0x20), source(0x10).random);
+  return { pc, client, pcDraws: pcRandom.drawn };
+}
+
+function accepted(result: ResumeAcceptance) {
+  if (result.kind !== "accepted") throw new Error(`refused with ${result.code}`);
+  return result;
+}
+
+function resumed(take: ResumeTake): ResumeTrafficKeys {
+  if (take.kind !== "resumed") throw new Error(`refused: ${take.reason}`);
+  return take.keys;
+}
+
+const next = (client: ResumeClient): ResumeAttempt => {
+  const attempt = client.attempt();
+  if (!attempt) throw new Error("no attempt left");
+  return attempt;
+};
+
+const held = (secret: { secret: Uint8Array; macs: { request: Uint8Array; answer: Uint8Array } } | null): Uint8Array[] =>
+  secret ? [secret.secret, secret.macs.request, secret.macs.answer] : [];
+
+describe("the PC's candidates and the client's step", () => {
+  it("accepts a request on its lane, and both ends get the same two keys, one per direction", () => {
+    const { pc, client } = session();
+    expect(pc.rid).toEqual(client.rid);
+    const lane = next(client).lane(CLIENT);
+    const accept = accepted(pc.accept(lane.request, PC));
+    expect([accept.under, accept.resume.gen, pc.accepted]).toEqual(["base", 1, 1]);
+    const keys = resumed(lane.take(accept.resume.answer, CLIENT));
+    expect(keys.c2h).toEqual(accept.resume.keys.c2h);
+    expect(keys.h2c).toEqual(accept.resume.keys.h2c);
+    expect(keys.c2h).not.toEqual(keys.h2c);
+    expect(pc.confirm(accept.resume)).toBe(true);
+  });
+
+  it("reply lost: the client's next attempt is tagged under the base, and the PC settles on it", () => {
+    const { pc, client } = session();
+    const first = next(client).lane(CLIENT);
+    accepted(pc.accept(first.request, PC));
+    const second = next(client).lane(CLIENT);
+    const retry = accepted(pc.accept(second.request, PC));
+    expect([retry.under, pc.accepted]).toEqual(["base", 2]);
+    const keys = resumed(second.take(retry.resume.answer, CLIENT));
+    expect(keys.c2h).toEqual(retry.resume.keys.c2h);
+    expect(pc.confirm(retry.resume)).toBe(true);
+    expect(() => first.take(retry.resume.answer, CLIENT)).toThrow("not the current resume attempt");
+  });
+
+  it("confirmation lost: the client ratcheted, its next attempt is tagged under the pending candidate, and the PC settles on that", () => {
+    const { pc, client } = session();
+    const first = next(client).lane(CLIENT);
+    const accept = accepted(pc.accept(first.request, PC));
+    resumed(first.take(accept.resume.answer, CLIENT));
+    const second = next(client).lane(CLIENT);
+    const retry = accepted(pc.accept(second.request, PC));
+    expect([retry.under, pc.accepted]).toEqual(["pending", 2]);
+    expect(resumed(second.take(retry.resume.answer, CLIENT)).h2c).toEqual(retry.resume.keys.h2c);
+    expect(pc.confirm(retry.resume)).toBe(true);
+  });
+
+  it("answers 4010 to an authenticated old request while its secret is held, and 4011 once that secret is erased, changing nothing either way", () => {
+    const { pc, client } = session();
+    const older = next(client).lane(CLIENT);
+    const newer = next(client).lane(CLIENT);
+    const accept = accepted(pc.accept(newer.request, PC));
+    for (const text of [newer.request, older.request]) {
+      expect(pc.accept(text, PC)).toEqual({ kind: "refused", code: RESUME_STALE_GENERATION, text: encodeResumeRefusal(RESUME_STALE_GENERATION), ended: false });
+      expect(pc.accepted).toBe(2);
+      expect(accept.resume.repeat(newer.request)).toBe(accept.resume.answer);
+    }
+    resumed(newer.take(accept.resume.answer, CLIENT));
+    expect(pc.confirm(accept.resume)).toBe(true);
+    for (const text of [newer.request, older.request]) {
+      expect(pc.accept(text, PC)).toMatchObject({ kind: "refused", code: RESUME_UNKNOWN_SESSION, ended: false });
+      expect(pc.accepted).toBe(2);
+    }
+    expect(accepted(pc.accept(next(client).lane(CLIENT).request, PC)).under).toBe("base");
+  });
+
+  it("answers 4011 to a bad tag far above accepted, another session's id, a malformed text and any request after the end", () => {
+    const { pc, client } = session();
+    const lane = next(client).lane(CLIENT);
+    const forged = parseResumeRequest(lane.request)!;
+    const other = ResumeClient.fromHandshake(flipped(range(0x00)), range(0x20));
+    for (const text of [encodeResumeRequest({ ...forged, gen: 1000 }), next(other).lane(CLIENT).request, "{}", lane.request.replace("e2ee_resume", "e2ee_hello")]) {
+      expect(pc.accept(text, PC)).toMatchObject({ kind: "refused", code: RESUME_UNKNOWN_SESSION, ended: false });
+    }
+    expect(pc.accepted).toBe(0);
+    pc.end();
+    expect(pc.accept(lane.request, PC)).toMatchObject({ kind: "refused", code: RESUME_UNKNOWN_SESSION });
+  });
+
+  it("ends the session on a valid tag with impossible counts", () => {
+    const { pc, client } = session();
+    const lane = next(client).lane({ received: PC.submitted + 1n, submitted: CLIENT.submitted });
+    expect(pc.accept(lane.request, PC)).toMatchObject({ kind: "refused", code: RESUME_UNKNOWN_SESSION, ended: true });
+    expect(pc.ended).toBe(true);
+    expect(pc.accept(next(client).lane(CLIENT).request, PC)).toMatchObject({ kind: "refused", code: RESUME_UNKNOWN_SESSION });
+  });
+
+  it("repeats the cached answer for the same request bytes with no nonce, no derivation and no transition", () => {
+    const { pc, client, pcDraws } = session();
+    const lane = next(client).lane(CLIENT);
+    const accept = accepted(pc.accept(lane.request, PC));
+    const base = held(pc["base"]);
+    const pending = held(pc["pending"]);
+    expect(accept.resume.repeat(lane.request)).toBe(accept.resume.answer);
+    expect(accept.resume.repeat(lane.request.replace("\"gen\":1", "\"gen\":2"))).toBeNull();
+    expect([pcDraws.length, pc.accepted]).toEqual([1, 1]);
+    expect(held(pc["base"])).toEqual(base);
+    expect(held(pc["pending"])).toEqual(pending);
+    // Given the answer twice, the client installs once.
+    resumed(lane.take(accept.resume.answer, CLIENT));
+    expect(() => lane.take(accept.resume.answer, CLIENT)).toThrow("resume attempt already took an answer");
+    pc.confirm(accept.resume);
+    expect(accept.resume.repeat(lane.request)).toBeNull();
+  });
+
+  it("takes an answer only on its own lane: a copied answer fails the lane's nonce and changes nothing", () => {
+    const { pc, client } = session();
+    const attempt = next(client);
+    const relay = attempt.lane(CLIENT);
+    const direct = attempt.lane(CLIENT);
+    const accept = accepted(pc.accept(relay.request, PC));
+    expect(pc.accept(direct.request, PC)).toMatchObject({ code: RESUME_STALE_GENERATION });
+    expect(direct.take(accept.resume.answer, CLIENT)).toEqual({ kind: "refused", reason: "tag" });
+    // A request tag offered as the answer's tag is refused the same way.
+    const asAnswer = encodeResumeAnswer({ ...parseResumeAnswer(accept.resume.answer)!, tag: parseResumeRequest(relay.request)!.tag });
+    expect(relay.take(asAnswer, CLIENT)).toEqual({ kind: "refused", reason: "tag" });
+    expect(relay.take(accept.resume.answer, { ...CLIENT, acknowledged: PC.received + 1n })).toEqual({ kind: "refused", reason: "counts" });
+    resumed(relay.take(accept.resume.answer, CLIENT));
+    expect(() => direct.take(accept.resume.answer, CLIENT)).toThrow("resume attempt already took an answer");
+    expect(() => attempt.lane(CLIENT)).toThrow("resume attempt already took an answer");
+  });
+
+  it("never wraps the generation", () => {
+    const { client } = session();
+    client["lastGen"] = MAX_RESUME_GENERATION - 1;
+    expect(next(client).gen).toBe(MAX_RESUME_GENERATION);
+    expect(client.attempt()).toBeNull();
+  });
+});
+
+describe("wipes", () => {
+  it("zeroes the base at a confirmation and keeps the carrier's keys in use", () => {
+    const { pc, client } = session();
+    const lane = next(client).lane(CLIENT);
+    const accept = accepted(pc.accept(lane.request, PC));
+    const base = held(pc["base"]);
+    const pending = held(pc["pending"]);
+    resumed(lane.take(accept.resume.answer, CLIENT));
+    pc.confirm(accept.resume);
+    expect(base.every(isZero)).toBe(true);
+    expect(pending.some(isZero)).toBe(false);
+    expect(held(pc["base"])).toEqual(pending);
+    expect([accept.resume.keys.c2h, accept.resume.keys.h2c].some(isZero)).toBe(false);
+  });
+
+  it("zeroes the pending candidate and the retired carrier's keys at a newer request under the base", () => {
+    const { pc, client } = session();
+    const accept = accepted(pc.accept(next(client).lane(CLIENT).request, PC));
+    const base = held(pc["base"]);
+    const pending = held(pc["pending"]);
+    accepted(pc.accept(next(client).lane(CLIENT).request, PC));
+    expect([...pending, accept.resume.keys.c2h, accept.resume.keys.h2c].every(isZero)).toBe(true);
+    expect(base.some(isZero)).toBe(false);
+  });
+
+  it("zeroes the base and the retired carrier's keys at a newer request under the pending candidate", () => {
+    const { pc, client } = session();
+    const lane = next(client).lane(CLIENT);
+    const accept = accepted(pc.accept(lane.request, PC));
+    const base = held(pc["base"]);
+    const pending = held(pc["pending"]);
+    resumed(lane.take(accept.resume.answer, CLIENT));
+    accepted(pc.accept(next(client).lane(CLIENT).request, PC));
+    expect([...base, accept.resume.keys.c2h, accept.resume.keys.h2c].every(isZero)).toBe(true);
+    expect(held(pc["base"])).toEqual(pending);
+  });
+
+  it("zeroes both candidates, every MAC key, the carrier's keys and the id at the end, the deadline's way out among them", () => {
+    const { pc, client } = session();
+    const accept = accepted(pc.accept(next(client).lane(CLIENT).request, PC));
+    const arrays = [...held(pc["base"]), ...held(pc["pending"]), accept.resume.keys.c2h, accept.resume.keys.h2c, pc.rid];
+    pc.end();
+    expect(arrays.every(isZero)).toBe(true);
+    expect(pc.ended).toBe(true);
+  });
+
+  it("zeroes what an accept derived when it throws half way, and ends the session", () => {
+    const { pc, client, pcDraws } = session();
+    const lane = next(client).lane(CLIENT);
+    const request = parseResumeRequest(lane.request)!;
+    const base = held(pc["base"]);
+    const baseSecret = base[0]!.slice();
+    const zeroed = new Set<string>();
+    const fill = Uint8Array.prototype.fill;
+    const spy = spyOn(Uint8Array.prototype, "fill").mockImplementation(function (this: Uint8Array, value: number, start?: number, end?: number) {
+      if (value === 0) zeroed.add(hex(this));
+      return fill.call(this, value, start, end);
+    });
+    try {
+      // The PC's own count past 2^64-1 makes the answer fail after the keys and the new candidate were derived.
+      expect(() => pc.accept(lane.request, { ...PC, submitted: 1n << 64n })).toThrow("count out of range");
+    } finally {
+      spy.mockRestore();
+    }
+    const derived = deriveGeneration(baseSecret, 1, request.nonce, pcDraws[0]!);
+    const macs = deriveMacKeys(derived.next.slice());
+    for (const bytes of [derived.c2h, derived.h2c, derived.next, macs.request, macs.answer]) expect(zeroed.has(hex(bytes))).toBe(true);
+    expect([...base, pc.rid].every(isZero)).toBe(true);
+    expect(pc.ended).toBe(true);
+  });
+
+  it("zeroes the client's old secret when it takes an answer, its keys when the carrier is given up, and keeps the ratcheted secret", () => {
+    const { pc, client } = session();
+    const lane = next(client).lane(CLIENT);
+    const accept = accepted(pc.accept(lane.request, PC));
+    const old = held(client["held"]);
+    const keys = resumed(lane.take(accept.resume.answer, CLIENT));
+    expect(old.every(isZero)).toBe(true);
+    const ratcheted = held(client["held"]);
+    expect(ratcheted).toEqual(held(pc["pending"]));
+    // A close and the deadline gate give up a provisional carrier the same way.
+    keys.wipe();
+    expect([keys.c2h, keys.h2c].every(isZero)).toBe(true);
+    expect(ratcheted.some(isZero)).toBe(false);
+    expect(accepted(pc.accept(next(client).lane(CLIENT).request, PC)).under).toBe("pending");
+    client.end();
+    expect([...ratcheted, client.rid].every(isZero)).toBe(true);
+    expect(client.attempt()).toBeNull();
+  });
+});
+
+describe("no key and nonce pair repeats", () => {
+  it("across three resumes, a repeated request and answer, both loss schedules, a given-up carrier and a copied answer", () => {
+    const { pc, client } = session();
+    const used = new Set<string>();
+    let records = 0;
+    const keysSeen = new Set<string>();
+    /** Builds the cipher states of a carrier once, as each end installs them, and logs every key and nonce it encrypts with. */
+    const carrier = (keys: ResumeTrafficKeys) => {
+      const sender = (key: Uint8Array) => {
+        const id = hex(key);
+        keysSeen.add(id);
+        const state = new CipherState();
+        state.initializeKey(key.slice());
+        state.strict();
+        return (count: number) => {
+          for (let i = 0; i < count; i++) {
+            used.add(`${id}:${state.nonce()}`);
+            records++;
+            encodeProtectedRecord("text", utf8ToBytes(`record ${records}`), state);
+          }
+        };
+      };
+      return { client: sender(keys.c2h), pc: sender(keys.h2c) };
+    };
+    const resume = (lanes = 1) => {
+      const attempt = next(client);
+      const all = Array.from({ length: lanes }, () => attempt.lane(CLIENT));
+      const accept = accepted(pc.accept(all[0]!.request, PC));
+      for (const other of all.slice(1)) {
+        expect(pc.accept(other.request, PC)).toMatchObject({ code: RESUME_STALE_GENERATION });
+        expect(other.take(accept.resume.answer, CLIENT)).toEqual({ kind: "refused", reason: "tag" });
+      }
+      return { lane: all[0]!, accept };
+    };
+
+    // Three resumes, each confirmed; the first with its request repeated and its answer delivered twice.
+    for (let i = 0; i < 3; i++) {
+      const { lane, accept } = resume(i === 2 ? 2 : 1);
+      if (i === 0) expect(accept.resume.repeat(lane.request)).toBe(accept.resume.answer);
+      const ends = carrier(resumed(lane.take(accept.resume.answer, CLIENT)));
+      if (i === 0) expect(() => lane.take(accept.resume.answer, CLIENT)).toThrow("resume attempt already took an answer");
+      ends.client(1);
+      expect(pc.confirm(accept.resume)).toBe(true);
+      ends.pc(3);
+      ends.client(2);
+    }
+    // Reply lost: the PC's carrier is retired unused; the next attempt resumes under the base.
+    resume().accept.resume.retire();
+    {
+      const { lane, accept } = resume();
+      expect(accept.under).toBe("base");
+      const ends = carrier(resumed(lane.take(accept.resume.answer, CLIENT)));
+      ends.client(1);
+      // Confirmation lost: the client's receipt never arrives, and the PC retires the carrier.
+      accept.resume.retire();
+    }
+    {
+      const { lane, accept } = resume();
+      expect(accept.under).toBe("pending");
+      const keys = resumed(lane.take(accept.resume.answer, CLIENT));
+      const ends = carrier(keys);
+      ends.client(1);
+      expect(pc.confirm(accept.resume)).toBe(true);
+      ends.pc(1);
+      // The PC's proof is lost: the client gives the provisional carrier up.
+      keys.wipe();
+    }
+    {
+      const { lane, accept } = resume();
+      const ends = carrier(resumed(lane.take(accept.resume.answer, CLIENT)));
+      ends.client(1);
+      expect(pc.confirm(accept.resume)).toBe(true);
+      ends.pc(2);
+    }
+    expect(pc.accepted).toBe(7);
+    expect(keysSeen.size).toBe(12);
+    expect(used.size).toBe(records);
+  });
+});
