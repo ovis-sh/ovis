@@ -20,7 +20,7 @@ describe("stripComments", () => {
   });
 
   it("still reads a slash after a value as division", () => {
-    for (const code of ["const half = total / 2; const s = 'a/b';", "f(x) / g(y) / 'z'", "a[1] / 2 / `t`", "i++ / 2 / `t`", "o.return / 2 / `t`",
+    for (const code of ["const half = total / 2; const s = 'a/b';", "f(x) / g(y) / 'z'", "a[1] / 2 / `t`", "i++ / 2 / `t`", "o.return / 2 / `t`", "const of = 8; const n = of / 2 / `t`;",
       // a `}` closing a template's `${` (which the reader does not track) or a JSX attribute, then a slash
       "const p = `a ${f(`${h}/.config`)} b`;", "<A b={c} /><B d={`x/y`} />"]) {
       expect(stripComments(code, { strings: true })).toBe(code.replace(/(['`])[^'`]*\1/g, (s) => s[0] + " ".repeat(s.length - 2) + s[0]));

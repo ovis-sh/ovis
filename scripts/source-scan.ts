@@ -129,8 +129,8 @@ const regexMayStart = (out: string): boolean => {
   if (/[\w$]/.test(last)) {
     let start = end;
     while (start > 0 && /[\w$]/.test(out[start - 1]!)) start -= 1;
-    // a keyword written as a property (`x.return / 2`) is a value
-    return out[start - 1] !== "." && /^(?:return|typeof|case|do|else|in|of|new|delete|void|throw|yield|await)$/.test(out.slice(start, end));
+    // a keyword written as a property (`x.return / 2`) is a value; `of` is left out, as it names a variable as often
+    return out[start - 1] !== "." && /^(?:return|typeof|case|do|else|in|new|delete|void|throw|yield|await)$/.test(out.slice(start, end));
   }
   // `x++ / 2` divides; `<` is left out, as `</` closes a TSX tag; and so is `}`: it ends an object, a JSX attribute or a
   // template's `${…}` (which this reader does not track) as often as a block
