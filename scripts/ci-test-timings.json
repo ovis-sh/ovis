@@ -1,5 +1,5 @@
 {
-  "apps/host/panes/pending-input.contract.test.ts": 133,
+  "apps/host/panes/pending-input.contract.test.ts": 187,
   "tui/loop.test.ts": 129,
   "apps/host/panes/prompt.test.ts": 99,
   "apps/host/services/machines/machine-profile-api.contract.test.ts": 87,

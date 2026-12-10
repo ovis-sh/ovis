@@ -7,16 +7,23 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { longestFirst } from "./ci-browser-parallel.ts";
+import { longestFirst, shardScripts } from "./ci-browser-parallel.ts";
 import { gh, lastAttemptArtifacts, refreshRequest, refreshTimings } from "./ci-browser-timings.ts";
 
 const repo = join(import.meta.dir, "..");
 const TABLE = "scripts/ci-test-timings.json";
-export const CHECK_ARTIFACT = /^((?:check-fast|integration-logs)-\d+)-(\d+)$/;
+export const CHECK_ARTIFACT = /^((?:check-fast|integration-logs(?:-shard-\d+)?)-\d+)-(\d+)$/;
 
 export function testFiles(cwd = repo): string[] {
   const roots = ["src", "server", "scripts", "telemetry", "push-relay", "relay", "apps/host", "apps/cli", "tui", "packages"];
   return roots.flatMap((root) => [...new Bun.Glob(`${root}/**/*.test.{ts,tsx}`).scanSync({ cwd })]).sort();
+}
+
+export function suiteTestFiles(files: string[], suite: "unit" | "integration", options: { timings: Record<string, number>; shard?: string | undefined }): string[] {
+  // The legacy updater suite mixes Git-only cases with real bridge restart/rollback cases.
+  const needsHerdr = (file: string) => file.endsWith(".contract.test.ts") || file === "apps/host/services/updates/updater.test.ts" || file.startsWith("apps/host/herdr/") || file.startsWith("apps/host/pty/");
+  const selected = files.filter((file) => needsHerdr(file) === (suite === "integration"));
+  return suite === "integration" ? shardScripts(selected, options.timings, options.shard, "INTEGRATION_SHARD") : selected;
 }
 
 /**
