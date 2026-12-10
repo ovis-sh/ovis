@@ -1,4 +1,4 @@
-// Ovis fork of getpaseo/paseo@1aef1ec6 packages/relay/src/noise/symmetric-state.ts (Apache-2.0), modified by Ovis: split() also returns the third HKDF output, the resume key.
+// Ovis fork of getpaseo/paseo@1aef1ec6 packages/relay/src/noise/symmetric-state.ts (Apache-2.0), modified by Ovis: split() also returns the third HKDF output, the resume key, and clear() zeroes what a split leaves nothing of.
 import { sha256 } from "@noble/hashes/sha2.js";
 import { hmac } from "@noble/hashes/hmac.js";
 import { CipherState } from "./cipher-state.js";
@@ -61,9 +61,14 @@ export class SymmetricState {
     const c2 = new CipherState();
     c1.initializeKey(k1);
     c2.initializeKey(k2);
+    this.clear();
+    return [c1, c2, resume];
+  }
+
+  /** Zeroes the chaining key and clears the handshake cipher: done at a split, or when a handshake is abandoned. */
+  clear(): void {
     this.ck.fill(0);
     this.cipher.clear();
-    return [c1, c2, resume];
   }
 }
 

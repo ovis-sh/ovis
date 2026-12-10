@@ -1,4 +1,4 @@
-// Ovis fork of getpaseo/paseo@1aef1ec6 packages/relay/src/secure-channel.ts (Apache-2.0), modified by Ovis: enableRekey() and epochs() on the channel, strict transport cipher states, a failing protected channel closes its transport with the failure's code before its close callbacks run, the split's resume key handed to onResumeKey (or zeroed, with the split's keys, when the hook throws or returns anything), never handed over once the daemon's opener rejected, a client its hook closed stays closed, openKeyedSecureChannel() for a protected channel from given keys, a protected channel whose transport refuses its callbacks clears both states and stays closed, close() closes the transport even when a close callback throws, and a keyed channel drops records undecrypted once its owner cancels it.
+// Ovis fork of getpaseo/paseo@1aef1ec6 packages/relay/src/secure-channel.ts (Apache-2.0), modified by Ovis: enableRekey() and epochs() on the channel, strict transport cipher states, a failing protected channel closes its transport with the failure's code before its close callbacks run, the split's resume key handed to onResumeKey (or zeroed, with the split's keys, when the hook throws or returns anything), never handed over once the daemon's opener rejected, a client or daemon its hook closed stays closed, an abandoned daemon handshake destroyed, openKeyedSecureChannel() for a protected channel from given keys, a protected channel whose transport refuses its callbacks clears both states and stays closed, close() closes the transport even when a close callback throws, and a keyed channel drops records undecrypted once its owner cancels it.
 /// <reference lib="dom" />
 /**
  * Endpoint security for relay-carried daemon sessions.
@@ -552,18 +552,33 @@ async function acceptProtectedHello(
     throw new NoiseProtocolError("unsupported protected envelope version");
   }
   const noise = createNoiseResponder({ localStatic: daemonKeyPair, prologue: NOISE_PROLOGUE });
-  const msg1 = new Uint8Array(base64ToArrayBuffer(envelope.message));
-  const offered = decodeParams(noise.readMessage(msg1));
-  const selected: NegotiatedParams = { binaryCiphertext: offered.binaryCiphertext };
-  const msg2 = noise.writeMessage(encodeParams(selected));
-  const ready: ReadyEnvelope = {
-    type: "e2ee_ready",
-    protected: { v: PROTECTED_ENVELOPE_VERSION, message: arrayBufferToBase64(toArrayBuffer(msg2)) },
-  };
-  const readyText = JSON.stringify(ready);
-  await transport.send(readyText);
-  if (rejected()) throw new Error("handshake ended while its ready was sent");
-  const keys = splitHandingOver(noise, onResumeKey);
+  let keys: { send: CipherState; receive: CipherState };
+  let selected: NegotiatedParams;
+  let readyText: string;
+  try {
+    const msg1 = new Uint8Array(base64ToArrayBuffer(envelope.message));
+    const offered = decodeParams(noise.readMessage(msg1));
+    selected = { binaryCiphertext: offered.binaryCiphertext };
+    const msg2 = noise.writeMessage(encodeParams(selected));
+    const ready: ReadyEnvelope = {
+      type: "e2ee_ready",
+      protected: { v: PROTECTED_ENVELOPE_VERSION, message: arrayBufferToBase64(toArrayBuffer(msg2)) },
+    };
+    readyText = JSON.stringify(ready);
+    await transport.send(readyText);
+    if (rejected()) throw new Error("handshake ended while its ready was sent");
+    keys = splitHandingOver(noise, onResumeKey);
+  } catch (error) {
+    // An abandoned handshake leaves none of its secrets behind; after a split this changes nothing.
+    noise.destroy();
+    throw error;
+  }
+  // The callback is the caller's and may close the transport, which rejects this opener: nothing is installed then.
+  if (rejected()) {
+    keys.send.clear();
+    keys.receive.clear();
+    throw new Error("handshake ended while its resume key was handed over");
+  }
   return new ProtectedChannel(transport, events, keys.send, keys.receive, selected, {
     retry: { helloText, readyText },
     failureCloseCode: DAEMON_RECORD_FAILURE_CLOSE_CODE,

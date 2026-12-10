@@ -1,4 +1,4 @@
-// Ovis fork of getpaseo/paseo@1aef1ec6 packages/relay/src/noise/index.ts (Apache-2.0), modified by Ovis: the handshake pattern is data, with the Noise HFS tokens e1 and ekem1 and the NKhfs pattern over ML-KEM-768; split() also returns the resume key.
+// Ovis fork of getpaseo/paseo@1aef1ec6 packages/relay/src/noise/index.ts (Apache-2.0), modified by Ovis: the handshake pattern is data, with the Noise HFS tokens e1 and ekem1 and the NKhfs pattern over ML-KEM-768; split() also returns the resume key; destroy() abandons a handshake, zeroing what a split would.
 /**
  * Conforming Noise_NK_25519_ChaChaPoly_SHA256 (Noise Protocol Framework rev 34),
  * and Noise_NKhfs_25519+MLKEM768_ChaChaPoly_SHA256: NK with the `hfs` modifier
@@ -81,6 +81,11 @@ export interface NoiseHandshake {
   handshakeHash(): Uint8Array;
   /** Derives transport keys, oriented for this side, and the resume key. Ends the handshake state. */
   split(): TransportKeys;
+  /**
+   * Abandons the handshake without deriving anything: zeroes this side's ephemeral secrets and the chaining key and
+   * clears the handshake cipher, as a split does. Nothing can be split afterwards.
+   */
+  destroy(): void;
 }
 
 type Token = "e" | "es" | "ee" | "e1" | "ekem1";
@@ -288,11 +293,21 @@ class HandshakeState implements NoiseHandshake {
     if (this.finished) throw new NoiseProtocolError("handshake already split");
     this.finished = true;
     const [c1, c2, resume] = this.symmetric.split();
+    this.forgetEphemerals();
+    return this.initiator ? { send: c1, receive: c2, resume } : { send: c2, receive: c1, resume };
+  }
+
+  destroy(): void {
+    this.finished = true;
+    this.symmetric.clear();
+    this.forgetEphemerals();
+  }
+
+  private forgetEphemerals(): void {
     this.e?.secretKey.fill(0);
     this.e = null;
     this.e1?.secretKey.fill(0);
     this.e1 = null;
-    return this.initiator ? { send: c1, receive: c2, resume } : { send: c2, receive: c1, resume };
   }
 
   private nextTokens(expectedWriterIsInitiator: boolean): ReadonlyArray<Token> {
