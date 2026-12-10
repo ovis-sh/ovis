@@ -16,7 +16,7 @@ export class AccountPcError extends Error {
 
 /**
  * Another PC of the account as the page read it from the account's directory: an entry nobody vouches for, so its
- * `server_id` must be the one its key gives (docs/account.md, rule 7) and its relay a wss: origin.
+ * `server_id` must be the one its key gives (docs/account.md, "What protects the connection") and its relay a wss: origin.
  */
 export function accountPcOffer(pc: unknown): { offer: RelayOffer; name: string } {
   const fields = typeof pc === "object" && pc !== null && !Array.isArray(pc) ? pc as Record<string, unknown> : {};
