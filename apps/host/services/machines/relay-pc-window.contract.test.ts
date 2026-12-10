@@ -69,6 +69,7 @@ async function sourceWindow(saved?: { id: string; openChannel?: typeof openRelay
   const stateDir = mkdtempSync(join(tmpdir(), "ovis-window-source-"));
   if (best !== undefined) writeFileSync(join(stateDir, "relay-pc-suites.json"), JSON.stringify({ [target.offer.server_id]: { key: target.offer.server_public_key, suite: { best } } }));
   let relaySockets = 0;
+  const dialed = deferred<void>();
   if (saved) {
     const key = await RelayPcKey.create(join(stateDir, "relay-pcs", `${saved.id}.json`), target.offer, () => true);
     const [device] = await key.list();
@@ -88,6 +89,7 @@ async function sourceWindow(saved?: { id: string; openChannel?: typeof openRelay
     stateDir, machines: true, accountService: { url: "off" }, windowSecret: SECRET,
     relayPcSocket: () => {
       relaySockets++;
+      dialed.resolve();
       const socket = target.dial();
       socket.addEventListener("close", () => closed.resolve());
       if (editHello) {
@@ -153,7 +155,7 @@ async function sourceWindow(saved?: { id: string; openChannel?: typeof openRelay
     return { stream, machine };
   };
   const roster = async (own = true) => (await (await request("/api/machines", "GET", undefined, own)).json() as { machines: Machine[] }).machines.map(row => row.id);
-  return { target, source, base, stateDir, request, openBody, open, signs, challenge, answer, opened, roster, closed, relaySockets: () => relaySockets };
+  return { target, source, base, stateDir, request, openBody, open, signs, challenge, answer, opened, roster, closed, relaySockets: () => relaySockets, dialed: dialed.promise };
 }
 
 async function savedRow(source: ReturnType<typeof relayFixture>, id: string, matches: (row: Machine) => boolean) {
@@ -603,6 +605,28 @@ test("refuses a window open whose hello the way changed as offer_changed, with n
   const dialed = window.relaySockets();
   expect((await window.roster()).some((id) => id.includes(window.target.serverId))).toBe(false);
   expect(window.relaySockets()).toBe(dialed);
+});
+
+// Sol, PR 11 final review: the window stops listening to an open at its own deadline; the server's answer still holds
+test("answers a later open of a PC that refused for a changed offer with that refusal, though the window gave up on the first, until a press", async () => {
+  const window = await sourceWindow(undefined, { editHello: true });
+  const stream = await window.signs();
+  const signAll = (): void => { void window.challenge(stream).then((line) => window.answer(line)).catch(() => {}); };
+  // the first open ends on the server whether or not the window still listens (its own deadline): this one is let to end
+  const first = window.open();
+  await bounded(window.dialed);
+  signAll();
+  expect((await bounded(first)).status).toBe(502);
+  // the window's retry after that, no press: the refusal again, from what the server kept, and no new dial
+  const again = await bounded(window.open());
+  expect({ status: again.status, code: ((await again.json()) as { error: { code: string } }).error.code }).toEqual({ status: 502, code: "offer_changed" });
+  expect(window.relaySockets()).toBe(1);
+  // a press of Check again asks that PC again
+  const pressing = window.open({ ...window.openBody, pressed: true });
+  signAll();
+  const pressed = await bounded(pressing);
+  expect({ status: pressed.status, code: ((await pressed.json()) as { error: { code: string } }).error.code }).toEqual({ status: 502, code: "offer_changed" });
+  expect(window.relaySockets()).toBe(2);
 });
 
 test("names the kept downgrade of a PC the window opens on its row once its history has it, and owes it until a device saw it", async () => {

@@ -34,7 +34,7 @@ import type { TelemetryOpenWay } from "../../../../../packages/protocol/telemetr
 import { usageCounters } from "../usageCounters.ts";
 import type { AccountView, Attempt, RelayShellMount, RelayShellState, SheetJoin } from "./shellState.ts";
 import { openRelayTransport, type RelayTransport } from "./transport.ts";
-import { currentOtherPcs, installOtherPcs, otherPcId, routedTransport, securityNoticeShown } from "./otherPcs.ts";
+import { currentOtherPcs, installOtherPcs, otherPcId, routedTransport } from "./otherPcs.ts";
 import { shellOtherPcs } from "./otherPcsShell.ts";
 import { refreshAccountPeers } from "./removalRefresh.ts";
 import { offerFromCode, shellRelayOf, TypedCodeError } from "./pairCode.ts";
@@ -1250,7 +1250,7 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
         store: !attempt.paired ? withPairingConsent(store, attempt.consent) : store, label, signal: controller.signal,
         ...prepared,
         ...(attempt.extraRelays ? { extraRelays: attempt.extraRelays } : {}),
-        handOffSavedRefusals: attempt.paired, onSecurityNotice: securityNoticeShown(null),
+        handOffSavedRefusals: attempt.paired,
         onAssigned: (pcOnline) => {
           if (pcOnline === false && !launchedHere && entry.serverId === attempt.offer.server_id && entry.offer === null
             && attempt.paired && attempt.fresh !== true && attempt.pairingRefused === undefined) {

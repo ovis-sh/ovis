@@ -40,6 +40,18 @@ export function windowPcSuites(stateDir: string): NonNullable<RelayDeviceStore["
   return fileSuiteHistory(join(stateDir, "relay-pc-suites.json"));
 }
 
+/**
+ * The window opens whose PC refused for a changed security offer (DESIGN 2.3), by this server's state and the PC: what a
+ * later open of the same PC answers until a press of Check again (`pressed`), so a window that gave up on its request
+ * before the answer came (its own deadline) cannot turn the refusal into a retry.
+ */
+const windowRefusals = new Map<string, string>();
+export function windowRefusal(key: string, pressed: boolean, refused?: string): string | undefined {
+  if (refused !== undefined) windowRefusals.set(key, refused);
+  else if (pressed) windowRefusals.delete(key);
+  return windowRefusals.get(key);
+}
+
 /** A refusal for a changed security offer (DESIGN 2.3): final, and nothing to update on either PC. */
 export function offerChanged(error: unknown): error is RelayPcRefused {
   return error instanceof RelayPcRefused && error.cause instanceof SecurityOfferChangedError;
@@ -561,7 +573,13 @@ export async function openRelayPcTunnel(offer: RelayOffer, key: RelayPcKey | Win
   /** Sign-in: give direct carriers a short head start, then overlap them with the relay (and any mDNS LAN discovery). */
   const openSignIn = async (): Promise<RelayChannel> => {
     const known = due() ? routes() : [];
-    if (known.length === 0) return openRaced();
+    // a probe that failed lately keeps the direct routes out of the race, but not out of the one try a changed offer gets
+    if (known.length === 0) return openRaced().catch(async (error: unknown) => {
+      const recovered = error instanceof SecurityOfferChangedError && routes().length > 0 ? await tryCarriers(routes(), performance.now() + DIRECT_BUDGET_MS, false).catch(() => undefined) : undefined;
+      // the relay's refusal stays the answer, whatever the direct try met
+      if (recovered) return recovered;
+      throw error;
+    });
     const directRace = new AbortController();
     const relayRace = new AbortController();
     let settled = false;

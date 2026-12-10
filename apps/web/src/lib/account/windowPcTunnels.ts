@@ -395,7 +395,8 @@ export function useWindowPcTunnels({ enabled, publicKey, store, reread }: Window
                 forgetRoster(pc.server_id);
                 previouslyOffered.add(pc.server_id);
                 // The roster alone replaces a link: a refusal or failed request leaves the link in place until a retry opens it.
-                void openAccountPc(pc, publicKey, requestSignal(openAbort.signal)).then(
+                // a press asks the server again even after it refused for a changed offer; nothing else does
+                void openAccountPc(pc, publicKey, requestSignal(openAbort.signal), undefined, byPress).then(
                   () => {
                     if (signal.aborted) return;
                     if (attempts.get(pc.server_id) !== attempt) {

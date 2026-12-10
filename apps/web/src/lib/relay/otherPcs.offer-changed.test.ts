@@ -103,6 +103,55 @@ it("keeps the one direct try after the relay changed the offer through a page hi
   expect({ opens: run.opens(), failure: run.pcs.failure("pc1") }).toEqual({ opens: 1, failure: "offer-changed" });
 });
 
+/** A session the sidebar holds, whose carrier the test drops and brings back (Transport route, onRouteChange). */
+function heldSession() {
+  let route: "relay" | undefined = "relay";
+  let closed = 0;
+  const listeners = new Set<() => void>();
+  const transport = {
+    get route() { return route; },
+    onRouteChange: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    close: () => { closed += 1; }, fetch: async () => Response.json({}),
+  } as unknown as OtherPcTransport;
+  const carrier = (up: boolean): void => { route = up ? "relay" : undefined; for (const listener of [...listeners]) listener(); };
+  return { transport, carrier, closed: () => closed };
+}
+
+// Sol, PR 11 final review: a reconnect of a session already up, not only a first open, keeps its one direct try
+it("keeps the one direct try of a session's reconnect after the relay refused through hide and show, and its end stays final", async () => {
+  const session = heldSession();
+  let fatal: ((error: Error) => void) | undefined;
+  let refused: (() => void) | undefined;
+  const run = sidebar(async (end, refuse) => { fatal = end; refused = refuse; return session.transport; });
+  await run.opened();
+  session.carrier(false);
+  refused!();
+  run.setHidden(true);
+  run.setHidden(false);
+  run.setHidden(true);
+  expect({ opens: run.opens(), closed: session.closed() }).toEqual({ opens: 1, closed: 0 });
+  fatal!(new SecurityOfferChangedError("relay"));
+  await run.failed();
+  run.setHidden(false);
+  await everyAutomaticWay(run);
+  expect({ opens: run.opens(), failure: run.pcs.failure("pc1") }).toEqual({ opens: 1, failure: "offer-changed" });
+});
+
+it("lets a reconnect whose direct try came up be closed and opened again as the page is hidden and shown", async () => {
+  const session = heldSession();
+  let refused: (() => void) | undefined;
+  const run = sidebar(async (_end, refuse) => { refused = refuse; return session.transport; });
+  await run.opened();
+  session.carrier(false);
+  refused!();
+  run.setHidden(true);
+  expect(session.closed()).toBe(0);
+  session.carrier(true);
+  expect(session.closed()).toBe(1);
+  run.setHidden(false);
+  expect(run.opens()).toBe(2);
+});
+
 it("offers a refused PC again on no evidence, on the page or in a desktop window", () => {
   for (const adapter of ["page", "desktop"] as const) expect(reofferOnEvidence(adapter, "offer-changed", true)).toBe(false);
   expect(reofferOnEvidence("page", "pc-offline", true)).toBe(true);

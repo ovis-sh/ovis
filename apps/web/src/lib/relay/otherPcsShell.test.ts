@@ -12,7 +12,7 @@ import { MuxProtocolError } from "../../../../../packages/mux/relay-mux.ts";
 import { readRemovals } from "./removedPcs.ts";
 import { indexedDeviceStore, type RelayDevice } from "./device.ts";
 import { useRosterState } from "../useMachineRoster.ts";
-import { drawingSecurityNotice, installOtherPcs, otherPcId, SecurityNoticeNotShownError, withOtherPcs } from "./otherPcs.ts";
+import { installOtherPcs, otherPcId, withOtherPcs } from "./otherPcs.ts";
 import { shellOtherPcs, type ShellAccount } from "./otherPcsShell.ts";
 import type { RelayTransportOptions } from "./transport.ts";
 
@@ -166,8 +166,8 @@ describe("the account's PCs the sidebar lists (shellOtherPcs, pcOpenability)", (
       } finally { pcs.dispose(); }
     };
 
-    // DESIGN 2.3: a sidebar PC's one-time notice is used up only while it is drawn, the PC selected, on a visible page
-    it("gives the account key's open and the saved pairing's a notice listener that uses the notice up only while that PC is drawn", async () => {
+    // DESIGN 2.3: a sidebar PC's one-time notice is used up only by the banner that drew it, never by the open itself
+    it("gives neither the account key's open nor the saved pairing's a notice listener", async () => {
       const device = await saved("paired");
       await indexedDeviceStore.update(device.server_id, () => device);
       const listeners: ((notice: "pc_suite_off") => void)[] = [];
@@ -190,9 +190,7 @@ describe("the account's PCs the sidebar lists (shellOtherPcs, pcOpenability)", (
         pcs.setInUse(otherPcId(row.server_id));
         await Promise.race([both.promise, new Promise((_, fail) => setTimeout(() => fail(new Error(`opened ${listeners.length}`)), 3_000))]);
       } finally { pcs.dispose(); }
-      for (const listener of listeners) expect(() => listener("pc_suite_off")).toThrow(SecurityNoticeNotShownError);
-      const drawn = drawingSecurityNotice(otherPcId(row.server_id));
-      try { for (const listener of listeners) expect(() => listener("pc_suite_off")).not.toThrow(); } finally { drawn(); }
+      expect(listeners).toEqual([undefined, undefined]);
     });
 
     it("PR 16: counts a tree the account key opened as account_key", async () => {

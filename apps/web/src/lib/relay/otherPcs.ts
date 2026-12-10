@@ -14,7 +14,6 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import type { HerdrIdentity, Machine, MachineEvent } from "../../../../../packages/protocol/machines.ts";
 import { ACCOUNT_PCS_CHANGED_EVENT } from "../account/myPcs.ts";
 import type { PcOpenReason } from "./pcPick.ts";
-import type { SuiteNotice } from "../../../../../packages/crypto/suite-record.ts";
 import { ACCOUNT_SESSION_EVENT } from "../account/store.ts";
 import { pcName, type PcNameSources } from "../pcNames.ts";
 import { machineWithPaneStatus } from "../snapshot.ts";
@@ -136,7 +135,10 @@ interface Connection {
   /** the wait for the first roster (NO_ROSTER_MS), while it runs */
   cancelRoster: (() => void) | null;
   polling: boolean;
-  /** its open met a changed security offer on the relay, and its one direct try runs: nothing but its end closes it */
+  /**
+   * its open, or its session's reconnect, met a changed security offer on the relay, and the one direct try runs: nothing
+   * but that try's end closes it (an open or a route again, or the end its transport says through `fatal`)
+   */
   refused?: true;
 }
 
@@ -397,7 +399,7 @@ export class OtherPcs {
     for (const [id, connection] of this.connections) {
       if (wanted.has(id)) { connection.cancelClose?.(); connection.cancelClose = null; continue; }
       // a hidden page does not throw away the one direct try after a changed offer: its end is final either way (DESIGN 2.3)
-      if (connection.refused && connection.transport === null) continue;
+      if (connection.refused) continue;
       // hidden, gone from the list, or past the limit: now. Folded: after a while, in case it is unfolded again
       if (hidden || !this.listed(id) || !this.folded(id)) { this.close(id); continue; }
       connection.cancelClose ??= this.deps.setTimeout(() => this.close(id), FOLD_CLOSE_MS);
@@ -451,6 +453,14 @@ export class OtherPcs {
     connection.opening.then((transport) => {
       if (this.connections.get(machineId) !== connection) { transport.close(); return; }
       connection.transport = transport;
+      // the direct try after a refusal ended with a carrier: the session is up, the page's rules apply again
+      const recovered = (): void => {
+        if (this.connections.get(machineId) !== connection || !connection.refused || transport.route === undefined) return;
+        delete connection.refused;
+        this.reconcile();
+      };
+      transport.onRouteChange?.(recovered);
+      recovered();
       // the PC let this device in again: no longer removed (removedPcs)
       if (pcRemoval(readRemovals(), serverId, null) !== undefined) clearPcRemoved(serverId);
       // an open session the PC sends nothing over holds a slot for good: it fails as one that did not open
@@ -641,41 +651,6 @@ export function useOtherPcSecurity(machineId: string | null): Transport["securit
   return useSyncExternalStore(subscribe, () => transport?.security);
 }
 
-/*
- * Whether a weaker-suite notice is on a screen someone can see (DESIGN 2.3, Q13), for the channel's onSecurityNotice:
- * a listener that returns uses a `pc_suite_off` up, and one that throws leaves it owed to the next connection.
- */
-/** The other PCs whose notice is drawn now (SecurityNotice of the selected PC), each with how many draw it. */
-const drawn = new Map<string, number>();
-
-/** A notice for the PC `machineId` is drawn until the returned function is called. */
-export function drawingSecurityNotice(machineId: string): () => void {
-  drawn.set(machineId, (drawn.get(machineId) ?? 0) + 1);
-  return () => {
-    const left = (drawn.get(machineId) ?? 1) - 1;
-    if (left > 0) drawn.set(machineId, left); else drawn.delete(machineId);
-  };
-}
-
-export class SecurityNoticeNotShownError extends Error {
-  constructor(readonly notice: SuiteNotice) {
-    super("The weaker-suite notice is not on a screen anyone sees yet: it stays owed");
-    this.name = "SecurityNoticeNotShownError";
-  }
-}
-
-/**
- * The onSecurityNotice of a connection whose notice the page draws: this page's own PC (`machineId` null), whose notice the
- * app the shell enters always draws, or another PC of the sidebar, whose notice is drawn while it is the PC selected.
- * Either way only on a page that is visible.
- */
-export function securityNoticeShown(machineId: string | null): (notice: SuiteNotice) => void {
-  return (notice) => {
-    const visible = globalThis.document?.visibilityState === "visible";
-    if (!visible || (machineId !== null && !drawn.has(machineId))) throw new SecurityNoticeNotShownError(notice);
-  };
-}
-
 const NO_ACCOUNT_PCS: readonly AccountOtherPc[] = [];
 const NO_FAILURES: ReadonlyMap<string, RelayFailure> = new Map();
 
@@ -831,6 +806,7 @@ export function routedTransport(base: Transport, pcs: Pick<OtherPcs, "transportO
     get route() { return base.route; },
     get unreached() { return base.unreached; },
     get security() { return base.security; },
+    ...(base.acknowledgeNotice ? { acknowledgeNotice: (security: Transport["security"]) => base.acknowledgeNotice!(security) } : {}),
     ...(base.onRouteChange ? { onRouteChange: (listener: () => void) => base.onRouteChange!(listener) } : {}),
     ...(base.reconnectNow ? { reconnectNow: () => base.reconnectNow?.() } : {}),
     fetch(input, init) {

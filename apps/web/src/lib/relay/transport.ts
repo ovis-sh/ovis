@@ -12,7 +12,7 @@ import { AccountOpenUnsupportedError, DirectCarrierUnusableError, openRelayChann
 import { relayCandidates } from "../../../../../packages/protocol/relay-regions.ts";
 import { openRefusalOf } from "../account/openPc.ts";
 import type { RelayChannel, RelayChannelOptions, RelayServerInfo, RelaySocket } from "./channel.ts";
-import { indexedDeviceStore, ServerIdentityChangedError } from "./device.ts";
+import { indexedDeviceStore, ServerIdentityChangedError, type RelayDevice } from "./device.ts";
 import { relayResourceUrl, serveRelayResources } from "./resources.ts";
 import { startWakeDetector, type WakeDetector } from "../../../../../packages/mux/relay-wake.ts";
 
@@ -916,6 +916,23 @@ export class RelayTransport implements Transport {
 
   /** The suite of the carrier up now, and the weaker-suite notice its history write named (told through onRouteChange). */
   get security(): RelayChannel["security"] { return this.channel?.security; }
+
+  acknowledgeNotice(security: RelayChannel["security"]): void {
+    const channel = this.channel;
+    // only the notice of the carrier up now, as the banner drew it: a later carrier's is its own debt
+    if (security?.notice !== "pc_suite_off" || channel === undefined || channel.security !== security) return;
+    const store = this.options.store ?? indexedDeviceStore;
+    const shown = (suite: RelayDevice["suite"]): RelayDevice["suite"] => {
+      if (suite?.unshown !== "pc_suite_off") return undefined;
+      const { unshown: _shown, ...rest } = suite;
+      return rest;
+    };
+    const { server_id: serverId, server_public_key: serverKey } = channel.device;
+    void (store.suites
+      ? store.suites.update(serverId, serverKey, shown)
+      : store.update(serverId, (row) => { if (!row) throw new Error("The PC's row is gone"); const suite = shown(row.suite); return suite === undefined ? row : { ...row, suite }; })
+    ).catch((error: unknown) => { console.warn("Ovis: the downgrade notice stays owed; it comes again", error instanceof Error ? error.name : error); });
+  }
 
   get route(): "relay" | "direct" | undefined { return this.channel ? this.channel.direct === undefined ? "relay" : "direct" : undefined; }
 

@@ -97,7 +97,7 @@ async function handleWindowPc(request: Request, action: string, manager: Machine
   }
   try {
     return jsonResponse({ machine: wireMachine(await manager.openAccountPc(body.pc, body.public_key,
-      typeof body.refused_pairing === "string" ? body.refused_pairing : undefined), postedWire(body)) });
+      typeof body.refused_pairing === "string" ? body.refused_pairing : undefined, body.pressed === true), postedWire(body)) });
   } catch (error) {
     if (error instanceof AccountPcError && error.failure === "invalid") return fail("invalid_body", error.message, 400);
     if (!(error instanceof WindowPcError)) throw error;

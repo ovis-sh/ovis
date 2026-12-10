@@ -33,7 +33,6 @@ import type { offerFromCode } from "./pairCode.ts";
 import { decodeFrame, FrameType, MuxProtocolError, RELAY_PROTOCOL } from "../../../../../packages/mux/relay-mux.ts";
 import { GLOBAL_RELAY } from "../../../../../packages/protocol/relay-regions.ts";
 import { RelayStub } from "./relayRace.fixture.ts";
-import { SecurityNoticeNotShownError } from "./otherPcs.ts";
 import { pcRow } from "./pcRow.ts";
 
 const AP = "wss://relay-ap.ovis.sh";
@@ -274,8 +273,8 @@ describe("the hosted shell's front page", () => {
     await until(() => attempts === 2, "the press's attempt");
   });
 
-  // DESIGN 2.3: the page's own PC's one-time notice is used up only on a visible page (its app always draws it)
-  it("opens the page's PC with a notice listener that uses the notice up only while the page is visible", async () => {
+  // DESIGN 2.3: a one-time notice is used up only by the banner that drew it (SecurityNotice), never by the open itself
+  it("opens the page's PC with no notice listener: an open that is told a notice does not use it up", async () => {
     const offer = { v: 1 as const, ...keyFor(), relay: AP, name: "Desk PC" };
     let listener: ((notice: "pc_suite_off") => void) | undefined;
     await mountRelayShell(mountFor({
@@ -284,10 +283,7 @@ describe("the hosted shell's front page", () => {
     }));
     last().onPair();
     await until(() => last().state.kind === "offer-changed", "the open");
-    browser.setVisibility("visible");
-    expect(() => listener!("pc_suite_off")).not.toThrow();
-    browser.setVisibility("hidden");
-    expect(() => listener!("pc_suite_off")).toThrow(SecurityNoticeNotShownError);
+    expect(listener).toBeUndefined();
   });
 
   it("enters the PC as soon as a fresh code pairing is admitted, with no Ready screen", async () => {

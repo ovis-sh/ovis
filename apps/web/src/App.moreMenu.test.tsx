@@ -25,7 +25,7 @@ let page: Page;
 beforeEach(() => { page = openPage("http://localhost:4880/"); });
 afterEach(async () => { await page.close(); });
 
-async function withNarrowHeader(check: (page: Page, dismissKeyboard: () => Promise<void>) => Promise<void>, accountStore?: AccountStore): Promise<void> {
+async function withNarrowHeader(check: (page: Page, dismissKeyboard: () => Promise<void>) => Promise<void>, accountStore?: AccountStore, openAccountPc?: (body: { pressed?: boolean }) => Response): Promise<void> {
   const desktop = accountStore !== undefined;
   const originals = new Map<string, PropertyDescriptor | undefined>();
   const install = (key: string, value: unknown): void => {
@@ -59,7 +59,7 @@ async function withNarrowHeader(check: (page: Page, dismissKeyboard: () => Promi
   install("EventSource", class extends EventTarget { close() {} });
   install("__HERDR_TEST_HOOKS__", false);
   const account = spyOn(indexedAccountStore, "get").mockImplementation(accountStore?.get ?? (async () => undefined));
-  const fetch = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: RequestInfo | URL) => {
+  const fetch = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
     const { pathname } = new URL(String(input), window.location.href);
     if (pathname === "/api/health") return Response.json({ auth: { required: false, authenticated: true, role: "drive", ...(desktop ? { via: "local" } : {}) }, herdr: { version: "0.9.5", protocol: 22 } });
     if (pathname === "/api/machines") return Response.json({ machines: [
@@ -70,7 +70,7 @@ async function withNarrowHeader(check: (page: Page, dismissKeyboard: () => Promi
       start(controller) { controller.enqueue(new TextEncoder().encode('{"ready":true,"retained":[]}\n')); },
     }));
     // The server accepts the open, but never adds its PC to the roster.
-    if (desktop && pathname === "/api/machines/relay/account/open") return Response.json({ ok: true });
+    if (desktop && pathname === "/api/machines/relay/account/open") return openAccountPc?.(JSON.parse(String(init?.body)) as { pressed?: boolean }) ?? Response.json({ ok: true });
     if (desktop && pathname === "/api/machines/relay/account/close") return Response.json({ ok: true });
     return new Response(null, { status: 404 });
   }, { preconnect: globalThis.fetch.preconnect }));
@@ -150,5 +150,42 @@ it("the narrow header PC switch shows the sidebar's failed word without opening 
         expect(checks).toBe(1);
       } finally { jest.useRealTimers(); }
     }, store);
+  } finally { source.mockRestore(); }
+});
+
+// DESIGN 2.3, the guard on 4012, in the desktop window: after the server refused a PC for a changed security offer, the window
+// asks again only on a press of Check again, and says it was pressed, which is what lets the server ask that PC again
+it("opens a window PC refused for a changed security offer again only on Check again, and says it was pressed", async () => {
+  const pc = { server_id: "c".repeat(32), server_public_key: "test-key", name: "Blocked", relay: "wss://relay.example" };
+  const { deps, store } = await desktopSignedIn("narrow-window-blocked", "fresh");
+  await desktopPcs.readKeyPcs(deps, "Desktop");
+  const load = async (): Promise<desktopPcs.KeyPcsDeps> => ({ ...deps, openable: () => [pc], check: async () => ({ kind: "answered", route: "relay", rttMs: 1 }) });
+  const useDesktop = desktopPcs.useDesktopKeyPcs;
+  const source = spyOn(desktopPcs, "useDesktopKeyPcs").mockImplementation((on, shown, _load, machines) => useDesktop(on, shown, load, machines));
+  const opens: { pressed?: boolean }[] = [];
+  const refusedOpen = Promise.withResolvers<void>();
+  const pressedOpen = Promise.withResolvers<void>();
+  const refuse = (body: { pressed?: boolean }): Response => {
+    opens.push(body);
+    if (opens.length === 1) refusedOpen.resolve(); else pressedOpen.resolve();
+    return Response.json({ error: { code: "offer_changed", message: "Connection blocked: the relay changed the security offer" } }, { status: 502 });
+  };
+  try {
+    await withNarrowHeader(async page => {
+      await act(async () => { await refusedOpen.promise; });
+      const row = () => document.querySelector(`[data-item="link:${pc.server_id}"]`);
+      await act(async () => page.one<HTMLButtonElement>("header .pc-switch").click());
+      expect(opens).toEqual([{}]);
+      jest.useFakeTimers();
+      try {
+        // no timer, check or read of the account opens it again
+        await act(async () => { jest.advanceTimersByTime(10 * 60_000); });
+        expect(opens).toHaveLength(1);
+        await act(async () => row()!.parentElement!.querySelector<HTMLButtonElement>('[aria-label="Check again"]')!.click());
+        await act(async () => { jest.advanceTimersByTime(1_000); });
+      } finally { jest.useRealTimers(); }
+      await act(async () => { await pressedOpen.promise; });
+      expect(opens.map((body) => body.pressed === true)).toEqual([false, true]);
+    }, store, refuse);
   } finally { source.mockRestore(); }
 });

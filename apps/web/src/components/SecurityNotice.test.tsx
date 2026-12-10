@@ -6,7 +6,7 @@ import type { SuiteNotice } from "../../../../packages/crypto/suite-record.ts";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 import { openRelayTransport, type RelayTransport } from "../lib/relay/transport.ts";
 import { SettingsProvider } from "../lib/settings.ts";
-import { installOtherPcs, OtherPcs, otherPcId, SecurityNoticeNotShownError, securityNoticeShown, type OtherPcTransport } from "../lib/relay/otherPcs.ts";
+import { installOtherPcs, OtherPcs, otherPcId, type OtherPcTransport } from "../lib/relay/otherPcs.ts";
 import { nativeTransport, setTransport } from "../lib/transport.ts";
 import { SecurityNotice } from "./SecurityNotice.tsx";
 
@@ -148,24 +148,72 @@ describe("the notice of a weaker security suite", () => {
     expect(shown()).toBe("Security downgraded. Update Ovis on Desk PC.");
   });
 
-  it("uses a session's notice up only while it is drawn on a visible page: hidden, or another PC than the one drawn, it stays owed", async () => {
-    let hidden = false;
-    Object.defineProperty(browser.window.document, "visibilityState", { configurable: true, get: () => hidden ? "hidden" : "visible" });
-    const own = securityNoticeShown(null);
-    const laptop = securityNoticeShown(otherPcId("pc1"));
-    expect(() => own("pc_suite_off")).not.toThrow();
-    hidden = true;
-    expect(() => own("pc_suite_off")).toThrow(SecurityNoticeNotShownError);
-    hidden = false;
-    // the sidebar's PC is drawn only while it is the PC selected
-    expect(() => laptop("pc_suite_off")).toThrow(SecurityNoticeNotShownError);
+  /** This page's PC: a relay transport whose carrier names `pc_suite_off`, over a store whose history records what clears it. */
+  async function owedOnPagePc() {
+    const cleared: string[] = [];
+    const app = relayFixture();
+    cleanups.push(() => app.close());
+    const device = await relayDevice(app);
+    const store = {
+      get: async () => undefined, list: async () => [], remove: async () => {},
+      update: async (_id: string, change: (row: undefined) => never) => change(undefined),
+      suites: { update: async (_id: string, _key: string, change: (current: { best: number; unshown?: "pc_suite_off" }) => unknown) => {
+        const next = change({ best: 1, unshown: "pc_suite_off" }) as { unshown?: string } | undefined;
+        cleared.push(next === undefined ? "left" : next.unshown === undefined ? "cleared" : "kept");
+      } },
+    };
+    const transport = await openRelayTransport(offer, {
+      clock: new TestClock(), store: store as never,
+      openChannel: async () => {
+        const connection = await relayConnection(app, {});
+        await connection.auth(device);
+        return {
+          carrierOpen: true, mux: connection.mux, role: "drive", connectionId: "ef".repeat(16), sessionId: "ab".repeat(16),
+          server: { version: "0.5.16", relayProtocol: 1 },
+          device: { server_id: offer.server_id, device_id: device.id, private_key: device.keys.privateKey, public_spki: device.publicKey, label: "Test", server_public_key: "pc-key", relay: offer.relay },
+          security: { suite: 1, notice: "pc_suite_off" },
+          close: () => connection.stop(),
+        };
+      },
+    });
+    cleanups.push(() => transport.close());
+    return { transport, cleared };
+  }
+
+  // Sol, PR 11 final review: a visible page with another PC selected draws that PC's banner, not this one's
+  it("leaves this page's PC's one-time notice owed while another PC is selected, and uses it up once its own banner drew it", async () => {
+    const { transport, cleared } = await owedOnPagePc();
+    setTransport(transport);
+    const laptop = { route: "relay", security: { suite: 1 }, close: () => {}, fetch: async () => Response.json({}), onRouteChange: () => () => {} } as unknown as OtherPcTransport;
+    let opened: Promise<OtherPcTransport> | undefined;
+    const pcs = new OtherPcs({
+      open: () => (opened = Promise.resolve(laptop)), events: () => () => {}, hidden: () => false, onVisibility: () => () => {},
+      setTimeout: () => () => {}, storage: null, foldKey: (machineId) => machineId,
+    });
+    pcs.setCandidates([{ server_id: "pc1", name: "Laptop", relay: "wss://relay.ovis.sh" }]);
+    pcs.setInUse(otherPcId("pc1"));
+    await opened;
+    installOtherPcs(pcs);
+    cleanups.push(() => installOtherPcs(null));
     await draw("Laptop", otherPcId("pc1"));
-    expect(() => laptop("pc_suite_off")).not.toThrow();
-    hidden = true;
-    expect(() => laptop("pc_suite_off")).toThrow(SecurityNoticeNotShownError);
-    hidden = false;
+    expect({ shown: shown(), cleared }).toEqual({ shown: "", cleared: [] });
     await browser.render(null);
-    expect(() => laptop("pc_suite_off")).toThrow(SecurityNoticeNotShownError);
+    await draw("Desk PC");
+    expect({ shown: shown(), cleared }).toEqual({ shown: "Security downgraded: Desk PC turned its stronger encryption off.", cleared: ["cleared"] });
+  });
+
+  it("uses a notice drawn on a hidden page up only once the page is shown, and never for a notice its carrier did not name", async () => {
+    let hidden = true;
+    Object.defineProperty(browser.window.document, "visibilityState", { configurable: true, get: () => hidden ? "hidden" : "visible" });
+    const { transport, cleared } = await owedOnPagePc();
+    setTransport(transport);
+    await draw("Desk PC");
+    expect({ shown: shown(), cleared }).toEqual({ shown: "Security downgraded: Desk PC turned its stronger encryption off.", cleared: [] });
+    await act(async () => { hidden = false; browser.window.document.dispatchEvent(new browser.window.Event("visibilitychange")); });
+    expect(cleared).toEqual(["cleared"]);
+    // what another carrier named, or a notice no carrier names now, clears nothing
+    transport.acknowledgeNotice({ suite: 1, notice: "pc_suite_off" });
+    expect(cleared).toEqual(["cleared"]);
   });
 
   it("shows the notice a relay PC this server opens names on its roster row, and tells the server once it is seen", async () => {

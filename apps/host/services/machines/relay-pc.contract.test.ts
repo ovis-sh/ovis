@@ -889,3 +889,22 @@ it("moves no more to a direct route whose full admission changed the security of
   await bounded(looks(3));
   expect({ route: tunnel.route, refusals: refusals.size, dials: directDials - dials, lost }).toEqual({ route: "relay", refusals: 1, dials: 0, lost: [] });
 }, 60_000);
+
+// Sol, PR 11 final review: a probe that failed lately keeps the direct routes out of the race, not out of the one try a
+// changed offer gets; the relay is opened once
+it("tries the known direct route once after the relay changes the offer, though a recent probe of it failed on this network", async () => {
+  const { link, local, onLan } = await twoPcs({ direct: { reachable: () => true } });
+  const offer = withoutDirect(decodeOffer(link)!);
+  const key = await RelayPcKey.create(join(stateDir(), "key.json"), offer, () => true);
+  (await openRelayPcTunnel(offer, key, { socket: local as never, directSocket: onLan as never, onLost: () => {} })).close();
+  expect(key.direct.length).toBeGreaterThan(0);
+  const { code: _code, ...signIn } = offer;
+  // the route's last check failed just now, on the network this PC is on: no direct race at sign-in
+  const probes = Object.assign(newRouteProbes(), { failed: true, at: performance.now(), wallAt: Date.now(), network: "home" });
+  let relayOpens = 0;
+  const relay = offerChanging((url) => { relayOpens++; return local(url); });
+  const tunnel = await bounded(openRelayPcTunnel(signIn, key, { socket: relay.socket as never, directSocket: onLan as never, onLost: () => {}, probes, network: () => "home" }), 20_000);
+  cleanup.push(() => tunnel.close());
+  await bounded(relay.refused);
+  expect({ route: tunnel.route, relayOpens }).toEqual({ route: "direct", relayOpens: 1 });
+}, 60_000);

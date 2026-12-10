@@ -13,7 +13,7 @@ import { currentSurface } from "../telemetrySurface.ts";
 import { HerdrSocket } from "../ws.ts";
 import type { RelaySocket } from "./channel.ts";
 import { indexedDeviceStore } from "./device.ts";
-import { OtherPcs, otherPcId, securityNoticeShown, type AccountOtherPc, type OtherPcsDeps } from "./otherPcs.ts";
+import { OtherPcs, type AccountOtherPc, type OtherPcsDeps } from "./otherPcs.ts";
 import { accountOpenablePcs, accountOtherRows } from "./pcPick.ts";
 import { pairingTakesOver } from "./pcHub.ts";
 import type { ProbeTarget } from "./pcStatus.ts";
@@ -67,7 +67,7 @@ export function shellOtherPcs({ label, directSocket, directTailnet, account, ope
       const byPairing = async (way: "saved_pairing" | "saved_fallback") => {
         if (paired === undefined) throw new Error("not paired on this device");
         let opened: Awaited<ReturnType<typeof open>>;
-        try { opened = await open(offerOf(paired), { store: indexedDeviceStore, label, signal, onAssigned: onAssigned(paired), onFatal: (error) => { revoked(error); fatal(error); }, onSecurityNotice: securityNoticeShown(otherPcId(serverId)), ...(refused ? { onOfferRefused: refused } : {}), ...direct }); }
+        try { opened = await open(offerOf(paired), { store: indexedDeviceStore, label, signal, onAssigned: onAssigned(paired), onFatal: (error) => { revoked(error); fatal(error); }, ...(refused ? { onOfferRefused: refused } : {}), ...direct }); }
         catch (error) { if (error instanceof Error) revoked(error); throw error; }
         countOpen(way);
         if (!signal.aborted) forgetOfflineFinding(serverId);
@@ -77,7 +77,7 @@ export function shellOtherPcs({ label, directSocket, directTailnet, account, ope
       const offer = { v: 1 as const, server_id: serverId, server_public_key: accountWay.server_public_key, relay: accountWay.relay, ...(accountWay.name ? { name: accountWay.name } : {}) };
       let opened: Awaited<ReturnType<typeof open>>;
       try {
-        opened = await open(offer, { store: withAccountDevice(indexedDeviceStore, accountDevice(offer, accountWay.key.key)), accountOpensAll: true, label, signal, onAssigned: onAssigned(offer), onFatal: fatal, onSecurityNotice: securityNoticeShown(otherPcId(serverId)), ...(refused ? { onOfferRefused: refused } : {}), ...direct });
+        opened = await open(offer, { store: withAccountDevice(indexedDeviceStore, accountDevice(offer, accountWay.key.key)), accountOpensAll: true, label, signal, onAssigned: onAssigned(offer), onFatal: fatal, ...(refused ? { onOfferRefused: refused } : {}), ...direct });
       } catch (error) {
         if (paired !== undefined && pairingTakesOver(error)) return byPairing("saved_fallback");
         throw error;
