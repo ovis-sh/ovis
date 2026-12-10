@@ -41,6 +41,10 @@ Runners register with `--disableupdate`, so `RUNNER_VERSION` in the Dockerfile s
 
 The launcher keeps a bare git mirror and Bun's install cache for the default branch's lockfile in `<--cache-dir>/OWNER/NAME` (default `~/.cache/ovis-ci-runner/OWNER/NAME`), mounted read-only at `/cache` in every runner container. A cache it cannot refresh only means more downloads; the journal says `[cache] ...`. The first runners wait for the first refresh up to `--cache-wait` seconds (default 120). `--no-cache` turns both off.
 
+## Merge queue groups
+
+A merge queue group holds every pull request queued ahead of its own, and its event names none of them, so `job-started.sh` cannot tell from the event alone whether a fork's change is in it. With the host caches on, the launcher reads the queue every 15 seconds (one GraphQL call: each entry's head commit and whether its pull request comes from another repository) and writes the head commits of the entries before the first one from another repository, under the time they were read, to `queue-heads` in the cache mount; one launcher of a repository on a host writes it, and the launcher waits for the first read as for the first cache refresh. The hook runs a `merge_group` job only when its group's head commit is in that list and the list is under a minute old; it waits up to a minute for one, then refuses. winvm's launcher copies the maintainer PC's list into the VM every 15 seconds while its runner listens, and `winvm-job-started.ps1` applies the same rule. The cloud VMs, which have no token to read the queue with, rely on `pr-merge` refusing a pull request from a fork (ovis-sh/ovis#5998).
+
 ## Build cache
 
 `run.sh --build-cache DIR --build-cache-writer LOGIN` lets the first job of a run that runs `bun run build` build it and the others restore its `dist/` (`scripts/build-cache.ts`). Point DIR at RAM (`/dev/shm/ovis-build-cache`); `--build-cache-mb` (default 2048) bounds it. Under SELinux the launcher's `container_file_t` label lasts only until the next `restorecon`, so give the cache directory and the outboxes (`~/.local/state/ovis-ci-runner/build-outbox`) a `semanage fcontext` rule for it.

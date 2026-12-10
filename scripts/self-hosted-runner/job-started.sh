@@ -163,5 +163,28 @@ if [[ "$verdict" != allow ]]; then
   exit 1
 fi
 
+# A merge queue group holds every pull request queued ahead of its own, and the event names none of them: its head
+# commit must be one this host's launcher listed (run.sh queue_heads_loop, in the cache mount) within the last minute
+# as made of this repository's pull requests alone. A group the list does not name yet is waited for up to
+# queue_wait seconds; then, or with no list at all, the job is refused.
+queue_heads=/cache/queue-heads queue_wait=60
+if [[ "$event" == merge_group ]]; then
+  # checked whole inside jq: the shell's $(...) would drop a newline at its end
+  head_sha="$(jq -r '.merge_group.head_sha | if type == "string" and test("\\A[0-9a-f]{40}([0-9a-f]{24})?\\z") then . else "" end' "$event_path")"
+  if [ -z "$head_sha" ]; then
+    reason="its merge queue group names no head commit"
+    exit 1
+  fi
+  deadline=$((SECONDS + queue_wait))
+  until { read -r listed_at && [[ "$listed_at" =~ ^[0-9]{1,12}$ ]] && (( $(date +%s) - listed_at <= 60 )) \
+          && grep -qx "$head_sha"; } < "$queue_heads" 2>/dev/null; do
+    if (( SECONDS >= deadline )); then
+      reason="its merge queue group $head_sha is not one this host's launcher listed in the last minute as holding this repository's pull requests alone ($queue_heads)"
+      exit 1
+    fi
+    sleep 2
+  done
+fi
+
 allowed=1
 echo "Runner guard: $event from $repository"
