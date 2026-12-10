@@ -1,4 +1,4 @@
-// Ovis fork of getpaseo/paseo@1aef1ec6 packages/relay/src/secure-channel.ts (Apache-2.0), modified by Ovis: enableRekey() and epochs() on the channel, strict transport cipher states, a failing protected channel closes its transport with the failure's code before its close callbacks run, the split's resume key handed to onResumeKey (or zeroed, with the split's keys, when the hook throws or returns anything), never handed over once the daemon's opener rejected, a client or daemon its hook closed stays closed, an abandoned daemon handshake destroyed, openKeyedSecureChannel() for a protected channel from given keys, a protected channel whose transport refuses its callbacks clears both states and stays closed, close() closes the transport even when a close callback throws, and a keyed channel drops records undecrypted once its owner cancels it.
+// Ovis fork of getpaseo/paseo@1aef1ec6 packages/relay/src/secure-channel.ts (Apache-2.0), modified by Ovis: enableRekey() and epochs() on the channel, strict transport cipher states, a failing protected channel closes its transport with the failure's code before its close callbacks run, the split's resume key handed to onResumeKey (or zeroed, with the split's keys, when the hook throws or returns anything), never handed over once the daemon's opener rejected, a client or daemon its hook closed stays closed, an abandoned client or daemon handshake destroyed, openKeyedSecureChannel() for a protected channel from given keys, a protected channel whose transport refuses its callbacks clears both states and stays closed, close() closes the transport even when a close callback throws, and a keyed channel drops records undecrypted once its owner cancels it.
 /// <reference lib="dom" />
 /**
  * Endpoint security for relay-carried daemon sessions.
@@ -200,22 +200,29 @@ export async function openClientSecureChannel(
   const legacySharedKey = deriveSharedKey(legacyKeyPair.secretKey, daemonPublicKey);
   const noise = createNoiseInitiator({ remoteStatic: daemonPublicKey, prologue: NOISE_PROLOGUE });
   const offered: NegotiatedParams = { binaryCiphertext: true };
-  const msg1 = noise.writeMessage(encodeParams(offered));
-  const hello: HelloEnvelope = {
-    type: "e2ee_hello",
-    key: exportPublicKey(legacyKeyPair.publicKey),
-    capabilities: { binaryCiphertext: true },
-    protected: { v: PROTECTED_ENVELOPE_VERSION, message: arrayBufferToBase64(toArrayBuffer(msg1)) },
-  };
-  const helloText = JSON.stringify(hello);
-
-  const channel = new ClientSecureChannel(transport, events, {
-    minimumMode,
-    noise,
-    offered,
-    legacySharedKey,
-    onResumeKey: options.onResumeKey,
-  });
+  let helloText: string;
+  let channel: ClientSecureChannel;
+  // Until the channel holds the handshake, a failure destroys it here; from then on the channel ends it.
+  try {
+    const msg1 = noise.writeMessage(encodeParams(offered));
+    const hello: HelloEnvelope = {
+      type: "e2ee_hello",
+      key: exportPublicKey(legacyKeyPair.publicKey),
+      capabilities: { binaryCiphertext: true },
+      protected: { v: PROTECTED_ENVELOPE_VERSION, message: arrayBufferToBase64(toArrayBuffer(msg1)) },
+    };
+    helloText = JSON.stringify(hello);
+    channel = new ClientSecureChannel(transport, events, {
+      minimumMode,
+      noise,
+      offered,
+      legacySharedKey,
+      onResumeKey: options.onResumeKey,
+    });
+  } catch (error) {
+    noise.destroy();
+    throw error;
+  }
 
   let retry: ReturnType<typeof setInterval> | null = null;
   const emitSendError = (error: unknown) => {
@@ -353,7 +360,7 @@ class ClientSecureChannel implements SecureChannel {
   }
 
   private becomeOpen(inner: InnerChannel): void {
-    this.handshake = null;
+    this.endHandshake();
     this.inner = inner;
     this.state = "open";
     // The mode implementation now owns the transport callbacks; mirror its close.
@@ -381,7 +388,7 @@ class ClientSecureChannel implements SecureChannel {
 
   private notifyClosed(): void {
     this.state = "closed";
-    this.handshake = null;
+    this.endHandshake();
     if (this.closeNotified) return;
     this.closeNotified = true;
     for (const cb of this.onCloseCallbacks) cb();
@@ -390,7 +397,7 @@ class ClientSecureChannel implements SecureChannel {
   private fail(code: number, reason: string): void {
     if (this.state === "closed") return;
     this.state = "closed";
-    this.handshake = null;
+    this.endHandshake();
     try {
       this.transport.close(code, reason);
     } catch {
@@ -415,6 +422,16 @@ class ClientSecureChannel implements SecureChannel {
       this.transport.close(code, reason);
     }
     this.state = "closed";
+    this.endHandshake();
+  }
+
+  /**
+   * Ends the handshake however it ends: a bad ready, a transport close or error, a callback that throws, a close, or
+   * the open. Its Noise state is destroyed, so this side's ephemeral secret, chaining key and handshake cipher are
+   * zeroed and nothing can split it any more; after a split this changes nothing.
+   */
+  private endHandshake(): void {
+    this.handshake?.noise.destroy();
     this.handshake = null;
   }
 

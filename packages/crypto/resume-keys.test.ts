@@ -256,9 +256,25 @@ describe("the split's third output", () => {
       await sent;
       await Promise.all(handled);
       expect([taken, opened, splits.length]).toEqual([[], [], 0]);
-      // The PC's ephemeral secret, chaining key and handshake cipher are gone; the client's handshake, never answered, is live.
-      expect(held.map((one) => [one.initiator, live(one)])).toEqual([[true, [true, true, true]], [false, [false, false, false]]]);
+      // The PC's ephemeral secret, chaining key and handshake cipher are gone.
+      expect(held.filter((one) => !one.initiator).map(live)).toEqual([[false, false, false]]);
     }));
+  });
+
+  it("destroys the client's handshake when a bad ready arrives: its ephemeral secret, chaining key and handshake cipher are gone", async () => {
+    await recordingHandshakes(async (held) => {
+      const [clientPipe, daemonPipe] = pipePair();
+      const hellos: string[] = [];
+      daemonPipe.onmessage = ({ data }) => { if (typeof data === "string") hellos.push(data); };
+      const client = await openClientSecureChannel(clientPipe, { daemonPublicKeyB64: exportPublicKey(generateKeyPair().publicKey),
+        minimumMode: "protected" });
+      const hello = JSON.parse(hellos[0]!) as { protected: { v: number } };
+      expect(held.map(live)).toEqual([[true, true, true]]);
+      // A ready of the hello's version whose Noise message is three bytes: reading it fails and the client closes.
+      daemonPipe.send(JSON.stringify({ type: "e2ee_ready", protected: { v: hello.protected.v, message: "AAAA" } }));
+      expect([client.isOpen(), clientPipe.closedWith !== undefined]).toEqual([false, true]);
+      expect(held.map(live)).toEqual([[false, false, false]]);
+    });
   });
 
   it("installs nothing when the PC's hook closes its transport: no open, and both transport states cleared", async () => {
