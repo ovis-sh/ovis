@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -23,15 +23,24 @@ export function topLevelKeyLine(lines: string[], key: string): number {
  * changes its own key's line only.
  */
 export function editHcConfig(path: string, edit: (text: string) => string): void {
-  let text = "";
-  try { text = readFileSync(path, "utf8"); }
-  catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-  const next = edit(text);
-  if (next === text) return;
+  const read = (): { text: string; mode: number } | null => {
+    try { return { text: readFileSync(path, "utf8"), mode: statSync(path).mode & 0o777 }; }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; }
+  };
+  const before = read();
+  const next = edit(before?.text ?? "");
+  if (next === (before?.text ?? "")) return;
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   // hc reads the file at any moment: it sees the old one or the new one, never half of it
   const partial = `${path}.ovis-${process.pid}`;
   writeFileSync(partial, next);
+  if (before) chmodSync(partial, before.mode);
+  // a save the person made since the read wins: the file is replaced only while it still holds what was read
+  const now = read();
+  if (now?.text !== before?.text) {
+    rmSync(partial, { force: true });
+    return;
+  }
   renameSync(partial, path);
 }
 
@@ -42,11 +51,16 @@ export function editHcConfig(path: string, edit: (text: string) => string): void
 export const HC_HISTORY_MB = 10;
 
 /**
- * `text` with `history_mb = HC_HISTORY_MB` written first where it sets no top-level `history_mb`; a value the person
- * set stays as it is, whatever it is. hc reads the file as it starts each terminal: terminals started afterwards keep
- * this much, the ones running keep what they started with until hc restarts them.
+ * `text` with `history_mb = HC_HISTORY_MB` written first (after a byte order mark, in the file's own line ending)
+ * where it names no top-level `history_mb` in any form; a value the person set stays as it is, whatever it is, and a
+ * file that is not TOML is left alone. hc reads the file as it starts each terminal: terminals started afterwards
+ * keep this much, the ones running keep what they started with until hc restarts them.
  */
 export function withHistoryMb(text: string): string {
-  if (topLevelKeyLine(text.split("\n"), "history_mb") !== -1) return text;
-  return `history_mb = ${HC_HISTORY_MB}\n${text}`;
+  const bom = text.startsWith("\uFEFF") ? "\uFEFF" : "";
+  const body = text.slice(bom.length);
+  try {
+    if (Object.hasOwn(Bun.TOML.parse(body) as object, "history_mb")) return text;
+  } catch { return text; }
+  return `${bom}history_mb = ${HC_HISTORY_MB}${body.includes("\r\n") ? "\r\n" : "\n"}${body}`;
 }
