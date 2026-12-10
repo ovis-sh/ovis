@@ -1927,9 +1927,7 @@ try {
     await reportFrame.getByRole("heading", { name: "Same-host report" }).waitFor();
     assert.equal(await reportPage.locator(".chat-transcript").count(), 1, "the conversation remains mounted under the report");
     if (close === "button") {
-      // The link is still inside its frame while the rising sheet moves it in the viewport.
-      await sheetRisen(reportPage, ".web-panel-popup");
-      const opened = await reportPage.evaluate(() => history.length);
+      const opened = await sheetRisen(reportPage, ".web-panel-popup").then(() => reportPage.evaluate(() => history.length)); // a rising sheet moves the link
       await reportFrame.getByRole("link", { name: "Report details" }).tap();
       await reportHistoryWait("the report's own link adds one entry", reportPage.waitForFunction((length) => history.length === length + 1, opened));
       await popup.getByRole("button", { name: "Close page", exact: true }).tap();
