@@ -17,7 +17,8 @@ const TITLES: readonly string[] = [FLAKE_TITLE, LEGACY_FLAKE_TITLE];
 export const MAX_FILE = 300;
 export const MAX_TESTS = MAX_LINE_TESTS;
 export const MAX_TEST = MAX_NAME + 20;
-const FILE = /^[\w@+.-]+(?:\/[\w@+.-]+)*$/;
+// a relative path of named segments, in any script (a test file may be named `café.test.ts`); no spaces or controls
+const FILE = /^[\p{L}\p{M}\p{N}_@+.-]+(?:\/[\p{L}\p{M}\p{N}_@+.-]+)*$/u;
 /** A soak's property-test seed, as the variable the file reads it from: `MODEL_SEED=1234`. */
 const SEED = /^[A-Z][A-Z0-9_]{0,40}=\d{1,12}$/;
 

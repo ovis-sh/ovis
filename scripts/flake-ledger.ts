@@ -417,11 +417,13 @@ export async function record(repo: string, sightings: readonly Sighting[], optio
     }
     const want = missing(chosen.filter((sighting) => sighting.test === test), held);
     if (want.length === 0) continue;
+    // a sighting is not written on an issue left closed: a replay reopens it and writes the sighting then
     if (issue.state === "closed") {
-      await attempt(`reopen #${issue.number}`, async () => {
+      const reopened = await attempt(`reopen #${issue.number}`, async () => {
         await api(["api", "-X", "PATCH", `repos/${repo}/issues/${issue.number}`, "--input", "-", "--silent"], { attempts: 1, input: JSON.stringify({ state: "open" }) });
         log(`Reopened #${issue.number}: ${shown(test)} was seen again`);
       });
+      if (!reopened) continue;
     }
     for (const sighting of want) {
       await attempt(`comment on #${issue.number}`, async () => {
@@ -466,8 +468,14 @@ export async function runSightings(repo: string, runId: string, attempt: number,
   let partial = 0;
   const note = (what: string, error?: unknown): void => { partial++; log(`${what}${error === undefined ? "" : `: ${error instanceof Error ? error.message : String(error)}`}`); };
   let logReads = 0;
-  // a soak run of main reads every failed job's log whole: each of its parts is one, and its records are what it is for
+  // each job's log once: its records and its FAILED lines come from the one download
+  const logs = new Map<number, string | null>();
   const jobLog = async (job: Job): Promise<string | null> => {
+    if (!logs.has(job.id)) logs.set(job.id, await downloadLog(job));
+    return logs.get(job.id)!;
+  };
+  const downloadLog = async (job: Job): Promise<string | null> => {
+    // a soak run of main reads every failed job's log whole: each of its parts is one, and its records are what it is for
     if (soak) return api(["api", `repos/${repo}/actions/jobs/${job.id}/logs`]);
     if (logReads >= MAX_LOG_READS) { note(`Job ${job.id}'s log was not read: ${MAX_LOG_READS} logs were read for this run`); return null; }
     logReads++;

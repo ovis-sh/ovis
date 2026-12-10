@@ -89,26 +89,28 @@ export function folderOf(mount: Mount, path: string): string | null {
   return `${mount.point.replace(/\/+$/, "")}${below}` || "/";
 }
 
-/** The folders of this process's cgroup: v2's (`0::/path`), and v1's cpu controller's. */
-function cgroupFolders(read: ReadFile): { v2: string | null; v1cpu: string | null } {
+/**
+ * Every folder that shows this process's cgroup, in mountinfo's order: v2's (`0::/path`), and v1's cpu controller's.
+ * All of them, not the first: a mount listed earlier may be covered by another, and its folder then holds no counters.
+ */
+function cgroupFolders(read: ReadFile): { v2: string[]; v1cpu: string[] } {
   const mounts = cgroupMounts(read("/proc/self/mountinfo") ?? "");
-  let v2: string | null = null;
-  let v1cpu: string | null = null;
+  const showing = (type: string, path: string, carries: (mount: Mount) => boolean): string[] =>
+    mounts.filter((mount) => mount.type === type && carries(mount)).flatMap((mount) => folderOf(mount, path) ?? []);
+  let v2: string[] = [];
+  let v1cpu: string[] = [];
   for (const line of (read("/proc/self/cgroup") ?? "").split("\n")) {
     const [id, controllers, ...rest] = line.split(":");
     const path = rest.join(":");
-    if (id === "0" && controllers === "") {
-      v2 = mounts.filter((mount) => mount.type === "cgroup2").map((mount) => folderOf(mount, path)).find((folder) => folder !== null) ?? null;
-    } else if (controllers?.split(",").includes("cpu")) {
-      v1cpu = mounts.filter((mount) => mount.type === "cgroup" && mount.options.includes("cpu")).map((mount) => folderOf(mount, path)).find((folder) => folder !== null) ?? null;
-    }
+    if (id === "0" && controllers === "") v2 = showing("cgroup2", path, () => true);
+    else if (controllers?.split(",").includes("cpu")) v1cpu = showing("cgroup", path, (mount) => mount.options.includes("cpu"));
   }
   return { v2, v1cpu };
 }
 
 function cpuStat(read: ReadFile, folders: ReturnType<typeof cgroupFolders>): Counted<CpuStat> | null {
-  for (const [folder, unit, key] of [[folders.v2, 1e6, "throttled_usec"], [folders.v1cpu, 1e9, "throttled_time"]] as const) {
-    if (folder === null) continue;
+  const candidates = [...folders.v2.map((folder) => [folder, 1e6, "throttled_usec"] as const), ...folders.v1cpu.map((folder) => [folder, 1e9, "throttled_time"] as const)];
+  for (const [folder, unit, key] of candidates) {
     const source = `${folder}/cpu.stat`;
     const text = read(source);
     const values = text === null ? null : fields(text);
@@ -130,10 +132,10 @@ export function parsePressure(text: string): MemoryPressure | null {
 const HOST_PRESSURE = "/proc/pressure/memory";
 
 function memoryPressure(read: ReadFile, folders: ReturnType<typeof cgroupFolders>): Counted<MemoryPressure> | null {
-  for (const source of [folders.v2 === null ? null : `${folders.v2}/memory.pressure`, HOST_PRESSURE]) {
-    const text = source === null ? null : read(source);
+  for (const source of [...folders.v2.map((folder) => `${folder}/memory.pressure`), HOST_PRESSURE]) {
+    const text = read(source);
     const value = text === null ? null : parsePressure(text);
-    if (value !== null) return { source: source!, value };
+    if (value !== null) return { source, value };
   }
   return null;
 }
@@ -154,7 +156,8 @@ export function resourcesBetween(start: CgroupSample, end: CgroupSample): Resour
   const throttled = delta(cpu?.start.throttled, cpu?.end.throttled);
   const share = periods !== null && throttled !== null && periods > 0 && throttled <= periods ? (100 * throttled) / periods : null;
   const memory = start.memory && end.memory && start.memory.source === end.memory.source ? { start: start.memory.value, end: end.memory.value, source: start.memory.source } : null;
-  // two places, so that a share just over the line never reads as the line itself; the mark follows what is shown
+  // the mark follows the share as shown, to two places, so that writer and reader of a record agree on it: a share
+  // that rounds to 5.00% (5.004%, say) is not over the line
   const throttledPercent = share === null ? null : rounded(share, 2);
   const throttledSeconds = delta(cpu?.start.throttledSeconds, cpu?.end.throttledSeconds);
   const memorySome = delta(memory?.start.someSeconds, memory?.end.someSeconds);

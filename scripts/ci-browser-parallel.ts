@@ -9,6 +9,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFi
 import { tmpdir } from "node:os";
 import { QUARANTINE, QUARANTINE_MAX_DAYS, type QuarantineEntry } from "./ci-browser-quarantine.ts";
 import { flakeRecord, passesOnRetry, recordLines, recordsFlakes, reportFlakes, soakRun, workflowData } from "./queue-flakes.ts";
+import { refuseHeavyHere } from "./no-heavy-here.ts";
 import { reportResources, resourceClock, type Resources } from "./runner-resources.ts";
 
 const repo = join(import.meta.dir, "..");
@@ -506,6 +507,7 @@ async function main(): Promise<void> {
     // only a part the demo-only scripts alone would have filled passes empty
     if (shardScripts(selected, timings, shard).length === 0) throw new Error(`No browser scripts selected${shard ? ` for shard ${shard}` : ""}`);
     console.log(`Browser lane: no script left for this part${shard ? ` (shard ${shard})` : ""} once the demo-only ones are left out`);
+    reportResources("browser", clock.since());
     return;
   }
 
@@ -660,7 +662,7 @@ async function main(): Promise<void> {
     reportFlakes("browser", [
       ...flaky.map((r) => flakeRecord("browser", r.script, [], process.env, r.firstResources ?? null)),
       ...(soakRun() ? failed.map((r) => flakeRecord("browser", r.script, [], process.env, r.firstResources ?? null, r.firstLog === undefined ? "not-rerun" : "failed")) : []),
-    ]);
+    ], process.env, console.log, failed.length > 0 || unexcused.length > 0);
   }
   reportResources("browser", clock.since());
   for (const result of flaky) {
@@ -688,6 +690,7 @@ async function main(): Promise<void> {
 }
 
 if (import.meta.main) {
+  refuseHeavyHere("bun scripts/ci-browser-parallel.ts");
   main().catch((error) => {
     console.error(error);
     process.exit(error instanceof ChromiumSetupError ? error.exitCode : 1);

@@ -124,9 +124,11 @@ export function recordLines(record: FlakeRecord): string[] {
 }
 
 /** What the records mean for this run's job, said at the head of each warning and of the summary. */
-export function consequence(env: Env = process.env): string {
+/** What the records mean for the job; `fails` false when the job decided they fail nothing (a quarantined browser script). */
+export function consequence(env: Env = process.env, fails = true): string {
   if (soakRun(env)) return "A soak run of main: every failure is recorded in the flake ledger.";
   if (passesOnRetry(env)) return "Failed, then passed when run again. In a merge queue run that does not fail the job; recorded in the flake ledger so that it gets fixed.";
+  if (!fails) return "Failed, then passed when run again. Recorded in the flake ledger; it does not fail this job (quarantined).";
   return "Failed, then passed when run again. Recorded in the flake ledger; the job still fails, as only a merge queue run lets a flake pass.";
 }
 
@@ -159,21 +161,21 @@ export function flakeWarnings(records: readonly FlakeRecord[], path = "the job's
  * Writes the records down: `<CHECK_DIR or .ci>/queue-flakes/<suite>.json`, the warnings of flakeWarnings and the job
  * summary. Returns the file's path, or null when there is nothing to record.
  */
-export function reportFlakes(suite: Suite, records: readonly FlakeRecord[], env: Env = process.env, log: (line: string) => void = console.log): string | null {
+export function reportFlakes(suite: Suite, records: readonly FlakeRecord[], env: Env = process.env, log: (line: string) => void = console.log, fails = true): string | null {
   if (records.length === 0) return null;
   const dir = join(env["CHECK_DIR"] || ".ci", "queue-flakes");
   mkdirSync(dir, { recursive: true });
   const path = join(dir, `${suite}.json`);
   writeFileSync(path, `${JSON.stringify({ records }, null, 2)}\n`);
   if (env["GITHUB_ACTIONS"]) {
-    for (const message of flakeWarnings(records, path, consequence(env))) log(`::warning title=${FLAKE_TITLE}::${workflowData(message)}`);
+    for (const message of flakeWarnings(records, path, consequence(env, fails))) log(`::warning title=${FLAKE_TITLE}::${workflowData(message)}`);
     // every record line in the log as well, for the records past what the warnings hold
     for (const line of records.flatMap(recordLines)) log(line);
   }
   if (env["GITHUB_STEP_SUMMARY"]) {
     const item = (record: FlakeRecord): string => `- \`${record.file}\`${record.tests.length > 0 ? `: ${record.tests.map((name) => `\`${name.replaceAll("`", "'")}\``).join(", ")}` : ""}`
       + `${record.retry === "failed" ? " (failed when run again too)" : record.retry === "not-rerun" ? " (not run again)" : ""}${record.resources ? ` (runner: ${resourcesLine(record.resources)})` : ""}`;
-    appendFileSync(env["GITHUB_STEP_SUMMARY"], `### ${FLAKE_TITLE}\n\n${consequence(env)} Recorded in \`${path}\`:\n\n${records.map(item).join("\n")}\n`);
+    appendFileSync(env["GITHUB_STEP_SUMMARY"], `### ${FLAKE_TITLE}\n\n${consequence(env, fails)} Recorded in \`${path}\`:\n\n${records.map(item).join("\n")}\n`);
   }
   log(`Recorded ${records.length} flaky ${suite} ${records.length === 1 ? "file" : "files"} in ${path}`);
   return path;
@@ -214,7 +216,9 @@ export async function retryAlone(
   const failed: string[] = [];
   const flakes: FlakeRecord[] = [];
   for (const { file, output, resources } of failures) {
-    const again = await rerun(file);
+    // a rerun that cannot even start failed again: the rest are still run and reported
+    let again: FileRun;
+    try { again = await rerun(file); } catch (error) { again = { code: 1, output: `ci-tests: the run again could not start: ${error instanceof Error ? error.message : String(error)}` }; }
     const tests = failedTests(output);
     if (passed(again)) {
       flakes.push(flakeRecord(suite, file, tests, env, resources ?? null));

@@ -42,6 +42,18 @@ describe("finding the cgroup's folder", () => {
     expect(readSample(read, 0).cpu).toEqual({ source: "/sys/fs/cgroup/cpu,cpuacct/docker/abc/cpu.stat", value: { periods: 40, throttled: 4, throttledSeconds: 4 } });
   });
 
+  it("goes on to a later mount when an earlier one that shows the cgroup holds no counters (a covered alias)", () => {
+    const read = files({
+      "/proc/self/cgroup": "0::/job\n",
+      "/proc/self/mountinfo": "29 24 0:26 / /mnt/alias rw - cgroup2 cgroup2 rw\n30 24 0:26 / /sys/fs/cgroup rw - cgroup2 cgroup2 rw\n",
+      "/sys/fs/cgroup/job/cpu.stat": cpuStat(80, 8),
+      "/sys/fs/cgroup/job/memory.pressure": pressure(3, 0),
+      "/proc/pressure/memory": pressure(999, 0),
+    });
+    const sample = readSample(read, 0);
+    expect([sample.cpu?.source, sample.memory?.source]).toEqual(["/sys/fs/cgroup/job/cpu.stat", "/sys/fs/cgroup/job/memory.pressure"]);
+  });
+
   it("reads mountinfo's escaped paths and keeps its cgroup mounts only", () => {
     const mounts = cgroupMounts("1 0 0:1 / / rw - ext4 /dev/sda rw\n30 24 0:26 /a\\040b /sys/fs/cgroup rw - cgroup2 cgroup2 rw\n");
     expect(mounts).toEqual([{ root: "/a b", point: "/sys/fs/cgroup", type: "cgroup2", options: ["rw"] }]);
@@ -61,9 +73,10 @@ describe("what changed between two samples", () => {
       .toEqual({ seconds: 60, throttledPercent: 6, throttledSeconds: 6, memorySomeSeconds: 3.5, memoryFullSeconds: 1, memoryScope: "cgroup", infraSuspect: true });
   });
 
-  it("judges the share before it is rounded: 126 of 2,500 is over 5%, 125 of 2,500 is not", () => {
+  it("judges the share as shown to two places: 126 of 2,500 (5.04%) is over 5%, 125 of 2,500 and 501 of 10,010 (5.005%) are not", () => {
     expect(resourcesBetween(at(0, 0, 0, 0, 0, 0), at(2500, 126, 0, 0, 0, 1000))).toMatchObject({ throttledPercent: 5.04, infraSuspect: true });
     expect(resourcesBetween(at(0, 0, 0, 0, 0, 0), at(2500, 125, 0, 0, 0, 1000))).toMatchObject({ throttledPercent: 5, infraSuspect: false });
+    expect(resourcesBetween(at(0, 0, 0, 0, 0, 0), at(10_010, 501, 0, 0, 0, 1000))).toMatchObject({ throttledPercent: 5, infraSuspect: false });
   });
 
   it("reports nothing for a counter that went back, and no share without periods (no quota)", () => {

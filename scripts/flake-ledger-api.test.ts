@@ -151,6 +151,16 @@ describe("recording sightings", () => {
     expect(gh.comments.get(100)!.length).toBe(2);
   });
 
+  it("writes no sighting on an issue it could not reopen, so that a replay reopens it and writes it then", async () => {
+    const gh = new FakeGitHub();
+    Object.assign(owned(gh, 41, "scripts/a.test.ts"), { state: "closed" });
+    const api: Api = async (args, options) => { if (args.includes("PATCH")) throw new Error("HTTP 502"); return gh.api(args, options); };
+    expect(await record(REPO, [sighting("scripts/a.test.ts")], { dryRun: false, cap: 20 }, quiet, api)).toBe(1);
+    expect(gh.comments.has(41)).toBe(false);
+    await record(REPO, [sighting("scripts/a.test.ts")], { dryRun: false, cap: 20 }, quiet, gh.api);
+    expect([gh.issues[0]!.state, gh.comments.get(41)?.length]).toEqual(["open", 1]);
+  });
+
   it("reopens a closed issue seen again", async () => {
     const gh = new FakeGitHub();
     Object.assign(owned(gh, 41, "scripts/a.test.ts"), { state: "closed" });
@@ -210,6 +220,19 @@ describe("reading a run", () => {
     const { sightings, partial } = await runSightings(REPO, "7", 1, quiet, gh.api);
     expect(sightings.map(({ test }) => test)).toEqual(["scripts/a.test.ts > t"]);
     expect(partial).toBe(1);
+  });
+
+  it("downloads a job's log once for its records and its FAILED lines", async () => {
+    const gh = new FakeGitHub();
+    gh.runs.set("7", run());
+    gh.jobs.set("7/1", [job(1, "Fast checks", "failure")]);
+    gh.jobs.set("7/2", [job(11, "Fast checks")]);
+    gh.annotations.set(1, [{ title: "Flaky test recorded", message: "ovis-flake-more: 3 more records are in the job's log" }]);
+    gh.logs.set(1, "2026-12-10T00:00:00Z FAILED scripts/a.test.ts");
+    let downloads = 0;
+    const api: Api = async (args, options) => { if (/\/jobs\/1\/logs$/.test(args[1] ?? "")) downloads++; return gh.api(args, options); };
+    const { sightings } = await runSightings(REPO, "7", 2, quiet, api);
+    expect([downloads, sightings.map(({ test }) => test)]).toEqual([1, ["scripts/a.test.ts"]]);
   });
 
   it("counts a job that passed rerun once: not again for a browser script its failed attempt recorded", async () => {
