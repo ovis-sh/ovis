@@ -423,7 +423,10 @@ route_pull_request() {
     echo "linux=$pool"
   fi
   if [[ "$vm_first" == true && -n "$free" ]]; then hc_vm=$(vm_batch "$vm_hc_jobs"); fi
-  if [[ -n "$hc_vm" && "$hc_vm" == "$vm_ci_labels" ]]; then ci_free=$((ci_free - vm_hc_jobs)); fi
+  # the live contract's jobs on the CI-only label, or on the common one, which they may take as well
+  if [[ -n "$hc_vm" && "$hc_vm" == "$vm_ci_labels" ]] || [[ -z "$hc_vm" && "$linux_labels" != '[]' ]]; then
+    ci_free=$(( ci_free > vm_hc_jobs ? ci_free - vm_hc_jobs : 0 ))
+  fi
   # Hook kill tests: a CI-only VM's Docker API of its own (scripts/self-hosted-runner/hook-docker-proxy.ts) when
   # CI_HOOK_VM_LABELS opts in and one of those runners is still free after this run's browser and live contract jobs;
   # GitHub-hosted else, as before

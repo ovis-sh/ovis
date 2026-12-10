@@ -560,6 +560,9 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
       for (const other of ['["self-hosted","ovis-linux"]', '["self-hosted","ovis-vm"]', '["self-hosted"]', "true"]) {
         expect(hook({ ...queue, HOOK_LABELS: other, VM_RUNNERS: `${runners(14, 13)} 12`, FAKE_GH: actions({}) })).toBe("ubuntu-24.04");
       }
+      // seven CI-only idle and none shared: the browser jobs take six, and the live contract's three, on the common label,
+      // may take the last: hosted
+      expect(hook({ ...queue, HOOK_LABELS: JSON.stringify(ciLabels), VM_RUNNERS: `${runners(10, 7)} 7`, FAKE_GH: actions({}) })).toBe("ubuntu-24.04");
       // six CI-only idle: the browser jobs take them all, none is left: hosted
       expect(hook({ ...queue, HOOK_LABELS: JSON.stringify(ciLabels), VM_RUNNERS: `${runners(10, 7)} 6`, FAKE_GH: actions({}) })).toBe("ubuntu-24.04");
       // a push to main or a fork never asks

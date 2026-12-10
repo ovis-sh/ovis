@@ -894,14 +894,18 @@ jobs:
       # from main (HOOK_DOCKER_HOST, HOOK_JOB_DIR, HOOK_IMAGE): this job builds nothing there and its checkout goes into
       # that directory. On GitHub's runner it builds the image itself, as before.
       - name: Build the hook test image (not the runner image)
-        if: env.HOOK_DOCKER_HOST == ''
+        if: runner.environment == 'github-hosted'
         run: |
           echo "build started $(date -u +%FT%TZ)"
           docker build --pull -t ovis-hook-test:ci -f scripts/self-hosted-runner/hook-test.Dockerfile scripts/self-hosted-runner
       - name: Run the hook kill tests in a confined container, its confinement shown first
         run: |
           echo "run started $(date -u +%FT%TZ)"
-          if [ -n "${HOOK_DOCKER_HOST:-}" ]; then
+          if [ "$RUNNER_ENVIRONMENT" != github-hosted ]; then
+            # a self-hosted runner without the launcher's Docker API for this job is no place for it
+            if [ -z "${HOOK_DOCKER_HOST:-}" ] || [ -z "${HOOK_JOB_DIR:-}" ] || [ -z "${HOOK_IMAGE:-}" ]; then
+              echo "::error::this self-hosted runner gives no Docker API for the hook kill tests (HOOK_DOCKER_HOST, HOOK_JOB_DIR, HOOK_IMAGE)"; exit 1
+            fi
             cp -a "$GITHUB_WORKSPACE/." "$HOOK_JOB_DIR/src/"
             echo "HOOK_OUT=$HOOK_JOB_DIR/out" >> "$GITHUB_ENV"
             DOCKER_HOST=$HOOK_DOCKER_HOST bash scripts/self-hosted-runner/hook-test-container.sh "$HOOK_IMAGE" "$HOOK_JOB_DIR/src" "$HOOK_JOB_DIR/out"

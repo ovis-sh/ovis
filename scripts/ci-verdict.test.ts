@@ -100,6 +100,21 @@ describe.skipIf(process.platform === "win32")("CI verdict", () => {
     }
   });
 
+  it("builds the hook test image only on GitHub's runner, and needs the launcher's Docker API on a self-hosted one", () => {
+    const hook = ci.jobs["hook-kill-tests"]!;
+    const build = hook.steps!.find((step) => step.name === "Build the hook test image (not the runner image)")!;
+    // runner.environment, not env.HOOK_*: a step's condition sees only the workflow's env, never the runner's own
+    expect(build.if).toBe("runner.environment == 'github-hosted'");
+    const runStep = hook.steps!.find((step) => step.name === "Run the hook kill tests in a confined container, its confinement shown first")!;
+    const ran = (env: Record<string, string>) => spawnSync("bash", ["-e", "-c", runStep.run!], { encoding: "utf8", env: { PATH: process.env.PATH ?? "", GITHUB_ENV: "/dev/null", GITHUB_WORKSPACE: "/nonexistent", RUNNER_TEMP: "/nonexistent", ...env } });
+    for (const missing of ["HOOK_DOCKER_HOST", "HOOK_JOB_DIR", "HOOK_IMAGE"]) {
+      const env: Record<string, string> = { RUNNER_ENVIRONMENT: "self-hosted", HOOK_DOCKER_HOST: "unix:///run/x.sock", HOOK_JOB_DIR: "/nonexistent", HOOK_IMAGE: "ovis-hook-test:vm" };
+      delete env[missing];
+      const result = ran(env);
+      expect([missing, result.status, result.stdout.includes("gives no Docker API")]).toEqual([missing, 1, true]);
+    }
+  });
+
   it("checks the pull request's current title from the API whenever the run has a pull request, the merge queue's included", () => {
     expect(titleStep.if).toBe("needs.changes.outputs.pull != ''");
     expect(titleStep.run).toBe('node scripts/pr-title-check.mjs --pull "$PULL"');
