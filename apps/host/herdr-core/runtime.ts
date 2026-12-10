@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { chmodSync, lstatSync, mkdirSync, realpathSync } from "node:fs";
 import { coreWire } from "./core-wire.ts";
 import { serveWire } from "../herdr/wire.ts";
-import { holdPresence, type Presence } from "../services/machines/presence.ts";
+import { holdPresence, type Presence } from "../platform/presence.ts";
 import { HcConnection, HcReplyError } from "../../../packages/hc/connection.ts";
 import { spawnHcConnect } from "./hc-connect.ts";
 import { MachineScopedConnection } from "./machine-scope.ts";
@@ -265,7 +265,7 @@ export async function startRuntime(stateDirGiven: string, find: (onRefused?: (bi
     if (coreRuns) void reading.then((env) => { if (connection === reached_) terminalEnvironment = env; });
     // herdr-core's answers (core-wire.ts): this server's own calls reach them in this process at the address
     // (apps/host/herdr/wire.ts), and nothing listens for another process. On POSIX a presence at the address
-    // (services/machines/presence.ts) is what an SSH peer checks and what a server of the previous version probes
+    // (platform/presence.ts) is what an SSH peer checks and what a server of the previous version probes
     core = coreWire(hc, (terminal, turn, labels) => coreSeenMarker().observe(terminal, turn, labels),
       // another machine's OpenCode keeps its sessions there: none of its panes is bound to one here
       hcMachine() !== null ? { otherMachine: true } : { opencodeTitled: (title) => opencodeSessionsTitled(opencodeDatabasePath(), title), opencodeRoots: (ids, pid) => opencodeTabsOn((pid === null ? null : processEnvironment(pid)) ?? process.env) ? [] : opencodeRootSessions(opencodeDatabasePath(), ids), terminalEnv: terminalEnvFor(hc, reading, hcEnv() ?? process.env, coreEnvironment, unix ? join(stateDir, "shell") : undefined) });

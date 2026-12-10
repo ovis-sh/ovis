@@ -236,7 +236,7 @@ describe("herdr socket", () => {
     [`${host}/ssh-askpass.ts`]: "the SSH askpass helper's own private socket, not herdr's",
     [`${host}/approvals/relay.ts`]: "an agent's approval hook reaching the approval hub's own socket or pipe, not herdr's",
     [`${host}/approvals/extension.ts`]: "the generated pi, omp and omo extension reaching the approval hub's own socket or pipe for live stream deltas, not herdr's",
-    [`${host}/services/machines/presence.ts`]: "a liveness probe of herdr-core's presence (or a previous version's adapter) before startup: sends no request",
+    [`${host}/platform/presence.ts`]: "a liveness probe of herdr-core's presence (or a previous version's adapter) before startup: sends no request",
     [`${host}/herdr-core/runtime.ts`]: "a liveness probe of herdr-core's socket, not herdr's: connects and closes, sends nothing",
     [`${host}/services/machines/runtime-move-lock.ts`]: "the herdr-core move's own lock socket, not herdr's: asks which Ovis server holds it",
     [`${host}/agents/omo/omo-control.ts`]: "OmO's own terminal-control socket, the one the pane's OmO process listens on, not herdr's: one request per connection",
@@ -249,9 +249,9 @@ describe("herdr socket", () => {
       `Call herdr through the typed wrappers in ${host}/herdr/client.ts: one connection per call, never a pooled or second client. A unix socket that is not herdr's gets an entry with its reason in UNIX_CONNECT_ALLOWED (Bun.connect) or NET_CONNECT_ALLOWED (node:net) in ${host}/conventions.test.ts. A TCP connection (\`{ host, port }\`) is not flagged.`);
   });
 
-  // herdr-core's answers are served in this process (apps/host/herdr/wire.ts): nothing of herdr-core listens for
-  // another process, on a unix socket, a pipe or a port. A presence a peer checks lives outside it
-  // (apps/host/services/machines/presence.ts) and speaks nothing
+  // herdr-core's answers are served in this process (the host's herdr/wire.ts): nothing of herdr-core listens for
+  // another process, on a unix socket, a pipe or a port. A presence a peer checks lives outside it (the host's
+  // platform/presence.ts) and speaks nothing
   const LISTEN = /\bBun\s*\.\s*(?:listen|serve)\s*\(|(?<![.\w$])createServer\s*\(|\.\s*listen\s*\(/;
   const listens = (file: string, code: string): string[] => {
     const stripped = stripComments(code);
@@ -262,7 +262,7 @@ describe("herdr socket", () => {
   it("listens on nothing in herdr-core", () => {
     expect(herdrCoreCode()).toContain(`${host}/herdr-core/runtime.ts`);
     fail(herdrCoreCode().flatMap((file) => listens(file, read(file))),
-      "herdr-core answers herdr's calls in this process (serveWire in apps/host/herdr/wire.ts): it listens on no socket, pipe or port. A peer that needs something to find at the address checks apps/host/services/machines/presence.ts, which speaks nothing.");
+      `herdr-core answers herdr's calls in this process (serveWire in ${host}/herdr/wire.ts): it listens on no socket, pipe or port. A peer that needs something to find at the address checks ${host}/platform/presence.ts, which speaks nothing.`);
   });
 
   it("knows a listen from a mention", () => {
