@@ -53,9 +53,10 @@ it("keeps an observation a failed history write left on the account row for the 
   const accountKey = await key();
   const first = withAccountDevice(indexedDeviceStore, accountDevice(offer, accountKey));
   const observation = { id: "seen-once", at: 1_700_000_000_000, checked: true };
-  await first.update(offer.server_id, (row) => ({ ...row!, suite: { best: 1, recordObservedAt: 7 }, suite_pending: [observation] }));
+  await first.update(offer.server_id, (row) => ({ ...row!, suite: { best: 1, recordObservedAt: 7 }, suite_pending: [observation], suite_stamp: 1_700_000_000_000 }));
   const next = await withAccountDevice(indexedDeviceStore, accountDevice(offer, accountKey)).get(offer.server_id);
-  expect({ suite: next?.suite, pending: next?.suite_pending, key: next?.public_spki }).toEqual({ suite: { best: 1, recordObservedAt: 7 }, pending: [observation], key: accountKey.public_spki });
+  expect({ suite: next?.suite, pending: next?.suite_pending, stamp: next?.suite_stamp, key: next?.public_spki })
+    .toEqual({ suite: { best: 1, recordObservedAt: 7 }, pending: [observation], stamp: 1_700_000_000_000, key: accountKey.public_spki });
   // another sign-in key is another row on that PC: it starts with none
   expect((await withAccountDevice(indexedDeviceStore, accountDevice(offer, await key())).get(offer.server_id))?.suite_pending).toBeUndefined();
 });

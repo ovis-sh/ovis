@@ -23,11 +23,11 @@ export class AccountRowImmutableError extends Error {
 }
 
 /**
- * What the account rows of this page hold of a PC's suites, by PC, PC key and sign-in key: the suite seen and the
- * observations not in the suite history yet (RelayDevice suite_pending), so one that a failed history write left on its
- * row goes with the next open's write instead of going with the open that made it.
+ * What the account rows of this page hold of a PC's suites, by PC, PC key and sign-in key: the suite seen, the
+ * observations not in the suite history yet (RelayDevice suite_pending) and the last admission stamp given (suite_stamp),
+ * so one that a failed history write left on its row goes with the next open's write, and the next stamp goes past it.
  */
-const accountSuites = new Map<string, Pick<RelayDevice, "suite" | "suite_pending">>();
+const accountSuites = new Map<string, Pick<RelayDevice, "suite" | "suite_pending" | "suite_stamp">>();
 
 /**
  * `store`, with `device` answered for its PC: every other PC's saved pairing stays as it is. The channel's admission
@@ -53,7 +53,8 @@ export function withAccountDevice(store: RelayDeviceStore, device: RelayDevice):
       const next = change(current);
       if (next.public_spki !== device.public_spki || next.private_key !== device.private_key || next.device_id !== device.device_id || next.server_id !== device.server_id || next.server_public_key !== device.server_public_key) throw new AccountRowImmutableError();
       current = next;
-      accountSuites.set(kept, { ...(next.suite === undefined ? {} : { suite: next.suite }), ...(next.suite_pending === undefined ? {} : { suite_pending: next.suite_pending }) });
+      const { suite, suite_pending, suite_stamp } = next;
+      accountSuites.set(kept, { ...(suite === undefined ? {} : { suite }), ...(suite_pending === undefined ? {} : { suite_pending }), ...(suite_stamp === undefined ? {} : { suite_stamp }) });
       return next;
     },
   };
