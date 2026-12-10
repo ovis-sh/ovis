@@ -2,9 +2,10 @@
 // below its record, and for tighten.ts, which lowers each record to the value measured.
 import { posix } from "node:path";
 import { scanImports } from "../layer-scan.ts";
-import { HOME, SOURCE_EXTENSIONS, isTestCode, lineOf, read, resolveSource, stripComments, under } from "../source-scan.ts";
+import ts from "typescript-api";
+import { HOME, SOURCE_EXTENSIONS, files, isTestCode, lineOf, read, resolveSource, stripComments, under } from "../source-scan.ts";
 
-const { web, host, shared, hc, scripts, site, telemetry, tui, integrations, pushRelay, relay, native } = HOME;
+const { web, host, shared, hc, scripts } = HOME;
 
 export const LONG_FILES = `${scripts}/ratchets/long-files.json`;
 export const VIOLATIONS = `${scripts}/ratchets/layer-violations.json`;
@@ -111,26 +112,56 @@ export const agentFolderCrossings = () =>
 /** The graph of value imports among the folders the cycle check reads. */
 export const cycleGraph = () => valueImports(under([host, web, shared, hc], "**/*.{ts,tsx}").filter((file) => !isTestCode(file)), read);
 
+const MENTIONS = /oxlint-disable|eslint-disable|@ts-ignore|@ts-expect-error|@ts-nocheck|biome-ignore/;
+const DIRECTIVE = /^(oxlint-disable(?:-next-line|-line)?|eslint-disable(?:-next-line|-line)?|@ts-ignore|@ts-expect-error|@ts-nocheck|biome-ignore(?:-all|-start)?)(?![\w-])/;
+
 /**
  * The comments in `code` that turn a lint or type check off: `oxlint-disable`, `eslint-disable` (each with its
- * `-next-line` and `-line` forms), `@ts-ignore`, `@ts-expect-error` and `biome-ignore`, after `//` or `/*`. Each is
- * one, whatever it names after it.
+ * `-next-line` and `-line` forms), `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck` and `biome-ignore`, at the start of
+ * a `//` comment or of a line of a block comment (after its `*`). Each comment counts once. Only real comments are read:
+ * the file is parsed and every comment beside its tokens taken, so a directive inside a string, a template, a regular
+ * expression or the text of another comment is no suppression.
  */
-export function suppressions(code: string): { line: number; kind: string }[] {
-  const comment = /\/[/*]\s*(oxlint-disable(?:-next-line|-line)?|eslint-disable(?:-next-line|-line)?|@ts-ignore|@ts-expect-error|biome-ignore(?:-all|-start)?)(?![\w-])/g;
-  return [...code.matchAll(comment)].map((match) => ({ line: lineOf(code, match.index), kind: match[1]! }));
+export function suppressions(code: string, file: string): { line: number; kind: string }[] {
+  // most files name no directive at all: only those that do are parsed
+  if (!MENTIONS.test(code)) return [];
+  const source = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, false, file.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  const seen = new Map<number, { line: number; kind: string }>();
+  const take = (ranges: readonly ts.CommentRange[] | undefined): void => {
+    for (const range of ranges ?? []) {
+      if (seen.has(range.pos)) continue;
+      const text = code.slice(range.pos, range.end);
+      const lines = range.kind === ts.SyntaxKind.SingleLineCommentTrivia ? [text.slice(2)] : text.slice(2, -2).split("\n").map((line) => line.replace(/^\s*\*?/, ""));
+      const kind = lines.map((line) => DIRECTIVE.exec(line.trimStart())?.[1]).find((found) => found !== undefined);
+      if (kind) seen.set(range.pos, { line: lineOf(code, range.pos), kind });
+    }
+  };
+  const visit = (node: ts.Node): void => {
+    take(ts.getLeadingCommentRanges(code, node.pos));
+    take(ts.getTrailingCommentRanges(code, node.end));
+    for (const child of node.getChildren(source)) visit(child);
+  };
+  visit(source);
+  return [...seen.values()].sort((a, b) => a.line - b.line);
 }
 
-/** The code files the suppression count reads: every role's, test code included; the two files that spell the comments out to find them are not. */
-export const suppressionFiles = (): string[] =>
-  under([host, web, shared, scripts, site, telemetry, tui, integrations, pushRelay, relay, native, hc], `**/*.{${SOURCE_EXTENSIONS.map((ext) => ext.slice(1)).join(",")}}`)
-    .filter((file) => file !== `${scripts}/ratchets/measure.ts` && file !== `${scripts}/conventions.test.ts`);
+/**
+ * The files the suppression count reads: every code file oxlint reads, by the folders the lint script names and less
+ * the ignore patterns of .oxlintrc.json, test code included.
+ */
+export function suppressionFiles(): string[] {
+  const lint = (JSON.parse(read("package.json")) as { scripts: Record<string, string> }).scripts["lint"]!;
+  const folders = lint.split(/\s+/).slice(1).filter((word) => !word.startsWith("-"));
+  const ignored = ((JSON.parse(read(".oxlintrc.json")) as { ignorePatterns?: string[] }).ignorePatterns ?? []).map((pattern) => new Bun.Glob(pattern));
+  const extensions = SOURCE_EXTENSIONS.map((ext) => ext.slice(1)).join(",");
+  return folders.flatMap((folder) => files(`${folder}/**/*.{${extensions}}`)).filter((file) => !ignored.some((glob) => glob.match(file))).sort();
+}
 
 /** Each code file's suppression comments, a file with none left out. */
 export function suppressionCounts(): Record<string, number> {
   const counts: Record<string, number> = {};
   for (const file of suppressionFiles()) {
-    const found = suppressions(read(file)).length;
+    const found = suppressions(read(file), file).length;
     if (found > 0) counts[file] = found;
   }
   return counts;
