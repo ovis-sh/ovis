@@ -16,9 +16,9 @@ import { CoreAttachSession } from "../herdr-core/attach-session.ts";
 import { MirrorSession } from "../terminal/mirror.ts";
 import { VirtualSocket } from "./virtual-socket.ts";
 import type { RelayOffer } from "../../../packages/mux/relay-offer.ts";
-import { nextResumeStep, RESUME_ANSWER_MS, RESUME_CONFIRM_MS, RESUME_WINDOW_MS } from "../../../packages/mux/relay-resume.ts";
+import { nextResumeStep, RESUME_ANSWER_MS, RESUME_CONFIRM_MS, RESUME_MAX_FRAMES, RESUME_WINDOW_MS } from "../../../packages/mux/relay-resume.ts";
 import type { AttemptReport, ClientResumeAttempt, SuspensionUse } from "../../../packages/mux/relay-resume.ts";
-import { RESUME_STALE_GENERATION, RESUME_UNKNOWN_SESSION } from "../../../packages/crypto/resume-keys.ts";
+import { encodeResumeRequest, parseResumeRequest, RESUME_STALE_GENERATION, RESUME_UNKNOWN_SESSION } from "../../../packages/crypto/resume-keys.ts";
 import { ResumeTable } from "./resume.ts";
 import { SEOUL_RELAY } from "../../../packages/protocol/relay-regions.ts";
 import { encodeFrame } from "../../../packages/mux/relay-mux.ts";
@@ -69,12 +69,13 @@ class Tap {
   rule: ((direction: Direction, data: string | ArrayBuffer) => TapVerdict | undefined) | undefined;
   /** Runs after a message was let through, in the same turn: a later microtask follows its delivery. */
   afterPass: ((direction: Direction, data: string | ArrayBuffer) => void) | undefined;
+  syncClose = false;
   /** The socket says it was named, as a direct socket of the app can, whatever its readyState reads. */
   reportsNamed = false;
   /** The phone's close never reaches the PC: the client noticed the loss first. */
   deafPc = false;
   /** A close began: nothing more is sent, and what was on its way is still delivered before it. */
-  private ending = false;
+  ending = false;
   private listener: RelaySocket["onmessage"] = null;
   private assignedSent = false;
   readonly phone: RelaySocket;
@@ -91,7 +92,16 @@ class Tap {
         if (!this.phoneOpen || this.ending) throw new Error("Tap socket closed");
         this.pass("toPc", data);
       },
-      close: () => this.end("phone"),
+      close: () => {
+        // a socket whose close callback runs inside close(), as a native bridge may
+        if (tap.syncClose && tap.phoneOpen && !tap.ending) {
+          tap.ending = true;
+          tap.phoneOpen = false;
+          tap.phone.onclose?.(new CloseEvent("close", { code: 4000, reason: "" }));
+          return;
+        }
+        this.end("phone");
+      },
       get onmessage() { return tap.listener; },
       set onmessage(handler) {
         tap.listener = handler;
@@ -371,11 +381,11 @@ async function setup({ windowMs = RESUME_WINDOW_MS, resumable = true, pane = fal
       return attempt;
     },
     /** A lane of `attempt`: the relay, or the direct carrier. */
-    lane(attempt: ClientResumeAttempt, plan: TapPlan & { direct?: boolean; race?: TapPlan } = {}): Promise<RelayChannel> {
+    lane(attempt: ClientResumeAttempt, plan: TapPlan & { direct?: boolean; race?: TapPlan; signal?: AbortSignal } = {}): Promise<RelayChannel> {
       plans.push(plan);
       if (plan.race) plans.push(plan.race);
       const lane = openRelayChannel(plan.race ? { ...offer, relay: SEOUL_RELAY } : offer,
-        { store, socket, resume: attempt, ...plan.direct ? { direct: DIRECT } : {}, ...plan.race ? { race: true } : {} });
+        { store, socket, resume: attempt, ...plan.direct ? { direct: DIRECT } : {}, ...plan.race ? { race: true } : {}, ...plan.signal ? { signal: plan.signal } : {} });
       lane.catch(() => {});
       return lane;
     },
@@ -1858,10 +1868,141 @@ describe("E-02 resume: the Sol code review's findings", () => {
     const accepted = h.next("accepted");
     void h.lane(h.attempt(), { setup: (tap) => { tap.holdRecords.toPc = true; } });
     await accepted;
-    const request = JSON.parse(resumeText(h.taps.at(-1)!)) as Record<string, unknown>;
+    const genuine = parseResumeRequest(resumeText(h.taps.at(-1)!))!;
+    const tag = genuine.tag.slice();
+    tag[0]! ^= 1;
+    const forged = encodeResumeRequest({ ...genuine, tag });
+    // a well-formed request: only its MAC is wrong, so the 4011 can only come from the tag check
+    expect(parseResumeRequest(forged)).not.toBeNull();
     const raw = h.raw();
-    raw.send(JSON.stringify({ ...request, tag: "B".repeat(43) }));
+    raw.send(forged);
     expect(JSON.parse(await raw.answered).code).toBe(RESUME_UNKNOWN_SESSION);
     expect(h.inspect()?.accepted).toBe(1);
   });
+});
+
+/** The PC's accepted resume of the session's latest accept, as the candidates keep it. */
+function acceptedOf(h: Harness): { keys: { c2h: Uint8Array; h2c: Uint8Array } } {
+  return (h.session as unknown as { candidates: { carrier: { keys: { c2h: Uint8Array; h2c: Uint8Array } } } }).candidates.carrier;
+}
+
+describe("E-02 resume: the second Sol code review's findings", () => {
+  it("H1 epoch-0 keys: the PC's original traffic keys read zero once its keyed channel holds its own, and every installed key reads zero after a rekey", async () => {
+    const h = await setup({ rekeyEvery: 64 });
+    await suspended(h);
+    const installed: Uint8Array[] = [];
+    const initialize = CipherState.prototype.initializeKey;
+    const spy = spyOn(CipherState.prototype, "initializeKey").mockImplementation(function (this: CipherState, key: Uint8Array | null, nonce?: bigint) {
+      if (key) installed.push(key);
+      return initialize.call(this, key, nonce);
+    });
+    cleanup.push(() => spy.mockRestore());
+    const accepted = h.next("accepted");
+    const lane = h.lane(h.attempt());
+    await accepted;
+    const originals = acceptedOf(h).keys;
+    expect([...originals.c2h, ...originals.h2c].every((byte) => byte === 0)).toBe(true);
+    await bounded(lane, WAIT, "the resume");
+    expect(installed).toHaveLength(4);
+    let n = 3;
+    for (let i = 0; i < 80; i++) { h.print(++n); h.stream.send(`c${n}`); }
+    await h.line(n);
+    await h.read(`c${n}`);
+    await h.quiet();
+    // each cipher state replaced its first key at the boundary and zeroed it, on both ends and in both directions
+    expect(installed.every((key) => key.every((byte) => byte === 0))).toBe(true);
+  });
+
+  it("H2 policy close: revoking a device live on a resumed carrier, its terminal socket's 1008 is answered and the SESSION_ERROR follows, with no time passing", async () => {
+    const h = await setup({ pane: true });
+    await h.cut();
+    await bounded(h.lane(h.attempt()), WAIT, "the resume");
+    const closed = deferred<number>();
+    h.stream.onClose = ({ code }) => closed.resolve(code);
+    const told = deferred<string>();
+    const receive = h.channel.mux.receive.bind(h.channel.mux);
+    h.channel.mux.receive = (bytes) => {
+      const frame = decodeFrame(bytes);
+      if (frame.type === FrameType.SESSION_ERROR) told.resolve(frame.payload.code);
+      receive(bytes);
+    };
+    const suspensions = h.events.filter((event) => event.type === "suspended").length;
+    h.fixture.app.context.services.devices.revoke(h.device.id);
+    expect(await bounded(closed.promise, WAIT, "the terminal socket's policy close")).toBe(1008);
+    // the core waits for the phone's answer to its close before the session error: only the carrier still reading gives it
+    expect(await bounded(told.promise, WAIT, "the session error after the close exchange")).toBe("auth_revoked");
+    expect(h.events.filter((event) => event.type === "suspended")).toHaveLength(suspensions);
+    expect(h.table.size).toBe(0);
+  });
+
+  it("H3 race owned by its lane: a direct lane's answer closes the losing relay lane's race sockets at once, while the direct carrier is still provisional", async () => {
+    const h = await setup();
+    await suspended(h);
+    const attempt = h.attempt();
+    void h.lane(attempt, { assigned: "manual", race: { assigned: "manual" } });
+    const raced = h.taps.slice(-2);
+    const confirmed = h.next("confirmed");
+    void h.lane(attempt, { direct: true, setup: (tap) => { tap.holdRecords.toPhone = true; } });
+    await confirmed;
+    expect(attempt.phase).toBe("provisional");
+    expect(raced.map((tap) => tap.phone.readyState)).toEqual([3, 3]);
+  });
+
+  it("H3 race and the caller's signal: a lane whose caller already aborted opens no relay socket", async () => {
+    const h = await setup();
+    await suspended(h);
+    const before = h.taps.length;
+    const aborted = new AbortController();
+    aborted.abort();
+    const lane = h.lane(h.attempt(), { race: {}, signal: aborted.signal });
+    expect(await bounded(settle(lane), WAIT, "the lane's end")).toBeInstanceOf(Error);
+    expect(h.taps.length).toBe(before);
+    h.plans.length = 0;
+  });
+
+  it.each([[0, "resumes with every frame"], [1, "is not resumable, and a fresh channel opens"]] as const)(
+    "H4 cap and fallback: %p frame(s) past RESUME_MAX_FRAMES held at the cut, the session %s", async (over) => {
+      const h = await setup();
+      h.print(1);
+      await h.line(1);
+      // everything settled, the phone's receipts and the PC's answers to them, and only then the phone's frame bucket
+      // full again: a resume at the cap spends all of it (its own acknowledgement, the proof and every frame sent again)
+      await h.quiet();
+      h.clock.advance(3_000);
+      await h.quiet();
+      const adapter = (h.session as unknown as { adapter: { kept: number; resumable: boolean } }).adapter;
+      expect(adapter.kept).toBe(0);
+      h.taps.at(-1)!.hold.toPhone = true;
+      const count = RESUME_MAX_FRAMES + over;
+      for (let n = 2; n <= count + 1; n++) h.print(n);
+      await h.quiet();
+      if (over === 0) {
+        expect(adapter.kept).toBe(count);
+        expect(adapter.resumable).toBe(true);
+        await h.cut();
+        await bounded(h.lane(h.attempt()), WAIT, "the resume at the cap");
+        await h.line(count + 1);
+        expect(h.lines).toEqual(linesUpTo(count + 1));
+        return;
+      }
+      // past the cap the copies are gone, and so is the session's place in the resume table
+      expect(adapter.resumable).toBe(false);
+      expect(h.table.size).toBe(0);
+      h.taps.at(-1)!.cut();
+      await bounded(h.sessionClosed, WAIT, "the session's end at the carrier's loss");
+      expect(await refusal(h.lane(h.attempt()))).toBe(RESUME_UNKNOWN_SESSION);
+      h.channel.close();
+      await h.open();
+      expect(h.helloCarriers).toBe(2);
+    }, 30_000);
+});
+
+it("H3 reentrant close: an observer the app named, closed by the end of its attempt with its close callback inside close(), reads dialled, not failed", async () => {
+  const h = await setup();
+  await suspended(h);
+  const attempt = h.attempt();
+  const relay = h.lane(attempt, dropping(true));
+  void h.lane(attempt, { direct: true, assigned: "manual", named: false, setup: (tap) => { tap.reportsNamed = true; tap.syncClose = true; } });
+  await bounded(settle(relay), WAIT, "the relay lane's end");
+  expect((await attempt.report).lanes.find((lane) => lane.route === "direct")?.direct).toBe("dialled");
 });

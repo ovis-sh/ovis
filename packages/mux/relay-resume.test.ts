@@ -2,7 +2,8 @@ import { describe, expect, it } from "bun:test";
 import type { MuxClock, MuxEngine } from "./relay-mux-engine.ts";
 import { MUX_FLIGHT } from "./relay-mux-engine.ts";
 import { decodeFrame, encodeFrame, FrameType } from "./relay-mux.ts";
-import { receiptFrame, RESUME_MAX_FRAMES, RESUME_TIMER_GRACE_MS, ResumeAdapter, ResumeClock } from "./relay-resume.ts";
+import { ClientResume, receiptFrame, RESUME_ANSWER_MS, RESUME_MAX_FRAMES, RESUME_TIMER_GRACE_MS, ResumeAdapter, ResumeClock } from "./relay-resume.ts";
+import { ResumeClient } from "../crypto/resume-keys.ts";
 
 class Clock implements MuxClock {
   time = 0;
@@ -169,5 +170,30 @@ describe("the resume adapter", () => {
     await expect(adapter.send(ping(1))).rejects.toThrow("closed");
     adapter.suspend();
     await expect(adapter.send(ping(2))).rejects.toThrow();
+  });
+});
+
+describe("a lane's assignment", () => {
+  it("M4 one reading: on a clock that moves at every reading, a direct lane that sends its request has opened in time", async () => {
+    let time = 0;
+    let stepping = false;
+    const clock: MuxClock = { now: () => (stepping ? time++ : time), setTimeout: () => () => {} };
+    const keys = ResumeClient.fromHandshake(new Uint8Array(32).fill(7), new Uint8Array(32).fill(9));
+    const adapter = new ResumeAdapter(clock, true);
+    adapter.bind(engine().engine, carrier());
+    const session = new ClientResume(keys, adapter, clock, 60_000);
+    expect(session.lose()).toBe(true);
+    const attempt = session.attempt(0)!;
+    const lane = attempt.lane("direct")!;
+    lane.bind({ readyState: 1, close: () => {} });
+    // the first reading is a millisecond before the deadline, any later one at it
+    time = RESUME_ANSWER_MS - 1;
+    stepping = true;
+    const request = lane.assigned(undefined);
+    stepping = false;
+    attempt.over();
+    const report = await attempt.report;
+    expect(request).not.toBeNull();
+    expect(report.lanes[0]?.direct).toBe("open");
   });
 });
