@@ -27,7 +27,7 @@ snapshots only after the Worker is deployed. On a brand-new database, create it 
 schema:
 
 ```sh
-cd telemetry
+cd apps/telemetry
 bunx wrangler login
 bunx wrangler d1 create herdr-web-ui-telemetry   # done once: its database_id is in wrangler.toml; only a new account repeats it
 bunx wrangler d1 execute herdr-web-ui-telemetry --remote --file schema.sql

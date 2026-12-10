@@ -84,7 +84,7 @@ account key of the app's Firebase project ([app/android/ovis-push](../../app/and
 Create the database and apply the schema once:
 
 ```sh
-cd push-relay
+cd apps/push-relay
 bunx wrangler login
 bunx wrangler d1 create ovis-push-relay   # then put its database_id in wrangler.toml and commit it
 bunx wrangler d1 execute ovis-push-relay --remote --file schema.sql

@@ -315,7 +315,7 @@ curl -s "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/an
 
 `relay.ovis.sh` is deployed from CI only, never from a laptop: the Relay deploy workflow
 (`.github/workflows/relay-deploy.yml`) runs on a push to main that touches `apps/relay/` (or `packages/crypto/relay-server-proof.ts` or `packages/protocol/relay-pass.ts`, which the Worker imports) once CI passes,
-and by hand from main. It runs `bun test ./apps/relay`, then `bunx wrangler@4.156.0 deploy` in `apps/relay/` with
+and by hand from main. It runs `bun test ./apps/relay`, then `bun ../../scripts/with-relay-build-layout.ts bunx wrangler@4.156.0 deploy` in `apps/relay/` (the wrapper keeps the build one folder below the checkout, as before the workspace move, so the paths Wrangler writes into the bundle and the uploaded bytes stay the same) with
 `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, then asks `https://relay.ovis.sh/health` up to
 5 times, 5 s apart (20 s each), and fails only when none of the answers is a 2xx.
 A deploy drops every socket; the PC and clients reconnect. Without the two secrets the job passes
@@ -341,8 +341,8 @@ A release guard like the Worker one in `scripts/release-guards.ts` is added only
 wire version changes (`v=1`); there is none in v1. To check the bundle without deploying:
 
 ```sh
-cd relay
-bunx wrangler@4.156.0 deploy --dry-run --outdir /tmp/relay-dist
+cd apps/relay
+bun ../../scripts/with-relay-build-layout.ts bunx wrangler@4.156.0 deploy --dry-run --outdir /tmp/relay-dist
 ```
 
 ### Staging
@@ -354,8 +354,8 @@ limiters and a usage dataset (`ovis_relay_usage_staging`) of its own, and passes
 hand, and that deploy never touches `relay.ovis.sh`:
 
 ```sh
-cd relay
-bunx wrangler@4.156.0 deploy --env staging
+cd apps/relay
+bun ../../scripts/with-relay-build-layout.ts bunx wrangler@4.156.0 deploy --env staging
 ```
 
 Put the staging account service's public key in `RELAY_PASS_KEYS` under `[env.staging.vars]` first:
