@@ -29,7 +29,9 @@ const PLANTS: Plant[] = [
     fails: "apps/tui/tsconfig.json", builds: "apps/web/tsconfig.web.json", error: "TS2584" },
 ];
 
-const env = { ...process.env, GOGC: "off", GOMEMLIMIT: "4GiB", GOMAXPROCS: "4" };
+// a bare typecheck: the PC row rule is left to `bun run check` (scripts/typecheck.ts), whatever the caller's environment
+const { OVIS_PC_ROW_RULE: _rule, ...inherited } = process.env;
+const env = { ...inherited, GOGC: "off", GOMEMLIMIT: "4GiB", GOMAXPROCS: "4" };
 const run = (cwd: string, args: string[]) => {
   const result = spawnSync(process.execPath, args, { cwd, env, encoding: "utf8" });
   return { status: result.status, output: `${result.stdout}${result.stderr}` };

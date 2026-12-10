@@ -2090,7 +2090,7 @@ describe("check CLI", () => {
       scripts: {
         "generate:types": noOp,
         "generate:themes": noOp,
-        typecheck: 'node -e "require(\'node:fs\').readFileSync(\'node_modules/handshake\');process.exit(2)"',
+        typecheck: 'node -e "const fs=require(\'node:fs\');fs.writeFileSync(\'node_modules/pc-row-rule\',String(process.env.OVIS_PC_ROW_RULE));fs.readFileSync(\'node_modules/handshake\');process.exit(2)"',
         build: 'node -e "const fs=require(\'node:fs\');fs.mkdirSync(\'dist\',{recursive:true});fs.writeFileSync(\'dist/index.html\',\'fixture\')"',
         "test:unit": 'node -e "require(\'node:fs\').writeFileSync(\'node_modules/handshake\',\'unit tests started\')"',
       },
@@ -2110,5 +2110,6 @@ describe("check CLI", () => {
     expect(step("build")).toMatchObject({ status: "success" });
     expect(step("unit tests")).toMatchObject({ status: "success" });
     expect(report.errors).toEqual(["typecheck exited with code 2"]);
+    expect(readFileSync(join(cwd, "node_modules", "pc-row-rule"), "utf8"), "a check run asks typecheck for the PC row rule").toBe("1");
   }, 60_000);
 });
