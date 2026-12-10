@@ -49,8 +49,8 @@ export interface FlakeRecord {
   readonly file: string;
   /** the tests that failed on the first run; empty when the run named none (a crash or a browser script) */
   readonly tests: readonly string[];
-  /** what the second run did: "failed" is recorded by a soak run only */
-  readonly retry: "passed" | "failed";
+  /** what the second run did: "failed" and "not-rerun" (stopped at its time limit, or reruns off) are recorded by a soak run only */
+  readonly retry: "passed" | "failed" | "not-rerun";
   readonly run: string | null;
   readonly attempt: number | null;
   readonly event: string | null;
@@ -159,7 +159,7 @@ export function reportFlakes(suite: Suite, records: readonly FlakeRecord[], env:
   }
   if (env["GITHUB_STEP_SUMMARY"]) {
     const item = (record: FlakeRecord): string => `- \`${record.file}\`${record.tests.length > 0 ? `: ${record.tests.map((name) => `\`${name.replaceAll("`", "'")}\``).join(", ")}` : ""}`
-      + `${record.retry === "failed" ? " (failed when run again too)" : ""}${record.resources ? ` (runner: ${resourcesLine(record.resources)})` : ""}`;
+      + `${record.retry === "failed" ? " (failed when run again too)" : record.retry === "not-rerun" ? " (not run again)" : ""}${record.resources ? ` (runner: ${resourcesLine(record.resources)})` : ""}`;
     appendFileSync(env["GITHUB_STEP_SUMMARY"], `### ${FLAKE_TITLE}\n\n${consequence(env)} Recorded in \`${path}\`:\n\n${records.map(item).join("\n")}\n`);
   }
   log(`Recorded ${records.length} flaky ${suite} ${records.length === 1 ? "file" : "files"} in ${path}`);

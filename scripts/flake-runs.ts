@@ -5,20 +5,26 @@
  * - the jobs that failed in the run's previous attempt and passed in this one, as a rerun of failed jobs (pr-merge's,
  *   or a person's) makes them: a flake of the job, whose failed files its log names (scripts/ci-tests.ts's and
  *   scripts/ci-browser-parallel.ts's FAILED lines), and whose runner numbers its log holds (scripts/runner-resources.ts).
- * Records are read from warnings, never from artifacts: the job that reads them holds an issues: write token.
+ * Records are read from warnings, never from artifacts: the job that reads them holds an issues: write token. They are
+ * text the run's own code wrote, so a record is taken only in its shape and its sizes (MAX_FILE, MAX_TESTS, MAX_TEST,
+ * well-formed Unicode); which run, attempt, commit and runner it came from is asked of GitHub, never taken from it.
  */
-import { FLAKE_TITLE, LEGACY_FLAKE_TITLE, MORE_PREFIX, RECORD_PREFIX, type FlakeRecord } from "./queue-flakes.ts";
+import { FLAKE_TITLE, LEGACY_FLAKE_TITLE, MAX_NAME, MORE_PREFIX, RECORD_PREFIX, type FlakeRecord } from "./queue-flakes.ts";
 import { INFRA_SUSPECT_PERCENT, resourcesOf, type Resources } from "./runner-resources.ts";
 
 const SUITES: readonly string[] = ["unit", "integration", "browser"];
 const TITLES: readonly string[] = [FLAKE_TITLE, LEGACY_FLAKE_TITLE];
+export const MAX_FILE = 300;
+export const MAX_TESTS = 50;
+export const MAX_TEST = MAX_NAME + 20;
+const FILE = /^[\w@+.-]+(?:\/[\w@+.-]+)*$/;
 
 export interface Annotation {
   readonly title: string | null;
   readonly message: string | null;
 }
 
-const text = (value: unknown): value is string => typeof value === "string";
+const text = (value: unknown): value is string => typeof value === "string" && value.isWellFormed();
 const textOrNull = (value: unknown): value is string | null => value === null || text(value);
 const orNull = <T>(value: unknown, is: (value: unknown) => value is T): T | null => (is(value) ? value : null);
 const isCount = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value > 0;
@@ -29,10 +35,11 @@ export function recordOf(line: string): FlakeRecord | null {
   try { value = JSON.parse(line.slice(RECORD_PREFIX.length)); } catch { return null; }
   if (typeof value !== "object" || value === null) return null;
   const { suite, file, tests, retry, run, attempt, event, sha, runner, job, resources } = value as Record<string, unknown>;
-  if (!text(suite) || !SUITES.includes(suite) || !text(file) || file === "" || !Array.isArray(tests) || !tests.every(text)) return null;
+  if (!text(suite) || !SUITES.includes(suite) || !text(file) || file.length > MAX_FILE || !FILE.test(file) || file.split("/").includes("..")) return null;
+  if (!Array.isArray(tests) || tests.length > MAX_TESTS || !tests.every((test) => text(test) && test.length <= MAX_TEST)) return null;
   if (!textOrNull(run) || !textOrNull(runner) || !textOrNull(job)) return null;
   return {
-    suite: suite as FlakeRecord["suite"], file, tests, retry: retry === "failed" ? "failed" : "passed",
+    suite: suite as FlakeRecord["suite"], file, tests, retry: retry === "failed" || retry === "not-rerun" ? retry : "passed",
     run, attempt: orNull(attempt, isCount), event: orNull(event, text), sha: orNull(sha, text), runner, job, resources: resourcesOf(resources),
   };
 }
@@ -80,12 +87,14 @@ export function resourcesInLog(log: string): Resources | null {
     return match ? Number(match[1]) : null;
   };
   const throttledPercent = number(/CPU throttled in ([\d.]+)% of periods/);
+  const memorySomeSeconds = number(/memory stalls ([\d.]+)s some/);
   return {
     seconds: number(/; over ([\d.]+)s/) ?? 0,
     throttledPercent,
     throttledSeconds: number(/of periods \(([\d.]+)s\)/),
-    memorySomeSeconds: number(/memory stalls ([\d.]+)s some/),
+    memorySomeSeconds,
     memoryFullSeconds: number(/s some, ([\d.]+)s full/),
+    memoryScope: memorySomeSeconds === null ? null : /the host's memory stalls/.test(line) ? "host" : "cgroup",
     infraSuspect: throttledPercent !== null && throttledPercent > INFRA_SUSPECT_PERCENT,
   };
 }
@@ -95,9 +104,32 @@ export interface Job {
   readonly name: string;
   readonly conclusion: string | null;
   readonly runner_name: string | null;
+  readonly completed_at?: string | null;
 }
 
+/** The jobs of the previous attempt that failed where the same job of this attempt passed; a name two jobs share matches none. */
 export function rerunPasses(previous: readonly Job[], current: readonly Job[]): Job[] {
+  const once = (jobs: readonly Job[]): Set<string> => {
+    const seen = new Map<string, number>();
+    for (const job of jobs) seen.set(job.name, (seen.get(job.name) ?? 0) + 1);
+    return new Set([...seen].filter(([, count]) => count === 1).map(([name]) => name));
+  };
+  const unique = once(previous);
   const passedNow = new Set(current.filter((job) => job.conclusion === "success").map((job) => job.name));
-  return previous.filter((job) => job.conclusion === "failure" && passedNow.has(job.name));
+  const uniqueNow = once(current);
+  return previous.filter((job) => job.conclusion === "failure" && unique.has(job.name) && uniqueNow.has(job.name) && passedNow.has(job.name));
+}
+
+/**
+ * A job's records with the parts a warning split back together: one record a file and outcome, its tests joined (a
+ * long list is written over several lines, and how many tests failed decides how the file is keyed).
+ */
+export function mergeRecords(records: readonly FlakeRecord[]): FlakeRecord[] {
+  const merged = new Map<string, FlakeRecord>();
+  for (const record of records) {
+    const key = `${record.suite}\n${record.file}\n${record.retry}`;
+    const before = merged.get(key);
+    merged.set(key, before === undefined ? record : { ...before, tests: [...new Set([...before.tests, ...record.tests])] });
+  }
+  return [...merged.values()];
 }

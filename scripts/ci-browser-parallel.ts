@@ -652,7 +652,7 @@ async function main(): Promise<void> {
   if (recordsFlakes()) {
     reportFlakes("browser", [
       ...flaky.map((r) => flakeRecord("browser", r.script, [], process.env, r.firstResources ?? null)),
-      ...(soakRun() ? failed.map((r) => flakeRecord("browser", r.script, [], process.env, r.firstResources ?? null, "failed")) : []),
+      ...(soakRun() ? failed.map((r) => flakeRecord("browser", r.script, [], process.env, r.firstResources ?? null, r.firstLog === undefined ? "not-rerun" : "failed")) : []),
     ]);
   }
   reportResources("browser", clock.since());
