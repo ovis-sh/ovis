@@ -1,14 +1,16 @@
 /**
  * What a unit test file left running once its test process ended (scripts/ci-tests.ts fails the file for it). A
- * process counts when it is in the file's process group, or, on Linux, when it carries the file run's RUN_TOKEN in the
- * environment it started with: a child the file started with `detached: true` (setsid) has left the group but still
- * inherited the token, which is random for each file run, so no other run's process carries it. A zombie has already
- * ended and does not count.
+ * process counts when, on Linux, it carries the file run's RUN_TOKEN in the environment it started with (a child the
+ * file started with `detached: true` has left the group but still inherited the token, which is random for each file
+ * run, so no other run's process carries it), or when it is in the file's process group and started before the
+ * cleanup began (the group's number can be given to a new group only once every member is gone, so one born later may
+ * be a stranger's). A zombie has already ended and does not count.
  *
  * Limits: a child started with an environment of its own (without the token) that also left the group is not seen,
  * nor, off Linux, any child outside the group (macOS's `ps` shows no environment); on Windows nothing is searched.
- * A process is ended only after its start time is read again and found unchanged, so a pid the kernel gave to a new
- * process in the meantime is left alone.
+ * No signal goes to the group as such. On Linux a process is sent SIGKILL only after its start time is read again
+ * and found unchanged, so a pid given to a new process meanwhile is left alone (bar the instant between that read and
+ * the signal); off Linux only after `ps` lists it again with the same group and command.
  */
 import { readdirSync, readFileSync } from "node:fs";
 
@@ -49,7 +51,10 @@ const startOf = (pid: number): string | null => {
   return stat === null ? null : parseStat(pid, stat)?.started ?? null;
 };
 
-function linuxLeftovers(group: number, token: string, self: number): Leftover[] {
+/** Linux's clock ticks since boot now, as /proc's start times count them (USER_HZ, 100 on every Linux build), and one more for rounding. */
+export const ticksNow = (): number => Math.floor(Number((read("/proc/uptime") ?? "0").split(" ")[0]) * 100) + 1;
+
+function linuxLeftovers(group: number, token: string, self: number, bornBy: number): Leftover[] {
   const mark = `${RUN_TOKEN}=${token}`;
   const found: Leftover[] = [];
   for (const name of readdirSync("/proc")) {
@@ -59,7 +64,7 @@ function linuxLeftovers(group: number, token: string, self: number): Leftover[] 
     const proc = stat === null ? null : parseStat(pid, stat);
     if (proc === null || proc.state === "Z" || proc.state === "X") continue;
     // group 0 holds the kernel's threads
-    const inGroup = group > 0 && proc.group === group;
+    const inGroup = group > 0 && proc.group === group && Number(proc.started) <= bornBy;
     if (!inGroup && !(read(`/proc/${pid}/environ`) ?? "").split("\0").includes(mark)) continue;
     const command = (read(`/proc/${pid}/cmdline`) ?? "").split("\0").filter(Boolean).join(" ");
     found.push({ pid, command: command || `[${stat!.slice(stat!.indexOf("(") + 1, stat!.lastIndexOf(")"))}]`, started: proc.started, inGroup });
@@ -80,33 +85,59 @@ async function psLeftovers(group: number, self: number): Promise<Leftover[] | nu
   });
 }
 
-/** The live processes in process group `group` or carrying `token`, this process excepted; null when they could not be listed. */
-export function findLeftovers(group: number, token: string, self = process.pid): Promise<Leftover[] | null> {
-  return process.platform === "linux" ? Promise.resolve(linuxLeftovers(group, token, self)) : psLeftovers(group, self);
+/**
+ * The live processes in process group `group` that started by `bornBy` (Linux clock ticks) or that carry `token`,
+ * this process excepted; null when they could not be listed.
+ */
+export function findLeftovers(group: number, token: string, self = process.pid, bornBy = ticksNow()): Promise<Leftover[] | null> {
+  return process.platform === "linux" ? Promise.resolve(linuxLeftovers(group, token, self, bornBy)) : psLeftovers(group, self);
 }
+
+export type Finder = () => Promise<Leftover[] | null>;
 
 /**
  * What is still running of the file run after a grace of `graceMs`, in which a process that is already ending may exit
  * by itself: one the file killed and did not wait for, or a heartbeat loop that ends at its next write once the test's
- * end closed its pipe (apps/host/services/machines/pc-install.ts writes every 2 s). Each is then sent SIGKILL, its
- * group too while one of the group was still seen; `unknown` when the processes could not be listed.
+ * end closed its pipe (apps/host/services/machines/pc-install.ts writes every 2 s). Each is then sent SIGKILL once it
+ * is found to be the same process again, and the search is made again for any it started meanwhile, a few times.
+ * `unknown` when a search could not list the processes: what earlier ones found is still reported.
  */
-export async function endLeftovers(group: number, token: string, graceMs = 5_000): Promise<{ left: Leftover[]; unknown: boolean }> {
+export async function endLeftovers(group: number, token: string, graceMs = 5_000, find?: Finder): Promise<{ left: Leftover[]; unknown: boolean }> {
+  // members of the group born after this are not the file's (see the comment at the top)
+  const bornBy = ticksNow();
+  const search: Finder = find ?? (() => findLeftovers(group, token, process.pid, bornBy));
   const deadline = Date.now() + graceMs;
-  let left = await findLeftovers(group, token);
-  while (left !== null && left.length > 0 && Date.now() < deadline) {
+  let unknown = false;
+  const look = async (): Promise<Leftover[]> => {
+    const found = await search();
+    if (found === null) unknown = true;
+    return found ?? [];
+  };
+  let left = await look();
+  while (left.length > 0 && Date.now() < deadline) {
     await Bun.sleep(50);
-    left = await findLeftovers(group, token);
+    const again = await search();
+    if (again === null) { unknown = true; break; }
+    left = again;
   }
-  if (left === null) return { left: [], unknown: true };
-  // a member alive keeps the group's number from being given out again, so the group is still the file's
-  if (left.some((leftover) => leftover.inGroup)) try { process.kill(-group, "SIGKILL"); } catch {}
-  for (const { pid, started } of left) {
-    if (started !== null && startOf(pid) !== started) continue;
-    try { process.kill(pid, "SIGKILL"); } catch {}
+  const reported = new Map<number, Leftover>();
+  for (let round = 0; round < 3 && left.length > 0; round++) {
+    const listed = process.platform === "linux" ? null : await search();
+    for (const leftover of left) {
+      reported.set(leftover.pid, leftover);
+      const same = leftover.started !== null
+        ? startOf(leftover.pid) === leftover.started
+        : (listed ?? []).some((other) => other.pid === leftover.pid && other.command === leftover.command);
+      if (same) try { process.kill(leftover.pid, "SIGKILL"); } catch {}
+    }
+    left = (await look()).filter((leftover) => !reported.has(leftover.pid) || reported.get(leftover.pid)!.started !== leftover.started);
   }
-  return { left, unknown: false };
+  return { left: [...reported.values()], unknown };
 }
+
+/** A file run's exit: its test process's, but 1 when it left a process, its output stayed open, or its processes could not be listed. */
+export const fileExit = (exit: number, left: readonly Leftover[], unknown: boolean, complete: boolean): number =>
+  exit === 0 && (left.length > 0 || unknown || !complete) ? 1 : exit;
 
 export const leftoverReport = (left: readonly Leftover[]): string =>
   `ci-tests: the file left ${left.length} ${left.length === 1 ? "process" : "processes"} running after its tests ended, sent SIGKILL; a test must stop what it starts:\n`

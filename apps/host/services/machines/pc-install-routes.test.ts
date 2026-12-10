@@ -373,9 +373,17 @@ it("ends a lookup at its limit even when something ssh started holds its output 
   const held = join(dir, "held.pid");
   // written whole or not at all (renamed into place), and read as a positive pid only: an empty one would be kill(0)
   writeFileSync(ssh, `#!/bin/sh\nsleep 30 &\necho $! > '${held}.part' && mv '${held}.part' '${held}'\nexec sleep 30\n`, { mode: 0o755 });
-  cleanups.push(() => {
+  const holder = (): number | null => {
     const pid = existsSync(held) ? readFileSync(held, "utf8").trim() : "";
-    if (/^[1-9]\d*$/.test(pid)) try { process.kill(Number(pid), "SIGKILL"); } catch {}
+    return /^[1-9]\d*$/.test(pid) ? Number(pid) : null;
+  };
+  cleanups.push(() => {
+    const pid = holder();
+    if (pid === null) return;
+    // where /proc tells, only the sleep this stand-in started: a pid given to another process meanwhile is left alone
+    let command = "sleep\u000030\u0000";
+    try { command = readFileSync(`/proc/${pid}/cmdline`, "utf8"); } catch { if (existsSync("/proc")) return; }
+    if (command === "sleep\u000030\u0000") try { process.kill(pid, "SIGKILL"); } catch {}
   });
   const before = process.env["OVIS_SSH"];
   process.env["OVIS_SSH"] = ssh;
@@ -383,6 +391,8 @@ it("ends a lookup at its limit even when something ssh started holds its output 
   const started = Date.now();
   expect(await resolveWithSsh({ destination: "held.invalid" })).toBeNull();
   expect(Date.now() - started).toBeLessThan(6000);
+  // the case under test happened: the held-open child was running when the lookup ended
+  expect(holder()).not.toBeNull();
 }, 10_000);
 
 it("runs no ssh -G under bun test: the resolver is the test stand-in, never ssh itself", () => {

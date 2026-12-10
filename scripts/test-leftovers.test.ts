@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
-import { collectOutput, endLeftovers, findLeftovers, leftoverReport, parseStat, RUN_TOKEN } from "./test-leftovers.ts";
+import { collectOutput, endLeftovers, fileExit, findLeftovers, leftoverReport, parseStat, RUN_TOKEN, ticksNow, type Leftover } from "./test-leftovers.ts";
 
 // no process group has this number: Linux pids stop at 2^22
 const NO_GROUP = 2 ** 30;
@@ -51,6 +51,13 @@ describe.skipIf(process.platform !== "linux")("on Linux", () => {
     expect(pids(await findLeftovers(NO_GROUP, `leftovers-test-${crypto.randomUUID()}`))).not.toContain(child.pid);
   });
 
+  it("takes a member of the group only when it started before the search's moment: a later one may be a stranger's group", async () => {
+    const child = await detachedSleep(null);
+    const token = `leftovers-test-${crypto.randomUUID()}`;
+    expect(pids(await findLeftovers(child.pid, token, process.pid, 0))).toEqual([]);
+    expect(pids(await findLeftovers(child.pid, token, process.pid, ticksNow()))).toEqual([child.pid]);
+  });
+
   it("finds a process of the group with no token", async () => {
     const child = await detachedSleep(null);
     expect(await findLeftovers(child.pid, `leftovers-test-${crypto.randomUUID()}`)).toEqual([{ pid: child.pid, command: "sleep 30", started: expect.any(String), inGroup: true }]);
@@ -76,6 +83,24 @@ describe.skipIf(process.platform !== "linux")("on Linux", () => {
     expect(await ending).toEqual({ left: [], unknown: false });
     await child.exited;
     expect(child.signalCode).toBe("SIGTERM");
+  });
+});
+
+describe("a search that fails", () => {
+  const seen: Leftover = { pid: 2 ** 30, command: "sleep 30", started: "1", inGroup: false };
+
+  it("keeps what an earlier search found and says the processes could not be listed", async () => {
+    let calls = 0;
+    const find = async () => (calls++ === 0 ? [seen] : null);
+    expect(await endLeftovers(1, "t", 5_000, find)).toEqual({ left: [seen], unknown: true });
+  });
+
+  it("fails a file whose test passed when it left a process, its output stayed open, or its processes could not be listed", () => {
+    expect(fileExit(0, [], false, true)).toBe(0);
+    expect(fileExit(0, [seen], false, true)).toBe(1);
+    expect(fileExit(0, [], true, true)).toBe(1);
+    expect(fileExit(0, [], false, false)).toBe(1);
+    expect(fileExit(3, [], false, true)).toBe(3);
   });
 });
 

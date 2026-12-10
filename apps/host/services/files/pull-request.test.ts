@@ -8,12 +8,16 @@ import { MACHINE_PROXY_PATH } from "../../routes/machine-api.ts";
 import { PullRequestError, mergePullRequest, pullRequestLog, pullRequestView } from "./pull-request.ts";
 import { PULL_REQUEST_LOG_LINES } from "../../../../packages/protocol/pull-request.ts";
 
+const readCommand = (pid: number): string => {
+  try { return readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " "); } catch { return ""; }
+};
+
 type Answer = { stdout?: string; stderr?: string; code?: number; hold?: boolean };
 
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), "ovis-pull-request-")));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-function fakeGh(scenario: Record<string, Answer>): { gh: string[]; calls: () => string[][]; release: () => void } {
+function fakeGh(scenario: Record<string, Answer>): { gh: string[]; calls: () => string[][]; holders: () => number[]; release: () => void } {
   const dir = mkdtempSync(join(scratch, "gh-"));
   const held = join(dir, "held.pids");
   writeFileSync(join(dir, "scenario.json"), JSON.stringify(scenario));
@@ -27,6 +31,7 @@ function fakeGh(scenario: Record<string, Answer>): { gh: string[]; calls: () => 
     if (answer.hold) {
       // a child that keeps gh's pipes open after gh itself is gone, as a hung git would; release() ends it by its pid
       const child = Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 3000)"], { stdout: "inherit", stderr: "inherit" });
+      // one whole line a holder, with its command, so that release() ends this process and no other given its pid
       appendFileSync(${JSON.stringify(held)}, child.pid + "\\n");
       await new Promise((done) => setTimeout(done, 3000));
     }
@@ -37,10 +42,14 @@ function fakeGh(scenario: Record<string, Answer>): { gh: string[]; calls: () => 
   return {
     gh: [process.execPath, join(dir, "gh.ts")],
     calls: () => { try { return readFileSync(join(dir, "calls.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as string[]); } catch { return []; } },
-    release: () => {
-      if (!existsSync(held)) return;
-      // a positive pid only: anything else (a line cut short) would signal a group or this process
-      for (const pid of readFileSync(held, "utf8").split("\n").filter((line) => /^[1-9]\d*$/.test(line))) try { process.kill(Number(pid), "SIGKILL"); } catch {}
+    /** The holders' pids: whole lines only (a last line without its end is still being written), positive ones only. */
+    holders: (): number[] => existsSync(held) ? readFileSync(held, "utf8").split("\n").slice(0, -1).filter((line) => /^[1-9]\d*$/.test(line)).map(Number) : [],
+    release(): void {
+      for (const pid of this.holders()) {
+        // where /proc tells, only the holder this stand-in started: a pid given to another process meanwhile is left alone
+        if (existsSync("/proc") && !readCommand(pid).includes("setTimeout(() => {}, 3000)")) continue;
+        try { process.kill(pid, "SIGKILL"); } catch {}
+      }
     },
   };
 }
@@ -110,9 +119,12 @@ describe("reading a branch's pull request through gh", () => {
     const fake = fakeGh({ "pr view": { hold: true } });
     try {
       const started = performance.now();
-      const error = await pullRequestView(scratch, { gh: fake.gh, deadlineMs: 300 }).catch((caught: unknown) => caught);
+      // long enough for the stand-in to start its holder on a loaded runner, well short of the 3 s the holder keeps the output
+      const error = await pullRequestView(scratch, { gh: fake.gh, deadlineMs: 1_500 }).catch((caught: unknown) => caught);
       expect((error as PullRequestError).code).toBe("gh_timeout");
-      expect(performance.now() - started).toBeLessThan(2_000);
+      expect(performance.now() - started).toBeLessThan(2_900);
+      // the case under test happened: a holder had the output when the deadline came
+      expect(fake.holders().length).toBe(1);
     } finally {
       fake.release();
     }

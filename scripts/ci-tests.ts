@@ -16,7 +16,7 @@ import { probeRustHost, RUST_HOST_FIX, rustSidecarPath } from "../apps/host/pty/
 import { readTestTimings, suiteTestFiles, testFiles, testQueue } from "./ci-test-timings.ts";
 import { install, PTY_HOST } from "./pty-sidecar.ts";
 import { retryAlone, type FileRun } from "./queue-flakes.ts";
-import { collectOutput, endLeftovers, leftoverReport, RUN_TOKEN } from "./test-leftovers.ts";
+import { collectOutput, endLeftovers, fileExit, leftoverReport, RUN_TOKEN } from "./test-leftovers.ts";
 
 const suite = process.argv[2];
 if (suite !== "unit" && suite !== "integration") throw new Error("Usage: bun scripts/ci-tests.ts unit|integration");
@@ -127,7 +127,7 @@ if (suite === "unit") {
     const { left, unknown } = process.platform === "win32" ? { left: [], unknown: false } : await endLeftovers(child.pid, token);
     running.delete(child.pid);
     const { text, complete } = await read.within(OUTPUT_LIMIT_MS);
-    const code = exit === 0 && (left.length > 0 || !complete) ? 1 : exit;
+    const code = fileExit(exit, left, unknown, complete);
     const output = text + (left.length > 0 ? `\n${leftoverReport(left)}` : "")
       + (unknown ? "\nci-tests: the processes the file may have left could not be listed" : "")
       + (complete ? "" : `\nci-tests: the file's output was still held open ${OUTPUT_LIMIT_MS / 1000}s after its tests ended, by something it started that this runner did not find; the rest of it was not read`)
