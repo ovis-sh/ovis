@@ -1,6 +1,8 @@
 import { join } from "node:path";
 import { chmodSync, lstatSync, mkdirSync, realpathSync } from "node:fs";
 import { startHerdrCoreAdapter, type HerdrCoreAdapter } from "./adapter.ts";
+import { coreWire } from "./core-wire.ts";
+import { serveWire } from "../herdr/wire.ts";
 import { HcConnection, HcReplyError } from "../../../packages/hc/connection.ts";
 import { spawnHcConnect } from "./hc-connect.ts";
 import { MachineScopedConnection } from "./machine-scope.ts";
@@ -175,8 +177,14 @@ export async function coreRestoreScreen(on: boolean): Promise<void> {
   writeRestoreScreen(hcConfigPath(hcEnv() ?? process.env), on);
 }
 
+/** A herdr-core this server serves: the address its calls name (HERDR_SOCKET), and its stop, which may first let the labels it is writing finish. */
+export interface ServedRuntime {
+  socketPath: string;
+  stop: (options?: { drain?: boolean }) => void | Promise<void>;
+}
+
 export async function startRuntime(stateDirGiven: string, find: (onRefused?: (bin: string, reason: string) => void) => Promise<FoundHc | null> = (onRefused) => findHc(onRefused ? { onRefused } : {}),
-  terminalEnv: () => Promise<Record<string, string>> = () => userTerminalEnv(hcEnv() ?? process.env)): Promise<HerdrCoreAdapter | null> {
+  terminalEnv: () => Promise<Record<string, string>> = () => userTerminalEnv(hcEnv() ?? process.env)): Promise<ServedRuntime | null> {
   if (runtime() !== "herdr-core") return null;
   const platform = process.platform;
   if (platform !== "linux" && platform !== "darwin" && platform !== "win32") {
@@ -233,6 +241,8 @@ export async function startRuntime(stateDirGiven: string, find: (onRefused?: (bi
     await reading;
     throw error;
   }
+  let core: ReturnType<typeof coreWire> | null = null;
+  let unserve: (() => void) | null = null;
   let adapter: HerdrCoreAdapter | null = null;
   let resumes: ResumeReports | null = null;
   let hc: HcConnection | null = null;
@@ -252,10 +262,14 @@ export async function startRuntime(stateDirGiven: string, find: (onRefused?: (bi
     hc = coreConnection();
     const reached_ = hc;
     if (coreRuns) void reading.then((env) => { if (connection === reached_) terminalEnvironment = env; });
-    adapter = await startHerdrCoreAdapter(hc, address, (terminal, turn, labels) => coreSeenMarker().observe(terminal, turn, labels),
+    // herdr-core's answers (core-wire.ts): this server's own calls reach them in this process at the address
+    // (apps/host/herdr/wire.ts); herdr's socket there (adapter.ts) answers what dials it from outside
+    core = coreWire(hc, (terminal, turn, labels) => coreSeenMarker().observe(terminal, turn, labels),
       // another machine's OpenCode keeps its sessions there: none of its panes is bound to one here
       hcMachine() !== null ? { otherMachine: true } : { opencodeTitled: (title) => opencodeSessionsTitled(opencodeDatabasePath(), title), opencodeRoots: (ids, pid) => opencodeTabsOn((pid === null ? null : processEnvironment(pid)) ?? process.env) ? [] : opencodeRootSessions(opencodeDatabasePath(), ids), terminalEnv: terminalEnvFor(hc, reading, hcEnv() ?? process.env, coreEnvironment, unix ? join(stateDir, "shell") : undefined) });
+    adapter = await startHerdrCoreAdapter(core.wire, address);
     if (unix) chmodSync(adapter.socketPath, 0o600);
+    unserve = serveWire(address, core.wire);
     // how its Claude or Codex comes back after hc lost a kept terminal, read off this PC's processes: another machine's are not here
     const processes = hcMachine() === null ? platformProcesses(platform) : null;
     resumes = processes === null ? null : new ResumeReports({ hc, processes });
@@ -272,7 +286,9 @@ export async function startRuntime(stateDirGiven: string, find: (onRefused?: (bi
     // start in this process begins afresh. The start's own failure is what the caller is told; one in cleaning up
     // after it is logged
     resumes?.stop();
+    unserve?.();
     if (adapter !== null) await Promise.resolve().then(() => adapter!.stop()).catch((stopError: unknown) => console.warn(`[herdr-core] a failed start's adapter did not stop: ${stopError instanceof Error ? stopError.message : String(stopError)}`));
+    if (core !== null) await Promise.resolve().then(() => core!.stop()).catch((stopError: unknown) => console.warn(`[herdr-core] a failed start's answers did not stop: ${stopError instanceof Error ? stopError.message : String(stopError)}`));
     try { finish(); }
     catch (cleanupError) { console.warn(`[herdr-core] a failed start did not let go of everything: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`); }
     throw error;
@@ -293,12 +309,19 @@ export async function startRuntime(stateDirGiven: string, find: (onRefused?: (bi
     }).catch((error: unknown) => console.warn(`[herdr-core] the running core's environment could not be fixed: ${error instanceof Error ? error.message : String(error)}`));
   }
   const served = adapter;
+  const answers = core!;
+  const unserved = unserve!;
   return {
     socketPath: served.socketPath,
     stop: (options) => {
       resumes?.stop();
       let drained: void | Promise<void>;
-      try { drained = served.stop(options); }
+      try {
+        unserved();
+        served.stop();
+        // the labels it is still writing are let finish first when asked to (sessionLabeler's drain)
+        drained = answers.stop(options);
+      }
       catch (error) { finish(); throw error; }
       if (drained) return drained.finally(finish);
       finish();
