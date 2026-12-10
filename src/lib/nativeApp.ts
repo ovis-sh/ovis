@@ -31,7 +31,7 @@ export function inMacApp(): boolean {
   return typeof navigator !== "undefined" && /\bOvisMac\//.test(navigator.userAgent);
 }
 
-/** The desktop app (Electron, app/electron), whose user agent names Electron. */
+/** The desktop app (Electron, apps/desktop), whose user agent names Electron. */
 export function inDesktopApp(): boolean {
   return typeof navigator !== "undefined" && /\bElectron\//.test(navigator.userAgent);
 }

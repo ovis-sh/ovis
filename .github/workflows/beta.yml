@@ -99,7 +99,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           SHA: ${{ steps.version.outputs.sha }}
         run: |
-          if ! git grep -q OVIS_NIGHTLY_VERSION_CODE "$SHA" -- app/android/app/build.gradle; then
+          if ! git grep -q OVIS_NIGHTLY_VERSION_CODE "$SHA" -- apps/mobile/android/app/build.gradle; then
             echo "$SHA does not support the signed Nightly channel; no APK."
             exit 0
           fi
@@ -247,12 +247,12 @@ jobs:
       - name: Install the client's packages
         run: bun install --frozen-lockfile
       - name: Install the app's packages
-        working-directory: app/electron
+        working-directory: apps/desktop
         run: bun install --frozen-lockfile
       # Stage before editing package.json so the checkout stays clean (dirty: false in dist/build.json)
       # and pty-sidecar.ts install fetches helpers for the base release package.json names.
       - name: Stage hc, Bun and the server
-        working-directory: app/electron
+        working-directory: apps/desktop
         run: bun scripts/build.ts stage
       - name: Require the staged beta stamp
         env:
@@ -267,7 +267,7 @@ jobs:
             echo "::error::'$SHA' is not a commit SHA." >&2
             exit 1
           fi
-          build=app/electron/stage/server/dist/build.json
+          build=apps/desktop/stage/server/dist/build.json
           test -s "$build" || { echo "::error::Staging left no $build." >&2; exit 1; }
           if ! jq -e --arg version "$VERSION" --arg sha "$SHA" \
             'type == "object" and .version == $version and .revision == $sha and .dirty == false' "$build" >/dev/null; then
@@ -305,7 +305,7 @@ jobs:
           echo "key=$RUNNER_TEMP/notary-key.p8" >> "$GITHUB_OUTPUT"
           echo "on=true" >> "$GITHUB_OUTPUT"
       - name: Build ${{ matrix.target }}
-        working-directory: app/electron
+        working-directory: apps/desktop
         env:
           OVIS_UPDATE_FEED: ${{ env.STABLE_FEED }}
           OVIS_RELEASE_TAG: v${{ needs.pick.outputs.version }}
@@ -325,8 +325,8 @@ jobs:
         with:
           name: ovis-desktop-beta-${{ matrix.target }}
           path: |
-            app/electron/dist/Ovis-*
-            app/electron/dist/beta*.yml
+            apps/desktop/dist/Ovis-*
+            apps/desktop/dist/beta*.yml
           if-no-files-found: error
   # the write token runs no repository code: it only uploads what the builds made. It says for itself
   # when it runs: host-publish is skipped whenever the host was built before, and a job that names no
@@ -395,13 +395,13 @@ jobs:
       - name: Install the client's packages
         run: bun install --frozen-lockfile
       - name: Install the app's packages
-        working-directory: app
+        working-directory: apps/mobile
         run: bun install --frozen-lockfile
       - name: Build the pages and the shell the app carries
-        working-directory: app
+        working-directory: apps/mobile
         run: bun run build:web && bunx cap sync android
       - name: Build the nightly APK
-        working-directory: app/android
+        working-directory: apps/mobile/android
         env:
           OVIS_NIGHTLY_VERSION_CODE: ${{ needs.pick.outputs.android_version_code }}
         run: |
@@ -414,7 +414,7 @@ jobs:
           day=$(TZ=UTC git show -s --format=%cd --date=format-local:%Y%m%d "$SHA")
           name="Ovis-android-nightly-$day-${SHA:0:9}.apk"
           mkdir -p "$RUNNER_TEMP/android"
-          cp app/android/app/build/outputs/apk/nightly/app-nightly-unsigned.apk "$RUNNER_TEMP/android/$name"
+          cp apps/mobile/android/app/build/outputs/apk/nightly/app-nightly-unsigned.apk "$RUNNER_TEMP/android/$name"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ovis-android-nightly-unsigned

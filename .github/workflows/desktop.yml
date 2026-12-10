@@ -98,14 +98,14 @@ jobs:
       - name: Install the client's packages
         run: bun install --frozen-lockfile
       - name: Install the app's packages
-        working-directory: app/electron
+        working-directory: apps/desktop
         run: bun install --frozen-lockfile
       - name: Unit tests
         if: inputs.tag == ''
-        working-directory: app/electron
+        working-directory: apps/desktop
         run: bun test
       - name: Type check
-        working-directory: app/electron
+        working-directory: apps/desktop
         run: bun run typecheck
       # The hook for a signed and notarized Mac build: off until the repository variable
       # DESKTOP_MAC_SIGN is 'true', then it takes the Developer ID and notary key secrets:
@@ -149,7 +149,7 @@ jobs:
           fi
           echo "on=true" >> "$GITHUB_OUTPUT"
       - name: Build ${{ matrix.target }}
-        working-directory: app/electron
+        working-directory: apps/desktop
         env:
           OVIS_RELEASE_TAG: ${{ inputs.tag }}
           OVIS_UPDATE_FEED: ${{ inputs.tag != '' && env.UPDATE_FEED || '' }}
@@ -162,7 +162,7 @@ jobs:
           OVIS_REQUIRE_NOTARIZATION: ${{ steps.sign.outputs.on == 'true' && '1' || '' }}
           WIN_CSC_LINK: ${{ steps.winsign.outputs.on == 'true' && secrets.WIN_CSC_LINK || '' }}
           WIN_CSC_KEY_PASSWORD: ${{ steps.winsign.outputs.on == 'true' && secrets.WIN_CSC_KEY_PASSWORD || '' }}
-        # electron-builder reads an empty CSC_LINK as a path ("app/electron not a file") outside a pull
+        # electron-builder reads an empty CSC_LINK as a path ("apps/desktop not a file") outside a pull
         # request, so a build with signing off must not have the signing variables at all
         run: |
           for name in CSC_LINK CSC_KEY_PASSWORD WIN_CSC_LINK WIN_CSC_KEY_PASSWORD; do
@@ -189,8 +189,8 @@ jobs:
         with:
           name: ovis-desktop-${{ matrix.target }}
           path: |
-            app/electron/dist/Ovis-*
-            app/electron/dist/latest*.yml
+            apps/desktop/dist/Ovis-*
+            apps/desktop/dist/latest*.yml
           if-no-files-found: error
   # Each Mac build wrote its own latest-mac.yml; electron-updater reads one for both CPUs. No secret
   # and read-only: it gathers the files to attach, with the two Mac feeds merged.
@@ -219,7 +219,7 @@ jobs:
           for dir in "$RUNNER_TEMP"/builds/ovis-desktop-*; do
             find "$dir" -maxdepth 1 -type f ! -name latest-mac.yml -exec cp {} "$out/" \;
           done
-          bun app/electron/scripts/build.ts merge-feed "$out/latest-mac.yml" \
+          bun apps/desktop/scripts/build.ts merge-feed "$out/latest-mac.yml" \
             "$RUNNER_TEMP/builds/ovis-desktop-darwin-arm64/latest-mac.yml" \
             "$RUNNER_TEMP/builds/ovis-desktop-darwin-x64/latest-mac.yml"
           for name in latest-linux.yml latest-linux-arm64.yml latest-mac.yml latest.yml \
@@ -229,7 +229,7 @@ jobs:
             test -s "$out/$name" || { echo "::error::No $name among the builds." >&2; exit 1; }
           done
           # installed apps take the release in stages: a share of them first, every one a day later (desktop-rollout.yml)
-          bun app/electron/scripts/build.ts stage-feed start "$out"/latest-linux.yml "$out"/latest-linux-arm64.yml "$out"/latest-mac.yml "$out"/latest.yml
+          bun apps/desktop/scripts/build.ts stage-feed start "$out"/latest-linux.yml "$out"/latest-linux-arm64.yml "$out"/latest-mac.yml "$out"/latest.yml
           ls -l "$out"
       # not ovis-desktop-*: a rerun's download would take an earlier attempt's gathered files with the builds
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

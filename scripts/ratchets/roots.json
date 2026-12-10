@@ -4,7 +4,7 @@
   "shared": ["packages/protocol", "packages/crypto", "packages/mux", "packages/ghostty-wasm"],
   "site": "site",
   "tui": "tui",
-  "native": "app",
+  "native": "apps/mobile",
   "scripts": ["scripts", "apps/cli"],
   "integrations": "apps/host/integrations",
   "telemetry": "telemetry",

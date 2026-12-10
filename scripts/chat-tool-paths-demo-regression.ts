@@ -24,11 +24,11 @@ const { chromium } = (await import(playwrightCore)) as typeof import("playwright
 const ROOT = "/work/app";
 const LONG = `${ROOT}/${"n".repeat(300)}.ts`;
 const LABELS: Record<string, string> = {
-  "/work/app/src/a.ts": "app/src/a.ts",
-  "/work/app/src/b.ts": "app/src/b.ts",
+  "/work/app/src/a.ts": "apps/mobile/src/a.ts",
+  "/work/app/src/b.ts": "apps/mobile/src/b.ts",
   "/work/app-2/a.ts": "/work/app-2/a.ts",
-  "/work/app/src/c.ts": "app/src/c.ts",
-  "/work/app/docs/notes.md": "app/docs/notes.md",
+  "/work/app/src/c.ts": "apps/mobile/src/c.ts",
+  "/work/app/docs/notes.md": "apps/mobile/docs/notes.md",
   "/etc/hosts": "/etc/hosts",
   "src/relative.ts": "src/relative.ts",
   "C:\\work\\app\\win.ts": "C:\\work\\app\\win.ts",
@@ -278,7 +278,7 @@ async function copyChecks(page: Page, scope: Locator, form: string): Promise<voi
     getSelection()!.addRange(range);
   });
   assert.equal(whole.text, "/work/app/src/a.ts", `${form}: a copy of the whole label takes the path as written`);
-  assert.equal(whole.selection, "app/src/a.ts");
+  assert.equal(whole.selection, "apps/mobile/src/a.ts");
   assert.deepEqual((await shownFiles(scope)).map((file) => file.text), before);
   const dragged = await copyOf(page, scope, (labels) => {
     const text = labels[0]!.querySelector("[data-raw-path]")!.firstChild!;
@@ -342,7 +342,7 @@ async function copyChecks(page: Page, scope: Locator, form: string): Promise<voi
 }
 
 async function viewerLoading(page: Page, pane: Locator, label: string, capture: string | null): Promise<void> {
-  await pane.getByRole("button", { name: "app/src/c.ts", exact: true }).click();
+  await pane.getByRole("button", { name: "apps/mobile/src/c.ts", exact: true }).click();
   const opening = page.locator('.file-viewer-note[role="status"]').filter({ hasText: "Opening…" });
   // the viewer arrives in a chunk of its own, whose loading note reads the same: the file's note is the one shown once its read is held
   await page.waitForFunction(() => (window as unknown as { heldFiles: () => number }).heldFiles() === 1);
@@ -409,7 +409,7 @@ async function demoChecks(browser: Browser, base: string): Promise<void> {
     await noPageScroll(page, "desktop");
     record("unknown-or-outside-root", "a Unicode path and a 300-character file name read from the folder, and the page never scrolls sideways", { unicode: "app/문서/설계 노트.md", long: LONG.length });
 
-    const link = pane.getByRole("button", { name: "app/src/a.ts", exact: true });
+    const link = pane.getByRole("button", { name: "apps/mobile/src/a.ts", exact: true });
     await link.hover();
     assert.equal(await link.getAttribute("title"), "Open /work/app/src/a.ts");
     await link.click();
@@ -431,7 +431,7 @@ async function demoChecks(browser: Browser, base: string): Promise<void> {
       assert.ok(copied[label]!.includes(REPLY), `${label} copies the reply as written: ${JSON.stringify(copied[label])}`);
     }
     const transcript = await page.evaluate(async (paneId) => await (await fetch(`/api/pane/conversation?pane_id=${encodeURIComponent(paneId)}`)).text(), panes.omp);
-    assert.ok(transcript.includes("/work/app/src/a.ts") && !transcript.includes("\"app/src/a.ts\""), "the transcript is unchanged");
+    assert.ok(transcript.includes("/work/app/src/a.ts") && !transcript.includes("\"apps/mobile/src/a.ts\""), "the transcript is unchanged");
     record("relative-tool-target", "the reply's MD and TXT copies and the transcript read keep the raw paths", { copied, transcriptHasRaw: true });
 
     for (const [paneId, root] of [[panes.api, null], [panes.cli, null], [panes.omp, ROOT]] as const) {
@@ -547,13 +547,13 @@ async function captureSet(browser: Browser, base: string, bareBase: string, widt
     await shot(page, name("long"));
     await pane.getByText(REPLY).scrollIntoViewIfNeeded();
     await shot(page, name("end"));
-    await pane.getByRole("button", { name: "app/src/a.ts", exact: true }).click();
+    await pane.getByRole("button", { name: "apps/mobile/src/a.ts", exact: true }).click();
     await page.getByText("export const viewed = true;").first().waitFor();
     await noPageScroll(page, name("viewer"));
     await shot(page, name("viewer"));
     await page.getByRole("button", { name: "Close file", exact: true }).click();
     await page.getByText("export const viewed = true;").first().waitFor({ state: "detached" });
-    await pane.getByRole("button", { name: "app/src/b.ts", exact: true }).click();
+    await pane.getByRole("button", { name: "apps/mobile/src/b.ts", exact: true }).click();
     const failure = page.getByRole("alert").filter({ hasText: "The PC could not read the file. Reopen it to try again." });
     await failure.waitFor();
     assert.equal(await failure.textContent(), "The PC could not read the file. Reopen it to try again.");

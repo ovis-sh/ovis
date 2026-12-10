@@ -12,7 +12,7 @@ export const FAVICON_CANDIDATES = [
   "favicon.svg", "favicon.ico", "favicon.png",
   "public/favicon.svg", "public/favicon.ico", "public/favicon.png",
   "static/favicon.svg", "static/favicon.ico", "static/favicon.png",
-  "app/icon.svg", "app/icon.png", "app/favicon.ico",
+  "apps/mobile/icon.svg", "apps/mobile/icon.png", "apps/mobile/favicon.ico",
   "src/app/icon.svg", "src/app/icon.png", "src/app/favicon.ico",
   "public/icon.svg", "public/icon.png", "public/apple-touch-icon.png",
   "icon.svg", "icon.png", "build/icon.png", "resources/icon.png", "assets/icon.png",
