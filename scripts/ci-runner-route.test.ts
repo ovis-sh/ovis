@@ -450,6 +450,40 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
       expect(moved({ ...pr, FAKE_GH: busy })).toEqual([vmLabels, hosted, hosted, hosted]);
     });
 
+    it("sends what the VMs cannot take to CI_OVERFLOW_SELF_HOSTED_LABELS before GitHub-hosted, while its own queue is short", () => {
+      const last = ["self-hosted", "self-hosted-ovis-last"];
+      const over = { ...first, OVERFLOW_LABELS: JSON.stringify(last) };
+      // two VM runners free: the browser jobs and the live contract go to the last tier, not GitHub-hosted
+      expect(moved({ ...over, FAKE_GH: inFlight(8, 0) })).toEqual([last, ovis, ovis, last]);
+      expect(route({ ...over, FAKE_GH: inFlight(8, 0) }).stderr).toContain(
+        `Browser regression: self-hosted ${JSON.stringify(last)} (CI_OVERFLOW_SELF_HOSTED_LABELS, the last self-hosted tier: 2 VM runners free for 6 jobs and 2 kept free; its longest wait 0s)`,
+      );
+      // seven free: the browser jobs to the last tier, the live contract's three still to the VMs first
+      expect(moved({ ...over, FAKE_GH: inFlight(2, 1) })).toEqual([last, ovis, ovis, vmLabels]);
+      // ten free: the browser jobs to the VMs, the live contract (too few left for it) to the last tier
+      expect(moved({ ...over, FAKE_GH: actions({}) })).toEqual([vmLabels, ovis, ovis, last]);
+      // one of its jobs running and one waiting 90 s: still open
+      const open = actions({ in_progress: { 1: [...running(8, vmLabels), ...running(1, last)] }, queued: { 2: waiting(1, 90, last) } });
+      expect(moved({ ...over, FAKE_GH: open })).toEqual([last, ovis, ovis, last]);
+      // a job of its waited past two minutes, or 90 s with none of its running: GitHub-hosted as before
+      const closed: [Parameters<typeof actions>[0], RegExp][] = [
+        [{ in_progress: { 1: [...running(8, vmLabels), ...running(1, last)] }, queued: { 2: waiting(1, 150, last) } }, /last tier: a job of CI_OVERFLOW_SELF_HOSTED_LABELS has waited 15\ds\)/],
+        [{ in_progress: { 1: running(8, vmLabels) }, queued: { 2: waiting(1, 90, last) } }, /last tier: a job of CI_OVERFLOW_SELF_HOSTED_LABELS has waited 9\ds and none of theirs is running\)/],
+      ];
+      for (const [state, why] of closed) {
+        expect(moved({ ...over, FAKE_GH: actions(state) })).toEqual([hosted, ovis, ovis, hosted]);
+        expect(route({ ...over, FAKE_GH: actions(state) }).stderr).toMatch(why);
+      }
+      // the pool's own labels are never a tier of their own: the live contract never takes the shared pool
+      expect(moved({ ...first, OVERFLOW_LABELS: JSON.stringify(ovis), FAKE_GH: inFlight(8, 0) })).toEqual([hosted, ovis, ovis, hosted]);
+      // a fork, hosted_only and a push to main never go there, and the variable unset changes nothing
+      for (const env of [{ ...over, HEAD_REPO: "someone/fork" }, { ...over, HOSTED_ONLY: "true" }, { ...over, EVENT_NAME: "push", REF: "refs/heads/main" }]) {
+        const { hc } = allOutputs({ ...env, FAKE_GH: inFlight(8, 0) });
+        expect(hc).toBe(hosted);
+      }
+      expect(moved({ ...first, FAKE_GH: inFlight(8, 0) })).toEqual([hosted, ovis, ovis, hosted]);
+    });
+
     it("sends nothing there while their heartbeat is not fresh, their queue is long or none of them runs: the browser jobs go GitHub-hosted, not to the pool", () => {
       for (const env of [{ VM_SEEN: "" }, { VM_SEEN: String(now - 400) }, { VM_LABELS: "" }]) {
         expect(moved({ ...first, ...env, FAKE_GH: actions({}) })).toEqual([hosted, ovis, ovis, hosted]);
