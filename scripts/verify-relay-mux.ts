@@ -20,6 +20,8 @@ const slices = [
   [engine, "socket", "WsStream.accept WsStream.send WsStream.receiveFragment WsStream.deliver WsStream.close WsStream.closeSent WsStream.receiveClose WsStream.finishClose WsStream.notify WsStream.fail MuxEngine.timer"],
   // what the oracle reads (stats, senderIdle, active, failureCode, live) and what the pinned methods call into
   [engine, "accounting", "add64 check MuxEngine.constructor MuxEngine.authenticate MuxEngine.active MuxEngine.failureCode MuxEngine.stats MuxEngine.senderIdle MuxEngine.refreshIdle MuxEngine.fail MuxEngine.oversizedMessage MuxEngine.openHttp MuxEngine.openWs MuxEngine.touch MuxEngine.retainMetadata MuxEngine.releaseMetadata MuxEngine.canQueue MuxEngine.releaseEntry Bucket.take"],
+  // what the resume scenario's adapter calls on the engine: the authenticated count, the rested allowance and the replay grant
+  [engine, "resume", "MuxEngine.reconcile MuxEngine.restAfterSuspension MuxEngine.grantReceive MuxEngine.receiveBurst Bucket.constructor Bucket.ready Bucket.rest Bucket.grant Bucket.capacity"],
   [engine, "stream", "MuxStream.constructor MuxStream.live MuxStream.reset MuxStream.fail HttpStream.fail HttpStream.cancelSource WsStream.onMessage WsStream.reject WsStream.closedByPeer WsStream.peerClosed WsStream.discardIncoming"],
 ] as const;
 
