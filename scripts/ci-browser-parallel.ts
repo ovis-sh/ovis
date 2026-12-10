@@ -631,7 +631,7 @@ async function main(): Promise<void> {
   const failed = results.filter((r) => r.code !== 0);
 
   console.log("-".repeat(80));
-  const flakyNote = flaky.length === 0 ? "" : `, ${flaky.length} only on a second run (~)${unexcused.length > 0 ? `, ${unexcused.length} of them not quarantined (!), which fails the lane` : ""}`;
+  const flakyNote = flaky.length === 0 ? "" : `, ${flaky.length} only on a second run (~)${unexcused.length > 0 ? `, ${unexcused.length} of them ${soakRun() ? "in a soak run, which excuses none" : "not quarantined"} (!), which fails the lane` : ""}`;
   console.log(`Total: ${passed}/${results.length} passed in ${totalSeconds.toFixed(1)}s with ${workers} workers${flakyNote}`);
 
   writeFileSync(join(logDir, "summary.json"), JSON.stringify({

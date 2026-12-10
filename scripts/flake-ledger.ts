@@ -475,14 +475,19 @@ export async function runSightings(repo: string, runId: string, attempt: number,
     if (text.endsWith(CUT_MARK)) note(`Job ${job.id}'s log was read to ${MAX_LOG_BYTES} bytes only`);
     return text;
   };
+  // the warnings and the log are read apart: either one that can be read gives its records, whatever the other does
   const jobRecords = async (job: Job): Promise<FlakeRecord[]> => {
-    // one page: GitHub keeps at most 50 annotations a check run
-    const annotations = JSON.parse(await api(["api", `repos/${repo}/check-runs/${job.id}/annotations?per_page=100`])) as Annotation[];
-    const fromWarnings = annotations.map(recordsOf);
-    const records = fromWarnings.flatMap(({ records: found }) => found);
-    let unreadable = fromWarnings.reduce((sum, { unreadable: count }) => sum + count, 0);
-    // a failed soak job may have ended before its warnings were written (a timeout): its log holds the record lines
-    if (morePastWarnings(annotations) || (soak && job.conclusion !== "success")) {
+    const records: FlakeRecord[] = [];
+    let unreadable = 0;
+    let annotations: Annotation[] | null = null;
+    try {
+      // one page: GitHub keeps at most 50 annotations a check run
+      annotations = JSON.parse(await api(["api", `repos/${repo}/check-runs/${job.id}/annotations?per_page=100`])) as Annotation[];
+      for (const read of annotations.map(recordsOf)) { records.push(...read.records); unreadable += read.unreadable; }
+    } catch (error) { note(`Job ${job.id}'s warnings could not be read`, error); }
+    // past the warnings' room, or a failed soak job, which may have ended (timed out) before writing them; or warnings
+    // that could not be read at all
+    if (annotations === null || morePastWarnings(annotations) || (soak && job.conclusion !== "success")) {
       try {
         const text = await jobLog(job);
         // both channels, joined: a log cut short may hold fewer records than the warnings, a whole one holds them all
@@ -491,7 +496,7 @@ export async function runSightings(repo: string, runId: string, attempt: number,
           records.push(...fromLog.records);
           unreadable += fromLog.unreadable;
         }
-      } catch (error) { note(`Job ${job.id}'s log could not be read, so only its warnings' records are taken`, error); }
+      } catch (error) { note(`Job ${job.id}'s log could not be read`, error); }
     }
     if (unreadable > 0) note(`Job ${job.id} wrote ${unreadable} record lines in no shape the ledger reads`);
     return mergeRecords(records);
@@ -723,26 +728,41 @@ async function loadSightings(repo: string, issues: readonly LedgerIssue[], since
   return all.filter((sighting, index) => all.findIndex((other) => sameSighting(other, sighting)) === index);
 }
 
-/**
- * Soak runs of main (dispatched, on main) that ran tests: a run whose soak jobs all were skipped or never started (it was
- * refused, or its admission failed) is no run, whatever its conclusion.
- */
-export function ranTests(runs: readonly { readonly id: number; readonly created_at: string; readonly conclusion: string | null }[], jobs: ReadonlyMap<number, readonly { readonly name: string; readonly conclusion: string | null; readonly started_at: string | null }[]>): { created_at: string; conclusion: string | null }[] {
-  return runs.filter((run) => (jobs.get(run.id) ?? []).some((job) => job.name.startsWith("Soak (") && job.started_at !== null && job.conclusion !== "skipped" && job.conclusion !== "cancelled"));
+interface SoakJob {
+  readonly name: string;
+  readonly conclusion: string | null;
+  readonly started_at: string | null;
+  readonly run_attempt?: number;
 }
 
-const soakRuns = async (repo: string, since: string): Promise<{ created_at: string; conclusion: string | null }[]> => {
-  let runs: { id: number; created_at: string; conclusion: string | null }[];
+/**
+ * Soak runs of main (dispatched, on main) that ran tests in some attempt, each once, with the outcome of the latest
+ * attempt that ran them: failure when one of its soak jobs failed. An attempt whose soak jobs all were skipped or never
+ * started (refused, or its admission failed) ran nothing, and a run with no other is no run.
+ */
+export function ranTests(runs: readonly { readonly id: number; readonly created_at: string }[], jobs: ReadonlyMap<number, readonly SoakJob[]>): { created_at: string; conclusion: string }[] {
+  return runs.flatMap((run) => {
+    const ran = (jobs.get(run.id) ?? []).filter((job) => job.name.startsWith("Soak (") && job.started_at !== null && job.conclusion !== "skipped" && job.conclusion !== null);
+    if (ran.length === 0) return [];
+    const last = Math.max(...ran.map((job) => job.run_attempt ?? 1));
+    const failed = ran.some((job) => (job.run_attempt ?? 1) === last && job.conclusion !== "success");
+    return [{ created_at: run.created_at, conclusion: failed ? "failure" : "success" }];
+  });
+}
+
+const soakRuns = async (repo: string, since: string): Promise<{ created_at: string; conclusion: string }[]> => {
+  let runs: { id: number; created_at: string; status: string }[];
   try {
-    runs = (JSON.parse(await gh(["api", `repos/${repo}/actions/workflows/soak.yml/runs?per_page=100&branch=main&event=workflow_dispatch&created=>=${since.slice(0, 10)}`, "--paginate", "--slurp"])) as { workflow_runs: { id: number; created_at: string; conclusion: string | null }[] }[]).flatMap((page) => page.workflow_runs);
+    runs = (JSON.parse(await gh(["api", `repos/${repo}/actions/workflows/soak.yml/runs?per_page=100&branch=main&event=workflow_dispatch&created=>=${since.slice(0, 10)}`, "--paginate", "--slurp"])) as { workflow_runs: { id: number; created_at: string; status: string }[] }[]).flatMap((page) => page.workflow_runs);
   } catch (error) {
     // no soak.yml on the default branch yet: no runs; any other failure stays one
     if (/HTTP 404/.test(String(error))) return [];
     throw error;
   }
-  const jobs = new Map<number, { name: string; conclusion: string | null; started_at: string | null }[]>();
-  for (const run of runs.filter(({ conclusion }) => conclusion === "success" || conclusion === "failure")) {
-    jobs.set(run.id, (JSON.parse(await gh(["api", `repos/${repo}/actions/runs/${run.id}/jobs?filter=latest&per_page=100`, "--paginate", "--slurp"])) as { jobs: { name: string; conclusion: string | null; started_at: string | null }[] }[]).flatMap((page) => page.jobs));
+  const jobs = new Map<number, SoakJob[]>();
+  // every attempt's jobs: a later attempt that was refused does not undo an earlier one that ran
+  for (const run of runs.filter(({ status }) => status === "completed")) {
+    jobs.set(run.id, (JSON.parse(await gh(["api", `repos/${repo}/actions/runs/${run.id}/jobs?filter=all&per_page=100`, "--paginate", "--slurp"])) as { jobs: SoakJob[] }[]).flatMap((page) => page.jobs));
   }
   return ranTests(runs, jobs);
 };

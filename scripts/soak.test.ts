@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { recordOf } from "./flake-runs.ts";
 import { sightingsOf } from "./flake-ledger.ts";
-import { ciJobs, decide, HEARTBEAT_AHEAD_S, HEARTBEAT_MAX_AGE_S, MIN_IDLE, parseHeartbeat, type Activity } from "./soak-dispatch.ts";
+import { activeRuns, ciJobs, decide, HEARTBEAT_AHEAD_S, HEARTBEAT_MAX_AGE_S, MIN_IDLE, parseHeartbeat, type Activity } from "./soak-dispatch.ts";
 import { PARTS, seedRecord, stepOf, TUI_SEEDED, uiSuites, ZOOM_COPIES, zoomDir, zoomLanes, ZOOM_SCRIPT } from "./soak-part.ts";
 import { recordLines } from "./queue-flakes.ts";
 
@@ -46,6 +46,20 @@ describe("when a soak run starts", () => {
       // seen started 50 s before a stamp that may run 60 s ahead: the heartbeat may not have counted it
       job("in_progress", 50), job("in_progress", HEARTBEAT_AHEAD_S + 1), job("completed", 10),
     ], heartbeat)).toEqual({ ciQueued: 1, ciStartedSince: 1 });
+  });
+
+  it("finds the active runs on every page of the status lists and on the newest page unfiltered, however old their update", async () => {
+    const run = (id: number, status: string, path = ".github/workflows/ci.yml", event = "merge_group") => ({ id, status, path, event, updated_at: "2026-01-01T00:00:00Z" });
+    const calls: string[][] = [];
+    const api = async (args: string[]) => {
+      calls.push(args);
+      if (args[1]!.includes("status=in_progress")) return JSON.stringify([{ workflow_runs: [run(1, "in_progress")] }, { workflow_runs: [run(2, "in_progress")] }]);
+      if (args[1]!.includes("status=queued")) return JSON.stringify([{ workflow_runs: [] }]);
+      return JSON.stringify({ workflow_runs: [run(3, "queued"), run(1, "in_progress"), run(4, "completed")] });
+    };
+    expect((await activeRuns("o/r", api)).map(({ id }) => id).sort()).toEqual([1, 2, 3]);
+    // gh refuses --slurp without --paginate: the unfiltered page is asked for without either
+    for (const args of calls) expect(args.includes("--slurp")).toBe(args.includes("--paginate"));
   });
 
   it("waits while a merge queue run of CI or another soak run is queued or running", () => {

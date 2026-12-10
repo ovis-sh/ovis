@@ -177,6 +177,18 @@ describe("reading a run", () => {
     })]);
   });
 
+  it("takes a failed soak job's records from its log when its warnings cannot be read", async () => {
+    const gh = new FakeGitHub();
+    gh.runs.set("7", run({ name: "Soak", event: "workflow_dispatch", head_branch: "main" }));
+    gh.jobs.set("7/1", [...Array.from({ length: 10 }, (_, n) => job(20 + n, `Soak (browser ${n})`, "failure")), job(11, "Soak (zoom card)", "failure")]);
+    for (let n = 0; n < 10; n++) gh.logs.set(20 + n, "nothing recorded");
+    gh.annotations.set(11, new Error("HTTP 502"));
+    gh.logs.set(11, `2026-12-10T00:00:00Z [zoom] ${recordLines(flakeRecord("browser", "scripts/composer-draft-demo-regression.ts", [], {}, null, "failed"))[0]}`);
+    const { sightings, partial, soak } = await runSightings(REPO, "7", 1, quiet, gh.api);
+    expect([soak, partial]).toEqual([true, 1]);
+    expect(sightings.map(({ test, source }) => [test, source])).toEqual([["scripts/composer-draft-demo-regression.ts", "soak"]]);
+  });
+
   it("reads nothing of a fork's run, nor of a soak run that is not main's", async () => {
     const gh = new FakeGitHub();
     gh.runs.set("7", run({ head_repository: { full_name: "someone/r" } }));

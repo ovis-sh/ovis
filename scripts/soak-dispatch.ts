@@ -67,7 +67,7 @@ export function decide(heartbeat: Heartbeat | string, nowMs: number, activity: A
   return { start: true, slots: Math.floor(free / 2), why: `${free} CI-only runners free` };
 }
 
-interface Run {
+export interface Run {
   readonly id: number;
   readonly path: string;
   readonly event: string;
@@ -81,20 +81,23 @@ export interface JobInfo {
   readonly started_at: string | null;
 }
 
-const DAY_MS = 86_400_000;
 
-/** Every run queued or in progress, from the status lists (every page) and the newest runs unfiltered, updated within a day. */
-async function activeRuns(repo: string, now: number): Promise<Run[]> {
-  const lists = await Promise.all([
-    gh(["api", `repos/${repo}/actions/runs?status=in_progress&per_page=100`, "--paginate", "--slurp"]),
-    gh(["api", `repos/${repo}/actions/runs?status=queued&per_page=100`, "--paginate", "--slurp"]),
-    gh(["api", `repos/${repo}/actions/runs?per_page=100`, "--slurp"]),
+export type Gh = (args: string[]) => Promise<string>;
+
+/**
+ * Every run queued or in progress: the status lists, every page, and the newest page of runs unfiltered, which holds a
+ * run the status lists can miss for a minute or two. A run they say is active counts however long ago it was updated.
+ */
+export async function activeRuns(repo: string, api: Gh = gh): Promise<Run[]> {
+  const [running, queued, newest] = await Promise.all([
+    api(["api", `repos/${repo}/actions/runs?status=in_progress&per_page=100`, "--paginate", "--slurp"]),
+    api(["api", `repos/${repo}/actions/runs?status=queued&per_page=100`, "--paginate", "--slurp"]),
+    api(["api", `repos/${repo}/actions/runs?per_page=100`]),
   ]);
+  const pages = [...(JSON.parse(running) as { workflow_runs: Run[] }[]), ...(JSON.parse(queued) as { workflow_runs: Run[] }[]), JSON.parse(newest) as { workflow_runs: Run[] }];
   const runs = new Map<number, Run>();
-  for (const text of lists) {
-    for (const run of (JSON.parse(text) as { workflow_runs: Run[] }[]).flatMap((page) => page.workflow_runs)) {
-      if ((run.status === "queued" || run.status === "in_progress") && now - Date.parse(run.updated_at) < DAY_MS) runs.set(run.id, run);
-    }
+  for (const run of pages.flatMap((page) => page.workflow_runs)) {
+    if (run.status === "queued" || run.status === "in_progress") runs.set(run.id, run);
   }
   return [...runs.values()];
 }
@@ -115,11 +118,11 @@ export function ciJobs(jobs: readonly JobInfo[], heartbeat: Heartbeat | string):
 }
 
 /** What GitHub has now beside the heartbeat; the run `self` (an admitting soak run) is not counted. */
-export async function activity(repo: string, heartbeat: Heartbeat | string, now: number, self: number | null = null): Promise<Activity> {
-  const runs = (await activeRuns(repo, now)).filter((run) => run.id !== self);
+export async function activity(repo: string, heartbeat: Heartbeat | string, self: number | null = null, api: Gh = gh): Promise<Activity> {
+  const runs = (await activeRuns(repo, api)).filter((run) => run.id !== self);
   const jobs: JobInfo[] = [];
   for (const run of runs) {
-    jobs.push(...(JSON.parse(await gh(["api", `repos/${repo}/actions/runs/${run.id}/jobs?filter=latest&per_page=100`, "--paginate", "--slurp"])) as { jobs: JobInfo[] }[]).flatMap((page) => page.jobs));
+    jobs.push(...(JSON.parse(await api(["api", `repos/${repo}/actions/runs/${run.id}/jobs?filter=latest&per_page=100`, "--paginate", "--slurp"])) as { jobs: JobInfo[] }[]).flatMap((page) => page.jobs));
   }
   return {
     ...ciJobs(jobs, heartbeat),
@@ -142,7 +145,7 @@ async function main(): Promise<void> {
   }
   const heartbeat = parseHeartbeat(text);
   // admission that cannot see the runners fails, and admits nothing
-  const seen = await activity(repo, heartbeat, Date.now(), self);
+  const seen = await activity(repo, heartbeat, self);
   // the clock read after the lists, so that their time does not age the heartbeat unseen
   const decision = decide(heartbeat, Date.now(), seen);
   const stamp = new Date().toISOString();

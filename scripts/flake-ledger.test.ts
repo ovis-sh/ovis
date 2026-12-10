@@ -173,6 +173,13 @@ describe("the soak's runs", () => {
     ]);
     expect(ranTests([run(1, "failure"), run(2, "failure"), run(3, "success")], jobs).map(({ conclusion }) => conclusion)).toEqual(["failure", "success"]);
   });
+
+  it("count a run once by the latest attempt that ran tests: a later refused attempt does not undo it", () => {
+    const at = (name: string, conclusion: string | null, attempt: number, started = true) => ({ name, conclusion, started_at: started ? "2026-12-10T01:01:00Z" : null, run_attempt: attempt });
+    const jobs = new Map([[1, [at("Admit the soak", "success", 1), at("Soak (unit)", "failure", 1), at("Admit the soak", "success", 2), at("Soak (unit)", "skipped", 2, false)]],
+      [2, [at("Soak (unit)", "failure", 1), at("Soak (unit)", "success", 2)]]]);
+    expect(ranTests([{ id: 1, created_at: "2026-12-10T01:00:00Z" }, { id: 2, created_at: "2026-12-10T02:00:00Z" }], jobs).map(({ conclusion }) => conclusion)).toEqual(["failure", "success"]);
+  });
 });
 
 describe("the soak's numbers", () => {

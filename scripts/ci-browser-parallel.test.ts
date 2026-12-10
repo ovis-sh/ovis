@@ -638,6 +638,7 @@ describe("browser flake quarantine", () => {
     expect(code).toBe(1);
     expect(text).toContain("A soak run of main excuses nothing");
     expect(text).not.toContain("so it does not fail the lane");
+    expect(text).toContain("1 of them in a soak run, which excuses none (!), which fails the lane");
     // its record is in the log as soon as the script settled, before the summary and the warnings at the end
     expect(text.indexOf("ovis-flake: ")).toBeGreaterThan(-1);
     expect(text.indexOf("ovis-flake: ")).toBeLessThan(text.indexOf("Browser script summary"));
