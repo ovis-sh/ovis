@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { ISSUE_AUTHOR } from "./ci-flakes-issue.ts";
 import { ISSUE_TITLE, commentBody, morePastWarnings, newFlakes, oldestIssue, recordsInLog, recordsOf, seenKeys } from "./queue-flakes-issue.ts";
 import { FLAKE_TITLE, MAX_MESSAGE, MAX_WARNINGS, cutName, failedTests, flakeRecord, flakeWarnings, passed, reportFlakes, type FlakeRecord } from "./queue-flakes.ts";
+import { parseStat } from "./test-leftovers.ts";
 
 const CI_TESTS = join(import.meta.dir, "ci-tests.ts");
 
@@ -21,13 +22,14 @@ function annotationsIn(output: string): { title: string; message: string }[] {
  * after, `broken` always fails, `fine` always passes. The PTY host it checks for first is a stand-in that answers that
  * check; none of these files starts a terminal.
  */
-async function unitRun(event: string, names: readonly ("flaky" | "broken" | "fine")[], workers = "2") {
+async function unitRun(event: string, names: readonly ("flaky" | "broken" | "fine" | "leaky")[], workers = "2") {
   const dir = mkdtempSync(join(tmpdir(), "queue-flakes-test-"));
   const mark = join(dir, "flaky-ran");
   const bodies = {
     flaky: `import { describe, expect, test } from "bun:test";\nimport { existsSync, writeFileSync } from "node:fs";\ndescribe("grp", () => {\n  test("races", () => {\n    const first = !existsSync(${JSON.stringify(mark)});\n    if (first) writeFileSync(${JSON.stringify(mark)}, "");\n    expect(first).toBe(false);\n  });\n});\n`,
     broken: `import { expect, test } from "bun:test";\ntest("always fails", () => { expect(1).toBe(2); });\n`,
     fine: `import { expect, test } from "bun:test";\ntest("passes", () => { expect(1).toBe(1); });\n`,
+    leaky: `import { expect, test } from "bun:test";\ntest("leaves a detached child", () => {\n  const child = Bun.spawn(["sleep", "300"], { detached: true, stdin: "ignore", stdout: "ignore", stderr: "ignore" });\n  child.unref();\n  console.log(\`LEAKED \${child.pid}\`);\n  expect(child.pid).toBeGreaterThan(0);\n});\n`,
   };
   mkdirSync(join(dir, "scripts"));
   for (const name of names) writeFileSync(join(dir, "scripts", `${name}.test.ts`), bodies[name]);
@@ -96,6 +98,20 @@ describe("a unit test file that passes only when run again", () => {
     expect(run.text).not.toContain("run again alone");
     expect(run.records).toBeNull();
     expect(annotationsIn(run.text).filter((annotation) => annotation.title === FLAKE_TITLE)).toEqual([]);
+  }, 70_000);
+});
+
+describe.skipIf(process.platform !== "linux")("a unit test file that leaves a process running", () => {
+  it("fails the run naming the detached child's pid and command, and ends it", async () => {
+    const run = await unitRun("pull_request", ["leaky", "fine"]);
+    expect(run.code).toBe(1);
+    const pid = Number(/^LEAKED (\d+)$/m.exec(run.text)?.[1]);
+    expect(run.text).toContain(`pid ${pid}: sleep 300`);
+    expect(run.text).toMatch(/^FAILED scripts\/leaky\.test\.ts$/m);
+    expect(run.text).not.toMatch(/^FAILED scripts\/fine\.test\.ts$/m);
+    // ended: gone, or a zombie its new parent has not reaped yet
+    const stat = existsSync(`/proc/${pid}/stat`) ? readFileSync(`/proc/${pid}/stat`, "utf8") : null;
+    expect(stat === null || parseStat(pid, stat)?.state === "Z").toBe(true);
   }, 70_000);
 });
 

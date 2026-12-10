@@ -1,8 +1,10 @@
 /**
  * In a parallel unit run, off Windows, each file runs in a process group of its own: a test that signals its own group
  * (kill(0), kill(-pgid)) ends only its file, which then fails by that signal, instead of the whole run, which `bun run
- * check` runs in one group and which would otherwise end with no failure named. What a file leaves running is ended
- * with it. A unit run without `sh` (native Windows) and the integration files share this runner's group.
+ * check` runs in one group and which would otherwise end with no failure named. What a file leaves running once its
+ * tests end (in its group, or on Linux started with its RUN_TOKEN, as a detached child is) is ended, and fails the file,
+ * named by pid and command (scripts/test-leftovers.ts). A unit run without `sh` (native Windows) and the integration
+ * files share this runner's group.
  *
  * In a merge queue run, a file that failed (or printed no result) runs once more, alone, after every file has run: one
  * that passes then is a flake, recorded and not failed (scripts/queue-flakes.ts). Anywhere else a failed file fails the
@@ -13,6 +15,7 @@ import { probeRustHost, RUST_HOST_FIX, rustSidecarPath } from "../apps/host/pty/
 import { readTestTimings, suiteTestFiles, testFiles, testQueue } from "./ci-test-timings.ts";
 import { install, PTY_HOST } from "./pty-sidecar.ts";
 import { retryAlone, type FileRun } from "./queue-flakes.ts";
+import { endLeftovers, leftoverReport, RUN_TOKEN } from "./test-leftovers.ts";
 
 const suite = process.argv[2];
 if (suite !== "unit" && suite !== "integration") throw new Error("Usage: bun scripts/ci-tests.ts unit|integration");
@@ -106,21 +109,23 @@ if (suite === "unit") {
     });
   }
 
+  let fileRuns = 0;
   async function runFile(file: string, label: string): Promise<FileRun> {
     const fileStartedAt = Date.now();
+    const token = `${process.pid}-${++fileRuns}`;
     const child = Bun.spawn(["sh", "-c", 'exec "$@" 2>&1', "sh", process.execPath, "test", "--timeout", "60000", `./${file}`], {
-      env: { ...process.env, HERDR_TEST_MODE: suite! },
+      env: { ...process.env, HERDR_TEST_MODE: suite!, [RUN_TOKEN]: token },
       // Windows (Git's sh on PATH) has no process groups for the kills below to reach
       stdin: "ignore", stdout: "pipe", stderr: "inherit", detached: process.platform !== "win32",
     });
     running.set(child.pid, child.exited);
     const read = new Response(child.stdout).text();
-    const code = await child.exited;
-    // what the file left in its group, which may still hold its output open
-    let leftover = false;
-    try { process.kill(-child.pid, "SIGKILL"); leftover = true; } catch {}
+    const exit = await child.exited;
+    // what the file left running, which may still hold its output open (Windows' sh has no groups to search)
+    const left = process.platform === "win32" ? [] : await endLeftovers(child.pid, token);
     running.delete(child.pid);
-    const output = (await read) + (leftover ? "\nci-tests: ended processes the file left running" : "")
+    const code = exit === 0 && left.length > 0 ? 1 : exit;
+    const output = (await read) + (left.length > 0 ? `\n${leftoverReport(left)}` : "")
       + (child.signalCode ? `\nci-tests: the file's test process was ended by ${child.signalCode}` : "");
     console.log(`\n--- ${file} (${label}, ${((Date.now() - fileStartedAt) / 1000).toFixed(1)}s, exit ${code})\n${output.trimEnd()}`);
     return { code, output };

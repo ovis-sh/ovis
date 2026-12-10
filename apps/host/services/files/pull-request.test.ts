@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DeviceStore } from "../access/devices.ts";
@@ -13,8 +13,9 @@ type Answer = { stdout?: string; stderr?: string; code?: number; hold?: boolean 
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), "ovis-pull-request-")));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-function fakeGh(scenario: Record<string, Answer>): { gh: string[]; calls: () => string[][] } {
+function fakeGh(scenario: Record<string, Answer>): { gh: string[]; calls: () => string[][]; release: () => void } {
   const dir = mkdtempSync(join(scratch, "gh-"));
+  const held = join(dir, "held.pids");
   writeFileSync(join(dir, "scenario.json"), JSON.stringify(scenario));
   writeFileSync(join(dir, "gh.ts"), `
     import { appendFileSync, readFileSync } from "node:fs";
@@ -24,8 +25,9 @@ function fakeGh(scenario: Record<string, Answer>): { gh: string[]; calls: () => 
     const key = args[0] === "api" ? (args[1] === "graphql" ? (args.some((arg) => arg.startsWith("after=")) ? "graphql after" : "graphql") : "log") : args[0] + " " + args[1];
     const answer = scenario[key] ?? { code: 1, stderr: "unexpected call" };
     if (answer.hold) {
-      // a child that keeps gh's pipes open after gh itself is gone, as a hung git would
-      Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 3000)"], { stdout: "inherit", stderr: "inherit" });
+      // a child that keeps gh's pipes open after gh itself is gone, as a hung git would; release() ends it by its pid
+      const child = Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 3000)"], { stdout: "inherit", stderr: "inherit" });
+      appendFileSync(${JSON.stringify(held)}, child.pid + "\\n");
       await new Promise((done) => setTimeout(done, 3000));
     }
     process.stdout.write(answer.stdout ?? "");
@@ -35,6 +37,10 @@ function fakeGh(scenario: Record<string, Answer>): { gh: string[]; calls: () => 
   return {
     gh: [process.execPath, join(dir, "gh.ts")],
     calls: () => { try { return readFileSync(join(dir, "calls.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as string[]); } catch { return []; } },
+    release: () => {
+      if (!existsSync(held)) return;
+      for (const pid of readFileSync(held, "utf8").split("\n").filter(Boolean)) try { process.kill(Number(pid), "SIGKILL"); } catch {}
+    },
   };
 }
 
@@ -101,10 +107,14 @@ describe("reading a branch's pull request through gh", () => {
 
   it("answers within its deadline even while a child of gh holds its output open", async () => {
     const fake = fakeGh({ "pr view": { hold: true } });
-    const started = performance.now();
-    const error = await pullRequestView(scratch, { gh: fake.gh, deadlineMs: 300 }).catch((caught: unknown) => caught);
-    expect((error as PullRequestError).code).toBe("gh_timeout");
-    expect(performance.now() - started).toBeLessThan(2_000);
+    try {
+      const started = performance.now();
+      const error = await pullRequestView(scratch, { gh: fake.gh, deadlineMs: 300 }).catch((caught: unknown) => caught);
+      expect((error as PullRequestError).code).toBe("gh_timeout");
+      expect(performance.now() - started).toBeLessThan(2_000);
+    } finally {
+      fake.release();
+    }
   });
 
   it("says why there is nothing to show: no gh, signed out, no pull request", async () => {
