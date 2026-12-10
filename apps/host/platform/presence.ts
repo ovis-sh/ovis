@@ -1,4 +1,4 @@
-import { chmodSync, lstatSync, unlinkSync } from "node:fs";
+import { chmodSync, lstatSync, type Stats, unlinkSync } from "node:fs";
 import { createConnection } from "node:net";
 
 /**
@@ -28,10 +28,12 @@ function answering(path: string): Promise<boolean> {
   });
 }
 
-function entryAt(path: string): ReturnType<typeof lstatSync> | null {
-  try { return lstatSync(path); }
-  catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; }
+function entryAt(path: string): Stats | null {
+  return lstatSync(path, { throwIfNoEntry: false }) ?? null;
 }
+
+/** one entry, and not another made at the name since: an inode number alone is reused as soon as it is freed */
+const same = (a: Stats, b: Stats): boolean => a.dev === b.dev && a.ino === b.ino && a.ctimeMs === b.ctimeMs;
 
 function listenAt(path: string): ReturnType<typeof Bun.listen<undefined>> {
   return Bun.listen<undefined>({ unix: path, socket: { open(socket) { socket.end(); }, data() {} } });
@@ -52,24 +54,27 @@ export async function holdPresence(path: string, platform: NodeJS.Platform = pro
     const uid = process.getuid?.();
     if (!found.isSocket() || (uid !== undefined && found.uid !== uid)) throw new PresenceUnsafe(`${path} is not a socket of this user's: it is left as it is`);
     const now = entryAt(path);
-    if (now !== null && now.ino === found.ino) unlinkSync(path);
+    if (now !== null && same(now, found)) unlinkSync(path);
   }
   const listener = listenAt(path);
-  let bound: number | null = null;
+  let bound: Stats | null = null;
   try {
     chmodSync(path, 0o600);
-    bound = lstatSync(path).ino;
+    bound = entryAt(path);
   } catch (error) {
     listener.stop(true);
     throw error;
   }
+  let stopped = false;
   return {
     path,
     stop: () => {
+      if (stopped) return;
+      stopped = true;
       listener.stop(true);
       // only the socket this holder bound: one a later start made at the name is never removed by this stop
       const now = entryAt(path);
-      if (now !== null && now.ino === bound) try { unlinkSync(path); } catch {}
+      if (now !== null && bound !== null && same(now, bound)) try { unlinkSync(path); } catch {}
     },
   };
 }
