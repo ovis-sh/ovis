@@ -4,7 +4,7 @@ import { x25519 } from "@noble/curves/ed25519.js";
 import { hmac } from "@noble/hashes/hmac.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, concatBytes, hexToBytes, utf8ToBytes } from "@noble/hashes/utils.js";
-import { pipePair } from "./memory-pipe.test-helpers.ts";
+import { pipePair, type Pipe } from "./memory-pipe.test-helpers.ts";
 import {
   answerTag, deriveGeneration, deriveMacKeys, deriveResumeRoot, encodeResumeAnswer, encodeResumeRefusal, encodeResumeRequest,
   MAX_RESUME_COUNT, MAX_RESUME_GENERATION, parseResumeAnswer, parseResumeRefusal, parseResumeRequest, requestTag,
@@ -110,7 +110,9 @@ describe("the split's third output", () => {
     }
   }
 
-  async function handshake(hooks: { client?: (key: Uint8Array) => void; daemon?: (key: Uint8Array) => void }) {
+  type Hook = (key: Uint8Array) => undefined;
+
+  async function handshake(hooks: { client?: Hook; daemon?: Hook }) {
     const [clientPipe, daemonPipe] = pipePair();
     const keys = generateKeyPair();
     const daemon = openDaemonSecureChannel(daemonPipe, { daemonKeyPair: keys, minimumMode: "protected", onResumeKey: hooks.daemon });
@@ -118,6 +120,20 @@ describe("the split's third output", () => {
     const client = await openClientSecureChannel(clientPipe, { daemonPublicKeyB64: exportPublicKey(keys.publicKey), minimumMode: "protected",
       onResumeKey: hooks.client });
     return { client, daemon, clientPipe };
+  }
+
+  /** `pipe` as a transport whose sends go through `send`, which may settle later, as a bare transport's may. */
+  function sendingThrough(pipe: Pipe, send: (data: string | ArrayBuffer) => Promise<void>): Transport {
+    return {
+      send,
+      close: (code, reason) => { pipe.close(code, reason); },
+      get onmessage() { return pipe.onmessage; },
+      set onmessage(handler) { pipe.onmessage = handler; },
+      get onclose() { return pipe.onclose; },
+      set onclose(handler) { pipe.onclose = handler; },
+      get onerror() { return pipe.onerror; },
+      set onerror(handler) { pipe.onerror = handler; },
+    };
   }
 
   it("zeroes the resume key at the split when no hook takes it", async () => {
@@ -141,12 +157,72 @@ describe("the split's third output", () => {
 
   it("zeroes the resume key and both transport states when the client's hook throws, and the client closes 4002", async () => {
     await recordingSplits(async (splits) => {
-      const daemonSplit = Promise.withResolvers<Uint8Array>();
-      const { client, clientPipe } = await handshake({ daemon: (key) => daemonSplit.resolve(key), client: () => { throw new Error("hook failed"); } });
-      const daemonKey = await daemonSplit.promise;
+      const taken: Uint8Array[] = [];
+      const { client, clientPipe, daemon } = await handshake({ daemon: (key) => { taken.push(key); }, client: () => { throw new Error("hook failed"); } });
       expect([client.isOpen(), clientPipe.closedWith]).toEqual([false, 4002]);
-      expect(zeroed(splits.find(({ resume }) => resume !== daemonKey)!)).toEqual([true, true, true]);
-      expect(isZero(daemonKey)).toBe(false);
+      // The in-memory pipe closes the PC's end while its ready is being sent, so the PC never splits.
+      await expect(daemon).rejects.toThrow("Connection closed during handshake");
+      expect([taken, splits.map(zeroed)]).toEqual([[], [[true, true, true]]]);
+    });
+  });
+
+  it("zeroes the resume key and both transport states when the PC's hook is async, and the PC refuses the hello", async () => {
+    await recordingSplits(async (splits) => {
+      // A JavaScript caller, or a cast, can pass an async callback; its promise would let the open go on unawaited.
+      const later = (async () => {}) as unknown as Hook;
+      const { daemon, clientPipe } = await handshake({ daemon: later });
+      await expect(daemon).rejects.toThrow("onResumeKey must take the key synchronously");
+      expect(splits.map(zeroed).sort()).toEqual([[true, false, false], [true, true, true]]);
+      clientPipe.close();
+    });
+  });
+
+  it("never opens a client whose hook closes it, and clears the transport states it would have used", async () => {
+    await recordingSplits(async (splits) => {
+      const [clientPipe, daemonPipe] = pipePair();
+      const keys = generateKeyPair();
+      // The ready waits until the client exists, so its hook can close it.
+      const ready = Promise.withResolvers<void>();
+      const daemonEnd = sendingThrough(daemonPipe, async (data) => { await ready.promise; daemonPipe.send(data); });
+      const daemon = openDaemonSecureChannel(daemonEnd, { daemonKeyPair: keys, minimumMode: "protected" });
+      const events: string[] = [];
+      const box: { client?: Awaited<ReturnType<typeof openClientSecureChannel>> } = {};
+      box.client = await openClientSecureChannel(clientPipe, { daemonPublicKeyB64: exportPublicKey(keys.publicKey), minimumMode: "protected",
+        onResumeKey: () => { events.push("hook"); box.client!.close(); }, events: { onopen: () => events.push("open") } });
+      ready.resolve();
+      await expect(daemon).rejects.toThrow("Connection closed during handshake");
+      expect(events).toEqual(["hook"]);
+      expect([box.client.isOpen(), clientPipe.closedWith]).toEqual([false, 1000]);
+      // The client's split, the first: its hook owns the resume key, and both transport states are cleared.
+      expect(zeroed(splits[0]!)).toEqual([false, true, true]);
+    });
+  });
+
+  it("hands the PC no resume key when the transport closed while its ready was being sent", async () => {
+    await recordingSplits(async (splits) => {
+      const [clientPipe, daemonPipe] = pipePair();
+      const keys = generateKeyPair();
+      // A send that settles only when told, as a bare transport's may, even after the transport closed.
+      const release = Promise.withResolvers<void>();
+      // Boxed: a promise resolved with a promise would wait for it.
+      const readySent = Promise.withResolvers<{ sent: Promise<void> }>();
+      const daemonEnd = sendingThrough(daemonPipe, () => {
+        readySent.resolve({ sent: release.promise });
+        return release.promise;
+      });
+      const taken: Uint8Array[] = [];
+      const opened: string[] = [];
+      const daemon = openDaemonSecureChannel(daemonEnd, { daemonKeyPair: keys, minimumMode: "protected",
+        onResumeKey: (key) => { taken.push(key); }, events: { onopen: () => opened.push("daemon") } });
+      daemon.catch(() => {});
+      await openClientSecureChannel(clientPipe, { daemonPublicKeyB64: exportPublicKey(keys.publicKey), minimumMode: "protected" });
+      const { sent } = await readySent.promise;
+      clientPipe.close();
+      await expect(daemon).rejects.toThrow("Connection closed during handshake");
+      release.resolve();
+      // The opener's continuation after the send was queued on `sent` before this await, so it has run by now.
+      await sent;
+      expect([taken, opened, splits.length]).toEqual([[], [], 0]);
     });
   });
 });

@@ -1,4 +1,4 @@
-// Ovis fork of getpaseo/paseo@1aef1ec6 packages/relay/src/secure-channel.ts (Apache-2.0), modified by Ovis: enableRekey() and epochs() on the channel, strict transport cipher states, a failing protected channel closes its transport with the failure's code before its close callbacks run, the split's resume key handed to onResumeKey (or zeroed, with the split's keys, when the hook throws), openKeyedSecureChannel() for a protected channel from given keys, a protected channel whose transport refuses its callbacks clears both states and stays closed, close() closes the transport even when a close callback throws, and a keyed channel drops records undecrypted once its owner cancels it.
+// Ovis fork of getpaseo/paseo@1aef1ec6 packages/relay/src/secure-channel.ts (Apache-2.0), modified by Ovis: enableRekey() and epochs() on the channel, strict transport cipher states, a failing protected channel closes its transport with the failure's code before its close callbacks run, the split's resume key handed to onResumeKey (or zeroed, with the split's keys, when the hook throws or returns anything), never handed over once the daemon's opener rejected, a client its hook closed stays closed, openKeyedSecureChannel() for a protected channel from given keys, a protected channel whose transport refuses its callbacks clears both states and stays closed, close() closes the transport even when a close callback throws, and a keyed channel drops records undecrypted once its owner cancels it.
 /// <reference lib="dom" />
 /**
  * Endpoint security for relay-carried daemon sessions.
@@ -80,8 +80,8 @@ export interface ClientSecureChannelOptions {
   /** Lowest mode this client accepts. "protected" refuses a daemon that only offers legacy. */
   minimumMode?: SecurityMode;
   events?: SecureChannelEvents;
-  /** See {@link DaemonSecureChannelOptions.onResumeKey}. */
-  onResumeKey?: (key: Uint8Array) => void;
+  /** See {@link DaemonSecureChannelOptions.onResumeKey}. A client the callback closes is not opened. */
+  onResumeKey?: (key: Uint8Array) => undefined;
 }
 
 export interface DaemonSecureChannelOptions {
@@ -95,11 +95,11 @@ export interface DaemonSecureChannelOptions {
   events?: SecureChannelEvents;
   /**
    * Protected mode only: receives the split's resume key (output 3 of its HKDF, 32 bytes), once, before the channel
-   * opens. A synchronous call: once it returns, the callback owns the array and zeroes it when done; a promise it returns
-   * is not awaited. When it throws, the key and both transport states are zeroed and the handshake fails. Without a
-   * callback the key is zeroed at the split.
+   * opens. A synchronous call: once it returns, the callback owns the array and zeroes it when done. When it throws or
+   * returns anything (a promise from an async callback included), the key and both transport states are zeroed and the
+   * handshake fails. Without a callback the key is zeroed at the split. It is not called once the opener rejected.
    */
-  onResumeKey?: (key: Uint8Array) => void;
+  onResumeKey?: (key: Uint8Array) => undefined;
 }
 
 /** A protected channel made from keys a resume derived, with no handshake on its transport. */
@@ -257,7 +257,7 @@ interface ClientHandshakeState {
   noise: NoiseHandshake;
   offered: NegotiatedParams;
   legacySharedKey: Uint8Array;
-  onResumeKey: ((key: Uint8Array) => void) | undefined;
+  onResumeKey: ((key: Uint8Array) => undefined) | undefined;
 }
 
 /**
@@ -325,6 +325,13 @@ class ClientSecureChannel implements SecureChannel {
       throw new NoiseProtocolError("daemon selected an unoffered parameter");
     }
     const keys = splitHandingOver(handshake.noise, handshake.onResumeKey);
+    // The callback is the caller's and may close this client: a closed client is never opened, and the keys it would
+    // have used are cleared.
+    if (this.state !== "handshaking") {
+      keys.send.clear();
+      keys.receive.clear();
+      return;
+    }
     this.becomeOpen(
       new ProtectedChannel(this.transport, this.events, keys.send, keys.receive, selected, {
         retry: null,
@@ -469,6 +476,12 @@ export async function openDaemonSecureChannel(
       : (options.minimumMode ?? "legacy");
   return new Promise((resolve, reject) => {
     const buffered: TransportMessage[] = [];
+    // A send the transport has not settled may fulfil after a close rejected this opener: nothing is split then.
+    let rejected = false;
+    const fail = (error: Error): void => {
+      rejected = true;
+      reject(error);
+    };
 
     const handleHello = async (message: TransportMessage): Promise<void> => {
       try {
@@ -496,6 +509,7 @@ export async function openDaemonSecureChannel(
                 parsed,
                 helloText,
                 options.onResumeKey,
+                () => rejected,
               )
             : await acceptLegacyHello(
                 transport,
@@ -517,9 +531,9 @@ export async function openDaemonSecureChannel(
 
     Object.assign(transport, {
       onmessage: handleHello,
-      onerror: (error: Error) => reject(error),
+      onerror: (error: Error) => fail(error),
       onclose: (code: number, reason: string) =>
-        reject(new Error(`Connection closed during handshake: ${code} ${reason}`)),
+        fail(new Error(`Connection closed during handshake: ${code} ${reason}`)),
     });
   });
 }
@@ -530,7 +544,8 @@ async function acceptProtectedHello(
   daemonKeyPair: KeyPair,
   hello: HelloEnvelope,
   helloText: string,
-  onResumeKey: ((key: Uint8Array) => void) | undefined,
+  onResumeKey: ((key: Uint8Array) => undefined) | undefined,
+  rejected: () => boolean,
 ): Promise<SecureChannel> {
   const envelope = hello.protected!;
   if (envelope.v !== PROTECTED_ENVELOPE_VERSION) {
@@ -547,6 +562,7 @@ async function acceptProtectedHello(
   };
   const readyText = JSON.stringify(ready);
   await transport.send(readyText);
+  if (rejected()) throw new Error("handshake ended while its ready was sent");
   const keys = splitHandingOver(noise, onResumeKey);
   return new ProtectedChannel(transport, events, keys.send, keys.receive, selected, {
     retry: { helloText, readyText },
@@ -556,16 +572,18 @@ async function acceptProtectedHello(
 
 /**
  * Splits, and hands the resume key to `take`, which owns it once it returns. Without `take` the key is zeroed; when
- * `take` throws, the key and both transport states are, since nothing will install them.
+ * `take` throws or returns anything (an async callback's promise), the key and both transport states are, since
+ * nothing will install them.
  */
-function splitHandingOver(noise: NoiseHandshake, take: ((key: Uint8Array) => void) | undefined): { send: CipherState; receive: CipherState } {
+function splitHandingOver(noise: NoiseHandshake, take: ((key: Uint8Array) => undefined) | undefined): { send: CipherState; receive: CipherState } {
   const keys = noise.split();
   if (!take) {
     keys.resume.fill(0);
     return keys;
   }
   try {
-    take(keys.resume);
+    const returned: unknown = take(keys.resume);
+    if (returned !== undefined) throw new TypeError("onResumeKey must take the key synchronously and return nothing");
   } catch (error) {
     keys.resume.fill(0);
     keys.send.clear();
