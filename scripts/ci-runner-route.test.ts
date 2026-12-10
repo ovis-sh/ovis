@@ -525,6 +525,31 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
       expect(moved({ ...noBeat, FAKE_GH: actions({}) })).toEqual([linuxLabels, ovis, ovis, linuxLabels]);
     });
 
+    it("routes the VMs first under their reserve with CI_LINUX_COMMON_LABELS, whatever CI_VM_FIRST says", () => {
+      const linuxLabels = ["self-hosted", "ovis-linux"];
+      const noFirst = { ...pr, VM_CI_LABELS: JSON.stringify(ciLabels), LINUX_COMMON_LABELS: JSON.stringify(linuxLabels) };
+      // ten shared free: the browser jobs there, leaving the reserve; four free: the common label, not the busy-pool rule
+      expect(moved({ ...noFirst, VM_RUNNERS: `${runners(10, 10)} 0`, FAKE_GH: actions({}) })).toEqual([vmLabels, ovis, ovis, linuxLabels]);
+      expect(moved({ ...noFirst, VM_RUNNERS: `${runners(10, 4)} 0`, FAKE_GH: actions({ in_progress: { 1: running(6) } }) })).toEqual([linuxLabels, ovis, ovis, linuxLabels]);
+    });
+
+    it("counts jobs queued for, or started on, the common label against the CI-only runners", () => {
+      const linuxLabels = ["self-hosted", "ovis-linux"];
+      const queue = { ...queueFirst, VM_CI_LABELS: JSON.stringify(ciLabels), LINUX_COMMON_LABELS: JSON.stringify(linuxLabels) };
+      // six CI-only idle: a queue run's browser jobs take them; with one common job queued five are left, too few, so
+      // they wait on the common label, and the live contract's three take the CI-only ones
+      expect(moved({ ...queue, VM_RUNNERS: `${runners(10, 7)} 6`, FAKE_GH: actions({}) })).toEqual([ciLabels, ovis, ovis, linuxLabels]);
+      expect(moved({ ...queue, VM_RUNNERS: `${runners(10, 7)} 6`, FAKE_GH: actions({ queued: { 2: waiting(1, 30, linuxLabels) } }) })).toEqual([linuxLabels, ovis, ovis, ciLabels]);
+      // one started on it since the heartbeat counts the same
+      expect(moved({ ...queue, VM_RUNNERS: `${runners(10, 7)} 6`, FAKE_GH: actions({ in_progress: { 1: running(1, linuxLabels, 10) } }) })).toEqual([linuxLabels, ovis, ovis, ciLabels]);
+    });
+
+    it("refuses a preferred label set for Fast checks or Integration tests that names the common label", () => {
+      const linuxLabels = '["self-hosted","ovis-linux"]';
+      const { fast, integration } = allOutputs({ ...first, LINUX_COMMON_LABELS: linuxLabels, FAST_LABELS: linuxLabels, INTEGRATION_LABELS: '["self-hosted","OVIS-LINUX"]', FAKE_GH: actions({}) });
+      expect([fast, integration]).toEqual([ovis, ovis]);
+    });
+
     it("sends a run whose jobs cannot be read to CI_LINUX_COMMON_LABELS and the pool, not GitHub-hosted", () => {
       const linuxLabels = ["self-hosted", "ovis-linux"];
       const refused = actions({ in_progress: { 1: running(1) } });
@@ -541,6 +566,7 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
       const set = { LINUX_COMMON_LABELS: '["self-hosted","ovis-linux"]', FAKE_GH: busy };
       expect(routed({ ...vm, EVENT_NAME: "pull_request", HEAD_REPO: "someone/fork", ...set })).toBe("ubuntu-24.04");
       expect(routed({ ...vm, EVENT_NAME: "workflow_dispatch", ...set })).toBe("ubuntu-24.04");
+      expect(routed({ ...vm, EVENT_NAME: "push", REF: "refs/heads/main", ...set })).toEqual(["self-hosted", "self-hosted-ovis"]);
       expect(routed({ ...vm, EVENT_NAME: "merge_group", REF: "refs/heads/gh-readonly-queue/main/pr-1-0123abc", ...set })).toBe("ubuntu-24.04");
     });
 
