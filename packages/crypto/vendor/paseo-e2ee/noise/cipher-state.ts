@@ -1,4 +1,4 @@
-// Ovis fork of getpaseo/paseo@1aef1ec6 packages/relay/src/noise/cipher-state.ts (Apache-2.0), modified by Ovis: rekey(), rekeyEvery(), epoch() and strict() added.
+// Ovis fork of getpaseo/paseo@1aef1ec6 packages/relay/src/noise/cipher-state.ts (Apache-2.0), modified by Ovis: rekey(), rekeyEvery(), epoch() and strict() added; rekey() and initializeKey() wipe the key material they replace or derive through.
 import { chacha20poly1305 } from "@noble/ciphers/chacha.js";
 
 /** Noise spec §5.1 CipherState for ChaChaPoly. Nonce is 4 zero bytes then 64-bit little-endian n. */
@@ -25,6 +25,7 @@ export class CipherState {
   private requireKey = false;
 
   initializeKey(key: Uint8Array | null, nonce = 0n): void {
+    if (this.k !== key) this.k?.fill(0);
     this.k = key;
     this.n = nonce;
   }
@@ -52,9 +53,16 @@ export class CipherState {
    */
   rekey(): void {
     if (this.k === null) throw new NoiseProtocolError("rekey without a key");
-    const next = chacha20poly1305(this.k, encodeNonce(MAX_NONCE), EMPTY).encrypt(REKEY_ZEROS).slice(0, 32);
-    this.k.fill(0);
-    this.k = next;
+    // The output's first 32 bytes are the next key itself: only the copy kept below may outlive this call.
+    const output = chacha20poly1305(this.k, encodeNonce(MAX_NONCE), EMPTY).encrypt(REKEY_ZEROS);
+    try {
+      const next = new Uint8Array(32);
+      next.set(output.subarray(0, 32));
+      this.k.fill(0);
+      this.k = next;
+    } finally {
+      output.fill(0);
+    }
     this.rekeys += 1n;
   }
 

@@ -108,6 +108,19 @@ describe("Noise rekey (spec 11.3), every 64 records", () => {
     expect(send.epoch()).toBe(0n);
   });
 
+  it("refuses the reserved nonce 2^64-1 for data on both ends, the value REKEY uses", () => {
+    const max = (1n << 64n) - 1n;
+    const send = new CipherState();
+    const receive = new CipherState();
+    send.initializeKey(key(), max - 1n);
+    receive.initializeKey(key(), max - 1n);
+    expect(receive.decryptWithAd(EMPTY, send.encryptWithAd(EMPTY, text("last")))).toEqual(text("last"));
+    expect([send.nonce(), receive.nonce()]).toEqual([max, max]);
+    expect(() => send.encryptWithAd(EMPTY, text("one more"))).toThrow("nonce exhausted");
+    expect(() => receive.decryptWithAd(EMPTY, chacha20poly1305(key(), nonce(max), EMPTY).encrypt(text("forged")))).toThrow("nonce exhausted");
+    expect([send.nonce(), receive.nonce()]).toEqual([max, max]);
+  });
+
   it("throws in a strict state with no key, on encrypt and on decrypt, where upstream's state passes the bytes through", () => {
     const loose = new CipherState();
     expect(loose.encryptWithAd(EMPTY, text("clear"))).toEqual(text("clear"));
