@@ -1004,9 +1004,9 @@ export class RelayTransport implements Transport {
       if (!core || !next || !attempt) { this.resumeEnded(channel); return; }
       used = next.used;
       // what the attempt hears, as it hears it, so the PC's row says why it is lost (as failed() does for a reconnect):
-      // a relay with nobody for the PC is `pc`; the PC's answer, a relay that has it, or one that gives no word (an older
-      // relay) contradict any cause, and an unknown one is told as none
-      attempt.onFound(() => { if (mine() && attempt.current) this.unreachedNow(attempt.taken === undefined && attempt.relayHint === "absent" ? "pc" : undefined); });
+      // a relay with nobody for the PC is `pc`; the PC's response (an answer or a refusal), a relay that has it, or one that
+      // gives no word (an older relay) contradict any cause, and an unknown one is told as none
+      attempt.onFound(() => { if (mine() && attempt.current) this.unreachedNow(!attempt.pcAnswered && attempt.relayHint === "absent" ? "pc" : undefined); });
       const report = await this.runAttempt(attempt);
       if (!mine()) {
         // its proven carrier went before this: nothing waits for that proof any more
@@ -1019,9 +1019,9 @@ export class RelayTransport implements Transport {
       }
       last = report;
       // an attempt no relay and no PC answered: a direct lane that opened reached the PC; on every lane, none reached is `relay`
-      if (attempt.relayHint === undefined && attempt.taken === undefined) {
+      if (attempt.relayHint === undefined && !attempt.pcAnswered) {
         if (attemptReached(report)) this.unreachedNow(undefined);
-        else if (report.kind === "every" && !report.lanes.some((lane) => lane.end.kind === "refused")) this.unreachedNow("relay");
+        else if (report.kind === "every") this.unreachedNow("relay");
       }
       // a miss goes on at once, and so does an attempt a lane was refused in (something answered there) or the recovery
       // attempt (the rule says hello next); an attempt on every lane whose lanes found nothing waits the usual pause

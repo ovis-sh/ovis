@@ -524,6 +524,8 @@ export class ClientResumeLane {
     if (!this.owns("lane") || this.attempt.taken?.lane === this) return false;
     this.refusal = code;
     this.leave();
+    this.attempt.pcAnswered = true;
+    this.attempt.found();
     return true;
   }
 
@@ -676,6 +678,8 @@ export class ClientResumeAttempt {
   pcOnline = false;
   /** What a relay lane's `assigned` said of the PC: there, absent, or nothing (an older relay gives no `pc_online`). */
   relayHint: "online" | "absent" | "unknown" | undefined;
+  /** A lane of this attempt read the PC's response to its request: an answer taken, or a refusal. */
+  pcAnswered = false;
   taken: { readonly lane: ClientResumeLane; readonly keys: ResumeTrafficKeys } | undefined;
   readonly report: Promise<AttemptReport>;
   private readonly settle: (report: AttemptReport) => void;
@@ -737,7 +741,7 @@ export class ClientResumeAttempt {
     else this.overHooks.push(hook);
   }
 
-  /** Runs each time a relay lane's `assigned` or the PC's answer, taken, says where the PC is (`relayHint`, `taken`). */
+  /** Runs each time a relay lane's `assigned` or the PC's response, an answer taken or a refusal, says where the PC is (`relayHint`, `pcAnswered`). */
   onFound(hook: () => void): void {
     if (this.phase !== "over") this.foundHooks.push(hook);
   }
@@ -751,6 +755,7 @@ export class ClientResumeAttempt {
     this.phase = "provisional";
     const closing = this.lanes.filter((other) => other !== lane && other.role === "lane" && other.yieldRole() === "ended");
     for (const other of closing) other.closeSocket();
+    this.pcAnswered = true;
     this.found();
   }
 

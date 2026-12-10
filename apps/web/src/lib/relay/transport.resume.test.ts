@@ -612,6 +612,23 @@ describe("E-02 through the web's RelayTransport", () => {
       expect([h.transport.route, h.transport.unreached, h.opened("e2ee_hello")]).toEqual([undefined, undefined, 1]);
     });
 
+    it("Refusal is an answer (Astra cifix2): the relay says it has nobody for the PC and holds its lane, the direct lane reaches the PC, which no longer knows the session and refuses with 4011: the cause pc is gone", async () => {
+      const h = await setup({ direct: true });
+      let direct: Tap | undefined;
+      h.plans.direct.push({ assigned: "manual", setup: (tap) => { direct = tap; } });
+      h.plans.relay.push({ pcOnline: false, setup: (tap) => { tap.rule = (direction, data) => direction === "toPc" && typeof data === "string" ? "swallow" : "pass"; } });
+      h.live.cut();
+      await until(() => h.events.some((event) => event.type === "suspended") && h.transport.unreached === "pc", "the suspension and the relay's word on the PC");
+      // the PC forgets the session: the direct lane's request gets 4011
+      h.table.endAll();
+      await until(() => direct !== undefined, "the direct lane's socket");
+      direct!.assign();
+      await until(() => h.events.some((event) => event.type === "refused" && event.code === 4011), "the PC's 4011");
+      await until(() => direct!.textsFrom("pc").some((text) => text.includes("e2ee_resume_refused")), "the refusal on the direct lane");
+      await until(() => h.transport.unreached !== "pc", "the cause after the PC's refusal");
+      expect([h.transport.route, h.transport.unreached]).toEqual([undefined, undefined]);
+    });
+
     it("No hint (Astra cifix 2b): an older relay gives no pc_online and the PC answers: no cause is told, before its answer arrives or while the proof is held", async () => {
       const h = await setup();
       const tap = await cutAndResume(h, { setup: holdAnswer });
