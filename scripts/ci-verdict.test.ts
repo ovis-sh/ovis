@@ -37,8 +37,10 @@ describe.skipIf(process.platform === "win32")("CI verdict", () => {
       HOOK_RESULT: "${{ needs.hook-kill-tests.result }}",
       COVERED: "${{ needs.changes.outputs.covered }}",
     });
-    // the hook kill tests run in ci.yml itself, on GitHub's hosted runner, under the check's old name
-    expect([ci.jobs["hook-kill-tests"]!.name, (ci.jobs["hook-kill-tests"] as { "runs-on"?: string })["runs-on"]]).toEqual(["Hook kill tests (container)", "ubuntu-24.04"]);
+    // the hook kill tests run in ci.yml itself under the check's old name: on a CI-only VM the route found free, or
+    // GitHub-hosted, and always hosted for a fork (scripts/light-runner-workflow.test.ts)
+    expect([ci.jobs["hook-kill-tests"]!.name, (ci.jobs["hook-kill-tests"] as { "runs-on"?: string })["runs-on"]]).toEqual(["Hook kill tests (container)",
+      "${{ inputs.hosted_only && 'ubuntu-24.04' || github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON(needs.changes.outputs.hook || '\"ubuntu-24.04\"') }}"]);
     expect(ci.jobs["windows-install"]!.if).toBe("needs.changes.outputs.code == 'true'");
   });
 
