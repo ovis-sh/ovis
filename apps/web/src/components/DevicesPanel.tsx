@@ -13,7 +13,7 @@ import { shellAccountActions } from "../lib/account/hostedSignIn.ts";
 import { availableFrom } from "../lib/account/methodSettling.ts";
 import type { RegisteredDevice } from "../lib/account/registeredDevices.ts";
 import { accountRowOf, refreshConnectedPcs, removableInAccount, revocableHere, unlistedAccountKeys, useAccountDevices } from "../lib/account/removeDevice.ts";
-import { AccountServiceError } from "../lib/account/service.ts";
+import { AccountServiceError } from "../lib/account/service-wire.ts";
 import { methodName } from "../lib/portalAuth.ts";
 import { DEVICES_CHANGED_EVENT, PAIRING_CODE_EVENT } from "../lib/useRelay.ts";
 import type { HealthAuth, PairedDevice, PairingCode } from "../../../../packages/protocol/protocol.ts";
@@ -75,7 +75,7 @@ const NONE_PAIRED: readonly PairedDevice[] = [];
  * What the list says of its devices while it has no paired device to draw: before they are read, that it is reading;
  * once read with none paired, that none is, or, where this browser came in through the open gate (`openGate`), what
  * the list says of this browser instead, which it draws as the name of this browser's own row. One function for every
- * such state, so the connection map over the list, which says the same while it has nothing to count (RelayOrbitMap
+ * such state, so the connection map over the list, which says the same while it has nothing to count (RelayOrbitParts
  * `orbitSummary`, `orbitNothing`), never words one of them differently. Null once a device is paired.
  */
 export function deviceListWords(devices: null, t: Translate): string;

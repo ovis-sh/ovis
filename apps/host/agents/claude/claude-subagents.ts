@@ -1,7 +1,9 @@
 import { closeSync, constants, type Dir, fstatSync, lstatSync, opendirSync, openSync, readlinkSync, readSync, realpathSync } from "node:fs";
 import { basename, dirname, join, sep } from "node:path";
-import { commandHistory, resetCommandHistory, sameHistory, vouchedEnds, watchCommandHistory, type CommandEnd, type HistoryEvidence, type HistoryVersion } from "./claude-command-history.ts";
+import { AGENT_ID, blocksIn, commandEnds, row, stamp, taskNotification, type Row } from "./claude-command-ends.ts";
+import { commandHistory, resetCommandHistory, sameHistory, vouchedEnds, watchCommandHistory, type HistoryEvidence, type HistoryVersion } from "./claude-command-history.ts";
 import type { HerdrPane, OmoTask, PaneBackgroundAgentDetail } from "../../../../packages/protocol/protocol.ts";
+import { DETAIL_LIMITS, fitDetail, type DetailEvent, type DetailRefusal, type SubagentDetail, type TaskNotification } from "../common/subagent-detail.ts";
 import { hcNotes } from "../common/transcript-records.ts";
 
 /**
@@ -54,63 +56,13 @@ const STALE_RECHECK_MS = 60_000;
 const TAIL_BYTES = 64 * 1024;
 /** a process's start is known to the second, and the clock can step: only an agent quiet this long before the start is taken for another process's */
 const START_SLACK_MS = 60_000;
-/** an agent id is a file name's part: nothing that could leave the folder */
-const AGENT_ID = /^[A-Za-z0-9_-]+$/;
-
-type Row = Record<string, unknown>;
-const row = (value: unknown): Row | null => typeof value === "object" && value !== null && !Array.isArray(value) ? value as Row : null;
 const text = (value: unknown): string | null => typeof value === "string" && value.trim().length > 0 ? value.trim().slice(0, 300) : null;
-const stamp = (value: unknown): number | null => { const at = typeof value === "string" ? Date.parse(value) : NaN; return Number.isFinite(at) ? at : null; };
 const iso = (at: number | null): string | null => at === null ? null : new Date(at).toISOString();
 
 export function remember<T>(map: Map<string, T>, key: string, value: T, cap: number): void {
   map.delete(key);
   map.set(key, value);
   if (map.size > cap) map.delete(map.keys().next().value!);
-}
-
-export interface TaskNotification {
-  taskId: string;
-  toolUseId: string | null;
-  status: "completed" | "failed" | "cancelled";
-  summary: string;
-  result: string;
-  /** whether it is a subagent's: a background command and a monitor use the same block */
-  agent: boolean;
-}
-
-export function taskNotification(content: string): TaskNotification | null {
-  const block = content.trim();
-  if (!block.startsWith("<task-notification>") || !block.endsWith("</task-notification>")) return null;
-  const tag = (name: string): string | null => block.match(new RegExp(`<${name}>([\\s\\S]*?)</${name}>`))?.[1]?.trim() ?? null;
-  const taskId = tag("task-id");
-  const raw = tag("status");
-  const summary = tag("summary");
-  if (taskId === null || !AGENT_ID.test(taskId) || raw === null || summary === null) return null;
-  // the answer may quote the closing tag itself: it runs to the last one
-  const from = block.indexOf("<result>");
-  const to = block.lastIndexOf("</result>");
-  return {
-    taskId,
-    toolUseId: tag("tool-use-id"),
-    status: raw === "completed" ? "completed" : raw === "failed" || raw === "error" ? "failed" : "cancelled",
-    summary,
-    result: from !== -1 && to > from ? block.slice(from + "<result>".length, to).trim() : "",
-    agent: summary.startsWith('Agent "'),
-  };
-}
-
-function blocksIn(entry: Row): string[] {
-  if (entry["type"] === "queue-operation") return entry["operation"] === "enqueue" && typeof entry["content"] === "string" ? [entry["content"]] : [];
-  if (entry["type"] === "attachment") {
-    const attachment = row(entry["attachment"]);
-    return attachment?.["commandMode"] === "task-notification" && typeof attachment["prompt"] === "string" ? [attachment["prompt"]] : [];
-  }
-  if (entry["type"] !== "user") return [];
-  const content = row(entry["message"])?.["content"];
-  if (typeof content === "string") return [content];
-  // only what the person's side wrote as text: a tool result that quotes a block is not one
-  return (Array.isArray(content) ? content : []).flatMap((value) => { const block = row(value); return block?.["type"] === "text" && typeof block["text"] === "string" ? [block["text"]] : []; });
 }
 
 export function lineNotifications(line: string): TaskNotification[] {
@@ -203,16 +155,6 @@ const TITLE_LENGTH = 120;
 const BACKGROUND_TOOLS = ["Bash", "Monitor", "ScheduleWakeup"];
 const commandLine = (line: string): boolean => BACKGROUND_TOOLS.some((name) => line.includes(`"name":"${name}"`)) || line.includes('"backgroundTaskId"') || line.includes('"local_workflow"') || line.includes('"timeoutMs"') || line.includes('"scheduledFor"') || line.includes('"scheduled_task_fire"') || line.includes('"task_id"') || line.includes('"shell_id"');
 
-function commandEnds(result: Row | null, at: number, notices: readonly TaskNotification[]): CommandEnd[] {
-  const ends: CommandEnd[] = [];
-  const ids = new Set<string>();
-  // TaskStop answers with the task it stopped, KillShell with the shell.
-  const stopped = typeof result?.["task_type"] === "string" ? result["task_id"] : result?.["shell_id"];
-  if (typeof stopped === "string") { ids.add(stopped); ends.push({ id: stopped, at, status: "cancelled", call: null }); }
-  for (const notice of notices) if (!notice.agent && !ids.has(notice.taskId)) { ids.add(notice.taskId); ends.push({ id: notice.taskId, at, status: notice.status, call: notice.toolUseId }); }
-  return ends;
-}
-
 function scanCommands(commands: Commands, entry: Row, at: number | null, notices: readonly TaskNotification[]): void {
   if (at === null) return;
   const seq = ++commands.seq;
@@ -255,22 +197,6 @@ function scanCommands(commands: Commands, entry: Row, at: number | null, notices
     if (told.some((known) => known.at === end.at && known.status === end.status && known.call === end.call)) continue;
     remember(commands.ends, end.id, [...told, { at: end.at, status: end.status, call: end.call, seq }].slice(-ENDS_PER_ID), MAX_NAMES);
   }
-}
-
-/**
- * A row naming another session (`session`: the transcript's name) ends none of this one's commands;
- * Claude Code writes `sessionId` on its rows, and a row without one is taken as this session's.
- */
-export function commandTerminals(line: string, session: string): CommandEnd[] {
-  if (!line.includes("<task-notification>") && !line.includes('"task_id"') && !line.includes('"shell_id"')) return [];
-  let entry: Row | null;
-  try { entry = row(JSON.parse(line)); } catch { return []; }
-  if (entry === null || ("sessionId" in entry && entry["sessionId"] !== session)) return [];
-  const at = stamp(entry["timestamp"]);
-  if (at === null) return [];
-  const content = row(entry["message"])?.["content"];
-  const failed = Array.isArray(content) && content.some((value) => { const block = row(value); return block?.["type"] === "tool_result" && block["is_error"] === true; });
-  return commandEnds(failed ? null : row(entry["toolUseResult"]), at, blocksIn(entry).flatMap((block) => taskNotification(block) ?? [])).filter((end) => end.id.length <= 300);
 }
 
 /**
@@ -861,11 +787,6 @@ export function subagentsSignature(parentPath: string, watch: readonly string[] 
   };
 }
 
-export interface SubagentDetail {
-  title: string | null;
-  agent: string | null;
-}
-
 /** The subagents named, by agent id, as their meta files say. An id that is not a plain word is none. */
 export function subagentDetails(parentPath: string, ids: Iterable<string>): Map<string, SubagentDetail> {
   const found = new Map<string, SubagentDetail>();
@@ -919,7 +840,6 @@ export function subagentDetails(parentPath: string, ids: Iterable<string>): Map<
  * `isSidechain`, `sessionId` and `agentId` on each). A file that says otherwise is no agent of the
  * session's; nothing of it is answered.
  */
-export const DETAIL_LIMITS: PaneBackgroundAgentDetail["limits"] = Object.freeze({ max_read_bytes: 256 * 1024, max_output_bytes: 128 * 1024, max_events: 128 });
 const DETAIL_HEAD_BYTES = 64 * 1024;
 const DETAIL_TAIL_BYTES = DETAIL_LIMITS.max_read_bytes - DETAIL_HEAD_BYTES;
 const DETAIL_RECORD_BYTES = 64 * 1024;
@@ -930,12 +850,8 @@ const fdPaths = ((): boolean => { try { return process.platform === "linux" && l
 
 export const detailIo = { openSync, readSync };
 
-export type DetailRefusal = "not_found" | "unavailable";
-
 /** Whether `id` can name a subagent's files: the scanner's word, and no longer than DETAIL_ID_LENGTH. */
 export const validDetailId = (id: string): boolean => id.length > 0 && id.length <= DETAIL_ID_LENGTH && AGENT_ID.test(id);
-
-type DetailEvent = PaneBackgroundAgentDetail["events"][number];
 
 /**
  * A file's identity as the swap checks compare it, read as BigInt: an NTFS file ID can pass Number.MAX_SAFE_INTEGER, and
@@ -1074,10 +990,6 @@ function userText(entry: Row): string | null {
   return joined.trim().length > 0 ? joined : null;
 }
 
-function cut(text: string, max: number): string {
-  return Buffer.from(text, "utf8").subarray(0, max).toString("utf8").replace(/\uFFFD+$/, "");
-}
-
 /**
  * `foreign`: a record says it is another session's or another agent's,
  * or no sidechain's; then the file is not this agent's, and nothing of it may be answered.
@@ -1183,22 +1095,6 @@ export function backgroundAgentDetail(parentPath: string, agentId: string): { de
       },
     };
   } finally { if (folder.fd !== null) closeSync(folder.fd); }
-}
-
-export function fitDetail(prompt: string | null, events: DetailEvent[], truncated: boolean): { prompt: string | null; events: DetailEvent[]; truncated: boolean } {
-  if (events.length > DETAIL_LIMITS.max_events) { events = events.slice(-DETAIL_LIMITS.max_events); truncated = true; }
-  let left = DETAIL_LIMITS.max_output_bytes;
-  if (prompt !== null && Buffer.byteLength(prompt, "utf8") > left) { prompt = cut(prompt, left); truncated = true; }
-  if (prompt !== null) left -= Buffer.byteLength(prompt, "utf8");
-  let first = events.length;
-  while (first > 0) {
-    const bytes = Buffer.byteLength(events[first - 1]!.text, "utf8");
-    if (bytes > left) break;
-    left -= bytes;
-    first -= 1;
-  }
-  if (first > 0) { events = events.slice(first); truncated = true; }
-  return { prompt, events, truncated };
 }
 
 /**

@@ -17,6 +17,8 @@ import { DEFAULT_ACCOUNT_SERVICE } from "../routes/static.ts";
 import { loadRelayIdentity, RelayIdentityError, rotateRelayIdentity, savedIdentityReader, savedServerId } from "./identity.ts";
 import type { RelayIdentity } from "./identity.ts";
 import { SignedInSessions } from "./admissions.ts";
+import { ResumeTable } from "./resume.ts";
+import { relayClock } from "./session.ts";
 import { DirectCarrier } from "./direct.ts";
 import type { DirectCarrierOptions } from "./direct.ts";
 import { RelayLink, relayEnforcesPasses } from "./link.ts";
@@ -24,6 +26,7 @@ import type { RelayLinkOptions } from "./link.ts";
 import { RelayPairingApprovals } from "./pairing-approvals.ts";
 import { RelayPairCodes } from "./pair-code.ts";
 import { RelayPassKeeper, type RelayPassClock } from "./pass.ts";
+import { forgetIssuedSeq, pcSuites, signedSuiteRecord, suitesPath } from "./suites.ts";
 import type { RelayPassNotice } from "./link.ts";
 
 export const ACCOUNT_ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -173,6 +176,8 @@ export class RelayService {
   private directStarting: Promise<void> = Promise.resolve();
   /** signed-in sessions over the relay links and the direct carriers alike, against one set of limits */
   private readonly signedIn = new SignedInSessions();
+  /** the sessions held through a lost carrier, over the same links and carriers, so one may come back on another route */
+  private readonly resumeTable = new ResumeTable({ clock: relayClock });
   /** whether direct connections are on, read once from `relay/direct.json`: on unless turned off */
   private directOn: boolean | undefined;
 
@@ -463,7 +468,8 @@ export class RelayService {
 
   private startDirect(services: RequestServices, identity: RelayIdentity): void {
     if (!this.options.direct || !this.directAvailable || this.directCarrier || !this.directEnabled()) return;
-    this.directCarrier = new DirectCarrier({ ...this.options.direct, identity, services, port: this.port, sessions: this.signedIn,
+    this.directCarrier = new DirectCarrier({ ...this.options.direct, identity, services, port: this.port, sessions: this.signedIn, resumeTable: this.resumeTable,
+      suites: () => pcSuites(), suiteRecord: (suites) => signedSuiteRecord(this.options.stateDir, identity, suites),
       ...(this.options.clock ? { clock: this.options.clock } : {}), ...(this.options.serverVersion ? { serverVersion: this.options.serverVersion } : {}),
       ...(this.options.minSupportedClient ? { minSupportedClient: this.options.minSupportedClient } : {}) });
     this.directStarting = this.directCarrier.start();
@@ -524,9 +530,10 @@ export class RelayService {
       if (choice.save) try { writePrivateState(this.regionPath(), { relay, measured_at: Date.now() }); } catch {}
       const regional = new RelayLink({
         relay, identity, services, port: this.port, ...this.passOptions(relay, false),
+        suites: () => pcSuites(), suiteRecord: (suites) => signedSuiteRecord(this.options.stateDir, identity, suites),
         connect: this.options.connect, clock: this.options.clock, random: this.options.random, serverVersion: this.options.serverVersion,
         minSupportedClient: this.options.minSupportedClient,
-        relayHints: () => this.relayHints(), directCarriers: (tailnet) => this.directCarriers(tailnet), sessions: this.signedIn,
+        relayHints: () => this.relayHints(), directCarriers: (tailnet) => this.directCarriers(tailnet), sessions: this.signedIn, resumeTable: this.resumeTable,
         onState: (phase) => { if (this.regionalLink === regional) this.regionalPhase = phase; },
       });
       this.regionalLink = regional;
@@ -575,7 +582,8 @@ export class RelayService {
     if (services.serveOnly) { this.blocked = "serve_only"; return this.status(); }
     if (this.link) return this.status();
     try {
-      this.identity = loadRelayIdentity(this.options.stateDir);
+      const identity = loadRelayIdentity(this.options.stateDir);
+      this.identity = identity;
       // Authorization reaches disk before the first outbound socket.
       if (services.token === "") services.devices.closeGate();
       writePrivateState(join(this.options.stateDir, "relay", "state.json"), { enabled: true });
@@ -586,9 +594,10 @@ export class RelayService {
       this.startPass(this.identity);
       const link = new RelayLink({
         relay: this.relay, identity: this.identity, services, port: this.port, ...this.passOptions(this.relay, true),
+        suites: () => pcSuites(), suiteRecord: (suites) => signedSuiteRecord(this.options.stateDir, identity, suites),
         connect: this.options.connect, clock: this.options.clock, random: this.options.random, serverVersion: this.options.serverVersion,
         minSupportedClient: this.options.minSupportedClient,
-        relayHints: () => this.relayHints(), directCarriers: (tailnet) => this.directCarriers(tailnet), sessions: this.signedIn,
+        relayHints: () => this.relayHints(), directCarriers: (tailnet) => this.directCarriers(tailnet), sessions: this.signedIn, resumeTable: this.resumeTable,
         onState: (phase, error, code) => { if (this.link === link) { this.phase = phase; this.error = error; this.errorCode = code ?? null; } },
       });
       this.link = link;
@@ -618,6 +627,8 @@ export class RelayService {
     this.passRefused = false;
     // a code names this PC's key: it goes with the link
     this.pairCodes?.cancel();
+    // every held session ends with the service, its secrets zeroed now: the links and carriers below hold no suspended one
+    this.resumeTable.endAll();
     this.ending = Promise.all([this.ending, link?.stop(), regional?.stop(), this.stopDirect()]).then(() => undefined);
     return this.ending;
   }
@@ -749,6 +760,9 @@ export class RelayService {
       // a new relay identity is a new PC to the account: the binding of the old one is cleared (P12, T59)
       services.devices.clearAccountBinding("identity_reset", "pc");
       this.identity = rotateRelayIdentity(this.options.stateDir);
+      // the suite record's seq was this identity's: the next one starts again from the clock
+      try { rmSync(suitesPath(this.options.stateDir), { force: true }); } catch {}
+      forgetIssuedSeq(this.options.stateDir);
       this.blocked = null;
     } finally { this.resetting = false; }
     return this.enabled ? this.start() : this.status();
