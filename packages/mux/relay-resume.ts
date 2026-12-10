@@ -676,6 +676,8 @@ export class ClientResumeAttempt {
   private readonly cancelTimer: CancelTimer;
   private success = false;
   private readonly overHooks: (() => void)[] = [];
+  /** Lanes the caller scheduled and has not registered yet: the attempt is not over while one is held. */
+  private reserved = 0;
 
   constructor(readonly session: ClientResume, readonly keys: ResumeAttempt, readonly kind: "every" | "direct", readonly deadline: number) {
     const settled = Promise.withResolvers<AttemptReport>();
@@ -706,6 +708,22 @@ export class ClientResumeAttempt {
     return lane;
   }
 
+  /**
+   * Holds the attempt open for a lane that is scheduled and not registered yet (a relay lane behind a direct head start,
+   * a direct candidate queued for a place): a lane that ends before it does not end the attempt. The release, once,
+   * comes when that lane registered or will never run.
+   */
+  reserve(): () => void {
+    this.reserved++;
+    let held = true;
+    return () => {
+      if (!held) return;
+      held = false;
+      this.reserved--;
+      if (this.lanes.length > 0) this.laneEnded();
+    };
+  }
+
   /** Runs once the attempt is over, whatever ended it. */
   onOver(hook: () => void): void {
     if (this.phase === "over") hook();
@@ -729,7 +747,7 @@ export class ClientResumeAttempt {
 
   /** @internal A lane ended: with no answer taken and no lane left, the attempt is over. */
   laneEnded(): void {
-    if (this.phase === "open" && this.lanes.every((lane) => lane.role !== "lane")) this.over();
+    if (this.phase === "open" && this.reserved === 0 && this.lanes.every((lane) => lane.role !== "lane")) this.over();
   }
 
   /**

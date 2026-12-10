@@ -912,6 +912,14 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
             wipeResume();
             if (!adapter.live) adapter.end();
           },
+          // a missed PONG on a live resumable session is its carrier's loss, as a close is: held for a resume, whatever
+          // order a wake's check and this deadline ran in, and its probe waits on (DESIGN 2.5, the clock answer)
+          onProbeExpired: () => {
+            const held = core;
+            if (closing || phase !== "ready" || held?.state !== "live" || !held.adapter.resumable) return false;
+            stop(new MuxProtocolError("timeout", "PONG timed out"), 4000, socket);
+            return core?.state === "suspended";
+          },
           onClose: (error) => stop(error),
         });
         adapter.bind(mux, { send: (data) => carrier.send(data) });

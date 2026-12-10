@@ -62,6 +62,11 @@ export interface Transport {
   onResumeCheck?(check: () => boolean): () => void;
   /** Reopen the page's own lost carrier now, without waiting for its automatic retry. */
   reconnectNow?(): void;
+  /**
+   * The transport that opens a socket to `url` and carries it, whose resume, notices and probes are that socket's: a
+   * router names the PC it routes `url` to. This transport itself when absent.
+   */
+  carrierFor?(url: string): Transport;
 }
 
 /**
