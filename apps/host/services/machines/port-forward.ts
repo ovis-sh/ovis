@@ -14,7 +14,7 @@ export class MachineForwardError extends Error {
   }
 }
 
-export interface WebForward { port: number; ssh: SshForward; retiring?: true }
+interface WebForward { port: number; ssh: SshForward; retiring?: true }
 
 /** One opening shared by every request for the same bind and port: cancelled only once all of them left. */
 interface PendingWebForward { opening: Promise<number>; waiters: number; abort: AbortController }
@@ -26,7 +26,7 @@ export interface WebForwards {
 }
 
 /** What a forward reads of the PC's runtime, each time: it holds the forwards and stops when the connection changes. */
-export interface ForwardedPc {
+interface ForwardedPc {
   readonly machine: Pick<Machine, "kind" | "state">;
   readonly ssh?: SshConnection;
   webForwards?: WebForwards;
