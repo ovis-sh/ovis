@@ -569,6 +569,13 @@ export class GhosttyTerminal {
     if (held) {
       this.holdTimer = setTimeout(() => {
         this.holdTimer = null;
+        // output already here may close the block: it is parsed first, so a frame that arrived whole is drawn whole
+        if (this.writeHead < this.writes.length && !this.pending) {
+          if (this.draining !== null) clearTimeout(this.draining);
+          this.drainWrites(Number.POSITIVE_INFINITY);
+        }
+        // closed by what was queued, or a new block opened in it with a timeout of its own
+        if (this.holdTimer !== null || !this.syncOutputMode()) return;
         try { this.vt?.releaseHold(); } catch (error) { this.fail(error); }
       }, SYNC_HOLD_MS);
     } else if (!this.holdingRedraw()) this.schedule(true);
@@ -703,13 +710,13 @@ export class GhosttyTerminal {
     this.draining = setTimeout(() => this.drainWrites());
   }
 
-  private drainWrites(): void {
+  private drainWrites(budget = WRITE_BUDGET_MS): void {
     this.draining = null;
     this.inDrain = true;
     const start = performance.now();
     try {
       while (!this.disposed && !this.pending && this.writeHead < this.writes.length) {
-        if (performance.now() - start > WRITE_BUDGET_MS) {
+        if (performance.now() - start > budget) {
           this.draining = setTimeout(() => this.drainWrites());
           return;
         }

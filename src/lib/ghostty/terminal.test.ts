@@ -26,7 +26,7 @@ afterEach(() => {
  * A terminal with a real engine whose drawn frames are recorded as the number of rows they showed with text, at 60 Hz
  * frames of the fake clock: `at(ms, data)` writes as the server's frames come, `until(ms)` runs the clock and the frames.
  */
-async function framedTerminal(cols: number, rows: number) {
+async function framedTerminal(cols: number, rows: number, { holds = false } = {}) {
   jest.useFakeTimers();
   const frames = new Map<number, FrameRequestCallback>();
   let nextFrame = 1;
@@ -34,7 +34,8 @@ async function framedTerminal(cols: number, rows: number) {
   Object.defineProperty(globalThis, "cancelAnimationFrame", { configurable: true, value: (id: number) => { frames.delete(id); } });
   Object.defineProperty(globalThis, "document", { configurable: true, value: { hidden: false, addEventListener() {}, removeEventListener() {} } });
   const term = new GhosttyTerminal({ cols, rows });
-  const vt = await GhosttyVt.create(cols, rows);
+  // `holds`: the engine reports a program's synchronized updates (DEC 2026) to the terminal, as the terminal's own does
+  const vt = await GhosttyVt.create(cols, rows, holds ? { onHold: (held) => (term as unknown as { held(held: boolean): void }).held(held) } : undefined);
   const filled = (): number => {
     let count = 0;
     for (let y = 0; y < rows; y++) if (vt.rowText(vt.history().scrollback + y)?.codes.some((code) => code > 32)) count++;
@@ -45,7 +46,13 @@ async function framedTerminal(cols: number, rows: number) {
   priv.vt = vt;
   // the selection asks for a frame whenever output is parsed, as terminalSelection's refresh does
   priv.selection = { refresh: () => term.refresh(), drawnSelection: () => null, clearSelection() {}, dispose() {} };
-  priv.renderer = { draw: () => { drawn.push({ t: performance.now(), filled: filled() }); return true; }, shift() {}, fit() {}, restyle() {}, dispose() {} };
+  // with `holds`, a frame counts the rows the renderer is handed (the engine's frame, which a hold keeps), not the live grid
+  const shown: string[] = [];
+  const framed = (): number => {
+    vt.frame((y, runs) => { shown[y] = runs.flatMap((run) => run.cells.map((cell) => cell.text)).join("").trim(); });
+    return shown.filter((row) => row.length > 0).length;
+  };
+  priv.renderer = { draw: () => { drawn.push({ t: performance.now(), filled: holds ? framed() : filled() }); return true; }, shift() {}, fit() {}, restyle() {}, dispose() {} };
   priv.pending = false;
   const start = performance.now();
   return {
@@ -62,6 +69,21 @@ async function framedTerminal(cols: number, rows: number) {
     since: (ms: number) => drawn.filter((frame) => frame.t - start >= ms),
   };
 }
+
+test("a synchronized frame whose close arrived before the hold's timeout is drawn whole, however late its parse runs", async () => {
+  const t = await framedTerminal(40, 12, { holds: true });
+  const rowsOf = (from: number, to: number) => Array.from({ length: to - from }, (_, row) => `row ${from + row}`).join("\r\n");
+  const priv = t.term as unknown as { draining: ReturnType<typeof setTimeout> | null; drainWrites(): void };
+  t.at(0, `\x1b[?2026h\x1b[2J\x1b[H${rowsOf(0, 6)}`);
+  t.until(992);
+  expect(t.since(16).map((frame) => frame.filled).filter((filled) => filled > 0)).toEqual([]);
+  // the rest and the close reach the page before the timeout, but the page is busy: their parse runs 135 ms late
+  priv.draining = setTimeout(() => priv.drainWrites(), 135);
+  t.term.write(`\r\n${rowsOf(6, 12)}\x1b[?2026l`);
+  t.until(1300);
+  expect(t.since(992).map((frame) => frame.filled)).toEqual([12]);
+  t.term.dispose();
+});
 
 /** agy's screen: a banner, a prompt box and a footer, 13 rows, the cursor on the last */
 const AGY_SCREEN = Array.from({ length: 13 }, (_, row) => `agy row ${row}`).join("\r\n");
