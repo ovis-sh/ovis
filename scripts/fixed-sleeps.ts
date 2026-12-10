@@ -112,12 +112,15 @@ function sleepHelpers(code: string, source: string): { names: Set<string>; defin
   return { names, definitions, yields };
 }
 
-/** The lines of the waits in `text` that pass a set time: `fixed` ones, and `marked` ones a `// fixed wait:` excuses. */
-function setWaits(text: string): { fixed: number[]; marked: number[] } {
+/** A wait in a file: the line its call starts on, the line the call closes on, and the column its counted call starts at. */
+type Wait = { line: number; end: number; column: number };
+
+/** The waits in `text` that pass a set time: `fixed` ones, and `marked` ones a `// fixed wait:` excuses. */
+function setWaits(text: string): { fixed: Wait[]; marked: Wait[] } {
   const code = stripComments(text, { strings: true });
   const lines = text.split("\n");
-  const fixed: number[] = [];
-  const marked: number[] = [];
+  const fixed: Wait[] = [];
+  const marked: Wait[] = [];
   const helpers = sleepHelpers(code, stripComments(text));
   const calls = helpers.names.size ? [...code.matchAll(new RegExp(`(?<![\\w.])(?:${[...helpers.names].join("|")})\\s*\\((?!\\s*0\\s*\\))`, "g"))] : [];
   const sleeps = [...code.matchAll(SLEEP)].filter((match) => !helpers.definitions.has(match.index));
@@ -131,23 +134,26 @@ function setWaits(text: string): { fixed: number[]; marked: number[] } {
     const before = codeLine.slice(0, match.index - (code.lastIndexOf("\n", match.index) + 1));
     if (/^\s*(?:while|for)\s*\(/.test(before) && BOUND.test(before)) continue;
     if (inBoundedLoop(code, match.index)) continue;
-    (MARKER.test(lines[line - 1]!) || MARKER.test(lines[line - 2] ?? "") ? marked : fixed).push(line);
+    const end = lineOf(code, closing(code, code.indexOf("(", match.index)));
+    const wait = { line, end, column: match.index - (code.lastIndexOf("\n", match.index) + 1) };
+    (MARKER.test(lines[line - 1]!) || MARKER.test(lines[line - 2] ?? "") ? marked : fixed).push(wait);
   }
   return { fixed, marked };
 }
 
-const listed = (file: string, text: string, at: readonly number[]): string[] => {
+const listed = (file: string, text: string, at: readonly Wait[]): string[] => {
   const lines = text.split("\n");
-  return at.map((line) => `${file}:${line}: ${lines[line - 1]!.trim().slice(0, 160)}`);
+  return at.map(({ line }) => `${file}:${line}: ${lines[line - 1]!.trim().slice(0, 160)}`);
 };
 
 /**
- * The move keys of the waits at `at` in `text`: each wait's line as written, indentation and all, with the line above
- * when its marker stands there, so a wait matches another only with its code and its reason.
+ * The move keys of the waits at `at` in `text`: the column its counted call starts at, then every line from the one above
+ * the call (where its marker may stand) to the one the call closes on, as written, indentation and all. A wait matches
+ * another only with all of its call, its reason and which call on its line is the one counted.
  */
-const keyed = (text: string, at: readonly number[]): string[] => {
+const keyed = (text: string, at: readonly Wait[]): string[] => {
   const lines = text.split("\n");
-  return at.map((line) => !MARKER.test(lines[line - 1]!) && MARKER.test(lines[line - 2] ?? "") ? `${lines[line - 2]}\n${lines[line - 1]}` : lines[line - 1]!);
+  return at.map(({ line, end, column }) => [column, ...lines.slice(Math.max(0, line - 2), end)].join("\n"));
 };
 
 export const fixedSleeps = (file: string, text = read(file)): string[] => listed(file, text, setWaits(text).fixed);
