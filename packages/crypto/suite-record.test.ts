@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, mock, test } from "bun:test";
+import { afterAll, beforeEach, describe, expect, mock, test } from "bun:test";
 import * as curves from "@noble/curves/ed25519.js";
 import * as hkdfModule from "@noble/hashes/hkdf.js";
 import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
@@ -35,6 +35,11 @@ await mock.module("@noble/curves/ed25519.js", () => ({
   },
 }));
 const suiteRecord = await import("./suite-record.ts");
+// The test run shares one module registry: put the real modules back for every file that runs after this one.
+afterAll(async () => {
+  await mock.module("@noble/hashes/hkdf.js", () => realHkdf);
+  await mock.module("@noble/curves/ed25519.js", () => realCurves);
+});
 const { nextSuiteRecord, signSuiteRecord, verifySuiteRecord } = suiteRecord;
 type SuiteRecord = import("./suite-record.ts").SuiteRecord;
 
