@@ -155,8 +155,8 @@ describe.skipIf(process.platform === "win32")("debInstallCommand", () => {
   });
 });
 
-// bun test fails the test that leaves a rejection unhandled, even one left as it returns and whatever listens for
-// unhandledRejection: the runner itself is the check that nothing is left so
+// bun test fails the run on a rejection left unhandled, even one left as a test returns (it may be reported against the
+// next test): the runner itself is the check that these leave none
 describe("checkForUpdates", () => {
   it("leaves a failed download to the updater's error event, never an unhandled rejection", async () => {
     const root = mkdtempSync(join(tmpdir(), "ovis-desktop-check-"));

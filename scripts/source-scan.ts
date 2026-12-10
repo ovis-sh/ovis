@@ -122,11 +122,20 @@ export function fail(offenders: string[], instruction: string): void {
 
 /** The last token before `out`'s end allows a regular expression literal there, not division: an operator or keyword. */
 const regexMayStart = (out: string): boolean => {
-  const before = /(?:([\w$]+)|(\S))\s*$/.exec(out.slice(-200));
-  if (before === null) return true;
-  if (before[1] !== undefined) return /^(?:return|typeof|case|do|else|in|of|new|delete|void|throw|yield|await)$/.test(before[1]);
-  // `<` is left out: in TSX, `</` closes a tag
-  return "(,=:[!&|?{};+-*%>~^".includes(before[2]!);
+  let end = out.length;
+  while (end > 0 && /\s/.test(out[end - 1]!)) end -= 1;
+  if (end === 0) return true;
+  const last = out[end - 1]!;
+  if (/[\w$]/.test(last)) {
+    let start = end;
+    while (start > 0 && /[\w$]/.test(out[start - 1]!)) start -= 1;
+    // a keyword written as a property (`x.return / 2`) is a value
+    return out[start - 1] !== "." && /^(?:return|typeof|case|do|else|in|of|new|delete|void|throw|yield|await)$/.test(out.slice(start, end));
+  }
+  // `x++ / 2` divides; `<` is left out, as `</` closes a TSX tag; and so is `}`: it ends an object, a JSX attribute or a
+  // template's `${…}` (which this reader does not track) as often as a block
+  if ((last === "+" || last === "-") && out[end - 2] === last) return false;
+  return "(,=:[!&|?{;+-*%>~^".includes(last);
 };
 
 /** The end of the regular expression literal opening at `start`, flags included, or -1 when none closes on its line. */

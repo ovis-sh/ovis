@@ -14,10 +14,15 @@ describe("stripComments", () => {
       "await new Promise(setImmediate);         ",
     ]);
     expect(stripComments(code)).toBe(code.replace(" // after", "         "));
+    // a long comment before a regex does not hide the token that allows it
+    const long = "x = (\n// " + "y".repeat(300) + "\n/[`]/.test(s));";
+    expect(stripComments(long, { strings: true }).split("\n")[2]).toBe("/   /.test(s));");
   });
 
   it("still reads a slash after a value as division", () => {
-    for (const code of ["const half = total / 2; const s = 'a/b';", "f(x) / g(y) / 'z'", "a[1] / 2 / `t`"]) {
+    for (const code of ["const half = total / 2; const s = 'a/b';", "f(x) / g(y) / 'z'", "a[1] / 2 / `t`", "i++ / 2 / `t`", "o.return / 2 / `t`",
+      // a `}` closing a template's `${` (which the reader does not track) or a JSX attribute, then a slash
+      "const p = `a ${f(`${h}/.config`)} b`;", "<A b={c} /><B d={`x/y`} />"]) {
       expect(stripComments(code, { strings: true })).toBe(code.replace(/(['`])[^'`]*\1/g, (s) => s[0] + " ".repeat(s.length - 2) + s[0]));
     }
   });
