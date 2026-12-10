@@ -219,6 +219,9 @@ function warnings(): () => string[] {
   return () => warn.mock.calls.map((call) => String(call[0]));
 }
 
+/** A history's value without when its record was observed (bookkeeping, not what the tests compare). */
+const withoutIds = (suite: RelayDevice["suite"]): RelayDevice["suite"] => suite && { ...suite, recordObservedAt: undefined };
+
 const digestOf = (text: string | undefined): string => toBase64Url(sha256(utf8ToBytes(text ?? "")));
 
 /** The final WELCOME as a PC from before the strip check sends it: no feature, no digest, no record. */
@@ -272,7 +275,7 @@ describe("E-03 strip check and suite record, real host session and real phone ch
     const channel = await link.opened();
     expect(channel.security).toEqual({ suite: 1 });
     expect(link.tap.ended).toBeUndefined();
-    expect(link.saved?.suite).toEqual({ best: 1, record: (stored ? sent : before) as SuiteRecord });
+    expect(withoutIds(link.saved?.suite)).toEqual({ best: 1, record: (stored ? sent : before) as SuiteRecord });
     expect(log().filter((line) => line.includes(logged))).toHaveLength(1);
   });
 
@@ -283,7 +286,7 @@ describe("E-03 strip check and suite record, real host session and real phone ch
       key: toBase64Url(Uint8Array.from([1, ...new Uint8Array(31)])), sig: toBase64Url(new Uint8Array(64)) }) });
     const channel = await link.opened();
     expect(channel.security).toEqual({ suite: 1 });
-    expect(link.saved?.suite).toEqual({ best: 1 });
+    expect(withoutIds(link.saved?.suite)).toEqual({ best: 1 });
     expect(log().filter((line) => line.includes("did not verify"))).toHaveLength(1);
   });
 
@@ -318,7 +321,7 @@ describe("E-03 strip check and suite record, real host session and real phone ch
     const channel = await link.opened();
     expect(channel.server.features).not.toContain(E2EE_SUITE);
     expect(channel.security).toEqual({ suite: 1, notice: "pc_older" });
-    expect(link.saved?.suite).toEqual({ best: 2, record: before! });
+    expect(withoutIds(link.saved?.suite)).toEqual({ best: 2, record: before! });
     expect(log().filter((line) => line.includes("pc_older"))).toHaveLength(1);
   });
 
@@ -363,13 +366,13 @@ describe("E-03 strip check and suite record, real host session and real phone ch
     const history = new Map<string, NonNullable<RelayDevice["suite"]>>();
     const key = `${deriveServerId(keys.publicKey)} ${exportPublicKey(keys.publicKey)}`;
     await (await connect({ keys, history })).opened();
-    expect(history.get(key)).toEqual({ best: 1, record: sign(keys, [1], SEQ) });
+    expect(withoutIds(history.get(key))).toEqual({ best: 1, record: sign(keys, [1], SEQ) });
     // as a connection on a stronger suite leaves it
     history.set(key, { best: 2, record: sign(keys, [2, 1], SEQ) });
     for (const row of ["first", "second"]) {
       const channel = await (await connect({ keys, history, editWelcome: asOlderPc })).opened();
       expect([row, channel.security]).toEqual([row, { suite: 1, notice: "pc_older" }]);
-      expect(history.get(key)).toEqual({ best: 2, record: sign(keys, [2, 1], SEQ) });
+      expect(withoutIds(history.get(key))).toEqual({ best: 2, record: sign(keys, [2, 1], SEQ) });
     }
     expect(log().filter((line) => line.includes("pc_older"))).toHaveLength(2);
   });
@@ -531,11 +534,11 @@ describe("E-03 strip check and suite record, real host session and real phone ch
     await bounded(legacyAuthOk.promise, 10_000, "the older PC's AUTH_OK, held");
     (await (await connect({ keys, suites: store.suites })).opened()).close();
     await bounded(store.written(1), 10_000, "the checked open's write");
-    expect(store.values.get(key)).toEqual({ best: 1, record: sign(keys, [1], SEQ) });
+    expect(withoutIds(store.values.get(key))).toEqual({ best: 1, record: sign(keys, [1], SEQ) });
     releaseLegacy.resolve();
     (await legacy.opened()).close();
     await bounded(store.written(2), 10_000, "both writes");
-    expect(store.values.get(key)).toEqual({ best: 1, record: sign(keys, [1], SEQ) });
+    expect(withoutIds(store.values.get(key))).toEqual({ best: 1, record: sign(keys, [1], SEQ) });
   });
 
   // Astra, fourth and fifth pass: an observation whose write failed stays on the row, so even a client that started
@@ -557,6 +560,55 @@ describe("E-03 strip check and suite record, real host session and real phone ch
     expect(values.get(phone.key)?.record?.seq).toBe(102);
     expect(phone.rows.get(phone.serverId)?.suite_pending).toEqual([]);
     expect(log().filter((line) => line.includes("goes with the next write"))).toHaveLength(1);
+  });
+
+  // Astra, final: the same live history replays an observation whose write failed, though the next open is on another row
+  // Astra, final and confirm: a copy left on a row is older than the record it would replace, however many connections came between
+  it.each([0, 33])("keeps a record 102 whose write failed once on a fresh row through the same history, and a later 103 when the stale copy is replayed after %p more connections", async (between) => {
+    const log = warnings();
+    const phone = await onePhone();
+    const values = new Map([[phone.key, { best: 1, record: sign(phone.keys, [1], 101) }]]);
+    const keyed = keyedStore(values);
+    keyed.failNext();
+    const firstRows = new Map(phone.rows);
+    const freshRows = new Map(phone.rows);
+    const open = async (rows: Map<string, RelayDevice>, suites: RelayDeviceStore["suites"], options: Parameters<typeof connect>[0] = {}) =>
+      (await (await connect({ on: phone.fixture, device: phone.device, keys: phone.keys, store: rowStore(rows, suites), ...options })).opened()).close();
+    (await (await connect({ on: phone.fixture, device: phone.device, keys: phone.keys, store: rowStore(firstRows, keyed.suites), record: () => sign(phone.keys, [1], 102) })).opened(false)).close();
+    await bounded(keyed.attempted(1), 10_000, "the write the store refuses");
+    await open(freshRows, keyed.suites, { editWelcome: asOlderPc });
+    expect(values.get(phone.key)?.record?.seq).toBe(102);
+    // the first row still holds its copy of 102
+    expect(firstRows.get(phone.serverId)?.suite_pending).toHaveLength(1);
+    await open(freshRows, keyed.suites, { record: () => sign(phone.keys, [1], 103) });
+    for (let index = 0; index < between; index++) await open(freshRows, keyed.suites, { editWelcome: asOlderPc });
+    // a client that starts again reopens the first row: its stale 102 is older than the 103 it would replace
+    await open(firstRows, keyedStore(values).suites, { editWelcome: asOlderPc });
+    expect(values.get(phone.key)?.record?.seq).toBe(103);
+    expect(firstRows.get(phone.serverId)?.suite_pending).toEqual([]);
+    // a 102 the PC really sends later is still taken, and said
+    await open(freshRows, keyed.suites, { record: () => sign(phone.keys, [1], 102) });
+    expect(values.get(phone.key)?.record?.seq).toBe(102);
+    expect(log().filter((line) => line.includes("lower_seq"))).toHaveLength(1);
+  });
+
+  // Astra, final: an earlier connection's notice, replayed after a restart, is said as that connection's and told to no one
+  it("logs an earlier older-PC connection's pc_older when its observation is written after a restart, and tells the new connection only its own", async () => {
+    const log = warnings();
+    const phone = await onePhone();
+    const values = new Map([[phone.key, { best: 2 }]]);
+    let keyed = keyedStore(values);
+    keyed.failNext();
+    const earlier = await connect({ on: phone.fixture, device: phone.device, keys: phone.keys, store: rowStore(phone.rows, keyed.suites), editWelcome: asOlderPc });
+    (await earlier.opened(false)).close();
+    await bounded(keyed.attempted(1), 10_000, "the write the store refuses");
+    expect(earlier.notices).toEqual([]);
+    keyed = keyedStore(values);
+    const now = await connect({ on: phone.fixture, device: phone.device, keys: phone.keys, store: rowStore(phone.rows, keyed.suites) });
+    (await now.opened()).close();
+    expect(now.notices).toEqual(["pc_suite_off"]);
+    expect(log().filter((line) => line.includes("an earlier connection") && line.includes("pc_older"))).toHaveLength(1);
+    expect(values.get(phone.key)?.best).toBe(1);
   });
 
   // Astra, fifth pass: two observations in one write make one move, so one pc_suite_off, told by its owner alone
@@ -593,7 +645,7 @@ describe("E-03 strip check and suite record, real host session and real phone ch
     expect(channel.security).toEqual({ suite: 1, notice: "pc_suite_off" });
     // shown, so it is gone from the history: the next connection says nothing
     await bounded(store.written(2), 10_000, "the write that marks it shown");
-    expect(store.values.get(key)).toEqual({ best: 1, record: sign(keys, [1], SEQ) });
+    expect(withoutIds(store.values.get(key))).toEqual({ best: 1, record: sign(keys, [1], SEQ) });
     const next = await connect({ keys, suites: store.suites });
     await next.opened();
     expect(next.notices).toEqual([]);
@@ -649,10 +701,10 @@ describe("E-03 strip check and suite record, real host session and real phone ch
     const offer: RelayOffer = { v: 1, server_id: serverId, server_public_key: exportPublicKey(keys.publicKey), relay: "wss://relay.ovis.example" };
     const record = sign(keys, [2, 1], SEQ);
     writeFileSync(path, JSON.stringify({ v: 1, offer, device_id: device.id, label: "Relay PC", public_spki: publicKey,
-      private_pkcs8: Buffer.from(await crypto.subtle.exportKey("pkcs8", pair.privateKey)).toString("base64url"), suite: { best: 2, record } }));
+      private_pkcs8: Buffer.from(await crypto.subtle.exportKey("pkcs8", pair.privateKey)).toString("base64url"), suite: { best: 2, record, recordObservedAt: 1_000 } }));
     const reconnect = async (expected: string) => {
       const store = await RelayPcKey.load(path, () => true);
-      expect([expected, (await store.get(serverId))?.suite]).toEqual([expected, { best: 2, record }]);
+      expect([expected, (await store.get(serverId))?.suite]).toEqual([expected, { best: 2, record, recordObservedAt: 1_000 }]);
       const link = await connect({ on: fixture, device, keys, store, editWelcome: asOlderPc });
       const channel = await link.opened();
       channel.close();
@@ -660,7 +712,7 @@ describe("E-03 strip check and suite record, real host session and real phone ch
     };
     await reconnect("the first start");
     await reconnect("after a reload");
-    expect(JSON.parse(readFileSync(path, "utf8")).suite).toEqual({ best: 2, record });
+    expect(JSON.parse(readFileSync(path, "utf8")).suite).toEqual({ best: 2, record, recordObservedAt: 1_000 });
     expect(log().filter((line) => line.includes("pc_older"))).toHaveLength(2);
   });
 
@@ -675,7 +727,7 @@ describe("E-03 strip check and suite record, real host session and real phone ch
     const history = new Map([[key, kept]]);
     const channel = await (await connect({ keys, history, suite: () => ({ best: 1 }), editWelcome: asOlderPc })).opened();
     expect(channel.security).toEqual({ suite: 1, ...(notice === undefined ? {} : { notice }) });
-    expect(history.get(key)).toEqual(kept);
+    expect(withoutIds(history.get(key))).toEqual(kept);
   });
 
   // (m): the invariant that lets a WELCOME without the digest mean an older PC

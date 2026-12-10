@@ -34,10 +34,12 @@ export interface RelayDevice {
   /**
    * `best`: the strongest Noise suite this device negotiated with this PC's key (packages/crypto/suite-record.ts
    * suiteNotice). `record`: the last suite record the PC signed that checked out (verifySuiteRecord). `unshown`: a notice that
-   * is shown once and was not shown yet (openRelayChannel onSecurityNotice). None of them ever refuses
+   * is shown once and was not shown yet (openRelayChannel onSecurityNotice). `recordObservedAt`: when the observation that
+   * brought `record` was made (SuiteObservation `at`); an older observation replayed later never changes it. None of them
+   * ever refuses
    * a connection.
    */
-  readonly suite?: { readonly best: number; readonly record?: SuiteRecord; readonly unshown?: "pc_suite_off" };
+  readonly suite?: { readonly best: number; readonly record?: SuiteRecord; readonly recordObservedAt?: number; readonly unshown?: "pc_suite_off" };
   /**
    * What connections on this row saw of the PC's suites that is not in the suite history yet (openRelayChannel): kept
    * with admission and cleared once a write of the history has it, so a write that fails loses nothing, also after a
@@ -46,9 +48,13 @@ export interface RelayDevice {
   readonly suite_pending?: readonly SuiteObservation[];
 }
 
-/** One connection's observation: whether the PC stated the digest, and the record its final WELCOME carried, unchecked. */
+/**
+ * One connection's observation: when it was made (this device's clock at admission), whether the PC stated the digest,
+ * and the record its final WELCOME carried, unchecked.
+ */
 export interface SuiteObservation {
   readonly id: string;
+  readonly at: number;
   readonly checked: boolean;
   readonly record?: unknown;
 }

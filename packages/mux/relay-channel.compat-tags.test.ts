@@ -84,7 +84,8 @@ for (const [tag, commit] of RELAY_COMPAT_TAGS) {
     expect(signedIn.device.device_id).toBe(paired.device.device_id);
     await wait(signedIn.historySaved!, "the suite history's write");
     expect(signedIn.security).toEqual({ suite: 1, notice: "pc_older" });
-    expect((await store.get(offer.server_id))?.suite).toEqual({ best: 2 });
+    const kept = (await store.get(offer.server_id))?.suite;
+    expect([kept?.best, kept?.record, kept?.unshown]).toEqual([2, undefined, undefined]);
     expect(warn.mock.calls.filter((call) => String(call[0]).includes("pc_older"))).toHaveLength(1);
     expect(await pingOverWs(signedIn.mux, wait)).toEqual({ type: "pong", id: 7 });
   }, 60_000);
