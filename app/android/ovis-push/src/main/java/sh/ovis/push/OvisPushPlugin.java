@@ -91,7 +91,7 @@ public class OvisPushPlugin extends Plugin {
     }
 
     /**
-     * The account's doorbell (src/lib/account/doorbell.ts): this phone at the relay for the account
+     * The account's doorbell (apps/web/src/lib/account/doorbell.ts): this phone at the relay for the account
      * service's key (`applicationServerKey`), kept apart from every PC's endpoint. It never asks for
      * notifications: it answers `permission` unless they are allowed. Any page with the bridge may call
      * it, as subscribe: what it hands back is an endpoint pinned to the key the page named and the
@@ -200,7 +200,7 @@ public class OvisPushPlugin extends Plugin {
         }
     }
 
-    /** POST /v1/register on the relay (push-relay/worker.ts): this FCM token gets a new endpoint, pinned to the PC's key. */
+    /** POST /v1/register on the relay (apps/push-relay/worker.ts): this FCM token gets a new endpoint, pinned to the PC's key. */
     private String registerWithRelay(String token, String vapidKey) throws IOException, JSONException {
         String relay = getContext().getString(R.string.ovis_push_relay);
         HttpURLConnection connection = (HttpURLConnection) new URL(relay + "/v1/register").openConnection();

@@ -17,7 +17,7 @@ const MAX_REPLAY_BYTES = 128 * 1024;
  * herdr's refusal of an attach while a read of the same terminal is in progress; it asks
  * for a retry. A read of more lines than an idle alt-screen agent (Codex) shows, like the
  * transcript match's 400, makes herdr scroll the agent's history back with wheel events:
- * up to 15 s, and 5 more to restore it (herdr 0.9, src/server/alt_screen_read.rs). A
+ * up to 15 s, and 5 more to restore it (herdr 0.9, apps/web/src/server/alt_screen_read.rs). A
  * 400-line read of an idle Codex pane took about a second, refusing every attach meanwhile.
  */
 export const ATTACH_READ_RACE_RE = /has a read in progress; retry/;
@@ -194,7 +194,7 @@ export type PaneAttachment = PtyAttachment | MirrorAttachment;
 
 /**
  * A pane's grid in cells: herdr's layout rect, or on herdr-core the terminal's own grid, where
- * layout rects are shares of a fixed area (server/herdr-core/layout-doc.ts); null when neither says.
+ * layout rects are shares of a fixed area (packages/hc/layout-doc.ts); null when neither says.
  */
 export function paneGrid(snapshot: Pick<SessionSnapshot, "layouts">, pane: Pick<HerdrPane, "pane_id" | "grid">): { width: number; height: number } | null {
   if (pane.grid) return { width: pane.grid.cols, height: pane.grid.rows };

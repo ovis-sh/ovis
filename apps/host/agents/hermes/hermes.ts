@@ -18,7 +18,7 @@ import { processStartedAt } from "../../platform/process-start.ts";
 import { hermesSkillPrompt } from "../common/skill-activity.ts";
 import { hermesHome } from "./hermes-home.ts";
 import { userHome } from "../../../../packages/protocol/user-home.ts";
-import { isHermesInstalledLauncher } from "../../../../server/agent-identity.ts";
+import { isHermesInstalledLauncher } from "../../../../packages/hc/agent-identity.ts";
 
 export interface HermesMessageRow {
   id: number;
@@ -755,7 +755,7 @@ const markdownPath = (path: string): string => path.split("/").map((segment) => 
  * line per picture, then the `[screenshot]` Hermes's store writes for each picture it attached), split into
  * its caption and a Markdown image of each local file, as Hermes's own history reads the block
  * (tui_gateway/session_history.py), though a picture sent with Hermes's default caption is shown too: the chat shows each through the file API as any local Markdown image
- * (src/lib/markdownImages.ts), or keeps the link. Null, and the text left as written, unless every hint
+ * (apps/web/src/lib/markdownImages.ts), or keeps the link. Null, and the text left as written, unless every hint
  * names an absolute POSIX path and each has its `[screenshot]` (words alone attach nothing). The images go
  * before the words, as the chat shows other agents' prompt pictures, so nothing in the words (an open code
  * fence) can take them in.

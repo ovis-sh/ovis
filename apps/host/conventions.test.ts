@@ -8,7 +8,7 @@ import { HOME, fail, folders, importClosure, isTestCode, lineOf, ofRoles, read, 
 // roots.json and nothing here. A file of a role with several folders is found with within().
 const { host, hc, web, shared, scripts, site, telemetry, integrations, tui, native, relay, crates } = HOME;
 /** herdr-core's socket transport, in whichever folder of hc holds it. */
-const SOCKET_TRANSPORT = within(hc, "herdr-core/socket-transport.ts");
+const SOCKET_TRANSPORT = within(hc, "socket-transport.ts");
 /** `path` in each folder of `role` that has it: the plugin's launcher stays in scripts/ for the installs that start it there. */
 const everywhere = (role: string, path: string): string[] => folders(role).map((folder) => `${folder}/${path}`).filter((file) => existsSync(join(repo, file)));
 
@@ -30,7 +30,7 @@ describe("PTY sidecar boundary", () => {
   const LOAD = /\bfrom\s*["'](?:@lydell\/)?node-pty[^"']*["']|\bimport\s*\(?\s*["'](?:@lydell\/)?node-pty[^"']*["']|\b(?:require|createRequire\s*\([^()]*(?:\([^()]*\))?[^()]*\))\s*\(\s*["'](?:@lydell\/)?node-pty[^"']*["']/;
 
   // every folder that runs under Bun, by role, so a move of the host, the hc package or the plugin keeps them scanned
-  const scanned = (): string[] => [...under([host, hc, web, shared, scripts, site, telemetry, tui], "**/*.{ts,tsx,mjs,cjs,js}"), "vite.config.ts"]
+  const scanned = (): string[] => [...under([host, hc, web, shared, scripts, site, telemetry, tui], "**/*.{ts,tsx,mjs,cjs,js}"), `${posix.dirname(web)}/vite.config.ts`]
     .filter((file) => file !== `${host}/conventions.test.ts`);
 
   it("reads the PTY host's code and the plugin wherever they sit", () => {
@@ -201,7 +201,7 @@ describe("herdr-core's socket transport", () => {
   }
 
   it("starts no process anywhere in its import closure", () => {
-    expect(importClosure(ENTRY, repoSource).reached).toContain(within(hc, "herdr-core/connection.ts"));
+    expect(importClosure(ENTRY, repoSource).reached).toContain(within(hc, "connection.ts"));
     fail(processStarts(ENTRY, repoSource),
       `${ENTRY} must never start a core: nothing in its import closure may start a process (Bun.spawn, Bun.spawnSync, Bun.$, child_process, a value import of "bun", or Bun used as anything but Bun.connect, Bun.Socket or Bun.TOML) or import hc-connect.ts, discovery.ts or ${host}/herdr/client.ts, which run hc or herdr. Take the process start out of the file named, or import what the transport needs from a file that starts nothing.`);
   });
@@ -265,9 +265,9 @@ describe("herdr socket", () => {
 
   it(`subscribes to status only in ${host}/herdr-host/collector.ts`, () => {
     const subscribers = matches(serverCode(), /\bsubscribeEvents\b/).filter((match) => match.file !== `${host}/herdr/client.ts` && match.file !== `${host}/herdr-host/collector.ts`);
-    // server/herdr-core/core.fake.ts is the tests' stand-in for hc, answering the method as hc does
-    // server/herdr-core/event-stream.ts opens that hc stream for the adapter (and the terminal screen)
-    const HC_STREAM_TYPES = [`${host}/herdr-core/adapter.ts`, ...["event-stream.ts", "hc-api.generated.ts", "connection.ts", "core.fake.ts"].map((name) => within(hc, `herdr-core/${name}`)), `${scripts}/hc-types.ts`, `${host}/herdr-core/pin-label.ts`, `${host}/herdr-core/machine-scope.ts`];
+    // packages/hc/core.fake.ts is the tests' stand-in for hc, answering the method as hc does
+    // packages/hc/event-stream.ts opens that hc stream for the adapter (and the terminal screen)
+    const HC_STREAM_TYPES = [`${host}/herdr-core/adapter.ts`, ...["event-stream.ts", "hc-api.generated.ts", "connection.ts", "core.fake.ts"].map((name) => within(hc, name)), `${scripts}/hc-types.ts`, `${host}/herdr-core/pin-label.ts`, `${host}/herdr-core/machine-scope.ts`];
     const raw = matches(ofRoles([host, hc, web, shared, scripts], "**/*.{ts,tsx,mjs,js}").filter((file) => !file.endsWith(".test.ts")), /["']events\.subscribe["']/).filter((match) => match.file !== `${host}/herdr/client.ts` && !HC_STREAM_TYPES.includes(match.file));
     fail([...subscribers, ...raw].map((match) => match.at),
       `${host}/herdr-host/collector.ts is the only status subscription (startStatusCollector), and \`events.subscribe\` is sent only by subscribeEvents in ${host}/herdr/client.ts: take pane status from the collector's callbacks (onStatus, onPaneEnded, onBaseline) in ${host}/index.ts instead of subscribing again.`);
@@ -290,8 +290,8 @@ describe("runtime gates", () => {
 
   it("asks the runtime for an ability, never for its name", () => {
     // herdr-core is the runtime itself, wherever its files sit while they move: the host's folder or the hc package's
-    const herdrCore = [...folders(host), ...folders(hc)].map((folder) => `${folder}/herdr-core/`);
-    const named = matches([...serverCode(), ...under([shared], "**/*.ts")].filter((file) => !herdrCore.some((folder) => file.startsWith(folder)) && file !== `${host}/runtime/capabilities.ts`), NAMED);
+    const herdrCore = folders(host).map((folder) => `${folder}/herdr-core/`);
+    const named = matches([...serverCode(), ...under([shared], "**/*.ts")].filter((file) => (!file.startsWith(`${hc}/`) || file === `${hc}/agent-identity.ts`) && !herdrCore.some((folder) => file.startsWith(folder)) && file !== `${host}/runtime/capabilities.ts`), NAMED);
     fail(named.filter((use) => !(use.file in RUNTIME_NAMED)).map((use) => use.at),
       `Do not branch on the runtime's name: read the ability the code needs from capabilities() (${host}/runtime/capabilities.ts), adding a field to RuntimeCapabilities and to each runtime's record when none fits.`);
     const users = new Set(named.map((use) => use.file));
@@ -328,7 +328,7 @@ describe("conversations told by their text", () => {
 });
 
 describe("remote PC bundle boundary", () => {
-  // scripts/build-remote-bundle.ts ships server/, shared/ and apps/host/integrations/ but not src/ or relay/: code
+  // scripts/build-remote-bundle.ts ships server/, shared/ and apps/host/integrations/ but not apps/web/src/ or relay/: code
   // there that imports either loads from a checkout, where every check runs, and not on a remote PC (#2220)
   // every import that climbs out of its folder; leavesBundle then decides by role whether it leaves the bundle
   const SRC_IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*)["']((?:\.\.\/)+[^"']+)["']/;

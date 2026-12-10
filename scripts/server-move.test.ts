@@ -4,6 +4,17 @@ import { join } from "node:path";
 import { FILES, git, LAYERS, move, read, repoOf, tree } from "./server-move.fixture.ts";
 
 describe("server-move", () => {
+  it("leaves a simulated importer's relative specifier for manual review", () => {
+    const file = "apps/host/bundle.test.ts";
+    const source = 'leavesBundle("apps/host/account/mailbox.ts", "../relay/identity.ts");\nconst self = import(`./bundle.test.ts?case=${name}`);\n';
+    const root = repoOf({ [file]: source, "apps/host/relay/identity.ts": "", "relay/worker.ts": "" });
+    const { code, out } = move(root, "--only", "relay");
+    expect(read(root, file)).toBe(source);
+    expect(code).toBe(2);
+    expect(out).toContain(`${file}:1:`);
+    expect(out).toContain("../relay/identity.ts");
+  });
+
   it("moves only the selected root and preserves imports across both sides, including directory imports", () => {
     // a directory import, written out of a literal so this file's own import rule (extensions required) does not read it
     const directory = "../src/lib";
@@ -42,6 +53,15 @@ describe("server-move", () => {
     });
     expect(move(root, "--only", "all").out).toContain("bare index.html");
     expect(read(root, "scripts/shell.ts")).toBe('export const lost = /lost the relay/;\nexport const asset = "index.html";\n');
+  });
+
+  it("moves literal checkout paths but not paths rooted at a shell variable", () => {
+    const file = "scripts/setup.sh";
+    const args = '"$src/node_modules" "${src}/scripts" "${src/lib/replacement}"';
+    const root = repoOf({ "src/lib/x.ts": "", [file]: `printf '%s\\n' ${args} "src/lib/x.ts"\n` });
+    const result = move(root, "--only", "web");
+    expect(result.code, result.out).toBe(0);
+    expect(read(root, file)).toBe(`printf '%s\\n' ${args} "apps/web/src/lib/x.ts"\n`);
   });
 
   it("reports moved folder pieces used by a CI script to stage or load a separate tree", () => {
@@ -87,6 +107,18 @@ describe("server-move", () => {
     expect(move(root, "--only", "all").code).toBe(0);
     expect(JSON.parse(read(root, "tsconfig.json"))).toEqual({ include: ["apps/web/src"], compilerOptions: { paths: { "@x": ["./apps/web/src/x.ts"] } } });
     expect(JSON.parse(read(root, "apps/tui/tsconfig.json"))).toEqual({ extends: "../../tsconfig.json", include: ["../web/src"] });
+  });
+
+  it("reads tsconfig files as JSONC, including a leading notice and trailing commas", () => {
+    const config = '/* Apache-2.0 notice */\n{\n  "include": [/* web */ "src",], // source files\n}\n';
+    const root = repoOf({ "src/x.ts": "", "tsconfig.json": config });
+    const planned = move(root, "--only", "web", "--plan");
+    expect(planned.out).not.toContain("JSON Parse error");
+    expect(planned.code).toBe(0);
+    expect(read(root, "tsconfig.json")).toBe(config);
+    const result = move(root, "--only", "web");
+    expect(result.code, result.out).toBe(0);
+    expect(read(root, "tsconfig.json")).toBe(config.replace('"src"', '"apps/web/src"'));
   });
 
   it("takes a per-file package row before its original root and retargets host layer rows exactly once", () => {

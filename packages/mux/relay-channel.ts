@@ -51,7 +51,7 @@ export class RelayUnreachableError extends Error {
 }
 
 /**
- * The relay's closes that turn a client away (relay/core.ts CLOSE): TRY_AGAIN (busy: too many clients for the PC) and
+ * The relay's closes that turn a client away (apps/relay/core.ts CLOSE): TRY_AGAIN (busy: too many clients for the PC) and
  * POLICY. Only before the relay assigns a socket are they read as its refusal; a close after it is read as any other.
  */
 const RELAY_REFUSALS: ReadonlySet<number> = new Set([1008, 1013]);
@@ -67,7 +67,7 @@ export class RelayRefusedError extends RelayUnreachableError {
 
 /**
  * The relay closed this client RELAY_NEW_SESSIONS_CLOSE: the PC named it as a device new to it while its relay pass
- * allows no new sessions (relay/README.md, "New sessions"). Only a device that was pairing hears it; ones the PC
+ * allows no new sessions (apps/relay/README.md, "New sessions"). Only a device that was pairing hears it; ones the PC
  * knows still sign in.
  */
 export class RelayNewSessionsRefusedError extends Error {
@@ -178,7 +178,8 @@ export interface RelayChannelOptions {
   readonly direct?: string;
   /**
    * Offer ACCOUNT_OPENS_ALL_FEATURE in HELLO (device table T34, G5): a client signing in with its registered sign-in
-   * key, so a PC with the release on may answer held, not_listed or admission instead of a bare auth failure.
+   * key, so a PC with the release on may answer held, not_listed or admission instead of a bare auth failure. Ignored
+   * on a digit comparison, which is a pairing and has no registered key yet.
    */
   readonly accountOpensAll?: boolean;
   /** Sign account AUTH outside this client, without giving it the sign-in key. */
@@ -297,13 +298,15 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
   return new Promise<RelayChannel>((resolve, reject) => {
     let phase: "assigned" | "handshake" | "welcome" | "pair" | "auth" | "ready" | "closed" = "assigned";
     const comparing = offer.code === undefined && device.device_id === null && (options.compare !== undefined || options.intent === "vouched");
+    // a comparison is a pairing, not a sign-in with a registered key: it neither offers nor requires account-opens-all
+    const opensAll = options.accountOpensAll === true && !comparing;
     // an older PC selects none of these; a comparison names what it asks for, so the PC's prompt can say it
     const offered: readonly string[] = comparing
       ? [ACCOUNT_FEATURE, PAIR_SAS_FEATURE, options.intent === "account" ? PAIR_INTENT_ACCOUNT : options.intent === "vouched" ? PAIR_INTENT_VOUCHED : PAIR_INTENT_PC, ...(options.intent === "vouched" ? [PAIR_PC_PROOF] : []),
         // and reads why a PC refused it when the account service did not answer that PC (account_unreachable)
         ...(options.intent === "account" ? [ACCOUNT_LISTING_ERRORS] : [])]
       : [ACCOUNT_FEATURE,
-        ...options.accountOpensAll === true ? [ACCOUNT_OPENS_ALL_FEATURE, ACCOUNT_APPROVAL] : [],
+        ...opensAll ? [ACCOUNT_OPENS_ALL_FEATURE, ACCOUNT_APPROVAL] : [],
         ...options.keyProof !== undefined && offer.code !== undefined ? [KEY_PROOF_FEATURE] : [],
         ...options.pcCodeAdd && offer.code !== undefined ? [PC_CODE_ACCOUNT_ONLY] : [], ...offer.code === undefined ? [ACCOUNT_LISTING_ERRORS] : []];
     const hinted: readonly string[] = [RELAY_HINTS, ...options.offerDirect ? [DIRECT_CARRIER, ...options.offerTailnet ? [DIRECT_TAILNET] : []] : []];
@@ -369,7 +372,7 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
       const bytes = new Uint8Array(data);
       if (phase === "ready") { mux?.receive(bytes); return; }
       const frame = decodeFrame(bytes);
-      if (options.accountOpensAll && phase === "welcome" && frame.type === FrameType.SESSION_ERROR && frame.payload.code === "unsupported_extension") throw new AccountOpenUnsupportedError();
+      if (opensAll && phase === "welcome" && frame.type === FrameType.SESSION_ERROR && frame.payload.code === "unsupported_extension") throw new AccountOpenUnsupportedError();
       if (frame.type === FrameType.SESSION_ERROR) throw new MuxProtocolError(frame.payload.code, frame.payload.message, frame.payload.receipts, frame.payload.hold);
       if (frame.type === FrameType.RECEIVED) {
         if (!mux || frame.payload > mux.stats.submitted) throw new MuxProtocolError("protocol_error", "Receipt exceeds submitted frames");
@@ -382,7 +385,7 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
         if (frame.payload.relay_protocol !== RELAY_PROTOCOL) throw new MuxProtocolError("unsupported_version", `The PC speaks relay protocol ${frame.payload.relay_protocol}`);
         server = { version: frame.payload.server_version, relayProtocol: frame.payload.relay_protocol, features: frame.payload.features, minSupportedClient: frame.payload.min_supported_client };
         if (frame.payload.features.some((feature) => !offered.includes(feature))) throw new MuxProtocolError("unsupported_extension", "Server selected unoffered features");
-        if (options.accountOpensAll) {
+        if (opensAll) {
           // Account AUTH is sent only after the PC's final, authenticated feature selection.
           if (frame.payload.provisional) { passed = bytes; provisionalNonce = frame.payload.nonce; return; }
           if (provisionalNonce !== undefined && provisionalNonce !== frame.payload.nonce) throw new MuxProtocolError("protocol_error", "The PC's answer to HELLO changed its WELCOME");
@@ -602,7 +605,7 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
         });
         mux.receiveLargeMessages();
         await send({ type: FrameType.HELLO, flags: 0, stream_id: 0,
-          payload: { protocol: "ovis-mux", versions: [1], features: [...hinted, LARGE_WS_MESSAGES, SERVER_TIME_HEADER, ...offered], required_features: options.accountOpensAll ? [ACCOUNT_OPENS_ALL_FEATURE] : [] } });
+          payload: { protocol: "ovis-mux", versions: [1], features: [...hinted, LARGE_WS_MESSAGES, SERVER_TIME_HEADER, ...offered], required_features: opensAll ? [ACCOUNT_OPENS_ALL_FEATURE] : [] } });
       }).catch(failed);
     };
     // the race read the relay's assignment on this socket already: the channel reads it as its first frame
@@ -619,7 +622,7 @@ function clientUrl(relay: string, serverId: string, channel?: "control"): string
   return url.href;
 }
 
-/** The relay's own keepalive (relay/README.md): the relay answers it itself and passes nothing on to the PC. */
+/** The relay's own keepalive (apps/relay/README.md): the relay answers it itself and passes nothing on to the PC. */
 const RELAY_PING = '{"type":"ping"}';
 const RELAY_PONG = '{"type":"pong"}';
 
@@ -881,7 +884,7 @@ export async function openRelayChannelWithFallback<O extends Pick<RelayChannelOp
     },
     // a relay with no PC is left at once while there is another to try: the last one keeps its full wait, so a phone
     // waiting for its PC opens a few relay sockets a minute (transport.ts RECONNECT_PC_ANSWER_MS), far under the relay's
-    // per-address limit (relay/bun-limits.ts)
+    // per-address limit (apps/relay/bun-limits.ts)
     leavePcOffline: () => mayFallBack() && Boolean(nextAfter(told)) });
     return told?.relay ? { channel, relay: told.relay, candidates: told.candidates } : { channel, relay: first, candidates: [first] };
   } catch (error) {
