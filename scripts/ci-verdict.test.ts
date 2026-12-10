@@ -18,7 +18,8 @@ function decided(results: Partial<typeof PASSED>): { status: number | null; outp
   return { status: result.status, output: `${result.stdout}${result.stderr}` };
 }
 
-describe("CI verdict", () => {
+// the decision and title steps run in bash, as on the runner: a Windows unit run without bash skips them
+describe.skipIf(process.platform === "win32")("CI verdict", () => {
   it("needs every job the old required checks covered, runs whatever became of them, and reads them by result", () => {
     expect(verdict.name).toBe("CI verdict");
     expect([...verdict.needs!].sort()).toEqual(["changes", "fast", "hook-kill-tests", "integration-browser", "windows-install"]);
