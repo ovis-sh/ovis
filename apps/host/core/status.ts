@@ -492,12 +492,7 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
   }), next => { codex = next; });
   /** herdr calls a Codex at rest DONE, idle or `unknown` (codex/unknown at rest, apps/host/panes/completion.ts) */
   const atRest = (status: AgentStatus): boolean => status === "done" || status === "idle" || status === "unknown";
-  /**
-   * A Codex turn's end to look for in its rollout: herdr's DONE, and on herdr-core also `unknown`, which it reads for a
-   * Codex whose turn ended on an error (Codex 0.174.0 after its stream retries ran out), and which the completion
-   * tracker takes for no finish there (reportedOnly): without the look, such a pane read `unknown` for good and its
-   * queued message was never sent.
-   */
+  // A Codex stream error can leave herdr-core reporting unknown. Consult the rollout rather than hold the queue forever.
   const codexTurnOver = (status: AgentStatus): boolean => status === "done" || (status === "unknown" && capabilities().agents === "reported");
   const claudeFailed = lifetime.set<string>();
   let claudeEnds: ClaudeTurnEnds = lifetime.store(() => new ClaudeTurnEnds({
@@ -718,8 +713,15 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
   };
   // clients see a card a pane waits on over what its agent reported, which the finishes and the turns were read from
   const clientSnapshot = async (): Promise<SessionSnapshot> => {
-    const current = lifetime.capture();
-    const raw = await startup.before(deliverySnapshot);
+    const { identity, current } = lifetime.checkpoint();
+    // An unidentified socket can still answer a display read, but cannot inherit local pane state or authorize input.
+    if (identity === null && lifetime.known !== null) {
+      const epoch = lifetime.epoch, roster = await sessionSnapshot();
+      return lifetime.observe() === null && lifetime.epoch === epoch ? roster : clientSnapshot();
+    }
+    let raw: SessionSnapshot;
+    try { raw = await startup.before(deliverySnapshot); }
+    catch (error) { if (!current()) return clientSnapshot(); throw error; }
     if (!current()) return clientSnapshot();
     const snapshot = copilotActivity.apply(raw);
     if (toldFailures.size === 0) return cards.apply(snapshot);
@@ -739,10 +741,7 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     void telemetry.active(agents, visit)
       .catch((error) => console.error(`telemetry: the visit was not counted (${error instanceof Error ? error.message : String(error)})`));
   }
-  /**
-   * each pane's agent version as its session names it, by the agent and session it was read for; a read that found none
-   * is tried again only after VERSION_RETRY_MS, and a pane seen with no agent forgets it
-   */
+  // Cache a missing version only until VERSION_RETRY_MS, and only for the session that was read.
   const visitVersions = lifetime.map<string, { session: string; version: string | null; at: number }>();
   async function visitVersion(pane: HerdrPane, agent: string | null, read: SessionSnapshot): Promise<string | null> {
     if (agent !== "claude" && agent !== "codex" && agent !== "opencode") return null;

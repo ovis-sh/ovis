@@ -249,6 +249,23 @@ it("announces one catch-up after the first read fails and herdr is replaced", as
   } finally { collector.stop(); source.mockRestore(); }
 });
 
+it("shows an unnamed read-only roster when the known herdr can no longer be identified", async () => {
+  let identity: string | null = "known";
+  const h = hub(undefined, undefined, undefined, () => identity);
+  const named = { ...claude, agent: "aider", agent_session: null };
+  h.herdrSays({ ...named, agent_status: "working" });
+  await h.status.clientSnapshot();
+  handlers.onStatus(named.pane_id, "working", "aider");
+  identity = null;
+  h.herdrSays({ ...named, agent_status: "idle" });
+  const anonymous = await h.status.clientSnapshot();
+  expect(anonymous.herdr_lifetime).toBeUndefined();
+  expect(anonymous.panes[0]?.agent_status).toBe("idle");
+  expect(anonymous.panes[0]?.finish_id).toBeUndefined();
+  expect(h.alerts).toEqual(["working"]);
+  await expect(h.status.deliverySnapshot()).rejects.toThrow();
+});
+
 it("never persists an old reply when it first observes a replacement herdr", async () => {
   let identity = "old";
   const h = hub(undefined, undefined, undefined, () => identity);
