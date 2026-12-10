@@ -83,13 +83,15 @@ label_list() {
 fast_prefer=$(label_list "${FAST_LABELS:-}") && [[ "$fast_prefer" != "$default_labels" ]] || fast_prefer='[]'
 integration_prefer=$(label_list "${INTEGRATION_LABELS:-}") && [[ "$integration_prefer" != "$default_labels" ]] || integration_prefer='[]'
 vm_labels=$(label_list "${VM_LABELS:-}") && [[ "$vm_labels" != "$default_labels" ]] || vm_labels='[]'
-# the CI-only VMs' labels: [] when unset, not a label list, or naming any label of their own but ovis-vm-ci, the one
-# rust-heartbeat.sh counts them by (CI_ONLY_LABEL), so the runners counted and the runners a batch asks for are the same
+# the CI-only VMs' labels: ["self-hosted","ovis-vm-ci"] exactly (in any case or order), else []: ovis-vm-ci is the one
+# label rust-heartbeat.sh counts them by, so the runners counted and the runners a batch asks for are the same
 vm_ci_labels=$(label_list "${VM_CI_LABELS:-}") \
-  && jq -e '([.[] | ascii_downcase] - ["self-hosted","linux","x64","self-hosted-ovis","ovis-vm"]) == ["ovis-vm-ci"]' \
-    <<<"$vm_ci_labels" >/dev/null || vm_ci_labels='[]'
+  && jq -e '[.[] | ascii_downcase] | unique == ["ovis-vm-ci","self-hosted"]' <<<"$vm_ci_labels" >/dev/null \
+  && vm_ci_labels='["self-hosted","ovis-vm-ci"]' || vm_ci_labels='[]'
 # what the VM jobs' counts read: the VM runners' labels and the CI-only ones' alike
 vm_count_labels=$(jq -c --argjson ci "$vm_ci_labels" '. + $ci | unique' <<<"$vm_labels")
+# when the heartbeat counted the VM runners (CI_VM_RUNNERS' first field): VM jobs started since then are counted apart
+vm_counted_at=$(read -r at _ <<<"${VM_RUNNERS:-}"; [[ "$at" =~ ^[0-9]{1,12}$ ]] && echo "$((10#$at))" || echo 0)
 # The last self-hosted tier before GitHub-hosted (CI_OVERFLOW_SELF_HOSTED_LABELS, the maintainer PC's own label): a
 # same-repository pull request's or an opted-in merge queue run's browser jobs that CI_VM_FIRST would send GitHub-hosted
 # (too few VM runners free), and herdr-core live contract when neither the fastest machines nor the VMs take it, go there
@@ -154,10 +156,11 @@ api() {
 # within the last hour and running. A job "in progress" for longer is a stale record (some stay so for days), not
 # a runner; so is a run nothing has updated for a day, which is not read. One read serves all three routes. Then, for
 # the preferred labels of Fast checks and of Integration tests and for the VM runners' labels, "<longest wait> <live>"
-# of the jobs that ask for one of their own labels (0 0 when none are set); last, how many jobs asking for the VM runners'
-# labels are queued, then how many jobs asking for Integration tests' preferred labels are.
+# of the jobs that ask for one of their own labels (0 0 when none are set); then how many jobs asking for the VM runners'
+# labels are queued, then how many jobs asking for Integration tests' preferred labels are; then the last tier's
+# "<longest wait> <live>"; last, how many VM jobs run now that started at or after the VM heartbeat's count.
 pool_jobs() {
-  local ids id jobs counts wait live rust win fw fl iw il vw vl vq iq ow ol longest=0 running=0 rust_longest=0 winvm_taken=0 fast_wait=0 fast_live=0 integration_wait=0 integration_live=0 vm_wait=0 vm_live=0 vm_queued=0 integration_queued=0 overflow_wait=0 overflow_live=0
+  local ids id jobs counts wait live rust win fw fl iw il vw vl vq iq ow ol longest=0 running=0 rust_longest=0 winvm_taken=0 fast_wait=0 fast_live=0 integration_wait=0 integration_live=0 vm_wait=0 vm_live=0 vm_queued=0 integration_queued=0 overflow_wait=0 overflow_live=0 vm_started=0
   # The lists filtered by status can leave out a run that started a minute or two before (seen live: a merge queue run
   # whose six VM jobs had run for 70 s was missing; github.com/orgs/community/discussions/53266), so the newest runs,
   # unfiltered, are read too.
@@ -169,13 +172,17 @@ pool_jobs() {
   } | sort -nu) || return 1
   for id in $ids; do
     jobs=$(api "repos/$REPOSITORY/actions/runs/$id/jobs?filter=latest&per_page=100") || return 1
-    counts=$(jq -s -r -e --argjson pool "$pool_labels" --argjson live "$live_job" --arg rust "$rust_label" --argjson fast "$fast_prefer" --argjson integration "$integration_prefer" --argjson vm "$vm_count_labels" --argjson overflow "$overflow_labels" '# a missing time counts as now: no wait, and a running job that is live
+    counts=$(jq -s -r -e --argjson pool "$pool_labels" --argjson live "$live_job" --arg rust "$rust_label" --argjson fast "$fast_prefer" --argjson integration "$integration_prefer" --argjson vm "$vm_count_labels" --argjson overflow "$overflow_labels" --argjson since "$vm_counted_at" '# a missing time counts as now: no wait, and a running job that is live
       def age(t): if t == null then 0 else now - (t | fromdateiso8601) end;
       # the longest wait and the live count of the jobs that ask for a label of $want other than self-hosted: the
       # label of that machine alone, which only its runners carry
       def preferred($all; $want): ([$want[] | ascii_downcase] - ["self-hosted"] - $pool) as $own | if ($own | length) == 0 then "0 0" else
         [$all[] | select([.labels[] | ascii_downcase] as $has | any($own[]; . as $x | $has | index($x) != null))] as $mine
         | "\([$mine[] | select(.status == "queued") | age(.created_at) | select(. < 86400)] | max // 0 | floor) \([$mine[] | select(.status == "in_progress" and age(.started_at) < $live)] | length)" end;
+      # how many jobs asking for one of $want own labels run now and started at or after $since (epoch seconds)
+      def started($all; $want; $since): ([$want[] | ascii_downcase] - ["self-hosted"] - $pool) as $own | if ($own | length) == 0 then 0 else
+        [$all[] | select(.status == "in_progress" and .started_at != null and (.started_at | fromdateiso8601) >= $since and age(.started_at) < $live)
+          | select([.labels[] | ascii_downcase] as $has | any($own[]; . as $x | $has | index($x) != null))] | length end;
       def queued($all; $want): ([$want[] | ascii_downcase] - ["self-hosted"] - $pool) as $own | if ($own | length) == 0 then 0 else
         [$all[] | select(.status == "queued" and age(.created_at) < 86400)
           | select([.labels[] | ascii_downcase] as $has | any($own[]; . as $x | $has | index($x) != null))] | length end;
@@ -188,8 +195,8 @@ pool_jobs() {
           | age(.created_at) | select(. < 86400)] | max // 0 | floor) as $rust_wait
       | ([$all[] | select([.labels[] | ascii_downcase] | index("self-hosted-ovis-win") != null)
           | select(.status == "queued" or (.status == "in_progress" and age(.started_at) < $live))] | length) as $win
-      | "\($wait) \($running) \($rust_wait) \($win) \(preferred($all; $fast)) \(preferred($all; $integration)) \(preferred($all; $vm)) \(queued($all; $vm)) \(queued($all; $integration)) \(preferred($all; $overflow))"' <<<"$jobs") || return 1
-    read -r wait live rust win fw fl iw il vw vl vq iq ow ol <<<"$counts"
+      | "\($wait) \($running) \($rust_wait) \($win) \(preferred($all; $fast)) \(preferred($all; $integration)) \(preferred($all; $vm)) \(queued($all; $vm)) \(queued($all; $integration)) \(preferred($all; $overflow)) \(started($all; $vm; $since))"' <<<"$jobs") || return 1
+    read -r wait live rust win fw fl iw il vw vl vq iq ow ol vs <<<"$counts"
     if (( wait > longest )); then longest=$wait; fi
     if (( rust > rust_longest )); then rust_longest=$rust; fi
     running=$((running + live))
@@ -204,6 +211,7 @@ pool_jobs() {
     integration_queued=$((integration_queued + iq))
     if (( ow > overflow_wait )); then overflow_wait=$ow; fi
     overflow_live=$((overflow_live + ol))
+    vm_started=$((vm_started + vs))
     # the Rust route reads the scan only when opted in and the Windows route only while winvm waits; otherwise the
     # Linux route's answer is enough to stop
     if (( longest > queue_limit )) && { [[ "${RUST_SELF_HOSTED:-}" != true ]] || (( rust_longest > rust_queue_limit )); } \
@@ -213,7 +221,7 @@ pool_jobs() {
       && { [[ "$vm_labels" == '[]' ]] || (( vm_wait > vm_queue_limit )); } \
       && { [[ "$overflow_labels" == '[]' ]] || [[ "$event" != pull_request && "$queue_pool" != true ]] || (( overflow_wait > prefer_queue_limit )); }; then break; fi
   done
-  echo "$longest $running $rust_longest $winvm_taken $fast_wait $fast_live $integration_wait $integration_live $vm_wait $vm_live $vm_queued $integration_queued $overflow_wait $overflow_live"
+  echo "$longest $running $rust_longest $winvm_taken $fast_wait $fast_live $integration_wait $integration_live $vm_wait $vm_live $vm_queued $integration_queued $overflow_wait $overflow_live $vm_started"
 }
 
 # pool_jobs once for the three routes, the Linux and Rust ones each in a subshell: its answer, or "failed". Without a
@@ -226,7 +234,7 @@ pool_counts() {
   # only a whole answer counts: a cache the disk would not take (empty, cut short) is a failed read
   local counts
   counts=$(cat "$pool_file")
-  [[ "$counts" =~ ^[0-9]+(\ [0-9]+){13}$ ]] && echo "$counts"
+  [[ "$counts" =~ ^[0-9]+(\ [0-9]+){14}$ ]] && echo "$counts"
 }
 
 # Why the VM runners cannot take a run now, or nothing when they can (their heartbeat only: the queue comes after).
@@ -243,19 +251,18 @@ vm_unready() {
 # the heartbeat CI_VM_RUNNERS ("<epoch> <online> <idle> [<idle CI-only>]", written with CI_VM_RUNNER_SEEN by
 # rust-heartbeat.sh from the runners list, which the workflow token cannot read) for at most its idle runners and its
 # online ones less the VM jobs running now, less the VM jobs queued now. The CI-only ones count against them every VM
-# job queued and every one started since the heartbeat (running beyond the runners it saw busy), as any of those may
-# have taken one of theirs. Without CI_VM_CI_LABELS the fourth count is not read (none is CI-only), as on main. Nothing
-# when the value is unset, malformed or older than the VM heartbeat's limit. <running> <queued>
+# job queued and every one started since the heartbeat counted them and still running, as any of those may have taken
+# one of theirs. Without CI_VM_CI_LABELS the fourth count is not read (none is CI-only), as on main. Nothing when the
+# value is unset, malformed or older than the VM heartbeat's limit. <running> <queued> <started since the heartbeat>
 vm_free_runners() {
-  local at online idle ci_only now="${ROUTE_NOW:-$(date +%s)}" free started
+  local at online idle ci_only now="${ROUTE_NOW:-$(date +%s)}" free
   read -r at online idle ci_only _ <<<"${VM_RUNNERS:-}"
   if [[ "$vm_ci_labels" == '[]' ]]; then ci_only=0; fi
   [[ "$at" =~ ^[0-9]{1,12}$ && "$online" =~ ^[0-9]{1,4}$ && "$idle" =~ ^[0-9]{1,4}$ && "${ci_only:-0}" =~ ^[0-9]{1,4}$ ]] || return 1
   (( now - 10#$at <= rust_seen_limit && 10#$at - now <= rust_seen_ahead )) || return 1
   free=$(( 10#$online - $1 ))
   if (( 10#$idle < free )); then free=$(( 10#$idle )); fi
-  started=$(( $1 - (10#$online - 10#$idle) ))
-  ci_only=$(( 10#${ci_only:-0} - (started > 0 ? started : 0) - $2 ))
+  ci_only=$(( 10#${ci_only:-0} - ${3:-0} - $2 ))
   if (( ci_only > free - $2 )); then ci_only=$(( free - $2 )); fi
   echo "$(( free - $2 )) $(( ci_only > 0 ? ci_only : 0 ))"
 }
@@ -278,14 +285,14 @@ overflow_closed() {
 }
 
 route_pull_request() {
-  local counts waited running vm_wait vm_live vm_queued overflow_wait overflow_live closed who="pull request"
+  local counts waited running vm_wait vm_live vm_queued overflow_wait overflow_live vm_started closed who="pull request"
   if [[ "$queue_pool" == true ]]; then who="merge queue run"; fi
   if ! counts=$(pool_counts); then
     echo "::warning::could not read the self-hosted runners' jobs; using ubuntu-24.04" >&2
     echo "linux=$hosted"
     return
   fi
-  read -r waited running _ _ _ _ _ _ vm_wait vm_live vm_queued _ overflow_wait overflow_live <<<"$counts"
+  read -r waited running _ _ _ _ _ _ vm_wait vm_live vm_queued _ overflow_wait overflow_live vm_started _ <<<"$counts"
   closed=$(overflow_closed "$overflow_wait" "$overflow_live")
   local last_why=""
   if [[ "$overflow_labels" != '[]' ]]; then last_why="; last tier: $closed"; fi
@@ -304,7 +311,7 @@ route_pull_request() {
   # tests' Codex app server cases read: only the browser jobs go there (pool= keeps the others' route).
   local vm_ready=false browser_vm="" free="" ci_free=0 vm_free hc_vm=""
   if [[ -z "$(vm_unready)" ]] && (( vm_wait <= vm_queue_limit )) && ! (( vm_live == 0 && vm_wait > offline_wait )); then vm_ready=true; fi
-  if [[ "$vm_first" == true && "$vm_ready" == true ]] && vm_free=$(vm_free_runners "$vm_live" "$vm_queued"); then
+  if [[ "$vm_first" == true && "$vm_ready" == true ]] && vm_free=$(vm_free_runners "$vm_live" "$vm_queued" "$vm_started"); then
     read -r free ci_free <<<"$vm_free"
     browser_vm=$(vm_batch "$vm_run_jobs")
   fi

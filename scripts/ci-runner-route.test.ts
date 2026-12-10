@@ -434,13 +434,19 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
       expect(moved({ ...ci, VM_RUNNERS: runners(10, 7), FAKE_GH: actions({}) })).toEqual([hosted, ovis, ovis, vmLabels]);
     });
 
-    it("counts a VM job started since the heartbeat against the CI-only runners too", () => {
+    it("counts a VM job started since the heartbeat counted the runners against the CI-only runners too", () => {
       const ciLabels = ["self-hosted", "ovis-vm-ci"];
-      // ten online and idle, seven CI-only, when the heartbeat ran; two VM jobs started since: the CI-only five left
-      // cannot take six browser jobs, which go to every VM (eight free, two kept), and leave too few for the live contract
-      expect(moved({ ...first, VM_CI_LABELS: JSON.stringify(ciLabels), VM_RUNNERS: `${runners(10, 10)} 7`, FAKE_GH: inFlight(2, 0) })).toEqual([vmLabels, ovis, ovis, hosted]);
-      // the same two running jobs, but the heartbeat already saw two runners busy: none started since, seven CI-only free
-      expect(moved({ ...first, VM_CI_LABELS: JSON.stringify(ciLabels), VM_RUNNERS: `${runners(10, 8)} 7`, FAKE_GH: inFlight(2, 0) })).toEqual([ciLabels, ovis, ovis, hosted]);
+      const ci = { ...first, VM_CI_LABELS: JSON.stringify(ciLabels) };
+      // the heartbeat 30 s ago: ten online, eight idle, six of those CI-only. Two jobs that started 120 s ago run (the
+      // two it saw busy) and two more started 10 s ago, after it: those may hold CI-only runners, so four are left
+      const since = actions({ in_progress: { 1: [...running(2, vmLabels), ...running(2, vmLabels, 10)] } });
+      expect(moved({ ...ci, VM_RUNNERS: `${runners(10, 8)} 6`, FAKE_GH: since })).toEqual([hosted, ovis, ovis, ciLabels]);
+      // the same four running, all started before the heartbeat: the six CI-only runners it counted are free
+      const before = actions({ in_progress: { 1: running(4, vmLabels) } });
+      expect(moved({ ...ci, VM_RUNNERS: `${runners(10, 6)} 6`, FAKE_GH: before })).toEqual([ciLabels, ovis, ovis, hosted]);
+      // two shared jobs ended and two CI-only ones started since: the running count is unchanged, the started ones count
+      const swapped = actions({ in_progress: { 1: running(2, ciLabels, 10) } });
+      expect(moved({ ...ci, VM_RUNNERS: `${runners(10, 8)} 6`, FAKE_GH: swapped })).toEqual([vmLabels, ovis, ovis, hosted]);
     });
 
     it("reads no fourth count without CI_VM_CI_LABELS, as main does, so a malformed one stops nothing", () => {
@@ -448,7 +454,7 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
     });
 
     it("takes no CI_VM_CI_LABELS without a label beyond the pool's and the VM runners'", () => {
-      for (const labels of [["self-hosted", "ovis-vm"], ["self-hosted", "self-hosted-ovis"], ["SELF-HOSTED", "OVIS-VM", "Linux"], ["self-hosted", "ovis-vm", "typo"], ["self-hosted", "ovis-vm-ci", "typo"], "not json"]) {
+      for (const labels of [["self-hosted", "ovis-vm"], ["self-hosted", "self-hosted-ovis"], ["SELF-HOSTED", "OVIS-VM", "Linux"], ["self-hosted", "ovis-vm", "typo"], ["self-hosted", "ovis-vm-ci", "typo"], ["self-hosted", "ovis-vm-ci", "self-hosted-ovis"], ["self-hosted", "ovis-vm-ci", "ovis-vm"], "not json"]) {
         const env = { ...first, VM_CI_LABELS: typeof labels === "string" ? labels : JSON.stringify(labels), VM_RUNNERS: `${runners(10, 7)} 6`, FAKE_GH: actions({}) };
         expect(moved(env)).toEqual([hosted, ovis, ovis, vmLabels]);
       }
