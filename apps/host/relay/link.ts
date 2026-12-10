@@ -62,7 +62,7 @@ export interface RelayLinkOptions {
   readonly directCarriers?: (tailnet: boolean) => readonly string[];
   readonly sessions?: SignedInSessions;
   /** This PC's signed suite record, for a device that offers the strip check (RelaySessionOptions.suiteRecord). */
-  readonly suiteRecord?: () => SuiteRecord;
+  readonly suiteRecord?: () => SuiteRecord | undefined;
 }
 
 export interface RelayPassNotice { readonly state: "ok" | "missing" | "invalid" | "expired"; readonly enforce_at: string | null; readonly mode?: "grace" | "enforce" }

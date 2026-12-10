@@ -288,10 +288,13 @@ export function openDaemonSecureChannel(transport: Transport, options: DaemonSec
     () => handshaking ? PROTECTED_HANDSHAKE_FAILED_CLOSE_CODE : DAEMON_RECORD_FAILURE_CLOSE_CODE, true,
     (direction, data) => {
       if (typeof data !== "string" && !(data instanceof ArrayBuffer)) return true;
-      if (direction === "out") record.ready ??= carrierText(data);
-      else if (record.hello === undefined) {
-        const bytes = helloBytes(data);
-        if (!bytes) return false;
+      if (direction === "out") { record.ready ??= carrierText(data); return true; }
+      // byte-backed text is held to the hello's rule every time: the vendor tells a repeated hello by its decoded text,
+      // which a default decoder could make equal to the first one
+      if (record.hello !== undefined && typeof data === "string") return true;
+      const bytes = helloBytes(data);
+      if (!bytes) return false;
+      if (record.hello === undefined) {
         record.hello = carrierText(data);
         record.helloBytes = bytes;
       }

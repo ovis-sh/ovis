@@ -5,8 +5,8 @@ import { fromBase64Url, toBase64Url } from "../../../packages/crypto/relay-pair-
 import { deriveServerId } from "../../../packages/crypto/relay-server-proof.ts";
 import { signSuiteRecord, verifySuiteRecord } from "../../../packages/crypto/suite-record.ts";
 import type { SuiteRecord } from "../../../packages/crypto/suite-record.ts";
-import { OFFER_CHANGED_CLOSE, openRelayChannel, SecurityOfferChangedError } from "../../../packages/mux/relay-channel.ts";
-import type { RelaySocket } from "../../../packages/mux/relay-channel.ts";
+import { openRelayChannel, SecurityOfferChangedError } from "../../../packages/mux/relay-channel.ts";
+import type { RelayChannelOptions, RelaySocket } from "../../../packages/mux/relay-channel.ts";
 import type { RelayDevice, RelayDeviceStore } from "../../../packages/mux/relay-device.ts";
 import {
   exportPublicKey, generateKeyPair, helloDigest, openClientSecureChannel, openDaemonSecureChannel, PROTECTED_HANDSHAKE_FAILED_CLOSE_CODE,
@@ -35,6 +35,8 @@ interface Close { readonly by: "phone" | "pc"; readonly code: number }
  */
 function relayTap(editHello?: (text: string) => string) {
   const texts: { readonly from: "phone" | "pc"; readonly text: string }[] = [];
+  /** the records (binary frames) the phone tried to send, counted before anything else looks at them */
+  let phoneRecords = 0;
   const closed = deferred<Close>();
   let first: Close | undefined;
   let listener: RelaySocket["onmessage"] = null;
@@ -50,6 +52,7 @@ function relayTap(editHello?: (text: string) => string) {
     binaryType: "arraybuffer",
     get readyState() { return first ? 3 : 1; },
     send: (data) => {
+      if (typeof data !== "string") phoneRecords += 1;
       if (first) return;
       let sent = data;
       if (typeof data === "string") {
@@ -82,6 +85,9 @@ function relayTap(editHello?: (text: string) => string) {
     phone, pc, closed: closed.promise,
     get ended(): Close | undefined { return first; },
     get hello(): string | undefined { return texts.find((text) => text.from === "phone")?.text; },
+    get phoneRecords(): number { return phoneRecords; },
+    /** the relay drops the phone: it hears 1012, unless it closed first */
+    relayCloses(): void { end({ by: "pc", code: 1001 }); },
   };
 }
 
@@ -110,18 +116,26 @@ const sign = (keys: KeyPair, suites: readonly number[], seq: number): SuiteRecor
 interface Pc { readonly keys: KeyPair; readonly serverId: string }
 
 /** A paired phone signing in to a real host session through `relayTap`, with an in-memory device store. */
-async function connect({ editHello, editWelcome, record, suite }: {
+async function connect({ editHello, editWelcome, record, suite, keys = generateKeyPair(), history, channel, holdFinalWelcome, afterFinalWelcome }: {
   readonly editHello?: (text: string) => string;
   readonly editWelcome?: (welcome: Record<string, unknown>) => Record<string, unknown>;
   /** what the PC sends as its suite record; a fresh one over [1] by default */
   readonly record?: (pc: Pc) => unknown;
-  /** what the phone stored of this PC's suites before */
+  /** what the phone stored of this PC's suites before, on its row */
   readonly suite?: (pc: Pc) => RelayDevice["suite"];
+  /** the PC's key: the same one across calls is the same PC */
+  readonly keys?: KeyPair;
+  /** the store's suite history by PC key (RelayDeviceStore.suites), which outlives the row */
+  readonly history?: Map<string, NonNullable<RelayDevice["suite"]>>;
+  readonly channel?: Partial<RelayChannelOptions>;
+  /** the PC sends its final WELCOME only once this settles */
+  readonly holdFinalWelcome?: Promise<unknown>;
+  /** run once the PC's final WELCOME reached the phone */
+  readonly afterFinalWelcome?: (tap: ReturnType<typeof relayTap>) => void;
 } = {}) {
   const fixture = relayFixture();
   cleanup.push(() => fixture.close());
   const device = await relayDevice(fixture);
-  const keys = generateKeyPair();
   const pc: Pc = { keys, serverId: deriveServerId(keys.publicKey) };
   const offer: RelayOffer = { v: 1, server_id: pc.serverId, server_public_key: exportPublicKey(keys.publicKey), relay: "wss://relay.ovis.example" };
   const stored = suite?.(pc);
@@ -131,6 +145,10 @@ async function connect({ editHello, editWelcome, record, suite }: {
   const store: RelayDeviceStore = {
     get: async () => saved, update: async (_id, change) => { writes += 1; return (saved = change(saved)); },
     list: async () => saved ? [saved] : [], remove: async () => { saved = undefined; },
+    ...(history ? { suites: {
+      get: async (serverId: string, serverPublicKey: string) => history.get(`${serverId} ${serverPublicKey}`),
+      set: async (serverId: string, serverPublicKey: string, kept: NonNullable<RelayDevice["suite"]>) => { history.set(`${serverId} ${serverPublicKey}`, kept); },
+    } } : {}),
   };
   const tap = relayTap(editHello);
   // what the PC's session read, by frame type: the phone's HELLO may come before the session exists, and is held for it
@@ -141,10 +159,20 @@ async function connect({ editHello, editWelcome, record, suite }: {
     if (typeof data !== "string") read.push(decodeFrame(new Uint8Array(data)).type);
     if (session) session.receive(data); else early.push(data);
   } } });
-  const opening = openRelayChannel(offer, { store, socket: () => tap.phone });
+  const opening = openRelayChannel(offer, { ...channel, store, socket: () => tap.phone });
   // a refused open is read by its test, after this returns
   opening.catch(() => {});
   const daemon = await bounded(daemonOpening, 10_000, "the PC's protected channel");
+  if (holdFinalWelcome || afterFinalWelcome) {
+    const send = daemon.send.bind(daemon);
+    daemon.send = async (data) => {
+      const frame = typeof data === "string" ? undefined : decodeFrame(new Uint8Array(data));
+      const final = frame?.type === FrameType.WELCOME && !frame.payload.provisional;
+      if (final) await bounded(Promise.resolve(holdFinalWelcome), 10_000, "the gate before the PC's final WELCOME");
+      await send(data);
+      if (final) afterFinalWelcome?.(tap);
+    };
+  }
   if (editWelcome) rewriteFinalWelcome(daemon, editWelcome);
   const sent = record?.(pc);
   session = new RelaySession({
@@ -173,6 +201,10 @@ function warnings(): () => string[] {
 
 const digestOf = (text: string | undefined): string => toBase64Url(sha256(utf8ToBytes(text ?? "")));
 
+/** The final WELCOME as a PC from before the strip check sends it: no feature, no digest, no record. */
+const asOlderPc = ({ hello_sha256: _, suite_record: __, ...welcome }: Record<string, unknown>): Record<string, unknown> =>
+  ({ ...welcome, features: (welcome.features as string[]).filter((name) => name !== E2EE_SUITE) });
+
 describe("E-03 strip check and suite record, real host session and real phone channel", () => {
   it("states the digest of the hello the relay carried, and the phone stores the record over [1] with best 1", async () => {
     const log = warnings();
@@ -196,7 +228,7 @@ describe("E-03 strip check and suite record, real host session and real phone ch
     const link = await connect({ editHello: edit });
     const refusal = await bounded(link.opening.then(() => undefined, (error: unknown) => error), 10_000, "the refused open");
     expect(refusal).toBeInstanceOf(SecurityOfferChangedError);
-    expect(await bounded(link.tap.closed, 10_000, "the carrier's close")).toEqual({ by: "phone", code: OFFER_CHANGED_CLOSE });
+    expect(await bounded(link.tap.closed, 10_000, "the carrier's close")).toEqual({ by: "phone", code: 4012 });
     // the PC answered the hello it got: the refusal is the phone's, on the PC's own word
     expect(helloDigest(link.daemon)).toBe(digestOf(link.tap.hello));
     expect(link.read.every((type) => type === FrameType.HELLO || type === FrameType.AUTH)).toBe(true);
@@ -252,7 +284,7 @@ describe("E-03 strip check and suite record, real host session and real phone ch
     expect((refusal as MuxProtocolError).code).toBe("protocol_error");
     const close = await bounded(link.tap.closed, 10_000, "the carrier's close");
     expect(close.by).toBe("phone");
-    expect(close.code).not.toBe(OFFER_CHANGED_CLOSE);
+    expect(close.code).not.toBe(4012);
     expect(link.writes).toBe(0);
   });
 
@@ -260,7 +292,7 @@ describe("E-03 strip check and suite record, real host session and real phone ch
     const log = warnings();
     let before: SuiteRecord | undefined;
     const link = await connect({
-      editWelcome: ({ hello_sha256: _, suite_record: __, ...welcome }) => ({ ...welcome, features: (welcome.features as string[]).filter((name) => name !== E2EE_SUITE) }),
+      editWelcome: asOlderPc,
       suite: (pc) => ({ best: 2, record: before = sign(pc.keys, [2, 1], SEQ) }),
     });
     const channel = await link.opened();
@@ -268,6 +300,58 @@ describe("E-03 strip check and suite record, real host session and real phone ch
     expect(channel.security).toEqual({ suite: 1, notice: "pc_older" });
     expect(link.saved?.suite).toEqual({ best: 2, record: before! });
     expect(log().filter((line) => line.includes("pc_older"))).toHaveLength(1);
+  });
+
+  // Sol M1: the refusal is decided as the final WELCOME is decrypted, so a close handled next cannot turn it into a drop
+  it("refuses with 4012 a changed offer whose final WELCOME came while a sign-in's signature was pending, though the relay drops it right after", async () => {
+    const signing = deferred<string>();
+    const asked = deferred<void>();
+    const link = await connect({ editHello: (text) => `${text} `, channel: { signAuth: () => { asked.resolve(); return signing.promise; } },
+      holdFinalWelcome: asked.promise, afterFinalWelcome: (tap) => tap.relayCloses() });
+    const refusal = await bounded(link.opening.then(() => undefined, (error: unknown) => error), 10_000, "the refused open");
+    expect(refusal).toBeInstanceOf(SecurityOfferChangedError);
+    expect(link.tap.ended).toEqual({ by: "phone", code: 4012 });
+    signing.resolve("A".repeat(86));
+  });
+
+  // Astra M3: nothing goes out after a changed offer's final WELCOME, AUTH included, whenever its signature comes
+  it("settles a changed offer while the sign-in's signature is pending, and sends nothing once that signature comes", async () => {
+    const signing = deferred<string>();
+    const continued = deferred<void>();
+    const controller = new AbortController();
+    let released = false;
+    const throwIfAborted = controller.signal.throwIfAborted.bind(controller.signal);
+    // the channel asks this right after the signature comes back, before it would send AUTH
+    controller.signal.throwIfAborted = () => { throwIfAborted(); if (released) continued.resolve(); };
+    const asked = deferred<void>();
+    const link = await connect({ editHello: (text) => `${text} `, holdFinalWelcome: asked.promise,
+      channel: { signAuth: () => { asked.resolve(); return signing.promise; }, signal: controller.signal } });
+    const refusal = await bounded(link.opening.then(() => undefined, (error: unknown) => error), 10_000, "the open refused while the signature is pending");
+    expect(refusal).toBeInstanceOf(SecurityOfferChangedError);
+    expect(link.tap.ended).toEqual({ by: "phone", code: 4012 });
+    const sent = link.tap.phoneRecords;
+    released = true;
+    signing.resolve("A".repeat(86));
+    await bounded(continued.promise, 10_000, "the sign-in going on past its signature");
+    expect(link.tap.phoneRecords).toBe(sent);
+  });
+
+  // Astra M4: an account sign-in opens on a row made fresh each time; the store keeps the history by the PC's key
+  it("keeps a PC's suite history by its key across fresh rows, so an older PC is named on each of them", async () => {
+    const log = warnings();
+    const keys = generateKeyPair();
+    const history = new Map<string, NonNullable<RelayDevice["suite"]>>();
+    const key = `${deriveServerId(keys.publicKey)} ${exportPublicKey(keys.publicKey)}`;
+    await (await connect({ keys, history })).opened();
+    expect(history.get(key)).toEqual({ best: 1, record: sign(keys, [1], SEQ) });
+    // as a connection on a stronger suite leaves it
+    history.set(key, { best: 2, record: sign(keys, [2, 1], SEQ) });
+    for (const row of ["first", "second"]) {
+      const channel = await (await connect({ keys, history, editWelcome: asOlderPc })).opened();
+      expect([row, channel.security]).toEqual([row, { suite: 1, notice: "pc_older" }]);
+      expect(history.get(key)).toEqual({ best: 2, record: sign(keys, [2, 1], SEQ) });
+    }
+    expect(log().filter((line) => line.includes("pc_older"))).toHaveLength(2);
   });
 
   // (m): the invariant that lets a WELCOME without the digest mean an older PC
@@ -322,7 +406,9 @@ async function pcFedHello(deliver: (hello: string) => TransportMessage) {
   const settled = opening.then(() => undefined, (error: unknown) => error);
   const clientChannel = await openClientSecureChannel(client, { daemonPublicKeyB64: exportPublicKey(keys.publicKey) });
   cleanup.push(() => clientChannel.close());
-  return { opening, settled, clientChannel, sentByPc, pcClosed: pcClosed.promise, get hello() { return hello ?? ""; } };
+  return { opening, settled, clientChannel, sentByPc, pcClosed: pcClosed.promise, get hello() { return hello ?? ""; },
+    /** hands the PC a message as if the client had sent it */
+    deliver: (message: TransportMessage) => pc.onmessage?.(message) };
 }
 
 const bytesOf = (text: string, before: readonly number[] = []): ArrayBuffer => Uint8Array.from([...before, ...utf8ToBytes(text)]).buffer;
@@ -483,6 +569,16 @@ describe("E-03 the bytes that are hashed", () => {
     expect(await bounded(fed.pcClosed, 10_000, "the PC's close")).toBe(PROTECTED_HANDSHAKE_FAILED_CLOSE_CODE);
     expect(await bounded(fed.settled, 10_000, "the PC's refused handshake")).toBeInstanceOf(Error);
     expect(fed.sentByPc).toEqual([]);
+  });
+
+  // Sol and Astra minor: a repeat of the hello is told by its decoded text, so its bytes are held to the same rule
+  it("refuses a byte-backed repeat of the hello behind a byte order mark, where a lossy decoding would read it as the same hello", async () => {
+    const fed = await pcFedHello((hello) => ({ data: hello, isBinary: false }));
+    await bounded(fed.opening, 10_000, "the PC's protected channel");
+    expect(fed.sentByPc).toHaveLength(1);
+    fed.deliver({ data: bytesOf(fed.hello, [0xef, 0xbb, 0xbf]), isBinary: false });
+    expect(await bounded(fed.pcClosed, 10_000, "the PC's close")).toBe(1011);
+    expect(fed.sentByPc).toHaveLength(1);
   });
 
   it("refuses the hello's bytes as a binary message: no ready", async () => {

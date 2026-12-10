@@ -400,7 +400,8 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
       return mux.flush();
     };
     /**
-     * The first thing done with a final WELCOME, before its version or features are read or anything is sent on it. The
+     * The first thing done with a final WELCOME, as it is decrypted (onFinalWelcome), before its version or features are
+     * read or anything is sent on it. The
      * decoder already refused a `hello_sha256` that is not the canonical spelling of 32 bytes; a WELCOME that selects the
      * check without one is an inconsistent answer from the authenticated PC: both are protocol errors, never a changed
      * offer. Only a well-formed digest is compared, and another one than this client's means its hello was changed on the
@@ -429,7 +430,6 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
       }
       if (phase === "welcome" && frame.type === FrameType.WELCOME) {
         if (comparing && frame.payload.provisional && !passed) { passed = bytes; return; }
-        if (!frame.payload.provisional) checkOffer(frame.payload);
         // before any credential: a PC of another relay generation is an update, not a pairing
         if (frame.payload.relay_protocol !== RELAY_PROTOCOL) throw new MuxProtocolError("unsupported_version", `The PC speaks relay protocol ${frame.payload.relay_protocol}`);
         server = { version: frame.payload.server_version, relayProtocol: frame.payload.relay_protocol, features: frame.payload.features, minSupportedClient: frame.payload.min_supported_client };
@@ -514,7 +514,6 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
       // a PC that selects something (the account feature) answers HELLO after the provisional WELCOME this
       // phone already signed in on: the same nonce, so the sign-in stands, and only what it selected is new
       if (phase === "auth" && frame.type === FrameType.WELCOME && !frame.payload.provisional && provisionalNonce !== undefined && !answered) {
-        checkOffer(frame.payload);
         if (frame.payload.nonce !== provisionalNonce || frame.payload.relay_protocol !== RELAY_PROTOCOL) throw new MuxProtocolError("protocol_error", "The PC's answer to HELLO changed its WELCOME");
         if (frame.payload.features.some((feature) => !offered.includes(feature))) throw new MuxProtocolError("unsupported_extension", "Server selected unoffered features");
         server = { version: frame.payload.server_version, relayProtocol: frame.payload.relay_protocol, features: frame.payload.features, minSupportedClient: frame.payload.min_supported_client };
@@ -531,6 +530,12 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
       }
       let security: { readonly suite: number; readonly notice?: SuiteNotice } = { suite: CHANNEL_SUITE };
       let recordChange: string | undefined;
+      // the history kept by the PC's key stands in for a row that has none, as an account sign-in's fresh row: advice
+      // only, so a store that cannot answer leaves the row's own
+      const history = await store.suites?.get(offer.server_id, device.server_public_key).catch((error: unknown) => {
+        console.warn(`Ovis: the suite history of PC ${offer.server_id} could not be read`, error instanceof Error ? error.name : error);
+        return undefined;
+      });
       const admitted = await store.update(offer.server_id, (current) => {
         // a first pairing's key is saved only now that the PC has admitted it (device.ts getDevice)
         const kept = current ?? (device.device_id === null ? device : undefined);
@@ -544,9 +549,10 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
         const relays = hintedRelays(kept.relay, frame.payload.relays);
         // a PC that stated the digest is new enough to say which suite it chose; one that did not is older software.
         // The record only from the first: checked and stored, or logged and ignored, never a reason to refuse
-        const { best, notice } = suiteNotice(kept.suite?.best, CHANNEL_SUITE, stated !== undefined);
+        const known = kept.suite ?? history;
+        const { best, notice } = suiteNotice(known?.best, CHANNEL_SUITE, stated !== undefined);
         security = { suite: CHANNEL_SUITE, ...(notice === undefined ? {} : { notice }) };
-        let record: SuiteRecord | undefined = kept.suite?.record;
+        let record: SuiteRecord | undefined = known?.record;
         if (stated) {
           const next = nextSuiteRecord(record, stated.record, offer.server_id);
           record = next.record;
@@ -555,6 +561,9 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
         return { ...rest, device_id: frame.payload.device_id, relay: hintedRelay(kept.relay, raced ? [raced.relay] : frame.payload.relays),
           ...(relays ? { relays } : {}), ...(options.offerDirect ? { direct: frame.payload.direct ?? [] } : {}),
           suite: { best, ...(record === undefined ? {} : { record }) } };
+      });
+      if (admitted.suite) await store.suites?.set(offer.server_id, device.server_public_key, admitted.suite).catch((error: unknown) => {
+        console.warn(`Ovis: the suite history of PC ${offer.server_id} was not saved`, error instanceof Error ? error.name : error);
       });
       if (security.notice !== undefined) console.warn(`Ovis: the connection to PC ${offer.server_id} uses a weaker security suite (${security.notice})`);
       if (recordChange === "invalid") console.warn(`Ovis: PC ${offer.server_id} sent a suite record that did not verify; it was not stored`);
@@ -577,27 +586,32 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
         security,
         close: () => stop(new MuxProtocolError("internal_error", "Relay channel closed")) });
     };
-    const failed = (error: unknown): void => stop(error instanceof Error ? error : new Error(String(error)),
-      error instanceof SecurityOfferChangedError ? OFFER_CHANGED_CLOSE : undefined);
-    let rekeying = false;
+    const failed = (error: unknown): void => stop(error instanceof Error ? error : new Error(String(error)));
+    let finalWelcome = false;
     /**
-     * Turns rekey on as the final WELCOME that selects it is decrypted, not in the queue `receive` reads it from: the
-     * records behind it are decrypted before that queue gets to it, and the PC switched before it sent this WELCOME.
-     * Before HELLO went out `secure` is set, and only an answer to HELLO selects anything. A WELCOME that cannot be read
-     * or an interval that cannot be taken ends the attempt with the protected setup's close.
+     * Handles the final WELCOME as it is decrypted, not in the queue `receive` reads it from, for two things that cannot
+     * wait there. The strip check: a sign-in may still await its signature in that queue, and a close handled meanwhile
+     * would end the attempt as a lost socket that the transport tries again, where a changed offer is final. And rekey:
+     * the records behind this WELCOME are decrypted before that queue gets to it, and the PC switched before it sent it.
+     * Before HELLO went out `secure` is set, and only an answer to HELLO is final. A changed offer closes with 4012; a
+     * WELCOME that cannot be read, that selects the check without a digest, or names no interval for rekey closes with the
+     * protected setup's code.
      */
-    const rekeyOnWelcome = (data: string | ArrayBuffer): void => {
-      if (rekeying || phase === "ready" || phase === "closed" || typeof data === "string" || !secure) return;
+    const onFinalWelcome = (data: string | ArrayBuffer): void => {
+      if (finalWelcome || phase === "ready" || phase === "closed" || typeof data === "string" || !secure) return;
       const bytes = new Uint8Array(data);
       if (bytes[1] !== FrameType.WELCOME) return;
       try {
         const frame = decodeFrame(bytes);
-        if (frame.type !== FrameType.WELCOME || frame.payload.provisional || !frame.payload.features.includes(E2EE_REKEY)) return;
+        if (frame.type !== FrameType.WELCOME || frame.payload.provisional) return;
+        finalWelcome = true;
+        checkOffer(frame.payload);
+        if (!frame.payload.features.includes(E2EE_REKEY)) return;
         if (frame.payload.rekey_every === undefined) throw new MuxProtocolError("protocol_error", "The PC selected rekey without an interval");
-        rekeying = true;
         secure.enableRekey(frame.payload.rekey_every);
       } catch (error) {
-        stop(error instanceof Error ? error : new Error(String(error)), PROTECTED_HANDSHAKE_FAILED_CLOSE_CODE);
+        stop(error instanceof Error ? error : new Error(String(error)),
+          error instanceof SecurityOfferChangedError ? OFFER_CHANGED_CLOSE : PROTECTED_HANDSHAKE_FAILED_CLOSE_CODE);
       }
     };
     socket.onclose = (event) => {
@@ -664,7 +678,7 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
           daemonPublicKeyB64: offer.server_public_key,
           events: {
             onopen: () => opened.resolve(),
-            onmessage: (data) => { rekeyOnWelcome(data); incoming = incoming.then(() => receive(data)).catch(failed); },
+            onmessage: (data) => { onFinalWelcome(data); incoming = incoming.then(() => receive(data)).catch(failed); },
             onerror: (error) => { opened.reject(error); stop(error); },
             onclose: () => { const error = new MuxProtocolError("internal_error", "Secure relay channel closed"); opened.reject(error); stop(error); },
           },

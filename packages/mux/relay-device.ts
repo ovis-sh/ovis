@@ -45,6 +45,15 @@ export interface RelayDeviceStore {
   list(): Promise<RelayDevice[]>;
   /** Forgets a PC: its key is gone for good, and the PC's next pairing makes a new one; a push subscription kept for it goes too. */
   remove(serverId: string): Promise<void>;
+  /**
+   * What this device learned of a PC key's suites (`RelayDevice.suite`), also kept by that key apart from any row: an
+   * account sign-in opens on a row made fresh each time, and the history of the same PC must outlive it. A store
+   * without it keeps the history on the row alone.
+   */
+  readonly suites?: {
+    get(serverId: string, serverPublicKey: string): Promise<RelayDevice["suite"]>;
+    set(serverId: string, serverPublicKey: string, suite: NonNullable<RelayDevice["suite"]>): Promise<void>;
+  };
 }
 
 export function base64url(bytes: Uint8Array): string {
