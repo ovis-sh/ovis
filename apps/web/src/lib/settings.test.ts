@@ -255,6 +255,16 @@ describe("saved theme migration", () => {
     expect(loadSettings().uiFontFamily).toBe("");
   });
 
+  it("keeps the terminal's scrollback size in its own key, out of an old tab's whole-record save", () => {
+    expect(loadSettings().terminalScrollbackMb).toBeNull();
+    saveSettings(sanitizeSettings({ terminalScrollbackMb: 2 }));
+    expect(JSON.parse(records.get(main) ?? "{}")).not.toHaveProperty("terminalScrollbackMb");
+    oldSaveSettings({ ...readOld(), terminalFontSize: 18 });
+    expect([loadSettings().terminalScrollbackMb, loadSettings().terminalFontSize]).toEqual([2, 18]);
+    saveSettings({ ...loadSettings(), terminalScrollbackMb: null });
+    expect(loadSettings().terminalScrollbackMb).toBeNull();
+  });
+
   it("keeps Tabs on a phone in its own key, out of an old tab's whole-record save", () => {
     expect(loadSettings().phoneTabs).toBe("row");
     saveSettings(sanitizeSettings({ phoneTabs: "header" }));
