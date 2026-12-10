@@ -40,5 +40,9 @@
   [
     "packages/hc/layout-doc.ts",
     "packages/hc/snapshot.ts"
+  ],
+  [
+    "apps/web/src/components/RelayOrbitDialog.tsx",
+    "apps/web/src/components/RelayOrbitMap.tsx"
   ]
 ]
