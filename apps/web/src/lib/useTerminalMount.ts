@@ -1228,7 +1228,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       sessionRef.current = session;
       // On a herdr-core server (`terminal-history`) this terminal keeps the scrollback, as VS Code's
       // does: the wheel scrolls it natively unless the program reads the mouse, touch below. herdr's
-      // TUI keeps its own. Returns whether it changed. Its bytes are Settings > Terminal > Scrollback as it opens or attaches again.
+      // TUI keeps its own. Returns whether it changed. Its bytes are Settings > Terminal > Scrollback as it opens or its server says.
       const syncHistory = (): boolean => {
         const bytes = socket.hasTerminalHistory() ? scrollbackBytesRef.current : 0;
         setTerminalHistory(bytes > 0);

@@ -480,10 +480,11 @@ export function createNativeScroller(host: NativeScrollerHost): NativeScroller {
 
       // Refresh mounted history/live rows outside the decoded viewport when PTY output may have
       // scrolled or evicted lines. At the history's byte budget Ghostty evicts whole pages: the history
-      // shrinks unless the same write added as many rows, and a write that adds a page of rows redraws the
-      // whole screen. Either way every mounted row outside the decoded viewport may hold another line now.
+      // shrinks unless the same write added as many rows, a write that adds a page of rows redraws the whole
+      // screen, and a view parked above the newest rows cannot tell the two apart from the rows it decoded.
+      // In each case every mounted row outside the decoded viewport may hold another line now.
       if (state.hadOutput && !poolWasEmpty) {
-        const cappedOrCleared = baseY < prevBaseY
+        const cappedOrCleared = baseY < prevBaseY || (baseY > 0 && state.fromBottom > 0)
           || (baseY > 0 && (!state.frameRows || state.frameRows.size >= rows));
         if (cappedOrCleared) {
           for (const entry of byLine.values()) {

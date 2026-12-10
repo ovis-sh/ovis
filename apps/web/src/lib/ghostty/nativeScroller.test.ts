@@ -252,6 +252,8 @@ test("re-indexes surviving rows in place when a page leaves the top of a full hi
   // The byte budget is full: five rows leave the top as five new ones arrive, so the history keeps 200 rows.
   lines.splice(0, 5);
   lines.push(...Array.from({ length: 5 }, (_, i) => `LINE-${225 + i}`));
+  // the frame decoded only the one viewport row the write changed: the rest must be read again all the same
+  const run = (text: string): GhosttyRun[] => [{ x: 0, fg: null, bg: null, flags: 0, cells: [{ text, wide: false }] }];
   scroller.sync({
     baseY: 200,
     rows: 20,
@@ -260,6 +262,7 @@ test("re-indexes surviving rows in place when a page leaves the top of a full hi
     subRow: 0,
     hadOutput: true,
     selection: () => null,
+    frameRows: new Map([[19, run(lines[164]!)]]),
     syncScrollTop: false,
   });
   expect(container.scrollTop).toBe(beforeTop - 5 * 16);
