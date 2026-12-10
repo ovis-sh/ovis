@@ -1,5 +1,6 @@
 {
   "limit": 1500,
+  "roles": ["web", "host", "shared", "tui", "hc", "scripts", "site"],
   "files": {
     "apps/host/agents/claude/claude-store.ts": 1675,
     "apps/host/agents/claude/claude-subagents.ts": 1814,
@@ -8,20 +9,24 @@
     "apps/host/core/pending.ts": 1954,
     "apps/host/core/status.ts": 1518,
     "apps/host/services/access/devices.ts": 3442,
-    "apps/host/herdr-core/adapter.ts": 1507,
     "apps/host/services/machines/machines.ts": 3286,
     "apps/host/panes/prompt.ts": 2956,
-    "apps/host/services/usage/usage.ts": 1949,
-    "packages/ghostty-wasm/engine.ts": 2001,
+    "apps/host/services/usage/usage.ts": 1770,
     "packages/protocol/protocol.ts": 1678,
-    "apps/web/src/components/AccountSection.tsx": 1623,
+    "apps/web/src/components/AccountSection.tsx": 1598,
     "apps/web/src/components/ChatView.tsx": 2156,
     "apps/web/src/components/Composer.tsx": 2134,
     "apps/web/src/components/ConnectPhoneDialog.tsx": 1817,
-    "apps/web/src/components/PaneTerminal.tsx": 1680,
-    "apps/web/src/lib/api.ts": 1738,
+    "apps/web/src/lib/api.ts": 1542,
     "apps/web/src/lib/relay/shell.tsx": 1839,
     "apps/web/src/lib/useTerminalMount.ts": 3156,
-    "apps/web/src/lib/ws.ts": 1626
+    "apps/web/src/lib/ws.ts": 1626,
+    "apps/cli/plugin-link.ts": 2447,
+    "apps/cli/plugin.ts": 1919,
+    "apps/web/site/demo/transport.ts": 2983,
+    "scripts/check.ts": 1705,
+    "scripts/file-viewer-regression.ts": 2125,
+    "scripts/relay-shell-browser-qa.ts": 1876,
+    "scripts/ui-regression.ts": 2627
   }
 }
