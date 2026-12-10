@@ -22,9 +22,38 @@ jobs:
       actions: read
       # CI verdict reads the pull request's current title (none in this run, but the called job asks for it)
       pull-requests: read
-  deploy:
+  changes:
+    name: Compare with the deployed Worker
     needs: validate
     if: github.ref == 'refs/heads/main'
+    # no secret and no environment: it reads the Actions API to find the last deployed commit and builds both Workers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      deploy: ${{ steps.compare.outputs.deploy }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ci
+        with:
+          cache: none
+      - run: bun install --frozen-lockfile
+      - name: Compare with the last deployed commit
+        id: compare
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bun scripts/relay-deploy-fingerprint.ts --compare
+  deploy:
+    needs: [validate, changes]
+    # a push asks the production environment only when the Worker, its production settings or wrangler changed; a
+    # run started by hand, or one whose comparison could not finish, deploys (scripts/relay-deploy-fingerprint.ts)
+    if: always() && github.ref == 'refs/heads/main' && needs.validate.result == 'success' && (github.event_name == 'workflow_dispatch' || needs.changes.result != 'success' || needs.changes.outputs.deploy == 'true')
     # GitHub-hosted only: the Cloudflare token never reaches the shared self-hosted runners
     runs-on: ubuntu-24.04
     timeout-minutes: 15
