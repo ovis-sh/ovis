@@ -1,5 +1,5 @@
 import { afterEach, expect, it, mock, spyOn } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { findHc } from "./discovery.ts";
@@ -19,9 +19,12 @@ const previousRuntime = process.env["OVIS_RUNTIME"];
 const previousSocket = process.env["HERDR_SOCKET"];
 const previousPath = process.env["PATH"];
 const previousHcBin = process.env["OVIS_HC_BIN"];
-let cleanup = () => {};
-afterEach(() => {
-  cleanup();
+let cleanup: () => void | Promise<void> = () => {};
+/** processes a test started, killed and awaited after it however it ended */
+const children: { kill: () => Promise<void> }[] = [];
+afterEach(async () => {
+  for (const child of children.splice(0)) await child.kill();
+  await cleanup();
   cleanup = () => {};
   mock.restore();
   Object.defineProperty(process, "platform", { value: platform });
@@ -168,33 +171,45 @@ it.skipIf(platform === "win32")("tightens an existing state directory and socket
   }
 });
 
-/** A process of the test's own that runs `code` until it is killed, once it printed `ready`. */
+/**
+ * A process of the test's own that runs `code` until it is killed, once it said `ready` on a line of its own. It is
+ * killed (by its pid alone) and awaited after the test whatever happens, from the moment it starts.
+ */
 async function holding(code: string): Promise<{ kill: () => Promise<void> }> {
   const child = Bun.spawn([process.execPath, "-e", `${code}\nconsole.log("ready");\nsetInterval(() => {}, 60_000);`], { stdin: "ignore", stdout: "pipe", stderr: "inherit" });
+  let killed: Promise<void> | null = null;
+  const handle = { kill: () => { killed ??= (async () => { child.kill("SIGKILL"); await child.exited; })(); return killed; } };
+  children.push(handle);
   const said = child.stdout.getReader();
-  expect(new TextDecoder().decode((await said.read()).value)).toBe("ready\n");
+  let text = "";
+  while (!text.includes("\n")) {
+    const { value, done } = await said.read();
+    if (done) break;
+    text += new TextDecoder().decode(value);
+  }
   said.releaseLock();
-  return { kill: async () => { child.kill("SIGKILL"); await child.exited; } };
+  expect(text).toBe("ready\n");
+  return handle;
 }
 
 it.skipIf(platform === "win32")("refuses a state folder another server holds, and starts once that server is killed", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ovis-hc-held-"));
-  const holder = await holding(`const { holdForLife } = await import(${JSON.stringify(join(import.meta.dir, "..", "platform", "owner-guard.ts"))});\nholdForLife(${JSON.stringify(join(dir, "herdr-core.own"))}, "exclusive");`);
-  cleanup = () => { void holder.kill(); rmSync(dir, { recursive: true, force: true }); };
+  const holder = await holding(`const { holdFolderForLife } = await import(${JSON.stringify(join(import.meta.dir, "..", "platform", "owner-guard.ts"))});\nholdFolderForLife(${JSON.stringify(dir)});`);
+  cleanup = () => rmSync(dir, { recursive: true, force: true });
   process.env["OVIS_RUNTIME"] = "herdr-core";
-  await expect(startRuntime(dir, standIn, noLogin)).rejects.toThrow(/Another Ovis owns this state directory: .*herdr-core\.own is held/);
+  await expect(startRuntime(dir, standIn, noLogin)).rejects.toThrow(/Another Ovis owns this state directory: .* is held/);
   await holder.kill();
   const adapter = await startRuntime(dir, standIn, noLogin);
   if (!adapter) throw new Error("runtime did not start");
-  expect(statSync(join(dir, "herdr-core.own")).mode & 0o777).toBe(0o600);
-  await adapter.stop();
+  try { expect(readdirSync(dir)).not.toContain("herdr-core.own"); }
+  finally { await adapter.stop(); }
 });
 
 it.skipIf(platform === "win32")("lets go of the state folder when a server of the previous version still serves it", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ovis-hc-old-"));
   // as v0.5.16 serves herdr-core: its adapter's socket in the folder, and no lock
   const old = await holding(`Bun.listen({ unix: ${JSON.stringify(join(dir, "herdr-core.sock"))}, socket: { data() {} } });`);
-  cleanup = () => { void old.kill(); rmSync(dir, { recursive: true, force: true }); };
+  cleanup = () => rmSync(dir, { recursive: true, force: true });
   process.env["OVIS_RUNTIME"] = "herdr-core";
   await expect(startRuntime(dir, standIn, noLogin)).rejects.toThrow(/socket is still listening/);
   await old.kill();
@@ -269,7 +284,7 @@ it.skipIf(platform === "win32")("starts without waiting for the login shell when
   process.env["HC_SOCKET"] = join(dir, "hc.sock");
   const core = Bun.listen({ unix: join(dir, "hc.sock"), socket: { data() {} } });
   const stopCore = cleanup;
-  cleanup = () => { core.stop(true); stopCore(); };
+  cleanup = async () => { core.stop(true); await stopCore(); };
   const pending = new Promise<Record<string, string>>((resolve) => { release = resolve; });
   const adapter = await startRuntime(join(dir, "state"), async () => ({ bin, version: "0.1.17" }), () => pending);
   expect(adapter).not.toBeNull();
