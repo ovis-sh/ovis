@@ -11,7 +11,7 @@ const tree = mkdtempSync(join(tmpdir(), "cmd-nested-menu-"));
 export const commands: SlashCommand[] = (() => {
   try {
     const repo = join(tree, "repo");
-    const cwd = join(repo, "apps", "web", "src", "nested");
+    const cwd = join(repo, "src", "nested");
     const commandDir = join(repo, ".commandcode", "commands", "frontend");
     mkdirSync(cwd, { recursive: true });
     mkdirSync(join(repo, ".git"));
