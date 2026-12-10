@@ -829,6 +829,8 @@ describe("an open retry over time (a clock of the test's own)", () => {
     setRefused: (refused: boolean) => void;
     /** Check again on the PC's row */
     press: () => Promise<void>;
+    /** why the PC's row says it is not open (DesktopKeyPcs failures) */
+    failure: () => string | undefined;
   }) => Promise<void>) {
     const { deps } = await desktopSignedIn("desk-retry-clock", "fresh");
     const page = openPage();
@@ -897,6 +899,7 @@ describe("an open retry over time (a clock of the test's own)", () => {
         setOpen: (ok) => { willOpen = ok; },
         setRefused: (refused) => { refuses = refused; },
         press: async () => { await act(async () => { hook!.recheck(office.server_id); }); },
+        failure: () => hook?.failures.get(office.server_id),
       });
     } finally {
       clearPcRefusal(office.server_id);
@@ -927,6 +930,21 @@ describe("an open retry over time (a clock of the test's own)", () => {
       const before = results();
       await times(OPEN_RETRY_MS * 64);
       expect(results()).toEqual(before);
+    });
+  });
+
+  // a refusal no open outcome of the window says (another opener's, or one a new signs stream forgot): the row says it,
+  // with its Check again, and that press opens the PC
+  it("says on the row a refusal no outcome of its own says, and opens the PC on Check again", async () => {
+    await scenario(async ({ times, results, press, failure }) => {
+      expect(failure()).toBeUndefined();
+      await act(async () => { refusePc(office.server_id, new SecurityOfferChangedError("relay")); });
+      expect(failure()).toBe("offer-changed");
+      const before = results().opens.length;
+      await times(OPEN_RETRY_MS * 64);
+      expect(results().opens.length).toBe(before);
+      await press();
+      expect({ openedAgain: results().opens.length > before, failure: failure() === "offer-changed" }).toEqual({ openedAgain: true, failure: false });
     });
   });
 

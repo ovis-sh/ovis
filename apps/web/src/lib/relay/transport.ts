@@ -837,14 +837,14 @@ export class RelayTransport implements Transport {
         }
         // make before break: a probe only proves the PC's key, and stops before the protected hello. A carrier fully
         // admitted beside the relay (hello, strip check, admission) replaces it; one refused for a changed offer is that
-        // address's alone (openDirect records it), and the relay stays as it is
+        // address's alone (openDirect records it), and the relay stays as it is. One waits at a time: a later one goes
         this.directCarriers = [direct, ...(this.directCarriers ?? []).filter((other) => other !== direct)];
         let next: AdmittedBeside | undefined;
         // its close before the switch, or a socket no longer open when the relay would go, calls the switch off: the relay stays
         const cancelSwitch = (): void => { if (next !== undefined && this.adopted === next) { this.adopted = undefined; this.routeChanged(); } };
         next = await this.admitBeside(ending.signal, cancelSwitch);
         if (next === undefined) continue;
-        if (!current()) { next.channel.close(); return; }
+        if (!current() || this.adopted !== undefined) { next.channel.close(); return; }
         const waiting = next;
         this.relayWinners.delete(this.offer.server_id);
         this.adopted = waiting;

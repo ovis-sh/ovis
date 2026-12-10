@@ -1,7 +1,7 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 
-import type { Machine } from "../../../../packages/protocol/machines.ts";
-import { apiFetch } from "../lib/api-request-id.ts";
+import { LOCAL_MACHINE, type Machine } from "../../../../packages/protocol/machines.ts";
+import { securityNoticeSeen } from "../lib/api.ts";
 import { useTransportSecurity } from "../lib/headerConnection.ts";
 import { useT } from "../lib/i18n.ts";
 import { currentOtherPcs, otherPcServer, useOtherPcSecurity } from "../lib/relay/otherPcs.ts";
@@ -10,14 +10,12 @@ import { getTransport } from "../lib/transport.ts";
 import "./LanExposureNotice.css";
 import "./SecurityNotice.css";
 
-/** This device showed relay PC `machineId`'s one-time notice (Machine.security_notice): that PC's server no longer owes it. */
-async function noticeSeen(machineId: string): Promise<void> {
-  const response = await apiFetch(`/api/machines/${encodeURIComponent(machineId)}/security-notice-seen`, { method: "POST", headers: { "x-herdr-machine": "1" } });
-  if (!response.ok) throw new Error(`The PC did not take the notice as seen (${response.status})`);
-}
-
-/** The notices a person pressed OK on, by the carrier's security object that named them: gone for that carrier wherever it is drawn. */
+/**
+ * The notices a person pressed OK on, gone for that carrier wherever it is drawn: a session's by its carrier's security
+ * object, a roster row's by the row and the carrier its server names (Machine.security_carrier).
+ */
 const dismissedNotices = new WeakSet<object>();
+const dismissedRows = new Set<string>();
 
 /**
  * The relay carrier of the PC shown runs a weaker suite than this device had with that PC (DESIGN 2.3, "What the user
@@ -26,29 +24,33 @@ const dismissedNotices = new WeakSet<object>();
  * it is updated; `pc_suite_off`, its owner turned the stronger suite off, once: only the person's OK on this banner uses
  * it up, for the very carrier whose notice the banner showed (Transport.acknowledgeNotice; a row's, its server). Until
  * then it stays owed and comes again with the next connection, whatever covered the page meanwhile. OK on `pc_older`
- * hides it for this carrier alone. One line in the page's flow, above the panes: it covers no terminal or composer.
+ * hides it for this carrier alone. The page's own session speaks for this page's PC only, never for another PC selected.
+ * One line in the page's flow, above the panes: it covers no terminal or composer.
  */
-export function SecurityNotice({ machineId, pc, row }: { readonly machineId: string; readonly pc: string | undefined; readonly row?: Pick<Machine, "id" | "security_notice"> | undefined }) {
+export function SecurityNotice({ machineId, pc, row }: { readonly machineId: string; readonly pc: string | undefined; readonly row?: Pick<Machine, "id" | "security_notice" | "security_carrier"> | undefined }) {
   const t = useT();
   const other = otherPcServer(machineId) !== null;
   const own = useTransportSecurity();
   const others = useOtherPcSecurity(other ? machineId : null);
-  const rowId = row?.id, rowNotice = row?.security_notice;
-  const fromRow = useMemo(() => rowNotice === undefined ? undefined : { notice: rowNotice }, [rowId, rowNotice]);
-  const security = fromRow ?? (other ? others : own);
   const [, dismissedNow] = useState(0);
-  const notice = security !== undefined && dismissedNotices.has(security) ? undefined : security?.notice;
+  const rowKey = row?.security_notice === undefined ? undefined : `${row.id} ${row.security_carrier ?? ""}`;
+  const session = other ? others : machineId === LOCAL_MACHINE ? own : undefined;
+  const notice = rowKey !== undefined ? dismissedRows.has(rowKey) ? undefined : row!.security_notice
+    : session !== undefined && dismissedNotices.has(session) ? undefined : session?.notice;
   if (notice === undefined) return null;
   const ok = (): void => {
-    dismissedNotices.add(security!);
     dismissedNow((count) => count + 1);
-    if (notice !== "pc_suite_off") return;
-    if (rowId !== undefined && fromRow !== undefined) {
-      void noticeSeen(rowId).catch((error: unknown) => { console.warn("Ovis: the PC did not take the downgrade notice as seen; it names it again", error); });
+    if (rowKey !== undefined) {
+      dismissedRows.add(rowKey);
+      const carrier = row!.security_carrier;
+      if (notice !== "pc_suite_off" || carrier === undefined) return;
+      void securityNoticeSeen(row!.id, carrier).catch((error: unknown) => { console.warn("Ovis: the PC did not take the downgrade notice as seen; it names it again", error); });
       return;
     }
+    dismissedNotices.add(session!);
+    if (notice !== "pc_suite_off") return;
     const owner = other ? currentOtherPcs()?.transportOf(machineId) : getTransport();
-    owner?.acknowledgeNotice?.(security as NonNullable<typeof own>);
+    owner?.acknowledgeNotice?.(session);
   };
   const name = pc ?? t("this PC");
   // the whole sentence for screen readers and the tooltip; a short line on screen, so its key word fits a phone

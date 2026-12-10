@@ -188,3 +188,28 @@ it("opens no PC another opener of this app found refusing for a changed offer, s
   run.pcs.retry("pc1");
   expect(run.opens()).toBe(1);
 });
+
+// the list every row reads (failures, through useOtherPcFailures) says a refusal another opener of this app recorded,
+// as it is recorded
+it("says in the failures every row reads that a PC another opener found refusing is refused, as it is recorded", () => {
+  const run = sidebar(() => new Promise<OtherPcTransport>(() => {}));
+  const before = run.pcs.failures();
+  let told = 0;
+  const stop = run.pcs.subscribe(() => { told += 1; });
+  relayRefused();
+  stop();
+  expect({ told: told > 0, changed: run.pcs.failures() !== before, failure: run.pcs.failures().get("pc1") })
+    .toEqual({ told: true, changed: true, failure: "offer-changed" });
+});
+
+it("closes the session of a refused PC the list no longer has, and keeps the refusal", async () => {
+  const session = heldSession();
+  const run = sidebar(async () => session.transport);
+  await run.opened();
+  session.carrier(false);
+  relayRefused();
+  session.carrier(true);
+  run.pcs.setCandidates([]);
+  expect({ closed: session.closed(), transport: run.pcs.transportOf(otherPcId("pc1")), refused: pcRefusal("pc1") !== undefined })
+    .toEqual({ closed: 1, transport: undefined, refused: true });
+});

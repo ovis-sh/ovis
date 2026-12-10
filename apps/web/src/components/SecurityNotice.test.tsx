@@ -27,7 +27,7 @@ afterEach(async () => {
 const offer = { v: 1 as const, server_id: "0123456789abcdef0123456789abcdef", server_public_key: "", relay: "wss://relay.example" };
 /** the notice's words, without its OK control */
 const shown = (): string => browser.container.querySelector(".security-notice-text")?.textContent ?? "";
-const draw = (pc: string | undefined, machineId = "local", row?: { id: string; security_notice?: "pc_older" | "pc_suite_off" }): Promise<void> => browser.render(createElement(SettingsProvider, null, createElement(SecurityNotice, { machineId, pc, ...(row ? { row } : {}) })));
+const draw = (pc: string | undefined, machineId = "local", row?: { id: string; security_notice?: "pc_older" | "pc_suite_off"; security_carrier?: string }): Promise<void> => browser.render(createElement(SettingsProvider, null, createElement(SecurityNotice, { machineId, pc, ...(row ? { row } : {}) })));
 
 /** A relay transport whose every carrier reports `notice`, as the channel does after a weaker suite than this device had. */
 async function relayWith(notice: SuiteNotice) {
@@ -245,18 +245,40 @@ describe("the notice of a weaker security suite", () => {
 
   it("shows the notice a relay PC this server opens names on its roster row, and tells the server once its OK is pressed", async () => {
     const posted: string[] = [];
-    setTransport({ ...nativeTransport, security: { suite: 1 }, fetch: async (input, init) => { posted.push(`${init?.method} ${String(input)}`); return new Response(null, { status: 204 }); } });
-    await draw("Laptop", "account-pc1", { id: "account-pc1", security_notice: "pc_suite_off" });
+    setTransport({ ...nativeTransport, security: { suite: 1 }, fetch: async (input, init) => { posted.push(`${init?.method} ${String(input)} ${String(init?.body)}`); return new Response(null, { status: 204 }); } });
+    await draw("Laptop", "account-pc1", { id: "account-pc1", security_notice: "pc_suite_off", security_carrier: "carrier-a" });
     expect({ shown: shown(), posted }).toEqual({ shown: "Laptop turned off stronger encryption.", posted: [] });
     await ok();
-    expect(posted).toEqual(["POST /api/machines/account-pc1/security-notice-seen"]);
+    expect(posted).toEqual(['POST /api/machines/account-pc1/security-notice-seen {"carrier":"carrier-a"}']);
     await browser.render(null);
     await draw("Laptop", "account-pc1", { id: "account-pc1" });
     expect(shown()).toBe("");
     // an older PC is named on every connection: nothing to tell its server
     await browser.render(null);
-    await draw("Laptop", "account-pc1", { id: "account-pc1", security_notice: "pc_older" });
+    await draw("Laptop", "account-pc1", { id: "account-pc1", security_notice: "pc_older", security_carrier: "carrier-b" });
     await ok();
     expect({ shown: shown(), posted: posted.length }).toEqual({ shown: "", posted: 1 });
+  });
+
+  it("keeps a roster row's notice dismissed for its carrier after another PC was selected, and shows the next carrier's", async () => {
+    setTransport({ ...nativeTransport, security: { suite: 1 } });
+    await draw("Laptop", "account-pc2", { id: "account-pc2", security_notice: "pc_older", security_carrier: "carrier-a" });
+    await ok();
+    expect(shown()).toBe("");
+    // another PC selected, then this one again: the same banner, in the same place
+    await draw("Desk PC", "local");
+    await draw("Laptop", "account-pc2", { id: "account-pc2", security_notice: "pc_older", security_carrier: "carrier-a" });
+    expect(shown()).toBe("");
+    // the server replaced the carrier, and the new one names the notice again
+    await draw("Laptop", "account-pc2", { id: "account-pc2", security_notice: "pc_older", security_carrier: "carrier-b" });
+    expect(shown()).toBe("Security downgraded. Update Ovis on Laptop.");
+  });
+
+  it("never shows this page's PC's notice for another PC of its server that names none", async () => {
+    setTransport({ ...nativeTransport, security: { suite: 1, notice: "pc_suite_off" } });
+    await draw("Server PC", "ssh-server", { id: "ssh-server" });
+    expect(shown()).toBe("");
+    await draw("Desk PC", "local", { id: "local" });
+    expect(shown()).toBe("Desk PC turned off stronger encryption.");
   });
 });

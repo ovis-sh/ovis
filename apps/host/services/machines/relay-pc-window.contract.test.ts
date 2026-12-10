@@ -10,6 +10,7 @@ import { openRelayChannel, WINDOW_SIGN_MS } from "../../../../packages/mux/relay
 import * as channels from "../../../../packages/mux/relay-channel.ts";
 import { MuxProtocolError } from "../../../../packages/mux/relay-mux.ts";
 import { RelayPcKey } from "./relay-pc.ts";
+import { privateStateFs } from "../../platform/private-state.ts";
 import { sign, type RelayDevice } from "../../../../packages/mux/relay-device.ts";
 import { createListedPc } from "../../account/listed-pc.test-helpers.ts";
 import { SIGN_IN_WAIT_MS } from "../../account/mailbox.ts";
@@ -644,7 +645,33 @@ test("names the kept downgrade of a PC the window opens on its row once its hist
   expect(machine.security_notice).toBe("pc_suite_off");
   const kept = () => (JSON.parse(readFileSync(join(window.stateDir, "relay-pc-suites.json"), "utf8")) as Record<string, { suite: { best: number; unshown?: string } }>)[window.target.offer.server_id]?.suite;
   expect(kept()).toMatchObject({ best: 1, unshown: "pc_suite_off" });
-  const seen = await window.request(`/api/machines/${encodeURIComponent(machine.id)}/security-notice-seen`, "POST");
+  const seenAt = `/api/machines/${encodeURIComponent(machine.id)}/security-notice-seen`;
+  const carrier = machine.security_carrier!;
+  expect(typeof carrier).toBe("string");
+  // an OK on another carrier's banner uses nothing up
+  const another = await window.request(seenAt, "POST", { carrier: `${carrier}-before` });
+  expect({ status: another.status, unshown: kept()?.unshown }).toEqual({ status: 409, unshown: "pc_suite_off" });
+  // a history write that fails is said, and the notice stays owed
+  const rename = privateStateFs.renameSync;
+  const failing = spyOn(privateStateFs, "renameSync").mockImplementation((from, to) => {
+    if (String(to).endsWith("relay-pc-suites.json")) throw new Error("The disk is full");
+    return rename(from, to);
+  });
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  let unsaved: Response;
+  try { unsaved = await window.request(seenAt, "POST", { carrier }); }
+  finally { failing.mockRestore(); warn.mockRestore(); }
+  expect({ status: unsaved.status, unshown: kept()?.unshown }).toEqual({ status: 503, unshown: "pc_suite_off" });
+  // the OK on this carrier's banner: used up, and its row names it no more, for every device
+  const cleared = deferred<Machine>();
+  const stopCleared = window.source.app.context.services.core.machines!.subscribe((event) => {
+    if (event.type !== "machines") return;
+    const row = event.machines.find((pc) => pc.id === machine.id && pc.route !== undefined && pc.security_notice === undefined);
+    if (row) cleared.resolve(row);
+  });
+  cleanup.push(stopCleared);
+  const seen = await window.request(seenAt, "POST", { carrier });
   expect(seen.status).toBe(204);
   expect(kept()?.unshown).toBeUndefined();
+  expect((await bounded(cleared.promise)).security_carrier).toBeUndefined();
 });

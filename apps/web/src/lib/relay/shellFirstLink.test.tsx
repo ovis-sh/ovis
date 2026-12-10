@@ -295,12 +295,13 @@ describe("the admission before a first link", () => {
     /** a wait of `ms` armed after the `links`th link: the faked clock is moved past it only once it is */
     const armed = (ms: number, links: number): Promise<void> => until(() => sent.length === links && timers.some((timer) => timer.ms === ms && timer.links === links));
     /** every session the attempt opened is closed: it is over, and nothing more of it reaches the PC */
-    const over = (): Promise<void> => until(() => opened.length > 0 && opened.every((transport) => transport.closed));
+    const closedAll = (): boolean => opened.length > 0 && opened.every((transport) => transport.closed);
+    const over = (): Promise<void> => until(closedAll);
     const enrollment = async (): Promise<string | undefined> => ((await store.get(offer.server_id)) as SavedDevice | undefined)?.account_enrollment?.state;
     return { current, drawn: () => drawn, press, switchAccount, armed, over, enrollment, directoryReads: () => directoryReads, reloads: () => reloads, devices, serverId: offer.server_id,
       markedReadHeld: markedReadHeld.promise, releaseMarkedRead: () => markedReadRelease.resolve(), linkHeld: linkHeld.promise, releaseLink: () => linkRelease.resolve(), readHeld: readHeld.promise, releaseRead: () => readRelease.resolve(), secondPostHeld: secondPostHeld.promise, releaseSecondPost: () => secondPostRelease.resolve(), events, pcEvents, posted, quiet, sent, failure, endRow,
       /** the PC's session ends with `error` (a reconnect that failed, say), as its transport's onFatal says it */
-      endWith: (error: Error): void => { for (const end of fatal.splice(0)) end(error); }, state: () => current().state, admissionGate, store, offer, apps: () => apps, opens: () => opens, postSignal: () => postSignal };
+      endWith: (error: Error): void => { for (const end of fatal.splice(0)) end(error); }, state: () => current().state, closedAll, admissionGate, store, offer, apps: () => apps, opens: () => opens, postSignal: () => postSignal };
   }
 
   for (const [what, options, expected] of [
@@ -582,9 +583,11 @@ describe("the admission before a first link", () => {
     const opens = run.opens();
     run.endWith(new SecurityOfferChangedError("relay"));
     await until(() => run.state().kind === "offer-changed");
+    // the enrollment ends by closing its session, once its handler of the link's answer is done with it
+    expect(run.closedAll()).toBe(false);
     run.releaseLink();
-    await until(() => run.sent.length === 1);
-    expect({ state: run.state().kind, opens: run.opens(), apps: run.apps() }).toEqual({ state: "offer-changed", opens, apps: 0 });
+    await run.over();
+    expect({ sent: run.sent.length, state: run.state().kind, opens: run.opens(), apps: run.apps() }).toEqual({ sent: 1, state: "offer-changed", opens, apps: 0 });
     expect((await run.store.get(run.offer.server_id))?.device_id).not.toBe(OLDER_ID);
   });
 

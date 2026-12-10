@@ -67,7 +67,8 @@ export function offerChanged(error: unknown): error is RelayPcRefused {
 export function routeFrom(machine: Machine, tunnel: RelayPcTunnel): void {
   machine.route = tunnel.route;
   if (tunnel.directVia === undefined) delete machine.direct_via; else machine.direct_via = tunnel.directVia;
-  if (tunnel.security?.notice === undefined) delete machine.security_notice; else machine.security_notice = tunnel.security.notice;
+  if (tunnel.security?.notice === undefined) { delete machine.security_notice; delete machine.security_carrier; }
+  else { machine.security_notice = tunnel.security.notice; machine.security_carrier = tunnel.carrier; }
 }
 
 /** The other PC refused this one for good (revoked, never paired, a new identity or protocol): retrying cannot help. */
@@ -293,11 +294,15 @@ export interface RelayPcTunnel {
   readonly role: "drive" | "watch";
   /** the suite of the carrier up now, and the downgrade notice its history write named (DESIGN 2.3) */
   readonly security: RelayChannel["security"];
+  /** the id of the carrier up now (Machine.security_carrier): a new one for each carrier installed */
+  readonly carrier: string;
   /**
-   * A device showed the notice: a `pc_suite_off` owed in the PC key's history is no longer owed. This server passes no
-   * onSecurityNotice, since only a device that draws the row can say it was shown.
+   * A device showed the notice of carrier `carrier`: a `pc_suite_off` owed in the PC key's history is no longer owed, and
+   * that carrier names it no more (told through onNotice). False when the carrier up now is another, or names no
+   * `pc_suite_off`; a write that fails rejects, and the notice stays owed. This server passes no onSecurityNotice, since
+   * only a device that draws the row can say it was shown.
    */
-  noticeSeen(): Promise<void>;
+  noticeSeen(carrier: string): Promise<boolean>;
   close(): void;
 }
 
@@ -380,6 +385,9 @@ export async function openRelayPcTunnel(offer: RelayOffer, key: RelayPcKey | Win
   let closed = false;
   let lost = (error: Error): void => { void error; };
   let current: RelayChannel | undefined;
+  // the installed carrier's id (Machine.security_carrier), and the carrier whose one-time notice a device's OK used up
+  let carrier = "";
+  let noticeUsed: RelayChannel | undefined;
   const ending = new AbortController();
   let moving: Promise<void> | undefined;
   let replaced: Error | undefined;
@@ -691,6 +699,7 @@ export async function openRelayPcTunnel(offer: RelayOffer, key: RelayPcKey | Win
   let sentAt = -Infinity;
   const install = (channel: RelayChannel): void => {
     current = channel;
+    carrier = crypto.randomUUID();
     learned = (channel.directCarriers ?? learned).filter(serverDialable);
     if (channel.direct !== undefined) worked = channel.direct;
     channel.mux.onStreamAvailable = () => { for (const wake of [...waiting]) wake(); };
@@ -935,10 +944,18 @@ export async function openRelayPcTunnel(offer: RelayOffer, key: RelayPcKey | Win
   return {
     endpoint: { url: `http://127.0.0.1:${server.port}`, token },
     get route() { return current?.direct === undefined ? "relay" : "direct"; },
-    get security() { return current?.security; },
-    noticeSeen: () => (key as RelayDeviceStore).suites
-      ? (key as RelayDeviceStore).suites!.update(offer.server_id, offer.server_public_key, (kept) => kept?.unshown === undefined ? undefined : withoutUnshown(kept))
-      : key.update(offer.server_id, (row) => row?.suite?.unshown === undefined ? row! : { ...row, suite: withoutUnshown(row.suite) }).then(() => undefined),
+    // a carrier whose one-time notice a device's OK used up names its suite alone
+    get security() { const security = current?.security; return security !== undefined && current === noticeUsed ? { suite: security.suite } : security; },
+    get carrier() { return carrier; },
+    noticeSeen: async (shown) => {
+      const channel = current;
+      if (shown !== carrier || channel === undefined || channel === noticeUsed || channel.security?.notice !== "pc_suite_off") return false;
+      await ((key as RelayDeviceStore).suites
+        ? (key as RelayDeviceStore).suites!.update(offer.server_id, offer.server_public_key, (kept) => kept?.unshown === undefined ? undefined : withoutUnshown(kept))
+        : key.update(offer.server_id, (row) => row?.suite?.unshown === undefined ? row! : { ...row, suite: withoutUnshown(row.suite) }));
+      if (current === channel && !closed) { noticeUsed = channel; options.onNotice?.(); }
+      return true;
+    },
     get directVia() { return current?.direct === undefined ? undefined : isTailnetCarrier(current.direct) ? "tailscale" : "lan"; },
     get role() { return current?.role ?? "drive"; },
     close,

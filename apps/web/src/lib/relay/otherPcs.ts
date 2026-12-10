@@ -21,7 +21,7 @@ import { CarrierDownError, type EventSourceLike, type Transport, type WebSocketL
 import { failureOf, type RelayFailure } from "./shellState.ts";
 import { forgetOfflineFinding, forgetOpenFailure, keepFinding, keepOpenFailure, keptOpenFailure } from "./keptPcFacts.ts";
 import { clearPcRemoved, pcRemoval, readRemovals } from "./removedPcs.ts";
-import { clearPcRefusal, pcRefusal, refusePc } from "./pcRefusals.ts";
+import { clearPcRefusal, onPcRefusals, pcRefusal, pcRefusals, refusePc } from "./pcRefusals.ts";
 import { SecurityOfferChangedError } from "./channel.ts";
 import { PAGE_SLOTS as MAX_OPEN, PC_RECHECK_MS as ACCOUNT_REREAD_MS, NO_ROSTER_MS, pcOpenSlots, pcRetryDelay, reofferOnEvidence, rosterUsable } from "./pcHub.ts";
 export { PAGE_SLOTS as MAX_OPEN, PC_RECHECK_MS as ACCOUNT_REREAD_MS, PAGE_RETRIES as RETRY_MS, NO_ROSTER_MS } from "./pcHub.ts";
@@ -163,6 +163,8 @@ export class OtherPcs {
   private readonly failedAtRead = new Map<string, number>();
   /** why each of them failed, as its link row says it (failures) */
   private failedWhy: ReadonlyMap<string, RelayFailure> = new Map();
+  /** failedWhy with every PC refused for a changed offer (pcRefusals), as failures gives it: made again only when either changes */
+  private failuresShown: { readonly own: ReadonlyMap<string, RelayFailure>; readonly refused: ReturnType<typeof pcRefusals>; readonly all: ReadonlyMap<string, RelayFailure> } | undefined;
   /** failed as removed by what this device kept (removedPcs), not by a try on this page: only Check again tries them */
   private readonly kept = new Set<string>();
   /** opens of a row that failed in a row, and the pending try after the last */
@@ -178,9 +180,12 @@ export class OtherPcs {
   private accountRead = false;
   private disposed = false;
   private readonly stopVisibility: () => void;
+  private readonly stopRefusals: () => void;
 
   constructor(private readonly deps: OtherPcsDeps) {
     this.stopVisibility = deps.onVisibility(() => this.reconcile());
+    // a refusal another opener of this app recorded, or a press cleared, changes what failures says
+    this.stopRefusals = onPcRefusals(() => { for (const listener of [...this.listeners]) listener(); });
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -251,11 +256,20 @@ export class OtherPcs {
   }
 
   /** Why each PC that could not be opened as a tree failed, by its relay ID: what its link row says. A new map on each change. */
-  failures = (): ReadonlyMap<string, RelayFailure> => this.failedWhy;
+  // a refusal any opener of this app recorded is said here too, before this list's own open met it
+  failures = (): ReadonlyMap<string, RelayFailure> => {
+    const refused = pcRefusals();
+    if (refused.size === 0) return this.failedWhy;
+    if (this.failuresShown?.own !== this.failedWhy || this.failuresShown.refused !== refused) {
+      const all = new Map(this.failedWhy);
+      for (const serverId of refused.keys()) if (!all.has(serverId)) all.set(serverId, "offer-changed");
+      this.failuresShown = { own: this.failedWhy, refused, all };
+    }
+    return this.failuresShown.all;
+  };
 
   failure(serverId: string): RelayFailure | undefined {
-    // a refusal any opener of this app recorded is said here too, before this list's own open met it
-    return this.failedWhy.get(serverId) ?? (pcRefusal(serverId) === undefined ? undefined : "offer-changed");
+    return this.failures().get(serverId);
   }
 
   /**
@@ -362,6 +376,7 @@ export class OtherPcs {
   dispose(): void {
     this.disposed = true;
     this.stopVisibility();
+    this.stopRefusals();
     for (const id of [...this.connections.keys()]) this.close(id);
     for (const retry of this.retries.values()) retry.cancel?.();
     this.retries.clear();
@@ -405,8 +420,9 @@ export class OtherPcs {
     const lingering: string[] = [];
     for (const [id, connection] of this.connections) {
       if (wanted.has(id)) { connection.cancelClose?.(); connection.cancelClose = null; continue; }
-      // a session of a PC refused for a changed offer, its one direct try maybe still under way, ends only by its transport
-      if (this.refused(id)) continue;
+      // a session of a PC refused for a changed offer, its one direct try maybe still under way, ends only by its transport,
+      // while the list still has it: one gone from the list (the account ended) closes as any other
+      if (this.refused(id) && this.listed(id)) continue;
       // hidden, gone from the list, or past the limit: now. Folded: after a while, in case it is unfolded again
       if (hidden || !this.listed(id) || !this.folded(id)) { this.close(id); continue; }
       connection.cancelClose ??= this.deps.setTimeout(() => { connection.cancelClose = null; if (!this.refused(id)) this.close(id); }, FOLD_CLOSE_MS);
