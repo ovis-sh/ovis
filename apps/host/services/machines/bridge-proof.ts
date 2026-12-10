@@ -1,7 +1,6 @@
 /**
  * What proves a bridge registered on a PC over SSH is the one it claims to be (MachineManager.prepare): its registry
- * file and process are the SSH account's own, a chosen Ovis's core socket is confined to that account, and the tunnel
- * that reaches it.
+ * file and process are the SSH account's own, and a chosen Ovis's core socket is confined to that account.
  */
 import { createHash } from "node:crypto";
 import { createServer as tcpServer } from "node:net";
@@ -77,12 +76,4 @@ export async function coreSocketConfined(ssh: SshConnection, socket: string, soc
     `confined && test ! -L "$s" && test -S "$s" && test "$(owner "$s")" = "$uid" && { stat -c %d:%i "$s" 2>/dev/null || stat -f %d:%i "$s"; } || true`,
   ].join("\n"));
   return /^\d+:\d+$/.test(found.trim()) && found.trim() === socketId;
-}
-
-/** A local port forwarded over the SSH connection to a registered bridge, and the token it takes. */
-export async function bridgeTunnel(ssh: SshConnection, descriptor: BridgeDescriptor): Promise<{ url: string; token: string }> {
-  if (!Number.isInteger(descriptor.port) || descriptor.port < 1 || descriptor.port > 65535 || typeof descriptor.token !== "string" || !/^[a-f0-9]{64}$/.test(descriptor.token)) throw new Error("Invalid bridge credentials");
-  const port = await freePort();
-  await ssh.forward(port, descriptor.port);
-  return { url: `http://127.0.0.1:${port}`, token: descriptor.token };
 }

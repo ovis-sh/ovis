@@ -34,7 +34,7 @@ import { TailnetPcError, TailnetPcs, type TailnetPcsOptions } from "./tailnet-pc
 import { sshCandidates, type SshCandidatesOptions } from "./ssh-candidates.ts";
 import { followOwnUpdate, offerFromStatus, readOwnStatus, cancelledWords, cancelOwnUpdate, installIdOf, OwnUpdateCancelled } from "./pc-update.ts";
 import { appRelease, INSTALLER, installPlanFor, PcInstaller, samePc, type InstallConnect, type InstallPlan } from "./pc-install.ts";
-import { bridgeTunnel, coreSocketConfined, freePort, ownedRegistration } from "./bridge-proof.ts";
+import { coreSocketConfined, freePort, ownedRegistration } from "./bridge-proof.ts";
 import { warmSshAddresses } from "./ssh-address.ts";
 import { readMoveOffer } from "./remote-move.ts";
 
@@ -1897,6 +1897,12 @@ export class MachineManager {
     if (moving) runtime.move!.herdr = verified.identity.herdr; else runtime.machine.herdr = verified.identity.herdr;
     if (job) job.public.runtime = verified.identity.herdr.runtime ?? "herdr";
   }
+  private async tunnel(ssh: SshConnection, descriptor: BridgeDescriptor): Promise<{ url: string; token: string }> {
+    if (!Number.isInteger(descriptor.port) || descriptor.port < 1 || descriptor.port > 65535 || typeof descriptor.token !== "string" || !/^[a-f0-9]{64}$/.test(descriptor.token)) throw new Error("Invalid bridge credentials");
+    const port = await freePort();
+    await ssh.forward(port, descriptor.port);
+    return { url: `http://127.0.0.1:${port}`, token: descriptor.token };
+  }
   /** A browser's local TCP forward is separate from the bridge and belongs to this SSH connection. */
   async forwardWebPort(id: string, remotePort: number, bind: string, ovisPort: number, signal: AbortSignal): Promise<number> {
     const cancelled = () => new MachineForwardError("forward_cancelled", "Opening this SSH port forward was cancelled");
@@ -2000,7 +2006,7 @@ export class MachineManager {
    * and that token is never read from its files: it is updated on that PC.
    */
   private async ownOffer(ssh: SshConnection, descriptor: BridgeDescriptor, target: SshTarget, signal?: AbortSignal): Promise<RemoteOvis & { revision?: string; fix?: InstallPlan["mode"] }> {
-    const endpoint = await bridgeTunnel(ssh, descriptor);
+    const endpoint = await this.tunnel(ssh, descriptor);
     // never followed: a redirect would leave the tunnel for wherever it names, this PC's own loopback included
     const get = (path: string) => fetch(endpoint.url + path, { headers: { authorization: `Bearer ${endpoint.token}` }, redirect: "manual",
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(BRIDGE_ANSWER_MS)]) : AbortSignal.timeout(BRIDGE_ANSWER_MS) });
@@ -2067,7 +2073,7 @@ export class MachineManager {
   }
   private async runOwnUpdate(job: JobState, ssh: SshConnection, host: RemoteHost, descriptor: BridgeDescriptor, expectedSocket: string, offer: RemoteOvis): Promise<BridgeDescriptor> {
     this.stage(job, "installing", { code: "own_update_ask", target: offer.latest_version });
-    const endpoint = await bridgeTunnel(ssh, descriptor);
+    const endpoint = await this.tunnel(ssh, descriptor);
     const updates = (install?: string) => fetch(`${endpoint.url}/api/updates${install ? "/install" : ""}`, {
       ...(install ? { method: "POST", body: JSON.stringify({ expected_revision: install }) } : {}),
       headers: { authorization: `Bearer ${endpoint.token}`, "x-herdr-update": "1", ...(install ? { "content-type": "application/json" } : {}) },
@@ -2143,7 +2149,7 @@ export class MachineManager {
     }
   }
   private async verify(ssh: SshConnection, descriptor: BridgeDescriptor, expectedSocket: string, forReplacement = false, discover = false): Promise<{ endpoint: { url: string; token: string }; identity: BridgeIdentity }> {
-    const endpoint = await bridgeTunnel(ssh, descriptor);
+    const endpoint = await this.tunnel(ssh, descriptor);
     let response: Response;
     // one deadline for the answer, its body included: a bridge that stops halfway timed out too
     const deadline = AbortSignal.timeout(BRIDGE_ANSWER_MS);
