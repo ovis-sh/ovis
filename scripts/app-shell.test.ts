@@ -824,7 +824,7 @@ chmod +x "$last"
     const phase = /(\w+) \/\* Check the hosted origin \*\/ = \{\s*isa = PBXShellScriptBuildPhase;[^}]*check-hosted-origin\.sh/.exec(project)?.[1];
     expect(phase).toBeDefined();
     expect(/504EC3031FED79650016851F \/\* App \*\/ = \{[^}]*buildPhases = \(([^)]*)\)/.exec(project)?.[1]).toContain(`${phase} /* Check the hosted origin */`);
-    expect(gradle).toContain('file("apps/web/src/main/assets/public/shell.js")');
+    expect(gradle).toContain('file("src/main/assets/public/shell.js")');
     // both checks take the first screen too: the pages say which one they were built for (APP_HOME in shell.js)
     expect(APP_HOME).toBe("hosted");
     expect(gradle).toContain("export const APP_HOME = ");
