@@ -98,7 +98,8 @@ await withViteFixtureBrowser({
     assert.equal(await offline.getByText("\\(x^2\\)").count(), 1, "an expression KaTeX could not reach shows its source");
     // the first load asks for KaTeX's chunks as preloads and, without waiting for them, for its entry
     // again as the import: each abort can be heard after the first failure, so count once all are over
-    assert.equal(await offline.evaluate(() => window.qa.katex()), "failed");
+    // waitForFunction awaits the hook's promise once, under a deadline, where evaluate would wait for it unbounded
+    assert.equal(await (await offline.waitForFunction(() => window.qa.katex(), undefined, { timeout: 10_000 })).jsonValue(), "failed");
     await offline.waitForFunction(() => (window as unknown as { preloading: number }).preloading === 0);
     const abortedFirst = aborted;
     write("Later: \\(z^2\\)");
