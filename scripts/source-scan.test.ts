@@ -2,11 +2,11 @@ import { describe, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { files, isTestCode, resolveSource, roleOf, rolesOf, under, within } from "./source-scan.ts";
+import { files, isTestCode, ofRoles, resolveSource, roleOf, rolesOf, under, within } from "./source-scan.ts";
 
 describe("isTestCode", () => {
   it("tells tests, fakes, fixtures and test helpers from the code they test", () => {
-    const test = ["apps/host/a.test.ts", "src/b.live.test.tsx", "apps/host/core/status.fake.ts", "shared/account-service-fake.ts", "src/lib/settings.legacy-fixture.ts", "apps/host/relay/test-helpers.ts", "src/lib/x/fixture.test-support.ts", "apps/host/fixtures/launcher.ts", "tui/testing/pty.ts"];
+    const test = ["apps/host/a.test.ts", "src/b.live.test.tsx", "apps/host/core/status.fake.ts", "packages/mux/account-service-fake.ts", "src/lib/settings.legacy-fixture.ts", "apps/host/relay/test-helpers.ts", "src/lib/x/fixture.test-support.ts", "apps/host/fixtures/launcher.ts", "tui/testing/pty.ts"];
     expect(test.filter((file) => !isTestCode(file))).toEqual([]);
     expect(["apps/host/a.ts", "src/testing.tsx", "apps/host/test-session.ts", "src/lib/fixtureRows.ts"].filter(isTestCode)).toEqual([]);
   });
@@ -86,6 +86,20 @@ describe("roles", () => {
       expect(() => under(["packages/hc"], "**/*.ts", roles, root)).toThrow("No file matches **/*.ts in a folder of packages/hc that is there (none)");
       expect(() => under(["docs"], "**/*.ts", roles, root)).toThrow("No file matches **/*.ts in a folder of docs that is there (docs)");
       expect(() => under(["server"], "**/*.ts", roles, root)).toThrow("server is the home of no role");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("lists a role's own files, leaving a nested role's to it unless that role is named too", () => {
+    const root = mkdtempSync(join(tmpdir(), "ovis-own-"));
+    try {
+      for (const file of ["apps/web/main.tsx", "apps/web/site/page.tsx", "server/index.ts"]) {
+        mkdirSync(join(root, dirname(file)), { recursive: true });
+        writeFileSync(join(root, file), "");
+      }
+      expect(ofRoles(["apps/web"], "**/*.tsx", roles, root)).toEqual(["apps/web/main.tsx"]);
+      expect(ofRoles(["apps/web", "apps/web/site", "apps/host"], "**/*.{ts,tsx}", roles, root)).toEqual(["apps/web/main.tsx", "apps/web/site/page.tsx", "server/index.ts"]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
