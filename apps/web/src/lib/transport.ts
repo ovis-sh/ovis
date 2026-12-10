@@ -1,4 +1,4 @@
-import type { SuiteNotice } from "../../../../packages/crypto/suite-record.ts";
+import type { ChannelSecurity } from "../../../../packages/mux/relay-channel.ts";
 
 export interface WebSocketLike {
   readonly CONNECTING: 0;
@@ -41,7 +41,7 @@ export interface Transport {
    * The suite a relay transport's carrier runs now, with `notice` when it is weaker than the strongest this device had with
    * the PC (DESIGN 2.3, "What the user sees"); undefined while it reconnects. One value per carrier, so a new one is told.
    */
-  readonly security?: { readonly suite: number; readonly notice?: SuiteNotice } | undefined;
+  readonly security?: ChannelSecurity | undefined;
   /** Calls `listener` each time the carrier goes up, down or changes, and when `unreached` changes. */
   onRouteChange?(listener: () => void): () => void;
   /** Checks whether an open relay carrier still answers when a stream timed out without a close, tearing it down to reconnect if half-open. */

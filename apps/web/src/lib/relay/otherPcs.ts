@@ -9,7 +9,7 @@
  * after it was folded, and every one ends as soon as the page is hidden (the app in the background), to be opened again
  * when it shows.
  */
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import type { HerdrIdentity, Machine, MachineEvent } from "../../../../../packages/protocol/machines.ts";
 import { ACCOUNT_PCS_CHANGED_EVENT } from "../account/myPcs.ts";
@@ -420,7 +420,8 @@ export class OtherPcs {
       this.close(machineId);
       const retry = this.retries.get(machineId) ?? { count: 0, cancel: null };
       retry.away = away;
-      const wait = fatal ? undefined : pcRetryDelay("page", retry.count);
+      // a changed security offer is final, never tried again by a timer (DESIGN 2.3, the guard on 4012)
+      const wait = fatal || failureOf(error, { code: false, paired: true }) === "offer-changed" ? undefined : pcRetryDelay("page", retry.count);
       if (wait !== undefined) {
         retry.count += 1;
         retry.cancel = this.deps.setTimeout(() => { retry.cancel = null; this.reconcile(); }, wait);
@@ -510,6 +511,8 @@ export class OtherPcs {
         },
       });
       this.publish();
+      // its session is there for what reads it (useOtherPcSecurity), even when no row it draws changed
+      for (const listener of this.listeners) listener();
     }, (error: unknown) => failed(error, false));
   }
 
@@ -620,6 +623,17 @@ export function useOtherPcRows() {
   const others = useSyncExternalStore(pcs?.subscribe ?? noSubscription, pcs?.rows ?? (() => NO_ROWS));
   const pagePc = useSyncExternalStore(pcs?.subscribe ?? noSubscription, pcs?.pagePc ?? (() => null));
   return { others, pagePc };
+}
+
+/**
+ * The suite of the session to the other PC `machineId` and its downgrade notice (Transport.security), drawn again as its
+ * session or carrier changes; undefined for no other PC, or none open.
+ */
+export function useOtherPcSecurity(machineId: string | null): Transport["security"] {
+  const [pcs] = useState(currentOtherPcs);
+  const transport = useSyncExternalStore(pcs?.subscribe ?? noSubscription, () => machineId === null ? undefined : pcs?.transportOf(machineId));
+  const subscribe = useCallback((listener: () => void) => transport?.onRouteChange?.(listener) ?? (() => {}), [transport]);
+  return useSyncExternalStore(subscribe, () => transport?.security);
 }
 
 const NO_ACCOUNT_PCS: readonly AccountOtherPc[] = [];

@@ -259,9 +259,16 @@ export interface RelayChannel {
    * The suite this channel runs, and the notice to show when it is weaker than the strongest this device had with the PC
    * (packages/crypto/suite-record.ts suiteNotice). Every channel openRelayChannel makes has it; a stand-in may not.
    */
-  readonly security?: { readonly suite: number; readonly notice?: SuiteNotice };
+  readonly security?: ChannelSecurity;
   close(): void;
 }
+
+/**
+ * A channel's suite and its notice. `presented`, with `pc_suite_off` only: the screen showed the notice, so the kept best
+ * suite drops to this one (DESIGN 2.3, Q13). Until then it stays, and the next connection names the PC again: a carrier
+ * that never reached the screen does not use the one notice up.
+ */
+export interface ChannelSecurity { readonly suite: number; readonly notice?: SuiteNotice; readonly presented?: () => Promise<void> }
 
 export class DirectCarrierUnusableError extends Error {
   readonly code = "direct_unusable";
@@ -530,8 +537,14 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
       if (offer.code === undefined && !comparing && frame.payload.device_id !== device.device_id) {
         throw new MuxProtocolError("auth_failed", "AUTH_OK named a different device");
       }
-      let security: { readonly suite: number; readonly notice?: SuiteNotice } = { suite: CHANNEL_SUITE };
+      let security: ChannelSecurity = { suite: CHANNEL_SUITE };
       let recordChange: string | undefined;
+      const lowerBest = async (): Promise<void> => {
+        await store.update(offer.server_id, (row) => {
+          if (row?.server_public_key !== device.server_public_key) throw new MuxProtocolError("auth_changed", "No saved row of this PC's key");
+          return { ...row, suite: { ...row.suite, best: CHANNEL_SUITE } };
+        }).catch(() => undefined);
+      };
       const admitted = await store.update(offer.server_id, (current) => {
         // a first pairing's key is saved only now that the PC has admitted it (device.ts getDevice)
         const kept = current ?? (device.device_id === null ? device : undefined);
@@ -546,7 +559,9 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
         // a PC that stated the digest is new enough to say which suite it chose; one that did not is older software.
         // The record only from the first: checked and stored, or logged and ignored, never a reason to refuse
         const { best, notice } = suiteNotice(kept.suite?.best, CHANNEL_SUITE, stated !== undefined);
-        security = { suite: CHANNEL_SUITE, ...(notice === undefined ? {} : { notice }) };
+        security = { suite: CHANNEL_SUITE, ...(notice === undefined ? {} : { notice }), ...(notice === "pc_suite_off" ? { presented: lowerBest } : {}) };
+        // the drop to the suite a PC chose with the whole offer in view waits for its notice to be shown (`presented`)
+        const keptBest = notice === "pc_suite_off" ? kept.suite?.best ?? best : best;
         let record: SuiteRecord | undefined = kept.suite?.record;
         if (stated) {
           const next = nextSuiteRecord(record, stated.record, offer.server_id);
@@ -555,7 +570,7 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
         }
         return { ...rest, device_id: frame.payload.device_id, relay: hintedRelay(kept.relay, raced ? [raced.relay] : frame.payload.relays),
           ...(relays ? { relays } : {}), ...(options.offerDirect ? { direct: frame.payload.direct ?? [] } : {}),
-          suite: { best, ...(record === undefined ? {} : { record }) } };
+          suite: { best: keptBest, ...(record === undefined ? {} : { record }) } };
       });
       if (security.notice !== undefined) console.warn(`Ovis: the connection to PC ${offer.server_id} uses a weaker security suite (${security.notice})`);
       if (recordChange === "invalid") console.warn(`Ovis: PC ${offer.server_id} sent a suite record that did not verify; it was not stored`);

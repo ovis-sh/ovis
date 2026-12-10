@@ -6,6 +6,7 @@ import type { SuiteNotice } from "../../../../packages/crypto/suite-record.ts";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 import { openRelayTransport, type RelayTransport } from "../lib/relay/transport.ts";
 import { SettingsProvider } from "../lib/settings.ts";
+import { installOtherPcs, OtherPcs, otherPcId, type OtherPcTransport } from "../lib/relay/otherPcs.ts";
 import { nativeTransport, setTransport } from "../lib/transport.ts";
 import { SecurityNotice } from "./SecurityNotice.tsx";
 
@@ -25,7 +26,7 @@ afterEach(async () => {
 
 const offer = { v: 1 as const, server_id: "0123456789abcdef0123456789abcdef", server_public_key: "", relay: "wss://relay.example" };
 const shown = (): string => browser.container.textContent ?? "";
-const draw = (pc: string | undefined): Promise<void> => browser.render(createElement(SettingsProvider, null, createElement(SecurityNotice, { pc })));
+const draw = (pc: string | undefined, machineId = "local"): Promise<void> => browser.render(createElement(SettingsProvider, null, createElement(SecurityNotice, { machineId, pc })));
 
 /** A relay transport whose every carrier reports `notice`, as the channel does after a weaker suite than this device had. */
 async function relayWith(notice: SuiteNotice) {
@@ -93,6 +94,41 @@ describe("the notice of a weaker security suite", () => {
     await browser.render(null);
     setTransport(nativeTransport);
     await draw(undefined);
+    expect(shown()).toBe("");
+  });
+  it("marks a one-time notice as presented once it is drawn, and never while nothing is drawn", async () => {
+    let presented = 0;
+    const security = { suite: 1, notice: "pc_suite_off" as const, presented: async () => { presented += 1; } };
+    setTransport({ ...nativeTransport, security: { suite: 1, presented: async () => { presented += 1; } } });
+    await draw("Desk PC");
+    expect({ shown: shown(), presented }).toEqual({ shown: "", presented: 0 });
+    await browser.render(null);
+    setTransport({ ...nativeTransport, security });
+    await draw("Desk PC");
+    expect({ shown: shown(), presented }).toEqual({ shown: "Security downgraded: Desk PC turned its stronger encryption off.", presented: 1 });
+  });
+
+  it("shows the notice of a sidebar PC's session while that PC is selected, not the page's own healthy one, until dismissed", async () => {
+    const security = { suite: 1, notice: "pc_older" as const };
+    const transport = { route: "relay", security, close: () => {}, fetch: async () => Response.json({}), onRouteChange: () => () => {} } as unknown as OtherPcTransport;
+    let opened: Promise<OtherPcTransport> | undefined;
+    const pcs = new OtherPcs({
+      open: () => (opened = Promise.resolve(transport)), events: () => () => {}, hidden: () => false, onVisibility: () => () => {},
+      setTimeout: () => () => {}, storage: null, foldKey: (machineId) => machineId,
+    });
+    pcs.setCandidates([{ server_id: "pc1", name: "Laptop", relay: "wss://relay.ovis.sh" }]);
+    pcs.setInUse(otherPcId("pc1"));
+    // the list's own handler of the open is registered on its promise first: awaiting it after runs after that handler
+    await opened;
+    installOtherPcs(pcs);
+    cleanups.push(() => installOtherPcs(null));
+    setTransport({ ...nativeTransport, security: { suite: 1 } });
+    await draw("Desk PC");
+    expect(shown()).toBe("");
+    await browser.render(null);
+    await draw("Laptop", otherPcId("pc1"));
+    expect(shown()).toBe("Security downgraded. Update Ovis on Laptop.");
+    await act(async () => { browser.one<HTMLButtonElement>("button").click(); });
     expect(shown()).toBe("");
   });
 });

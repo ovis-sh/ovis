@@ -270,6 +270,19 @@ describe("E-03 strip check and suite record, real host session and real phone ch
     expect(log().filter((line) => line.includes("pc_older"))).toHaveLength(1);
   });
 
+  // Q13 and the Sol follow-up of PR 11: the one notice of a PC that chose less is not used up by a carrier that never
+  // reached the screen; the kept best drops only once it was shown
+  it("names a PC that chose suite 1 with a stored best of 2, and lowers the stored best only once the notice was presented", async () => {
+    const log = warnings();
+    const link = await connect({ suite: () => ({ best: 2 }) });
+    const channel = await link.opened();
+    expect(channel.security).toMatchObject({ suite: 1, notice: "pc_suite_off" });
+    expect(link.saved?.suite?.best).toBe(2);
+    await channel.security?.presented?.();
+    expect(link.saved?.suite?.best).toBe(1);
+    expect(log().filter((line) => line.includes("pc_suite_off"))).toHaveLength(1);
+  });
+
   // (m): the invariant that lets a WELCOME without the digest mean an older PC
   it("states the digest in a final WELCOME that selects the check, for every combination of what the PC selects", async () => {
     const offers = [[E2EE_SUITE], [E2EE_SUITE, E2EE_REKEY, ACCOUNT_FEATURE], [E2EE_SUITE, ACCOUNT_FEATURE, PAIR_SAS_FEATURE, PAIR_INTENT_PC]];

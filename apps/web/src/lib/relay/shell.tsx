@@ -1035,8 +1035,8 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
       await connect({ ...attempt.pairingAfter, fellBack: true });
       return;
     }
-    // the account key tried after a finished pairing was turned down: whatever it met, that pairing's refusal is the word
-    if (attempt.pairingRefused !== undefined) {
+    // the account key tried after a finished pairing was turned down: whatever it met but a changed offer, the pairing's refusal is the word
+    if (attempt.pairingRefused !== undefined && offerChangedOf(error, attempt.offer) === null) {
       const { error: refusedWith, attempt: pairing } = attempt.pairingRefused;
       last = pairing;
       await failed(refusedWith, pairing);

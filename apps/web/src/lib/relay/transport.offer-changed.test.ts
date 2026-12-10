@@ -5,7 +5,8 @@ import type { RelayDevice, RelayDeviceStore } from "../../../../../packages/mux/
 import { SecurityOfferChangedError } from "./channel.ts";
 import type { RelayChannel, RelayChannelOptions } from "./channel.ts";
 import { offerChangedOf } from "./shellState.ts";
-import { DIRECT_HEAD_START_MS, openRelayTransport, type RelayTransportOptions } from "./transport.ts";
+import { MuxProtocolError } from "../../../../../packages/mux/relay-mux.ts";
+import { DIRECT_HEAD_START_MS, RelayTransport, type RelayTransportOptions } from "./transport.ts";
 
 /**
  * DESIGN 2.3, the guard on 4012: a changed security offer on the relay lane ends that lane alone, the PC's direct
@@ -47,6 +48,7 @@ async function harness(plan: Record<Lane, Step[]>, options: Partial<RelayTranspo
   const fatalSeen = deferred<void>();
   const refused = deferred<void>();
   const directAsked = deferred<void>();
+  const secondDirect = deferred<void>();
   const warned: string[] = [];
   const warn = spyOn(console, "warn").mockImplementation((line: unknown) => {
     warned.push(String(line));
@@ -76,19 +78,22 @@ async function harness(plan: Record<Lane, Step[]>, options: Partial<RelayTranspo
     if (outcome instanceof Error) throw outcome;
     return open(lane, config);
   };
-  const opening = openRelayTransport(offer, {
+  const transport = new RelayTransport(offer, {
     clock, store: new MemoryStore(), relayWinners: new Set(), directSocket: () => { throw new Error("the plan opens no socket"); },
     onFatal: (error) => { fatal.push(error); fatalSeen.resolve(); },
     openChannel: (_offer, config = {}) => {
       const lane: Lane = config.direct === undefined ? "relay" : "direct";
       opens.push(lane);
       if (lane === "direct") directAsked.resolve();
+      if (lane === "direct" && opens.filter((one) => one === "direct").length === 2) secondDirect.resolve();
       return step(lane, plan[lane].shift(), config);
     },
     ...options,
   });
-  opening.then((transport) => cleanups.push(() => transport.close()), () => {});
-  return { opening, clock, opens, connections, fatal, fatalSeen: fatalSeen.promise, refused: refused.promise, directAsked: directAsked.promise, warned };
+  cleanups.push(() => transport.close());
+  // as openRelayTransport: the transport once it connected, or the refusal it ended on, closed
+  const opening = transport.connect().then(() => transport, (error: unknown) => { transport.close(); throw error; });
+  return { transport, opening, clock, opens, connections, fatal, fatalSeen: fatalSeen.promise, refused: refused.promise, directAsked: directAsked.promise, secondDirect: secondDirect.promise, warned };
 }
 
 describe("a security offer changed on the way (4012)", () => {
@@ -162,5 +167,47 @@ describe("a security offer changed on the way (4012)", () => {
     expect(run.opens).toEqual(["relay"]);
     run.clock.advance(PAST_EVERY_RETRY_MS);
     expect(run.opens).toEqual(["relay"]);
+  });
+
+  it("keeps the one direct try under way through a wake from sleep and a page hidden and shown again, and opens nothing else", async () => {
+    const page = new EventTarget();
+    let visibility: "visible" | "hidden" = "visible";
+    const before = Object.getOwnPropertyDescriptor(globalThis, "document");
+    Object.defineProperty(globalThis, "document", { configurable: true, value: {
+      get visibilityState() { return visibility; },
+      addEventListener: page.addEventListener.bind(page), removeEventListener: page.removeEventListener.bind(page),
+    } });
+    cleanups.push(() => { if (before) Object.defineProperty(globalThis, "document", before); else Reflect.deleteProperty(globalThis, "document"); });
+    const direct = deferred<"open" | Error>();
+    const run = await harness({ relay: ["offer-changed"], direct: ["unreachable", { held: direct.promise }] });
+    await bounded(run.secondDirect, 10_000, "the direct-only try");
+    run.transport.reconnectNow();
+    visibility = "hidden";
+    page.dispatchEvent(new Event("visibilitychange"));
+    visibility = "visible";
+    page.dispatchEvent(new Event("visibilitychange"));
+    expect(run.opens).toEqual(["direct", "relay", "direct"]);
+    direct.resolve("open");
+    expect((await bounded(run.opening)).route).toBe("direct");
+    expect(run.opens).toEqual(["direct", "relay", "direct"]);
+  });
+
+  it("keeps the security refusal when the direct-only try then meets another refusal", async () => {
+    const run = await harness({ relay: ["offer-changed"], direct: ["unreachable", { held: Promise.resolve(new MuxProtocolError("auth_revoked", "")) }] });
+    const refusal = await bounded(run.opening.then(() => null, (error: unknown) => error));
+    expect(refusal).toBeInstanceOf(SecurityOfferChangedError);
+    expect(run.opens).toEqual(["direct", "relay", "direct"]);
+  });
+
+  it("keeps the security refusal when the direct lane under way is refused after it", async () => {
+    const direct = deferred<"open" | Error>();
+    const run = await harness({ relay: ["offer-changed"], direct: [{ held: direct.promise }] });
+    await bounded(run.directAsked, 10_000, "the direct lane's open");
+    run.clock.advance(DIRECT_HEAD_START_MS);
+    await bounded(run.refused, 10_000, "the relay lane's refusal");
+    direct.resolve(new MuxProtocolError("auth_revoked", ""));
+    const refusal = await bounded(run.opening.then(() => null, (error: unknown) => error));
+    expect(refusal).toBeInstanceOf(SecurityOfferChangedError);
+    expect(run.opens).toEqual(["direct", "relay"]);
   });
 });
