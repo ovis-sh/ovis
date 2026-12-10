@@ -127,15 +127,18 @@ beforeEach(() => {
 const undo: (() => void)[] = [];
 
 afterEach(async () => {
-  await page.close();
-  for (const restore of undo.splice(0)) restore();
-  fetchSpy.mockRestore();
-  translationSpy.mockRestore();
-  for (const [key, descriptor] of descriptors) {
-    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-    else Reflect.deleteProperty(globalThis, key);
+  try {
+    await page.close();
+  } finally {
+    for (const restore of undo.splice(0)) restore();
+    fetchSpy.mockRestore();
+    translationSpy.mockRestore();
+    for (const [key, descriptor] of descriptors) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+    descriptors.clear();
   }
-  descriptors.clear();
 });
 
 test.each(["wheel", "touch", "key", "scrollbar", "scrollbar track click", "layout", "returned"] as const)(
