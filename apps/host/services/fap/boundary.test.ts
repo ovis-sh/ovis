@@ -1,8 +1,12 @@
 import { describe, expect, it } from "bun:test";
-import { HOME, isTestCode, read, relativeImports, repo, under } from "../../../../scripts/source-scan.ts";
+import { HOME, isTestCode, read, relativeImports, repo, SOURCE_EXTENSIONS, under } from "../../../../scripts/source-scan.ts";
 import { FOLDERS } from "../../layers.ts";
 
 const FAP = `${HOME.host}/services/fap/`;
+
+/** Every extension Bun loads as source (scripts/source-scan.ts), and for the name check also JSON and Markdown. */
+const SOURCE = `**/*.{${SOURCE_EXTENSIONS.map((extension) => extension.slice(1)).join(",")}}`;
+const NAMED = `**/*.{${[...SOURCE_EXTENSIONS.map((extension) => extension.slice(1)), "json", "md"].join(",")}}`;
 
 /** The host's agent core: every folder the layer table puts in the agents or panes layer. */
 const CORE = Object.entries(FOLDERS).filter(([, layer]) => layer === "agents" || layer === "panes").map(([folder]) => `${HOME.host}/${folder}/`);
@@ -21,7 +25,8 @@ function namesOmoHarness(sources: readonly { file: string; code: string }[]): st
 
 describe("the agent link's boundaries", () => {
   it("finds no import of services/fap in the agent core, and reports a planted one", () => {
-    const tree = under([HOME.host], "**/*.{ts,tsx}").map((file) => ({ file, code: read(file) }));
+    for (const planted of ["agents/planted.mjs", "pane-models/planted.js", "panes/planted.cts"]) expect(new Bun.Glob(SOURCE).match(`${HOME.host}/${planted}`)).toBe(true);
+    const tree = under([HOME.host], SOURCE).map((file) => ({ file, code: read(file) }));
     expect(CORE).toContain(`${HOME.host}/agents/`);
     expect(CORE).toContain(`${HOME.host}/pane-models/`);
     expect(coreReachesFap(tree)).toEqual([]);
@@ -36,7 +41,8 @@ describe("the agent link's boundaries", () => {
   });
 
   it("finds the name omo-harness in apps and packages only under services/fap, and reports a planted one", () => {
-    const tree = [...under([HOME.host], "**/*.{ts,tsx,json,md}"), ...new Bun.Glob("packages/**/*.{ts,tsx,json,md}").scanSync({ cwd: repo })]
+    for (const planted of ["packages/fap-link/planted.mjs", `${HOME.host}/panes/planted.jsx`, "packages/fap-link/README.md"]) expect(new Bun.Glob(NAMED).match(planted)).toBe(true);
+    const tree = [...under([HOME.host], NAMED), ...new Bun.Glob(`packages/${NAMED}`).scanSync({ cwd: repo })]
       .filter((file) => !file.includes("/node_modules/"))
       .map((file) => ({ file, code: read(file) }));
     expect(tree.some(({ file }) => file.startsWith(FAP))).toBe(true);
