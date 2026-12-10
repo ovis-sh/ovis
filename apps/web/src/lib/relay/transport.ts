@@ -20,7 +20,7 @@ import { relayResourceUrl, serveRelayResources } from "./resources.ts";
 import { isEventStream, RelayEventSource, RelayWebSocket, utf8Length } from "./relayStreams.ts";
 
 export { RelayEventSource, RelayWebSocket, SSE_BUFFER_LIMIT } from "./relayStreams.ts";
-import { startWakeDetector, type WakeDetector } from "../../../../../packages/mux/relay-wake.ts";
+import { startWakeDetector, WAKE_CHECK_MS, type WakeDetector } from "../../../../../packages/mux/relay-wake.ts";
 
 export interface RelayTransportOptions extends RelayChannelOptions {
   readonly openChannel?: typeof openRelayChannel;
@@ -1084,11 +1084,19 @@ export class RelayTransport implements Transport {
    */
   private pause(elapsed: MuxClock, until: number): Promise<void> {
     const timers = this.options.clock ?? clock;
-    const step = Math.min(this.delay, Math.max(0, until - elapsed.now()));
+    const end = Math.min(elapsed.now() + this.delay, until);
     this.delay = Math.min(RETRY_MAX_MS, this.delay * 2);
     return new Promise((done) => {
-      const cancel = timers.setTimeout(() => { this.cancelRetry = undefined; done(); }, step);
+      let cancel = (): void => {};
+      // its end is on `elapsed`, read again at least every detector tick: a sleep under the detector's threshold wakes
+      // nothing, and still brings the end closer
+      const wait = (): void => {
+        const left = end - elapsed.now();
+        if (left <= 0) { this.cancelRetry = undefined; done(); return; }
+        cancel = timers.setTimeout(wait, Math.min(left, WAKE_CHECK_MS));
+      };
       this.cancelRetry = () => { cancel(); done(); };
+      wait();
     });
   }
 
