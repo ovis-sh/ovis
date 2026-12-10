@@ -1,5 +1,5 @@
 # The one-line installers and the browser demo are built with the app into GitHub Pages
-# (apps/web/site/, herdrweb.dev); ovis.sh hands the installers on, so every link can name ovis.sh. The demo
+# (site/, herdrweb.dev); ovis.sh hands the installers on, so every link can name ovis.sh. The demo
 # is fetched from there by _worker.js instead (its routes are in _routes.json), so a visitor stays
 # on ovis.sh/demo/.
 /install.sh https://herdrweb.dev/install.sh 302
