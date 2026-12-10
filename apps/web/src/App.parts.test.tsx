@@ -32,7 +32,7 @@ afterEach(async () => { await page.close(); });
 
 type Sent = { pathname: string; body: unknown };
 
-async function renderApp(check: (sent: (pathname: string) => Promise<Sent>) => Promise<void>): Promise<void> {
+async function renderApp(check: (sent: (pathname: string) => Sent[]) => Promise<void>): Promise<void> {
   const originals = new Map<string, PropertyDescriptor | undefined>();
   const install = (key: string, value: unknown): void => {
     originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
@@ -64,19 +64,15 @@ async function renderApp(check: (sent: (pathname: string) => Promise<Sent>) => P
   install("EventSource", class extends EventTarget { close() {} });
   install("__HERDR_TEST_HOOKS__", false);
 
-  const waiting = new Map<string, (sent: Sent) => void>();
-  const sent = (pathname: string): Promise<Sent> => new Promise((resolve) => { waiting.set(pathname, resolve); });
+  const calls: Sent[] = [];
+  const sent = (pathname: string): Sent[] => calls.filter((call) => call.pathname === pathname);
   const terminal = spyOn(GhosttyTerminal.prototype, "open").mockImplementation(() => {});
   const account = spyOn(indexedAccountStore, "get").mockResolvedValue(undefined);
   const fetch = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
     const { pathname } = new URL(String(input), window.location.href);
     if (pathname === "/api/health") return Response.json({ auth: { required: false, authenticated: true, role: "drive" }, herdr: { version: "0.9.5", protocol: 22 } });
     if (pathname === "/api/machines") return Response.json({ machines: [{ id: "local", name: "Test PC", kind: "local", enabled: true, state: "connected", error: null, snapshot }] });
-    const asked = waiting.get(pathname);
-    if (asked) {
-      waiting.delete(pathname);
-      asked({ pathname, body: typeof init?.body === "string" ? JSON.parse(init.body) : null });
-    }
+    calls.push({ pathname, body: typeof init?.body === "string" ? JSON.parse(init.body) : null });
     if (pathname === "/api/tab/create") return Response.json({ pane_id: "p9", tab_id: "t9", workspace_id: "w1" });
     return new Response(null, { status: 404 });
   }, { preconnect: globalThis.fetch.preconnect }));
@@ -136,8 +132,7 @@ it("opens New workspace and the palette from their shortcuts", async () => {
     expect(page.window.document.querySelector(".new-session-modal")).toBeNull();
     await press("O", "KeyO");
     const title = page.window.document.querySelector("#new-session-title")?.textContent ?? null;
-    expect(title).not.toBeNull();
-    expect(title!.startsWith("New tab")).toBe(false);
+    expect(title?.startsWith("New workspace")).toBe(true);
     expect(page.window.document.querySelector('.command-palette[role="dialog"]')).toBeNull();
     await press("K", "KeyK");
     expect(page.window.document.querySelector('.command-palette[role="dialog"][aria-label="Command palette"]')).not.toBeNull();
@@ -146,8 +141,7 @@ it("opens New workspace and the palette from their shortcuts", async () => {
 
 it("asks for a shell tab in the selected pane's workspace and folder from the header's +", async () => {
   await renderApp(async (sent) => {
-    const created = sent("/api/tab/create");
     await act(async () => { page.one<HTMLButtonElement>("header .header-tabs .tab-strip-add").click(); });
-    expect((await created).body).toEqual({ workspace_id: "w1", cwd: "/work/alpha", label: null, agent: null });
+    expect(sent("/api/tab/create").map((call) => call.body)).toEqual([{ workspace_id: "w1", cwd: "/work/alpha", label: null, agent: null }]);
   });
 });
