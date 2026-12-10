@@ -58,8 +58,10 @@ export function signSuiteRecord(staticSecret: Uint8Array, serverId: string, suit
   const list = suiteList(suites);
   if (!list) throw new TypeError("suites holds 1 to 8 positive integers with no repeats");
   if (!isSeq(seq)) throw new TypeError("seq is an integer from 1 to 2^53-1");
-  // a fresh array: Buffer.prototype.slice is a view, and wiping a view would wipe the caller's secret
-  const ikm = Uint8Array.from(staticSecret);
+  // a fresh array filled from the stored bytes: Buffer.prototype.slice is a view (wiping it would wipe the caller's
+  // secret), and Uint8Array.from would read whatever an overridden iterator yields
+  const ikm = new Uint8Array(32);
+  ikm.set(staticSecret);
   let seed: Uint8Array | undefined;
   try {
     ikm[0]! &= 248;

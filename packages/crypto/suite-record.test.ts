@@ -176,6 +176,13 @@ describe("the suite key", () => {
     expect(seen.ikm[0]!.ref).toEqual(new Uint8Array(32));
   });
 
+  test("the key comes from the stored secret, whatever the secret's iterator yields", () => {
+    const secret = hexToBytes(SECRET);
+    Object.defineProperty(secret, Symbol.iterator, { value: function* () { for (let index = 0; index < 32; index++) yield 0x11; } });
+    expect(keyHex(signSuiteRecord(secret, SERVER_ID, [2, 1], SEQ))).toBe(ED25519_PUBLIC);
+    expect(seen.ikm[0]!.at).toBe(IKM);
+  });
+
   test("the clamped copy and the seed read zero when the signing step throws", () => {
     seen.failSign = true;
     const secret = hexToBytes(SECRET);
@@ -189,7 +196,7 @@ describe("the suite key", () => {
 
   test("the suites it signs are the ones it checked, read by index, whatever the list's iterator yields", () => {
     const list = [2, 1];
-    Object.defineProperty(list, Symbol.iterator, { value: function* () { yield 3; } });
+    Object.defineProperty(list, Symbol.iterator, { value: function* () { yield 4; yield 3; } });
     const record = signSuiteRecord(hexToBytes(SECRET), SERVER_ID, list, SEQ);
     expect(record.suites).toEqual([2, 1]);
     expect(verifySuiteRecord(record, SERVER_ID)).toBe(true);
