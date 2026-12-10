@@ -1,4 +1,4 @@
-// Ovis fork of getpaseo/paseo@1aef1ec6 packages/relay/src/noise/index.ts (Apache-2.0), modified by Ovis: the handshake pattern is data, with the Noise HFS tokens e1 and ekem1 and the NKhfs pattern over ML-KEM-768.
+// Ovis fork of getpaseo/paseo@1aef1ec6 packages/relay/src/noise/index.ts (Apache-2.0), modified by Ovis: the handshake pattern is data, with the Noise HFS tokens e1 and ekem1 and the NKhfs pattern over ML-KEM-768, and discard() wipes a handshake that will not finish.
 /**
  * Conforming Noise_NK_25519_ChaChaPoly_SHA256 (Noise Protocol Framework rev 34),
  * and Noise_NKhfs_25519+MLKEM768_ChaChaPoly_SHA256: NK with the `hfs` modifier
@@ -79,6 +79,8 @@ export interface NoiseHandshake {
   handshakeHash(): Uint8Array;
   /** Derives transport keys, oriented for this side. Ends the handshake state. */
   split(): { send: CipherState; receive: CipherState };
+  /** Ends the handshake state without keys and wipes its secrets: the ephemeral and KEM secret keys and the chaining key. */
+  discard(): void;
 }
 
 type Token = "e" | "es" | "ee" | "e1" | "ekem1";
@@ -291,6 +293,15 @@ class HandshakeState implements NoiseHandshake {
     this.e1?.secretKey.fill(0);
     this.e1 = null;
     return this.initiator ? { send: c1, receive: c2 } : { send: c2, receive: c1 };
+  }
+
+  discard(): void {
+    this.finished = true;
+    this.e?.secretKey.fill(0);
+    this.e = null;
+    this.e1?.secretKey.fill(0);
+    this.e1 = null;
+    this.symmetric.clear();
   }
 
   private nextTokens(expectedWriterIsInitiator: boolean): ReadonlyArray<Token> {

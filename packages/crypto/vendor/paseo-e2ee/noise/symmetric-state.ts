@@ -1,3 +1,4 @@
+// Ovis fork of getpaseo/paseo@1aef1ec6 packages/relay/src/noise/symmetric-state.ts (Apache-2.0), modified by Ovis: clear() wipes the chaining key and cipher of a handshake that will not finish.
 import { sha256 } from "@noble/hashes/sha2.js";
 import { hmac } from "@noble/hashes/hmac.js";
 import { CipherState } from "./cipher-state.js";
@@ -59,6 +60,12 @@ export class SymmetricState {
     this.ck.fill(0);
     this.cipher.clear();
     return [c1, c2];
+  }
+
+  /** Wipes the chaining key and the handshake cipher of a handshake that ends without split(). */
+  clear(): void {
+    this.ck.fill(0);
+    this.cipher.clear();
   }
 }
 

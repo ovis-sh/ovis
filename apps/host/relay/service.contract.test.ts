@@ -652,15 +652,28 @@ it("signs a suite record with this PC's identity for a device that offers the st
   await f.start();
   const offer = await f.offer();
   const store = new MemoryStore();
-  const channel = await bounded(openRelayChannel(offer, { store,
-    socket: (url) => { const target = new URL(url); return new WebSocket(`ws://127.0.0.1:${f.localRelay.port}${target.pathname}${target.search}`); } }));
-  cleanup.push(() => channel.close());
+  const open = async (through = offer) => {
+    const channel = await bounded(openRelayChannel(through, { store,
+      socket: (url) => { const target = new URL(url); return new WebSocket(`ws://127.0.0.1:${f.localRelay.port}${target.pathname}${target.search}`); } }));
+    cleanup.push(() => channel.close());
+    return channel;
+  };
+  const channel = await open();
   expect(channel.server.features).toContain(E2EE_SUITE);
-  expect(channel.security).toEqual({ suite: 1 });
+  expect(channel.security).toEqual({ suite: 2 });
   const record = store.saved?.suite?.record;
   expect(record !== undefined && verifySuiteRecord(record, offer.server_id)).toBe(true);
-  expect(record?.suites).toEqual([1]);
+  expect(record?.suites).toEqual([2, 1]);
   expect(existsSync(join(f.stateDir, "relay", "suites.json"))).toBe(true);
+  // the kill switch, read by the running PC for the next connection: suite 1, said once, and a record over [1]
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  process.env["OVIS_RELAY_SUITE2"] = "0";
+  cleanup.push(() => { delete process.env["OVIS_RELAY_SUITE2"]; warn.mockRestore(); });
+  channel.close();
+  // signed in this time: the offer's code was spent by the first pairing
+  const { code: _, ...signIn } = offer;
+  expect((await open(signIn)).security).toEqual({ suite: 1, notice: "pc_suite_off" });
+  expect(store.saved?.suite?.record?.suites).toEqual([1]);
   await f.service.resetIdentity();
   expect(existsSync(join(f.stateDir, "relay", "suites.json"))).toBe(false);
 });

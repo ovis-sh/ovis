@@ -3,10 +3,17 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ClientMessage, ServerMessage } from "../../../packages/protocol/protocol.ts";
+import { deriveServerId } from "../../../packages/crypto/relay-server-proof.ts";
+import { signSuiteRecord } from "../../../packages/crypto/suite-record.ts";
+import type { SuiteRecord } from "../../../packages/crypto/suite-record.ts";
+import { openRelayChannel } from "../../../packages/mux/relay-channel.ts";
+import type { RelaySocket } from "../../../packages/mux/relay-channel.ts";
+import type { RelayDevice, RelayDeviceStore } from "../../../packages/mux/relay-device.ts";
+import type { RelayOffer } from "../../../packages/mux/relay-offer.ts";
 import {
   exportPublicKey, generateKeyPair, openClientSecureChannel, openDaemonSecureChannel,
 } from "../../../packages/mux/relay-e2ee.ts";
-import type { Transport } from "../../../packages/mux/relay-e2ee.ts";
+import type { KeyPair, SecureChannel, Transport } from "../../../packages/mux/relay-e2ee.ts";
 import { MuxEngine } from "../../../packages/mux/relay-mux-engine.ts";
 import type { HttpRequest, MuxClock, SessionFrame } from "../../../packages/mux/relay-mux-engine.ts";
 import { decodeFrame, FrameType } from "../../../packages/mux/relay-mux.ts";
@@ -167,6 +174,161 @@ export async function relayDevice(fixture: ReturnType<typeof relayFixture>, role
   if (!paired) throw new Error("Pairing failed");
   if (role === "watch") store.update(paired.device.id, { role });
   return { keys, publicKey, id: paired.device.id };
+}
+
+export interface TapClose { readonly by: "phone" | "pc"; readonly code: number }
+
+/**
+ * The relay between the phone's socket and the PC's carrier, in memory: the relay's `assigned` as soon as the phone
+ * listens, then every frame straight across, the text frames kept as the relay saw them. `edit.hello` rewrites the first
+ * text the phone sends, the Noise hello, on its way to the PC; `edit.ready` the first text the PC sends, its ready. An
+ * end that closes is told nothing back; the other end hears the relay's close (1001 to the PC, 1012 to the phone).
+ */
+export function relayTap(edit: { readonly hello?: (text: string) => string; readonly ready?: (text: string) => string } = {}) {
+  const texts: { readonly from: "phone" | "pc"; readonly text: string }[] = [];
+  const closed = deferred<TapClose>();
+  let first: TapClose | undefined;
+  let listener: RelaySocket["onmessage"] = null;
+  let assigned = false;
+  const end = (close: TapClose): void => {
+    if (first) return;
+    first = close;
+    closed.resolve(close);
+    if (close.by === "phone") pc.onclose?.(1001, "client gone");
+    else phone.onclose?.(new CloseEvent("close", { code: 1012, reason: "server gone" }));
+  };
+  const carry = (from: "phone" | "pc", data: string | ArrayBuffer): string | ArrayBuffer => {
+    if (typeof data !== "string") return data;
+    const change = from === "phone" ? edit.hello : edit.ready;
+    const sent = change && !texts.some((text) => text.from === from) ? change(data) : data;
+    texts.push({ from, text: sent });
+    return sent;
+  };
+  const phone: RelaySocket = {
+    binaryType: "arraybuffer",
+    get readyState() { return first ? 3 : 1; },
+    send: (data) => {
+      if (first) return;
+      const sent = carry("phone", data);
+      void pc.onmessage?.({ data: sent, isBinary: typeof sent !== "string" });
+    },
+    close: (code = 1000) => end({ by: "phone", code }),
+    get onmessage() { return listener; },
+    set onmessage(handler) {
+      listener = handler;
+      if (!handler || assigned) return;
+      assigned = true;
+      handler(new MessageEvent("message", { data: JSON.stringify({ type: "assigned", connection_id: "0".repeat(32) }) }));
+    },
+    onclose: null,
+    onerror: null,
+  };
+  const pc: Transport = {
+    send: (data) => {
+      if (first) return;
+      phone.onmessage?.(new MessageEvent("message", { data: carry("pc", data) }));
+    },
+    close: (code = 1000) => end({ by: "pc", code }),
+    onmessage: null, onclose: null, onerror: null,
+  };
+  return {
+    phone, pc, closed: closed.promise, texts,
+    get ended(): TapClose | undefined { return first; },
+    get hello(): string | undefined { return texts.find((text) => text.from === "phone")?.text; },
+    get ready(): string | undefined { return texts.find((text) => text.from === "pc")?.text; },
+  };
+}
+
+/**
+ * Rewrites the JSON of the PC's final WELCOME past the PC's own encoder, which refuses what some tests send. The
+ * channel itself keeps its place, so the PC still reads the digest of the hello it kept for it.
+ */
+function rewriteFinalWelcome(daemon: SecureChannel, rewrite: (welcome: Record<string, unknown>) => Record<string, unknown>): void {
+  const send = daemon.send.bind(daemon);
+  daemon.send = (data) => {
+    if (typeof data === "string" || new Uint8Array(data)[1] !== FrameType.WELCOME) return send(data);
+    const bytes = new Uint8Array(data);
+    const welcome = JSON.parse(new TextDecoder().decode(bytes.subarray(8))) as Record<string, unknown>;
+    if (welcome.provisional === true) return send(data);
+    const body = new TextEncoder().encode(JSON.stringify(rewrite(welcome)));
+    const changed = new Uint8Array(8 + body.byteLength);
+    changed.set(bytes.subarray(0, 8));
+    changed.set(body, 8);
+    return send(changed.buffer);
+  };
+}
+
+/** The `seq` of the suite record `tappedConnection`'s PC signs unless a test gives it another. */
+export const TAPPED_RECORD_SEQ = 1_765_324_800_123;
+
+export interface TappedPc { readonly keys: KeyPair; readonly serverId: string }
+
+export const signedBy = (keys: KeyPair, suites: readonly number[], seq: number): SuiteRecord =>
+  signSuiteRecord(keys.secretKey, deriveServerId(keys.publicKey), suites, seq);
+
+/**
+ * A paired phone signing in to a real host session through `relayTap`, with an in-memory device store: the phone's real
+ * channel (openRelayChannel) and the PC's real protected channel and RelaySession. `pcSuites` is what the PC reads as the
+ * suites it accepts (suite 1 alone without it); `noHybrid` leaves suite 2 out of the phone's hello; `keys` is the PC's
+ * identity, a new one by default. `cleanup` gets the steps that end what this made.
+ */
+export async function tappedConnection(cleanup: (() => unknown)[], { editHello, editReady, editWelcome, record, suite, pcSuites, noHybrid, keys = generateKeyPair() }: {
+  readonly editHello?: (text: string) => string;
+  readonly editReady?: (text: string) => string;
+  readonly editWelcome?: (welcome: Record<string, unknown>) => Record<string, unknown>;
+  /** what the PC sends as its suite record; a fresh one over the suites it read by default */
+  readonly record?: (pc: TappedPc) => unknown;
+  /** what the phone stored of this PC's suites before */
+  readonly suite?: (pc: TappedPc) => RelayDevice["suite"];
+  readonly pcSuites?: readonly number[] | (() => readonly number[]);
+  readonly noHybrid?: boolean;
+  readonly keys?: KeyPair;
+} = {}) {
+  const fixture = relayFixture();
+  cleanup.push(() => fixture.close());
+  const device = await relayDevice(fixture);
+  const pc: TappedPc = { keys, serverId: deriveServerId(keys.publicKey) };
+  const offer: RelayOffer = { v: 1, server_id: pc.serverId, server_public_key: exportPublicKey(keys.publicKey), relay: "wss://relay.ovis.example" };
+  const stored = suite?.(pc);
+  let saved: RelayDevice | undefined = { server_id: offer.server_id, device_id: device.id, private_key: device.keys.privateKey,
+    public_spki: device.publicKey, label: "Phone", server_public_key: offer.server_public_key, relay: offer.relay, ...(stored ? { suite: stored } : {}) };
+  let writes = 0;
+  const store: RelayDeviceStore = {
+    get: async () => saved, update: async (_id, change) => { writes += 1; return (saved = change(saved)); },
+    list: async () => saved ? [saved] : [], remove: async () => { saved = undefined; },
+  };
+  const tap = relayTap({ ...(editHello ? { hello: editHello } : {}), ...(editReady ? { ready: editReady } : {}) });
+  // what the PC's session read, by frame type: the phone's HELLO may come before the session exists, and is held for it
+  const read: number[] = [];
+  const early: (string | ArrayBuffer)[] = [];
+  let session: RelaySession | undefined;
+  const suites = typeof pcSuites === "function" ? pcSuites : pcSuites && (() => pcSuites);
+  const daemonOpening = openDaemonSecureChannel(tap.pc, { daemonKeyPair: keys, ...(suites ? { suites } : {}), events: { onmessage: (data) => {
+    if (typeof data !== "string") read.push(decodeFrame(new Uint8Array(data)).type);
+    if (session) session.receive(data); else early.push(data);
+  } } });
+  const opening = openRelayChannel(offer, { store, socket: () => tap.phone, ...(noHybrid ? { noHybrid } : {}) });
+  // a refused open is read by its test, after this returns
+  opening.catch(() => {});
+  const daemon = await bounded(daemonOpening, 10_000, "the PC's protected channel");
+  if (editWelcome) rewriteFinalWelcome(daemon, editWelcome);
+  const sent = record?.(pc);
+  session = new RelaySession({
+    channel: daemon, services: fixture.app.context.services, port: fixture.app.port,
+    serverId: offer.server_id, serverVersion: "0.5.17", minSupportedClient: "0.4.20", routingOverhead: 0, maxWireMessageBytes: 256 * 1024,
+    suiteRecord: (suites) => (sent ?? signedBy(keys, suites, TAPPED_RECORD_SEQ)) as SuiteRecord,
+  });
+  for (const data of early.splice(0)) session.receive(data);
+  return {
+    tap, daemon, pc, opening, read, fixture,
+    get saved(): RelayDevice | undefined { return saved; },
+    get writes(): number { return writes; },
+    async opened() {
+      const channel = await bounded(opening, 10_000, "the phone's channel");
+      cleanup.push(() => channel.close());
+      return channel;
+    },
+  };
 }
 
 export async function relayConnection(fixture: ReturnType<typeof relayFixture>,

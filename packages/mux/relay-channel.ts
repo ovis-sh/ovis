@@ -114,9 +114,6 @@ export class SecurityOfferChangedError extends MuxProtocolError {
   }
 }
 
-/** The Noise suite every channel opened here runs: NK, suite 1. */
-const CHANNEL_SUITE = 1;
-
 export class RelayPcOfflineError extends MuxProtocolError {
   constructor() {
     super("timeout", "The PC did not answer through the relay");
@@ -233,6 +230,11 @@ export interface RelayChannelOptions {
    * found none of them answering.
    */
   readonly onRelay?: (relay: string | null, candidates: readonly string[]) => void;
+  /**
+   * Leave suite 2 (hybrid X25519 + ML-KEM-768) out of the hello: only the classical suite 1 is offered. A PC that would
+   * run suite 2 then connects on suite 1 with no refusal, and nothing is shown for a weaker suite this client chose.
+   */
+  readonly noHybrid?: boolean;
 }
 export interface RelayChannel {
   readonly mux: MuxEngine;
@@ -526,7 +528,8 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
       if (offer.code === undefined && !comparing && frame.payload.device_id !== device.device_id) {
         throw new MuxProtocolError("auth_failed", "AUTH_OK named a different device");
       }
-      let security: { readonly suite: number; readonly notice?: SuiteNotice } = { suite: CHANNEL_SUITE };
+      const suite = secure?.suite() ?? 1;
+      let security: { readonly suite: number; readonly notice?: SuiteNotice } = { suite };
       let recordChange: string | undefined;
       const admitted = await store.update(offer.server_id, (current) => {
         // a first pairing's key is saved only now that the PC has admitted it (device.ts getDevice)
@@ -540,9 +543,11 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
         const { relays: _named, ...rest } = kept;
         const relays = hintedRelays(kept.relay, frame.payload.relays);
         // a PC that stated the digest is new enough to say which suite it chose; one that did not is older software.
+        // A client that left suite 2 out chose the weaker suite itself: nothing is named and best stays.
         // The record only from the first: checked and stored, or logged and ignored, never a reason to refuse
-        const { best, notice } = suiteNotice(kept.suite?.best, CHANNEL_SUITE, stated !== undefined);
-        security = { suite: CHANNEL_SUITE, ...(notice === undefined ? {} : { notice }) };
+        const { best, notice } = options.noHybrid && suite === 1 ? { best: kept.suite?.best ?? suite, notice: undefined }
+          : suiteNotice(kept.suite?.best, suite, stated !== undefined);
+        security = { suite, ...(notice === undefined ? {} : { notice }) };
         let record: SuiteRecord | undefined = kept.suite?.record;
         if (stated) {
           const next = nextSuiteRecord(record, stated.record, offer.server_id);
@@ -658,11 +663,12 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
         // stop() can close the carrier before `await opened.promise` is reached, rejecting `opened` synchronously
         opened.promise.catch(() => {});
         const channel = await openClientSecureChannel(transport, {
-          daemonPublicKeyB64: offer.server_public_key,
+          daemonPublicKeyB64: offer.server_public_key, hybrid: options.noHybrid !== true,
           events: {
             onopen: () => opened.resolve(),
             onmessage: (data) => { rekeyOnWelcome(data); incoming = incoming.then(() => receive(data)).catch(failed); },
-            onerror: (error) => { opened.reject(error); stop(error); },
+            // a failed protected handshake ends with its own close, 4002, which the vendor sends only after reporting it
+            onerror: (error) => { opened.reject(error); stop(error, secure?.isOpen() ? undefined : PROTECTED_HANDSHAKE_FAILED_CLOSE_CODE); },
             onclose: () => { const error = new MuxProtocolError("internal_error", "Secure relay channel closed"); opened.reject(error); stop(error); },
           },
         });

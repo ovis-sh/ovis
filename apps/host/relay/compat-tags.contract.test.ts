@@ -48,8 +48,9 @@ for (const [tag, commit] of RELAY_COMPAT_TAGS) {
       const offered: string[][] = [];
       const selected: string[][] = [];
       const sentKeys: string[][] = [];
+      // this PC with everything on, suite 2 among it: an app that never offered suite 2 is never answered with it
       const pc = relayPc((deliver) => openDaemonSecureChannel(carrier.pc, {
-        daemonKeyPair: keys,
+        daemonKeyPair: keys, suites: () => [2, 1],
         events: { onmessage: (data) => { offered.push(...features(data, FrameType.HELLO)); deliver(data); } },
       }), (channel) => {
         const send = channel.send.bind(channel);
