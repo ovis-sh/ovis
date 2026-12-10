@@ -386,6 +386,8 @@ route_pull_request() {
       echo "Browser regression: self-hosted $linux_labels (CI_LINUX_COMMON_LABELS: whichever Linux runner frees first; ${free:-unknown} VM runners free for $vm_run_jobs jobs, $ci_free CI-only and $shared_free shared)" >&2
       echo "linux=$linux_labels"
       echo "pool=$pool"
+      # they may take CI-only runners, as any job of the common label may
+      ci_free=$(( ci_free > vm_run_jobs ? ci_free - vm_run_jobs : 0 ))
     elif [[ -z "$closed" ]]; then
       echo "Browser regression: self-hosted $overflow_labels (CI_OVERFLOW_SELF_HOSTED_LABELS, the last self-hosted tier: ${free:-unknown} VM runners free for $vm_run_jobs jobs and $vm_reserve kept free; its longest wait ${overflow_wait}s)" >&2
       echo "linux=$overflow_labels"
@@ -557,9 +559,10 @@ prefer() {
     echo "$linux"; return
   fi
   if [[ "$chosen" == "$linux" ]]; then echo "$linux"; return; fi
-  # the Linux runners' common label reaches the VMs, which lack UNIX_DIAG (Fast checks' and Integration tests' cases)
-  if ! jq -e 'all(.[]; ascii_downcase != "ovis-linux")' <<<"$chosen" >/dev/null; then
-    echo "::warning::repository variable $variable names ovis-linux, which the VMs carry; $name follow the Linux jobs" >&2
+  # with the Linux runners' common label a run's jobs wait for the pool, or for the VMs-first route: a preferred label set
+  # (a VM's, the main runs' reserved one) is not taken
+  if [[ "$linux_labels" != '[]' ]]; then
+    echo "$name: self-hosted $linux (CI_LINUX_COMMON_LABELS: $variable is not taken)" >&2
     echo "$linux"; return
   fi
   if ! counts=$(pool_counts); then
