@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { unitHerdrOnly } from "../../../../../scripts/test-herdr.ts";
-import { startBunRelay } from "../../../../../relay/bun.ts";
+import { startBunRelay } from "../../../../relay/bun.ts";
 import { PcAccountState } from "../../../../host/account/pc-binding.ts";
 import { createServer } from "../../../../host/index.ts";
 import { RelayService } from "../../../../host/relay/service.ts";

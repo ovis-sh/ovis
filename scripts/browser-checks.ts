@@ -17,7 +17,7 @@ const DEFAULT_LIMIT = 12;
 const MAX_TOKEN_DOC_FREQ = 8;
 const MAX_CALLER_FAN_IN = 6;
 const CODE_FILE = /\.(?:[cm]?[jt]sx?)$/;
-const HOST_ROOTS = ["apps/host", "server"];
+const HOST_ROOTS = ["apps/host", "server", "packages/hc"];
 const INDEXED_SOURCE = /\.(?:[cm]?[jt]sx?|css)$/;
 const TEST_SOURCE = /\.(?:test|contract\.test)\.[cm]?[jt]sx?$/;
 /** CI's own script filters, which would narrow or empty the set this tool picked, and a reused check directory, whose herdr sessions the runner stops. */
@@ -116,7 +116,7 @@ export const BROWSER_SURFACES: readonly BrowserSurface[] = [
   {
     id: "relay",
     summary: "E2EE relay pairing, hosted shell, offline reasons, client version floor and relayed media",
-    sources: /^(?:relay\/|apps\/web\/src\/components\/Relay|apps\/web\/src\/lib\/(?:relay|i18n\/relay)|server\/relay\/|packages\/(?:protocol|mux|crypto)\/relay)/,
+    sources: /^(?:apps\/relay\/|apps\/web\/src\/components\/Relay|apps\/web\/src\/lib\/(?:relay|i18n\/relay)|server\/relay\/|packages\/(?:protocol|mux|crypto)\/relay)/,
     scripts: /^scripts\/(?:relay-|offline-typing-relay-|ui-access-|add-pc-more-relay-)/,
   },
   {
@@ -128,13 +128,13 @@ export const BROWSER_SURFACES: readonly BrowserSurface[] = [
   {
     id: "machines",
     summary: "Local and SSH remote PCs, machine event transport, workspaces and worktrees",
-    sources: /^(?:apps\/web\/src\/components\/(?:AddPc|Machine|NewWorkspace|Worktree)|apps\/web\/src\/lib\/(?:machines|i18n\/(?:machines|workspace))|server\/(?:herdr\/|herdr-core\/|(?:(?:platform|herdr-host|terminal|agents|panes|services|routes)\/(?:[\w-]+\/)*)?(?:machines|workspace-routes|machine-entry\.ts|machine-files|resume-report)[^/]*$)|packages\/protocol\/machines)/,
+    sources: /^(?:apps\/web\/src\/components\/(?:AddPc|Machine|NewWorkspace|Worktree)|apps\/web\/src\/lib\/(?:machines|i18n\/(?:machines|workspace))|server\/(?:herdr\/|herdr-core\/|(?:(?:platform|herdr-host|terminal|agents|panes|services|routes)\/(?:[\w-]+\/)*)?(?:machines|workspace-routes|machine-entry\.ts|machine-files|resume-report)[^/]*$)|packages\/protocol\/machines|packages\/hc\/)/,
     scripts: /^scripts\/(?:machine-|my-pcs-|recent-folders-|phone-worktree-|newtab-typeahead-|folder-filter-|herdr-restart-|herdr-profiles-)/,
   },
   {
     id: "alerts",
     summary: "Web Push notifications, Discord/Telegram alert webhooks, sound alerts and droplet notices",
-    sources: /^(?:push-relay\/|apps\/web\/src\/components\/(?:Alert|Push|Droplet)|apps\/web\/src\/lib\/(?:push|alerts)|server\/(?:(?:platform|herdr-host|terminal|agents|panes|services|routes)\/(?:[\w-]+\/)*)?(?:push|alerts)[^/]*$)/,
+    sources: /^(?:apps\/push-relay\/|apps\/web\/src\/components\/(?:Alert|Push|Droplet)|apps\/web\/src\/lib\/(?:push|alerts)|server\/(?:(?:platform|herdr-host|terminal|agents|panes|services|routes)\/(?:[\w-]+\/)*)?(?:push|alerts)[^/]*$)/,
     scripts: /^scripts\/(?:push-health-|alert-|droplet-|notification-startup-)/,
   },
   {

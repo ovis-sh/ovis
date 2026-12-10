@@ -257,7 +257,7 @@ function brokenLinks(file: string, text: string): string[] {
 }
 
 /** Source files whose comments and links cite the docs; tests and fixtures hold made-up paths as data. */
-const CODE = OWN.filter((file) => /^(?:server|apps\/web\/src|packages\/(?:protocol|crypto|mux|ghostty-wasm)|scripts|app)\//.test(file)
+const CODE = OWN.filter((file) => /^(?:server|apps\/web\/src|packages\/(?:protocol|crypto|mux|ghostty-wasm|hc)|scripts|app)\//.test(file)
   && /\.(?:ts|tsx|js|mjs|swift|java|kt|rs|sh|ps1|cs|css|html|xml)$/.test(file)
   && !/\.test\.|(?:^|\/)(?:fixtures|tests?|androidTest)\/|Tests\//.test(file));
 
@@ -265,7 +265,7 @@ const OWN_ADDRESS = /^https:\/\/github\.com\/(?:ovis-sh\/ovis|devswha\/(?:ovis|h
 
 /**
  * The doc a citation names: one of this repository's GitHub addresses, a path from the repository's root, or a doc beside
- * the file (a bare `README.md` in telemetry/ is telemetry/README.md, else the root's).
+ * the file (a bare `README.md` in apps/telemetry/ is apps/telemetry/README.md, else the root's).
  */
 function citedDoc(file: string, path: string): string | null {
   if (path.startsWith("https:")) return OWN_FILES.has(path.replace(OWN_ADDRESS, "")) ? path.replace(OWN_ADDRESS, "") : null;
@@ -353,8 +353,8 @@ describe("links in the docs", () => {
     expect(brokenCitations("apps/web/src/x.ts", "const help = \"https://github.com/ovis-sh/ovis/blob/main/docs/guide.md#no-such-section\";").length).toBe(1);
     expect(brokenCitations("apps/web/src/x.ts", "// docs/no-such-doc.md#x").length).toBe(1);
     expect(brokenCitations("apps/web/src/x.ts", "// https://github.com/someone/else/blob/main/README.md#their-own").length).toBe(0);
-    expect(brokenCitations("telemetry/x.ts", "// INSTALL.md#binary-or-source, and the README beside it: README.md#deploy").length).toBe(0);
-    expect(brokenCitations("telemetry/x.ts", "// README.md#no-such-part").length).toBe(1);
+    expect(brokenCitations("apps/telemetry/x.ts", "// INSTALL.md#binary-or-source, and the README beside it: README.md#deploy").length).toBe(0);
+    expect(brokenCitations("apps/telemetry/x.ts", "// README.md#no-such-part").length).toBe(1);
   });
 });
 

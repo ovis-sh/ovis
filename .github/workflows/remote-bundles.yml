@@ -5,6 +5,7 @@ on:
       - 'apps/host/**'
       - 'apps/cli/**'
       - 'server/**'
+      - 'packages/hc/**'
       # No host, CLI or legacy server notes ship in the bundle. Packages are added below.
       - '!**/*.md'
       - 'packages/protocol/**'
@@ -19,6 +20,7 @@ on:
       - '!packages/crypto/**/*.test.ts'
       - '!packages/mux/**/*.test.ts'
       - '!packages/ghostty-wasm/**/*.test.ts'
+      - '!packages/hc/**/*.test.ts'
       - 'apps/host/services/machines/windows-native.test.ts'
       - 'scripts/build-remote-bundle.ts'
       - 'scripts/release-asset.ts'
