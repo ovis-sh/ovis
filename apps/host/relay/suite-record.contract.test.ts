@@ -1,11 +1,11 @@
-import { afterEach, describe, expect, it, spyOn } from "bun:test";
+import { afterEach, describe, expect, it, jest, spyOn } from "bun:test";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { utf8ToBytes } from "@noble/hashes/utils.js";
 import { fromBase64Url, toBase64Url } from "../../../packages/crypto/relay-pair-sas.ts";
 import { deriveServerId } from "../../../packages/crypto/relay-server-proof.ts";
 import { signSuiteRecord, verifySuiteRecord } from "../../../packages/crypto/suite-record.ts";
 import type { SuiteRecord } from "../../../packages/crypto/suite-record.ts";
-import { openRelayChannel, SecurityOfferChangedError } from "../../../packages/mux/relay-channel.ts";
+import { ADMISSION_MS, openRelayChannel, RelayAdmissionTimeoutError, SecurityOfferChangedError } from "../../../packages/mux/relay-channel.ts";
 import type { RelayChannelOptions, RelaySocket } from "../../../packages/mux/relay-channel.ts";
 import type { RelayDevice, RelayDeviceStore } from "../../../packages/mux/relay-device.ts";
 import {
@@ -116,7 +116,7 @@ const sign = (keys: KeyPair, suites: readonly number[], seq: number): SuiteRecor
 interface Pc { readonly keys: KeyPair; readonly serverId: string }
 
 /** A paired phone signing in to a real host session through `relayTap`, with an in-memory device store. */
-async function connect({ editHello, editWelcome, record, suite, keys = generateKeyPair(), history, suites, channel, holdFinalWelcome, afterFinalWelcome }: {
+async function connect({ editHello, editWelcome, record, suite, keys = generateKeyPair(), history, suites, channel, holdFinalWelcome, afterFinalWelcome, holdAuthOk }: {
   readonly editHello?: (text: string) => string;
   readonly editWelcome?: (welcome: Record<string, unknown>) => Record<string, unknown>;
   /** what the PC sends as its suite record; a fresh one over [1] by default */
@@ -132,6 +132,8 @@ async function connect({ editHello, editWelcome, record, suite, keys = generateK
   readonly channel?: Partial<RelayChannelOptions>;
   /** the PC sends its final WELCOME only once this settles */
   readonly holdFinalWelcome?: Promise<unknown>;
+  /** the PC sends AUTH_OK only once `until` settles; `held` is told when it was ready to */
+  readonly holdAuthOk?: { readonly held: () => void; readonly until: Promise<unknown> };
   /** run once the PC's final WELCOME reached the phone */
   readonly afterFinalWelcome?: (tap: ReturnType<typeof relayTap>) => void;
 } = {}) {
@@ -150,7 +152,9 @@ async function connect({ editHello, editWelcome, record, suite, keys = generateK
     ...(suites ? { suites } : {}),
     ...(history ? { suites: {
       get: async (serverId: string, serverPublicKey: string) => history.get(`${serverId} ${serverPublicKey}`),
-      set: async (serverId: string, serverPublicKey: string, kept: NonNullable<RelayDevice["suite"]>) => { history.set(`${serverId} ${serverPublicKey}`, kept); },
+      update: async (serverId: string, serverPublicKey: string, change: (current: RelayDevice["suite"]) => NonNullable<RelayDevice["suite"]>) => {
+        history.set(`${serverId} ${serverPublicKey}`, change(history.get(`${serverId} ${serverPublicKey}`)));
+      },
     } } : {}),
   };
   const tap = relayTap(editHello);
@@ -166,12 +170,13 @@ async function connect({ editHello, editWelcome, record, suite, keys = generateK
   // a refused open is read by its test, after this returns
   opening.catch(() => {});
   const daemon = await bounded(daemonOpening, 10_000, "the PC's protected channel");
-  if (holdFinalWelcome || afterFinalWelcome) {
+  if (holdFinalWelcome || afterFinalWelcome || holdAuthOk) {
     const send = daemon.send.bind(daemon);
     daemon.send = async (data) => {
       const frame = typeof data === "string" ? undefined : decodeFrame(new Uint8Array(data));
       const final = frame?.type === FrameType.WELCOME && !frame.payload.provisional;
-      if (final) await bounded(Promise.resolve(holdFinalWelcome), 10_000, "the gate before the PC's final WELCOME");
+      if (holdAuthOk && frame?.type === FrameType.AUTH_OK) { holdAuthOk.held(); await holdAuthOk.until; }
+      if (final && holdFinalWelcome) await bounded(Promise.resolve(holdFinalWelcome), 10_000, "the gate before the PC's final WELCOME");
       await send(data);
       if (final) afterFinalWelcome?.(tap);
     };
@@ -357,30 +362,124 @@ describe("E-03 strip check and suite record, real host session and real phone ch
     expect(log().filter((line) => line.includes("pc_older"))).toHaveLength(2);
   });
 
-  // Sol, second pass: the history is advice in time too, so a store that never answers cannot hold an open
-  it("opens though the store's suite history never answers a read, and writes nothing over what it could not read", async () => {
+  // Sol, second and third pass: the history is advice in time too, so admission never waits for it
+  it("opens though the store's suite history never answers a read, and still adds what it saw to the key's value", async () => {
     const log = warnings();
     const asked: string[] = [];
     const link = await connect({ suites: {
       get: () => { asked.push("get"); return new Promise<never>(() => {}); },
-      set: async () => { asked.push("set"); },
+      update: async () => { asked.push("update"); },
     } });
     const channel = await link.opened();
     expect(channel.security).toEqual({ suite: 1 });
     expect(link.saved?.suite?.best).toBe(1);
-    expect(asked).toEqual(["get"]);
-    expect(log().filter((line) => line.includes("did not answer"))).toHaveLength(1);
+    expect(log().filter((line) => line.includes("had not answered by admission"))).toHaveLength(1);
+    expect(asked).toEqual(["get", "update"]);
   });
 
-  it("opens though the store's suite history never answers a save", async () => {
-    const saving = deferred<NonNullable<RelayDevice["suite"]>>();
+  it("opens though the store's suite history never answers a write", async () => {
+    const writing = deferred<void>();
     const link = await connect({ suites: {
       get: async () => undefined,
-      set: (_id, _key, suite) => { saving.resolve(suite); return new Promise<never>(() => {}); },
+      update: () => { writing.resolve(); return new Promise<never>(() => {}); },
     } });
     const channel = await link.opened();
     expect(channel.security).toEqual({ suite: 1 });
-    expect(await bounded(saving.promise, 10_000, "the history's save")).toEqual(link.saved!.suite!);
+    await bounded(writing.promise, 10_000, "the history's write");
+  });
+
+  // the boundary Sol and Astra named: an AUTH_OK that comes with less left than a history read may take
+  it("opens on an AUTH_OK that comes just before the admission deadline, though the history never answers", async () => {
+    const authOk = deferred<void>();
+    const release = deferred<void>();
+    jest.useFakeTimers();
+    cleanup.push(() => jest.useRealTimers());
+    const link = await connect({
+      suites: { get: () => new Promise<never>(() => {}), update: async () => {} },
+      holdAuthOk: { held: () => authOk.resolve(), until: release.promise },
+    });
+    await authOk.promise;
+    // the phone's admission clocks started at the PC's first message at the latest: under a second is left of them
+    jest.advanceTimersByTime(ADMISSION_MS - 500);
+    release.resolve();
+    const channel = await link.opening;
+    cleanup.push(() => channel.close());
+    expect(channel.security).toEqual({ suite: 1 });
+  });
+
+  it("still ends an admission whose AUTH_OK never comes, with a history that never answers", async () => {
+    jest.useFakeTimers();
+    cleanup.push(() => jest.useRealTimers());
+    const authOk = deferred<void>();
+    const link = await connect({
+      suites: { get: () => new Promise<never>(() => {}), update: async () => {} },
+      holdAuthOk: { held: () => authOk.resolve(), until: new Promise<never>(() => {}) },
+    });
+    await authOk.promise;
+    jest.advanceTimersByTime(ADMISSION_MS);
+    expect(await link.opening.then(() => undefined, (error: unknown) => error)).toBeInstanceOf(RelayAdmissionTimeoutError);
+  });
+
+  /** One store's history by key, its writes applied in one step, with a gate that holds the next write until it is let go. */
+  function keyedStore() {
+    const values = new Map<string, NonNullable<RelayDevice["suite"]>>();
+    let applied = 0;
+    const waiting = new Map<number, () => void>();
+    let gate: Promise<unknown> | undefined;
+    const suites: NonNullable<RelayDeviceStore["suites"]> = {
+      get: async (serverId, serverPublicKey) => values.get(`${serverId} ${serverPublicKey}`),
+      update: (serverId, serverPublicKey, change) => {
+        const key = `${serverId} ${serverPublicKey}`;
+        const held = gate;
+        gate = undefined;
+        const written = Promise.resolve(held).then(() => {
+          values.set(key, change(values.get(key)));
+          applied += 1;
+          waiting.get(applied)?.();
+        });
+        return written;
+      },
+    };
+    return { suites, values, hold(until: Promise<unknown>) { gate = until; },
+      /** settles once `count` writes were applied */
+      written(count: number): Promise<void> {
+        if (applied >= count) return Promise.resolve();
+        return new Promise<void>((resolve) => waiting.set(count, resolve));
+      } };
+  }
+
+  // Astra, third pass, sequential: a first write held past the second open lands before it, never over it
+  it("keeps the later of two records when the first open's write lands only after the second open", async () => {
+    const keys = generateKeyPair();
+    const key = `${deriveServerId(keys.publicKey)} ${exportPublicKey(keys.publicKey)}`;
+    const store = keyedStore();
+    const first = deferred<void>();
+    store.hold(first.promise);
+    (await (await connect({ keys, suites: store.suites, record: () => sign(keys, [1], 101) })).opened()).close();
+    (await (await connect({ keys, suites: store.suites, record: () => sign(keys, [1], 102) })).opened()).close();
+    first.resolve();
+    // this client's second write goes out behind its first
+    await bounded(store.written(2), 10_000, "both writes");
+    expect(store.values.get(key)?.record?.seq).toBe(102);
+  });
+
+  // Astra, third pass, overlapping: an older PC's open that read an empty key does not erase a record checked meanwhile
+  it("keeps a record checked by one open when an older PC's open that read before it writes after it", async () => {
+    const keys = generateKeyPair();
+    const key = `${deriveServerId(keys.publicKey)} ${exportPublicKey(keys.publicKey)}`;
+    const store = keyedStore();
+    const legacyAuthOk = deferred<void>();
+    const releaseLegacy = deferred<void>();
+    const legacy = await connect({ keys, suites: store.suites, editWelcome: asOlderPc,
+      holdAuthOk: { held: () => legacyAuthOk.resolve(), until: releaseLegacy.promise } });
+    await bounded(legacyAuthOk.promise, 10_000, "the older PC's AUTH_OK, held");
+    (await (await connect({ keys, suites: store.suites })).opened()).close();
+    await bounded(store.written(1), 10_000, "the checked open's write");
+    expect(store.values.get(key)).toEqual({ best: 1, record: sign(keys, [1], SEQ) });
+    releaseLegacy.resolve();
+    (await legacy.opened()).close();
+    await bounded(store.written(2), 10_000, "both writes");
+    expect(store.values.get(key)).toEqual({ best: 1, record: sign(keys, [1], SEQ) });
   });
 
   // Astra, second pass: where the store answers for the PC's key, a pairing row's own suite is not the source

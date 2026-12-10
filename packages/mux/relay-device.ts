@@ -48,11 +48,13 @@ export interface RelayDeviceStore {
   /**
    * What this device learned of a PC key's suites (`RelayDevice.suite`), also kept by that key apart from any row: an
    * account sign-in opens on a row made fresh each time, and the history of the same PC must outlive it. A store
-   * without it keeps the history on the row alone.
+   * without it keeps the history on the row alone. `update` applies `change` to the value it holds now and keeps what it
+   * returns, as one step that no other write of that key lands inside: two opens that read the same old value each add
+   * what they saw to the newer one instead of one replacing the other.
    */
   readonly suites?: {
     get(serverId: string, serverPublicKey: string): Promise<RelayDevice["suite"]>;
-    set(serverId: string, serverPublicKey: string, suite: NonNullable<RelayDevice["suite"]>): Promise<void>;
+    update(serverId: string, serverPublicKey: string, change: (current: RelayDevice["suite"]) => NonNullable<RelayDevice["suite"]>): Promise<void>;
   };
 }
 
