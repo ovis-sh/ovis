@@ -416,14 +416,30 @@ export class AccountMailbox {
   accountGone(): boolean { return this.goneAccount !== null && this.goneAccount === this.options.devices.account(); }
   /** One whole snapshot read now, in turn with pulls; null when the server gave no snapshot ports or there is nothing to read for. */
   readSnapshot(): Promise<ReadOutcome | null> {
-    return this.exclusively(async () => (await readAccountSnapshot(this.snapshotReadPorts(), await this.askListingNamed())).outcome);
+    return this.exclusively(async () => {
+      const answer = await this.askListingNamed();
+      return (await readAccountSnapshot(this.snapshotReadPorts(), answer)).outcome;
+    });
   }
 
-  /** The state and calls of this mailbox a snapshot read uses (mailbox-snapshot.ts): every write goes back through this mailbox. */
+  /**
+   * The state and calls of this mailbox a snapshot read uses (mailbox-snapshot.ts): every write goes back through this
+   * mailbox, and each is looked up when the read uses it. The device store is reached only through the calls it needs.
+   */
   private snapshotReadPorts(): SnapshotReadPorts {
     return {
-      devices: this.options.devices,
-      snapshot: this.options.snapshot,
+      devices: {
+        accountRowsMoving: () => this.options.devices.accountRowsMoving(),
+        serviceBinding: () => this.options.devices.serviceBinding(),
+        linkBinding: () => this.options.devices.linkBinding(),
+        serviceListing: () => this.options.devices.serviceListing(),
+        waitClock: () => this.options.devices.waitClock(),
+        awaitsFirstListing: () => this.options.devices.awaitsFirstListing(),
+        clearAccountBinding: (reason, by) => this.options.devices.clearAccountBinding(reason, by),
+        pinServiceListing: (binding, listing) => this.options.devices.pinServiceListing(binding, listing),
+        dropListedRemoved: (list) => this.options.devices.dropListedRemoved(list),
+      },
+      snapshot: () => this.options.snapshot,
       stopped: () => this.stopped,
       pendingError: () => this.pendingError,
       snapshotPage: (account, cursor, used) => this.snapshotPage(account, cursor, used),

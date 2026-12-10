@@ -4,7 +4,7 @@
  * when it lets more rows in (widen), and what it records. The service's pages and listing answers are stubbed; the
  * PC's binding state is a plain object.
  */
-import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
+import { afterEach, describe, expect, mock, setSystemTime, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -26,6 +26,7 @@ const PHONE = await exportAccountKey(pair.publicKey);
 const dirs: string[] = [];
 afterEach(() => {
   mock.restore();
+  setSystemTime();
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -170,8 +171,10 @@ describe("a refusal of the snapshot and the PC's account binding", () => {
     const machine = pc({ service: "S" });
     machine.duringPage(() => { machine.state.service = "S2"; });
     machine.refuses(notListed());
-    await machine.mailbox.readSnapshot();
+    expect(await machine.mailbox.readSnapshot()).toEqual({ committed: false, reason: "page_failed" });
+    expect(machine.pages).toHaveBeenCalledTimes(1);
     expect(machine.clears).toEqual([]);
+    expect(machine.state.service).toBe("S2");
   });
 
   test("not_listed clears a link binding, unless the link still awaits its first listing", async () => {
@@ -209,15 +212,25 @@ describe("the listing a linked PC's own mailbox names", () => {
     expect(machine.pins).toEqual([]);
   });
 
-  test("a commit pins the named listing and confirms it from when the read was asked", async () => {
+  test("a commit pins the named listing and confirms it from when the read was asked, on both clocks", async () => {
+    const start = Date.parse("2026-12-01T00:00:00.000Z");
+    setSystemTime(new Date(start));
     const machine = pc({ link: "L" });
     machine.names(LISTING_A);
-    machine.duringPage(() => { machine.clock.advance(10_000); });
+    machine.duringPage(() => {
+      machine.clock.advance(10_000);
+      setSystemTime(new Date(start + 50_000));
+    });
     expect(await machine.mailbox.readSnapshot()).toMatchObject({ committed: true });
     expect(machine.pins).toEqual([["L", LISTING_A]]);
     expect(machine.mailbox.listingFresh("L")).toBe(true);
     expect(await machine.mailbox.confirmsListing("L")).toBe("confirmed");
     expect(machine.checks).not.toHaveBeenCalled();
+    // the wall clock alone, counted from the ask: a minute after it the yes has lapsed though the PC's own clock says 10 s
+    setSystemTime(new Date(start + LISTING_CONFIRMED_MS));
+    expect(machine.mailbox.listingFresh("L")).toBe(false);
+    setSystemTime(new Date(start + LISTING_CONFIRMED_MS - 1));
+    expect(machine.mailbox.listingFresh("L")).toBe(true);
     machine.clock.advance(LISTING_CONFIRMED_MS - 10_001);
     expect(machine.mailbox.listingFresh("L")).toBe(true);
     machine.clock.advance(1);
