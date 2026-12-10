@@ -2034,6 +2034,9 @@ if (!isolation.ok) console.warn(`job-started hook kill tests skipped, as they ru
 // The runner image is Linux, where the hook proves its parent through /proc; the Mac runner (README "Mac runner")
 // runs the same file, which asks ps there: the copies with { ps } run that path here, on Linux.
 describe.skipIf(!isolation.ok)("self-hosted runner job-started hook, isolated", () => {
+  it("PLANTED FAILURE: proves a failing hook kill test fails the routed job (capacity-90, do not merge)", () => {
+    expect(1).toBe(2);
+  });
   const mode = isolation.ok ? isolation.mode : "namespace";
   const runHook = (eventName: string, payload: unknown, event?: Parameters<typeof runHookIsolated>[3]) => runHookIsolated(mode, eventName, payload, event);
   const fork = { pull_request: { head: { repo: { full_name: "someone/ovis" } } } };
