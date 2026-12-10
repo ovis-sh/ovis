@@ -160,16 +160,18 @@ describe("a process caught in the middle of its exec", () => {
   const child: Leftover = { pid: 2 ** 30, command: "sleep 300", started: "1", inGroup: false };
   const pending = { pid: child.pid, started: "1" };
   /** A finder that answers each look in turn, the last one from then on, and counts the looks. */
-  function scripted(answers: { found: Leftover[]; pending: { pid: number; started: string }[] }[]) {
+  // off Linux, endLeftovers lists the processes once more before each kill, to check each one is the same
+  const LINUX = process.platform === "linux";
+  function scripted(answers: ({ found: Leftover[]; pending: { pid: number; started: string }[] } | null)[]) {
     let calls = 0;
-    return { find: async () => answers[Math.min(calls++, answers.length - 1)]!, looks: () => calls };
+    return { find: async () => answers[Math.min(calls++, answers.length - 1)] ?? null, looks: () => calls };
   }
 
   it("looks again at once when a look could not tell a process, and reports the file's child it then sees", async () => {
     const { find, looks } = scripted([{ found: [], pending: [pending] }, { found: [child], pending: [] }]);
     expect(await endLeftovers(1, "t", 0, find)).toEqual({ left: [child], unknown: false });
-    // the first look, the look again, and the one after the kill
-    expect(looks()).toBe(3);
+    // the first look, the look again, (off Linux the listing before the kill,) and the one after the kill
+    expect(looks()).toBe(LINUX ? 3 : 4);
   });
 
   it("takes a process whose environment stays empty for not the file's after one look again, and fails nothing", async () => {
@@ -182,11 +184,28 @@ describe("a process caught in the middle of its exec", () => {
     const parent: Leftover = { pid: 2 ** 30 + 1, command: "sh -c leak", started: "1", inGroup: false };
     const { find } = scripted([
       { found: [parent], pending: [] },
+      ...(LINUX ? [] : [{ found: [parent], pending: [] }]),
       { found: [], pending: [pending] },
       { found: [child], pending: [] },
+      ...(LINUX ? [] : [{ found: [child], pending: [] }]),
       { found: [], pending: [] },
     ]);
     expect((await endLeftovers(1, "t", 0, find)).left).toEqual([parent, child]);
+  });
+
+  const stranger = { pid: 7, started: "9" };
+  it("keeps a child it found while a look again sees it mid-exec of its own, and lets it go once no look lists it", async () => {
+    // found, then listed only as pending (an exec of its own) while a stranger is told: still the file's
+    const kept = scripted([{ found: [child], pending: [stranger] }, { found: [], pending: [pending, stranger] }, { found: [], pending: [pending] }, { found: [], pending: [] }]);
+    expect(await endLeftovers(1, "t", 0, kept.find)).toEqual({ left: [child], unknown: false });
+    // found, then gone from the next look: it ended by itself
+    const gone = scripted([{ found: [child], pending: [stranger] }, { found: [], pending: [] }]);
+    expect(await endLeftovers(1, "t", 0, gone.find)).toEqual({ left: [], unknown: false });
+  });
+
+  it("keeps a child it found when the look again cannot list the processes, and says so", async () => {
+    const { find } = scripted([{ found: [child], pending: [stranger] }, null]);
+    expect(await endLeftovers(1, "t", 0, find)).toEqual({ left: [child], unknown: true });
   });
 });
 
