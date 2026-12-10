@@ -379,18 +379,22 @@ export class ResumeAdapter {
 
   /**
    * On a resume proven or confirmed: every kept frame numbered above `peerReceived` goes again on `carrier`, in order,
-   * `carrier` becomes the live one, time runs again with the grace, and the parked send is released.
+   * `carrier` becomes the live one, time runs again with the grace, and the parked send is released. False, with time
+   * still stopped and nothing released, when the carrier was lost in the replay itself (a send its owner retired it
+   * in, which held the session again): the suspension that loss started stands.
    */
-  resume(carrier: ResumeCarrier, peerReceived: bigint): void {
+  resume(carrier: ResumeCarrier, peerReceived: bigint): boolean {
     this.prune();
     this.carrier = carrier;
     for (const copy of this.copies) {
       if (copy.n <= peerReceived) continue;
       void carrier.send(copy.bytes.slice().buffer).catch(() => { if (this.carrier === carrier) this.lost(); });
+      if (this.carrier !== carrier) return false;
     }
     // the peer could send nothing while the session was held: its receive allowance refilled for that time
     this.engine?.restAfterSuspension(this.clock.thaw(RESUME_TIMER_GRACE_MS));
     for (const waiting of this.parked.splice(0)) waiting.resolve();
+    return true;
   }
 
   /** The session ended: the parked send fails, so the engine's pump returns. */

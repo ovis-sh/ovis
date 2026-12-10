@@ -18,7 +18,7 @@ import { VirtualSocket } from "./virtual-socket.ts";
 import type { RelayOffer } from "../../../packages/mux/relay-offer.ts";
 import { nextResumeStep, RESUME_ANSWER_MS, RESUME_CONFIRM_MS, RESUME_MAX_FRAMES, RESUME_WINDOW_MS } from "../../../packages/mux/relay-resume.ts";
 import type { AttemptReport, ClientResumeAttempt, SuspensionUse } from "../../../packages/mux/relay-resume.ts";
-import { encodeResumeRequest, parseResumeRequest, RESUME_STALE_GENERATION, RESUME_UNKNOWN_SESSION, ResumeTrafficKeys } from "../../../packages/crypto/resume-keys.ts";
+import { encodeResumeRequest, parseResumeRequest, ResumeClient, RESUME_STALE_GENERATION, RESUME_UNKNOWN_SESSION, ResumeTrafficKeys } from "../../../packages/crypto/resume-keys.ts";
 import { ResumeTable } from "./resume.ts";
 import { SEOUL_RELAY } from "../../../packages/protocol/relay-regions.ts";
 import { encodeFrame } from "../../../packages/mux/relay-mux.ts";
@@ -250,7 +250,13 @@ class Tap {
   }
 }
 
-async function setup({ windowMs = RESUME_WINDOW_MS, resumable = true, pane = false, rekeyEvery }: { windowMs?: number; resumable?: boolean; pane?: boolean; rekeyEvery?: number } = {}) {
+async function setup({ windowMs = RESUME_WINDOW_MS, resumable = true, pane = false, rekeyEvery, pcResumes = true, onStore }: {
+  windowMs?: number; resumable?: boolean; pane?: boolean; rekeyEvery?: number;
+  /** false: the PC has no resume table, as a PC that never selects resume. */
+  pcResumes?: boolean;
+  /** Runs at the entry of every device-store update, before the change. */
+  onStore?: () => void;
+} = {}) {
   // a pane mode PC serves /ws from its core, and its panes are in the isolated test herdr (scripts/test-herdr.ts)
   const fixture = relayFixture(false, pane ? { sidecar: true } : {});
   cleanup.push(() => fixture.close());
@@ -260,7 +266,7 @@ async function setup({ windowMs = RESUME_WINDOW_MS, resumable = true, pane = fal
   let saved: RelayDevice | undefined = { server_id: offer.server_id, device_id: device.id, private_key: device.keys.privateKey,
     public_spki: device.publicKey, label: "Phone", server_public_key: offer.server_public_key, relay: offer.relay };
   const store: RelayDeviceStore = {
-    get: async () => saved, update: async (_id, change) => (saved = change(saved)),
+    get: async () => saved, update: async (_id, change) => { onStore?.(); return (saved = change(saved)); },
     list: async () => saved ? [saved] : [], remove: async () => { saved = undefined; },
   };
   const clock = new TestClock();
@@ -283,15 +289,15 @@ async function setup({ windowMs = RESUME_WINDOW_MS, resumable = true, pane = fal
     let session: RelaySession | undefined;
     const early: (string | ArrayBuffer)[] = [];
     void openDaemonCarrier(transport, {
-      daemonKeyPair: keys, onResumeKey: (key) => { ask = key; },
+      daemonKeyPair: keys, ...pcResumes ? { onResumeKey: (key: Uint8Array) => { ask = key; } } : {},
       events: { onmessage: (data) => { if (session) session.receive(data); else early.push(data); } },
-      onResume: (text) => table.request(text, transport),
+      ...pcResumes ? { onResume: (text: string) => table.request(text, transport) } : {},
     }).then((channel) => {
       if (!channel) return;
       session = new RelaySession({
         channel, services: fixture.app.context.services, port: fixture.app.port, serverId: offer.server_id,
         serverVersion: "0.5.17", minSupportedClient: "0.4.20", routingOverhead: 0, maxWireMessageBytes: 256 * 1024, clock,
-        resumeTable: table, ...ask ? { resumeKey: ask } : {}, ...rekeyEvery === undefined ? {} : { rekeyEvery },
+        ...pcResumes ? { resumeTable: table, ...ask ? { resumeKey: ask } : {} } : {}, ...rekeyEvery === undefined ? {} : { rekeyEvery },
         onClose: () => sessionClosed.resolve(),
         ...pane ? { websocket: fixture.app.context.services.core.socketHandlers } : {},
         onWs: pane ? undefined : (stream) => {
@@ -2540,5 +2546,113 @@ describe("E-02 resume: Sol's final whole-PR confirmation, commit then wipe at a 
     expect(await bounded(outcome.promise, WAIT, "the PC's receipt at the phone")).toBe("live");
     expect(h.channel.mux.active).toBe(true);
     expect(h.session.mux.active).toBe(true);
+  });
+});
+
+/**
+ * The PC's end of a carrier drops the records numbered in `which` (1 = its first binary send) the way Bun drops a
+ * record (direct.ts): the transport reports the error in the send, then the socket closes.
+ */
+function dropRecords(tap: Tap, which: readonly number[]): void {
+  const send = tap.pc.send;
+  let records = 0;
+  tap.pc.send = (data) => {
+    if (typeof data !== "string" && which.includes(++records)) {
+      tap.pc.onerror?.(new Error("Send dropped"));
+      tap.pc.close(1011, "Send dropped");
+      return;
+    }
+    return send(data);
+  };
+}
+
+describe("E-02 resume: the final review follow-up (Sol final4 and Astra)", () => {
+  it("A, a client engine that fails while its session is held: it closes on its own, with no carrier, no resume and no clock advance", async () => {
+    const h = await setup();
+    await suspended(h);
+    const engine = h.channel.mux as unknown as { options: { onClose?: (error: Error) => void } };
+    const closed = deferred<void>();
+    const onClose = engine.options.onClose;
+    engine.options.onClose = (error) => { closed.resolve(); onClose?.(error); };
+    h.channel.mux.fail("internal_error", "a failure of the engine's own");
+    await bounded(closed.promise, WAIT, "the held client engine closing");
+    expect([h.channel.mux.active, h.channel.resumable, h.channel.carrierOpen]).toEqual([false, false, false]);
+  });
+
+  it("B, a client write that fails on a resumed carrier: the session is held and that carrier's traffic keys read zero inside its socket's first close; the resume secret stays", async () => {
+    const h = await setup();
+    const security = h.channel.security;
+    await suspended(h);
+    const attempt = h.attempt();
+    await bounded(h.lane(attempt), WAIT, "the resume");
+    await h.quiet();
+    // a resumed channel reports the suite its session negotiated at the first handshake
+    expect(h.channel.security).toEqual(security);
+    expect(security?.suite).toBeGreaterThan(0);
+    const keys = keysInUse(attempt.taken!.keys);
+    expect(keys).toHaveLength(2);
+    expect(zero(keys)).toBe(false);
+    const tap = h.taps.at(-1)!;
+    const seen = atFirstCall(tap.phone, "close", () => ({ wiped: zero(keys), state: h.channel.resume?.state }));
+    const kept = deferred<void>();
+    h.onLost = () => kept.resolve();
+    tap.phone.send = () => { throw new Error("write failed"); };
+    h.channel.mux.ping();
+    await bounded(kept.promise, WAIT, "the phone keeping its channel");
+    expect(seen()).toEqual({ wiped: true, state: "suspended" });
+    const held = (h.channel.resume!.keys as unknown as { held: { secret: Uint8Array } }).held;
+    expect(zero([held.secret])).toBe(false);
+  });
+
+  it("D, a sign-in whose PC did not select resume: the client's resume credentials are ended before the device store is called", async () => {
+    const made = spyOn(ResumeClient, "fromHandshake");
+    cleanup.push(() => made.mockRestore());
+    let atStore: { made: boolean; ended: boolean } | undefined;
+    const h = await setup({ pcResumes: false, onStore: () => {
+      const client = made.mock.results.at(-1)?.value as { held: unknown; rid: Uint8Array } | undefined;
+      atStore ??= { made: client !== undefined, ended: client !== undefined && client.held === null && zero([client.rid]) };
+    } });
+    expect(h.channel.resumable).toBe(false);
+    expect(atStore).toEqual({ made: true, ended: true });
+  });
+
+  it("E, a proof the PC's carrier drops in its send: that carrier is never installed, the suspension the drop started stands, and the next attempt resumes", async () => {
+    const h = await setup();
+    await suspended(h);
+    const confirmed = h.next("confirmed");
+    const again = h.next("suspended");
+    const first = h.lane(h.attempt(), { setup: (tap) => dropRecords(tap, [1]) });
+    await confirmed;
+    await again;
+    const adapter = (h.session as unknown as { adapter: { live: boolean; clock: { frozen: boolean } } }).adapter;
+    const view = h.inspect()!;
+    expect({ live: adapter.live, frozen: adapter.clock.frozen, carrier: view.carrier, held: view.deadline !== undefined })
+      .toEqual({ live: false, frozen: true, carrier: undefined, held: true });
+    await bounded(settle(first), WAIT, "the first lane's end");
+    await bounded(h.lane(h.attempt()), WAIT, "the next resume");
+    h.print(4);
+    await h.line(4);
+  });
+
+  it("E, a replayed frame the PC's carrier drops in its send: the replay stops, time stays frozen and nothing parked is released", async () => {
+    const h = await setup();
+    h.print(1, 2, 3);
+    await h.line(3);
+    await h.quiet();
+    // lines 4 and 5 leave the PC and never reach the phone: the PC replays them at the resume
+    h.taps.at(-1)!.hold.toPhone = true;
+    h.print(4, 5);
+    await h.quiet();
+    await h.cut();
+    const confirmed = h.next("confirmed");
+    const again = h.next("suspended");
+    // the proof goes, the first replayed frame is dropped
+    void h.lane(h.attempt(), { setup: (tap) => dropRecords(tap, [2]) });
+    await confirmed;
+    await again;
+    const adapter = (h.session as unknown as { adapter: { live: boolean; clock: { frozen: boolean } } }).adapter;
+    const view = h.inspect()!;
+    expect({ live: adapter.live, frozen: adapter.clock.frozen, carrier: view.carrier, held: view.deadline !== undefined })
+      .toEqual({ live: false, frozen: true, carrier: undefined, held: true });
   });
 });

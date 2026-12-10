@@ -7,7 +7,7 @@
  * before it changes anything or draws an answer. The timers only clean up.
  */
 import type { MuxClock } from "../../../packages/mux/relay-mux-engine.ts";
-import { openKeyedChannel } from "../../../packages/mux/relay-e2ee.ts";
+import { openKeyedChannel, retiredClose } from "../../../packages/mux/relay-e2ee.ts";
 import type { SecureChannel, Transport } from "../../../packages/mux/relay-e2ee.ts";
 import { isReceipt, RESUME_CONFIRM_MS, RESUME_WINDOW_MS } from "../../../packages/mux/relay-resume.ts";
 import { encodeResumeRefusal, parseResumeRequest, RESUME_UNKNOWN_SESSION, toBase64url } from "../../../packages/crypto/resume-keys.ts";
@@ -148,7 +148,7 @@ export class ResumeTable {
       this.detach(entry, previous);
       this.options.observe?.({ type: "retired", gen: previous.gen });
       if (previous.confirmed) this.suspend(entry, now);
-      this.close(previous, "resumed on another carrier");
+      this.close(previous, 4000, "resumed on another carrier");
     }
     const resume = result.resume;
     this.options.observe?.({ type: "accepted", gen: resume.gen, under: result.under });
@@ -162,8 +162,9 @@ export class ResumeTable {
       events: {
         onmessage: (data) => this.record(entry, carrier, data),
         onclose: () => this.carrierClosed(entry, carrier),
-        // its socket failed, or a send on it was dropped: retired here before the socket is asked to close
-        onerror: () => this.carrierFailed(entry, carrier),
+        // its socket failed, a send on it was dropped, or this end retired it (relay-e2ee.ts retireCarrier): retired
+        // here before the socket is asked to close
+        onerror: (error) => this.carrierFailed(entry, carrier, error),
       },
       onText: (repeat) => this.repeat(entry, carrier, transport, repeat),
     });
@@ -213,6 +214,8 @@ export class ResumeTable {
     carrier.confirmed = true;
     this.options.observe?.({ type: "confirmed", gen: carrier.gen });
     entry.host.confirm(carrier.channel, carrier.peerReceived, carrier.peerSubmitted);
+    // a carrier that died in the proof or the replay was retired and the session is held again: its record goes nowhere
+    if (entry.carrier !== carrier) return;
     entry.host.receive(data);
   }
 
@@ -241,20 +244,20 @@ export class ResumeTable {
    * table as at its close (an unconfirmed one unresolved, a confirmed one into a suspension, both candidates kept), then
    * its keys are zeroed, and only then is its socket asked to close.
    */
-  private carrierFailed(entry: Entry, carrier: Attached): void {
+  private carrierFailed(entry: Entry, carrier: Attached, error: unknown): void {
     if (entry.carrier === carrier) {
       if (!carrier.confirmed) { this.retireUnconfirmed(entry, carrier); return; }
       this.detach(entry, carrier);
       this.suspend(entry, this.options.clock.now());
     }
     // detached already, or the last carrier of a session no longer resumable: its close (carrierClosed) ends that session
-    this.close(carrier, "relay carrier failed");
+    this.close(carrier, ...retiredClose(error, 4000, "relay carrier failed"));
   }
 
   /** PC step 9: the carrier goes with its keys and the kept bytes; both candidates and the deadline stay. */
   private retireUnconfirmed(entry: Entry, carrier: Attached): void {
     this.detach(entry, carrier);
-    this.close(carrier, "resume not confirmed");
+    this.close(carrier, 4000, "resume not confirmed");
     this.options.observe?.({ type: "unresolved", gen: carrier.gen });
   }
 
@@ -262,8 +265,8 @@ export class ResumeTable {
    * A detached carrier goes: its channel, the one holder of its keys, clears its cipher states before it closes the
    * socket, the first call that leaves this table, and then its key handle is retired.
    */
-  private close(carrier: Attached, reason: string): void {
-    carrier.channel.close(4000, reason);
+  private close(carrier: Attached, code: number | undefined, reason: string): void {
+    carrier.channel.close(code, reason);
     carrier.resume?.retire();
   }
 
@@ -328,7 +331,7 @@ export class ResumeTable {
     const closing = carrier && !(keepLive && carrier.confirmed) ? carrier : undefined;
     if (carrier && !closing) entry.teardown = carrier;
     entry.candidates.end();
-    if (closing) this.close(closing, "relay session ended");
+    if (closing) this.close(closing, 4000, "relay session ended");
     return true;
   }
 
