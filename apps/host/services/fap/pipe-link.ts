@@ -46,6 +46,35 @@ const SELECTOR_OPS = new Set([
 const WHOLE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const selectorOf = (thread: unknown): "exact" | "bare" => typeof thread === "string" && WHOLE_ID.test(thread) ? "exact" : "bare";
 
+/**
+ * A call's params checked before anything is opened or sent, as one JSON snapshot: an object, a wait_ms a timer can
+ * hold, nothing JSON cannot carry. What is validated is what is sent, whatever the caller does with its object later.
+ */
+export function preflight(params: Json): { params: JsonObject } | { error: FapError } {
+  if (typeof params !== "object" || params === null || Array.isArray(params)) {
+    return { error: { code: "invalid_arguments", message: "A call's params are an object.", details: { reason: "params_not_object" } } };
+  }
+  let snapshot: JsonObject;
+  try {
+    snapshot = JSON.parse(JSON.stringify(params)) as JsonObject;
+  } catch {
+    return { error: { code: "invalid_arguments", message: "A call's params must be plain JSON.", details: { reason: "params_not_json" } } };
+  }
+  const wait = snapshot["wait_ms"];
+  if (wait !== undefined && !(typeof wait === "number" && Number.isSafeInteger(wait) && wait >= 0 && wait <= MAX_WAIT_MS)) {
+    return { error: { code: "invalid_arguments", message: `wait_ms is a whole number of milliseconds, at most ${MAX_WAIT_MS}.`, details: { reason: "invalid_field", field: "wait_ms" } } };
+  }
+  return { params: snapshot };
+}
+
+/** A call's answer as the spec shapes it: kind ok, or kind error with an error that has a code and a message. */
+function wellFormedResult(value: JsonObject): boolean {
+  if (value["kind"] === "ok") return true;
+  const error = value["error"];
+  return value["kind"] === "error" && typeof error === "object" && error !== null && !Array.isArray(error)
+    && typeof (error as JsonObject)["code"] === "string" && typeof (error as JsonObject)["message"] === "string";
+}
+
 /** A create names no thread yet (`bare`, as the spec's own frames send it); a thread is `exact` only by its whole id. */
 function selectorFor(op: string, params: JsonObject): "exact" | "bare" | undefined {
   if (op === "thread_create") return "bare";
@@ -72,7 +101,7 @@ type Reply = { result: JsonObject } | { error: { code: number; message: string }
  * line was written, or may have been, and no answer came. `late`: its deadline passed; `stalled` when the pipe sent
  * nothing back since the request went out, and the pipe is then ended.
  */
-type Outcome = Reply | { unsent: true } | { lost: true } | { aborted: true } | { late: true; stalled: boolean };
+type Outcome = Reply | { unsent: true } | { stopped: true } | { lost: true } | { aborted: true } | { late: true; stalled: boolean };
 
 export interface PipeLink extends Link {
   /** Settles once the pipe has ended, for any reason. */
@@ -106,7 +135,9 @@ export function pipeLink(pipe: LinePipe, { helloMs = 30_000, callMs = 120_000, c
     feeds.clear();
   };
 
+  /** Gives the pipe up: everything on it is answered by its phase now, and the far end is ended. */
   const broken = () => {
+    finish();
     if (pipe.kill) pipe.kill(); else void pipe.close();
     onBroken?.();
   };
@@ -145,6 +176,7 @@ export function pipeLink(pipe: LinePipe, { helloMs = 30_000, callMs = 120_000, c
   /** Writes a request and settles on its reply, the end of the pipe, its deadline or its signal, whichever comes first, even while the write itself is under way. */
   const request = async (frame: LinkRequest, ms: number, signal?: StopSignal, trailer?: CallerFrame): Promise<Outcome> => {
     if (ended) return { unsent: true };
+    if (signal?.aborted) return { stopped: true };
     const answer = new Promise<Reply | { lost: true }>((resolve) => pending.set(frame.id, resolve));
     const heardAtSend = heard;
     // a trailer (a stream's first credit) goes in the same write, so no other frame comes between the two
@@ -153,9 +185,10 @@ export function pipeLink(pipe: LinePipe, { helloMs = 30_000, callMs = 120_000, c
     const refusedWrite = pipe.write(line).then(() => new Promise<never>(() => undefined), () => { pending.delete(frame.id); broken(); return { lost: true } as const; });
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<Outcome>((resolve) => { timer = setTimeout(() => resolve({ late: true, stalled: heard === heardAtSend }), ms); });
+    let onAbort: (() => void) | undefined;
     const stop = signal === undefined ? [] : [new Promise<Outcome>((resolve) => {
-      if (signal.aborted) resolve({ aborted: true });
-      else signal.addEventListener("abort", () => resolve({ aborted: true }), { once: true });
+      onAbort = () => resolve({ aborted: true });
+      signal.addEventListener("abort", onAbort, { once: true });
     })];
     try {
       const outcome = await Promise.race([answer, refusedWrite, late, ...stop]);
@@ -167,6 +200,7 @@ export function pipeLink(pipe: LinePipe, { helloMs = 30_000, callMs = 120_000, c
       return outcome;
     } finally {
       clearTimeout(timer);
+      if (onAbort !== undefined) signal?.removeEventListener("abort", onAbort);
     }
   };
 
@@ -187,19 +221,10 @@ export function pipeLink(pipe: LinePipe, { helloMs = 30_000, callMs = 120_000, c
 
   const call = async (op: string, params: Json, limits?: { readonly signal?: StopSignal }): Promise<Result> => {
     if (closed) return refused(closedError());
-    if (typeof params !== "object" || params === null || Array.isArray(params)) {
-      return refused({ code: "invalid_arguments", message: "A call's params are an object.", details: { reason: "params_not_object" } });
-    }
-    const fields = params as JsonObject;
+    const checked = preflight(params);
+    if ("error" in checked) return refused(checked.error);
+    const fields = checked.params;
     const wait = fields["wait_ms"];
-    if (wait !== undefined && !(typeof wait === "number" && Number.isSafeInteger(wait) && wait >= 0 && wait <= MAX_WAIT_MS)) {
-      return refused({ code: "invalid_arguments", message: `wait_ms is a whole number of milliseconds, at most ${MAX_WAIT_MS}.`, details: { reason: "invalid_field", field: "wait_ms" } });
-    }
-    try {
-      JSON.stringify(fields);
-    } catch {
-      return refused({ code: "invalid_arguments", message: "A call's params must be plain JSON.", details: { reason: "params_not_json" } });
-    }
     if (limits?.signal?.aborted) return refused(linkFailure("aborted", "not_reached", "The call was stopped before it was sent."));
     let host: Hello;
     try {
@@ -216,7 +241,12 @@ export function pipeLink(pipe: LinePipe, { helloMs = 30_000, callMs = 120_000, c
     const reply = await request({ jsonrpc: "2.0", id: nextId++, method: "call", params: frame }, Math.max(callMs, waitMs), limits?.signal);
     const write = RETRY[op] !== "read";
     const mayHaveRun = (why: string) => transport(linkFailure("delivery_unknown", "unanswered", `${why}: read the thread before calling again.`, { prior_effect: true }));
-    if ("result" in reply) return reply.result as unknown as Result;
+    if ("result" in reply) {
+      if (wellFormedResult(reply.result)) return reply.result as unknown as Result;
+      broken();
+      return write ? mayHaveRun("The agent host answered this call with no result the spec knows") : transport(linkFailure("link_lost", "unanswered", "The agent host answered this call with no result the spec knows."));
+    }
+    if ("stopped" in reply) return refused(linkFailure("aborted", "not_reached", "The call was stopped before it was sent."));
     if ("error" in reply) {
       return reply.error.code === 2
         ? transport(linkFailure("not_dispatched", "not_reached", "The agent host had said goodbye and ran none of this call."))
@@ -242,6 +272,7 @@ export function pipeLink(pipe: LinePipe, { helloMs = 30_000, callMs = 120_000, c
       if (done) return;
       done = true;
       queue.length = 0;
+      forget();
       if (id !== undefined) {
         feeds.delete(id);
         if (over === undefined && !ended) void send({ jsonrpc: "2.0", method: "cancel", params: { id } }).catch(() => undefined);
@@ -257,13 +288,14 @@ export function pipeLink(pipe: LinePipe, { helloMs = 30_000, callMs = 120_000, c
           if (granted - consumed <= TOP_UP_AT && id !== undefined && !ended && !done) {
             const n = WINDOW - (granted - consumed);
             granted += n;
-            void send({ jsonrpc: "2.0", method: "credit", params: { sub: id, n } }).catch(() => undefined);
+            void send({ jsonrpc: "2.0", method: "credit", params: { sub: id, n } }).catch(() => broken());
           }
           waiters.shift()?.resolve({ done: false, value });
           continue;
         }
         if (over === undefined) return;
         done = true;
+        forget();
         const error = over.error;
         for (const waiter of waiters.splice(0)) {
           if (error !== undefined) waiter.reject(new LinkError(error)); else waiter.resolve({ done: true, value: undefined });
@@ -275,6 +307,7 @@ export function pipeLink(pipe: LinePipe, { helloMs = 30_000, callMs = 120_000, c
 
     if (signal?.aborted) done = true;
     else signal?.addEventListener("abort", stop, { once: true });
+    function forget() { signal?.removeEventListener("abort", stop); }
 
     const open = async () => {
       if (closed) throw new LinkError(closedError());
