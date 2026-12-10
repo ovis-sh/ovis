@@ -46,6 +46,9 @@ and Xcode archives `sh.ovis.app` only with one: the tag's `dist-shell.tar.gz`, c
 published with it, never a shell built on this Mac, and never none. Build from the same tag, as the Android app is
 (`apps/mobile/store/android.md`), so the native code and the shell it serves are one release's:
 
+These commands are for tags that contain `apps/mobile`. For an older tag such as `v0.5.16`,
+read the instructions from that tag with `git show "$tag:app/store/ios.md"`.
+
 ```bash
 tag=vX.Y.Z   # the release whose shell the app carries
 git switch --detach "$tag"

@@ -52,6 +52,9 @@ and Gradle builds the store app only from one: the tag's `dist-shell.tar.gz`, ch
 release published with it, never a shell built on this machine, which would carry this machine's environment
 (`OVIS_ACCOUNT_SERVICE_URL` and the like) into the app. Build from the same tag:
 
+These commands are for tags that contain `apps/mobile`. For an older tag such as `v0.5.16`,
+read the instructions from that tag with `git show "$tag:app/store/android.md"`.
+
 ```bash
 tag=vX.Y.Z   # the release whose shell the app carries
 git switch --detach "$tag"
