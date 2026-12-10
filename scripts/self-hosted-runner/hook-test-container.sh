@@ -17,6 +17,8 @@ test -z "$(ls -A "$out")" || { echo "STOP: $out is not empty"; exit 1; }
 gone || { echo "STOP: a container named $name exists already"; exit 1; }
 chmod 0777 "$out"
 host_ns=$(readlink /proc/self/ns/pid)
+# docker's events are read from this moment on, so the container's removal is seen however early it comes
+since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 echo "host pidns: $host_ns"
 cid=$(docker run -d --rm --init --name "$name" --user hooktest --network none \
   --cap-drop ALL --security-opt no-new-privileges --pids-limit 2048 \
@@ -51,10 +53,6 @@ echo $? >/out/status.tmp
 mv /out/status.tmp /out/status
 ')
 echo "container id: $cid"
-# docker's own removal event, waited for from now so that a removal before the status is read is not missed:
-# `docker wait --condition removed` returns once --rm has removed the container (or at once if it is gone already)
-docker wait --condition removed "$cid" >/dev/null 2>&1 &
-removal=$!
 cfg=$(docker inspect --format 'Privileged={{.HostConfig.Privileged}} CapDrop={{.HostConfig.CapDrop}} CapAdd={{.HostConfig.CapAdd}} NetworkMode={{.HostConfig.NetworkMode}} PidMode={{.HostConfig.PidMode}} SecurityOpt={{.HostConfig.SecurityOpt}}' "$cid")
 echo "$cfg"
 mounts=$(docker inspect --format '{{range .Mounts}}{{.Source}} -> {{.Destination}} RW={{.RW}}{{"\n"}}{{end}}' "$cid" | sed '/^$/d' | LC_ALL=C sort)
@@ -86,12 +84,14 @@ echo "go given: every proof checked"
 # the container's own bound is 60 + 120 + 300 s: wait for its status file, at most 600 polls of 1 s
 for _ in $(seq 1 600); do [ -e "$out/status" ] && break; sleep 1; done
 [ -e "$out/status" ] || { echo "STOP: no status from $name after 600 s; it ends itself, nothing was done to it"; exit 1; }
-# the removal event itself, at most 30 s from the status; should the waiter end without a removal (a daemon error), the
-# name is polled for what is left of the 30 s, as before
+# the removal itself: docker's destroy event for this container, replayed from before it started, at most 30 s from the
+# status (the event stream runs on in the background until its timeout; nothing waits for it). Should the stream end
+# without it (its error is in this log), the name is polled for what is left of the 30 s, as before
 deadline=$((SECONDS + 30))
-timeout 30 tail --pid="$removal" -f /dev/null || true
+grep -q -m1 '^destroy$' < <(timeout 30 docker events --since "$since" --filter "container=$cid" --filter event=destroy --format '{{.Action}}') || true
+while ! gone && [ "$SECONDS" -lt "$deadline" ]; do sleep 1; done
 removed=no
-while :; do if gone; then removed=yes; break; fi; [ "$SECONDS" -lt "$deadline" ] || break; sleep 1; done
+if gone; then removed=yes; fi
 # what a container still there 30 s after its status is doing: running (a process left in it), or exited and not removed
 [ "$removed" = yes ] || docker inspect --format 'state: {{.State.Status}} running={{.State.Running}} pid={{.State.Pid}} exit={{.State.ExitCode}} finished={{.State.FinishedAt}} removal={{.State.RemovalInProgress}}' "$cid" 2>&1 || true
 [ "$removed" = yes ] || docker top "$cid" 2>&1 || true
