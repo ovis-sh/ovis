@@ -294,7 +294,7 @@ describe("Browser lane script lists", () => {
     }
   });
 
-  it("passes each matrix job's shard while preserving isolated worker controls", () => {
+  it("uses existing isolated worker controls without increasing hosted integration concurrency", () => {
     expect(env(ciJob("integration"), "INTEGRATION_SHARD"))
       .toBe("${{ matrix.shard }}/${{ strategy.job-total }}");
     expect(env(ciJob("integration"), "HERDR_TEST_SHARDS"))

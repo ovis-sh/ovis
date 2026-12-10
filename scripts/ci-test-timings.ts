@@ -12,13 +12,15 @@ import { gh, lastAttemptArtifacts, refreshRequest, refreshTimings } from "./ci-b
 
 const repo = join(import.meta.dir, "..");
 const TABLE = "scripts/ci-test-timings.json";
-export const CHECK_ARTIFACT = /^((?:check-fast|integration-logs(?:-shard-\d+)?)-\d+)-(\d+)$/;
+// integration-logs-<shard>-<run>-<attempt>, and integration-logs-<run>-<attempt> of the runs before the shards
+export const CHECK_ARTIFACT = /^((?:check-fast|integration-logs(?:-\d+)?)-\d+)-(\d+)$/;
 
 export function testFiles(cwd = repo): string[] {
   const roots = ["src", "server", "scripts", "telemetry", "push-relay", "relay", "apps/host", "apps/cli", "tui", "packages"];
   return roots.flatMap((root) => [...new Bun.Glob(`${root}/**/*.test.{ts,tsx}`).scanSync({ cwd })]).sort();
 }
 
+/** The suite's files; `shard` ("k/n", CI's INTEGRATION_SHARD) keeps an integration run's k-th part by `timings`. */
 export function suiteTestFiles(files: string[], suite: "unit" | "integration", options: { timings: Record<string, number>; shard?: string | undefined }): string[] {
   // The legacy updater suite mixes Git-only cases with real bridge restart/rollback cases.
   const needsHerdr = (file: string) => file.endsWith(".contract.test.ts") || file === "apps/host/services/updates/updater.test.ts" || file.startsWith("apps/host/herdr/") || file.startsWith("apps/host/pty/");

@@ -43,9 +43,9 @@ describe("the unit and integration file list", () => {
 
 it("refreshes file timings from every shard's latest attempt and from older unsharded runs", () => {
   expect(lastAttemptArtifacts([
-    "check-fast-22-1", "integration-logs-22-1", "integration-logs-shard-1-23-1",
-    "integration-logs-shard-1-23-2", "integration-logs-shard-2-23-1",
+    "check-fast-22-1", "integration-logs-22-1", "integration-logs-1-23-1",
+    "integration-logs-1-23-2", "integration-logs-2-23-1", "browser-other-1-23-1",
   ], CHECK_ARTIFACT)).toEqual([
-    "check-fast-22-1", "integration-logs-22-1", "integration-logs-shard-1-23-2", "integration-logs-shard-2-23-1",
+    "check-fast-22-1", "integration-logs-1-23-2", "integration-logs-2-23-1", "integration-logs-22-1",
   ]);
 });

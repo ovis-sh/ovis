@@ -59,7 +59,7 @@ vm_queue_limit=120
 # deleting it is the way back) the VMs come first instead: a same-repository pull request's or an opted-in merge queue
 # run's browser jobs (vm_run_jobs of them: ui-regression and five parts) go there whenever that many VM runners can take
 # them now and vm_reserve more stay free, busy pool or not, and herdr-core live contract (hc=) goes there instead of
-# GitHub-hosted when one more fits so. The free runners come from the heartbeat CI_VM_RUNNERS (vm_free_runners below): a
+# GitHub-hosted when its vm_hc_jobs (one a supported hc version) fit so as well. The free runners come from the heartbeat CI_VM_RUNNERS (vm_free_runners below): a
 # VM a lane's remote check holds offers no runner, and a job sent to more VMs than are listening is never taken (seen
 # 2026-12-06: six parts and the live contract for five free runners). vm_reserve keeps VMs free for the lanes' remote
 # checks (dori heavy takes a VM whose runner has no job, and runs on the maintainer PC when none has). Browser jobs that
@@ -69,6 +69,7 @@ vm_queue_limit=120
 vm_first=false
 if [[ "${VM_FIRST:-}" == true ]]; then vm_first=true; fi
 vm_run_jobs=6
+vm_hc_jobs=3
 vm_reserve=2
 
 # One label list the self-hosted runners can take, compacted, or nothing.
@@ -270,8 +271,8 @@ route_pull_request() {
   elif [[ "$vm_first" != true ]]; then
     echo "linux=$pool"
   fi
-  if [[ "$vm_first" == true && -n "$free" ]] && (( free - 1 >= vm_reserve )); then
-    echo "herdr-core live contract: self-hosted $vm_labels (CI_VM_FIRST, $free VM runners free after this run's browser jobs)" >&2
+  if [[ "$vm_first" == true && -n "$free" ]] && (( free - vm_hc_jobs >= vm_reserve )); then
+    echo "herdr-core live contract: self-hosted $vm_labels (CI_VM_FIRST, $free VM runners free after this run's browser jobs for its $vm_hc_jobs jobs)" >&2
     echo "hc=$vm_labels"
   fi
 }
