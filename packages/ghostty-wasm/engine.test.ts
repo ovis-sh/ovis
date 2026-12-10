@@ -1,19 +1,9 @@
 import { describe, expect, it } from "bun:test";
 import { join } from "node:path";
 
-import {
-  ENGINE_ENUMS,
-  ENGINE_FIELDS,
-  ENGINE_FUNCTIONS,
-  GhosttyEngine,
-  GhosttyModule,
-  readTypeLayout,
-  type EngineEffect,
-  type EngineOptions,
-  type GhosttyExports,
-  type GhosttyRun,
-  type WrittenColor,
-} from "./engine.ts";
+import { GhosttyEngine } from "./engine.ts";
+import { ENGINE_ENUMS, ENGINE_FIELDS, ENGINE_FUNCTIONS, GhosttyModule, readTypeLayout, type GhosttyExports } from "./module.ts";
+import type { EngineEffect, EngineOptions, GhosttyRun, WrittenColor } from "./types.ts";
 
 const repo = join(import.meta.dir, "../..");
 const wasmPath = join(import.meta.dir, "ghostty-vt.wasm");
