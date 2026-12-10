@@ -1,7 +1,6 @@
 import { askedQuestions } from "../../../../packages/protocol/askQuestions.ts";
 import type { ConversationPart, ConversationTurn, GoalWaitSources, OmoTaskResult } from "../../../../packages/protocol/protocol.ts";
-import type { TaskNotification } from "../claude/claude-command-ends.ts";
-import type { SubagentDetail } from "../claude/claude-subagents.ts";
+import type { SubagentDetail, TaskNotification } from "../claude/claude-subagents.ts";
 import { skillInvocationPrompt, skillPromptMessage } from "./skill-activity.ts";
 import { trimOutput } from "./tool-output.ts";
 import { inlineImageType, ompBlobDigest, ompBlobImageType } from "./codex-images.ts";

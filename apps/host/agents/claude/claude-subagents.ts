@@ -1,6 +1,7 @@
 import { closeSync, constants, type Dir, fstatSync, lstatSync, opendirSync, openSync, readlinkSync, readSync, realpathSync } from "node:fs";
 import { basename, dirname, join, sep } from "node:path";
 import { AGENT_ID, blocksIn, commandEnds, row, stamp, taskNotification, type Row, type TaskNotification } from "./claude-command-ends.ts";
+export type { TaskNotification } from "./claude-command-ends.ts";
 import { commandHistory, resetCommandHistory, sameHistory, vouchedEnds, watchCommandHistory, type HistoryEvidence, type HistoryVersion } from "./claude-command-history.ts";
 import type { HerdrPane, OmoTask, PaneBackgroundAgentDetail } from "../../../../packages/protocol/protocol.ts";
 import { hcNotes } from "../common/transcript-records.ts";
