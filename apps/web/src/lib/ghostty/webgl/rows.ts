@@ -136,9 +136,11 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
         if (!placeholder && cell.text.trim() !== "") {
           const glyph = atlas.glyph(cell.text, (run.flags & STYLE_BOLD) !== 0, (run.flags & STYLE_ITALIC) !== 0, cells);
           // the slot is the font's own box: drawn at the cell's left edge on the row's baseline, never stretched
+          // and clipped to its cells, as the DOM rows clip it: ink past the cell's rounded edge would cross into the next
           if (glyph) {
-            glyphs.push4(x0, top + baseline - atlas.baselinePx, glyph.w, glyph.h);
-            glyphs.push4(glyph.x, glyph.y, glyph.w, glyph.h);
+            const w = Math.min(glyph.w, x1 - x0);
+            glyphs.push4(x0, top + baseline - atlas.baselinePx, w, glyph.h);
+            glyphs.push4(glyph.x, glyph.y, w, glyph.h);
             glyphs.push4(r, g, b, a);
             glyphs.push1(isColourGlyph(cell.text) ? 1 : 0);
           }
@@ -174,6 +176,9 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
         host.present(target, pane, width, height);
         return;
       }
+      // rows encoded across the reset hold slots of both generations: none of them is kept, and the retry starts empty
+      written.length = 0;
+      atlas.clear();
     }
     host.giveUp();
   };

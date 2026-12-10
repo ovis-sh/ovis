@@ -55,6 +55,12 @@ export class GlyphAtlas {
   /** the baseline's distance from the top of a slot, in device pixels */
   get baselinePx(): number { return this.ascent; }
 
+  /** a face loaded late: the font is measured again at its next use, and every glyph drawn again */
+  fontsChanged(): void {
+    this.fontKey = "";
+    this.clear();
+  }
+
   /** empties the atlas (full, a late font face, a new font); every pane encodes its rows again */
   clear(): void {
     this.packer.clear();
