@@ -1,4 +1,4 @@
-// Ovis fork of getpaseo/paseo@1aef1ec6 packages/relay/src/noise/symmetric-state.ts (Apache-2.0), modified by Ovis: clear() wipes the chaining key and cipher of a handshake that will not finish, and mixKey() wipes the chaining key it replaces.
+// Ovis fork of getpaseo/paseo@1aef1ec6 packages/relay/src/noise/symmetric-state.ts (Apache-2.0), modified by Ovis: clear() wipes the chaining key and cipher of a handshake that will not finish, mixKey() wipes the chaining key it replaces, and the HKDF wipes its scratch and, on a throw, its outputs.
 import { sha256 } from "@noble/hashes/sha2.js";
 import { hmac } from "@noble/hashes/hmac.js";
 import { CipherState } from "./cipher-state.js";
@@ -73,10 +73,22 @@ export class SymmetricState {
 /** Noise spec §4.3 HKDF with two outputs: HMAC chain with 0x01 and 0x02 info bytes. */
 function hkdf2(chainingKey: Uint8Array, inputKeyMaterial: Uint8Array): [Uint8Array, Uint8Array] {
   const tempKey = hmac(sha256, chainingKey, inputKeyMaterial);
-  const output1 = hmac(sha256, tempKey, new Uint8Array([0x01]));
-  const output2 = hmac(sha256, tempKey, concat(output1, new Uint8Array([0x02])));
-  tempKey.fill(0);
-  return [output1, output2];
+  let output1: Uint8Array | undefined;
+  let input2: Uint8Array | undefined;
+  try {
+    const first = hmac(sha256, tempKey, new Uint8Array([0x01]));
+    output1 = first;
+    const second = concat(first, new Uint8Array([0x02]));
+    input2 = second;
+    return [first, hmac(sha256, tempKey, second)];
+  } catch (error) {
+    // Ovis: an output not handed to the caller is wiped with the scratch below
+    output1?.fill(0);
+    throw error;
+  } finally {
+    tempKey.fill(0);
+    input2?.fill(0);
+  }
 }
 
 export function concat(...parts: Uint8Array[]): Uint8Array {

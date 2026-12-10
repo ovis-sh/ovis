@@ -215,33 +215,7 @@ export async function openClientSecureChannel(
   const minimumMode = options.minimumMode ?? "legacy";
   const daemonPublicKey = importPublicKey(options.daemonPublicKeyB64);
 
-  const offered: NegotiatedParams = { binaryCiphertext: true };
-  const suites = [SUITE_NKHFS, SUITE_NK];
-  const { noise, hybrid, msg1, hybridMsg1 } = writeOffers(daemonPublicKey, offered, suites, options.hybrid === true);
-  // Separate ephemeral keys per protocol: the legacy box key is routing and
-  // compatibility input only; the Noise ephemeral lives inside the handshake.
-  // Ovis: only a client that may fall back to legacy keeps the box's shared key, and no client keeps its secret half.
-  const legacyKeyPair = generateKeyPair();
-  const legacySharedKey = minimumMode === "protected" ? null : deriveSharedKey(legacyKeyPair.secretKey, daemonPublicKey);
-  legacyKeyPair.secretKey.fill(0);
-  const hello: HelloEnvelope = {
-    type: "e2ee_hello",
-    key: exportPublicKey(legacyKeyPair.publicKey),
-    capabilities: { binaryCiphertext: true },
-    protected: { v: PROTECTED_ENVELOPE_VERSION, message: arrayBufferToBase64(toArrayBuffer(msg1)) },
-    ...(hybridMsg1
-      ? { ovis: { v: OVIS_ENVELOPE_VERSION, suites, m2: arrayBufferToBase64(toArrayBuffer(hybridMsg1)) } }
-      : {}),
-  };
-  const helloText = JSON.stringify(hello);
-
-  const channel = new ClientSecureChannel(transport, events, {
-    minimumMode,
-    noise,
-    hybrid,
-    offered,
-    legacySharedKey,
-  });
+  const { channel, helloText } = startClient(transport, events, options.hybrid === true, daemonPublicKey, minimumMode);
 
   let retry: ReturnType<typeof setInterval> | null = null;
   const emitSendError = (error: unknown) => {
@@ -279,21 +253,61 @@ export async function openClientSecureChannel(
 }
 
 /**
- * Ovis: the client's first message of NK and, with `hybrid`, of suite 2, which runs in a handshake state and with
- * ephemeral keys of its own, bound to the classical message beside it. A throw at any step wipes both states.
+ * Ovis: the client's hello, with NK's first message and, with `hybrid`, suite 2's, which runs in a handshake state and
+ * with ephemeral keys of its own, bound to the classical message beside it; and the channel that takes those states
+ * over. Until that channel exists one scope owns every secret made here, and a throw at any step wipes them all.
  */
-function writeOffers(daemonPublicKey: Uint8Array, offered: NegotiatedParams, suites: readonly number[], hybrid: boolean) {
-  const noise = createNoiseInitiator({ remoteStatic: daemonPublicKey, prologue: NOISE_PROLOGUE });
+function startClient(
+  transport: Transport,
+  events: SecureChannelEvents,
+  hybrid: boolean,
+  daemonPublicKey: Uint8Array,
+  minimumMode: SecurityMode,
+): { channel: ClientSecureChannel; helloText: string } {
+  const offered: NegotiatedParams = { binaryCiphertext: true };
+  const suites = [SUITE_NKHFS, SUITE_NK];
+  let noise: NoiseHandshake | null = null;
   let hybridNoise: NoiseHandshake | null = null;
+  let legacySecret: Uint8Array | null = null;
+  let legacySharedKey: Uint8Array | null = null;
   try {
+    noise = createNoiseInitiator({ remoteStatic: daemonPublicKey, prologue: NOISE_PROLOGUE });
     const msg1 = noise.writeMessage(encodeParams(offered));
-    if (!hybrid) return { noise, hybrid: null, msg1, hybridMsg1: undefined };
-    hybridNoise = createNoiseInitiator({ remoteStatic: daemonPublicKey, prologue: hybridPrologue(suites, msg1), pattern: "NKhfs" });
-    return { noise, hybrid: hybridNoise, msg1, hybridMsg1: hybridNoise.writeMessage(encodeParams(offered, PARAMS_VERSION_HYBRID)) };
+    hybridNoise = hybrid
+      ? createNoiseInitiator({ remoteStatic: daemonPublicKey, prologue: hybridPrologue(suites, msg1), pattern: "NKhfs" })
+      : null;
+    const hybridMsg1 = hybridNoise?.writeMessage(encodeParams(offered, PARAMS_VERSION_HYBRID));
+    // Separate ephemeral keys per protocol: the legacy box key is routing and
+    // compatibility input only; the Noise ephemeral lives inside the handshake.
+    // Only a client that may fall back to legacy keeps the box's shared key, and no client keeps its secret half.
+    const legacyKeyPair = generateKeyPair();
+    legacySecret = legacyKeyPair.secretKey;
+    legacySharedKey = minimumMode === "protected" ? null : deriveSharedKey(legacySecret, daemonPublicKey);
+    const hello: HelloEnvelope = {
+      type: "e2ee_hello",
+      key: exportPublicKey(legacyKeyPair.publicKey),
+      capabilities: { binaryCiphertext: true },
+      protected: { v: PROTECTED_ENVELOPE_VERSION, message: arrayBufferToBase64(toArrayBuffer(msg1)) },
+      ...(hybridMsg1
+        ? { ovis: { v: OVIS_ENVELOPE_VERSION, suites, m2: arrayBufferToBase64(toArrayBuffer(hybridMsg1)) } }
+        : {}),
+    };
+    const helloText = JSON.stringify(hello);
+    const channel = new ClientSecureChannel(transport, events, {
+      minimumMode,
+      noise,
+      hybrid: hybridNoise,
+      offered,
+      legacySharedKey,
+    });
+    return { channel, helloText };
   } catch (error) {
-    noise.discard();
+    noise?.discard();
     hybridNoise?.discard();
+    legacySharedKey?.fill(0);
     throw error;
+  } finally {
+    legacySecret?.fill(0);
   }
 }
 
@@ -361,8 +375,12 @@ class ClientSecureChannel implements SecureChannel {
       }
     } catch (error) {
       const err = error instanceof Error ? error : new Error(String(error));
-      this.events.onerror?.(err);
-      this.fail(PROTECTED_HANDSHAKE_FAILED_CLOSE_CODE, err.message);
+      // reported first, as upstream does; the wipe and the close do not depend on the report returning
+      try {
+        this.events.onerror?.(err);
+      } finally {
+        this.fail(PROTECTED_HANDSHAKE_FAILED_CLOSE_CODE, err.message);
+      }
     }
   }
 
@@ -407,12 +425,11 @@ class ClientSecureChannel implements SecureChannel {
     if (handshake.minimumMode === "protected") {
       throw new Error("daemon offered only legacy endpoint security");
     }
-    const sharedKey = handshake.legacySharedKey!;
-    // the legacy channel owns it from here: dropHandshake() must not wipe it
-    handshake.legacySharedKey = null;
-    const legacy = new EncryptedChannel(this.transport, sharedKey, this.events, {
+    const legacy = new EncryptedChannel(this.transport, handshake.legacySharedKey!, this.events, {
       binaryCiphertext: ready.capabilities?.binaryCiphertext === true,
     });
+    // the legacy channel owns the key from here: dropHandshake() must not wipe it
+    handshake.legacySharedKey = null;
     legacy.setState("open");
     this.becomeOpen(new LegacyInner(legacy));
   }
@@ -448,8 +465,11 @@ class ClientSecureChannel implements SecureChannel {
 
   /** Transport closed while this wrapper still owned its callbacks (handshaking). */
   private handleTransportClose(code: number, reason: string): void {
-    this.events.onclose?.(code, reason);
-    this.notifyClosed();
+    try {
+      this.events.onclose?.(code, reason);
+    } finally {
+      this.notifyClosed();
+    }
   }
 
   private notifyClosed(): void {
@@ -482,13 +502,16 @@ class ClientSecureChannel implements SecureChannel {
   }
 
   close(code = 1000, reason = "Normal closure"): void {
-    if (this.inner) {
-      this.inner.close(code, reason);
-    } else {
-      this.transport.close(code, reason);
+    try {
+      if (this.inner) {
+        this.inner.close(code, reason);
+      } else {
+        this.transport.close(code, reason);
+      }
+    } finally {
+      this.state = "closed";
+      this.dropHandshake();
     }
-    this.state = "closed";
-    this.dropHandshake();
   }
 
   isOpen(): boolean {

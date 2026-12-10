@@ -237,33 +237,54 @@ describe("E-04 never down: a failure of suite 2 is an error, never a classical s
       m2[32 + 100]! ^= 0x01;
       return { ...ready, ovis: { ...ovis, m2: base64(m2) } };
     });
-    // one PC, one device store, one caller (the fallback the apps open through): every carrier it opens is recorded
+    // one PC on both relays a phone may race for it (Seoul and its global fallback, so a second relay is always there to
+    // fall back to), one device store, one caller (the fallback the apps open through); every relay socket is recorded
     const fixture = relayFixture();
     cleanup.push(() => fixture.close());
     const services = fixture.app.context.services;
     const device = await relayDevice(fixture);
     const keys = generateKeyPair();
     const serverId = deriveServerId(keys.publicKey);
-    const offer: RelayOffer = { v: 1, server_id: serverId, server_public_key: exportPublicKey(keys.publicKey), relay: "wss://relay.ovis.example" };
-    const store = memoryDeviceStore();
-    await store.update(serverId, () => ({ server_id: serverId, device_id: device.id, private_key: device.keys.privateKey, public_spki: device.publicKey,
+    const offer: RelayOffer = { v: 1, server_id: serverId, server_public_key: exportPublicKey(keys.publicKey), relay: "wss://relay-ap.ovis.sh" };
+    const devices = memoryDeviceStore();
+    await devices.update(serverId, () => ({ server_id: serverId, device_id: device.id, private_key: device.keys.privateKey, public_spki: device.publicKey,
       label: "Phone", server_public_key: offer.server_public_key, relay: offer.relay }));
+    let writes = 0;
+    const store: RelayDeviceStore = { ...devices, update: (id, change) => { writes += 1; return devices.update(id, change); } };
+    let tampering = true;
+    const relays = new Set<string>();
+    let pings = 0;
     const taps: ReturnType<typeof relayTap>[] = [];
-    const socket = (): RelaySocket => {
-      const tap = relayTap(taps.length === 0 ? { ready: flip } : {});
+    const socket = (url: string): RelaySocket => {
+      relays.add(new URL(url).host);
+      const tap = relayTap({ ready: (text) => tampering ? flip(text) : text });
       taps.push(tap);
       void relayPc((deliver) => openDaemonSecureChannel(tap.pc, { daemonKeyPair: keys, suites: () => [2, 1], events: { onmessage: deliver } }),
         (channel) => new RelaySession({ channel, services, port: fixture.app.port, serverId, serverVersion: "0.5.17", minSupportedClient: "0.4.20",
           routingOverhead: 0, maxWireMessageBytes: 64 * 1024 })).catch(() => {});
+      // the relay answers its own ping, before any Noise message: a reachability check, never a hello
+      const send = tap.phone.send;
+      tap.phone.send = (data) => {
+        if (data !== '{"type":"ping"}') { send(data); return; }
+        pings += 1;
+        tap.phone.onmessage?.(new MessageEvent("message", { data: '{"type":"pong"}' }));
+      };
       return tap.phone;
     };
+    const hellos = (): boolean[] => taps.filter((tap) => tap.hello !== undefined).map((tap) => Object.hasOwn(envelope(tap.hello), "ovis"));
     const open = () => openRelayChannelWithFallback(offer, { store, socket }, openRelayChannel);
     expect(await bounded(open().then(() => undefined, (error: unknown) => error), 10_000, "the refused open")).toBeInstanceOf(Error);
-    expect(await bounded(taps[0]!.closed, 10_000, "the carrier's close")).toEqual({ by: "phone", code: PROTECTED_HANDSHAKE_FAILED_CLOSE_CODE });
-    expect(taps.map((tap) => Object.hasOwn(envelope(tap.hello), "ovis"))).toEqual([true]);
+    expect([...relays].sort()).toEqual(["relay-ap.ovis.sh", "relay.ovis.sh"]);
+    expect(pings).toBeGreaterThanOrEqual(1);
+    const refused = taps.find((tap) => tap.hello !== undefined)!;
+    expect(await bounded(refused.closed, 10_000, "the carrier's close")).toEqual({ by: "phone", code: PROTECTED_HANDSHAKE_FAILED_CLOSE_CODE });
+    // one Noise hello in the whole attempt, with suite 2 in it: no relay, the alternate included, saw a classical retry
+    expect(hellos()).toEqual([true]);
+    expect(writes).toBe(0);
+    tampering = false;
     const { channel } = await bounded(open(), 10_000, "the next open");
     cleanup.push(() => channel.close());
-    expect(taps.map((tap) => Object.hasOwn(envelope(tap.hello), "ovis"))).toEqual([true, true]);
+    expect(hellos()).toEqual([true, true]);
     expect(channel.security).toEqual({ suite: 2 });
   });
 
