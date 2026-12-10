@@ -74,7 +74,8 @@ function hookCommand(body: unknown, hookDir: string): string[] | string {
   if (!Array.isArray(cmd) || cmd.length !== 2 || cmd[0] !== "-c" || typeof cmd[1] !== "string") return "the command is bash -c <script>";
   const host = config["HostConfig"] as Record<string, unknown> | undefined;
   const binds = host?.["Binds"];
-  if (!Array.isArray(binds) || [...binds].sort().join("\n") !== [`${hookDir}/out:/out`, `${hookDir}/src:/src:ro`].join("\n")) return "the binds are the job directory's src (read-only) and out";
+  if (!Array.isArray(binds) || binds.length !== 2 || !binds.every((bind) => typeof bind === "string")
+    || [...binds].sort().join("\n") !== [`${hookDir}/out:/out`, `${hookDir}/src:/src:ro`].join("\n")) return "the binds are the job directory's src (read-only) and out";
   if (host?.["NetworkMode"] !== "none") return "the container has no network";
   return cmd as string[];
 }
@@ -189,10 +190,11 @@ export function parseRequest(bytes: Uint8Array): { method: string; target: strin
 }
 
 const encoder = new TextEncoder();
-function forbidden(why: string): Uint8Array {
+function answer(status: string, why: string): Uint8Array {
   const body = JSON.stringify({ message: `hook docker proxy: ${why}` });
-  return encoder.encode(`HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: ${encoder.encode(body).length}\r\nConnection: close\r\n\r\n${body}`);
+  return encoder.encode(`HTTP/1.1 ${status}\r\nContent-Type: application/json\r\nContent-Length: ${encoder.encode(body).length}\r\nConnection: close\r\n\r\n${body}`);
 }
+const forbidden = (why: string) => answer("403 Forbidden", why);
 function concat(a: Uint8Array<ArrayBufferLike>, b: Uint8Array<ArrayBufferLike>): Uint8Array<ArrayBufferLike> {
   const out = new Uint8Array(a.length + b.length);
   out.set(a, 0);
@@ -266,7 +268,9 @@ export function serve({ listen, upstream, hookDir, image, log = (line: string) =
         const head = `${method} ${path} HTTP/1.1\r\nHost: docker\r\n${sent === undefined ? "" : `Content-Type: application/json\r\nContent-Length: ${encoder.encode(sent).length}\r\n`}Connection: close\r\n\r\n`;
         let response: Uint8Array<ArrayBufferLike> = new Uint8Array(0);
         if (state.closed) return;
-        const up = await Bun.connect<undefined>({
+        let up: Awaited<ReturnType<typeof Bun.connect<undefined>>>;
+        try {
+          up = await Bun.connect<undefined>({
           unix: upstream,
           socket: {
             data(daemon, bytes) {
@@ -285,7 +289,13 @@ export function serve({ listen, upstream, hookDir, image, log = (line: string) =
             },
             error() { state.out.end(); },
           },
-        });
+          });
+        } catch (error) {
+          note(`502 the daemon's socket: ${(error as Error).message}`);
+          state.out.write(answer("502 Bad Gateway", "the Docker daemon cannot be reached"));
+          state.out.end();
+          return;
+        }
         // the job went while the daemon's connection opened: it goes too
         if (state.closed) { up.terminate(); return; }
         state.daemon = up;

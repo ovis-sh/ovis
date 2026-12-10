@@ -60,7 +60,7 @@ hook_up() {
     && sudo -n mkdir -m 0755 "$HOOK_DIR/src" "$HOOK_DIR/out" && sudo -n chown 1001:1001 "$HOOK_DIR/src" "$HOOK_DIR/out" || return 1
   # one job's log (it stops at 1000 lines: hook-docker-proxy.ts)
   (sudo -n setsid sh -c 'echo $$ > "$0/proxy.pid"; exec /opt/ovis-hook-proxy/bun "$1" --listen "$0/docker.sock" --upstream /var/run/docker.sock --hook-dir "$2" --image "$3"' \
-    "$HOOK_SOCKET_DIR" "$HOOK_PROXY" "$HOOK_DIR" "$image" </dev/null >"$HOME/.ovis-ci/hook-proxy.log" 2>&1 &)
+    "$HOOK_SOCKET_DIR" "$HOOK_PROXY" "$HOOK_DIR" "$image" </dev/null >"$HOME/.ovis-ci/hook-proxy.log" 2>&1 9>&- &)
   for _ in $(seq 50); do [ -S "$HOOK_SOCKET_DIR/docker.sock" ] && break; sleep 0.2; done
   [ -S "$HOOK_SOCKET_DIR/docker.sock" ] && hook_proxy_pid >/dev/null && sudo -n chmod 0666 "$HOOK_SOCKET_DIR/docker.sock"
 }
@@ -100,13 +100,14 @@ case "${1:?setup|register|supervise|stop}" in
     src=$(mktemp -d); git clone -q --depth 1 https://github.com/ovis-sh/ovis.git "$src"
     t=$SECONDS; sudo -n docker build -q -t "$IMAGE" "$src/scripts/self-hosted-runner" >/dev/null
     echo "image built in $((SECONDS - t)) s from main $(git -C "$src" rev-parse --short HEAD)"
-    # the hook test's Docker API (CI-only VMs only start it): root's copies of the proxy and of bun, which jobs cannot
-    # change, and the hook test's image, built here from main's Dockerfile: a job builds nothing
+    # the hook test's Docker API (CI-only VMs only start it): the hook test's image, built here from main's Dockerfile
+    # (a job builds nothing), and root's copies of the proxy and of the bun that image pins, which jobs cannot change
     if [ -f "$CI_ONLY" ]; then
-      sudo -n mkdir -p /opt/ovis-hook-proxy \
+      sudo -n docker build -q -t "$HOOK_IMAGE" -f "$src/scripts/self-hosted-runner/hook-test.Dockerfile" "$src/scripts/self-hosted-runner" >/dev/null \
+        && sudo -n mkdir -p /opt/ovis-hook-proxy \
         && sudo -n install -m 0644 -o 0 -g 0 "$src/scripts/self-hosted-runner/hook-docker-proxy.ts" "$HOOK_PROXY" \
-        && sudo -n install -m 0755 -o 0 -g 0 "$(command -v bun || echo "$HOME/.local/bin/bun")" /opt/ovis-hook-proxy/bun \
-        && sudo -n docker build -q -t "$HOOK_IMAGE" -f "$src/scripts/self-hosted-runner/hook-test.Dockerfile" "$src/scripts/self-hosted-runner" >/dev/null \
+        && sudo -n docker run --rm --network none --user 0:0 -v /opt/ovis-hook-proxy:/out --entrypoint sh "$HOOK_IMAGE" \
+          -c 'install -m 0755 -o 0 -g 0 "$(command -v bun)" /out/bun' \
         || { echo "the hook test's proxy or image could not be installed" >&2; rm -rf "$src"; exit 1; }
     fi
     rm -rf "$src"

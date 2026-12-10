@@ -53,6 +53,7 @@ describe("the hook docker proxy's requests", () => {
       { ...RECORDED, Image: "ubuntu:24.04" }, { ...RECORDED, User: "root" }, { ...RECORDED, Entrypoint: ["sh"] }, { ...RECORDED, Cmd: ["-c"] }, { ...RECORDED, Cmd: ["-x", "true"] },
       host({ Binds: ["/:/host", `${HOOK}/out:/out`] }), host({ Binds: [`${HOOK}/src:/src`, `${HOOK}/out:/out`] }), host({ Binds: [`${HOOK}/../../etc:/src:ro`, `${HOOK}/out:/out`] }),
       host({ NetworkMode: "host" }), { ...RECORDED, image: IMAGE }, null, [RECORDED],
+      host({ Binds: [{ toString: null }, `${HOOK}/out:/out`] }), host({ Binds: [`${HOOK}/src:/src:ro`, `${HOOK}/out:/out`, `${HOOK}/out:/out`] }),
     ]) expect([body === null ? null : "body", refused("POST", CREATE, body)]).toEqual([body === null ? null : "body", true]);
     expect(refused("POST", "/v1.52/containers/create?name=other", RECORDED)).toBe(true);
     expect(refused("POST", `${CREATE}&name=x`, RECORDED)).toBe(true);
@@ -149,6 +150,19 @@ describe("the hook docker proxy's socket", () => {
     } finally {
       proxy.stop(true);
       daemon.stop(true);
+    }
+  });
+
+  it("answers 502 when the daemon cannot be reached", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "hook-proxy-"));
+    made.push(dir);
+    const proxy = serve({ listen: join(dir, "proxy.sock"), upstream: join(dir, "no-daemon.sock"), hookDir: HOOK, image: IMAGE_ID, log: () => {} });
+    try {
+      const response = await fetch("http://docker/v1.52/version", { unix: join(dir, "proxy.sock") } as RequestInit);
+      expect(response.status).toBe(502);
+      expect(((await response.json()) as { message: string }).message).toContain("cannot be reached");
+    } finally {
+      proxy.stop(true);
     }
   });
 });
