@@ -776,6 +776,7 @@ export function routedTransport(base: Transport, pcs: Pick<OtherPcs, "transportO
     kind: base.kind,
     get route() { return base.route; },
     get unreached() { return base.unreached; },
+    get security() { return base.security; },
     ...(base.onRouteChange ? { onRouteChange: (listener: () => void) => base.onRouteChange!(listener) } : {}),
     ...(base.reconnectNow ? { reconnectNow: () => base.reconnectNow?.() } : {}),
     fetch(input, init) {

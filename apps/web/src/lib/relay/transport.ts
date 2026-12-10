@@ -7,7 +7,7 @@ import type { RelayOffer } from "../../../../../packages/mux/relay-offer.ts";
 import type { EventSourceLike, Transport, WebSocketLike } from "../transport.ts";
 import { CarrierDownError } from "../transport.ts";
 import { t } from "../i18n.ts";
-import { openRelayChannel, RelayNewSessionsRefusedError, RelayOverCapError, RelayPcOfflineError, UnsafeRelayDestinationError } from "./channel.ts";
+import { openRelayChannel, RelayNewSessionsRefusedError, RelayOverCapError, RelayPcOfflineError, SecurityOfferChangedError, UnsafeRelayDestinationError } from "./channel.ts";
 import { AccountOpenUnsupportedError, DirectCarrierUnusableError, openRelayChannelWithFallback, pingRelays, probeDirect } from "../../../../../packages/mux/relay-channel.ts";
 import { relayCandidates } from "../../../../../packages/protocol/relay-regions.ts";
 import { openRefusalOf } from "../account/openPc.ts";
@@ -595,6 +595,13 @@ export class RelayTransport implements Transport {
         relayEnd.abort();
         reject(error);
       };
+      // the PC's direct carriers, once and alone, after the relay changed the security offer while no direct lane was under
+      // way (DESIGN 2.3, the guard on 4012): the session runs on what connects, and otherwise the relay's refusal is final
+      const directOnce = (refusal: unknown): void => {
+        this.openDirect(offer, { ...options, onClose: lost("direct") }, directEnd.signal, false, offerDirect).then((channel) => {
+          if (channel) win("direct", { channel, relay: this.relay, candidates: [] }); else fail(refusal);
+        }, (error: unknown) => fail(error instanceof SecurityOfferChangedError ? refusal : error));
+      };
       const startRelay = (): void => {
         if (relayStarted || settled) return;
         relayStarted = true;
@@ -604,6 +611,12 @@ export class RelayTransport implements Transport {
           else relayAssignment = { pcOnline };
         }).then((result) => win("relay", result), (error: unknown) => {
           relayFailure = { error };
+          // a changed security offer ends the relay lane alone: a direct lane under way goes on, and is the one direct try
+          if (error instanceof SecurityOfferChangedError) {
+            console.warn(`Ovis: the relay changed the security offer to PC ${offer.server_id}; trying its direct carriers`);
+            if (directDone) directOnce(error);
+            return;
+          }
           if (directDone) fail(directFailure && !isFatalRelayError(error, this.options) ? directFailure.error : error);
           // the relay's byte cap is no word on the LAN: a direct attempt still under way goes on, and the cap is the
           // answer only if it cannot open
@@ -883,6 +896,9 @@ export class RelayTransport implements Transport {
     const direct = this.channel?.direct;
     return direct === undefined ? undefined : isTailnetCarrier(direct) ? "tailscale" : "lan";
   }
+
+  /** The suite of the carrier up now, and the notice to show when it is weaker than this device had with the PC. */
+  get security(): RelayChannel["security"] { return this.channel?.security; }
 
   get route(): "relay" | "direct" | undefined { return this.channel ? this.channel.direct === undefined ? "relay" : "direct" : undefined; }
 

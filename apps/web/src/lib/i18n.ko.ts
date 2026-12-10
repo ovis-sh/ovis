@@ -733,6 +733,8 @@ const BASE: Record<string, string> = {
   "This can only be done on that PC itself.": "그 PC에서만 할 수 있어요.",
   "This PC is locked: only devices approved on its own screen can open it.": "이 PC는 잠겨 있어요. 이 PC 화면에서 승인한 기기만 열 수 있어요.",
   "Last checked {when}": "마지막 확인: {when}",
+  "Security downgraded. Update Ovis on {name}.": "보안 수준이 낮아졌어요. {name} PC의 Ovis를 업데이트하세요.",
+  "Security downgraded: {name} turned its stronger encryption off.": "보안 수준이 낮아졌어요. {name} PC에서 더 강한 암호화를 껐어요.",
 };
 
 export const KO_PARTS: Record<string, Record<string, string>> = {
