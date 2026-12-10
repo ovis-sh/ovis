@@ -25,14 +25,14 @@ import { userHome } from "../../../../packages/protocol/user-home.ts";
 import { COMPILED } from "../../platform/entries.ts";
 import { AGENT_CATALOG } from "../../../../packages/protocol/agent-catalog.ts";
 
-export const SHELL_AGENTS: Record<string, (argv: readonly string[]) => boolean> = {
+export const SHELL_AGENTS: Readonly<Record<string, (argv: readonly string[]) => boolean>> = Object.freeze({
   omo: isOmoProcess,
   gjc: isGjcProcess,
   // dsh-tui's host process (node …/@deepseek-harness-tui/dsh-tui/lib/…/host-entry.js), behind its launcher shims
   "dsh-tui": isDshProcess,
   // not on Windows (WINDOWS_SHELL_AGENTS), where `cmd` is cmd.exe
   cmd: isCmdProcess,
-} satisfies Record<(typeof SHELL_AGENT_KINDS)[number], (argv: readonly string[]) => boolean>;
+} satisfies Record<(typeof SHELL_AGENT_KINDS)[number], (argv: readonly string[]) => boolean>);
 /** The shell-started agents known to start on Windows; the others are not offered there. */
 const WINDOWS_SHELL_AGENTS = new Set(["omo", "gjc"]);
 
