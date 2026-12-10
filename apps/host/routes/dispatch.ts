@@ -9,7 +9,7 @@ import { cameThroughProxy, decideAccess, decideMachineAccess, forwardingHeaders,
 import { type DeviceStore, type DeviceMatch } from "../services/access/devices.ts";
 import { type PreferenceStore } from "../services/preferences.ts";
 import { type SeenStore } from "../services/notify/seen.ts";
-import { tailscaleBinary, type TailnetNode } from "../services/access/tailscale.ts";
+import type { TailnetNode } from "../services/access/tailscale.ts";
 import { tailnetNodeGate, type TailnetNodes } from "../services/access/tailnet-nodes.ts";
 import { TAILSCALE_CONTROLS } from "./dispatch-routes.ts";
 import { errorResponse, jsonResponse, setRequestRoute, wordHerdrFailures } from "../platform/http.ts";
