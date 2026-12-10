@@ -57,6 +57,7 @@ export interface Sighting {
   readonly throttledPercent: number | null;
   readonly memorySomeSeconds: number | null;
   readonly memoryFullSeconds: number | null;
+  readonly memoryScope?: "cgroup" | "host" | null;
   readonly infraSuspect: boolean;
   readonly source: Source;
   readonly at: string;
@@ -78,6 +79,7 @@ const fromResources = (resources: Resources | null) => ({
   throttledPercent: resources?.throttledPercent ?? null,
   memorySomeSeconds: resources?.memorySomeSeconds ?? null,
   memoryFullSeconds: resources?.memoryFullSeconds ?? null,
+  memoryScope: resources?.memoryScope ?? null,
   infraSuspect: resources?.infraSuspect ?? false,
 });
 
@@ -139,10 +141,10 @@ const RUN_PAGE = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/actions\/runs\/\d+(?
 export function commentBody(sighting: Sighting): string {
   const run = sighting.run === null ? "-" : RUN_PAGE.test(sighting.run) ? sighting.run : code(sighting.run);
   const throttle = sighting.throttledPercent === null ? "CPU throttling not reported" : `CPU throttled ${sighting.throttledPercent}%`;
-  const memory = sighting.memorySomeSeconds === null ? "memory stalls not reported" : `memory stalls ${sighting.memorySomeSeconds}s`;
+  const memory = sighting.memorySomeSeconds === null ? "memory stalls not reported" : `${sighting.memoryScope === "host" ? "the host's " : ""}memory stalls ${sighting.memorySomeSeconds}s`;
   const retry = { passed: "passed when run again", failed: "failed when run again too (a soak run)", "job-rerun": "its job passed when rerun" }[sighting.retry];
   return [
-    `Seen in ${run} (attempt ${sighting.attempt ?? "-"}, ${sighting.event ?? "-"}): ${retry}. Runner ${sighting.runner === null ? "-" : code(sighting.runner)} (${sighting.hostType}); ${throttle}; ${memory}.${sighting.infraSuspect ? " **infra-suspect**" : ""}`,
+    `Seen in ${run} (attempt ${sighting.attempt ?? "-"}, ${sighting.event ?? "-"}): ${retry}. Runner ${sighting.runner === null ? "-" : code(sighting.runner)} (${sighting.hostType}); as it reported them, ${throttle}; ${memory}.${sighting.infraSuspect ? " **infra-suspect**" : ""}`,
     ...(sighting.tests.length > 1 ? ["", `Failed tests: ${sighting.tests.slice(0, 10).map(code).join(", ")}${sighting.tests.length > 10 ? `, and ${sighting.tests.length - 10} more` : ""}`] : []),
     "",
     SIGHTING_MARK,
