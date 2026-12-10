@@ -4,6 +4,11 @@ name: Shell preview
 # As in release.yml, shell-build holds no secret and shell-deploy runs no repository code.
 on:
   workflow_dispatch:
+    inputs:
+      rehearse_rollback:
+        description: Fail the probe on purpose and roll the preview back to the newest release's shell
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -72,11 +77,11 @@ jobs:
           name: dist-shell
           path: ${{ runner.temp }}/shell
       - name: Check and unpack the shell
+        working-directory: ${{ runner.temp }}
         env:
           EXPECTED_SHA256: ${{ needs.shell-build.outputs.sha256 }}
         run: |
           [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::shell-build passed no SHA-256 for the tarball." >&2; exit 1; }
-          cd "$RUNNER_TEMP"
           echo "$EXPECTED_SHA256  shell/dist-shell.tar.gz" | sha256sum --check --strict
           # Pages runs a _worker.js or functions/ it is given as server code, bundled next to the token:
           # before anything is extracted, refuse every entry but plain files and directories inside the
@@ -133,9 +138,121 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: deploy-tools/node_modules/.bin/wrangler pages deploy dist-shell --project-name ovis-app --branch preview --no-bundle
       - name: Verify the preview serves this revision
+        id: verify
         env:
           SHELL_BUILD_URL: https://preview.ovis-app.pages.dev/build.json
-          EXPECTED_REVISION: ${{ github.sha }}
+          # a rehearsal asks for a revision no build has, so the probe fails and the rollback runs
+          EXPECTED_REVISION: ${{ inputs.rehearse_rollback && 'rehearsal-no-build-has-this-revision' || github.sha }}
+        run: |
+          # a redirect or an error page is not the shell: only a 2xx whose build.json names this commit passes
+          for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
+            code=$(curl -sS -o "$RUNNER_TEMP/build.json" -w '%{http_code}' --max-time 20 -H 'Cache-Control: no-cache' "$SHELL_BUILD_URL?rev=$EXPECTED_REVISION") || code=000
+            # the top-level "revision" field, parsed, not a substring of the response; anything unparsable reads as empty
+            # shellcheck disable=SC2016 # JavaScript, not shell
+            revision=$(bun -e 'const body = JSON.parse(await Bun.file(process.argv[1]).text()); if (typeof body?.revision === "string") console.log(body.revision)' "$RUNNER_TEMP/build.json" 2>/dev/null) || revision=""
+            if [[ "$code" =~ ^2[0-9][0-9]$ ]] && [ "$revision" = "$EXPECTED_REVISION" ]; then
+              echo "preview.ovis-app.pages.dev serves $EXPECTED_REVISION"
+              exit 0
+            fi
+            echo "attempt $attempt: HTTP $code, not revision $EXPECTED_REVISION yet" >&2
+            sleep 5
+          done
+          echo "::error::$SHELL_BUILD_URL did not serve revision $EXPECTED_REVISION (last HTTP $code)." >&2
+          exit 1
+      # As in release.yml: a preview whose probe failed (or a rehearsal, which fails it on purpose) puts back the shell
+      # of the newest release that has one, on the preview branch only: its attached
+      # dist-shell.tar.gz, checked against its attached SHA-256 and unpacked by the same checks, deployed by the same
+      # pinned wrangler to the same branch, then probed. Never main, never a new build. The job stays red: a release
+      # rolled back is a failed release, and shell-attach (after a deploy that did not fail) attaches nothing for it.
+      - name: Fetch the previous release's shell
+        id: previous
+        if: failure() && steps.verify.outcome == 'failure'
+        env:
+          RELEASE_TAG: ''
+          RELEASES_API: https://api.github.com/repos/${{ github.repository }}/releases?per_page=50
+          DOWNLOADS: https://github.com/${{ github.repository }}/releases/download/
+        run: |
+          mkdir -p "$RUNNER_TEMP/previous/shell"
+          curl --fail --silent --show-error --location --retry 3 --max-time 30 -o "$RUNNER_TEMP/previous/releases.json" "$RELEASES_API"
+          # the newest published vX.Y.Z release older than this one (any when this is no release) with both shell assets
+          # shellcheck disable=SC2016 # JavaScript, not shell
+          pick=$(bun -e '
+            const releases = JSON.parse(await Bun.file(process.argv[1]).text());
+            const version = (tag) => /^v(\d+)\.(\d+)\.(\d+)$/.exec(tag)?.slice(1).map(Number);
+            const order = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+            const current = version(process.argv[2] ?? "");
+            const found = releases.flatMap((release) => {
+              const at = version(release.tag_name);
+              const assets = Object.fromEntries((release.assets ?? []).map((asset) => [asset.name, asset.browser_download_url]));
+              const ok = !release.draft && !release.prerelease && at && (!current || order(at, current) < 0) && assets["dist-shell.tar.gz"] && assets["dist-shell.tar.gz.sha256"];
+              return ok ? [{ tag: release.tag_name, at, tarball: assets["dist-shell.tar.gz"], sum: assets["dist-shell.tar.gz.sha256"] }] : [];
+            }).sort((a, b) => order(b.at, a.at))[0];
+            if (found) console.log(found.tag, found.tarball, found.sum);' "$RUNNER_TEMP/previous/releases.json" "$RELEASE_TAG") || pick=""
+          read -r tag tarball sum <<<"$pick" || true
+          if [ -z "${tag:-}" ]; then echo "::error::no earlier release carries a shell tarball: nothing to roll back to." >&2; exit 1; fi
+          for url in "$tarball" "$sum"; do
+            case $url in "$DOWNLOADS$tag/"*) ;; *) echo "::error::$url is not a download of release $tag of this repository." >&2; exit 1 ;; esac
+          done
+          curl --fail --silent --show-error --location --retry 3 --max-time 60 -o "$RUNNER_TEMP/previous/shell/dist-shell.tar.gz" "$tarball"
+          curl --fail --silent --show-error --location --retry 3 --max-time 30 -o "$RUNNER_TEMP/previous/shell/dist-shell.tar.gz.sha256" "$sum"
+          sha256=$(cut -d ' ' -f 1 "$RUNNER_TEMP/previous/shell/dist-shell.tar.gz.sha256")
+          [[ "$sha256" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::$tag's dist-shell.tar.gz.sha256 holds no SHA-256." >&2; exit 1; }
+          echo "::error title=Hosted shell rolled back::${RELEASE_TAG:-this deploy} failed its probe; putting back the shell of $tag."
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+      - name: Check and unpack the previous release's shell
+        if: failure() && steps.verify.outcome == 'failure' && steps.previous.outcome == 'success'
+        working-directory: ${{ runner.temp }}/previous
+        env:
+          EXPECTED_SHA256: ${{ steps.previous.outputs.sha256 }}
+        run: |
+          [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::shell-build passed no SHA-256 for the tarball." >&2; exit 1; }
+          echo "$EXPECTED_SHA256  shell/dist-shell.tar.gz" | sha256sum --check --strict
+          # Pages runs a _worker.js or functions/ it is given as server code, bundled next to the token:
+          # before anything is extracted, refuse every entry but plain files and directories inside the
+          # tarball, and anything Pages would treat as code or routing
+          tar -tvzf shell/dist-shell.tar.gz > shell/listing
+          tar -tzf shell/dist-shell.tar.gz > shell/names
+          if grep -qv '^[-d]' shell/listing; then
+            echo "::error::the tarball holds a link or a special file:" >&2
+            grep -v '^[-d]' shell/listing >&2
+            exit 1
+          fi
+          if grep -E '^/|(^|/)\.\.(/|$)|(^|/)_worker\.js(/|$)|(^|/)functions(/|$)|(^|/)_routes\.json$' shell/names > shell/refused; then
+            echo "::error::the tarball holds a path outside it or Pages server code:" >&2
+            cat shell/refused >&2
+            exit 1
+          fi
+          mkdir dist-shell
+          tar -xzf shell/dist-shell.tar.gz -C dist-shell --no-same-owner --no-same-permissions
+          if [ -n "$(find dist-shell ! -type f ! -type d)" ] || [ -e functions ]; then
+            echo "::error::the unpacked shell holds something other than files and directories." >&2
+            exit 1
+          fi
+          for file in index.html build.json; do
+            test -s "dist-shell/$file" || { echo "::error::the tarball holds no $file." >&2; exit 1; }
+          done
+      - name: Read the previous release's revision
+        id: previous-revision
+        if: failure() && steps.verify.outcome == 'failure' && steps.previous.outcome == 'success'
+        working-directory: ${{ runner.temp }}/previous
+        run: |
+          # shellcheck disable=SC2016 # JavaScript, not shell
+          revision=$(bun -e 'const body = JSON.parse(await Bun.file(process.argv[1]).text()); if (typeof body?.revision === "string") console.log(body.revision)' dist-shell/build.json 2>/dev/null) || revision=""
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::the previous release's build.json names no revision." >&2; exit 1; }
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+      - name: Deploy the previous release's shell to the Pages preview branch
+        if: failure() && steps.verify.outcome == 'failure' && steps.previous-revision.outcome == 'success'
+        working-directory: ${{ runner.temp }}/previous
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: ../deploy-tools/node_modules/.bin/wrangler pages deploy dist-shell --project-name ovis-app --branch preview --no-bundle
+      - name: Verify the preview serves the previous release
+        if: failure() && steps.verify.outcome == 'failure' && steps.previous-revision.outcome == 'success'
+        env:
+          SHELL_BUILD_URL: https://preview.ovis-app.pages.dev/build.json
+          EXPECTED_REVISION: ${{ steps.previous-revision.outputs.revision }}
         run: |
           # a redirect or an error page is not the shell: only a 2xx whose build.json names this commit passes
           for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
