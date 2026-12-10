@@ -17,7 +17,7 @@ import { Database } from "bun:sqlite";
 
 import { codexRolloutPath, storedCwdCondition } from "../../agents/codex/codex.ts";
 import { directoryKey, sameDirectory } from "../../platform/directory-key.ts";
-import { gjcSessionFile, storeRelative } from "../../agents/gjc/gjc-runtime.ts";
+import { gjcSessionFile, storeRelative } from "../../agents/common/held-transcript.ts";
 import { descendantArgv, windowsProcessTable } from "../../platform/windows-processes.ts";
 import { windowsBridgeFiles, windowsHost } from "./remote-host.ts";
 import { bridgeRegistry } from "./bridge.ts";
