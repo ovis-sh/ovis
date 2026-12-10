@@ -3,6 +3,7 @@
  * server keeps one for a PC it added through the relay (server/relay-pc.ts, a private file): signing in and pinning.
  */
 import type { RelayOffer } from "./relay-offer.ts";
+import type { SuiteRecord } from "../crypto/suite-record.ts";
 
 export class ServerIdentityChangedError extends Error {
   readonly code = "server_identity_changed";
@@ -30,6 +31,12 @@ export interface RelayDevice {
   readonly direct?: readonly string[];
   /** Ovis's relays the PC named in its last AUTH_OK (shared/relay-regions.ts hintedRelays): the ones a connection races */
   readonly relays?: readonly string[];
+  /**
+   * `best`: the strongest Noise suite this device negotiated with this PC's key (packages/crypto/suite-record.ts
+   * suiteNotice). `record`: the last suite record the PC signed that checked out (verifySuiteRecord). Neither ever refuses
+   * a connection.
+   */
+  readonly suite?: { readonly best: number; readonly record?: SuiteRecord };
 }
 
 export interface RelayDeviceStore {

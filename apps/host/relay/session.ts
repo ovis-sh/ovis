@@ -1,14 +1,15 @@
 import { inferDeviceKind, type DeviceKind } from "../../../packages/protocol/access.ts";
 import { randomBytes } from "node:crypto";
 import type { ReadableStreamDefaultReader } from "node:stream/web";
-import { channelBinding } from "../../../packages/mux/relay-e2ee.ts";
+import { channelBinding, helloDigest } from "../../../packages/mux/relay-e2ee.ts";
+import type { SuiteRecord } from "../../../packages/crypto/suite-record.ts";
 import type { SecureChannel } from "../../../packages/mux/relay-e2ee.ts";
 import { commitmentHolds, fromBase64Url, PAIR_APPROVAL_MS, pairDigits, randomPairNonce, toBase64Url } from "../../../packages/crypto/relay-pair-sas.ts";
 import { KEY_APPROVAL_CAUSES } from "../../../packages/protocol/pair-fingerprint.ts";
 import { deriveServerId, proofKey, serverChallenge, verifyServerProof } from "../../../packages/crypto/relay-server-proof.ts";
 import { MuxEngine, MuxStreamError } from "../../../packages/mux/relay-mux-engine.ts";
 import type { HttpStream, MuxClock, SessionFrame, WsStream } from "../../../packages/mux/relay-mux-engine.ts";
-import { ACCOUNT_FEATURE, ACCOUNT_LISTING_ERRORS, ACCOUNT_OPENS_ALL_FEATURE, DIRECT_CARRIER, DIRECT_TAILNET, FrameType, KEY_PROOF_FEATURE, LARGE_WS_MESSAGES, LIMITS_V1, MuxProtocolError, PAIR_INTENT_ACCOUNT, PAIR_INTENT_PC, PAIR_INTENT_VOUCHED, PAIR_PC_PROOF, PAIR_SAS_FEATURE, RELAY_HINTS, RELAY_PROTOCOL, REQUEST_HEADERS, RESPONSE_HEADERS, SERVER_TIME_HEADER, WS_CONTINUATION_CAPACITY } from "../../../packages/mux/relay-mux.ts";
+import { ACCOUNT_FEATURE, ACCOUNT_LISTING_ERRORS, ACCOUNT_OPENS_ALL_FEATURE, DIRECT_CARRIER, DIRECT_TAILNET, E2EE_REKEY, E2EE_SUITE, FrameType, KEY_PROOF_FEATURE, LARGE_WS_MESSAGES, LIMITS_V1, MuxProtocolError, PAIR_INTENT_ACCOUNT, PAIR_INTENT_PC, PAIR_INTENT_VOUCHED, PAIR_PC_PROOF, PAIR_SAS_FEATURE, RELAY_HINTS, RELAY_PROTOCOL, REQUEST_HEADERS, RESPONSE_HEADERS, SERVER_TIME_HEADER, WS_CONTINUATION_CAPACITY } from "../../../packages/mux/relay-mux.ts";
 import type { HeaderList, PairApprover, SessionError } from "../../../packages/mux/relay-mux.ts";
 import { PC_CODE_ACCOUNT_ONLY } from "../../../packages/mux/relay-mux.ts";
 import type { BlockReceipt } from "../../../packages/protocol/account-devices-api.ts";
@@ -39,6 +40,8 @@ export const LISTING_WAIT_MS = 4_000;
  * answer in time, and the join hears that while the person still looks at it; the read goes on for the next try.
  */
 export const JOIN_ADMISSION_WAIT_MS = 8_000;
+/** Records per direction under one key, for a device that offered E2EE_REKEY. */
+export const REKEY_EVERY = 65_536;
 const SOURCE_LIMIT = 3 * 1024 * 1024;
 const SESSION_LIMIT = 32 * 1024 * 1024;
 export const relayClock: MuxClock = {
@@ -128,6 +131,13 @@ export interface RelaySessionOptions {
    * (server/relay/link.ts). The session then makes no device and says nothing more: the relay closes the client.
    */
   readonly refuseNewDevice?: () => boolean;
+  /** Records per direction under one key once the device's HELLO offered E2EE_REKEY; REKEY_EVERY by default. */
+  readonly rekeyEvery?: number;
+  /**
+   * This PC's signed suite record (suites.ts), read once for a HELLO that offers E2EE_SUITE and sent in the
+   * final WELCOME beside `hello_sha256`. Without it the digest still goes, and the device stores no record.
+   */
+  readonly suiteRecord?: () => SuiteRecord;
 }
 
 export interface RelayWebSocketRequest {
@@ -279,7 +289,8 @@ export class RelaySession {
     if (!options.services.relay.approvals.windowOpen()) this.welcome([], true);
   }
 
-  private welcome(features: readonly string[], provisional: boolean): void {
+  private welcome(features: readonly string[], provisional: boolean,
+    selected: { readonly rekey_every?: number; readonly hello_sha256?: string; readonly suite_record?: SuiteRecord } = {}): void {
     this.welcomed = true;
     this.mux.sendSession({
       type: FrameType.WELCOME, flags: 0, stream_id: 0,
@@ -288,6 +299,7 @@ export class RelaySession {
         nonce: this.nonce.toString("base64url"), server_version: this.options.serverVersion,
         relay_protocol: RELAY_PROTOCOL, min_supported_client: this.options.minSupportedClient,
         ...(provisional ? { provisional: true as const } : {}),
+        ...selected,
       },
     });
   }
@@ -416,6 +428,12 @@ export class RelaySession {
         this.proofNegotiated = !!this.sasBinding && intents[0] === PAIR_INTENT_VOUCHED && this.options.services.devices.opensAll() && frame.payload.features.includes(PAIR_PC_PROOF);
         if (this.proofNegotiated) selected.push(PAIR_PC_PROOF);
         if (this.pcCodeAdd && this.options.services.devices.accountPolicyActive()) selected.push(PC_CODE_ACCOUNT_ONLY);
+        const rekeyEvery = frame.payload.features.includes(E2EE_REKEY) ? this.options.rekeyEvery ?? REKEY_EVERY : undefined;
+        if (rekeyEvery !== undefined) selected.push(E2EE_REKEY);
+        // the strip check is selected whenever it is offered, whatever else this PC selects: a device reads a WELCOME
+        // without the digest as a PC from before it. Every channel this PC opens kept its hello's bytes
+        const helloSha256 = frame.payload.features.includes(E2EE_SUITE) ? helloDigest(this.options.channel) : undefined;
+        if (helloSha256 !== undefined) selected.push(E2EE_SUITE);
         this.accountCodes = this.options.services.devices.accountPolicyActive() && frame.payload.features.includes(ACCOUNT_OPENS_ALL_FEATURE);
         // out of the account that stopped listing it: the account sign-in is taken, so the key it names can be proved and told why
         if (this.accountCodes || (this.listingErrors && frame.payload.features.includes(ACCOUNT_OPENS_ALL_FEATURE) && this.options.services.devices.readdRequired())) selected.push(ACCOUNT_OPENS_ALL_FEATURE);
@@ -425,7 +443,14 @@ export class RelaySession {
         this.state = "auth";
         if (this.sasBinding && intents[0] === PAIR_INTENT_ACCOUNT) this.intent = "account";
         if (this.sasBinding && intents[0] === PAIR_INTENT_VOUCHED) this.intent = "vouched";
-        if (!this.welcomed || selected.length > 0) this.welcome(selected, false);
+        // switched here, while this HELLO's record is handled and before the WELCOME that names it is queued: the
+        // device switches as it decrypts that WELCOME, and neither end has handled a record past the first boundary
+        if (rekeyEvery !== undefined) this.options.channel.enableRekey(rekeyEvery);
+        if (!this.welcomed || selected.length > 0) {
+          const suiteRecord = helloSha256 === undefined ? undefined : this.options.suiteRecord?.();
+          this.welcome(selected, false, { ...rekeyEvery === undefined ? {} : { rekey_every: rekeyEvery },
+            ...helloSha256 === undefined ? {} : { hello_sha256: helloSha256 }, ...suiteRecord === undefined ? {} : { suite_record: suiteRecord } });
+        }
         return;
       case FrameType.AUTH: case FrameType.PAIR: {
         if (this.state !== "auth") { this.close("protocol_error"); return; }
