@@ -771,10 +771,21 @@ describe("suppression comments", () => {
     ].join("\n"), "example.ts")).toEqual([]);
   });
 
-  it("reads every file oxlint reads: the lint script's folders, apps/web outside src included, less its ignore patterns", () => {
+  it("counts TypeScript's own spellings: a third slash and a pragma in any case", () => {
+    expect(suppressions("/// @ts-ignore\n// @TS-NOCHECK\nconst a = 1;\n", "example.ts").map(({ line }) => line)).toEqual([1, 2]);
+  });
+
+  it("counts no JSX text that reads like a comment, and reads JavaScript as JavaScript", () => {
+    expect(suppressions("const view = <div>// eslint-disable\n</div>;\n", "example.tsx")).toEqual([]);
+    expect(suppressions("const view = <p>a</p>; // eslint-disable-line\n", "example.jsx").map(({ kind }) => kind)).toEqual(["eslint-disable-line"]);
+    expect(suppressions("// @ts-ignore\nmodule.exports = 1;\n", "example.cjs").map(({ kind }) => kind)).toEqual(["@ts-ignore"]);
+  });
+
+  it("reads every file oxlint reads and every role's folder (the relay's included), less oxlint's ignore patterns", () => {
     const scanned = new Set(suppressionFiles());
     expect(scanned.has(`${posix.dirname(web)}/vite.config.ts`)).toBe(true);
     expect(scanned.has(`${scripts}/ratchets/measure.ts`)).toBe(true);
+    expect([...scanned].some((file) => file.startsWith(`${relay}/`))).toBe(true);
     expect([...scanned].some((file) => file.split("/").some((part) => part === "vendor" || part === "dist"))).toBe(false);
   });
 });
