@@ -8,7 +8,7 @@ import { demoLaunchCounts, demoLaunches, directContextCounts, directContexts } f
 import { fixedSleepCounts, fixedSleeps, isTurnWaitFile, markedWaitCounts, markedWaits, turnWaitCounts, turnWaitFiles, turnWaits } from "./fixed-sleeps.ts";
 import { INSTEAD, pendingTable, say, scanImports, serverCode, unplaced, wrongWay } from "./layer-scan.ts";
 import { pcRowOffenders, pcSurfaces } from "./pc-row-convention.ts";
-import { FOLDERS, HOME, fail, files, folderOf, folders, importClosure, isTestCode, lineOf, named, read, repo, resolveSource, roleOf, stripComments, under, within } from "./source-scan.ts";
+import { FOLDERS, HOME, SOURCE_EXTENSIONS, fail, files, folderOf, folders, importClosure, isTestCode, lineOf, named, read, repo, resolveSource, roleOf, stripComments, under, within } from "./source-scan.ts";
 
 // The top-level folders, by role, each named by its home (ratchets/roots.json gives a role one folder or a list, its
 // home first). Every path in this file is written from them (the last describe holds it to that), so a move of a
@@ -740,7 +740,7 @@ describe("agent folders", () => {
   const AGENT_FOLDERS = `${scripts}/ratchets/agent-folders.json`;
   const AGENTS = `${host}/agents`;
   let found: ReturnType<typeof agentFolderImports> | undefined;
-  const crossings = () => (found ??= agentFolderImports(under([host], "**/*.{ts,tsx}"), read, AGENTS));
+  const crossings = () => (found ??= agentFolderImports(under([host], `**/*.{${SOURCE_EXTENSIONS.map((ext) => ext.slice(1)).join(",")}}`), read, AGENTS));
   const counts = (): Record<string, number> => {
     const byFile: Record<string, number> = {};
     for (const crossing of crossings()) byFile[crossing.from] = (byFile[crossing.from] ?? 0) + 1;
@@ -772,6 +772,7 @@ describe("agent folders", () => {
         'import { TABLE } from "../tables.ts";',
         'import { shared } from "../common/shared.ts";',
         'import { own } from "./own.ts";',
+        'import { helper } from "../beta/helper.mjs";',
       ].join("\n"),
       [`${a}/own.ts`]: "export const own = 1;",
       [`${a}/reader.test.ts`]: 'import { betaName } from "../beta/names.ts";',
@@ -779,6 +780,7 @@ describe("agent folders", () => {
       [`${b}/names.ts`]: "export const betaName = 1;",
       [`${b}/late.ts`]: "export const late = 1;",
       [`${b}/index.ts`]: "export const beta = 1;",
+      [`${b}/helper.mjs`]: "export const helper = 1;",
       [`${common}/shared.ts`]: 'import { betaName } from "../beta/names.ts";\nexport const shared = betaName;',
       [`${AGENTS}/tables.ts`]: 'import { betaName } from "./beta/names.ts";\nexport const TABLE = [betaName];',
     };
@@ -788,6 +790,7 @@ describe("agent folders", () => {
       `${a}/reader.ts:3 ${b}/late.ts`,
       `${a}/reader.ts:4 ${b}/index.ts`,
       `${a}/reader.ts:5 ${AGENTS}/tables.ts`,
+      `${a}/reader.ts:8 ${b}/helper.mjs`,
       `${common}/shared.ts:1 ${b}/names.ts`,
     ]);
   });
