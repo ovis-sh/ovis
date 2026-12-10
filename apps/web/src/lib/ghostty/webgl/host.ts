@@ -2,13 +2,23 @@ import { forcedRenderer, probeGpu, RENDERER_KEY, type GpuProbe, type RendererKin
 import { ATLAS_SIZE, GlyphAtlas } from "./atlas.ts";
 import { GLYPH_FLOATS, GLYPH_FRAGMENT, GLYPH_VERTEX, RECT_FLOATS, RECT_FRAGMENT, RECT_VERTEX } from "./shaders.ts";
 
-/** one pane's frame: rectangles drawn first (backgrounds), then glyphs, then rectangles again (lines) */
-export interface GlFrame {
-  readonly width: number;
-  readonly height: number;
-  readonly under: Float32Array;
-  readonly glyphs: Float32Array;
-  readonly over: Float32Array;
+/** the three passes of a pane's frame: rectangles first (backgrounds), then glyphs, then rectangles again (lines) */
+export const PASSES = ["under", "glyphs", "over"] as const;
+export type Pass = (typeof PASSES)[number];
+/** instances one grid row may hold in each pass: a background and a glyph a cell, an underline and a strike a cell */
+export const PER_CELL: Readonly<Record<Pass, number>> = { under: 1, glyphs: 1, over: 2 };
+const FLOATS: Readonly<Record<Pass, number>> = { under: RECT_FLOATS, glyphs: GLYPH_FLOATS, over: RECT_FLOATS };
+
+/**
+ * A pane's instance data on the GPU: one slot per grid row (and one for the row over the first), each as wide as a row
+ * can need, so a row that changed is uploaded alone and nothing is allocated per frame. Unused instances are zero sized.
+ */
+export interface PaneBuffers {
+  readonly rows: number;
+  readonly cols: number;
+  readonly generation: number;
+  readonly vaos: Readonly<Record<Pass, WebGLVertexArrayObject>>;
+  readonly buffers: Readonly<Record<Pass, WebGLBuffer>>;
 }
 
 /** a context lost this long without coming back drops the page to DOM for good */
@@ -19,11 +29,13 @@ const MAX_LOSSES = 3;
 interface Programs {
   rect: WebGLProgram;
   glyph: WebGLProgram;
-  rectVao: WebGLVertexArrayObject;
-  glyphVao: WebGLVertexArrayObject;
-  rectBuffer: WebGLBuffer;
-  glyphBuffer: WebGLBuffer;
+  quad: WebGLBuffer;
   atlas: GlyphAtlas;
+  /** the uniforms each frame sets, looked up once */
+  rectSize: WebGLUniformLocation;
+  glyphSize: WebGLUniformLocation;
+  atlasSize: WebGLUniformLocation;
+  atlasUnit: WebGLUniformLocation;
 }
 
 function compile(gl: WebGL2RenderingContext, vertex: string, fragment: string): WebGLProgram {
@@ -40,14 +52,13 @@ function compile(gl: WebGL2RenderingContext, vertex: string, fragment: string): 
   return program;
 }
 
-/** a vertex array: the unit quad at location 0, then the per-instance attributes of `sizes` floats each */
-function instanced(gl: WebGL2RenderingContext, quad: WebGLBuffer, sizes: readonly number[]): { vao: WebGLVertexArrayObject; buffer: WebGLBuffer } {
+/** a vertex array: the unit quad at location 0, then the per-instance attributes of `sizes` floats each from `buffer` */
+function instanced(gl: WebGL2RenderingContext, quad: WebGLBuffer, buffer: WebGLBuffer, sizes: readonly number[]): WebGLVertexArrayObject {
   const vao = gl.createVertexArray()!;
   gl.bindVertexArray(vao);
   gl.bindBuffer(gl.ARRAY_BUFFER, quad);
   gl.enableVertexAttribArray(0);
   gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-  const buffer = gl.createBuffer()!;
   gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
   const stride = sizes.reduce((a, b) => a + b, 0) * 4;
   let offset = 0;
@@ -58,24 +69,25 @@ function instanced(gl: WebGL2RenderingContext, quad: WebGLBuffer, sizes: readonl
     offset += size * 4;
   });
   gl.bindVertexArray(null);
-  return { vao, buffer };
+  return vao;
 }
+
+const ATTRIBUTES: Readonly<Record<Pass, readonly number[]>> = { under: [4, 4], glyphs: [4, 4, 4, 1], over: [4, 4] };
 
 function build(gl: WebGL2RenderingContext): Programs {
   const quad = gl.createBuffer()!;
   gl.bindBuffer(gl.ARRAY_BUFFER, quad);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
-  const rect = instanced(gl, quad, [4, 4]);
-  const glyph = instanced(gl, quad, [4, 4, 4, 1]);
   const texture = gl.createTexture()!;
   gl.bindTexture(gl.TEXTURE_2D, texture);
   gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, ATLAS_SIZE, ATLAS_SIZE);
   for (const param of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, param, gl.NEAREST);
   for (const param of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, param, gl.CLAMP_TO_EDGE);
+  const rect = compile(gl, RECT_VERTEX, RECT_FRAGMENT), glyph = compile(gl, GLYPH_VERTEX, GLYPH_FRAGMENT);
   return {
-    rect: compile(gl, RECT_VERTEX, RECT_FRAGMENT), glyph: compile(gl, GLYPH_VERTEX, GLYPH_FRAGMENT),
-    rectVao: rect.vao, rectBuffer: rect.buffer, glyphVao: glyph.vao, glyphBuffer: glyph.buffer,
-    atlas: new GlyphAtlas(gl, texture),
+    rect, glyph, quad, atlas: new GlyphAtlas(gl, texture),
+    rectSize: gl.getUniformLocation(rect, "size")!, glyphSize: gl.getUniformLocation(glyph, "size")!,
+    atlasSize: gl.getUniformLocation(glyph, "atlasSize")!, atlasUnit: gl.getUniformLocation(glyph, "atlas")!,
   };
 }
 
@@ -95,11 +107,14 @@ export class GlHost {
   private readonly repaintListeners = new Set<() => void>();
   /** taken before any loss: a lost context answers getExtension with null, so it could not be asked for then */
   private readonly loseContext: WEBGL_lose_context | null;
+  /** goes up with every context the host builds: pane buffers of an older one are gone */
+  private generation = 0;
 
   private constructor(private readonly canvas: OffscreenCanvas, private readonly gl: WebGL2RenderingContext) {
     this.gpu = probeGpu(gl);
     this.loseContext = gl.getExtension("WEBGL_lose_context");
     this.programs = build(gl);
+    this.generation++;
     canvas.addEventListener("webglcontextlost", (event) => {
       event.preventDefault();
       this.programs = null;
@@ -113,6 +128,7 @@ export class GlHost {
       if (this.dropped) return;
       try {
         this.programs = build(gl);
+        this.generation++;
       } catch (error) {
         // a context that came back but cannot build its programs draws nothing: the page goes to DOM now
         this.drop(`the context came back but could not draw (${String(error)})`);
@@ -167,41 +183,74 @@ export class GlHost {
     for (const listener of this.repaintListeners) listener();
   }
 
-  /** draws `frame` and hands it to `target`; false when the context is lost (the pane keeps its last picture) */
-  present(target: ImageBitmapRenderingContext, frame: GlFrame): boolean {
+  /** whether `pane` still holds buffers of the current context at its size (else the pane makes new ones and uploads every row) */
+  current(pane: PaneBuffers | null, rows: number, cols: number): pane is PaneBuffers {
+    return pane !== null && pane.generation === this.generation && pane.rows === rows && pane.cols === cols;
+  }
+
+  /** buffers for a pane of `rows` and `cols`, every instance zero sized; null when the context is lost */
+  paneBuffers(rows: number, cols: number, previous: PaneBuffers | null): PaneBuffers | null {
     const p = this.programs;
-    if (!p || this.dropped || frame.width < 1 || frame.height < 1) return false;
+    if (!p || this.dropped) return null;
+    this.freePane(previous);
+    const { gl } = this;
+    const vaos = {} as Record<Pass, WebGLVertexArrayObject>, buffers = {} as Record<Pass, WebGLBuffer>;
+    for (const pass of PASSES) {
+      const buffer = gl.createBuffer()!;
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+      gl.bufferData(gl.ARRAY_BUFFER, (rows + 1) * cols * PER_CELL[pass] * FLOATS[pass] * 4, gl.DYNAMIC_DRAW);
+      buffers[pass] = buffer;
+      vaos[pass] = instanced(gl, p.quad, buffer, ATTRIBUTES[pass]);
+    }
+    return { rows, cols, generation: this.generation, vaos, buffers };
+  }
+
+  /** writes one row's slot of one pass (`slot` 0 is the row over the first, then the grid's rows), padded with zeros */
+  writeRow(pane: PaneBuffers, pass: Pass, slot: number, data: Float32Array): void {
+    if (!this.programs || pane.generation !== this.generation) return;
+    const { gl } = this;
+    gl.bindBuffer(gl.ARRAY_BUFFER, pane.buffers[pass]);
+    gl.bufferSubData(gl.ARRAY_BUFFER, slot * pane.cols * PER_CELL[pass] * FLOATS[pass] * 4, data);
+  }
+
+  /** gives a pane's buffers back (its layer went, or it grew) */
+  freePane(pane: PaneBuffers | null): void {
+    if (!pane || pane.generation !== this.generation || !this.programs) return;
+    const { gl } = this;
+    for (const pass of PASSES) {
+      gl.deleteVertexArray(pane.vaos[pass]);
+      gl.deleteBuffer(pane.buffers[pass]);
+    }
+  }
+
+  /** draws `pane`'s rows into a `width` by `height` picture and hands it to `target`; false when the context is lost */
+  present(target: ImageBitmapRenderingContext, pane: PaneBuffers, width: number, height: number): boolean {
+    const p = this.programs;
+    if (!p || this.dropped || pane.generation !== this.generation || width < 1 || height < 1) return false;
     const { gl, canvas } = this;
-    if (canvas.width !== frame.width) canvas.width = frame.width;
-    if (canvas.height !== frame.height) canvas.height = frame.height;
-    gl.viewport(0, 0, frame.width, frame.height);
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== height) canvas.height = height;
+    gl.viewport(0, 0, width, height);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    const rects = (data: Float32Array): void => {
-      if (data.length === 0) return;
-      gl.useProgram(p.rect);
-      gl.uniform2f(gl.getUniformLocation(p.rect, "size"), frame.width, frame.height);
-      gl.bindVertexArray(p.rectVao);
-      gl.bindBuffer(gl.ARRAY_BUFFER, p.rectBuffer);
-      gl.bufferData(gl.ARRAY_BUFFER, data, gl.STREAM_DRAW);
-      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, data.length / RECT_FLOATS);
-    };
-    rects(frame.under);
-    if (frame.glyphs.length > 0) {
-      gl.useProgram(p.glyph);
-      gl.uniform2f(gl.getUniformLocation(p.glyph, "size"), frame.width, frame.height);
-      gl.uniform2f(gl.getUniformLocation(p.glyph, "atlasSize"), ATLAS_SIZE, ATLAS_SIZE);
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, p.atlas.texture);
-      gl.uniform1i(gl.getUniformLocation(p.glyph, "atlas"), 0);
-      gl.bindVertexArray(p.glyphVao);
-      gl.bindBuffer(gl.ARRAY_BUFFER, p.glyphBuffer);
-      gl.bufferData(gl.ARRAY_BUFFER, frame.glyphs, gl.STREAM_DRAW);
-      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, frame.glyphs.length / GLYPH_FLOATS);
-    }
-    rects(frame.over);
+    const count = (pass: Pass): number => (pane.rows + 1) * pane.cols * PER_CELL[pass];
+    gl.useProgram(p.rect);
+    gl.uniform2f(p.rectSize, width, height);
+    gl.bindVertexArray(pane.vaos.under);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count("under"));
+    gl.useProgram(p.glyph);
+    gl.uniform2f(p.glyphSize, width, height);
+    gl.uniform2f(p.atlasSize, ATLAS_SIZE, ATLAS_SIZE);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, p.atlas.texture);
+    gl.uniform1i(p.atlasUnit, 0);
+    gl.bindVertexArray(pane.vaos.glyphs);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count("glyphs"));
+    gl.useProgram(p.rect);
+    gl.bindVertexArray(pane.vaos.over);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count("over"));
     gl.bindVertexArray(null);
     target.transferFromImageBitmap(canvas.transferToImageBitmap());
     return true;
