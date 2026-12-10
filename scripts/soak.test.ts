@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { recordOf } from "./flake-runs.ts";
 import { sightingsOf } from "./flake-ledger.ts";
-import { activeRuns, ciJobs, decide, HEARTBEAT_AHEAD_S, HEARTBEAT_MAX_AGE_S, MIN_IDLE, parseHeartbeat, type Activity } from "./soak-dispatch.ts";
+import { activeRuns, activity, ciJobs, decide, HEARTBEAT_AHEAD_S, HEARTBEAT_MAX_AGE_S, MIN_IDLE, MIN_IDLE_BUSY, parseHeartbeat, preempted, QUEUE_WAIT_S, queueWaiting, type Activity } from "./soak-dispatch.ts";
 import { PARTS, seedRecord, stepOf, TUI_SEEDED, uiSuites, ZOOM_COPIES, zoomDir, zoomLanes, ZOOM_SCRIPT } from "./soak-part.ts";
 import { recordLines } from "./queue-flakes.ts";
 
@@ -65,9 +65,50 @@ describe("when a soak run starts", () => {
     for (const args of calls) expect(args.includes("--slurp")).toBe(args.includes("--paginate"));
   });
 
-  it("waits while a merge queue run of CI or another soak run is queued or running", () => {
-    expect(decide(beat(60, 9), NOW, { ...quiet, queueRuns: 1 })).toMatchObject({ start: false, why: expect.stringContaining("merge queue") });
+  it("shares a busy merge queue only once at least 8 CI-only runners are free, and still takes half of them", () => {
+    expect(MIN_IDLE_BUSY).toBe(8);
+    expect(decide(beat(60, 7), NOW, { ...quiet, queueRuns: 1 })).toMatchObject({ start: false, why: expect.stringContaining("merge queue") });
+    expect(decide(beat(60, 8), NOW, { ...quiet, queueRuns: 2 })).toMatchObject({ start: true, slots: 4 });
+    // the queue's own jobs, queued or just started, are not free
+    expect(decide(beat(60, 10), NOW, { ...quiet, queueRuns: 1, ciQueued: 1, ciStartedSince: 2 })).toMatchObject({ start: false });
+  });
+
+  it("waits while another soak run is queued or running", () => {
     expect(decide(beat(60, 9), NOW, { ...quiet, soakRuns: 1 })).toMatchObject({ start: false, why: expect.stringContaining("soak") });
+  });
+});
+
+describe("the merge queue comes first", () => {
+  const job = (status: string, queuedAgoS: number, labels = ["self-hosted", "ovis-vm-ci"]) =>
+    ({ status, labels, started_at: null, created_at: new Date(NOW - queuedAgoS * 1000).toISOString() });
+
+  it("counts the merge queue jobs a CI-only runner may take that have waited at least a minute", () => {
+    expect(QUEUE_WAIT_S).toBe(60);
+    expect(queueWaiting([
+      job("queued", QUEUE_WAIT_S), job("queued", QUEUE_WAIT_S + 30, ["self-hosted", "ovis-linux"]),
+      // just made: a free runner may take it in a moment
+      job("queued", QUEUE_WAIT_S - 1),
+      job("queued", 600, ["ubuntu-24.04"]), job("in_progress", 600),
+    ], NOW)).toBe(2);
+  });
+
+  it("cancels every soak run once a merge queue job waits, and nothing otherwise", () => {
+    expect(preempted({ ...quiet, soakRuns: 1, soakRunIds: [7], queueWaiting: 1 })).toEqual([7]);
+    expect(preempted({ ...quiet, soakRuns: 1, soakRunIds: [7], queueWaiting: 0 })).toEqual([]);
+    expect(preempted({ ...quiet, queueWaiting: 3 })).toEqual([]);
+  });
+
+  it("reads which runs are the soak's and which waiting jobs are the merge queue's", async () => {
+    const run = (id: number, path: string, event: string) => ({ id, status: "in_progress", path, event, updated_at: "2026-01-01T00:00:00Z" });
+    const runs = [run(1, ".github/workflows/ci.yml", "merge_group"), run(2, ".github/workflows/soak.yml", "workflow_dispatch"), run(3, ".github/workflows/ci.yml", "pull_request")];
+    const api = async (args: string[]) => {
+      const path = args[1]!;
+      if (path.includes("/actions/runs?")) return path.includes("status=") ? JSON.stringify([{ workflow_runs: runs }]) : JSON.stringify({ workflow_runs: runs });
+      // a pull request's job waits as long, but the queue's alone counts
+      const id = Number(/runs\/(\d+)\/jobs/.exec(path)![1]);
+      return JSON.stringify([{ jobs: id === 2 ? [] : [job("queued", 120)] }]);
+    };
+    expect(await activity("o/r", parseHeartbeat(`${NOW / 1000} 30 12 9`), null, api, NOW)).toMatchObject({ queueRuns: 1, soakRuns: 1, soakRunIds: [2], queueWaiting: 1, ciQueued: 2 });
   });
 });
 

@@ -1,7 +1,8 @@
 /**
  * When a soak run of main (.github/workflows/soak.yml) may take the CI-only VM runners, and how many of them.
  *   bun scripts/soak-dispatch.ts dispatch --repo owner/name [--dry-run]
- *       a timer on the maintainer's PC, every 20 minutes: starts a soak run when the runners can spare it
+ *       a timer on the maintainer's PC, every 5 minutes: cancels a soak run that a merge queue job waits behind, or
+ *       starts one when the runners can spare it
  *   bun scripts/soak-dispatch.ts admit --repo owner/name --run <id>
  *       soak.yml's first job, on a Linux pool runner: asks again at the moment the run starts, prints `slots=<n>`
  *       for its matrix, `slots=0` when the runners cannot spare one (its soak jobs are then skipped, and a run whose soak
@@ -13,12 +14,14 @@
  * run ahead of GitHub's), are taken from its idle count. A soak may run only when:
  * - the heartbeat is four whole numbers, idle CI-only <= idle <= online, at most HEARTBEAT_MAX_AGE_S old and not ahead
  *   of this clock by more than HEARTBEAT_AHEAD_S;
- * - at least MIN_IDLE CI-only runners are free, of which it takes half (its `slots`, the most soak jobs at once);
- * - no merge queue run of CI is queued or running (a queue batch is about to want those runners);
+ * - at least MIN_IDLE CI-only runners are free, MIN_IDLE_BUSY while a merge queue run of CI is queued or running (the
+ *   queue is busy most of the day, so a soak may share it), of which it takes half (its `slots`, the most soak jobs at once);
  * - no other soak run is queued or running.
+ * The queue comes first: a merge queue run's job that has waited QUEUE_WAIT_S for a runner a soak may hold has the
+ * soak run cancelled at the next tick (a cancelled soak job is no failure and no sighting).
  * The runs and jobs are read from GitHub's status lists and from its newest runs unfiltered, which list a run the
  * status lists can miss for a minute or two (scripts/ci-runner-route.sh). This is a check at two moments, not a
- * reservation: a merge queue batch that arrives after admission waits for the soak's jobs like any other job.
+ * reservation: a merge queue batch that arrives after admission may wait up to a tick, then has the soak cancelled.
  */
 import { parseArgs } from "node:util";
 import { gh } from "./ci-flakes.ts";
@@ -26,6 +29,10 @@ import { gh } from "./ci-flakes.ts";
 export const HEARTBEAT_MAX_AGE_S = 600;
 export const HEARTBEAT_AHEAD_S = 60;
 export const MIN_IDLE = 4;
+/** Free CI-only runners a soak needs while a merge queue run of CI is queued or running. */
+export const MIN_IDLE_BUSY = 8;
+/** How long a merge queue job may wait for a runner before a soak run is cancelled for it. */
+export const QUEUE_WAIT_S = 60;
 export const CI_ONLY_LABEL = "ovis-vm-ci";
 /** The Linux runners' common label: the CI-only VMs carry it too, so a job asking for it may take one (scripts/ci-runner-route.sh). */
 export const COMMON_LABEL = "ovis-linux";
@@ -54,6 +61,10 @@ export interface Activity {
   readonly ciStartedSince: number;
   readonly queueRuns: number;
   readonly soakRuns: number;
+  /** the soak runs in progress or queued */
+  readonly soakRunIds?: readonly number[];
+  /** merge queue CI jobs for a runner a soak may hold, queued for at least QUEUE_WAIT_S */
+  readonly queueWaiting?: number;
 }
 
 export type Decision = { readonly start: true; readonly slots: number; readonly why: string } | { readonly start: false; readonly why: string };
@@ -63,12 +74,16 @@ export function decide(heartbeat: Heartbeat | string, nowMs: number, activity: A
   const ageMs = nowMs - heartbeat.epoch * 1000;
   if (ageMs > HEARTBEAT_MAX_AGE_S * 1000) return { start: false, why: `the heartbeat is ${Math.floor(ageMs / 1000)}s old` };
   if (-ageMs > HEARTBEAT_AHEAD_S * 1000) return { start: false, why: `the heartbeat is ${Math.ceil(-ageMs / 1000)}s ahead of this clock` };
-  if (activity.queueRuns > 0) return { start: false, why: `${activity.queueRuns} merge queue runs of CI queued or running` };
   if (activity.soakRuns > 0) return { start: false, why: "another soak run is queued or running" };
   const free = heartbeat.idleCi - activity.ciQueued - activity.ciStartedSince;
-  if (free < MIN_IDLE) return { start: false, why: `${free} CI-only runners free (${heartbeat.idleCi} idle, ${activity.ciQueued} jobs queued for them, ${activity.ciStartedSince} started since), fewer than ${MIN_IDLE}` };
-  return { start: true, slots: Math.floor(free / 2), why: `${free} CI-only runners free` };
+  const need = activity.queueRuns > 0 ? MIN_IDLE_BUSY : MIN_IDLE;
+  const queue = activity.queueRuns > 0 ? `, with ${activity.queueRuns} merge queue runs of CI queued or running` : "";
+  if (free < need) return { start: false, why: `${free} CI-only runners free (${heartbeat.idleCi} idle, ${activity.ciQueued} jobs queued for them, ${activity.ciStartedSince} started since), fewer than ${need}${queue}` };
+  return { start: true, slots: Math.floor(free / 2), why: `${free} CI-only runners free${queue}` };
 }
+
+/** The soak runs to cancel now: all of them, when a merge queue job has waited QUEUE_WAIT_S for a runner they may hold. */
+export const preempted = (activity: Activity): readonly number[] => ((activity.queueWaiting ?? 0) > 0 ? activity.soakRunIds ?? [] : []);
 
 export interface Run {
   readonly id: number;
@@ -82,6 +97,7 @@ export interface JobInfo {
   readonly status: string;
   readonly labels: readonly string[];
   readonly started_at: string | null;
+  readonly created_at?: string;
 }
 
 
@@ -120,17 +136,30 @@ export function ciJobs(jobs: readonly JobInfo[], heartbeat: Heartbeat | string):
   return { ciQueued, ciStartedSince };
 }
 
+const isQueueRun = (run: Run) => run.path === ".github/workflows/ci.yml" && run.event === "merge_group";
+const isSoakRun = (run: Run) => run.path === ".github/workflows/soak.yml";
+
+/** Merge queue jobs a CI-only runner may take that have been queued for at least QUEUE_WAIT_S at `nowMs`. */
+export const queueWaiting = (jobs: readonly JobInfo[], nowMs: number): number =>
+  jobs.filter((job) => job.status === "queued" && job.labels.some((label) => [CI_ONLY_LABEL, COMMON_LABEL].includes(label.toLowerCase()))
+    && job.created_at !== undefined && nowMs - Date.parse(job.created_at) >= QUEUE_WAIT_S * 1000).length;
+
 /** What GitHub has now beside the heartbeat; the run `self` (an admitting soak run) is not counted. */
-export async function activity(repo: string, heartbeat: Heartbeat | string, self: number | null = null, api: Gh = gh): Promise<Activity> {
+export async function activity(repo: string, heartbeat: Heartbeat | string, self: number | null = null, api: Gh = gh, nowMs = Date.now()): Promise<Activity> {
   const runs = (await activeRuns(repo, api)).filter((run) => run.id !== self);
   const jobs: JobInfo[] = [];
+  const queueJobs: JobInfo[] = [];
   for (const run of runs) {
-    jobs.push(...(JSON.parse(await api(["api", `repos/${repo}/actions/runs/${run.id}/jobs?filter=latest&per_page=100`, "--paginate", "--slurp"])) as { jobs: JobInfo[] }[]).flatMap((page) => page.jobs));
+    const listed = (JSON.parse(await api(["api", `repos/${repo}/actions/runs/${run.id}/jobs?filter=latest&per_page=100`, "--paginate", "--slurp"])) as { jobs: JobInfo[] }[]).flatMap((page) => page.jobs);
+    jobs.push(...listed);
+    if (isQueueRun(run)) queueJobs.push(...listed);
   }
   return {
     ...ciJobs(jobs, heartbeat),
-    queueRuns: runs.filter((run) => run.path === ".github/workflows/ci.yml" && run.event === "merge_group").length,
-    soakRuns: runs.filter((run) => run.path === ".github/workflows/soak.yml").length,
+    queueRuns: runs.filter(isQueueRun).length,
+    soakRuns: runs.filter(isSoakRun).length,
+    soakRunIds: runs.filter(isSoakRun).map((run) => run.id),
+    queueWaiting: queueWaiting(queueJobs, nowMs),
   };
 }
 
@@ -156,6 +185,12 @@ async function main(): Promise<void> {
     if (decision.start) { console.log(`slots=${decision.slots}`); console.error(`soak: admitted with ${decision.slots} slots, ${decision.why}`); return; }
     console.error(`soak: refused, ${decision.why}; its soak jobs are skipped`);
     console.log("slots=0");
+    return;
+  }
+  const cancel = preempted(seen);
+  if (command === "dispatch" && cancel.length > 0) {
+    for (const id of cancel) if (!values["dry-run"]) await gh(["run", "cancel", String(id), "--repo", repo], { attempts: 1 });
+    console.log(`${stamp} soak: ${values["dry-run"] ? "would cancel" : "cancelled"} run ${cancel.join(", ")}, ${seen.queueWaiting} merge queue jobs waited ${QUEUE_WAIT_S}s for a runner`);
     return;
   }
   if (!decision.start) { console.log(`${stamp} soak: skipped, ${decision.why}`); return; }

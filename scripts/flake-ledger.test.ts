@@ -180,6 +180,15 @@ describe("the soak's runs", () => {
       [2, [at("Soak (unit)", "failure", 1), at("Soak (unit)", "success", 2)]]]);
     expect(ranTests([{ id: 1, created_at: "2026-12-10T01:00:00Z" }, { id: 2, created_at: "2026-12-10T02:00:00Z" }], jobs).map(({ conclusion }) => conclusion)).toEqual(["failure", "success"]);
   });
+
+  it("call a run cancelled for the merge queue cancelled, not failed, unless a job of it failed", () => {
+    const job = (name: string, conclusion: string) => ({ name, conclusion, started_at: "2026-12-10T01:01:00Z" });
+    const jobs = new Map([
+      [1, [job("Soak (unit)", "success"), job("Soak (integration 1)", "cancelled")]],
+      [2, [job("Soak (unit)", "failure"), job("Soak (integration 1)", "cancelled")]],
+    ]);
+    expect(ranTests([{ id: 1, created_at: "2026-12-10T01:00:00Z" }, { id: 2, created_at: "2026-12-10T02:00:00Z" }], jobs).map(({ conclusion }) => conclusion)).toEqual(["cancelled", "failure"]);
+  });
 });
 
 describe("the soak's numbers", () => {
@@ -188,12 +197,13 @@ describe("the soak's numbers", () => {
     const runs = [
       { created_at: "2026-12-10T01:00:00Z", conclusion: "success" }, { created_at: "2026-12-10T05:00:00Z", conclusion: "failure" },
       { created_at: "2026-12-11T01:00:00Z", conclusion: "success" }, { created_at: "2026-12-11T11:00:00Z", conclusion: null },
+      { created_at: "2026-12-11T06:00:00Z", conclusion: "cancelled" },
     ];
     const soak = (test: string, at: string): Sighting => ({ ...sighting(test, 1, at), source: "soak" });
     const list = [soak("scripts/new.test.ts", "2026-12-10T05:10:00Z"), soak("scripts/new.test.ts", "2026-12-11T01:10:00Z"), sighting("scripts/old.test.ts", 1, "2026-12-10T00:00:00Z"), soak("scripts/old.test.ts", "2026-12-11T01:20:00Z")];
     expect(soakDays(runs, list, 2, now)).toEqual([
-      { day: "2026-12-10", runs: 2, failedRuns: 1, newFlakes: 1 },
-      { day: "2026-12-11", runs: 1, failedRuns: 0, newFlakes: 0 },
+      { day: "2026-12-10", runs: 2, failedRuns: 1, cancelledRuns: 0, newFlakes: 1 },
+      { day: "2026-12-11", runs: 1, failedRuns: 0, cancelledRuns: 1, newFlakes: 0 },
     ]);
     expect(reportBody([], weekGroups([], AT), "o/r", 7, AT, soakDays(runs, list, 2, now))).toContain("| 2026-12-10 | 2 | 1 | 1 |");
   });

@@ -667,6 +667,8 @@ export interface SoakDay {
   readonly day: string;
   readonly runs: number;
   readonly failedRuns: number;
+  /** runs cancelled before they finished, for a merge queue job: not counted in `runs` */
+  readonly cancelledRuns: number;
   readonly newFlakes: number;
 }
 
@@ -684,6 +686,7 @@ export function soakDays(runs: readonly { readonly created_at: string; readonly 
     day,
     runs: runs.filter((run) => run.created_at.startsWith(day) && (run.conclusion === "success" || run.conclusion === "failure")).length,
     failedRuns: runs.filter((run) => run.created_at.startsWith(day) && run.conclusion === "failure").length,
+    cancelledRuns: runs.filter((run) => run.created_at.startsWith(day) && run.conclusion === "cancelled").length,
     newFlakes: [...first.values()].filter((sighting) => sighting.source === "soak" && sighting.at.startsWith(day)).length,
   }));
 }
@@ -745,16 +748,19 @@ interface SoakJob {
 
 /**
  * Soak runs of main (dispatched, on main) that ran tests in some attempt, each once, with the outcome of the latest
- * attempt that ran them: failure when one of its soak jobs failed. An attempt whose soak jobs all were skipped or never
- * started (refused, or its admission failed) ran nothing, and a run with no other is no run.
+ * attempt that ran them: failure when one of its soak jobs failed, cancelled when none failed but one was cancelled (for
+ * a merge queue job, scripts/soak-dispatch.ts). An attempt whose soak jobs all were skipped or never started (refused,
+ * or its admission failed) ran nothing, and a run with no other is no run.
  */
 export function ranTests(runs: readonly { readonly id: number; readonly created_at: string }[], jobs: ReadonlyMap<number, readonly SoakJob[]>): { created_at: string; conclusion: string }[] {
   return runs.flatMap((run) => {
     const ran = (jobs.get(run.id) ?? []).filter((job) => job.name.startsWith("Soak (") && job.started_at !== null && job.conclusion !== "skipped" && job.conclusion !== null);
     if (ran.length === 0) return [];
     const last = Math.max(...ran.map((job) => job.run_attempt ?? 1));
-    const failed = ran.some((job) => (job.run_attempt ?? 1) === last && job.conclusion !== "success");
-    return [{ created_at: run.created_at, conclusion: failed ? "failure" : "success" }];
+    const latest = ran.filter((job) => (job.run_attempt ?? 1) === last);
+    const failed = latest.some((job) => job.conclusion !== "success" && job.conclusion !== "cancelled");
+    const cancelled = latest.some((job) => job.conclusion === "cancelled");
+    return [{ created_at: run.created_at, conclusion: failed ? "failure" : cancelled ? "cancelled" : "success" }];
   });
 }
 
@@ -808,8 +814,8 @@ async function main(): Promise<void> {
     case "soak": {
       // the whole history: a test is the soak's find only when nothing saw it before, however long ago
       const rows = soakDays(await soakRuns(repo, since), await loadSightings(repo, await ledgerIssues(repo)), days, Date.now());
-      console.log("Day (UTC)   runs  failed  new flakes");
-      for (const row of rows) console.log(`${row.day}  ${String(row.runs).padStart(4)}  ${String(row.failedRuns).padStart(6)}  ${String(row.newFlakes).padStart(10)}`);
+      console.log("Day (UTC)   runs  failed  cancelled  new flakes");
+      for (const row of rows) console.log(`${row.day}  ${String(row.runs).padStart(4)}  ${String(row.failedRuns).padStart(6)}  ${String(row.cancelledRuns).padStart(9)}  ${String(row.newFlakes).padStart(10)}`);
       return;
     }
     case "daily": {
