@@ -15,8 +15,8 @@ event="${EVENT_NAME:-}"
 # GitHub-hosted like any other event's unless the repository variable CI_QUEUE_SELF_HOSTED is exactly "true" (an
 # opt-in: unset or anything else is the hosted image, and deleting it is the way back): then they take a
 # same-repository pull request's route (route_pull_request), the pool while its queue is short, and Fast checks and
-# Integration tests its preferred labels (prefer). Its Rust PTY host and Native Windows install jobs stay hosted either
-# way, and CI_LINUX_SELF_HOSTED_LABELS does not move it.
+# Integration tests its preferred labels (prefer), and its Rust PTY host the Rust runners by a pull request's rule
+# (route_rust). Its Native Windows install job stays hosted either way, and CI_LINUX_SELF_HOSTED_LABELS does not move it.
 queue_pool=false
 if [[ "$event" == merge_group && "${QUEUE_SELF_HOSTED:-}" == true ]]; then queue_pool=true; fi
 requested="${REQUESTED_LABELS:-}"
@@ -345,8 +345,8 @@ fi
 
 # The Rust PTY host job: hosted unless the repository variable CI_RUST_SELF_HOSTED is "true" (an opt-in: unset,
 # empty or "false" is the hosted image, as before the Rust runners existed), and hosted wherever the Linux jobs are by
-# a rule (hosted_only, a fork, CI_SELF_HOSTED_LABELS naming the hosted image, an event other than a pull request or a
-# push) whatever it says. Opted in, the job goes to the Rust runners while their heartbeat is fresh and none of
+# a rule (hosted_only, a fork, CI_SELF_HOSTED_LABELS naming the hosted image, an event other than a pull request, a
+# push or an opted-in merge queue run) whatever it says. Opted in, the job goes to the Rust runners while their heartbeat is fresh and none of
 # their jobs has waited too long.
 route_rust() {
   local opted_in="${RUST_SELF_HOSTED:-}" configured_all="${CONFIGURED_LABELS:-}" seen="${RUST_SEEN:-}" now="${ROUTE_NOW:-$(date +%s)}" counts waited
@@ -359,7 +359,7 @@ route_rust() {
   elif [[ "${configured_all//[[:space:]]/}" == "$hosted" ]]; then
     echo "Rust PTY host: ubuntu-24.04 (from repository variable CI_SELF_HOSTED_LABELS)" >&2
     echo "rust=$hosted"
-  elif [[ "$event" != pull_request && "$event" != push ]]; then
+  elif [[ "$event" != pull_request && "$event" != push && "$queue_pool" != true ]]; then
     echo "Rust PTY host: ubuntu-24.04 ($event)" >&2
     echo "rust=$hosted"
   elif [[ "$opted_in" != true ]]; then

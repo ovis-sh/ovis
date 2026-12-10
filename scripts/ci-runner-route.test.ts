@@ -321,6 +321,18 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
       expect(linuxJobs({ ...optIn, ...vm, FAKE_GH: actions({ in_progress: { 1: running(6) } }) })).toEqual([vmLabels, ovis, ovis]);
     });
 
+    it("sends the Rust PTY host to the Rust runners by a pull request's rule when opted in, and keeps it hosted without", () => {
+      const now = Math.floor(Date.now() / 1000);
+      const rustLabels = ["self-hosted", "self-hosted-ovis-rust"];
+      const rustOn = { RUST_SELF_HOSTED: "true", RUST_SEEN: String(now - 30), ROUTE_NOW: String(now) };
+      expect(rust({ ...optIn, ...rustOn, FAKE_GH: actions({}) })).toEqual(rustLabels);
+      // their queue long: hosted, as a pull request's
+      expect(rust({ ...optIn, ...rustOn, FAKE_GH: actions({ queued: { 1: waiting(1, 90, rustLabels) } }) })).toBe("ubuntu-24.04");
+      // without the queue opt-in, or without CI_RUST_SELF_HOSTED: hosted
+      expect(rust({ ...queue, ...rustOn, FAKE_GH: actions({}) })).toBe("ubuntu-24.04");
+      expect(rust({ ...optIn, FAKE_GH: actions({}) })).toBe("ubuntu-24.04");
+    });
+
     it("gives Fast checks and Integration tests the fastest machine's own labels as a pull request's, and not without the opt-in", () => {
       const p620 = ["self-hosted", "self-hosted-ovis-p620"];
       const preferred = { FAST_LABELS: JSON.stringify(p620), INTEGRATION_LABELS: JSON.stringify(p620) };
@@ -329,10 +341,10 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
       expect(linuxJobs({ ...queue, ...preferred, FAKE_GH: actions({}) })).toEqual(["ubuntu-24.04", "ubuntu-24.04", "ubuntu-24.04"]);
     });
 
-    it("keeps its Rust PTY host and Native Windows install hosted", () => {
+    it("keeps its Native Windows install hosted, while its Rust PTY host takes the Rust runners like a pull request's", () => {
       const now = Math.floor(Date.now() / 1000);
       const out = allOutputs({ ...optIn, RUST_SELF_HOSTED: "true", RUST_SEEN: String(now - 30), WINVM_READY: String(now - 5), FAKE_GH: actions({}) });
-      expect([out.rust, out.windows]).toEqual(["ubuntu-24.04", "windows-latest"]);
+      expect([out.rust, out.windows]).toEqual([["self-hosted", "self-hosted-ovis-rust"], "windows-latest"]);
     });
 
     it("follows hosted_only and CI_SELF_HOSTED_LABELS first, and is not moved by CI_LINUX_SELF_HOSTED_LABELS", () => {
