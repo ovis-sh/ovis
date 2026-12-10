@@ -735,7 +735,9 @@ jobs:
           BROWSER_BUILD_SHELL: '1'
           BROWSER_EXCLUDE: scripts/ui-regression.ts,scripts/ui-terminal-regression.ts,scripts/ui-ime-regression.ts,scripts/ui-access-regression.ts,scripts/ui-contexts-regression.ts,scripts/ui-contexts-layout-regression.ts
           BROWSER_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
-          BROWSER_WORKERS: ${{ runner.environment == 'self-hosted' && '6' || '3' }}
+          # a hosted runner (4 CPUs) starved at three: all workers went silent together for 14 to 29 s and every failure
+          # fell inside those windows (run 48573212176); self-hosted runners keep their own count (CHECK_HOST_BROWSER_WORKERS)
+          BROWSER_WORKERS: ${{ runner.environment == 'self-hosted' && '6' || '2' }}
           # a pull request that changed the server alone (scripts/ci-browser-reach.sh): the scripts that check the
           # static demo alone and load no file of the server are left out (scripts/ci-browser-parallel.ts); in ci.yml's
           # own runs only, so no workflow that calls it from a pull request leaves any out
