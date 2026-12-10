@@ -1316,10 +1316,10 @@ export const addAddressPc = (address: string, code: string) => machineRequest<{ 
 export interface AccountPcEntry { readonly server_id: string; readonly server_public_key: string; readonly relay: string; readonly name: string }
 const ACCOUNT_PC_RELAY = "/api/machines/relay/account";
 
-export function openAccountPc(pc: Omit<AccountPcEntry, "name"> & { readonly direct?: readonly string[]; readonly name?: string }, publicKey: string, signal: AbortSignal, refusedPairing?: string): Promise<{ machine: Machine }> {
+export function openAccountPc(pc: Omit<AccountPcEntry, "name"> & { readonly direct?: readonly string[]; readonly name?: string }, publicKey: string, signal: AbortSignal, refusedPairing?: string, pressed = false): Promise<{ machine: Machine }> {
   return getJson(`${ACCOUNT_PC_RELAY}/open`, {
     method: "POST", headers: { "content-type": "application/json", "x-herdr-machine": "1" },
-    body: JSON.stringify({ pc, public_key: publicKey, refused_pairing: refusedPairing, actions: MACHINE_ACTIONS }), signal,
+    body: JSON.stringify({ pc, public_key: publicKey, refused_pairing: refusedPairing, ...(pressed ? { pressed } : {}), actions: MACHINE_ACTIONS }), signal,
   });
 }
 

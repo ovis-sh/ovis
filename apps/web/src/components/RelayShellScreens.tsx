@@ -412,8 +412,8 @@ export function RelayShellCardContent({ props, other = null }: RelayShellCardCon
         <>
           <h1 className="relay-shell-title" data-offer-changed={state.path}>{state.path === "relay" ? t("Connection blocked: the relay changed the security offer") : t("Connection blocked: the network changed the security offer")}</h1>
           <p className="relay-shell-copy">{state.path === "relay"
-            ? t("This device did not connect to {name}: the relay edited the security offer on its way, and no direct path to {name} connected either. No session was opened, and nothing you typed was sent. Try again later, or from another network.", { name: pc })
-            : t("This device did not connect to {name}: something on this network edited the security offer on its way. No session was opened, and nothing you typed was sent. Try again from another network.", { name: pc })}</p>
+            ? t("This device did not connect to {name}: the relay edited the security offer on its way, and no direct path to {name} connected either. No session was opened on this connection. Try again later, or from another network.", { name: pc })
+            : t("This device did not connect to {name}: something on this network edited the security offer on its way. No session was opened on this connection. Try again from another network.", { name: pc })}</p>
           <PcCard name={pc} />
           <div className="relay-shell-actions">{retry}{back}</div>
         </>

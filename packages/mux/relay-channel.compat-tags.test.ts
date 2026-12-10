@@ -75,17 +75,20 @@ for (const [tag, commit] of RELAY_COMPAT_TAGS) {
     paired.close();
     // the old PC states no digest: an older PC, never a stripped offer, and named only once this device had a stronger suite
     expect(paired.server.features).not.toContain(E2EE_SUITE);
+    await wait(paired.historySaved!, "the suite history's write");
     expect(paired.security).toEqual({ suite: 1 });
     await store.update(offer.server_id, (device) => ({ ...device!, suite: { best: 2 } }));
     const warn = spyOn(console, "warn").mockImplementation(() => {});
     cleanups.push(() => warn.mockRestore());
     const signedIn = await connect(offer);
     expect(signedIn.device.device_id).toBe(paired.device.device_id);
+    await wait(signedIn.historySaved!, "the suite history's write");
     // the old PC ignored the offer of resume: the channel ends with its carrier, as it always did
     expect(signedIn.server.features).not.toContain(E2EE_RESUME);
     expect(signedIn.resumable).toBe(false);
     expect(signedIn.security).toEqual({ suite: 1, notice: "pc_older" });
-    expect((await store.get(offer.server_id))?.suite).toEqual({ best: 2 });
+    const kept = (await store.get(offer.server_id))?.suite;
+    expect([kept?.best, kept?.record, kept?.unshown]).toEqual([2, undefined, undefined]);
     expect(warn.mock.calls.filter((call) => String(call[0]).includes("pc_older"))).toHaveLength(1);
     expect(await pingOverWs(signedIn.mux, wait)).toEqual({ type: "pong", id: 7 });
   }, 60_000);

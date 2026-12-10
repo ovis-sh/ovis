@@ -21,6 +21,8 @@ import { CarrierDownError, type EventSourceLike, type Transport, type WebSocketL
 import { failureOf, type RelayFailure } from "./shellState.ts";
 import { forgetOfflineFinding, forgetOpenFailure, keepFinding, keepOpenFailure, keptOpenFailure } from "./keptPcFacts.ts";
 import { clearPcRemoved, pcRemoval, readRemovals } from "./removedPcs.ts";
+import { clearPcRefusal, pcRefusal, refusePc } from "./pcRefusals.ts";
+import { SecurityOfferChangedError } from "./channel.ts";
 import { PAGE_SLOTS as MAX_OPEN, PC_RECHECK_MS as ACCOUNT_REREAD_MS, NO_ROSTER_MS, pcOpenSlots, pcRetryDelay, reofferOnEvidence, rosterUsable } from "./pcHub.ts";
 export { PAGE_SLOTS as MAX_OPEN, PC_RECHECK_MS as ACCOUNT_REREAD_MS, PAGE_RETRIES as RETRY_MS, NO_ROSTER_MS } from "./pcHub.ts";
 
@@ -252,7 +254,8 @@ export class OtherPcs {
   failures = (): ReadonlyMap<string, RelayFailure> => this.failedWhy;
 
   failure(serverId: string): RelayFailure | undefined {
-    return this.failedWhy.get(serverId);
+    // a refusal any opener of this app recorded is said here too, before this list's own open met it
+    return this.failedWhy.get(serverId) ?? (pcRefusal(serverId) === undefined ? undefined : "offer-changed");
   }
 
   /**
@@ -261,6 +264,9 @@ export class OtherPcs {
    * roster is left to its session.
    */
   retry(serverId: string): void {
+    // a press is the one thing that opens a PC refused for a changed security offer again (pcRefusals)
+    const refused = pcRefusal(serverId) !== undefined;
+    clearPcRefusal(serverId);
     const machineId = otherPcId(serverId);
     const connection = this.connections.get(machineId);
     const trying = this.retries.has(machineId) || (connection !== undefined && !rosterUsable(connection.self));
@@ -270,7 +276,7 @@ export class OtherPcs {
       this.setFolded(machineId, false);
       return;
     }
-    if (!this.forgetFailure(serverId) && !trying) return;
+    if (!this.forgetFailure(serverId) && !trying && !refused) return;
     this.retries.get(machineId)?.cancel?.();
     this.retries.delete(machineId);
     if (connection !== undefined && !rosterUsable(connection.self)) this.close(machineId);
@@ -381,7 +387,13 @@ export class OtherPcs {
   private wanted(): Set<string> {
     if (this.deps.hidden()) return new Set();
     return pcOpenSlots({ adapter: "page", active: this.inUse, unfolded: this.unfolded },
-      (id) => this.listed(id) && (!this.folded(id) || id === this.inUse));
+      (id) => this.listed(id) && !this.refused(id) && (!this.folded(id) || id === this.inUse));
+  }
+
+  /** The PC of the row `machineId` refused for a changed security offer (pcRefusals): nothing here opens or closes it. */
+  private refused(machineId: string): boolean {
+    const serverId = otherPcServer(machineId);
+    return serverId !== null && pcRefusal(serverId) !== undefined;
   }
 
   private reconcile(): void {
@@ -389,13 +401,15 @@ export class OtherPcs {
     const hidden = this.deps.hidden();
     // an unfolded row past the limit (unfolded longest ago, or the one in use took its place) folds: an unfolded row
     // always has its session
-    if (!hidden) for (const id of [...this.unfolded]) if (this.listed(id) && !wanted.has(id)) this.keepFold(id, true);
+    if (!hidden) for (const id of [...this.unfolded]) if (this.listed(id) && !this.refused(id) && !wanted.has(id)) this.keepFold(id, true);
     const lingering: string[] = [];
     for (const [id, connection] of this.connections) {
       if (wanted.has(id)) { connection.cancelClose?.(); connection.cancelClose = null; continue; }
+      // a session of a PC refused for a changed offer, its one direct try maybe still under way, ends only by its transport
+      if (this.refused(id)) continue;
       // hidden, gone from the list, or past the limit: now. Folded: after a while, in case it is unfolded again
       if (hidden || !this.listed(id) || !this.folded(id)) { this.close(id); continue; }
-      connection.cancelClose ??= this.deps.setTimeout(() => this.close(id), FOLD_CLOSE_MS);
+      connection.cancelClose ??= this.deps.setTimeout(() => { connection.cancelClose = null; if (!this.refused(id)) this.close(id); }, FOLD_CLOSE_MS);
       lingering.push(id);
     }
     // a folded PC's grace counts toward the limit: a newly wanted PC ends the oldest of them first
@@ -421,7 +435,9 @@ export class OtherPcs {
       const retry = this.retries.get(machineId) ?? { count: 0, cancel: null };
       retry.away = away;
       // a changed security offer is final, never tried again by a timer (DESIGN 2.3, the guard on 4012)
-      const wait = fatal || failureOf(error, { code: false, paired: true }) === "offer-changed" ? undefined : pcRetryDelay("page", retry.count);
+      // a refusal for a changed offer is recorded for every opener, whoever's open said it (pcRefusals)
+      if (error instanceof SecurityOfferChangedError) refusePc(serverId, error);
+      const wait = fatal || pcRefusal(serverId) !== undefined ? undefined : pcRetryDelay("page", retry.count);
       if (wait !== undefined) {
         retry.count += 1;
         retry.cancel = this.deps.setTimeout(() => { retry.cancel = null; this.reconcile(); }, wait);
@@ -452,7 +468,7 @@ export class OtherPcs {
       const awaitRoster = () => {
         connection.cancelRoster ??= this.deps.setTimeout(() => {
           connection.cancelRoster = null;
-          if (this.connections.get(machineId) === connection && !rosterUsable(connection.self)) failed(new NoRosterError(), false);
+          if (this.connections.get(machineId) === connection && !rosterUsable(connection.self) && !this.refused(machineId)) failed(new NoRosterError(), false);
         }, NO_ROSTER_MS * ((this.retries.get(machineId)?.count ?? 0) + 1));
       };
       awaitRoster();
@@ -569,7 +585,7 @@ export class OtherPcs {
 
   /** a newer answer offers a failed PC again, but not one only a kept removal failed: nothing opens that by itself */
   private reoffers(serverId: string, newer: boolean): boolean {
-    return !this.kept.has(serverId) && reofferOnEvidence("page", this.failedWhy.get(serverId), newer);
+    return !this.kept.has(serverId) && pcRefusal(serverId) === undefined && reofferOnEvidence("page", this.failedWhy.get(serverId), newer);
   }
 
   /** Forgets that `serverId` failed (a newer check answered, the account was read again, Check again): whether it had. */
@@ -791,6 +807,7 @@ export function routedTransport(base: Transport, pcs: Pick<OtherPcs, "transportO
     get route() { return base.route; },
     get unreached() { return base.unreached; },
     get security() { return base.security; },
+    ...(base.acknowledgeNotice ? { acknowledgeNotice: (security: Transport["security"]) => base.acknowledgeNotice!(security) } : {}),
     ...(base.onRouteChange ? { onRouteChange: (listener: () => void) => base.onRouteChange!(listener) } : {}),
     ...(base.reconnectNow ? { reconnectNow: () => base.reconnectNow?.() } : {}),
     fetch(input, init) {

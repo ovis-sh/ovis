@@ -395,3 +395,13 @@ it("names the actions this client words in each POST whose answer carries a PC r
   await addAddressPc("https://desk.example", "123456");
   expect(sent).toEqual([{ url: "/api/machines/relay/account/open", actions: [...MACHINE_ACTIONS] }, { url: "/api/machines/address", actions: [...MACHINE_ACTIONS] }]);
 });
+
+// DESIGN 2.3: only a press of Check again asks the server to try a PC it refused for a changed security offer
+it("says an open of a window PC was pressed only when it was", async () => {
+  const pressed: unknown[] = [];
+  globalThis.fetch = (async (_url: string, init?: RequestInit) => { pressed.push(JSON.parse(String(init?.body)).pressed); return Response.json({ machine: { id: "pc" } }); }) as typeof fetch;
+  const pc = { server_id: "s".repeat(32), server_public_key: "k", relay: "wss://relay.example" };
+  await openAccountPc(pc, "key", new AbortController().signal);
+  await openAccountPc(pc, "key", new AbortController().signal, undefined, true);
+  expect(pressed).toEqual([undefined, true]);
+});

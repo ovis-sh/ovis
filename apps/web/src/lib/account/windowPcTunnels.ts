@@ -10,10 +10,22 @@ import { pcRow } from "../relay/pcRow.ts";
 import { herdrAwayOnServer } from "../relay/pcSession.ts";
 import type { PcStatus } from "../relay/pcStatus.ts";
 import type { RelayFailure } from "../relay/shellState.ts";
+import { SecurityOfferChangedError } from "../relay/channel.ts";
+import { clearPcRefusal, pcRefusal, refusePc } from "../relay/pcRefusals.ts";
 import { usePageVisible } from "../visibility.ts";
 import { backoffDelay } from "../ws.ts";
 import { accountDevice } from "./accountDevice.ts";
 import type { AccountStore } from "./store.ts";
+
+/**
+ * Why a window open failed, as the row says it, and whether its checks go on offering it again. A changed security offer
+ * (the server's `offer_changed`, DESIGN 2.3) is final, kept for the PC in pcRefusals, which every retry here reads.
+ * Only the request deadline is known otherwise: old servers collapse all tunnel errors to machine_unavailable.
+ */
+export function windowOpenFailed(error: unknown): RelayFailure | undefined {
+  if (error instanceof ApiError && error.code === "offer_changed") return "offer-changed";
+  return error instanceof DOMException && error.name === "TimeoutError" ? "pc-unresponsive" : undefined;
+}
 
 const REQUEST_MS = 10_000;
 // The machines/events and signs streams stay open on this origin. Three outstanding
@@ -218,7 +230,9 @@ export function useWindowPcTunnels({ enabled, publicKey, store, reread }: Window
       // Check again offers the PC anew; its failure stays said until that open's outcome replaces it (opened, or a new
       // failure), so the row never reads the probe's On for the moment between the press and the open
       const press = (serverId: string): void => {
-        if (attempts.get(serverId)?.state !== "failed") return;
+        // a PC refused for a changed offer is pressed open again even when a new signs stream forgot its failed attempt
+        if (attempts.get(serverId)?.state !== "failed" && pcRefusal(serverId) === undefined) return;
+        clearPcRefusal(serverId);
         attempts.delete(serverId);
         pressedRetries.add(serverId);
         retryStopped(serverId);
@@ -240,6 +254,9 @@ export function useWindowPcTunnels({ enabled, publicKey, store, reread }: Window
         clearTimeout(openRetries.get(serverId));
         openRetries.set(serverId, setTimeout(() => void (async () => {
           openRetries.delete(serverId);
+          // a PC refused for a changed offer since this retry was armed is retried no more (pcRefusals): asked before the
+          // key read, so a store that cannot be read does not arm it again
+          if (pcRefusal(serverId) !== undefined) { retryStopped(serverId); return; }
           // another sign-in, or a PC the account no longer lists (looked up once the key is read), ends its retries
           // a store that could not be read says nothing: the next retry reads it again
           const key = await keyNow().catch(() => undefined);
@@ -370,7 +387,7 @@ export function useWindowPcTunnels({ enabled, publicKey, store, reread }: Window
                   }
                 })();
               }
-              const wanted = pcOpenSlots({ adapter: "desktop", directory: pcs }, (pc) => !saved.has(pc.server_id) && windowCanOffer(attempts.get(pc.server_id), {
+              const wanted = pcOpenSlots({ adapter: "desktop", directory: pcs }, (pc) => !saved.has(pc.server_id) && pcRefusal(pc.server_id) === undefined && windowCanOffer(attempts.get(pc.server_id), {
                 reached: previouslyOffered.has(pc.server_id) || pcRow({ probe: found.get(pc.server_id) }).answer !== undefined,
                 answered: checks.answered.get(pc.server_id) ?? 0, roster: listedNow,
               }));
@@ -385,7 +402,8 @@ export function useWindowPcTunnels({ enabled, publicKey, store, reread }: Window
                 forgetRoster(pc.server_id);
                 previouslyOffered.add(pc.server_id);
                 // The roster alone replaces a link: a refusal or failed request leaves the link in place until a retry opens it.
-                void openAccountPc(pc, publicKey, requestSignal(openAbort.signal)).then(
+                // a press asks the server again even after it refused for a changed offer; nothing else does
+                void openAccountPc(pc, publicKey, requestSignal(openAbort.signal), undefined, byPress).then(
                   () => {
                     if (signal.aborted) return;
                     if (attempts.get(pc.server_id) !== attempt) {
@@ -405,13 +423,14 @@ export function useWindowPcTunnels({ enabled, publicKey, store, reread }: Window
                       attempts.set(pc.server_id, { state: "refused", roster: listedNow });
                       retried(pc.server_id);
                     } else {
-                      // Only the request deadline is known. Old servers collapse all tunnel errors to machine_unavailable.
-                      const reason = error instanceof DOMException && error.name === "TimeoutError" ? "pc-unresponsive" : undefined;
+                      const reason = windowOpenFailed(error);
+                      // final: a retry already armed for this PC ends now, not when it next fires
+                      if (reason === "offer-changed") { refusePc(pc.server_id, new SecurityOfferChangedError("relay")); retryStopped(pc.server_id); }
                       attempts.set(pc.server_id, { state: "failed", answered, reason });
                       // A local request timeout can precede even the roster notification. The
                       // server still owns that open; the first retry is not a PC failure fact.
                       reasonFor(pc.server_id, reason === "pc-unresponsive" && !failures.has(pc.server_id) ? "awaiting-registration" : reason);
-                      if (!openRetries.has(pc.server_id)) retryLater(pc.server_id);
+                      if (reason !== "offer-changed" && !openRetries.has(pc.server_id)) retryLater(pc.server_id);
                     }
                   },
                 ).finally(releaseOpen);

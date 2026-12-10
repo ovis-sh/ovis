@@ -143,6 +143,7 @@ const BASE: Record<string, string> = {
   "{current} of {total}": "{total}개 중 {current}",
   "Recent folders": "최근 폴더",
   "Dismiss": "닫기",
+  "OK": "확인",
   "Input line": "입력창",
   "Settings": "설정",
   "PCs": "PC",
@@ -735,6 +736,7 @@ const BASE: Record<string, string> = {
   "Last checked {when}": "마지막 확인: {when}",
   "Security downgraded. Update Ovis on {name}.": "보안 수준이 낮아졌어요. {name} PC의 Ovis를 업데이트하세요.",
   "Security downgraded: {name} turned its stronger encryption off.": "보안 수준이 낮아졌어요. {name} PC에서 더 강한 암호화를 껐어요.",
+  "{name} turned off stronger encryption.": "{name}에서 강화 암호화를 껐습니다.",
 };
 
 export const KO_PARTS: Record<string, Record<string, string>> = {

@@ -2,7 +2,6 @@ import {
   openClientSecureChannel as openClient, openDaemonSecureChannel as openDaemon,
   PROTECTED_HANDSHAKE_FAILED_CLOSE_CODE, PROTECTED_RECORD_FAILED_CLOSE_CODE,
 } from "../crypto/vendor/paseo-e2ee/e2ee.ts";
-import { openKeyedSecureChannel } from "../crypto/vendor/paseo-e2ee/secure-channel.ts";
 import type {
   ClientSecureChannelOptions as ClientOptions, DaemonSecureChannelOptions as DaemonOptions, Transport,
   TransportMessage,
@@ -14,6 +13,7 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { concatBytes, utf8ToBytes } from "@noble/hashes/utils.js";
 import { toBase64Url } from "../crypto/relay-pair-sas.ts";
 import { MAX_FRAME_BYTES } from "./relay-mux.ts";
+import type { ResumeTrafficKeys } from "../crypto/resume-keys.ts";
 
 export type ClientSecureChannelOptions = Omit<ClientOptions, "minimumMode">;
 export type DaemonSecureChannelOptions = Omit<DaemonOptions, "minimumMode">;
@@ -113,6 +113,11 @@ interface CarrierGuard {
   readonly transport: Transport;
   readonly endHandshake: () => void;
   readonly isClosed: () => boolean;
+  /**
+   * The channel over this carrier, once it exists: a refused message closes the carrier through it, so its cipher
+   * states are cleared before the real socket closes.
+   */
+  readonly bind: (channel: { close(code?: number, reason?: string): void }) => void;
 }
 
 /**
@@ -139,8 +144,11 @@ function guardCarrier(real: Transport, closeCode: () => number, budget: boolean,
     closed = true;
     closing.reject(new Error("Carrier closed"));
   };
+  let owner: { close(code?: number, reason?: string): void } | undefined;
   const refuse = (code: number, reason: string) => {
     if (closed) return;
+    // the channel clears its keys and then closes this guard's transport, which closes the real one
+    if (owner) { owner.close(code, reason); return; }
     markClosed();
     real.close(code, reason);
   };
@@ -192,7 +200,7 @@ function guardCarrier(real: Transport, closeCode: () => number, budget: boolean,
     transport.onclose?.(code, reason);
   };
   real.onerror = (error) => transport.onerror?.(error);
-  return { transport, endHandshake, isClosed: () => closed };
+  return { transport, endHandshake, isClosed: () => closed, bind: (channel) => { owner = channel; } };
 }
 
 function base64Bytes(text: string | ArrayBuffer): number {
@@ -250,6 +258,7 @@ export async function openClientSecureChannel(transport: Transport, options: Cli
       },
     },
   });
+  guard.bind(channel);
   bindings.set(channel, { record, serverPublicKey: importKey(options.daemonPublicKeyB64) });
   channel.onClose(rejectSends);
   const send = channel.send.bind(channel);
@@ -289,10 +298,13 @@ export function openDaemonSecureChannel(transport: Transport, options: DaemonSec
     () => handshaking ? PROTECTED_HANDSHAKE_FAILED_CLOSE_CODE : DAEMON_RECORD_FAILURE_CLOSE_CODE, true,
     (direction, data) => {
       if (typeof data !== "string" && !(data instanceof ArrayBuffer)) return true;
-      if (direction === "out") record.ready ??= carrierText(data);
-      else if (record.hello === undefined) {
-        const bytes = helloBytes(data);
-        if (!bytes) return false;
+      if (direction === "out") { record.ready ??= carrierText(data); return true; }
+      // byte-backed text is held to the hello's rule every time: the vendor tells a repeated hello by its decoded text,
+      // which a default decoder could make equal to the first one
+      if (record.hello !== undefined && typeof data === "string") return true;
+      const bytes = helloBytes(data);
+      if (!bytes) return false;
+      if (record.hello === undefined) {
         record.hello = carrierText(data);
         record.helloBytes = bytes;
       }
@@ -317,6 +329,7 @@ export function openDaemonSecureChannel(transport: Transport, options: DaemonSec
   // A refused handshake keeps counting until its carrier closes: the vendor may still queue.
   return opening.then((channel) => {
     if (guard.isClosed()) throw new Error("Connection closed during handshake");
+    guard.bind(channel);
     bindings.set(channel, { record, serverPublicKey: options.daemonKeyPair.publicKey });
     return channel;
   });
@@ -342,8 +355,23 @@ function resumeRequestText(message: TransportMessage): string | undefined {
  */
 export function openDaemonCarrier(transport: Transport,
   options: DaemonSecureChannelOptions & { readonly onResume?: (text: string) => void }): Promise<Channel | null> {
-  const { onResume, ...daemon } = options;
-  if (!onResume) return openDaemonSecureChannel(transport, daemon);
+  const { onResume, onResumeKey, ...rest } = options;
+  // the split's resume key stays here until the channel is handed over: a handshake that fails after the split zeroes it
+  let exported: Uint8Array | undefined;
+  const daemon: DaemonSecureChannelOptions = onResumeKey ? { ...rest, onResumeKey: (key) => { exported = key; } } : rest;
+  const handOver = (channel: Channel | null): Channel | null => {
+    const key = exported;
+    exported = undefined;
+    if (key && channel && onResumeKey) onResumeKey(key);
+    else key?.fill(0);
+    return channel;
+  };
+  const wipe = (error: unknown): never => {
+    exported?.fill(0);
+    exported = undefined;
+    throw error;
+  };
+  if (!onResume) return openDaemonSecureChannel(transport, daemon).then(handOver, wipe);
   const hello: Transport = {
     send: (data) => transport.send(data), close: (code, reason) => transport.close(code, reason),
     onmessage: null, onclose: null, onerror: null,
@@ -373,7 +401,7 @@ export function openDaemonCarrier(transport: Transport,
     if (resumed) return null;
     throw error;
   });
-  return Promise.race([opening, taken.promise]);
+  return Promise.race([opening, taken.promise]).then(handOver, wipe);
 }
 
 /**
@@ -384,8 +412,8 @@ export function openDaemonCarrier(transport: Transport,
  */
 export function openKeyedChannel(transport: Transport, options: {
   readonly role: "client" | "daemon";
-  readonly sendKey: Uint8Array;
-  readonly receiveKey: Uint8Array;
+  /** The resume's key handle: opened once here, its keys move into the channel's cipher states. */
+  readonly keys: ResumeTrafficKeys;
   readonly events: NonNullable<ClientSecureChannelOptions["events"]>;
   readonly onText: (text: string) => void;
 }): Channel {
@@ -401,9 +429,9 @@ export function openKeyedChannel(transport: Transport, options: {
   };
   guard.transport.onclose = (code, reason) => records.onclose?.(code, reason);
   guard.transport.onerror = (error) => records.onerror?.(error);
-  return openKeyedSecureChannel(records, {
-    role: options.role, sendKey: options.sendKey, receiveKey: options.receiveKey, binaryCiphertext: true, events: options.events,
-  });
+  const channel = options.keys.open(records, { role: options.role, binaryCiphertext: true, events: options.events });
+  guard.bind(channel);
+  return channel;
 }
 
 export {

@@ -97,11 +97,11 @@ async function handleWindowPc(request: Request, action: string, manager: Machine
   }
   try {
     return jsonResponse({ machine: wireMachine(await manager.openAccountPc(body.pc, body.public_key,
-      typeof body.refused_pairing === "string" ? body.refused_pairing : undefined), postedWire(body)) });
+      typeof body.refused_pairing === "string" ? body.refused_pairing : undefined, body.pressed === true), postedWire(body)) });
   } catch (error) {
     if (error instanceof AccountPcError && error.failure === "invalid") return fail("invalid_body", error.message, 400);
     if (!(error instanceof WindowPcError)) throw error;
-    const status = { invalid_body: 400, already_listed: 409, machine_unavailable: 502 }[error.code];
+    const status = { invalid_body: 400, already_listed: 409, machine_unavailable: 502, offer_changed: 502 }[error.code];
     return fail(error.code, error.message, status);
   }
 }
@@ -574,6 +574,10 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
         if (error instanceof PcUpdateRefused || error instanceof MachineActionRequired) return fail("update_unavailable", error.message, 409);
         throw error;
       }
+    }
+    if (parts.length === 2 && parts[1] === "security-notice-seen" && request.method === "POST") {
+      setRequestRoute("/api/machines/:machine_id/security-notice-seen");
+      return manager.securityNoticeSeen(id) ? new Response(null, { status: 204 }) : fail("no_notice", "This PC's connection names no downgrade", 409);
     }
     if (parts.length === 2 && parts[1] === "update-bridge" && request.method === "POST") {
       setRequestRoute("/api/machines/:machine_id/update-bridge");

@@ -273,6 +273,19 @@ describe("the hosted shell's front page", () => {
     await until(() => attempts === 2, "the press's attempt");
   });
 
+  // DESIGN 2.3: a one-time notice is used up only by the banner that drew it (SecurityNotice), never by the open itself
+  it("opens the page's PC with no notice listener: an open that is told a notice does not use it up", async () => {
+    const offer = { v: 1 as const, ...keyFor(), relay: AP, name: "Desk PC" };
+    let listener: ((notice: "pc_suite_off") => void) | undefined;
+    await mountRelayShell(mountFor({
+      entryUrl: encodeOffer(offer, "https://app.ovis.sh"), store: deviceStore([]), navigate() {},
+      open: async (_offer, options = {}) => { listener = options.onSecurityNotice; throw new SecurityOfferChangedError("relay"); },
+    }));
+    last().onPair();
+    await until(() => last().state.kind === "offer-changed", "the open");
+    expect(listener).toBeUndefined();
+  });
+
   it("enters the PC as soon as a fresh code pairing is admitted, with no Ready screen", async () => {
     const offer = { v: 1 as const, ...keyFor(), relay: AP, code: "123456" };
     class Admitted extends RelayTransport {
