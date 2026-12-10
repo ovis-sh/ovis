@@ -1,6 +1,6 @@
 /**
  * herdr's worktree record, in a file that imports nothing, so code that only names the type
- * (packages/hc/worktrees.ts) does not import the whole client.
+ * (server/herdr-core/worktrees.ts) does not import the whole client.
  */
 
 /** herdr's view of one git checkout: `worktree.list` entries, and what create/open hand back. */

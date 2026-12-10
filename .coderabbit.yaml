@@ -23,7 +23,7 @@ reviews:
     - '!bun.lock'
     - '!src/lib/fixtures-input-rows/**'
   path_instructions:
-    - path: '{apps/host,apps/cli,server}/**'
+    - path: '{apps/host,apps/cli,server,packages/hc}/**'
       instructions: >-
         Pass --takeover to herdr terminal attach only on a user's explicit
         request for that pane, never on an automatic attach or retry. Verify attach cancellation, shared
