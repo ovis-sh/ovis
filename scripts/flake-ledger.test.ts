@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import {
   BOT, LEDGER_LABEL, MAX_COMMENTS, MAX_NEW_ISSUES, OWNER_LABEL, commentBody, hostType, issueBody, issueMark, jobRerunSightings, keyOf, logSightings, openedAndLinked,
-  planWrites, queueIssueSightings, reportBody, sightingsIn, sightingsOf, staleItems, weekGroups, type LedgerIssue, type Sighting,
+  planWrites, queueIssueSightings, reportBody, sightingsIn, sightingsOf, soakDays, staleItems, weekGroups, type LedgerIssue, type Sighting,
 } from "./flake-ledger.ts";
 import { flakeRecord } from "./queue-flakes.ts";
 
@@ -116,6 +116,23 @@ describe("the reports", () => {
     ], now);
     expect(items).toEqual([{ number: 41, test: "scripts/a.test.ts", openedAt: "2026-12-01T00:00:00Z", owner: OWNER_LABEL }]);
     expect(reportBody(items, weekGroups([], AT), "o/r", 7, AT)).toContain("### Open flakes older than 72 hours with no linked pull request: 1");
+  });
+});
+
+describe("the soak's numbers", () => {
+  it("count each day's finished soak runs and the tests the soak saw before any other run did", () => {
+    const now = Date.parse("2026-12-11T12:00:00Z");
+    const runs = [
+      { created_at: "2026-12-10T01:00:00Z", conclusion: "success" }, { created_at: "2026-12-10T05:00:00Z", conclusion: "failure" },
+      { created_at: "2026-12-11T01:00:00Z", conclusion: "success" }, { created_at: "2026-12-11T11:00:00Z", conclusion: null },
+    ];
+    const soak = (test: string, at: string): Sighting => ({ ...sighting(test, 1, at), source: "soak" });
+    const list = [soak("scripts/new.test.ts", "2026-12-10T05:10:00Z"), soak("scripts/new.test.ts", "2026-12-11T01:10:00Z"), sighting("scripts/old.test.ts", 1, "2026-12-10T00:00:00Z"), soak("scripts/old.test.ts", "2026-12-11T01:20:00Z")];
+    expect(soakDays(runs, list, 2, now)).toEqual([
+      { day: "2026-12-10", runs: 2, failedRuns: 1, newFlakes: 1 },
+      { day: "2026-12-11", runs: 1, failedRuns: 0, newFlakes: 0 },
+    ]);
+    expect(reportBody([], weekGroups([], AT), "o/r", 7, AT, soakDays(runs, list, 2, now))).toContain("| 2026-12-10 | 2 | 1 | 1 |");
   });
 });
 

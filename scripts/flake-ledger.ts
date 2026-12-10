@@ -6,6 +6,8 @@
  *       what one CI or soak run of the repository saw (scripts/flake-runs.ts), once that run ended
  *       (.github/workflows/queue-flakes.yml)
  *   bun scripts/flake-ledger.ts week [--repo owner/name] [--days 7]
+ *   bun scripts/flake-ledger.ts soak [--repo owner/name] [--days 7]
+ *       soak runs of main a day, and the flaky tests the soak saw first, a day
  *       the sightings of the last days, grouped by test and by host type
  *   bun scripts/flake-ledger.ts daily --repo owner/name [--dry-run]
  *       rewrites the daily report issue: open flakes older than STALE_HOURS with no linked pull request, then the week
@@ -404,9 +406,34 @@ export function openedAndLinked(issue: LedgerIssue, timeline: readonly TimelineE
   return { openedAt: reopened ?? issue.created_at, linked };
 }
 
+export interface SoakDay {
+  readonly day: string;
+  readonly runs: number;
+  readonly failedRuns: number;
+  readonly newFlakes: number;
+}
+
+/**
+ * The soak runs of each day of the last `days` (UTC), and the tests whose earliest sighting in those days was a soak
+ * run's that day: one a pull request's run saw before, in the same days, does not count as the soak's.
+ */
+export function soakDays(runs: readonly { readonly created_at: string; readonly conclusion: string | null }[], sightings: readonly Sighting[], days: number, now: number): SoakDay[] {
+  const first = new Map<string, Sighting>();
+  for (const sighting of sightings) {
+    const seen = first.get(sighting.test);
+    if (seen === undefined || sighting.at < seen.at) first.set(sighting.test, sighting);
+  }
+  return Array.from({ length: days }, (_, back) => new Date(now - (days - 1 - back) * 86_400_000).toISOString().slice(0, 10)).map((day) => ({
+    day,
+    runs: runs.filter((run) => run.created_at.startsWith(day) && run.conclusion !== null).length,
+    failedRuns: runs.filter((run) => run.created_at.startsWith(day) && run.conclusion === "failure").length,
+    newFlakes: [...first.values()].filter((sighting) => sighting.source === "soak" && sighting.at.startsWith(day)).length,
+  }));
+}
+
 const cell = (value: string): string => code(value).replaceAll("|", "\\|");
 
-export function reportBody(stale: readonly Stale[], groups: ReturnType<typeof weekGroups>, repo: string, days: number, until: string): string {
+export function reportBody(stale: readonly Stale[], groups: ReturnType<typeof weekGroups>, repo: string, days: number, until: string, soak: readonly SoakDay[] = []): string {
   const table = (rows: readonly Grouped[], head: string, other: string): string[] => rows.length === 0 ? ["None."] : [
     `| ${head} | Sightings | Infra-suspect | ${other} |`, "|---|---:|---:|---|",
     ...rows.slice(0, 50).map((row) => `| ${cell(row.key)} | ${row.sightings} | ${row.infraSuspect} | ${row.others.slice(0, 8).map(cell).join(", ")}${row.others.length > 8 ? ` and ${row.others.length - 8} more` : ""} |`),
@@ -427,6 +454,12 @@ export function reportBody(stale: readonly Stale[], groups: ReturnType<typeof we
     `### The last ${days} days by host type`,
     "",
     ...table(groups.byHost, "Host type", "Tests"),
+    "",
+    "### Soak runs of main (.github/workflows/soak.yml)",
+    "",
+    "| Day (UTC) | Runs | Of them failed | Flaky tests first seen by the soak |",
+    "|---|---:|---:|---:|",
+    ...soak.map((row) => `| ${row.day} | ${row.runs} | ${row.failedRuns} | ${row.newFlakes} |`),
   ].join("\n");
 }
 
@@ -435,6 +468,12 @@ async function loadSightings(repo: string, issues: readonly LedgerIssue[], since
   for (const issue of issues) all.push(...sightingsIn(await commentsOf(repo, issue.number, since)));
   return all;
 }
+
+const soakRuns = (repo: string, since: string): Promise<{ created_at: string; conclusion: string | null }[]> =>
+  gh(["api", `repos/${repo}/actions/workflows/soak.yml/runs?per_page=100&created=>=${since.slice(0, 10)}`, "--paginate", "--jq", ".workflow_runs[] | {created_at, conclusion}"])
+    .then((text) => text.split("\n").filter(Boolean).map((line) => JSON.parse(line) as { created_at: string; conclusion: string | null }))
+    // no soak.yml on the default branch yet: no runs; any other failure stays one
+    .catch((error: unknown) => { if (/HTTP 404/.test(String(error))) return []; throw error; });
 
 const defaultRepo = async (): Promise<string> => (await gh(["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"])).trim();
 
@@ -464,13 +503,20 @@ async function main(): Promise<void> {
       for (const row of groups.byHost) console.log(`  ${String(row.sightings).padStart(4)}  ${row.key}  (${row.others.length} tests${row.infraSuspect > 0 ? `, ${row.infraSuspect} infra-suspect` : ""})`);
       return;
     }
+    case "soak": {
+      const rows = soakDays(await soakRuns(repo, since), await loadSightings(repo, await ledgerIssues(repo), since), days, Date.now());
+      console.log("Day (UTC)   runs  failed  new flakes");
+      for (const row of rows) console.log(`${row.day}  ${String(row.runs).padStart(4)}  ${String(row.failedRuns).padStart(6)}  ${String(row.newFlakes).padStart(10)}`);
+      return;
+    }
     case "daily": {
       const issues = await ledgerIssues(repo);
       const states: { issue: LedgerIssue; openedAt: string; linked: boolean }[] = [];
       for (const issue of issues.filter((candidate) => candidate.state === "open")) {
         states.push({ issue, ...openedAndLinked(issue, await pages<TimelineEvent>(`repos/${repo}/issues/${issue.number}/timeline?per_page=100`)) });
       }
-      const body = reportBody(staleItems(states, Date.now()), weekGroups(await loadSightings(repo, issues, since), since), repo, days, new Date().toISOString());
+      const sightings = await loadSightings(repo, issues, since);
+      const body = reportBody(staleItems(states, Date.now()), weekGroups(sightings, since), repo, days, new Date().toISOString(), soakDays(await soakRuns(repo, since), sightings, days, Date.now()));
       const open = await pages<{ number: number; title: string; user: { login: string } | null; pull_request?: unknown }>(`repos/${repo}/issues?state=open&per_page=100&creator=${encodeURIComponent(BOT)}`);
       const report = open.filter((issue) => issue.pull_request === undefined && issue.title === REPORT_TITLE && issue.user?.login === BOT).map((issue) => issue.number).sort((a, b) => a - b)[0];
       if (dryRun) { console.log(`Would ${report === undefined ? "create" : `replace the body of #${report} with`}:\n${body}`); return; }
@@ -491,7 +537,7 @@ async function main(): Promise<void> {
       return;
     }
     default:
-      throw new Error("Usage: bun scripts/flake-ledger.ts record | week | daily | import-log | import-issue (see the comment at the top of scripts/flake-ledger.ts)");
+      throw new Error("Usage: bun scripts/flake-ledger.ts record | week | soak | daily | import-log | import-issue (see the comment at the top of scripts/flake-ledger.ts)");
   }
 }
 
