@@ -1324,7 +1324,7 @@ export class MachineManager {
       }
     } finally {
       clearTimeout(job.timer); job.public.challenge = null; job.public.ssh_output = null; job.pending = undefined; job.ssh = undefined;
-      if (switchingSession && this.machines.get(machineId) === existing && existing.machine.enabled && !this.stopped && existing.machine.state === "reconnecting" && existing.retry === undefined) this.retryLater(existing);
+      if (switchingSession && this.machines.get(machineId) === existing && existing!.machine.enabled && !this.stopped && existing!.machine.state === "reconnecting" && existing!.retry === undefined) this.retryLater(existing!);
       if (job.runtime && !this.updateQueued.has(job.runtime.machine.id)) { job.runtime.machine.updating = null; this.emit(); }
     }
   }
