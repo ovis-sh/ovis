@@ -42,7 +42,7 @@ import { TargetAccountPcError, WINDOW_SIGN_MS, type RelaySocket } from "../../..
 import { verifyRelayProof } from "../../relay/auth-proof.ts";
 import { savedIdentityReader } from "../../relay/identity.ts";
 import { keyRefused, MAX_DIRECT_CARRIERS, MuxProtocolError } from "../../../../packages/mux/relay-mux.ts";
-import { newRouteProbes, openRelayPcTunnel, RelayPcKey, RelayPcOutdated, RelayPcRefused, relayPcLabel, removeRelayPcKey, serverDialable, vouchedSupport, WindowRelayPcKey, type RelayPcTunnel, type RouteProbes, type VouchedSupport } from "./relay-pc.ts";
+import { newRouteProbes, offerChanged, openRelayPcTunnel, RelayPcKey, RelayPcOutdated, RelayPcRefused, relayPcLabel, removeRelayPcKey, routeFrom, serverDialable, vouchedSupport, windowPcSuites, WindowRelayPcKey, type RelayPcTunnel, type RouteProbes, type VouchedSupport } from "./relay-pc.ts";
 import { base64url } from "../../../../packages/mux/relay-device.ts";
 import { relayClock } from "../../relay/session.ts";
 import { importPublicKey } from "../../../../packages/mux/relay-e2ee.ts";
@@ -64,7 +64,7 @@ const ACCOUNT_PC_CHECK_CACHE_MAX = 128;
 const WEB_FORWARDS_PER_MACHINE = 8;
 
 export class WindowPcError extends Error {
-  constructor(readonly code: "invalid_body" | "already_listed" | "machine_unavailable", message: string) { super(message); }
+  constructor(readonly code: "invalid_body" | "already_listed" | "machine_unavailable" | "offer_changed", message: string) { super(message); }
 }
 
 class WindowSignatureTimeout extends Error {
@@ -2406,6 +2406,7 @@ export class MachineManager {
       onLost: (error) => this.lost(runtime, generation, error),
       onMoved: () => this.moved(runtime, generation),
       probes: runtime.routeProbes ??= newRouteProbes(),
+      onNotice: () => { if (generation === runtime.generation && runtime.tunnel) { routeFrom(runtime.machine, runtime.tunnel); this.emit(); } },
       ...(windowKey !== undefined && runtime.abort ? { windowAuth: { signal: runtime.abort.signal,
         sign: (nonce, serverId, signal) => this.requestWindowSignature(nonce, serverId, windowKey, signal),
       } } : {}),
@@ -2592,7 +2593,7 @@ export class MachineManager {
       for (const { ssh } of webForwards.open.values()) void ssh.close().catch(() => {});
       webForwards.open.clear();
     }
-    runtime.tunnel?.close(); runtime.tunnel = undefined; delete runtime.machine.route; delete runtime.machine.direct_via;
+    runtime.tunnel?.close(); runtime.tunnel = undefined; delete runtime.machine.route; delete runtime.machine.direct_via; delete runtime.machine.security_notice;
     runtime.forward?.close(); runtime.forward = undefined;
     if (runtime.hc?.bridge) {
       const drain = runtime.hc.bridge.stop().catch((error) => console.warn("Could not stop the machine bridge:", error));
@@ -2925,6 +2926,9 @@ export class MachineManager {
   }
 
   /** closes one PC the window opened (or is still opening); idempotent when already gone */
+  /** A device showed relay PC `id`'s downgrade notice (Machine.security_notice): a one-time one is used up only now. */
+  securityNoticeSeen(id: string): boolean { const tunnel = this.machines.get(id)?.tunnel; if (tunnel?.security?.notice !== "pc_suite_off") return false; void tunnel.noticeSeen().catch((error: unknown) => console.warn("Ovis: the downgrade notice stays owed", error instanceof Error ? error.name : error)); return true; }
+
   closeAccountPc(serverId: string): void {
     const opening = this.openingWindowPcs.get(serverId);
     if (opening) {
@@ -2963,7 +2967,7 @@ export class MachineManager {
     const abort = new AbortController();
     const opened = (async () => {
       let key: WindowRelayPcKey;
-      try { key = await WindowRelayPcKey.open(offer, publicKey, direct); }
+      try { key = await WindowRelayPcKey.open(offer, publicKey, direct); key.suites = windowPcSuites(this.stateDir); }
       catch { throw new WindowPcError("invalid_body", "Expected the window's public sign-in key."); }
       if (abort.signal.aborted) throw new WindowPcError("machine_unavailable", "The desktop window disconnected.");
       // by that PC's verified id: a reopen after the window was away keeps its fold state and links
@@ -2981,7 +2985,7 @@ export class MachineManager {
           this.lost(runtime, runtime.generation, error);
           return machine;
         }
-        throw new WindowPcError("machine_unavailable", error instanceof Error ? error.message : "That PC could not be reached.");
+        throw offerChanged(error) ? new WindowPcError("offer_changed", error.message) : new WindowPcError("machine_unavailable", error instanceof Error ? error.message : "That PC could not be reached.");
       }
       if (abort.signal.aborted) {
         tunnel.close();
@@ -3274,11 +3278,6 @@ function viewOnlyFrom(runtime: Runtime, tunnel: RelayPcTunnel): void {
     return;
   }
   if (tunnel.role === "watch") machine.view_only = true; else delete machine.view_only;
-}
-
-function routeFrom(machine: Machine, tunnel: RelayPcTunnel): void {
-  machine.route = tunnel.route;
-  if (tunnel.directVia === undefined) delete machine.direct_via; else machine.direct_via = tunnel.directVia;
 }
 
 function forAlerts(panes: readonly HerdrPane[]): HerdrPane[] {

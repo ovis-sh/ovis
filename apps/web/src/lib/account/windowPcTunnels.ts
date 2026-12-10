@@ -15,6 +15,16 @@ import { backoffDelay } from "../ws.ts";
 import { accountDevice } from "./accountDevice.ts";
 import type { AccountStore } from "./store.ts";
 
+/**
+ * Why a window open failed, as the row says it, and whether its checks go on offering it again. A changed security offer
+ * (the server's `offer_changed`, DESIGN 2.3) is final: no retry, and only Check again opens it (pcHub windowCanOffer).
+ * Only the request deadline is known otherwise: old servers collapse all tunnel errors to machine_unavailable.
+ */
+export function windowOpenFailed(error: unknown): { readonly reason: RelayFailure | undefined; readonly retry: boolean } {
+  if (error instanceof ApiError && error.code === "offer_changed") return { reason: "offer-changed", retry: false };
+  return { reason: error instanceof DOMException && error.name === "TimeoutError" ? "pc-unresponsive" : undefined, retry: true };
+}
+
 const REQUEST_MS = 10_000;
 // The machines/events and signs streams stay open on this origin. Three outstanding
 // opens leave a sixth HTTP/1.1 connection for the signature POST their completion needs.
@@ -405,13 +415,12 @@ export function useWindowPcTunnels({ enabled, publicKey, store, reread }: Window
                       attempts.set(pc.server_id, { state: "refused", roster: listedNow });
                       retried(pc.server_id);
                     } else {
-                      // Only the request deadline is known. Old servers collapse all tunnel errors to machine_unavailable.
-                      const reason = error instanceof DOMException && error.name === "TimeoutError" ? "pc-unresponsive" : undefined;
+                      const { reason, retry } = windowOpenFailed(error);
                       attempts.set(pc.server_id, { state: "failed", answered, reason });
                       // A local request timeout can precede even the roster notification. The
                       // server still owns that open; the first retry is not a PC failure fact.
                       reasonFor(pc.server_id, reason === "pc-unresponsive" && !failures.has(pc.server_id) ? "awaiting-registration" : reason);
-                      if (!openRetries.has(pc.server_id)) retryLater(pc.server_id);
+                      if (retry && !openRetries.has(pc.server_id)) retryLater(pc.server_id);
                     }
                   },
                 ).finally(releaseOpen);

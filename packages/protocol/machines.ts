@@ -67,6 +67,12 @@ export interface Machine {
   /** on a direct `route`, which network carries it: Tailscale's, or the PC's own (`lan`). Absent otherwise, and from an older server. */
   direct_via?: "lan" | "tailscale";
   /**
+   * A connected relay PC's carrier runs a weaker suite than this server had with that PC (DESIGN 2.3): `pc_older`, it runs
+   * older Ovis; `pc_suite_off`, its owner turned the stronger suite off, used up once a device showed it
+   * (POST /api/machines/:id/security-notice-seen). Absent with no downgrade, while not connected, and from an older server.
+   */
+  security_notice?: "pc_older" | "pc_suite_off";
+  /**
    * Connected, its roster read every few seconds instead of pushed: the PC ended or refused its event stream to this
    * device (the hosted app's other PCs, relay/otherPcs.ts). No server sends it.
    */

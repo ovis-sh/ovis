@@ -1,3 +1,4 @@
+import type { RelayChannel } from "../../../../packages/mux/relay-channel.ts";
 
 export interface WebSocketLike {
   readonly CONNECTING: 0;
@@ -36,6 +37,11 @@ export interface Transport {
   readonly route?: "relay" | "direct" | undefined;
   /** While a relay transport reconnects: `pc`, the relay has nobody for the PC; `relay`, no relay was reached. */
   readonly unreached?: "pc" | "relay" | undefined;
+  /**
+   * The suite a relay transport's carrier runs now, with `notice` when it is weaker than the strongest this device had with
+   * the PC (DESIGN 2.3, "What the user sees"); undefined while it reconnects. One value per carrier, so a new one is told.
+   */
+  readonly security?: RelayChannel["security"] | undefined;
   /** Calls `listener` each time the carrier goes up, down or changes, and when `unreached` changes. */
   onRouteChange?(listener: () => void): () => void;
   /** Checks whether an open relay carrier still answers when a stream timed out without a close, tearing it down to reconnect if half-open. */

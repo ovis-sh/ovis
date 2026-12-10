@@ -1,0 +1,185 @@
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
+import { act, createElement } from "react";
+import { unitHerdrOnly } from "../../../../scripts/test-herdr.ts";
+import { bounded, relayConnection, relayDevice, relayFixture, TestClock } from "../../../host/relay/test-helpers.ts";
+import type { SuiteNotice } from "../../../../packages/crypto/suite-record.ts";
+import { openPage, type Page } from "../lib/page.fixture.ts";
+import { openRelayTransport, type RelayTransport } from "../lib/relay/transport.ts";
+import { SettingsProvider } from "../lib/settings.ts";
+import { installOtherPcs, OtherPcs, otherPcId, SecurityNoticeNotShownError, securityNoticeShown, type OtherPcTransport } from "../lib/relay/otherPcs.ts";
+import { nativeTransport, setTransport } from "../lib/transport.ts";
+import { SecurityNotice } from "./SecurityNotice.tsx";
+
+let restoreHerdr: (() => void) | undefined;
+beforeAll(() => { restoreHerdr = unitHerdrOnly(); });
+afterAll(() => { restoreHerdr?.(); restoreHerdr = undefined; });
+
+let browser: Page;
+const cleanups: (() => unknown)[] = [];
+beforeEach(() => { browser = openPage(); });
+afterEach(async () => {
+  // unmounted first: closing the transport tells its listeners the carrier is gone
+  await browser.close();
+  for (const step of cleanups.splice(0).reverse()) await step();
+  setTransport(nativeTransport);
+});
+
+const offer = { v: 1 as const, server_id: "0123456789abcdef0123456789abcdef", server_public_key: "", relay: "wss://relay.example" };
+const shown = (): string => browser.container.textContent ?? "";
+const draw = (pc: string | undefined, machineId = "local", row?: { id: string; security_notice?: "pc_older" | "pc_suite_off" }): Promise<void> => browser.render(createElement(SettingsProvider, null, createElement(SecurityNotice, { machineId, pc, ...(row ? { row } : {}) })));
+
+/** A relay transport whose every carrier reports `notice`, as the channel does after a weaker suite than this device had. */
+async function relayWith(notice: SuiteNotice) {
+  const app = relayFixture();
+  cleanups.push(() => app.close());
+  const device = await relayDevice(app);
+  const clock = new TestClock();
+  const connections: Awaited<ReturnType<typeof relayConnection>>[] = [];
+  const transport = await openRelayTransport(offer, {
+    clock,
+    openChannel: async (_offer, config = {}) => {
+      const connection = await relayConnection(app, {});
+      connections.push(connection);
+      await connection.auth(device);
+      const notify = config.onClose ?? (() => {});
+      void connection.closed.then(() => notify(new TypeError("Carrier dropped")));
+      return {
+        carrierOpen: true, mux: connection.mux, role: "drive", connectionId: "ef".repeat(16), sessionId: "ab".repeat(16),
+        server: { version: "0.5.16", relayProtocol: 1 },
+        device: { server_id: offer.server_id, device_id: device.id, private_key: device.keys.privateKey, public_spki: device.publicKey, label: "Test", server_public_key: "", relay: offer.relay },
+        security: { suite: 1, notice },
+        close: () => connection.stop(),
+      };
+    },
+  });
+  cleanups.push(() => transport.close());
+  return { transport, clock, connections };
+}
+
+/** Settles once the transport has a carrier up again that is not `before`'s. */
+function nextCarrier(transport: RelayTransport, before: RelayTransport["security"]): Promise<void> {
+  return bounded(new Promise<void>((resolve) => {
+    const stop = transport.onRouteChange(() => { if (transport.security !== undefined && transport.security !== before) { stop(); resolve(); } });
+  }));
+}
+
+describe("the notice of a weaker security suite", () => {
+  it("shows what the relay carrier up now reports, with the PC's name, and comes back with the next carrier after a dismiss", async () => {
+    const { transport, clock, connections } = await relayWith("pc_older");
+    setTransport(transport);
+    await draw("Desk PC");
+    expect(shown()).toBe("Security downgraded. Update Ovis on Desk PC.");
+    expect(browser.one("[data-security-notice]").getAttribute("data-security-notice")).toBe("pc_older");
+    await act(async () => { browser.one<HTMLButtonElement>("button").click(); });
+    expect(shown()).toBe("");
+    const first = transport.security;
+    const back = nextCarrier(transport, first);
+    await act(async () => {
+      connections[0]!.stop();
+      await bounded(connections[0]!.closed);
+      clock.advance(60_000);
+      await back;
+    });
+    expect(shown()).toBe("Security downgraded. Update Ovis on Desk PC.");
+  });
+
+  it("says the PC turned the stronger suite off, and says nothing without a notice", async () => {
+    setTransport({ ...nativeTransport, security: { suite: 1, notice: "pc_suite_off" } });
+    await draw("Desk PC");
+    expect(shown()).toBe("Security downgraded: Desk PC turned its stronger encryption off.");
+    await browser.render(null);
+    setTransport({ ...nativeTransport, security: { suite: 1 } });
+    await draw("Desk PC");
+    expect(shown()).toBe("");
+    await browser.render(null);
+    setTransport(nativeTransport);
+    await draw(undefined);
+    expect(shown()).toBe("");
+  });
+  it("shows the notice of a sidebar PC's session while that PC is selected, not the page's own healthy one, until dismissed", async () => {
+    const security = { suite: 1, notice: "pc_older" as const };
+    const transport = { route: "relay", security, close: () => {}, fetch: async () => Response.json({}), onRouteChange: () => () => {} } as unknown as OtherPcTransport;
+    let opened: Promise<OtherPcTransport> | undefined;
+    const pcs = new OtherPcs({
+      open: () => (opened = Promise.resolve(transport)), events: () => () => {}, hidden: () => false, onVisibility: () => () => {},
+      setTimeout: () => () => {}, storage: null, foldKey: (machineId) => machineId,
+    });
+    pcs.setCandidates([{ server_id: "pc1", name: "Laptop", relay: "wss://relay.ovis.sh" }]);
+    pcs.setInUse(otherPcId("pc1"));
+    // the list's own handler of the open is registered on its promise first: awaiting it after runs after that handler
+    await opened;
+    installOtherPcs(pcs);
+    cleanups.push(() => installOtherPcs(null));
+    setTransport({ ...nativeTransport, security: { suite: 1 } });
+    await draw("Desk PC");
+    expect(shown()).toBe("");
+    await browser.render(null);
+    await draw("Laptop", otherPcId("pc1"));
+    expect(shown()).toBe("Security downgraded. Update Ovis on Laptop.");
+    await act(async () => { browser.one<HTMLButtonElement>("button").click(); });
+    expect(shown()).toBe("");
+  });
+  it("draws a notice its channel names after admission, once the PC's suite history has it", async () => {
+    let security: { suite: number; notice?: SuiteNotice } = { suite: 1 };
+    const saved = Promise.withResolvers<void>();
+    const app = relayFixture();
+    cleanups.push(() => app.close());
+    const device = await relayDevice(app);
+    const transport = await openRelayTransport(offer, {
+      clock: new TestClock(),
+      openChannel: async () => {
+        const connection = await relayConnection(app, {});
+        await connection.auth(device);
+        return {
+          carrierOpen: true, mux: connection.mux, role: "drive", connectionId: "ef".repeat(16), sessionId: "ab".repeat(16),
+          server: { version: "0.5.16", relayProtocol: 1 },
+          device: { server_id: offer.server_id, device_id: device.id, private_key: device.keys.privateKey, public_spki: device.publicKey, label: "Test", server_public_key: "", relay: offer.relay },
+          get security() { return security; }, historySaved: saved.promise,
+          close: () => connection.stop(),
+        };
+      },
+    });
+    cleanups.push(() => transport.close());
+    setTransport(transport);
+    await draw("Desk PC");
+    expect(shown()).toBe("");
+    // the channel names the notice as its observation is written, then settles historySaved
+    await act(async () => { security = { suite: 1, notice: "pc_older" }; saved.resolve(); await saved.promise; });
+    expect(shown()).toBe("Security downgraded. Update Ovis on Desk PC.");
+  });
+
+  it("uses a session's notice up only while it is drawn on a visible page: hidden, or another PC than the one drawn, it stays owed", async () => {
+    let hidden = false;
+    Object.defineProperty(browser.window.document, "visibilityState", { configurable: true, get: () => hidden ? "hidden" : "visible" });
+    const own = securityNoticeShown(null);
+    const laptop = securityNoticeShown(otherPcId("pc1"));
+    expect(() => own("pc_suite_off")).not.toThrow();
+    hidden = true;
+    expect(() => own("pc_suite_off")).toThrow(SecurityNoticeNotShownError);
+    hidden = false;
+    // the sidebar's PC is drawn only while it is the PC selected
+    expect(() => laptop("pc_suite_off")).toThrow(SecurityNoticeNotShownError);
+    await draw("Laptop", otherPcId("pc1"));
+    expect(() => laptop("pc_suite_off")).not.toThrow();
+    hidden = true;
+    expect(() => laptop("pc_suite_off")).toThrow(SecurityNoticeNotShownError);
+    hidden = false;
+    await browser.render(null);
+    expect(() => laptop("pc_suite_off")).toThrow(SecurityNoticeNotShownError);
+  });
+
+  it("shows the notice a relay PC this server opens names on its roster row, and tells the server once it is seen", async () => {
+    const posted: string[] = [];
+    setTransport({ ...nativeTransport, security: { suite: 1 }, fetch: async (input, init) => { posted.push(`${init?.method} ${String(input)}`); return new Response(null, { status: 204 }); } });
+    await draw("Laptop", "account-pc1", { id: "account-pc1", security_notice: "pc_suite_off" });
+    expect(shown()).toBe("Security downgraded: Laptop turned its stronger encryption off.");
+    expect(posted).toEqual(["POST /api/machines/account-pc1/security-notice-seen"]);
+    await browser.render(null);
+    await draw("Laptop", "account-pc1", { id: "account-pc1" });
+    expect(shown()).toBe("");
+    // an older PC is named on every connection: nothing to tell its server
+    await browser.render(null);
+    await draw("Laptop", "account-pc1", { id: "account-pc1", security_notice: "pc_older" });
+    expect({ shown: shown(), posted: posted.length }).toEqual({ shown: "Security downgraded. Update Ovis on Laptop.", posted: 1 });
+  });
+});

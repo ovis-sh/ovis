@@ -28,13 +28,13 @@ import { nativeDirectSocket, nativeDirectTailnet } from "./directSocket.ts";
 import { enrollmentOf, indexedDeviceStore, indexedPendingPush, ServerIdentityChangedError, type RelayDevice, type SavedDevice } from "./device.ts";
 import { holdWaitMs } from "./joinHold.ts";
 import { clearPcRemoved, markPcRemoved, pcRemoval, readRemovals } from "./removedPcs.ts";
-import { signInEntry, failureOf, forgedOffer, forgetsDevice, iosBrowserTab, keyMismatch, offerOf, pairsAgainWithoutKey, shellEntry, oldDashboardHash, markRemovedPc, offerDigest, openWayOf } from "./shellState.ts";
+import { signInEntry, failureOf, forgedOffer, forgetsDevice, iosBrowserTab, keyMismatch, offerChangedOf, offerOf, pairsAgainWithoutKey, shellEntry, oldDashboardHash, markRemovedPc, offerDigest, openWayOf } from "./shellState.ts";
 import { LOCAL_MACHINE } from "../../../../../packages/protocol/machines.ts";
 import type { TelemetryOpenWay } from "../../../../../packages/protocol/telemetry.ts";
 import { usageCounters } from "../usageCounters.ts";
 import type { AccountView, Attempt, RelayShellMount, RelayShellState, SheetJoin } from "./shellState.ts";
 import { openRelayTransport, type RelayTransport } from "./transport.ts";
-import { currentOtherPcs, installOtherPcs, otherPcId, routedTransport } from "./otherPcs.ts";
+import { currentOtherPcs, installOtherPcs, otherPcId, routedTransport, securityNoticeShown } from "./otherPcs.ts";
 import { shellOtherPcs } from "./otherPcsShell.ts";
 import { refreshAccountPeers } from "./removalRefresh.ts";
 import { offerFromCode, shellRelayOf, TypedCodeError } from "./pairCode.ts";
@@ -1029,8 +1029,8 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
   const failed = async (error: unknown, attempt: Attempt): Promise<void> => {
     if (last !== attempt) return;
     comparison = null;
-    // change 8: a PC that turns the account key down (an old PC, or a refusal at sign-in) opens by the pairing saved here
-    // instead, once: the way it opened before, never a wait for the account, a removal or a join
+    const blocked = offerChangedOf(error, attempt.offer); if (blocked !== null) { show(blocked, attempt); return; }
+    // change 8: a PC that turns the account key down (an old PC, or a refusal at sign-in) opens by the pairing saved here instead, once: the way it opened before, never a wait for the account, a removal or a join
     if (attempt.pairingAfter !== undefined && pairingTakesOver(error)) {
       await connect({ ...attempt.pairingAfter, fellBack: true });
       return;
@@ -1250,7 +1250,7 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
         store: !attempt.paired ? withPairingConsent(store, attempt.consent) : store, label, signal: controller.signal,
         ...prepared,
         ...(attempt.extraRelays ? { extraRelays: attempt.extraRelays } : {}),
-        handOffSavedRefusals: attempt.paired,
+        handOffSavedRefusals: attempt.paired, onSecurityNotice: securityNoticeShown(null),
         onAssigned: (pcOnline) => {
           if (pcOnline === false && !launchedHere && entry.serverId === attempt.offer.server_id && entry.offer === null
             && attempt.paired && attempt.fresh !== true && attempt.pairingRefused === undefined) {
@@ -1536,7 +1536,7 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
   const cancelAttempt = (): void => { signInFor = null; press++; confirming = false; comparison = null; last = null; ownOffline = null; clearTimeout(holdTimer); opening?.abort(); opening = null; hintAbort?.abort(); hintAbort = null; frontSteps?.abort(); frontSteps = null; updates.cancel(); if (transport && !enrolling.has(transport)) transport.close(); transport = null; };
   const retry = (): void => {
     if (shown?.kind === "ready" && shown.enrollment === "failed" && transport && last) { show({ ...shown, enrollment: "pending" }); enroll(transport, last); return; }
-    if (last === null || !(shown?.kind === "failed" || shown?.kind === "outdated" || shown?.kind === "compare" && shown.wrong)) return;
+    if (last === null || !(shown?.kind === "failed" || shown?.kind === "outdated" || shown?.kind === "offer-changed" || shown?.kind === "compare" && shown.wrong)) return;
     updates.cancel(); transport?.close(); transport = null;
     // an account sign-in that ended on the PC not having read this device's sign-in, or on the account not answering: the
     // account sign-in again, by the one rule and the key a read made now gives, never the key the failed attempt carried

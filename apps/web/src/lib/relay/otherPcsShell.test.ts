@@ -12,7 +12,7 @@ import { MuxProtocolError } from "../../../../../packages/mux/relay-mux.ts";
 import { readRemovals } from "./removedPcs.ts";
 import { indexedDeviceStore, type RelayDevice } from "./device.ts";
 import { useRosterState } from "../useMachineRoster.ts";
-import { installOtherPcs, otherPcId, withOtherPcs } from "./otherPcs.ts";
+import { drawingSecurityNotice, installOtherPcs, otherPcId, SecurityNoticeNotShownError, withOtherPcs } from "./otherPcs.ts";
 import { shellOtherPcs, type ShellAccount } from "./otherPcsShell.ts";
 import type { RelayTransportOptions } from "./transport.ts";
 
@@ -165,6 +165,35 @@ describe("the account's PCs the sidebar lists (shellOtherPcs, pcOpenability)", (
         return counted;
       } finally { pcs.dispose(); }
     };
+
+    // DESIGN 2.3: a sidebar PC's one-time notice is used up only while it is drawn, the PC selected, on a visible page
+    it("gives the account key's open and the saved pairing's a notice listener that uses the notice up only while that PC is drawn", async () => {
+      const device = await saved("paired");
+      await indexedDeviceStore.update(device.server_id, () => device);
+      const listeners: ((notice: "pc_suite_off") => void)[] = [];
+      const both = Promise.withResolvers<void>();
+      const signInKey = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"])).privateKey;
+      const openKey = { account: "acct", sign_in_id: "s1", no: 1, key: { private_key: signInKey, public_spki: "account-spki" } } as unknown as SignInKey;
+      const pcs = shellOtherPcs({
+        label: "test", account: { ...signedIn(null), openKey, state: { kind: "signed-in", provider: "github", pcs: [pairedRow], error: null } },
+        open: async (_offer, options?: RelayTransportOptions) => {
+          listeners.push(options?.onSecurityNotice as (notice: "pc_suite_off") => void);
+          if (listeners.length === 2) both.resolve();
+          // the account's key first, turned down by an old PC: the saved pairing is the second way
+          if (options?.accountOpensAll === true) throw new AccountOpenUnsupportedError();
+          throw stop();
+        },
+      });
+      try {
+        await pcs.readAccount();
+        pcs.setCandidates([{ server_id: row.server_id, name: "Desk", relay: "wss://relay.example" }]);
+        pcs.setInUse(otherPcId(row.server_id));
+        await Promise.race([both.promise, new Promise((_, fail) => setTimeout(() => fail(new Error(`opened ${listeners.length}`)), 3_000))]);
+      } finally { pcs.dispose(); }
+      for (const listener of listeners) expect(() => listener("pc_suite_off")).toThrow(SecurityNoticeNotShownError);
+      const drawn = drawingSecurityNotice(otherPcId(row.server_id));
+      try { for (const listener of listeners) expect(() => listener("pc_suite_off")).not.toThrow(); } finally { drawn(); }
+    });
 
     it("PR 16: counts a tree the account key opened as account_key", async () => {
       expect(await counts(pairedRow, await saved("paired"), () => null)).toEqual(["account_key"]);

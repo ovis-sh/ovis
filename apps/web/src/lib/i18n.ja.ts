@@ -735,6 +735,8 @@ const BASE: Record<string, string> = {
   "This can only be done on that PC itself.": "これはそのPC本体でしかできません。",
   "This PC is locked: only devices approved on its own screen can open it.": "このPCはロックされています。このPCの画面で承認したデバイスだけが開けます。",
   "Last checked {when}": "最終確認: {when}",
+  "Security downgraded. Update Ovis on {name}.": "セキュリティが低下しています。{name} の Ovis を更新してください。",
+  "Security downgraded: {name} turned its stronger encryption off.": "セキュリティが低下しました: {name} でより強力な暗号化がオフにされました。",
 };
 
 export const JA_PARTS: Record<string, Record<string, string>> = {
