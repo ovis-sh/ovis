@@ -612,7 +612,8 @@ async function main(): Promise<void> {
   const ordered = scripts.map((s) => results.find((r) => r.script === s)!).filter(Boolean);
   const flaky = ordered.filter((r) => scriptOutcome(r.code, r.firstLog !== undefined) === "flaky");
   const notQuarantined = flaky.filter((r) => quarantine(r.script).state !== "quarantined");
-  const unexcused = queueRun ? [] : notQuarantined;
+  // a soak run of main excuses nothing, quarantined or not: finding these is what it is for
+  const unexcused = soakRun() ? flaky : queueRun ? [] : notQuarantined;
   for (const result of ordered) {
     const outcome = scriptOutcome(result.code, result.firstLog !== undefined);
     const status = outcome === "flaky" && unexcused.includes(result) ? "!" : { pass: " ", flaky: "~", fail: "!" }[outcome];

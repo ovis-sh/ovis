@@ -1,17 +1,15 @@
 name: Soak
 # A strict run of main's full suites on CI-only VM runners that sit idle, to find flaky tests before they take a pull
-# request out of the merge queue. scripts/soak-dispatch.ts starts it, from a timer on the maintainer's PC, only while at
-# least 4 CI-only runners are idle and no merge queue run is waiting, and gives it half of them (`slots`, the most of its
-# jobs at once), so real CI always finds a runner. Every test that fails is recorded (OVIS_SOAK=1,
-# scripts/queue-flakes.ts), a second failure too, and .github/workflows/queue-flakes.yml writes each into the flake
-# ledger with its runner and the runner's throttling. It gates nothing: no pull request or ruleset waits for it.
+# request out of the merge queue. A timer on the maintainer's PC starts it (scripts/soak-dispatch.ts dispatch) when at
+# least 4 CI-only runners are free and no merge queue run is waiting; its first job, on GitHub's runner, asks again
+# (scripts/soak-dispatch.ts admit) and gives the soak half of the free ones (`slots`, the most of its jobs at once), or
+# cancels the run. Every test that fails is recorded (OVIS_SOAK=1, scripts/queue-flakes.ts) and nothing is excused, and
+# .github/workflows/queue-flakes.yml writes each into the flake ledger with its runner and the runner's throttling. It
+# gates nothing: no pull request or ruleset waits for it. The job token reaches the soak jobs' setup as it does every CI
+# job's (setup-ci's pinned Rust PTY host and herdr downloads, and the pinned ffmpeg step); no test step gets it.
 on:
   workflow_dispatch:
     inputs:
-      slots:
-        description: The most soak jobs at once (half of the idle CI-only runners)
-        required: true
-        default: '2'
       seeds:
         description: Fresh seeds for each TUI property test
         required: false
@@ -26,14 +24,45 @@ concurrency:
   group: soak
   cancel-in-progress: false
 jobs:
+  admit:
+    name: Admit the soak
+    # GitHub-hosted: it takes none of the runners it counts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write
+    outputs:
+      slots: ${{ steps.admit.outputs.slots }}
+    steps:
+      - name: Main only
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::A soak runs main only, not $GITHUB_REF"
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ci
+        with:
+          cache: none
+      - name: Ask the runners again
+        id: admit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_VM_RUNNERS: ${{ vars.CI_VM_RUNNERS }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: bun scripts/soak-dispatch.ts admit --repo "$REPO" --run "$RUN_ID" >> "$GITHUB_OUTPUT"
   soak:
     name: Soak (${{ matrix.part }})
-    if: github.ref == 'refs/heads/main'
+    needs: admit
+    if: needs.admit.outputs.slots != '' && needs.admit.outputs.slots != '0'
     runs-on: [self-hosted, ovis-vm-ci]
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      max-parallel: ${{ fromJSON(inputs.slots) }}
+      max-parallel: ${{ fromJSON(needs.admit.outputs.slots) }}
       matrix:
         part: [unit, integration 1/3, integration 2/3, integration 3/3, browser ui, browser 1/5, browser 2/5, browser 3/5, browser 4/5, browser 5/5, tui seeds, zoom card]
     env:

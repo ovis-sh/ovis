@@ -102,6 +102,7 @@ const otherUses = [
   "queue-flakes.yml/import/Fold the old tracking issue in and close it",
   "queue-flakes.yml/record/Look for anything to record",
   "queue-flakes.yml/record/Record the run's flakes in the ledger",
+  "soak.yml/admit/Ask the runners again",
   "release-validate.yml/reuse/Ask whether main's CI already passed this commit",
   "release-validate.yml/render/Find the last published Ovis release",
   "release.yml/publish/Publish the validated commit",

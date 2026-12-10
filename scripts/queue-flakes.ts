@@ -53,6 +53,8 @@ export interface FlakeRecord {
   readonly tests: readonly string[];
   /** what the second run did: "failed" and "not-rerun" (stopped at its time limit, or reruns off) are recorded by a soak run only */
   readonly retry: "passed" | "failed" | "not-rerun";
+  /** a soak's property-test seed that made the file fail, `<variable>=<value>` (scripts/soak-part.ts) */
+  readonly seed?: string;
   readonly run: string | null;
   readonly attempt: number | null;
   readonly event: string | null;
