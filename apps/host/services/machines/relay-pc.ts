@@ -93,17 +93,18 @@ interface SavedKey {
 function savedObservations(value: unknown): SuiteObservation[] {
   if (!Array.isArray(value)) return [];
   return value.filter((entry): entry is SuiteObservation => typeof entry === "object" && entry !== null
-    && typeof (entry as SuiteObservation).id === "string" && typeof (entry as SuiteObservation).checked === "boolean").slice(-16);
+    && typeof (entry as SuiteObservation).id === "string" && Number.isSafeInteger((entry as SuiteObservation).at)
+    && typeof (entry as SuiteObservation).checked === "boolean").slice(-16);
 }
 
 /** The saved suite history, kept only as far as it still holds: a record that no longer verifies for this PC is dropped. */
 function savedSuite(value: unknown, serverId: string): RelayDevice["suite"] {
   if (typeof value !== "object" || value === null) return undefined;
-  const { best, record, unshown, applied } = value as Record<string, unknown>;
+  const { best, record, recordObservedAt, unshown } = value as Record<string, unknown>;
   if (!Number.isSafeInteger(best) || (best as number) < 1) return undefined;
-  const ids = Array.isArray(applied) ? applied.filter((id): id is string => typeof id === "string").slice(-32) : [];
-  return { best: best as number, ...(verifySuiteRecord(record, serverId) ? { record } : {}), ...(unshown === "pc_suite_off" ? { unshown } : {}),
-    ...(ids.length === 0 ? {} : { applied: ids }) };
+  const held = verifySuiteRecord(record, serverId);
+  return { best: best as number, ...(held ? { record } : {}),
+    ...(held && Number.isSafeInteger(recordObservedAt) ? { recordObservedAt: recordObservedAt as number } : {}), ...(unshown === "pc_suite_off" ? { unshown } : {}) };
 }
 
 /**

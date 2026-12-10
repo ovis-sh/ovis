@@ -154,8 +154,6 @@ interface KeyHistory {
 export const HISTORY_ORDER_MS = 1_000;
 /** The most observations a row keeps waiting for the history (RelayDevice suite_pending); the oldest go first. */
 const SUITE_PENDING_MAX = 16;
-/** How many of the latest observations the history names as applied (RelayDevice suite `applied`). */
-const SUITE_APPLIED_MAX = 32;
 /** `previous`, or the end of HISTORY_ORDER_MS, whichever comes first. */
 function after(previous: Promise<void>): Promise<void> {
   return new Promise<void>((resolve) => {
@@ -197,12 +195,17 @@ function enqueue(kept: KeyHistory, serverId: string, step: () => Promise<void>):
  * One observation applied to the history as it is: the move of `best` (Q13), the record's change, which only a checked
  * record of its own makes, and the notices it owns. A pc_suite_off is owned by the observation that made the move, or, when
  * one is owed from before, by the first observation of the write (`claimed`): one owner for each, never a copy.
+ *
+ * The record follows time, not ids: the history keeps when the record it holds was observed (`recordObservedAt`), and
+ * an observation from before that (a copy left on a row, replayed later) never changes it. One made after it applies by
+ * the record's own rule (nextSuiteRecord), so a later authentic lower seq is still taken, and logged.
  */
 function applyObservation(value: RelayDevice["suite"], observation: SuiteObservation, serverId: string, claimed: boolean) {
-  // one already in the history (a copy left on another row that went with a write of its own) changes nothing again
-  if (value !== undefined && value.applied?.includes(observation.id)) return { suite: value, outcome: { notices: [] }, claimed };
   const decided = suiteNotice(value?.best, CHANNEL_SUITE, observation.checked);
-  const next = observation.checked ? nextSuiteRecord(value?.record, observation.record, serverId) : { record: value?.record };
+  const current = value?.recordObservedAt === undefined || observation.at >= value.recordObservedAt;
+  const next = observation.checked && current ? nextSuiteRecord(value?.record, observation.record, serverId) : { record: value?.record };
+  // a valid record brought now, new or the same again, is the record as of now
+  const recordObservedAt = observation.checked && current && next.change !== "invalid" && next.record !== undefined ? observation.at : value?.recordObservedAt;
   const notices: SuiteNotice[] = [];
   let unshown = value?.unshown;
   let owns = claimed;
@@ -210,7 +213,7 @@ function applyObservation(value: RelayDevice["suite"], observation: SuiteObserva
   else if (unshown !== undefined && !owns) { notices.push(unshown); owns = true; }
   if (decided.notice === "pc_older") notices.push(decided.notice);
   const suite: NonNullable<RelayDevice["suite"]> = { best: decided.best, ...(next.record === undefined ? {} : { record: next.record }),
-    ...(unshown === undefined ? {} : { unshown }), applied: [...value?.applied ?? [], observation.id].slice(-SUITE_APPLIED_MAX) };
+    ...(recordObservedAt === undefined ? {} : { recordObservedAt }), ...(unshown === undefined ? {} : { unshown }) };
   return { suite, outcome: { notices, ...(next.change === undefined ? {} : { change: next.change }) }, claimed: owns };
 }
 const logRecordChange = (serverId: string, change: string | undefined): void => {
@@ -226,9 +229,10 @@ function writeObservations(store: RelayDeviceStore, history: SuiteHistory, serve
   const kept = keyHistory(history, `${serverId} ${serverPublicKey}`);
   enqueue(kept, serverId, async () => {
     const row = await store.get(serverId);
-    // what the row keeps from earlier runs (older), then this client's own, each once, in the order they were seen
+    // what the row keeps and this client's own, each once, in the order they were observed
     const onRow = (row?.suite_pending ?? []).filter((observation) => !kept.pending.has(observation.id));
-    const batch = [...onRow, ...kept.pending.values()].filter((observation) => !kept.inFlight.has(observation.id));
+    const batch = [...onRow, ...kept.pending.values()].filter((observation) => !kept.inFlight.has(observation.id))
+      .sort((a, b) => a.at - b.at);
     if (batch.length === 0) return;
     for (const observation of batch) kept.inFlight.add(observation.id);
     const outcomes = new Map<string, Outcome>();
@@ -688,7 +692,7 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
         throw new MuxProtocolError("auth_failed", "AUTH_OK named a different device");
       }
       // what this connection saw of the PC's suites, kept on its row with admission until the history has it
-      const observation: SuiteObservation = { id: crypto.randomUUID(), checked: stated !== undefined, ...(stated?.record === undefined ? {} : { record: stated.record }) };
+      const observation: SuiteObservation = { id: crypto.randomUUID(), at: Date.now(), checked: stated !== undefined, ...(stated?.record === undefined ? {} : { record: stated.record }) };
       const admitted = await store.update(offer.server_id, (current) => {
         // a first pairing's key is saved only now that the PC has admitted it (device.ts getDevice)
         const kept = current ?? (device.device_id === null ? device : undefined);
