@@ -80,7 +80,7 @@ describe.skipIf(!bin || process.platform === "win32")("terminals Ovis starts on 
     const adapter = await startRuntime(join(root, "ovis-state"), async () => ({ bin: bin!, version }));
     if (!adapter) throw new Error("runtime did not start");
     try {
-      const made = await workspaceCreate({ cwd: join(root, "home"), label: "served" }, adapter.socketPath);
+      const made = await workspaceCreate({ cwd: join(root, "home"), label: "served" }, adapter.address);
       colour(await paneEnv(made.root_pane.pane_id));
     } finally { await adapter.stop(); }
   }, TEST_MS);

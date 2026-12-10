@@ -236,6 +236,30 @@ describe("herdr socket", () => {
       "Call herdr through the typed wrappers in apps/host/herdr/client.ts: one connection per call, never a pooled or second client. A unix socket that is not herdr's gets an entry with its reason in UNIX_CONNECT_ALLOWED (Bun.connect) or NET_CONNECT_ALLOWED (node:net) in apps/host/conventions.test.ts. A TCP connection (`{ host, port }`) is not flagged.");
   });
 
+  // herdr-core's answers are served in this process (apps/host/herdr/wire.ts): nothing of herdr-core listens for
+  // another process, on a unix socket, a pipe or a port. A presence a peer checks lives outside it
+  // (apps/host/services/machines/presence.ts) and speaks nothing
+  const LISTEN = /\bBun\s*\.\s*(?:listen|serve)\s*\(|(?<![.\w$])createServer\s*\(|\.\s*listen\s*\(/;
+  const listens = (file: string, code: string): string[] => {
+    const stripped = stripComments(code);
+    return [...stripped.matchAll(new RegExp(LISTEN.source, "g"))].map((match) => `${file}:${lineOf(stripped, match.index)}`);
+  };
+  const herdrCoreCode = (): string[] => [...files("apps/host/herdr-core/**/*.{ts,mjs,js}"), ...under([HOME.hc], "**/*.{ts,mjs,js}")].filter((file) => !isTestCode(file));
+
+  it("listens on nothing in herdr-core", () => {
+    expect(herdrCoreCode()).toContain("apps/host/herdr-core/runtime.ts");
+    fail(herdrCoreCode().flatMap((file) => listens(file, read(file))),
+      "herdr-core answers herdr's calls in this process (serveWire in apps/host/herdr/wire.ts): it listens on no socket, pipe or port. A peer that needs something to find at the address checks apps/host/services/machines/presence.ts, which speaks nothing.");
+  });
+
+  it("knows a listen from a mention", () => {
+    const found = (code: string) => listens("example.ts", code).length;
+    expect(found("Bun.listen({ unix: path, socket })")).toBe(1);
+    expect(found("Bun.serve({ unix: path, fetch })")).toBe(1);
+    expect(found("import { createServer } from \"node:net\";\ncreateServer().listen(path);")).toBe(2);
+    expect(found("// Bun.listen({ unix }) was the adapter\nconst listening = herdrMayListen(path);")).toBe(0);
+  });
+
   it("tells a unix socket from a TCP one", () => {
     const found = (code: string) => unixConnects("example.ts", code).length;
     expect(found("Bun.connect({ unix: path, socket })")).toBe(1);
