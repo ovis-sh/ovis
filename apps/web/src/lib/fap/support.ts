@@ -23,7 +23,11 @@ export function linkSupport(open: Opener, probe: () => Promise<number>, terminal
   return {
     /** A link to the host of this boot, or why there is none; `bootId` is the host's `web_ui.boot_id`. */
     async connect(bootId: string): Promise<{ link: ReturnType<typeof socketLink> } | { unavailable: LinkUnavailable }> {
-      if (notOffered.has(bootId)) return { unavailable: { reason: "not_offered" } };
+      if (notOffered.has(bootId)) {
+        // the memory holds only while the terminal socket to that host is up; without it, it is dropped and asked again
+        if (terminalConnected()) return { unavailable: { reason: "not_offered" } };
+        notOffered.delete(bootId);
+      }
       const link = socketLink(open);
       try {
         await link.hello();

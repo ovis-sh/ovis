@@ -64,6 +64,8 @@ export function socketLink(open: (path: FapSocketPath) => WebSocketLike): Link &
   let markEnded: (why: LinkUnavailable) => void = () => undefined;
   const ended = new Promise<LinkUnavailable>((resolve) => { markEnded = resolve; });
   const waiting = new Map<number, (reply: Reply | undefined) => void>();
+  /** Requests whose frame went out: only these are cancelled on the wire; one not yet sent is dropped. */
+  const sent = new Set<number>();
   /** Requests waiting for the socket to open; released by its open or by the link's end. */
   let opening: (() => void)[] = [];
   const release = () => { const waiters = opening; opening = []; for (const resolve of waiters) resolve(); };
@@ -121,7 +123,7 @@ export function socketLink(open: (path: FapSocketPath) => WebSocketLike): Link &
       waiting.set(id, resolve);
       void connected().then(() => {
         if (finished !== undefined) { waiting.delete(id); resolve(undefined); return; }
-        if (waiting.has(id)) send({ jsonrpc: "2.0", id, method, params });
+        if (waiting.has(id)) { sent.add(id); send({ jsonrpc: "2.0", id, method, params }); }
       }).catch(() => { waiting.delete(id); resolve(undefined); });
     });
     return { id, answer };
@@ -155,12 +157,24 @@ export function socketLink(open: (path: FapSocketPath) => WebSocketLike): Link &
     } catch {
       return local("params_not_json", "not_reached", "A call's params must be plain JSON.", "invalid_arguments");
     }
+    const stopped = () => local("aborted", "not_reached", "The call was stopped before it was sent.");
+    if (limits?.signal?.aborted) return stopped();
+    // this caller's wait for hello ends with its own signal; hello itself goes on for the others
+    let offered: SocketHello | "aborted";
+    let onWaitAbort: (() => void) | undefined;
     try {
-      await hello();
+      offered = await Promise.race([
+        hello(),
+        new Promise<"aborted">((resolve) => { onWaitAbort = () => resolve("aborted"); limits?.signal?.addEventListener("abort", onWaitAbort, { once: true }); }),
+      ]);
     } catch (error) {
       return local(error instanceof LinkUnavailableError ? error.why.reason : "hello_failed", "not_reached", "The agent link is not available here.");
+    } finally {
+      if (onWaitAbort !== undefined) limits?.signal?.removeEventListener("abort", onWaitAbort);
     }
-    if (limits?.signal?.aborted) return local("aborted", "not_reached", "The call was stopped before it was sent.");
+    if (offered === "aborted" || limits?.signal?.aborted) return stopped();
+    // an op this host does not offer is refused here: the socket would take it as a protocol error and close
+    if (op === "" || !offered.ops.includes(op)) return local("op_not_offered", "not_reached", `This PC's agent link does not offer ${op || "an empty op"}.`, "unsupported");
     const { id, answer } = request("call", { op, params: snapshot });
     const onAbort = () => { send({ jsonrpc: "2.0", method: "cancel", params: { id } }); const settle = waiting.get(id); waiting.delete(id); settle?.(undefined); };
     limits?.signal?.addEventListener("abort", onAbort, { once: true });
@@ -207,6 +221,7 @@ export function socketLink(open: (path: FapSocketPath) => WebSocketLike): Link &
             }
             if (over === undefined) return;
             done = true;
+            signal?.removeEventListener("abort", stop);
             for (const waiter of waiters.splice(0)) {
               if (over.error !== undefined) waiter.reject(new StreamEndedError(over.error)); else waiter.resolve({ done: true, value: undefined });
             }
@@ -217,7 +232,11 @@ export function socketLink(open: (path: FapSocketPath) => WebSocketLike): Link &
           if (done) return;
           done = true;
           queue.length = 0;
-          if (sub !== undefined) { streams.delete(sub); if (over === undefined) send({ jsonrpc: "2.0", method: "cancel", params: { id: sub } }); }
+          if (sub !== undefined) {
+            streams.delete(sub);
+            if (sent.has(sub)) { if (over === undefined) send({ jsonrpc: "2.0", method: "cancel", params: { id: sub } }); }
+            else { const settle = waiting.get(sub); waiting.delete(sub); settle?.(undefined); }
+          }
           signal?.removeEventListener("abort", stop);
           for (const waiter of waiters.splice(0)) waiter.resolve({ done: true, value: undefined });
         };
@@ -240,7 +259,7 @@ export function socketLink(open: (path: FapSocketPath) => WebSocketLike): Link &
             const { id, answer } = request("subscribe", wire);
             sub = id;
             streams.set(id, { push: (event) => { queue.push(event); settle(); }, end: (error) => { over = error === undefined ? {} : { error }; settle(); } });
-            void connected().then(() => send({ jsonrpc: "2.0", method: "credit", params: { sub: id, n: WINDOW } }));
+            void connected().then(() => { if (!done && sent.has(id)) send({ jsonrpc: "2.0", method: "credit", params: { sub: id, n: WINDOW } }); });
             const reply = await answer;
             if (reply?.error !== undefined && !done) {
               streams.delete(id);

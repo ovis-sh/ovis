@@ -98,6 +98,76 @@ describe("the web's agent link", () => {
     }
   });
 
+  it("answers a call stopped while hello waits at once, and sends it nowhere", async () => {
+    const fake = fakeSocket();
+    const link = socketLink(() => fake.socket);
+    const stop = new AbortController();
+    const answer = link.call("thread_list", {}, { signal: stop.signal });
+    fake.open();
+    expect(await fake.next()).toMatchObject({ id: 1, method: "hello" });
+    stop.abort();
+    expect(await answer).toMatchObject({ kind: "error", error: { details: { reason: "aborted", link: { phase: "not_reached" } } } });
+    fake.answer({ jsonrpc: "2.0", id: 1, result: HELLO });
+    // the stopped call took no id: the next call is the second request on this socket
+    void link.call("thread_list", {});
+    expect(await fake.next()).toMatchObject({ id: 2, method: "call" });
+  });
+
+  it("refuses an op the host did not offer, or an empty one, without sending it", async () => {
+    const fake = fakeSocket();
+    const link = socketLink(() => fake.socket);
+    const ready = link.hello();
+    fake.open();
+    await fake.next();
+    fake.answer({ jsonrpc: "2.0", id: 1, result: HELLO });
+    await ready;
+    for (const op of ["install", ""]) expect(await link.call(op, {})).toMatchObject({ kind: "error", error: { code: "unsupported", details: { reason: "op_not_offered" } } });
+    void link.call("thread_list", {});
+    expect(await fake.next()).toMatchObject({ id: 2, method: "call", params: { op: "thread_list" } });
+  });
+
+  it("sends nothing for a stream returned before its subscribe went out", async () => {
+    const fake = fakeSocket();
+    const link = socketLink(() => fake.socket);
+    const values = link.subscribe({ thread: "t" })[Symbol.asyncIterator]();
+    const first = values.next();
+    fake.open();
+    expect(await fake.next()).toMatchObject({ id: 1, method: "hello" });
+    await values.return?.();
+    expect(await first).toEqual({ done: true, value: undefined });
+    fake.answer({ jsonrpc: "2.0", id: 1, result: HELLO });
+    void link.call("thread_list", {});
+    expect(await fake.next()).toMatchObject({ method: "call" });
+  });
+
+  it("lets go of its abort listener when a stream ends", async () => {
+    let listeners = 0;
+    const signal = { aborted: false, addEventListener: () => { listeners += 1; }, removeEventListener: () => { listeners -= 1; } };
+    const fake = fakeSocket();
+    const link = socketLink(() => fake.socket);
+    const values = link.subscribe({ thread: "t", signal })[Symbol.asyncIterator]();
+    const first = values.next();
+    fake.open();
+    await fake.next();
+    fake.answer({ jsonrpc: "2.0", id: 1, result: HELLO });
+    await fake.next();
+    await fake.next();
+    expect(listeners).toBe(1);
+    fake.answer({ jsonrpc: "2.0", method: "end", params: { sub: 2 } });
+    expect(await first).toEqual({ done: true, value: undefined });
+    expect(listeners).toBe(0);
+  });
+
+  it("asks again once the terminal socket to that host is down, though it remembered not offered", async () => {
+    let up = true;
+    let opens = 0;
+    const support = linkSupport(() => { opens += 1; const fake = fakeSocket(); queueMicrotask(() => fake.refuse()); return fake.socket; }, async () => 200, () => up);
+    expect(await support.connect("boot")).toEqual({ unavailable: { reason: "not_offered" } });
+    up = false;
+    expect(await support.connect("boot")).toEqual({ unavailable: { reason: "lost" } });
+    expect(opens).toBe(2);
+  });
+
   it("says why a host has no link (101), and tries again next time", async () => {
     let opens = 0;
     const support = linkSupport(() => {
