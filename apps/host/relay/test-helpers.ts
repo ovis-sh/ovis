@@ -5,9 +5,9 @@ import { join } from "node:path";
 import type { ClientMessage, ServerMessage } from "../../../packages/protocol/protocol.ts";
 import { deriveServerId } from "../../../packages/crypto/relay-server-proof.ts";
 import { signSuiteRecord } from "../../../packages/crypto/suite-record.ts";
-import type { SuiteRecord } from "../../../packages/crypto/suite-record.ts";
+import type { SuiteNotice, SuiteRecord } from "../../../packages/crypto/suite-record.ts";
 import { openRelayChannel } from "../../../packages/mux/relay-channel.ts";
-import type { RelaySocket } from "../../../packages/mux/relay-channel.ts";
+import type { RelayChannelOptions, RelaySocket } from "../../../packages/mux/relay-channel.ts";
 import type { RelayDevice, RelayDeviceStore } from "../../../packages/mux/relay-device.ts";
 import type { RelayOffer } from "../../../packages/mux/relay-offer.ts";
 import {
@@ -186,6 +186,8 @@ export interface TapClose { readonly by: "phone" | "pc"; readonly code: number }
  */
 export function relayTap(edit: { readonly hello?: (text: string) => string; readonly ready?: (text: string) => string } = {}) {
   const texts: { readonly from: "phone" | "pc"; readonly text: string }[] = [];
+  /** the records (binary frames) the phone tried to send, counted before anything else looks at them */
+  let phoneRecords = 0;
   const closed = deferred<TapClose>();
   let first: TapClose | undefined;
   let listener: RelaySocket["onmessage"] = null;
@@ -208,6 +210,7 @@ export function relayTap(edit: { readonly hello?: (text: string) => string; read
     binaryType: "arraybuffer",
     get readyState() { return first ? 3 : 1; },
     send: (data) => {
+      if (typeof data !== "string") phoneRecords += 1;
       if (first) return;
       const sent = carry("phone", data);
       void pc.onmessage?.({ data: sent, isBinary: typeof sent !== "string" });
@@ -236,6 +239,9 @@ export function relayTap(edit: { readonly hello?: (text: string) => string; read
     get ended(): TapClose | undefined { return first; },
     get hello(): string | undefined { return texts.find((text) => text.from === "phone")?.text; },
     get ready(): string | undefined { return texts.find((text) => text.from === "pc")?.text; },
+    get phoneRecords(): number { return phoneRecords; },
+    /** the relay drops the phone: it hears 1012, unless it closed first */
+    relayCloses(): void { end({ by: "pc", code: 1001 }); },
   };
 }
 
@@ -270,62 +276,105 @@ export const signedBy = (keys: KeyPair, suites: readonly number[], seq: number):
  * A paired phone signing in to a real host session through `relayTap`, with an in-memory device store: the phone's real
  * channel (openRelayChannel) and the PC's real protected channel and RelaySession. `pcSuites` is what the PC reads as the
  * suites it accepts (suite 1 alone without it); `noHybrid` leaves suite 2 out of the phone's hello; `keys` is the PC's
- * identity, a new one by default. `cleanup` gets the steps that end what this made.
+ * identity, a new one by default, and the same one across calls is the same PC. `cleanup` gets the steps that end what
+ * this made.
  */
-export async function tappedConnection(cleanup: (() => unknown)[], { editHello, editReady, editWelcome, record, suite, pcSuites, noHybrid, keys = generateKeyPair() }: {
+export async function tappedConnection(cleanup: (() => unknown)[], {
+  editHello, editReady, editWelcome, record, suite, pcSuites, noHybrid, keys = generateKeyPair(), history, suites, channel,
+  holdFinalWelcome, afterFinalWelcome, holdAuthOk, listen = true, on, device: given, store: givenStore,
+}: {
   readonly editHello?: (text: string) => string;
   readonly editReady?: (text: string) => string;
   readonly editWelcome?: (welcome: Record<string, unknown>) => Record<string, unknown>;
   /** what the PC sends as its suite record; a fresh one over the suites it read by default */
   readonly record?: (pc: TappedPc) => unknown;
-  /** what the phone stored of this PC's suites before */
+  /** what the phone stored of this PC's suites before, on its row */
   readonly suite?: (pc: TappedPc) => RelayDevice["suite"];
   readonly pcSuites?: readonly number[] | (() => readonly number[]);
   readonly noHybrid?: boolean;
   readonly keys?: KeyPair;
+  /** the store's suite history by PC key (RelayDeviceStore.suites), which outlives the row */
+  readonly history?: Map<string, NonNullable<RelayDevice["suite"]>>;
+  /** the store's suite history as given, in place of `history` */
+  readonly suites?: RelayDeviceStore["suites"];
+  readonly channel?: Partial<RelayChannelOptions>;
+  /** pass an onSecurityNotice that keeps what it is told in `notices`; true by default */
+  readonly listen?: boolean;
+  /** the PC's host, its device and the phone's store, when the test makes them: a reconnect reuses them */
+  readonly on?: ReturnType<typeof relayFixture>;
+  readonly device?: Awaited<ReturnType<typeof relayDevice>>;
+  readonly store?: RelayDeviceStore;
+  /** the PC sends its final WELCOME only once this settles */
+  readonly holdFinalWelcome?: Promise<unknown>;
+  /** the PC sends AUTH_OK only once `until` settles; `held` is told when it was ready to */
+  readonly holdAuthOk?: { readonly held: () => void; readonly until: Promise<unknown> };
+  /** run once the PC's final WELCOME reached the phone */
+  readonly afterFinalWelcome?: (tap: ReturnType<typeof relayTap>) => void;
 } = {}) {
-  const fixture = relayFixture();
-  cleanup.push(() => fixture.close());
-  const device = await relayDevice(fixture);
+  const fixture = on ?? relayFixture();
+  if (!on) cleanup.push(() => fixture.close());
+  const device = given ?? await relayDevice(fixture);
   const pc: TappedPc = { keys, serverId: deriveServerId(keys.publicKey) };
   const offer: RelayOffer = { v: 1, server_id: pc.serverId, server_public_key: exportPublicKey(keys.publicKey), relay: "wss://relay.ovis.example" };
   const stored = suite?.(pc);
   let saved: RelayDevice | undefined = { server_id: offer.server_id, device_id: device.id, private_key: device.keys.privateKey,
     public_spki: device.publicKey, label: "Phone", server_public_key: offer.server_public_key, relay: offer.relay, ...(stored ? { suite: stored } : {}) };
   let writes = 0;
-  const store: RelayDeviceStore = {
+  const store: RelayDeviceStore = givenStore ?? {
     get: async () => saved, update: async (_id, change) => { writes += 1; return (saved = change(saved)); },
     list: async () => saved ? [saved] : [], remove: async () => { saved = undefined; },
+    ...(suites ? { suites } : {}),
+    ...(history ? { suites: {
+      update: async (serverId: string, serverPublicKey: string, change: (current: RelayDevice["suite"]) => RelayDevice["suite"]) => {
+        const next = change(history.get(`${serverId} ${serverPublicKey}`));
+        if (next) history.set(`${serverId} ${serverPublicKey}`, next);
+      },
+    } } : {}),
   };
   const tap = relayTap({ ...(editHello ? { hello: editHello } : {}), ...(editReady ? { ready: editReady } : {}) });
   // what the PC's session read, by frame type: the phone's HELLO may come before the session exists, and is held for it
   const read: number[] = [];
   const early: (string | ArrayBuffer)[] = [];
   let session: RelaySession | undefined;
-  const suites = typeof pcSuites === "function" ? pcSuites : pcSuites && (() => pcSuites);
-  const daemonOpening = openDaemonSecureChannel(tap.pc, { daemonKeyPair: keys, ...(suites ? { suites } : {}), events: { onmessage: (data) => {
+  const accepted = typeof pcSuites === "function" ? pcSuites : pcSuites && (() => pcSuites);
+  const daemonOpening = openDaemonSecureChannel(tap.pc, { daemonKeyPair: keys, ...(accepted ? { suites: accepted } : {}), events: { onmessage: (data) => {
     if (typeof data !== "string") read.push(decodeFrame(new Uint8Array(data)).type);
     if (session) session.receive(data); else early.push(data);
   } } });
-  const opening = openRelayChannel(offer, { store, socket: () => tap.phone, ...(noHybrid ? { noHybrid } : {}) });
+  const notices: SuiteNotice[] = [];
+  const opening = openRelayChannel(offer, { ...listen ? { onSecurityNotice: (notice: SuiteNotice) => { notices.push(notice); } } : {},
+    ...(noHybrid ? { noHybrid } : {}), ...channel, store, socket: () => tap.phone });
   // a refused open is read by its test, after this returns
   opening.catch(() => {});
   const daemon = await bounded(daemonOpening, 10_000, "the PC's protected channel");
+  if (holdFinalWelcome || afterFinalWelcome || holdAuthOk) {
+    const send = daemon.send.bind(daemon);
+    daemon.send = async (data) => {
+      const frame = typeof data === "string" ? undefined : decodeFrame(new Uint8Array(data));
+      const final = frame?.type === FrameType.WELCOME && !frame.payload.provisional;
+      if (holdAuthOk && frame?.type === FrameType.AUTH_OK) { holdAuthOk.held(); await holdAuthOk.until; }
+      if (final && holdFinalWelcome) await bounded(Promise.resolve(holdFinalWelcome), 10_000, "the gate before the PC's final WELCOME");
+      await send(data);
+      if (final) afterFinalWelcome?.(tap);
+    };
+  }
   if (editWelcome) rewriteFinalWelcome(daemon, editWelcome);
   const sent = record?.(pc);
   session = new RelaySession({
     channel: daemon, services: fixture.app.context.services, port: fixture.app.port,
     serverId: offer.server_id, serverVersion: "0.5.17", minSupportedClient: "0.4.20", routingOverhead: 0, maxWireMessageBytes: 256 * 1024,
-    suiteRecord: (suites) => (sent ?? signedBy(keys, suites, TAPPED_RECORD_SEQ)) as SuiteRecord,
+    suiteRecord: (accepted) => (sent ?? signedBy(keys, accepted, TAPPED_RECORD_SEQ)) as SuiteRecord,
   });
   for (const data of early.splice(0)) session.receive(data);
   return {
-    tap, daemon, pc, opening, read, fixture,
+    tap, daemon, pc, opening, read, notices, fixture,
     get saved(): RelayDevice | undefined { return saved; },
     get writes(): number { return writes; },
-    async opened() {
+    /** the open channel, by default once what it saw of the PC's suites is in the history too */
+    async opened(history = true) {
       const channel = await bounded(opening, 10_000, "the phone's channel");
       cleanup.push(() => channel.close());
+      if (history) await bounded(channel.historySaved!, 10_000, "the suite history's write");
       return channel;
     },
   };

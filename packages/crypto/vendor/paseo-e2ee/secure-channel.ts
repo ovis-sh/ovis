@@ -761,7 +761,7 @@ async function acceptProtectedHello(
   }
   const noise = createNoiseResponder({ localStatic: daemonKeyPair, prologue: NOISE_PROLOGUE });
   const message1 = (): Uint8Array => new Uint8Array(base64ToArrayBuffer(envelope.message));
-  return answerHello(transport, events, noise, message1, SUITE_NK, helloText, onResumeKey, opener);
+  return await answerHello(transport, events, noise, message1, SUITE_NK, helloText, onResumeKey, opener);
 }
 
 /**
@@ -784,7 +784,7 @@ async function acceptHybridHello(
     prologue: hybridPrologue(offer.suites, nkMessage1),
     pattern: "NKhfs",
   });
-  return answerHello(transport, events, noise, () => offer.m2!, SUITE_NKHFS, helloText, onResumeKey, opener);
+  return await answerHello(transport, events, noise, () => offer.m2!, SUITE_NKHFS, helloText, onResumeKey, opener);
 }
 
 /**

@@ -136,9 +136,9 @@ export interface RelaySessionOptions {
   /**
    * This PC's signed suite record (suites.ts) over `suites`, the reading the channel took as its hello arrived
    * (relay-e2ee.ts acceptedSuites): made once for a HELLO that offers E2EE_SUITE and sent in the final WELCOME beside
-   * `hello_sha256`. Without it the digest still goes, and the device stores no record.
+   * `hello_sha256`. Without it, or when it has none to give, the digest still goes and the device stores no record.
    */
-  readonly suiteRecord?: (suites: readonly number[]) => SuiteRecord;
+  readonly suiteRecord?: (suites: readonly number[]) => SuiteRecord | undefined;
 }
 
 export interface RelayWebSocketRequest {

@@ -62,7 +62,7 @@ export interface RelayLinkOptions {
   readonly directCarriers?: (tailnet: boolean) => readonly string[];
   readonly sessions?: SignedInSessions;
   /** This PC's signed suite record, for a device that offers the strip check (RelaySessionOptions.suiteRecord). */
-  readonly suiteRecord?: (suites: readonly number[]) => SuiteRecord;
+  readonly suiteRecord?: (suites: readonly number[]) => SuiteRecord | undefined;
   /** The suites this PC accepts, read once per connection as its hello arrives (suites.ts pcSuites); suite 1 alone without it. */
   readonly suites?: () => readonly number[];
 }
