@@ -1041,6 +1041,9 @@ if asked "$@"; then printf '%s\\n' $PASSED; else printf '%s\\n' $ANY; fi
       expect(has(b)).toBe(false);
       expect(await handed({ GITHUB_EVENT_NAME: "pull_request", EVENT_BASE: a, LAST_GREEN: "" })).toBe(`RATCHET_BASE=${b}`);
       expect(has(b)).toBe(true);
+      // a merge queue run: the main commit its group was built on (the event's base_sha), not HEAD's parent, so the
+      // ratchets see every pull request of the group
+      expect(await handed({ GITHUB_EVENT_NAME: "merge_group", EVENT_BASE: a, LAST_GREEN: "" })).toBe(`RATCHET_BASE=${a}`);
       // the base reaches the fetch step from Detect changes' ratchet step
       expect([ci.jobs["changes"]!.outputs?.["ratchet_base"], fetchBase.env?.["LAST_GREEN"]]).toEqual(["${{ steps.ratchet.outputs.base }}", "${{ needs.changes.outputs.ratchet_base }}"]);
     } finally {
@@ -1117,6 +1120,8 @@ describe("the merge queue run that stands for main's push run (queueCovers)", ()
       { [pullsPath(commit, EARLIER)]: [pull(EARLIER, 5999), pull(EARLIER, 5998)] },
       { [comparePath(commit, BASE, SHA)]: { status: "diverged", total_commits: 2, commits: [{ sha: EARLIER }, { sha: SHA }] } },
       { [comparePath(commit, BASE, SHA)]: { status: "ahead", total_commits: 3, commits: [{ sha: EARLIER }, { sha: SHA }] } },
+      // the right count, but the list does not end with this commit
+      { [comparePath(commit, BASE, SHA)]: { status: "ahead", total_commits: 1, commits: [{ sha: EARLIER }] } },
     ]) expect(await verdict(over)).toBe("no");
   });
 

@@ -1,10 +1,12 @@
 import { describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // ci.yml's CI verdict: the one required check. Its decision step runs here with each needed job's result planted.
-type Step = { name?: string; if?: string; uses?: string; run?: string; env?: Record<string, string>; with?: Record<string, string> };
+type Step = { id?: string; name?: string; if?: string; uses?: string; run?: string; env?: Record<string, string>; with?: Record<string, string> };
 type Job = { name?: string; needs?: string[]; if?: string; uses?: string; permissions?: Record<string, string>; steps?: Step[] };
 const root = fileURLToPath(new URL("../", import.meta.url));
 const ci = Bun.YAML.parse(readFileSync(`${root}.github/workflows/ci.yml`, "utf8")) as { jobs: Record<string, Job> };
@@ -13,8 +15,10 @@ const decide = verdict.steps!.find((step) => step.name === "Check the needed job
 const titleStep = verdict.steps!.find((step) => step.name === "Check the pull request's current title and description")!;
 
 const PASSED = { CHANGES_RESULT: "success", CODE: "true", FAST_RESULT: "success", INTEGRATION_BROWSER_RESULT: "success", WINDOWS_RESULT: "success", HOOK_RESULT: "success", COVERED: "" };
-function decided(results: Partial<typeof PASSED>): { status: number | null; output: string } {
-  const result = spawnSync("bash", ["-e", "-o", "pipefail", "-c", decide.run!], { encoding: "utf8", env: { PATH: process.env.PATH ?? "", ...PASSED, ...results } });
+// the run as the runner names it: a push to main unless a case says otherwise
+const PUSH = { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/main", GITHUB_SHA: "a".repeat(40), GITHUB_SERVER_URL: "https://github.com", GITHUB_REPOSITORY: "o/r" };
+function decided(results: Partial<typeof PASSED> & Partial<typeof PUSH>): { status: number | null; output: string } {
+  const result = spawnSync("bash", ["-e", "-o", "pipefail", "-c", decide.run!], { encoding: "utf8", env: { PATH: process.env.PATH ?? "", ...PUSH, ...PASSED, ...results } });
   return { status: result.status, output: `${result.stdout}${result.stderr}` };
 }
 
@@ -63,6 +67,35 @@ describe.skipIf(process.platform === "win32")("CI verdict", () => {
     expect(covered.output).toContain("/actions/runs/48600000001");
     expect(decided({ ...skipped, COVERED: "48600000001", CHANGES_RESULT: "failure" }).status).toBe(1);
     expect(decided(skipped).status).toBe(1);
+    // covered counts only in a push to main, whatever Detect changes put there
+    for (const other of [{ GITHUB_EVENT_NAME: "merge_group", GITHUB_REF: "refs/heads/gh-readonly-queue/main/pr-1-x" }, { GITHUB_EVENT_NAME: "pull_request", GITHUB_REF: "refs/pull/1/merge" }, { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/topic" }]) {
+      expect(decided({ ...skipped, COVERED: "48600000001", ...other }).status).toBe(1);
+    }
+  });
+
+  it("runs ci-queue-covered.ts only in ci.yml's own run of a push to main, decided before it", () => {
+    const step = ci.jobs["changes"]!.steps!.find((candidate) => candidate.id === "covered")!;
+    const dir = mkdtempSync(join(tmpdir(), "ci-covered-"));
+    try {
+      // a bun that records each start and always answers a run: only the step's own gate keeps it from counting
+      mkdirSync(join(dir, "bin"));
+      writeFileSync(join(dir, "bin", "bun"), `#!/bin/sh\necho ran >> '${join(dir, "ran")}'\necho run=42\n`, { mode: 0o755 });
+      const own = { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/main", GITHUB_REPOSITORY: "o/r", GITHUB_WORKFLOW_REF: "o/r/.github/workflows/ci.yml@refs/heads/main" };
+      const output = join(dir, "output");
+      const covered = (env: Record<string, string>): string => {
+        writeFileSync(output, "");
+        const result = spawnSync("bash", ["-e", "-c", step.run!], { encoding: "utf8", env: { PATH: `${join(dir, "bin")}:${process.env.PATH ?? ""}`, GITHUB_OUTPUT: output, ...env } });
+        expect(result.status).toBe(0);
+        return readFileSync(output, "utf8");
+      };
+      expect(covered(own)).toBe("run=42\n");
+      for (const other of [{ GITHUB_EVENT_NAME: "merge_group" }, { GITHUB_EVENT_NAME: "pull_request" }, { GITHUB_REF: "refs/heads/topic" }, { GITHUB_WORKFLOW_REF: "o/r/.github/workflows/release-validate.yml@refs/heads/main" }]) {
+        expect(covered({ ...own, ...other })).toBe("");
+      }
+      expect(readFileSync(join(dir, "ran"), "utf8").trim().split("\n")).toHaveLength(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("checks the pull request's current title from the API whenever the run has a pull request, the merge queue's included", () => {

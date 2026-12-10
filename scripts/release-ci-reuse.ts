@@ -133,6 +133,7 @@ async function groupProblem(commit: Commit, branch: string, read: (path: string)
       || compared["total_commits"] !== commits.length) {
     return `the commits of the merge queue group from ${base} cannot be read whole`;
   }
+  if (record(commits.at(-1))?.["sha"] !== commit.sha) return `the commits of the merge queue group from ${base} do not end with ${commit.sha}`;
   for (const entry of commits) {
     const sha = record(entry)?.["sha"];
     if (typeof sha !== "string" || !/^[0-9a-f]{40}$/.test(sha)) return "a commit of the merge queue group has no sha";

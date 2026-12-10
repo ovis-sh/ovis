@@ -169,6 +169,9 @@ jobs:
         # scripts/ci-queue-covered.ts checks the run (ci.yml's own, a push to main) from the runner's environment, then
         # the merge queue run, its jobs and its group; anything else, or a failure, leaves covered empty
         run: |
+          # only ci.yml's own run of a push to main, decided here before any script of the checkout runs
+          if [ "$GITHUB_EVENT_NAME" != push ] || [ "$GITHUB_REF" != refs/heads/main ] \
+            || [ "$GITHUB_WORKFLOW_REF" != "$GITHUB_REPOSITORY/.github/workflows/ci.yml@refs/heads/main" ]; then exit 0; fi
           if command -v bun > /dev/null && run=$(bun scripts/ci-queue-covered.ts) && [[ "$run" =~ ^run=[0-9]+$ ]]; then
             echo "$run" >> "$GITHUB_OUTPUT"
           fi
@@ -530,7 +533,10 @@ jobs:
         run: |
           if [ -z "$EVENT_BASE" ]; then echo "No base in this run: the ratchets compare with nothing."; exit 0; fi
           if [ "$GITHUB_EVENT_NAME" = push ] && [ -z "$LAST_GREEN" ]; then echo "::error::No passed main commit to compare the ratchets with (see Detect changes)."; exit 1; fi
-          if [ "$GITHUB_EVENT_NAME" = push ]; then base=$LAST_GREEN; else base=$(git cat-file -p HEAD | awk '/^parent /{print $2; exit}'); fi
+          # a merge queue run: the main commit its group was built on, so every pull request of the group is compared
+          if [ "$GITHUB_EVENT_NAME" = push ]; then base=$LAST_GREEN
+          elif [ "$GITHUB_EVENT_NAME" = merge_group ]; then base=$EVENT_BASE
+          else base=$(git cat-file -p HEAD | awk '/^parent /{print $2; exit}'); fi
           git fetch --no-tags --depth=1 origin "$base"
           echo "RATCHET_BASE=$base" >> "$GITHUB_ENV"
       - id: upgrade-fixtures
@@ -923,7 +929,7 @@ jobs:
           COVERED: ${{ needs.changes.outputs.covered }}
         run: |
           # a push to main whose exact commit a merge queue run passed: that run is this commit's verdict
-          if [ -n "$COVERED" ] && [ "$CHANGES_RESULT" = success ]; then
+          if [ -n "$COVERED" ] && [ "$CHANGES_RESULT" = success ] && [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then
             echo "main's commit $GITHUB_SHA passed merge queue run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$COVERED"
             exit 0
           fi
