@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import {
   BOT, LEDGER_LABEL, MAX_TESTS_A_RUN, OWNER_LABEL, accepted, commentBody, hostType, issueBody, issueByTest, issueMark, jobRerunSightings, keyOf, logSightings, missing,
-  openedAndLinked, owned, queueIssueSightings, reportBody, sightingsIn, sightingsOf, soakDays, staleItems, weekGroups, type LedgerIssue, type Origin, type Sighting,
+  openedAndLinked, owned, queueIssueSightings, ranTests, reportBody, sightingsIn, sightingsOf, soakDays, staleItems, weekGroups, type LedgerIssue, type Origin, type Sighting,
 } from "./flake-ledger.ts";
 import { mergeRecords } from "./flake-runs.ts";
 import { flakeRecord } from "./queue-flakes.ts";
@@ -159,6 +159,19 @@ describe("the reports", () => {
     const body = reportBody(huge, wide, REPO, 7, AT);
     expect(body.length).toBeLessThanOrEqual(60_000);
     expect(body).toContain("Open flakes older than 72 hours with no linked pull request: 2000");
+  });
+});
+
+describe("the soak's runs", () => {
+  it("count a run only when a soak job of it ran: not one refused, nor one whose admission failed", () => {
+    const run = (id: number, conclusion: string) => ({ id, created_at: "2026-12-10T01:00:00Z", conclusion });
+    const job = (name: string, conclusion: string | null, started = true) => ({ name, conclusion, started_at: started ? "2026-12-10T01:01:00Z" : null });
+    const jobs = new Map([
+      [1, [job("Admit the soak", "success"), job("Soak (unit)", "failure")]],
+      [2, [job("Admit the soak", "failure"), job("Soak (unit)", "skipped", false)]],
+      [3, [job("Admit the soak", "success"), job("Soak (unit)", "success")]],
+    ]);
+    expect(ranTests([run(1, "failure"), run(2, "failure"), run(3, "success")], jobs).map(({ conclusion }) => conclusion)).toEqual(["failure", "success"]);
   });
 });
 

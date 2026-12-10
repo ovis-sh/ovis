@@ -633,9 +633,14 @@ describe("browser flake quarantine", () => {
 
   // quarantine entries come and go: with none, there is nothing to excuse
   it.skipIf(Object.keys(QUARANTINE).length === 0)("fails a soak run's lane over a quarantined script that passes only on its second run, and records it", async () => {
-    const { script, code, records } = await flakyLane("workflow_dispatch", false, true, true, true);
+    const { script, code, records, text } = await flakyLane("workflow_dispatch", false, true, true, true);
     expect(script in QUARANTINE).toBe(true);
     expect(code).toBe(1);
+    expect(text).toContain("A soak run of main excuses nothing");
+    expect(text).not.toContain("so it does not fail the lane");
+    // its record is in the log as soon as the script settled, before the summary and the warnings at the end
+    expect(text.indexOf("ovis-flake: ")).toBeGreaterThan(-1);
+    expect(text.indexOf("ovis-flake: ")).toBeLessThan(text.indexOf("Browser script summary"));
     expect(records).toMatchObject([{ suite: "browser", file: script, retry: "passed", event: "workflow_dispatch" }]);
   });
 

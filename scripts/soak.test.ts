@@ -3,8 +3,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { recordOf } from "./flake-runs.ts";
 import { sightingsOf } from "./flake-ledger.ts";
-import { decide, HEARTBEAT_AHEAD_S, HEARTBEAT_MAX_AGE_S, MIN_IDLE, parseHeartbeat, type Activity } from "./soak-dispatch.ts";
-import { PARTS, seedRecord, stepOf, TUI_SEEDED, uiSuites, ZOOM_COPIES, zoomDir, ZOOM_SCRIPT } from "./soak-part.ts";
+import { ciJobs, decide, HEARTBEAT_AHEAD_S, HEARTBEAT_MAX_AGE_S, MIN_IDLE, parseHeartbeat, type Activity } from "./soak-dispatch.ts";
+import { PARTS, seedRecord, stepOf, TUI_SEEDED, uiSuites, ZOOM_COPIES, zoomDir, zoomLanes, ZOOM_SCRIPT } from "./soak-part.ts";
 import { recordLines } from "./queue-flakes.ts";
 
 const repo = join(import.meta.dir, "..");
@@ -34,6 +34,18 @@ describe("when a soak run starts", () => {
     }
     expect(decide(beat(60, 12, 12, 4), NOW, quiet)).toMatchObject({ start: false, why: expect.stringContaining("add up") });
     expect(decide(beat(60, 9, 4), NOW, quiet)).toMatchObject({ start: false, why: expect.stringContaining("add up") });
+  });
+
+  it("counts the CI-only jobs queued, and those started since the heartbeat's stamp less the lead its clock may have", () => {
+    const stamp = NOW / 1000;
+    const job = (status: string, startedAgoS: number | null, labels = ["self-hosted", "ovis-vm-ci"]) =>
+      ({ status, labels, started_at: startedAgoS === null ? null : new Date(NOW - startedAgoS * 1000).toISOString() });
+    const heartbeat = parseHeartbeat(`${stamp} 30 12 9`);
+    expect(ciJobs([
+      job("queued", null), job("queued", null, ["self-hosted", "ovis-vm"]),
+      // seen started 50 s before a stamp that may run 60 s ahead: the heartbeat may not have counted it
+      job("in_progress", 50), job("in_progress", HEARTBEAT_AHEAD_S + 1), job("completed", 10),
+    ], heartbeat)).toEqual({ ciQueued: 1, ciStartedSince: 1 });
   });
 
   it("waits while a merge queue run of CI or another soak run is queued or running", () => {
@@ -72,10 +84,26 @@ describe("the soak's parts", () => {
     expect(twoSeeds.map(({ test, seed }) => [test, seed])).toEqual([["apps/tui/model/keymap.property.test.ts", "MODEL_SEED=1234"], ["apps/tui/model/keymap.property.test.ts", "MODEL_SEED=99"]]);
   });
 
-  it("run the zoom card in four copies, each round of each in a folder of its own", () => {
+  it("run the zoom card in four copies at once, each round of each in a folder of its own", async () => {
     expect(readFileSync(join(repo, ZOOM_SCRIPT), "utf8")).toContain("zoom");
-    const dirs = Array.from({ length: ZOOM_COPIES }, (_, copy) => [1, 2, 3].map((round) => zoomDir("/ci", copy + 1, round))).flat();
     expect(ZOOM_COPIES).toBe(4);
-    expect(new Set(dirs).size).toBe(dirs.length);
+    const started: string[] = [];
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => { open = resolve; });
+    let allIn!: () => void;
+    const fourIn = new Promise<void>((resolve) => { allIn = resolve; });
+    const lanes = zoomLanes(2, "/ci", async (dir) => {
+      started.push(dir);
+      if (started.length === ZOOM_COPIES) allIn();
+      await gate;
+      return dir.endsWith("round-2") && dir.includes("zoom-3") ? 1 : 0;
+    });
+    // all four copies are running before any one ends: the gate opens only once they are
+    await fourIn;
+    expect(started.length).toBe(ZOOM_COPIES);
+    open();
+    expect(await lanes).toBe(1);
+    expect(new Set(started).size).toBe(started.length);
+    expect(started.sort()).toEqual([1, 2, 3, 4].flatMap((copy) => [1, 2].map((round) => zoomDir("/ci", copy, round))).sort());
   });
 });

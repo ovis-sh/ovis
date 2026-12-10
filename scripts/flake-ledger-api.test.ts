@@ -140,6 +140,17 @@ describe("recording sightings", () => {
     expect(gh.comments.get(42)?.length).toBe(1);
   });
 
+  it("comments each seed that broke a property file on its one issue, and nothing more when the run is recorded again", async () => {
+    const gh = new FakeGitHub();
+    const seeded = (seed: string) => sightingsOf({ ...flakeRecord("unit", "apps/tui/model/keymap.property.test.ts", ["keymap > holds"], {}), retry: "not-rerun", seed }, "soak", origin(9))[0]!;
+    const both = [seeded("MODEL_SEED=1"), seeded("MODEL_SEED=2")];
+    expect(await record(REPO, both, { dryRun: false, cap: null }, quiet, gh.api)).toBe(0);
+    expect(gh.issues.length).toBe(1);
+    expect(sightingsIn(gh.comments.get(100)!, "apps/tui/model/keymap.property.test.ts").map(({ seed }) => seed)).toEqual(["MODEL_SEED=1", "MODEL_SEED=2"]);
+    await record(REPO, both, { dryRun: false, cap: null }, quiet, gh.api);
+    expect(gh.comments.get(100)!.length).toBe(2);
+  });
+
   it("reopens a closed issue seen again", async () => {
     const gh = new FakeGitHub();
     Object.assign(owned(gh, 41, "scripts/a.test.ts"), { state: "closed" });

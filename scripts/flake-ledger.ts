@@ -246,7 +246,7 @@ export function sightingsIn(comments: readonly IssueComment[], key: string | nul
 
 /** One sighting is one test seen in one attempt of one run, whatever the outcome it was written with. */
 const sameSighting = (a: Sighting, b: Sighting): boolean =>
-  a.test === b.test && (a.run ?? a.link ?? null) === (b.run ?? b.link ?? null) && a.attempt === b.attempt;
+  a.test === b.test && (a.run ?? a.link ?? null) === (b.run ?? b.link ?? null) && a.attempt === b.attempt && (a.seed ?? null) === (b.seed ?? null);
 
 export interface LedgerIssue {
   readonly number: number;
@@ -449,13 +449,13 @@ interface RunInfo {
  * `partial` counts what could not be read whole (a job's warnings or log, a log past the budget, a record in no shape
  * the reader takes); what was read is still recorded.
  */
-export async function runSightings(repo: string, runId: string, attempt: number, log: (line: string) => void = console.log, api: Api = githubApi): Promise<{ sightings: Sighting[]; partial: number }> {
+export async function runSightings(repo: string, runId: string, attempt: number, log: (line: string) => void = console.log, api: Api = githubApi): Promise<{ sightings: Sighting[]; partial: number; soak: boolean }> {
   const run = JSON.parse(await api(["api", `repos/${repo}/actions/runs/${runId}`])) as RunInfo;
   // a fork's run writes nothing into the ledger: its warnings and logs are text anyone could have written
-  if (run.head_repository?.full_name !== repo || run.repository.full_name !== repo) return { sightings: [], partial: 0 };
+  if (run.head_repository?.full_name !== repo || run.repository.full_name !== repo) return { sightings: [], partial: 0, soak: false };
   // a soak run is main's only (.github/workflows/soak.yml)
   const soak = run.name === "Soak";
-  if (soak && (run.head_branch !== "main" || run.event !== "workflow_dispatch")) return { sightings: [], partial: 0 };
+  if (soak && (run.head_branch !== "main" || run.event !== "workflow_dispatch")) return { sightings: [], partial: 0, soak: false };
   const source: Source = soak ? "soak" : "ci";
   const jobsOf = async (n: number): Promise<Job[]> => (JSON.parse(await api(["api", `repos/${repo}/actions/runs/${runId}/attempts/${n}/jobs?per_page=100`, "--paginate", "--slurp"])) as { jobs: Job[] }[]).flatMap((page) => page.jobs);
   const origin = (job: Job, n: number): Origin => ({
@@ -466,7 +466,9 @@ export async function runSightings(repo: string, runId: string, attempt: number,
   let partial = 0;
   const note = (what: string, error?: unknown): void => { partial++; log(`${what}${error === undefined ? "" : `: ${error instanceof Error ? error.message : String(error)}`}`); };
   let logReads = 0;
+  // a soak run of main reads every failed job's log whole: each of its parts is one, and its records are what it is for
   const jobLog = async (job: Job): Promise<string | null> => {
+    if (soak) return api(["api", `repos/${repo}/actions/jobs/${job.id}/logs`]);
     if (logReads >= MAX_LOG_READS) { note(`Job ${job.id}'s log was not read: ${MAX_LOG_READS} logs were read for this run`); return null; }
     logReads++;
     const text = await api(["api", `repos/${repo}/actions/jobs/${job.id}/logs`], { maxBytes: MAX_LOG_BYTES });
@@ -514,7 +516,7 @@ export async function runSightings(repo: string, runId: string, attempt: number,
       } catch (error) { note(`Job ${job.id} of attempt ${attempt - 1} could not be read`, error); }
     }
   }
-  return { sightings, partial };
+  return { sightings, partial, soak };
 }
 
 /** pr-merge's flakes.log, a line per job it reran: time, repository, run, attempt, job, file:line or -, head. */
@@ -721,12 +723,29 @@ async function loadSightings(repo: string, issues: readonly LedgerIssue[], since
   return all.filter((sighting, index) => all.findIndex((other) => sameSighting(other, sighting)) === index);
 }
 
-const soakRuns = (repo: string, since: string): Promise<{ created_at: string; conclusion: string | null }[]> =>
-  // main's dispatched runs only; one refused for want of runners is cancelled, and counts as no run
-  gh(["api", `repos/${repo}/actions/workflows/soak.yml/runs?per_page=100&branch=main&event=workflow_dispatch&created=>=${since.slice(0, 10)}`, "--paginate", "--jq", ".workflow_runs[] | {created_at, conclusion}"])
-    .then((text) => text.split("\n").filter(Boolean).map((line) => JSON.parse(line) as { created_at: string; conclusion: string | null }))
+/**
+ * Soak runs of main (dispatched, on main) that ran tests: a run whose soak jobs all were skipped or never started (it was
+ * refused, or its admission failed) is no run, whatever its conclusion.
+ */
+export function ranTests(runs: readonly { readonly id: number; readonly created_at: string; readonly conclusion: string | null }[], jobs: ReadonlyMap<number, readonly { readonly name: string; readonly conclusion: string | null; readonly started_at: string | null }[]>): { created_at: string; conclusion: string | null }[] {
+  return runs.filter((run) => (jobs.get(run.id) ?? []).some((job) => job.name.startsWith("Soak (") && job.started_at !== null && job.conclusion !== "skipped" && job.conclusion !== "cancelled"));
+}
+
+const soakRuns = async (repo: string, since: string): Promise<{ created_at: string; conclusion: string | null }[]> => {
+  let runs: { id: number; created_at: string; conclusion: string | null }[];
+  try {
+    runs = (JSON.parse(await gh(["api", `repos/${repo}/actions/workflows/soak.yml/runs?per_page=100&branch=main&event=workflow_dispatch&created=>=${since.slice(0, 10)}`, "--paginate", "--slurp"])) as { workflow_runs: { id: number; created_at: string; conclusion: string | null }[] }[]).flatMap((page) => page.workflow_runs);
+  } catch (error) {
     // no soak.yml on the default branch yet: no runs; any other failure stays one
-    .catch((error: unknown) => { if (/HTTP 404/.test(String(error))) return []; throw error; });
+    if (/HTTP 404/.test(String(error))) return [];
+    throw error;
+  }
+  const jobs = new Map<number, { name: string; conclusion: string | null; started_at: string | null }[]>();
+  for (const run of runs.filter(({ conclusion }) => conclusion === "success" || conclusion === "failure")) {
+    jobs.set(run.id, (JSON.parse(await gh(["api", `repos/${repo}/actions/runs/${run.id}/jobs?filter=latest&per_page=100`, "--paginate", "--slurp"])) as { jobs: { name: string; conclusion: string | null; started_at: string | null }[] }[]).flatMap((page) => page.jobs));
+  }
+  return ranTests(runs, jobs);
+};
 
 const defaultRepo = async (): Promise<string> => (await gh(["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"])).trim();
 
@@ -744,11 +763,10 @@ async function main(): Promise<void> {
   switch (command) {
     case "record": {
       if (!values.run || !/^\d+$/.test(values.run) || !/^\d+$/.test(values.attempt)) throw new Error("Usage: bun scripts/flake-ledger.ts record --repo owner/name --run <id> [--attempt <n>] [--dry-run]");
-      const { sightings, partial } = await runSightings(repo, values.run, Number(values.attempt));
+      const { sightings, partial, soak } = await runSightings(repo, values.run, Number(values.attempt));
       console.log(`Run ${values.run}, attempt ${values.attempt}: ${sightings.length} sightings${partial > 0 ? `; ${partial} things were not read whole` : ""}.`);
       // a soak run of main keeps every failing test it found; other runs keep to the cap
-      const soakOnly = sightings.length > 0 && sightings.every((sighting) => sighting.source === "soak");
-      finish(await record(repo, sightings, { dryRun, cap: soakOnly ? null : MAX_TESTS_A_RUN }) + partial);
+      finish(await record(repo, sightings, { dryRun, cap: soak ? null : MAX_TESTS_A_RUN }) + partial);
       return;
     }
     case "week": {

@@ -1,9 +1,9 @@
 name: Soak
 # A strict run of main's full suites on CI-only VM runners that sit idle, to find flaky tests before they take a pull
 # request out of the merge queue. A timer on the maintainer's PC starts it (scripts/soak-dispatch.ts dispatch) when at
-# least 4 CI-only runners are free and no merge queue run is waiting; its first job, on GitHub's runner, asks again
+# least 4 CI-only runners are free and no merge queue run is waiting; its first job, on a Linux pool runner, asks again
 # (scripts/soak-dispatch.ts admit) and gives the soak half of the free ones (`slots`, the most of its jobs at once), or
-# cancels the run. Every test that fails is recorded (OVIS_SOAK=1, scripts/queue-flakes.ts) and nothing is excused, and
+# none, and then the soak's jobs are skipped (a run whose soak jobs never started counts as no run). Every test that fails is recorded (OVIS_SOAK=1, scripts/queue-flakes.ts) and nothing is excused, and
 # .github/workflows/queue-flakes.yml writes each into the flake ledger with its runner and the runner's throttling. It
 # gates nothing: no pull request or ruleset waits for it. The job token reaches the soak jobs' setup as it does every CI
 # job's (setup-ci's pinned Rust PTY host and herdr downloads, and the pinned ffmpeg step); no test step gets it.
@@ -26,14 +26,16 @@ concurrency:
 jobs:
   admit:
     name: Admit the soak
-    # GitHub-hosted: it takes none of the runners it counts
-    runs-on: ubuntu-24.04
+    # the Linux runners' common label, never GitHub-hosted (whose few slots the merge queue's own jobs need); its own run is
+    # left out of the count, so a CI-only VM it lands on is not counted as taken, and it ends before the soak's jobs start
+    runs-on: [self-hosted, ovis-linux]
     timeout-minutes: 10
     permissions:
       contents: read
-      actions: write
+      actions: read
     outputs:
       slots: ${{ steps.admit.outputs.slots }}
+      attempt: ${{ steps.admit.outputs.attempt }}
     steps:
       - name: Main only
         if: github.ref != 'refs/heads/main'
@@ -53,11 +55,15 @@ jobs:
           CI_VM_RUNNERS: ${{ vars.CI_VM_RUNNERS }}
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
-        run: bun scripts/soak-dispatch.ts admit --repo "$REPO" --run "$RUN_ID" >> "$GITHUB_OUTPUT"
+        run: |
+          set -euo pipefail
+          bun scripts/soak-dispatch.ts admit --repo "$REPO" --run "$RUN_ID" >> "$GITHUB_OUTPUT"
+          echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
   soak:
     name: Soak (${{ matrix.part }})
     needs: admit
-    if: needs.admit.outputs.slots != '' && needs.admit.outputs.slots != '0'
+    # admitted for this very attempt: a rerun of failed jobs alone keeps an earlier attempt's admission, and runs nothing
+    if: needs.admit.outputs.slots != '' && needs.admit.outputs.slots != '0' && needs.admit.outputs.attempt == format('{0}', github.run_attempt)
     runs-on: [self-hosted, ovis-vm-ci]
     timeout-minutes: 60
     strategy:

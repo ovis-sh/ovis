@@ -3,11 +3,13 @@
  *   bun scripts/soak-dispatch.ts dispatch --repo owner/name [--dry-run]
  *       a timer on the maintainer's PC, every 20 minutes: starts a soak run when the runners can spare it
  *   bun scripts/soak-dispatch.ts admit --repo owner/name --run <id>
- *       soak.yml's first job, on a GitHub-hosted runner: asks again at the moment the run starts, prints `slots=<n>`
- *       for its matrix, and cancels its own run when the runners cannot spare one (a cancelled soak counts as no run)
+ *       soak.yml's first job, on a Linux pool runner: asks again at the moment the run starts, prints `slots=<n>`
+ *       for its matrix, `slots=0` when the runners cannot spare one (its soak jobs are then skipped, and a run whose soak
+ *       jobs never started counts as no run, scripts/flake-ledger.ts ranTests)
  * Both read the VM heartbeat, the repository variable CI_VM_RUNNERS (`<epoch> <online> <idle> <idle CI-only>`, written
  * by the runners' heartbeat every few minutes), and the jobs GitHub has for the CI-only label (ovis-vm-ci) now: those
- * queued, and those started since the heartbeat counted, are taken from its idle count. A soak may run only when:
+ * queued, and those started since the heartbeat counted (since HEARTBEAT_AHEAD_S before its stamp, the most its clock may
+ * run ahead of GitHub's), are taken from its idle count. A soak may run only when:
  * - the heartbeat is four whole numbers, idle CI-only <= idle <= online, at most HEARTBEAT_MAX_AGE_S old and not ahead
  *   of this clock by more than HEARTBEAT_AHEAD_S;
  * - at least MIN_IDLE CI-only runners are free, of which it takes half (its `slots`, the most soak jobs at once);
@@ -73,7 +75,7 @@ interface Run {
   readonly updated_at: string;
 }
 
-interface JobInfo {
+export interface JobInfo {
   readonly status: string;
   readonly labels: readonly string[];
   readonly started_at: string | null;
@@ -81,37 +83,46 @@ interface JobInfo {
 
 const DAY_MS = 86_400_000;
 
-/** Every run queued or in progress, from the status lists and the newest runs unfiltered, updated within a day. */
+/** Every run queued or in progress, from the status lists (every page) and the newest runs unfiltered, updated within a day. */
 async function activeRuns(repo: string, now: number): Promise<Run[]> {
   const lists = await Promise.all([
-    gh(["api", `repos/${repo}/actions/runs?status=in_progress&per_page=100`]),
-    gh(["api", `repos/${repo}/actions/runs?status=queued&per_page=100`]),
-    gh(["api", `repos/${repo}/actions/runs?per_page=100`]),
+    gh(["api", `repos/${repo}/actions/runs?status=in_progress&per_page=100`, "--paginate", "--slurp"]),
+    gh(["api", `repos/${repo}/actions/runs?status=queued&per_page=100`, "--paginate", "--slurp"]),
+    gh(["api", `repos/${repo}/actions/runs?per_page=100`, "--slurp"]),
   ]);
   const runs = new Map<number, Run>();
   for (const text of lists) {
-    for (const run of (JSON.parse(text) as { workflow_runs: Run[] }).workflow_runs) {
+    for (const run of (JSON.parse(text) as { workflow_runs: Run[] }[]).flatMap((page) => page.workflow_runs)) {
       if ((run.status === "queued" || run.status === "in_progress") && now - Date.parse(run.updated_at) < DAY_MS) runs.set(run.id, run);
     }
   }
   return [...runs.values()];
 }
 
+/**
+ * The CI-only jobs the heartbeat did not count: those queued, and those that started at or after its stamp less
+ * HEARTBEAT_AHEAD_S (its clock may run that far ahead of GitHub's, so a job it saw start may look later than its stamp).
+ */
+export function ciJobs(jobs: readonly JobInfo[], heartbeat: Heartbeat | string): { ciQueued: number; ciStartedSince: number } {
+  const since = typeof heartbeat === "string" ? Number.NEGATIVE_INFINITY : (heartbeat.epoch - HEARTBEAT_AHEAD_S) * 1000;
+  let ciQueued = 0;
+  let ciStartedSince = 0;
+  for (const job of jobs.filter((candidate) => candidate.labels.some((label) => label.toLowerCase() === CI_ONLY_LABEL))) {
+    if (job.status === "queued") ciQueued++;
+    else if (job.status === "in_progress" && job.started_at !== null && Date.parse(job.started_at) >= since) ciStartedSince++;
+  }
+  return { ciQueued, ciStartedSince };
+}
+
 /** What GitHub has now beside the heartbeat; the run `self` (an admitting soak run) is not counted. */
 export async function activity(repo: string, heartbeat: Heartbeat | string, now: number, self: number | null = null): Promise<Activity> {
   const runs = (await activeRuns(repo, now)).filter((run) => run.id !== self);
-  const since = typeof heartbeat === "string" ? Number.POSITIVE_INFINITY : heartbeat.epoch * 1000;
-  let ciQueued = 0;
-  let ciStartedSince = 0;
+  const jobs: JobInfo[] = [];
   for (const run of runs) {
-    const jobs = (JSON.parse(await gh(["api", `repos/${repo}/actions/runs/${run.id}/jobs?filter=latest&per_page=100`, "--paginate", "--slurp"])) as { jobs: JobInfo[] }[]).flatMap((page) => page.jobs);
-    for (const job of jobs.filter((candidate) => candidate.labels.some((label) => label.toLowerCase() === CI_ONLY_LABEL))) {
-      if (job.status === "queued") ciQueued++;
-      else if (job.status === "in_progress" && job.started_at !== null && Date.parse(job.started_at) >= since) ciStartedSince++;
-    }
+    jobs.push(...(JSON.parse(await gh(["api", `repos/${repo}/actions/runs/${run.id}/jobs?filter=latest&per_page=100`, "--paginate", "--slurp"])) as { jobs: JobInfo[] }[]).flatMap((page) => page.jobs));
   }
   return {
-    ciQueued, ciStartedSince,
+    ...ciJobs(jobs, heartbeat),
     queueRuns: runs.filter((run) => run.path === ".github/workflows/ci.yml" && run.event === "merge_group").length,
     soakRuns: runs.filter((run) => run.path === ".github/workflows/soak.yml").length,
   };
@@ -130,14 +141,14 @@ async function main(): Promise<void> {
     try { text = (await gh(["api", `repos/${repo}/actions/variables/CI_VM_RUNNERS`, "--jq", ".value"])).trim(); } catch { text = null; }
   }
   const heartbeat = parseHeartbeat(text);
+  // admission that cannot see the runners fails, and admits nothing
   const seen = await activity(repo, heartbeat, Date.now(), self);
   // the clock read after the lists, so that their time does not age the heartbeat unseen
   const decision = decide(heartbeat, Date.now(), seen);
   const stamp = new Date().toISOString();
   if (command === "admit") {
     if (decision.start) { console.log(`slots=${decision.slots}`); console.error(`soak: admitted with ${decision.slots} slots, ${decision.why}`); return; }
-    console.error(`soak: refused, ${decision.why}; this run is cancelled`);
-    await gh(["run", "cancel", String(self), "--repo", repo], { attempts: 1 });
+    console.error(`soak: refused, ${decision.why}; its soak jobs are skipped`);
     console.log("slots=0");
     return;
   }

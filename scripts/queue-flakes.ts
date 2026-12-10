@@ -218,11 +218,16 @@ export async function retryAlone(
     const tests = failedTests(output);
     if (passed(again)) {
       flakes.push(flakeRecord(suite, file, tests, env, resources ?? null));
+      if (soak && env["GITHUB_ACTIONS"]) for (const line of recordLines(flakes.at(-1)!)) log(line);
       if (!queue) failed.push(file);
       log(`FLAKY ${file}: failed, then passed when run again alone${tests.length > 0 ? ` (failed first: ${tests.join("; ")})` : ""}; ${queue ? "in a merge queue run that does not fail the job" : "recorded, and the job still fails"}`);
     } else {
       failed.push(file);
-      if (soak) flakes.push(flakeRecord(suite, file, tests, env, resources ?? null, "failed"));
+      if (soak) {
+        flakes.push(flakeRecord(suite, file, tests, env, resources ?? null, "failed"));
+        // in the log as soon as it is settled: a later file running the job out of time cannot keep it from the ledger
+        if (env["GITHUB_ACTIONS"]) for (const line of recordLines(flakes.at(-1)!)) log(line);
+      }
       log(`FAILED AGAIN ${file}: it failed when run again alone too`);
     }
   }

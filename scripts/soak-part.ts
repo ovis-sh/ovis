@@ -101,20 +101,24 @@ async function seeds(): Promise<number> {
   return records.length > 0 ? 1 : 0;
 }
 
-/** ZOOM_ROUNDS rounds of the zoom card in ZOOM_COPIES lanes at once. */
-async function zoom(): Promise<number> {
-  const rounds = count(process.env["ZOOM_ROUNDS"], 10);
-  const base = process.env["CHECK_DIR"] || join(repo, ".ci");
+/** `rounds` rounds of the zoom card in ZOOM_COPIES lanes at once, each round through `run` with its folder; how many failed. */
+export async function zoomLanes(rounds: number, base: string, run: (checkDir: string) => Promise<number>): Promise<number> {
   const lane = async (copy: number): Promise<number> => {
     let failed = 0;
     for (let round = 1; round <= rounds; round++) {
-      const code = await passThrough(["bun", "scripts/ci-browser-parallel.ts"], { ...process.env, CHECK_DIR: zoomDir(base, copy, round), BROWSER_SCRIPTS: ZOOM_SCRIPT, BROWSER_WORKERS: "1" });
+      const code = await run(zoomDir(base, copy, round));
       console.log(`zoom card, copy ${copy}, round ${round}: ${code === 0 ? "passed" : "FAILED"}`);
       if (code !== 0) failed++;
     }
     return failed;
   };
-  const failed = (await Promise.all(Array.from({ length: ZOOM_COPIES }, (_, copy) => lane(copy + 1)))).reduce((sum, value) => sum + value, 0);
+  return (await Promise.all(Array.from({ length: ZOOM_COPIES }, (_, copy) => lane(copy + 1)))).reduce((sum, value) => sum + value, 0);
+}
+
+async function zoom(): Promise<number> {
+  const rounds = count(process.env["ZOOM_ROUNDS"], 10);
+  const failed = await zoomLanes(rounds, process.env["CHECK_DIR"] || join(repo, ".ci"), (checkDir) =>
+    passThrough(["bun", "scripts/ci-browser-parallel.ts"], { ...process.env, CHECK_DIR: checkDir, BROWSER_SCRIPTS: ZOOM_SCRIPT, BROWSER_WORKERS: "1" }));
   console.log(`zoom card: ${failed} of ${rounds * ZOOM_COPIES} runs failed`);
   return failed > 0 ? 1 : 0;
 }
