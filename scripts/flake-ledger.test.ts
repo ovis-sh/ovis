@@ -193,6 +193,19 @@ describe("the soak's runs", () => {
     const runs = [1, 2, 3, 4].map((id) => ({ id, created_at: `2026-12-10T0${id}:00:00Z` }));
     expect(ranTests(runs, jobs).map(({ conclusion }) => conclusion)).toEqual(["cancelled", "failure", "cancelled"]);
   });
+
+  it("take a cancelled attempt's own word when the parts it never started are not listed, but not a later attempt's for an earlier one", () => {
+    const at = (conclusion: string, attempt: number, started = true) => ({ name: "Soak (unit)", conclusion, started_at: started ? "2026-12-10T01:01:00Z" : null, run_attempt: attempt });
+    const jobs = new Map([
+      [1, [at("success", 1)]],
+      // attempt 1 ran and was cancelled; attempt 2 was refused (its parts skipped): the run's conclusion is attempt 2's
+      [2, [at("success", 1), at("skipped", 2, false)]],
+    ]);
+    expect(ranTests([
+      { id: 1, created_at: "2026-12-10T01:00:00Z", run_attempt: 1, conclusion: "cancelled" },
+      { id: 2, created_at: "2026-12-10T02:00:00Z", run_attempt: 2, conclusion: "cancelled" },
+    ], jobs).map(({ conclusion }) => conclusion)).toEqual(["cancelled", "success"]);
+  });
 });
 
 describe("the soak's numbers", () => {

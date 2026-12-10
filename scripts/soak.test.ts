@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { recordOf } from "./flake-runs.ts";
 import { sightingsOf } from "./flake-ledger.ts";
-import { activeRuns, activity, ciJobs, decide, toCancel, HEARTBEAT_AHEAD_S, HEARTBEAT_MAX_AGE_S, MIN_IDLE, MIN_IDLE_BUSY, parseHeartbeat, preempted, QUEUE_WAIT_S, queueWaiting, type Activity } from "./soak-dispatch.ts";
+import { activeRuns, activity, ciJobs, decide, dispatchTick, toCancel, HEARTBEAT_AHEAD_S, HEARTBEAT_MAX_AGE_S, MIN_IDLE, MIN_IDLE_BUSY, parseHeartbeat, preempted, QUEUE_WAIT_S, queueWaiting, type Activity } from "./soak-dispatch.ts";
 import { PARTS, seedRecord, stepOf, TUI_SEEDED, uiSuites, ZOOM_COPIES, zoomDir, zoomLanes, ZOOM_SCRIPT } from "./soak-part.ts";
 import { recordLines } from "./queue-flakes.ts";
 
@@ -119,9 +119,36 @@ describe("the merge queue comes first", () => {
     };
     expect(await toCancel("o/r", api, NOW)).toEqual([2]);
     expect(asked).toEqual(["repos/o/r/actions/runs/1/jobs?filter=latest&per_page=100"]);
+    // two queue runs, one whose jobs cannot be read: the other's waiting job is enough, in either order; neither, an error
+    for (const order of [[4, 5], [5, 4]]) {
+      const queues = [...order.map((id) => run(id, ".github/workflows/ci.yml", "merge_group")), run(2, ".github/workflows/soak.yml", "workflow_dispatch")];
+      const two = async (args: string[]) => {
+        const path = args[1]!;
+        if (path.includes("/actions/runs?")) return path.includes("status=") ? JSON.stringify([{ workflow_runs: queues }]) : JSON.stringify({ workflow_runs: queues });
+        if (path.includes("runs/5/")) throw new Error("HTTP 502");
+        return JSON.stringify([{ jobs: [job("queued", 120)] }]);
+      };
+      expect(await toCancel("o/r", two, NOW)).toEqual([2]);
+      const none = async (args: string[]) => (args[1]!.includes("runs/4/") ? JSON.stringify([{ jobs: [] }]) : two(args));
+      await expect(toCancel("o/r", none, NOW)).rejects.toThrow("HTTP 502");
+    }
     // no soak running: nothing to read beyond the run lists
     const idle = async (args: string[]) => (args[1]!.includes("/jobs") ? Promise.reject(new Error("not asked")) : JSON.stringify(args[1]!.includes("status=") ? [{ workflow_runs: [runs[0]] }] : { workflow_runs: [runs[0]] }));
     expect(await toCancel("o/r", idle, NOW)).toEqual([]);
+  });
+
+  it("cancels in the same tick when a queue job crosses its minute between the first read and the admission's", async () => {
+    const run = (id: number, path: string, event: string) => ({ id, status: "in_progress", path, event, updated_at: "2026-01-01T00:00:00Z" });
+    const runs = [run(1, ".github/workflows/ci.yml", "merge_group"), run(2, ".github/workflows/soak.yml", "workflow_dispatch")];
+    const api = async (args: string[]) => {
+      const path = args[1]!;
+      if (path.includes("/actions/runs?")) return path.includes("status=") ? JSON.stringify([{ workflow_runs: runs }]) : JSON.stringify({ workflow_runs: runs });
+      return JSON.stringify([{ jobs: path.includes("runs/1/") ? [job("queued", QUEUE_WAIT_S - 1)] : [] }]);
+    };
+    // the job is 59 s old at the first read and 61 s old at the second
+    const clock = [NOW, NOW + 2_000, NOW + 2_000];
+    let reads = 0;
+    expect(await dispatchTick("o/r", beat(60, 12), api, () => clock[Math.min(reads++, clock.length - 1)]!)).toEqual({ act: "cancel", ids: [2] });
   });
 
   it("reads which runs are the soak's and which waiting jobs are the merge queue's", async () => {

@@ -148,18 +148,23 @@ export const queueWaiting = (jobs: readonly JobInfo[], nowMs: number): number =>
     && job.created_at !== undefined && nowMs - Date.parse(job.created_at) >= QUEUE_WAIT_S * 1000).length;
 
 /**
- * The soak runs to cancel now (preempted), read from the active runs and the merge queue runs' jobs alone: a job list of
- * another run that cannot be read does not keep a waiting queue job behind a soak. Empty when no soak is active.
+ * The soak runs to cancel now (preempted), read from the active runs and the merge queue runs' jobs alone: the first
+ * queue run whose jobs show one waiting is proof enough, so a job list of another run that cannot be read does not keep a
+ * waiting queue job behind a soak. Empty when no soak is active; an error only when no readable queue run proved a wait.
  */
 export async function toCancel(repo: string, api: Gh = gh, nowMs = Date.now()): Promise<readonly number[]> {
   const runs = await activeRuns(repo, api);
   const soakRunIds = runs.filter(isSoakRun).map((run) => run.id);
   if (soakRunIds.length === 0) return [];
-  const queueJobs: JobInfo[] = [];
+  let failure: unknown = null;
   for (const run of runs.filter(isQueueRun)) {
-    queueJobs.push(...(JSON.parse(await api(["api", `repos/${repo}/actions/runs/${run.id}/jobs?filter=latest&per_page=100`, "--paginate", "--slurp"])) as { jobs: JobInfo[] }[]).flatMap((page) => page.jobs));
+    try {
+      const jobs = (JSON.parse(await api(["api", `repos/${repo}/actions/runs/${run.id}/jobs?filter=latest&per_page=100`, "--paginate", "--slurp"])) as { jobs: JobInfo[] }[]).flatMap((page) => page.jobs);
+      if (queueWaiting(jobs, nowMs) > 0) return soakRunIds;
+    } catch (error) { failure ??= error; }
   }
-  return preempted({ ciQueued: 0, ciStartedSince: 0, queueRuns: 0, soakRuns: soakRunIds.length, soakRunIds, queueWaiting: queueWaiting(queueJobs, nowMs) });
+  if (failure !== null) throw failure;
+  return [];
 }
 
 /** What GitHub has now beside the heartbeat; the run `self` (an admitting soak run) is not counted. */
@@ -181,6 +186,24 @@ export async function activity(repo: string, heartbeat: Heartbeat | string, self
   };
 }
 
+export type Tick = { readonly act: "cancel"; readonly ids: readonly number[] } | { readonly act: "start"; readonly slots: number; readonly why: string } | { readonly act: "skip"; readonly why: string };
+
+/**
+ * One tick of the timer: the queue first (a soak a queue job waits behind is cancelled before anything else is read or
+ * started), then the full, fail-closed read for admission, which may itself find a queue job that crossed its minute
+ * between the two reads (this tick then cancels too). `now` is read at each read.
+ */
+export async function dispatchTick(repo: string, heartbeat: Heartbeat | string, api: Gh = gh, now: () => number = Date.now): Promise<Tick> {
+  const cancel = await toCancel(repo, api, now());
+  if (cancel.length > 0) return { act: "cancel", ids: cancel };
+  const seen = await activity(repo, heartbeat, null, api, now());
+  const late = preempted(seen);
+  if (late.length > 0) return { act: "cancel", ids: late };
+  // the clock read after the lists, so that their time does not age the heartbeat unseen
+  const decision = decide(heartbeat, now(), seen);
+  return decision.start ? { act: "start", slots: decision.slots, why: decision.why } : { act: "skip", why: decision.why };
+}
+
 async function main(): Promise<void> {
   const [command] = process.argv.slice(2);
   const { values } = parseArgs({ args: process.argv.slice(3), options: { repo: { type: "string" }, run: { type: "string" }, "dry-run": { type: "boolean", default: false } } });
@@ -194,29 +217,26 @@ async function main(): Promise<void> {
     try { text = (await gh(["api", `repos/${repo}/actions/variables/CI_VM_RUNNERS`, "--jq", ".value"])).trim(); } catch { text = null; }
   }
   const heartbeat = parseHeartbeat(text);
-  // the queue first: a soak a queue job waits behind is cancelled before anything else is read or started
-  if (command === "dispatch") {
-    const cancel = await toCancel(repo);
-    if (cancel.length > 0) {
-      for (const id of cancel) if (!values["dry-run"]) await gh(["run", "cancel", String(id), "--repo", repo], { attempts: 1 });
-      console.log(`${new Date().toISOString()} soak: ${values["dry-run"] ? "would cancel" : "cancelled"} run ${cancel.join(", ")}, a merge queue job waited ${QUEUE_WAIT_S}s for a runner`);
-      return;
-    }
-  }
-  // admission that cannot see the runners fails, and admits nothing
-  const seen = await activity(repo, heartbeat, self);
-  // the clock read after the lists, so that their time does not age the heartbeat unseen
-  const decision = decide(heartbeat, Date.now(), seen);
-  const stamp = new Date().toISOString();
   if (command === "admit") {
+    // admission that cannot see the runners fails, and admits nothing
+    const seen = await activity(repo, heartbeat, self);
+    const decision = decide(heartbeat, Date.now(), seen);
     if (decision.start) { console.log(`slots=${decision.slots}`); console.error(`soak: admitted with ${decision.slots} slots, ${decision.why}`); return; }
     console.error(`soak: refused, ${decision.why}; its soak jobs are skipped`);
     console.log("slots=0");
     return;
   }
-  if (!decision.start) { console.log(`${stamp} soak: skipped, ${decision.why}`); return; }
-  if (!values["dry-run"]) await gh(["workflow", "run", "soak.yml", "--repo", repo, "--ref", "main"], { attempts: 1 });
-  console.log(`${stamp} soak: ${values["dry-run"] ? "would start" : "started"}, ${decision.why}`);
+  const tick = await dispatchTick(repo, heartbeat);
+  const stamp = new Date().toISOString();
+  const dry = values["dry-run"];
+  if (tick.act === "cancel") {
+    for (const id of tick.ids) if (!dry) await gh(["run", "cancel", String(id), "--repo", repo], { attempts: 1 });
+    console.log(`${stamp} soak: ${dry ? "would cancel" : "cancelled"} run ${tick.ids.join(", ")}, a merge queue job waited ${QUEUE_WAIT_S}s for a runner`);
+    return;
+  }
+  if (tick.act === "skip") { console.log(`${stamp} soak: skipped, ${tick.why}`); return; }
+  if (!dry) await gh(["workflow", "run", "soak.yml", "--repo", repo, "--ref", "main"], { attempts: 1 });
+  console.log(`${stamp} soak: ${dry ? "would start" : "started"}, ${tick.why}`);
 }
 
 if (import.meta.main) {
