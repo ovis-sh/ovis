@@ -1084,7 +1084,9 @@ export class RelayTransport implements Transport {
       // detector's threshold wakes nothing, and still brings the end closer
       const cancel = timers.setTimeout(ended, Math.max(0, end - elapsed.now()));
       this.pauseTick = () => { if (end - elapsed.now() <= 0) ended(); };
-      this.cancelRetry = () => { cancel(); this.pauseTick = undefined; done(); };
+      // cancelled (a wake, a renew): the slot is free again for the reconnect a later close schedules, unless taken since
+      const cancelPause = (): void => { cancel(); if (this.cancelRetry === cancelPause) this.cancelRetry = undefined; this.pauseTick = undefined; done(); };
+      this.cancelRetry = cancelPause;
     });
   }
 

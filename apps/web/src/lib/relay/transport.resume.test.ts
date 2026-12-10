@@ -1798,3 +1798,28 @@ describe("Review round 3 (Astra confirm 2): time a sleep took counts however sho
     expect([core.state, view.resuming]).toEqual(["ended", undefined]);
   });
 });
+
+describe("Review round 4 (CodeRabbit): the pause between attempts, and a role changed in the gap", () => {
+  const paused = (h: Harness): boolean => (h.transport as unknown as { cancelRetry?: unknown }).cancelRetry !== undefined;
+
+  /** The network goes with the carrier: the first attempt finds nothing and pauses. */
+  async function offlinePause(h: Harness): Promise<void> {
+    h.network.down = true;
+    h.live.cut();
+    await until(() => paused(h), "the first attempt's pause");
+  }
+
+  it("a pause a wake cut short frees the retry slot: after the resume, a renew signs in again with a hello", async () => {
+    const h = await setup();
+    await offlinePause(h);
+    h.network.down = false;
+    h.transport.reconnectNow();
+    await h.resumed();
+    expect(paused(h)).toBe(false);
+    const renewed = h.transport.renew();
+    await until(() => h.disconnects === 1, "the stream renew ends");
+    h.clock.advance(RETRY_FIRST_MS);
+    await bounded(renewed, WAIT, "the renewed carrier");
+    expect([h.opened("e2ee_hello"), h.opened("e2ee_resume")]).toEqual([2, 1]);
+  });
+});
