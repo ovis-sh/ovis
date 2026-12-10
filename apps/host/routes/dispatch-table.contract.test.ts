@@ -72,7 +72,7 @@ let asked = "";
  */
 const called = (name: string, args: readonly unknown[]) => {
   const paths = args.flatMap((arg) => arg instanceof URL ? [arg.pathname] : typeof arg === "string" ? [arg] : [])
-    .filter((path) => /^\/(?:api\/|ws(?:\/|$))/.test(path) && path !== asked);
+    .filter((path) => /^\/?(?:api\/|ws(?:\/|$))/.test(path) && path !== asked);
   trace.push(paths.length === 0 ? name : `${name}(${paths.join(",")})`);
 };
 /** a handler handed a way to hold the connection open uses it once, so the row shows what that callback sets */
@@ -93,14 +93,17 @@ function answering(module: Module, name: string, result: () => unknown = answer,
  */
 const SENTINEL: Record<string, string> = { handlePushRequest: "/api/push/pin-answer", handlePromptRequest: "/api/pane/prompt/pin-answer" };
 const sentinel = (label: string) => SENTINEL[label] ?? `/api/pin-answer/${label}`;
-const ANSWERED: Record<string, string> = { handleAgentsRequest: "/api/agents", handlePushRequest: "/api/push/subscribe" };
-const handed = (args: readonly unknown[]) => args.flatMap((arg) => arg instanceof URL ? [arg.pathname] : typeof arg === "string" ? [arg] : []);
+const ANSWERED: Record<string, readonly string[]> = { handleAgentsRequest: ["/api/agents"], handlePushRequest: ["/api/push", "/api/push/subscribe"] };
+/** every route path a handler is handed, a URL by its path, one without its leading slash included */
+const handed = (args: readonly unknown[]) => args.flatMap((arg) => arg instanceof URL ? [arg.pathname] : typeof arg === "string" && /^\/?(?:api\/|ws(?:\/|$))/.test(arg) ? [arg] : []);
 function passing(module: Module, name: string, label = name) {
   spyOn(module, name).mockImplementation(async (...args: unknown[]) => {
     called(label, args);
     holdOpen(args);
     const paths = handed(args);
-    return paths.includes(sentinel(label)) || (ANSWERED[label] !== undefined && paths.includes(ANSWERED[label]!)) ? answer() : undefined;
+    // only when every path it is handed is that one: a second argument handed another path leaves it unanswered
+    const own = [sentinel(label), ...ANSWERED[label] ?? []];
+    return paths.length > 0 && own.some((path) => paths.every((handedPath) => handedPath === path)) ? answer() : undefined;
   });
 }
 function failing(module: Module, name: string, label = name) {
@@ -408,7 +411,7 @@ const EXPECTED: readonly string[] = [
   "owner POST /api/voice/transcribe => 299 unmatched timeout(60) timeout(180) handleVoiceRequest",
   "owner GET /api/alerts/webhook => 299 unmatched timeout(60) handleAlertWebhookRequest",
   "owner POST /api/alerts/webhook/test => 299 unmatched timeout(60) handleAlertWebhookRequest",
-  `owner GET /api/push => 404 unmatched timeout(60) handlePushRequest ${ASKED} ${ASKED_AFTER_TASKS} handlePaneModelRequest`,
+  "owner GET /api/push => 299 unmatched timeout(60) handlePushRequest",
   "owner POST /api/push/subscribe => 299 unmatched timeout(60) handlePushRequest",
   "owner GET /api/health => 500 /api/health timeout(60) ping",
   "owner GET /api/health?scope=bridge => 200 /api/health timeout(60)",
