@@ -1,5 +1,5 @@
 import { importPublicKey, importSecretKey, openDaemonCarrier } from "../../../packages/mux/relay-e2ee.ts";
-import type { Transport } from "../../../packages/mux/relay-e2ee.ts";
+import type { SecureChannel, Transport } from "../../../packages/mux/relay-e2ee.ts";
 import type { MuxClock } from "../../../packages/mux/relay-mux-engine.ts";
 import type { RequestServices } from "../routes/dispatch.ts";
 import type { RelayIdentity } from "./identity.ts";
@@ -434,6 +434,7 @@ export class RelayLink {
         transport.onmessage?.({ data: event.data, isBinary: typeof event.data !== "string" });
       } else socket.close();
     };
+    // the carrier's owner hears the error first and retires it, its keys zeroed, before the socket is asked to close
     socket.onerror = () => { transport.onerror?.(new Error("Relay data connection failed")); socket.close(); };
     socket.onclose = (event) => {
       entry.cancelTimeout();
@@ -450,13 +451,18 @@ export class RelayLink {
     if (proven) entry.cancelKeepalive = this.clock.setTimeout(heartbeat, 10_000);
     else socket.onopen = () => { entry.cancelKeepalive = this.clock.setTimeout(heartbeat, 10_000); };
     let resumeKey: Uint8Array | undefined;
+    /** The channel of this carrier's handshake once open: an error retires it, which zeroes its keys, before the socket closes. */
+    let secure: SecureChannel | undefined;
     const table = this.options.resumeTable;
     void openDaemonCarrier(transport, {
       daemonKeyPair: {
         publicKey: importPublicKey(this.options.identity.public_key),
         secretKey: importSecretKey(this.options.identity.secret_key),
       },
-      events: { onmessage: (data) => { if (!this.stopped) entry.session?.receive(data); } },
+      events: {
+        onmessage: (data) => { if (!this.stopped) entry.session?.receive(data); },
+        onerror: () => secure?.close(1011, "Relay data connection failed"),
+      },
       ...table ? {
         onResumeKey: (key: Uint8Array) => { resumeKey = key; },
         // a resumed carrier adopts the session it names: it holds that session's place, never a new one
@@ -469,6 +475,7 @@ export class RelayLink {
     }).then((channel) => {
       if (channel === null) return;
       if (this.stopped || this.data.get(id) !== entry || !channel.isOpen()) { resumeKey?.fill(0); channel.close(); return; }
+      secure = channel;
       const handlers = this.options.services.core.socketHandlers;
       entry.session = new RelaySession({
         channel, services: this.options.services, port: this.options.port, serverId: this.options.identity.server_id,

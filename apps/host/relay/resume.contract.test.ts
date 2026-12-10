@@ -2453,3 +2453,78 @@ describe("E-02 resume: Sol's final whole-PR sign-off, a send after the signed co
     expect(h.pcRead.filter((text) => text.startsWith("c") || text === "after")).toEqual([...Array.from({ length: HELD }, (_, i) => `c${i + 1}`), "after"]);
   });
 });
+
+describe("E-02 resume: Sol's final whole-PR confirmation, commit then wipe at a close and no stale receipt", () => {
+  it("Client close of an attached channel: the session secret, its MAC keys and the RID read zero inside the first send of the GOAWAY, which the PC still reads and ends the session on", async () => {
+    const h = await setup();
+    h.print(1);
+    await h.line(1);
+    await h.quiet();
+    const keys = h.channel.resume!.keys as unknown as { held: { secret: Uint8Array; macs: { request: Uint8Array; answer: Uint8Array } }; root: { rid: Uint8Array } };
+    const secrets = [keys.held.secret, keys.held.macs.request, keys.held.macs.answer, keys.root.rid];
+    expect(zero(secrets)).toBe(false);
+    const sent = atFirstCall(h.taps.at(-1)!.phone, "send", () => zero(secrets));
+    h.channel.close();
+    // the traffic cipher stayed for the drain: the PC read the GOAWAY and ended the session instead of holding it
+    await bounded(h.sessionClosed, WAIT, "the PC ending the session");
+    expect(sent()).toBe(true);
+    expect(h.table.size).toBe(0);
+  });
+
+  it("A receipt the PC's engine chose while detached is dropped at the resume: a phone with one frame of allowance left after a near-zero gap gets the proof and no stale receipt, and stays live", async () => {
+    const h = await setup();
+    h.print(1);
+    await h.line(1);
+    await h.quiet();
+    const tap = h.taps.at(-1)!;
+    const adapter = (h.session as unknown as { adapter: { live: boolean; send(bytes: Uint8Array): Promise<void> } }).adapter;
+    const waited: number[] = [];
+    const send = adapter.send;
+    adapter.send = (bytes) => { if (!adapter.live) waited.push(bytes[1]!); return send(bytes); };
+    const suspended = h.next("suspended");
+    const kept = deferred<void>();
+    h.onLost = () => kept.resolve();
+    const waits = parked(adapter);
+    // the phone's message reaches the PC and the network goes in the same turn: the PC's engine owes its receipt after the cut
+    tap.afterPass = (direction) => {
+      if (direction !== "toPc") return;
+      tap.afterPass = undefined;
+      tap.cut();
+    };
+    // one frame of allowance left: the grant takes the proof, and the PC's next live frame (its credit for c1) takes this one
+    spend(h.channel.mux, 1);
+    h.stream.send("c1");
+    await suspended;
+    await bounded(kept.promise, WAIT, "the phone keeping its channel");
+    await waits;
+    expect(waited).toEqual([FrameType.RECEIVED]);
+    const accepted = h.next("accepted");
+    const lane = h.lane(h.attempt(), { setup: (next) => { next.holdRecords.toPc = true; } });
+    await accepted;
+    const written: number[] = [];
+    const carrier = pcCarrierChannel(h) as { send(data: ArrayBuffer): Promise<void> };
+    const write = carrier.send.bind(carrier);
+    carrier.send = (data) => { written.push(new Uint8Array(data)[1]!); return write(data); };
+    const outcome = deferred<string>();
+    const fail = h.channel.mux.fail.bind(h.channel.mux);
+    h.channel.mux.fail = (code, ...rest) => { outcome.resolve(code); fail(code, ...rest); };
+    h.taps.at(-1)!.release("toPc");
+    await bounded(lane, WAIT, "the resume");
+    // the send that waited was released at the confirmation and has settled
+    await bounded(h.session.mux.flush(), WAIT, "the PC's sender");
+    expect(written.filter((type) => type === FrameType.RECEIVED)).toHaveLength(1);
+    // live: a message of the phone's is read, and the PC's receipt for it, which acknowledges something new, reaches the phone
+    const before = h.channel.mux.stats.submitted;
+    const receive = h.channel.mux.receive.bind(h.channel.mux);
+    h.channel.mux.receive = (bytes) => {
+      receive(bytes);
+      const stats = h.channel.mux.stats;
+      if (stats.submitted > before && stats.acknowledged >= stats.submitted) outcome.resolve("live");
+    };
+    h.stream.send("after");
+    await h.read("after");
+    expect(await bounded(outcome.promise, WAIT, "the PC's receipt at the phone")).toBe("live");
+    expect(h.channel.mux.active).toBe(true);
+    expect(h.session.mux.active).toBe(true);
+  });
+});

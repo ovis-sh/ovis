@@ -688,6 +688,9 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
           // an attached carrier says GOAWAY first, retired or not, so a PC still holding the session does not park it;
           // a carrier that is already detached (held for a resume) has no one to tell
           if (core === undefined || !attached(socket) || !engine.active) { stop(closed); return; }
+          // the session can no longer be resumed: its secret, RID and MAC keys go now, before anything is queued or sent;
+          // only the live carrier's traffic cipher stays, for the drain
+          wipeResume();
           // said before the socket closes: the PC ends the session instead of holding it for the window
           engine.enqueueControl({ type: FrameType.GOAWAY, flags: 0, stream_id: 0, payload: { code: "shutdown", last_open_id: engine.stats.lastOpenId, drain_ms: 0 } });
           void engine.flush().then(() => stop(closed));

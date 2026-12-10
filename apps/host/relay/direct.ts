@@ -19,7 +19,7 @@ import { createSocket } from "node:dgram";
 import { networkInterfaces } from "node:os";
 import type { NetworkInterfaceInfo } from "node:os";
 import { importPublicKey, importSecretKey, MAX_CARRIER_TEXT_BYTES, openDaemonCarrier } from "../../../packages/mux/relay-e2ee.ts";
-import type { Transport } from "../../../packages/mux/relay-e2ee.ts";
+import type { SecureChannel, Transport } from "../../../packages/mux/relay-e2ee.ts";
 import type { MuxClock } from "../../../packages/mux/relay-mux-engine.ts";
 import { isDirectCarrier, isTailnetCarrier, MAX_DIRECT_CARRIERS } from "../../../packages/mux/relay-mux.ts";
 import { PAIR_APPROVAL_MS } from "../../../packages/crypto/relay-pair-sas.ts";
@@ -377,8 +377,13 @@ export class DirectCarrier {
     if (!this.makeRoom(source, true)) { socket.close(1013, "Try again"); return; }
     const transport: Transport = {
       onmessage: null, onclose: null, onerror: null,
-      // a record Bun dropped (0) would break the protected stream after it: the carrier ends instead
-      send: (data) => { if (socket.send(data) === 0) socket.close(1011, "Send dropped"); },
+      // a record Bun dropped (0) would break the protected stream after it: the carrier ends instead, retired by its owner
+      // (its keys zeroed) before the socket is asked to close
+      send: (data) => {
+        if (socket.send(data) !== 0) return;
+        transport.onerror?.(new Error("Send dropped"));
+        socket.close(1011, "Send dropped");
+      },
       close: (code, reason) => socket.close(code, reason),
     };
     const carrier: Carrier = { socket, source, transport, order: ++this.opened, openedAt: this.clock.now(), port: this.bound?.port, sockets: new Set(), cancelTimeout: this.clock.setTimeout(() => socket.close(), HANDSHAKE_MS) };
@@ -386,10 +391,15 @@ export class DirectCarrier {
     socket.send(JSON.stringify({ type: "assigned", connection_id: id }));
     const { identity, services } = this.options;
     let resumeKey: Uint8Array | undefined;
+    /** The channel of this carrier's handshake once open: an error retires it, which zeroes its keys, before the socket closes. */
+    let secure: SecureChannel | undefined;
     const table = this.options.resumeTable;
     void openDaemonCarrier(transport, {
       daemonKeyPair: { publicKey: importPublicKey(identity.public_key), secretKey: importSecretKey(identity.secret_key) },
-      events: { onmessage: (data) => { if (!this.stopped) carrier.session?.receive(data); } },
+      events: {
+        onmessage: (data) => { if (!this.stopped) carrier.session?.receive(data); },
+        onerror: () => secure?.close(1011, "Relay carrier failed"),
+      },
       ...table ? {
         onResumeKey: (key: Uint8Array) => { resumeKey = key; },
         // a resumed carrier adopts the session it names and holds that session's place, never a new one
@@ -402,6 +412,7 @@ export class DirectCarrier {
     }).then((channel) => {
       if (channel === null) return;
       if (this.stopped || this.carriers.get(id) !== carrier || !channel.isOpen()) { resumeKey?.fill(0); channel.close(); return; }
+      secure = channel;
       carrier.cancelTimeout();
       const deadline = (): void => {
         if (carrier.session?.verifying) carrier.cancelTimeout = this.clock.setTimeout(() => socket.close(), 5_000);

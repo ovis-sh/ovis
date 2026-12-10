@@ -273,10 +273,12 @@ export class ResumeAdapter {
   /**
    * The engine's `send`. A frame that comes while no carrier is live waits unnumbered until one is: a resume's request
    * and answer sign this end's count, the peer is granted exactly the frames that count names, and this frame goes after
-   * that replay as live traffic, charged as any.
+   * that replay as live traffic, charged as any. A receipt that waited is dropped at the resume: the receipt or proof
+   * this end sends first on the new carrier carries its whole count, so this one would reach the peer only as a stale
+   * receipt, charged against its allowance.
    */
   readonly send = (bytes: Uint8Array): Promise<void> => {
-    if (!this.carrier && this.keeping) return this.park().then(() => this.submit(bytes));
+    if (!this.carrier && this.keeping) return this.park().then(() => bytes[1] === FrameType.RECEIVED ? undefined : this.submit(bytes));
     return this.submit(bytes);
   };
 

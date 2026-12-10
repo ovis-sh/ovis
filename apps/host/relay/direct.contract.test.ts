@@ -295,6 +295,29 @@ describe("direct carrier", () => {
     await expect(opened(new WebSocket(`ws://127.0.0.1:${strict.port}/v1/ws?v=1`))).rejects.toThrow();
   });
 
+  it("retires a carrier whose record Bun dropped through its channel: the cipher states read zero inside the socket's first close", async () => {
+    const { fixture, direct, offer, url } = await directFixture();
+    const device = await relayDevice(fixture);
+    const closed = deferred<Error>();
+    const channel = await bounded(openRelayChannel(offer, { store: savedStore(device, offer), socket: () => new WebSocket(url()), onClose: (error) => closed.resolve(error) }));
+    cleanup.push(() => channel.close());
+    const carriers = (direct as unknown as { carriers: Map<string, { socket: { send(data: unknown): number; close(...args: unknown[]): void }; session?: unknown }> }).carriers;
+    const carrier = [...carriers.values()][0]!;
+    const session = carrier.session as { carrier: { sender: { k: Uint8Array | null }; receiver: { k: Uint8Array | null } }; mux: { ping(): void } };
+    const ciphers = [session.carrier.sender.k!, session.carrier.receiver.k!];
+    let seen: boolean | undefined;
+    const close = carrier.socket.close.bind(carrier.socket);
+    carrier.socket.close = (...args) => {
+      seen ??= ciphers.every((key) => key.every((byte) => byte === 0));
+      close(...args);
+    };
+    // Bun dropped the record: its send says 0
+    carrier.socket.send = () => 0;
+    session.mux.ping();
+    await bounded(closed.promise);
+    expect(seen).toBe(true);
+  });
+
   it("ends every direct session when it stops", async () => {
     const { fixture, direct, offer, url } = await directFixture();
     const device = await relayDevice(fixture);

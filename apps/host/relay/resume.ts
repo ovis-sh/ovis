@@ -162,6 +162,8 @@ export class ResumeTable {
       events: {
         onmessage: (data) => this.record(entry, carrier, data),
         onclose: () => this.carrierClosed(entry, carrier),
+        // its socket failed, or a send on it was dropped: retired here before the socket is asked to close
+        onerror: () => this.carrierFailed(entry, carrier),
       },
       onText: (repeat) => this.repeat(entry, carrier, transport, repeat),
     });
@@ -233,6 +235,21 @@ export class ResumeTable {
     if (!carrier.confirmed) { this.retireUnconfirmed(entry, carrier); return; }
     this.detach(entry, carrier);
     this.suspend(entry, this.options.clock.now());
+  }
+
+  /**
+   * The socket under `carrier` failed: a carrier this end retires, not one the network already closed. It leaves the
+   * table as at its close (an unconfirmed one unresolved, a confirmed one into a suspension, both candidates kept), then
+   * its keys are zeroed, and only then is its socket asked to close.
+   */
+  private carrierFailed(entry: Entry, carrier: Attached): void {
+    if (entry.carrier === carrier) {
+      if (!carrier.confirmed) { this.retireUnconfirmed(entry, carrier); return; }
+      this.detach(entry, carrier);
+      this.suspend(entry, this.options.clock.now());
+    }
+    // detached already, or the last carrier of a session no longer resumable: its close (carrierClosed) ends that session
+    this.close(carrier, "relay carrier failed");
   }
 
   /** PC step 9: the carrier goes with its keys and the kept bytes; both candidates and the deadline stay. */
