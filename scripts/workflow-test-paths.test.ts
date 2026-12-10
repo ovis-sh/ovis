@@ -54,15 +54,42 @@ function* hashEntries(value: unknown, location: string, implicit = false): Gener
   }
 }
 
+/**
+ * A trigger filter as GitHub reads it, which is not a shell glob: `*` is a run without `/`, `**` any run (and before a
+ * `/` also no folder at all), `?` and `+` make the character before them optional or repeatable, and `[...]` is a class.
+ */
+function triggerFilter(pattern: string): RegExp {
+  let source = "";
+  for (let i = 0; i < pattern.length; i++) {
+    const c = pattern[i]!;
+    const end = c === "[" ? pattern.indexOf("]", i + 1) : -1;
+    if (c === "*" && pattern.startsWith("**/", i)) { source += "(?:.*/)?"; i += 2; }
+    else if (c === "*" && pattern[i + 1] === "*") { source += ".*"; i++; }
+    else if (c === "*") source += "[^/]*";
+    else if (c === "?" || c === "+") source += c;
+    else if (end > i) { source += pattern.slice(i, end + 1); i = end; }
+    else if (c === "\\" && i + 1 < pattern.length) source += `\\${pattern[++i]}`;
+    else source += c.replace(/[.^$|(){}[\]\\]/g, "\\$&");
+  }
+  return new RegExp(`^${source}$`);
+}
+
 function missingWorkflowPaths(file: string, workflow: PathWorkflow, tracked: string[]): string[] {
   const missing: string[] = [];
   const checkPattern = (location: string, entry: string, hash = false) => {
     if (!hash && entry.startsWith("!")) return;
-    const pattern = hash && entry !== "" ? posix.normalize(entry.replace(/^!/, "").replace(/^\//, "")) : entry;
-    const glob = new Bun.Glob(pattern);
-    // hashFiles also walks the files below a matched directory.
-    const below = hash ? new Bun.Glob(pattern === "." || pattern === "./" ? "**" : `${pattern.replace(/\/$/, "")}/**`) : undefined;
-    if (!tracked.some((path) => glob.match(path) || below?.match(path))) missing.push(`${file} ${location}: ${entry} matches no tracked file`);
+    let matches: (path: string) => boolean;
+    if (hash) {
+      const pattern = entry !== "" ? posix.normalize(entry.replace(/^!/, "").replace(/^\//, "")) : entry;
+      const glob = new Bun.Glob(pattern);
+      // hashFiles also walks the files below a matched directory.
+      const below = new Bun.Glob(pattern === "." || pattern === "./" ? "**" : `${pattern.replace(/\/$/, "")}/**`);
+      matches = (path) => glob.match(path) || below.match(path);
+    } else {
+      const filter = triggerFilter(entry);
+      matches = (path) => filter.test(path);
+    }
+    if (!tracked.some(matches)) missing.push(`${file} ${location}: ${entry} matches no tracked file`);
   };
   if (workflow.on && typeof workflow.on === "object" && !Array.isArray(workflow.on)) {
     for (const [event, filters] of Object.entries(workflow.on)) {
@@ -93,8 +120,13 @@ function missingWorkflowPaths(file: string, workflow: PathWorkflow, tracked: str
         checkDirectory(`jobs.${job}.steps.${i} (${jobDir === undefined ? "defaults.run" : `jobs.${job}.defaults.run`})`, jobDir ?? workflowDir, created);
       }
       // Do not infer shell control flow. Only a preceding, unconditional mkdir step is evidence.
-      const mkdir = /^mkdir[ \t]+(?:-p[ \t]+)?((?![-/])[\w./-]+)$/.exec(step.run?.trim() ?? "");
-      if (mkdir?.[1] && step.if === undefined && !("continue-on-error" in step)) created.add(posix.join(dir ?? jobDir ?? workflowDir ?? ".", mkdir[1]));
+      const mkdir = /^mkdir[ \t]+(-p[ \t]+)?((?![-/])[\w./-]+)$/.exec(step.run?.trim() ?? "");
+      if (mkdir?.[2] && step.if === undefined && !("continue-on-error" in step)) {
+        const made = posix.normalize(posix.join(dir ?? jobDir ?? workflowDir ?? ".", mkdir[2])).replace(/\/$/, "");
+        created.add(made);
+        // mkdir -p also makes each missing parent
+        if (mkdir[1]) for (let parent = posix.dirname(made); parent !== "."; parent = posix.dirname(parent)) created.add(parent);
+      }
     }
     if (!usedJobDir) checkDirectory(`jobs.${job}.defaults.run`, jobDir);
   }
@@ -143,6 +175,24 @@ describe("the paths workflows name", () => {
       "ci.yml workflow.jobs.build.steps.1.if hashFiles: gone.lock matches no tracked file",
       "ci.yml jobs.other.steps.0 (defaults.run).working-directory: generated is not a tracked directory",
       "ci.yml jobs.unused.defaults.run.working-directory: pkg/sub/lock is not a tracked directory",
+    ]);
+  });
+
+  it("reads trigger filters as GitHub does and counts the folders a mkdir makes", () => {
+    const workflow: PathWorkflow = {
+      on: { push: { paths: ["scripts/check.ts?", "**/README.md", "docs/*.mdx+", "scripts/chec?.ts"] } },
+      jobs: {
+        build: { steps: [
+          { run: "mkdir generated/" },
+          { run: "pwd", "working-directory": "generated" },
+          { run: "mkdir -p made/sub" },
+          { run: "pwd", "working-directory": "made" },
+          { run: "pwd", "working-directory": "made/sub" },
+        ] },
+      },
+    };
+    expect(missingWorkflowPaths("ci.yml", workflow, ["scripts/check.ts", "README.md", "docs/a.mdxx"])).toEqual([
+      "ci.yml on.push.paths: scripts/chec?.ts matches no tracked file",
     ]);
   });
 });
