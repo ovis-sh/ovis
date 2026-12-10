@@ -18,6 +18,11 @@ const API_MAX = 60;
 const MAX_HEAD = 16 * 1024;
 const MAX_BODY = 64 * 1024;
 const MAX_CLIENTS = 16;
+/** A connection's longest life, the daemon's side included: the hook test ends within ten minutes. */
+const MAX_CONNECTION_MS = 20 * 60 * 1000;
+/** What a side may leave unread before both are closed. */
+const MAX_PENDING = 16 * 1024 * 1024;
+const MAX_LOG_LINES = 1000;
 
 /** What a request asks for, read from the job's bytes; `send` is what goes to the daemon instead, or `why` it does not. */
 export type Plan = { send: { method: string; path: string; body?: string }; id?: "created" } | { why: string };
@@ -43,6 +48,11 @@ export function containerBody(cmd: string[], image: string, hookDir: string): st
       MemorySwap: 2 * 1024 ** 3,
       NanoCpus: 2_000_000_000,
       Binds: [`${hookDir}/src:/src:ro`, `${hookDir}/out:/out`],
+      // nothing it writes reaches the VM's disk but out (its own filesystem, vm-runner.sh hook_up): the image is read-only
+      // and the two places the hook test writes are size-capped memory
+      ReadonlyRootfs: true,
+      // exec: the hook test's harness runs the stand-ins it writes there (Docker's tmpfs is noexec unless told)
+      Tmpfs: { "/home/hooktest": "rw,exec,nosuid,nodev,size=1536m,uid=1001,gid=1001,mode=0755", "/tmp": "rw,exec,nosuid,nodev,size=256m,mode=1777" },
     },
   });
 }
@@ -51,7 +61,8 @@ export function containerBody(cmd: string[], image: string, hookDir: string): st
 function hookCommand(body: unknown, hookDir: string): string[] | string {
   if (typeof body !== "object" || body === null || Array.isArray(body)) return "no container config";
   const config = body as Record<string, unknown>;
-  // the job must ask for what it gets, so a changed script fails here rather than run unlike its checks
+  // the daemon gets containerBody's config whatever the job sends; these checks only make a changed script fail here,
+  // loudly, rather than run in a container unlike the one its checks expect
   const keys = Object.keys(config);
   if (new Set(keys.map((key) => key.toLowerCase())).size !== keys.length) return "a config key named twice";
   if (config["Image"] !== IMAGE) return `only ${IMAGE} runs`;
@@ -188,33 +199,47 @@ function concat(a: Uint8Array<ArrayBufferLike>, b: Uint8Array<ArrayBufferLike>):
 }
 
 type Writer = { write: (bytes: Uint8Array<ArrayBufferLike>) => void; end: () => void; drain: () => void };
-/** A socket writer that keeps what the socket did not take and sends it on drain. */
-function writer(socket: { write: (bytes: Uint8Array<ArrayBufferLike>) => number; end: () => void }): Writer {
+/** A socket writer that keeps what the socket did not take and sends it on drain; past MAX_PENDING it calls `overflow`. */
+function writer(socket: { write: (bytes: Uint8Array<ArrayBufferLike>) => number; end: () => void }, overflow: () => void): Writer {
   let pending: Uint8Array<ArrayBufferLike> = new Uint8Array(0);
   let ending = false;
   const flush = () => {
     if (pending.length > 0) pending = pending.subarray(socket.write(pending));
     if (pending.length === 0 && ending) socket.end();
   };
-  return { write: (bytes) => { pending = concat(pending, bytes); flush(); }, end: () => { ending = true; flush(); }, drain: flush };
+  return {
+    write: (bytes) => { pending = concat(pending, bytes); if (pending.length > MAX_PENDING) overflow(); else flush(); },
+    end: () => { ending = true; flush(); },
+    drain: flush,
+  };
 }
 
-type Client = { buffer: Uint8Array<ArrayBufferLike>; out: Writer; busy: boolean };
+type Client = { buffer: Uint8Array<ArrayBufferLike>; out: Writer; busy: boolean; daemon: { terminate: () => void } | null; closed: boolean; timer: ReturnType<typeof setTimeout> };
 
 export function serve({ listen, upstream, hookDir, image, log = (line: string) => console.error(line) }: { listen: string; upstream: string; hookDir: string; image: string; log?: (line: string) => void }) {
   if (!ID.test(image.replace(/^sha256:/, ""))) throw new Error(`--image must be an image id, not ${image}`);
   const ids = new Set<string>();
-  let clients = 0;
+  // a connection holds its slot until both its sides are closed: the job's and the daemon's
+  let open = 0;
+  let logged = 0;
+  const note = (line: string) => { if (logged++ < MAX_LOG_LINES) log(line); };
+  const finish = (state: Client) => {
+    if (state.closed) return;
+    state.closed = true;
+    clearTimeout(state.timer);
+    state.daemon?.terminate();
+    open -= 1;
+  };
   return Bun.listen<Client>({
     unix: listen,
     socket: {
       open(socket) {
-        clients += 1;
-        socket.data = { buffer: new Uint8Array(0), out: writer(socket), busy: false };
-        if (clients > MAX_CLIENTS) { socket.data.busy = true; socket.data.out.write(forbidden("too many connections")); socket.data.out.end(); }
+        open += 1;
+        socket.data = { buffer: new Uint8Array(0), out: writer(socket, () => socket.terminate()), busy: false, daemon: null, closed: false, timer: setTimeout(() => socket.terminate(), MAX_CONNECTION_MS) };
+        if (open > MAX_CLIENTS) { socket.data.busy = true; socket.data.out.write(forbidden("too many connections")); socket.data.out.end(); }
       },
       drain(socket) { socket.data.out.drain(); },
-      close() { clients -= 1; },
+      close(socket) { finish(socket.data); },
       async data(socket, chunk) {
         const state = socket.data;
         if (state.busy) return;
@@ -222,7 +247,7 @@ export function serve({ listen, upstream, hookDir, image, log = (line: string) =
         const request = parseRequest(state.buffer);
         if (request === null) return;
         state.busy = true;
-        const refused = (why: string) => { log(`403 ${why}`); state.out.write(forbidden(why)); state.out.end(); };
+        const refused = (why: string) => { note(`403 ${why}`); state.out.write(forbidden(why)); state.out.end(); };
         if ("why" in request) return refused(request.why);
         let body: unknown;
         if (request.body.length > 0) {
@@ -235,15 +260,17 @@ export function serve({ listen, upstream, hookDir, image, log = (line: string) =
           if (unsafe) return refused(unsafe);
         }
         const { method, path, body: sent } = chosen.send;
-        log(`pass ${method} ${path}`);
+        note(`pass ${method} ${path}`);
         const head = `${method} ${path} HTTP/1.1\r\nHost: docker\r\n${sent === undefined ? "" : `Content-Type: application/json\r\nContent-Length: ${encoder.encode(sent).length}\r\n`}Connection: close\r\n\r\n`;
         let response: Uint8Array<ArrayBufferLike> = new Uint8Array(0);
+        if (state.closed) return;
         const up = await Bun.connect<undefined>({
           unix: upstream,
           socket: {
-            data(_daemon, bytes) {
-              if (chosen.id === "created") response = concat(response, bytes);
-              else state.out.write(bytes);
+            data(daemon, bytes) {
+              if (chosen.id !== "created") { state.out.write(bytes); return; }
+              response = concat(response, bytes);
+              if (response.length > MAX_BODY) { daemon.terminate(); socket.terminate(); }
             },
             drain() { upWriter.drain(); },
             close() {
@@ -257,7 +284,10 @@ export function serve({ listen, upstream, hookDir, image, log = (line: string) =
             error() { state.out.end(); },
           },
         });
-        const upWriter = writer(up);
+        // the job went while the daemon's connection opened: it goes too
+        if (state.closed) { up.terminate(); return; }
+        state.daemon = up;
+        const upWriter = writer(up, () => { up.terminate(); socket.terminate(); });
         upWriter.write(encoder.encode(head + (sent ?? "")));
       },
     },

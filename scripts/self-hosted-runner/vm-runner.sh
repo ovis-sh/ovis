@@ -24,26 +24,38 @@ mkdir -p "$HOME/.ovis-ci"
 # HOOK_DIR is root's; its src and out are the job user's, emptied before every job and mounted at the same path, which
 # is what the binds the proxy allows name.
 CI_ONLY=$HOME/ovis-remote/ci-only HOOK_DIR=/var/lib/ovis-hookjob HOOK_SOCKET_DIR=/run/ovis-hook-docker HOOK_PROXY=/opt/ovis-hook-proxy/hook-docker-proxy.ts
-HOOK_IMAGE=ovis-hook-test:vm
+HOOK_IMAGE=ovis-hook-test:vm HOOK_IMG=/var/lib/ovis-hookjob.img HOOK_SIZE=4G HOOK_INODES=400000
 # the proxy's process, by the pid it wrote when it started: running while that pid runs the proxy
 hook_proxy_pid() {
   local pid; pid=$(sudo -n cat "$HOOK_SOCKET_DIR/proxy.pid" 2>/dev/null) || return 1
   [[ $pid =~ ^[0-9]+$ ]] && sudo -n tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null | grep -q "^/opt/ovis-hook-proxy/bun $HOOK_PROXY " && echo "$pid"
 }
-# after a job: its hook container (by its fixed name), its proxy (by pid) and its directory go
+# after a job: its proxy (by pid, waited for), its hook container (by its fixed name) and its filesystem go; fails, and
+# then no job is taken, while any of them is still there
 hook_down() {
-  local pid; pid=$(hook_proxy_pid || true); [ -z "$pid" ] || sudo -n kill "$pid"
-  sudo -n docker rm -f ovis-hook-kill-tests >/dev/null 2>&1 || true
-  sudo -n rm -rf "$HOOK_DIR" "$HOOK_SOCKET_DIR"
+  local pid; pid=$(hook_proxy_pid || true)
+  if [ -n "$pid" ]; then
+    sudo -n kill "$pid"
+    for _ in $(seq 50); do sudo -n test -e "/proc/$pid" || break; sleep 0.1; done
+    sudo -n test -e "/proc/$pid" && { sudo -n kill -9 "$pid"; sleep 0.5; }
+  fi
+  sudo -n docker rm -f ovis-hook-kill-tests >/dev/null 2>&1
+  if mountpoint -q "$HOOK_DIR"; then sudo -n umount "$HOOK_DIR" || return 1; fi
+  sudo -n rm -rf "$HOOK_DIR" "$HOOK_SOCKET_DIR" "$HOOK_IMG"
+  ! sudo -n docker container inspect ovis-hook-kill-tests >/dev/null 2>&1 && [ ! -e "$HOOK_DIR" ] && [ -z "$(hook_proxy_pid || true)" ]
 }
-# before a job: an empty src and out the job user owns, in a directory only root writes, and a proxy of its own
+# before a job: a filesystem of its own (HOOK_SIZE, HOOK_INODES: what the job's checkout and the container's output
+# may take of the VM's disk) with an empty src and out the job user owns, and a proxy of its own
 hook_up() {
   local image; image=$(sudo -n docker image inspect -f '{{.Id}}' "$HOOK_IMAGE" 2>/dev/null) || return 1
-  hook_down
-  sudo -n mkdir -m 0755 "$HOOK_DIR" "$HOOK_SOCKET_DIR" && sudo -n mkdir -m 0755 "$HOOK_DIR/src" "$HOOK_DIR/out" \
-    && sudo -n chown 1001:1001 "$HOOK_DIR/src" "$HOOK_DIR/out" || return 1
+  hook_down || return 1
+  sudo -n fallocate -l "$HOOK_SIZE" "$HOOK_IMG" && sudo -n mkfs.ext4 -q -F -N "$HOOK_INODES" -m 0 "$HOOK_IMG" >/dev/null \
+    && sudo -n mkdir -m 0755 "$HOOK_DIR" "$HOOK_SOCKET_DIR" && sudo -n mount -o loop,nosuid,nodev,noexec "$HOOK_IMG" "$HOOK_DIR" \
+    && sudo -n chmod 0755 "$HOOK_DIR" && sudo -n rm -rf "$HOOK_DIR/lost+found" \
+    && sudo -n mkdir -m 0755 "$HOOK_DIR/src" "$HOOK_DIR/out" && sudo -n chown 1001:1001 "$HOOK_DIR/src" "$HOOK_DIR/out" || return 1
+  # one job's log (it stops at 1000 lines: hook-docker-proxy.ts)
   (sudo -n setsid sh -c 'echo $$ > "$0/proxy.pid"; exec /opt/ovis-hook-proxy/bun "$1" --listen "$0/docker.sock" --upstream /var/run/docker.sock --hook-dir "$2" --image "$3"' \
-    "$HOOK_SOCKET_DIR" "$HOOK_PROXY" "$HOOK_DIR" "$image" </dev/null >>"$HOME/.ovis-ci/hook-proxy.log" 2>&1 &)
+    "$HOOK_SOCKET_DIR" "$HOOK_PROXY" "$HOOK_DIR" "$image" </dev/null >"$HOME/.ovis-ci/hook-proxy.log" 2>&1 &)
   for _ in $(seq 50); do [ -S "$HOOK_SOCKET_DIR/docker.sock" ] && break; sleep 0.2; done
   [ -S "$HOOK_SOCKET_DIR/docker.sock" ] && hook_proxy_pid >/dev/null && sudo -n chmod 0666 "$HOOK_SOCKET_DIR/docker.sock"
 }
@@ -145,7 +157,7 @@ case "${1:?setup|register|supervise|stop}" in
         sleep 2
       done
       wait "$job"; rc=$?
-      [ -f "$CI_ONLY" ] && hook_down
+      if [ -f "$CI_ONLY" ] && ! hook_down; then echo "$(date -u +%FT%TZ) the hook test's last job could not be cleaned up; no job taken until it is" >> "$LOG"; fi
       rm -f "$BUSY"
       cat "$out" >> "$LOG"
       echo "$(date -u +%FT%TZ) job container exit $rc" >> "$LOG"
