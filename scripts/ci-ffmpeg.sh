@@ -5,6 +5,10 @@
 # is; otherwise the pinned archive is fetched once, checked and kept in node_modules/.cache.
 set -euo pipefail
 
+release_token=${GITHUB_TOKEN-}
+export -n release_token
+unset GITHUB_TOKEN
+
 release="b6.1.1"
 version="7.0.2-static"
 sha256="bfe8a8fc511530457b528c48d77b5737527b504a3797a9bc4866aeca69c2dffa"
@@ -28,7 +32,7 @@ binary="$dir/ffmpeg"
 if [ ! -x "$binary" ] || ! reports_pinned "$binary"; then
   mkdir -p "$dir"
   printf '%s\n' "[setup] Fetching ffmpeg $version (ffmpeg-static $release)..." >&2
-  bun "$script_dir/release-asset.ts" \
+  GITHUB_TOKEN="$release_token" bun "$script_dir/release-asset.ts" \
     "https://github.com/eugeneware/ffmpeg-static/releases/download/$release/ffmpeg-linux-x64.gz" "$dir/ffmpeg.gz"
   echo "$sha256  $dir/ffmpeg.gz" | sha256sum --check --quiet
   gunzip --force "$dir/ffmpeg.gz"

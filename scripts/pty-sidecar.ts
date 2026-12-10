@@ -23,7 +23,7 @@
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { ciToken, releaseAsset, ReleaseAssetMissing } from "./release-asset.ts";
+import { hasCiToken, releaseAsset, ReleaseAssetMissing } from "./release-asset.ts";
 
 const root = resolve(import.meta.dir, "..");
 const RELEASES = "https://github.com/ovis-sh/ovis/releases/download";
@@ -68,7 +68,7 @@ const sha256 = (bytes: Uint8Array): string => createHash("sha256").update(bytes)
 const packageVersion = (): string => (JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { version: string }).version;
 
 function command(argv: string[], env?: Record<string, string>): string {
-  const result = Bun.spawnSync(argv, { cwd: root, timeout: 600_000, stdout: "pipe", stderr: "pipe", env: env && { ...process.env, ...env } });
+  const result = Bun.spawnSync(argv, { cwd: root, timeout: 600_000, stdout: "pipe", stderr: "pipe", env: { ...process.env, ...env } });
   if (result.exitCode !== 0) throw new Error(`${argv.join(" ")} failed: ${result.stderr.toString().trim() || `exit ${result.exitCode}`}`);
   return result.stdout.toString().trim();
 }
@@ -79,7 +79,7 @@ function command(argv: string[], env?: Record<string, string>): string {
  */
 export function crateTree(cwd = root, crate = PTY_HOST.crate): { tree: string } | { error: string } {
   // bounded: a git that hangs (a stuck fsmonitor) must not hold the plugin build or install.sh
-  const git = (...args: string[]) => Bun.spawnSync(["git", ...args], { cwd, stdout: "pipe", stderr: "ignore", timeout: 10_000, killSignal: "SIGKILL" });
+  const git = (...args: string[]) => Bun.spawnSync(["git", ...args], { cwd, env: process.env, stdout: "pipe", stderr: "ignore", timeout: 10_000, killSignal: "SIGKILL" });
   const tree = git("rev-parse", `HEAD:${crate}`);
   if (tree.exitCode !== 0) return { error: `not a git checkout with ${crate} committed, so the release's binary cannot be matched to these sources` };
   const status = git("status", "--porcelain", "--untracked-files=all", "--", crate);
@@ -89,7 +89,7 @@ export function crateTree(cwd = root, crate = PTY_HOST.crate): { tree: string } 
 
 /** The crate's git tree in HEAD, whether or not it was edited since: null outside a checkout that has it. */
 function committedTree(cwd: string, crate: string): string | null {
-  const tree = Bun.spawnSync(["git", "rev-parse", `HEAD:${crate}`], { cwd, stdout: "pipe", stderr: "ignore", timeout: 10_000, killSignal: "SIGKILL" });
+  const tree = Bun.spawnSync(["git", "rev-parse", `HEAD:${crate}`], { cwd, env: process.env, stdout: "pipe", stderr: "ignore", timeout: 10_000, killSignal: "SIGKILL" });
   return tree.exitCode === 0 ? tree.stdout.toString().trim() : null;
 }
 
@@ -220,7 +220,7 @@ export async function install(options: { releases?: string; target?: string; pla
     else {
       const releases = (options.releases ?? RELEASES).replace(/\/$/, "");
       const version = packageVersion();
-      const local = { ...options, part, token: options.releases === undefined ? ciToken() ?? "" : "" };
+      const local = { ...options, part };
       result = await attempt(sources.tree, target, local, { base: `${releases}/v${version}`, name: `release v${version}`, version });
       if (!result.ok && result.elsewhere) {
         // a beta's prerelease names every part's tree; older ones named only the parts there were then
@@ -261,19 +261,22 @@ export const TREE_RELEASE = "pty-sidecar-";
  * One place a host may come from: a release (`version`: its manifest must be that version's) or the
  * prerelease of a crate tree (any version: the crate check is what ties it to these sources).
  */
-async function attempt(crate: string, target: string, options: { platform?: string; part: Part; token: string }, source: { base: string; name: string; version?: string }): Promise<InstallResult> {
-  const { part, token } = options;
+async function attempt(crate: string, target: string, options: { platform?: string; part: Part; releases?: string }, source: { base: string; name: string; version?: string }): Promise<InstallResult> {
+  const { part } = options;
   const platform = options.platform ?? `${process.platform}-${process.arch}`;
   const asset = PLATFORM_ASSET[platform];
   if (!asset || !part.assets.includes(asset)) return { ok: false, message: `no ${part.label} for ${platform}` };
   const version = packageVersion();
   const { base, name } = source;
   const signal = AbortSignal.timeout(INSTALL_DEADLINE_MS);
+  const jobRelease = options.releases === undefined;
+  const download = (file: string) => releaseAsset(`${base}/${file}`, { signal, ...(!jobRelease ? { token: "" } : {}) });
+  const hasToken = jobRelease && hasCiToken();
   let found: unknown;
   try {
-    found = await (await releaseAsset(`${base}/${manifestOf(part)}`, { signal, token })).json();
+    found = await (await download(manifestOf(part))).json();
   } catch (error) {
-    if (token && !(error instanceof ReleaseAssetMissing)) {
+    if (hasToken && !(error instanceof ReleaseAssetMissing)) {
       return { ok: false, message: `could not download ${name}'s ${manifestOf(part)} (${message(error)})`, downloadFailed: true };
     }
     return { ok: false, message: `${name} has no ${part.label} (${message(error)})`, elsewhere: true };
@@ -291,9 +294,9 @@ async function attempt(crate: string, target: string, options: { platform?: stri
   if (verifiedFor(target, crate) && sha256(readFileSync(target)) === expected && runsHere(target, part)) return { ok: true, message: `${part.label} of ${name} already installed at ${target}` };
   let bytes: Uint8Array;
   try {
-    bytes = new Uint8Array(await (await releaseAsset(`${base}/${file}`, { signal, token })).arrayBuffer());
+    bytes = new Uint8Array(await (await download(file)).arrayBuffer());
   } catch (error) {
-    return { ok: false, message: `could not download ${file} (${message(error)})`, downloadFailed: Boolean(token) };
+    return { ok: false, message: `could not download ${file} (${message(error)})`, downloadFailed: hasToken };
   }
   const digest = sha256(bytes);
   if (digest !== expected) return { ok: false, message: `${file} does not match its SHA-256 in ${name}'s manifest (got ${digest}); nothing was installed` };

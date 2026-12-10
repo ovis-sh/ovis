@@ -43,14 +43,14 @@ async function download(url: string, sha256: string): Promise<Uint8Array> {
   return bytes;
 }
 function command(argv: string[], cwd = root): void {
-  const result = Bun.spawnSync(argv, { cwd, timeout: 120_000 });
+  const result = Bun.spawnSync(argv, { cwd, env: process.env, timeout: 120_000 });
   if (result.exitCode !== 0) throw new Error(`${argv[0]} failed: ${result.stderr.toString()}`);
 }
 async function archive(): Promise<void> {
   const filename = `herdr-web-ui-${platform}.tgz`;
   const archive = join(output, filename);
   const temporaryArchive = archive + ".tmp";
-  const tar = Bun.spawn(["tar", "czf", temporaryArchive, "-C", stage, "."], { stdout: "inherit", stderr: "inherit" });
+  const tar = Bun.spawn(["tar", "czf", temporaryArchive, "-C", stage, "."], { env: process.env, stdout: "inherit", stderr: "inherit" });
   if (await tar.exited !== 0) throw new Error("Bundle archive failed");
   const sha256 = digest(readFileSync(temporaryArchive));
   renameSync(temporaryArchive, archive);

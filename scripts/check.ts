@@ -17,7 +17,7 @@ import { availableParallelism, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { finished } from "node:stream/promises";
 import { DISPOSABLE_CONFIG_ENV, DISPOSABLE_CONFIG_FILE } from "./disposable-config.ts";
-import { releaseAsset } from "./release-asset.ts";
+import { isTransientReleaseAssetError, releaseAsset } from "./release-asset.ts";
 import { testShellEnv } from "./test-shell.ts";
 import {
   artifactIdentity,
@@ -1092,7 +1092,7 @@ export async function main(groupSeams: GroupSeams & {
     process.exit(1);
   }
   console.log(`check: report ${paths.reportPath}`);
-  const nodeVersion = spawnSync("node", ["--version"], { encoding: "utf8", timeout: 5_000 });
+  const nodeVersion = spawnSync("node", ["--version"], { encoding: "utf8", env: process.env, timeout: 5_000 });
   const nodeVersionLine = nodeVersion.stdout?.trim().split(/\r?\n/, 1)[0] ?? "";
   report.toolchain.nodeVersion = nodeVersion.status === 0 && /^v\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?$/.test(nodeVersionLine) ? nodeVersionLine : null;
   warnNodeVersionMismatch(report.toolchain.nodeVersion, (warning) => console.warn(warning));
@@ -1415,7 +1415,7 @@ export async function main(groupSeams: GroupSeams & {
   };
 
   // tests make commits in repositories of their own: an identity for a PC (or a runner) that has none
-  const identity = spawnSync("git", ["config", "user.email"], { encoding: "utf8" }).stdout?.trim()
+  const identity = spawnSync("git", ["config", "user.email"], { encoding: "utf8", env: process.env }).stdout?.trim()
     ? {}
     : { GIT_AUTHOR_NAME: "check", GIT_AUTHOR_EMAIL: "check@example.invalid", GIT_COMMITTER_NAME: "check", GIT_COMMITTER_EMAIL: "check@example.invalid" };
   const plain: Record<string, string | undefined> = { ...process.env, ...identity };
@@ -1699,6 +1699,8 @@ async function actionlint(
         archive = new Uint8Array(await (await releaseAsset(url, { signal: AbortSignal.timeout(60_000) })).arrayBuffer());
       } catch (error) {
         failure = error instanceof Error ? error.message : failure;
+        if (attempt === 3 || !isTransientReleaseAssetError(error)) break;
+        console.error(`check: actionlint download attempt ${attempt}: ${failure}`);
       }
     }
     if (!archive) { fail(`could not fetch pinned actionlint ${ACTIONLINT.version}: ${failure}`); return 1; }
