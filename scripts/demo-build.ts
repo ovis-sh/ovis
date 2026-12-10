@@ -23,7 +23,7 @@ export async function buildDevelopmentDemoApp(app: string): Promise<void> {
 }
 
 async function build(app: string, development = false): Promise<void> {
-  const client = Bun.spawnSync([process.execPath, "--bun", join(repo, "node_modules/.bin/vite"), "build", "--base", "./", "--outDir", app, "--emptyOutDir", "--logLevel", "warn", ...(development ? ["--mode", "development"] : [])], { cwd: repo, env: { ...process.env, HERDR_TEST_HOOKS: "1", ...(development ? { NODE_ENV: "development" } : {}) } });
+  const client = Bun.spawnSync([process.execPath, "--bun", join(repo, "node_modules/.bin/vite"), "build", "apps/web", "--base", "./", "--outDir", app, "--emptyOutDir", "--logLevel", "warn", ...(development ? ["--mode", "development"] : [])], { cwd: repo, env: { ...process.env, HERDR_TEST_HOOKS: "1", ...(development ? { NODE_ENV: "development" } : {}) } });
   if (client.exitCode !== 0) throw new Error(`the demo's client did not build:\n${new TextDecoder().decode(client.stderr)}`);
   const transport = await Bun.build({
     entrypoints: [join(repo, "apps", "web", "site", "demo", "transport.ts")], outdir: app,

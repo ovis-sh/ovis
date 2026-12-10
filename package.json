@@ -25,9 +25,9 @@
     "packages/protocol"
   ],
   "scripts": {
-    "dev": "bun --bun vite",
+    "dev": "bun --bun vite apps/web",
     "build": "bun scripts/build-cache.ts",
-    "build:shell": "bun --bun vite build --mode shell",
+    "build:shell": "bun --bun vite build apps/web --mode shell",
     "server": "bun run apps/host/index.ts",
     "start": "bun run build && bun run apps/host/managed.ts",
     "typecheck": "bun scripts/typecheck.ts",

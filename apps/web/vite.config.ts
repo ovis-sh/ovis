@@ -5,9 +5,13 @@ import { themeBootstrapBuild } from "../../scripts/theme-bootstrap-build.ts";
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import { taggedVersion } from "../../packages/protocol/update.ts";
 
+
+const web = fileURLToPath(new URL(".", import.meta.url));
+const repo = fileURLToPath(new URL("../../", import.meta.url));
 
 let revision: string | null = null;
 try { revision = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch {}
@@ -19,13 +23,13 @@ try { dirty = execFileSync("git", ["status", "--porcelain", "--untracked-files=n
 // (apps/host/platform/build-version.ts), so the page, Settings, /api/health and `ovis --version` say the same
 let tags: string[] = [];
 try { tags = execFileSync("git", ["tag", "--points-at", "HEAD"], { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"] }).split("\n"); } catch { /* non-Git build: package.json's */ }
-const version = taggedVersion(tags) ?? (JSON.parse(readFileSync("package.json", "utf8")) as { version: string }).version;
+const version = taggedVersion(tags) ?? (JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { version: string }).version;
 
 // agentSvgMarks.ts carries LobeHub Icons paths (MIT): their notice ships with every built client
 const thirdPartyNotices: Plugin = {
   name: "third-party-notices",
   generateBundle() {
-    this.emitFile({ type: "asset", fileName: "THIRD_PARTY_NOTICES.md", source: readFileSync("THIRD_PARTY_NOTICES.md", "utf8") });
+    this.emitFile({ type: "asset", fileName: "THIRD_PARTY_NOTICES.md", source: readFileSync(new URL("../../THIRD_PARTY_NOTICES.md", import.meta.url), "utf8") });
   },
 };
 
@@ -37,6 +41,8 @@ const buildRevision: Plugin = {
 };
 
 export default defineConfig(async ({ mode }) => ({
+  root: web,
+  envDir: repo,
   // the theme boot script is emitted before compressedAssets and serviceWorkerBuild read the bundle
   plugins: [react(), thirdPartyNotices, pdfjsAssets(), buildRevision, themeBootstrapBuild(), compressedAssets(), serviceWorkerBuild(mode === "shell"),
     ...(mode === "shell" ? [(await import("../../scripts/shell-build.ts")).shellBuild()] : [])],
@@ -56,7 +62,7 @@ export default defineConfig(async ({ mode }) => ({
     },
   },
   // Keep Vite 6's syntax targets when changing the bundler, including installed mobile clients.
-  build: { outDir: mode === "shell" ? "dist-shell" : "dist", target: ["es2020", "edge88", "firefox78", "chrome87", "safari14"],
+  build: { outDir: mode === "shell" ? "../../dist-shell" : "../../dist", emptyOutDir: true, target: ["es2020", "edge88", "firefox78", "chrome87", "safari14"],
     // every module the first screen loads goes into the entry chunk, so its CSS is one index-*.css in import order: a
     // module shared with a lazy surface (SettingsControls) otherwise lands in a common chunk whose stylesheet the page
     // links before index-*.css, and styles.css then wins every tie it lost before

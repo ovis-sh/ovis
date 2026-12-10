@@ -32,7 +32,7 @@ writeFileSync(join(out, ".nojekyll"), "");
 const version = (JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { version: string }).version;
 
 const demoApp = join(out, "demo", "app");
-if (!(await run([process.execPath, "--bun", join(root, "node_modules/.bin/vite"), "build", "--base", "./", "--outDir", demoApp, "--emptyOutDir", "--logLevel", "warn"]))) throw new Error("vite build for the demo failed");
+if (!(await run([process.execPath, "--bun", join(root, "node_modules/.bin/vite"), "build", "apps/web", "--base", "./", "--outDir", demoApp, "--emptyOutDir", "--logLevel", "warn"]))) throw new Error("vite build for the demo failed");
 
 const bundle = await Bun.build({
   entrypoints: [join(root, "apps", "web", "site", "demo", "transport.ts")],
