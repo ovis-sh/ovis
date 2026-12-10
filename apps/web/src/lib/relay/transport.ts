@@ -17,7 +17,8 @@ import type { RelayChannel, RelayChannelOptions, RelayServerInfo, RelaySocket } 
 import { indexedDeviceStore, ServerIdentityChangedError, type RelayDevice } from "./device.ts";
 import { pcRefusal, refusePc, refuseRoute, routeRefused } from "./pcRefusals.ts";
 import { relayResourceUrl, serveRelayResources } from "./resources.ts";
-import { isEventStream, RelayEventSource, RelayWebSocket, utf8Length } from "./relayStreams.ts";
+import { isEventStream, RelayEventSource, RelayWebSocket } from "./relayStreams.ts";
+import { knownSize, method, target, tooLarge } from "./relayRequest.ts";
 
 export { RelayEventSource, RelayWebSocket, SSE_BUFFER_LIMIT } from "./relayStreams.ts";
 import { startWakeDetector, type WakeDetector } from "../../../../../packages/mux/relay-wake.ts";
@@ -179,33 +180,6 @@ const clock: MuxClock = {
 
 const HTTP_QUEUE_LIMIT = 64;
 const HTTP_QUEUE_TIMEOUT_MS = 30_000;
-function knownSize(body: BodyInit | null | undefined): number | undefined {
-  if (typeof body === "string") return utf8Length(body);
-  if (body instanceof Blob) return body.size;
-  if (body instanceof FormData) {
-    let size = 0;
-    for (const [name, value] of body) size += utf8Length(name) + (typeof value === "string" ? utf8Length(value) : value.size);
-    return size;
-  }
-  if (body instanceof ArrayBuffer || ArrayBuffer.isView(body)) return body.byteLength;
-  return undefined;
-}
-
-function tooLarge(): TypeError {
-  return new TypeError(`Relay request body is over ${LIMITS_V1.max_request_body_bytes} bytes`);
-}
-
-function target(url: string): string {
-  const parsed = new URL(url, "https://relay.ovis.invalid");
-  return parsed.pathname + parsed.search;
-}
-
-function method(value: string): "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS" {
-  switch (value) {
-    case "GET": case "HEAD": case "POST": case "PUT": case "PATCH": case "DELETE": case "OPTIONS": return value;
-    default: throw new TypeError(`Unsupported relay method: ${value}`);
-  }
-}
 
 /**
  * How long a reconnect waits at the relay for a PC that is away, under the relay's own 30 s hold
