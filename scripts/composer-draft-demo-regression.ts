@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { withComposerFitDemo, type ComposerScrollGeometry } from "./composer-fit-harness.ts";
-import { applyComposerZoom } from "./composer-zoom.ts";
+import { applyComposerZoom, withComposerDeadline } from "./composer-zoom.ts";
 import { openSettingsPage } from "./settings-page.ts";
 import { MAX_COMPOSER_CHARS } from "../apps/web/src/lib/compose.ts";
 import { MAX_ATTACHMENT_BYTES } from "../packages/protocol/attachments.ts";
@@ -473,18 +473,20 @@ await withComposerFitDemo(async ({ app, browser, withCard }) => {
         const box = page.getByRole("textbox", { name: "Message", exact: true });
         const drafts = ["", "A short message. 짧은 메시지", "long_unbroken_text_".repeat(100), Array.from({ length: 40 }, (_, i) => `Line ${i + 1}: a long draft`).join("\n")];
         for (const [draft, text] of drafts.entries()) {
-          await box.fill(text);
+          const draftLabel = `${width}px, draft ${draft}`;
+          await withComposerDeadline(page, `${draftLabel}: fill`, () => box.fill(text));
           for (const zoom of [0.8, 1, 1.25, 1.5, 2, 1]) {
+            const zoomLabel = `${draftLabel}, zoom ${zoom}`;
             const short = draft < 2;
-            await applyComposerZoom(page, zoom, short, `${width}px, draft ${draft}, zoom ${zoom}`);
-            const metrics = await box.evaluate((node: HTMLTextAreaElement) => {
+            await applyComposerZoom(page, zoom, short, `${zoomLabel}: reflow`);
+            const metrics = await withComposerDeadline(page, `${zoomLabel}: read metrics`, () => box.evaluate((node: HTMLTextAreaElement) => {
               const style = getComputedStyle(node);
               const probe = document.body.appendChild(document.createElement("span"));
               probe.style.color = "var(--border-strong)";
               const thumb = getComputedStyle(probe).color;
               probe.remove();
               return { scrollbar: style.scrollbarWidth, color: style.scrollbarColor, thumb, gutter: style.scrollbarGutter, overflowY: style.overflowY, height: node.clientHeight, scrollHeight: node.scrollHeight, value: node.value };
-            });
+            }));
             // a token that does not exist drops the whole declaration: the colour is then "auto"
             assert.equal(metrics.color, `${metrics.thumb} rgba(0, 0, 0, 0)`, "the scroll cue is drawn in the theme's border colour on the card's own fill");
             assert.equal(metrics.scrollbar, "thin", `${width}px at ${zoom}: long drafts keep a narrow scroll cue`);
