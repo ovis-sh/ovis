@@ -2,16 +2,8 @@
   [
     "apps/web/src/components/AccountHead.tsx",
     "apps/web/src/components/AccountManage.tsx",
-    "apps/web/src/components/AccountSection.tsx",
     "apps/web/src/components/ConnectStart.tsx",
-    "apps/web/src/components/DesktopSignInAgain.tsx",
-    "apps/web/src/components/MachineSidebar.tsx",
-    "apps/web/src/components/RegisteredDevices.tsx",
     "apps/web/src/components/RelayShell.tsx",
-    "apps/web/src/components/RelayShellScreens.tsx",
-    "apps/web/src/components/UnconfirmedPcNotices.tsx",
-    "apps/web/src/components/usePcRemoval.tsx",
-    "apps/web/src/components/useSignInAgainToRemove.ts",
     "apps/web/src/lib/relay.ts",
     "apps/web/src/lib/relay/boot.ts",
     "apps/web/src/lib/relay/shell.tsx"
@@ -50,10 +42,6 @@
     "apps/host/panes/prompt.ts"
   ],
   [
-    "apps/host/account/account-devices.ts",
-    "apps/host/account/account-row-source.ts"
-  ],
-  [
     "apps/host/account/legacy-state.ts",
     "apps/host/services/access/devices.ts"
   ],
@@ -66,23 +54,11 @@
     "packages/hc/snapshot.ts"
   ],
   [
-    "apps/host/services/usage/usage-kimi.ts",
-    "apps/host/services/usage/usage.ts"
-  ],
-  [
     "packages/protocol/markdown.ts",
     "packages/protocol/markdownHtml.ts"
   ],
   [
-    "apps/web/src/components/FilesDialog.tsx",
-    "apps/web/src/components/lazySurfaces.ts"
-  ],
-  [
     "apps/web/src/components/RelayOrbitDialog.tsx",
     "apps/web/src/components/RelayOrbitMap.tsx"
-  ],
-  [
-    "apps/web/src/lib/i18n.ts",
-    "apps/web/src/lib/settings.ts"
   ]
 ]
