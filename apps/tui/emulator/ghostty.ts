@@ -19,6 +19,8 @@ export interface LoaderOptions {
   read: () => Promise<ArrayBuffer>;
   /** called with each emulator's module before its engine is made */
   onModule?: (module: GhosttyModule) => void;
+  /** bytes of history each emulator keeps (TERMINAL_SCROLLBACK_BYTES unless a test wants its history cut sooner) */
+  scrollbackBytes?: number;
 }
 
 const inRange = (value: number, max: number): boolean => Number.isInteger(value) && value >= MIN_CELLS && value <= max;
@@ -62,7 +64,7 @@ export function createEmulatorLoader(options: LoaderOptions): EmulatorLoader {
         options.onModule?.(module);
         // always a screen's engine (one made with `events`), never the browser's, whatever the caller passed as `events`
         const emulator = new GhosttyEmulator(module, events ?? {}, (guarded) =>
-          new GhosttyEngine(module, cols, rows, { widths: "core", images: false, scrollbackBytes: TERMINAL_SCROLLBACK_BYTES, events: guarded }));
+          new GhosttyEngine(module, cols, rows, { widths: "core", images: false, scrollbackBytes: options.scrollbackBytes ?? TERMINAL_SCROLLBACK_BYTES, events: guarded }));
         return { ok: true, value: emulator };
       } catch (error) {
         return refuse(errorOf(error));
