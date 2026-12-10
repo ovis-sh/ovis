@@ -1,8 +1,8 @@
 // The render bench's page: N real terminals in a 16:9 grid, made with the app's own options (useTerminalMount.ts) and
 // fed through write() as the attach stream feeds them. It uses only the terminal's constructor, open, fit, write and
 // onRender, so the same file measures the base revision too (render-bench.yml copies it there).
-import { measurableFontStack, openingFontStack, TERMINAL_FONT_STACK } from "../../src/lib/fontFamily.ts";
-import { GhosttyTerminal } from "../../src/lib/ghostty/terminal.ts";
+import { measurableFontStack, openingFontStack, TERMINAL_FONT_STACK } from "../../apps/web/src/lib/fontFamily.ts";
+import { GhosttyTerminal } from "../../apps/web/src/lib/ghostty/terminal.ts";
 
 export interface StreamResult {
   readonly stride: number;

@@ -33,8 +33,9 @@ const here = resolve(import.meta.dir, "../..");
 if (!values.record && !values.base) throw new Error("Usage: bun scripts/render-bench-panes/run.ts --base <base tree> [--main] [--out file] | --record");
 
 function wasmOf(root: string): string {
-  for (const path of ["packages/ghostty-wasm/ghostty-vt.wasm", "shared/ghostty/ghostty-vt.wasm"]) if (existsSync(join(root, path))) return join(root, path);
-  throw new Error(`no ghostty-vt.wasm in ${root}`);
+  const path = join(root, "packages/ghostty-wasm/ghostty-vt.wasm");
+  if (!existsSync(path)) throw new Error(`no ghostty-vt.wasm in ${root}`);
+  return path;
 }
 
 async function serveTree(root: string, scratch: string) {
