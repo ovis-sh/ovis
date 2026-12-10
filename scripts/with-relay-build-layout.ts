@@ -3,7 +3,7 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { relativeImports, repo } from "./source-scan.ts";
 
 // Wrangler writes paths relative to the config into both the JS and its source map.
-// Keep the release layout one directory below the checkout, with the real shared/
+// Keep the release layout one directory below the checkout, with the real packages/
 // and installed packages alongside it. Only module paths crossing that boundary move.
 const command = process.argv.slice(2);
 if (!command.length) throw new Error("Usage: bun scripts/with-relay-build-layout.ts <command> [arguments...]");

@@ -2,7 +2,7 @@
   "extends": "../../tsconfig.json",
   "references": [
     {
-      "path": "../../shared/vendor/paseo-e2ee"
+      "path": "../../packages/crypto/vendor/paseo-e2ee"
     }
   ],
   "compilerOptions": {
@@ -15,7 +15,7 @@
   },
   "include": [
     "**/*.ts",
-    "../../shared/ghostty/engine.ts",
-    "../../shared/ghostty/engine.test.ts"
+    "../../packages/ghostty-wasm/engine.ts",
+    "../../packages/ghostty-wasm/engine.test.ts"
   ]
 }
