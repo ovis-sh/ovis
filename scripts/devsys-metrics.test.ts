@@ -1,0 +1,216 @@
+import { describe, expect, test } from "bun:test";
+import {
+  classifyRunner, dequeueReasons, failuresByJob, fastChecksByRunner, greenToMerged, inWindow, jobDurations, mergeStats, options,
+  percentile, renderMarkdown, runDurationStats, sampleEvenly, stableStringify, waitStats, windowOf,
+  type Job, type PullRequest, type Report, type Run, type Window,
+} from "./devsys-metrics.ts";
+
+const w: Window = { since: new Date("2026-12-01T00:00:00Z"), until: new Date("2026-12-08T00:00:00Z") };
+const at = (minutes: number): string => new Date(Date.parse("2026-12-02T10:00:00Z") + minutes * 60_000).toISOString();
+const SELF = { runner_name: "vm-pen-cc-01", labels: ["self-hosted", "ovis-vm"] };
+const HOSTED = { runner_name: "GitHub Actions 3", labels: ["ubuntu-24.04"] };
+
+function run(p: Partial<Run>): Run {
+  return { id: 1, event: "merge_group", status: "completed", conclusion: "success", created_at: at(0), run_started_at: at(0), updated_at: at(20), head_sha: "a", ...p };
+}
+
+function job(p: Partial<Job>): Job {
+  return { name: "Fast checks", status: "completed", conclusion: "success", created_at: at(0), started_at: at(1), completed_at: at(11), ...SELF, ...p };
+}
+
+function pr(p: Partial<PullRequest>): PullRequest {
+  return { number: 1, mergedAt: at(30), mergeCommit: { oid: "m1" }, dequeues: [], ...p };
+}
+
+describe("percentile", () => {
+  test("is nearest rank: ceil(p/100 * n), never interpolated", () => {
+    const v = [7, 3, 10, 1, 5, 2, 9, 4, 8, 6];
+    expect([percentile(v, 50), percentile(v, 90), percentile(v, 100)]).toEqual([5, 9, 10]);
+    expect(percentile([1, 2, 3, 4], 50)).toBe(2);
+    expect(percentile([1, 2, 3, 4, 5, 6], 90)).toBe(6);
+    expect(percentile(Array.from({ length: 20 }, (_, i) => i + 1), 90)).toBe(18);
+    expect(percentile([42], 90)).toBe(42);
+  });
+  test("of nothing is null, which renders as n/a", () => {
+    expect(percentile([], 50)).toBeNull();
+    expect(runDurationStats([], "merge_group")).toEqual({ n: 0, p50_min: null, p90_min: null });
+  });
+});
+
+test("the window holds its start and not its end", () => {
+  expect(inWindow("2026-12-01T00:00:00Z", w)).toBe(true);
+  expect(inWindow("2026-11-30T23:59:59Z", w)).toBe(false);
+  expect(inWindow("2026-12-08T00:00:00Z", w)).toBe(false);
+  expect(windowOf(1, w.until)).toEqual({ since: new Date("2026-12-07T00:00:00Z"), until: w.until });
+});
+
+test("run times count only successful completed runs of the event, run_started_at to updated_at", () => {
+  const runs = [
+    ...[10, 20, 30, 40].map((m) => run({ run_started_at: at(5), updated_at: at(5 + m) })),
+    run({ conclusion: "failure", updated_at: at(300) }),
+    run({ status: "in_progress", conclusion: null, updated_at: at(300) }),
+    run({ event: "pull_request", updated_at: at(300) }),
+  ];
+  expect(runDurationStats(runs, "merge_group")).toEqual({ n: 4, p50_min: 20, p90_min: 40 });
+  expect(runDurationStats(runs, "pull_request")).toEqual({ n: 1, p50_min: 300, p90_min: 300 });
+});
+
+describe("runner kinds", () => {
+  test("hosted by GitHub's runner name or a hosted image label", () => {
+    expect(classifyRunner({ runner_name: "GitHub Actions 12", labels: [] })).toBe("hosted");
+    expect(classifyRunner({ runner_name: null, labels: ["windows-2022"] })).toBe("hosted");
+    expect(classifyRunner({ runner_name: "x", labels: ["macos-15"] })).toBe("hosted");
+  });
+  test("the self-hosted label wins over an image label and a GitHub-looking name", () => {
+    expect(classifyRunner({ runner_name: "r", labels: ["self-hosted", "ubuntu-24.04"] })).toBe("self-hosted");
+    expect(classifyRunner({ runner_name: "GitHub Actions 1", labels: ["self-hosted"] })).toBe("self-hosted");
+  });
+  test("no runner and no labels is unknown", () => {
+    expect(classifyRunner({ runner_name: null, labels: [] })).toBe("unknown");
+    expect(classifyRunner({ runner_name: "vm-x", labels: ["ovis-vm"] })).toBe("unknown");
+  });
+});
+
+describe("queue waits", () => {
+  test("split by runner kind, a wait of exactly 10 minutes is not over, skipped and unstarted jobs are ignored", () => {
+    const jobs = [
+      job({ ...HOSTED, started_at: at(10) }),
+      job({ ...HOSTED, started_at: at(10.5) }),
+      job({ ...HOSTED, started_at: at(34.5) }),
+      job({ started_at: at(15) }),
+      job({ started_at: at(2) }),
+      job({ ...HOSTED, started_at: null, status: "queued", conclusion: null }),
+      job({ ...HOSTED, conclusion: "skipped", started_at: at(60) }),
+      job({ runner_name: null, labels: [], started_at: at(1) }),
+    ];
+    const s = waitStats(jobs);
+    expect(s.hosted).toEqual({ n: 3, p50_min: 10.5, p90_min: 34.5, over_limit: 2, max_wait_min: 34.5 });
+    expect(s["self-hosted"]).toEqual({ n: 2, p50_min: 2, p90_min: 15, over_limit: 1, max_wait_min: 15 });
+    expect(s.unknown).toEqual({ n: 1, p50_min: 1, p90_min: 1, over_limit: 0, max_wait_min: 1 });
+  });
+  test("no jobs gives n/a everywhere", () => {
+    expect(waitStats([]).hosted).toEqual({ n: 0, p50_min: null, p90_min: null, over_limit: 0, max_wait_min: null });
+  });
+});
+
+test("job run times by name count successful jobs only", () => {
+  const jobs = [
+    job({ name: "Lint", started_at: at(0), completed_at: at(4) }),
+    job({ name: "Lint", started_at: at(0), completed_at: at(6) }),
+    job({ name: "Lint", conclusion: "failure", started_at: at(0), completed_at: at(90) }),
+    job({ name: "Lint", conclusion: "skipped", started_at: at(0), completed_at: at(90) }),
+    job({ name: "Docs", conclusion: "skipped", started_at: null, completed_at: null }),
+  ];
+  expect(jobDurations(jobs)).toEqual({ Lint: { n: 2, p50_min: 4, p90_min: 6 } });
+});
+
+test("failures by job name count failure and timed_out, not cancelled or skipped", () => {
+  const jobs = [
+    job({ name: "Integration tests (1/4)", conclusion: "failure" }),
+    job({ name: "Integration tests (1/4)", conclusion: "timed_out" }),
+    job({ name: "Fast checks", conclusion: "failure" }),
+    job({ name: "Fast checks", conclusion: "cancelled" }),
+    job({ name: "Fast checks", conclusion: "skipped" }),
+    job({ name: "Fast checks" }),
+  ];
+  expect(failuresByJob(jobs)).toEqual({ "Integration tests (1/4)": 2, "Fast checks": 1 });
+});
+
+test("Fast checks time is split by runner kind, from successful Fast checks jobs only", () => {
+  const jobs = [
+    job({ completed_at: at(9) }),
+    job({ completed_at: at(13) }),
+    job({ ...HOSTED, completed_at: at(21) }),
+    job({ ...HOSTED, conclusion: "failure", completed_at: at(50) }),
+    job({ name: "Lint", ...HOSTED, completed_at: at(50) }),
+  ];
+  expect(fastChecksByRunner(jobs)).toEqual({
+    hosted: { n: 1, p50_min: 20, p90_min: 20 },
+    "self-hosted": { n: 2, p50_min: 8, p90_min: 12 },
+    unknown: { n: 0, p50_min: null, p90_min: null },
+  });
+});
+
+test("even sampling spreads over the list and flags truncation", () => {
+  const items = Array.from({ length: 10 }, (_, i) => i);
+  expect(sampleEvenly(items, 5)).toEqual({ sample: [0, 2, 4, 6, 8], truncated: true });
+  expect(sampleEvenly(items, 10)).toEqual({ sample: items, truncated: false });
+});
+
+test("merges per hour, the busiest UTC hour (the earliest on a tie), inside the window only", () => {
+  const merged = ["2026-12-02T10:05:00Z", "2026-12-02T10:40:00Z", "2026-12-03T08:00:00Z", "2026-12-03T08:30:00Z", "2026-11-20T10:00:00Z", "2026-12-08T00:00:00Z"];
+  expect(mergeStats(merged, w)).toEqual({ merged: 4, mean_per_hour: 0.02, busiest_hour: "2026-12-02T10:00Z", busiest_hour_count: 2 });
+  expect(mergeStats([], w)).toEqual({ merged: 0, mean_per_hour: 0, busiest_hour: null, busiest_hour_count: 0 });
+});
+
+describe("green to merged", () => {
+  test("from the latest successful merge_group run of the merge commit that ended before the merge", () => {
+    const runs = new Map([
+      ["m1", [run({ updated_at: at(10) }), run({ updated_at: at(20) }), run({ updated_at: at(25), conclusion: "failure" }), run({ updated_at: at(40) }), run({ event: "push", updated_at: at(28) })]],
+      ["m2", [run({ updated_at: at(0) })]],
+    ]);
+    const prs = [pr({}), pr({ number: 2, mergeCommit: { oid: "m2" }, mergedAt: at(4) })];
+    expect(greenToMerged(prs, runs, w)).toEqual({ n: 2, p50_min: 4, p90_min: 10, unreadable: 0 });
+  });
+  test("a merge without a readable queue run is unreadable; an unmerged or out-of-window one is left out", () => {
+    const prs = [
+      pr({ mergeCommit: null }),
+      pr({ mergeCommit: { oid: "none" } }),
+      pr({ mergedAt: null }),
+      pr({ mergedAt: "2026-11-30T10:00:00Z" }),
+    ];
+    expect(greenToMerged(prs, new Map(), w)).toEqual({ n: 0, p50_min: null, p90_min: null, unreadable: 2 });
+  });
+});
+
+test("dequeues are counted by reason, a missing reason as unknown, and leaving the queue by merging is none", () => {
+  const prs = [
+    pr({ dequeues: [{ createdAt: at(1), reason: "failed_checks" }, { createdAt: at(2), reason: "FAILED_CHECKS" }, { createdAt: at(3), reason: "merged" }] }),
+    pr({ mergedAt: null, dequeues: [{ createdAt: at(3), reason: "merge_conflict" }, { createdAt: at(4), reason: null }] }),
+  ];
+  expect(dequeueReasons(prs)).toEqual({ failed_checks: 2, merge_conflict: 1, unknown: 1 });
+  expect(dequeueReasons([])).toEqual({});
+});
+
+describe("options", () => {
+  test("--daily is one day of throughput, --weekly seven days of CI, neither both over seven days", () => {
+    expect(options(["--daily"])).toMatchObject({ days: 1, daily: true, weekly: false, issue: null });
+    expect(options(["--weekly", "--issue", "Weekly CI report"])).toMatchObject({ days: 7, daily: false, weekly: true, issue: "Weekly CI report" });
+    expect(options([])).toMatchObject({ days: 7, daily: true, weekly: true, repo: "ovis-sh/ovis", maxRuns: 300 });
+    expect(options(["--daily", "--days", "3"]).days).toBe(3);
+  });
+  test("refuses both modes, a bad window and an empty title", () => {
+    expect(() => options(["--daily", "--weekly"])).toThrow("pick one");
+    expect(() => options(["--days", "0"])).toThrow("above 0");
+    expect(() => options(["--issue", " "])).toThrow("needs a title");
+  });
+});
+
+test("stable JSON sorts keys at every level", () => {
+  expect(stableStringify({ b: 1, a: { d: [{ z: 1, y: 2 }], c: null } })).toBe('{\n  "a": {\n    "c": null,\n    "d": [\n      {\n        "y": 2,\n        "z": 1\n      }\n    ]\n  },\n  "b": 1\n}\n');
+});
+
+describe("markdown", () => {
+  const empty = { n: 0, p50_min: null, p90_min: null };
+  const report: Report = {
+    repo: "o/r", generated_at: "2026-12-08T00:00:00Z", window: { since: "2026-12-07T00:00:00Z", until: "2026-12-08T00:00:00Z", days: 1 }, api_calls: 3,
+    throughput: { merges: mergeStats([], w), opened: 2, green_to_merged: { ...empty, unreadable: 0 }, dequeues: {}, closed_prs_read: 0 },
+    ci: null,
+  };
+  test("renders a missing value as n/a and only the sections asked for, with the JSON below", () => {
+    const md = renderMarkdown(report);
+    expect(md).toContain("| Merge queue green to merged | p50 n/a / p90 n/a min, n=0;");
+    expect(md).toContain("## Throughput");
+    expect(md).not.toContain("## CI");
+    expect(md.slice(md.indexOf("```json") + 8, md.lastIndexOf("```"))).toBe(stableStringify(report));
+  });
+  test("escapes a pipe in a job name and lists failures most first", () => {
+    const md = renderMarkdown({ ...report, throughput: null, ci: {
+      merge_queue_run: empty, pull_request_run: empty, jobs: { "a|b": { n: 1, p50_min: 1, p90_min: 1 } }, waits: waitStats([]),
+      failures: { Lint: 1, "Fast checks": 3 }, fast_checks: fastChecksByRunner([]), runs_in_window: 0, sampled_runs: 0, truncated: false, jobs_read: 0,
+    } });
+    expect(md).toContain("| a\\|b | 1 | 1 | 1 |");
+    expect(md.indexOf("| Fast checks | 3 |")).toBeLessThan(md.indexOf("| Lint | 1 |"));
+    expect(md.indexOf("| Lint | 1 |")).toBeGreaterThan(-1);
+  });
+});
