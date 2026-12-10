@@ -738,6 +738,7 @@ const BASE: Record<string, string> = {
   "Last checked {when}": "最終確認: {when}",
   "Security downgraded. Update Ovis on {name}.": "セキュリティが低下しています。{name} の Ovis を更新してください。",
   "Security downgraded: {name} turned its stronger encryption off.": "セキュリティが低下しました: {name} でより強力な暗号化がオフにされました。",
+  "{name} turned off stronger encryption.": "{name} が強化暗号化をオフにしました。",
 };
 
 export const JA_PARTS: Record<string, Record<string, string>> = {

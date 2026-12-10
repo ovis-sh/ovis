@@ -51,12 +51,16 @@ export function SecurityNotice({ machineId, pc, row }: { readonly machineId: str
     owner?.acknowledgeNotice?.(security as NonNullable<typeof own>);
   };
   const name = pc ?? t("this PC");
+  // the whole sentence for screen readers and the tooltip; a short line on screen, so its key word fits a phone
   const text = notice === "pc_older"
     ? t("Security downgraded. Update Ovis on {name}.", { name })
     : t("Security downgraded: {name} turned its stronger encryption off.", { name });
+  const line = notice === "pc_older" ? text : t("{name} turned off stronger encryption.", { name });
   return (
     <div className="update-notice is-security" role="alert" data-testid="security-notice" data-security-notice={notice}>
-      <span className="security-notice-text" title={text}>{text}</span>
+      {line === text
+        ? <span className="security-notice-text" title={text}>{text}</span>
+        : <><span className="security-notice-text" title={text} aria-hidden="true">{line}</span><span className="visually-hidden">{text}</span></>}
       <div className="lan-exposure-actions">
         <button type="button" className="btn" onClick={ok}>{t("OK")}</button>
       </div>

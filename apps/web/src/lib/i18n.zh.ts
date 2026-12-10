@@ -743,6 +743,7 @@ const BASE: Record<string, string> = {
   "Last checked {when}": "上次检查：{when}",
   "Security downgraded. Update Ovis on {name}.": "安全级别已降低。请更新 {name} 上的 Ovis。",
   "Security downgraded: {name} turned its stronger encryption off.": "安全级别已降低：{name} 关闭了更强的加密。",
+  "{name} turned off stronger encryption.": "{name} 关闭了增强加密。",
 };
 
 export const ZH_PARTS: Record<string, Record<string, string>> = {

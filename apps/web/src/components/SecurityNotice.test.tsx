@@ -87,7 +87,7 @@ describe("the notice of a weaker security suite", () => {
   it("says the PC turned the stronger suite off, and says nothing without a notice", async () => {
     setTransport({ ...nativeTransport, security: { suite: 1, notice: "pc_suite_off" } });
     await draw("Desk PC");
-    expect(shown()).toBe("Security downgraded: Desk PC turned its stronger encryption off.");
+    expect(shown()).toBe("Desk PC turned off stronger encryption.");
     await browser.render(null);
     setTransport({ ...nativeTransport, security: { suite: 1 } });
     await draw("Desk PC");
@@ -202,7 +202,7 @@ describe("the notice of a weaker security suite", () => {
     expect({ shown: shown(), cleared }).toEqual({ shown: "", cleared: [] });
     await browser.render(null);
     await draw("Desk PC");
-    expect({ shown: shown(), cleared }).toEqual({ shown: "Security downgraded: Desk PC turned its stronger encryption off.", cleared: [] });
+    expect({ shown: shown(), cleared }).toEqual({ shown: "Desk PC turned off stronger encryption.", cleared: [] });
   });
 
   // Sol, PR 11 final check 3: Settings is a sibling modal over the pane, not an inert ancestor of the banner
@@ -218,7 +218,7 @@ describe("the notice of a weaker security suite", () => {
     const next = await owedOnPagePc();
     setTransport(next.transport);
     await draw("Desk PC");
-    expect({ shown: shown(), cleared: [...first.cleared, ...next.cleared] }).toEqual({ shown: "Security downgraded: Desk PC turned its stronger encryption off.", cleared: [] });
+    expect({ shown: shown(), cleared: [...first.cleared, ...next.cleared] }).toEqual({ shown: "Desk PC turned off stronger encryption.", cleared: [] });
   });
 
   it("uses the notice up exactly once, by OK, for the carrier whose notice the banner showed", async () => {
@@ -247,7 +247,7 @@ describe("the notice of a weaker security suite", () => {
     const posted: string[] = [];
     setTransport({ ...nativeTransport, security: { suite: 1 }, fetch: async (input, init) => { posted.push(`${init?.method} ${String(input)}`); return new Response(null, { status: 204 }); } });
     await draw("Laptop", "account-pc1", { id: "account-pc1", security_notice: "pc_suite_off" });
-    expect({ shown: shown(), posted }).toEqual({ shown: "Security downgraded: Laptop turned its stronger encryption off.", posted: [] });
+    expect({ shown: shown(), posted }).toEqual({ shown: "Laptop turned off stronger encryption.", posted: [] });
     await ok();
     expect(posted).toEqual(["POST /api/machines/account-pc1/security-notice-seen"]);
     await browser.render(null);
