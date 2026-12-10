@@ -320,8 +320,8 @@ type MovedInto = (files: readonly string[]) => ReadonlyMap<string, number>;
 
 /**
  * Holds every file to its ceiling in `json`, which may not rise above the one at the ratchets' base.
- * `instead` says what to do in place of raising it. `moved`, given, lets a file exceed its ceiling, and the record
- * raise its entry, by what moved into it from other files since `base`.
+ * `instead` says what to do in place of raising it. `moved`, given, lets the record raise a file's entry by what moved
+ * into it from other files since `base`; the file's count is still held to the record, so a move takes its entry along.
  */
 function countRatchet({ json, what, counts, list, instead, moved }: {
   json: string; what: string; counts: () => Record<string, number>; list: (file: string) => string[]; instead: string;
@@ -329,10 +329,10 @@ function countRatchet({ json, what, counts, list, instead, moved }: {
 }): void {
   const baseline = JSON.parse(read(json)) as Record<string, number>;
 
-  const movedSince = (base: string | null): MovedInto | undefined => {
-    if (moved === undefined || base === null) return undefined;
-    const [take, at] = [moved, base];
-    return (files) => take(at, files);
+  const movedSince = (base: string): MovedInto | undefined => {
+    if (moved === undefined) return undefined;
+    const take = moved;
+    return (files) => take(base, files);
   };
 
   const committed = (): { base: string; counts: Record<string, number>; renames: Map<string, string> } | null => {
@@ -349,7 +349,7 @@ function countRatchet({ json, what, counts, list, instead, moved }: {
   });
 
   it(`allows no file to exceed its ${what} baseline`, () => {
-    fail(overCeiling(counts(), baseline, movedSince(moved === undefined ? null : ratchetBase())).flatMap(([file, count]) => [`${file}: ${count} ${what}s, baseline ${baseline[file] ?? 0}`, ...list(file).map((line) => `  ${line}`)]),
+    fail(overCeiling(counts(), baseline).flatMap(([file, count]) => [`${file}: ${count} ${what}s, baseline ${baseline[file] ?? 0}`, ...list(file).map((line) => `  ${line}`)]),
       `${instead} Never raise ${json}; when a file was renamed, move its entry to the new path with the same count.`);
   });
 }
@@ -369,11 +369,9 @@ function raisedAbove(record: Readonly<Record<string, number>>, before: Readonly<
   ];
 }
 
-/** The files of `now` above their ceiling in `baseline` (none for a file it leaves out) by more than `movedInto` says moved into them, with their counts. */
-function overCeiling(now: Readonly<Record<string, number>>, baseline: Readonly<Record<string, number>>, movedInto?: MovedInto): [string, number][] {
-  const over = Object.entries(now).filter(([file, count]) => count > (baseline[file] ?? 0));
-  const moved = over.length > 0 && movedInto ? movedInto(over.map(([file]) => file)) : new Map<string, number>();
-  return over.filter(([file, count]) => count - (baseline[file] ?? 0) > (moved.get(file) ?? 0));
+/** The files of `now` above their ceiling in `baseline` (none for a file it leaves out), with their counts. */
+function overCeiling(now: Readonly<Record<string, number>>, baseline: Readonly<Record<string, number>>): [string, number][] {
+  return Object.entries(now).filter(([file, count]) => count > (baseline[file] ?? 0));
 }
 
 /** The base entries two entries of `now` both take, a renamed file's under its old path: a rename moves an entry, it never copies one. */
@@ -909,16 +907,18 @@ describe("suppression comments", () => {
         const renames = renamesSince(base, root);
         const changes = suppressionChanges(base, () => true, root);
         const into: MovedInto = (files) => movesInto(files, changes);
-        return (record: Record<string, number>) => ({ grown: overCeiling(now, record, into), raised: raisedAbove(record, before, renames, into) });
+        return (record: Record<string, number>) => ({ grown: overCeiling(now, record), raised: raisedAbove(record, before, renames, into) });
       } finally {
         rmSync(root, { recursive: true, force: true });
       }
     };
 
     it("passes a split: six lines move byte for byte to a new file, the old one drops six and the record moves six", () => {
-      const rule = judge({ "a.ts": kept.slice(0, 4), "b.ts": kept.slice(4) });
-      expect(rule({ "a.ts": 10 })).toEqual({ grown: [], raised: [] });
-      expect(rule({ "a.ts": 4, "b.ts": 6 })).toEqual({ grown: [], raised: [] });
+      expect(judge({ "a.ts": kept.slice(0, 4), "b.ts": kept.slice(4) })({ "a.ts": 4, "b.ts": 6 })).toEqual({ grown: [], raised: [] });
+    });
+
+    it("fails a split that moves the lines but not the record", () => {
+      expect(judge({ "a.ts": kept.slice(0, 4), "b.ts": kept.slice(4) })({ "a.ts": 10 })).toEqual({ grown: [["b.ts", 6]], raised: [] });
     });
 
     it("passes a move from two files at once that is not committed yet, and fails it when one line is unmatched", () => {
