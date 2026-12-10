@@ -34,11 +34,6 @@ export const guardLibrary: { path: string; posix?(calls: PosixGuardCalls): Posix
 };
 
 const LOCK_SH = 1, LOCK_EX = 2, LOCK_NB = 4, LOCK_UN = 8, EINTR = 4;
-/**
- * O_CLOEXEC, which node:fs does not name (and Bun does not add, as runtime-move-lock.ts found): without it a program
- * the holder starts (hc's core outlives the server) would keep the lock open, and so held, after the holder died
- */
-const CLOEXEC = process.platform === "darwin" ? 0x0100_0000 : 0o2000000;
 /** what flock sets when LOCK_NB finds the lock held (EWOULDBLOCK, which is EAGAIN) */
 const EWOULDBLOCK = process.platform === "darwin" ? 35 : 11;
 const GENERIC_READ_WRITE = 0xc000_0000, FILE_SHARE_READ_WRITE = 3, OPEN_ALWAYS = 4, FILE_ATTRIBUTE_NORMAL = 0x80, LOCKFILE_EXCLUSIVE_LOCK = 2;
@@ -108,7 +103,7 @@ function lockGuard(path: string, wait = true, shared = false, folder = false): (
   let fd: number;
   // never through a link: a guard planted as one would make this create, and lock, a file elsewhere. A folder is
   // locked as it is, nothing written in it
-  try { fd = openSync(path, (folder ? constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW : constants.O_RDWR | constants.O_CREAT | constants.O_NOFOLLOW) | CLOEXEC, 0o600); }
+  try { fd = openSync(path, folder ? constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW : constants.O_RDWR | constants.O_CREAT | constants.O_NOFOLLOW, 0o600); }
   catch (error) { throw new OwnerGuardUnavailable(`${path} could not be opened: ${describeError(error)}`); }
   for (;;) {
     if (calls.flock(fd, (shared ? LOCK_SH : LOCK_EX) | (wait ? 0 : LOCK_NB)) === 0) break;

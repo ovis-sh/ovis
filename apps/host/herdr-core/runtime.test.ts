@@ -208,9 +208,10 @@ it.skipIf(platform === "win32")("refuses a state folder another server holds, an
 it.skipIf(platform === "win32")("starts once a server that held the state folder died, though a program it started lives on", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ovis-hc-heir-"));
   cleanup = () => rmSync(dir, { recursive: true, force: true });
-  // as hc's core outlives the server that started it: the holder's child is told the holder's lock, never handed it
+  // as hc's core outlives the server that started it: a child started the way that keeps every open file a program
+  // did not mark close-on-exec (node:child_process, as hc connect's own children are) must not keep the lock
   const pidFile = join(dir, "..", `${dir.split("/").pop()}.heir`);
-  const holder = await holding(`const { holdFolderForLife } = await import(${JSON.stringify(join(import.meta.dir, "..", "platform", "owner-guard.ts"))});\nholdFolderForLife(${JSON.stringify(dir)});\nconst heir = Bun.spawn(["sleep", "600"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });\nheir.unref();\nawait Bun.write(${JSON.stringify(pidFile)}, String(heir.pid));`);
+  const holder = await holding(`const { holdFolderForLife } = await import(${JSON.stringify(join(import.meta.dir, "..", "platform", "owner-guard.ts"))});\nholdFolderForLife(${JSON.stringify(dir)});\nconst heir = (await import("node:child_process")).spawn("sleep", ["600"], { stdio: "ignore", detached: true });\nheir.unref();\nawait Bun.write(${JSON.stringify(pidFile)}, String(heir.pid));`);
   const heir = Number(readFileSync(pidFile, "utf8"));
   children.push({ kill: async () => { try { process.kill(heir, "SIGKILL"); } catch {} rmSync(pidFile, { force: true }); } });
   await holder.kill();
