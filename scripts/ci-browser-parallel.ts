@@ -9,6 +9,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFi
 import { tmpdir } from "node:os";
 import { QUARANTINE, QUARANTINE_MAX_DAYS, type QuarantineEntry } from "./ci-browser-quarantine.ts";
 import { flakeRecord, passesOnRetry, reportFlakes, workflowData } from "./queue-flakes.ts";
+import { reportResources, resourceClock, type Resources } from "./runner-resources.ts";
 
 const repo = join(import.meta.dir, "..");
 const FAILURE_TAIL_LINES = 400;
@@ -175,6 +176,7 @@ interface ScriptResult {
   code: number;
   log: string;
   firstLog?: string;
+  firstResources?: Resources;
   site?: string;
   message?: string;
   stopped?: boolean;
@@ -536,6 +538,7 @@ async function main(): Promise<void> {
   }
   const results: ScriptResult[] = [];
   const lock = { active: 0 };
+  const clock = resourceClock();
 
   async function work(workerId: number): Promise<void> {
     while (queue.length > 0) {
@@ -570,8 +573,9 @@ async function main(): Promise<void> {
         const firstLog = join(logDir, `${scriptName}.attempt-1.log`);
         renameSync(log, firstLog);
         console.log(`[worker-${workerId}] FAIL ${script} (${result.seconds.toFixed(1)}s) exit=${result.code}, log ${firstLog}; running it once more`);
+        const firstResources = clock.since();
         const second = await runScript(script, env, log, timeoutSeconds);
-        result = { ...second, seconds: result.seconds + second.seconds, firstLog };
+        result = { ...second, seconds: result.seconds + second.seconds, firstLog, firstResources };
       }
       if (result.stopped) {
         // Said now, not only in the summary: a hang is what the job's own timeout would otherwise end.
@@ -644,7 +648,8 @@ async function main(): Promise<void> {
   };
 
   // first: GitHub keeps only a step's first 10 warnings, and the records are what the tracking issue reads
-  if (queueRun) reportFlakes("browser", notQuarantined.map((r) => flakeRecord("browser", r.script, [])));
+  if (queueRun) reportFlakes("browser", notQuarantined.map((r) => flakeRecord("browser", r.script, [], process.env, r.firstResources ?? null)));
+  reportResources("browser", clock.since());
   for (const result of flaky) {
     const detail = failureDetail(result);
     console.log(`\n${"=".repeat(80)}\nFLAKY ${result.script}: failed, then passed when run again; first log: ${result.firstLog}${detail ? `; ${detail}` : ""}. ${note(result.script)}`);

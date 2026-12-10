@@ -13,6 +13,7 @@ import { probeRustHost, RUST_HOST_FIX, rustSidecarPath } from "../apps/host/pty/
 import { readTestTimings, suiteTestFiles, testFiles, testQueue } from "./ci-test-timings.ts";
 import { install, PTY_HOST } from "./pty-sidecar.ts";
 import { retryAlone, type FileRun } from "./queue-flakes.ts";
+import { reportResources, resourceClock, type Resources } from "./runner-resources.ts";
 
 const suite = process.argv[2];
 if (suite !== "unit" && suite !== "integration") throw new Error("Usage: bun scripts/ci-tests.ts unit|integration");
@@ -39,9 +40,10 @@ if (process.platform !== "win32" && !probeRustHost(rustSidecarPath()).ok) {
 console.log(`${suite}: ${selected.length} test files`);
 
 const totals = { pass: 0, fail: 0, skip: 0 };
-const failures: { file: string; output: string }[] = [];
+const failures: { file: string; output: string; resources: Resources }[] = [];
 const unread: string[] = [];
 const startedAt = Date.now();
+const clock = resourceClock();
 
 /** Counts a file's first run. One that failed, or printed no count to read, is one of `failures`. */
 function tally(file: string, { code, output }: FileRun): void {
@@ -53,12 +55,13 @@ function tally(file: string, { code, output }: FileRun): void {
   for (const word of ["pass", "fail", "skip"] as const) totals[word] += count(word);
   const readable = /^\s*\d+ pass$/m.test(plain) || /^\s*\d+ fail$/m.test(plain);
   if (!readable) unread.push(file);
-  if (code !== 0 || !readable) failures.push({ file, output });
+  if (code !== 0 || !readable) failures.push({ file, output, resources: clock.since() });
 }
 
 async function finish(summary: string, rerun: (file: string) => Promise<FileRun>): Promise<number> {
   const { failed } = await retryAlone(kind, failures, rerun);
   console.log(`\n${summary}`);
+  reportResources(kind, clock.since());
   for (const file of failed) console.log(`${unread.includes(file) ? "NO RESULT" : "FAILED"} ${file}`);
   return failed.length ? 1 : 0;
 }
