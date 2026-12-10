@@ -83,9 +83,10 @@ label_list() {
 fast_prefer=$(label_list "${FAST_LABELS:-}") && [[ "$fast_prefer" != "$default_labels" ]] || fast_prefer='[]'
 integration_prefer=$(label_list "${INTEGRATION_LABELS:-}") && [[ "$integration_prefer" != "$default_labels" ]] || integration_prefer='[]'
 vm_labels=$(label_list "${VM_LABELS:-}") && [[ "$vm_labels" != "$default_labels" ]] || vm_labels='[]'
-# the CI-only VMs' labels: [] when unset, not a label list, or naming no label beyond the pool's and the VM runners'
+# the CI-only VMs' labels: [] when unset, not a label list, or naming any label of their own but ovis-vm-ci, the one
+# rust-heartbeat.sh counts them by (CI_ONLY_LABEL), so the runners counted and the runners a batch asks for are the same
 vm_ci_labels=$(label_list "${VM_CI_LABELS:-}") \
-  && jq -e --argjson vm "$vm_labels" '([.[] | ascii_downcase] - ["self-hosted","linux","x64","self-hosted-ovis","ovis-vm"] - [$vm[] | ascii_downcase]) | length > 0' \
+  && jq -e '([.[] | ascii_downcase] - ["self-hosted","linux","x64","self-hosted-ovis","ovis-vm"]) == ["ovis-vm-ci"]' \
     <<<"$vm_ci_labels" >/dev/null || vm_ci_labels='[]'
 # what the VM jobs' counts read: the VM runners' labels and the CI-only ones' alike
 vm_count_labels=$(jq -c --argjson ci "$vm_ci_labels" '. + $ci | unique' <<<"$vm_labels")
@@ -111,10 +112,11 @@ choose_labels() {
 pool_labels='["self-hosted","linux","x64","self-hosted-ovis"]'
 # The last tier needs a label of its own, in any case or order: one only among the pool's would let the live contract
 # take the shared pool, and one of the VM runners' would pass over their free-runner count and the runners kept free
-# (ovis-vm, the label scripts/self-hosted-runner/vm-runner.sh's runners register with, even while CI_VM_LABELS is unset).
+# (ovis-vm, the label scripts/self-hosted-runner/vm-runner.sh's runners register with, even while CI_VM_LABELS is unset;
+# ovis-vm-ci, the CI-only VMs' own, even while CI_VM_CI_LABELS is unset, since their free-runner count holds there too).
 overflow_labels=$(label_list "${OVERFLOW_LABELS:-}") \
   && jq -e --argjson pool "$pool_labels" --argjson vm "$vm_labels" \
-    '([.[] | ascii_downcase] - ["self-hosted"] - $pool) as $own | ($own | length) > 0 and ([$vm[] | ascii_downcase] + ["ovis-vm"] - ["self-hosted"] | all(. as $x | $own | index($x) == null))' \
+    '([.[] | ascii_downcase] - ["self-hosted"] - $pool) as $own | ($own | length) > 0 and ([$vm[] | ascii_downcase] + ["ovis-vm", "ovis-vm-ci"] - ["self-hosted"] | all(. as $x | $own | index($x) == null))' \
     <<<"$overflow_labels" >/dev/null || overflow_labels='[]'
 
 # Only a whole answer is printed: pages a failed attempt got before failing would be counted twice.
@@ -240,18 +242,21 @@ vm_unready() {
 # How many VM runners can take a job now, and how many of them carry CI_VM_CI_LABELS, or nothing when it is not known:
 # the heartbeat CI_VM_RUNNERS ("<epoch> <online> <idle> [<idle CI-only>]", written with CI_VM_RUNNER_SEEN by
 # rust-heartbeat.sh from the runners list, which the workflow token cannot read) for at most its idle runners and its
-# online ones less the VM jobs running now, less the VM jobs queued now. The CI-only ones count every queued VM job
-# against them, as any of those may take one. A value without the CI-only count has none. Nothing when the value is
-# unset, malformed or older than the VM heartbeat's limit. <running> <queued>
+# online ones less the VM jobs running now, less the VM jobs queued now. The CI-only ones count against them every VM
+# job queued and every one started since the heartbeat (running beyond the runners it saw busy), as any of those may
+# have taken one of theirs. Without CI_VM_CI_LABELS the fourth count is not read (none is CI-only), as on main. Nothing
+# when the value is unset, malformed or older than the VM heartbeat's limit. <running> <queued>
 vm_free_runners() {
-  local at online idle ci_only now="${ROUTE_NOW:-$(date +%s)}" free
+  local at online idle ci_only now="${ROUTE_NOW:-$(date +%s)}" free started
   read -r at online idle ci_only _ <<<"${VM_RUNNERS:-}"
+  if [[ "$vm_ci_labels" == '[]' ]]; then ci_only=0; fi
   [[ "$at" =~ ^[0-9]{1,12}$ && "$online" =~ ^[0-9]{1,4}$ && "$idle" =~ ^[0-9]{1,4}$ && "${ci_only:-0}" =~ ^[0-9]{1,4}$ ]] || return 1
   (( now - 10#$at <= rust_seen_limit && 10#$at - now <= rust_seen_ahead )) || return 1
   free=$(( 10#$online - $1 ))
   if (( 10#$idle < free )); then free=$(( 10#$idle )); fi
-  ci_only=$(( 10#${ci_only:-0} < free ? 10#${ci_only:-0} : free ))
-  ci_only=$(( ci_only - $2 ))
+  started=$(( $1 - (10#$online - 10#$idle) ))
+  ci_only=$(( 10#${ci_only:-0} - (started > 0 ? started : 0) - $2 ))
+  if (( ci_only > free - $2 )); then ci_only=$(( free - $2 )); fi
   echo "$(( free - $2 )) $(( ci_only > 0 ? ci_only : 0 ))"
 }
 

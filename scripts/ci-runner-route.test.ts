@@ -434,8 +434,21 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
       expect(moved({ ...ci, VM_RUNNERS: runners(10, 7), FAKE_GH: actions({}) })).toEqual([hosted, ovis, ovis, vmLabels]);
     });
 
+    it("counts a VM job started since the heartbeat against the CI-only runners too", () => {
+      const ciLabels = ["self-hosted", "ovis-vm-ci"];
+      // ten online and idle, seven CI-only, when the heartbeat ran; two VM jobs started since: the CI-only five left
+      // cannot take six browser jobs, which go to every VM (eight free, two kept), and leave too few for the live contract
+      expect(moved({ ...first, VM_CI_LABELS: JSON.stringify(ciLabels), VM_RUNNERS: `${runners(10, 10)} 7`, FAKE_GH: inFlight(2, 0) })).toEqual([vmLabels, ovis, ovis, hosted]);
+      // the same two running jobs, but the heartbeat already saw two runners busy: none started since, seven CI-only free
+      expect(moved({ ...first, VM_CI_LABELS: JSON.stringify(ciLabels), VM_RUNNERS: `${runners(10, 8)} 7`, FAKE_GH: inFlight(2, 0) })).toEqual([ciLabels, ovis, ovis, hosted]);
+    });
+
+    it("reads no fourth count without CI_VM_CI_LABELS, as main does, so a malformed one stops nothing", () => {
+      expect(moved({ ...first, VM_RUNNERS: `${runners(10, 10)} junk`, FAKE_GH: actions({}) })).toEqual([vmLabels, ovis, ovis, hosted]);
+    });
+
     it("takes no CI_VM_CI_LABELS without a label beyond the pool's and the VM runners'", () => {
-      for (const labels of [["self-hosted", "ovis-vm"], ["self-hosted", "self-hosted-ovis"], ["SELF-HOSTED", "OVIS-VM", "Linux"], "not json"]) {
+      for (const labels of [["self-hosted", "ovis-vm"], ["self-hosted", "self-hosted-ovis"], ["SELF-HOSTED", "OVIS-VM", "Linux"], ["self-hosted", "ovis-vm", "typo"], ["self-hosted", "ovis-vm-ci", "typo"], "not json"]) {
         const env = { ...first, VM_CI_LABELS: typeof labels === "string" ? labels : JSON.stringify(labels), VM_RUNNERS: `${runners(10, 7)} 6`, FAKE_GH: actions({}) };
         expect(moved(env)).toEqual([hosted, ovis, ovis, vmLabels]);
       }
@@ -451,7 +464,8 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
 
     it("sends nothing there without a fresh, whole CI_VM_RUNNERS", () => {
       for (const value of [undefined, "", "soon", `${now - 30} 10`, `${now - 30} ten 10`, `${runners(10, 10)} four`, runners(10, 10, 400), runners(10, 10, -200)]) {
-        const env = { ...first, FAKE_GH: actions({}) } as Record<string, string>;
+        // a malformed fourth count is refused only where it is read: with CI_VM_CI_LABELS
+        const env = { ...first, VM_CI_LABELS: '["self-hosted","ovis-vm-ci"]', FAKE_GH: actions({}) } as Record<string, string>;
         if (value === undefined) delete env["VM_RUNNERS"];
         else env["VM_RUNNERS"] = value;
         expect(moved(env)).toEqual([hosted, ovis, ovis, hosted]);
@@ -532,7 +546,7 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
     });
 
     it("takes no CI_OVERFLOW_SELF_HOSTED_LABELS without a label of its own, in any case or order: never the shared pool, never the VM runners' labels", () => {
-      for (const own of [ovis, ["self-hosted-ovis", "self-hosted"], ["Self-Hosted", "SELF-HOSTED-OVIS", "linux", "x64"], vmLabels, ["self-hosted", "OVIS-VM", "self-hosted-ovis-last"]]) {
+      for (const own of [ovis, ["self-hosted-ovis", "self-hosted"], ["Self-Hosted", "SELF-HOSTED-OVIS", "linux", "x64"], vmLabels, ["self-hosted", "OVIS-VM", "self-hosted-ovis-last"], ["self-hosted", "ovis-vm-ci"], ["self-hosted", "OVIS-VM-CI", "self-hosted-ovis-last"]]) {
         // two VM runners free: the browser jobs and the live contract would take the tier
         expect(moved({ ...first, OVERFLOW_LABELS: JSON.stringify(own), FAKE_GH: inFlight(8, 0) })).toEqual([hosted, ovis, ovis, hosted]);
         // without CI_VM_FIRST the live contract would take it

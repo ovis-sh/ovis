@@ -13,8 +13,9 @@ label="${RUST_RUNNER_LABEL:-self-hosted-ovis-rust}"
 # the VM runners' heartbeat is the same with RUST_RUNNER_LABEL=ovis-vm HEARTBEAT_VARIABLE=CI_VM_RUNNER_SEEN
 variable="${HEARTBEAT_VARIABLE:-CI_RUST_RUNNER_SEEN}"
 # COUNT_VARIABLE (the VM runners': CI_VM_RUNNERS) also gets "<epoch> <online> <idle> <idle CI-only>" from the same
-# list: how many of them listen, how many of those run no job, and how many of those carry CI_ONLY_LABEL (the label of
-# the VMs no lane's remote check uses, CI_VM_CI_LABELS' own: 0 while unset)
+# list: how many of them listen, how many of those run no job, and how many of those carry CI_ONLY_LABEL (ovis-vm-ci,
+# the label of the VMs no lane's remote check uses, the only one scripts/ci-runner-route.sh takes in CI_VM_CI_LABELS:
+# 0 while unset)
 count_variable="${COUNT_VARIABLE:-}"
 ci_only="${CI_ONLY_LABEL:-}"
 
