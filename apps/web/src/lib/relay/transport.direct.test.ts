@@ -269,14 +269,19 @@ describe("direct carriers in the relay transport", () => {
     const openChannel = (channelOffer: RelayOffer, options?: RelayChannelOptions): Promise<RelayChannel> =>
       options?.direct === undefined ? Promise.reject(new RelayUnreachableError(null, true)) : pc.openChannel(channelOffer, options);
     const shown = deferred<string>();
-    const opening = openRelayTransport(pc.offer, { store, openChannel, directSocket: pc.directSocket, keyProof: (fingerprint) => shown.resolve(fingerprint) });
+    const timers = new TestClock();
+    let direct: AbortSignal | undefined;
+    const watched = (channelOffer: RelayOffer, options?: RelayChannelOptions): Promise<RelayChannel> => {
+      if (options?.direct !== undefined) direct = options.signal;
+      return openChannel(channelOffer, options);
+    };
+    const opening = openRelayTransport(pc.offer, { store, openChannel: watched, directSocket: pc.directSocket, clock: timers, keyProof: (fingerprint) => shown.resolve(fingerprint) });
     opening.then((transport) => cleanup.push(() => transport.close()), () => {});
     const prompt = await bounded(screen.asked);
     await bounded(shown.promise);
-    // the person takes longer than the direct race's whole budget to press Allow: the pairing is still waiting then
-    const outcome = await Promise.race([opening.then(() => "opened", () => "ended"),
-      new Promise<string>((resolve) => setTimeout(() => resolve("waiting"), DIRECT_BUDGET_MS + 300))]);
-    expect(outcome).toBe("waiting");
+    // the person takes longer than the direct race's whole budget to press Allow: the pairing is not given up then
+    timers.advance(DIRECT_BUDGET_MS + 300);
+    expect(direct?.aborted).toBe(false);
     screen.approve(prompt);
     const transport = await bounded(opening);
     expect(transport.route).toBe("direct");
@@ -312,9 +317,17 @@ describe("direct carriers in the relay transport", () => {
     first.close();
     const { code: _code, ...saved } = pc.offer;
     const before = pc.channels.length;
-    const transport = await transportFor(pc, store, saved);
+    let relayAttempts = 0;
+    const openChannel = (channelOffer: RelayOffer, options?: RelayChannelOptions): Promise<RelayChannel> => {
+      if (options?.direct === undefined) relayAttempts++;
+      return pc.openChannel(channelOffer, options);
+    };
+    // the relay joins the race once direct's head start is over: on a clock that does not move, the saved carrier
+    // opens on its own, however long it takes to answer
+    const transport = await transportFor(pc, store, saved, { openChannel, clock: new TestClock() });
     expect(pc.channels[before]!.direct).toBe(store.saved!.direct![0]);
     expect(transport.route).toBe("direct");
+    expect(relayAttempts).toBe(0);
   });
 
   it("is told the PC's Tailscale carrier only once the app's socket says it opens one", async () => {
@@ -412,11 +425,14 @@ describe("racing the relay at the start", () => {
 
   it("keeps a direct carrier that is up first after the relay started, and never reports the relay channel it drops", async () => {
     const { pc, store, saved } = await paired();
+    const clock = new TestClock();
+    const directAsked = deferred<void>();
     const relayStarted = deferred<void>();
     const directUp = deferred<void>();
     const late = deferred<RelayChannel>();
     const openChannel = async (channelOffer: RelayOffer, options?: RelayChannelOptions): Promise<RelayChannel> => {
       if (options?.direct !== undefined) {
+        directAsked.resolve();
         await relayStarted.promise;
         const channel = await pc.openChannel(channelOffer, options);
         directUp.resolve();
@@ -430,7 +446,12 @@ describe("racing the relay at the start", () => {
       return channel;
     };
     const losses: Error[] = [];
-    const transport = await transportFor(pc, store, saved, { openChannel, onClose: (error) => losses.push(error) });
+    const opening = openRelayTransport(saved, { store, openChannel, directSocket: pc.directSocket, clock, onClose: (error) => losses.push(error) });
+    opening.then((transport) => cleanup.push(() => transport.close()), () => {});
+    // the relay starts once direct's head start is over; the direct budget does not end, however slow this machine is
+    await bounded(directAsked.promise);
+    clock.advance(DIRECT_HEAD_START_MS);
+    const transport = await bounded(opening);
     expect(transport.route).toBe("direct");
     const dropped = await bounded(late.promise);
     await bounded(new Promise<void>((resolve) => { const check = (): void => { if (!dropped.mux.active) resolve(); else queueMicrotask(check); }; check(); }));
@@ -447,7 +468,8 @@ describe("racing the relay at the start", () => {
     const tailscale = `ws://100.64.0.7:${port}`;
     store.saved = { ...store.saved!, direct: [`ws://${LAN}:9`, tailscale] };
     const socketFor = (url: string): WebSocket => new WebSocket(url.startsWith(tailscale) ? url.replace("ws://100.64.0.7:", "ws://127.0.0.1:") : `ws://127.0.0.1:${silent.port}/v1/ws?v=1`);
-    const transport = await transportFor(pc, store, saved, { directTailnet: () => true, directSocket: socketFor });
+    // on a clock that does not move the relay never joins, and neither carrier's budget ends
+    const transport = await transportFor(pc, store, saved, { directTailnet: () => true, directSocket: socketFor, clock: new TestClock() });
     expect(transport.route).toBe("direct");
     expect(pc.channels.at(-1)!.direct).toBe(tailscale);
   });
@@ -471,7 +493,8 @@ describe("racing the relay at the start", () => {
       socket.addEventListener("close", () => { open--; }, { once: true });
       return socket;
     };
-    const transport = await transportFor(pc, store, saved, { directTailnet: () => true, directSocket: socketFor });
+    // on a clock that does not move the relay never joins, and the silent LAN addresses keep their sockets throughout
+    const transport = await transportFor(pc, store, saved, { directTailnet: () => true, directSocket: socketFor, clock: new TestClock() });
     expect(refused).toEqual([]);
     expect(transport.route).toBe("direct");
     expect(pc.channels.at(-1)!.direct).toBe(tailscale);
@@ -485,15 +508,25 @@ describe("racing the relay at the start", () => {
     const port = pc.service.status().direct!.carriers.at(-1)!.split(":").at(-1);
     const tailscale = `ws://100.64.0.7:${port}`;
     store.saved = { ...store.saved!, direct: ["ws://10.0.0.8:9", "ws://10.0.0.9:9", tailscale] };
+    const clock = new TestClock();
+    const firstLan = deferred<void>();
+    const tailscaleAsked = deferred<void>();
     const secondLan = deferred<void>();
     const openChannel = async (channelOffer: RelayOffer, options?: RelayChannelOptions): Promise<RelayChannel> => {
       if (options?.direct === undefined) throw new RelayUnreachableError(null, true);
+      if (options.direct === "ws://10.0.0.8:9") firstLan.resolve();
       if (options.direct === "ws://10.0.0.9:9") secondLan.resolve();
-      if (options.direct === tailscale) await secondLan.promise;
+      if (options.direct === tailscale) { tailscaleAsked.resolve(); await secondLan.promise; }
       return pc.openChannel(channelOffer, options);
     };
     const socketFor = (url: string): WebSocket => new WebSocket(url.startsWith(tailscale) ? url.replace("ws://100.64.0.7:", "ws://127.0.0.1:") : `ws://127.0.0.1:${silent.port}/v1/ws?v=1`);
-    const transport = await transportFor(pc, store, saved, { openChannel, directTailnet: () => true, directSocket: socketFor });
+    const opening = openRelayTransport(saved, { store, openChannel, directTailnet: () => true, directSocket: socketFor, clock });
+    opening.then((transport) => cleanup.push(() => transport.close()), () => {});
+    await bounded(Promise.all([firstLan.promise, tailscaleAsked.promise]));
+    // the first LAN address has half the budget, then the second one its socket; the Tailscale carrier is still in the
+    // race just before the budget ends
+    clock.advance(DIRECT_BUDGET_MS - 1);
+    const transport = await bounded(opening);
     expect(transport.route).toBe("direct");
     expect(pc.channels.at(-1)!.direct).toBe(tailscale);
   });
