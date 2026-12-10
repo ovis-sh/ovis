@@ -3,8 +3,8 @@ import { createConnection } from "node:net";
 import type { Socket } from "bun";
 import { HerdrError, LINE_BYTES, type Subscription } from "../herdr/client.ts";
 import type { HerdrWire } from "../herdr/wire.ts";
-import { makeLineReader } from "../../../server/herdr-core/line-reader.ts";
-import { isRecord } from "../../../server/herdr-core/snapshot.ts";
+import { makeLineReader } from "../../../packages/hc/line-reader.ts";
+import { isRecord } from "../../../packages/hc/snapshot.ts";
 
 /**
  * herdr's socket at herdr-core's address, answered by the core wire (core-wire.ts). The server's own calls reach that
