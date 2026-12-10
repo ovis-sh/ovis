@@ -75,7 +75,7 @@ test("it waits in production on a GitHub-hosted runner, reading only", () => {
   const environment = deploy().environment;
   expect(typeof environment === "string" ? environment : environment?.name).toBe("production");
   expect(deploy()["runs-on"]).toBe("ubuntu-24.04");
-  expect(deploy().permissions).toEqual({ contents: "read" });
+  expect(deploy().permissions).toEqual({ contents: "read", attestations: "read" });
   expect(deploy()["timeout-minutes"]).toBeGreaterThan(0);
 });
 

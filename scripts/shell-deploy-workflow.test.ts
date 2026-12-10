@@ -85,7 +85,7 @@ test("it waits in production on a GitHub-hosted runner, reading only", () => {
   const environment = deploy().environment;
   expect(typeof environment === "string" ? environment : environment?.name).toBe("production");
   expect(deploy()["runs-on"]).toBe("ubuntu-24.04");
-  expect(deploy().permissions).toEqual({ contents: "read" });
+  expect(deploy().permissions).toEqual({ contents: "read", attestations: "read" });
   expect(deploy()["timeout-minutes"]).toBeGreaterThan(0);
 });
 
@@ -149,7 +149,7 @@ test("only the attach job may write; it checks nothing out, holds no secret and 
   expect(step.run).toContain('echo "$EXPECTED_SHA256  dist-shell.tar.gz" | sha256sum --check --strict');
   expect(step.run).toContain("gh release upload \"$RELEASE_TAG\" dist-shell.tar.gz dist-shell.tar.gz.sha256");
   for (const [name, candidate] of Object.entries(loadWorkflow().jobs)) {
-    if (name.startsWith("shell-") && name !== "shell-attach") expect(candidate.permissions).toEqual({ contents: "read" });
+    if (name.startsWith("shell-") && name !== "shell-attach") expect(candidate.permissions).toEqual(name === "shell-deploy" ? { contents: "read", attestations: "read" } : { contents: "read" });
   }
 });
 
@@ -344,7 +344,7 @@ test("the shell is attested only after its production probe passed, and only the
   expect(attest.uses).toBe("actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8");
   expect(attest.with).toEqual({ "subject-path": "${{ runner.temp }}/shell/dist-shell.tar.gz" });
   for (const [name, job] of Object.entries(loadWorkflow().jobs)) {
-    if (name.startsWith("shell-") && name !== "shell-attach") expect(JSON.stringify(job.permissions)).not.toMatch(/id-token|attestations/);
+    if (name.startsWith("shell-") && name !== "shell-attach") expect(Object.entries(job.permissions ?? {}).filter(([, level]) => level === "write")).toEqual([]);
   }
 });
 
@@ -358,7 +358,13 @@ const fetchPrevious = async (script: string, dir: string, releases: unknown, ass
   writeFileSync(join(dir, "page1.json"), JSON.stringify(releases));
   for (const [url, body] of Object.entries(assets)) writeFileSync(join(dir, url.replace(/[/:]/g, "_")), body);
   writeFileSync(join(bin, "curl"), `#!/bin/bash\nout=''; for ((i = 1; i <= $#; i++)); do [ "\${!i}" = -o ] && { j=$((i + 1)); out=\${!j}; }; done; url=\${!#}\npage=''; for a in "$@"; do case $a in page=*) page=\${a#page=} ;; esac; done\ncase $url in *"/releases") if [ "$page" = 1 ]; then cp "${dir}/page1.json" "$out"; else [ -n "\${LIST_FAILS:-}" ] && exit 22; echo '[]' > "$out"; fi ;; *) f="${dir}/$(printf %s "$url" | tr '/:' '__')"; [ -f "$f" ] || exit 22; cp "$f" "$out" ;; esac\n`);
-  writeFileSync(join(bin, "gh"), attested === null ? "#!/bin/bash\necho 'no attestation' >&2\nexit 1\n" : `#!/bin/bash\n[ "$1 $2" = "attestation verify" ] || exit 9\necho '[{"verificationResult":{"statement":{"predicate":{"buildDefinition":{"resolvedDependencies":[{"digest":{"gitCommit":"${attested}"}}]}}}}}]'\n`);
+  writeFileSync(join(bin, "gh"), [
+    "#!/bin/bash",
+    `if [ "$1 $2" = "attestation verify" ]; then ${attested === null ? "echo 'no attestation' >&2; exit 1" : `echo '[{"verificationResult":{"statement":{"predicate":{"buildDefinition":{"resolvedDependencies":[{"digest":{"gitCommit":"${attested}"}}]}}}}}]'; exit 0`}; fi`,
+    `if [ "$1" = api ]; then case $2 in */commits/*) echo "\${TAGGED:-${"c".repeat(40)}}" ;; *) exit 9 ;; esac; exit 0; fi`,
+    "exit 9",
+    "",
+  ].join("\n"));
   Bun.spawnSync(["chmod", "755", join(bin, "curl"), join(bin, "gh")]);
   writeFileSync(join(dir, "output"), "");
   const result = await runScript(script, dir, {
@@ -384,7 +390,7 @@ test("the rollback takes the newest published release older than this one that c
   });
 });
 
-test("the rollback fails closed: no attestation, a foreign or misnamed asset, a failed listing, no earlier release, or no release bound", async () => {
+test("the rollback fails closed: no attestation, an attestation of another commit than the tag's, a foreign or misnamed asset, a failed listing, no earlier release, or no release bound", async () => {
   const fails = async (releases: unknown, assets: Record<string, string>, env: Record<string, string>, said: string, attested: string | null = "c".repeat(40)) => {
     await withDir(async (dir) => {
       const result = await fetchPrevious(fetchStep(), dir, releases, assets, env, attested);
@@ -401,6 +407,7 @@ test("the rollback fails closed: no attestation, a foreign or misnamed asset, a 
   await fails([release("v1.2.0")], assetsOf("v1.2.0"), { ...BOUND, LIST_FAILS: "1" }, "the releases could not be listed (page 2)");
   await fails([release("v1.4.0"), release("v1.5.0")], {}, BOUND, "nothing to roll back to");
   await fails([release("v1.2.0")], assetsOf("v1.2.0"), { RELEASE_TAG: "", ANY_RELEASE: "false" }, "is not a release tag (vX.Y.Z)");
+  await fails([release("v1.4.0"), release("v1.2.0")], assetsOf("v1.2.0"), { ...BOUND, TAGGED: "e".repeat(40) }, `v1.2.0 names ${"e".repeat(40)}, its shell's attestation ${"c".repeat(40)}: no rollback`);
   await fails([release("v1.2.0")], assetsOf("v1.2.0"), { RELEASE_TAG: "1.4", ANY_RELEASE: "false" }, "is not a release tag (vX.Y.Z)");
 });
 

@@ -67,6 +67,8 @@ jobs:
       url: https://preview.ovis-app.pages.dev/
     permissions:
       contents: read
+      # to read the build attestation of the shell a rollback puts back
+      attestations: read
     steps:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
@@ -228,6 +230,9 @@ jobs:
           # shellcheck disable=SC2016 # JavaScript, not shell
           revision=$(bun -e 'const [first] = JSON.parse(await Bun.file(process.argv[1]).text()); const commit = first?.verificationResult?.statement?.predicate?.buildDefinition?.resolvedDependencies?.[0]?.digest?.gitCommit; if (typeof commit === "string") console.log(commit)' "$RUNNER_TEMP/previous/attestation.json" 2>/dev/null) || revision=""
           [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::$tag's build attestation names no commit." >&2; exit 1; }
+          # and that commit is the one the release's tag names: an attestation of another release's run vouches for nothing here
+          tagged=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha) || { echo "::error::the commit of $tag could not be read." >&2; exit 1; }
+          [ "$tagged" = "$revision" ] || { echo "::error::$tag names ${tagged:-no commit}, its shell's attestation $revision: no rollback." >&2; exit 1; }
           echo "::warning title=Rolling back the hosted shell::${RELEASE_TAG:-this deploy} failed its probe; trying the shell of $tag."
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
