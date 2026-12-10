@@ -453,6 +453,19 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
       expect(moved({ ...first, VM_RUNNERS: `${runners(10, 10)} junk`, FAKE_GH: actions({}) })).toEqual([vmLabels, ovis, ovis, hosted]);
     });
 
+    it("keeps one merge queue run's browser batch of CI-only runners free from a pull request's batches", () => {
+      const ciLabels = ["self-hosted", "ovis-vm-ci"];
+      const ci = { ...first, VM_CI_LABELS: JSON.stringify(ciLabels) };
+      const queue = { ...ci, EVENT_NAME: "merge_group", REF: "refs/heads/gh-readonly-queue/main/pr-1-0123abc", QUEUE_SELF_HOSTED: "true" };
+      // eight CI-only free: a queue run's six browser jobs take them; a pull request's would leave two, under the six kept,
+      // so they go to every VM under the reserve instead, and neither run's live contract then fits anywhere
+      expect(moved({ ...queue, VM_RUNNERS: `${runners(10, 10)} 8`, FAKE_GH: actions({}) })).toEqual([ciLabels, ovis, ovis, hosted]);
+      expect(moved({ ...ci, VM_RUNNERS: `${runners(10, 10)} 8`, FAKE_GH: actions({}) })).toEqual([vmLabels, ovis, ovis, hosted]);
+      // twelve CI-only free: a pull request's six leave six for the queue, so they go there; its live contract's three
+      // would leave three, so they go to every VM (eight free, two kept)
+      expect(moved({ ...ci, VM_RUNNERS: `${runners(14, 14)} 12`, FAKE_GH: actions({}) })).toEqual([ciLabels, ovis, ovis, vmLabels]);
+    });
+
     it("takes CI_VM_CI_LABELS in any case or order", () => {
       const ciLabels = ["self-hosted", "ovis-vm-ci"];
       expect(moved({ ...first, VM_CI_LABELS: '["OVIS-VM-CI","Self-Hosted"]', VM_RUNNERS: `${runners(10, 7)} 6`, FAKE_GH: actions({}) })).toEqual([ciLabels, ovis, ovis, hosted]);

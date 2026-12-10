@@ -74,6 +74,8 @@ if [[ "${VM_FIRST:-}" == true ]]; then vm_first=true; fi
 vm_run_jobs=6
 vm_hc_jobs=3
 vm_reserve=2
+# the CI-only runners a pull request's batch leaves free for a merge queue run's browser jobs (vm_batch)
+vm_queue_keep=6
 
 # One label list the self-hosted runners can take, compacted, or nothing.
 label_list() {
@@ -270,10 +272,13 @@ vm_free_runners() {
   echo "$(( free - $2 )) $(( ci_only > 0 ? ci_only : 0 ))"
 }
 
-# Where a batch of <jobs> VM jobs goes, or nothing: CI_VM_CI_LABELS when its free runners take them all, else the VM
-# runners when <free> less them leaves vm_reserve. <jobs>
+# Where a batch of <jobs> VM jobs goes, or nothing: CI_VM_CI_LABELS when its free runners take them all (a pull
+# request's batch only while vm_queue_keep more stay free there, so a merge queue run's browser jobs start at once),
+# else the VM runners when <free> less them leaves vm_reserve. <jobs>
 vm_batch() {
-  if [[ "$vm_ci_labels" != '[]' ]] && (( ci_free >= $1 )); then echo "$vm_ci_labels"
+  local keep=$vm_queue_keep
+  if [[ "$queue_pool" == true ]]; then keep=0; fi
+  if [[ "$vm_ci_labels" != '[]' ]] && (( ci_free - $1 >= keep )); then echo "$vm_ci_labels"
   elif (( free - $1 >= vm_reserve )); then echo "$vm_labels"
   fi
 }
