@@ -256,10 +256,24 @@ describe("herdr socket", () => {
   // Bun's `serve`, written plainly, generic (`Bun.listen<State>(…)`), on a member (`net.createServer()`) or by a
   // computed name (`server["listen"](…)`)
   const LISTEN_NAMES = new Set(["listen", "createServer"]);
-  const calledName = (callee: ts.Expression): { name: string; on: string | null } | null => {
-    if (ts.isIdentifier(callee)) return { name: callee.text, on: null };
-    if (ts.isPropertyAccessExpression(callee)) return { name: callee.name.text, on: ts.isIdentifier(callee.expression) ? callee.expression.text : "" };
-    if (ts.isElementAccessExpression(callee) && ts.isStringLiteralLike(callee.argumentExpression)) return { name: callee.argumentExpression.text, on: ts.isIdentifier(callee.expression) ? callee.expression.text : "" };
+  // what a call names: `(0, net.createServer)()` and `(net.createServer)()` call what is last in the parentheses
+  const callee = (expression: ts.Expression): ts.Expression => {
+    if (ts.isParenthesizedExpression(expression)) return callee(expression.expression);
+    if (ts.isBinaryExpression(expression) && expression.operatorToken.kind === ts.SyntaxKind.CommaToken) return callee(expression.right);
+    return expression;
+  };
+  // the object a method is called on, by its last name: `Bun` in `Bun.serve` and in `globalThis.Bun.serve`
+  const lastName = (expression: ts.Expression): string => {
+    const inner = callee(expression);
+    if (ts.isIdentifier(inner)) return inner.text;
+    if (ts.isPropertyAccessExpression(inner)) return inner.name.text;
+    if (ts.isElementAccessExpression(inner) && ts.isStringLiteralLike(inner.argumentExpression)) return inner.argumentExpression.text;
+    return "";
+  };
+  const calledName = (called: ts.Expression): { name: string; on: string | null } | null => {
+    if (ts.isIdentifier(called)) return { name: called.text, on: null };
+    if (ts.isPropertyAccessExpression(called)) return { name: called.name.text, on: lastName(called.expression) };
+    if (ts.isElementAccessExpression(called) && ts.isStringLiteralLike(called.argumentExpression)) return { name: called.argumentExpression.text, on: lastName(called.expression) };
     return null;
   };
   const listens = (file: string, code: string): string[] => {
@@ -267,7 +281,7 @@ describe("herdr socket", () => {
     const found: string[] = [];
     const visit = (node: ts.Node): void => {
       if (ts.isCallExpression(node)) {
-        const called = calledName(ts.isParenthesizedExpression(node.expression) ? node.expression.expression : node.expression);
+        const called = calledName(callee(node.expression));
         if (called && (LISTEN_NAMES.has(called.name) || (called.name === "serve" && called.on === "Bun"))) {
           found.push(`${file}:${source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1}`);
         }
@@ -290,6 +304,8 @@ describe("herdr socket", () => {
     const found = (code: string) => listens("example.ts", code).length;
     expect(found("Bun.listen({ unix: path, socket })")).toBe(1);
     expect(found("Bun.serve({ unix: path, fetch })")).toBe(1);
+    expect(found("globalThis.Bun.serve({ unix: path, fetch });\nglobalThis.Bun[\"serve\"]({ unix: path, fetch });")).toBe(2);
+    expect(found("import net from \"node:net\";\n(0, net.createServer)();")).toBe(1);
     expect(found("import { createServer } from \"node:net\";\ncreateServer().listen(path);")).toBe(2);
     expect(found("const server = net[\"createServer\"]();\nserver['listen'](path);")).toBe(2);
     // the adapter's own listen, before this rule removed it
