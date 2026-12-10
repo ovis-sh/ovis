@@ -539,6 +539,8 @@ describe("long files", () => {
   /** The entries, limit and roles of `now` that loosen those of `base`, a renamed file's entry taken from its old path in the base's folders. */
   const raised = (now: LongFiles, base: LongFiles, renames: ReadonlyMap<string, string>, baseRoots: Roots = roots): string[] => [
     ...claimedTwice(now, base, renames),
+    ...Object.entries(base.files).filter(([from, lines]) => lines < now.limit && !Object.keys(now.files).some((file) => (renames.get(file) ?? file) === from))
+      .map(([from, lines]) => `${from}: its entry of ${lines}, under the limit, is gone, and the limit of ${now.limit} would hold it`),
     ...now.limit > base.limit ? [`limit: ${now.limit}, the base has ${base.limit}`] : [],
     ...base.roles.filter((role) => !now.roles.includes(role)).map((role) => `roles: ${role} is no longer read, the base reads it`),
     ...Object.entries(now.files).filter(([file, lines]) => readBy(base, baseRoots, renames.get(file) ?? file) && lines > ceiling(base, renames.get(file) ?? file))
@@ -576,6 +578,12 @@ describe("long files", () => {
     expect(raised({ limit: 1500, roles: ["host"], files: { [`${host}/b.ts`]: 2000 } }, base, moved)).toEqual([]);
     expect(raised({ limit: 1500, roles: ["host"], files: { [`${host}/a.ts`]: 2000, [`${host}/b.ts`]: 2000 } }, base, moved))
       .toEqual([`${host}/a.ts and ${host}/b.ts: both take the base's entry for ${host}/a.ts`]);
+  });
+
+  it("keeps an entry under the limit, which the limit would loosen, under its own or a renamed path", () => {
+    const base: LongFiles = { limit: 1500, roles: ["host"], files: { [`${host}/strict.ts`]: 1200 } };
+    expect(raised({ limit: 1500, roles: ["host"], files: {} }, base, new Map())).toEqual([`${host}/strict.ts: its entry of 1200, under the limit, is gone, and the limit of 1500 would hold it`]);
+    expect(raised({ limit: 1500, roles: ["host"], files: { [`${host}/kept.ts`]: 1200 } }, base, new Map([[`${host}/kept.ts`, `${host}/strict.ts`]]))).toEqual([]);
   });
 
   it("lets a role the base did not read list its files at their sizes, and no role the base reads go", () => {
@@ -787,12 +795,16 @@ describe("import cycles", () => {
     }));
   };
 
-  it(`lists each file in one cycle of ${CYCLES} at most`, () => {
-    fail(inTwo(recorded), `The cycles in ${CYCLES} share no file, as the code's own cycles do: these files sit in two of them. Keep each in the one cycle the code has.`);
+  it(`lists each file in one cycle of ${CYCLES} at most, and no row of fewer than two files`, () => {
+    fail([...inTwo(recorded), ...recorded.filter((cycle) => cycle.length < 2).map((cycle) => `${JSON.stringify(cycle)}: no cycle`)],
+      `The cycles in ${CYCLES} share no file, as the code's own cycles do, and each holds two files or more: these rows break that. Keep each file in the one cycle the code has.`);
   });
 
   it("finds a file two recorded cycles list", () => {
     expect(inTwo([["a.ts", "b.ts", "c.ts"], ["d.ts", "e.ts"]])).toEqual([]);
+    // both files of [a, b] renamed and both rows kept: disjoint as written, the same cycle under the base's names
+    const renames = new Map([["x.ts", "a.ts"], ["y.ts", "b.ts"]]);
+    expect(inTwo([["a.ts", "b.ts"], ["x.ts", "y.ts"]].map((cycle) => cycle.map((file) => renames.get(file) ?? file))).length).toBe(2);
     expect(inTwo([["a.ts", "b.ts", "c.ts"], ["a.ts", "b.ts"]])).toEqual(['a.ts: in ["a.ts","b.ts","c.ts"] and ["a.ts","b.ts"]', 'b.ts: in ["a.ts","b.ts","c.ts"] and ["a.ts","b.ts"]']);
   });
 
@@ -813,8 +825,9 @@ describe("import cycles", () => {
     if (base === null || text === null) return;
     const before = JSON.parse(text) as string[][];
     const renames = renamesSince(base);
-    fail(recorded.filter((cycle) => !within(cycle.map((file) => renames.get(file) ?? file), before)).map((cycle) => JSON.stringify(cycle)),
-      `${CYCLES} may only lose cycles and files: cut the loop instead of recording it. A file renamed with git mv takes its place in the record under the new name.`);
+    const asBefore = recorded.map((cycle) => cycle.map((file) => renames.get(file) ?? file));
+    fail([...recorded.filter((_, at) => !within(asBefore[at]!, before)).map((cycle) => JSON.stringify(cycle)), ...inTwo(asBefore).map((line) => `under the base's names, ${line}`)],
+      `${CYCLES} may only lose cycles and files: cut the loop instead of recording it. A file renamed with git mv takes its place in the record under the new name, and leaves the old one.`);
   });
 
   it("finds a loop of value imports, a dynamic one and one through a folder's index included, and none through types alone", () => {

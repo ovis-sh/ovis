@@ -6,8 +6,8 @@
 //   bun scripts/ratchets/tighten.ts [--measured <out.json>] [--since <previous.json>]
 //     --measured  writes what each recorded entry measures now, for the next run's --since
 //     --since     lists the entries that measure more than at that run (slack regained under the ceiling)
-import { readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { repo } from "../source-scan.ts";
 import { AGENT_FOLDERS, CYCLES, LONG_FILES, type LongFiles, VIOLATIONS, agentFolderCrossings, countByFile, cycleGraph, fileLengths, importCycles, layerEdges } from "./measure.ts";
 
@@ -105,8 +105,11 @@ export function tighten(records: Records, now: Measures, previous?: Measured): {
   return { records: tight, body, measured };
 }
 
-/** The options, refused when one is unknown, has no value, or would write the measures over a record. */
-export function parseOptions(argv: readonly string[], recordPaths: readonly string[]): { measured?: string; since?: string } {
+/**
+ * The options, refused when one is unknown or has no value, or when --measured would write inside the repository
+ * (`inRepo` sees through a symlink): every ratchet record lives there, and the measures belong outside it.
+ */
+export function parseOptions(argv: readonly string[], inRepo: (path: string) => boolean): { measured?: string; since?: string } {
   const options: { measured?: string; since?: string } = {};
   for (let at = 0; at < argv.length; at += 2) {
     const [name, value] = [argv[at]!, argv[at + 1]];
@@ -114,27 +117,43 @@ export function parseOptions(argv: readonly string[], recordPaths: readonly stri
     if (value === undefined || value.startsWith("--")) throw new Error(`${name} needs a file`);
     options[name === "--measured" ? "measured" : "since"] = value;
   }
-  if (options.measured !== undefined && recordPaths.some((path) => resolve(path) === resolve(options.measured!))) throw new Error(`--measured ${options.measured} would write over a ratchet record`);
+  if (options.measured !== undefined && inRepo(options.measured)) throw new Error(`--measured ${options.measured} is inside the repository, where the ratchet records live: write the measures outside it`);
   return options;
 }
-
-const readJson = <T>(path: string): T => JSON.parse(readFileSync(join(repo, path), "utf8")) as T;
 
 /** A record as the records are written: two-space JSON, long-files.json's roles on one line. */
 export function recordText(value: unknown): string {
   return `${JSON.stringify(value, null, 2).replace(/"roles": \[[^\]]*\]/, () => `"roles": ${JSON.stringify((value as LongFiles).roles).replaceAll(",", ", ")}`)}\n`;
 }
 
-if (import.meta.main) {
-  const options = parseOptions(process.argv.slice(2), [LONG_FILES, VIOLATIONS, AGENT_FOLDERS, CYCLES].map((path) => join(repo, path)));
-  const previous = options.since === undefined ? undefined : JSON.parse(readFileSync(options.since, "utf8")) as Measured;
+/** What the command line touches: files by path (records relative to the repository), the measuring, and where a path really lands. */
+export type Io = { read: (path: string) => string; write: (path: string, text: string) => void; measure: (records: Records) => Measures; inRepo: (path: string) => boolean };
+
+/**
+ * The command line: checks the options and reads --since before it writes anything, then writes the records that
+ * changed and --measured, and gives the pull request's body.
+ */
+export function runCli(argv: readonly string[], io: Io): string {
+  const options = parseOptions(argv, io.inRepo);
+  const previous = options.since === undefined ? undefined : JSON.parse(io.read(options.since)) as Measured;
   if (previous !== undefined && (typeof previous.counts !== "object" || typeof previous.cycles !== "object")) throw new Error(`--since ${options.since} holds no measures of an earlier run`);
-  const records: Records = { longFiles: readJson(LONG_FILES), violations: readJson(VIOLATIONS), agentFolders: readJson(AGENT_FOLDERS), cycles: readJson(CYCLES) };
-  const now: Measures = { lengths: fileLengths(records.longFiles.roles), violations: countByFile(layerEdges()), agentFolders: countByFile(agentFolderCrossings()), cycles: importCycles(cycleGraph()) };
-  const result = tighten(records, now, previous);
+  const records: Records = { longFiles: JSON.parse(io.read(LONG_FILES)), violations: JSON.parse(io.read(VIOLATIONS)), agentFolders: JSON.parse(io.read(AGENT_FOLDERS)), cycles: JSON.parse(io.read(CYCLES)) };
+  const result = tighten(records, io.measure(records), previous);
   for (const [path, value] of [[LONG_FILES, result.records.longFiles], [VIOLATIONS, result.records.violations], [AGENT_FOLDERS, result.records.agentFolders], [CYCLES, result.records.cycles]] as const) {
-    if (readFileSync(join(repo, path), "utf8") !== recordText(value)) writeFileSync(join(repo, path), recordText(value));
+    if (io.read(path) !== recordText(value)) io.write(path, recordText(value));
   }
-  if (options.measured !== undefined) writeFileSync(options.measured, `${JSON.stringify(result.measured, null, 2)}\n`);
-  console.log(result.body);
+  if (options.measured !== undefined) io.write(options.measured, `${JSON.stringify(result.measured, null, 2)}\n`);
+  return result.body;
+}
+
+if (import.meta.main) {
+  const realRepo = realpathSync(repo);
+  const real = (path: string): string => existsSync(path) ? realpathSync(path) : join(realpathSync(dirname(resolve(path))), basename(path));
+  const at = (path: string): string => isAbsolute(path) ? path : join(repo, path);
+  console.log(runCli(process.argv.slice(2), {
+    read: (path) => readFileSync(at(path), "utf8"),
+    write: (path, text) => writeFileSync(at(path), text),
+    measure: (records) => ({ lengths: fileLengths(records.longFiles.roles), violations: countByFile(layerEdges()), agentFolders: countByFile(agentFolderCrossings()), cycles: importCycles(cycleGraph()) }),
+    inRepo: (path) => `${real(path)}/`.startsWith(`${realRepo}/`),
+  }));
 }

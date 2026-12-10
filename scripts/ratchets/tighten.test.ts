@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { CYCLES, LONG_FILES, VIOLATIONS } from "./measure.ts";
-import { type Records, lowered, measuredEntries, parseOptions, recordText, regained, tighten, tightenCounts, tightenCycles, tightenLongFiles } from "./tighten.ts";
+import { AGENT_FOLDERS, CYCLES, LONG_FILES, VIOLATIONS } from "./measure.ts";
+import { type Records, lowered, measuredEntries, parseOptions, recordText, regained, runCli, tighten, tightenCounts, tightenCycles, tightenLongFiles } from "./tighten.ts";
 
 describe("tightening long files", () => {
   const record = { limit: 1500, roles: ["host"], files: { "a.ts": 2000, "b.ts": 1800, "c.ts": 1700, "gone.ts": 1600, "strict.ts": 1200 } };
@@ -85,15 +85,58 @@ describe("the tighten report", () => {
 });
 
 describe("the tighten command line", () => {
-  it("takes --measured and --since, and refuses an unknown option, a missing file, or measures written over a record", () => {
-    expect(parseOptions(["--measured", "/tmp/now.json", "--since", "/tmp/last.json"], ["/repo/r.json"])).toEqual({ measured: "/tmp/now.json", since: "/tmp/last.json" });
-    expect(() => parseOptions(["--measure", "/tmp/now.json"], [])).toThrow("unknown option --measure");
-    expect(() => parseOptions(["--since"], [])).toThrow("--since needs a file");
-    expect(() => parseOptions(["--measured", "/repo/./r.json"], ["/repo/r.json"])).toThrow("would write over a ratchet record");
+  const inRepo = (path: string) => path.startsWith("/repo/");
+
+  it("takes --measured and --since, and refuses an unknown option, a missing file, or measures written inside the repository", () => {
+    expect(parseOptions(["--measured", "/tmp/now.json", "--since", "/tmp/last.json"], inRepo)).toEqual({ measured: "/tmp/now.json", since: "/tmp/last.json" });
+    expect(() => parseOptions(["--measure", "/tmp/now.json"], inRepo)).toThrow("unknown option --measure");
+    expect(() => parseOptions(["--since"], inRepo)).toThrow("--since needs a file");
+    expect(() => parseOptions(["--measured", "/repo/scripts/turn-waits.json"], inRepo)).toThrow("is inside the repository");
   });
 
   it("writes a record as the records are written, long-files.json's roles on one line", () => {
     expect(recordText({ limit: 1500, roles: ["web", "host"], files: { "a.ts": 2000 } })).toBe('{\n  "limit": 1500,\n  "roles": ["web", "host"],\n  "files": {\n    "a.ts": 2000\n  }\n}\n');
     expect(recordText([["a.ts", "b.ts"]])).toBe('[\n  [\n    "a.ts",\n    "b.ts"\n  ]\n]\n');
+  });
+
+  /** A repository of four records in memory, measured as `now` says, and the writes the command line makes. */
+  const memory = (now: { lengths: Map<string, number>; violations: Record<string, number> }, extra: Record<string, string> = {}) => {
+    const files: Record<string, string> = {
+      [LONG_FILES]: recordText({ limit: 1500, roles: ["host"], files: { "a.ts": 2000 } }),
+      [VIOLATIONS]: recordText({ "v.ts": 2 }),
+      [AGENT_FOLDERS]: recordText({}),
+      [CYCLES]: recordText([]),
+      ...extra,
+    };
+    const writes: string[] = [];
+    const io = {
+      read: (path: string) => { if (!(path in files)) throw new Error(`no file ${path}`); return files[path]!; },
+      write: (path: string, text: string) => { writes.push(path); files[path] = text; },
+      measure: () => ({ ...now, agentFolders: {}, cycles: [] }),
+      inRepo: (path: string) => path in files && !path.startsWith("/out/"),
+    };
+    return { files, writes, io };
+  };
+
+  it("reads --since before it writes --measured, so one file can carry the measures from run to run", () => {
+    const previous = JSON.stringify({ counts: { [`${VIOLATIONS} v.ts`]: 1 }, cycles: {} });
+    const { files, writes, io } = memory({ lengths: new Map([["a.ts", 1900]]), violations: { "v.ts": 2 } }, { "/out/m.json": previous });
+    const body = runCli(["--since", "/out/m.json", "--measured", "/out/m.json"], io);
+    expect(body).toContain(`- ${VIOLATIONS} v.ts: 1 -> 2`);
+    expect(writes).toEqual([LONG_FILES, "/out/m.json"]);
+    expect(JSON.parse(files["/out/m.json"]!).counts[`${VIOLATIONS} v.ts`]).toBe(2);
+  });
+
+  it("writes nothing when an option is refused or --since cannot be read", () => {
+    const { writes, io } = memory({ lengths: new Map([["a.ts", 1900]]), violations: {} });
+    expect(() => runCli(["--measured", VIOLATIONS], io)).toThrow("is inside the repository");
+    expect(() => runCli(["--since", "/out/missing.json", "--measured", "/out/m.json"], io)).toThrow("no file /out/missing.json");
+    expect(writes).toEqual([]);
+  });
+
+  it("writes only the records that changed", () => {
+    const { writes, io } = memory({ lengths: new Map([["a.ts", 2000]]), violations: { "v.ts": 2 } });
+    expect(runCli([], io)).toContain("Nothing: every record is at its measure.");
+    expect(writes).toEqual([]);
   });
 });
