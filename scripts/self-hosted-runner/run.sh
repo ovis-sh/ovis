@@ -532,8 +532,8 @@ refresh_bun_cache() {
 
 # The runner image follows the default branch's scripts/self-hosted-runner: an image built from an older one lacks
 # what that branch's jobs expect of it (a toolchain, a target) and fails them in ways that read as their own bugs.
-# publish_runner_tree names the tree the image must be built from in runner-tree (none: the branch has no such folder,
-# and any image will do), before anything else of the refresh; until it has, and while the image's label
+# publish_runner_tree names the tree the image must be built from in runner-tree (absent: the branch has no such
+# folder, and any image will do), before anything else of the refresh; until it has, and while the image's label
 # org.ovis.runner-tree names another tree, no slot starts a runner. refresh_image builds the image of that tree, bounded
 # by IMAGE_BUILD_SECONDS, and says in runner-image whether a build runs or failed.
 IMAGE_BUILD_SECONDS=1800
@@ -542,7 +542,7 @@ publish_runner_tree() {
   # once a refresh has had GitHub's answer the fallback below never names a tree: should this one fail to write it,
   # slots wait for the next refresh rather than start on an image of no known tree
   : > "$STATE_DIR/runner-tree-answered" || return 1
-  tree="$(git -C "$MIRROR" rev-parse --verify -q "$DEFAULT_COMMIT:scripts/self-hosted-runner")" || tree=none
+  tree="$(git -C "$MIRROR" rev-parse --verify -q "$DEFAULT_COMMIT:scripts/self-hosted-runner")" || tree=absent
   # a file only ever whole: a slot never reads a half-written one, and one that cannot be written is no answer
   if ! { printf '%s\n' "$tree" > "$STATE_DIR/runner-tree.refresh" && mv -f "$STATE_DIR/runner-tree.refresh" "$STATE_DIR/runner-tree"; }; then
     rm -f "$STATE_DIR/runner-tree" "$STATE_DIR/runner-tree.refresh"
@@ -573,7 +573,7 @@ image_build() (
 refresh_image() {
   local tree have status
   tree="$(cat "$STATE_DIR/runner-tree" 2>/dev/null)" || return 1
-  [ "$tree" = none ] && return 0
+  case "$tree" in none|absent) return 0 ;; esac
   have="$(docker image inspect -f '{{index .Config.Labels "org.ovis.runner-tree"}}' "$IMAGE" 2>/dev/null || true)"
   [ "$have" = "$tree" ] && { image_state ready; return 0; }
   echo "[image] building $IMAGE from the default branch's scripts/self-hosted-runner ($tree); built from ${have:-an unknown tree}" >&2
@@ -893,7 +893,11 @@ image_ready() {
   read -r IMAGE_ID have < <(docker image inspect -f '{{.Id}} {{index .Config.Labels "org.ovis.runner-tree"}}' "$IMAGE" 2>/dev/null || true)
   if [ -z "$IMAGE_TREE" ]; then IMAGE_PROBLEM="the default branch's scripts/self-hosted-runner is not known yet"
   elif [ -z "$IMAGE_ID" ]; then IMAGE_PROBLEM="there is no image $IMAGE"
-  elif [ "$IMAGE_TREE" != none ] && [ "$have" != "$IMAGE_TREE" ]; then
+  # none is the fallback's (no answer from GitHub yet): taken only while no refresh has had one, so one written after
+  # an answer, in whatever order the two ran, never lets a runner start; absent is a refresh's (no such folder)
+  elif [ "$IMAGE_TREE" = none ] && [ -e "$STATE_DIR/runner-tree-answered" ]; then
+    IMAGE_PROBLEM="the default branch's scripts/self-hosted-runner is not known yet"
+  elif [ "$IMAGE_TREE" != none ] && [ "$IMAGE_TREE" != absent ] && [ "$have" != "$IMAGE_TREE" ]; then
     case "$(cat "$STATE_DIR/runner-image" 2>/dev/null)" in
       building) IMAGE_PROBLEM="the runner image is being built from the default branch's scripts/self-hosted-runner" ;;
       *) IMAGE_PROBLEM="the runner image is not built from the default branch's scripts/self-hosted-runner yet" ;;
