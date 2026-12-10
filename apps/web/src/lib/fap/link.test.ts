@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import type { WebSocketLike } from "../transport.ts";
-import { LinkUnavailableError, socketLink } from "./link.ts";
+import { LinkUnavailableError, socketLink, StreamEndedError } from "./link.ts";
 import { linkSupport } from "./support.ts";
 
 /** A socket held in memory: the test opens or refuses it, reads what the link sent, and answers. */
@@ -36,12 +36,22 @@ const HELLO = { link: 1, wire: 1, ops: ["thread_list"], access: "operate", prese
 describe("the web's agent link", () => {
   it("calls a host whose socket never opens not offering, and does not try it again for that boot", async () => {
     const opened: ReturnType<typeof fakeSocket>[] = [];
-    const support = linkSupport(() => { const fake = fakeSocket(); opened.push(fake); queueMicrotask(() => fake.refuse()); return fake.socket; });
+    const support = linkSupport(() => { const fake = fakeSocket(); opened.push(fake); queueMicrotask(() => fake.refuse()); return fake.socket; }, async () => 200);
     expect(await support.connect("boot-a")).toEqual({ unavailable: { reason: "not_offered" } });
     expect(await support.connect("boot-a")).toEqual({ unavailable: { reason: "not_offered" } });
     expect(opened).toHaveLength(1);
     expect(await support.connect("boot-b")).toEqual({ unavailable: { reason: "not_offered" } });
     expect(opened).toHaveLength(2);
+  });
+
+  it("does not remember a socket that failed to open on a host that has the path, or on a lost carrier", async () => {
+    for (const probe of [async () => 503, async () => 426, async () => { throw new TypeError("offline"); }]) {
+      let opens = 0;
+      const support = linkSupport(() => { opens += 1; const fake = fakeSocket(); queueMicrotask(() => fake.refuse()); return fake.socket; }, probe);
+      expect(await support.connect("boot")).toEqual({ unavailable: { reason: "lost" } });
+      await support.connect("boot");
+      expect(opens).toBe(2);
+    }
   });
 
   it("says why a host has no link (101), and tries again next time", async () => {
@@ -54,7 +64,7 @@ describe("the web's agent link", () => {
         void fake.next().then((hello) => fake.answer({ jsonrpc: "2.0", id: hello["id"], error: { code: 101, message: "x", data: { reason: "not_installed", detail: "/home/u/cli.ts" } } }));
       });
       return fake.socket;
-    });
+    }, async () => 200);
     expect(await support.connect("boot")).toEqual({ unavailable: { reason: "not_installed", detail: "/home/u/cli.ts" } });
     await support.connect("boot");
     expect(opens).toBe(2);
@@ -82,6 +92,82 @@ describe("the web's agent link", () => {
     expect(await stopped).toMatchObject({ kind: "error", error: { details: { reason: "aborted", link: { phase: "unanswered" } } } });
   });
 
+  it("cancels the call that was stopped, not another one in flight", async () => {
+    const fake = fakeSocket();
+    const link = socketLink(() => fake.socket);
+    const ready = link.hello();
+    fake.open();
+    await fake.next();
+    fake.answer({ jsonrpc: "2.0", id: 1, result: HELLO });
+    await ready;
+    const stop = new AbortController();
+    const first = link.call("thread_list", {});
+    const second = link.call("thread_list", {}, { signal: stop.signal });
+    expect((await fake.next())["id"]).toBe(2);
+    expect((await fake.next())["id"]).toBe(3);
+    stop.abort();
+    expect(await fake.next()).toEqual({ jsonrpc: "2.0", method: "cancel", params: { id: 3 } });
+    fake.answer({ jsonrpc: "2.0", id: 2, result: { kind: "ok" } });
+    expect(await first).toEqual({ kind: "ok" } as never);
+    expect(await second).toMatchObject({ kind: "error", error: { details: { reason: "aborted" } } });
+  });
+
+  it("sends only what the socket takes: no all_scope, and no call whose params are not an object", async () => {
+    const fake = fakeSocket();
+    const link = socketLink(() => fake.socket);
+    expect(await link.call("thread_list", null)).toMatchObject({ kind: "error", error: { code: "invalid_arguments" } });
+    const values = link.subscribe({ thread: "t", all_scope: false, replay: true })[Symbol.asyncIterator]();
+    void values.next();
+    fake.open();
+    expect(await fake.next()).toMatchObject({ id: 1, method: "hello" });
+    fake.answer({ jsonrpc: "2.0", id: 1, result: HELLO });
+    expect(await fake.next()).toEqual({ jsonrpc: "2.0", id: 2, method: "subscribe", params: { thread: "t", replay: true } });
+    await values.return?.();
+  });
+
+  it("ends a stream with the host's error whole, so its seq can be resumed after", async () => {
+    const fake = fakeSocket();
+    const link = socketLink(() => fake.socket);
+    const values = link.subscribe({ thread: "t" })[Symbol.asyncIterator]();
+    const first = values.next();
+    fake.open();
+    await fake.next();
+    fake.answer({ jsonrpc: "2.0", id: 1, result: HELLO });
+    await fake.next();
+    await fake.next();
+    const error = { code: "device_unavailable", message: "too large", details: { reason: "too_large", seq: 7 } };
+    fake.answer({ jsonrpc: "2.0", method: "end", params: { sub: 2, error } });
+    const thrown = await first.catch((caught: unknown) => caught);
+    expect(thrown).toBeInstanceOf(StreamEndedError);
+    expect((thrown as StreamEndedError).error).toEqual(error as never);
+  });
+
+  it("tells an app too old for the host from an agent host too old for the link, and refuses after close", async () => {
+    const newer = fakeSocket();
+    const app = socketLink(() => newer.socket);
+    const ready = app.hello();
+    newer.open();
+    await newer.next();
+    newer.answer({ jsonrpc: "2.0", id: 1, result: { ...HELLO, wire: 2 } });
+    expect(((await ready.catch((caught: unknown) => caught)) as LinkUnavailableError).why).toEqual({ reason: "app_outdated" });
+    const older = fakeSocket();
+    const skill = socketLink(() => older.socket);
+    const asked = skill.hello();
+    older.open();
+    await older.next();
+    older.answer({ jsonrpc: "2.0", id: 1, error: { code: 101, message: "x", data: { reason: "link_version" } } });
+    expect(((await asked.catch((caught: unknown) => caught)) as LinkUnavailableError).why).toEqual({ reason: "link_version" });
+    const fine = fakeSocket();
+    const closed = socketLink(() => fine.socket);
+    const greeted = closed.hello();
+    fine.open();
+    await fine.next();
+    fine.answer({ jsonrpc: "2.0", id: 1, result: HELLO });
+    await greeted;
+    await closed.close();
+    expect(((await closed.hello().catch((caught: unknown) => caught)) as LinkUnavailableError).why).toEqual({ reason: "closed" });
+  });
+
   it("grants 64 with a subscribe and tops up to 64 once 32 are left", async () => {
     const fake = fakeSocket();
     const link = socketLink(() => fake.socket);
@@ -101,13 +187,4 @@ describe("the web's agent link", () => {
     expect(await fake.next()).toEqual({ jsonrpc: "2.0", method: "cancel", params: { id: 2 } });
   });
 
-  it("asks for an app update when the host speaks a newer wire", async () => {
-    const fake = fakeSocket();
-    const link = socketLink(() => fake.socket);
-    const ready = link.hello();
-    fake.open();
-    await fake.next();
-    fake.answer({ jsonrpc: "2.0", id: 1, result: { ...HELLO, wire: 2 } });
-    await expect(ready).rejects.toBeInstanceOf(LinkUnavailableError);
-  });
 });

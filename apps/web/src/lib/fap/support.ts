@@ -3,12 +3,22 @@ import { type LinkUnavailable, LinkUnavailableError, socketLink } from "./link.t
 type Opener = Parameters<typeof socketLink>[0];
 
 /**
- * What a host offers, remembered per host boot: a host whose /ws/fap never opened is an Ovis without it, and is not
- * asked again until its boot id changes. Any other failure (a reason the host named, a lost connection) is not
- * remembered, so the next open tries again.
+ * What a host offers, remembered per host boot. A socket that never opened is told apart by asking the same path
+ * without an upgrade (`probe`, through the same transport): a host from before /ws/fap answers it with its page (200),
+ * while a host that has it answers 401, 403, 426 or 503, and a lost carrier answers nothing. Only the first is
+ * remembered, until the host's boot id changes; everything else is tried again next time.
  */
-export function linkSupport(open: Opener) {
+export function linkSupport(open: Opener, probe: () => Promise<number>) {
   const notOffered = new Set<string>();
+
+  const whyNotOpened = async (): Promise<LinkUnavailable> => {
+    try {
+      return await probe() === 200 ? { reason: "not_offered" } : { reason: "lost" };
+    } catch {
+      return { reason: "lost" };
+    }
+  };
+
   return {
     /** A link to the host of this boot, or why there is none; `bootId` is the host's `web_ui.boot_id`. */
     async connect(bootId: string): Promise<{ link: ReturnType<typeof socketLink> } | { unavailable: LinkUnavailable }> {
@@ -18,7 +28,8 @@ export function linkSupport(open: Opener) {
         await link.hello();
         return { link };
       } catch (error) {
-        const why: LinkUnavailable = error instanceof LinkUnavailableError ? error.why : { reason: "lost" };
+        const said: LinkUnavailable = error instanceof LinkUnavailableError ? error.why : { reason: "lost" };
+        const why = link.opened() ? said : await whyNotOpened();
         if (why.reason === "not_offered") notOffered.add(bootId);
         await link.close();
         return { unavailable: why };
@@ -26,4 +37,3 @@ export function linkSupport(open: Opener) {
     },
   };
 }
-

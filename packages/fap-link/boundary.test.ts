@@ -1,11 +1,12 @@
 import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 const repo = join(import.meta.dir, "..", "..");
 /** The web's folder, as the repository's roles name it, so a move of the web changes nothing here. */
 const WEB = (JSON.parse(readFileSync(join(repo, "scripts/ratchets/roots.json"), "utf8")) as { web: string }).web;
 const LIB_FAP = `${WEB}/lib/fap/`;
+const ROOTS = JSON.parse(readFileSync(join(repo, "scripts/ratchets/roots.json"), "utf8")) as { shared: string[] };
 
 function tracked(folder: string): string[] {
   // tracked files and new ones not yet committed (git ignores neither), so a file is checked before it is committed
@@ -24,7 +25,10 @@ function reachesLink(sources: readonly { file: string; code: string }[]): string
 
 describe("the web's way to the agent link", () => {
   it("is lib/fap alone: no other web file names /ws/fap or fap-link, and a planted one is reported", () => {
-    const web = tracked(WEB).filter((file) => /\.(?:tsx?|jsx?|mts|cts|mjs|cjs)$/.test(file)).map((file) => ({ file, code: readFileSync(join(repo, file), "utf8") }));
+    // every text file of the web, and the page that loads it
+    const web = [...tracked(WEB), ...tracked(dirname(WEB)).filter((file) => file.endsWith(".html") && !file.includes("/site/"))]
+      .map((file) => ({ file, code: readFileSync(join(repo, file), "utf8") }))
+      .filter(({ code }) => !code.includes("\0"));
     // the scan read the real web: its socket client, and lib/fap naming both
     const scanned = new Map(web.map(({ file, code }) => [file, code]));
     expect(scanned.has(`${WEB}/lib/ws.ts`)).toBe(true);
@@ -36,5 +40,12 @@ describe("the web's way to the agent link", () => {
       { file: `${WEB}/lib/agents.ts`, code: "import type { Link } from \"../../../../packages/fap-link/link.ts\";\n" },
       { file: `${LIB_FAP}support.ts`, code: "import { socketLink } from \"./link.ts\"; // /ws/fap\n" },
     ])).toEqual([`${WEB}/components/AgentPanel.tsx`, `${WEB}/lib/agents.ts`]);
+  });
+
+  it("is not re-exported by another package the web may import", () => {
+    const others = ROOTS.shared.filter((folder) => folder !== "packages/fap-link");
+    expect(others.length).toBeGreaterThan(0);
+    const named = others.flatMap((folder) => tracked(folder)).filter((file) => /fap-link/.test(readFileSync(join(repo, file), "utf8")));
+    expect(named).toEqual([]);
   });
 });

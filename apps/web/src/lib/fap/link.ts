@@ -2,67 +2,83 @@ import type { Delivered, FapError, Hello, Json, JsonObject, Link, Result, StopSi
 import type { FapSocketPath, SocketErrorCode, SocketErrorData, SocketHello, Unavailable } from "../../../../../packages/fap-link/socket.ts";
 import type { WebSocketLike } from "../transport.ts";
 
-export const FAP_SOCKET_PATH: FapSocketPath = "/ws/fap";
+const FAP_SOCKET_PATH: FapSocketPath = "/ws/fap";
 
 /** The events granted at a time, and how few may be left before more are granted: the spec's 64 and 32. */
 const WINDOW = 64;
 const TOP_UP_AT = 32;
 
+/** This app's version of the /ws/fap subset; a host that answers a higher one asks for an app update. */
+export const WIRE = 1;
+
 /**
- * Why the agent link is not there: `not_offered` when this PC's Ovis has no /ws/fap (its socket never opened), else
- * the reason the host gave (error 101), or `link_version` when the host speaks another version of this subset.
+ * Why the agent link is not there. `not_offered`: this PC's Ovis has no /ws/fap (support.ts decides it). `app_outdated`:
+ * the host speaks a newer subset, so this app needs an update. `link_version`: the agent host on the PC speaks another
+ * link version, so omo-harness there needs an update. `lost`: the socket ended. `closed`: this link was closed. Else the
+ * reason the host gave (error 101).
  */
-export type LinkUnavailable = { readonly reason: "not_offered" | "link_version" | "lost" } | { readonly reason: Unavailable; readonly detail?: string };
+export type LinkUnavailable =
+  | { readonly reason: "not_offered" | "app_outdated" | "link_version" | "lost" | "closed" }
+  | { readonly reason: Unavailable; readonly detail?: string };
 
 export class LinkUnavailableError extends Error {
   constructor(readonly why: LinkUnavailable) { super(`The agent link is not available here (${why.reason}).`); }
 }
 
-/** This app's version of the /ws/fap subset; a host that answers a higher one asks for an app update. */
-export const WIRE = 1;
+/** A stream the host or the socket ended with an error, kept whole so a caller can resume after `details.seq`. */
+export class StreamEndedError extends Error {
+  constructor(readonly error: FapError) { super(error.message); }
+}
 
 type Reply = { id: number; result?: JsonObject; error?: { code: SocketErrorCode; message: string; data?: SocketErrorData } };
 
-/** A failure the socket made on the browser's side, in the Link's own error shape. */
-const lost = (reason: string, phase: "not_reached" | "unanswered", message: string): Result =>
-  ({ kind: "error", error: { code: "device_unavailable", message, details: { reason, link: { phase, route: "socket" } } } });
+/** A failure made on the browser's side, in the Link's own error shape. */
+const local = (reason: string, phase: "not_reached" | "unanswered", message: string, code: FapError["code"] = "device_unavailable"): Result =>
+  ({ kind: "error", error: { code, message, details: { reason, link: { phase, route: "socket" } } } });
+
+const SUBSCRIBE_KEYS = ["thread", "from_seq", "from_turn", "replay", "until_idle", "vocabulary"] as const;
 
 /**
  * The agent link over one /ws/fap socket, opened by `open` (the page's transport, so it rides the relay when the page
- * does). It is opened on the first use and serves one host until `close()` or until the socket ends; after that every
- * call answers `link_closed` and a fresh link is made for a retry.
+ * does). It opens on first use and serves one host until `close()` or until the socket ends; after that it answers
+ * `closed` or `lost`, and a fresh link is made for a retry. `opened` tells whether the socket ever opened.
  */
-export function socketLink(open: (path: FapSocketPath) => WebSocketLike): Link & { readonly ended: Promise<LinkUnavailable | undefined> } {
+export function socketLink(open: (path: FapSocketPath) => WebSocketLike): Link & { readonly ended: Promise<LinkUnavailable>; opened(): boolean } {
   let socket: WebSocketLike | undefined;
+  let wasOpen = false;
   let nextId = 1;
   let greeting: Promise<SocketHello> | undefined;
   let finished: LinkUnavailable | undefined;
-  let closedByCaller = false;
-  let markEnded: (why: LinkUnavailable | undefined) => void = () => undefined;
-  const ended = new Promise<LinkUnavailable | undefined>((resolve) => { markEnded = resolve; });
+  let markEnded: (why: LinkUnavailable) => void = () => undefined;
+  const ended = new Promise<LinkUnavailable>((resolve) => { markEnded = resolve; });
   const waiting = new Map<number, (reply: Reply | undefined) => void>();
+  /** Requests waiting for the socket to open; released by its open or by the link's end. */
+  let opening: (() => void)[] = [];
+  const release = () => { const waiters = opening; opening = []; for (const resolve of waiters) resolve(); };
   const streams = new Map<number, { push(event: Delivered): void; end(error?: FapError): void }>();
 
-  const finish = (why: LinkUnavailable | undefined) => {
-    if (finished !== undefined || closedByCaller && why !== undefined) return;
-    finished = why ?? { reason: "lost" };
+  const finish = (why: LinkUnavailable) => {
+    if (finished !== undefined) return;
+    finished = why;
     for (const settle of waiting.values()) settle(undefined);
     waiting.clear();
     for (const stream of streams.values()) stream.end({ code: "device_unavailable", message: "The link to this PC ended.", details: { reason: "link_lost" } });
     streams.clear();
     markEnded(why);
+    release();
   };
 
-  const send = (frame: object) => { if (socket?.readyState === socket?.OPEN) socket?.send(JSON.stringify(frame)); };
+  const send = (frame: object) => { if (socket !== undefined && socket.readyState === socket.OPEN) socket.send(JSON.stringify(frame)); };
 
-  const opened = (): Promise<WebSocketLike> => new Promise((resolve) => {
-    if (socket !== undefined) { resolve(socket); return; }
+  const connected = (): Promise<void> => new Promise((resolve) => {
+    if (wasOpen || finished !== undefined) { resolve(); return; }
+    opening.push(resolve);
+    if (socket !== undefined) return;
     const ws = open(FAP_SOCKET_PATH);
     socket = ws;
-    let wasOpen = false;
-    ws.onopen = () => { wasOpen = true; resolve(ws); };
+    ws.onopen = () => { wasOpen = true; release(); };
     ws.onmessage = (event) => {
-      let frame: { id?: unknown; method?: unknown; params?: unknown; result?: unknown; error?: unknown };
+      let frame: { id?: unknown; method?: unknown; params?: unknown };
       try { frame = JSON.parse(String(event.data)) as typeof frame; } catch { return; }
       if (typeof frame.id === "number") {
         const settle = waiting.get(frame.id);
@@ -75,65 +91,72 @@ export function socketLink(open: (path: FapSocketPath) => WebSocketLike): Link &
       if (frame.method === "event" && params?.event !== undefined) stream?.push(params.event);
       else if (frame.method === "end" && params?.sub !== undefined) { streams.delete(params.sub); stream?.end(params.error); }
     };
-    // a socket that never opened is a host with no /ws/fap (an older Ovis), or one that refused this page
-    ws.onclose = () => { finish(wasOpen ? { reason: "lost" } : { reason: "not_offered" }); resolve(ws); };
+    ws.onclose = () => { finish({ reason: "lost" }); };
     ws.onerror = () => undefined;
   });
 
-  const request = async (method: string, params: object): Promise<Reply | undefined> => {
-    if (finished !== undefined || closedByCaller) return undefined;
-    await opened();
-    if (finished !== undefined) return undefined;
+  /** Fixes the request's id at once (so a cancel names it), then sends it once the socket is open, in id order. */
+  const request = (method: string, params: object): { id: number; answer: Promise<Reply | undefined> } => {
     const id = nextId++;
-    const answer = new Promise<Reply | undefined>((resolve) => waiting.set(id, resolve));
-    send({ jsonrpc: "2.0", id, method, params });
-    return answer;
+    const answer = new Promise<Reply | undefined>((resolve) => {
+      waiting.set(id, resolve);
+      void connected().then(() => {
+        if (finished !== undefined) { waiting.delete(id); resolve(undefined); return; }
+        if (waiting.has(id)) send({ jsonrpc: "2.0", id, method, params });
+      });
+    });
+    return { id, answer };
   };
 
   const hello = (): Promise<SocketHello> => {
+    if (finished?.reason === "closed") return Promise.reject(new LinkUnavailableError({ reason: "closed" }));
     greeting ??= (async () => {
-      const reply = await request("hello", { versions: [1] });
+      const reply = await request("hello", { versions: [1] }).answer;
       if (reply?.result !== undefined) {
         const answered = reply.result as unknown as SocketHello;
-        if (answered.wire > WIRE) throw new LinkUnavailableError({ reason: "link_version" });
+        if (answered.wire > WIRE) throw new LinkUnavailableError({ reason: "app_outdated" });
         return answered;
       }
       if (reply?.error?.code === 101 && reply.error.data?.reason !== undefined) {
         throw new LinkUnavailableError(reply.error.data.detail === undefined ? { reason: reply.error.data.reason } : { reason: reply.error.data.reason, detail: reply.error.data.detail });
       }
-      if (reply?.error?.code === 3) throw new LinkUnavailableError({ reason: "link_version" });
+      if (reply?.error?.code === 3) throw new LinkUnavailableError({ reason: "app_outdated" });
       throw new LinkUnavailableError(finished ?? { reason: "lost" });
     })();
     return greeting;
   };
 
   const call = async (op: string, params: Json, limits?: { readonly signal?: StopSignal }): Promise<Result> => {
-    if (closedByCaller || finished !== undefined) return lost("link_closed", "not_reached", "This link is closed.");
+    if (finished !== undefined) return local(finished.reason === "closed" ? "link_closed" : "link_lost", "not_reached", "This link is closed.");
+    if (typeof params !== "object" || params === null || Array.isArray(params)) return local("params_not_object", "not_reached", "A call's params are an object.", "invalid_arguments");
     try {
       await hello();
     } catch (error) {
-      return lost(error instanceof LinkUnavailableError ? error.why.reason : "hello_failed", "not_reached", "The agent link is not available here.");
+      return local(error instanceof LinkUnavailableError ? error.why.reason : "hello_failed", "not_reached", "The agent link is not available here.");
     }
-    if (limits?.signal?.aborted) return lost("aborted", "not_reached", "The call was stopped before it was sent.");
-    const id = nextId;
-    const reply = request("call", { op, params });
-    const onAbort = () => { send({ jsonrpc: "2.0", method: "cancel", params: { id } }); waiting.get(id)?.(undefined); waiting.delete(id); };
+    if (limits?.signal?.aborted) return local("aborted", "not_reached", "The call was stopped before it was sent.");
+    const { id, answer } = request("call", { op, params });
+    const onAbort = () => { send({ jsonrpc: "2.0", method: "cancel", params: { id } }); const settle = waiting.get(id); waiting.delete(id); settle?.(undefined); };
     limits?.signal?.addEventListener("abort", onAbort, { once: true });
     try {
-      const answer = await reply;
-      if (answer?.result !== undefined) return answer.result as unknown as Result;
-      if (answer?.error !== undefined) {
-        return { kind: "error", error: { code: answer.error.code === 102 ? "unsupported" : "device_unavailable", message: answer.error.message, details: { reason: answer.error.code === 103 ? "busy" : answer.error.code === 104 ? "too_large" : "refused", ...(answer.error.data ?? {}) } } };
+      const reply = await answer;
+      if (reply?.result !== undefined) return reply.result as unknown as Result;
+      if (reply?.error !== undefined) {
+        const reason = reply.error.code === 103 ? "busy" : reply.error.code === 104 ? "too_large" : "refused";
+        return { kind: "error", error: { code: reply.error.code === 102 ? "unsupported" : "device_unavailable", message: reply.error.message, details: { ...(reply.error.data ?? {}), reason } } };
       }
       return limits?.signal?.aborted
-        ? lost("aborted", "unanswered", "The call was stopped after it was sent: read the thread before calling again.")
-        : lost("link_lost", "unanswered", "The link to this PC ended before this call was answered.");
+        ? local("aborted", "unanswered", "The call was stopped after it was sent: read the thread before calling again.")
+        : local("link_lost", "unanswered", "The link to this PC ended before this call was answered.");
     } finally {
       limits?.signal?.removeEventListener("abort", onAbort);
     }
   };
 
   function subscribe({ signal, ...params }: SubscribeParams): AsyncIterable<Delivered> {
+    // only the keys the socket takes: anything else would close the whole socket (a protocol error)
+    const wire: Record<string, unknown> = {};
+    for (const key of SUBSCRIBE_KEYS) if (params[key] !== undefined) wire[key] = params[key];
     return {
       [Symbol.asyncIterator](): AsyncIterator<Delivered> {
         const queue: Delivered[] = [];
@@ -159,7 +182,7 @@ export function socketLink(open: (path: FapSocketPath) => WebSocketLike): Link &
             if (over === undefined) return;
             done = true;
             for (const waiter of waiters.splice(0)) {
-              if (over.error !== undefined) waiter.reject(new Error(over.error.message)); else waiter.resolve({ done: true, value: undefined });
+              if (over.error !== undefined) waiter.reject(new StreamEndedError(over.error)); else waiter.resolve({ done: true, value: undefined });
             }
             return;
           }
@@ -178,19 +201,23 @@ export function socketLink(open: (path: FapSocketPath) => WebSocketLike): Link &
             try {
               await hello();
             } catch (error) {
-              over = { error: { code: "device_unavailable", message: error instanceof Error ? error.message : String(error), details: { reason: error instanceof LinkUnavailableError ? error.why.reason : "hello_failed" } } };
+              const reason = error instanceof LinkUnavailableError ? error.why.reason : "hello_failed";
+              over = { error: { code: "device_unavailable", message: error instanceof Error ? error.message : String(error), details: { reason: reason === "closed" ? "link_closed" : reason } } };
               settle();
               return;
             }
-            if (done || finished !== undefined) { over = {}; settle(); return; }
-            const id = nextId++;
+            if (done) return;
+            if (finished !== undefined) { over = { error: { code: "device_unavailable", message: "This link is closed.", details: { reason: finished.reason === "closed" ? "link_closed" : "link_lost" } } }; settle(); return; }
+            const { id, answer } = request("subscribe", wire);
             sub = id;
             streams.set(id, { push: (event) => { queue.push(event); settle(); }, end: (error) => { over = error === undefined ? {} : { error }; settle(); } });
-            const answer = new Promise<Reply | undefined>((resolve) => waiting.set(id, resolve));
-            send({ jsonrpc: "2.0", id, method: "subscribe", params });
-            send({ jsonrpc: "2.0", method: "credit", params: { sub: id, n: WINDOW } });
+            void connected().then(() => send({ jsonrpc: "2.0", method: "credit", params: { sub: id, n: WINDOW } }));
             const reply = await answer;
-            if (reply?.error !== undefined && !done) { streams.delete(id); over = { error: { code: "device_unavailable", message: reply.error.message, details: { reason: "refused", ...(reply.error.data ?? {}) } } }; settle(); }
+            if (reply?.error !== undefined && !done) {
+              streams.delete(id);
+              over = { error: { code: "device_unavailable", message: reply.error.message, details: { ...(reply.error.data ?? {}), reason: reply.error.code === 103 ? "busy" : "refused" } } };
+              settle();
+            }
           })();
         }
         return {
@@ -203,14 +230,16 @@ export function socketLink(open: (path: FapSocketPath) => WebSocketLike): Link &
 
   return {
     ended,
+    opened: () => wasOpen,
     hello: hello as () => Promise<Hello>,
     call,
     subscribe,
     async close() {
-      if (closedByCaller) return;
-      closedByCaller = true;
-      socket?.close(1000, "Closed");
-      finish(undefined);
+      if (finished?.reason === "closed") return;
+      const live = finished === undefined;
+      finished = undefined;
+      finish({ reason: "closed" });
+      if (live) socket?.close(1000, "Closed");
     },
   };
 }
