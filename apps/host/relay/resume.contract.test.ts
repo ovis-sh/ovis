@@ -4,7 +4,7 @@ import { deriveServerId } from "../../../packages/crypto/relay-server-proof.ts";
 import { openRelayChannel, RelayResumeRefusedError } from "../../../packages/mux/relay-channel.ts";
 import type { RelayChannel, RelaySocket } from "../../../packages/mux/relay-channel.ts";
 import type { RelayDevice, RelayDeviceStore } from "../../../packages/mux/relay-device.ts";
-import { exportPublicKey, generateKeyPair, openDaemonCarrier } from "../../../packages/mux/relay-e2ee.ts";
+import { exportPublicKey, generateKeyPair, MAX_CARRIER_BINARY_BYTES, openDaemonCarrier } from "../../../packages/mux/relay-e2ee.ts";
 import type { Transport } from "../../../packages/mux/relay-e2ee.ts";
 import type { WsStream } from "../../../packages/mux/relay-mux-engine.ts";
 import { decodeFrame, E2EE_RESUME, FrameType } from "../../../packages/mux/relay-mux.ts";
@@ -2263,3 +2263,193 @@ it("a phone that floods duplicate RECEIVED frames is failed by the normal limit:
   for (let n = 0; n <= 8_192 && h.session.mux.active; n++) h.session.receive(duplicate.slice().buffer);
   expect(await bounded(failed.promise, WAIT, "the PC's engine failing the duplicate receipts")).toBe("resource_exhausted");
 }, 30_000);
+
+/** The key arrays of a keyed channel's two cipher states now: a cleared state zeroed them. */
+function ciphersOf(channel: unknown): Uint8Array[] {
+  const states = channel as { sender: { k: Uint8Array | null }; receiver: { k: Uint8Array | null } };
+  return [states.sender.k, states.receiver.k].filter((key): key is Uint8Array => key !== null);
+}
+
+/** The PC's keyed channel of the carrier attached to the first entry of the table. */
+function pcCarrierChannel(h: Harness): unknown {
+  const entries = (h.table as unknown as { entries: Map<string, { carrier?: { channel: unknown } }> }).entries;
+  return [...entries.values()][0]!.carrier!.channel;
+}
+
+/** What `read` returns inside the first call of `close` on `target`, which still closes as before; undefined until then. */
+function atFirstCall<T>(target: object, method: string, read: () => T): () => T | undefined {
+  let seen: { value: T } | undefined;
+  const holder = target as Record<string, (...args: unknown[]) => unknown>;
+  const original = holder[method]!;
+  holder[method] = function (this: unknown, ...args: unknown[]) {
+    seen ??= { value: read() };
+    return original.apply(this, args);
+  };
+  return () => seen?.value;
+}
+
+/** Resolves when `adapter` parks a send: the engine's next frame waits for a carrier. */
+function parked(adapter: unknown): Promise<void> {
+  const seen = deferred<void>();
+  const holder = adapter as { park(): Promise<void> };
+  const park = holder.park.bind(adapter);
+  holder.park = () => { seen.resolve(); return park(); };
+  return bounded(seen.promise, WAIT, "a send parked while no carrier is live");
+}
+
+describe("E-02 resume: Sol's final whole-PR sign-off, wipe before any external call", () => {
+  it("Service stop: a confirmed resumed session is out of the table and its secrets and its carrier's cipher states read zero inside the carrier's first close", async () => {
+    const h = await setup();
+    await suspended(h);
+    await bounded(h.lane(h.attempt()), WAIT, "the resume");
+    await h.quiet();
+    const secrets = secretsOf(h.session);
+    const ciphers = ciphersOf(pcCarrierChannel(h));
+    expect(secrets.length).toBeGreaterThan(0);
+    expect(ciphers).toHaveLength(2);
+    const seen = atFirstCall(h.taps.at(-1)!.pc, "close", () => ({ table: h.table.size, secrets: zero(secrets), ciphers: zero(ciphers) }));
+    h.table.endAll();
+    expect(seen()).toEqual({ table: 0, secrets: true, ciphers: true });
+  });
+
+  it("Expiry: a session whose deadline comes with an unconfirmed carrier is out of the table, and its secrets, its accepted keys and the carrier's cipher states read zero inside the carrier's first close", async () => {
+    const h = await setup();
+    await suspended(h);
+    h.clock.advance(RESUME_WINDOW_MS - 1);
+    const accepted = h.next("accepted");
+    // the phone's receipt never reaches the PC: its carrier stays unconfirmed
+    void h.lane(h.attempt(), { setup: (tap) => { tap.holdRecords.toPc = true; } });
+    await accepted;
+    const secrets = [...secretsOf(h.session), ...Object.values(acceptedOf(h).keys)];
+    const ciphers = ciphersOf(pcCarrierChannel(h));
+    expect(ciphers).toHaveLength(2);
+    const seen = atFirstCall(h.taps.at(-1)!.pc, "close", () => ({ table: h.table.size, secrets: zero(secrets), ciphers: zero(ciphers) }));
+    const ended = h.next("ended");
+    h.clock.advance(1);
+    expect((await ended).why).toBe("deadline");
+    expect(seen()).toEqual({ table: 0, secrets: true, ciphers: true });
+  });
+
+  it("Engine fatal error: a failure the PC's engine makes itself zeroes the resume secrets and empties the table before any stream's cleanup or the carrier's close", async () => {
+    const h = await setup();
+    h.print(1);
+    await h.line(1);
+    await h.quiet();
+    const secrets = secretsOf(h.session);
+    expect(secrets.length).toBeGreaterThan(0);
+    const first: { value?: { at: string; table: number; secrets: boolean } } = {};
+    const capture = (at: string) => () => { first.value ??= { at, table: h.table.size, secrets: zero(secrets) }; };
+    for (const stream of (h.session.mux as unknown as { streams: Set<{ onDispose?: (...args: unknown[]) => unknown }> }).streams) {
+      const dispose = stream.onDispose;
+      const seen = capture("stream cleanup");
+      stream.onDispose = (...args) => { seen(); return dispose?.(...args); };
+    }
+    atFirstCall(h.taps.at(-1)!.pc, "close", capture("carrier close"));
+    const failed = deferred<string>();
+    const fail = h.session.mux.fail.bind(h.session.mux);
+    h.session.mux.fail = (code, ...rest) => { failed.resolve(code); fail(code, ...rest); };
+    // receipts that acknowledge nothing, a burst and more at one instant: the engine fails the session on its own
+    const duplicate = encodeFrame({ type: FrameType.RECEIVED, flags: 0, stream_id: 0, payload: 0n });
+    for (let n = 0; n <= 8_192 && h.session.mux.active; n++) h.session.receive(duplicate.slice().buffer);
+    expect(await bounded(failed.promise, WAIT, "the PC's engine failing")).toBe("resource_exhausted");
+    expect(first.value).toEqual({ at: "stream cleanup", table: 0, secrets: true });
+  });
+
+  it("Client close during a pending resume: the session secret, its MAC keys and the provisional carrier's keys read zero inside the lane socket's first close and the attempt's first hook", async () => {
+    const h = await setup();
+    await suspended(h);
+    const attempt = h.attempt();
+    const confirmed = h.next("confirmed");
+    // the PC's proof never reaches the phone: its carrier stays provisional
+    void h.lane(attempt, { setup: (tap) => { tap.holdRecords.toPhone = true; } });
+    await confirmed;
+    expect(attempt.phase).toBe("provisional");
+    const held = (h.channel.resume!.keys as unknown as { held: { secret: Uint8Array; macs: { request: Uint8Array; answer: Uint8Array } } }).held;
+    const keys = attempt.taken!.keys;
+    const secrets = [held.secret, held.macs.request, held.macs.answer, keys.c2h, keys.h2c];
+    const read = () => zero(secrets);
+    const socketClose = atFirstCall(h.taps.at(-1)!.phone, "close", read);
+    let hook: boolean | undefined;
+    attempt.onOver(() => { hook ??= read(); });
+    h.channel.close();
+    expect(socketClose()).toBe(true);
+    expect(hook).toBe(true);
+  });
+
+  it.each(["parser", "size guard"] as const)("Protected input the %s refuses on a resumed carrier: the carrier's cipher states read zero inside the real socket's close", async (by) => {
+    const h = await setup();
+    await suspended(h);
+    await bounded(h.lane(h.attempt()), WAIT, "the resume");
+    await h.quiet();
+    const tap = h.taps.at(-1)!;
+    const ciphers = ciphersOf(pcCarrierChannel(h));
+    expect(ciphers).toHaveLength(2);
+    const seen = atFirstCall(tap.pc, "close", () => zero(ciphers));
+    const closed = deferred<void>();
+    const close = tap.pc.close;
+    tap.pc.close = (...args) => { closed.resolve(); return close(...args); };
+    // a record no key made, or a record larger than any frame may be
+    const bytes = by === "parser" ? new Uint8Array(64).fill(7) : new Uint8Array(MAX_CARRIER_BINARY_BYTES + 1);
+    void tap.pc.onmessage?.({ data: bytes.buffer, isBinary: true });
+    await bounded(closed.promise, WAIT, "the carrier's close");
+    expect(seen()).toBe(true);
+  });
+});
+
+describe("E-02 resume: Sol's final whole-PR sign-off, a send after the signed counts", () => {
+  // a flight held at the cut, and a receiver left with one frame of its allowance: the grant takes the proof and the replay,
+  // and the frame sent after the counts were signed is live traffic, charged as any
+  const HELD = 300;
+
+  it("PC sending: a line printed after the PC signed its answer waits unnumbered, goes after the replay, and the phone reads every line once and in order", async () => {
+    const h = await setup();
+    h.print(1);
+    await h.line(1);
+    await h.quiet();
+    h.taps.at(-1)!.hold.toPhone = true;
+    for (let n = 2; n <= HELD + 1; n++) h.print(n);
+    await h.quiet();
+    spend(h.channel.mux, 1);
+    await h.cut();
+    const adapter = (h.session as unknown as { adapter: { submitted: bigint } }).adapter;
+    const accepted = h.next("accepted");
+    const lane = h.lane(h.attempt(), { setup: (tap) => { tap.holdRecords.toPc = true; } });
+    await accepted;
+    const signed = adapter.submitted;
+    const waits = parked(adapter);
+    h.print(HELD + 2);
+    await waits;
+    expect(adapter.submitted).toBe(signed);
+    h.taps.at(-1)!.release("toPc");
+    await bounded(lane, WAIT, "the resume");
+    await h.line(HELD + 2);
+    expect(h.channel.mux.active).toBe(true);
+    expect(h.lines).toEqual(linesUpTo(HELD + 2));
+  });
+
+  it("Phone sending: a message sent after the phone signed its request waits unnumbered, goes after the replay, and the PC reads every message once and in order", async () => {
+    const h = await setup();
+    h.print(1);
+    await h.line(1);
+    await h.quiet();
+    h.taps.at(-1)!.hold.toPc = true;
+    for (let n = 1; n <= HELD; n++) h.stream.send(`c${n}`);
+    await bounded(h.channel.mux.flush(), WAIT, "the phone's sends");
+    spend(h.session.mux, 1);
+    await h.cut();
+    const adapter = h.channel.resume!.adapter;
+    const confirmed = h.next("confirmed");
+    const lane = h.lane(h.attempt(), { setup: (tap) => { tap.holdRecords.toPhone = true; } });
+    await confirmed;
+    const signed = adapter.submitted;
+    const waits = parked(adapter);
+    h.stream.send("after");
+    await waits;
+    expect(adapter.submitted).toBe(signed);
+    h.taps.at(-1)!.release("toPhone");
+    await bounded(lane, WAIT, "the resume");
+    await h.read("after");
+    expect(h.session.mux.active).toBe(true);
+    expect(h.pcRead.filter((text) => text.startsWith("c") || text === "after")).toEqual([...Array.from({ length: HELD }, (_, i) => `c${i + 1}`), "after"]);
+  });
+});
