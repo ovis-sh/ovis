@@ -144,7 +144,8 @@ export function pipeLink(pipe: LinePipe, { helloMs = 30_000, callMs = 120_000, c
     const heardAtSend = heard;
     // a trailer (a stream's first credit) goes in the same write, so no other frame comes between the two
     const line = trailer === undefined ? JSON.stringify(frame) : `${JSON.stringify(frame)}\n${JSON.stringify(trailer)}`;
-    const refusedWrite = pipe.write(line).then(() => new Promise<never>(() => undefined), () => ({ lost: true }) as const);
+    // a write the pipe refused leaves the pipe unusable: it is ended, so its child is ended with it
+    const refusedWrite = pipe.write(line).then(() => new Promise<never>(() => undefined), () => { pending.delete(frame.id); broken(); return { lost: true } as const; });
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<Outcome>((resolve) => { timer = setTimeout(() => resolve({ late: true, stalled: heard === heardAtSend }), ms); });
     const stop = signal === undefined ? [] : [new Promise<Outcome>((resolve) => {
@@ -226,6 +227,7 @@ export function pipeLink(pipe: LinePipe, { helloMs = 30_000, callMs = 120_000, c
     const stop = () => {
       if (done) return;
       done = true;
+      queue.length = 0;
       if (id !== undefined) {
         feeds.delete(id);
         if (over === undefined && !ended) void send({ jsonrpc: "2.0", method: "cancel", params: { id } }).catch(() => undefined);
@@ -296,7 +298,7 @@ export function pipeLink(pipe: LinePipe, { helloMs = 30_000, callMs = 120_000, c
 
     return {
       next() {
-        if (done && queue.length === 0) return Promise.resolve({ done: true, value: undefined });
+        if (done) return Promise.resolve({ done: true, value: undefined });
         return new Promise<IteratorResult<Delivered>>((resolve, reject) => {
           waiters.push({ resolve, reject });
           settle();

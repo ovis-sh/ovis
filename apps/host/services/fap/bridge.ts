@@ -55,13 +55,13 @@ export function createBridge({ command = linkServeCommand, spawn = (argv) => spa
   let current: Pipe | undefined;
   let failed: { reason: Unavailable; detail?: string } | undefined;
   let closed = false;
+  /** A child whose start failed and that has not exited yet: no other starts until it has. */
+  let ending: ChildPipe | undefined;
 
   const fail = (reason: Unavailable, detail?: string) => {
     failed = detail === undefined ? { reason } : { reason, detail };
     timer.set(() => { failed = undefined; }, FAILED_MS);
   };
-
-  const failedReason = (): Unavailable | undefined => failed?.reason;
 
   const unavailable = (): FapError => {
     const reason = failed?.reason ?? "hello_failed";
@@ -84,6 +84,13 @@ export function createBridge({ command = linkServeCommand, spawn = (argv) => spa
     timer.clear(pipe.quiet);
     endChild(pipe.child);
     void pipe.link.close();
+  };
+
+  /** A pipe that lost a request is not used again, and its child is ended. */
+  const drop = (pipe: Pipe) => {
+    if (current === pipe) current = undefined;
+    timer.clear(pipe.quiet);
+    endChild(pipe.child);
   };
 
   const settle = (pipe: Pipe) => {
@@ -111,7 +118,7 @@ export function createBridge({ command = linkServeCommand, spawn = (argv) => spa
         return unavailable();
       }
     }
-    if (failed !== undefined) return unavailable();
+    if (failed !== undefined || ending !== undefined) return unavailable();
     const resolved = command();
     if ("reason" in resolved) {
       fail(resolved.reason, resolved.detail);
@@ -146,8 +153,10 @@ export function createBridge({ command = linkServeCommand, spawn = (argv) => spa
       // remembered at once, so no other request starts a child while this one ends. Its exit code then says whether it
       // was a skill from before link serve, which prints its usage, writes nothing on stdout and exits 2
       fail("hello_failed");
+      ending = child;
       const code = await child.exited;
-      if (code === 2 && child.bytesRead() === 0 && failedReason() === "hello_failed") failed = { reason: "link_serve_missing" };
+      ending = undefined;
+      if (code === 2 && child.bytesRead() === 0) fail("link_serve_missing");
       return unavailable();
     }
   };
@@ -165,7 +174,9 @@ export function createBridge({ command = linkServeCommand, spawn = (argv) => spa
     const reason = transportReason(answer);
     if (reason === undefined || resent) return answer;
     if (reason === "not_dispatched") retire(pipe);
-    if (reason === "link_lost" && current === pipe) current = undefined;
+    // a write that may have run leaves a working pipe working (an abort or a late answer); a pipe that broke is dropped
+    // where it ends (pipe.link.ended above)
+    if (reason === "link_lost") drop(pipe);
     if (RAN_NOTHING.has(reason) || (reason === "link_lost" && RETRY[op] === "read")) return call(op, params, signal, true);
     return answer;
   };
@@ -203,6 +214,9 @@ export function createBridge({ command = linkServeCommand, spawn = (argv) => spa
             stopped();
             if (pipe !== undefined) settle(pipe);
           };
+          if (params.signal?.aborted) {
+            return { next: async () => ({ done: true, value: undefined }), return: async () => ({ done: true, value: undefined }) };
+          }
           const opening = open().then((opened) => {
             if (!("link" in opened)) throw new LinkError(opened);
             pipe = opened;
@@ -214,12 +228,14 @@ export function createBridge({ command = linkServeCommand, spawn = (argv) => spa
           opening.catch(() => undefined);
           return {
             async next() {
-              let values: AsyncIterator<Delivered> | undefined;
-              try {
-                values = await Promise.race([opening, stopping]);
-              } catch (error) {
-                finish();
-                throw error;
+              let values = inner;
+              if (values === undefined) {
+                try {
+                  values = await Promise.race([opening, stopping]);
+                } catch (error) {
+                  finish();
+                  throw error;
+                }
               }
               if (values === undefined || finished) return { done: true, value: undefined };
               try {
