@@ -107,7 +107,7 @@ describe("a search that fails", () => {
 
   it("keeps what an earlier search found and says the processes could not be listed", async () => {
     let calls = 0;
-    const find = async () => (calls++ === 0 ? { found: [seen], unsettled: 0 } : null);
+    const find = async () => (calls++ === 0 ? { found: [seen], pending: [] } : null);
     expect(await endLeftovers(1, "t", 5_000, find)).toEqual({ left: [seen], unknown: true });
   });
 
@@ -123,19 +123,20 @@ describe("a search that fails", () => {
 describe("a process caught in the middle of its exec", () => {
   // /proc/<pid>/environ reads empty while execve has put in the new program's memory but not yet its environment
   // (the kernel's env_end is still 0): a detached child of the file seen then shows neither the group nor the token
-  const STAT = (pid: number, flags: number) => `${pid} (sleep) S 1 ${pid} ${pid} 0 -1 ${flags} 0 0 0 0 0 0 0 0 20 0 1 0 4242 0 0`;
-  function fakeProc(entries: { pid: number; flags?: number; environ: string; cmdline?: string }[]): string {
+  const STAT = (pid: number, flags: number, started: number) => `${pid} (sleep) S 1 ${pid} ${pid} 0 -1 ${flags} 0 0 0 0 0 0 0 0 20 0 1 0 ${started} 0 0`;
+  function fakeProc(entries: { pid: number; flags?: number; started?: number; environ: string; cmdline?: string }[]): string {
     const root = mkdtempSync(join(tmpdir(), "leftovers-proc-"));
-    for (const { pid, flags = 4_194_560, environ, cmdline = "" } of entries) {
+    for (const { pid, flags = 4_194_560, started = 5000, environ, cmdline = "" } of entries) {
       mkdirSync(join(root, String(pid)));
-      writeFileSync(join(root, String(pid), "stat"), STAT(pid, flags));
+      writeFileSync(join(root, String(pid), "stat"), STAT(pid, flags, started));
       writeFileSync(join(root, String(pid), "environ"), environ);
       writeFileSync(join(root, String(pid), "cmdline"), cmdline);
     }
     return root;
   }
 
-  it("counts this user's process whose environment reads empty as not yet settled, but no kernel thread", () => {
+  // the owner of a /proc entry is a POSIX user, which the fixture's directories have on Linux
+  it.skipIf(process.platform !== "linux")("holds this user's process whose environment reads empty as not yet told, unless it is a kernel thread or older than the file run", () => {
     const token = "mid-exec";
     const root = fakeProc([
       { pid: 41, environ: "" },
@@ -143,25 +144,49 @@ describe("a process caught in the middle of its exec", () => {
       { pid: 42, flags: 0x0020_0040, environ: "" },
       { pid: 43, environ: `PATH=/bin\0${RUN_TOKEN}=${token}\0`, cmdline: "sleep\x00300\x00" },
       { pid: 44, environ: "PATH=/bin\0" },
+      // started before the file run's anchor (an `env -i` daemon, say): not the file's
+      { pid: 45, started: 100, environ: "" },
     ]);
     try {
-      expect(findLeftoversIn(root, 2 ** 30, token, [])).toEqual({ found: [{ pid: 43, command: "sleep 300", started: "4242", inGroup: false }], unsettled: 1 });
+      expect(findLeftoversIn(root, 2 ** 30, token, [], 4000)).toEqual({
+        found: [{ pid: 43, command: "sleep 300", started: "5000", inGroup: false }],
+        pending: [{ pid: 41, started: "5000" }],
+      });
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
   });
 
-  it("does not take an empty search for an answer while a process is still in its exec: it looks again", async () => {
-    const child: Leftover = { pid: 2 ** 30, command: "sleep 300", started: "1", inGroup: false };
-    // the first look sees the child mid-exec, every later one sees it whole: it is still running when the grace ends
+  const child: Leftover = { pid: 2 ** 30, command: "sleep 300", started: "1", inGroup: false };
+  const pending = { pid: child.pid, started: "1" };
+  /** A finder that answers each look in turn, the last one from then on, and counts the looks. */
+  function scripted(answers: { found: Leftover[]; pending: { pid: number; started: string }[] }[]) {
     let calls = 0;
-    const find = async () => (calls++ === 0 ? { found: [], unsettled: 1 } : { found: [child], unsettled: 0 });
-    expect(await endLeftovers(1, "t", 100, find)).toEqual({ left: [child], unknown: false });
+    return { find: async () => answers[Math.min(calls++, answers.length - 1)]!, looks: () => calls };
+  }
+
+  it("looks again at once when a look could not tell a process, and reports the file's child it then sees", async () => {
+    const { find, looks } = scripted([{ found: [], pending: [pending] }, { found: [child], pending: [] }]);
+    expect(await endLeftovers(1, "t", 0, find)).toEqual({ left: [child], unknown: false });
+    // the first look, the look again, and the one after the kill
+    expect(looks()).toBe(3);
   });
 
-  it("stops looking at its deadline when a process stays unsettled", async () => {
-    const find = async () => ({ found: [], unsettled: 1 });
-    expect(await endLeftovers(1, "t", 100, find)).toEqual({ left: [], unknown: true });
+  it("takes a process whose environment stays empty for not the file's after one look again, and fails nothing", async () => {
+    const { find, looks } = scripted([{ found: [], pending: [{ pid: 7, started: "9" }] }]);
+    expect(await endLeftovers(1, "t", 5_000, find)).toEqual({ left: [], unknown: false });
+    expect(looks()).toBe(2);
+  });
+
+  it("tells a child started after the kill too: a known parent, then a child caught mid-exec, then the child", async () => {
+    const parent: Leftover = { pid: 2 ** 30 + 1, command: "sh -c leak", started: "1", inGroup: false };
+    const { find } = scripted([
+      { found: [parent], pending: [] },
+      { found: [], pending: [pending] },
+      { found: [child], pending: [] },
+      { found: [], pending: [] },
+    ]);
+    expect((await endLeftovers(1, "t", 0, find)).left).toEqual([parent, child]);
   });
 });
 

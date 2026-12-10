@@ -54,10 +54,16 @@ const startOf = (pid: number): string | null => {
   return stat === null ? null : parseStat(pid, stat)?.started ?? null;
 };
 
-/** What one look found, and how many of this user's processes it could not tell yet: caught in the middle of an exec. */
+/** A process a look could not tell yet: of this user, outside the group and the token, its environment read empty. */
+export interface Pending {
+  readonly pid: number;
+  readonly started: string;
+}
+
+/** What one look found, and the processes it could not tell yet (a detached child of the file caught mid-exec looks so). */
 export interface Search {
   readonly found: Leftover[];
-  readonly unsettled: number;
+  readonly pending: Pending[];
 }
 
 /** PF_KTHREAD in /proc/<pid>/stat's flags: a kernel thread, which has no environment. */
@@ -65,14 +71,17 @@ const KERNEL_THREAD = 0x0020_0000;
 
 /**
  * The processes under `root` (/proc) in process group `group` or that carry `token`. A live process of this user that
- * is in neither, and whose environment reads empty, is counted as unsettled: execve has put in its new program's memory
- * but not yet its environment, so a detached child of the file can look like a stranger for that moment.
+ * is in neither, started at or after `since` (the file run's anchor, in /proc's start ticks), and whose environment reads
+ * empty is pending: while execve has put in a new program's memory but not yet its environment (the kernel's env_end is
+ * still 0), a detached child of the file shows neither the group nor the token. It is only a reason to look again: a
+ * process whose environment stays empty (`env -i`) is not the file's, as far as this check can tell.
  */
-export function findLeftoversIn(root: string, group: number, token: string, skip: readonly number[]): Search {
+export function findLeftoversIn(root: string, group: number, token: string, skip: readonly number[], since = 0): Search {
   const mark = `${RUN_TOKEN}=${token}`;
-  const uid = process.getuid?.() ?? -1;
+  // /proc/<pid> belongs to the process's effective user
+  const uid = process.geteuid?.() ?? -1;
   const found: Leftover[] = [];
-  let unsettled = 0;
+  const pending: Pending[] = [];
   for (const name of readdirSync(root)) {
     const pid = Number(name);
     if (!Number.isInteger(pid) || pid <= 0 || skip.includes(pid)) continue;
@@ -83,13 +92,16 @@ export function findLeftoversIn(root: string, group: number, token: string, skip
     const inGroup = group > 0 && proc.group === group;
     if (!inGroup) {
       const environ = read(`${root}/${pid}/environ`);
-      if (environ === "" && (proc.flags & KERNEL_THREAD) === 0 && ownedBy(`${root}/${pid}`, uid)) { unsettled += 1; continue; }
+      if (environ === "") {
+        if ((proc.flags & KERNEL_THREAD) === 0 && Number(proc.started) >= since && ownedBy(`${root}/${pid}`, uid)) pending.push({ pid, started: proc.started });
+        continue;
+      }
       if (!(environ ?? "").split("\0").includes(mark)) continue;
     }
     const command = (read(`${root}/${pid}/cmdline`) ?? "").split("\0").filter(Boolean).join(" ");
     found.push({ pid, command: command || `[${stat!.slice(stat!.indexOf("(") + 1, stat!.lastIndexOf(")"))}]`, started: proc.started, inGroup });
   }
-  return { found, unsettled };
+  return { found, pending };
 }
 
 const ownedBy = (path: string, uid: number): boolean => {
@@ -107,46 +119,67 @@ async function psLeftovers(group: number, skip: readonly number[]): Promise<Sear
     const pid = Number(match[1]);
     return Number(match[2]) === group && !skip.includes(pid) && !match[3]!.startsWith("Z") ? [{ pid, command: match[4]!.trim(), started: null, inGroup: true }] : [];
   });
-  return { found, unsettled: 0 };
+  return { found, pending: [] };
 }
 
-/** The live processes in process group `group` or that carry `token`, those in `skip` excepted; null when they could not be listed. */
-export function findLeftovers(group: number, token: string, skip: readonly number[] = [process.pid]): Promise<Search | null> {
-  return process.platform === "linux" ? Promise.resolve(findLeftoversIn("/proc", group, token, skip)) : psLeftovers(group, skip);
+/**
+ * The live processes in process group `group` or that carry `token`, those in `skip` excepted, and on Linux those not yet
+ * told (`since`: see findLeftoversIn); null when they could not be listed.
+ */
+export function findLeftovers(group: number, token: string, skip: readonly number[] = [process.pid], since = 0): Promise<Search | null> {
+  return process.platform === "linux" ? Promise.resolve(findLeftoversIn("/proc", group, token, skip, since)) : psLeftovers(group, skip);
 }
 
 export type Finder = () => Promise<Search | null>;
+
+/** How many times in a row a look is made again for a process it could not tell yet: an exec ends within one 50 ms read. */
+const MAX_SETTLE_LOOKS = 10;
+
+/**
+ * One look, made again while it holds a process not seen pending before (`seen`, by pid and start time): a second look
+ * finds it past its exec, carrying the token or not. A process pending on two looks is not taken for the file's.
+ */
+async function settledLook(search: Finder, seen: Set<string>): Promise<Search | null> {
+  let result = await search();
+  for (let looks = 1; result !== null && looks < MAX_SETTLE_LOOKS; looks++) {
+    const fresh = result.pending.filter(({ pid, started }) => !seen.has(`${pid}:${started}`));
+    for (const { pid, started } of fresh) seen.add(`${pid}:${started}`);
+    if (fresh.length === 0) break;
+    await Bun.sleep(50);
+    result = await search();
+  }
+  return result;
+}
 
 /**
  * What is still running of the file run after a grace of `graceMs`, in which a process that is already ending may exit
  * by itself: one the file killed and did not wait for, or a heartbeat loop that ends at its next write once the test's
  * end closed its pipe (apps/host/services/machines/pc-install.ts writes every 2 s). Each is then sent SIGKILL once it
  * is found to be the same process again, and the search is made again for any it started meanwhile, a few times.
- * `unknown` when a search could not list the processes, or still saw one of this user's processes in the middle of its
- * exec at the deadline: what earlier ones found is still reported. Until then a search that found nothing but such a
- * process is not taken for an answer, and the search is made again.
+ * Every look is made again while it holds a process it could not tell yet (settledLook). `unknown` when a search could
+ * not list the processes: what earlier ones found is still reported.
  */
 export async function endLeftovers(group: number, token: string, graceMs = 5_000, find?: Finder, skip: readonly number[] = [process.pid]): Promise<{ left: Leftover[]; unknown: boolean }> {
-  const search: Finder = find ?? (() => findLeftovers(group, token, skip));
+  // a process that started before the file run's anchor (the group's leader) is not the file's
+  const since = Number(startOf(group) ?? 0);
+  const search: Finder = find ?? (() => findLeftovers(group, token, skip, since));
+  const seen = new Set<string>();
   const deadline = Date.now() + graceMs;
   let unknown = false;
   const look = async (): Promise<Leftover[]> => {
-    const result = await search();
+    const result = await settledLook(search, seen);
     if (result === null) unknown = true;
     return result?.found ?? [];
   };
-  const first = await search();
+  const first = await settledLook(search, seen);
   if (first === null) unknown = true;
   let left = first?.found ?? [];
-  let unsettled = first?.unsettled ?? 0;
-  while ((left.length > 0 || unsettled > 0) && Date.now() < deadline) {
+  while (left.length > 0 && Date.now() < deadline) {
     await Bun.sleep(50);
-    const again = await search();
-    if (again === null) { unknown = true; unsettled = 0; break; }
+    const again = await settledLook(search, seen);
+    if (again === null) { unknown = true; break; }
     left = again.found;
-    unsettled = again.unsettled;
   }
-  if (unsettled > 0) unknown = true;
   const reported = new Map<number, Leftover>();
   for (let round = 0; round < 3 && left.length > 0; round++) {
     const listed = process.platform === "linux" ? null : await search();
