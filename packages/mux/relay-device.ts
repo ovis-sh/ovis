@@ -34,16 +34,15 @@ export interface RelayDevice {
   /**
    * `best`: the strongest Noise suite this device negotiated with this PC's key (packages/crypto/suite-record.ts
    * suiteNotice). `record`: the last suite record the PC signed that checked out (verifySuiteRecord). `unshown`: a notice that
-   * is shown once and was not shown yet (openRelayChannel onSecurityNotice). `recordObservedAt`: when the observation that
-   * brought `record` was made (SuiteObservation `at`); an older observation replayed later never changes it.
-   * `recordObservedIds`: the observations applied at exactly that time, so a copy of one replayed later is stale while
-   * another observation with the same stamp, never applied, is not; it starts afresh with each later time. None of them
-   * ever refuses
-   * a connection.
+   * is shown once and was not shown yet (openRelayChannel onSecurityNotice). `applied`: the ids of observations this history
+   * applied while a row may still hold a copy of them, so a copy found later changes nothing, while one never applied is
+   * applied whatever its stamp. `untold`: the ids of observations it applied whose pc_older was not said yet, so a client
+   * that stopped before saying it says it on its next write, as the earlier connection's. None of them ever refuses a
+   * connection.
    */
   readonly suite?: {
-    readonly best: number; readonly record?: SuiteRecord; readonly recordObservedAt?: number; readonly recordObservedIds?: readonly string[];
-    readonly unshown?: "pc_suite_off";
+    readonly best: number; readonly record?: SuiteRecord; readonly applied?: readonly string[];
+    readonly unshown?: "pc_suite_off"; readonly untold?: readonly string[];
   };
   /**
    * What connections on this row saw of the PC's suites that is not in the suite history yet (openRelayChannel): kept
