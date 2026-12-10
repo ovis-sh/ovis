@@ -895,7 +895,7 @@ describe("the build", () => {
   it("is what bun run typecheck builds, before it checks the tests and the scripts", () => {
     expect(build.files, "tsconfig.build.json checks nothing of its own: it lists the projects.").toEqual([]);
     const text = read(`${scripts}/typecheck.ts`);
-    expect(text, "bun run typecheck builds tsconfig.build.json.").toContain('["-b", "tsconfig.build.json"]');
+    expect(text, "bun run typecheck builds tsconfig.build.json, declarations only: the vendor's own config emits JavaScript, and the build cache takes nothing but declarations in its dist/.").toContain('["-b", "tsconfig.build.json", "--emitDeclarationOnly"]');
     expect(text, "bun run typecheck checks the tests (tsconfig.json) and the scripts (tsconfig.tools.json).").toContain('[["tsconfig.json", "base"], ["tsconfig.tools.json", "tools"]]');
   });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { repo } from "./source-scan.ts";
@@ -9,7 +9,8 @@ import { repo } from "./source-scan.ts";
  * What `bun run typecheck` promises each environment, shown on a copy of the checkout: each planted use of what an
  * environment lacks fails the project of that environment, and the project of the other environment still builds.
  */
-const COPIED = /^(?:packages|apps\/(?:web\/src|host|tui|cli)|scripts)\/|^(?:apps\/web\/)?tsconfig[^/]*\.json$|^package\.json$/;
+/** What the typecheck reads: every source and JSON file of the checkout, wherever it sits (the tests reach across every root). */
+const COPIED = /\.(?:[cm]?[jt]sx?|json)$/;
 
 type Plant = { what: string; file: string; code: string; fails: string; builds?: string; error: string };
 
@@ -29,10 +30,11 @@ const PLANTS: Plant[] = [
 ];
 
 const env = { ...process.env, GOGC: "off", GOMEMLIMIT: "4GiB", GOMAXPROCS: "4" };
-const tsc = (cwd: string, ...args: string[]) => {
-  const result = spawnSync(process.execPath, ["--bun", "tsc", ...args, "--pretty", "false"], { cwd, env, encoding: "utf8" });
+const run = (cwd: string, args: string[]) => {
+  const result = spawnSync(process.execPath, args, { cwd, env, encoding: "utf8" });
   return { status: result.status, output: `${result.stdout}${result.stderr}` };
 };
+const build = (cwd: string, project: string) => run(cwd, ["--bun", "tsc", "-b", project, "--emitDeclarationOnly", "--pretty", "false"]);
 
 describe("bun run typecheck's environments", () => {
   it("fail the project of the environment each planted violation breaks, and only that one", () => {
@@ -45,23 +47,24 @@ describe("bun run typecheck's environments", () => {
         copyFileSync(join(repo, file), join(root, file));
       }
       symlinkSync(join(repo, "node_modules"), join(root, "node_modules"), "dir");
-      expect(tsc(root, "-p", "packages/crypto/vendor/paseo-e2ee/tsconfig.json", "--emitDeclarationOnly").status).toBe(0);
-      const clean = tsc(root, "-b", "tsconfig.build.json");
-      expect(clean.output, "the copy builds before anything is planted").toBe("");
-      expect(clean.status).toBe(0);
+      const clean = run(root, [join(root, "scripts", "typecheck.ts")]);
+      expect([clean.status, clean.output], "bun run typecheck passes on the copy before anything is planted").toEqual([0, ""]);
+      const vendorOut = join(root, "packages", "crypto", "vendor", "paseo-e2ee", "dist");
+      expect(readdirSync(vendorOut, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile() && !/\.d\.ts(?:\.map)?$|\.tsbuildinfo$/.test(entry.name)).map((entry) => entry.name),
+        "the vendor's dist/ holds declarations only: the build cache (scripts/build-cache.ts) is bypassed for anything else").toEqual([]);
 
       for (const plant of PLANTS) {
         const path = join(root, plant.file);
         const before = readFileSync(path, "utf8");
         appendFileSync(path, `\n${plant.code}\n`);
-        const failed = tsc(root, "-b", plant.fails);
-        const built = plant.builds === undefined ? undefined : tsc(root, "-b", plant.builds);
+        const failed = build(root, plant.fails);
+        const built = plant.builds === undefined ? undefined : build(root, plant.builds);
         writeFileSync(path, before);
         expect([plant.what, failed.status === 0, failed.output.includes(`error ${plant.error}`)], failed.output).toEqual([plant.what, false, true]);
         if (built !== undefined) expect([plant.what, plant.builds, built.status], built.output).toEqual([plant.what, plant.builds, 0]);
       }
 
-      expect(tsc(root, "-b", "tsconfig.build.json").status, "the copy builds again once every plant is taken out").toBe(0);
+      expect(build(root, "tsconfig.build.json").status, "the copy builds again once every plant is taken out").toBe(0);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
