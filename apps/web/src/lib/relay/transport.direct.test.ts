@@ -467,9 +467,24 @@ describe("racing the relay at the start", () => {
     const port = pc.service.status().direct!.carriers.at(-1)!.split(":").at(-1);
     const tailscale = `ws://100.64.0.7:${port}`;
     store.saved = { ...store.saved!, direct: [`ws://${LAN}:9`, tailscale] };
-    const socketFor = (url: string): WebSocket => new WebSocket(url.startsWith(tailscale) ? url.replace("ws://100.64.0.7:", "ws://127.0.0.1:") : `ws://127.0.0.1:${silent.port}/v1/ws?v=1`);
+    // the LAN sockets open (asked for and not yet closed) when the Tailscale one's connection is up
+    const lanOpen = new Set<string>();
+    const tailscaleUp = deferred<string[]>();
+    const socketFor = (url: string): WebSocket => {
+      if (url.startsWith(tailscale)) {
+        const socket = new WebSocket(url.replace("ws://100.64.0.7:", "ws://127.0.0.1:"));
+        socket.addEventListener("open", () => tailscaleUp.resolve([...lanOpen]), { once: true });
+        return socket;
+      }
+      const socket = new WebSocket(`ws://127.0.0.1:${silent.port}/v1/ws?v=1`);
+      lanOpen.add(url);
+      socket.addEventListener("close", () => lanOpen.delete(url), { once: true });
+      return socket;
+    };
     // on a clock that does not move the relay never joins, and neither carrier's budget ends
     const transport = await transportFor(pc, store, saved, { directTailnet: () => true, directSocket: socketFor, clock: new TestClock() });
+    // the silent LAN address was in the race with it, not tried before or after
+    expect((await bounded(tailscaleUp.promise)).map((url) => new URL(url).host)).toEqual([`${LAN}:9`]);
     expect(transport.route).toBe("direct");
     expect(pc.channels.at(-1)!.direct).toBe(tailscale);
   });
@@ -486,15 +501,29 @@ describe("racing the relay at the start", () => {
     store.saved = { ...store.saved!, direct: [`ws://${LAN}:9`, "ws://10.0.0.8:9", tailscale] };
     let open = 0;
     const refused: string[] = [];
+    // every LAN address asked for, and the ones still open, when the Tailscale socket's connection is up
+    const lanAsked: string[] = [];
+    const lanOpen = new Set<string>();
+    const tailscaleUp = deferred<{ asked: string[]; open: string[] }>();
     const socketFor = (url: string): WebSocket => {
       if (open >= 2) { refused.push(url); return new WebSocket("ws://127.0.0.1:1/v1/ws?v=1"); }
       open++;
       const socket = new WebSocket(url.startsWith(tailscale) ? url.replace("ws://100.64.0.7:", "ws://127.0.0.1:") : `ws://127.0.0.1:${silent.port}/v1/ws?v=1`);
       socket.addEventListener("close", () => { open--; }, { once: true });
+      if (url.startsWith(tailscale)) socket.addEventListener("open", () => tailscaleUp.resolve({ asked: [...lanAsked], open: [...lanOpen] }), { once: true });
+      else {
+        const host = new URL(url).host;
+        lanAsked.push(host);
+        lanOpen.add(host);
+        socket.addEventListener("close", () => lanOpen.delete(host), { once: true });
+      }
       return socket;
     };
     // on a clock that does not move the relay never joins, and the silent LAN addresses keep their sockets throughout
     const transport = await transportFor(pc, store, saved, { directTailnet: () => true, directSocket: socketFor, clock: new TestClock() });
+    // the plugin's two sockets are shared out: one for the first LAN address, open beside the Tailscale one, while the
+    // second LAN address waits for it
+    expect(await bounded(tailscaleUp.promise)).toEqual({ asked: [`${LAN}:9`], open: [`${LAN}:9`] });
     expect(refused).toEqual([]);
     expect(transport.route).toBe("direct");
     expect(pc.channels.at(-1)!.direct).toBe(tailscale);
@@ -512,14 +541,21 @@ describe("racing the relay at the start", () => {
     const firstLan = deferred<void>();
     const tailscaleAsked = deferred<void>();
     const secondLan = deferred<void>();
+    let closesDelivered = 0;
+    let closesBeforeSecond: number | undefined;
     const openChannel = async (channelOffer: RelayOffer, options?: RelayChannelOptions): Promise<RelayChannel> => {
       if (options?.direct === undefined) throw new RelayUnreachableError(null, true);
       if (options.direct === "ws://10.0.0.8:9") firstLan.resolve();
-      if (options.direct === "ws://10.0.0.9:9") secondLan.resolve();
+      if (options.direct === "ws://10.0.0.9:9") { closesBeforeSecond = closesDelivered; secondLan.resolve(); }
       if (options.direct === tailscale) { tailscaleAsked.resolve(); await secondLan.promise; }
       return pc.openChannel(channelOffer, options);
     };
-    const socketFor = (url: string): WebSocket => new WebSocket(url.startsWith(tailscale) ? url.replace("ws://100.64.0.7:", "ws://127.0.0.1:") : `ws://127.0.0.1:${silent.port}/v1/ws?v=1`);
+    const socketFor = (url: string): WebSocket => {
+      if (url.startsWith(tailscale)) return new WebSocket(url.replace("ws://100.64.0.7:", "ws://127.0.0.1:"));
+      const socket = new WebSocket(`ws://127.0.0.1:${silent.port}/v1/ws?v=1`);
+      socket.addEventListener("close", () => { closesDelivered++; }, { once: true });
+      return socket;
+    };
     const opening = openRelayTransport(saved, { store, openChannel, directTailnet: () => true, directSocket: socketFor, clock });
     opening.then((transport) => cleanup.push(() => transport.close()), () => {});
     await bounded(Promise.all([firstLan.promise, tailscaleAsked.promise]));
@@ -527,6 +563,8 @@ describe("racing the relay at the start", () => {
     // race just before the budget ends
     clock.advance(DIRECT_BUDGET_MS - 1);
     const transport = await bounded(opening);
+    // the second LAN address started only once the plugin delivered the first one's close, which frees its socket
+    expect(closesBeforeSecond).toBe(1);
     expect(transport.route).toBe("direct");
     expect(pc.channels.at(-1)!.direct).toBe(tailscale);
   });
