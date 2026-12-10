@@ -8,7 +8,8 @@ import { PcAccountState } from "../../../../host/account/pc-binding.ts";
 import { createServer } from "../../../../host/index.ts";
 import { RelayService } from "../../../../host/relay/service.ts";
 import { bounded, deferred, TestClock } from "../../../../host/relay/test-helpers.ts";
-import { openRelayChannel, RelayOverCapError, RelayUnreachableError } from "./channel.ts";
+import { openRelayChannel, RelayOverCapError, RelayUnreachableError, SecurityOfferChangedError } from "./channel.ts";
+import { clearPcRefusal, routeRefused } from "./pcRefusals.ts";
 import { DirectCarrierUnusableError, probeDirect } from "../../../../../packages/mux/relay-channel.ts";
 import type { RelaySocket } from "../../../../../packages/mux/relay-channel.ts";
 import { exportPublicKey, generateKeyPair } from "../../../../../packages/mux/relay-e2ee.ts";
@@ -115,15 +116,31 @@ function awaited(probing: Set<Promise<void>>, done: Promise<void>): void {
   void done.then(() => probing.delete(done));
 }
 
+/**
+ * Settles once `transport` holds a direct carrier it admitted beside its relay (make before break: that socket stays,
+ * as the session's next carrier), or is off the relay.
+ */
+function takenOver(transport: RelayTransport): Promise<void> {
+  return new Promise((resolve) => {
+    const check = (): void => {
+      if ((transport as unknown as { adopted?: unknown }).adopted === undefined && transport.route === "relay") return;
+      stop();
+      resolve();
+    };
+    const stop = transport.onRouteChange(check);
+    check();
+  });
+}
+
 function closeOf(socket: WebSocket): Promise<void> {
   return new Promise((resolve) => socket.addEventListener("close", () => resolve()));
 }
 
 /**
  * A direct socket for `transport`: the PC's carrier while `reachable()`, else one that is refused. Every refused socket,
- * and every one a probe opens on the relay, is in `probing` until it closes.
+ * and every one opened on the relay, is in `probing` until it closes, or the transport took a carrier over (takenOver).
  */
-function carrierThatComesBack(reachable: () => boolean, route: () => RelayTransport["route"] | undefined) {
+function carrierThatComesBack(reachable: () => boolean, transport: () => RelayTransport | undefined) {
   const probing = new Set<Promise<void>>();
   const socket = (url: string): WebSocket => {
     if (!reachable()) {
@@ -132,7 +149,9 @@ function carrierThatComesBack(reachable: () => boolean, route: () => RelayTransp
       return refused;
     }
     const opened = new WebSocket(url.replace(`ws://${LAN}:`, "ws://127.0.0.1:"));
-    if (route() === "relay") awaited(probing, closeOf(opened));
+    const now = transport();
+    // a probe's socket closes; one the transport admits beside its relay stays, as its next carrier
+    if (now?.route === "relay") awaited(probing, Promise.race([closeOf(opened), takenOver(now)]));
     return opened;
   };
   return { socket, probing };
@@ -170,7 +189,7 @@ function leftRelay(transport: RelayTransport): boolean {
  * `mode`: refuse at once without taking a place, refuse but take a place, or answer. A socket a probe opens on the
  * relay is in `probing` until the probe is done with it.
  */
-function iosPlugin(pc: Awaited<ReturnType<typeof pcFixture>>, clock: TestClock, route: () => RelayTransport["route"] | undefined) {
+function iosPlugin(pc: Awaited<ReturnType<typeof pcFixture>>, clock: TestClock, transport: () => RelayTransport | undefined) {
   const probing = new Set<Promise<void>>();
   const mode: { lan: "refuse" | "hold" | "answer"; tailscale: "refuse" | "hold" | "answer" } = { lan: "refuse", tailscale: "refuse" };
   let places = 0;
@@ -186,7 +205,8 @@ function iosPlugin(pc: Awaited<ReturnType<typeof pcFixture>>, clock: TestClock, 
     places++;
     const asked = deferred<void>();
     let asking = false;
-    if (route() === "relay") awaited(probing, kind === "answer" ? closeOf(inner) : asked.promise);
+    const now = transport();
+    if (now?.route === "relay") awaited(probing, kind === "answer" ? Promise.race([closeOf(inner), takenOver(now)]) : asked.promise);
     let listener: RelaySocket["onclose"] = null;
     let ended: CloseEvent | undefined;
     let released = false;
@@ -562,6 +582,30 @@ describe("racing the relay at the start", () => {
     expect(relayAfterPairing).toBe(0);
   });
 
+  // Sol, PR 11 final check 4: make before break. A probe only proves the PC's key; the relay goes only for a carrier that
+  // passed its whole admission, and one refused for a changed offer leaves the relay as it is
+  it("keeps a healthy relay when a probe proves a direct address whose full admission refuses for a changed offer, and tries it no more", async () => {
+    const pc = await pcFixture();
+    const clock = new TestClock();
+    const store = new MemoryStore();
+    let directOpens = 0;
+    const refused = deferred<void>();
+    const openChannel = async (channelOffer: RelayOffer, options?: RelayChannelOptions): Promise<RelayChannel> => {
+      if (options?.direct !== undefined) { directOpens++; refused.resolve(); throw new SecurityOfferChangedError("network"); }
+      return pc.openChannel(channelOffer, options);
+    };
+    cleanup.push(() => clearPcRefusal(pc.offer.server_id));
+    const transport = await transportFor(pc, store, withoutDirect(pc.offer), { openChannel, clock });
+    const relay = pc.channels[0]!;
+    await bounded(refused.promise, 15_000);
+    const address = store.saved!.direct![0]!;
+    const probed = pc.direct.length;
+    // ten minutes of the upgrade's probe schedule
+    for (let second = 0; second < 600; second++) { clock.advance(1_000); await flush(); }
+    expect({ route: transport.route, relayUp: relay.carrierOpen, directOpens, refused: routeRefused(pc.offer.server_id, address), probedAgain: pc.direct.length - probed })
+      .toEqual({ route: "relay", relayUp: true, directOpens: 1, refused: true, probedAgain: 0 });
+  });
+
   it("gives direct a 100 ms head start, drops it to 0 ms after the relay wins, and restores it after direct wins or the network returns", async () => {
     expect(DIRECT_HEAD_START_MS).toBe(100);
     const silent = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (request, server) => server.upgrade(request) ? undefined : new Response(null, { status: 426 }),
@@ -655,7 +699,8 @@ describe("direct carriers that do not all answer", () => {
     const transport = await transportFor(pc, store, withoutDirect(pc.offer), { directSocket: socketFor });
     const direct = await bounded(moved, 15_000);
     expect(direct.direct).toBe(`ws://${LAN}:${pc.service.status().direct!.carriers.at(-1)!.split(":").at(-1)}`);
-    expect(transport.route).toBe("direct");
+    // admitted beside the relay first (make before break), the carrier takes the session once the relay is let go
+    await routeBecomes(transport, "direct");
   });
 });
 
@@ -793,7 +838,7 @@ describe("a handover that ends the direct carrier", () => {
     const clock = new TestClock();
     let reachable = true;
     let transport: RelayTransport | undefined;
-    const carrier = carrierThatComesBack(() => reachable, () => transport?.route);
+    const carrier = carrierThatComesBack(() => reachable, () => transport);
     transport = await transportFor(pc, new MemoryStore(), pc.offer, { directSocket: carrier.socket, clock });
     expect(transport.route).toBe("direct");
     // the handover ends the direct carrier at 0 s, and the PC's carriers stay silent while the new network settles
@@ -824,7 +869,7 @@ describe("a handover that ends the direct carrier", () => {
     const clock = new TestClock();
     let reachable = false;
     let transport: RelayTransport | undefined;
-    const carrier = carrierThatComesBack(() => reachable, () => transport?.route);
+    const carrier = carrierThatComesBack(() => reachable, () => transport);
     transport = await transportFor(pc, store, saved, { directSocket: carrier.socket, clock });
     expect(transport.route).toBe("relay");
     // the probe it starts with, and every one until 30 s, finds nothing
@@ -844,7 +889,7 @@ describe("a handover that ends the direct carrier", () => {
     const pc = await pcFixture(["ws://10.0.0.8:7319", "ws://10.0.0.9:7319"], undefined, [TAILNET]);
     const clock = new TestClock();
     let transport: RelayTransport | undefined;
-    const plugin = iosPlugin(pc, clock, () => transport?.route);
+    const plugin = iosPlugin(pc, clock, () => transport);
     transport = await transportFor(pc, new MemoryStore(), pc.offer, { directSocket: plugin.socket, directTailnet: () => true, clock });
     expect(transport.route).toBe("relay");
     await drained(plugin.probing);
@@ -864,7 +909,7 @@ describe("a handover that ends the direct carrier", () => {
     const pc = await pcFixture([], undefined, [TAILNET]);
     const clock = new TestClock();
     let transport: RelayTransport | undefined;
-    const plugin = iosPlugin(pc, clock, () => transport?.route);
+    const plugin = iosPlugin(pc, clock, () => transport);
     transport = await transportFor(pc, new MemoryStore(), pc.offer, { directSocket: plugin.socket, directTailnet: () => true, clock });
     expect(transport.route).toBe("relay");
     await drained(plugin.probing);
@@ -932,9 +977,10 @@ describe("a planned switch", () => {
     const pc = await pcFixture();
     const losses: Error[] = [];
     const moved = pc.opened().then(() => pc.opened());
-    await transportFor(pc, new MemoryStore(), withoutDirect(pc.offer), { onClose: (error) => losses.push(error) });
+    const transport = await transportFor(pc, new MemoryStore(), withoutDirect(pc.offer), { onClose: (error) => losses.push(error) });
     const direct = await moved;
     expect(direct.direct).toBeDefined();
+    await routeBecomes(transport, "direct");
     expect(losses).toEqual([]);
     const back = pc.opened();
     direct.close();

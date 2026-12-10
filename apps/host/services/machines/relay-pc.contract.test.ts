@@ -987,3 +987,25 @@ it("keeps a direct address whose admission refused for a changed offer out of ev
   cleanup.push(() => tunnel.close());
   expect({ route: tunnel.route, directDials }).toEqual({ route: "relay", directDials: 0 });
 }, 60_000);
+
+// Sol, PR 11 final check 4: one dial chokepoint (openOn). LAN discovery after the relay drops re-announces an address
+// whose admission refused for a changed offer; nothing dials it, whatever list offered it
+it("dials no direct address that refused for a changed offer when LAN discovery announces it again", async () => {
+  // a PC this server learned no direct route of: the race has only what discovery announces
+  const { link, local } = await twoPcs();
+  const offer = decodeOffer(link)!;
+  const key = await RelayPcKey.create(join(stateDir(), "key.json"), offer, () => true);
+  (await openRelayPcTunnel(offer, key, { socket: local as never, onLost: () => {} })).close();
+  const announced = "ws://10.9.9.9:7319";
+  const refusals = new RouteRefusals();
+  refusals.routes.add(announced);
+  const { code: _code, ...signIn } = offer;
+  const dialed: string[] = [];
+  const directSocket = (url: string): WebSocket => { dialed.push(url); return new WebSocket("ws://127.0.0.1:1/v1/ws?v=1"); };
+  const asked = deferred<void>();
+  const tunnel = await bounded(openRelayPcTunnel(signIn, key, { socket: local as never, directSocket: directSocket as never, onLost: () => {},
+    discoverLan: async () => { asked.resolve(); return [announced]; }, refusals }), 20_000);
+  cleanup.push(() => tunnel.close());
+  await bounded(asked.promise);
+  expect({ route: tunnel.route, dialed }).toEqual({ route: "relay", dialed: [] });
+}, 60_000);

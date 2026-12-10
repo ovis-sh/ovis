@@ -306,7 +306,11 @@ export class RelayTransport implements Transport {
   private settledFrom = -Infinity;
   private upgradeAbort: AbortController | undefined;
   private switching: RelayChannel | undefined;
-  private switchingDirect = false;
+  /**
+   * A direct carrier an upgrade admitted beside the relay (make before break): the reconnect after the relay's planned
+   * close takes it in place of a new attempt, its close then told to that reconnect (`bind`).
+   */
+  private adopted: { readonly channel: RelayChannel; bind(onClose: (error: Error) => void): void } | undefined;
   /** the channel was closed for a relay a re-race found faster: its reconnect races again, from that relay */
   private switchingRelay = false;
   /** the reconnects after such a close, until one opens: the relay it moved to (`relay`) gets RERACE_HEAD_START_MS */
@@ -500,7 +504,6 @@ export class RelayTransport implements Transport {
         if (!switching) this.options.onClose?.(error);
         const toRelay = switching && this.switchingRelay;
         this.switchingRelay = false;
-        if (switching && !toRelay) this.switchingDirect = true;
         if (switching) void this.connect().then(() => {
           if (toRelay) return;
           if (this.channel && this.channel.direct === undefined) this.probeBackoff = Math.min(this.probeBackoff * 2, 12);
@@ -561,6 +564,14 @@ export class RelayTransport implements Transport {
   }
 
   private race(offer: RelayOffer, options: RelayChannelOptions & { readonly signal: AbortSignal }, mayFallBack: () => boolean): Promise<{ channel: RelayChannel; relay: string; candidates: readonly string[]; missed?: string }> {
+    // a direct carrier an upgrade admitted beside the relay before closing it: this reconnect is that carrier
+    const adopted = this.adopted;
+    this.adopted = undefined;
+    if (adopted?.channel.carrierOpen) {
+      adopted.bind((error) => options.onClose?.(error));
+      return Promise.resolve({ channel: adopted.channel, relay: this.relay, candidates: [] });
+    }
+    adopted?.channel.close();
     const moved = this.movedRelay;
     const viaRelay = (signal: AbortSignal, onClose = options.onClose, onAssigned = options.onAssigned) => openRelayChannelWithFallback(offer,
       { ...options, signal, onClose, onAssigned, offerDirect: this.options.directSocket !== undefined, offerTailnet: this.options.directTailnet?.() === true,
@@ -571,9 +582,7 @@ export class RelayTransport implements Transport {
     // a race the relay won by a hair would bring a switch the probe just earned back onto the relay, time after time;
     // when the relay won the previous race for this PC against direct candidates, skip the head start (0 ms) so away
     // clients do not pay DIRECT_HEAD_START_MS on every reconnect
-    const proven = this.switchingDirect;
-    const headStartMs = proven ? undefined : this.relayWinners.has(offer.server_id) ? 0 : DIRECT_HEAD_START_MS;
-    this.switchingDirect = false;
+    const headStartMs = this.relayWinners.has(offer.server_id) ? 0 : DIRECT_HEAD_START_MS;
     let winner: "direct" | "relay" | undefined;
     let hadDirectCandidates = false;
     const lost = (side: "direct" | "relay") => (error: Error): void => { if (winner === side) options.onClose?.(error); };
@@ -640,7 +649,7 @@ export class RelayTransport implements Transport {
       };
       // a direct code pairing the PC holds for its screen: the relay is not raced against the person's approval
       const pending = (): void => cancelHeadStart?.();
-      this.openDirect(offer, { ...options, onClose: lost("direct") }, directEnd.signal, proven, offerDirect, () => { hadDirectCandidates = true; }, pending).then((channel) => {
+      this.openDirect(offer, { ...options, onClose: lost("direct") }, directEnd.signal, false, offerDirect, () => { hadDirectCandidates = true; }, pending).then((channel) => {
         directDone = true;
         if (channel) win("direct", { channel, relay: this.relay, candidates: [] });
         else if (relayFailure) fail(relayFailure.error);
@@ -664,7 +673,7 @@ export class RelayTransport implements Transport {
         fail(relayFailure?.error instanceof SecurityOfferChangedError ? relayFailure.error : error);
       });
       if (headStartMs === 0) startRelay();
-      else if (headStartMs !== undefined) cancelHeadStart = (this.options.clock ?? clock).setTimeout(startRelay, headStartMs);
+      else cancelHeadStart = (this.options.clock ?? clock).setTimeout(startRelay, headStartMs);
     });
   }
 
@@ -810,9 +819,20 @@ export class RelayTransport implements Transport {
         if (opened) await this.released(freed.promise, ending.signal);
         if (!proven) continue;
         if (!current()) return;
-        this.relayWinners.delete(this.offer.server_id);
+        // make before break: a probe only proves the PC's key, and stops before the protected hello. A carrier fully
+        // admitted beside the relay (hello, strip check, admission) replaces it; one refused for a changed offer is that
+        // address's alone (openDirect records it), and the relay stays as it is
         this.directCarriers = [direct, ...(this.directCarriers ?? []).filter((other) => other !== direct)];
+        const next = await this.admitBeside(ending.signal);
+        if (next === undefined) continue;
+        if (!current()) { next.channel.close(); return; }
+        this.relayWinners.delete(this.offer.server_id);
+        this.adopted = next;
+        // a carrier waits to take the session over, the relay still carrying it
+        this.routeChanged();
         await this.closeWhenIdle(channel, current, ending.signal);
+        // the relay was not closed for it (busy past the checks, or gone another way): the admitted carrier goes
+        if (this.adopted === next && this.switching !== channel) { this.adopted = undefined; next.channel.close(); }
         return;
       }
     })().finally(() => {
@@ -822,6 +842,22 @@ export class RelayTransport implements Transport {
       const next = nextDirectProbeAt(lane.probedAt, this.settledFrom, this.probeBackoff);
       lane.cancel = timers.setTimeout(() => { lane.cancel = undefined; this.upgradeLane(channel, lane); }, Math.max(0, next - timers.now()));
     });
+  }
+
+  /**
+   * A direct carrier admitted on the PC's carriers (a proven one first) while the relay carries the session: its close is
+   * told to whoever adopts it (`bind`). Undefined when none admits; a refusal for a changed offer is recorded per address.
+   */
+  private async admitBeside(ending: AbortSignal): Promise<{ readonly channel: RelayChannel; bind(onClose: (error: Error) => void): void } | undefined> {
+    let told: ((error: Error) => void) | undefined;
+    const { code: _code, ...offer } = this.offer;
+    const options = { ...this.options, signal: this.abort.signal, pcAnswerMs: RECONNECT_PC_ANSWER_MS, onClose: (error: Error) => told?.(error) };
+    // the upgrade's end stops the admission, never a carrier it admitted: that one ends with the transport, or with its adopter
+    const admitting = new AbortController();
+    const stop = (): void => admitting.abort();
+    if (ending.aborted) stop(); else ending.addEventListener("abort", stop, { once: true });
+    const channel = await this.openDirect(offer, options, admitting.signal, true).catch(() => undefined).finally(() => ending.removeEventListener("abort", stop));
+    return channel === undefined ? undefined : { channel, bind: (onClose) => { told = onClose; } };
   }
 
   /** Once the plugin let a closed socket go (`freed`), DIRECT_RELEASE_MS at most, or at once when `signal` ends. */

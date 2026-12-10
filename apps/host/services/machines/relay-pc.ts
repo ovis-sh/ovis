@@ -451,16 +451,17 @@ export async function openRelayPcTunnel(offer: RelayOffer, key: RelayPcKey | Win
     }
     return channel;
   };
-  // every open of a carrier, the relay's or a direct address's, records its refusal for a changed offer with the owner
+  // every open of a carrier goes through here, whatever offered it (the race, LAN discovery, a check's move): an address
+  // that refused for a changed offer is never dialed again, and each refusal is recorded with the owner
   const openOn = (direct: string | undefined, ms = 0, useOffer = false, raceSignal?: AbortSignal): Promise<RelayChannel> =>
-    dial(direct, ms, useOffer, raceSignal).catch((error: unknown) => {
+    direct !== undefined && refusals.routes.has(direct) ? Promise.reject(new DirectCarrierUnusableError()) : dial(direct, ms, useOffer, raceSignal).catch((error: unknown) => {
       if (error instanceof SecurityOfferChangedError) { if (direct === undefined) refusals.relay ??= error; else refusals.routes.add(direct); }
       throw error;
     });
   let paired = false;
   let learned: readonly string[] = [...new Set([...key.direct, ...(offer.direct ?? []).filter(serverDialable)])];
   let worked: string | undefined;
-  const routes = (): string[] => orderDirectRoutes(learned, worked).filter((route) => !refusals.routes.has(route));
+  const routes = (): string[] => orderDirectRoutes(learned, worked);
   const discoverLan = options.discoverLan ?? (!options.socket && !options.directSocket
     ? (serverId: string, signal: AbortSignal) => discoverDirectMdns(serverId, { timeoutMs: 300, signal }) : undefined);
   const tryCarriers = async (carriers: readonly string[], ends: number, useOffer = false, raceSignal?: AbortSignal): Promise<RelayChannel | undefined> => {
@@ -814,9 +815,9 @@ export async function openRelayPcTunnel(offer: RelayOffer, key: RelayPcKey | Win
   let checking = false;
   let recheck = false;
   let nextCheck: ReturnType<typeof setTimeout> | undefined;
-  // a route whose admission refused for a changed offer is out of routes(): no probe, which stops before HELLO, moves there
+  // a probe stops before HELLO, so an address that refused for a changed offer would still answer it: none is probed
   const earlier = (): string[] => {
-    const order = routes();
+    const order = routes().filter((route) => !refusals.routes.has(route));
     const at = current?.direct === undefined ? -1 : order.indexOf(current.direct);
     return at < 0 ? (current?.direct === undefined ? order : []) : order.slice(0, at);
   };
