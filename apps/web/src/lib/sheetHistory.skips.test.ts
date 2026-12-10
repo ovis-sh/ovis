@@ -563,6 +563,29 @@ describe("a phone's sheet where Back skips an entry made with no tap", () => {
     leave(); await settled();
   });
 
+  it("takes a Back of the user's that lands short of the entry the app's own step goes onto, with no request on its navigate event, for the user's: the sheet up closes, the step's own landing after it ends the step, and the next sheet makes its entry at a tap", async () => {
+    const start = fake.at();
+    fake.tap();
+    h.pushState({ diff: 1 }, "");
+    h.pushState({ diff: 2 }, "");
+    const landStep = fake.delay();
+    void backUnderCurrentEntry(2);
+    let closed = 0;
+    const leave = enter(() => { closed += 1; });
+    h.back(); await settled();
+    expect(fake.at()).toBe(start + 1);
+    expect(closed).toBe(1);
+    leave(); await settled();
+    landStep(); await settled();
+    expect(fake.at()).toBe(start);
+    expect(closed).toBe(1);
+    const leaveNext = enter(() => {});
+    fake.tap();
+    expect(fake.at()).toBe(start + 1); expect(typeof (h.state as Record<string, unknown>)["ovis:sheet"]).toBe("string");
+    leaveNext(); await settled();
+    expect(fake.at()).toBe(start);
+  });
+
   it("leaves the entry ahead alone once a tap came: the sheet makes its own", async () => {
     const start = fake.at();
     fake.tap();
