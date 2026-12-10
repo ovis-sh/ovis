@@ -61,6 +61,8 @@ async function measure(browser: Browser, origin: string, panes: number, stride: 
     const page = await context.newPage();
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(String(error)));
+    // a terminal whose engine stopped drops writes until it restarts: the page still counts them, so that run failed
+    page.on("console", (message) => { if (message.type() === "warning" && message.text().includes("libghostty")) errors.push(message.text()); });
     await page.goto(`${origin}/`);
     await page.waitForFunction(() => (window as BenchWindow).renderBench !== undefined, undefined, { timeout: 30_000 });
     await page.evaluate((count) => (window as BenchWindow).renderBench!.setup(count), panes);
@@ -118,6 +120,8 @@ try {
     for (const row of ROWS) runs.push(await runScene(browser, row.scene, origins));
     const busyOf = (side: Side) => median(side.samples.map((sample) => sample.busyPct));
     if (values.record) {
+      const incomplete = runs.filter((row) => row.candidate.failures > 0 || row.candidate.samples.length !== ROUNDS);
+      if (incomplete.length > 0) throw new Error(`no baseline: ${incomplete.map((row) => row.scene).join(", ")} had failed rounds`);
       const record: Baseline = { protocol: PROTOCOL, fingerprint, busyPct: Object.fromEntries(runs.map((row) => [row.scene, Number(busyOf(row.candidate)?.toFixed(1))])) };
       console.log(JSON.stringify({ ...record, chrome: browser.version(), recorded: new Date().toISOString().slice(0, 10) }, null, 2));
     } else {
