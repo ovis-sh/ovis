@@ -435,8 +435,8 @@ function lineOf(frame: unknown): string | null {
 
 /**
  * An events subscription on a runtime served in this process, held to what a subscription over herdr's socket
- * promises its handlers. The wire's own calls only queue: each handler runs later, on a turn of its own and in
- * order, so none runs on the runtime's stack (where a throw would end hc's connection and every terminal on it),
+ * promises its handlers. The wire's own calls only queue: the handlers run later, in order, on a turn after the
+ * wire's (those queued together in one, as lines read in one chunk do over the socket), so none runs on the runtime's stack (where a throw would end hc's connection and every terminal on it),
  * none before this returns, and none after `close`. A handler that throws is logged and the next one still runs.
  * An event is a copy of its own, made when it is told; one that is no event (a string `event`, an object `data`),
  * cannot be copied, or is longer than a line of herdr's socket may be ends the subscription with `bad_frame`, as
