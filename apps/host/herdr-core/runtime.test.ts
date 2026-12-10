@@ -211,8 +211,9 @@ it.skipIf(platform === "win32")("starts once a server that held the state folder
   const dir = mkdtempSync(join(tmpdir(), "ovis-hc-heir-"));
   const pidFile = join(dir, "..", `${dir.split("/").pop()}.heir`);
   const previous = { HC_SOCKET: process.env["HC_SOCKET"], OVIS_HC_ENV: process.env["OVIS_HC_ENV"] };
-  // the child reads the holder's stdin, a pipe this test holds: it ends when the holder is killed, whether or not its
-  // pid was handed over; a pid handed over whole (written, then renamed) is also killed
+  // the child reads the holder's stdin, a pipe this test holds until teardown: it outlives the holder, and ends when
+  // teardown closes the pipe whether or not its pid was handed over; a pid handed over whole (written, then renamed)
+  // is also killed
   cleanup = () => {
     const pid = existsSync(pidFile) ? Number(readFileSync(pidFile, "utf8")) : NaN;
     if (Number.isInteger(pid) && pid > 1) { try { process.kill(pid, "SIGKILL"); } catch {} }
