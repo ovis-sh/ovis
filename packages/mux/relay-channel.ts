@@ -640,7 +640,8 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
         if (phase === "ready") callback();
         else stop(new RelayAdmissionTimeoutError(phase === "auth" ? "auth" : "welcome"));
       }, ms),
-    }, offerResume, () => socket.close(4000, "Relay carrier send failed"), () => wipeResume());
+    // a write the live carrier failed is that carrier's loss: held or ended by its owner, its keys cleared, before its socket closes
+    }, offerResume, () => stop(new MuxProtocolError("internal_error", "Relay carrier send failed"), 4000, socket), () => wipeResume());
     /** The session can no longer be resumed: its secrets go now, and a live carrier carries on until it is lost. */
     const wipeResume = (): void => {
       if (core) core.retire();
@@ -843,6 +844,12 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
       // a sign-in names this phone's own device; a pairing (a code, or digits compared) is given a new one
       if (offer.code === undefined && !comparing && frame.payload.device_id !== device.device_id) {
         throw new MuxProtocolError("auth_failed", "AUTH_OK named a different device");
+      }
+      // a PC that did not select resume, or named no window, never uses the resume credentials: they go before anything
+      // outside this channel runs, the device store first
+      if (!server.features?.includes(E2EE_RESUME) || resumeWindow === undefined) {
+        resumeKeys?.end();
+        resumeKeys = undefined;
       }
       // what this connection saw of the PC's suites, kept on its row with admission until the history has it
       const stamps = keyHistory(suiteHistory(store), `${offer.server_id} ${device.server_public_key}`);
@@ -1104,8 +1111,13 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
           clock: adapter.clock,
           outboundWireByteLength: (bytes) => carrier.outboundWireByteLength(bytes.slice().buffer),
           routingOverhead: 0, maxWireMessageBytes: 65536, limits, requestTimeoutMs: options.requestTimeoutMs,
-          // an engine that fails or shuts down on its own: the resume secrets go before any stream's cleanup
-          onEnding: wipeResume,
+          // an engine that fails or shuts down on its own: the resume secrets go before any stream's cleanup, and an
+          // engine held with no carrier cannot send its SESSION_ERROR or run its timer on a stopped clock: its parked
+          // send is released, so it finishes here
+          onEnding: () => {
+            wipeResume();
+            if (!adapter.live) adapter.end();
+          },
           onClose: (error) => stop(error),
         });
         adapter.bind(mux, { send: (data) => carrier.send(data) });

@@ -335,6 +335,34 @@ export function openDaemonSecureChannel(transport: Transport, options: DaemonSec
   });
 }
 
+/**
+ * Why this end ends one of its carriers itself (a deadline, a full room, a stop, the relay's notice, a dropped send, a
+ * failed socket). It reaches the carrier's owner through the transport's `onerror`: the channel of its handshake, or
+ * the resume table for a resumed carrier, which takes the carrier out of what it holds, clears its keys and then closes
+ * its socket with this code and reason.
+ */
+export class CarrierRetired extends Error {
+  constructor(readonly code: number | undefined, readonly reason: string) {
+    super(reason);
+    this.name = "CarrierRetired";
+  }
+}
+
+/**
+ * The one way this end ends a carrier itself: its owner first, then the socket, which the owner's close has normally
+ * reached already and which closes here only for a carrier no owner holds yet (a handshake under way).
+ */
+export function retireCarrier(transport: Transport, closeSocket: (code?: number, reason?: string) => void,
+  code: number | undefined, reason: string): void {
+  transport.onerror?.(new CarrierRetired(code, reason));
+  closeSocket(code, reason);
+}
+
+/** The close an owner gives a carrier on `error`: a retirement's own code and reason, or `code` and `reason`. */
+export function retiredClose(error: unknown, code: number, reason: string): [number | undefined, string] {
+  return error instanceof CarrierRetired ? [error.code, error.reason] : [code, reason];
+}
+
 /** The longest first message read as an `e2ee_resume`: a request is about 250 bytes. */
 const RESUME_REQUEST_BYTES = 1024;
 

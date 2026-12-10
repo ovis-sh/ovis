@@ -367,13 +367,15 @@ export class RelaySession implements ResumeHost {
   }
 
   confirm(channel: SecureChannel, peerReceived: bigint, peerSubmitted: bigint): void {
-    this.carrier = channel;
     // the receipt that confirmed and the device's replay, which its counts name, before either reaches the engine
     this.adapter.grantReplay(peerSubmitted);
     // the proof: this end's first record on the carrier, before any frame of the engine
     void channel.send(this.adapter.ownReceipt().slice().buffer).catch(() => {});
     this.adapter.acknowledge(peerReceived);
-    this.adapter.resume(channel, peerReceived);
+    // a carrier that died in the proof's send or in the replay (a record dropped, retired by its owner, which held the
+    // session again) is never installed: the suspension that loss started stands
+    if (!channel.isOpen() || !this.adapter.resume(channel, peerReceived)) return;
+    this.carrier = channel;
     for (const socket of this.sockets.values()) if (socket) socket.data.away = false;
   }
 
