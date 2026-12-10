@@ -85,9 +85,12 @@ integration_prefer=$(label_list "${INTEGRATION_LABELS:-}") && [[ "$integration_p
 vm_labels=$(label_list "${VM_LABELS:-}") && [[ "$vm_labels" != "$default_labels" ]] || vm_labels='[]'
 # the CI-only VMs' labels: ["self-hosted","ovis-vm-ci"] exactly (in any case or order), else []: ovis-vm-ci is the one
 # label rust-heartbeat.sh counts them by, so the runners counted and the runners a batch asks for are the same
-vm_ci_labels=$(label_list "${VM_CI_LABELS:-}") \
-  && jq -e '[.[] | ascii_downcase] | unique == ["ovis-vm-ci","self-hosted"]' <<<"$vm_ci_labels" >/dev/null \
-  && vm_ci_labels='["self-hosted","ovis-vm-ci"]' || vm_ci_labels='[]'
+if jq -se 'length == 1 and (.[0] | type == "array" and length == 2 and all(.[]; type == "string")
+      and ([.[] | ascii_downcase] | sort) == ["ovis-vm-ci","self-hosted"])' <<<"${VM_CI_LABELS:-}" >/dev/null 2>&1; then
+  vm_ci_labels='["self-hosted","ovis-vm-ci"]'
+else
+  vm_ci_labels='[]'
+fi
 # what the VM jobs' counts read: the VM runners' labels and the CI-only ones' alike
 vm_count_labels=$(jq -c --argjson ci "$vm_ci_labels" '. + $ci | unique' <<<"$vm_labels")
 # when the heartbeat counted the VM runners (CI_VM_RUNNERS' first field): VM jobs started since then are counted apart

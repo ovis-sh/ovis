@@ -18,6 +18,8 @@ variable="${HEARTBEAT_VARIABLE:-CI_RUST_RUNNER_SEEN}"
 count_variable="${COUNT_VARIABLE:-}"
 ci_only=ovis-vm-ci
 
+# taken before the list is read: a job that starts while it is read counts as started since this time in the route
+now="${HEARTBEAT_NOW:-$(date +%s)}"
 counts=$(gh api --paginate "repos/$repo/actions/runners?per_page=100" |
   jq -sr --arg label "$label" --arg ci "$ci_only" '
     [.[].runners[] | select(.status == "online" and any(.labels[]; (.name | ascii_downcase) == $label))]
@@ -28,6 +30,5 @@ if [[ "$online" == 0 ]]; then
   echo "no runner labelled $label is online: heartbeat not written" >&2
   exit 0
 fi
-now="${HEARTBEAT_NOW:-$(date +%s)}"
 gh variable set "$variable" --repo "$repo" --body "$now"
 if [[ -n "$count_variable" ]]; then gh variable set "$count_variable" --repo "$repo" --body "$now $online $idle $idle_ci_only"; fi
