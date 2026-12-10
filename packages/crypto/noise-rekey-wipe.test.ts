@@ -1,4 +1,4 @@
-import { expect, mock, test } from "bun:test";
+import { afterAll, expect, mock, test } from "bun:test";
 import * as chacha from "@noble/ciphers/chacha.js";
 
 // Copied before mocking: Bun swaps a mocked module's exports in place, so these names would point at the wrappers.
@@ -23,6 +23,8 @@ await mock.module("@noble/ciphers/chacha.js", () => ({
   },
 }));
 const { CipherState } = await import("./vendor/paseo-e2ee/noise/cipher-state.ts");
+// The test run shares one module registry: put the real module back for every file that runs after this one.
+afterAll(() => mock.module("@noble/ciphers/chacha.js", () => realChacha));
 
 const key = (): Uint8Array => Uint8Array.from({ length: 32 }, (_, i) => i + 1);
 
