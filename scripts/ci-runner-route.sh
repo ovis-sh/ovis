@@ -179,7 +179,8 @@ api() {
 # jobs asking for the CI-only label (ovis-vm-ci), how many are queued and how many started since that count, and how
 # many of this run's own run on it now (Detect changes, which ends before the batches it routes start); then
 # "<longest wait> <live>" of the jobs asking for the shared VM label alone and of those asking for the CI-only one; last,
-# with CI_LINUX_COMMON_LABELS, how many jobs asking for the common label are queued and started since that count.
+# how many jobs asking for the common label are queued and started since that count (counted with CI_LINUX_COMMON_LABELS
+# deleted too: jobs it routed there before still hold CI-only runners).
 pool_jobs() {
   local ids id jobs counts wait live rust win fw fl iw il vw vl vq iq ow ol vs cq cs own sw sl cw cl lq ls longest=0 running=0 rust_longest=0 winvm_taken=0 fast_wait=0 fast_live=0 integration_wait=0 integration_live=0 vm_wait=0 vm_live=0 vm_queued=0 integration_queued=0 overflow_wait=0 overflow_live=0 vm_started=0 vm_ci_queued=0 vm_ci_started=0 vm_own_ci=0 vm_shared_wait=0 vm_shared_live=0 vm_ci_wait=0 vm_ci_live=0 common_queued=0 common_started=0
   # The lists filtered by status can leave out a run that started a minute or two before (seen live: a merge queue run
@@ -193,7 +194,7 @@ pool_jobs() {
   } | sort -nu) || return 1
   for id in $ids; do
     jobs=$(api "repos/$REPOSITORY/actions/runs/$id/jobs?filter=latest&per_page=100") || return 1
-    counts=$(jq -s -r -e --argjson pool "$pool_labels" --argjson live "$live_job" --arg rust "$rust_label" --argjson fast "$fast_prefer" --argjson integration "$integration_prefer" --argjson vm "$vm_count_labels" --argjson overflow "$overflow_labels" --argjson since "$vm_counted_at" --argjson common "$([[ "$linux_labels" != '[]' ]] && echo '["ovis-linux"]' || echo '[]')" --argjson self "$([[ "$id" == "${GITHUB_RUN_ID:-}" ]] && echo true || echo false)" '# a missing time counts as now: no wait, and a running job that is live
+    counts=$(jq -s -r -e --argjson pool "$pool_labels" --argjson live "$live_job" --arg rust "$rust_label" --argjson fast "$fast_prefer" --argjson integration "$integration_prefer" --argjson vm "$vm_count_labels" --argjson overflow "$overflow_labels" --argjson since "$vm_counted_at" --argjson common '["ovis-linux"]' --argjson self "$([[ "$id" == "${GITHUB_RUN_ID:-}" ]] && echo true || echo false)" '# a missing time counts as now: no wait, and a running job that is live
       def age(t): if t == null then 0 else now - (t | fromdateiso8601) end;
       # the longest wait and the live count of the jobs that ask for a label of $want other than self-hosted: the
       # label of that machine alone, which only its runners carry
