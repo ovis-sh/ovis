@@ -23,25 +23,34 @@ export function topLevelKeyLine(lines: string[], key: string): number {
  * changes its own key's line only.
  */
 export function editHcConfig(path: string, edit: (text: string) => string): void {
-  const read = (): { text: string; mode: number } | null => {
-    try { return { text: readFileSync(path, "utf8"), mode: statSync(path).mode & 0o777 }; }
-    catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; }
+  const read = (): { text: string | null; mode: number } | null => {
+    try {
+      // a file that is not UTF-8 is not one to rewrite: decoded loosely, its bytes would come back changed
+      let text: string | null;
+      try { text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readFileSync(path)); } catch { text = null; }
+      return { text, mode: statSync(path).mode & 0o777 };
+    } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; }
   };
   const before = read();
+  if (before?.text === null) return;
   const next = edit(before?.text ?? "");
   if (next === (before?.text ?? "")) return;
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  // hc reads the file at any moment: it sees the old one or the new one, never half of it
+  // hc reads the file at any moment: it sees the old one or the new one, never half of it. The new one has the
+  // old one's mode from its first byte
   const partial = `${path}.ovis-${process.pid}`;
-  writeFileSync(partial, next);
-  if (before) chmodSync(partial, before.mode);
-  // a save the person made since the read wins: the file is replaced only while it still holds what was read
-  const now = read();
-  if (now?.text !== before?.text) {
+  try {
     rmSync(partial, { force: true });
-    return;
+    writeFileSync(partial, next, { mode: before?.mode ?? 0o644 });
+    if (before) chmodSync(partial, before.mode);
+    // a save the person made since the read wins (its text or its mode): the file is replaced only while it is
+    // still as it was read
+    const now = read();
+    if (now?.text !== before?.text || now?.mode !== before?.mode) return;
+    renameSync(partial, path);
+  } finally {
+    rmSync(partial, { force: true });
   }
-  renameSync(partial, path);
 }
 
 /**

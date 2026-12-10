@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from "bun:test";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { afterAll, afterEach, describe, expect, it } from "bun:test";
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { editHcConfig, withHistoryMb } from "./hc-config.ts";
@@ -25,6 +25,7 @@ describe("withHistoryMb", () => {
       "  \"history_mb\" = 50\nshell = [\"zsh\"]",
       "notes = false\n'history_mb'=0.5\n[x]\ny = 1\n",
       "\uFEFFhistory_mb = 2\r\n",
+      "\"\\u0068istory_mb\" = 3\n",
       // after a multiline value whose lines start like a table
       "shell_note = \"\"\"\n[not a table]\n\"\"\"\nhistory_mb = 7\n",
       // a root key of that name that is a table: a second history_mb would make the file invalid
@@ -43,14 +44,16 @@ describe("editHcConfig", () => {
   const dir = mkdtempSync(join(tmpdir(), "ovis-hc-config-"));
   const path = join(dir, "herdr-core", "config.toml");
   afterEach(() => rmSync(join(dir, "herdr-core"), { recursive: true, force: true }));
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
   it("makes the file where there is none, and keeps the mode of one that is there", () => {
     editHcConfig(path, withHistoryMb);
     expect(readFileSync(path, "utf8")).toBe("history_mb = 10\n");
     writeFileSync(path, "notes = false\n");
-    chmodSync(path, 0o600);
+    // 0640: what a new file gets under neither the usual umask (022, 002) nor a strict one (077)
+    chmodSync(path, 0o640);
     editHcConfig(path, withHistoryMb);
-    expect([readFileSync(path, "utf8"), statSync(path).mode & 0o777]).toEqual(["history_mb = 10\nnotes = false\n", 0o600]);
+    expect([readFileSync(path, "utf8"), statSync(path).mode & 0o777]).toEqual(["history_mb = 10\nnotes = false\n", 0o640]);
   });
 
   it("leaves a save made while it was editing as that save left it", () => {
@@ -60,5 +63,21 @@ describe("editHcConfig", () => {
       return withHistoryMb(text);
     });
     expect(readFileSync(path, "utf8")).toBe("history_mb = 2\nnotes = false\n");
+    // a change of mode alone is a save too
+    chmodSync(path, 0o644);
+    editHcConfig(path, (text) => {
+      chmodSync(path, 0o600);
+      return `${text}# more\n`;
+    });
+    expect([readFileSync(path, "utf8"), statSync(path).mode & 0o777]).toEqual(["history_mb = 2\nnotes = false\n", 0o600]);
+  });
+
+  it("leaves a file that is not UTF-8 as it is, and leaves no partial file behind", () => {
+    editHcConfig(path, () => "notes = false\n");
+    const bytes = Buffer.from([0x23, 0x20, 0xff, 0x0a, ...Buffer.from("notes = false\n")]);
+    writeFileSync(path, bytes);
+    editHcConfig(path, withHistoryMb);
+    expect(readFileSync(path).equals(bytes)).toBe(true);
+    expect(readdirSync(join(dir, "herdr-core"))).toEqual(["config.toml"]);
   });
 });
