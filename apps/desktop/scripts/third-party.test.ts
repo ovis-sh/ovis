@@ -1,11 +1,14 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Metafile, thirdPartyLicenses } from "./third-party.ts";
 
-// a workspace like the checkout: packages in the root node_modules, one nested copy, and the app two folders down
-const root = mkdtempSync(join(tmpdir(), "ovis-third-party-"));
+// a workspace like the checkout: packages in the root node_modules, one nested copy, and the app two folders down.
+// It sits in the checkout, as the real build's packages do: Bun names an input on another Windows drive (the
+// runner's temp folder is on C:, the checkout on D:) by a path that does not resolve back.
+const cache = join(import.meta.dir, "..", ".cache");
+mkdirSync(cache, { recursive: true });
+const root = mkdtempSync(join(cache, "third-party-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 const plant = (path: string, files: Record<string, string>) => {
   mkdirSync(join(root, path), { recursive: true });
