@@ -73,7 +73,7 @@ describe("the refusal on a marked PC", () => {
   });
 
   it("stops bun run check before it does anything", () => {
-    const result = run([process.execPath, "scripts/check.ts", "fast"], {});
+    const result = run([process.execPath, "scripts/check.ts", "no-such-mode"], {});
     expect(result.code).toBe(2);
     expect(result.err.trim()).toBe(`bun run check does not run on this PC (${result.marker}): run it on a VM from your worktree with \`dori heavy <label> -- <command>\``);
   });
@@ -83,6 +83,8 @@ describe("the refusal on a marked PC", () => {
     ["bun scripts/ci-browser-parallel.ts", [process.execPath, "scripts/ci-browser-parallel.ts"]],
     ["bun scripts/browser-checks.ts --run", [process.execPath, "scripts/browser-checks.ts", "--run", "apps/web/src/lib/terminalDraft.ts"]],
     ["this Ovis test script", [process.execPath, "scripts/ui-regression.ts"]],
+    ["scripts/ci-browser.sh", ["bash", "scripts/ci-browser.sh"]],
+    ["bun run test:ui", [process.execPath, "run", "test:ui"]],
   ] as const) {
     it(`stops ${what} before it builds or starts anything`, () => {
       const result = run([...argv], {});
@@ -90,6 +92,12 @@ describe("the refusal on a marked PC", () => {
       expect(result.err).toContain(`${what} does not run on this PC (${result.marker}): run it on a VM`);
     });
   }
+
+  it("suggests a command that refuses first, before any shell build", () => {
+    const result = run([process.execPath, "scripts/browser-checks.ts", "apps/web/src/lib/terminalDraft.ts"], {});
+    const suggested = result.out.split("(or pass --run):\n")[1]?.trim().split("\n")[0] ?? "";
+    expect(suggested).toStartWith("bun scripts/no-heavy-here.ts 'bun scripts/browser-checks.ts' && ");
+  });
 
   it("preload probe", () => {
     console.log("preload probe ran");

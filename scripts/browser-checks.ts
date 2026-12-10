@@ -360,6 +360,8 @@ function buildIndex(root: string): RepoIndex {
   return { scripts, demoSet, timings, scriptFiles, scriptDirectTargets, scriptTokens, sourceTokens, tokenDocFreq, importersOf };
 }
 
+const GUARD = "bun scripts/no-heavy-here.ts 'bun scripts/browser-checks.ts' && ";
+
 function commandFor(script: string, kind: BrowserScriptKind): string {
   return kind === "demo" ? `bun ${script}` : `bun run check run --build bun ${script}`;
 }
@@ -695,7 +697,8 @@ export function runCli(argv: readonly string[], root = REPO): number {
         ? `BROWSER_SCRIPTS=${list} bun scripts/ci-browser-parallel.ts`
         : `BROWSER_SCRIPTS=${list} bun run check run --build -- bun scripts/ci-browser-parallel.ts`;
     const shell = needsShellBuild(plan.matches.map((match) => match.script), root) ? "bun run build:shell && " : "";
-    console.log(`\nRun ${plan.matches.length === 1 ? "it" : "these"} (or pass --run):\n  ${shell}${quick}`);
+    // the guard first, so the copied command refuses on a marked PC before any build, as --run does
+    console.log(`\nRun ${plan.matches.length === 1 ? "it" : "these"} (or pass --run):\n  ${GUARD}${shell}${quick}`);
     return 0;
   }
   console.log("");
