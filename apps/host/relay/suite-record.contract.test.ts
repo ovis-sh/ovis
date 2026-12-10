@@ -4,7 +4,7 @@ import { utf8ToBytes } from "@noble/hashes/utils.js";
 import { fromBase64Url, toBase64Url } from "../../../packages/crypto/relay-pair-sas.ts";
 import { deriveServerId } from "../../../packages/crypto/relay-server-proof.ts";
 import { signSuiteRecord, verifySuiteRecord } from "../../../packages/crypto/suite-record.ts";
-import type { SuiteRecord } from "../../../packages/crypto/suite-record.ts";
+import type { SuiteNotice, SuiteRecord } from "../../../packages/crypto/suite-record.ts";
 import { ADMISSION_MS, openRelayChannel, RelayAdmissionTimeoutError, SecurityOfferChangedError } from "../../../packages/mux/relay-channel.ts";
 import type { RelayChannelOptions, RelaySocket } from "../../../packages/mux/relay-channel.ts";
 import type { RelayDevice, RelayDeviceStore } from "../../../packages/mux/relay-device.ts";
@@ -116,7 +116,7 @@ const sign = (keys: KeyPair, suites: readonly number[], seq: number): SuiteRecor
 interface Pc { readonly keys: KeyPair; readonly serverId: string }
 
 /** A paired phone signing in to a real host session through `relayTap`, with an in-memory device store. */
-async function connect({ editHello, editWelcome, record, suite, keys = generateKeyPair(), history, suites, channel, holdFinalWelcome, afterFinalWelcome, holdAuthOk }: {
+async function connect({ editHello, editWelcome, record, suite, keys = generateKeyPair(), history, suites, channel, holdFinalWelcome, afterFinalWelcome, holdAuthOk, listen = true }: {
   readonly editHello?: (text: string) => string;
   readonly editWelcome?: (welcome: Record<string, unknown>) => Record<string, unknown>;
   /** what the PC sends as its suite record; a fresh one over [1] by default */
@@ -130,6 +130,8 @@ async function connect({ editHello, editWelcome, record, suite, keys = generateK
   /** the store's suite history as given, in place of `history` */
   readonly suites?: RelayDeviceStore["suites"];
   readonly channel?: Partial<RelayChannelOptions>;
+  /** pass an onSecurityNotice that keeps what it is told in `notices`; true by default */
+  readonly listen?: boolean;
   /** the PC sends its final WELCOME only once this settles */
   readonly holdFinalWelcome?: Promise<unknown>;
   /** the PC sends AUTH_OK only once `until` settles; `held` is told when it was ready to */
@@ -151,9 +153,9 @@ async function connect({ editHello, editWelcome, record, suite, keys = generateK
     list: async () => saved ? [saved] : [], remove: async () => { saved = undefined; },
     ...(suites ? { suites } : {}),
     ...(history ? { suites: {
-      get: async (serverId: string, serverPublicKey: string) => history.get(`${serverId} ${serverPublicKey}`),
-      update: async (serverId: string, serverPublicKey: string, change: (current: RelayDevice["suite"]) => NonNullable<RelayDevice["suite"]>) => {
-        history.set(`${serverId} ${serverPublicKey}`, change(history.get(`${serverId} ${serverPublicKey}`)));
+      update: async (serverId: string, serverPublicKey: string, change: (current: RelayDevice["suite"]) => RelayDevice["suite"]) => {
+        const next = change(history.get(`${serverId} ${serverPublicKey}`));
+        if (next) history.set(`${serverId} ${serverPublicKey}`, next);
       },
     } } : {}),
   };
@@ -166,7 +168,8 @@ async function connect({ editHello, editWelcome, record, suite, keys = generateK
     if (typeof data !== "string") read.push(decodeFrame(new Uint8Array(data)).type);
     if (session) session.receive(data); else early.push(data);
   } } });
-  const opening = openRelayChannel(offer, { ...channel, store, socket: () => tap.phone });
+  const notices: SuiteNotice[] = [];
+  const opening = openRelayChannel(offer, { ...listen ? { onSecurityNotice: (notice: SuiteNotice) => { notices.push(notice); } } : {}, ...channel, store, socket: () => tap.phone });
   // a refused open is read by its test, after this returns
   opening.catch(() => {});
   const daemon = await bounded(daemonOpening, 10_000, "the PC's protected channel");
@@ -190,12 +193,14 @@ async function connect({ editHello, editWelcome, record, suite, keys = generateK
   });
   for (const data of early.splice(0)) session.receive(data);
   return {
-    tap, daemon, pc, opening, read,
+    tap, daemon, pc, opening, read, notices,
     get saved(): RelayDevice | undefined { return saved; },
     get writes(): number { return writes; },
-    async opened() {
+    /** the open channel, by default once what it saw of the PC's suites is in the history too */
+    async opened(history = true) {
       const channel = await bounded(opening, 10_000, "the phone's channel");
       cleanup.push(() => channel.close());
+      if (history) await bounded(channel.historySaved!, 10_000, "the suite history's write");
       return channel;
     },
   };
@@ -363,27 +368,12 @@ describe("E-03 strip check and suite record, real host session and real phone ch
   });
 
   // Sol, second and third pass: the history is advice in time too, so admission never waits for it
-  it("opens though the store's suite history never answers a read, and still adds what it saw to the key's value", async () => {
-    const log = warnings();
-    const asked: string[] = [];
-    const link = await connect({ suites: {
-      get: () => { asked.push("get"); return new Promise<never>(() => {}); },
-      update: async () => { asked.push("update"); },
-    } });
-    const channel = await link.opened();
-    expect(channel.security).toEqual({ suite: 1 });
-    expect(link.saved?.suite?.best).toBe(1);
-    expect(log().filter((line) => line.includes("had not answered by admission"))).toHaveLength(1);
-    expect(asked).toEqual(["get", "update"]);
-  });
-
   it("opens though the store's suite history never answers a write", async () => {
     const writing = deferred<void>();
     const link = await connect({ suites: {
-      get: async () => undefined,
       update: () => { writing.resolve(); return new Promise<never>(() => {}); },
     } });
-    const channel = await link.opened();
+    const channel = await link.opened(false);
     expect(channel.security).toEqual({ suite: 1 });
     await bounded(writing.promise, 10_000, "the history's write");
   });
@@ -395,7 +385,7 @@ describe("E-03 strip check and suite record, real host session and real phone ch
     jest.useFakeTimers();
     cleanup.push(() => jest.useRealTimers());
     const link = await connect({
-      suites: { get: () => new Promise<never>(() => {}), update: async () => {} },
+      suites: { update: () => new Promise<never>(() => {}) },
       holdAuthOk: { held: () => authOk.resolve(), until: release.promise },
     });
     await authOk.promise;
@@ -412,7 +402,7 @@ describe("E-03 strip check and suite record, real host session and real phone ch
     cleanup.push(() => jest.useRealTimers());
     const authOk = deferred<void>();
     const link = await connect({
-      suites: { get: () => new Promise<never>(() => {}), update: async () => {} },
+      suites: { update: () => new Promise<never>(() => {}) },
       holdAuthOk: { held: () => authOk.resolve(), until: new Promise<never>(() => {}) },
     });
     await authOk.promise;
@@ -426,27 +416,55 @@ describe("E-03 strip check and suite record, real host session and real phone ch
     let applied = 0;
     const waiting = new Map<number, () => void>();
     let gate: Promise<unknown> | undefined;
+    let failing = false;
     const suites: NonNullable<RelayDeviceStore["suites"]> = {
-      get: async (serverId, serverPublicKey) => values.get(`${serverId} ${serverPublicKey}`),
       update: (serverId, serverPublicKey, change) => {
         const key = `${serverId} ${serverPublicKey}`;
         const held = gate;
         gate = undefined;
-        const written = Promise.resolve(held).then(() => {
-          values.set(key, change(values.get(key)));
+        if (failing) { failing = false; return Promise.reject(new Error("the store refused this write")); }
+        return Promise.resolve(held).then(() => {
+          const next = change(values.get(key));
+          if (next) values.set(key, next);
           applied += 1;
           waiting.get(applied)?.();
         });
-        return written;
       },
     };
-    return { suites, values, hold(until: Promise<unknown>) { gate = until; },
+    return { suites, values, hold(until: Promise<unknown>) { gate = until; }, failNext() { failing = true; },
       /** settles once `count` writes were applied */
       written(count: number): Promise<void> {
         if (applied >= count) return Promise.resolve();
         return new Promise<void>((resolve) => waiting.set(count, resolve));
       } };
   }
+
+  // Sol, fourth pass: the record change logged is the one the store's write made, not this open's earlier view of it
+  it("logs lower_seq from the write that replaced a stored seq 102 with a valid 101, on a fresh row that knew nothing of it", async () => {
+    const log = warnings();
+    const keys = generateKeyPair();
+    const key = `${deriveServerId(keys.publicKey)} ${exportPublicKey(keys.publicKey)}`;
+    const store = keyedStore();
+    store.values.set(key, { best: 1, record: sign(keys, [1], 102) });
+    const channel = await (await connect({ keys, suites: store.suites, record: () => sign(keys, [1], 101) })).opened();
+    expect(channel.security).toEqual({ suite: 1 });
+    await bounded(store.written(1), 10_000, "the open's write");
+    expect(store.values.get(key)?.record?.seq).toBe(101);
+    expect(log().filter((line) => line.includes("lower_seq"))).toHaveLength(1);
+  });
+
+  // Sol, fourth pass: a write that never answers holds a later open's write for HISTORY_ORDER_MS at most
+  it("stores a later open's record though an earlier write of the same key never answers", async () => {
+    warnings();
+    const keys = generateKeyPair();
+    const key = `${deriveServerId(keys.publicKey)} ${exportPublicKey(keys.publicKey)}`;
+    const store = keyedStore();
+    store.hold(new Promise<never>(() => {}));
+    (await (await connect({ keys, suites: store.suites, record: () => sign(keys, [1], 101) })).opened(false)).close();
+    (await (await connect({ keys, suites: store.suites, record: () => sign(keys, [1], 102) })).opened()).close();
+    await bounded(store.written(1), 10_000, "the later open's write");
+    expect(store.values.get(key)?.record?.seq).toBe(102);
+  });
 
   // Astra, third pass, sequential: a first write held past the second open lands before it, never over it
   it("keeps the later of two records when the first open's write lands only after the second open", async () => {
@@ -455,8 +473,8 @@ describe("E-03 strip check and suite record, real host session and real phone ch
     const store = keyedStore();
     const first = deferred<void>();
     store.hold(first.promise);
-    (await (await connect({ keys, suites: store.suites, record: () => sign(keys, [1], 101) })).opened()).close();
-    (await (await connect({ keys, suites: store.suites, record: () => sign(keys, [1], 102) })).opened()).close();
+    (await (await connect({ keys, suites: store.suites, record: () => sign(keys, [1], 101) })).opened(false)).close();
+    (await (await connect({ keys, suites: store.suites, record: () => sign(keys, [1], 102) })).opened(false)).close();
     first.resolve();
     // this client's second write goes out behind its first
     await bounded(store.written(2), 10_000, "both writes");
@@ -480,6 +498,58 @@ describe("E-03 strip check and suite record, real host session and real phone ch
     (await legacy.opened()).close();
     await bounded(store.written(2), 10_000, "both writes");
     expect(store.values.get(key)).toEqual({ best: 1, record: sign(keys, [1], SEQ) });
+  });
+
+  // Astra, fourth pass: a write the store refused is written first by the next one, so a later open cannot erase it
+  it("keeps a record 102 whose write failed once when an older PC's open writes next", async () => {
+    const log = warnings();
+    const keys = generateKeyPair();
+    const key = `${deriveServerId(keys.publicKey)} ${exportPublicKey(keys.publicKey)}`;
+    const store = keyedStore();
+    store.values.set(key, { best: 1, record: sign(keys, [1], 101) });
+    store.failNext();
+    (await (await connect({ keys, suites: store.suites, record: () => sign(keys, [1], 102) })).opened(false)).close();
+    expect(store.values.get(key)?.record?.seq).toBe(101);
+    (await (await connect({ keys, suites: store.suites, editWelcome: asOlderPc })).opened()).close();
+    expect(store.values.get(key)?.record?.seq).toBe(102);
+    expect(log().filter((line) => line.includes("goes with the next write"))).toHaveLength(1);
+  });
+
+  // Astra, fourth pass: the notice comes from the write that consumes it, so a slow history neither delays nor loses it
+  it("opens at once on a fresh row though the history's write is held, then shows pc_suite_off exactly once", async () => {
+    const keys = generateKeyPair();
+    const key = `${deriveServerId(keys.publicKey)} ${exportPublicKey(keys.publicKey)}`;
+    const store = keyedStore();
+    store.values.set(key, { best: 2, record: sign(keys, [2, 1], SEQ) });
+    const held = deferred<void>();
+    store.hold(held.promise);
+    const link = await connect({ keys, suites: store.suites });
+    const channel = await link.opened(false);
+    expect(link.notices).toEqual([]);
+    held.resolve();
+    await bounded(channel.historySaved!, 10_000, "the history's write");
+    expect(link.notices).toEqual(["pc_suite_off"]);
+    expect(channel.security).toEqual({ suite: 1, notice: "pc_suite_off" });
+    // shown, so it is gone from the history: the next connection says nothing
+    await bounded(store.written(2), 10_000, "the write that marks it shown");
+    expect(store.values.get(key)).toEqual({ best: 1, record: sign(keys, [1], SEQ) });
+    const next = await connect({ keys, suites: store.suites });
+    await next.opened();
+    expect(next.notices).toEqual([]);
+  });
+
+  it("keeps pc_suite_off owed while nobody was told, and shows it on the next connection that listens", async () => {
+    const keys = generateKeyPair();
+    const key = `${deriveServerId(keys.publicKey)} ${exportPublicKey(keys.publicKey)}`;
+    const store = keyedStore();
+    store.values.set(key, { best: 2 });
+    await (await connect({ keys, suites: store.suites, listen: false })).opened();
+    expect(store.values.get(key)?.unshown).toBe("pc_suite_off");
+    const next = await connect({ keys, suites: store.suites });
+    await next.opened();
+    expect(next.notices).toEqual(["pc_suite_off"]);
+    await bounded(store.written(3), 10_000, "the write that marks it shown");
+    expect(store.values.get(key)?.unshown).toBeUndefined();
   });
 
   // Astra, second pass: where the store answers for the PC's key, a pairing row's own suite is not the source
@@ -692,6 +762,7 @@ describe("E-03 the bytes that are hashed", () => {
     expect(JSON.parse(new TextDecoder().decode(Uint8Array.from(hello.flatMap(({ payload }) => [...payload]))))).toMatchObject({ type: "e2ee_hello" });
     // the PC selected the check, and the phone found its own digest in it: what the PC hashed is the whole message
     expect(channel.server.features).toContain(E2EE_SUITE);
+    await bounded(channel.historySaved!, 10_000, "the suite history's write");
     expect(channel.security).toEqual({ suite: 1 });
     expect(saved?.suite?.record !== undefined && verifySuiteRecord(saved.suite.record, identity.server_id)).toBe(true);
   });

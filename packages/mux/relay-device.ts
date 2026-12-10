@@ -33,10 +33,11 @@ export interface RelayDevice {
   readonly relays?: readonly string[];
   /**
    * `best`: the strongest Noise suite this device negotiated with this PC's key (packages/crypto/suite-record.ts
-   * suiteNotice). `record`: the last suite record the PC signed that checked out (verifySuiteRecord). Neither ever refuses
+   * suiteNotice). `record`: the last suite record the PC signed that checked out (verifySuiteRecord). `unshown`: a notice that
+   * is shown once and was not shown yet (openRelayChannel onSecurityNotice). None of them ever refuses
    * a connection.
    */
-  readonly suite?: { readonly best: number; readonly record?: SuiteRecord };
+  readonly suite?: { readonly best: number; readonly record?: SuiteRecord; readonly unshown?: "pc_suite_off" };
 }
 
 export interface RelayDeviceStore {
@@ -46,15 +47,14 @@ export interface RelayDeviceStore {
   /** Forgets a PC: its key is gone for good, and the PC's next pairing makes a new one; a push subscription kept for it goes too. */
   remove(serverId: string): Promise<void>;
   /**
-   * What this device learned of a PC key's suites (`RelayDevice.suite`), also kept by that key apart from any row: an
-   * account sign-in opens on a row made fresh each time, and the history of the same PC must outlive it. A store
-   * without it keeps the history on the row alone. `update` applies `change` to the value it holds now and keeps what it
-   * returns, as one step that no other write of that key lands inside: two opens that read the same old value each add
-   * what they saw to the newer one instead of one replacing the other.
+   * The suite history by a PC's key (`RelayDevice.suite`), kept apart from any row: an account sign-in opens on a row made
+   * fresh each time, and the history of the same PC must outlive it. Where it is given, it is the one history: a row's own
+   * suite only seeds a key that holds nothing yet. A store without it keeps the history on the row. `update` applies
+   * `change` to the value it holds now and keeps what it returns (undefined: leave it as it is), as one step that no other
+   * write of that key lands inside.
    */
   readonly suites?: {
-    get(serverId: string, serverPublicKey: string): Promise<RelayDevice["suite"]>;
-    update(serverId: string, serverPublicKey: string, change: (current: RelayDevice["suite"]) => NonNullable<RelayDevice["suite"]>): Promise<void>;
+    update(serverId: string, serverPublicKey: string, change: (current: RelayDevice["suite"]) => RelayDevice["suite"]): Promise<void>;
   };
 }
 

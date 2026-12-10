@@ -658,6 +658,7 @@ it("signs a suite record with this PC's identity for a device that offers the st
       socket: (url) => { const target = new URL(url); return new WebSocket(`ws://127.0.0.1:${f.localRelay.port}${target.pathname}${target.search}`); } }));
     cleanup.push(() => channel.close());
     expect(channel.server.features).toContain(E2EE_SUITE);
+    await bounded(channel.historySaved!, 10_000, "the suite history's write");
     expect(channel.security).toEqual({ suite: 1 });
     const record = store.saved?.suite?.record;
     expect(record !== undefined && verifySuiteRecord(record, offer.server_id)).toBe(true);

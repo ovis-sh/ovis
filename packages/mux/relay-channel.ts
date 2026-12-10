@@ -7,7 +7,7 @@ import { PENDING_MS, pairFingerprint, signPairProof } from "../protocol/pair-fin
 import { ACCOUNT_APPROVAL } from "./relay-mux.ts";
 import { channelBinding, helloDigest, openClientSecureChannel, PROTECTED_HANDSHAKE_FAILED_CLOSE_CODE } from "./relay-e2ee.ts";
 import { nextSuiteRecord, suiteNotice } from "../crypto/suite-record.ts";
-import type { SuiteNotice, SuiteRecord } from "../crypto/suite-record.ts";
+import type { SuiteNotice } from "../crypto/suite-record.ts";
 import { fromBase64Url, PAIR_APPROVAL_MS, pairCommitment, pairDigits, randomPairNonce, toBase64Url } from "../crypto/relay-pair-sas.ts";
 import type { SecureChannel, Transport } from "./relay-e2ee.ts";
 import { ACCOUNT_FEATURE, ACCOUNT_LISTING_ERRORS, ACCOUNT_OPENS_ALL_FEATURE, decodeFrame, DIRECT_CARRIER, E2EE_REKEY, E2EE_SUITE, DIRECT_TAILNET, FrameType, isDirectCarrier, isTailnetCarrier, KEY_PROOF_FEATURE, LARGE_WS_MESSAGES, LIMITS_V1, MuxProtocolError, PAIR_INTENT_ACCOUNT, PAIR_INTENT_PC, PAIR_INTENT_VOUCHED, PAIR_PC_PROOF, PAIR_SAS_FEATURE, PC_CODE_ACCOUNT_ONLY, RELAY_HINTS, RELAY_PROTOCOL, SERVER_TIME_HEADER } from "./relay-mux.ts";
@@ -130,20 +130,75 @@ const OPEN = 1;
 export const ASSIGNMENT_MS = 10_000;
 export const PC_ANSWER_MS = 15_000;
 export const ADMISSION_MS = MUX_SETUP_MS;
-/**
- * The suite history of one PC key in one history store (RelayDeviceStore.suites), as this client uses it: reads and writes go one after another behind
- * `tail`, so a write this client started lands before a later open's read or write of the same key. Writes across
- * clients are the store's to apply in one step (RelayDeviceStore.suites update).
- */
-interface KeyHistory { tail: Promise<void> }
 type SuiteHistory = NonNullable<RelayDeviceStore["suites"]>;
+
+/** One open's observation of a PC key's suites: what it does to the history, and what follows once that is written. */
+interface Publication {
+  apply(current: RelayDevice["suite"]): RelayDevice["suite"];
+  landed(): void;
+}
+/**
+ * The suite history of one PC key in one history store, as this client writes it: one write at a time behind `tail`,
+ * and the observations whose write failed kept in `unpublished` and written first by the next one, so a failure loses
+ * nothing a later open could then write over.
+ */
+interface KeyHistory { tail: Promise<void>; readonly unpublished: Publication[] }
+/**
+ * How long a write of a PC key's suite history waits for this client's previous one before it goes anyway: one that never
+ * answers must not keep every later observation from the store. A write let go late still lands on the value as it is
+ * then (RelayDeviceStore.suites update), and what it changes is logged.
+ */
+export const HISTORY_ORDER_MS = 1_000;
+/** `previous`, or the end of HISTORY_ORDER_MS, whichever comes first. */
+function after(previous: Promise<void>): Promise<void> {
+  return new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, HISTORY_ORDER_MS);
+    void previous.then(() => { clearTimeout(timer); resolve(); });
+  });
+}
 const keyHistories = new WeakMap<SuiteHistory, Map<string, KeyHistory>>();
-function keyHistory(suites: SuiteHistory, key: string): KeyHistory {
-  let byKey = keyHistories.get(suites);
-  if (!byKey) keyHistories.set(suites, byKey = new Map());
-  let history = byKey.get(key);
-  if (!history) byKey.set(key, history = { tail: Promise.resolve() });
-  return history;
+function keyHistory(history: SuiteHistory, key: string): KeyHistory {
+  let byKey = keyHistories.get(history);
+  if (!byKey) keyHistories.set(history, byKey = new Map());
+  let kept = byKey.get(key);
+  if (!kept) byKey.set(key, kept = { tail: Promise.resolve(), unpublished: [] });
+  return kept;
+}
+/** A store without a history by key keeps it on the PC's row, written through the same one-step update. */
+const rowHistories = new WeakMap<RelayDeviceStore, SuiteHistory>();
+function suiteHistory(store: RelayDeviceStore): SuiteHistory {
+  if (store.suites) return store.suites;
+  let rows = rowHistories.get(store);
+  if (!rows) rowHistories.set(store, rows = {
+    update: async (serverId, _serverPublicKey, change) => {
+      await store.update(serverId, (row) => {
+        if (!row) throw new Error("The PC's row is gone");
+        const suite = change(row.suite);
+        return suite === undefined ? row : { ...row, suite };
+      });
+    },
+  });
+  return rows;
+}
+/**
+ * Writes `publication` with whatever this client could not write before for the same key, after its previous write
+ * (HISTORY_ORDER_MS at most). A write that fails keeps them all for the next one.
+ */
+function publish(history: SuiteHistory, serverId: string, serverPublicKey: string, publication: Publication): void {
+  const kept = keyHistory(history, `${serverId} ${serverPublicKey}`);
+  kept.unpublished.push(publication);
+  kept.tail = after(kept.tail).then(async () => {
+    const batch = kept.unpublished.splice(0);
+    if (batch.length === 0) return;
+    try {
+      await history.update(serverId, serverPublicKey, (current) => batch.reduce<RelayDevice["suite"]>((value, next) => next.apply(value), current));
+    } catch (error) {
+      kept.unpublished.unshift(...batch);
+      console.warn(`Ovis: the suite history of PC ${serverId} was not saved; it goes with the next write`, error instanceof Error ? error.name : error);
+      return;
+    }
+    for (const done of batch) done.landed();
+  });
 }
 /**
  * How long a window that signs AUTH for this side (`signAuth`) has to answer. The PC ends its setup MUX_SETUP_MS after it
@@ -249,6 +304,13 @@ export interface RelayChannelOptions {
    * found none of them answering.
    */
   readonly onRelay?: (relay: string | null, candidates: readonly string[]) => void;
+  /**
+   * Shows a weaker-suite notice for this PC (packages/crypto/suite-record.ts suiteNotice). It comes after admission, once
+   * this connection's observation is in the suite history, never before the channel opens and never as a reason to refuse.
+   * `pc_older` comes on every connection to an older PC; `pc_suite_off` comes once, and stays owed until a caller with
+   * this option was told.
+   */
+  readonly onSecurityNotice?: (notice: SuiteNotice) => void;
 }
 export interface RelayChannel {
   readonly mux: MuxEngine;
@@ -270,10 +332,12 @@ export interface RelayChannel {
    */
   readonly epochs?: () => { send: number; receive: number };
   /**
-   * The suite this channel runs, and the notice to show when it is weaker than the strongest this device had with the PC
-   * (packages/crypto/suite-record.ts suiteNotice). Every channel openRelayChannel makes has it; a stand-in may not.
+   * The suite this channel runs, and the last notice delivered for it (onSecurityNotice): none until the history was
+   * written. Every channel openRelayChannel makes has it; a stand-in may not.
    */
   readonly security?: { readonly suite: number; readonly notice?: SuiteNotice };
+  /** Settles once this connection's observation of the PC's suites is in the history (onSecurityNotice has run by then). */
+  readonly historySaved?: Promise<void>;
   close(): void;
 }
 
@@ -319,16 +383,6 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
   const signAuth = offer.code === undefined ? options.signAuth : undefined;
   const device = signAuth ? { ...stored, device_id: accountDeviceId(offer.server_id, stored.public_spki) } : stored;
   if (direct !== undefined && device.device_id === null && offer.code === undefined) throw new DirectCarrierUnusableError();
-  // the suite history of this PC's key, read while the connection is made, behind any write of this client to that key:
-  // admission takes it if it has come by then (RelayDeviceStore.suites)
-  const suites = store.suites;
-  const keyed = suites === undefined ? undefined : keyHistory(suites, `${offer.server_id} ${device.server_public_key}`);
-  const early: { history?: { readonly suite: RelayDevice["suite"] } } = {};
-  if (suites && keyed) {
-    void keyed.tail.then(() => suites.get(offer.server_id, device.server_public_key)).then((suite) => { early.history = { suite }; }, (error: unknown) => {
-      console.warn(`Ovis: the suite history of PC ${offer.server_id} could not be read`, error instanceof Error ? error.name : error);
-    });
-  }
   options.signal?.throwIfAborted();
   const socketFor = options.socket ?? ((address: string) => new WebSocket(address));
   const first = options.carrier ?? offer.relay;
@@ -553,12 +607,7 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
       if (offer.code === undefined && !comparing && frame.payload.device_id !== device.device_id) {
         throw new MuxProtocolError("auth_failed", "AUTH_OK named a different device");
       }
-      let security: { readonly suite: number; readonly notice?: SuiteNotice } = { suite: CHANNEL_SUITE };
-      let recordChange: string | undefined;
-      // the history by the PC's key, if it came while the connection was made: it is the source where it answered, since
-      // a pairing row's suite can be stale (another credential connected since). Admission never waits for it
-      if (suites && early.history === undefined) console.warn(`Ovis: the suite history of PC ${offer.server_id} had not answered by admission; this connection reads its row's`);
-      let rowSuite: RelayDevice["suite"];
+      let seed: RelayDevice["suite"];
       const admitted = await store.update(offer.server_id, (current) => {
         // a first pairing's key is saved only now that the PC has admitted it (device.ts getDevice)
         const kept = current ?? (device.device_id === null ? device : undefined);
@@ -570,41 +619,12 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
         // in place of the PC's own preference: the next start opens there first
         const { relays: _named, ...rest } = kept;
         const relays = hintedRelays(kept.relay, frame.payload.relays);
-        // a PC that stated the digest is new enough to say which suite it chose; one that did not is older software.
-        // The record only from the first: checked and stored, or logged and ignored, never a reason to refuse
-        rowSuite = kept.suite;
-        const known = early.history?.suite ?? kept.suite;
-        const { best, notice } = suiteNotice(known?.best, CHANNEL_SUITE, stated !== undefined);
-        security = { suite: CHANNEL_SUITE, ...(notice === undefined ? {} : { notice }) };
-        let record: SuiteRecord | undefined = known?.record;
-        if (stated) {
-          const next = nextSuiteRecord(record, stated.record, offer.server_id);
-          record = next.record;
-          recordChange = next.change;
-        }
+        // the row's suite only seeds a history by key that holds nothing yet; admission writes no history
+        seed = kept.suite;
         return { ...rest, device_id: frame.payload.device_id, relay: hintedRelay(kept.relay, raced ? [raced.relay] : frame.payload.relays),
-          ...(relays ? { relays } : {}), ...(options.offerDirect ? { direct: frame.payload.direct ?? [] } : {}),
-          suite: { best, ...(record === undefined ? {} : { record }) } };
+          ...(relays ? { relays } : {}), ...(options.offerDirect ? { direct: frame.payload.direct ?? [] } : {}) };
       });
-      // what this open saw, applied by the store to the key's value as it is when it writes, behind any write of this
-      // client to the same key: an open that read an older value adds to the newer one and never replaces it. Without a
-      // checked record of its own (an older PC) an open keeps the stored one. Nothing of the open waits for the write
-      if (suites && keyed) {
-        const statedRecord = stated?.record;
-        const checked = stated !== undefined;
-        const change = (current: RelayDevice["suite"]): NonNullable<RelayDevice["suite"]> => {
-          const base = current ?? rowSuite;
-          const { best } = suiteNotice(base?.best, CHANNEL_SUITE, checked);
-          const record = checked ? nextSuiteRecord(base?.record, statedRecord, offer.server_id).record : base?.record;
-          return { best, ...(record === undefined ? {} : { record }) };
-        };
-        keyed.tail = keyed.tail.then(() => suites.update(offer.server_id, device.server_public_key, change)).then(() => {}, (error: unknown) => {
-          console.warn(`Ovis: the suite history of PC ${offer.server_id} was not saved`, error instanceof Error ? error.name : error);
-        });
-      }
-      if (security.notice !== undefined) console.warn(`Ovis: the connection to PC ${offer.server_id} uses a weaker security suite (${security.notice})`);
-      if (recordChange === "invalid") console.warn(`Ovis: PC ${offer.server_id} sent a suite record that did not verify; it was not stored`);
-      else if (recordChange !== undefined) console.warn(`Ovis: PC ${offer.server_id} sent a suite record that replaced the stored one (${recordChange})`);
+      observe(seed);
       if (options.signal?.aborted || !secure?.isOpen() || !mux || !welcome) return;
       if (passed) mux.receive(passed);
       mux.receive(welcome);
@@ -620,8 +640,56 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
         ...(direct === undefined ? {} : { direct }),
         get carrierOpen() { return phase === "ready" && socket.readyState === OPEN; },
         epochs: () => secure?.epochs() ?? { send: 0, receive: 0 },
-        security,
+        get security() { return security; },
+        historySaved: historySaved.promise,
         close: () => stop(new MuxProtocolError("internal_error", "Relay channel closed")) });
+    };
+    let security: { readonly suite: number; readonly notice?: SuiteNotice } = { suite: CHANNEL_SUITE };
+    const historySaved = Promise.withResolvers<void>();
+    /** Shows `notice` (options.onSecurityNotice) and logs it; one that is shown once leaves the history only once it was shown. */
+    const deliver = (notice: SuiteNotice, history: SuiteHistory): void => {
+      security = { suite: CHANNEL_SUITE, notice };
+      console.warn(`Ovis: the connection to PC ${offer.server_id} uses a weaker security suite (${notice})`);
+      if (!options.onSecurityNotice) return;
+      options.onSecurityNotice(notice);
+      if (notice === "pc_suite_off") publish(history, offer.server_id, device.server_public_key, {
+        apply: (current) => {
+          if (current?.unshown !== notice) return current;
+          const { unshown: _shown, ...rest } = current;
+          return rest;
+        },
+        landed: () => {},
+      });
+    };
+    /**
+     * What this connection saw of the PC's suites, written after admission and never waited for: the notice, the move of
+     * `best` and the record's change are all decided on the history as it is when the store writes it, so the record
+     * change logged and the notice shown are the ones that were stored. Without a checked record of its own (an older
+     * PC) a connection keeps the stored record.
+     */
+    const observe = (seed: RelayDevice["suite"]): void => {
+      const history = suiteHistory(options.store);
+      const checked = stated !== undefined;
+      const incoming = stated?.record;
+      let notices: SuiteNotice[] = [];
+      let recordChange: string | undefined;
+      publish(history, offer.server_id, device.server_public_key, {
+        apply: (current) => {
+          const base = current ?? seed;
+          const decided = suiteNotice(base?.best, CHANNEL_SUITE, checked);
+          const next = checked ? nextSuiteRecord(base?.record, incoming, offer.server_id) : { record: base?.record };
+          const unshown = base?.unshown ?? (decided.notice === "pc_suite_off" ? decided.notice : undefined);
+          notices = [...new Set([unshown, decided.notice].filter((notice): notice is SuiteNotice => notice !== undefined))];
+          recordChange = next.change;
+          return { best: decided.best, ...(next.record === undefined ? {} : { record: next.record }), ...(unshown === undefined ? {} : { unshown }) };
+        },
+        landed: () => {
+          if (recordChange === "invalid") console.warn(`Ovis: PC ${offer.server_id} sent a suite record that did not verify; it was not stored`);
+          else if (recordChange !== undefined) console.warn(`Ovis: PC ${offer.server_id} sent a suite record that replaced the stored one (${recordChange})`);
+          for (const notice of notices) deliver(notice, history);
+          historySaved.resolve();
+        },
+      });
     };
     const failed = (error: unknown): void => stop(error instanceof Error ? error : new Error(String(error)));
     let finalWelcome = false;
