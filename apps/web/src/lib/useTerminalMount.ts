@@ -1226,9 +1226,8 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       const session = machineSessions?.get(machineId) ?? new MachineSession(machineId);
       const socket = session.socket;
       sessionRef.current = session;
-      // On a herdr-core server (`terminal-history`) this terminal keeps the scrollback, as VS Code's
-      // does: the wheel scrolls it natively unless the program reads the mouse, touch below. herdr's
-      // TUI keeps its own. Returns whether it changed. Its bytes are Settings > Terminal > Scrollback as it opens or its server says.
+      // On a herdr-core server (`terminal-history`) this terminal keeps the scrollback, as VS Code's does (the wheel scrolls it natively
+      // unless the program reads the mouse, touch below), Settings' bytes of it; herdr's TUI keeps its own. Returns whether it changed.
       const syncHistory = (): boolean => {
         const bytes = socket.hasTerminalHistory() ? scrollbackBytesRef.current : 0;
         setTerminalHistory(bytes > 0);
@@ -2859,6 +2858,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         }
         const away = !inUse();
         adoptTypeAhead(current);
+        syncHistory();
         socket.attach(current, term.cols, term.rows, chatViewRef.current || away || !shownRef.current || followRef.current || keyboardHeld, true);
         if (away) leave();
       };
