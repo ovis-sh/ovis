@@ -140,8 +140,10 @@ describe.skipIf(process.platform !== "linux")("a unit test file that leaves a pr
     const run = await unitRun("pull_request", ["leaky", "fine"]);
     const pids = leaked(run.text);
     expect(run.code).toBe(1);
-    expect(pids.length).toBe(1);
-    expect(run.text).toContain(`pid ${pids[0]}: sleep 300`);
+    // a strict run runs a failed file once more, alone (scripts/queue-flakes.ts): it leaks again, and both are named
+    expect(pids.length).toBe(2);
+    for (const pid of pids) expect(run.text).toContain(`pid ${pid}: sleep 300`);
+    expect(run.text).toContain("FAILED AGAIN scripts/leaky.test.ts");
     expect(run.text).toMatch(/^FAILED scripts\/leaky\.test\.ts$/m);
     expect(run.text).not.toMatch(/^FAILED scripts\/fine\.test\.ts$/m);
     expect(run.survivors).toEqual([]);
