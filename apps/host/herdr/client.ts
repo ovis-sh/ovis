@@ -548,12 +548,14 @@ async function wireCall(served: Served, id: string, method: string, params: obje
     const request = lineOf({ id, method, params });
     if (request === null) throw socketError(new Error(`herdr ${method}'s request could not be written`));
     if (Buffer.byteLength(request) > LINE_BYTES) throw new HerdrError("closed", `herdr closed the connection before answering ${method}`);
+    // the runtime's own copy, read before the last checks: nothing that takes time runs after them
+    const handed = (JSON.parse(request) as { params: Record<string, unknown> }).params;
     // nothing is awaited from here to the hand-over: a call whose time ran out, or whose registration ended, is never
     // handed over
     if (performance.now() >= deadline) throw timeout;
     if (registrationAt(served.address) !== served.registration) throw new HerdrError("connect_failed", `cannot reach herdr at ${served.address}: it is no longer served`);
     let reply: WireReply;
-    try { reply = await Promise.race([served.wire.call(method, (JSON.parse(request) as { params: Record<string, unknown> }).params), timedOut]); }
+    try { reply = await Promise.race([served.wire.call(method, handed), timedOut]); }
     catch (error) { throw ours(error); }
     const limit = LARGE_REPLY_METHODS.has(method) ? LARGE_REPLY_BYTES : LINE_BYTES;
     const answer = lineOf("error" in reply ? { id, error: { code: String(reply.error.code), message: String(reply.error.message) } } : { id, result: reply.result });
