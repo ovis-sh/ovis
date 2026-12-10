@@ -145,8 +145,9 @@ describe("an agent link socket session", () => {
 
   it("holds a cancelled call's slot until the link lets it go, and does not answer it", async () => {
     let release: (result: Result) => void = () => undefined;
+    let answered: Promise<Result> = Promise.resolve({ kind: "ok" });
     const held = memoryLink();
-    held.link.call = () => new Promise<Result>((resolve) => { release = resolve; });
+    held.link.call = () => { answered = new Promise<Result>((resolve) => { release = resolve; }); return answered; };
     const { session, next, pending } = await greeted(held);
     session.message(frame({ jsonrpc: "2.0", id: 2, method: "call", params: { op: "thread_list", params: {} } }));
     session.message(frame({ jsonrpc: "2.0", method: "cancel", params: { id: 2 } }));
@@ -155,11 +156,25 @@ describe("an agent link socket session", () => {
     session.message(frame({ jsonrpc: "2.0", id: 66, method: "call", params: { op: "thread_list", params: {} } }));
     expect(await next()).toMatchObject({ id: 66, error: { code: 103 } });
     release({ kind: "ok" });
-    // the session lets the slot go in the microtasks after the link answers; an immediate runs only after all of them
-    await new Promise<void>((resolve) => setImmediate(resolve));
+    // the session awaited this answer before the test did, so its own continuation (which lets the slot go) runs first
+    await answered;
     session.message(frame({ jsonrpc: "2.0", id: 67, method: "call", params: { op: "thread_list", params: {} } }));
     session.message(frame({ jsonrpc: "2.0", id: 68, method: "call", params: { op: "thread_list", params: {} } }));
     expect(await next()).toMatchObject({ id: 68, error: { code: 103 } });
+    expect(pending()).toBe(0);
+  });
+
+  it("sends nothing and calls nothing when the socket is closed (a revoke) while hello waits", async () => {
+    let answer: (hello: Hello) => void = () => undefined;
+    const slow = memoryLink(() => new Promise<Hello>((resolve) => { answer = resolve; }));
+    const { session, closed, calls, pending } = open(slow);
+    session.message(frame({ jsonrpc: "2.0", id: 1, method: "hello", params: { versions: [1] } }));
+    session.close(1008, "Device access revoked");
+    expect(await closed()).toMatchObject({ code: 1008 });
+    answer(HELLO);
+    session.message(frame({ jsonrpc: "2.0", id: 2, method: "call", params: { op: "thread_list", params: {} } }));
+    expect(await slow.link.call("probe", {})).toMatchObject({ kind: "ok" });
+    expect(calls).toEqual([{ op: "probe", params: {} }]);
     expect(pending()).toBe(0);
   });
 

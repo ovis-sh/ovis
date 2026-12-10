@@ -182,7 +182,7 @@ export function createSession(link: Link, limits: Partial<Record<keyof typeof LI
       const said = error instanceof LinkError ? error.error.details?.["reason"] : undefined;
       const reason = (typeof said === "string" && UNAVAILABLE.has(said) ? said : "hello_failed") as Unavailable;
       const detail = error instanceof LinkError ? error.error.details?.["detail"] : undefined;
-      refuse(id, 101, "This PC has no agent link to offer right now.", { reason, ...(typeof detail === "string" ? { detail } : {}) });
+      refuse(id, 101, "This PC has no agent link to offer right now.", { reason, ...(typeof detail === "string" ? { detail: detail.slice(0, 512) } : {}) });
       await sending;
       close(1000, "No agent link");
     }

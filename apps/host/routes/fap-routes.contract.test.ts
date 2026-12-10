@@ -20,6 +20,8 @@ const authorization = (caller: Caller): Record<string, string> =>
 
 beforeAll(() => {
   process.env["OVIS_FAP_LINK_COMMAND"] = JSON.stringify([process.execPath, fake]);
+  // the fake counts its starts here, so "the same child" in a test below is a fact and not a default
+  process.env["FAKE_STATE"] = join(stateDir, "fake-starts");
   app = createServer({ port: 0, hostname: "127.0.0.1", stateDir, token: "owner-token", tailscaleOwner: null, machines: false, sidecar: false });
   const store = app.context.services.devices;
   // a first pairing is confirmed by its first use; one left unconfirmed is dropped by the next pairing
@@ -36,6 +38,7 @@ afterAll(async () => {
   await hostBridge().close();
   await app?.stop();
   delete process.env["OVIS_FAP_LINK_COMMAND"];
+  delete process.env["FAKE_STATE"];
   rmSync(stateDir, { recursive: true, force: true });
 });
 

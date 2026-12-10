@@ -252,8 +252,10 @@ export function createBridge({ command = linkServeCommand, spawn = (argv) => spa
             },
             async return() {
               finish();
-              await inner?.return?.();
-              void opening.then((values) => values?.return?.(), () => undefined);
+              // a stream still opening is let go only once its opening has settled, so whoever holds a slot for it holds
+              // that slot until the bridge holds nothing of it
+              const values = inner ?? await opening.catch(() => undefined);
+              await values?.return?.();
               return { done: true, value: undefined };
             },
           };
