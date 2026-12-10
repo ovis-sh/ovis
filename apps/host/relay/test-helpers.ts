@@ -182,7 +182,8 @@ export interface TapClose { readonly by: "phone" | "pc"; readonly code: number }
  * The relay between the phone's socket and the PC's carrier, in memory: the relay's `assigned` as soon as the phone
  * listens, then every frame straight across, the text frames kept as the relay saw them. `edit.hello` rewrites the first
  * text the phone sends, the Noise hello, on its way to the PC; `edit.ready` the first text the PC sends, its ready. An
- * end that closes is told nothing back; the other end hears the relay's close (1001 to the PC, 1012 to the phone).
+ * end that closes is told nothing back; the other end hears the relay's close (1001 to the PC, 1012 to the phone). A
+ * drop by the relay itself (`relayCloses`) is heard by both ends.
  */
 export function relayTap(edit: { readonly hello?: (text: string) => string; readonly ready?: (text: string) => string } = {}) {
   const texts: { readonly from: "phone" | "pc"; readonly text: string }[] = [];
@@ -192,12 +193,12 @@ export function relayTap(edit: { readonly hello?: (text: string) => string; read
   let first: TapClose | undefined;
   let listener: RelaySocket["onmessage"] = null;
   let assigned = false;
-  const end = (close: TapClose): void => {
+  const end = (close: TapClose, byRelay = false): void => {
     if (first) return;
     first = close;
     closed.resolve(close);
-    if (close.by === "phone") pc.onclose?.(1001, "client gone");
-    else phone.onclose?.(new CloseEvent("close", { code: 1012, reason: "server gone" }));
+    if (byRelay || close.by === "phone") pc.onclose?.(1001, "client gone");
+    if (byRelay || close.by === "pc") phone.onclose?.(new CloseEvent("close", { code: 1012, reason: "server gone" }));
   };
   const carry = (from: "phone" | "pc", data: string | ArrayBuffer): string | ArrayBuffer => {
     if (typeof data !== "string") return data;
@@ -240,8 +241,8 @@ export function relayTap(edit: { readonly hello?: (text: string) => string; read
     get hello(): string | undefined { return texts.find((text) => text.from === "phone")?.text; },
     get ready(): string | undefined { return texts.find((text) => text.from === "pc")?.text; },
     get phoneRecords(): number { return phoneRecords; },
-    /** the relay drops the phone: it hears 1012, unless it closed first */
-    relayCloses(): void { end({ by: "pc", code: 1001 }); },
+    /** the relay drops the connection: the phone hears 1012 and the PC 1001, unless an end closed first */
+    relayCloses(): void { end({ by: "pc", code: 1001 }, true); },
   };
 }
 
@@ -323,8 +324,7 @@ export async function tappedConnection(cleanup: (() => unknown)[], {
   const store: RelayDeviceStore = givenStore ?? {
     get: async () => saved, update: async (_id, change) => { writes += 1; return (saved = change(saved)); },
     list: async () => saved ? [saved] : [], remove: async () => { saved = undefined; },
-    ...(suites ? { suites } : {}),
-    ...(history ? { suites: {
+    ...(suites ? { suites } : history ? { suites: {
       update: async (serverId: string, serverPublicKey: string, change: (current: RelayDevice["suite"]) => RelayDevice["suite"]) => {
         const next = change(history.get(`${serverId} ${serverPublicKey}`));
         if (next) history.set(`${serverId} ${serverPublicKey}`, next);
@@ -332,6 +332,8 @@ export async function tappedConnection(cleanup: (() => unknown)[], {
     } } : {}),
   };
   const tap = relayTap({ ...(editHello ? { hello: editHello } : {}), ...(editReady ? { ready: editReady } : {}) });
+  // owned from here: an open that fails before opened() still drops both ends, so neither opener is left waiting
+  cleanup.push(() => tap.relayCloses());
   // what the PC's session read, by frame type: the phone's HELLO may come before the session exists, and is held for it
   const read: number[] = [];
   const early: (string | ArrayBuffer)[] = [];
@@ -347,6 +349,8 @@ export async function tappedConnection(cleanup: (() => unknown)[], {
   // a refused open is read by its test, after this returns
   opening.catch(() => {});
   const daemon = await bounded(daemonOpening, 10_000, "the PC's protected channel");
+  // the edit goes on first, inside the gate below: the gate reads the WELCOME as the PC wrote it, and sends it edited
+  if (editWelcome) rewriteFinalWelcome(daemon, editWelcome);
   if (holdFinalWelcome || afterFinalWelcome || holdAuthOk) {
     const send = daemon.send.bind(daemon);
     daemon.send = async (data) => {
@@ -358,7 +362,6 @@ export async function tappedConnection(cleanup: (() => unknown)[], {
       if (final) afterFinalWelcome?.(tap);
     };
   }
-  if (editWelcome) rewriteFinalWelcome(daemon, editWelcome);
   const sent = record?.(pc);
   session = new RelaySession({
     channel: daemon, services: fixture.app.context.services, port: fixture.app.port,

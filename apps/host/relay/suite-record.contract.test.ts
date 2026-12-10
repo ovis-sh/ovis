@@ -1080,10 +1080,17 @@ describe("E-03 with suite 2 on the wire", () => {
     const offer: RelayOffer = { v: 1, server_id: serverId, server_public_key: exportPublicKey(keys.publicKey), relay: "wss://relay.ovis.example" };
     const store = memoryDeviceStore();
     const sessionOptions = { serverId, minSupportedClient: "0.4.20", routingOverhead: 0, maxWireMessageBytes: 64 * 1024 };
+    // each host is stopped by the test before the next opens the shared directory, and by cleanup if the test fails first
+    const stopOnce = (app: { stop(): void | Promise<void> }) => {
+      let stopped: Promise<void> | undefined;
+      const stop = (): Promise<void> => (stopped ??= Promise.resolve(app.stop()));
+      cleanup.push(stop);
+      return stop;
+    };
     const newPc = () => {
       const fixture = relayFixture(false, { stateDir });
       const services = fixture.app.context.services;
-      return { fixture, stop: () => fixture.app.stop(), open: (carrier: ReturnType<typeof relayCarrier>) => relayPc(
+      return { fixture, stop: stopOnce(fixture.app), open: (carrier: ReturnType<typeof relayCarrier>) => relayPc(
         (deliver) => openDaemonSecureChannel(carrier.pc, { daemonKeyPair: keys, suites: () => [2, 1], events: { onmessage: deliver } }),
         (channel) => new RelaySession({ channel, services, port: fixture.app.port, serverVersion: "0.5.17", ...sessionOptions,
           suiteRecord: (suites) => signedBy(keys, suites, TAPPED_RECORD_SEQ) })) };
@@ -1108,6 +1115,7 @@ describe("E-03 with suite 2 on the wire", () => {
     await updated.stop();
 
     const rolledBack = old.helpers.relayFixture(false, { stateDir });
+    const stopRolledBack = stopOnce(rolledBack.app);
     const oldServices = rolledBack.app.context.services;
     const during = await signIn((carrier) => relayPc(
       (deliver) => old.e2ee.openDaemonSecureChannel(carrier.pc, { daemonKeyPair: keys, events: { onmessage: deliver } }),
@@ -1115,10 +1123,9 @@ describe("E-03 with suite 2 on the wire", () => {
     expect(during.security).toEqual({ suite: 1, notice: "pc_older" });
     expect((await store.get(serverId))?.suite?.best).toBe(2);
     expect(log().filter((line) => line.includes("pc_older"))).toHaveLength(1);
-    await rolledBack.app.stop();
+    await stopRolledBack();
 
     const again = newPc();
-    cleanup.push(() => again.stop());
     const after = await signIn(again.open);
     expect(after.security).toEqual({ suite: 2 });
     expect(after.device.device_id).toBe(device.id);

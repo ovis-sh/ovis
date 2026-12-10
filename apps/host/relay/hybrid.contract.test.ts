@@ -62,9 +62,9 @@ const editReady = (change: (ready: Record<string, unknown>) => Record<string, un
 
 /**
  * A phone's real channel to a PC with suite 2 on, through `relayTap` with `ready` edited on the way, expected to refuse
- * that ready: its open rejects, it closes the carrier with 4002, and it writes nothing to its device store.
+ * that ready: its open rejects for `reason`, it closes the carrier with 4002, and it writes nothing to its device store.
  */
-async function refusesReady(ready: (text: string) => string, noHybrid = false): Promise<void> {
+async function refusesReady(ready: (text: string) => string, reason: string, noHybrid = false): Promise<void> {
   const tap = relayTap({ ready });
   const keys = generateKeyPair();
   const offer: RelayOffer = { v: 1, server_id: deriveServerId(keys.publicKey), server_public_key: exportPublicKey(keys.publicKey), relay: "wss://relay.ovis.example" };
@@ -74,7 +74,9 @@ async function refusesReady(ready: (text: string) => string, noHybrid = false): 
   // the phone's refusal closes the carrier while the PC is still in its handshake
   void openDaemonSecureChannel(tap.pc, { daemonKeyPair: keys, suites: () => [2, 1] }).catch(() => {});
   const opening = openRelayChannel(offer, { store, socket: () => tap.phone, noHybrid });
-  expect(await bounded(opening.then(() => undefined, (error: unknown) => error), 10_000, "the refused open")).toBeInstanceOf(Error);
+  const refusal = await bounded(opening.then(() => undefined, (error: unknown) => error), 10_000, "the refused open");
+  expect(refusal).toBeInstanceOf(Error);
+  expect((refusal as Error).message).toBe(reason);
   expect(await bounded(tap.closed, 10_000, "the carrier's close")).toEqual({ by: "phone", code: PROTECTED_HANDSHAKE_FAILED_CLOSE_CODE });
   expect(Object.hasOwn(envelope(tap.hello), "ovis")).toBe(!noHybrid);
   expect(writes).toBe(0);
@@ -119,11 +121,13 @@ function recordedSocket(url: string, editHello?: (text: string) => string) {
 /** This PC's direct carrier with suite 2 on, as RelayService starts it, and a phone paired to it. */
 async function directPc() {
   const fixture = relayFixture();
+  cleanup.push(() => fixture.close());
   const identity = loadRelayIdentity(fixture.stateDir);
   const direct = new DirectCarrier({ identity, services: fixture.app.context.services, port: fixture.app.port, addresses: () => ["127.0.0.1"],
     preferredPort: 0, peerAllowed: () => true, suites: () => [2, 1], suiteRecord: (suites) => signedSuiteRecord(fixture.stateDir, identity, suites) });
+  // stopped before the host, even when start fails
+  cleanup.push(() => direct.stop());
   await direct.start();
-  cleanup.push(() => fixture.close(), () => direct.stop());
   const device = await relayDevice(fixture);
   const offer: RelayOffer = { v: 1, server_id: identity.server_id, server_public_key: identity.public_key, relay: "wss://relay.ovis.example" };
   let saved: RelayDevice | undefined = { server_id: offer.server_id, device_id: device.id, private_key: device.keys.privateKey,
@@ -271,20 +275,27 @@ describe("E-04 never down: a failure of suite 2 is an error, never a classical s
       };
       return tap.phone;
     };
-    const hellos = (): boolean[] => taps.filter((tap) => tap.hello !== undefined).map((tap) => Object.hasOwn(envelope(tap.hello), "ovis"));
+    // every Noise hello the phone sent, on any relay and at any point of its socket, not only the first text of each
+    const hellos = (): string[] => taps.flatMap((tap) => tap.texts.filter((text) => text.from === "phone" && envelope(text.text).type === "e2ee_hello"))
+      .map((text) => text.text);
+    const tapped = (): number => taps.filter((tap) => tap.hello !== undefined).length;
     const open = () => openRelayChannelWithFallback(offer, { store, socket }, openRelayChannel);
     expect(await bounded(open().then(() => undefined, (error: unknown) => error), 10_000, "the refused open")).toBeInstanceOf(Error);
     expect([...relays].sort()).toEqual(["relay-ap.ovis.sh", "relay.ovis.sh"]);
     expect(pings).toBeGreaterThanOrEqual(1);
     const refused = taps.find((tap) => tap.hello !== undefined)!;
     expect(await bounded(refused.closed, 10_000, "the carrier's close")).toEqual({ by: "phone", code: PROTECTED_HANDSHAKE_FAILED_CLOSE_CODE });
-    // one Noise hello in the whole attempt, with suite 2 in it: no relay, the alternate included, saw a classical retry
-    expect(hellos()).toEqual([true]);
+    // one Noise hello in the whole attempt (a retransmission of it at most), with suite 2 in it: no relay, the alternate
+    // included, saw a classical retry
+    expect(tapped()).toBe(1);
+    expect(Object.hasOwn(envelope(refused.hello), "ovis")).toBe(true);
+    expect([...new Set(hellos())]).toEqual([refused.hello!]);
     expect(writes).toBe(0);
     tampering = false;
     const { channel } = await bounded(open(), 10_000, "the next open");
     cleanup.push(() => channel.close());
-    expect(hellos()).toEqual([true, true]);
+    expect(tapped()).toBe(2);
+    expect(hellos().every((text) => Object.hasOwn(envelope(text), "ovis"))).toBe(true);
     expect(channel.security).toEqual({ suite: 2 });
   });
 
@@ -300,12 +311,14 @@ describe("E-04 never down: a failure of suite 2 is an error, never a classical s
   });
 
   it.each([
-    ["answers both suites", false, editReady((ready) => ({ ...ready, protected: { v: 1, message: base64(new Uint8Array(50)) } }))],
-    ["names a suite that was not offered", false, editReady((ready) => ({ ...ready, ovis: { ...(ready.ovis as object), suite: 3 } }))],
-    ["answers suite 2 to a phone that left it out", true,
+    ["answers both suites", false, "ready answers two suites",
+      editReady((ready) => ({ ...ready, protected: { v: 1, message: base64(new Uint8Array(50)) } }))],
+    ["names a suite that was not offered", false, "daemon selected an unoffered suite",
+      editReady((ready) => ({ ...ready, ovis: { ...(ready.ovis as object), suite: 3 } }))],
+    ["answers suite 2 to a phone that left it out", true, "daemon selected an unoffered suite",
       editReady(() => ({ type: "e2ee_ready", ovis: { v: 2, suite: 2, m2: base64(new Uint8Array(1154)) } }))],
-  ] as const)("refuses a ready that %s with a 4002", async (_, noHybrid, edit) => {
-    await refusesReady(edit, noHybrid);
+  ] as const)("refuses a ready that %s with a 4002", async (_, noHybrid, reason, edit) => {
+    await refusesReady(edit, reason, noHybrid);
   });
 });
 
