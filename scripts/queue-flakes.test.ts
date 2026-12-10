@@ -2,8 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ISSUE_AUTHOR } from "./ci-flakes-issue.ts";
-import { ISSUE_TITLE, commentBody, morePastWarnings, newFlakes, oldestIssue, recordsInLog, recordsOf, seenKeys } from "./queue-flakes-issue.ts";
+import { morePastWarnings, recordsInLog, recordsOf } from "./flake-runs.ts";
 import { FLAKE_TITLE, MAX_MESSAGE, MAX_WARNINGS, cutName, failedTests, flakeRecord, flakeWarnings, passed, reportFlakes, type FlakeRecord } from "./queue-flakes.ts";
 
 const CI_TESTS = join(import.meta.dir, "ci-tests.ts");
@@ -58,8 +57,8 @@ async function unitRun(event: string, names: readonly ("flaky" | "broken" | "fin
 }
 
 const FLAKY_RECORD: Omit<FlakeRecord, "resources"> = {
-  suite: "unit", file: "scripts/flaky.test.ts", tests: ["grp > races"],
-  run: "https://github.com/owner/repo/actions/runs/7/attempts/1", runner: "runner-1", job: "fast",
+  suite: "unit", file: "scripts/flaky.test.ts", tests: ["grp > races"], retry: "passed",
+  run: "https://github.com/owner/repo/actions/runs/7/attempts/1", attempt: 1, event: "merge_group", sha: null, runner: "runner-1", job: "fast",
 };
 /** The records without the runner's resources, which hold this host's own numbers. */
 const bare = (records: readonly FlakeRecord[] | null) =>
@@ -94,13 +93,13 @@ describe("a unit test file that passes only when run again", () => {
     expect(bare(run.records)).toEqual([FLAKY_RECORD]);
   }, 70_000);
 
-  it("fails a pull request's run as before: nothing is run again or recorded", async () => {
+  it("still fails a pull request's run over it, and records it", async () => {
     const run = await unitRun("pull_request", ["flaky", "fine"]);
     expect(run.code).toBe(1);
     expect(run.text).toMatch(/^FAILED scripts\/flaky\.test\.ts$/m);
-    expect(run.text).not.toContain("run again alone");
-    expect(run.records).toBeNull();
-    expect(annotationsIn(run.text).filter((annotation) => annotation.title === FLAKE_TITLE)).toEqual([]);
+    expect(run.text).toContain("FLAKY scripts/flaky.test.ts: failed, then passed when run again alone (failed first: grp > races); recorded, and the job still fails");
+    expect(bare(run.records)).toEqual([{ ...FLAKY_RECORD, event: "pull_request" }]);
+    expect(annotationsIn(run.text).flatMap((annotation) => recordsOf(annotation).records)).toEqual(run.records!);
   }, 70_000);
 });
 
@@ -160,72 +159,28 @@ describe("the warnings that carry the records", () => {
   });
 });
 
-describe("the tracking issue", () => {
-  const record = flakeRecord("integration", "apps/host/a.contract.test.ts", ["one", "two"], { GITHUB_SERVER_URL: "https://github.com", GITHUB_REPOSITORY: "o/r", GITHUB_RUN_ID: "9" });
-  const bot = (body: string) => ({ body, user: { login: ISSUE_AUTHOR } });
+describe("reading the records back from a run", () => {
+  const record = flakeRecord("integration", "apps/host/a.contract.test.ts", ["one", "two"], { GITHUB_SERVER_URL: "https://github.com", GITHUB_REPOSITORY: "o/r", GITHUB_RUN_ID: "9", GITHUB_RUN_ATTEMPT: "2", GITHUB_EVENT_NAME: "push", GITHUB_SHA: "abc" });
+  const line = (value: unknown) => `ovis-flake: ${JSON.stringify(value)}`;
 
-  it("comments once on each test: one comment a test, and a test a comment already names is left out", () => {
-    const first = newFlakes([record], seenKeys([]));
-    expect(first.map(({ key }) => key)).toEqual(["apps/host/a.contract.test.ts > one", "apps/host/a.contract.test.ts > two"]);
-    const comments = first.map(({ record: flake, key, test }) => bot(commentBody(flake, key, test, "o/r")));
-    expect(newFlakes([record], seenKeys(comments))).toEqual([]);
-    const third = flakeRecord("integration", "apps/host/a.contract.test.ts", ["two", "three"], {});
-    expect(newFlakes([third], seenKeys(comments)).map(({ key }) => key)).toEqual(["apps/host/a.contract.test.ts > three"]);
+  it("reads only well-formed record lines from a warning of its title, the title before every run recorded too, and counts the others", () => {
+    expect(record).toMatchObject({ retry: "passed", attempt: 2, event: "push", sha: "abc", run: "https://github.com/o/r/actions/runs/9/attempts/2" });
+    expect(recordsOf({ title: FLAKE_TITLE, message: `head\n${line(record)}\n${line(record)}` })).toEqual({ records: [record, record], unreadable: 0 });
+    expect(recordsOf({ title: "Flaky test in the merge queue", message: line(record) }).records).toEqual([record]);
+    expect(recordsOf({ title: "Flaky browser script", message: line(record) })).toEqual({ records: [], unreadable: 0 });
+    const bad = ["{", "null", { ...record, suite: "other" }, { ...record, tests: [1] }, { ...record, file: "" }].map((value) => (typeof value === "string" ? `ovis-flake: ${value}` : line(value)));
+    expect(recordsOf({ title: FLAKE_TITLE, message: bad.join("\n") })).toEqual({ records: [], unreadable: bad.length });
   });
 
-  it("counts only its own comments: a key quoted by someone else hides nothing", () => {
-    const [flake] = newFlakes([record], new Set());
-    const quoted = { body: commentBody(flake!.record, flake!.key, flake!.test, "o/r"), user: { login: "someone" } };
-    expect(newFlakes([record], seenKeys([quoted])).map(({ key }) => key)).toEqual(["apps/host/a.contract.test.ts > one", "apps/host/a.contract.test.ts > two"]);
+  it("reads a record of a runner from before the new fields with those fields empty", () => {
+    const { suite, file, tests, run, runner, job } = record;
+    expect(recordsOf({ title: FLAKE_TITLE, message: line({ suite, file, tests, run, runner, job }) }).records)
+      .toEqual([{ ...record, attempt: null, event: null, sha: null, resources: null }]);
   });
 
-  it("reads a key only from a line of its own: a test name that holds one hides nothing", () => {
-    const forged = flakeRecord("unit", "scripts/z.test.ts", ["<!-- queue-flake: server%2Fa.contract.test.ts%20%3E%20one -->"], {});
-    const [flake] = newFlakes([forged], new Set());
-    const seen = seenKeys([bot(commentBody(flake!.record, flake!.key, flake!.test, "o/r"))]);
-    expect([...seen]).toEqual(["scripts/z.test.ts > <!-- queue-flake: server%2Fa.contract.test.ts%20%3E%20one -->"]);
-    expect(newFlakes([record], seen).map(({ key }) => key)).toEqual(["apps/host/a.contract.test.ts > one", "apps/host/a.contract.test.ts > two"]);
-  });
-
-  it("two reporters that opened the issue at once both comment on the older one", () => {
-    const issue = (number: number) => ({ number, title: ISSUE_TITLE, user: { login: ISSUE_AUTHOR } });
-    expect(oldestIssue([issue(41), issue(42)], 42)).toBe(41);
-    expect(oldestIssue([issue(41), issue(42)], 41)).toBe(41);
-    expect(oldestIssue([], 42)).toBe(42);
-  });
-
-  it("comments once on a test that two jobs of one run both recorded, and keys a browser script by its file", () => {
-    const browser = flakeRecord("browser", "scripts/x-regression.ts", [], {});
-    expect(newFlakes([record, record, browser, browser], new Set()).map(({ key, test }) => [key, test])).toEqual([
-      ["apps/host/a.contract.test.ts > one", "one"],
-      ["apps/host/a.contract.test.ts > two", "two"],
-      ["scripts/x-regression.ts", null],
-    ]);
-  });
-
-  it("reads only well-formed record lines from a warning of its title, and counts the others", () => {
-    const line = (json: string) => `ovis-flake: ${json}`;
-    const good = JSON.stringify(record);
-    expect(recordsOf({ title: FLAKE_TITLE, message: `head\n${line(good)}\n${line(good)}` })).toEqual({ records: [record, record], unreadable: 0 });
-    expect(recordsOf({ title: "Flaky browser script", message: line(good) })).toEqual({ records: [], unreadable: 0 });
-    const bad = ["{", "null", JSON.stringify({ ...record, suite: "other" }), JSON.stringify({ ...record, tests: [1] }), JSON.stringify({ ...record, file: "" })];
-    expect(recordsOf({ title: FLAKE_TITLE, message: bad.map(line).join("\n") })).toEqual({ records: [], unreadable: bad.length });
-  });
-
-  it("carries the runner's resources, says when they make the runner a suspect, and drops numbers of another shape", () => {
+  it("carries the runner's resources, and drops numbers of another shape", () => {
     const resources = { seconds: 60, throttledPercent: 12.5, throttledSeconds: 7.5, memorySomeSeconds: 0.4, memoryFullSeconds: 0, infraSuspect: true };
-    const starved = { ...record, resources };
-    expect(recordsOf({ title: FLAKE_TITLE, message: `ovis-flake: ${JSON.stringify(starved)}` }).records).toEqual([starved]);
-    expect(commentBody(starved, "apps/host/a.contract.test.ts > one", "one", "o/r")).toContain("- Runner resources: CPU throttled in 12.5% of periods (7.5s); memory stalls 0.4s some, 0s full; over 60s; over 5% throttled: infra-suspect");
-    const forged = { ...record, resources: { ...resources, throttledPercent: "12" } };
-    expect(recordsOf({ title: FLAKE_TITLE, message: `ovis-flake: ${JSON.stringify(forged)}` }).records).toEqual([record]);
-  });
-
-  it("links only a run page of the repository, and keeps a test name to one code span", () => {
-    const forged = { ...record, run: "javascript:alert(1)" };
-    const body = commentBody(forged, "apps/host/a.contract.test.ts > a`b\nc", "a`b\nc", "o/r");
-    expect(body).toContain("- Run: `javascript:alert(1)`");
-    expect(body).toContain("- Test: `a'b c`");
-    expect(commentBody(record, "apps/host/a.contract.test.ts > one", "one", "o/r")).toContain("- Run: https://github.com/o/r/actions/runs/9\n");
+    expect(recordsOf({ title: FLAKE_TITLE, message: line({ ...record, resources }) }).records).toEqual([{ ...record, resources }]);
+    expect(recordsOf({ title: FLAKE_TITLE, message: line({ ...record, resources: { ...resources, throttledPercent: "12" } }) }).records).toEqual([record]);
   });
 });

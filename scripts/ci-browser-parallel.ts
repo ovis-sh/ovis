@@ -8,7 +8,7 @@ import { basename, dirname, join, relative, resolve } from "node:path";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { QUARANTINE, QUARANTINE_MAX_DAYS, type QuarantineEntry } from "./ci-browser-quarantine.ts";
-import { flakeRecord, passesOnRetry, reportFlakes, workflowData } from "./queue-flakes.ts";
+import { flakeRecord, passesOnRetry, recordsFlakes, reportFlakes, soakRun, workflowData } from "./queue-flakes.ts";
 import { reportResources, resourceClock, type Resources } from "./runner-resources.ts";
 
 const repo = join(import.meta.dir, "..");
@@ -648,7 +648,12 @@ async function main(): Promise<void> {
   };
 
   // first: GitHub keeps only a step's first 10 warnings, and the records are what the tracking issue reads
-  if (queueRun) reportFlakes("browser", notQuarantined.map((r) => flakeRecord("browser", r.script, [], process.env, r.firstResources ?? null)));
+  if (recordsFlakes()) {
+    reportFlakes("browser", [
+      ...flaky.map((r) => flakeRecord("browser", r.script, [], process.env, r.firstResources ?? null)),
+      ...(soakRun() ? failed.map((r) => flakeRecord("browser", r.script, [], process.env, r.firstResources ?? null, "failed")) : []),
+    ]);
+  }
   reportResources("browser", clock.since());
   for (const result of flaky) {
     const detail = failureDetail(result);

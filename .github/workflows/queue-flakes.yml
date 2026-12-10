@@ -1,24 +1,29 @@
-name: Merge queue flakes
-# Once a merge queue run of CI has ended: the tests that failed and then passed when run again there, which did not fail
-# their job (scripts/queue-flakes.ts), raised into one tracking issue, one comment per test the first time it is seen
-# (scripts/queue-flakes-issue.ts). A job of its own holds the issues: write token, so no test job gets one. It reads the
-# run's warnings, never its artifacts, and as a workflow_run it runs main's copy of this file and of the script, never
-# the queued pull request's.
+name: Flake ledger
+# Once a run of CI or Soak has ended: the flaky tests it recorded (scripts/queue-flakes.ts) and, from a run's second
+# attempt on, its jobs that failed and passed when rerun, written into the flake ledger, one issue per test and one
+# comment per sighting (scripts/flake-ledger.ts record). It runs only where there can be one: a merge queue run (where
+# a flake passes), a failed run (where it does not), a rerun, a soak run. A job of its own holds the issues: write token,
+# so no test job gets one. It reads the run's warnings and logs, never its artifacts, and as a workflow_run it runs
+# main's copy of this file and of the script, never the pull request's. A fork's run is never read.
 on:
   workflow_run:
-    workflows: [CI]
+    workflows: [CI, Soak]
     types: [completed]
 permissions:
   contents: read
-# one group per CI run, never one for all: GitHub keeps one waiting run a group and cancels the one it replaces, which
-# would drop that run's flakes. Two runs that end together may then both comment on a test both saw, which loses nothing.
+# one group per run attempt, never one for all: GitHub keeps one waiting run a group and cancels the one it replaces,
+# which would drop that run's flakes. Two runs that end together may then both open an issue for one new test, which
+# loses nothing: the next run comments on the older one.
 concurrency:
-  group: queue-flakes-${{ github.event.workflow_run.id }}
+  group: flake-ledger-${{ github.event.workflow_run.id }}-${{ github.event.workflow_run.run_attempt }}
   cancel-in-progress: false
 jobs:
   record:
-    name: Record merge queue flakes
-    if: github.event.workflow_run.event == 'merge_group'
+    name: Record flakes in the ledger
+    if: >-
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      (github.event.workflow_run.event == 'merge_group' || github.event.workflow_run.conclusion == 'failure' ||
+      github.event.workflow_run.run_attempt > 1 || github.event.workflow_run.name == 'Soak')
     # GitHub-hosted: it needs gh and Bun only, and holds issues: write
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -34,10 +39,10 @@ jobs:
       - uses: ./.github/actions/setup-ci
         with:
           cache: none
-      - name: Raise the run's flakes into the tracking issue
+      - name: Record the run's flakes in the ledger
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.event.workflow_run.id }}
           RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
-        run: bun scripts/queue-flakes-issue.ts --repo "$REPO" --run "$RUN_ID" --attempt "$RUN_ATTEMPT"
+        run: bun scripts/flake-ledger.ts record --repo "$REPO" --run "$RUN_ID" --attempt "$RUN_ATTEMPT"
