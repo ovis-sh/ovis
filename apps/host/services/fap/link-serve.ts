@@ -1,7 +1,7 @@
 import { accessSync, constants, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
-import { WINDOW_SECRET_ENV } from "../../../../shared/machines.ts";
+import { WINDOW_SECRET_ENV } from "../../../../packages/protocol/machines.ts";
 import type { LinePipe } from "./pipe-link.ts";
 
 /** Why this PC has no agent link to offer right now: a closed list the UI words itself. */
