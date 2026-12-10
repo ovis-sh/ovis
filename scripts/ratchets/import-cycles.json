@@ -66,10 +66,6 @@
     "packages/hc/snapshot.ts"
   ],
   [
-    "packages/protocol/markdown.ts",
-    "packages/protocol/markdownHtml.ts"
-  ],
-  [
     "apps/web/src/components/FilesDialog.tsx",
     "apps/web/src/components/lazySurfaces.ts"
   ],
