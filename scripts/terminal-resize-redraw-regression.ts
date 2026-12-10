@@ -1,11 +1,17 @@
 /**
  * A pane open on a desktop and a phone: coming back to the desktop sends its size, and the program's redraw is drawn
  * whole. The program here redraws as agy 1.5.25 does after a resize: a synchronized update that erases its screen and
- * closes, a clear 140 ms later, then the redraw. Everything the desktop page receives comes 80 ms late. Every animation
- * frame of the desktop from its return on shows the program's 13 rows; before, it showed the erased screen for ~150 ms.
+ * closes, then a clear and the redraw. Everything the desktop page receives comes 80 ms late, and the redraw reaches the
+ * page GAP_MS after the erase. Every animation frame of the desktop from its return on shows the program's 13 rows;
+ * before, it showed the erased screen until the redraw came.
+ *
+ * The hold that keeps the erased screen back is capped (REDRAW_HOLD_MS in lib/ghostty/terminal.ts): a redraw that comes
+ * later is drawn after the erased screen, by design. So the gap is not left to the program's sleep, which a loaded
+ * runner stretched past the cap (an erase at 175 ms, the redraw at 375 ms): the page holds the program's output until
+ * the whole redraw has reached it, then hands the parts on with the gap timed on the page's own clock.
  */
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "playwright-core";
 import { herdrRpc } from "../apps/host/herdr/client.ts";
@@ -15,12 +21,18 @@ import { shownRow, shownRows } from "./shown-rows.ts";
 
 const DELAY_MS = 80;
 const ROWS = 13;
+/** between the erase and the redraw on the page: six 60 Hz frames of quiet on the erased screen, half the hold's cap */
+const GAP_MS = 100;
 
-/** agy's redraw after a resize, in its parts and with its gaps (term-input-flicker lane, evidence/resize-flash.json) */
+/**
+ * agy's redraw after a resize, in its parts (term-input-flicker lane, evidence/resize-flash.json). While `armed` exists,
+ * it writes the rest only once the test opens `redraw-gate`, so the erase reaches the page alone.
+ */
 const PROGRAM = String.raw`
-import os, signal, time
+import os, signal
 def screen(label):
     return "\r\n".join(f"{label} row {i}" for i in range(${ROWS})).encode()
+os.mkfifo("redraw-gate")
 os.write(1, b"\x1b[2J\x1b[3J\x1b[H" + screen("start"))
 pending = 0
 def winch(*_):
@@ -34,15 +46,80 @@ while True:
         continue
     done = pending
     os.write(1, b"\x1b[?2026h\x1b[?25l\r\x1b[12A\x1b[J\x1b[A\x1b[20Cstatus\r\x1b[?2026l")
-    time.sleep(0.14)
+    if os.path.exists("armed"):
+        with open("redraw-gate") as gate:
+            gate.read()
     os.write(1, b"\x1b[2J\x1b[3J\x1b[H")
-    time.sleep(0.01)
     os.write(1, screen(f"redraw-{done}"))
 `;
 
 interface Frame { t: number; filled: number; first: string }
 interface Arrival { t: number; size: number; zstd: boolean }
-declare global { interface Window { redrawFrames: { frames: Frame[]; recording: boolean }; sentSizes: [number, number][]; ptyArrivals: Arrival[] } }
+interface RedrawGate { arm(lastRow: string): void; erased: boolean }
+declare global { interface Window { redrawFrames: { frames: Frame[]; recording: boolean }; sentSizes: [number, number][]; ptyArrivals: Arrival[]; redrawGate: RedrawGate } }
+
+/**
+ * An init script, before delayInbound: once armed, the sockets' pane output is held until the program's redraw has
+ * reached the page (`lastRow`), then herdr's frames up to the erased one are handed on, and the rest `gap` ms later, so
+ * the parts reach the terminal with that gap whatever the runner's load did to them on the way. herdr draws the program
+ * as frames of its own, each a synchronized update that moves to each changed row's first cell: the erased one shows
+ * "status" and none of the program's rows, and the redraw's last row comes whole after it, the screen there blank.
+ * `erased` says it is here. The page's attach offers no zstd, so the frames come as text the gate can read. A held
+ * message is stopped before any listener sees it and dispatched again when handed on.
+ */
+function gateRedraw(gap: number): void {
+  let state: "open" | "holding" | "erased" | "releasing" = "open";
+  let lastRow = "";
+  let now: MessageEvent[] = [];
+  let later: MessageEvent[] = [];
+  const handedOn = new WeakSet<Event>();
+  const gate: RedrawGate = window.redrawGate = { arm: (row) => { state = "holding"; lastRow = row; }, erased: false };
+  const hold = (socket: WebSocket, event: MessageEvent): void => {
+    const again = (held: MessageEvent): void => {
+      const copy = new MessageEvent("message", { data: held.data });
+      handedOn.add(copy);
+      socket.dispatchEvent(copy);
+    };
+    const text = (JSON.parse(event.data as string) as { data: string }).data;
+    if (state === "holding") {
+      now.push(event);
+      if (gate.erased || (text.includes("status") && !text.includes(" row "))) gate.erased = true;
+      if (gate.erased && text.includes("\x1b[?2026l")) state = "erased";
+      return;
+    }
+    later.push(event);
+    if (state === "erased" && text.includes(lastRow)) {
+      state = "releasing";
+      for (const held of now) again(held);
+      setTimeout(() => {
+        for (const held of later) again(held);
+        state = "open";
+        now = [];
+        later = [];
+      }, gap);
+    }
+  };
+  const Base = window.WebSocket;
+  window.WebSocket = class extends Base {
+    constructor(...args: ConstructorParameters<typeof WebSocket>) {
+      super(...args);
+      // registered before any other listener (and the onmessage handler), on the socket itself, not through a subclass
+      EventTarget.prototype.addEventListener.call(this, "message", (event: Event) => {
+        const data = (event as MessageEvent).data;
+        if (state === "open" || handedOn.has(event) || typeof data !== "string" || !data.startsWith('{"type":"pty-data"')) return;
+        event.stopImmediatePropagation();
+        hold(this, event as MessageEvent);
+      });
+    }
+    override send(data: Parameters<WebSocket["send"]>[0]): void {
+      if (typeof data === "string" && data.startsWith("{") && data.includes('"compress"')) {
+        const message = JSON.parse(data) as { type?: string; compress?: string };
+        if (message.type === "attach") { delete message.compress; data = JSON.stringify(message); }
+      }
+      super.send(data);
+    }
+  };
+}
 
 /**
  * An init script, after delayInbound: when each pane output message reaches the page's handlers (its size and whether it
@@ -123,6 +200,7 @@ await withLiveBrowser({ tempPrefix: "ovis-resize-redraw-" }, async ({ root, orig
     settings: { language: "en" },
     url,
     beforeGoto: async (_page, context) => {
+      await context.addInitScript(gateRedraw, GAP_MS);
       await context.addInitScript(delayInbound, DELAY_MS);
       await context.addInitScript(recordSentSizes);
       await context.addInitScript(recordPtyArrivals);
@@ -144,8 +222,14 @@ await withLiveBrowser({ tempPrefix: "ovis-resize-redraw-" }, async ({ root, orig
 
       // back on the desktop: its window takes the focus, it sends its size, the program redraws in parts
       await desktop.evaluate(startRecording, shownRow());
+      writeFileSync(join(root, "armed"), "");
+      await desktop.evaluate((row) => window.redrawGate.arm(row), `\x1b[${ROWS};1Hredraw-${before + 1}`);
       await desktop.bringToFront();
       await desktop.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await desktop.waitForFunction(() => window.redrawGate.erased, null, { timeout: 30_000 });
+      // the erase is on the page: the program writes the rest now, once (a later resize redraws ungated)
+      rmSync(join(root, "armed"));
+      writeFileSync(join(root, "redraw-gate"), "go");
       await rowsInclude(desktop, rows, `redraw-${before + 1} row ${ROWS - 1}`);
       await desktop.evaluate(() => new Promise<void>((done) => { let left = 10; const next = () => (--left <= 0 ? done() : requestAnimationFrame(next)); requestAnimationFrame(next); }));
       const frames = await desktop.evaluate(() => { window.redrawFrames.recording = false; return window.redrawFrames.frames; });
@@ -162,9 +246,9 @@ await withLiveBrowser({ tempPrefix: "ovis-resize-redraw-" }, async ({ root, orig
         .filter((arrival) => arrival.t >= start - 100 && arrival.t <= partial.at(-1)!.t + 300)
         .map((arrival) => `${Math.round(arrival.t - start)}ms ${arrival.size}${arrival.zstd ? " zstd" : ""}`);
       assert.deepEqual(partial.map((frame) => `${Math.round(frame.t - start)}ms: ${frame.filled} rows, ${JSON.stringify(frame.first)}`), [],
-        `the desktop showed the program's erased screen in ${partial.length} of ${frames.length} frames at an ${DELAY_MS} ms delay; pane output reached the page at ${JSON.stringify(arrivals)}`);
+        `the desktop showed the program's erased screen in ${partial.length} of ${frames.length} frames at an ${DELAY_MS} ms delay and a ${GAP_MS} ms gap; pane output reached the page at ${JSON.stringify(arrivals)}`);
       console.log(`ok ${frames.length} frames, every one with the program's ${ROWS} rows`);
     });
   });
-  console.log(`PASS a redraw after a resize this viewer sent is drawn whole, never the screen the program erased first (${DELAY_MS} ms delay)`);
+  console.log(`PASS a redraw after a resize this viewer sent is drawn whole, never the screen the program erased first (${DELAY_MS} ms delay, ${GAP_MS} ms gap)`);
 });
