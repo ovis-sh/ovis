@@ -1,11 +1,10 @@
 /**
- * A PC key's suite history on this device (DESIGN 2.3 "Client rules for the record"): the observations each connection
- * made of the PC's suites, kept on the device's row with admission and written to the history after it, one write at a
- * time per key, deciding the record's change and the notice inside the write.
+ * A relay client's record of what it learned of each PC's security suites (RelayDeviceStore `suites`): the observation
+ * each admission makes, written to the history after admission, and the notices that history decides (../relay-channel.ts).
  */
-import { nextSuiteRecord, suiteNotice } from "../crypto/suite-record.ts";
-import type { SuiteNotice } from "../crypto/suite-record.ts";
-import type { RelayDevice, RelayDeviceStore, SuiteObservation } from "./relay-device.ts";
+import { nextSuiteRecord, suiteNotice } from "../../crypto/suite-record.ts";
+import type { SuiteNotice } from "../../crypto/suite-record.ts";
+import type { RelayDevice, RelayDeviceStore, SuiteObservation } from "../relay-device.ts";
 
 /** The Noise suite every channel opened here runs: NK, suite 1. */
 export const CHANNEL_SUITE = 1;

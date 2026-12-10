@@ -11,6 +11,8 @@ import type { ResumeAnswer, ResumeRefusalCode } from "../crypto/resume-keys.ts";
 import { ClientResume, isReceipt, ResumeAdapter } from "./relay-resume.ts";
 import type { ClientResumeAttempt } from "./relay-resume.ts";
 import type { SuiteNotice } from "../crypto/suite-record.ts";
+import { admissionStamp, CHANNEL_SUITE, enqueue, keyHistory, logRecordChange, SUITE_PENDING_MAX, suiteHistory, writeObservations } from "./relay-channel/suite-history.ts";
+import type { SuiteHistory } from "./relay-channel/suite-history.ts";
 import { fromBase64Url, PAIR_APPROVAL_MS, pairCommitment, pairDigits, randomPairNonce, toBase64Url } from "../crypto/relay-pair-sas.ts";
 import type { SecureChannel, Transport } from "./relay-e2ee.ts";
 import { ACCOUNT_FEATURE, ACCOUNT_LISTING_ERRORS, ACCOUNT_OPENS_ALL_FEATURE, decodeFrame, DIRECT_CARRIER, E2EE_REKEY, E2EE_RESUME, E2EE_SUITE, DIRECT_TAILNET, FrameType, isDirectCarrier, isTailnetCarrier, KEY_PROOF_FEATURE, LARGE_WS_MESSAGES, LIMITS_V1, MuxProtocolError, PAIR_INTENT_ACCOUNT, PAIR_INTENT_PC, PAIR_INTENT_VOUCHED, PAIR_PC_PROOF, PAIR_SAS_FEATURE, PC_CODE_ACCOUNT_ONLY, RELAY_HINTS, RELAY_PROTOCOL, SERVER_TIME_HEADER } from "./relay-mux.ts";
@@ -25,10 +27,6 @@ import { getDevice, sign } from "./relay-device.ts";
 import { accountDeviceId } from "../crypto/account-records.ts";
 import { RELAY_CLIENTS_FULL, RELAY_NEW_SESSIONS_CLOSE, RELAY_OVER_CAP_CLOSE, RELAY_PENDING_FULL } from "../protocol/relay-pass.ts";
 import type { RelayDevice, RelayDeviceStore, SuiteObservation } from "./relay-device.ts";
-import { admissionStamp, CHANNEL_SUITE, enqueue, keyHistory, logRecordChange, SUITE_PENDING_MAX, suiteHistory, writeObservations } from "./relay-suite-history.ts";
-import type { SuiteHistory } from "./relay-suite-history.ts";
-
-export { HISTORY_ORDER_MS, SUITE_APPLIED_MAX } from "./relay-suite-history.ts";
 
 export class AccountOpenUnsupportedError extends Error {
   constructor() {
@@ -260,13 +258,6 @@ export interface RelayChannelOptions {
    */
   readonly onRelay?: (relay: string | null, candidates: readonly string[]) => void;
   /**
-   * Shows a weaker-suite notice for this PC (packages/crypto/suite-record.ts suiteNotice). It comes after admission, once
-   * this connection's observation is in the suite history, never before the channel opens and never as a reason to refuse.
-   * `pc_older` comes on every connection to an older PC; `pc_suite_off` comes once, and stays owed until a caller with
-   * this option was told.
-   */
-  readonly onSecurityNotice?: (notice: SuiteNotice) => void;
-  /**
    * Offer E2EE_RESUME on a sign-in (docs/relay.md "Resume"): a channel the PC makes resumable outlives its carrier
    * (`onCarrierLost`) for the PC's window. Only a client with a suspend and resume loop offers it.
    */
@@ -281,6 +272,13 @@ export interface RelayChannelOptions {
   readonly resume?: ClientResumeAttempt;
   /** The clock of the channel's engine and of its resume attempts; the page's monotonic clock by default. */
   readonly clock?: MuxClock;
+  /**
+   * Shows a weaker-suite notice for this PC (packages/crypto/suite-record.ts suiteNotice). It comes after admission, once
+   * this connection's observation is in the suite history, never before the channel opens and never as a reason to refuse.
+   * `pc_older` comes on every connection to an older PC; `pc_suite_off` comes once, and stays owed until a caller with
+   * this option was told.
+   */
+  readonly onSecurityNotice?: (notice: SuiteNotice) => void;
 }
 export interface RelayChannel {
   readonly mux: MuxEngine;
@@ -758,12 +756,10 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
         return rest;
       }));
     };
-    /** The interval the PC selected: every resumed carrier of this session rekeys at it too. */
-    let rekeyInterval: number | undefined;
     /**
      * Writes this connection's observation (kept on its row with admission) to the history after admission, never waited
      * for: the notice, the move of `best` and the record's change are all decided on the history as it is when the store
-     * writes it (applyObservation), so the record change logged and the notice shown are the ones stored.
+     * writes it (suite-history.ts applyObservation), so the record change logged and the notice shown are the ones stored.
      */
     const observe = (observation: SuiteObservation): void => {
       const history = suiteHistory(options.store);
@@ -777,6 +773,8 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
     };
     const failed = (error: unknown): void => stop(error instanceof Error ? error : new Error(String(error)));
     let finalWelcome = false;
+    /** The interval the PC selected: every resumed carrier of this session rekeys at it too. */
+    let rekeyInterval: number | undefined;
     /**
      * Handles the final WELCOME as it is decrypted, not in the queue `receive` reads it from, for two things that cannot
      * wait there. The strip check: a sign-in may still await its signature in that queue, and a close handled meanwhile

@@ -86,6 +86,7 @@ for (const [tag, commit] of RELAY_COMPAT_TAGS) {
     // the old PC ignored the offer of resume: the channel ends with its carrier, as it always did
     expect(signedIn.server.features).not.toContain(E2EE_RESUME);
     expect(signedIn.resumable).toBe(false);
+    await wait(signedIn.historySaved!, "the suite history's write");
     expect(signedIn.security).toEqual({ suite: 1, notice: "pc_older" });
     const kept = (await store.get(offer.server_id))?.suite;
     expect([kept?.best, kept?.record, kept?.unshown]).toEqual([2, undefined, undefined]);
