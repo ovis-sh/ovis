@@ -23,11 +23,7 @@ const allowed: Record<string, string> = {
     'chmod +x "$RUNNER_TEMP/herdr-bin/herdr"',
     'echo "$RUNNER_TEMP/herdr-bin" >> "$GITHUB_PATH"',
   ].join("\n"),
-  "ci.yml/browser-other/Pinned ffmpeg for the relay media run": [
-    "set -euo pipefail",
-    'ffmpeg="$(bash scripts/ci-ffmpeg.sh --pinned)"',
-    'echo "FFMPEG=$ffmpeg" >> "$GITHUB_ENV"',
-  ].join("\n"),
+  "ci.yml/browser-other/Pinned ffmpeg for the relay media run": "bash scripts/ci-ffmpeg.sh --pinned",
   "windows-terminal-qa.yml/qa/Install checksum-pinned herdr 0.9.3": [
     "$zip = Join-Path $env:RUNNER_TEMP 'herdr-windows-x86_64.zip'",
     "$dir = Join-Path $env:RUNNER_TEMP 'herdr-bin'",
@@ -43,14 +39,20 @@ const allowed: Record<string, string> = {
   ].join("\n"),
 };
 
-test("the job's release token is step-local and each token step runs only reviewed download commands", () => {
+const files = workflowAndActionFiles()
+  .filter((path) => /^\.github\/(?:workflows\/[^/]+|actions\/.+\/action)\.ya?ml$/i.test(path))
+  .map((path) => [
+    path.replace(/^\.github\/(?:workflows|actions)\//, ""),
+    Bun.YAML.parse(readFileSync(join(root, path), "utf8")) as Partial<Workflow> & { runs?: { steps?: Step[] } },
+  ] as const);
+
+// This command allow-list covers the job token explicitly given to release downloads as env.GITHUB_TOKEN.
+// Other references to the same credential (including action inputs) are inventoried separately below.
+test("the GitHub job token given to release downloads is step-local and runs only reviewed download commands", () => {
   const hasToken = (env: Step["env"]) => Boolean(env?.["GITHUB_TOKEN"]);
   const actual: [string, string | undefined][] = [];
-  for (const path of workflowAndActionFiles()) {
-    if (!/^\.github\/(?:workflows\/[^/]+|actions\/.+\/action)\.ya?ml$/i.test(path)) continue;
-    const task = Bun.YAML.parse(readFileSync(join(root, path), "utf8")) as Partial<Workflow> & { runs?: { steps?: Step[] } };
-    expect(hasToken(task.env), path).toBe(false);
-    const name = path.replace(/^\.github\/(?:workflows|actions)\//, "");
+  for (const [name, task] of files) {
+    expect(hasToken(task.env), name).toBe(false);
     const jobs: Record<string, Job> = task.jobs ?? { composite: { steps: task.runs?.steps ?? [] } };
     for (const [job, data] of Object.entries(jobs)) {
       expect(hasToken(data.env), `${name}/${job}`).toBe(false);
@@ -63,11 +65,87 @@ test("the job's release token is step-local and each token step runs only review
         expect(shell, label).toBe(name === "windows-terminal-qa.yml" ? "pwsh" : name === "setup-ci/action.yml" ? "bash" : undefined);
         expect(step.env, label).toEqual({
           GITHUB_TOKEN: "${{ github.token }}",
-          ...(step.name === "Fetch released Rust PTY host" ? { REPOSITORY: "${{ github.repository }}" } : {}),
+          ...(step.name === "Fetch released Rust PTY host" ? {
+            REPOSITORY: "${{ github.repository }}",
+            PTY_TREE: "${{ steps.pty-trees.outputs.pty }}",
+            LAUNCHER_TREE: "${{ steps.pty-trees.outputs.launcher }}",
+          } : {}),
         });
         actual.push([label, step.run?.trim()]);
       }
     }
   }
   expect(actual.sort(([left], [right]) => left.localeCompare(right))).toEqual(Object.entries(allowed).sort(([left], [right]) => left.localeCompare(right)));
+});
+
+// Existing non-download uses, each allowed only at this step's env.GH_TOKEN.
+const otherUses = [
+  "beta.yml/pick/Pick the beta version",
+  "beta.yml/pick/Find the nightly APK",
+  "beta.yml/pick/Find the Rust PTY host",
+  "beta.yml/host-publish/Attach the binaries to their crate trees' prerelease",
+  "beta.yml/tag/Tag the beta",
+  "beta.yml/desktop-publish/Upload to the desktop-beta prerelease",
+  "beta.yml/android-publish/Upload to the android-nightly prerelease",
+  "ci-flakes.yml/report/Update the CI flakes issue",
+  "ci.yml/changes/Choose the Linux runner",
+  "ci.yml/changes/Find the last main commit CI passed",
+  "desktop-rollout.yml/plan/Work out the release's share",
+  "desktop-rollout.yml/attach/Replace the release's update feeds",
+  "desktop.yml/attach/Attach the desktop app to the release",
+  "pages.yml/current/Check the built commit is main's head",
+  "pages.yml/deploy/Verify deployment SHA is current",
+  "pty-sidecar-attach.yml/attach/Attach the Rust PTY host to the release",
+  "queue-flakes.yml/record/Raise the run's flakes into the tracking issue",
+  "release-validate.yml/reuse/Ask whether main's CI already passed this commit",
+  "release-validate.yml/render/Find the last published Ovis release",
+  "release.yml/publish/Publish the validated commit",
+  "release.yml/shell-attach/Attach the shell tarball and its SHA-256 to the release",
+  "remote-bundles.yml/release/Publish versioned bundles",
+];
+
+function tokenReferences(value: unknown, at: string, steps = false): string[] {
+  if (typeof value === "string") {
+    // An `if:` can use an expression without `${{ }}`, so scan the whole YAML scalar.
+    const references = value.match(/\b(?:github\s*(?:\.\s*token\b|\[\s*['"]token['"]\s*\])|secrets\s*(?:\.\s*GITHUB_TOKEN\b|\[\s*['"]GITHUB_TOKEN['"]\s*\]))/gi) ?? [];
+    return references.map(() => `${at} = ${value}`);
+  }
+  if (Array.isArray(value)) {
+    return value.flatMap((entry, index) => {
+      const step = entry as Step | null;
+      const part = steps && step ? step.name ?? step.id ?? index : index;
+      return tokenReferences(entry, `${at}/${part}`);
+    });
+  }
+  if (value && typeof value === "object") {
+    return Object.entries(value).flatMap(([key, item]) => [
+      ...tokenReferences(key, `${at}/(key)`),
+      ...tokenReferences(item, `${at}/${key}`, key === "steps"),
+    ]);
+  }
+  return [];
+}
+
+test("every explicit GitHub job-token reference is inventoried, including action inputs and environment aliases", () => {
+  const actual = files.flatMap(([file, config]) => tokenReferences(config, file));
+  const location = (step: string, variable: string) => {
+    if (step.startsWith("setup-ci/action.yml/composite/")) {
+      return `${step.replace("/composite/", "/runs/steps/")}/env/${variable}`;
+    }
+    const [file, job, ...name] = step.split("/");
+    return `${file}/jobs/${job}/steps/${name.join("/")}/env/${variable}`;
+  };
+  const expected = [
+    ...Object.keys(allowed).map((step) => location(step, "GITHUB_TOKEN")),
+    ...otherUses.map((step) => location(step, "GH_TOKEN")),
+  ].map((field) => `${field} = \${{ github.token }}`);
+  expect(actual.sort()).toEqual(expected.sort());
+});
+
+test("the job-token inventory sees action inputs, aliases and implicit conditions", () => {
+  const input = "${{ github.token }}";
+  const alias = "${{ inputs.use_token && secrets['GITHUB_TOKEN'] || '' }}";
+  const condition = "secrets.GITHUB_TOKEN != ''";
+  expect(tokenReferences({ with: { token: input }, env: { OTHER: alias }, if: condition }, "step"))
+    .toEqual([`step/with/token = ${input}`, `step/env/OTHER = ${alias}`, `step/if = ${condition}`]);
 });

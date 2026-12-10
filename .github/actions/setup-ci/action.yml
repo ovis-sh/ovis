@@ -103,12 +103,20 @@ runs:
         key: bun-workspace-v2-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-${{ inputs.bun-version }}-${{ hashFiles('bun.lock') }}
         restore-keys: |
           bun-workspace-v2-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-${{ inputs.bun-version }}-
+    - name: Identify the Rust PTY host source trees
+      id: pty-trees
+      if: inputs.pty-host == 'true' && runner.os != 'Windows'
+      shell: bash
+      run: |
+        bun -e 'const { ptyReleaseTrees } = await import("./scripts/pty-sidecar.ts"); const result = ptyReleaseTrees(); if ("error" in result) console.error(result.error); else console.log(`pty=${result.tree}\nlauncher=${result.launcher}`)' >> "$GITHUB_OUTPUT"
     - name: Fetch released Rust PTY host
       id: pty-download
       if: inputs.pty-host == 'true' && runner.os != 'Windows'
       shell: bash
       env:
         REPOSITORY: ${{ github.repository }}
+        PTY_TREE: ${{ steps.pty-trees.outputs.pty }}
+        LAUNCHER_TREE: ${{ steps.pty-trees.outputs.launcher }}
         GITHUB_TOKEN: ${{ github.token }}
       run: bash ./scripts/ci-pty-host.sh
     - name: Build the Rust PTY host when no release matches

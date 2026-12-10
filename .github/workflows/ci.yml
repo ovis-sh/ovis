@@ -691,9 +691,12 @@ jobs:
         if: needs.changes.outputs.draft != 'true'
         env:
           GITHUB_TOKEN: ${{ github.token }}
+        run: bash scripts/ci-ffmpeg.sh --pinned
+      - name: Verify pinned ffmpeg for the relay media run
+        if: needs.changes.outputs.draft != 'true'
         run: |
           set -euo pipefail
-          ffmpeg="$(bash scripts/ci-ffmpeg.sh --pinned)"
+          ffmpeg="$(bash scripts/ci-ffmpeg.sh --verify-pinned)"
           echo "FFMPEG=$ffmpeg" >> "$GITHUB_ENV"
       - name: Browser regression (parallel)
         if: needs.changes.outputs.draft != 'true'

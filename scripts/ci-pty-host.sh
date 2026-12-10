@@ -6,8 +6,13 @@ release_token=${GITHUB_TOKEN-}
 export -n release_token
 unset GITHUB_TOKEN
 
+if [ -z "${PTY_TREE-}" ]; then
+  printf 'build=true\n' >> "$GITHUB_OUTPUT"
+  exit 0
+fi
+
 status=0
-GITHUB_TOKEN="$release_token" bun -e 'const { install } = await import("./scripts/pty-sidecar.ts"); const result = await install(); console.log(result.message); process.exit(result.ok ? 0 : result.downloadFailed ? 1 : 3)' || status=$?
+GITHUB_TOKEN="$release_token" bun -e 'const { stagePtyRelease } = await import("./scripts/pty-sidecar.ts"); const result = await stagePtyRelease(process.env.PTY_TREE, process.env.LAUNCHER_TREE ?? ""); console.log(result.message); process.exit(result.ok ? 0 : result.downloadFailed ? 1 : 3)' || status=$?
 case "$status" in
   0) exit 0 ;;
   3) ;;
@@ -21,7 +26,6 @@ case "$RUNNER_OS-$RUNNER_ARCH" in
   macOS-ARM64) platform=darwin-arm64 ;;
   *) echo "::error::no Rust PTY host is built for $RUNNER_OS $RUNNER_ARCH" >&2; exit 1 ;;
 esac
-tree=$(git rev-parse HEAD:crates/pty-sidecar)
 tag=$(curl -fsSI --retry 3 "https://github.com/$REPOSITORY/releases/latest" | tr -d '\r' | sed -n 's|^[Ll]ocation: .*/releases/tag/||p')
 release="https://github.com/$REPOSITORY/releases/download/$tag"
 manifest=
@@ -31,7 +35,7 @@ if [ -n "$tag" ]; then
   if [ "$status" -ne 0 ] && [ "$status" -ne 3 ]; then exit "$status"; fi
 fi
 
-if [ -n "$manifest" ] && [ "$(jq -r .crate <<<"$manifest")" = "$tree" ]; then
+if [ -n "$manifest" ] && [ "$(jq -r .crate <<<"$manifest")" = "$PTY_TREE" ]; then
   out=crates/pty-sidecar/target/release
   file=$(jq -r --arg p "$platform" '.assets[$p].file' <<<"$manifest")
   sha=$(jq -r --arg p "$platform" '.assets[$p].sha256' <<<"$manifest")

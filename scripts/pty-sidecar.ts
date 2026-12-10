@@ -204,6 +204,32 @@ function verifiedFor(target: string, crate: string): boolean {
 
 /** `downloadFailed`: a download refused in a CI job even through the job's token, which fails the job */
 type InstallResult = { ok: boolean; message: string; elsewhere?: boolean; downloadFailed?: boolean };
+type ReleaseOptions = { platform?: string; part: Part; releases?: string; stageOnly?: boolean };
+const installedTarget = (part: Part) => join(root, "bin", `${part.name}${process.platform === "win32" ? ".exe" : ""}`);
+
+/** Read the checkout before entering the CI download step. */
+export function ptyReleaseTrees(): { tree: string; launcher: string } | { error: string } {
+  const sources = crateTree();
+  if ("error" in sources) {
+    const unavailable = { ok: false, message: sources.error };
+    discardUnverified(installedTarget(PTY_HOST), undefined, unavailable);
+    return { error: unavailable.message };
+  }
+  return { tree: sources.tree, launcher: committedTree(root, OVIS_LAUNCHER.crate) ?? "" };
+}
+
+/** Only resolve and stage a verified release; Git and the host probe run in separate steps. */
+export async function stagePtyRelease(tree: string, launcher: string): Promise<InstallResult> {
+  const target = installedTarget(PTY_HOST);
+  let result: InstallResult;
+  try {
+    result = await findRelease(tree, target, { part: PTY_HOST, stageOnly: true }, () => launcher ? [tree, launcher] : [tree]);
+  } catch (error) {
+    result = { ok: false, message: `could not stage the ${PTY_HOST.label} (${message(error)})` };
+  }
+  discardUnverified(target, tree, result);
+  return result;
+}
 
 /**
  * When it fails, a host already in place stays only when it is the one verified
@@ -211,39 +237,52 @@ type InstallResult = { ok: boolean; message: string; elsewhere?: boolean; downlo
  */
 export async function install(options: { releases?: string; target?: string; platform?: string; part?: Part } = {}): Promise<InstallResult> {
   const part = options.part ?? PTY_HOST;
-  const target = options.target ?? join(root, "bin", `${part.name}${process.platform === "win32" ? ".exe" : ""}`);
+  const target = options.target ?? installedTarget(part);
   let sources: ReturnType<typeof crateTree> = { error: "the crate sources could not be read" };
   let result: InstallResult;
   try {
     sources = crateTree(root, part.crate);
     if ("error" in sources) result = { ok: false, message: sources.error };
     else {
-      const releases = (options.releases ?? RELEASES).replace(/\/$/, "");
-      const version = packageVersion();
-      const local = { ...options, part };
-      result = await attempt(sources.tree, target, local, { base: `${releases}/v${version}`, name: `release v${version}`, version });
-      if (!result.ok && result.elsewhere) {
+      const crate = sources.tree;
+      result = await findRelease(crate, target, { ...options, part }, () => {
         // a beta's prerelease names every part's tree; older ones named only the parts there were then
         const trees: string[] = [];
         for (const each of PARTS) {
           // the part installed must be these very sources; the others count as committed, which is what the tag names
-          const tree = each === part ? sources.tree : committedTree(root, each.crate);
+          const tree = each === part ? crate : committedTree(root, each.crate);
           if (tree === null) break;
           trees.push(tree);
         }
-        const tags = trees.map((_, i) => `${TREE_RELEASE}${trees.slice(0, trees.length - i).join("-")}`);
-        for (const tag of tags) {
-          const built = await attempt(sources.tree, target, local,
-            { base: `${releases}/${tag}`, name: `prerelease ${tag.slice(0, TREE_RELEASE.length + 12)}` });
-          result = built.ok || !built.elsewhere ? built : { ok: false, message: `${result.message}, and ${built.message}` };
-          if (!built.elsewhere) break;
-        }
-      }
+        return trees;
+      });
     }
   } catch (error) {
     result = { ok: false, message: `could not install the ${part.label} (${message(error)})` };
   }
-  if (!result.ok && existsSync(target) && !("tree" in sources && verifiedFor(target, sources.tree))) {
+  discardUnverified(target, "tree" in sources ? sources.tree : undefined, result);
+  return result;
+}
+
+async function findRelease(crate: string, target: string, options: ReleaseOptions, prereleaseTrees: () => string[]): Promise<InstallResult> {
+  const releases = (options.releases ?? RELEASES).replace(/\/$/, "");
+  const version = packageVersion();
+  let result = await attempt(crate, target, options, { base: `${releases}/v${version}`, name: `release v${version}`, version });
+  if (!result.ok && result.elsewhere) {
+    const trees = prereleaseTrees();
+    for (let length = trees.length; length > 0; length--) {
+      const tag = `${TREE_RELEASE}${trees.slice(0, length).join("-")}`;
+      const built = await attempt(crate, target, options,
+        { base: `${releases}/${tag}`, name: `prerelease ${tag.slice(0, TREE_RELEASE.length + 12)}` });
+      result = built.ok || !built.elsewhere ? built : { ok: false, message: `${result.message}, and ${built.message}` };
+      if (!built.elsewhere) break;
+    }
+  }
+  return result;
+}
+
+function discardUnverified(target: string, crate: string | undefined, result: InstallResult): void {
+  if (!result.ok && existsSync(target) && !(crate !== undefined && verifiedFor(target, crate))) {
     try {
       rmSync(target, { force: true });
       rmSync(recordOf(target), { force: true });
@@ -252,7 +291,6 @@ export async function install(options: { releases?: string; target?: string; pla
       result.message += `; could not remove the unverified ${target} (${message(error)})`;
     }
   }
-  return result;
 }
 
 export const TREE_RELEASE = "pty-sidecar-";
@@ -261,7 +299,7 @@ export const TREE_RELEASE = "pty-sidecar-";
  * One place a host may come from: a release (`version`: its manifest must be that version's) or the
  * prerelease of a crate tree (any version: the crate check is what ties it to these sources).
  */
-async function attempt(crate: string, target: string, options: { platform?: string; part: Part; releases?: string }, source: { base: string; name: string; version?: string }): Promise<InstallResult> {
+async function attempt(crate: string, target: string, options: ReleaseOptions, source: { base: string; name: string; version?: string }): Promise<InstallResult> {
   const { part } = options;
   const platform = options.platform ?? `${process.platform}-${process.arch}`;
   const asset = PLATFORM_ASSET[platform];
@@ -291,7 +329,7 @@ async function attempt(crate: string, target: string, options: { platform?: stri
   }
   const expected = entry["sha256"];
   const file = entry["file"];
-  if (verifiedFor(target, crate) && sha256(readFileSync(target)) === expected && runsHere(target, part)) return { ok: true, message: `${part.label} of ${name} already installed at ${target}` };
+  if (verifiedFor(target, crate) && sha256(readFileSync(target)) === expected && (options.stageOnly || runsHere(target, part))) return { ok: true, message: `${part.label} of ${name} already installed at ${target}` };
   let bytes: Uint8Array;
   try {
     bytes = new Uint8Array(await (await download(file)).arrayBuffer());
@@ -305,7 +343,7 @@ async function attempt(crate: string, target: string, options: { platform?: stri
   try {
     writeFileSync(temporary, bytes, { mode: 0o755, flag: "wx" });
     chmodSync(temporary, 0o755);
-    if (!runsHere(temporary, part)) return { ok: false, message: `${file} does not run on this PC; nothing was installed` };
+    if (!options.stageOnly && !runsHere(temporary, part)) return { ok: false, message: `${file} does not run on this PC; nothing was installed` };
     // the record goes first: a host in place without one is removed by the next failed install, never trusted
     rmSync(recordOf(target), { force: true });
     renameSync(temporary, target);

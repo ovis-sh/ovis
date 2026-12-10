@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -149,6 +150,48 @@ linux("the token-bearing ffmpeg invocation does not run a binary from PATH befor
   expect(f.seen()).toEqual(["ffmpeg-download:present"]);
 });
 
+linux("the pinned ffmpeg download does not execute the downloaded binary", () => {
+  using f = fixture();
+  const script = f.copy("scripts/ci-ffmpeg.sh");
+  const ffmpeg = f.plant("fixture-ffmpeg", "downloaded-ffmpeg", "echo 'ffmpeg version 7.0.2-static fixture'");
+  const compressed = f.run(["gzip", "-c", ffmpeg]);
+  expect(compressed.exitCode).toBe(0);
+  const archive = join(f.dir, "fixture.gz");
+  writeFileSync(archive, compressed.stdout);
+  f.plant("bin/bun", "ffmpeg-download", 'cp "$FIXTURE_ARCHIVE" "$3"');
+  f.plant("bin/sha256sum", "ffmpeg-checksum", "exit 0");
+  const download = f.run(["bash", script, "--pinned"], { FIXTURE_ARCHIVE: archive });
+  expect(download.exitCode, download.stderr.toString()).toBe(0);
+  expect(f.seen()).toEqual(["ffmpeg-download:present", "ffmpeg-checksum:"]);
+  const verify = f.run(["bash", script, "--verify-pinned"], { GITHUB_TOKEN: "" });
+  expect(verify.exitCode, verify.stderr.toString()).toBe(0);
+  expect(f.seen()).toEqual(["ffmpeg-download:present", "ffmpeg-checksum:", "downloaded-ffmpeg:"]);
+});
+
+const tree = "a".repeat(40);
+linux("the PTY download step stages a matching release without Git or binary execution", () => {
+  using f = fixture();
+  const script = f.copy("scripts/ci-pty-host.sh");
+  f.copy("scripts/release-asset.ts");
+  f.copy("scripts/pty-sidecar.ts");
+  f.write("package.json", '{"version":"1.0.0"}');
+  const binary = `#!/bin/sh\nprintf '%s\\n' executed >> ${JSON.stringify(f.env.TOKEN_PROBE)}\necho 'pty-sidecar: usage:' >&2\nexit 2\n`;
+  const manifest = {
+    version: "1.0.0", crate: tree,
+    assets: { "linux-x64": { file: "ovis-pty-sidecar-linux-x64", sha256: createHash("sha256").update(binary).digest("hex") } },
+  };
+  const fetch = f.write("fetch.ts", `
+    globalThis.fetch = async (url) => new URL(url).pathname.endsWith(".json")
+      ? Response.json(${JSON.stringify(manifest)}) : new Response(${JSON.stringify(binary)});
+  `);
+  f.write("bin/bun", `#!/bin/sh\nexec ${JSON.stringify(bin)} --preload ${JSON.stringify(fetch)} "$@"\n`, 0o755);
+  f.plant("bin/git", "unexpected-git", `if [ "$1" = rev-parse ]; then echo ${tree}; fi`);
+  const result = f.run(["bash", script], { PTY_TREE: tree });
+  expect(result.exitCode, result.stderr.toString()).toBe(0);
+  expect(readFileSync(join(f.dir, "bin/ovis-pty-sidecar"), "utf8")).toBe(binary);
+  expect(f.seen()).toEqual([""]);
+});
+
 linux("the setup-ci fallback only passes the job token to the download entry point", () => {
   using f = fixture();
   const action: unknown = Bun.YAML.parse(readFileSync(join(root, ".github/actions/setup-ci/action.yml"), "utf8"));
@@ -161,7 +204,7 @@ linux("the setup-ci fallback only passes the job token to the download entry poi
   f.copy("scripts/ci-pty-host.sh");
   f.write("bin/bun", `#!/bin/sh
 case "$2" in
-  *'await install()'*) (probe() { ${probe}; }; probe setup-install); exit 3 ;;
+  *'await stagePtyRelease'*) (probe() { ${probe}; }; probe setup-install); exit 3 ;;
   */ovis-pty-sidecar.json) (probe() { ${probe}; }; probe setup-download); exit 19 ;;
   *) exit 99 ;;
 esac
@@ -169,10 +212,10 @@ esac
   f.plant("bin/git", "setup-git", "echo fixture-tree");
   f.plant("bin/curl", "setup-curl", "echo 'Location: https://github.com/example/project/releases/tag/v1'");
   const ran = f.run(["/bin/bash", "-e", "-o", "pipefail", "-c", step.run], {
-    PATH: `${join(f.dir, "bin")}:/usr/bin:/bin`, RUNNER_OS: "Linux", RUNNER_ARCH: "X64", REPOSITORY: "example/project", BASH_ENV: "",
+    PATH: `${join(f.dir, "bin")}:/usr/bin:/bin`, RUNNER_OS: "Linux", RUNNER_ARCH: "X64", REPOSITORY: "example/project", PTY_TREE: tree, BASH_ENV: "",
   });
   expect(ran.exitCode, ran.stderr.toString()).toBe(19);
-  expect(f.seen()).toEqual(["setup-install:present", "setup-git:", "setup-curl:", "setup-download:present"]);
+  expect(f.seen()).toEqual(["setup-install:present", "setup-curl:", "setup-download:present"]);
 });
 
 linux("the PTY download step requests a later build without compiling or executing checkout code", () => {
@@ -184,11 +227,11 @@ linux("the PTY download step requests a later build without compiling or executi
   const output = f.write("outputs", "");
   const ran = f.run(["/bin/bash", join(root, "scripts/ci-pty-host.sh")], {
     PATH: `${join(f.dir, "bin")}:/usr/bin:/bin`, RUNNER_OS: "Linux", RUNNER_ARCH: "X64",
-    REPOSITORY: "example/project", GITHUB_OUTPUT: output, BASH_ENV: "",
+    REPOSITORY: "example/project", PTY_TREE: tree, GITHUB_OUTPUT: output, BASH_ENV: "",
   });
   expect(ran.exitCode, ran.stderr.toString()).toBe(0);
   expect(readFileSync(output, "utf8")).toBe("build=true\n");
-  expect(f.seen()).toEqual(["setup-install:present", "setup-git:", "setup-curl:"]);
+  expect(f.seen()).toEqual(["setup-install:present", "setup-curl:"]);
 });
 
 linux("actionlint logs transient failures and stops as soon as the token is rejected", () => {
