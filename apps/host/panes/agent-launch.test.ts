@@ -107,10 +107,11 @@ describe("agentLaunch", () => {
     const labelled: unknown[] = [];
     const core = { call: async (method: string, params: unknown) => { if (method === "terminal.label") labelled.push(params); return {}; } };
     const runtimeHere = spyOn(served, "capabilities").mockReturnValue(served.HERDR_CORE);
+    const local = spyOn(runtime, "hcMachine").mockReturnValue(null);
     const connection = spyOn(runtime, "coreConnection").mockReturnValue(core as unknown as ReturnType<typeof runtime.coreConnection>);
     try {
       await launch("claude", [], { platform: "linux", settingsDir: settingsDir() });
-    } finally { connection.mockRestore(); runtimeHere.mockRestore(); }
+    } finally { connection.mockRestore(); local.mockRestore(); runtimeHere.mockRestore(); }
     expect(labelled).toEqual([]);
   });
 
