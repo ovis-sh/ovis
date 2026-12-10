@@ -730,7 +730,7 @@ export class ClientResumeAttempt {
 
   /**
    * Ends the attempt, in the order of every terminal path: over first, then the keys of a provisional carrier that proved
-   * nothing zeroed (its cipher states hold the same arrays), and only then do its lanes leave and close and its hooks run.
+   * nothing wiped (the handle closes the channel that holds them, which clears its cipher states), and only then do its lanes leave and close and its hooks run.
    */
   over(): void {
     if (this.phase === "over") return;

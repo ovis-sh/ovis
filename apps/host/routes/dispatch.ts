@@ -67,7 +67,7 @@ import { handlePendingRequest } from "../account/pending-routes.ts";
 import { handleAccountRequest } from "../account/routes.ts";
 import type { AccountMailbox } from "../account/mailbox.ts";
 import type { AccountMove } from "../account/account-move.ts";
-import type { accountRowsFor } from "../account/account-devices.ts";
+import type { accountRowsFor } from "../account/account-row-source.ts";
 import type { RelayService } from "../relay/service.ts";
 import { handleTelemetryRequest, visitSurface } from "../services/telemetry.ts";
 import type { TelemetryIngress } from "../../../packages/protocol/telemetry.ts";
@@ -91,6 +91,7 @@ import { readHerdrUi } from "../herdr-host/herdr-ui.ts";
 import { MachineRelay, type RelayReceiptIds } from "../services/machines/machine-relay.ts";
 import { RECEIPT_RESUME_ID } from "../../../packages/protocol/receipt-resume.ts";
 import { sameOrigin } from "../services/access/machine-security.ts";
+import { FAP_SOCKET_PATH, handleFapSocket } from "./fap-routes.ts";
 import { handlePluginRequest } from "./plugin-routes.ts";
 import type { createServer } from "../index.ts";
 import type { TailnetIdentity } from "../services/access/tailscale.ts";
@@ -291,7 +292,7 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
     return errorResponse(error);
   }
   const requestShape = { loopback, forwarded, funnel, tailscaleLogin, forwardedFor, serveOnly };
-  const apiPath = pathname === "/ws" || pathname.startsWith("/api/");
+  const apiPath = pathname === "/ws" || pathname === FAP_SOCKET_PATH || pathname.startsWith("/api/");
   const identity = relayPeer === undefined
     ? await identityOf(token === "" && pairedDevice === null && isServeOwnerRequest(requestShape) && apiPath, requestHost,
       // only the shape decideAccess could let in by login: from loopback, one tailnet address, not Funnel
@@ -679,6 +680,12 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
     if (upgraded) return undefined;
     return new Response("websocket upgrade required", { status: 426 });
   }
+  if (pathname === FAP_SOCKET_PATH) {
+    setRequestRoute(pathname);
+    const deviceId = access.level === "full" ? access.device?.id : undefined;
+    return handleFapSocket(request, access, (owner) =>
+      ctx.upgrade(request, { headers, data: connectionData({ relay: owner, deviceId, readOnly: false, ...(untilRefused ? { untilLock: untilRefused } : {}) }) }));
+  }
 
   if (pathname === "/api/auth") {
     setRequestRoute(pathname);
@@ -923,7 +930,7 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
       }, 200, { "cache-control": "no-store" });
     }
     // this PC's own window, and the port it reaches this server on: where the page may sign in to the account through
-    // the loopback redirect, an app's own sign-in (src/lib/account/ownWindow.ts); any other window signs in with a code
+    // the loopback redirect, an app's own sign-in (apps/web/src/lib/account/ownWindow.ts); any other window signs in with a code
     const own_window = ownWindow && ctx.port !== undefined ? { port: ctx.port } : undefined;
     if (url.searchParams.get("scope") === "bridge") return jsonResponse({ ok: true, auth, bridge_protocol: BRIDGE_PROTOCOL, ...relay, ...(own_window ? { own_window } : {}), ...(security ? { security } : {}), web_ui: { boot_id: bootId }, runtime: runtime(), ...(options.launchAccepted ? { accepted: options.launchAccepted() } : {}), ...(herdr_runtime ? { herdr_runtime } : {}) }, 200, securityHeaders);
     const herdr_core = owner ? options.herdrCoreFacts?.() : undefined;

@@ -148,7 +148,7 @@ export class ResumeTable {
       this.detach(entry, previous);
       this.options.observe?.({ type: "retired", gen: previous.gen });
       if (previous.confirmed) this.suspend(entry, now);
-      previous.channel.close(4000, "resumed on another carrier");
+      this.close(previous, "resumed on another carrier");
     }
     const resume = result.resume;
     this.options.observe?.({ type: "accepted", gen: resume.gen, under: result.under });
@@ -156,9 +156,9 @@ export class ResumeTable {
     const carrier: Attached = { gen: resume.gen, channel: undefined as unknown as SecureChannel, confirmed: false,
       cutoff: now + RESUME_CONFIRM_MS, resume, peerReceived: parsed.received, peerSubmitted: parsed.submitted };
     carrier.channel = openKeyedChannel(transport, {
-      // copies: the channel's cipher states own theirs, replace them at each rekey and clear them at its close; the
-      // originals are zeroed below, so no epoch-0 key outlives its cipher state
-      role: "daemon", sendKey: resume.keys.h2c.slice(), receiveKey: resume.keys.c2h.slice(),
+      // the handle hands its keys to the channel's cipher states, which replace them at each rekey and clear them at its
+      // close: no epoch-0 key outlives its cipher state
+      role: "daemon", keys: resume.keys,
       events: {
         onmessage: (data) => this.record(entry, carrier, data),
         onclose: () => this.carrierClosed(entry, carrier),
@@ -167,7 +167,6 @@ export class ResumeTable {
       },
       onText: (repeat) => this.repeat(entry, carrier, transport, repeat),
     });
-    resume.keys.wipe();
     // from its first record, as the client's keyed channel does: both count from zero under the new keys
     if (entry.host.rekeyEvery !== undefined) carrier.channel.enableRekey(entry.host.rekeyEvery);
     entry.carrier = carrier;
@@ -260,12 +259,12 @@ export class ResumeTable {
   }
 
   /**
-   * A detached carrier goes: its accepted keys are zeroed, and its channel clears its cipher states before it closes the
-   * socket, the first call that leaves this table.
+   * A detached carrier goes: its channel, the one holder of its keys, clears its cipher states before it closes the
+   * socket, the first call that leaves this table, and then its key handle is retired.
    */
   private close(carrier: Attached, reason: string): void {
-    carrier.resume?.retire();
     carrier.channel.close(4000, reason);
+    carrier.resume?.retire();
   }
 
   private detach(entry: Entry, carrier: Attached): void {

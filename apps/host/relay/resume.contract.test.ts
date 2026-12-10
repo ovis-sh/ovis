@@ -18,7 +18,7 @@ import { VirtualSocket } from "./virtual-socket.ts";
 import type { RelayOffer } from "../../../packages/mux/relay-offer.ts";
 import { nextResumeStep, RESUME_ANSWER_MS, RESUME_CONFIRM_MS, RESUME_MAX_FRAMES, RESUME_WINDOW_MS } from "../../../packages/mux/relay-resume.ts";
 import type { AttemptReport, ClientResumeAttempt, SuspensionUse } from "../../../packages/mux/relay-resume.ts";
-import { encodeResumeRequest, parseResumeRequest, RESUME_STALE_GENERATION, RESUME_UNKNOWN_SESSION } from "../../../packages/crypto/resume-keys.ts";
+import { encodeResumeRequest, parseResumeRequest, RESUME_STALE_GENERATION, RESUME_UNKNOWN_SESSION, ResumeTrafficKeys } from "../../../packages/crypto/resume-keys.ts";
 import { ResumeTable } from "./resume.ts";
 import { SEOUL_RELAY } from "../../../packages/protocol/relay-regions.ts";
 import { encodeFrame } from "../../../packages/mux/relay-mux.ts";
@@ -609,6 +609,17 @@ function secretsOf(session: RelaySession): Uint8Array[] {
   return [(candidates["root"] as { rid: Uint8Array }).rid, ...held("base"), ...held("pending")];
 }
 const zero = (arrays: readonly Uint8Array[]): boolean => arrays.every((bytes) => bytes.every((byte) => byte === 0));
+
+/** The channel each resume key handle opened, seen through the handle's own `open`: its cipher states hold the only copy of the handle's keys. */
+const openedBy = new WeakMap<ResumeTrafficKeys, unknown>();
+const openKeys = ResumeTrafficKeys.prototype.open;
+ResumeTrafficKeys.prototype.open = function (this: ResumeTrafficKeys, ...args: Parameters<ResumeTrafficKeys["open"]>) {
+  const channel = openKeys.apply(this, args);
+  openedBy.set(this, channel);
+  return channel;
+};
+/** The cipher keys in use on the channel `keys` opened. */
+const keysInUse = (keys: ResumeTrafficKeys): Uint8Array[] => ciphersOf(openedBy.get(keys));
 
 describe("E-02 resume on the PC: deadlines and callbacks", () => {
   it.each([[0, "refused"], [-1, "accepted"]] as const)("Deadline gate (Sol2 M3), a suspended session %pms from its deadline with the timer withheld: %s", async (offset, expected) => {
@@ -1789,12 +1800,13 @@ describe("E-02 resume: the Sol code review's findings", () => {
     const lane = h.lane(attempt, { setup: (tap) => { tap.holdRecords.toPhone = true; } });
     await confirmed;
     const tap = h.taps.at(-1)!;
-    const keys = attempt.taken!.keys;
+    const keys = keysInUse(attempt.taken!.keys);
+    expect(keys).toHaveLength(2);
     tap.phone.onerror?.(new Event("error"));
     expect(await bounded(settle(lane), WAIT, "the lane's end")).toBeInstanceOf(Error);
     expect(tap.phone.readyState).toBe(3);
     expect((await attempt.report).proven).toBe(false);
-    expect([...keys.c2h, ...keys.h2c].every((byte) => byte === 0)).toBe(true);
+    expect(zero(keys)).toBe(true);
   });
 
   it("M5 error only: an observer that sees an error and no close is closed", async () => {
@@ -1898,12 +1910,14 @@ describe("E-02 resume: the Sol code review's findings", () => {
 });
 
 /** The PC's accepted resume of the session's latest accept, as the candidates keep it. */
-function acceptedOf(h: Harness): { keys: { c2h: Uint8Array; h2c: Uint8Array } } {
-  return (h.session as unknown as { candidates: { carrier: { keys: { c2h: Uint8Array; h2c: Uint8Array } } } }).candidates.carrier;
+/** The accepted resume of the carrier attached to the first entry: the table holds it, confirmed or not (the candidates hand a confirmed one off). */
+function acceptedOf(h: Harness): { keys: ResumeTrafficKeys } {
+  const entries = (h.table as unknown as { entries: Map<string, { carrier?: { resume?: { keys: ResumeTrafficKeys } } }> }).entries;
+  return [...entries.values()][0]!.carrier!.resume!;
 }
 
 describe("E-02 resume: the second Sol code review's findings", () => {
-  it("H1 epoch-0 keys: the PC's original traffic keys read zero once its keyed channel holds its own, and every installed key reads zero after a rekey", async () => {
+  it("H1 epoch-0 keys: the PC's key handle is spent once its keyed channel holds the keys, and every installed key reads zero after a rekey", async () => {
     const h = await setup({ rekeyEvery: 64 });
     await suspended(h);
     const installed: Uint8Array[] = [];
@@ -1916,8 +1930,8 @@ describe("E-02 resume: the second Sol code review's findings", () => {
     const accepted = h.next("accepted");
     const lane = h.lane(h.attempt());
     await accepted;
-    const originals = acceptedOf(h).keys;
-    expect([...originals.c2h, ...originals.h2c].every((byte) => byte === 0)).toBe(true);
+    // the handle gave its keys to the channel's cipher states, the one holder: it can open nothing again
+    expect(() => acceptedOf(h).keys.open(h.taps.at(-1)!.pc, { role: "daemon", binaryCiphertext: true })).toThrow("resume keys already installed or wiped");
     await bounded(lane, WAIT, "the resume");
     expect(installed).toHaveLength(4);
     let n = 3;
@@ -2320,7 +2334,7 @@ describe("E-02 resume: Sol's final whole-PR sign-off, wipe before any external c
     // the phone's receipt never reaches the PC: its carrier stays unconfirmed
     void h.lane(h.attempt(), { setup: (tap) => { tap.holdRecords.toPc = true; } });
     await accepted;
-    const secrets = [...secretsOf(h.session), ...Object.values(acceptedOf(h).keys)];
+    const secrets = secretsOf(h.session);
     const ciphers = ciphersOf(pcCarrierChannel(h));
     expect(ciphers).toHaveLength(2);
     const seen = atFirstCall(h.taps.at(-1)!.pc, "close", () => ({ table: h.table.size, secrets: zero(secrets), ciphers: zero(ciphers) }));
@@ -2365,8 +2379,8 @@ describe("E-02 resume: Sol's final whole-PR sign-off, wipe before any external c
     await confirmed;
     expect(attempt.phase).toBe("provisional");
     const held = (h.channel.resume!.keys as unknown as { held: { secret: Uint8Array; macs: { request: Uint8Array; answer: Uint8Array } } }).held;
-    const keys = attempt.taken!.keys;
-    const secrets = [held.secret, held.macs.request, held.macs.answer, keys.c2h, keys.h2c];
+    const secrets = [held.secret, held.macs.request, held.macs.answer, ...keysInUse(attempt.taken!.keys)];
+    expect(secrets).toHaveLength(5);
     const read = () => zero(secrets);
     const socketClose = atFirstCall(h.taps.at(-1)!.phone, "close", read);
     let hook: boolean | undefined;

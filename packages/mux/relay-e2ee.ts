@@ -2,7 +2,6 @@ import {
   openClientSecureChannel as openClient, openDaemonSecureChannel as openDaemon,
   PROTECTED_HANDSHAKE_FAILED_CLOSE_CODE, PROTECTED_RECORD_FAILED_CLOSE_CODE,
 } from "../crypto/vendor/paseo-e2ee/e2ee.ts";
-import { openKeyedSecureChannel } from "../crypto/vendor/paseo-e2ee/secure-channel.ts";
 import type {
   ClientSecureChannelOptions as ClientOptions, DaemonSecureChannelOptions as DaemonOptions, Transport,
   TransportMessage,
@@ -14,6 +13,7 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { concatBytes, utf8ToBytes } from "@noble/hashes/utils.js";
 import { toBase64Url } from "../crypto/relay-pair-sas.ts";
 import { MAX_FRAME_BYTES } from "./relay-mux.ts";
+import type { ResumeTrafficKeys } from "../crypto/resume-keys.ts";
 
 export type ClientSecureChannelOptions = Omit<ClientOptions, "minimumMode">;
 export type DaemonSecureChannelOptions = Omit<DaemonOptions, "minimumMode">;
@@ -409,8 +409,8 @@ export function openDaemonCarrier(transport: Transport,
  */
 export function openKeyedChannel(transport: Transport, options: {
   readonly role: "client" | "daemon";
-  readonly sendKey: Uint8Array;
-  readonly receiveKey: Uint8Array;
+  /** The resume's key handle: opened once here, its keys move into the channel's cipher states. */
+  readonly keys: ResumeTrafficKeys;
   readonly events: NonNullable<ClientSecureChannelOptions["events"]>;
   readonly onText: (text: string) => void;
 }): Channel {
@@ -426,9 +426,7 @@ export function openKeyedChannel(transport: Transport, options: {
   };
   guard.transport.onclose = (code, reason) => records.onclose?.(code, reason);
   guard.transport.onerror = (error) => records.onerror?.(error);
-  const channel = openKeyedSecureChannel(records, {
-    role: options.role, sendKey: options.sendKey, receiveKey: options.receiveKey, binaryCiphertext: true, events: options.events,
-  });
+  const channel = options.keys.open(records, { role: options.role, binaryCiphertext: true, events: options.events });
   guard.bind(channel);
   return channel;
 }
