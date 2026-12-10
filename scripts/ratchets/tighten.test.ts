@@ -1,4 +1,9 @@
 import { describe, expect, it } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { repo } from "../source-scan.ts";
 import { AGENT_FOLDERS, CYCLES, LONG_FILES, VIOLATIONS } from "./measure.ts";
 import { type Records, lowered, measuredEntries, parseOptions, recordText, regained, runCli, tighten, tightenCounts, tightenCycles, tightenLongFiles } from "./tighten.ts";
 
@@ -138,5 +143,22 @@ describe("the tighten command line", () => {
     const { writes, io } = memory({ lengths: new Map([["a.ts", 2000]]), violations: { "v.ts": 2 } });
     expect(runCli([], io)).toContain("Nothing: every record is at its measure.");
     expect(writes).toEqual([]);
+  });
+
+  it("refuses, run from outside the repository, measures written over a record by its path or a symlink, and leaves the record as it was", () => {
+    const outside = mkdtempSync(join(tmpdir(), "ovis-tighten-"));
+    const record = join(repo, "scripts", "turn-waits.json");
+    const before = readFileSync(record, "utf8");
+    try {
+      symlinkSync(record, join(outside, "link.json"));
+      for (const measured of [record, "link.json"]) {
+        const run = spawnSync(process.execPath, [join(repo, "scripts", "ratchets", "tighten.ts"), "--measured", measured], { cwd: outside, encoding: "utf8" });
+        expect(run.status).not.toBe(0);
+        expect(run.stderr).toContain("is inside the repository");
+      }
+      expect(readFileSync(record, "utf8")).toBe(before);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
   });
 });
