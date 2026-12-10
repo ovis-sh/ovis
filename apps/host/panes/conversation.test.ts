@@ -4326,10 +4326,10 @@ describe("Agy native ledger through shared paging", () => {
   const duringCatalog = (call: number, during: () => void) => {
     let calls = 0;
     return spyOn(filePool, "fileTask").mockImplementation(async (task) => {
-      if (task.op !== "agy-catalog") throw new Error(`unexpected ${task.op}`);
+      if (task.op !== "agy-catalog" || !("path" in task) || typeof task.path !== "string") throw new Error(`unexpected ${task.op}`);
       calls += 1;
       if (calls === call) during();
-      return agyCatalogRows(task.path) as never;
+      return agyCatalogRows(task.path);
     });
   };
   it("keeps output refs when the ledger's state is forgotten while its catalog is read", async () => {
@@ -4612,9 +4612,9 @@ describe("Agy native ledger through shared paging", () => {
       expect(initial.turns).toHaveLength(2);
       let calls = 0;
       spy = spyOn(filePool, "fileTask").mockImplementation(async (task) => {
-        if (task.op !== "agy-catalog") throw new Error(`unexpected ${task.op}`);
+        if (task.op !== "agy-catalog" || !("path" in task) || typeof task.path !== "string") throw new Error(`unexpected ${task.op}`);
         if (++calls === 1) throw new Error("transient WAL copy race");
-        return agyCatalogRows(task.path) as never;
+        return agyCatalogRows(task.path);
       });
       const recovered = await paneConversation(pane.pane_id, undefined, { history_id: initial.history_id });
       expect(recovered.turns).toHaveLength(2);
@@ -4650,9 +4650,9 @@ describe("Agy native ledger through shared paging", () => {
       const other = `${path}.other`;
       let calls = 0;
       spy = spyOn(filePool, "fileTask").mockImplementation(async (task) => {
-        if (task.op !== "agy-catalog") throw new Error(`unexpected ${task.op}`);
+        if (task.op !== "agy-catalog" || !("path" in task) || typeof task.path !== "string") throw new Error(`unexpected ${task.op}`);
         if (++calls === 1) { renameSync(other, path); throw new Error("transient WAL copy race"); }
-        return agyCatalogRows(task.path) as never;
+        return agyCatalogRows(task.path);
       });
       utimesSync(join(root, "conversations", `${session}.db`), new Date(), new Date());
       writeFileSync(other, row(0, "USER_INPUT", "OTHER SESSION SECRET") + row(1, "PLANNER_RESPONSE", "OTHER SESSION SECRET"));
