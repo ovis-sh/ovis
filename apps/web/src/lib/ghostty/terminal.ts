@@ -191,6 +191,8 @@ export class GhosttyTerminal {
   private neighbourRestarts = 0;
   /** forgets the restarts once a restarted engine drew a while; cleared by a failure, so it holds no engine alive */
   private forgiveTimer: ReturnType<typeof setTimeout> | null = null;
+  /** the restart a failure scheduled: disposing cancels it, so a terminal that went keeps no timer behind */
+  private restartTimer: ReturnType<typeof setTimeout> | null = null;
   /** set by restart(): the start that follows tells the mount to attach again, charged or not */
   private restarted = false;
   /** this terminal's own output trapped an engine: it runs on an instance of its own from then on */
@@ -706,14 +708,14 @@ export class GhosttyTerminal {
     const restarting = neighbour ? this.neighbourRestarts < NEIGHBOUR_RESTARTS : this.restarts < MAX_RESTARTS;
     if (neighbour && restarting) {
       this.neighbourRestarts++;
-      setTimeout(() => this.restart());
+      this.restartTimer = setTimeout(() => this.restart());
       return;
     }
     // the mount is told when there is something to do: attach again once the new engine is in (start), or say it gave up
     if (restarting) {
       this.restarts++;
       // a moment between attempts, longer each time: a fetch that failed for a moment (a relay's hiccup) gets its chance
-      setTimeout(() => this.restart(), RESTART_DELAY_MS * this.restarts);
+      this.restartTimer = setTimeout(() => this.restart(), RESTART_DELAY_MS * this.restarts);
     } else {
       // given up: a blank grid takes no typing, whatever the mount says about input later
       this.broken = true;
@@ -728,6 +730,7 @@ export class GhosttyTerminal {
   }
 
   private restart(): void {
+    this.restartTimer = null;
     if (this.disposed) return;
     try { this.renderer?.dispose(); } catch { /* the layer goes with the engine */ }
     try { this.vt?.dispose(); } catch { /* a trapped engine is gone already */ }
@@ -1379,6 +1382,7 @@ export class GhosttyTerminal {
     if (this.holdTimer !== null) clearTimeout(this.holdTimer);
     if (this.redrawTimer !== null) clearTimeout(this.redrawTimer);
     if (this.forgiveTimer !== null) clearTimeout(this.forgiveTimer);
+    if (this.restartTimer !== null) clearTimeout(this.restartTimer);
     this.writes.length = 0;
     this.writeHead = 0;
     if (this.draining !== null) clearTimeout(this.draining);
