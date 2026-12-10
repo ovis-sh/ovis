@@ -449,10 +449,19 @@ fi
 echo "fast=$fast"
 echo "$rust_line"
 echo "integration=$(prefer "Integration tests" CI_INTEGRATION_SELF_HOSTED_LABELS "${INTEGRATION_LABELS:-}" 6)"
-# herdr-core live contract (a job for each supported hc) takes the fastest machines' labels like Integration tests while
-# their queue is short. Otherwise it takes the VM runners when its jobs fit there (hc_line), else GitHub-hosted. It
-# never takes the shared pool, where it took a slot of every run.
+# herdr-core live contract (a job for each supported hc) takes the fastest machines' labels like Integration tests, but
+# only while none of their jobs runs or waits: the workflow token cannot count their runners, and this run's own Fast
+# checks and Integration tests may already fill them. Otherwise it takes the VM runners when its jobs fit there
+# (hc_line), else GitHub-hosted. It never takes the shared pool, where it took a slot of every run.
 hc=$(prefer "herdr-core live contract" CI_INTEGRATION_SELF_HOSTED_LABELS "${INTEGRATION_LABELS:-}" 6)
+if [[ "$hc" != "$linux" ]]; then
+  # prefer read the jobs already, so this is its cached answer
+  read -r -a all <<<"$(pool_counts || true)"
+  if (( ${#all[@]} < 8 || all[6] > 0 || all[7] > 0 )); then
+    echo "herdr-core live contract: the fastest machines' labels are in use (longest wait ${all[6]:-unknown}s, ${all[7]:-unknown} running)" >&2
+    hc=$linux
+  fi
+fi
 if [[ "$hc" == "$linux" ]]; then
   hc=${hc_line:-$hosted}
   echo "herdr-core live contract: $hc (not the fastest machines' labels, and never the shared pool)" >&2

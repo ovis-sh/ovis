@@ -635,6 +635,16 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
       const busy = () => actions({ in_progress: { 1: running(1, p620) }, queued: { 2: waiting(1, 150, p620) } });
       expect(allOutputs({ ...pr, FAKE_GH: busy() }).hc).toBe("ubuntu-24.04");
       expect(route({ ...pr, FAKE_GH: busy() }).stderr).toContain(`herdr-core live contract: "ubuntu-24.04" (not the fastest machines' labels, and never the shared pool)`);
+      // their runners all busy with nothing queued yet: Integration tests still go there, the live contract does not
+      const full = actions({ in_progress: { 1: running(7, p620) } });
+      expect(allOutputs({ ...pr, FAKE_GH: full })).toMatchObject({ integration: p620, hc: "ubuntu-24.04" });
+      expect(route({ ...pr, FAKE_GH: actions({ in_progress: { 1: running(7, p620) } }) }).stderr).toContain("herdr-core live contract: the fastest machines' labels are in use (longest wait 0s, 7 running)");
+      // a fork, hosted_only and main's reserved runners never send it there
+      for (const env of [
+        { ...pr, HEAD_REPO: "someone/fork" },
+        { ...pr, HOSTED_ONLY: "true" },
+        { EVENT_NAME: "push", REF: "refs/heads/main", MAIN_LABELS: '["self-hosted","self-hosted-ovis-main"]', ...preferred },
+      ]) expect(allOutputs({ ...env, FAKE_GH: actions({}) }).hc).toBe("ubuntu-24.04");
       // twelve free VM runners: the browser jobs' six and the live contract's three leave three
       const vmLabels = ["self-hosted", "ovis-vm"];
       const now = Math.floor(Date.now() / 1000);
