@@ -2006,3 +2006,19 @@ it("H3 reentrant close: an observer the app named, closed by the end of its atte
   await bounded(settle(relay), WAIT, "the relay lane's end");
   expect((await attempt.report).lanes.find((lane) => lane.route === "direct")?.direct).toBe("dialled");
 });
+
+it("H4 after a resume: past the cap on a resumed carrier, that carrier's loss ends the session, and a resume gets 4011", async () => {
+  const h = await setup();
+  await suspended(h);
+  await bounded(h.lane(h.attempt()), WAIT, "the first resume");
+  await h.quiet();
+  h.clock.advance(3_000);
+  await h.quiet();
+  h.taps.at(-1)!.hold.toPhone = true;
+  for (let n = 4; n <= RESUME_MAX_FRAMES + 4; n++) h.print(n);
+  await h.quiet();
+  expect(h.table.size).toBe(0);
+  h.taps.at(-1)!.cut();
+  await bounded(h.sessionClosed, WAIT, "the session's end at its resumed carrier's loss");
+  expect(await refusal(h.lane(h.attempt()))).toBe(RESUME_UNKNOWN_SESSION);
+}, 30_000);
