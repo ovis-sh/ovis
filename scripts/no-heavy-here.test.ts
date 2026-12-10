@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -54,7 +54,9 @@ describe("the refusal on a marked PC", () => {
       }
       // A real deadline: a refusal answers at once, so a child still running after 60s means the guard let it through.
       const child = Bun.spawnSync(argv, { cwd: join(import.meta.dir, ".."), env, stdout: "pipe", stderr: "pipe", timeout: 60_000, killSignal: "SIGKILL" });
-      return { code: child.exitCode, out: child.stdout.toString(), err: child.stderr.toString(), marker };
+      // the marker the guard names: the account's own one first when it exists (a runner that has one), else this one
+      const named = markerPaths({ OVIS_NO_HEAVY_MARKER: marker }).find((path) => existsSync(path)) ?? marker;
+      return { code: child.exitCode, out: child.stdout.toString(), err: child.stderr.toString(), marker: named };
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
