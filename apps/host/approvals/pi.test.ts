@@ -1,4 +1,6 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
+import { EventEmitter } from "node:events";
+import * as net from "node:net";
 import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +12,8 @@ import { parseInteractivePrompt } from "../panes/prompt.ts";
 import { permissionDecision } from "./extension.ts";
 import { ApprovalHub } from "./hub.ts";
 import { ALLOW_SESSION_LABEL, piApprovals } from "./pi.ts";
+import { keyDigest, requestOf, sealingKey, unseal } from "./relay.ts";
+import { sealing } from "./request-seal.ts";
 
 const posix = process.platform !== "win32";
 const roots: string[] = [];
@@ -29,10 +33,11 @@ function hubIn(
   onContext?: (paneId: string, context: PaneContext | null) => void,
   onDelta?: (paneId: string, kind: string, delta: ConversationDeltaEvent) => void,
   root = tempRoot(),
+  relay?: string[],
 ) {
   const waiting: (() => void)[] = [];
   const settling: (() => void)[] = [];
-  const hub = new ApprovalHub(join(root, "h"), [piApprovals], { onHeld: () => waiting.shift()?.(), onSettled: () => settling.shift()?.(), onContext, onDelta });
+  const hub = new ApprovalHub(join(root, "h"), [piApprovals], { onHeld: () => waiting.shift()?.(), onSettled: () => settling.shift()?.(), onContext, onDelta, relay });
   started.push(hub);
   return { hub, root, held: () => new Promise<void>((resolve) => waiting.push(resolve)), settled: () => new Promise<void>((resolve) => settling.push(resolve)) };
 }
@@ -82,7 +87,9 @@ describe.skipIf(!posix)("pi's approval hook", () => {
 
   it("tells the pane its exact context at startup, after a turn, a model switch and a branch move, and as unknown after compaction", async () => {
     let told = Promise.withResolvers<{ paneId: string; context: PaneContext | null }>();
-    const { hub } = hubIn((paneId, context) => told.resolve({ paneId, context }));
+    // a relay that cannot start: a report starts no process, so none waits on a runtime's start
+    const root = tempRoot();
+    const { hub } = hubIn((paneId, context) => told.resolve({ paneId, context }), undefined, root, [join(root, "no-relay")]);
     // ContextUsage of pi 1.4.0's ExtensionContext.getContextUsage(): tokens and percent are null after compaction
     let usage: Usage = { tokens: 12_345, contextWindow: 1_000_000, percent: 1.2345 };
     const pi = await loaded(hub.launchArgs("pi", "p1", undefined, "1.4.0")!, () => usage);
@@ -103,6 +110,39 @@ describe.skipIf(!posix)("pi's approval hook", () => {
     }
     expect(hub.contextOf("p1", "pi")).toBeNull();
   }, 1500);
+
+  it("still tells the reports after one it could not write", async () => {
+    const told = Promise.withResolvers<{ paneId: string; context: PaneContext | null }>();
+    const { hub } = hubIn((paneId, context) => told.resolve({ paneId, context }));
+    // a BigInt, which JSON cannot write
+    let usage: unknown = { tokens: 1n, contextWindow: 200_000, percent: null };
+    const pi = await loaded(hub.launchArgs("pi", "p1", undefined, "1.4.0")!, () => usage as Usage);
+    await pi.run("session_start");
+    usage = { tokens: 9_000, contextWindow: 200_000, percent: 4.5 };
+    await pi.run("agent_end");
+    expect(await told.promise).toEqual({ paneId: "p1", context: { used: 9_000, window: 200_000 } });
+  }, 1500);
+
+  it("reads its key and seals a request to the relay's very bytes, from the one set of rules both carry", async () => {
+    const { hub } = hubIn();
+    const file = hub.launchArgs("pi", "p1", undefined, "1.4.0")![1]!;
+    const source = readFileSync(file, "utf8");
+    const hook = JSON.parse(/^const HOOK = (.*);$/m.exec(source)![1]!) as { args: string[] };
+    const key = readFileSync(hook.args[hook.args.indexOf("--launch-file") + 1]!, "utf8");
+    const extension = await import(file) as {
+      loadCreds: () => unknown;
+      sealRequest: (creds: unknown, event: unknown, nonce: string, iv: Buffer, pid: number) => string;
+    };
+    const event = { contextUsage: { used: 12_345, window: 200_000 } };
+    const nonce = "0123456789abcdef0123456789abcdef";
+    const iv = Buffer.alloc(12, 7);
+    const creds = extension.loadCreds();
+    expect(creds).toEqual({ digest: keyDigest(key), sealKey: sealingKey(key) });
+    const line = extension.sealRequest(creds, event, nonce, iv, 4242);
+    expect(line).toBe(requestOf(key, nonce, JSON.stringify(event), 4242, iv));
+    expect(unseal(key, "request", nonce, JSON.parse(line).sealed, 4242)).toBe(JSON.stringify(event));
+    expect(source).toContain(`const SEALING = (${sealing})(`);
+  });
 
   it("answers a shell command from Ovis's card, its own dialog closed", async () => {
     const { hub, held } = hubIn();
@@ -373,4 +413,80 @@ if (runs > 2) process.stdout.write(process.argv[2]!);
     await waitUntil(() => received.slice(beforeShutdown).some((e) => "reset" in e.delta));
     expect(received.at(-1)).toEqual({ paneId: "p1", kind: "pi", delta: { reset: true } });
   }, 5_000);
+
+  it("replays to a restarted hub only the message in flight, never an earlier one the old hub already showed", async () => {
+    const received: ConversationDeltaEvent[] = [];
+    const waiters: { match: () => boolean; resolve: () => void }[] = [];
+    const record = (_paneId: string, _kind: string, delta: ConversationDeltaEvent) => {
+      received.push(delta);
+      for (let i = waiters.length - 1; i >= 0; i--) if (waiters[i]!.match()) waiters.splice(i, 1)[0]!.resolve();
+    };
+    const waitUntil = (match: () => boolean) => new Promise<void>((resolve) => {
+      if (match()) resolve();
+      else waiters.push({ match, resolve });
+    });
+    const textSince = (from: number, to = received.length) => received.slice(from, to).map((e) => "reset" in e ? "" : e.delta).join("");
+    const resetSince = (from: number, final: boolean) => () => received.slice(from).some((e) => "reset" in e && (e.final === true) === final);
+
+    // The extension's first socket writes to the hub, but hears of its end only at notice(); every later one is real.
+    const realConnect = net.connect;
+    let notice: (() => void) | undefined;
+    const connecting = spyOn(net, "connect").mockImplementation(((...args: Parameters<typeof net.connect>) => {
+      const socket = realConnect(...args);
+      if (notice !== undefined) return socket;
+      socket.on("error", () => {});
+      const ear = new EventEmitter();
+      let destroyed = false;
+      notice = () => { destroyed = true; ear.emit("close"); };
+      const standIn = {
+        get destroyed() { return destroyed; },
+        get writableLength() { return socket.writableLength; },
+        on: (event: string, listener: () => void) => { if (event === "connect") socket.on("connect", listener); else ear.on(event, listener); return standIn; },
+        unref: () => socket.unref(),
+        resume: () => socket.resume(),
+        write: (line: string) => socket.destroyed || socket.write(line),
+        end: () => { destroyed = true; socket.end(); },
+        destroy: () => { destroyed = true; socket.destroy(); },
+      };
+      return standIn;
+    }) as unknown as typeof net.connect);
+    // From the earlier message's first frame until that end is noticed, no timer runs: the copy kept for a replay stays.
+    const realSetTimeout = globalThis.setTimeout;
+    let still = false;
+    const timers = spyOn(globalThis, "setTimeout").mockImplementation(((callback: () => void, ms?: number) =>
+      still ? realSetTimeout(() => {}, 2 ** 31 - 1) : realSetTimeout(callback, ms)) as unknown as typeof setTimeout);
+    try {
+      const { hub, root } = hubIn(undefined, record);
+      const pi = await loaded(hub.launchArgs("pi", "p1", undefined, "1.4.0")!);
+      const message = async (pieces: ["text_delta" | "thinking_delta", string][], stopReason: string) => {
+        await pi.run("message_start", { message: { role: "assistant" } });
+        for (const [type, delta] of pieces) await pi.run("message_update", { message: { role: "assistant" }, assistantMessageEvent: { type, contentIndex: 0, delta } });
+        await pi.run("message_end", { message: { role: "assistant", stopReason } });
+      };
+      // the stream's socket is open, and the next message reuses it
+      await message([["text_delta", "first"]], "stop");
+      await waitUntil(resetSince(0, true));
+
+      // a message the old hub shows in full: the thinking flushes its text at once, however soon after the last flush it came
+      still = true;
+      const beforeCut = received.length;
+      await message([["text_delta", "cut off"], ["thinking_delta", "x"]], "aborted");
+      await waitUntil(resetSince(beforeCut, false));
+      expect(textSince(beforeCut)).toBe("cut off");
+
+      // the server restarts, the next message is written to the old socket, and only then is its end noticed
+      hub.stop();
+      hubIn(undefined, record, root).hub.resume();
+      const beforeResume = received.length;
+      await message([["text_delta", "after restart"]], "stop");
+      expect(received.length).toBe(beforeResume);
+      notice!();
+      still = false;
+      await waitUntil(resetSince(beforeResume, true));
+      expect(textSince(beforeResume)).toBe("after restart");
+    } finally {
+      connecting.mockRestore();
+      timers.mockRestore();
+    }
+  });
 });

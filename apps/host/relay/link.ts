@@ -63,9 +63,11 @@ export interface RelayLinkOptions {
   readonly directCarriers?: (tailnet: boolean) => readonly string[];
   readonly sessions?: SignedInSessions;
   /** This PC's signed suite record, for a device that offers the strip check (RelaySessionOptions.suiteRecord). */
-  readonly suiteRecord?: () => SuiteRecord | undefined;
+  readonly suiteRecord?: (suites: readonly number[]) => SuiteRecord | undefined;
   /** The resumable sessions, shared with the other links and the direct carriers like `sessions`. */
   readonly resumeTable?: ResumeTable;
+  /** The suites this PC accepts, read once per connection as its hello arrives (suites.ts pcSuites); suite 1 alone without it. */
+  readonly suites?: () => readonly number[];
 }
 
 export interface RelayPassNotice { readonly state: "ok" | "missing" | "invalid" | "expired"; readonly enforce_at: string | null; readonly mode?: "grace" | "enforce" }
@@ -463,6 +465,7 @@ export class RelayLink {
         publicKey: importPublicKey(this.options.identity.public_key),
         secretKey: importSecretKey(this.options.identity.secret_key),
       },
+      ...(this.options.suites ? { suites: this.options.suites } : {}),
       events: {
         onmessage: (data) => { if (!this.stopped) entry.session?.receive(data); },
         onerror: (error) => secure?.close(...retiredClose(error, 1011, "Relay data connection failed")),

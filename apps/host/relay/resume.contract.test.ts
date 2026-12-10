@@ -4,10 +4,11 @@ import { deriveServerId } from "../../../packages/crypto/relay-server-proof.ts";
 import { openRelayChannel, RelayResumeRefusedError } from "../../../packages/mux/relay-channel.ts";
 import type { RelayChannel, RelaySocket } from "../../../packages/mux/relay-channel.ts";
 import type { RelayDevice, RelayDeviceStore } from "../../../packages/mux/relay-device.ts";
-import { exportPublicKey, generateKeyPair, MAX_CARRIER_BINARY_BYTES, openDaemonCarrier } from "../../../packages/mux/relay-e2ee.ts";
-import type { Transport } from "../../../packages/mux/relay-e2ee.ts";
+import { exportPublicKey, generateKeyPair, importPublicKey, MAX_CARRIER_BINARY_BYTES, openDaemonCarrier } from "../../../packages/mux/relay-e2ee.ts";
+import type { SecureChannel, Transport } from "../../../packages/mux/relay-e2ee.ts";
 import type { WsStream } from "../../../packages/mux/relay-mux-engine.ts";
 import { decodeFrame, E2EE_RESUME, FrameType } from "../../../packages/mux/relay-mux.ts";
+import { createHash } from "node:crypto";
 import { appendFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { herdrRpc, paneSendKeys, paneSendText } from "../herdr/client.ts";
@@ -250,8 +251,10 @@ class Tap {
   }
 }
 
-async function setup({ windowMs = RESUME_WINDOW_MS, resumable = true, pane = false, rekeyEvery, pcResumes = true, onStore, prepare }: {
+async function setup({ windowMs = RESUME_WINDOW_MS, resumable = true, pane = false, rekeyEvery, pcResumes = true, suite = 1, onStore, prepare }: {
   windowMs?: number; resumable?: boolean; pane?: boolean; rekeyEvery?: number;
+  /** The suite the session negotiates: 2, the hybrid one, when the PC accepts it as a PC of this release does; 1 otherwise. */
+  suite?: 1 | 2;
   /** false: the PC has no resume table, as a PC that never selects resume. */
   pcResumes?: boolean;
   /** Runs at the entry of every device-store update, before the change. */
@@ -292,7 +295,7 @@ async function setup({ windowMs = RESUME_WINDOW_MS, resumable = true, pane = fal
     let session: RelaySession | undefined;
     const early: (string | ArrayBuffer)[] = [];
     void openDaemonCarrier(transport, {
-      daemonKeyPair: keys, ...pcResumes ? { onResumeKey: (key: Uint8Array) => { ask = key; } } : {},
+      daemonKeyPair: keys, ...suite === 2 ? { suites: () => [2, 1] } : {}, ...pcResumes ? { onResumeKey: (key: Uint8Array) => { ask = key; } } : {},
       events: { onmessage: (data) => { if (session) session.receive(data); else early.push(data); } },
       ...pcResumes ? { onResume: (text: string) => table.request(text, transport) } : {},
     }).then((channel) => {
@@ -442,9 +445,9 @@ function withhold(clock: TestClock, at: number): (() => void)[] {
 
 const linesUpTo = (n: number): string[] => Array.from({ length: n }, (_, i) => `line ${i + 1}`);
 
-describe("E-02 resume, real host session and the shared client channel", () => {
+for (const suite of [1, 2] as const) describe(`E-02 resume, real host session and the shared client channel (suite ${suite})`, () => {
   it("resumes a cut session on a new carrier: one hello, one resume, no new stream, lines 1 to 8 once and in order", async () => {
-    const h = await setup();
+    const h = await setup({ suite });
     expect(h.channel.resumable).toBe(true);
     expect(h.channel.server.features).toContain(E2EE_RESUME);
     h.print(1, 2, 3);
@@ -465,7 +468,7 @@ describe("E-02 resume, real host session and the shared client channel", () => {
   });
 
   it("Three resumes: the same session is cut and resumed three times, every line once, hello carriers still 1", async () => {
-    const h = await setup();
+    const h = await setup({ suite });
     let n = 0;
     for (let round = 0; round < 3; round++) {
       h.print(++n, ++n);
@@ -2320,9 +2323,10 @@ function parked(adapter: unknown): Promise<void> {
   return bounded(seen.promise, WAIT, "a send parked while no carrier is live");
 }
 
-describe("E-02 resume: Sol's final whole-PR sign-off, wipe before any external call", () => {
+// the session's suite is whatever its first handshake negotiated: each case holds on the hybrid suite 2 as on suite 1
+for (const suite of [1, 2] as const) describe(`E-02 resume: Sol's final whole-PR sign-off, wipe before any external call (suite ${suite})`, () => {
   it("Service stop: a confirmed resumed session is out of the table and its secrets and its carrier's cipher states read zero inside the carrier's first close", async () => {
-    const h = await setup();
+    const h = await setup({ suite });
     await suspended(h);
     await bounded(h.lane(h.attempt()), WAIT, "the resume");
     await h.quiet();
@@ -2336,7 +2340,7 @@ describe("E-02 resume: Sol's final whole-PR sign-off, wipe before any external c
   });
 
   it("Expiry: a session whose deadline comes with an unconfirmed carrier is out of the table, and its secrets, its accepted keys and the carrier's cipher states read zero inside the carrier's first close", async () => {
-    const h = await setup();
+    const h = await setup({ suite });
     await suspended(h);
     h.clock.advance(RESUME_WINDOW_MS - 1);
     const accepted = h.next("accepted");
@@ -2354,7 +2358,7 @@ describe("E-02 resume: Sol's final whole-PR sign-off, wipe before any external c
   });
 
   it("Engine fatal error: a failure the PC's engine makes itself zeroes the resume secrets and empties the table before any stream's cleanup or the carrier's close", async () => {
-    const h = await setup();
+    const h = await setup({ suite });
     h.print(1);
     await h.line(1);
     await h.quiet();
@@ -2379,7 +2383,7 @@ describe("E-02 resume: Sol's final whole-PR sign-off, wipe before any external c
   });
 
   it("Client close during a pending resume: the session secret, its MAC keys and the provisional carrier's keys read zero inside the lane socket's first close and the attempt's first hook", async () => {
-    const h = await setup();
+    const h = await setup({ suite });
     await suspended(h);
     const attempt = h.attempt();
     const confirmed = h.next("confirmed");
@@ -2400,7 +2404,7 @@ describe("E-02 resume: Sol's final whole-PR sign-off, wipe before any external c
   });
 
   it.each(["parser", "size guard"] as const)("Protected input the %s refuses on a resumed carrier: the carrier's cipher states read zero inside the real socket's close", async (by) => {
-    const h = await setup();
+    const h = await setup({ suite });
     await suspended(h);
     await bounded(h.lane(h.attempt()), WAIT, "the resume");
     await h.quiet();
@@ -2569,9 +2573,10 @@ function dropRecords(tap: Tap, which: readonly number[]): void {
   };
 }
 
-describe("E-02 resume: the final review follow-up (Sol final4 and Astra)", () => {
+// the session's suite is whatever its first handshake negotiated: each case holds on the hybrid suite 2 as on suite 1
+for (const suite of [1, 2] as const) describe(`E-02 resume: the final review follow-up (Sol final4 and Astra) (suite ${suite})`, () => {
   it("A, a client engine that fails while its session is held: it closes on its own, with no carrier, no resume and no clock advance", async () => {
-    const h = await setup();
+    const h = await setup({ suite });
     await suspended(h);
     const engine = h.channel.mux as unknown as { options: { onClose?: (error: Error) => void } };
     const closed = deferred<void>();
@@ -2583,7 +2588,7 @@ describe("E-02 resume: the final review follow-up (Sol final4 and Astra)", () =>
   });
 
   it("B, a client write that fails on a resumed carrier: the session is held and that carrier's traffic keys read zero inside its socket's first close; the resume secret stays", async () => {
-    const h = await setup();
+    const h = await setup({ suite });
     const security = h.channel.security;
     await suspended(h);
     const attempt = h.attempt();
@@ -2591,7 +2596,7 @@ describe("E-02 resume: the final review follow-up (Sol final4 and Astra)", () =>
     await h.quiet();
     // a resumed channel reports the suite its session negotiated at the first handshake
     expect(h.channel.security).toEqual(security);
-    expect(security?.suite).toBeGreaterThan(0);
+    expect(security?.suite).toBe(suite);
     const keys = keysInUse(attempt.taken!.keys);
     expect(keys).toHaveLength(2);
     expect(zero(keys)).toBe(false);
@@ -2628,7 +2633,7 @@ describe("E-02 resume: the final review follow-up (Sol final4 and Astra)", () =>
 
   it("D, a sign-in whose PC answered with a provisional WELCOME and did not select resume: the client signs with its credentials undecided, and they are ended before the device store is called", async () => {
     const { seen, onStore } = watchClient();
-    const h = await setup({ pcResumes: false, onStore });
+    const h = await setup({ suite, pcResumes: false, onStore });
     expect(h.channel.resumable).toBe(false);
     // a provisional WELCOME selects nothing yet: it is no decision
     expect(seen).toEqual({ atSigner: { made: true, ended: false }, atStore: { made: true, ended: true } });
@@ -2637,7 +2642,7 @@ describe("E-02 resume: the final review follow-up (Sol final4 and Astra)", () =>
   it("D, a sign-in whose PC's final WELCOME did not select resume: the client's resume credentials are ended before the signer is called", async () => {
     const { seen, onStore } = watchClient();
     // an open pairing window: the PC sends no provisional WELCOME, its first is the final answer to HELLO
-    const h = await setup({ pcResumes: false, onStore, prepare: (fixture) => { fixture.app.context.services.relay.approvals.openWindow(); } });
+    const h = await setup({ suite, pcResumes: false, onStore, prepare: (fixture) => { fixture.app.context.services.relay.approvals.openWindow(); } });
     expect(h.channel.resumable).toBe(false);
     expect(seen).toEqual({ atSigner: { made: true, ended: true }, atStore: { made: true, ended: true } });
   });
@@ -2646,7 +2651,7 @@ describe("E-02 resume: the final review follow-up (Sol final4 and Astra)", () =>
     const made = spyOn(ResumeCandidates, "fromHandshake");
     cleanup.push(() => made.mockRestore());
     let atMatch: { made: boolean; ended: boolean } | undefined;
-    const h = await setup({ resumable: false, prepare: (fixture) => {
+    const h = await setup({ suite, resumable: false, prepare: (fixture) => {
       const devices = fixture.app.context.services.devices;
       const match = devices.matchRelay.bind(devices);
       const verifier = spyOn(devices, "matchRelay").mockImplementation((...args: Parameters<typeof match>) => {
@@ -2663,7 +2668,7 @@ describe("E-02 resume: the final review follow-up (Sol final4 and Astra)", () =>
   });
 
   it("E, a proof the PC's carrier drops in its send: that carrier is never installed, the suspension the drop started stands, and the next attempt resumes", async () => {
-    const h = await setup();
+    const h = await setup({ suite });
     await suspended(h);
     const confirmed = h.next("confirmed");
     const again = h.next("suspended");
@@ -2681,7 +2686,7 @@ describe("E-02 resume: the final review follow-up (Sol final4 and Astra)", () =>
   });
 
   it("E, a replayed frame the PC's carrier drops in its send: the replay stops, time stays frozen and nothing parked is released", async () => {
-    const h = await setup();
+    const h = await setup({ suite });
     h.print(1, 2, 3);
     await h.line(3);
     await h.quiet();
@@ -2700,5 +2705,40 @@ describe("E-02 resume: the final review follow-up (Sol final4 and Astra)", () =>
     const view = h.inspect()!;
     expect({ live: adapter.live, frozen: adapter.clock.frozen, carrier: view.carrier, held: view.deadline !== undefined })
       .toEqual({ live: false, frozen: true, carrier: undefined, held: true });
+  });
+});
+
+describe("E-02 resume on suite 2: the session keeps the suite and the binding inputs of its first handshake", () => {
+  it("a session that negotiated suite 2 resumes on it: both ends root the resume in suite 2's binding over that handshake's hash, the keyed carrier names no new suite, and the channel still reports 2", async () => {
+    // the binding each end hands its resume owner at the handshake, copied as it is handed over
+    const binds: Record<"phone" | "pc", Uint8Array[]> = { phone: [], pc: [] };
+    const phoneRoot = ResumeClient.fromHandshake.bind(ResumeClient);
+    const pcRoot = ResumeCandidates.fromHandshake.bind(ResumeCandidates);
+    const phoneSpy = spyOn(ResumeClient, "fromHandshake").mockImplementation((ask, bind, random) => { binds.phone.push(bind.slice()); return phoneRoot(ask, bind, random); });
+    const pcSpy = spyOn(ResumeCandidates, "fromHandshake").mockImplementation((ask, bind, random) => { binds.pc.push(bind.slice()); return pcRoot(ask, bind, random); });
+    cleanup.push(() => { phoneSpy.mockRestore(); pcSpy.mockRestore(); });
+    const h = await setup({ suite: 2 });
+    // suite 2 on the wire: the PC answered the hybrid offer with it
+    const ready = JSON.parse(h.taps[0]!.textsFrom("pc").find((text) => text.includes("\"e2ee_ready\""))!) as { ovis?: { suite?: number } };
+    expect(ready.ovis?.suite).toBe(2);
+    const handshake = (h.session as unknown as { options: { channel: SecureChannel } }).options.channel;
+    expect(handshake.suite()).toBe(2);
+    // suite 2's binding, made here from its inputs: a domain of its own, the PC's static key and the handshake hash
+    const expected = new Uint8Array(createHash("sha256").update("ovis-relay-channel-binding/2")
+      .update(importPublicKey(h.offer.server_public_key)).update(handshake.handshakeHash()!).digest());
+    expect(binds).toEqual({ phone: [expected], pc: [expected] });
+    const security = h.channel.security;
+    expect(security?.suite).toBe(2);
+    await suspended(h);
+    h.print(4);
+    await bounded(h.lane(h.attempt()), WAIT, "the resume");
+    await h.line(4);
+    expect(h.lines).toEqual(linesUpTo(4));
+    expect([h.helloCarriers, h.resumeCarriers]).toEqual([1, 1]);
+    // no second handshake: the keyed carrier names no suite of its own, and the channel reports the session's
+    expect((pcCarrierChannel(h) as SecureChannel).suite()).toBeUndefined();
+    expect(h.channel.security).toEqual(security);
+    // nothing new was rooted at the resume
+    expect([binds.phone.length, binds.pc.length]).toEqual([1, 1]);
   });
 });
