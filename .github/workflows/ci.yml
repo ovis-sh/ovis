@@ -219,7 +219,7 @@ jobs:
         if: needs.changes.outputs.draft != 'true'
       - run: bun run build
         if: needs.changes.outputs.draft != 'true'
-      - run: bun test ./scripts/windows-plugin.test.ts ./scripts/plugin-stop-forms.test.ts ./scripts/plugin-stop-identity.test.ts ./apps/cli/plugin-runtime.test.ts ./scripts/phone-setup.test.ts ./apps/host/services/machines/windows-native.test.ts ./apps/host/agents/omp/omp-images.test.ts ./apps/host/agents/claude/claude-command-history.test.ts
+      - run: bun test ./scripts/windows-plugin.test.ts ./scripts/plugin-stop-forms.test.ts ./scripts/plugin-stop-identity.test.ts ./apps/cli/plugin-runtime.test.ts ./scripts/phone-setup.test.ts ./apps/host/services/machines/windows-native.test.ts ./apps/host/agents/omp/omp-images.test.ts ./apps/host/agents/claude/claude-command-history.test.ts ./apps/host/herdr-core/runtime.test.ts
         if: needs.changes.outputs.draft != 'true'
       # This pull request's install.ps1 run on this runner as a user runs it, its plugin installed from the pull request's
       # head (scripts/windows-install-e2e.ps1): with herdr stopped (one an earlier step left is stopped first) it must
@@ -412,22 +412,22 @@ jobs:
           # OVIS_TEST_HC_BIN is named in this job, or it skips in CI without a word (the hc-live-files guard test)
           files=(
             ./apps/cli/plugin-tui.contract.test.ts
-            ./tui/entry.contract.test.ts
+            ./apps/tui/entry.contract.test.ts
             ./apps/host/herdr-core/live.test.ts
-            ./server/herdr-core/socket-transport.live.test.ts
-            ./server/herdr-core/core.fake.live.test.ts
+            ./packages/hc/socket-transport.live.test.ts
+            ./packages/hc/core.fake.live.test.ts
             ./apps/host/agents/common/resume-report.live.test.ts
             ./apps/host/herdr-core/terminal-env.contract.test.ts
             ./apps/host/herdr-core/attach-session.contract.test.ts
-            ./tui/testing/with-core.contract.test.ts
-            ./tui/core/link.live.test.ts
-            ./tui/core/pane.live.test.ts
-            ./tui/core/layout.live.test.ts
-            ./tui/display.live.test.ts
-            ./tui/loop.live.test.ts
-            ./tui/fidelity.live.test.ts
-            ./tui/coexist.live.test.ts
-            ./tui/view/mouse.live.test.ts
+            ./apps/tui/testing/with-core.contract.test.ts
+            ./apps/tui/core/link.live.test.ts
+            ./apps/tui/core/pane.live.test.ts
+            ./apps/tui/core/layout.live.test.ts
+            ./apps/tui/display.live.test.ts
+            ./apps/tui/loop.live.test.ts
+            ./apps/tui/fidelity.live.test.ts
+            ./apps/tui/coexist.live.test.ts
+            ./apps/tui/view/mouse.live.test.ts
           )
           # these read herdr's session as well: the test herdr's own isolated session (the test-herdr preload), never the browser scripts'
           herdr_files=(
@@ -488,6 +488,8 @@ jobs:
         name: Fetch the pinned upgrade fixtures
         run: |
           git fetch --no-tags --depth=1 origin refs/tags/v0.5.6:refs/tags/v0.5.6 refs/tags/v0.5.7:refs/tags/v0.5.7 refs/tags/v0.5.4:refs/tags/v0.5.4 refs/tags/v0.5.9:refs/tags/v0.5.9
+          # scripts/tag-tree.ts RELAY_COMPAT_TAGS: packages/mux/relay-channel.compat-tags.test.ts runs here
+          git fetch --no-tags --depth=1 origin refs/tags/v0.5.16:refs/tags/v0.5.16 refs/tags/v0.5.0:refs/tags/v0.5.0
           git cat-file -e 'c482ad601132ebb80c0013f9d9063d474eac96c1^{commit}'
           git cat-file -e 'acab7685663bebc0ce2e93c75b4e3c4048d9f0bb^{commit}'
       - run: bun run check fast
@@ -556,6 +558,8 @@ jobs:
         if: needs.changes.outputs.draft != 'true'
         run: |
           git fetch --no-tags --depth=1 origin refs/tags/v0.5.6:refs/tags/v0.5.6 refs/tags/v0.5.7:refs/tags/v0.5.7
+          # scripts/tag-tree.ts RELAY_COMPAT_TAGS: apps/host/relay/compat-tags.contract.test.ts runs here
+          git fetch --no-tags --depth=1 origin refs/tags/v0.5.16:refs/tags/v0.5.16 refs/tags/v0.5.0:refs/tags/v0.5.0
           git cat-file -e 'c482ad601132ebb80c0013f9d9063d474eac96c1^{commit}'
           git cat-file -e 'acab7685663bebc0ce2e93c75b4e3c4048d9f0bb^{commit}'
       - name: Install tmux for hosted integration tests
