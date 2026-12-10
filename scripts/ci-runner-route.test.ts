@@ -341,13 +341,13 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
       expect(linuxJobs({ ...queue, ...preferred, FAKE_GH: actions({}) })).toEqual(["ubuntu-24.04", "ubuntu-24.04", "ubuntu-24.04"]);
     });
 
-    it("sends its Native Windows install to winvm and its Rust PTY host to the Rust runners, and neither without the opt-in", () => {
+    it("keeps its Native Windows install hosted without its own opt-in, while its Rust PTY host takes the Rust runners like a pull request's", () => {
       const now = Math.floor(Date.now() / 1000);
       const ready = { RUST_SELF_HOSTED: "true", RUST_SEEN: String(now - 30), WINVM_READY: String(now - 5), FAKE_GH: actions({}) };
       const out = allOutputs({ ...optIn, ...ready });
-      expect([out.rust, out.windows]).toEqual([["self-hosted", "self-hosted-ovis-rust"], ["self-hosted", "self-hosted-ovis-win"]]);
-      expect(allOutputs({ ...queue, ...ready }).windows).toBe("windows-latest");
-      expect(route({ ...queue, ...ready }).stderr).toContain("Windows: windows-latest (a merge queue run that did not opt in to self-hosted runners (CI_QUEUE_SELF_HOSTED))");
+      expect([out.rust, out.windows]).toEqual([["self-hosted", "self-hosted-ovis-rust"], "windows-latest"]);
+      expect(route({ ...optIn, ...ready }).stderr).toContain("Windows: windows-latest (a merge queue run, and CI_QUEUE_WINVM does not opt winvm in)");
+      expect(allOutputs({ ...optIn, ...ready, QUEUE_WINVM: "true" }).windows).toEqual(["self-hosted", "self-hosted-ovis-win"]);
     });
 
     it("follows hosted_only and CI_SELF_HOSTED_LABELS first, and is not moved by CI_LINUX_SELF_HOSTED_LABELS", () => {
@@ -1051,7 +1051,7 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
     const windows = (env: Record<string, string>): unknown => allOutputs({ FAKE_GH: actions({}), ...env }).windows;
     const pr = { EVENT_NAME: "pull_request", HEAD_REPO: repo };
     // a merge queue run that opted in: the one winvm is kept for
-    const mq = { EVENT_NAME: "merge_group", REF: "refs/heads/gh-readonly-queue/main/pr-1-0123abc", QUEUE_SELF_HOSTED: "true" };
+    const mq = { EVENT_NAME: "merge_group", REF: "refs/heads/gh-readonly-queue/main/pr-1-0123abc", QUEUE_WINVM: "true" };
 
     it("goes to winvm while its runner said within three minutes that it waits for a job", () => {
       for (const env of [mq, { EVENT_NAME: "push", REF: "refs/heads/main" }, { EVENT_NAME: "push", REF: "refs/heads/topic" }]) {
@@ -1086,7 +1086,9 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
         pr,
         { ...pr, PR_DRAFT: "false" },
         { EVENT_NAME: "merge_group", REF: mq.REF },
-        { ...mq, QUEUE_SELF_HOSTED: "yes" },
+        // the Linux jobs' opt-in alone does not send the queue's Windows install to winvm
+        { EVENT_NAME: "merge_group", REF: mq.REF, QUEUE_SELF_HOSTED: "true" },
+        { ...mq, QUEUE_WINVM: "yes" },
         { ...mq, HOSTED_ONLY: "true" },
         { EVENT_NAME: "pull_request", HEAD_REPO: "someone/fork" },
         { EVENT_NAME: "pull_request" },
@@ -1106,7 +1108,7 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
     it("reads the Actions API once for the Linux, Rust and Windows routes", () => {
       const state = actions({ in_progress: { 1: running(2) }, queued: { 2: waiting(1, 30, ["self-hosted", "self-hosted-ovis-rust"]) } });
       const now = Math.floor(Date.now() / 1000);
-      expect(allOutputs({ ...mq, FAKE_GH: state, WINVM_READY: readyAgo(5), RUST_SELF_HOSTED: "true", RUST_SEEN: String(now) }))
+      expect(allOutputs({ ...mq, QUEUE_SELF_HOSTED: "true", FAKE_GH: state, WINVM_READY: readyAgo(5), RUST_SELF_HOSTED: "true", RUST_SEEN: String(now) }))
         .toEqual({ linux: ovis, fast: ovis, rust: ["self-hosted", "self-hosted-ovis-rust"], integration: ovis, hc: "ubuntu-24.04", windows: winvm });
       const calls = readFileSync(join(state, "calls"), "utf8").trim().split("\n");
       for (const read of ["status=in_progress", "status=queued", "/runs/1/jobs", "/runs/2/jobs"]) {

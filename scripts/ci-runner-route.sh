@@ -16,8 +16,8 @@ event="${EVENT_NAME:-}"
 # opt-in: unset or anything else is the hosted image, and deleting it is the way back): then they take a
 # same-repository pull request's route (route_pull_request), the pool while its queue is short, and Fast checks and
 # Integration tests its preferred labels (prefer), and its Rust PTY host the Rust runners by a pull request's rule
-# (route_rust), and its Native Windows install winvm when that waits for a job (below); CI_LINUX_SELF_HOSTED_LABELS
-# does not move it.
+# (route_rust). Its Native Windows install has an opt-in of its own (CI_QUEUE_WINVM, below), and
+# CI_LINUX_SELF_HOSTED_LABELS does not move it.
 queue_pool=false
 if [[ "$event" == merge_group && "${QUEUE_SELF_HOSTED:-}" == true ]]; then queue_pool=true; fi
 requested="${REQUESTED_LABELS:-}"
@@ -512,8 +512,9 @@ route_rust() {
 
 # Native Windows install: winvm, the Windows 11 VM on the maintainer's PC, while its launcher says its one runner
 # waits for a job (scripts/self-hosted-runner/winvm-runner.sh writes the Unix time into the repository variable
-# CI_WINVM_READY every minute while it listens, and 0 once a job starts or it stops), for a merge queue run that
-# opted in to self-hosted runners (CI_QUEUE_SELF_HOSTED, as the Linux jobs) and a push: winvm runs one job a round,
+# CI_WINVM_READY every minute while it listens, and 0 once a job starts or it stops), for a merge queue run whose
+# repository opted winvm in (CI_QUEUE_WINVM "true", apart from the Linux jobs' CI_QUEUE_SELF_HOSTED: a queued change
+# runs on the maintainer's PC there, ovis-sh/ovis#5998) and a push: winvm runs one job a round,
 # and the merge queue waits on this required job, so a pull request's run keeps windows-latest and leaves winvm to the
 # queue. Anything else gets windows-latest: hosted_only, any pull request, another event (WINVM_READY is empty for a
 # workflow that calls ci.yml), a mark that is missing or older than three minutes, and a job of winvm's
@@ -529,8 +530,8 @@ if [[ "${HOSTED_ONLY:-}" == true ]]; then
   winvm_why="called with hosted_only"
 elif [[ "$event" == pull_request || "$event" == pull_request_target ]]; then
   winvm_why="a pull request: winvm is kept for the merge queue"
-elif [[ "$event" == merge_group && "${QUEUE_SELF_HOSTED:-}" != true ]]; then
-  winvm_why="a merge queue run that did not opt in to self-hosted runners (CI_QUEUE_SELF_HOSTED)"
+elif [[ "$event" == merge_group && "${QUEUE_WINVM:-}" != true ]]; then
+  winvm_why="a merge queue run, and CI_QUEUE_WINVM does not opt winvm in"
 elif [[ "$event" != merge_group && "$event" != push ]]; then
   winvm_why="${event:-no event}"
 elif ! [[ "$ready" =~ ^[1-9][0-9]{0,11}$ ]]; then
