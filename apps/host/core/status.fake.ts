@@ -1,4 +1,4 @@
-import { afterAll, afterEach, spyOn } from "bun:test";
+import { afterAll, afterEach, beforeAll, spyOn } from "bun:test";
 import { Database } from "bun:sqlite";
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -34,31 +34,35 @@ function fakeCollector() {
 }
 const { createStatusHub } = await import("./status.ts");
 
-export const root = mkdtempSync(join(tmpdir(), "herdr-status-hub-"));
-afterAll(() => { rmSync(root, { recursive: true, force: true }); });
-const stubs: { mockRestore(): void }[] = [];
-afterEach(() => { for (const stub of stubs.splice(0)) stub.mockRestore(); });
-
-export const at = Date.now() - 10_000;
-const store = join(root, "opencode.db");
-{
-  const db = new Database(store, { create: true });
-  db.exec(`CREATE TABLE session_v2 (id text PRIMARY KEY, parent_id text, time_created integer);
-    CREATE TABLE session_message (id text PRIMARY KEY, session_id text, type text, seq integer, time_created integer, time_updated integer, data text)`);
-  db.query("INSERT INTO session_v2 VALUES ('ses_child', 'ses_parent', ?)").run(at + 1000);
-  const row = db.query("INSERT INTO session_message VALUES (?, ?, 'user', 1, ?, ?, ?)");
-  row.run("msg_parent", "ses_parent", at, at, JSON.stringify({ time: { created: at } }));
-  row.run("msg_child", "ses_child", at + 1000, at + 1000, JSON.stringify({ time: { created: at + 1000 } }));
-  db.close();
-}
 const CLAUDE = "11111111-1111-4111-8111-111111111111";
-const transcript = join(root, `${CLAUDE}.jsonl`);
-{
-  const line = (value: unknown) => `${JSON.stringify(value)}\n`;
-  mkdirSync(join(root, CLAUDE, "subagents"), { recursive: true });
-  writeFileSync(transcript, line({ type: "user", origin: { kind: "human" }, timestamp: new Date(at - 1000).toISOString(), permissionMode: "default", message: { role: "user", content: "go" } }));
-  writeFileSync(join(root, CLAUDE, "subagents", "agent-a1.meta.json"), JSON.stringify({ agentType: "reviewer", description: "review", toolUseId: "toolu_a1", requestShape: "background" }));
-  writeFileSync(join(root, CLAUDE, "subagents", "agent-a1.jsonl"), line({ isSidechain: true, sessionId: CLAUDE, agentId: "a1", type: "user", timestamp: new Date(at).toISOString(), message: { role: "user", content: "review" } }));
+const stubs: { mockRestore(): void }[] = [];
+export let root: string, at: number;
+let store: string, transcript: string;
+
+/** Bun caches imports across files, but a test hook belongs to the file that registers it. */
+export function useStatusFixtures(): void {
+  let directory: string;
+  beforeAll(() => {
+    directory = root = mkdtempSync(join(tmpdir(), "herdr-status-hub-"));
+    at = Date.now() - 10_000;
+    store = join(root, "opencode.db");
+    transcript = join(root, `${CLAUDE}.jsonl`);
+    const db = new Database(store, { create: true });
+    db.exec(`CREATE TABLE session_v2 (id text PRIMARY KEY, parent_id text, time_created integer);
+      CREATE TABLE session_message (id text PRIMARY KEY, session_id text, type text, seq integer, time_created integer, time_updated integer, data text)`);
+    db.query("INSERT INTO session_v2 VALUES ('ses_child', 'ses_parent', ?)").run(at + 1000);
+    const row = db.query("INSERT INTO session_message VALUES (?, ?, 'user', 1, ?, ?, ?)");
+    row.run("msg_parent", "ses_parent", at, at, JSON.stringify({ time: { created: at } }));
+    row.run("msg_child", "ses_child", at + 1000, at + 1000, JSON.stringify({ time: { created: at + 1000 } }));
+    db.close();
+    const line = (value: unknown) => `${JSON.stringify(value)}\n`;
+    mkdirSync(join(root, CLAUDE, "subagents"), { recursive: true });
+    writeFileSync(transcript, line({ type: "user", origin: { kind: "human" }, timestamp: new Date(at - 1000).toISOString(), permissionMode: "default", message: { role: "user", content: "go" } }));
+    writeFileSync(join(root, CLAUDE, "subagents", "agent-a1.meta.json"), JSON.stringify({ agentType: "reviewer", description: "review", toolUseId: "toolu_a1", requestShape: "background" }));
+    writeFileSync(join(root, CLAUDE, "subagents", "agent-a1.jsonl"), line({ isSidechain: true, sessionId: CLAUDE, agentId: "a1", type: "user", timestamp: new Date(at).toISOString(), message: { role: "user", content: "review" } }));
+  });
+  afterEach(() => { for (const stub of stubs.splice(0).reverse()) stub.mockRestore(); });
+  afterAll(() => { rmSync(directory, { recursive: true, force: true }); });
 }
 
 const base = { pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1", agent_status: "idle" };
@@ -91,8 +95,7 @@ export function hub<Owner = unknown, Lease = unknown>(path = transcript, queued?
   const pending = queued ?? new PendingInputs<Owner, Lease>(() => {});
   const held: { paneId: string; code: string }[] = [];
   const fake = fakeCollector();
-  // put back at once: the hub takes its collector as it is built, and this module's afterEach runs only in the first file
-  // that loads it
+  // Restore the constructor at once: some cases start a real collector after building the hub.
   const status = (() => { try { return createStatusHub({
     options: { stateDir: join(root, `state${++hubs}`), opencodeDb: store, machines: false, ...(herdrIdentity ? { herdrIdentity } : {}), cardTimer: (tick) => { cardTick = tick; return () => {}; }, ...(alertTiming ? { alertTiming } : {}), ...lifecycle },
     devices: { gated: false, has: () => true, onPaired: () => {} } as never, preferences: { get: () => ({ revision: 0, settings: {}, muted_panes: [] }), subscribe: () => () => {} } as never,

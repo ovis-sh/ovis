@@ -22,8 +22,10 @@ import type { StatusCollectorDeps } from "../herdr-host/collector.ts";
 import { noteSubmitted } from "../panes/prompt.ts";
 import { connectionData, type Client } from "./connections.ts";
 import { createPendingDelivery } from "./pending.ts";
-import { at, claude, collectorSnapshot, handlers, hub, line, opencode, originalCollector, root, workingClaude } from "./status.fake.ts";
+import { useStatusFixtures, at, claude, collectorSnapshot, handlers, hub, line, opencode, originalCollector, root, workingClaude } from "./status.fake.ts";
 import { notePaneFolders, otherHostsShare } from "../platform/windows-share.ts";
+
+useStatusFixtures();
 
 it("does not leave the first client showing work that ends before the collector baseline", async () => {
   const h = hub();

@@ -17,7 +17,9 @@ import { PendingInputs } from "../panes/pending-input.ts";
 import * as processStart from "../platform/process-start.ts";
 import { connectionData } from "./connections.ts";
 import { createPendingDelivery } from "./pending.ts";
-import { claude, handlers, hub, originalCollector, root } from "./status.fake.ts";
+import { useStatusFixtures, claude, handlers, hub, originalCollector, root } from "./status.fake.ts";
+
+useStatusFixtures();
 
 afterEach(() => { mock.restore(); });
 

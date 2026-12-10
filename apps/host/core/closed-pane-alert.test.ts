@@ -2,7 +2,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, spyOn, type Mock
 
 import type { AgentStatus, HerdrPane } from "../../../packages/protocol/protocol.ts";
 import { startFakePushService, type FakePushService } from "../services/notify/push.fake.ts";
-import { handlers, hub } from "./status.fake.ts";
+import { useStatusFixtures, handlers, hub } from "./status.fake.ts";
+
+useStatusFixtures();
 
 let device: FakePushService;
 beforeAll(async () => { device = await startFakePushService(); });
