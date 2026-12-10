@@ -113,6 +113,11 @@ interface CarrierGuard {
   readonly transport: Transport;
   readonly endHandshake: () => void;
   readonly isClosed: () => boolean;
+  /**
+   * The channel over this carrier, once it exists: a refused message closes the carrier through it, so its cipher
+   * states are cleared before the real socket closes.
+   */
+  readonly bind: (channel: { close(code?: number, reason?: string): void }) => void;
 }
 
 /**
@@ -139,8 +144,11 @@ function guardCarrier(real: Transport, closeCode: () => number, budget: boolean,
     closed = true;
     closing.reject(new Error("Carrier closed"));
   };
+  let owner: { close(code?: number, reason?: string): void } | undefined;
   const refuse = (code: number, reason: string) => {
     if (closed) return;
+    // the channel clears its keys and then closes this guard's transport, which closes the real one
+    if (owner) { owner.close(code, reason); return; }
     markClosed();
     real.close(code, reason);
   };
@@ -192,7 +200,7 @@ function guardCarrier(real: Transport, closeCode: () => number, budget: boolean,
     transport.onclose?.(code, reason);
   };
   real.onerror = (error) => transport.onerror?.(error);
-  return { transport, endHandshake, isClosed: () => closed };
+  return { transport, endHandshake, isClosed: () => closed, bind: (channel) => { owner = channel; } };
 }
 
 function base64Bytes(text: string | ArrayBuffer): number {
@@ -250,6 +258,7 @@ export async function openClientSecureChannel(transport: Transport, options: Cli
       },
     },
   });
+  guard.bind(channel);
   bindings.set(channel, { record, serverPublicKey: importKey(options.daemonPublicKeyB64) });
   channel.onClose(rejectSends);
   const send = channel.send.bind(channel);
@@ -317,6 +326,7 @@ export function openDaemonSecureChannel(transport: Transport, options: DaemonSec
   // A refused handshake keeps counting until its carrier closes: the vendor may still queue.
   return opening.then((channel) => {
     if (guard.isClosed()) throw new Error("Connection closed during handshake");
+    guard.bind(channel);
     bindings.set(channel, { record, serverPublicKey: options.daemonKeyPair.publicKey });
     return channel;
   });
@@ -416,9 +426,11 @@ export function openKeyedChannel(transport: Transport, options: {
   };
   guard.transport.onclose = (code, reason) => records.onclose?.(code, reason);
   guard.transport.onerror = (error) => records.onerror?.(error);
-  return openKeyedSecureChannel(records, {
+  const channel = openKeyedSecureChannel(records, {
     role: options.role, sendKey: options.sendKey, receiveKey: options.receiveKey, binaryCiphertext: true, events: options.events,
   });
+  guard.bind(channel);
+  return channel;
 }
 
 export {

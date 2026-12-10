@@ -238,9 +238,17 @@ export class ResumeTable {
   /** PC step 9: the carrier goes with its keys and the kept bytes; both candidates and the deadline stay. */
   private retireUnconfirmed(entry: Entry, carrier: Attached): void {
     this.detach(entry, carrier);
-    carrier.resume?.retire();
+    this.close(carrier, "resume not confirmed");
     this.options.observe?.({ type: "unresolved", gen: carrier.gen });
-    carrier.channel.close(4000, "resume not confirmed");
+  }
+
+  /**
+   * A detached carrier goes: its accepted keys are zeroed, and its channel clears its cipher states before it closes the
+   * socket, the first call that leaves this table.
+   */
+  private close(carrier: Attached, reason: string): void {
+    carrier.resume?.retire();
+    carrier.channel.close(4000, reason);
   }
 
   private detach(entry: Entry, carrier: Attached): void {
@@ -289,21 +297,22 @@ export class ResumeTable {
     this.forget(entry, true);
   }
 
+  /**
+   * Every terminal path of an entry, in one order: out of the table and its carrier detached, then every secret the entry
+   * owned zeroed (base, pending, RID, MAC keys and the carrier's keys), and only then the carrier's close.
+   */
   private forget(entry: Entry, keepLive = false): boolean {
     if (this.entries.get(entry.rid) !== entry) return false;
     this.entries.delete(entry.rid);
     entry.cancelDeadline?.();
     entry.cancelDeadline = undefined;
     const carrier = entry.carrier;
-    if (carrier) {
-      this.detach(entry, carrier);
-      if (keepLive && carrier.confirmed) entry.teardown = carrier;
-      else {
-        carrier.resume?.retire();
-        carrier.channel.close(4000, "relay session ended");
-      }
-    }
+    if (carrier) this.detach(entry, carrier);
+    // a live confirmed carrier is the session's to close, after its last frames
+    const closing = carrier && !(keepLive && carrier.confirmed) ? carrier : undefined;
+    if (carrier && !closing) entry.teardown = carrier;
     entry.candidates.end();
+    if (closing) this.close(closing, "relay session ended");
     return true;
   }
 

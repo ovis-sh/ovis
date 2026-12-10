@@ -254,6 +254,8 @@ export class RelaySession implements ResumeHost {
       requestTimeoutMs: () => 0,
       filterRequestHeaders: true,
       close: (code) => this.carrier.close(code),
+      // an engine that fails or shuts down on its own: the resume secrets go before any stream's cleanup or the close
+      onEnding: () => this.forgetResume(),
       onClose: (error) => {
         this.forgetResume();
         this.adapter.end();

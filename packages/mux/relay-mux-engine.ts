@@ -56,6 +56,11 @@ export interface MuxOptions {
   /** Negotiation and device-key verification belong to the session adapter, not this engine. */
   readonly onSession?: (frame: SessionFrame) => void;
   readonly onClose?: (error: MuxProtocolError) => void;
+  /**
+   * Runs once, first, when the engine starts to end (a failure, or a shutdown no failure began), before any stream's
+   * cleanup and before the carrier's close: what the owner must erase before anything outside it runs goes here.
+   */
+  readonly onEnding?: () => void;
   readonly requestTimeoutMs?: (request: HttpRequest) => number;
   /** Server adapters may drop untrusted identity headers, after syntax and size validation. */
   readonly filterRequestHeaders?: boolean;
@@ -1328,6 +1333,7 @@ export class MuxEngine {
     if (!this.active) return;
     this.state = "failing";
     this.fatal = new MuxProtocolError(code, message, receipts, hold);
+    this.options.onEnding?.();
     for (const stream of this.streams) this.reset(stream, "upstream_lost", false);
     this.urgent.length = 0;
     this.controlQueued = 0;
@@ -1363,7 +1369,9 @@ export class MuxEngine {
   carrierLost(error = new MuxProtocolError("internal_error", "Carrier lost")): void { this.shutdown(error); }
   private shutdown(error: MuxProtocolError): void {
     if (this.state === "closed") return;
+    const ending = this.state === "active";
     this.state = "closed";
+    if (ending) this.options.onEnding?.();
     this.generation++;
     for (const resolve of this.idleWaiters.splice(0)) resolve();
     for (const resolve of this.rttWaiters.splice(0)) resolve(undefined);

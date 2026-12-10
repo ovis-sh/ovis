@@ -417,11 +417,12 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
         if (phase === "ready") callback();
         else stop(new RelayAdmissionTimeoutError(phase === "auth" ? "auth" : "welcome"));
       }, ms),
-    }, offerResume, () => socket.close(4000, "Relay carrier send failed"), () => {
-      // the copies to send again are gone: the session can no longer be resumed, and its live carrier carries on
+    }, offerResume, () => socket.close(4000, "Relay carrier send failed"), () => wipeResume());
+    /** The session can no longer be resumed: its secrets go now, and a live carrier carries on until it is lost. */
+    const wipeResume = (): void => {
       if (core) core.retire();
       else { resumeKeys?.end(); resumeKeys = undefined; }
-    });
+    };
     let ask: Uint8Array | undefined;
     let resumeKeys: ResumeClient | undefined;
     let resumeWindow: number | undefined;
@@ -842,6 +843,8 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
           clock: adapter.clock,
           outboundWireByteLength: (bytes) => carrier.outboundWireByteLength(bytes.slice().buffer),
           routingOverhead: 0, maxWireMessageBytes: 65536, limits, requestTimeoutMs: options.requestTimeoutMs,
+          // an engine that fails or shuts down on its own: the resume secrets go before any stream's cleanup
+          onEnding: wipeResume,
           onClose: (error) => stop(error),
         });
         adapter.bind(mux, { send: (data) => carrier.send(data) });

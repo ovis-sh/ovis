@@ -1,4 +1,4 @@
-// Ovis fork of getpaseo/paseo@1aef1ec6 packages/relay/src/secure-channel.ts (Apache-2.0), modified by Ovis: enableRekey() and epochs() on the channel, strict transport cipher states, a failing protected channel closes its transport with the failure's code before its close callbacks run, the split's resume key handed to onResumeKey, and openKeyedSecureChannel() for a protected channel from given keys.
+// Ovis fork of getpaseo/paseo@1aef1ec6 packages/relay/src/secure-channel.ts (Apache-2.0), modified by Ovis: enableRekey() and epochs() on the channel, strict transport cipher states, a failing protected channel clears its cipher states and then closes its transport with the failure's code before its close callbacks run, the split's resume key handed to onResumeKey, and openKeyedSecureChannel() for a protected channel from given keys.
 /// <reference lib="dom" />
 /**
  * Endpoint security for relay-carried daemon sessions.
@@ -773,6 +773,9 @@ class ProtectedChannel implements InnerChannel {
 
   private fail(code: number, reason: string): void {
     if (this.state !== "open") return;
+    // The keys go before anything outside the channel runs, the transport's close among them.
+    this.sender.clear();
+    this.receiver.clear();
     // The close callbacks may close the transport themselves (a session ending with 4000): the failure's code goes first.
     try {
       this.transport.close(code, reason);

@@ -270,8 +270,18 @@ export class ResumeAdapter {
     return { acknowledged: this.engine?.stats.acknowledged ?? 0n, received: this.receivedCount, submitted: this.submittedCount };
   }
 
-  /** The engine's `send`. */
+  /**
+   * The engine's `send`. A frame that comes while no carrier is live waits unnumbered until one is: a resume's request
+   * and answer sign this end's count, the peer is granted exactly the frames that count names, and this frame goes after
+   * that replay as live traffic, charged as any.
+   */
   readonly send = (bytes: Uint8Array): Promise<void> => {
+    if (!this.carrier && this.keeping) return this.park().then(() => this.submit(bytes));
+    return this.submit(bytes);
+  };
+
+  /** Numbers and keeps a frame, and writes it on the live carrier, or parks it numbered when that carrier was just lost. */
+  private submit(bytes: Uint8Array): Promise<void> {
     if (counted(bytes)) {
       this.submittedCount += 1n;
       if (this.keeping) {
@@ -298,7 +308,7 @@ export class ResumeAdapter {
       if (this.carrier === carrier) this.lost();
       return this.park();
     });
-  };
+  }
 
   /** A record decrypted on one of this session's carriers. */
   inbound(data: string | ArrayBuffer): void {
@@ -344,8 +354,7 @@ export class ResumeAdapter {
       if (frame.type !== FrameType.RECEIVED) return false;
       through = frame.payload;
     } catch { return false; }
-    const { acknowledged, submitted } = this.engine.stats;
-    if (through <= acknowledged || through > submitted) return false;
+    if (through <= this.engine.stats.acknowledged || through > this.submittedCount) return false;
     this.engine.grantReceive(1);
     return true;
   }
@@ -516,12 +525,12 @@ export class ClientResumeLane {
     if (this.route === "direct" && !this.assignedRead && this.named) this.failedSocket = true;
     const owned = this.attempt.current && this.role === "lane";
     const provisional = owned && this.attempt.taken?.lane === this;
-    // ownership goes first, then the socket and any keys on it are closed, for an error as for a close
+    // ownership goes first; a provisional carrier that went before the proof is a miss, and its keys are zeroed before
+    // the socket is closed
     this.role = "ended";
-    this.socket?.close();
-    // the provisional carrier went before the proof: a miss
     if (provisional) this.attempt.over();
-    else if (owned) this.attempt.laneEnded();
+    this.socket?.close();
+    if (owned && !provisional) this.attempt.laneEnded();
   }
 
   /** A first frame that is no valid `assigned`: a direct lane failed. */
@@ -634,12 +643,15 @@ export class ClientResume {
     if (this.retire()) this.adapter.end();
   }
 
-  /** The session can no longer be resumed: its secrets are zeroed, and a live carrier carries on until it is lost. */
+  /**
+   * The session can no longer be resumed: ended first, then its secret and MAC keys zeroed, and only then is a pending
+   * attempt over, whose lanes' closes and hooks run outside. A live carrier carries on until it is lost.
+   */
   retire(): boolean {
     if (this.state === "ended") return false;
     this.state = "ended";
-    this.current?.over();
     this.keys.end();
+    this.current?.over();
     return true;
   }
 }
@@ -714,13 +726,16 @@ export class ClientResumeAttempt {
     if (this.phase === "open" && this.lanes.every((lane) => lane.role !== "lane")) this.over();
   }
 
-  /** Ends the attempt: its observers and lanes leave and close, and a provisional carrier that proved nothing goes with its keys. */
+  /**
+   * Ends the attempt, in the order of every terminal path: over first, then the keys of a provisional carrier that proved
+   * nothing zeroed (its cipher states hold the same arrays), and only then do its lanes leave and close and its hooks run.
+   */
   over(): void {
     if (this.phase === "over") return;
     this.phase = "over";
     this.cancelTimer();
-    for (const lane of this.lanes) if (this.taken?.lane !== lane || !this.success) lane.detach();
     if (this.taken && !this.success) this.taken.keys.wipe();
+    for (const lane of this.lanes) if (this.taken?.lane !== lane || !this.success) lane.detach();
     this.settle({ kind: this.kind, lanes: this.lanes.map((lane) => lane.report(this.success)), pcOnline: this.pcOnline, proven: this.success });
     for (const hook of this.overHooks.splice(0)) hook();
   }
