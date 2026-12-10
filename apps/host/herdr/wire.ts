@@ -11,9 +11,9 @@ export type WireReply = { result: unknown } | { error: { code: string; message: 
  * `call` answers one request; a throw is a failure of the runtime itself, not its refusal. `subscribe` streams events
  * as herdr's `events.subscribe` does: `onStarted` once the stream is open, then `onEvent`, and an end is `onError`
  * (if it failed) then `onClose`. The client keeps the caller's side as it does over herdr's socket: the time limit,
- * the sender's confirm and guard on a later turn than the call, the copies of params, answers and events, and every
+ * the sender's confirm and guard only once the caller's code has returned, the copies of params, answers and events, and every
  * handler called later, in order, never on the runtime's stack, before `subscribe` returns or after `close` returns.
- * Events told together may reach their handlers in one turn, as lines read in one chunk do over the socket.
+ * Events told together may reach their handlers in one go, as lines read in one chunk do over the socket.
  */
 export interface HerdrWire {
   call(method: string, params: Record<string, unknown>): Promise<WireReply>;

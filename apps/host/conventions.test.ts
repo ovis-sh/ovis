@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { existsSync } from "node:fs";
 import { join, posix } from "node:path";
 import ts from "typescript-api";
-import { HOME, fail, files, folders, importClosure, isTestCode, lineOf, ofRoles, read, relativeImports, repo, stripComments, under, within } from "../../scripts/source-scan.ts";
+import { HOME, fail, folders, importClosure, isTestCode, lineOf, ofRoles, read, relativeImports, repo, stripComments, under, within } from "../../scripts/source-scan.ts";
 
 // The top-level folders, by role (scripts/ratchets/roots.json), each named by its home: a move of a folder changes
 // roots.json and nothing here. A file of a role with several folders is found with within().
@@ -257,10 +257,10 @@ describe("herdr socket", () => {
     const stripped = stripComments(code);
     return [...stripped.matchAll(new RegExp(LISTEN.source, "g"))].map((match) => `${file}:${lineOf(stripped, match.index)}`);
   };
-  const herdrCoreCode = (): string[] => [...files("apps/host/herdr-core/**/*.{ts,mjs,js}"), ...under([HOME.hc], "**/*.{ts,mjs,js}")].filter((file) => !isTestCode(file));
+  const herdrCoreCode = (): string[] => [...ofRoles([host], "herdr-core/**/*.{ts,mjs,js}"), ...ofRoles([hc], "**/*.{ts,mjs,js}")].filter((file) => !isTestCode(file));
 
   it("listens on nothing in herdr-core", () => {
-    expect(herdrCoreCode()).toContain("apps/host/herdr-core/runtime.ts");
+    expect(herdrCoreCode()).toContain(`${host}/herdr-core/runtime.ts`);
     fail(herdrCoreCode().flatMap((file) => listens(file, read(file))),
       "herdr-core answers herdr's calls in this process (serveWire in apps/host/herdr/wire.ts): it listens on no socket, pipe or port. A peer that needs something to find at the address checks apps/host/services/machines/presence.ts, which speaks nothing.");
   });
