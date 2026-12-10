@@ -9,6 +9,7 @@ import { ConnectionTrace } from "./connectionTrace.ts";
 import { snapshotTimeoutMs } from "./snapshot.ts";
 import { abandonNativeReads, getTransport, type Transport, type WebSocketLike } from "./transport.ts";
 import { backoffDelay, type CarrierNotice, type ConnectionState } from "./connectionState.ts";
+import { defaultUrl, deviceLocal } from "./socketUrl.ts";
 
 export { backoffDelay, type CarrierNotice, type ConnectionState } from "./connectionState.ts";
 
@@ -80,17 +81,6 @@ export function markTyped(): number {
   return ++keyClock;
 }
 
-/** A server on this device, reached directly, for this device's own panes: its path never crosses the network. */
-function deviceLocal(url: string): boolean {
-  if (getTransport().kind !== "native") return false;
-  try {
-    const target = new URL(url);
-    const host = target.hostname;
-    return (host === "localhost" || host === "[::1]" || host.startsWith("127.")) && (target.searchParams.get("machine_id") ?? "local") === "local";
-  } catch {
-    return false;
-  }
-}
 const DISCONNECTED: SubmitResult = { ok: false, code: "disconnected", message: "the connection dropped before the pane confirmed this message" };
 const NOT_TRANSMITTED: SubmitResult = { ok: false, code: "not_transmitted", message: "the connection dropped before this message was sent" };
 const CAPABILITIES_UNKNOWN: SubmitResult = { ok: false, code: "capabilities_unknown", message: "this PC has not said yet what it supports; nothing was sent" };
@@ -105,11 +95,6 @@ interface AttachState {
   pendingKeptFit?: boolean;
   /** an attach that leaves the size alone (keep_size, or as an observer): the server announces the grid in a pane-geometry frame first */
   announcementOwed: boolean;
-}
-
-function defaultUrl(): string {
-  const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-  return `${protocol}//${window.location.host}/ws`;
 }
 
 /**
