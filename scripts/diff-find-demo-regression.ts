@@ -85,7 +85,7 @@ async function check(browser: Browser, origin: string, width: 390 | 1440, theme:
     await installClock(page);
     await page.goto(origin);
     await pastDemoTurn(page);
-    await openDiff(page, phone, "apps/web/src/money.ts");
+    await openDiff(page, phone, "src/money.ts");
     if (language === "ko") {
       await page.evaluate((theme) => localStorage.setItem("ovis:settings", JSON.stringify({ language: "ko", theme })), theme);
       await page.reload();
@@ -266,7 +266,7 @@ async function checkIpad(browser: Browser, origin: string, width: 1180 | 820, ui
     await installClock(page);
     await page.goto(origin);
     await pastDemoTurn(page);
-    await openDiff(page, false, "apps/web/src/money.ts");
+    await openDiff(page, false, "src/money.ts");
     await rows(page);
     const query = page.locator(".repo-diff-find input");
     const size = () => query.evaluate((input) => getComputedStyle(input).fontSize);

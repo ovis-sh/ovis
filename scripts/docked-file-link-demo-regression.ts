@@ -58,7 +58,7 @@ await withDemoBrowser({ tempPrefix: "ovis-docked-file-link-demo-", afterTranspor
       page.on("pageerror", (error) => errors.push(error.message));
       await page.goto(`${baseUrl}?pane=${encodeURIComponent(chatPane)}&view=chat`);
       const chatFrame = page.locator(`section.pane-frame[data-layout-pane=${JSON.stringify(chatPane)}]`);
-      await chatFrame.locator("button.markdown-file", { hasText: "apps/web/src/lib/idempotency.ts" }).waitFor();
+      await chatFrame.locator("button.markdown-file", { hasText: "src/lib/idempotency.ts" }).waitFor();
       const shellPane = await page.evaluate(async (pane_id) => {
         const response = await window.fetch("/api/pane/split", { method: "POST", body: JSON.stringify({ pane_id, direction: "right" }) });
         return ((await response.json()) as { pane: { pane_id: string } }).pane.pane_id;
@@ -132,13 +132,13 @@ await withDemoBrowser({ tempPrefix: "ovis-docked-file-link-demo-", afterTranspor
     {
       const { page, chatFrame } = desktop;
       const panel = panelOf(page);
-      const link = chatFrame.locator(fileLink, { hasText: "apps/web/src/lib/idempotency.ts" });
+      const link = chatFrame.locator(fileLink, { hasText: "src/lib/idempotency.ts" });
       await dock(desktop);
 
       await inView(desktop, link);
       await link.click();
       await selected(page, chatPane);
-      await panel.getByText("Shown for apps/web/src/lib/idempotency.ts", { exact: false }).waitFor({ timeout: 5_000 }).catch(() => {});
+      await panel.getByText("Shown for src/lib/idempotency.ts", { exact: false }).waitFor({ timeout: 5_000 }).catch(() => {});
       if (evidence) await page.screenshot({ path: join(evidence, "docked-file-link-other-pane-1280.png") });
       assert.equal(await panel.count(), 1, "the file the link names opens in the panel");
       assert.match((await panel.getAttribute("aria-label")) ?? "", /idempotency\.ts$/, "the panel shows the file of the pressed link");
@@ -216,12 +216,12 @@ await withDemoBrowser({ tempPrefix: "ovis-docked-file-link-demo-", afterTranspor
     const touch = await open(true);
     {
       const { page, chatFrame } = touch;
-      const link = chatFrame.locator(fileLink, { hasText: "apps/web/src/lib/idempotency.ts" });
+      const link = chatFrame.locator(fileLink, { hasText: "src/lib/idempotency.ts" });
       await dock(touch, true);
       await inView(touch, link);
       await link.tap();
       await selected(page, chatPane);
-      await panelOf(page).getByText("Shown for apps/web/src/lib/idempotency.ts", { exact: false }).waitFor();
+      await panelOf(page).getByText("Shown for src/lib/idempotency.ts", { exact: false }).waitFor();
       await handedOn(page, fileLink, "a tap on a file link");
       console.log("PASS a tap on a file link in a pane that is not selected opens its file, and the tap clicks nothing else");
     }

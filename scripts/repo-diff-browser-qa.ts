@@ -55,7 +55,7 @@ function moveRef(cwd: string, ref: string, message: string): string {
   return tip;
 }
 const LONG_BRANCH = "fix/a-very-long-branch-name-that-goes-on-and-on-without-a-break-anywhere-in-it-at-all-until-here";
-const LONG_PATH = "apps/web/src/a-folder-with-a-very-long-name-that-never-breaks/and-another-one-below-it/an-unbroken-file-name-of-some-length.ts";
+const LONG_PATH = "src/a-folder-with-a-very-long-name-that-never-breaks/and-another-one-below-it/an-unbroken-file-name-of-some-length.ts";
 
 function fixtures(): { main: string; detached: string; plain: string; long: string; fork: string; unborn: string; orphan: string; crowded: string } {
   const main = join(root, "repo");
@@ -83,7 +83,7 @@ function fixtures(): { main: string; detached: string; plain: string; long: stri
   git(main, "mv", "docs/old-name.md", "docs/new-name.md");
   writeFileSync(join(main, "docs/new-name.md"), "# Notes\n\nthe first paragraph, revised\n\nthe second paragraph\n");
   writeFileSync(join(main, "src/staged.ts"), "export const staged = 2;\n");
-  git(main, "add", "docs/new-name.md", "apps/web/src/staged.ts");
+  git(main, "add", "docs/new-name.md", "src/staged.ts");
   writeFileSync(join(main, "src/big.ts"), numbered(BIG_LINES, true));
   writeFileSync(join(main, "src/small.txt"), numbered(SMALL_LINES, true));
   writeFileSync(join(main, "src/money.ts"), MONEY_NEW);
@@ -398,10 +398,10 @@ async function branchReview(page: Page, label: string, width: 390 | 1440, theme:
     "? assets/blob.bin",
     "R docs/old-name.md \u2192 docs/new-name.md +1\u22121",
     `M ${LONG_PATH} +1\u22121`,
-    "D apps/web/src/gone.ts +0\u22121",
-    "A apps/web/src/routes.ts +1\u22120",
-    "M apps/web/src/shared.ts +1\u22121",
-    "? apps/web/src/untracked.ts",
+    "D src/gone.ts +0\u22121",
+    "A src/routes.ts +1\u22120",
+    "M src/shared.ts +1\u22121",
+    "? src/untracked.ts",
   ];
   const refreshRequired = t("HEAD or the repository changed since the list was read; refresh the list.");
 
@@ -500,7 +500,7 @@ async function branchReview(page: Page, label: string, width: 390 | 1440, theme:
 
   branchPatches.length = 0;
   const patchHeld = holdNext("file");
-  await openChange(page, "apps/web/src/untracked.ts");
+  await openChange(page, "src/untracked.ts");
   await patchHeld.reached;
   await shoot("loading-patch");
   patchHeld.release();
@@ -523,7 +523,7 @@ async function branchReview(page: Page, label: string, width: 390 | 1440, theme:
 
   const baseBefore = moveRef(repos.fork, "refs/remotes/origin/main", "base moves again");
   branchPatches.length = 0;
-  await openChange(page, "apps/web/src/shared.ts");
+  await openChange(page, "src/shared.ts");
   await waitRows(page);
   const shared = await rowTexts(page);
   assert.deepEqual(shared, { deletions: ["export const six = 6;"], additions: ["export const six = 'branch edit';"] }, `${label}: the branch's edit alone, none of the base's: ${JSON.stringify(shared)}`);
@@ -532,7 +532,7 @@ async function branchReview(page: Page, label: string, width: 390 | 1440, theme:
   await page.locator(".repo-diff-viewer").waitFor({ state: "detached" });
 
   const headBefore = moveRef(repos.fork, "refs/heads/feat/idempotent-payments", "more branch work");
-  await openChange(page, "apps/web/src/shared.ts");
+  await openChange(page, "src/shared.ts");
   assert.equal(await note(page), refreshRequired, `${label}: a moved HEAD asks for a refresh`);
   await shoot("refresh-required");
   await page.getByRole("button", { name: words.closeDiff, exact: true }).click();
@@ -551,7 +551,7 @@ async function branchReview(page: Page, label: string, width: 390 | 1440, theme:
     await compare.click();
     assert.deepEqual(await changeRows(page, "branch"), expectedRows, `${label}: a detached HEAD compares as a branch does`);
     assert.equal(await page.locator(".repo-changes-branch").first().textContent(), t("Detached HEAD"), `${label}: and says it is detached`);
-    await openChange(page, "apps/web/src/routes.ts");
+    await openChange(page, "src/routes.ts");
     await waitRows(page);
     await shoot("detached-patch");
     await page.getByRole("button", { name: words.closeDiff, exact: true }).click();
@@ -710,7 +710,7 @@ try {
     return new Response(Bun.file(join(output, url.pathname === "/" ? "index.html" : url.pathname.slice(1))), { headers: { "content-security-policy": policy } });
   } });
   const origin = `http://127.0.0.1:${server.port}`;
-  const moneyPatch = await (await repoDiffResponse("file", repos.main, new URLSearchParams({ scope: "workspace", path: "apps/web/src/money.ts" }))).json() as { patch: string };
+  const moneyPatch = await (await repoDiffResponse("file", repos.main, new URLSearchParams({ scope: "workspace", path: "src/money.ts" }))).json() as { patch: string };
   assert.ok(moneyPatch.patch.includes("@@"), "the fixture's money.ts has a patch");
   // the headless shell, not the full browser of CHROME_PATH: its clipboard is in memory, so the real copy below is owned here
   browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] });
@@ -746,31 +746,31 @@ try {
       "M assets/pic.bin Binary",
       "M docs/new-name.md +1−1",
       "M notes/dir with space/ünï 文件.txt +1−1",
-      "M apps/web/src/big.ts +2,000−2,000",
-      "D apps/web/src/gone.ts +0−3",
-      "M apps/web/src/large.txt +8,000−8,000",
-      "M apps/web/src/money.ts +3−2",
-      "? apps/web/src/new.ts",
-      "M apps/web/src/small.txt +80−80",
-      "M apps/web/src/staged.ts +1−1",
+      "M src/big.ts +2,000−2,000",
+      "D src/gone.ts +0−3",
+      "M src/large.txt +8,000−8,000",
+      "M src/money.ts +3−2",
+      "? src/new.ts",
+      "M src/small.txt +80−80",
+      "M src/staged.ts +1−1",
     ], `${label}: the working tree's changed files`);
     assert.equal(await page.locator(".repo-changes-branch").textContent(), "main", `${label}: the branch`);
     assert.equal(await page.locator(".repo-changes-root").textContent(), repos.main, `${label}: the repository root`);
     await shot(page, `list-${width}-${theme}`);
 
     // Warm the shared diff component and worker pool outside both timing windows.
-    await openChange(page, "apps/web/src/small.txt");
+    await openChange(page, "src/small.txt");
     await waitRows(page);
     await closeDiff(page);
 
     const before = await page.evaluate(() => ({ length: history.length, index: navigation.currentEntry?.index, hasForward: navigation.canGoForward }));
-    const big = await measureDiffScroll(page, "apps/web/src/big.ts", BIG_LINES, label);
+    const big = await measureDiffScroll(page, "src/big.ts", BIG_LINES, label);
     const after = await page.evaluate(() => ({ length: history.length, index: navigation.currentEntry?.index }));
     // A desktop push after Back discards the warm-up's forward entry.
     assert.equal(after.length, phone || before.hasForward ? before.length : before.length + 1, `${label}: the diff is a history entry`);
     if (!phone) assert.ok(before.index !== undefined && after.index === before.index + 1, `${label}: opening the diff advances desktop history`);
     await closeDiff(page);
-    const small = await measureDiffScroll(page, "apps/web/src/small.txt", SMALL_LINES, label);
+    const small = await measureDiffScroll(page, "src/small.txt", SMALL_LINES, label);
     const ratio = big.cpuMs / small.cpuMs;
     // Both paint viewport-sized windows; 5x leaves room to parse the bigger patch, well below the 25x full row count.
     const maxCpuRatio = 5;
@@ -778,7 +778,7 @@ try {
     assert.ok(big.cpuMs > 0 && small.cpuMs > 0 && ratio < maxCpuRatio, `${label}: opening and scrolling the big diff uses less than ${maxCpuRatio}x the small diff's renderer CPU (${timing})`);
     console.log(`${label}: ${timing}`);
     await closeDiff(page);
-    await openChange(page, "apps/web/src/big.ts");
+    await openChange(page, "src/big.ts");
     await page.getByRole("dialog", { name: "Changes to big.ts", exact: true }).waitFor();
     await waitRows(page);
     const top = await mounted(page);
@@ -873,7 +873,7 @@ try {
     }
     console.log(`PASS ${label}: ${phone ? "a phone declines Split and says so" : "Split is kept across a reload, and Unified restored"}`);
 
-    await openChange(page, "apps/web/src/money.ts");
+    await openChange(page, "src/money.ts");
     await waitRows(page);
     const whole = await page.evaluate(() => {
       const shadow = document.querySelector(".repo-diff diffs-container")!.shadowRoot!;
@@ -924,17 +924,17 @@ try {
     await page.getByRole("dialog", { name: "Files", exact: true }).waitFor();
     console.log(`PASS ${label}: Open file shows the file above the diff; Escape closes the file, then the diff, and the list stays`);
 
-    const row = page.locator(".repo-change").filter({ has: page.locator(".repo-change-path", { hasText: "apps/web/src/money.ts" }) }).first();
+    const row = page.locator(".repo-change").filter({ has: page.locator(".repo-change-path", { hasText: "src/money.ts" }) }).first();
     await row.focus();
     await page.keyboard.press("Enter");
     await page.locator(".repo-diff-viewer").waitFor();
     await page.evaluate(() => window.history.back());
     await page.locator(".repo-diff-viewer").waitFor({ state: "detached" });
-    assert.equal(await page.evaluate(() => document.activeElement?.querySelector(".repo-change-path")?.textContent), "apps/web/src/money.ts", `${label}: Back returns the focus to the row`);
+    assert.equal(await page.evaluate(() => document.activeElement?.querySelector(".repo-change-path")?.textContent), "src/money.ts", `${label}: Back returns the focus to the row`);
     await row.click();
     await page.locator(".repo-diff-viewer").waitFor();
     await closeDiff(page);
-    assert.equal(await page.evaluate(() => document.activeElement?.querySelector(".repo-change-path")?.textContent), "apps/web/src/money.ts", `${label}: Close returns the focus to the row`);
+    assert.equal(await page.evaluate(() => document.activeElement?.querySelector(".repo-change-path")?.textContent), "src/money.ts", `${label}: Close returns the focus to the row`);
     console.log(`PASS ${label}: Back and Close each close the diff alone and return the focus to its row`);
 
     await openChange(page, "assets/pic.bin");
@@ -942,17 +942,17 @@ try {
     assert.ok((await page.locator(".repo-diff-meta").first().textContent())?.includes("Binary"), `${label}: and is marked binary`);
     await shot(page, `binary-${width}-${theme}`);
     await closeDiff(page);
-    await openChange(page, "apps/web/src/large.txt");
+    await openChange(page, "src/large.txt");
     assert.equal(await note(page), "This change is larger than 1 MB and is not shown here.", `${label}: a change past the cap says so with the cap`);
     assert.equal(await page.getByRole("button", { name: "Copy patch", exact: true }).count(), 0, `${label}: nothing to copy of it`);
     await closeDiff(page);
-    await openChange(page, "apps/web/src/new.ts");
+    await openChange(page, "src/new.ts");
     await waitRows(page);
     const untracked = await page.evaluate(() => { const shadow = document.querySelector(".repo-diff diffs-container")!.shadowRoot!; return { additions: shadow.querySelectorAll("[data-line][data-line-type='change-addition']").length, deletions: shadow.querySelectorAll("[data-line][data-line-type='change-deletion']").length, context: shadow.querySelectorAll("[data-line][data-line-type='context']").length }; });
     assert.deepEqual(untracked, { additions: 3, deletions: 0, context: 0 }, `${label}: an untracked file is all additions: ${JSON.stringify(untracked)}`);
     assert.ok((await page.locator(".repo-diff-meta").first().textContent())?.includes("Untracked"), `${label}: and marked untracked`);
     await closeDiff(page);
-    await openChange(page, "apps/web/src/gone.ts");
+    await openChange(page, "src/gone.ts");
     await waitRows(page);
     const deleted = await page.evaluate(() => { const shadow = document.querySelector(".repo-diff diffs-container")!.shadowRoot!; return { additions: shadow.querySelectorAll("[data-line][data-line-type='change-addition']").length, deletions: shadow.querySelectorAll("[data-line][data-line-type='change-deletion']").length }; });
     assert.deepEqual(deleted, { additions: 0, deletions: 3 }, `${label}: a deleted file is all deletions: ${JSON.stringify(deleted)}`);
@@ -966,7 +966,7 @@ try {
 
     await page.getByRole("button", { name: "Staged", exact: true }).click();
     const staged = await changeRows(page, "staged");
-    assert.deepEqual(staged, ["R docs/old-name.md → docs/new-name.md +1−1", "M apps/web/src/staged.ts +1−1"], `${label}: the staged changes: ${JSON.stringify(staged)}`);
+    assert.deepEqual(staged, ["R docs/old-name.md → docs/new-name.md +1−1", "M src/staged.ts +1−1"], `${label}: the staged changes: ${JSON.stringify(staged)}`);
     await openChange(page, "docs/new-name.md");
     await waitRows(page);
     const renamed = await page.locator(".repo-diff-meta").first().textContent();
@@ -977,8 +977,8 @@ try {
     await page.getByLabel("From commit", { exact: true }).fill("HEAD~1");
     await page.getByRole("button", { name: "Compare", exact: true }).click();
     const commits = await changeRows(page, "commit");
-    assert.deepEqual(commits, ["A CHANGELOG.md +3−0", "M apps/web/src/money.ts +1−1"], `${label}: the commits' changes: ${JSON.stringify(commits)}`);
-    await openChange(page, "apps/web/src/money.ts");
+    assert.deepEqual(commits, ["A CHANGELOG.md +3−0", "M src/money.ts +1−1"], `${label}: the commits' changes: ${JSON.stringify(commits)}`);
+    await openChange(page, "src/money.ts");
     await waitRows(page);
     assert.match((await page.locator(".repo-diff-compare").textContent()) ?? "", /^[0-9a-f]{7}\.\.[0-9a-f]{7}$/, `${label}: a commit comparison is named by its hashes`);
     await closeDiff(page);
@@ -989,9 +989,9 @@ try {
     console.log(`PASS ${label}: staged renames, commit comparisons and a missing commit each read right`);
 
     await openFiles(page, "pane-conflict");
-    assert.deepEqual(await changeRows(page), ["U apps/web/src/conflict.ts"], `${label}: a conflict is listed`);
+    assert.deepEqual(await changeRows(page), ["U src/conflict.ts"], `${label}: a conflict is listed`);
     assert.equal(await page.locator(".repo-changes-branch").textContent(), "Detached HEAD", `${label}: a detached HEAD says so`);
-    await openChange(page, "apps/web/src/conflict.ts");
+    await openChange(page, "src/conflict.ts");
     assert.equal(await note(page), "This file has a merge conflict; resolve it in the terminal first.", `${label}: a conflict says so`);
     await closeDiff(page);
     await closeFiles(page);
@@ -1002,7 +1002,7 @@ try {
 
     await openFiles(page, "pane-main");
     await changeRows(page);
-    await openChange(page, "apps/web/src/big.ts");
+    await openChange(page, "src/big.ts");
     await waitRows(page);
     await page.getByRole("button", { name: "Fold context", exact: true }).click();
     await page.locator(".repo-diff[data-folded]").waitFor();
@@ -1090,7 +1090,7 @@ try {
     console.log(`PASS ${label}: Find reaches folded context at the top, middle and end of 10 000 lines, steps across both sides${phone ? "" : " through split and wrap"}, takes punctuation literally, closes before the viewer${phone ? "" : " with a repeated Ctrl/Cmd+F"} and reopens on the same match`);
 
     await page.evaluate(() => window.repoDiffQA.settings({ wrapCode: false }));
-    await page.evaluate((directory) => window.repoDiffQA.openDiff({ machineId: "local", paneId: "pane-long", directory, scope: "workspace", base: null, head: null, comparison: null, path: "apps/web/src/long.ts", oldPath: null }), repos.long);
+    await page.evaluate((directory) => window.repoDiffQA.openDiff({ machineId: "local", paneId: "pane-long", directory, scope: "workspace", base: null, head: null, comparison: null, path: "src/long.ts", oldPath: null }), repos.long);
     await waitRows(page);
     if (phone) await findButton.tap();
     else await page.keyboard.press("ControlOrMeta+f");
@@ -1177,7 +1177,7 @@ try {
     console.log(`PASS ${label}: a match past the right edge of an unwrapped row is scrolled into view across${phone ? "" : ", in split too"}, and back for one at the start; one at the end of a wrapped row taller than the view is brought into view itself`);
 
     // The Files list stays open beneath, as when a row opens a diff: closing a phone's sheet goes Back in history, which would race the next open
-    const target = { machineId: "local", paneId: "pane-main", directory: repos.main, scope: "commit" as const, base: "HEAD~1", head: "HEAD", comparison: null, path: "apps/web/src/money.ts", oldPath: null };
+    const target = { machineId: "local", paneId: "pane-main", directory: repos.main, scope: "commit" as const, base: "HEAD~1", head: "HEAD", comparison: null, path: "src/money.ts", oldPath: null };
     await page.evaluate((target) => window.repoDiffQA.openDiff(target), target);
     await waitRows(page);
     await findButton.click();
@@ -1217,7 +1217,7 @@ try {
       await findShot(page, width, theme, state);
       await closeDiff(page);
     }
-    for (const path of ["assets/pic.bin", "apps/web/src/large.txt"]) {
+    for (const path of ["assets/pic.bin", "src/large.txt"]) {
       await page.evaluate((target) => window.repoDiffQA.openDiff(target), { ...target, scope: "workspace" as const, base: null, head: null, path });
       await note(page);
       assert.equal(await findButton.isDisabled(), true, `${label}: Find is off for ${path}`);
@@ -1335,7 +1335,7 @@ try {
     requests.length = 0;
     await openFiles(page, "pane-main", "remote-fixture");
     await changeRows(page);
-    await openChange(page, "apps/web/src/money.ts");
+    await openChange(page, "src/money.ts");
     await waitRows(page);
     await page.getByRole("button", { name: "Open file", exact: true }).click();
     await page.getByRole("dialog", { name: "money.ts", exact: true }).waitFor();
@@ -1372,14 +1372,14 @@ try {
     await page.getByRole("dialog", { name: "Files", exact: true }).waitFor();
     await page.getByRole("button", { name: "Changes", exact: true }).click();
     const demoRows = await changeRows(page);
-    assert.deepEqual(demoRows, ["M docs/checkout-flow.png Binary", "R apps/web/src/idempotency.ts → apps/web/src/lib/idempotency.ts +0−0", "? apps/web/src/money.test.ts", "M apps/web/src/money.ts +4−1"], `the demo's changes: ${JSON.stringify(demoRows)}`);
-    await openChange(page, "apps/web/src/money.ts");
+    assert.deepEqual(demoRows, ["M docs/checkout-flow.png Binary", "R src/idempotency.ts → src/lib/idempotency.ts +0−0", "? src/money.test.ts", "M src/money.ts +4−1"], `the demo's changes: ${JSON.stringify(demoRows)}`);
+    await openChange(page, "src/money.ts");
     await waitRows(page);
     const demoDiff = await mounted(page);
     assert.ok(demoDiff.rows >= 8 && demoDiff.rows < 40, `the demo's diff rows: ${JSON.stringify(demoDiff)}`);
     await shot(page, "demo-1440-dark");
     await closeDiff(page);
-    await openChange(page, "apps/web/src/lib/idempotency.ts");
+    await openChange(page, "src/lib/idempotency.ts");
     assert.equal(await note(page), "No lines changed.", "a pure rename has no lines");
     await closeDiff(page);
     await page.getByRole("button", { name: EN.branch, exact: true }).click();
@@ -1389,8 +1389,8 @@ try {
     await page.locator(".repo-changes-refs [role='option']").filter({ has: page.locator(".menu-item-main", { hasText: /^main$/ }) }).click();
     await page.getByRole("button", { name: EN.compare, exact: true }).click();
     const demoBranch = await changeRows(page, "branch");
-    assert.deepEqual(demoBranch, ["M docs/checkout-flow.png Binary", "R apps/web/src/idempotency.ts \u2192 apps/web/src/lib/idempotency.ts +0\u22120", "? apps/web/src/money.test.ts", "M apps/web/src/money.ts +4\u22121", "M apps/web/src/routes/payments.ts +3\u22121"], `the demo's branch changes: ${JSON.stringify(demoBranch)}`);
-    await openChange(page, "apps/web/src/routes/payments.ts");
+    assert.deepEqual(demoBranch, ["M docs/checkout-flow.png Binary", "R src/idempotency.ts \u2192 src/lib/idempotency.ts +0\u22120", "? src/money.test.ts", "M src/money.ts +4\u22121", "M src/routes/payments.ts +3\u22121"], `the demo's branch changes: ${JSON.stringify(demoBranch)}`);
+    await openChange(page, "src/routes/payments.ts");
     await waitRows(page);
     assert.ok((await page.locator(".repo-diff-meta").first().textContent())?.includes("Since main"), "the demo's branch patch names its base");
     await shot(page, "demo-branch-1440-dark");

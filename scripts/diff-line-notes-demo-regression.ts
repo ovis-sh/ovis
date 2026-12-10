@@ -130,7 +130,7 @@ async function desktop(browser: Browser, origin: string, theme: "dark" | "light"
   const { context, page, errors } = await setup(browser, origin, false, theme, "en");
   try {
     const words = WORDS.en;
-    await openDiff(page, false, "apps/web/src/money.ts");
+    await openDiff(page, false, "src/money.ts");
     assert.equal(await place(page), "Pick a line to add a note.", `${name}: the bar says how to pick a line`);
     await shot(page, name, "rest");
 
@@ -152,7 +152,7 @@ async function desktop(browser: Browser, origin: string, theme: "dark" | "light"
     let notes = await stored(page);
     assert.equal(notes.length, 1, `${name}: one note waits in the diff's own pane`);
     assert.equal(notes[0]!.source, "diff");
-    assert.deepEqual(pick(noteParts(notes[0]!.quote)), { path: "apps/web/src/money.ts", side: "old", line: 4, kind: "removed", text: "  return amount * 100;" }, `${name}: the quote holds the place and the fenced line`);
+    assert.deepEqual(pick(noteParts(notes[0]!.quote)), { path: "src/money.ts", side: "old", line: 4, kind: "removed", text: "  return amount * 100;" }, `${name}: the quote holds the place and the fenced line`);
     await shot(page, name, "added");
 
     await page.locator(".repo-diff-body").focus();
@@ -211,7 +211,7 @@ async function desktop(browser: Browser, origin: string, theme: "dark" | "light"
     const composer = page.getByRole("textbox", { name: "Message", exact: true });
     const long = "x".repeat(COMPOSER_LIMIT - 400);
     await composer.fill(long);
-    await openDiff(page, false, "apps/web/src/money.ts");
+    await openDiff(page, false, "src/money.ts");
     await pressPlus(page, '[data-line="5"][data-line-type="change-addition"]', true);
     await field.fill("y".repeat(300));
     await form.getByRole("button", { name: "Add to next message", exact: true }).click();
@@ -233,7 +233,7 @@ async function desktop(browser: Browser, origin: string, theme: "dark" | "light"
     const quoted = carried!.split("\n");
     assert.equal(quoted.at(-1), "Keep the rounding of negative amounts.", `${name}: the note's comment follows its quote`);
     assert.ok(quoted.slice(0, -1).every((line) => line.startsWith(">")), `${name}: the quote goes as quote lines`);
-    assert.deepEqual(pick(noteParts(quoted.slice(0, -1).map((line) => line.replace(/^> ?/, "")).join("\n"))), { path: "apps/web/src/money.ts", side: "old", line: 4, kind: "removed", text: "  return amount * 100;" }, `${name}: the message carries the note first`);
+    assert.deepEqual(pick(noteParts(quoted.slice(0, -1).map((line) => line.replace(/^> ?/, "")).join("\n"))), { path: "src/money.ts", side: "old", line: 4, kind: "removed", text: "  return amount * 100;" }, `${name}: the message carries the note first`);
     assert.equal(typed, "Go ahead.", `${name}: then the typed text`);
     assert.equal(message.agent_only, true, `${name}: for an agent alone`);
     await page.locator(".reply-comments").waitFor({ state: "detached" });
@@ -250,7 +250,7 @@ async function phone(browser: Browser, origin: string, theme: "dark" | "light", 
   const { context, page, errors } = await setup(browser, origin, true, theme, language);
   try {
     const words = WORDS[language];
-    await openDiff(page, true, "apps/web/src/money.ts");
+    await openDiff(page, true, "src/money.ts");
     const added = await rowPoint(page, '[data-line="5"][data-line-type="change-addition"]');
     await page.touchscreen.tap(added.x, added.y);
     await page.locator(".repo-diff-line-place", { hasText: words.added }).waitFor();
@@ -272,7 +272,7 @@ async function phone(browser: Browser, origin: string, theme: "dark" | "light", 
     assert.equal(await place(page), words.done);
     const notes = await stored(page);
     assert.equal(notes.length, 1);
-    assert.deepEqual({ ...pick(noteParts(notes[0]!.quote)), text: undefined }, { path: "apps/web/src/money.ts", side: "new", line: 5, kind: "added", text: undefined }, `${name}: the note is on the added line`);
+    assert.deepEqual({ ...pick(noteParts(notes[0]!.quote)), text: undefined }, { path: "src/money.ts", side: "new", line: 5, kind: "added", text: undefined }, `${name}: the note is on the added line`);
     await shot(page, name, "added");
     await page.locator(".repo-diff-close").tap();
     await closeFiles(page);
@@ -288,7 +288,7 @@ async function phone(browser: Browser, origin: string, theme: "dark" | "light", 
 async function noAgent(browser: Browser, origin: string): Promise<void> {
   const { context, page, errors } = await setup(browser, origin, false, "dark", "en", panes.shell);
   try {
-    await openDiff(page, false, "apps/web/src/money.ts");
+    await openDiff(page, false, "src/money.ts");
     assert.equal(await place(page), "No agent is running in the pane this diff came from.");
     assert.equal(await page.locator(".repo-diff-line-note-open").isDisabled(), true);
     await pressPlus(page, '[data-line="4"][data-line-type="change-deletion"]', false);

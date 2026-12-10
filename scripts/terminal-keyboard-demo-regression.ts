@@ -830,7 +830,7 @@ async function captureSet(browser: Browser, dir: string): Promise<Capture[]> {
       await shot(page, `390-${theme}-line-refused`, meta("line mode, composition in the line: the control refuses (aria-disabled)"));
       await composition(page, lineOf(page), "compositionend", "echo 한글 draft");
       await page.keyboard.press("End");
-      for (const word of [" && git log --oneline -20", " && bun test ./apps/web/src/lib/keyboard.test.ts", " && echo a line long enough to wrap the box", " && echo the last line of a long draft"]) await page.keyboard.type(word);
+      for (const word of [" && git log --oneline -20", " && bun test ./src/lib/keyboard.test.ts", " && echo a line long enough to wrap the box", " && echo the last line of a long draft"]) await page.keyboard.type(word);
       await lineOf(page).evaluate((node: HTMLTextAreaElement) => { node.scrollTop = node.scrollHeight; });
       await shot(page, `390-${theme}-line-long-draft-end`, meta("line mode, keyboard up, a long draft scrolled to its end"));
       await page.evaluate(() => { const bar = document.querySelector<HTMLElement>(".pane-frame:not(.is-hidden) .key-bar-row")!; bar.scrollLeft = bar.scrollWidth; });

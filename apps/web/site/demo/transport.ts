@@ -265,13 +265,13 @@ const BACKGROUND_PROMPT = "Review test/retry.test.ts for assumptions about timin
 const BACKGROUND_EVENTS: PaneBackgroundAgentDetail["events"] = [
   { kind: "text", text: "Reading the test and the retry helper it exercises first.", at: minutesAgo(3, 55) },
   { kind: "tool", text: 'Read {"file_path":"test/retry.test.ts"}', at: minutesAgo(3, 54) },
-  { kind: "tool", text: 'Read {"file_path":"apps/web/src/retry.ts"}', at: minutesAgo(3, 51) },
+  { kind: "tool", text: 'Read {"file_path":"src/retry.ts"}', at: minutesAgo(3, 51) },
   { kind: "text", text: "The test waits 50 ms for the second attempt, but the backoff is 40 ms plus jitter of up to 20 ms: one run in ten the retry lands after the assertion.\n\nChecking whether the jitter can be injected.", at: minutesAgo(3, 30) },
   { kind: "tool", text: 'Grep {"pattern":"jitter","path":"src","output_mode":"content"}', at: minutesAgo(3, 29) },
 ];
 const BACKGROUND_MORE: PaneBackgroundAgentDetail["events"] = [
   { kind: "text", text: "The jitter comes from Math.random inside backoff(): injecting a clock and a random source makes the test deterministic without touching the retry policy.", at: minutesAgo(3, 10) },
-  { kind: "tool", text: 'Edit {"file_path":"apps/web/src/retry.ts","old_string":"const jitter = Math.random() * 20;","new_string":"const jitter = random() * 20;"}', at: minutesAgo(3, 5) },
+  { kind: "tool", text: 'Edit {"file_path":"src/retry.ts","old_string":"const jitter = Math.random() * 20;","new_string":"const jitter = random() * 20;"}', at: minutesAgo(3, 5) },
   { kind: "tool", text: 'Bash {"command":"bun test test/retry.test.ts","description":"Run the retry test once"}', at: minutesAgo(2, 50) },
   { kind: "text", text: "Passing with the injected source. Running it twenty times in the background to be sure.", at: minutesAgo(2, 40) },
 ];
@@ -969,19 +969,19 @@ async function layoutBodyOf(method: string, init: RequestInit | undefined, input
 const DEMO_CLAUDE_STORE = "de000000000000000000c1ad";
 const olderBridgeWorkspace = (workspaceId: string): boolean => snapshot().workspaces.find((workspace) => workspace.workspace_id === workspaceId)?.label === SPECS.find((spec) => spec.key === "flaky")?.label;
 
-const DEMO_FILES = ["apps/web/src/routes/payments.ts", "apps/web/src/lib/idempotency.ts", "apps/web/src/metrics.ts", "apps/web/src/pages/Reports.tsx", "apps/web/src/money.ts", "apps/web/src/money.test.ts", "package.json", "README.md"];
+const DEMO_FILES = ["src/routes/payments.ts", "src/lib/idempotency.ts", "src/metrics.ts", "src/pages/Reports.tsx", "src/money.ts", "src/money.test.ts", "package.json", "README.md"];
 
 const DEMO_DIFF_LIMITS = { max_files: 2000, max_list_bytes: 2 * 1024 * 1024, max_patch_bytes: 1024 * 1024, context_lines: 3 };
 const DEMO_DIFF: { file: RepoDiffFile; patch: string | null }[] = [
   { file: { path: "docs/checkout-flow.png", old_path: null, status: "modified", additions: null, deletions: null, binary: true }, patch: null },
-  { file: { path: "apps/web/src/lib/idempotency.ts", old_path: "apps/web/src/idempotency.ts", status: "renamed", additions: 0, deletions: 0, binary: false }, patch: [
+  { file: { path: "src/lib/idempotency.ts", old_path: "src/idempotency.ts", status: "renamed", additions: 0, deletions: 0, binary: false }, patch: [
     "diff --git a/src/idempotency.ts b/src/lib/idempotency.ts",
     "similarity index 100%",
-    "rename from apps/web/src/idempotency.ts",
-    "rename to apps/web/src/lib/idempotency.ts",
+    "rename from src/idempotency.ts",
+    "rename to src/lib/idempotency.ts",
     "",
   ].join("\n") },
-  { file: { path: "apps/web/src/money.test.ts", old_path: null, status: "untracked", additions: null, deletions: null, binary: false }, patch: [
+  { file: { path: "src/money.test.ts", old_path: null, status: "untracked", additions: null, deletions: null, binary: false }, patch: [
     "diff --git a/src/money.test.ts b/src/money.test.ts",
     "new file mode 100644",
     "index 0000000..5d2e8c1",
@@ -996,7 +996,7 @@ const DEMO_DIFF: { file: RepoDiffFile; patch: string | null }[] = [
     "+});",
     "",
   ].join("\n") },
-  { file: { path: "apps/web/src/money.ts", old_path: null, status: "modified", additions: 4, deletions: 1, binary: false }, patch: [
+  { file: { path: "src/money.ts", old_path: null, status: "modified", additions: 4, deletions: 1, binary: false }, patch: [
     "diff --git a/src/money.ts b/src/money.ts",
     "index 3f1c2aa..9b7d410 100644",
     "--- a/src/money.ts",
@@ -1038,8 +1038,8 @@ const DEMO_PR: PullRequestView = {
     { name: "typecheck", workflow: "CI", state: "pass", url: "https://github.com/demo/checkout-api/actions/runs/7001/job/9002", job_id: "9002" },
   ],
   threads: [
-    { path: "apps/web/src/webhooks/retry.ts", line: 42, outdated: false, author: "mira", body: "Cap the backoff: after eight tries this waits over four minutes between attempts.", comments: 2, url: "https://github.com/demo/checkout-api/pull/128#discussion_r1" },
-    { path: "apps/web/src/webhooks/queue.ts", line: 17, outdated: false, author: "jonas", body: "Can a delivery be retried twice if two workers pick it up?", comments: 1, url: "https://github.com/demo/checkout-api/pull/128#discussion_r2" },
+    { path: "src/webhooks/retry.ts", line: 42, outdated: false, author: "mira", body: "Cap the backoff: after eight tries this waits over four minutes between attempts.", comments: 2, url: "https://github.com/demo/checkout-api/pull/128#discussion_r1" },
+    { path: "src/webhooks/queue.ts", line: 17, outdated: false, author: "jonas", body: "Can a delivery be retried twice if two workers pick it up?", comments: 1, url: "https://github.com/demo/checkout-api/pull/128#discussion_r2" },
   ],
   threads_truncated: false,
 };
@@ -1047,7 +1047,7 @@ const DEMO_PR_LOG = [
   "> checkout-api@2.4.0 test",
   "> bun test",
   "",
-  "apps/web/src/webhooks/retry.test.ts:",
+  "src/webhooks/retry.test.ts:",
   "(pass) retries a failed delivery [3.10ms]",
   "(fail) gives up after the last attempt [1.42ms]",
   "  expect(received).toBe(expected)",
@@ -1065,7 +1065,7 @@ const DEMO_REFS: RepoDiffRefs["refs"] = [
 ];
 
 const DEMO_BRANCH_COMPARISON: RepoBranchComparison = { repository_root: "", head_oid: DEMO_HEAD, base_oid: DEMO_MAIN, merge_base_oid: "e5b7d9f1a3c5e7b9d1f37a3e5c19b2d84f06a1c3" };
-const DEMO_BRANCH_FILE: RepoDiffFile = { path: "apps/web/src/routes/payments.ts", old_path: null, status: "modified", additions: 3, deletions: 1, binary: false };
+const DEMO_BRANCH_FILE: RepoDiffFile = { path: "src/routes/payments.ts", old_path: null, status: "modified", additions: 3, deletions: 1, binary: false };
 const DEMO_BRANCH_DIFF: { file: RepoDiffFile; patch: string | null }[] = [
   ...DEMO_DIFF,
   { file: DEMO_BRANCH_FILE, patch: [
@@ -2401,7 +2401,7 @@ const SHELL_COMMANDS: Record<string, string> = {
   "bun test": "\x1b[1mbun test\x1b[0m v1.4.2\r\n\r\nsrc/money.test.ts:\r\n\x1b[32m✓\x1b[0m parses amounts to cents\r\n\x1b[32m✓\x1b[0m rounds half a cent\r\n\x1b[32m✓\x1b[0m formats cents\r\n\x1b[32m✓\x1b[0m formats zero\r\n\r\n\x1b[32m 4 pass\x1b[0m\r\n 0 fail\r\nRan 4 tests across 1 file. [28.00ms]",
   "pwd": "/tmp/herdr-demo/release",
   "whoami": "demo",
-  "cat apps/web/src/money.ts": "export const cents = (amount: string): number => Math.round(Number(amount) * 100);\r\nexport const format = (cents: number): string => (cents / 100).toFixed(2);",
+  "cat src/money.ts": "export const cents = (amount: string): number => Math.round(Number(amount) * 100);\r\nexport const format = (cents: number): string => (cents / 100).toFixed(2);",
 };
 
 class DemoSocket extends EventTarget {

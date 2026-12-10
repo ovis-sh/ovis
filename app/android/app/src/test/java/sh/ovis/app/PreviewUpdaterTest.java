@@ -67,10 +67,10 @@ public class PreviewUpdaterTest {
             assertEquals("", BuildConfig.PREVIEW_FEED);
             assertFalse(PreviewUpdater.enabled());
         }
-        String main = new String(Files.readAllBytes(Paths.get("apps/web/src/main/AndroidManifest.xml")), StandardCharsets.UTF_8);
+        String main = new String(Files.readAllBytes(Paths.get("src/main/AndroidManifest.xml")), StandardCharsets.UTF_8);
         assertFalse(main.contains("REQUEST_INSTALL_PACKAGES"));
         for (String build : new String[] {"preview", "nightly"}) {
-            String manifest = new String(Files.readAllBytes(Paths.get("apps/web/src/" + build + "/AndroidManifest.xml")), StandardCharsets.UTF_8);
+            String manifest = new String(Files.readAllBytes(Paths.get("src/" + build + "/AndroidManifest.xml")), StandardCharsets.UTF_8);
             assertTrue(build, manifest.contains("android.permission.REQUEST_INSTALL_PACKAGES"));
         }
     }

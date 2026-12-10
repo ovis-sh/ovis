@@ -23,7 +23,7 @@ await withDemoBrowser({ tempPrefix: "ovis-diff-review-" }, async ({ baseUrl, new
         await page.getByRole("dialog", { name: "More", exact: true }).getByRole("button", { name: "Browse files", exact: true }).tap();
       } else await page.locator(".header-files-button").click();
       await page.getByRole("button", { name: "Changes", exact: true }).click();
-      const row = page.getByRole("button").filter({ hasText: "apps/web/src/money.ts" });
+      const row = page.getByRole("button").filter({ hasText: "src/money.ts" });
       const checkbox = page.getByRole("checkbox", { name: "Mark money.ts viewed", exact: true });
       await checkbox.click();
       await page.getByRole("checkbox", { name: "Mark money.ts unviewed", exact: true }).waitFor();
@@ -59,7 +59,7 @@ await withDemoBrowser({ tempPrefix: "ovis-diff-review-" }, async ({ baseUrl, new
       if (contrast.length !== 3 || contrast.some((ratio) => ratio < 4.5)) failures.push(`${scene}: viewed path/change-count contrast ${contrast.map((n) => n.toFixed(2)).join(", ")} < 4.5`);
 
       await (phone ? show.tap() : show.click());
-      await page.getByRole("button").filter({ hasText: "apps/web/src/money.test.ts" }).waitFor();
+      await page.getByRole("button").filter({ hasText: "src/money.test.ts" }).waitFor();
       await row.click();
       const diff = page.getByRole("dialog", { name: "Changes to money.ts", exact: true });
       const viewed = diff.getByRole("checkbox", { name: "Mark money.ts unviewed", exact: true });
