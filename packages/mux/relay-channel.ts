@@ -437,6 +437,14 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
       if (core) core.retire();
       else { resumeKeys?.end(); resumeKeys = undefined; }
     };
+    /**
+     * A final WELCOME decides resume: one that did not select it, or named no window, rules it out, and the credentials go
+     * then, before anything outside this channel runs (the signer, the device store). A provisional WELCOME decides
+     * nothing; for a PC that never sends a final one, AUTH_OK is the last word.
+     */
+    const settleResume = (): void => {
+      if (!server.features?.includes(E2EE_RESUME) || resumeWindow === undefined) wipeResume();
+    };
     let ask: Uint8Array | undefined;
     let resumeKeys: ResumeClient | undefined;
     let resumeWindow: number | undefined;
@@ -540,6 +548,7 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
         if (frame.payload.relay_protocol !== RELAY_PROTOCOL) throw new MuxProtocolError("unsupported_version", `The PC speaks relay protocol ${frame.payload.relay_protocol}`);
         server = { version: frame.payload.server_version, relayProtocol: frame.payload.relay_protocol, features: frame.payload.features, minSupportedClient: frame.payload.min_supported_client };
         if (frame.payload.features.some((feature) => !offered.includes(feature))) throw new MuxProtocolError("unsupported_extension", "Server selected unoffered features");
+        if (!frame.payload.provisional) settleResume();
         if (opensAll) {
           // Account AUTH is sent only after the PC's final, authenticated feature selection.
           if (frame.payload.provisional) { passed = bytes; provisionalNonce = frame.payload.nonce; return; }
@@ -624,6 +633,7 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
         if (frame.payload.features.some((feature) => !offered.includes(feature))) throw new MuxProtocolError("unsupported_extension", "Server selected unoffered features");
         server = { version: frame.payload.server_version, relayProtocol: frame.payload.relay_protocol, features: frame.payload.features, minSupportedClient: frame.payload.min_supported_client };
         resumeWindow = frame.payload.resume_window_ms;
+        settleResume();
         answered = bytes;
         return;
       }
@@ -635,12 +645,8 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
       if (offer.code === undefined && !comparing && frame.payload.device_id !== device.device_id) {
         throw new MuxProtocolError("auth_failed", "AUTH_OK named a different device");
       }
-      // a PC that did not select resume, or named no window, never uses the resume credentials: they go before anything
-      // outside this channel runs, the device store first
-      if (!server.features?.includes(E2EE_RESUME) || resumeWindow === undefined) {
-        resumeKeys?.end();
-        resumeKeys = undefined;
-      }
+      // a PC that sent only a provisional WELCOME decides here, before the device store
+      settleResume();
       // what this connection saw of the PC's suites, kept on its row with admission until the history has it
       const stamps = keyHistory(suiteHistory(store), `${offer.server_id} ${device.server_public_key}`);
       const made: { observation?: SuiteObservation } = {};

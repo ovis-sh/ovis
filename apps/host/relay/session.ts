@@ -526,7 +526,10 @@ export class RelaySession implements ResumeHost {
         const rekeyEvery = frame.payload.features.includes(E2EE_REKEY) ? this.options.rekeyEvery ?? REKEY_EVERY : undefined;
         if (rekeyEvery !== undefined) selected.push(E2EE_REKEY);
         this.resumeSelected = this.candidates !== undefined && this.options.resumeTable !== undefined && frame.payload.features.includes(E2EE_RESUME);
+        // this HELLO is the device's only offer: without resume, no later AUTH can use the candidates, so they go now,
+        // before the device store or the pairing service runs. The transport keys stay for the sign-in
         if (this.resumeSelected) selected.push(E2EE_RESUME);
+        else this.forgetResume();
         // the strip check is selected whenever it is offered, whatever else this PC selects: a device reads a WELCOME
         // without the digest as a PC from before it. Every channel this PC opens kept its hello's bytes
         const helloSha256 = frame.payload.features.includes(E2EE_SUITE) ? helloDigest(this.options.channel) : undefined;
