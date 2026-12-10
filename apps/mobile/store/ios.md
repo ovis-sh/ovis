@@ -50,10 +50,10 @@ published with it, never a shell built on this Mac, and never none. Build from t
 tag=vX.Y.Z   # the release whose shell the app carries
 git switch --detach "$tag"
 sh apps/mobile/ios/check.sh                                     # the app's Swift tests, which no CI job runs
-bun install && (cd app && bun install)
+bun install && (cd apps/mobile && bun install)
 dir="$(mktemp -d)"
 gh release download "$tag" --pattern 'dist-shell.tar.gz*' --dir "$dir"
-cd app && OVIS_APP_SHELL_ARCHIVE="$dir/dist-shell.tar.gz" OVIS_APP_SHELL_SHA256="$(cut -d ' ' -f 1 "$dir/dist-shell.tar.gz.sha256")" \
+cd apps/mobile && OVIS_APP_SHELL_ARCHIVE="$dir/dist-shell.tar.gz" OVIS_APP_SHELL_SHA256="$(cut -d ' ' -f 1 "$dir/dist-shell.tar.gz.sha256")" \
   OVIS_APP_SHELL_TAG="$tag" bun run sync                # build:web, then cap sync ios
 bun run open                                            # Xcode
 ```

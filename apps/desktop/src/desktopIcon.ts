@@ -58,7 +58,7 @@ export function desktopIconPath(state: {
   tone: DesktopIconTone;
 }): string {
   const file = MONO_ICON_FILES[state.tone];
-  return state.packaged ? join(state.resourcesPath, file) : join(state.appPath, "..", "assets", file);
+  return state.packaged ? join(state.resourcesPath, file) : join(state.appPath, "assets", file);
 }
 
 export function trayIconSize(platform: NodeJS.Platform): number {

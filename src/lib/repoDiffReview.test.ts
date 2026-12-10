@@ -37,9 +37,9 @@ describe("isTestDiffFile", () => {
       "pkg/relay/room_test.go",
       "py/test_parser.py",
       "py/parser_test.py",
-      "apps/mobile/src/test/java/Foo.java",
-      "apps/mobile/src/main/AuthTest.java",
-      "apps/mobile/ios/Tests/AlertTests.swift",
+      "app/src/test/java/Foo.java",
+      "app/src/main/AuthTest.java",
+      "app/ios/Tests/AlertTests.swift",
       "spec/models/user_spec.rb",
       "src/Button.stories.tsx",
       "src/__snapshots__/App.snap",
@@ -55,7 +55,7 @@ describe("isTestDiffFile", () => {
       "apps/host/attestation.ts",
       "src/lib/repoDiff.ts",
       "docs/testing-guide.md",
-      "apps/mobile/main/Attest.java",
+      "app/main/Attest.java",
     ]) {
       expect(isTestDiffFile(path)).toBe(false);
     }

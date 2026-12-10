@@ -3,7 +3,7 @@ apply plugin: 'com.android.library'
 // What the google-services Gradle plugin would generate from google-services.json, without the
 // plugin: Firebase's own start-up reads these resources and starts only when they exist, so a
 // build without the file runs with push unavailable.
-def googleServices = rootProject.file(System.getenv('OVIS_GOOGLE_SERVICES') ?: 'apps/mobile/google-services.json')
+def googleServices = rootProject.file(System.getenv('OVIS_GOOGLE_SERVICES') ?: 'app/google-services.json')
 def firebaseValues = [:]
 if (googleServices.isFile()) {
     def json = new groovy.json.JsonSlurper().parse(googleServices)

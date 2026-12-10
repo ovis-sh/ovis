@@ -389,7 +389,7 @@ if command -v herdr >/dev/null 2>&1; then
     [ -z "$root" ] || break
   done
 fi
-if [ -z "$root" ] && [ -f "$apps/mobile/scripts/plugin.ts" ]; then
+if [ -z "$root" ] && [ -f "$app/scripts/plugin.ts" ]; then
   root=$app
   set_core_dirs
 fi

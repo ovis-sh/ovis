@@ -12,16 +12,16 @@ describe("workspace-relative paths", () => {
   it("reads paths from the root, else falls back", () => {
     const root = "/home/u/code/app";
     expect(workspaceRelativePath(root, root, "~/code/app")).toBe("app");
-    expect(workspaceRelativePath(`${root}/src/lib`, root, "x")).toBe("apps/mobile/src/lib");
+    expect(workspaceRelativePath(`${root}/src/lib`, root, "x")).toBe("app/src/lib");
     expect(workspaceRelativePath("/home/u/code/app2", root, "~/code/app2")).toBe("~/code/app2");
     expect(workspaceRelativePath("/home/u", root, "~")).toBe("~");
     expect(workspaceRelativePath("/a", null, "/a")).toBe("/a");
   });
   const label = (path: string, cwd: string | null): string => toolPathLabel(path, toolPathRoot(cwd));
   it("keeps raw tool paths outside a trusted root", () => {
-    expect(label("/work/app/src/a.ts", "/work/app")).toBe("apps/mobile/src/a.ts");
-    expect(label("/work/app/src/a.ts", "/work/app/")).toBe("apps/mobile/src/a.ts");
-    expect(label("/work/app/src/a.ts", "/work/app//")).toBe("apps/mobile/src/a.ts");
+    expect(label("/work/app/src/a.ts", "/work/app")).toBe("app/src/a.ts");
+    expect(label("/work/app/src/a.ts", "/work/app/")).toBe("app/src/a.ts");
+    expect(label("/work/app/src/a.ts", "/work/app//")).toBe("app/src/a.ts");
     expect(label("/work/app", "/work/app")).toBe("app");
     expect(toolPathRoot(null)).toBeNull();
     expect(toolPathRoot(undefined)).toBeNull();
@@ -49,7 +49,7 @@ describe("workspace-relative paths", () => {
     expect(label("/work/app/../etc/passwd", "/work/app")).toBe("/work/app/../etc/passwd");
     expect(label("/work/app/src/../a.ts", "/work/app")).toBe("/work/app/src/../a.ts");
     expect(label("/work/app/./src/a.ts", "/work/app")).toBe("/work/app/./src/a.ts");
-    expect(label("/work/app/src/..a.ts", "/work/app")).toBe("apps/mobile/src/..a.ts");
+    expect(label("/work/app/src/..a.ts", "/work/app")).toBe("app/src/..a.ts");
   });
   it("does not mistake a sibling prefix for a descendant", () => {
     expect(label("/work/app-2/a.ts", "/work/app")).toBe("/work/app-2/a.ts");

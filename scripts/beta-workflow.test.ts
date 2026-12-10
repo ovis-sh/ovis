@@ -122,8 +122,8 @@ test("the staged beta stamp gate accepts only a clean build.json with the beta v
     expect(missing.code).not.toBe(0);
     expect(missing.output).toContain("left no");
 
-    const buildPath = join(dir, "app/electron/stage/server/dist/build.json");
-    mkdirSync(join(dir, "app/electron/stage/server/dist"), { recursive: true });
+    const buildPath = join(dir, "apps/desktop/stage/server/dist/build.json");
+    mkdirSync(join(dir, "apps/desktop/stage/server/dist"), { recursive: true });
 
     writeFileSync(buildPath, `${JSON.stringify({ revision: sha, dirty: false, version })}\n`);
     expect((await runScript(script, dir, { VERSION: version, SHA: sha })).code).toBe(0);

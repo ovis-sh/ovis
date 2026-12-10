@@ -7,18 +7,7 @@ name: Desktop app check
 on:
   pull_request:
     paths:
-      - 'apps/desktop/src/**'
-      - 'apps/desktop/scripts/**'
-      - 'apps/desktop/renderer/**'
-      - 'apps/desktop/build/**'
-      - 'apps/desktop/windows/**'
-      - 'apps/desktop/linux/**'
-      - 'apps/desktop/.gitignore'
-      - 'apps/desktop/README.md'
-      - 'apps/desktop/bun.lock'
-      - 'apps/desktop/electron-builder.yml'
-      - 'apps/desktop/package.json'
-      - 'apps/desktop/tsconfig.json'
+      - 'apps/desktop/**'
       - '.github/workflows/desktop-check.yml'
 permissions:
   contents: read

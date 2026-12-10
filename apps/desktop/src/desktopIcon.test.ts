@@ -63,7 +63,7 @@ describe("desktopIconPath and tray helpers", () => {
   it("resolves packaged resources and development asset paths", () => {
     expect(desktopIconPath({ packaged: true, resourcesPath: "/app/resources", appPath: "/app/asar", tone: "light" })).toBe(join("/app/resources", "icon-mono-light.png"));
     expect(desktopIconPath({ packaged: true, resourcesPath: "/app/resources", appPath: "/app/asar", tone: "dark" })).toBe(join("/app/resources", "icon-mono-dark.png"));
-    expect(desktopIconPath({ packaged: false, resourcesPath: "/ignored", appPath: "/repo/app/electron", tone: "light" })).toBe(join("/repo/app/assets", "icon-mono-light.png"));
+    expect(desktopIconPath({ packaged: false, resourcesPath: "/ignored", appPath: "/repo/apps/desktop", tone: "light" })).toBe(join("/repo/apps/desktop/assets", "icon-mono-light.png"));
   });
 
   it("uses template 18px tray icons on macOS and 24px icons elsewhere", () => {

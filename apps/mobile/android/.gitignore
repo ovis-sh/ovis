@@ -63,7 +63,7 @@ captures/
 
 # Google Services (e.g. APIs or Firebase): the owner's own Firebase config for push
 # (ovis-push/README.md), never committed
-apps/mobile/google-services.json
+app/google-services.json
 
 # Freeline
 freeline.py
@@ -94,9 +94,9 @@ lint/tmp/
 capacitor-cordova-android-plugins
 
 # Copied web assets
-apps/mobile/src/main/assets/public
+app/src/main/assets/public
 
 # Generated Config files
-apps/mobile/src/main/assets/capacitor.config.json
-apps/mobile/src/main/assets/capacitor.plugins.json
-apps/mobile/src/main/res/xml/config.xml
+app/src/main/assets/capacitor.config.json
+app/src/main/assets/capacitor.plugins.json
+app/src/main/res/xml/config.xml

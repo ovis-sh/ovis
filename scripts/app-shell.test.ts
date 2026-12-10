@@ -135,7 +135,7 @@ describe("the hosted page's typeface on the app's own pages", () => {
 
 describe("the app's own words", () => {
   const app = join(import.meta.dir, "../apps/mobile");
-  /** every text file under app/ that a person reads or that the stores show, the build's own output left out */
+  /** every text file under apps/mobile/ that a person reads or that the stores show, the build's own output left out */
   const texts = ["web/*.html", "web/*.js", "store/*.md", "ios/App/App/Info.plist", "ios/App/App/*.lproj/*.strings", "android/app/src/main/res/values*/*.xml"]
     .flatMap((pattern) => [...new Bun.Glob(pattern).scanSync({ cwd: app })]);
 

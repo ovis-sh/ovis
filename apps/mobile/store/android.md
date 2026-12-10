@@ -55,15 +55,15 @@ release published with it, never a shell built on this machine, which would carr
 ```bash
 tag=vX.Y.Z   # the release whose shell the app carries
 git switch --detach "$tag"
-bun install && (cd app && bun install)
+bun install && (cd apps/mobile && bun install)
 dir="$(mktemp -d)"
 gh release download "$tag" --pattern 'dist-shell.tar.gz*' --dir "$dir"
-cd app && OVIS_APP_SHELL_ARCHIVE="$dir/dist-shell.tar.gz" OVIS_APP_SHELL_SHA256="$(cut -d ' ' -f 1 "$dir/dist-shell.tar.gz.sha256")" \
+cd apps/mobile && OVIS_APP_SHELL_ARCHIVE="$dir/dist-shell.tar.gz" OVIS_APP_SHELL_SHA256="$(cut -d ' ' -f 1 "$dir/dist-shell.tar.gz.sha256")" \
   OVIS_APP_SHELL_TAG="$tag" bun run build:web && bunx cap sync android
 cd android && OVIS_GOOGLE_SERVICES=~/.config/ovis-push/google-services.json \
   OVIS_UPLOAD_PROPERTIES=~/.config/ovis-android/upload.properties ./gradlew bundleRelease   # without OVIS_GOOGLE_SERVICES the bundle has no push
 # apps/mobile/android/app/build/outputs/bundle/release/app-release.aab
-keytool -printcert -jarfile apps/mobile/build/outputs/bundle/release/app-release.aab   # shows your upload key
+keytool -printcert -jarfile app/build/outputs/bundle/release/app-release.aab   # shows your upload key
 ```
 
 `bundleRelease` refuses a shell that is not a release's (`apps/mobile/bundled-shell/shell-provenance.json`), one whose
