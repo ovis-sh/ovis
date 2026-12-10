@@ -183,7 +183,7 @@ describe("PaneTerminal parts (characterisation)", () => {
     await draw(pane({ paneId: "p1" }));
     const grid = page.one(".pane-terminal");
     const touch = (type: string, ended: boolean) => {
-      const event = new page.window.Event(type, { bubbles: true, cancelable: true });
+      const event = new page.window.Event(type, { bubbles: true, cancelable: true }) as unknown as Event;
       const point = [{ clientX: 10, clientY: 10 }];
       Object.defineProperty(event, "touches", { value: ended ? [] : point });
       Object.defineProperty(event, "changedTouches", { value: point });
@@ -194,7 +194,7 @@ describe("PaneTerminal parts (characterisation)", () => {
     expect(touch("touchend", true).defaultPrevented).toBe(false);
     touch("touchstart", false);
     let second!: Event;
-    await act(async () => { second = touch("touchend", true) as unknown as Event; });
+    await act(async () => { second = touch("touchend", true); });
     expect(second.defaultPrevented).toBe(true);
     // the paste ran: with no connection, nothing reaches the pane and a banner says why
     expect(text(".terminal-banner").some((words) => /clipboard|Not pasted/.test(words))).toBe(true);
