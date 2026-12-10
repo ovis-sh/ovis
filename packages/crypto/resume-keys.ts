@@ -645,7 +645,7 @@ function refused(code: ResumeRefusalCode, ended = false): ResumeAcceptance {
 
 export type ResumeTake =
   | { kind: "resumed"; keys: ResumeTrafficKeys }
-  | { kind: "refused"; reason: "malformed" | "generation" | "tag" | "counts" };
+  | { kind: "refused"; reason: "malformed" | "generation" | "tag" | "counts" | "ended" | "superseded" };
 
 /** The client's resume secret of one session, and its attempts. */
 export class ResumeClient {
@@ -697,28 +697,41 @@ export class ResumeClient {
     return { text: encodeResumeRequest({ rid: this.root.rid, gen: attempt.gen, nonce, ...counts, tag }), nonce };
   }
 
-  /** @internal Takes an answer for `attempt` on the lane whose nonce is `nonce`. */
+  /**
+   * @internal Takes an answer for `attempt` on the lane whose nonce is `nonce`. A call for an attempt that cannot take
+   * one throws before anything is read. The rest is one transaction: whatever throws ends the client.
+   */
   take(attempt: ResumeAttempt, nonce: Uint8Array, text: string, own: ResumeCounts): ResumeTake {
-    const held = this.usable(attempt);
-    const answer = parseResumeAnswer(text);
-    if (!answer) return { kind: "refused", reason: "malformed" };
-    if (answer.gen !== attempt.gen) return { kind: "refused", reason: "generation" };
-    const expected = answerTag(held.macs.answer, this.root.rid, attempt.gen, nonce, answer.nonce, answer.received, answer.submitted);
-    if (!equalBytes(answer.tag, expected)) return { kind: "refused", reason: "tag" };
-    if (!countsPossible(answer, own)) return { kind: "refused", reason: "counts" };
-    attempt.markTaken();
-    const keys = deriveGeneration(held.secret, attempt.gen, nonce, answer.nonce);
-    let next: Secret;
+    this.usable(attempt);
     try {
-      next = Secret.of(keys.next);
+      // The caller's counts are read once, here; their getters may end the client or take this attempt's answer.
+      const counts: ResumeCounts = { acknowledged: own.acknowledged, received: own.received, submitted: own.submitted };
+      const held = this.held;
+      if (!held) return { kind: "refused", reason: "ended" };
+      if (attempt !== this.current || attempt.taken) return { kind: "refused", reason: "superseded" };
+      const answer = parseResumeAnswer(text);
+      if (!answer) return { kind: "refused", reason: "malformed" };
+      if (answer.gen !== attempt.gen) return { kind: "refused", reason: "generation" };
+      const expected = answerTag(held.macs.answer, this.root.rid, attempt.gen, nonce, answer.nonce, answer.received, answer.submitted);
+      if (!equalBytes(answer.tag, expected)) return { kind: "refused", reason: "tag" };
+      if (!countsPossible(answer, counts)) return { kind: "refused", reason: "counts" };
+      attempt.markTaken();
+      const keys = deriveGeneration(held.secret, attempt.gen, nonce, answer.nonce);
+      let next: Secret;
+      try {
+        next = Secret.of(keys.next);
+      } catch (error) {
+        keys.c2h.fill(0);
+        keys.h2c.fill(0);
+        throw error;
+      }
+      held.wipe();
+      this.held = next;
+      return { kind: "resumed", keys: new ResumeTrafficKeys(MINT, keys.c2h, keys.h2c) };
     } catch (error) {
-      keys.c2h.fill(0);
-      keys.h2c.fill(0);
+      this.end();
       throw error;
     }
-    held.wipe();
-    this.held = next;
-    return { kind: "resumed", keys: new ResumeTrafficKeys(MINT, keys.c2h, keys.h2c) };
   }
 
   private usable(attempt: ResumeAttempt): Secret {

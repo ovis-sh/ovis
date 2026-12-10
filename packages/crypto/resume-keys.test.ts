@@ -826,6 +826,40 @@ describe("the PC's candidates and the client's step", () => {
     expect(pc.accept("{}", PC)).toMatchObject({ kind: "refused", code: RESUME_UNKNOWN_SESSION });
   });
 
+  it("returns no keys and installs nothing when a count getter ends the client and returns a valid count", () => {
+    const { pc, client } = session();
+    const lane = next(client).lane(CLIENT);
+    const accept = accepted(pc.accept(lane.request, PC));
+    const secret = held(client["held"]);
+    const own = { ...CLIENT, get received() { client.end(); return CLIENT.received; } };
+    expect(lane.take(accept.resume.answer, own)).toEqual({ kind: "refused", reason: "ended" });
+    expect([client["held"], client.attempt()]).toEqual([null, null]);
+    expect(secret.every(isZero)).toBe(true);
+  });
+
+  it("returns no second handle when a count getter takes the same answer first", () => {
+    const { pc, client } = session();
+    const lane = next(client).lane(CLIENT);
+    const accept = accepted(pc.accept(lane.request, PC));
+    const seen: { inner?: ResumeTake } = {};
+    const own = { ...CLIENT, get received() { seen.inner ??= lane.take(accept.resume.answer, CLIENT); return CLIENT.received; } };
+    expect(lane.take(accept.resume.answer, own)).toEqual({ kind: "refused", reason: "superseded" });
+    expect(seen.inner?.kind).toBe("resumed");
+    // One ratchet: the client holds exactly the PC's pending candidate.
+    expect(held(client["held"])).toEqual(held(pc["pending"]));
+  });
+
+  it("ends the client when reading a count throws", () => {
+    const { pc, client } = session();
+    const lane = next(client).lane(CLIENT);
+    const accept = accepted(pc.accept(lane.request, PC));
+    const secret = held(client["held"]);
+    const own = { ...CLIENT, get submitted(): bigint { throw new Error("no count"); } };
+    expect(() => lane.take(accept.resume.answer, own)).toThrow("no count");
+    expect([client["held"], client.attempt()]).toEqual([null, null]);
+    expect(secret.every(isZero)).toBe(true);
+  });
+
   it("never wraps the generation", () => {
     const { client } = session();
     client["lastGen"] = MAX_RESUME_GENERATION - 1;
