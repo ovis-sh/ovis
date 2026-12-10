@@ -84,8 +84,7 @@ vm_labels=$(label_list "${VM_LABELS:-}") && [[ "$vm_labels" != "$default_labels"
 # same-repository pull request's or an opted-in merge queue run's browser jobs that CI_VM_FIRST would send GitHub-hosted
 # (too few VM runners free), and herdr-core live contract when neither the fastest machines nor the VMs take it, go there
 # while a job asking for it has waited at most prefer_queue_limit and one of its jobs runs or none waited offline_wait.
-# Unset (or the pool's own labels, which the live contract must never take) keeps GitHub-hosted there.
-overflow_labels=$(label_list "${OVERFLOW_LABELS:-}") && [[ "$overflow_labels" != "$default_labels" ]] || overflow_labels='[]'
+# Unset keeps GitHub-hosted there, and so do labels that name no runner of their own (set below, after pool_labels).
 
 # Prints "<output>=<labels>"; the output is linux unless a third argument names another.
 choose_labels() {
@@ -101,6 +100,12 @@ choose_labels() {
 # the labels of the pull requests' runners (run.sh registers them with self-hosted, Linux and X64):
 # a job that asks only for labels among these can take one of them
 pool_labels='["self-hosted","linux","x64","self-hosted-ovis"]'
+# The last tier needs a label of its own, in any case or order: one only among the pool's would let the live contract
+# take the shared pool, and one of the VM runners' would pass over their free-runner count and the runners kept free.
+overflow_labels=$(label_list "${OVERFLOW_LABELS:-}") \
+  && jq -e --argjson pool "$pool_labels" --argjson vm "$vm_labels" \
+    '([.[] | ascii_downcase] - ["self-hosted"] - $pool) as $own | ($own | length) > 0 and ([$vm[] | ascii_downcase] - ["self-hosted"] | all(. as $x | $own | index($x) == null))' \
+    <<<"$overflow_labels" >/dev/null || overflow_labels='[]'
 
 # Only a whole answer is printed: pages a failed attempt got before failing would be counted twice.
 # A refusal (HTTP 4xx: the token or the path) would answer the same again, so only a server error or
@@ -194,7 +199,7 @@ pool_jobs() {
       && { [[ "$fast_prefer" == '[]' ]] || (( fast_wait > prefer_queue_limit )); } \
       && { [[ "$integration_prefer" == '[]' ]] || (( integration_wait > prefer_queue_limit )); } \
       && { [[ "$vm_labels" == '[]' ]] || (( vm_wait > vm_queue_limit )); } \
-      && { [[ "$overflow_labels" == '[]' ]] || (( overflow_wait > prefer_queue_limit )); }; then break; fi
+      && { [[ "$overflow_labels" == '[]' ]] || [[ "$event" != pull_request && "$queue_pool" != true ]] || (( overflow_wait > prefer_queue_limit )); }; then break; fi
   done
   echo "$longest $running $rust_longest $winvm_taken $fast_wait $fast_live $integration_wait $integration_live $vm_wait $vm_live $vm_queued $integration_queued $overflow_wait $overflow_live"
 }

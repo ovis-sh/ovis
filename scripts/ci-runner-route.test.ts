@@ -474,14 +474,30 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
         expect(moved({ ...over, FAKE_GH: actions(state) })).toEqual([hosted, ovis, ovis, hosted]);
         expect(route({ ...over, FAKE_GH: actions(state) }).stderr).toMatch(why);
       }
-      // the pool's own labels are never a tier of their own: the live contract never takes the shared pool
-      expect(moved({ ...first, OVERFLOW_LABELS: JSON.stringify(ovis), FAKE_GH: inFlight(8, 0) })).toEqual([hosted, ovis, ovis, hosted]);
       // a fork, hosted_only and a push to main never go there, and the variable unset changes nothing
       for (const env of [{ ...over, HEAD_REPO: "someone/fork" }, { ...over, HOSTED_ONLY: "true" }, { ...over, EVENT_NAME: "push", REF: "refs/heads/main" }]) {
         const { hc } = allOutputs({ ...env, FAKE_GH: inFlight(8, 0) });
         expect(hc).toBe(hosted);
       }
       expect(moved({ ...first, FAKE_GH: inFlight(8, 0) })).toEqual([hosted, ovis, ovis, hosted]);
+    });
+
+    it("takes no CI_OVERFLOW_SELF_HOSTED_LABELS without a label of its own, in any case or order: never the shared pool, never the VM runners' labels", () => {
+      for (const own of [ovis, ["self-hosted-ovis", "self-hosted"], ["Self-Hosted", "SELF-HOSTED-OVIS", "linux", "x64"], vmLabels, ["self-hosted", "OVIS-VM", "self-hosted-ovis-last"]]) {
+        // two VM runners free: the browser jobs and the live contract would take the tier
+        expect(moved({ ...first, OVERFLOW_LABELS: JSON.stringify(own), FAKE_GH: inFlight(8, 0) })).toEqual([hosted, ovis, ovis, hosted]);
+        // without CI_VM_FIRST the live contract would take it
+        expect(allOutputs({ ...pr, OVERFLOW_LABELS: JSON.stringify(own), FAKE_GH: actions({}) }).hc).toBe(hosted);
+      }
+    });
+
+    it("reads no further for CI_OVERFLOW_SELF_HOSTED_LABELS on a push to main, which never takes it", () => {
+      // the first run settles the Linux route (a pool job waited 300 s) and the Windows one (a job of winvm's label queued)
+      const settled = actions({ queued: { 1: [...waiting(1, 300), ...waiting(1, 30, ["self-hosted", "self-hosted-ovis-win"])] }, in_progress: { 2: running(1) } });
+      const env = { EVENT_NAME: "push", REF: "refs/heads/main", WINVM_READY: String(now - 5), OVERFLOW_LABELS: JSON.stringify(["self-hosted", "self-hosted-ovis-last"]) };
+      expect(allOutputs({ ...env, FAKE_GH: settled }).windows).toBe("windows-latest");
+      expect(route({ ...env, FAKE_GH: settled }).stderr).toContain("job(s) of winvm's label already queued or running");
+      expect(readFileSync(join(settled, "calls"), "utf8")).not.toContain("/runs/2/jobs");
     });
 
     it("sends nothing there while their heartbeat is not fresh, their queue is long or none of them runs: the browser jobs go GitHub-hosted, not to the pool", () => {
