@@ -98,9 +98,9 @@ export function importClosure(root: string, entry: string, cache = new Map<strin
 }
 
 /** What scripts/demo-build.ts builds the demo from: the client's entries and the demo transport. */
-const DEMO_APP = ["scripts/demo-build.ts", "vite.config.ts", "src/main.tsx", "src/pwa.ts", "site/demo/transport.ts"];
+const DEMO_APP = ["scripts/demo-build.ts", "apps/web/vite.config.ts", "apps/web/src/main.tsx", "apps/web/src/pwa.ts", "apps/web/site/demo/transport.ts"];
 /** A string with server as one of its path's names: "server", "server/…", `${root}/server/…`, "cat apps/host/x", "//server/share". */
-const NAMES_SERVER = /(["'`])(?:(?:[^"'`\n]*\/)?(?:server|apps\/(?:host|cli))|(?:[^"'`\n]*[\s/])?(?:server|apps\/(?:host|cli))\/[^"'`\n]*)\1/;
+const NAMES_SERVER = /(["'`])(?:(?:[^"'`\n]*\/)?(?:server|apps\/(?:host|cli)|packages\/hc)|(?:[^"'`\n]*[\s/])?(?:server|apps\/(?:host|cli)|packages\/hc)\/[^"'`\n]*)\1/;
 
 /**
  * The scripts of `scripts` that check the static demo alone (named *-demo-regression.ts) and load
@@ -113,7 +113,7 @@ export function demoOnlyScripts(scripts: string[], root = repo): string[] {
   const loadsServer = (entry: string): boolean => {
     const { files, unresolved } = importClosure(root, entry, cache);
     // the client and the demo run in the browser, where a server path names no file; anything else may read one
-    return unresolved || [...files].some((file) => /^(?:server|apps\/(?:host|cli))\//.test(file) || (!/^(src|packages\/(?:protocol|crypto|mux|ghostty-wasm)|site)\//.test(file) && NAMES_SERVER.test(readFileSync(join(root, file), "utf8"))));
+    return unresolved || [...files].some((file) => /^(?:server|apps\/(?:host|cli)|packages\/hc)\//.test(file) || (!/^(apps\/web\/(?:src|site)|packages\/(?:protocol|crypto|mux|ghostty-wasm))\//.test(file) && NAMES_SERVER.test(readFileSync(join(root, file), "utf8"))));
   };
   if (DEMO_APP.some((entry) => !isFile(join(root, entry)) || loadsServer(entry))) return [];
   return scripts.filter((script) => script.endsWith("-demo-regression.ts") && isFile(join(root, script)) && !loadsServer(script));
@@ -141,12 +141,12 @@ function timingEstimate(timings: Record<string, number>): (script: string) => nu
  * (at least a second a script, so an empty table still deals them out in turn), so the shards end
  * near the same time.
  */
-export function shardScripts(scripts: string[], timings: Record<string, number>, shard: string | undefined): string[] {
+export function shardScripts(scripts: string[], timings: Record<string, number>, shard: string | undefined, setting = "BROWSER_SHARD"): string[] {
   if (shard === undefined || shard.trim() === "") return scripts;
   const match = shard.trim().match(/^(\d+)\/(\d+)$/);
   const index = Number(match?.[1]);
   const total = Number(match?.[2]);
-  if (!match || !(total >= 1 && index >= 1 && index <= total)) throw new Error(`BROWSER_SHARD must be "k/n" with 1 <= k <= n, not "${shard}"`);
+  if (!match || !(total >= 1 && index >= 1 && index <= total)) throw new Error(`${setting} must be "k/n" with 1 <= k <= n, not "${shard}"`);
   const estimate = timingEstimate(timings);
   const loads = new Array<number>(total).fill(0);
   const mine = new Set<string>();

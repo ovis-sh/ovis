@@ -1,7 +1,7 @@
 import { statSync } from "node:fs";
 import type { Machine } from "../../../packages/protocol/machines.ts";
 import type { SessionSnapshot } from "../../../packages/protocol/protocol.ts";
-import { herdrConfigPath, MAX_CONFIG_BYTES, readHerdrConfig } from "../../../server/herdr-core/config-file.ts";
+import { herdrConfigPath, MAX_CONFIG_BYTES, readHerdrConfig } from "../../../packages/hc/config-file.ts";
 import { isBackgroundRole, PANE_TOKEN_NAME, paneTokenRuleMatches, paneTokenSpecs, type AgentRowTokens, type PaneTokenRule, type PaneTokenSpec, ROLE_TOKEN } from "../../../packages/protocol/pane-tokens.ts";
 
 const POLL_MS = 5_000;
@@ -83,7 +83,7 @@ function hiddenEverywhere(specs: PaneTokenSpec[], name: string, value: unknown):
  * The PCs as browsers are told them (#1349): without the token values herdr's rows hide wherever
  * they name them, so no roster, streamed or polled, holds a value the user chose to hide, whatever
  * rows a browser holds when it lands. A row's tokens are its pane's, else its agent's, under its
- * pane's agent, else its agent record's (src/lib/sidebarAgents.ts, src/components/AgentSidebar.tsx).
+ * pane's agent, else its agent record's (apps/web/src/lib/sidebarAgents.ts, apps/web/src/components/AgentSidebar.tsx).
  * The machines are copied where a value leaves, never changed: the manager keeps them.
  */
 export function withoutHiddenTokens(layout: AgentRowTokens | null, machines: Machine[]): Machine[] {

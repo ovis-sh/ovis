@@ -21,7 +21,7 @@ const { web, host, shared, site, tui, native, scripts, integrations, telemetry, 
 /** A list's entries in order, so that two lists compare whatever order each is written in. */
 const sorted = (list: unknown): unknown => Array.isArray(list) ? [...list as unknown[]].sort() : list;
 
-const SOURCES = [...under([web, host, shared, scripts, site, telemetry, integrations, tui, hc], "**/*.{ts,tsx,mjs,js}"), "vite.config.ts"];
+const SOURCES = [...under([web, host, shared, scripts, site, telemetry, integrations, tui, hc], "**/*.{ts,tsx,mjs,js}"), `${posix.dirname(web)}/vite.config.ts`];
 
 // A declaration never runs on into the next `import`: one that no semicolon ends would otherwise take the import
 // after it for its own `from`, and that import's specifier would go unread.
@@ -124,7 +124,7 @@ describe("imports", () => {
 });
 
 describe("the frontend build", () => {
-  const BUILD_SCRIPTS = ["vite.config.ts", `${scripts}/compressed-assets.ts`, `${scripts}/service-worker-build.ts`, `${scripts}/theme-bootstrap-build.ts`, `${scripts}/shell-build.ts`, `${scripts}/build-cache.ts`];
+  const BUILD_SCRIPTS = [`${posix.dirname(web)}/vite.config.ts`, `${scripts}/compressed-assets.ts`, `${scripts}/service-worker-build.ts`, `${scripts}/theme-bootstrap-build.ts`, `${scripts}/shell-build.ts`, `${scripts}/build-cache.ts`];
 
   /** The folder of `among` an import in `file` reaches, the deepest: a relative one by the path it resolves to, so `../server` and `../packages/host/index.ts` count. */
   const reaches = (file: string, specifier: string, among: readonly string[]): string | undefined =>
@@ -164,9 +164,8 @@ describe("the frontend build", () => {
 });
 
 describe("what the browser loads", () => {
-  // src/ and site/ are bundled for the browser, and shared/ (with the packages it splits into) is loaded there and by the server both.
-  // An import that leads out of them (server/, relay/, scripts/, app/ …) puts code written for Bun
-  // or Node into that bundle, where the environment it reads is not there.
+  // The browser bundles the web client, site and shared code. An import from the host, relay,
+  // scripts or native apps can pull in Bun or Node APIs that aren't available in the browser.
   const MAY_IMPORT: ReadonlyMap<string, readonly string[]> = new Map([[web, [shared]], [site, [web, shared]], [shared, []]]);
   /** The role (its home) a relative import of `file` leads into, by the deepest folder that holds it; the path itself when none does. */
   const leadsTo = (file: string, specifier: string): string => {
@@ -473,6 +472,8 @@ describe("turn waits", () => {
     const found = (code: string, file = "example.test.ts") => turnWaits(file, code).length;
     expect(found("await new Promise(setImmediate);")).toBe(1);
     expect(found("await h.status.codexLooks();")).toBe(0);
+    // a backtick inside a regex literal opens no template string that would hide the code after it
+    expect(found("const row = /^\\| `([^`]+)` \\|/;\nawait new Promise(setImmediate);")).toBe(1);
   });
 
   it("reads a regression script in every folder of the scripts role", () => {
@@ -520,9 +521,10 @@ describe("demo launches", () => {
 
 describe("long files", () => {
   // A file has its entry as its ceiling, or the limit when it has none. The limit sits in the JSON so that the
-  // check against the base reads the base's limit: a file the next lower limit takes in may be listed.
+  // check against the base reads the base's limit: a file the next lower limit takes in may be listed. So do the
+  // roles whose folders the check reads, so that the base says which files its own check held.
   const LONG_FILES = `${scripts}/ratchets/long-files.json`;
-  type LongFiles = { limit: number; files: Record<string, number> };
+  type LongFiles = { limit: number; roles: string[]; files: Record<string, number> };
   const record = JSON.parse(read(LONG_FILES)) as LongFiles;
   const ceiling = (at: LongFiles, file: string): number => at.files[file] ?? at.limit;
   /** The entries and limit of `now` above those of `base`, a renamed file's taken from its old path. */
@@ -532,8 +534,12 @@ describe("long files", () => {
       .map(([file, lines]) => `${file}: ${lines}, the base allows ${ceiling(base, renames.get(file) ?? file)}`),
   ];
 
+  it(`reads only roles that ratchets/roots.json names, from ${LONG_FILES}`, () => {
+    fail(record.roles.filter((role) => !(role in HOME)), `Name a role of ${scripts}/ratchets/roots.json in the "roles" of ${LONG_FILES}: an unknown one would leave its files unread.`);
+  });
+
   it(`holds every file to its entry in ${LONG_FILES} or the limit, and lists only files over the limit`, () => {
-    const lengths = new Map(under([web, host, shared, tui, hc], "**/*.{ts,tsx}").filter((file) => !isTestCode(file)).map((file) => {
+    const lengths = new Map(under(record.roles.map((role) => HOME[role as keyof typeof HOME]), "**/*.{ts,tsx}").filter((file) => !isTestCode(file)).map((file) => {
       const text = read(file);
       return [file, text.split("\n").length - (text.endsWith("\n") ? 1 : 0)];
     }));
@@ -552,9 +558,9 @@ describe("long files", () => {
   });
 
   it("lets a lower limit list the files it takes in, and nothing past the base's ceilings", () => {
-    const base: LongFiles = { limit: 1500, files: { [`${host}/a.ts`]: 2000 } };
-    expect(raised({ limit: 1000, files: { [`${host}/moved.ts`]: 2000, [`${host}/b.ts`]: 1200 } }, base, new Map([[`${host}/moved.ts`, `${host}/a.ts`]]))).toEqual([]);
-    expect(raised({ limit: 1500, files: { [`${host}/a.ts`]: 2001, [`${host}/b.ts`]: 1600 } }, base, new Map())).toEqual([`${host}/a.ts: 2001, the base allows 2000`, `${host}/b.ts: 1600, the base allows 1500`]);
+    const base: LongFiles = { limit: 1500, roles: ["host"], files: { [`${host}/a.ts`]: 2000 } };
+    expect(raised({ limit: 1000, roles: ["host"], files: { [`${host}/moved.ts`]: 2000, [`${host}/b.ts`]: 1200 } }, base, new Map([[`${host}/moved.ts`, `${host}/a.ts`]]))).toEqual([]);
+    expect(raised({ limit: 1500, roles: ["host"], files: { [`${host}/a.ts`]: 2001, [`${host}/b.ts`]: 1600 } }, base, new Map())).toEqual([`${host}/a.ts: 2001, the base allows 2000`, `${host}/b.ts: 1600, the base allows 1500`]);
   });
 });
 
@@ -876,14 +882,16 @@ describe("the tools typecheck", () => {
 });
 
 describe("the browser typecheck", () => {
-  const config = JSON.parse(read("tsconfig.web.json")) as { include?: unknown; exclude?: unknown; files?: unknown; compilerOptions?: { types?: string[] } };
+  const project = `${posix.dirname(web)}/tsconfig.web.json`;
+  const sources = folders(web).map(folder => posix.relative(posix.dirname(project), folder));
+  const config = JSON.parse(read(project)) as { include?: unknown; exclude?: unknown; files?: unknown; compilerOptions?: { types?: string[] } };
 
   it(`checks all of ${named(web)} without Bun's or Node's types, leaving out only test code`, () => {
-    expect([sorted(config.include), config.files], `tsconfig.web.json checks ${named(web)} whole and names no files.`).toEqual([sorted(folders(web)), undefined]);
+    expect([sorted(config.include), config.files], `tsconfig.web.json checks ${named(web)} whole and names no files.`).toEqual([sorted(sources), undefined]);
     expect(sorted(config.exclude), "tsconfig.web.json leaves out only test code (tests, fixtures, fakes, test helpers): fix a browser file's type errors instead of excluding it.")
-      .toEqual(sorted(folders(web).flatMap((folder) => [`${folder}/**/*.test.ts`, `${folder}/**/*.test.tsx`, `${folder}/**/*.fixture.ts`, `${folder}/**/*.fake.ts`, `${folder}/**/*test-helpers.ts`])));
+      .toEqual(sorted(sources.flatMap((folder) => [`${folder}/**/*.test.ts`, `${folder}/**/*.test.tsx`, `${folder}/**/*.fixture.ts`, `${folder}/**/*.fake.ts`, `${folder}/**/*test-helpers.ts`])));
     expect(config.compilerOptions?.types?.filter((name) => /^(?:bun|bun-types|node)$/.test(name)), "Browser code runs without Bun and Node: keep their types out of tsconfig.web.json.").toEqual([]);
-    expect(read(`${scripts}/typecheck.ts`), "bun run typecheck runs the browser program.").toContain('["-p", "tsconfig.web.json"]');
+    expect(read(`${scripts}/typecheck.ts`), "bun run typecheck runs the browser program.").toContain(`["-p", "${project}"]`);
   });
 });
 

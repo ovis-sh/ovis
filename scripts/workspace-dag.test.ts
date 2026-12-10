@@ -8,6 +8,8 @@ import { fail, importClosure, isTestCode, read, repo, SOURCE_EXTENSIONS } from "
  * The files each package of the workspace move (W0) takes from where they are today, one list the file mover reads too.
  * Until the moves land, the package boundaries are held here by file.
  */
+const DAG = "scripts/ratchets/workspace-dag.json";
+const policy = JSON.parse(read(DAG)) as Pick<Graph, "leaves" | "appImports" | "computedImports"> & { hcDependencies: string[]; bundled: string[] };
 const ROWS = "scripts/ratchets/package-files.json";
 const rows = JSON.parse(read(ROWS)) as Record<string, string[]>;
 /** Each `import(x)`, `require(x)` or `import.meta.resolve(x)` whose argument is not one literal string: the walk cannot read where it leads. */
@@ -33,7 +35,7 @@ function computedImports(file: string, code: string): string[] {
 /** Each import of an hc file that leaves hc and protocol, and each import the walk cannot read. */
 function hcLeaks(hc: ReadonlySet<string>, source: (path: string) => string | undefined): string[] {
   // only hc files are read, so the walk stops at protocol and does not follow what protocol imports
-  const { offenders } = importClosure([...hc], (path) => hc.has(path) ? source(path) : undefined, (path) => hc.has(path) || path.startsWith("packages/protocol/"));
+  const { offenders } = importClosure([...hc], (path) => hc.has(path) ? source(path) : undefined, (path) => hc.has(path) || policy.hcDependencies.some((dir) => path.startsWith(`${dir}/`)));
   const computed = [...hc].flatMap((file) => computedImports(file, source(file) ?? ""));
   return [...offenders, ...computed];
 }
@@ -46,23 +48,25 @@ describe("packages/hc", () => {
   });
 
   it("imports only its own files and protocol", () => {
-    fail(hcLeaks(hc, (path) => existsSync(join(repo, path)) ? read(path) : undefined),
-      `These files become packages/hc, which the terminal screen imports, so they may import only each other and protocol (packages/protocol/). For each line: move the function or type the hc file needs into an hc file and import it from there on both sides, or, when the whole file belongs to hc, add its row to ${ROWS}. A type-only import counts. Never import the server's own code from an hc file.`);
+    const extensions = SOURCE_EXTENSIONS.map((ext) => ext.slice(1)).join(",");
+    const sources = new Set([...hc, ...new Bun.Glob(`packages/hc/**/*.{${extensions}}`).scanSync({ cwd: repo })].filter((file) => !file.split("/").includes("node_modules") && (!isTestCode(file) || hc.has(file))));
+    fail(hcLeaks(sources, (path) => existsSync(join(repo, path)) ? read(path) : undefined),
+      `These files belong to packages/hc, which the terminal screen imports, so they may import only each other and protocol (packages/protocol/). For each line: move the function or type the hc file needs into an hc file and import it from there on both sides, or, when the whole file belongs to hc, add its row to ${ROWS}. A type-only import counts. Never import the server's own code from an hc file.`);
   });
 
   it("finds a value, a type, a dynamic and every computed import that leave hc, keeps literal ones, and does not follow protocol", () => {
     const graph: Record<string, string> = {
-      "server/herdr-core/a.ts": 'import { b } from "./b.ts";\nimport type { T } from "../../apps/host/panes/conversation.ts";\nimport { p } from "../../packages/protocol/protocol.ts";\nimport { m } from "../../packages/mux/relay-mux.ts";',
-      "server/herdr-core/b.ts": 'export const b = () => import("../../apps/host/index.ts");\nexport const c = (name: string) => import(name);\nexport const d = (name: string) => import("../" + name + ".ts");\nexport const e = (name: string) => import(`../${name}.ts`);\nexport const f = () => import(`./a.ts`);',
+      "packages/hc/a.ts": 'import { b } from "./b.ts";\nimport type { T } from "../../apps/host/panes/conversation.ts";\nimport { p } from "../protocol/protocol.ts";\nimport { m } from "../mux/relay-mux.ts";',
+      "packages/hc/b.ts": 'export const b = () => import("../../apps/host/index.ts");\nexport const c = (name: string) => import(name);\nexport const d = (name: string) => import("../" + name + ".ts");\nexport const e = (name: string) => import(`../${name}.ts`);\nexport const f = () => import(`./a.ts`);',
       "packages/protocol/protocol.ts": 'import "../crypto/account-records.ts";',
     };
-    expect(hcLeaks(new Set(["server/herdr-core/a.ts", "server/herdr-core/b.ts"]), (path) => graph[path])).toEqual([
-      "server/herdr-core/a.ts:2: ../../apps/host/panes/conversation.ts (apps/host/panes/conversation.ts)",
-      "server/herdr-core/a.ts:4: ../../packages/mux/relay-mux.ts (packages/mux/relay-mux.ts)",
-      "server/herdr-core/b.ts:1: ../../apps/host/index.ts (apps/host/index.ts)",
-      "server/herdr-core/b.ts:2: an import with a computed name",
-      "server/herdr-core/b.ts:3: an import with a computed name",
-      "server/herdr-core/b.ts:4: an import with a computed name",
+    expect(hcLeaks(new Set(["packages/hc/a.ts", "packages/hc/b.ts"]), (path) => graph[path])).toEqual([
+      "packages/hc/a.ts:2: ../../apps/host/panes/conversation.ts (apps/host/panes/conversation.ts)",
+      "packages/hc/a.ts:4: ../mux/relay-mux.ts (packages/mux/relay-mux.ts)",
+      "packages/hc/b.ts:1: ../../apps/host/index.ts (apps/host/index.ts)",
+      "packages/hc/b.ts:2: an import with a computed name",
+      "packages/hc/b.ts:3: an import with a computed name",
+      "packages/hc/b.ts:4: an import with a computed name",
     ]);
   });
 });
@@ -73,8 +77,6 @@ describe("packages/hc", () => {
  * root may make. Packages never import apps, leaves import only leaves, apps import apps only through those paths, the
  * graph has no cycle, every import into another workspace is declared, and every workspace is MIT.
  */
-const DAG = "scripts/ratchets/workspace-dag.json";
-
 interface Workspace { dir: string; name: string; license: unknown; deps: string[] }
 interface Graph {
   workspaces: Workspace[];
@@ -87,6 +89,17 @@ interface Graph {
   imports: WorkspaceImport[];
 }
 interface WorkspaceImport { file: string; line: number; target?: string }
+interface Manifest { name: string; license?: unknown; dependencies?: Record<string, string>; devDependencies?: Record<string, string> }
+
+/**
+ * The workspaces a manifest declares it may import. An app in `bundled` (workspace-dag.json) ships a bundle, so it lists
+ * what it bundles among its devDependencies and electron-builder packs none of those folders; every other workspace
+ * imports at run time, so only its dependencies count.
+ */
+function declaredWorkspaces(dir: string, json: Manifest, bundled: readonly string[]): string[] {
+  const declared = { ...json.dependencies, ...(bundled.includes(dir) ? json.devDependencies : {}) };
+  return Object.keys(declared).filter((dep) => dep.startsWith("@ovis/"));
+}
 
 /**
  * Each import of `file`, as the repository path it names: a relative specifier resolved against the file's folder, an
@@ -177,18 +190,21 @@ function workspaceProblems(graph: Graph): string[] {
 
 function realGraph(): Graph {
   const root = JSON.parse(read("package.json")) as { workspaces: string[] };
-  const manifests = root.workspaces.map((dir) => ({ dir, json: JSON.parse(read(`${dir}/package.json`)) as { name: string; license?: unknown; dependencies?: Record<string, string> } }));
+  const manifests = root.workspaces.map((dir) => ({ dir, json: JSON.parse(read(`${dir}/package.json`)) as Manifest }));
   const dirOf = new Map(manifests.map(({ dir, json }) => [json.name, dir]));
   const workspaces = manifests.map(({ dir, json }) => ({
     dir, name: json.name, license: json.license,
-    deps: Object.keys(json.dependencies ?? {}).filter((dep) => dep.startsWith("@ovis/")).map((dep) => dirOf.get(dep) ?? dep),
+    deps: declaredWorkspaces(dir, json, policy.bundled).map((dep) => dirOf.get(dep) ?? dep),
   }));
-  const extensions = SOURCE_EXTENSIONS.map((ext) => ext.slice(1)).join(",");
-  const code = root.workspaces.flatMap((dir) => [...new Bun.Glob(`${dir}/**/*.{${extensions}}`).scanSync({ cwd: repo })])
+  // the files git keeps or would keep: a workspace's ignored build output (the phone shell's www/ and the pages copied
+  // into its native projects, the desktop bundle in out/) is no source of its own
+  const git = Bun.spawnSync(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ...root.workspaces], { cwd: repo });
+  if (git.exitCode !== 0) throw new Error(`git ls-files could not list the workspaces' files: ${git.stderr.toString()}`);
+  const listed = git.stdout.toString().split("\0");
+  const code = listed.filter((file) => SOURCE_EXTENSIONS.some((ext) => file.endsWith(ext)) && existsSync(join(repo, file)))
     .filter((file) => !file.split("/").includes("node_modules") && !isTestCode(file)).sort();
   const imports = code.flatMap((file) => workspaceImports(file, read(file), dirOf));
-  const dag = JSON.parse(read(DAG)) as Pick<Graph, "leaves" | "appImports" | "computedImports">;
-  return { workspaces, imports, ...dag };
+  return { workspaces, imports, ...policy };
 }
 
 describe("the workspace graph", () => {
@@ -198,7 +214,10 @@ describe("the workspace graph", () => {
   });
 
   it("holds on this tree", () => {
-    expect(workspaceProblems(realGraph())).toEqual([]);
+    const graph = realGraph();
+    expect(workspaceProblems(graph)).toEqual([]);
+    expect(graph.workspaces.find(({ dir }) => dir === "packages/hc")?.deps,
+      `The hc manifest may declare only its reviewed dependencies in ${DAG}.`).toEqual(policy.hcDependencies);
   });
 
   describe("planted", () => {
@@ -293,6 +312,12 @@ describe("the workspace graph", () => {
         "packages/protocol/package.json declares license \"GPL-3.0-only\": every workspace of Ovis is \"MIT\".",
         "packages/protocol/package.json is named protocol: name it @ovis/protocol.",
       ]);
+    });
+
+    it("counts a bundled app's devDependencies as what it imports, and no other workspace's", () => {
+      const manifest = { name: "@ovis/x", dependencies: { "@ovis/crypto": "workspace:*", react: "^19" }, devDependencies: { "@ovis/protocol": "workspace:*", typescript: "^7" } };
+      expect(declaredWorkspaces("apps/desktop", manifest, ["apps/desktop"])).toEqual(["@ovis/crypto", "@ovis/protocol"]);
+      expect(declaredWorkspaces("packages/mux", manifest, ["apps/desktop"])).toEqual(["@ovis/crypto"]);
     });
   });
 });

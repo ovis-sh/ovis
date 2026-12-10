@@ -15,22 +15,22 @@ reviews:
     auto_incremental_review: false
   path_filters:
     - '!packages/protocol/herdr-api.generated.ts'
-    - '!server/herdr-core/hc-api.generated.ts'
+    - '!packages/hc/hc-api.generated.ts'
     - '!docs/screenshots/**'
     - '!evidence/**'
     - '!dist/**'
-    - '!public/icons/*.png'
+    - '!apps/web/public/icons/*.png'
     - '!bun.lock'
-    - '!src/lib/fixtures-input-rows/**'
+    - '!apps/web/src/lib/fixtures-input-rows/**'
   path_instructions:
-    - path: '{apps/host,apps/cli,server}/**'
+    - path: '{apps/host,apps/cli,server,packages/hc}/**'
       instructions: >-
         Pass --takeover to herdr terminal attach only on a user's explicit
         request for that pane, never on an automatic attach or retry. Verify attach cancellation, shared
         pending attaches and last-client cleanup. Observe clients must never send
         input or resize a pane. Tests mutate only owned panes and use temporary state directories.
         Malformed VAPID state must fail without rotating the key.
-    - path: 'src/**'
+    - path: 'apps/web/src/**'
       instructions: >-
         Never queue terminal input while disconnected. Render the append-only PTY stream with term.write. Keep
         observe and ended panes read-only. Preserve IME input and native clipboard behavior.

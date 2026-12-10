@@ -1,4 +1,6 @@
 {
+  "hcDependencies": ["packages/protocol"],
+  "bundled": ["apps/desktop", "apps/mobile"],
   "leaves": [
     "packages/crypto",
     "packages/fap-link",
@@ -14,6 +16,13 @@
       ],
       "apps/web": [
         "src/lib/account/**"
+      ]
+    },
+    "apps/desktop": {
+      "apps/host": [
+        "platform/legacy-env.ts",
+        "platform/native-binary.ts",
+        "services/desktop-activity.ts"
       ]
     }
   },

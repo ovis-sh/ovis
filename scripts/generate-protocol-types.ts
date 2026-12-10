@@ -6,7 +6,7 @@
  *                                                           (OVIS_HERDR_BIN picks the herdr binary)
  *   bun run scripts/generate-protocol-types.ts --refresh-hc  # re-read herdr-core's from `hc schema`
  *                                                           (OVIS_HC_BIN picks the hc binary; use the
- *                                                           newest version in the HC_RELEASES list of ci.yml's herdr-core-live job)
+ *                                                           newest version in the matrix of ci.yml's herdr-core-live job)
  *
  * - String enums become unions widened with `(string & {})`. herdr gives no
  *   stability guarantee, so a value from a future version must still flow through
@@ -26,7 +26,7 @@ const ROOT = join(import.meta.dir, "..");
 const SCHEMA_PATH = join(ROOT, "scripts", "herdr-schema.json");
 const OUTPUT_PATH = join(ROOT, "packages", "protocol", "herdr-api.generated.ts");
 const HC_SCHEMA_PATH = join(ROOT, "scripts", "hc-schema.json");
-const HC_OUTPUT_PATH = join(ROOT, "server", "herdr-core", "hc-api.generated.ts");
+const HC_OUTPUT_PATH = join(ROOT, "packages", "hc", "hc-api.generated.ts");
 
 const ROOTS: Record<string, string[]> = {
   success_response: ["SessionSnapshot", "PaneReadResult", "AgentManifestInfo", "PaneProcessInfo"],
