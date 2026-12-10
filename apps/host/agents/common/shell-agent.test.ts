@@ -168,7 +168,7 @@ async function running(pid: number): Promise<boolean> {
  */
 async function ends(pid: number, timeoutMs = 5000): Promise<boolean> {
   const wait = [
-    "import os, select, sys",
+    "import errno, os, select, sys",
     "pid, bound = int(sys.argv[1]), float(sys.argv[2])",
     "try:",
     "    if hasattr(os, 'pidfd_open'):",
@@ -176,8 +176,10 @@ async function ends(pid: number, timeoutMs = 5000): Promise<boolean> {
     "    else:",
     "        exited = select.kevent(pid, select.KQ_FILTER_PROC, select.KQ_EV_ADD | select.KQ_EV_ONESHOT, select.KQ_NOTE_EXIT)",
     "        ready = select.kqueue().control([exited], 1, bound)",
-    "except ProcessLookupError:",
-    "    sys.exit(0)",
+    "except OSError as error:",
+    // ESRCH: no such process. EINVAL: the number now names a thread of another process (pidfd_open takes a process's
+    // leader only), so the process asked about ended and its pid was taken again (seen in CI on a busy runner)
+    "    sys.exit(0 if error.errno in (errno.ESRCH, errno.EINVAL) else 2)",
     "sys.exit(0 if ready else 1)",
   ].join("\n");
   return await Bun.spawn(["python3", "-c", wait, String(pid), String(timeoutMs / 1000)], { stdout: "ignore", stderr: "inherit" }).exited === 0;
