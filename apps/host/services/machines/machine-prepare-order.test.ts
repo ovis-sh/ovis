@@ -10,6 +10,7 @@
 import { afterAll, afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
+import * as net from "node:net";
 import { join } from "node:path";
 import { BRIDGE_PROTOCOL, REMOTE_BUNDLE_VERSION, type Machine, type SetupJob, type SshTarget } from "../../../../packages/protocol/machines.ts";
 import { CompletionTracker } from "../../panes/completion.ts";
@@ -45,7 +46,9 @@ interface Scenario {
   /** pids alive before a stop; a stopped one is gone */
   alive?: number[];
   notice?: string;
-  found?: { gone: boolean; sessions: [] };
+  found?: { gone: boolean; sessions: { socket_path: string; label: string }[] };
+  /** the setup moves the saved PC to this session (Runtime.move) */
+  moveTo?: Partial<SshTarget>;
   /** the PC's own Ovis this PC last saw at this address (Runtime.ownOvisAt) */
   ownOvisAt?: boolean;
   /** what a registered bridge's /api/bridge says of itself */
@@ -76,7 +79,7 @@ const SCENARIOS: Record<string, Scenario> = {
     listed: [bridge({ managed_remote: false, bundle_version: olderBundle })], alive: [4100], updates: { managed: false },
   },
   "the PC's own Ovis updates itself": {
-    job: { update: true, auto: true }, listed: [bridge({ managed_remote: false, bundle_version: olderBundle })], alive: [4100], updates: ownOffer,
+    job: { update: true, auto: true, expectedRevision: REV }, listed: [bridge({ managed_remote: false, bundle_version: olderBundle })], alive: [4100], updates: ownOffer,
     updated: bridge({ pid: 4300, port: 43000, token: token(3), managed_remote: false }),
   },
   "the PC's own Ovis offers another release than the one shown": {
@@ -87,7 +90,13 @@ const SCENARIOS: Record<string, Scenario> = {
     ownOvisAt: true, job: { update: true, auto: true }, listed: [bridge({ bundle_version: olderBundle })], alive: [4100],
     identity: (descriptor) => ({ ...managedIdentity(descriptor), managed_remote: false }),
   },
-  "the chosen session is gone when the bridge starts": { job: { auto: true }, listed: [], found: { gone: true, sessions: [] } },
+  "the chosen session is gone when the bridge starts": { job: { auto: true }, listed: [], found: { gone: true, sessions: [{ socket_path: `${HOME}/.config/herdr/sessions/work/herdr.sock`, label: "work" }] } },
+  "a newer connect while the old bridge is checked for its update": {
+    job: { update: true, auto: true }, listed: [bridge({ bundle_version: olderBundle })], alive: [4100], started: newBridge, during: { step: "fetch /api/bridge", then: "newer connect" },
+  },
+  "an update when the bridge is already this app's": { job: { update: true, auto: true }, listed: [bridge()], alive: [4100] },
+  "a Windows PC without herdr": { kind: "windows", job: { auto: true }, listed: [], herdrPath: "", started: newBridge },
+  "a setup that moves the PC to another session": { job: { auto: true }, moveTo: { session: "work" }, listed: [], started: bridge({ pid: 4200, port: 42000, token: token(2), socket_path: `${HOME}/.config/herdr/sessions/work/herdr.sock` }) },
   "an account add": { job: { accountAdd: true }, listed: [bridge({ managed_remote: false, recover_socket: `${HOME}/.config/ovis/recover.sock` })], alive: [4100] },
   "a Windows PC waiting for its sign-in": { kind: "windows", job: { update: true, auto: true }, listed: [], notice: WAITING_FOR_WINDOWS_LOGIN },
 };
@@ -108,8 +117,9 @@ const underWay = async (name: string) => { await Promise.resolve(); steps.push(`
 
 async function connect(name: string): Promise<string[]> {
   const scenario = SCENARIOS[name]!;
-  const target: SshTarget = { destination: "fixture", ...scenario.target };
-  const expectedSocket = scenario.target?.own_ovis ?? DEFAULT_SOCKET;
+  const saved: SshTarget = { destination: "fixture", ...scenario.target };
+  const target: SshTarget = { ...saved, ...scenario.moveTo };
+  const expectedSocket = scenario.target?.own_ovis ?? (target.session ? `${HOME}/.config/herdr/sessions/${target.session}/herdr.sock` : DEFAULT_SOCKET);
   const alive = new Set(scenario.alive ?? []);
   let registered = [...scenario.listed];
   const register = (descriptor: BridgeDescriptor) => { registered = [...registered.filter((d) => d.pid !== descriptor.pid), descriptor]; alive.add(descriptor.pid); };
@@ -131,10 +141,11 @@ async function connect(name: string): Promise<string[]> {
     },
     stop: async (_ssh, pid) => { steps.push(`host.stop ${pid}`); await underWay("host.stop"); alive.delete(pid); },
     start: async (_ssh, options) => {
-      steps.push(`host.start ${options.herdrPath} ${Object.keys(options).filter((key) => key !== "inspection" && key !== "herdrPath").sort().join(",")}`);
+      steps.push(`host.start ${options.herdrPath || "(no herdr)"} session=${options.session ?? "-"} ${Object.keys(options).filter((key) => !["inspection", "herdrPath", "session"].includes(key)).sort().join(",")}`);
       await underWay("host.start");
       if (scenario.started) register(scenario.started);
     },
+    ...(scenario.kind === "windows" ? { installHerdr: async () => { steps.push("host.installHerdr"); await underWay("host.installHerdr"); return "C:\\Users\\fixture\\herdr\\herdr.exe"; } } : {}),
     startupNotice: async () => { steps.push("host.startupNotice"); return scenario.notice ?? null; },
     foundSessions: async () => { steps.push("host.foundSessions"); return scenario.found ?? null; },
     chosenSocketStatus: async (_ssh, _inspection, socket) => { steps.push(`host.chosenSocketStatus ${socket}`); return "usable"; },
@@ -161,16 +172,24 @@ async function connect(name: string): Promise<string[]> {
       if (descriptor) byPort.set(local, descriptor);
     },
   };
+  // the local end of each tunnel: taken before its forward, so a step not waited for shows before it
+  const tcpServer = net.createServer;
+  spyOn(net, "createServer").mockImplementation(((...args: Parameters<typeof net.createServer>) => { steps.push("local port taken"); return tcpServer(...args); }) as typeof net.createServer);
   spyOn(globalThis, "fetch").mockImplementation((async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
     const descriptor = byPort.get(Number(url.port));
     const bearer = new Headers(init?.headers).get("authorization");
     // which bridge the request reached, and whether it carried that bridge's own token
     const reached = descriptor ? ` (bridge ${descriptor.pid}${bearer === `Bearer ${descriptor.token}` ? "" : ", another token"})` : " (no bridge)";
-    steps.push(`fetch ${init?.method ?? "GET"} ${url.pathname}${url.search}${reached}`);
+    const how = `${url.hostname === "127.0.0.1" ? "" : ` at ${url.hostname}`}${init?.redirect === "manual" ? "" : ", redirects followed"}`;
+    steps.push(`fetch ${init?.method ?? "GET"} ${url.pathname}${url.search}${reached}${how}`);
     if (scenario.during?.step === "fetch /api/bridge" && url.pathname === "/api/bridge") during();
     if (url.pathname === "/api/bridge" && descriptor) return Response.json((scenario.identity ?? managedIdentity)(descriptor));
     if (url.pathname === "/api/updates/install" && init?.method === "POST") {
+      // the PC's own Ovis installs only the release it was asked for, asked with its own token
+      const revision = (JSON.parse(String(init.body ?? "{}")) as { expected_revision?: string }).expected_revision;
+      steps.push(`asked to install ${revision === REV ? "the release shown" : revision ?? "no release"}`);
+      if (revision !== REV || bearer !== `Bearer ${descriptor?.token}`) return Response.json({ error: { code: "refused", message: "not that release" } }, { status: 409 });
       if (scenario.updated) register(scenario.updated);
       return Response.json({}, { status: 202 });
     }
@@ -183,18 +202,23 @@ async function connect(name: string): Promise<string[]> {
     runtime(machine: Machine): { machine: Machine; ssh?: unknown; generation: number; endpoint?: { url: string; token: string }; ownOvisAt?: SshTarget };
     prepare(runtime: unknown, job?: unknown): Promise<void>;
     stage(job: unknown, phase: string, step: unknown): void;
+    wait(job: unknown): Promise<string>;
   };
   const stage = internals.stage.bind(manager);
   spyOn(internals, "stage").mockImplementation((job: unknown, phase: string, step: unknown) => {
-    steps.push(`stage ${phase} ${typeof step === "string" ? step : (step as { code: string }).code}`);
     stage(job, phase, step);
-    // the person approves what the dialog shows once it waits for them: prepare asks for the answer right after the stage
-    if (phase === "approval") queueMicrotask(() => { steps.push("approved"); (job as { pending?: { resolve(value: string): void } }).pending?.resolve("approved"); });
+    // what the job shows the person once the stage is set, not what was asked of it
+    const shown = (job as { public: SetupJob }).public;
+    steps.push(`stage ${shown.phase} ${shown.step_code?.code ?? shown.step}`);
   });
-  const runtime = internals.runtime({ id: "12345678-1234-1234-1234-123456789abc", name: "fixture", kind: "ssh", enabled: true, state: "connecting", target, snapshot: null, error: null });
+  // the person approves what the dialog shows when the setup waits for them
+  spyOn(internals, "wait").mockImplementation(async () => { steps.push("waits for the person, approved"); return "approved"; });
+  const runtime = internals.runtime({ id: "12345678-1234-1234-1234-123456789abc", name: "fixture", kind: "ssh", enabled: true, state: "connecting", target: saved, snapshot: null, error: null }) as ReturnType<typeof internals.runtime> & { move?: { herdr?: unknown } };
   runtime.ssh = ssh;
   runtime.generation = 1;
   if (scenario.ownOvisAt) runtime.ownOvisAt = { ...target };
+  // as setup does for a job that moves the PC: what it learns waits apart until the move is saved
+  if (scenario.moveTo) runtime.move = {};
   const job = scenario.job && {
     update: scenario.job.update === true, auto: scenario.job.auto === true,
     public: { id: "job-1", machine_id: runtime.machine.id, target, phase: "checking", step: "", step_code: null, challenge: null, installations: [], error: null, ssh_output: null, progress: null } satisfies SetupJob,
@@ -211,12 +235,14 @@ async function connect(name: string): Promise<string[]> {
     steps.push("connected");
   } catch (error) {
     const action = (error as { action?: string }).action;
-    steps.push(`refused${action ? ` ${action}` : ""}: ${error instanceof Error ? error.message : String(error)}`);
+    const offered = (error as { foundHerdrSessions?: { label?: string }[] }).foundHerdrSessions;
+    steps.push(`refused${action ? ` ${action}` : ""}: ${error instanceof Error ? error.message : String(error)}${offered ? ` (offers: ${offered.map((session) => session.label).join(", ") || "none"})` : ""}`);
   } finally {
     await manager.stop();
   }
   const kept = runtime.endpoint && registered.find((d) => d.token === runtime.endpoint!.token);
-  steps.push(`endpoint ${runtime.endpoint ? `of bridge ${kept?.pid ?? "unknown"}` : "none"}`);
+  steps.push(`endpoint ${runtime.endpoint ? `of bridge ${kept?.pid ?? "unknown"} at ${new URL(runtime.endpoint.url).hostname}` : "none"}`);
+  if (scenario.moveTo) steps.push(`herdr ${runtime.move?.herdr ? "kept apart for the move" : "not kept for the move"}`);
   if (job?.accountAdd) steps.push(`account add through ${job.accountAdd.remoteSocket ?? "no socket"}`);
   return steps;
 }
@@ -226,22 +252,24 @@ const EXPECTED: Record<string, string[]> = {
     "detectHost",
     "host.herdrVersion",
     "host.alive 4100",
+    "local port taken",
     "ssh.forward 41000",
     "fetch GET /api/bridge (bridge 4100)",
     "connected",
-    "endpoint of bridge 4100",
+    "endpoint of bridge 4100 at 127.0.0.1",
   ],
   "reconnect after the bridge died": [
     "detectHost",
     "host.herdrVersion",
     "host.alive 4100",
-    "host.start /usr/local/bin/herdr session",
+    "host.start /usr/local/bin/herdr session=- ",
     "host.start done",
     "host.descriptors",
+    "local port taken",
     "ssh.forward 42000",
     "fetch GET /api/bridge (bridge 4200)",
     "connected",
-    "endpoint of bridge 4200",
+    "endpoint of bridge 4200 at 127.0.0.1",
   ],
   "setup on a PC with nothing installed": [
     "detectHost",
@@ -250,30 +278,32 @@ const EXPECTED: Record<string, string[]> = {
     "host.installBundle linux-x64",
     "host.installBundle done",
     "stage starting start_bridge",
-    "host.start /usr/local/bin/herdr session",
+    "host.start /usr/local/bin/herdr session=- ",
     "host.start done",
     "host.descriptors",
+    "local port taken",
     "ssh.forward 42000",
     "fetch GET /api/bridge (bridge 4200)",
     "connected",
-    "endpoint of bridge 4200",
+    "endpoint of bridge 4200 at 127.0.0.1",
   ],
   "setup that waits for the person's approval": [
     "detectHost",
     "host.herdrVersion",
     "stage approval review",
-    "approved",
+    "waits for the person, approved",
     "stage installing install_bundle",
     "host.installBundle linux-x64",
     "host.installBundle done",
     "stage starting start_bridge",
-    "host.start /usr/local/bin/herdr session",
+    "host.start /usr/local/bin/herdr session=- ",
     "host.start done",
     "host.descriptors",
+    "local port taken",
     "ssh.forward 42000",
     "fetch GET /api/bridge (bridge 4200)",
     "connected",
-    "endpoint of bridge 4200",
+    "endpoint of bridge 4200 at 127.0.0.1",
   ],
   "setup cancelled while the bundle installs": [
     "detectHost",
@@ -289,6 +319,7 @@ const EXPECTED: Record<string, string[]> = {
     "detectHost",
     "host.herdrVersion",
     "host.alive 4100",
+    "local port taken",
     "ssh.forward 41000",
     "fetch GET /api/bridge (bridge 4100)",
     "newer connect",
@@ -302,6 +333,7 @@ const EXPECTED: Record<string, string[]> = {
     "stage installing install_bundle",
     "host.installBundle linux-x64",
     "host.installBundle done",
+    "local port taken",
     "ssh.forward 41000",
     "fetch GET /api/bridge (bridge 4100)",
     "stage starting restart_bridge",
@@ -309,32 +341,36 @@ const EXPECTED: Record<string, string[]> = {
     "host.stop done",
     "host.alive 4100",
     "stage starting start_bridge",
-    "host.start /usr/local/bin/herdr session",
+    "host.start /usr/local/bin/herdr session=- ",
     "host.start done",
     "host.descriptors",
+    "local port taken",
     "ssh.forward 42000",
     "fetch GET /api/bridge (bridge 4200)",
     "connected",
-    "endpoint of bridge 4200",
+    "endpoint of bridge 4200 at 127.0.0.1",
   ],
   "reconnect to the PC's own Ovis": [
     "detectHost",
     "host.alive 4100",
     "ssh.run registration of bridge 4100",
+    "local port taken",
     "ssh.forward 41000",
     "fetch GET /api/bridge?discover=herdr (bridge 4100)",
     "host.alive 4100",
+    "local port taken",
     "ssh.forward 41000",
     "fetch GET /api/bridge (bridge 4100)",
     "ssh.run registration of bridge 4100",
     "ssh.run confined socket",
     "connected",
-    "endpoint of bridge 4100",
+    "endpoint of bridge 4100 at 127.0.0.1",
   ],
   "the PC's own Ovis is older": [
     "detectHost",
     "host.herdrVersion",
     "host.alive 4100",
+    "local port taken",
     "ssh.forward 41000",
     "fetch GET /api/updates (bridge 4100)",
     "fetch GET /api/access (bridge 4100)",
@@ -345,27 +381,33 @@ const EXPECTED: Record<string, string[]> = {
     "detectHost",
     "host.herdrVersion",
     "host.alive 4100",
+    "local port taken",
     "ssh.forward 41000",
     "fetch GET /api/updates (bridge 4100)",
     "stage installing own_update_ask",
+    "local port taken",
     "ssh.forward 41000",
     "fetch GET /api/updates (bridge 4100)",
     "fetch POST /api/updates/install (bridge 4100)",
+    "asked to install the release shown",
     "host.descriptors",
     "host.alive 4300",
     "stage starting own_update_connect",
+    "local port taken",
     "ssh.forward 43000",
     "fetch GET /api/bridge (bridge 4300)",
     "connected",
-    "endpoint of bridge 4300",
+    "endpoint of bridge 4300 at 127.0.0.1",
   ],
   "the PC's own Ovis offers another release than the one shown": [
     "detectHost",
     "host.herdrVersion",
     "host.alive 4100",
+    "local port taken",
     "ssh.forward 41000",
     "fetch GET /api/updates (bridge 4100)",
     "stage installing own_update_ask",
+    "local port taken",
     "ssh.forward 41000",
     "fetch GET /api/updates (bridge 4100)",
     "refused: That PC offers another release now than the one shown. Look at it again, then update.",
@@ -381,6 +423,7 @@ const EXPECTED: Record<string, string[]> = {
     "detectHost",
     "host.herdrVersion",
     "host.alive 4100",
+    "local port taken",
     "ssh.forward 41000",
     "fetch GET /api/bridge (bridge 4100)",
     "refused setup: This socket uses an independently managed web server. Update it through its own Settings, then reconnect; it was left running.",
@@ -390,21 +433,75 @@ const EXPECTED: Record<string, string[]> = {
     "detectHost",
     "host.herdrVersion",
     "stage starting start_bridge",
-    "host.start /usr/local/bin/herdr session",
+    "host.start /usr/local/bin/herdr session=- ",
     "host.start done",
     "host.descriptors",
     "host.foundSessions",
-    "refused choose_herdr: The herdr session chosen for this PC is no longer running. Start it on that PC and reconnect, or choose again.",
+    "refused choose_herdr: The herdr session chosen for this PC is no longer running. Start it on that PC and reconnect, or choose again. (offers: work)",
     "endpoint none",
+  ],
+  "a newer connect while the old bridge is checked for its update": [
+    "detectHost",
+    "host.herdrVersion",
+    "host.alive 4100",
+    "stage installing install_bundle",
+    "host.installBundle linux-x64",
+    "host.installBundle done",
+    "local port taken",
+    "ssh.forward 41000",
+    "fetch GET /api/bridge (bridge 4100)",
+    "newer connect",
+    "refused: Setup cancelled",
+    "endpoint none",
+  ],
+  "an update when the bridge is already this app's": [
+    "detectHost",
+    "host.herdrVersion",
+    "host.alive 4100",
+    "local port taken",
+    "ssh.forward 41000",
+    "fetch GET /api/bridge (bridge 4100)",
+    "connected",
+    "endpoint of bridge 4100 at 127.0.0.1",
+  ],
+  "a Windows PC without herdr": [
+    "detectHost",
+    "stage installing install_herdr",
+    "host.installHerdr",
+    "host.installHerdr done",
+    "stage starting start_bridge",
+    "host.start C:\\Users\\fixture\\herdr\\herdr.exe session=- ",
+    "host.start done",
+    "host.descriptors",
+    "local port taken",
+    "ssh.forward 42000",
+    "fetch GET /api/bridge (bridge 4200)",
+    "connected",
+    "endpoint of bridge 4200 at 127.0.0.1",
+  ],
+  "a setup that moves the PC to another session": [
+    "detectHost",
+    "host.herdrVersion",
+    "stage starting start_bridge",
+    "host.start /usr/local/bin/herdr session=work ",
+    "host.start done",
+    "host.descriptors",
+    "local port taken",
+    "ssh.forward 42000",
+    "fetch GET /api/bridge (bridge 4200)",
+    "connected",
+    "endpoint of bridge 4200 at 127.0.0.1",
+    "herdr kept apart for the move",
   ],
   "an account add": [
     "detectHost",
     "host.herdrVersion",
     "host.alive 4100",
+    "local port taken",
     "ssh.forward 41000",
     "fetch GET /api/bridge (bridge 4100)",
     "connected",
-    "endpoint of bridge 4100",
+    "endpoint of bridge 4100 at 127.0.0.1",
     "account add through /home/fixture/.config/ovis/recover.sock",
   ],
   "a Windows PC waiting for its sign-in": [
@@ -414,7 +511,7 @@ const EXPECTED: Record<string, string[]> = {
     "host.installBundle win32-x64",
     "host.installBundle done",
     "stage starting start_bridge",
-    "host.start /usr/local/bin/herdr session",
+    "host.start /usr/local/bin/herdr session=- ",
     "host.start done",
     "host.descriptors",
     "host.foundSessions",
