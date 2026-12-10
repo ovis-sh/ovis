@@ -8,7 +8,7 @@ import { chromium, errors as playwrightErrors, type BrowserContext, type Locator
 import { createServer } from "../apps/host/index.ts";
 import { forgetPageMedia, PAGE_MEDIA_LIFETIME_MS, pageFileHooks, pageMediaResponse } from "../apps/host/services/files/file-view.ts";
 import { herdrRpc, workspaceClose, workspaceCreate } from "../apps/host/herdr/client.ts";
-import { openSettingsPage } from "./settings-page.ts";
+import { openSettingsPage, sheetRisen } from "./settings-page.ts";
 
 /**
  * Opens Settings from the keyboard with no pointer resting where it draws a row. A mouse left by an earlier click on a
@@ -1927,6 +1927,8 @@ try {
     await reportFrame.getByRole("heading", { name: "Same-host report" }).waitFor();
     assert.equal(await reportPage.locator(".chat-transcript").count(), 1, "the conversation remains mounted under the report");
     if (close === "button") {
+      // The link is still inside its frame while the rising sheet moves it in the viewport.
+      await sheetRisen(reportPage, ".web-panel-popup");
       const opened = await reportPage.evaluate(() => history.length);
       await reportFrame.getByRole("link", { name: "Report details" }).tap();
       await reportHistoryWait("the report's own link adds one entry", reportPage.waitForFunction((length) => history.length === length + 1, opened));
