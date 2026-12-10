@@ -341,10 +341,13 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
       expect(linuxJobs({ ...queue, ...preferred, FAKE_GH: actions({}) })).toEqual(["ubuntu-24.04", "ubuntu-24.04", "ubuntu-24.04"]);
     });
 
-    it("keeps its Native Windows install hosted, while its Rust PTY host takes the Rust runners like a pull request's", () => {
+    it("sends its Native Windows install to winvm and its Rust PTY host to the Rust runners, and neither without the opt-in", () => {
       const now = Math.floor(Date.now() / 1000);
-      const out = allOutputs({ ...optIn, RUST_SELF_HOSTED: "true", RUST_SEEN: String(now - 30), WINVM_READY: String(now - 5), FAKE_GH: actions({}) });
-      expect([out.rust, out.windows]).toEqual([["self-hosted", "self-hosted-ovis-rust"], "windows-latest"]);
+      const ready = { RUST_SELF_HOSTED: "true", RUST_SEEN: String(now - 30), WINVM_READY: String(now - 5), FAKE_GH: actions({}) };
+      const out = allOutputs({ ...optIn, ...ready });
+      expect([out.rust, out.windows]).toEqual([["self-hosted", "self-hosted-ovis-rust"], ["self-hosted", "self-hosted-ovis-win"]]);
+      expect(allOutputs({ ...queue, ...ready }).windows).toBe("windows-latest");
+      expect(route({ ...queue, ...ready }).stderr).toContain("Windows: windows-latest (a merge queue run that did not opt in to self-hosted runners (CI_QUEUE_SELF_HOSTED))");
     });
 
     it("follows hosted_only and CI_SELF_HOSTED_LABELS first, and is not moved by CI_LINUX_SELF_HOSTED_LABELS", () => {
@@ -1047,37 +1050,44 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
     const readyAgo = (seconds: number): string => String(Math.floor(Date.now() / 1000) - seconds);
     const windows = (env: Record<string, string>): unknown => allOutputs({ FAKE_GH: actions({}), ...env }).windows;
     const pr = { EVENT_NAME: "pull_request", HEAD_REPO: repo };
+    // a merge queue run that opted in: the one winvm is kept for
+    const mq = { EVENT_NAME: "merge_group", REF: "refs/heads/gh-readonly-queue/main/pr-1-0123abc", QUEUE_SELF_HOSTED: "true" };
 
     it("goes to winvm while its runner said within three minutes that it waits for a job", () => {
-      for (const env of [pr, { EVENT_NAME: "push", REF: "refs/heads/main" }, { EVENT_NAME: "push", REF: "refs/heads/topic" }]) {
+      for (const env of [mq, { EVENT_NAME: "push", REF: "refs/heads/main" }, { EVENT_NAME: "push", REF: "refs/heads/topic" }]) {
         expect(windows({ ...env, WINVM_READY: readyAgo(5) })).toEqual(winvm);
         expect(windows({ ...env, WINVM_READY: readyAgo(170) })).toEqual(winvm);
       }
-      expect(route({ ...pr, FAKE_GH: actions({}), WINVM_READY: readyAgo(5) }).stderr).toMatch(/Windows: self-hosted .*said it was waiting \ds ago/);
+      expect(route({ ...mq, FAKE_GH: actions({}), WINVM_READY: readyAgo(5) }).stderr).toMatch(/Windows: self-hosted .*said it was waiting \ds ago/);
     });
 
     it("takes windows-latest when the mark is missing, 0, stale, from the future or not a time", () => {
       for (const ready of ["", " ", "0", readyAgo(200), readyAgo(86_400), readyAgo(-120), "soon", "1e9", "-5", "12345678901234"]) {
-        expect(windows({ ...pr, WINVM_READY: ready })).toBe("windows-latest");
+        expect(windows({ ...mq, WINVM_READY: ready })).toBe("windows-latest");
       }
-      expect(route({ ...pr, FAKE_GH: actions({}), WINVM_READY: "0" }).stderr).toContain("Windows: windows-latest (winvm's runner is not waiting for a job (CI_WINVM_READY 0))");
+      expect(route({ ...mq, FAKE_GH: actions({}), WINVM_READY: "0" }).stderr).toContain("Windows: windows-latest (winvm's runner is not waiting for a job (CI_WINVM_READY 0))");
     });
 
     it("takes windows-latest while a job of winvm's label is queued or running, or the jobs cannot be read", () => {
       const ready = readyAgo(5);
-      expect(windows({ ...pr, WINVM_READY: ready, FAKE_GH: actions({ queued: { 1: waiting(1, 10, winvm) } }) })).toBe("windows-latest");
-      expect(windows({ ...pr, WINVM_READY: ready, FAKE_GH: actions({ in_progress: { 1: running(1, winvm) } }) })).toBe("windows-latest");
-      const result = route({ ...pr, WINVM_READY: ready, FAKE_GH: actions({ in_progress: { 1: [...running(1, winvm), ...waiting(1, 10, winvm)] } }) });
+      expect(windows({ ...mq, WINVM_READY: ready, FAKE_GH: actions({ queued: { 1: waiting(1, 10, winvm) } }) })).toBe("windows-latest");
+      expect(windows({ ...mq, WINVM_READY: ready, FAKE_GH: actions({ in_progress: { 1: running(1, winvm) } }) })).toBe("windows-latest");
+      const result = route({ ...mq, WINVM_READY: ready, FAKE_GH: actions({ in_progress: { 1: [...running(1, winvm), ...waiting(1, 10, winvm)] } }) });
       expect(result.stderr).toContain("Windows: windows-latest (2 job(s) of winvm's label already queued or running)");
-      expect(windows({ ...pr, WINVM_READY: ready, FAKE_GH: tempDir() })).toBe("windows-latest");
+      expect(windows({ ...mq, WINVM_READY: ready, FAKE_GH: tempDir() })).toBe("windows-latest");
       // a record "in progress" for more than an hour, another runner's jobs and a finished winvm job leave it free
       const free = [...running(1, winvm, 2 * 3600), ...running(2), ...waiting(1, 10, ["self-hosted", "self-hosted-ovis-mac"]), { status: "completed", labels: winvm, created_at: ago(600), started_at: ago(500) }];
-      expect(windows({ ...pr, WINVM_READY: ready, FAKE_GH: actions({ in_progress: { 1: free } }) })).toEqual(winvm);
+      expect(windows({ ...mq, WINVM_READY: ready, FAKE_GH: actions({ in_progress: { 1: free } }) })).toEqual(winvm);
     });
 
-    it("keeps a fork pull request, another event and hosted_only on windows-latest whatever the mark says", () => {
+    it("keeps every pull request, a queue run without the opt-in, another event and hosted_only on windows-latest whatever the mark says", () => {
       const ready = readyAgo(5);
       for (const env of [
+        pr,
+        { ...pr, PR_DRAFT: "false" },
+        { EVENT_NAME: "merge_group", REF: mq.REF },
+        { ...mq, QUEUE_SELF_HOSTED: "yes" },
+        { ...mq, HOSTED_ONLY: "true" },
         { EVENT_NAME: "pull_request", HEAD_REPO: "someone/fork" },
         { EVENT_NAME: "pull_request" },
         { EVENT_NAME: "pull_request_target", HEAD_REPO: "someone/fork" },
@@ -1090,20 +1100,13 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
       ]) {
         expect(windows({ ...env, WINVM_READY: ready })).toBe("windows-latest");
       }
-    });
-
-    it("keeps a draft pull request on windows-latest: its job fails at its first step and would spend winvm's round", () => {
-      const ready = readyAgo(5);
-      expect(windows({ ...pr, WINVM_READY: ready, PR_DRAFT: "true" })).toBe("windows-latest");
-      expect(route({ ...pr, FAKE_GH: actions({}), WINVM_READY: ready, PR_DRAFT: "true" }).stderr).toContain("Windows: windows-latest (a draft pull request, whose job runs no test)");
-      for (const draft of ["false", ""]) expect(windows({ ...pr, WINVM_READY: ready, PR_DRAFT: draft })).toEqual(winvm);
-      expect(windows({ EVENT_NAME: "push", REF: "refs/heads/main", WINVM_READY: ready, PR_DRAFT: "" })).toEqual(winvm);
+      expect(route({ ...pr, FAKE_GH: actions({}), WINVM_READY: ready }).stderr).toContain("Windows: windows-latest (a pull request: winvm is kept for the merge queue)");
     });
 
     it("reads the Actions API once for the Linux, Rust and Windows routes", () => {
       const state = actions({ in_progress: { 1: running(2) }, queued: { 2: waiting(1, 30, ["self-hosted", "self-hosted-ovis-rust"]) } });
       const now = Math.floor(Date.now() / 1000);
-      expect(allOutputs({ ...pr, FAKE_GH: state, WINVM_READY: readyAgo(5), RUST_SELF_HOSTED: "true", RUST_SEEN: String(now) }))
+      expect(allOutputs({ ...mq, FAKE_GH: state, WINVM_READY: readyAgo(5), RUST_SELF_HOSTED: "true", RUST_SEEN: String(now) }))
         .toEqual({ linux: ovis, fast: ovis, rust: ["self-hosted", "self-hosted-ovis-rust"], integration: ovis, hc: "ubuntu-24.04", windows: winvm });
       const calls = readFileSync(join(state, "calls"), "utf8").trim().split("\n");
       for (const read of ["status=in_progress", "status=queued", "/runs/1/jobs", "/runs/2/jobs"]) {
@@ -1125,7 +1128,7 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
       const base = Math.floor(Date.now() / 1000);
       writeFileSync(join(clock, "date"), `#!/bin/sh\nn=$(cat "$FAKE_CLOCK/n" 2>/dev/null || echo 0)\necho $((n + 1)) > "$FAKE_CLOCK/n"\necho $((${base} + n * 100))\n`);
       chmodSync(join(clock, "date"), 0o755);
-      const result = route({ ...pr, FAKE_GH: actions({}), WINVM_READY: String(base - 100), PATH: `${clock}:${bin}:${process.env.PATH ?? ""}`, FAKE_CLOCK: clock });
+      const result = route({ ...mq, FAKE_GH: actions({}), WINVM_READY: String(base - 100), PATH: `${clock}:${bin}:${process.env.PATH ?? ""}`, FAKE_CLOCK: clock });
       expect(result.stdout.split("\n")[5]).toBe('windows="windows-latest"');
       expect(result.stderr).toMatch(/Windows: windows-latest \(winvm's runner last said it was waiting [2-9]00s ago\)/);
     });
@@ -1148,7 +1151,7 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
     });
 
     it("does not follow the Linux jobs' route", () => {
-      expect(allOutputs({ ...pr, FAKE_GH: actions({ queued: { 1: waiting(1, 300) } }), WINVM_READY: readyAgo(5) })).toEqual({ linux: "ubuntu-24.04", fast: "ubuntu-24.04", rust: "ubuntu-24.04", integration: "ubuntu-24.04", hc: "ubuntu-24.04", windows: winvm });
+      expect(allOutputs({ ...mq, FAKE_GH: actions({ queued: { 1: waiting(1, 300) } }), WINVM_READY: readyAgo(5) })).toEqual({ linux: "ubuntu-24.04", fast: "ubuntu-24.04", rust: "ubuntu-24.04", integration: "ubuntu-24.04", hc: "ubuntu-24.04", windows: winvm });
       expect(allOutputs({ EVENT_NAME: "push", CONFIGURED_LABELS: labels })).toEqual({ linux: JSON.parse(labels), fast: JSON.parse(labels), rust: "ubuntu-24.04", integration: JSON.parse(labels), hc: "ubuntu-24.04", windows: "windows-latest" });
     });
   });
