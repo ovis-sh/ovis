@@ -526,6 +526,7 @@ case "$1" in
     fi
     exit "\${GIT_FETCH_EXIT:-0}" ;;
   ls-remote)
+    [ -z "\${RUNNER_TEST_LSREMOTE_GATE:-}" ] || read -r go < "$RUNNER_TEST_LSREMOTE_GATE"
     if [ -n "\${RUNNER_TEST_HANG_LSREMOTE:-}" ]; then
       [ -n "\${RUNNER_TEST_STUBBORN:-}" ] && trap '' TERM
       printf x > "$RUNNER_TEST_HUNG"; exec "$(dirname "$0")/hang-sleep" 120
@@ -549,7 +550,9 @@ case "$1" in
         "refs/heads/$branch"|"refs/heads/$branch^{commit}") echo "$commit"; exit 0 ;;
         "refs/heads/$branch:bun.lock") echo "$lock"; exit 0 ;;
         "$commit^{commit}") echo "$commit"; exit 0 ;;
-        "$commit:scripts/self-hosted-runner") [ -n "\${RUNNER_TEST_RUNNER_TREE:-}" ] || exit 1; echo "$RUNNER_TEST_RUNNER_TREE"; exit 0 ;;
+        "$commit:scripts/self-hosted-runner")
+          [ -z "\${RUNNER_TEST_TREE_GATE:-}" ] || read -r go < "$RUNNER_TEST_TREE_GATE"
+          [ -n "\${RUNNER_TEST_RUNNER_TREE:-}" ] || exit 1; echo "$RUNNER_TEST_RUNNER_TREE"; exit 0 ;;
       esac
     done
     exit 1 ;;
@@ -1397,6 +1400,38 @@ describe.skipIf(process.platform === "win32")("self-hosted runner launcher", () 
         expect(calls.split("\n").some((call) => runnerRun.test(call))).toBe(false);
         expect(result.stderr).toContain("the runner image is not built from the default branch's scripts/self-hosted-runner yet");
       } finally {
+        rmSync(cacheHome, { recursive: true, force: true });
+      }
+    });
+
+    it.skipIf(process.platform !== "linux")("starts no runner on the fallback's image once a refresh has had GitHub's answer, even with its token in hand", async () => {
+      // --cache-wait runs out before GitHub answers, so the fallback lets the slot ask for a token; while that is held, the
+      // refresh gets its answer and is held reading the tree: the slot then has a token, a fallback tree and an answer
+      const cacheHome = mkdtempSync(join(tmpdir(), "herdr-runner-cache-"));
+      const { tempDir, args, env, logPath } = prepareRunner({ cacheHome, runnerTree: tree, imageTree: old, args: ["--cache-wait", "1"] });
+      const gates = { token: join(tempDir, "token-gate"), lsRemote: join(tempDir, "ls-remote-gate"), tree: join(tempDir, "tree-gate") };
+      spawnSync("mkfifo", Object.values(gates));
+      const child = spawn("bash", args, { env: { ...env, TMPDIR: tempDir, RUNNER_TEST_TOKEN_GATE: gates.token, RUNNER_TEST_LSREMOTE_GATE: gates.lsRemote, RUNNER_TEST_TREE_GATE: gates.tree }, detached: true, stdio: ["ignore", "ignore", "pipe"] });
+      let stderr = "";
+      child.stderr!.on("data", (chunk: Buffer) => { stderr += chunk.toString(); });
+      const exited = new Promise<number | null>((resolve) => child.once("exit", resolve));
+      const until = (condition: string) => endsWithin(["sh", "-c", `until ${condition}; do sleep 0.05; done`], LOADED_BOUND_MS);
+      try {
+        expect(await until(`grep -q registration-token '${logPath}'`)).toBe(true);
+        expect(await endsWithin(["sh", "-c", 'echo go > "$0"', gates.lsRemote], LOADED_BOUND_MS)).toBe(true);
+        expect(await until(`ls '${tempDir}'/ovis-ci-runner.*/runner-tree-answered >/dev/null 2>&1 && grep -q ':scripts/self-hosted-runner' '${logPath}'`)).toBe(true);
+        expect(await endsWithin(["sh", "-c", 'echo go > "$0"', gates.token], LOADED_BOUND_MS)).toBe(true);
+        expect(await Promise.race([exited, Bun.sleep(LOADED_BOUND_MS).then(() => "still running" as const)])).toBe(1);
+        expect(readFileSync(logPath, "utf8").split("\n").some((call) => runnerRun.test(call))).toBe(false);
+        expect(stderr).toContain("changed while this slot got ready");
+      } finally {
+        try {
+          process.kill(-child.pid!, "SIGKILL");
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+        }
+        await exited;
+        rmSync(tempDir, { recursive: true, force: true });
         rmSync(cacheHome, { recursive: true, force: true });
       }
     });

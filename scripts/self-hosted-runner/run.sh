@@ -906,6 +906,14 @@ image_ready() {
   [ -z "$IMAGE_PROBLEM" ]
 }
 
+# Whether the tree this slot checked its image against still stands, by image_ready's rule: the same tree named, and the
+# fallback's none not yet overtaken by a refresh's answer
+image_still_chosen() {
+  [ -n "$STATE_DIR" ] || return 0
+  [ "$(cat "$STATE_DIR/runner-tree" 2>/dev/null)" = "$IMAGE_TREE" ] || return 1
+  ! { [ "$IMAGE_TREE" = none ] && [ -e "$STATE_DIR/runner-tree-answered" ]; }
+}
+
 slot_loop() {
   local slot="$1" name token container_status running problem labels="$LABELS"
   name="${PREFIX}${slot}"
@@ -961,7 +969,7 @@ slot_loop() {
     [ "$OFFER" = 1 ] && { offer_record || true; }
     # the tree may have moved while the token came and the caches were prepared: the image checked before is then not
     # the one to run, and this slot starts again from the top
-    if [ -n "$STATE_DIR" ] && [ "$(cat "$STATE_DIR/runner-tree" 2>/dev/null)" != "$IMAGE_TREE" ]; then
+    if ! image_still_chosen; then
       rm -f "$OFFER_STATE/offer-$HOST.claim.$name" || true
       echo "[$name] the default branch's scripts/self-hosted-runner changed while this slot got ready; starting again" >&2
       continue
