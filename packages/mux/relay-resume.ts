@@ -384,6 +384,9 @@ export class ClientResumeLane {
 
   constructor(readonly attempt: ClientResumeAttempt, readonly route: "relay" | "direct") {}
 
+  /** The code of the refusal this lane read, if it read one. */
+  get refusedWith(): ResumeRefusalCode | undefined { return this.refusal; }
+
   /** The socket this lane asked for: closed at once when the lane already left its attempt. */
   bind(socket: LaneSocket): void {
     this.socket = socket;
@@ -597,6 +600,9 @@ export class ClientResumeAttempt {
   }
 
   get gen(): number { return this.keys.gen; }
+
+  /** The PC's proof was taken in time on the taken lane. */
+  get proven(): boolean { return this.success; }
 
   /** The session's current attempt, not over. */
   get current(): boolean { return this.session.current === this && this.phase !== "over"; }

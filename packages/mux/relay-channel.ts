@@ -885,7 +885,12 @@ function openResumeLane(offer: RelayOffer, options: RelayChannelOptions, attempt
       if (outcome instanceof Error) reject(outcome);
       else resolve(outcome);
     };
-    attempt.onOver(() => { if (!proven) done(new RelayResumeMissedError()); });
+    // the lane whose record proved the attempt settles itself
+    attempt.onOver(() => {
+      if (proven || attempt.proven && attempt.taken?.lane === lane) return;
+      const code = lane.refusedWith;
+      done(code === undefined ? new RelayResumeMissedError() : new RelayResumeRefusedError(code));
+    });
     const serve = (socket: RelaySocket, assignedFrame?: string): void => {
       socket.binaryType = "arraybuffer";
       let keyed: SecureChannel | undefined;
