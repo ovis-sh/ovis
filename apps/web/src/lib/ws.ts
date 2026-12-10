@@ -8,6 +8,9 @@ import { MACHINE_ACTIONS } from "../../../../packages/protocol/machines.ts";
 import { ConnectionTrace } from "./connectionTrace.ts";
 import { snapshotTimeoutMs } from "./snapshot.ts";
 import { abandonNativeReads, getTransport, type Transport, type WebSocketLike } from "./transport.ts";
+import { backoffDelay, type CarrierNotice, type ConnectionState } from "./connectionState.ts";
+
+export { backoffDelay, type CarrierNotice, type ConnectionState } from "./connectionState.ts";
 
 type Handler = (message: ServerMessage) => void;
 
@@ -92,33 +95,6 @@ const DISCONNECTED: SubmitResult = { ok: false, code: "disconnected", message: "
 const NOT_TRANSMITTED: SubmitResult = { ok: false, code: "not_transmitted", message: "the connection dropped before this message was sent" };
 const CAPABILITIES_UNKNOWN: SubmitResult = { ok: false, code: "capabilities_unknown", message: "this PC has not said yet what it supports; nothing was sent" };
 
-/**
- * Reconnect delay for the browser's WebSocket. `step` is `min(5000, 250 * 2 ** retries)`. The first four
- * steps (0.25, 0.5, 1, 2 s) stay fixed: the pane hides a drop for RECONNECT_GRACE_MS (reconnectGrace.ts),
- * sized to them so that a server restart of up to 3.75 s is never shown, and stretching them would show it.
- * From the 4 s step on the delay is `step * (0.5 + random)`: centred on the step, it keeps the number of
- * attempts while spreading them, so tabs no longer retry in lockstep while the server stays down.
- */
-export function backoffDelay(retries: number): number {
-  const step = Math.min(5000, 250 * 2 ** retries);
-  return retries < 4 ? step : step * (0.5 + Math.random());
-}
-
-/**
- * Where the connection stands. `connected` and the input checks still read the socket itself:
- * a frozen page's socket can turn CLOSED before any event updates this.
- * - idle: connect() was never called
- * - connecting: an attempt has not opened yet
- * - open: open, and no liveness probe in flight
- * - probing: open, a ping sent and its pong not back yet; terminal input is refused (it goes to the
- *   held draft) and submits, pending actions and secrets wait for the answer before they are sent
- * - waiting: no socket, a reconnect waits out its backoff
- * - stopped: output stopped (4008); only an attach reconnects (PaneTerminal attaches again on its
- *   own once when the stop came while the page was hidden, see stoppedWhileHidden)
- * - closed: close() was called
- */
-export type ConnectionState = "idle" | "connecting" | "open" | "probing" | "waiting" | "stopped" | "closed";
-
 interface AttachState {
   cols: number;
   rows: number;
@@ -150,6 +126,7 @@ export class HerdrSocket {
   private readonly url: string;
   private readonly handlers = new Set<Handler>();
   private readonly disconnectHandlers = new Set<() => void>();
+  private readonly carrierHandlers = new Set<(notice: CarrierNotice) => void>();
   private readonly beforeReplayHandlers = new Set<() => void>();
   private readonly resizeSentHandlers = new Set<(paneId: string, cols: number, rows: number) => void>();
   private featuresKnown = false;
@@ -834,6 +811,18 @@ export class HerdrSocket {
    * and a new socket connects now and replays the role and attaches.
    */
   private drop(socket: WebSocketLike): void {
+    const transport = getTransport();
+    // a transport that resumes is asked first and the stream is kept: a dead carrier is resumed under it, and the
+    // probe's pong comes after the resume (DESIGN 2.5, drop)
+    if (transport.resumable === true) {
+      this.probePaused = true;
+      void Promise.resolve(transport.probeCarrier?.()).then((found) => { if (found === "alive" && this.socket === socket) this.dropNow(socket); });
+      return;
+    }
+    this.dropNow(socket);
+  }
+
+  private dropNow(socket: WebSocketLike): void {
     this.trace.record("probe_drop", { pending: this.submits.size }, true);
     this.probeDrops += 1;
     this.pathLost = true;
@@ -842,7 +831,7 @@ export class HerdrSocket {
     socket.close();
     // on a relay transport, the muxed socket closed above shares one carrier: probe that carrier so a
     // half-open TCP drop tears down the carrier instead of re-opening WS_OPEN onto the same dead mux
-    getTransport().probeCarrier?.();
+    void getTransport().probeCarrier?.();
     if (this.reconnectTimer !== null) window.clearTimeout(this.reconnectTimer);
     this.reconnectTimer = null;
     // this attempt is the immediate first retry: one that fails waits the backoff's first step
@@ -932,12 +921,22 @@ export class HerdrSocket {
   private watchRoute(transport: Transport): void {
     if (this.routeWatch?.transport === transport) return;
     this.routeWatch?.stop();
-    this.routeWatch = transport.onRouteChange ? {
-      transport,
-      stop: transport.onRouteChange(() => {
-        if (transport.route !== undefined && !this.left && this.socket?.readyState !== SOCKET_OPEN) this.wake();
-      }),
-    } : null;
+    const stops = [transport.onRouteChange?.(() => {
+      if (transport.route !== undefined && !this.left && this.socket?.readyState !== SOCKET_OPEN) this.wake();
+      // a resumed carrier: the stream never closed and reads OPEN again, which no socket event says (DESIGN 2.5)
+      else if (transport.route !== undefined && this.connected) this.tellCarrier({ state: "up" });
+    }), transport.onResumeNotice?.((notice) => this.tellCarrier(notice)),
+    // what a resume after LATE_INPUT_MS would deliver late: typing, a password's keys, a submit or an action unconfirmed
+    transport.onResumeCheck?.(() => this.unconfirmed.size + this.unconfirmedSecrets.size + this.submits.size + this.requests.size === 0)];
+    this.routeWatch = { transport, stop: () => { for (const stop of stops) stop?.(); } };
+  }
+
+  private tellCarrier(notice: CarrierNotice): void { for (const handler of [...this.carrierHandlers]) handler(notice); }
+
+  /** The relay carrier under this connection: back up after a resume (`up`), or a resume's notice (Q23). */
+  onCarrier(handler: (notice: CarrierNotice) => void): () => void {
+    this.carrierHandlers.add(handler);
+    return () => { this.carrierHandlers.delete(handler); };
   }
 
   private scheduleReconnect(): void {

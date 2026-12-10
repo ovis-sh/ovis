@@ -94,7 +94,11 @@ async function pcFixture(extraCarriers: readonly string[] = [], screen?: ReturnT
   const channels: RelayChannel[] = [];
   const next: ((channel: RelayChannel) => void)[] = [];
   const openChannel = async (channelOffer: RelayOffer, options?: RelayChannelOptions): Promise<RelayChannel> => {
-    const channel = await openRelayChannel(channelOffer, { ...options, ...(options?.direct === undefined ? { socket: toRelay } : {}) });
+    // a session that does not resume, as with a PC from before resume: its switch is make before break (PR 11). A
+    // resumable session switches by resume (Q5), in transport.resume.test.ts. Its engine keeps the page's clock: these
+    // tests move the transport's clock by minutes at once, which an engine on it reads as a carrier whose PONG never came
+    const { clock: _transportClock, ...rest } = options ?? {};
+    const channel = await openRelayChannel(channelOffer, { ...rest, resumable: false, ...(options?.direct === undefined ? { socket: toRelay } : {}) });
     channels.push(channel);
     next.shift()?.(channel);
     return channel;
@@ -1012,10 +1016,12 @@ describe("a planned switch", () => {
     const moved = pc.opened();
     globalThis.dispatchEvent(new Event("online"));
     await bounded(probed.promise);
-    for (let turn = 0; turn < 10; turn++) await Promise.resolve();
-    expect(pc.channels.length).toBe(before);
-    clock.advance(5_000);
+    // the carrier admitted beside the relay; the terminal sent within three seconds, so the relay still carries it
     expect((await moved).direct).toBeDefined();
+    expect(pc.channels.length).toBe(before + 1);
+    expect(transport.route).toBe("relay");
+    clock.advance(5_000);
+    await routeBecomes(transport, "direct");
   });
 });
 
