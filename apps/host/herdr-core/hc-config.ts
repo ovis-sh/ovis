@@ -1,0 +1,52 @@
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+
+/** hc's settings file, as `hc help` names it: `~/.config/herdr-core/config.toml`, under XDG_CONFIG_HOME where that is set. */
+export function hcConfigPath(env: Record<string, string | undefined>): string {
+  const config = env["XDG_CONFIG_HOME"] || join(env["HOME"] || homedir(), ".config");
+  return join(config, "herdr-core", "config.toml");
+}
+
+const TABLE_LINE = /^\s*\[/;
+
+/** The line of `key`'s top-level setting in `lines` (bare or quoted, before the first table, where top-level keys live), or -1. */
+export function topLevelKeyLine(lines: string[], key: string): number {
+  const line = new RegExp(`^\\s*(?:${key}|"${key}"|'${key}')\\s*=`);
+  const tables = lines.findIndex((text) => TABLE_LINE.test(text));
+  return lines.slice(0, tables === -1 ? lines.length : tables).findIndex((text) => line.test(text));
+}
+
+/**
+ * Writes hc's settings file at `path` as `edit` changes its text, when it does; a file that is not there yet is made.
+ * The file is the person's own, read by every hc client of this user (the Herdr app, `hc` in a shell): an edit
+ * changes its own key's line only.
+ */
+export function editHcConfig(path: string, edit: (text: string) => string): void {
+  let text = "";
+  try { text = readFileSync(path, "utf8"); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+  const next = edit(text);
+  if (next === text) return;
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  // hc reads the file at any moment: it sees the old one or the new one, never half of it
+  const partial = `${path}.ovis-${process.pid}`;
+  writeFileSync(partial, next);
+  renameSync(partial, path);
+}
+
+/**
+ * The history hc keeps for each terminal, in MB (its `history_mb`, 5 by default): as much as a browser keeps by
+ * default, Ghostty's 10 MB, so a pane opened again comes back with what the browser held.
+ */
+export const HC_HISTORY_MB = 10;
+
+/**
+ * `text` with `history_mb = HC_HISTORY_MB` written first where it sets no top-level `history_mb`; a value the person
+ * set stays as it is, whatever it is. hc reads the file as it starts each terminal: terminals started afterwards keep
+ * this much, the ones running keep what they started with until hc restarts them.
+ */
+export function withHistoryMb(text: string): string {
+  if (topLevelKeyLine(text.split("\n"), "history_mb") !== -1) return text;
+  return `history_mb = ${HC_HISTORY_MB}\n${text}`;
+}
