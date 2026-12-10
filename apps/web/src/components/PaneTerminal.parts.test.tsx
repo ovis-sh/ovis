@@ -182,19 +182,21 @@ describe("PaneTerminal parts (characterisation)", () => {
     page.window.localStorage.setItem(TERMINAL_DOUBLE_TAP_PASTE_STORAGE_KEY, "true");
     await draw(pane({ paneId: "p1" }));
     const grid = page.one(".pane-terminal");
-    const touch = (type: string, ended: boolean) => {
+    const touch = (type: string, ended: boolean, at: number) => {
       const event = new page.window.Event(type, { bubbles: true, cancelable: true }) as unknown as Event;
       const point = [{ clientX: 10, clientY: 10 }];
+      // the recognizer reads each tap's timeStamp: fixed times, well inside its press and gap limits
+      Object.defineProperty(event, "timeStamp", { value: at });
       Object.defineProperty(event, "touches", { value: ended ? [] : point });
       Object.defineProperty(event, "changedTouches", { value: point });
       grid.dispatchEvent(event);
       return event;
     };
-    touch("touchstart", false);
-    expect(touch("touchend", true).defaultPrevented).toBe(false);
-    touch("touchstart", false);
+    touch("touchstart", false, 1000);
+    expect(touch("touchend", true, 1050).defaultPrevented).toBe(false);
+    touch("touchstart", false, 1150);
     let second!: Event;
-    await act(async () => { second = touch("touchend", true); });
+    await act(async () => { second = touch("touchend", true, 1200); });
     expect(second.defaultPrevented).toBe(true);
     // the paste ran: with no connection, nothing reaches the pane and a banner says why
     expect(text(".terminal-banner").some((words) => /clipboard|Not pasted/.test(words))).toBe(true);
