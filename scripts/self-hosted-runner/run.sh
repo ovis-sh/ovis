@@ -541,12 +541,31 @@ publish_runner_tree() {
   local tree
   tree="$(git -C "$MIRROR" rev-parse --verify -q "$DEFAULT_COMMIT:scripts/self-hosted-runner")" || tree=none
   # a file only ever whole: a slot never reads a half-written one, and one that cannot be written is no answer
-  if ! { printf '%s\n' "$tree" > "$STATE_DIR/runner-tree.new" && mv -f "$STATE_DIR/runner-tree.new" "$STATE_DIR/runner-tree"; }; then
-    rm -f "$STATE_DIR/runner-tree" "$STATE_DIR/runner-tree.new"
+  if ! { printf '%s\n' "$tree" > "$STATE_DIR/runner-tree.refresh" && mv -f "$STATE_DIR/runner-tree.refresh" "$STATE_DIR/runner-tree"; }; then
+    rm -f "$STATE_DIR/runner-tree" "$STATE_DIR/runner-tree.refresh"
     return 1
   fi
 }
+# Runners start on the image there is, until a refresh names a tree: written only where no tree is named yet (noclobber
+# creates the file or fails), so it never replaces one a refresh published in between, and a later refresh replaces it.
+runner_tree_fallback() {
+  if ( set -C; printf 'none\n' > "$STATE_DIR/runner-tree" ) 2>/dev/null; then
+    echo "[image] no default branch to build the runner image from yet: the runners start on the image there is" >&2
+  fi
+}
 image_state() { printf '%s\n' "$1" > "$STATE_DIR/runner-image.new" && mv -f "$STATE_DIR/runner-image.new" "$STATE_DIR/runner-image"; }
+# the build, bounded; a stop reaches it as git_net's reaches git: timeout runs it in a group of its own
+image_build() (
+  status=0
+  : &
+  trap 'kill -TERM "$!" 2>/dev/null || true; kill -TERM -- "-$!" 2>/dev/null || true; wait "$!" || true
+    kill -KILL -- "-$!" 2>/dev/null || true; exit 143' TERM
+  timeout -k 5 "$IMAGE_BUILD_SECONDS" docker build -q ${CGROUP_PARENT:+--cgroup-parent "$CGROUP_PARENT"} \
+    --label "org.ovis.runner-tree=$1" -t "$IMAGE" - < "$STATE_DIR/runner-context.tar" >/dev/null &
+  wait "$!" || status=$?
+  kill -KILL -- "-$!" 2>/dev/null || true
+  exit "$status"
+)
 refresh_image() {
   local tree have status
   tree="$(cat "$STATE_DIR/runner-tree" 2>/dev/null)" || return 1
@@ -558,8 +577,7 @@ refresh_image() {
   if ! git -C "$MIRROR" archive --format=tar "$tree" > "$STATE_DIR/runner-context.tar"; then
     rm -f "$STATE_DIR/runner-context.tar"; image_state failed; return 1
   fi
-  timeout -k 30 "$IMAGE_BUILD_SECONDS" docker build -q ${CGROUP_PARENT:+--cgroup-parent "$CGROUP_PARENT"} \
-    --label "org.ovis.runner-tree=$tree" -t "$IMAGE" - < "$STATE_DIR/runner-context.tar" >/dev/null
+  image_build "$tree"
   status=$?
   rm -f "$STATE_DIR/runner-context.tar"
   if [ "$status" = 0 ]; then image_state ready; else image_state failed; fi
@@ -576,10 +594,7 @@ refresh_caches() (
   if ! refresh_mirror; then
     echo "[cache] could not refresh the git mirror $MIRROR from github.com/$REPO, or GitHub named no default branch it holds" >&2
     # with no default branch to follow yet, the runners start on the image there is, as without the host caches
-    if [ ! -e "$STATE_DIR/runner-tree" ]; then
-      echo "[image] no default branch to build the runner image from yet: the runners start on the image there is" >&2
-      printf 'none\n' > "$STATE_DIR/runner-tree.new" && mv -f "$STATE_DIR/runner-tree.new" "$STATE_DIR/runner-tree"
-    fi
+    runner_tree_fallback
     return 0
   fi
   if ! publish_runner_tree; then
@@ -914,15 +929,12 @@ slot_loop() {
     elif ! image_ready; then problem="$IMAGE_PROBLEM"
     # bounded, so an offer claim (ten minutes) always outlives the attempt that made it
     elif ! token="$(timeout 120 gh api -X POST "repos/$REPO/actions/runners/registration-token" --jq .token)"; then problem="could not fetch a registration token"
-    # the tree may have moved while the token came: the image checked before it is then not the one to run
-    elif [ -n "$STATE_DIR" ] && [ "$(cat "$STATE_DIR/runner-tree" 2>/dev/null)" != "$IMAGE_TREE" ]; then
-      problem="the default branch's scripts/self-hosted-runner changed while this slot waited for a token"
     fi
     if [ -n "$problem" ]; then
       rm -f "$OFFER_STATE/offer-$HOST.claim.$name" || true
       echo "[$name] $problem; retrying in ${delay}s" >&2
       # a build of the image still running ends in this refresh: wait for it, also for one runner
-      [ "$ONCE" = 1 ] && [[ $problem != "the runner image is being built"* ]] && return 1
+      [ "$ONCE" = 1 ] && { [[ $problem != "the runner image is being built"* ]] || ! kill -0 "$CACHE_PID" 2>/dev/null; } && return 1
       sleep "$delay"
       # every slot asks for a token, and GitHub limits these POSTs per hour: a fixed 30 s keeps the
       # account over that limit for as long as it lasts, so back off to 10 minutes
@@ -939,6 +951,14 @@ slot_loop() {
     cache_args
     build_cache_args "$name"
     [ "$OFFER" = 1 ] && { offer_record || true; }
+    # the tree may have moved while the token came and the caches were prepared: the image checked before is then not
+    # the one to run, and this slot starts again from the top
+    if [ -n "$STATE_DIR" ] && [ "$(cat "$STATE_DIR/runner-tree" 2>/dev/null)" != "$IMAGE_TREE" ]; then
+      rm -f "$OFFER_STATE/offer-$HOST.claim.$name" || true
+      echo "[$name] the default branch's scripts/self-hosted-runner changed while this slot got ready; starting again" >&2
+      [ "$ONCE" = 1 ] && return 1
+      continue
+    fi
     if printf '%s\n' "$token" | docker run ${PLACE_ARGS[@]+"${PLACE_ARGS[@]}"} --rm -i \
       --name "$name" \
       --network "$name-net" \
@@ -1020,10 +1040,7 @@ if [ "$CACHE" = 1 ]; then
     echo "[cache] the caches are not ready after ${CACHE_WAIT}s: starting the runners without waiting for them" >&2
     # no answer about the default branch in that time either: the runners start on the image there is, as when the
     # mirror cannot be refreshed, until a refresh names a tree
-    if [ ! -e "$STATE_DIR/runner-tree" ]; then
-      echo "[image] no default branch to build the runner image from yet: the runners start on the image there is" >&2
-      printf 'none\n' > "$STATE_DIR/runner-tree.new" && mv -f "$STATE_DIR/runner-tree.new" "$STATE_DIR/runner-tree"
-    fi
+    runner_tree_fallback
   fi
 fi
 

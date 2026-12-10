@@ -188,7 +188,7 @@ function runRunner(options: {
   stateHome?: string;
   gitFetchExitCode?: number;
   cacheBuildExitCode?: number;
-  hang?: "fetch" | "ls-remote" | "build";
+  hang?: "fetch" | "ls-remote" | "build" | "image-build";
   /** The tree of the default branch's scripts/self-hosted-runner the fake git names, the one the image was built from, and the build's exit code. */
   runnerTree?: string;
   imageTree?: string;
@@ -276,7 +276,7 @@ async function endsWithin(argv: string[], ms: number) {
   return status === 0;
 }
 
-async function runRunnerUntilHung(options: RunnerOptions & { hang: "fetch" | "ls-remote" | "build" }, signal: NodeJS.Signals | null, endMs = LOADED_BOUND_MS) {
+async function runRunnerUntilHung(options: RunnerOptions & { hang: "fetch" | "ls-remote" | "build" | "image-build" }, signal: NodeJS.Signals | null, endMs = LOADED_BOUND_MS) {
   const { tempDir, args, env, logPath } = prepareRunner(options);
   const child = Bun.spawn(["bash", ...args], { env, stdout: "ignore", stderr: "pipe" });
   // read as it comes: a process left holding stderr must not hold the test past its bound
@@ -364,6 +364,10 @@ case "$1" in
   build)
     case "$*" in *org.ovis.runner-tree=*)
       cat > /dev/null
+      if [ -n "\${RUNNER_TEST_HANG_IMAGE_BUILD:-}" ]; then
+        [ -n "\${RUNNER_TEST_STUBBORN:-}" ] && trap '' TERM
+        printf x > "$RUNNER_TEST_HUNG"; exec "$(dirname "$0")/hang-sleep" 120
+      fi
       [ "\${RUNNER_TEST_IMAGE_BUILD_EXIT:-0}" = 0 ] || exit "$RUNNER_TEST_IMAGE_BUILD_EXIT"
       tree="\${*#*org.ovis.runner-tree=}"; echo "\${tree%% *}" > "$RUNNER_TEST_LOG.image-tree" ;;
     esac
@@ -653,6 +657,7 @@ for arg; do case "$arg" in /*) [ -z "$(find "$arg" -maxdepth "$depth" -name fore
       ...(options.hang ? { RUNNER_TEST_TOKEN_GATE: join(tempDir, "token-gate") } : {}),
       ...(options.hang === "fetch" ? { RUNNER_TEST_HANG_FETCH: "1" } : {}),
       ...(options.hang === "build" ? { RUNNER_TEST_HANG_BUILD: "1" } : {}),
+      ...(options.hang === "image-build" ? { RUNNER_TEST_HANG_IMAGE_BUILD: "1" } : {}),
       ...(options.hang === "ls-remote" ? { RUNNER_TEST_HANG_LSREMOTE: "1" } : {}),
       ...(options.runnerTree ? { RUNNER_TEST_RUNNER_TREE: options.runnerTree } : {}),
       ...(options.imageTree ? { RUNNER_TEST_IMAGE_TREE: options.imageTree } : {}),
@@ -1592,8 +1597,9 @@ describe.skipIf(process.platform === "win32")("self-hosted runner launcher", () 
   });
 
   it.skipIf(process.platform !== "linux")("outlives no git or Bun cache build that ignores SIGTERM, and removes the build container last", async () => {
-    for (const [hang, stubborn] of [["fetch", true], ["fetch", "helper"], ["ls-remote", true], ["build", true]] as const) {
-      const { ended, calls, stuck } = await runRunnerUntilHung({ hang, stubborn }, "SIGTERM");
+    for (const [hang, stubborn] of [["fetch", true], ["fetch", "helper"], ["ls-remote", true], ["build", true], ["image-build", true]] as const) {
+      const tree = hang === "image-build" ? { runnerTree: "a".repeat(40), imageTree: "b".repeat(40) } : {};
+      const { ended, calls, stuck } = await runRunnerUntilHung({ hang, stubborn, ...tree }, "SIGTERM");
       expect(ended).toBe(143);
       expect(stuck).toBe("");
       if (hang === "build") {
@@ -1601,7 +1607,7 @@ describe.skipIf(process.platform === "win32")("self-hosted runner launcher", () 
         expect(cacheCalls.at(-1)).toMatch(/^docker rm -f herdr-ci-.+-cache$/);
       }
     }
-  }, 4 * HUNG_RUN_MS);
+  }, 5 * HUNG_RUN_MS);
 
   it.skipIf(process.platform !== "linux")("starts the runners without caches when the cache directory or the repository name cannot hold them", () => {
     const cacheHome = mkdtempSync(join(tmpdir(), "herdr-runner-cache-"));
