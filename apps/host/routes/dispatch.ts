@@ -168,7 +168,7 @@ export interface ServerContext {
 }
 
 /** the route groups in the order handleRequest asks them */
-const ROUTE_GROUPS: readonly ((route: RouteRequest) => Promise<RouteAnswer>)[] = [
+const ROUTE_GROUPS: readonly ((route: RouteRequest) => RouteAnswer | Promise<RouteAnswer>)[] = [
   pcRoutes, deviceRoutes, updateRoutes, accountRoutes, serviceRoutes, usageRoutes, notifyRoutes, healthRoutes, runtimeRoutes,
   localRoutes, askedRoutes,
 ];
@@ -525,9 +525,12 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
   const route: RouteRequest = {
     request, url, pathname, headers, ctx, relayPeer, windowPcAction, access, bridgeAuthorized, bridgeUpdatePath, loopback, forwarded, funnel, requestHost, client, pairedDevice, requestIngress, ownWindow, windowCredential, joinViewer, tailscaleControl, authenticated, untilRefused, profileRoster, engineRefusal, readOnly, loginOwner, vouchedPeerDevice, portalRecheckMs,
   };
-  // the route groups in the order their routes are tried: the first that answers is the answer
+  // the route groups in the order their routes are tried: the first that answers is the answer. A group whose routes
+  // do not match says so at once, so the request reaches its route without waiting a turn; only a group that answers
+  // or asks a handler hands back a promise
   for (const routes of ROUTE_GROUPS) {
-    const answer = await routes(route);
+    const asked = routes(route);
+    const answer = asked instanceof Promise ? await asked : asked;
     if (answer !== NO_ROUTE) return answer;
   }
 
@@ -545,14 +548,14 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
 const OTHER_MACHINE_FILES = /^\/api\/(?:fs\/|pane\/(?:files|docs|image)$|workspace\/(?:diff\/|git\/|directories$|pr(?:$|\/)))/;
 
 /** Another PC's files, this PC as another server's bridge, its PCs and their links, and the sockets: the terminal's and the agent link's. */
-export async function pcRoutes(route: RouteRequest): Promise<RouteAnswer> {
+function pcRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
   const { request, url, headers, ctx, windowPcAction, access, bridgeAuthorized, loopback, requestIngress, ownWindow, windowCredential, joinViewer, untilRefused, profileRoster, engineRefusal, readOnly, portalRecheckMs } = route;
   let { pathname } = route;
   const { options, token, bootId, devices, preferences, herdrSidebar, browserSnapshot, seen } = ctx.services;
   const { sidecar, clientSnapshot, machines } = ctx.services.core;
   // the panes' files are on another machine: this disk's would be shown, listed, diffed or written as theirs,
   // so what is read there is read there (herdr-core/machine-files.ts), and the rest is refused
-  if (options.localFiles === false && OTHER_MACHINE_FILES.test(pathname)) {
+  if (options.localFiles === false && OTHER_MACHINE_FILES.test(pathname)) return (async () => {
     setRequestRoute(pathname);
     const paneCwd = (paneId: string) => paneContext(paneId).then((context) => context.cwd, () => null);
     try {
@@ -560,9 +563,9 @@ export async function pcRoutes(route: RouteRequest): Promise<RouteAnswer> {
       if (served !== null) return served;
     } catch (error) { return errorResponse(error); }
     return jsonResponse({ error: { code: "unsupported", message: "Diffs, git, edits and searches of another machine of herdr-core are not reachable from Ovis yet" } }, 501);
-  }
+  })();
 
-  if (pathname === "/api/bridge") {
+  if (pathname === "/api/bridge") return (async () => {
     setRequestRoute(pathname);
     const discover = url.searchParams.get("discover") === "herdr";
     // discovery is the owner's (a paired driving device, their Tailscale login, this PC) or the bridge token's, on a
@@ -573,8 +576,8 @@ export async function pcRoutes(route: RouteRequest): Promise<RouteAnswer> {
       const identity = await bridgeIdentity(sidecar);
       return jsonResponse(discover ? { ...identity, found_herdr_sessions: await discoverHerdrSessions() } : identity);
     } catch (error) { return errorResponse(error); }
-  }
-  if (profileRoster || pathname === "/api/pc-links") {
+  })();
+  if (profileRoster || pathname === "/api/pc-links") return (async () => {
     setRequestRoute(pathname);
     if (!sameOrigin(request)) return jsonResponse({ error: { code: "invalid_origin", message: "Use PC controls from this app" } }, 403);
     if (request.method !== "GET") return badRequest("method_not_allowed", "use GET");
@@ -589,7 +592,7 @@ export async function pcRoutes(route: RouteRequest): Promise<RouteAnswer> {
     }
     if (devices.error !== null) return jsonResponse({ error: { code: "device_store_unavailable", message: "Device list unavailable" } }, 503);
     return jsonResponse(pcLinks(roster?.machines ?? machines?.list() ?? [], listedDevices(devices, access, () => ctx.services.relay.connections())), 200, { "cache-control": "no-store" });
-  }
+  })();
   if (pathname === "/api/machines" || pathname.startsWith("/api/machines/")) {
     if (!machines) return jsonResponse({ error: { code: "bridge_only", message: "Manage PCs on the connection server" } }, 404);
     if (pathname.startsWith("/api/machines/local/")) {
@@ -598,7 +601,7 @@ export async function pcRoutes(route: RouteRequest): Promise<RouteAnswer> {
       if (!/^\/api\/(session|agents|agent-catalog$|agent-catalog\/(?:install|sign-in)$|integrations|pane\/|workspace\/|worktree\/|tab\/|layout\/ratio$|agent\/(?:rename|commands)$|plugins\/actions$|plugin\/action$|sessions\/(?:history|resume)$)/.test(pathname)) return badRequest("invalid_route", "Unknown PC endpoint");
       url.pathname = pathname;
       route.pathname = pathname;
-    } else {
+    } else return (async () => {
       // a worktree made with an agent waits on git and then agent.start, up to 150 s on the PC, and a
       // resume on agent.start and then its store check (machine-api.ts slowMachinePath)
       // a move's install there is waited for 200 s (machine-api.ts), and so is that PC's comparison with another PC of
@@ -620,9 +623,9 @@ export async function pcRoutes(route: RouteRequest): Promise<RouteAnswer> {
       response.headers.set("cache-control", "no-store");
       if (issuedKey !== null && response.ok) response.headers.append("set-cookie", streamCookie(issuedKey, isSecureRequest(request)));
       return response;
-    }
+    })();
   }
-  if (pathname === "/ws") {
+  if (pathname === "/ws") return (async () => {
     setRequestRoute(pathname);
     if (!sameOrigin(request)) return new Response("invalid origin", { status: 403 });
     const deviceId = access.level === "full" ? access.device?.id : undefined;
@@ -671,7 +674,7 @@ export async function pcRoutes(route: RouteRequest): Promise<RouteAnswer> {
     const upgraded = ctx.upgrade(request, { headers, data: connectionData({ machineEvents, deviceId, commandBrowser, managedReceipts, ...(ctx.peer.kind === "relay" && ctx.peer.device.id === deviceId && ctx.peer.key ? { provedKey: ctx.peer.key } : {}), readOnly, ...(openAccess && !bridgeAuthorized ? { open: true } : {}), bridge: bridgeAuthorized, ...(surface ? { surface } : {}), ...(ingress === undefined ? {} : { ingress }), ...recheck, ...(untilRefused ? { untilLock: untilRefused } : {}) }) });
     if (upgraded) return undefined;
     return new Response("websocket upgrade required", { status: 426 });
-  }
+  })();
   if (pathname === FAP_SOCKET_PATH) {
     setRequestRoute(pathname);
     const deviceId = access.level === "full" ? access.device?.id : undefined;
@@ -682,7 +685,7 @@ export async function pcRoutes(route: RouteRequest): Promise<RouteAnswer> {
 }
 
 /** Portal, the account and the relay. */
-export async function accountRoutes(route: RouteRequest): Promise<RouteAnswer> {
+function accountRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
   const { request, pathname, ctx, access, ownWindow } = route;
   const { options, portalGuards } = ctx.services;
   if (pathname === "/api/portal" || pathname.startsWith("/api/portal/")) {
@@ -697,7 +700,7 @@ export async function accountRoutes(route: RouteRequest): Promise<RouteAnswer> {
 }
 
 /** CLIProxy, voice, and where alerts go: a webhook and push. */
-export async function notifyRoutes(route: RouteRequest): Promise<RouteAnswer> {
+function notifyRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
   const { request, pathname, ctx, access } = route;
   const { cliProxyRoutes, voice } = ctx.services;
   const { push, alertWebhook } = ctx.services.core;
@@ -706,12 +709,12 @@ export async function notifyRoutes(route: RouteRequest): Promise<RouteAnswer> {
   if (pathname === "/api/voice" || pathname.startsWith("/api/voice/")) { ctx.timeout(request, 180); return handleVoiceRequest(request, pathname, voice); }
 
   // Settings → Alerts → Also send to: one destination this PC also posts its alerts to (a watching device: none, above)
-  if (pathname === "/api/alerts/webhook" || pathname === "/api/alerts/webhook/test") {
+  if (pathname === "/api/alerts/webhook" || pathname === "/api/alerts/webhook/test") return (async () => {
     // its owner as a push subscription's: a paired device, null for a local/token/Tailscale sign-in, undefined for the open LAN
     const owner = access.level !== "full" ? null : access.device?.id ?? (access.via === "open" ? undefined : null);
     try { return (await handleAlertWebhookRequest(request, pathname, alertWebhook, owner))!; } catch (error) { return errorResponse(error); }
-  }
-  if (pathname === "/api/push" || pathname.startsWith("/api/push/")) {
+  })();
+  if (pathname === "/api/push" || pathname.startsWith("/api/push/")) return (async () => {
     try {
       // a paired device owns its alerts; the open LAN (before any pairing) owns them only while
       // it stays open, like a subscription from before owners (undefined); a local/token/
@@ -727,6 +730,7 @@ export async function notifyRoutes(route: RouteRequest): Promise<RouteAnswer> {
     } catch (error) {
       return errorResponse(error);
     }
-  }
+    return NO_ROUTE;
+  })();
   return NO_ROUTE;
 }

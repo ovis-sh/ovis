@@ -8,7 +8,7 @@ import { handleDeviceRequest } from "../services/access/devices.ts";
 import { NO_ROUTE, type RouteAnswer, type RouteRequest } from "./route-request.ts";
 
 /** Signing in and out, and the devices of this PC: waiting ones, joins seen, tailnet nodes and the paired ones. */
-export async function deviceRoutes(route: RouteRequest): Promise<RouteAnswer> {
+export function deviceRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
   const { request, pathname, ctx, relayPeer, access, funnel, client, pairedDevice, ownWindow, joinViewer, authenticated } = route;
   const { token, devices } = ctx.services;
   const { push, logPushError } = ctx.services.core;
@@ -29,14 +29,14 @@ export async function deviceRoutes(route: RouteRequest): Promise<RouteAnswer> {
     if (pendingRedemptions !== undefined) return handlePendingRequest(request, pathname, pendingRedemptions, access);
   }
   if (pathname === JOIN_SEEN_PATH) return handleJoinSeen(request, ctx.services.joins, access, joinViewer);
-  if (pathname === "/api/devices/tailnet-nodes" || pathname.startsWith("/api/devices/tailnet-nodes/")) {
+  if (pathname === "/api/devices/tailnet-nodes" || pathname.startsWith("/api/devices/tailnet-nodes/")) return (async () => {
     try {
       return await handleTailnetNodeRequest(request, pathname, {
         nodes: ctx.services.tailnetNodes, rows: devices, ownWindow: ownWindow && !funnel, locked: devices.failsClosed,
       });
     } catch (error) { return errorResponse(error); }
-  }
-  if (pathname === "/api/devices" || pathname.startsWith("/api/devices/")) {
+  })();
+  if (pathname === "/api/devices" || pathname.startsWith("/api/devices/")) return (async () => {
     try {
       // one device, or all of them: the registry names what was revoked, and the cleanup follows its ids
       const revokeAccess = access;
@@ -49,6 +49,6 @@ export async function deviceRoutes(route: RouteRequest): Promise<RouteAnswer> {
         }
       }, ctx.lanHttps === true, { list: () => ctx.services.relay.connections(), check: (ms) => ctx.services.relay.checkConnections(ms) }, ownWindow && !funnel);
     } catch (error) { return errorResponse(error); }
-  }
+  })();
   return NO_ROUTE;
 }

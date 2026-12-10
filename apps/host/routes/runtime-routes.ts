@@ -9,7 +9,7 @@ import type { StopRefusal } from "../services/machines/runtime-move-service.ts";
 import { NO_ROUTE, tailscaleCli, type RouteAnswer, type RouteRequest } from "./route-request.ts";
 
 /** Updating this PC's Ovis and herdr. */
-export async function updateRoutes(route: RouteRequest): Promise<RouteAnswer> {
+export function updateRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
   const { request, pathname, ctx, access, bridgeAuthorized, bridgeUpdatePath } = route;
   const { options } = ctx.services;
   // installing an update on this PC (Ovis or herdr; a check installs too where OVIS_AUTO_UPDATE=1) is the owner's, as changing its PCs is (machine-api.ts): from any device
@@ -32,10 +32,10 @@ export async function updateRoutes(route: RouteRequest): Promise<RouteAnswer> {
 }
 
 /** Switching this PC's runtime, and the move to herdr-core. */
-export async function runtimeRoutes(route: RouteRequest): Promise<RouteAnswer> {
+export function runtimeRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
   const { request, pathname, ctx, access, bridgeAuthorized } = route;
   const { options } = ctx.services;
-  if (pathname === "/api/runtime") {
+  if (pathname === "/api/runtime") return (async () => {
     setRequestRoute(pathname);
     if (request.method !== "POST") return badRequest("method_not_allowed", "use POST");
     if (!updateRequestAllowed(request)) return jsonResponse({ error: { code: "forbidden", message: "a runtime switch must come from this app's own page" } }, 403);
@@ -48,7 +48,7 @@ export async function runtimeRoutes(route: RouteRequest): Promise<RouteAnswer> {
     if (ctx.services.runtimeMove?.busy()) return jsonResponse({ error: { code: "runtime_switching", message: "a move to herdr-core is waiting or running" } }, 409);
     const answer = options.runtimeService.request(body !== null && typeof body === "object" ? (body as Record<string, unknown>)["runtime"] : undefined);
     return answer.ok ? jsonResponse({ accepted: true }, 202) : jsonResponse({ error: { code: answer.code, message: answer.message } }, answer.status);
-  }
+  })();
 
   // who may move this PC's runtime: a driving owner, or the connection server holding the bridge token,
   // which already drives every pane here. A Portal visitor never, whatever its role. A relay device that
@@ -62,7 +62,7 @@ export async function runtimeRoutes(route: RouteRequest): Promise<RouteAnswer> {
     return ctx.services.runtimeMove ?? jsonResponse({ error: { code: "runtime_locked", message: "this server cannot switch its runtime" } }, 409);
   };
 
-  if (pathname === `${RUNTIME_MOVE_PATH}/install`) {
+  if (pathname === `${RUNTIME_MOVE_PATH}/install`) return (async () => {
     setRequestRoute(pathname);
     // downloads and runs a program on this PC: the runtime switch's own boundary, and only from this app's page
     // its download alone may take 120 s (herdr-core/install.ts): the answer outlasts the usual minute, as
@@ -77,9 +77,9 @@ export async function runtimeRoutes(route: RouteRequest): Promise<RouteAnswer> {
     } catch (error) {
       return jsonResponse({ error: { code: "install_failed", message: error instanceof Error ? error.message : String(error) } }, 502);
     }
-  }
+  })();
 
-  if (pathname === `${RUNTIME_MOVE_PATH}/stop`) {
+  if (pathname === `${RUNTIME_MOVE_PATH}/stop`) return (async () => {
     setRequestRoute(pathname);
     // ends a command in a pane of this PC: the move's own boundary, and only from this app's page
     const move = requireMovePost("only a device that drives this PC can end a pane's command", "a stop must come from this app's own page");
@@ -99,9 +99,9 @@ export async function runtimeRoutes(route: RouteRequest): Promise<RouteAnswer> {
     } catch (error) {
       return errorResponse(error);
     }
-  }
+  })();
 
-  if (pathname === `${RUNTIME_MOVE_PATH}/stop-all`) {
+  if (pathname === `${RUNTIME_MOVE_PATH}/stop-all`) return (async () => {
     setRequestRoute(pathname);
     // ends commands in panes of this PC: the move's own boundary, and only from this app's page
     const move = requireMovePost("only a device that drives this PC can end a pane's command", "a stop must come from this app's own page");
@@ -121,9 +121,9 @@ export async function runtimeRoutes(route: RouteRequest): Promise<RouteAnswer> {
     } catch (error) {
       return errorResponse(error);
     }
-  }
+  })();
 
-  if (pathname === RUNTIME_MOVE_PATH) {
+  if (pathname === RUNTIME_MOVE_PATH) return (async () => {
     setRequestRoute(pathname);
     // folders and conversation ids of every pane, and agents ended and started: the runtime switch's own boundary
     if (!moveDriver) return jsonResponse({ error: { code: "forbidden", message: "only a device that drives this PC can move its runtime" } }, 403);
@@ -149,7 +149,7 @@ export async function runtimeRoutes(route: RouteRequest): Promise<RouteAnswer> {
     } catch (error) {
       return errorResponse(error);
     }
-  }
+  })();
   return NO_ROUTE;
 }
 

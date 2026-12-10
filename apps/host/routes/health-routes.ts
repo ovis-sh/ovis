@@ -11,11 +11,11 @@ import { ping } from "../herdr/client.ts";
 import { NO_ROUTE, type RouteAnswer, type RouteRequest } from "./route-request.ts";
 
 /** /api/health: who the caller is here, and what this PC and its herdr are. */
-export async function healthRoutes(route: RouteRequest): Promise<RouteAnswer> {
+export function healthRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
   const { request, url, pathname, ctx, access, bridgeAuthorized, requestIngress, ownWindow, authenticated } = route;
   const { options, hostname, token, bootId, devices } = ctx.services;
   const { sidecar } = ctx.services.core;
-  if (pathname === "/api/health") {
+  if (pathname === "/api/health") return (async () => {
     setRequestRoute(pathname);
     const own = ownWindow && devices.accountPolicyActive() ? { own_window: true as const } : {};
     const auth: HealthAuth = access.level === "full"
@@ -79,6 +79,6 @@ export async function healthRoutes(route: RouteRequest): Promise<RouteAnswer> {
       const body: unknown = await failed.json();
       return jsonResponse({ ...(body !== null && typeof body === "object" ? body : {}), ...exposure }, failed.status, { "cache-control": "no-store" });
     }
-  }
+  })();
   return NO_ROUTE;
 }

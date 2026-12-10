@@ -10,7 +10,7 @@ import { bearerMatches } from "../services/access/auth.ts";
 import { NO_ROUTE, type RouteAnswer, type RouteRequest } from "./route-request.ts";
 
 /** What this PC keeps for its browsers: connection reports, telemetry, preferences, finishes seen, its load and fonts. */
-export async function serviceRoutes(route: RouteRequest): Promise<RouteAnswer> {
+export function serviceRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
   const { request, url, pathname, ctx, client } = route;
   const { options, preferences, seen, clientConnectionLog } = ctx.services;
   if (pathname === "/api/connection-diagnostics") { setRequestRoute(pathname); return clientConnectionLog.handle(request, client ?? "unknown"); }
@@ -26,7 +26,7 @@ export async function serviceRoutes(route: RouteRequest): Promise<RouteAnswer> {
 }
 
 /** Plan usage: this PC's readings, a peer PC's exchange, its accounts, the status line and the sign-in a reading needs. */
-export async function usageRoutes(route: RouteRequest): Promise<RouteAnswer> {
+export function usageRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
   const { request, url, pathname, ctx, relayPeer, access, bridgeAuthorized, windowCredential, readOnly, loginOwner, vouchedPeerDevice } = route;
   const { options, token, preferences, usageLogin, usage } = ctx.services;
   const { collector } = ctx.services.core;

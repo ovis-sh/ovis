@@ -7,7 +7,7 @@ import { machineReadError } from "../services/machines/machine-profile.ts";
 import { NO_ROUTE, tailscaleCli, type RouteAnswer, type RouteRequest } from "./route-request.ts";
 
 /** This PC's herdr settings, Tailscale, how it is reached, and its session. */
-export async function localRoutes(route: RouteRequest): Promise<RouteAnswer> {
+export function localRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
   const { request, pathname, ctx, bridgeAuthorized, requestHost, tailscaleControl, engineRefusal } = route;
   const { options, identityOf, browserSnapshot } = ctx.services;
   const { clientSnapshot } = ctx.services.core;
@@ -16,7 +16,7 @@ export async function localRoutes(route: RouteRequest): Promise<RouteAnswer> {
     return jsonResponse(readHerdrUi(options.herdrConfigPath), 200, { "cache-control": "no-store" });
   }
 
-  if (tailscaleControl) {
+  if (tailscaleControl) return (async () => {
     setRequestRoute(pathname);
     const refuse = (code: string, message: string, status: number, extra: Record<string, unknown> = {}) =>
       jsonResponse({ error: { code, message, ...extra } }, status, { "cache-control": "no-store" });
@@ -36,15 +36,15 @@ export async function localRoutes(route: RouteRequest): Promise<RouteAnswer> {
     // the CLI's own words go to this PC's log only, never to the page
     if (served.detail !== undefined) console.warn(`tailscale serve refused: ${served.detail}`);
     return refuse(served.code, "Tailscale did not serve Ovis here.", 409, served.operator === true ? { operator: true } : {});
-  }
+  })();
 
-  if (pathname === "/api/access") {
+  if (pathname === "/api/access") return (async () => {
     setRequestRoute(pathname);
     if (request.method !== "GET") return badRequest("method_not_allowed", "use GET");
     return jsonResponse({ ...await remoteAccess(ctx.port ?? DEFAULT_PORT, undefined, tailscaleCli(ctx)), relay: ctx.services.relay.status() }, 200, { "cache-control": "no-store" });
-  }
+  })();
 
-  if (pathname === "/api/session") {
+  if (pathname === "/api/session") return (async () => {
     setRequestRoute(pathname);
     try {
       // another Ovis server reading this PC (its bridge token) applies its own rows; a browser gets this server's
@@ -53,6 +53,6 @@ export async function localRoutes(route: RouteRequest): Promise<RouteAnswer> {
     } catch (error) {
       return options.profile === "machine" ? machineReadError(error, options.machineEngine ?? "herdr", engineRefusal) : errorResponse(error);
     }
-  }
+  })();
   return NO_ROUTE;
 }
