@@ -44,7 +44,8 @@ for (const [tag, commit] of RELAY_COMPAT_TAGS) {
     const stop = fixture.app.stop.bind(fixture.app);
     let stopped: void | Promise<void>;
     Object.assign(fixture.app, { stop: () => (stopped = stop()) });
-    cleanups.push(async () => { await fixture.close(); await stopped; });
+    // two steps, run in reverse: close first, then the stop is joined even when close throws, both before the tree goes
+    cleanups.push(async () => { await stopped; }, () => fixture.close());
     const services = fixture.app.context.services;
     const keys = e2ee.generateKeyPair();
     const offer: RelayOffer = { v: 1, server_id: "cd".repeat(16), server_public_key: e2ee.exportPublicKey(keys.publicKey), relay: "wss://relay.example" };
