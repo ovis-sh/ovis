@@ -187,7 +187,7 @@ interface Launch {
   pinned?: string;
   /**
    * the files of this folder its arguments name (a Claude's `--settings`): kept through a restart while the launch is taken
-   * up, as the agent hc brings back after it lost the terminal starts with those arguments again (herdr-core/resume-report.ts)
+   * up, as the agent hc brings back after it lost the terminal starts with those arguments again (agents/resume-report.ts)
    */
   files?: string[];
   owner?: { pid: number; start: number | null; watch: ReturnType<typeof setInterval> };
@@ -933,6 +933,15 @@ export class ApprovalHub {
     let dropped = false;
     for (const [digest, launch] of this.launches) if (launch.paneId === paneId) { this.dropLaunch(digest, false); dropped = true; }
     if (dropped) this.saveLaunches();
+  }
+
+  forgetPanes(): void {
+    this.contexts.clear(); // No context-changed event for a pane of the old herdr.
+    this.sessions.clear();
+    this.modes.clear();
+    for (const list of [...this.pending.values()]) for (const entry of [...list]) entry.settle(null);
+    for (const digest of [...this.launches.keys()]) this.dropLaunch(digest, false);
+    this.saveLaunches();
   }
 
   /** Replaying a shell history line is another process, even before the old key has been reaped. */
