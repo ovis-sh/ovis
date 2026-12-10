@@ -557,7 +557,9 @@ export class GhosttyTerminal {
     }
     if (this.disposed) { vt.dispose(); return; }
     this.vt = vt;
-    vt.onLost((trap) => { if (this.vt === vt) this.fail(new EngineLostError(trap)); });
+    // the instance is lost: by this terminal's own call (a write, a key, a wheel, a read that swallowed the error) it is the
+    // culprit; by another terminal's, a neighbour
+    vt.onLost((trap) => { if (this.vt === vt) this.fail(vt.trappedHere ? trap : new EngineLostError(trap)); });
     try {
       this.renderer = createRowsRenderer(this.screen!, vt, () => ({
         fontFamily: this.options.fontFamily, fontSize: this.options.fontSize, fontWeight: this.options.fontWeight,
@@ -568,10 +570,12 @@ export class GhosttyTerminal {
       this.syncNativeScrollMode();
     } catch (error) {
       // a refusal because another terminal trapped the instance is that terminal's doing, not this one's
-      this.fail(error instanceof WebAssembly.RuntimeError || !vt.lost ? error : new EngineLostError(error));
+      this.fail(error instanceof WebAssembly.RuntimeError || !vt.trap || vt.trappedHere ? error : new EngineLostError(error));
       return;
     }
-    // a step that failed the engine itself (fitting it catches its own) leaves nothing to attach again
+    // a step that failed the engine itself (fitting it catches its own) leaves nothing to attach again, and neither does one
+    // whose trap a read swallowed before the loss is told
+    if (this.failed === null && vt.trap) this.fail(vt.trappedHere ? vt.trap : new EngineLostError(vt.trap));
     if (this.failed !== null) return;
     if (this.restarted) {
       this.restarted = false;
@@ -698,8 +702,9 @@ export class GhosttyTerminal {
     if (this.draining === null && !this.inDrain && this.writeHead < this.writes.length) this.draining = setTimeout(() => this.drainWrites());
     if (this.forgiveTimer !== null) clearTimeout(this.forgiveTimer);
     this.forgiveTimer = null;
-    if (error instanceof WebAssembly.RuntimeError) this.alone = true;
-    const neighbour = error instanceof EngineLostError;
+    const own = error instanceof WebAssembly.RuntimeError || (!(error instanceof EngineLostError) && this.vt?.trappedHere === true);
+    if (own) this.alone = true;
+    const neighbour = !own && error instanceof EngineLostError;
     const restarting = neighbour ? this.neighbourRestarts < NEIGHBOUR_RESTARTS : this.restarts < MAX_RESTARTS;
     if (neighbour && restarting) {
       this.neighbourRestarts++;
@@ -844,21 +849,8 @@ export class GhosttyTerminal {
   }
 
   private syncOutputMode(): boolean {
-    return this.readEngine((vt) => vt.syncOutput(), false);
-  }
-
-  /**
-   * A read of this terminal's engine that answers `fallback` when the engine refuses. A trap in the read is this
-   * terminal's own, wherever it happens (setup, a frame, a key), so it fails the terminal here instead of being lost
-   */
-  private readEngine<T>(read: (vt: GhosttyVt) => T, fallback: T): T {
-    if (!this.vt) return fallback;
-    try {
-      return read(this.vt);
-    } catch (error) {
-      if (error instanceof WebAssembly.RuntimeError) this.fail(error);
-      return fallback;
-    }
+    if (!this.vt) return false;
+    try { return this.vt.syncOutput(); } catch { return false; }
   }
 
   private parse(part: string | Uint8Array, picture: boolean): void {
@@ -985,7 +977,8 @@ export class GhosttyTerminal {
   }
 
   private engineModes() {
-    return this.readEngine((vt) => vt.modes(), null);
+    if (!this.vt) return null;
+    try { return this.vt.modes(); } catch { return null; }
   }
 
   private inputModes(): TerminalInputModes {

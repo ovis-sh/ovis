@@ -221,9 +221,14 @@ export class GhosttyVt {
     this.lease?.onLost(listener);
   }
 
-  /** whether this engine's instance trapped, by this engine's call or another's */
-  get lost(): boolean {
-    return this.lease !== null && this.lease.module.trap !== null;
+  /** the trap that broke this engine's instance, by this engine's call or another's, or null */
+  get trap(): WebAssembly.RuntimeError | null {
+    return this.lease?.module.trap ?? null;
+  }
+
+  /** whether the trap that broke this engine's instance was this engine's own call, wherever it was made from */
+  get trappedHere(): boolean {
+    return this.lease !== null && this.lease.module.trappedBy === this.engine;
   }
 
   modes(): EngineModes {
@@ -481,7 +486,7 @@ export class GhosttyVt {
       this.engine.dispose();
     } catch (error) {
       // freeing runs outside the engine's trap bookkeeping: a trap there still marks the instance before the seat goes
-      if (error instanceof WebAssembly.RuntimeError) this.lease?.module.trapped(error);
+      if (error instanceof WebAssembly.RuntimeError) this.lease?.module.trapped(error, this.engine);
       throw error;
     } finally {
       this.lease?.release();

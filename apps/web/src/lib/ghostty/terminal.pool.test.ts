@@ -46,14 +46,14 @@ afterEach(async () => {
   await page.close();
 });
 
-async function openTerminals(count: number): Promise<void> {
+async function openTerminals(count: number, options: { scrollback?: number } = {}): Promise<void> {
   const started: Promise<void>[] = [];
   for (let i = 0; i < count; i++) {
     const host = document.createElement("div");
     page.container.append(host);
     failures.set(host, []);
     host.addEventListener(TERMINAL_FAILED_EVENT, (event) => failures.get(host)!.push((event as CustomEvent<TerminalFailure>).detail));
-    const term = new GhosttyTerminal({ cols: 20, rows: 4 });
+    const term = new GhosttyTerminal({ cols: 20, rows: 4, ...options });
     term.open(host);
     // a write is parsed only once the terminal's engine is in: its callback says the engine started
     started.push(new Promise((resolve) => term.write(`pane ${terms.length}\r\n`, resolve)));
@@ -203,6 +203,32 @@ test("a trap in a terminal's own mode read is that terminal's: it starts again a
   expect(inside(neighbour).restarts).toBe(0);
   expect(moduleOf(culprit)).not.toBe(moduleOf(neighbour));
   await drawsAgain(culprit, "culprit draws again");
+});
+
+test("a trap in a read an input event makes is that terminal's: it starts again alone and charged, its neighbour uncharged", async () => {
+  await openTerminals(2, { scrollback: 100 });
+  const [culprit, neighbour] = terms as [GhosttyTerminal, GhosttyTerminal];
+  expect(moduleOf(culprit)).toBe(moduleOf(neighbour));
+  const engine = inside(culprit).vt!.engine as unknown as { x: Record<string, (...args: number[]) => number> };
+  engine.x = { ...engine.x, ghostty_terminal_get: () => { throw new WebAssembly.RuntimeError("unreachable"); } };
+  const restarted = [culprit, neighbour].map((term) => nextFailure(hostOf(term), (detail) => detail.restarting));
+  // a wheel over the pane asks the engine which screen it shows; the listener lets the trap go, so only the loss tells
+  const reported: unknown[] = [];
+  const onError = (event: Event): void => { reported.push((event as ErrorEvent).error); event.preventDefault(); };
+  const window = page.window as unknown as Window;
+  window.addEventListener("error", onError);
+  try {
+    hostOf(culprit).dispatchEvent(new WheelEvent("wheel", { deltaY: 40, bubbles: true }));
+  } catch (error) {
+    reported.push(error);
+  } finally {
+    window.removeEventListener("error", onError);
+  }
+  await Promise.all(restarted);
+  expect(reported.length).toBeGreaterThan(0);
+  expect(inside(culprit).restarts).toBe(1);
+  expect(inside(neighbour).restarts).toBe(0);
+  expect(moduleOf(culprit)).not.toBe(moduleOf(neighbour));
 });
 
 test("a culprit that traps again takes no other terminal down, and one that gives up gives its instance back", async () => {
