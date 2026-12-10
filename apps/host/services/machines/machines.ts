@@ -339,6 +339,21 @@ export function bridgeAgentNews(tell: () => void) {
   };
 }
 
+/** What a setup decided before its job runs (MachineManager.setup -> runSetup). */
+interface SetupRun {
+  readonly ssh: SshConnection;
+  readonly auto: boolean;
+  readonly keysOnly: boolean | undefined;
+  readonly runtime: Runtime;
+  readonly generation: number;
+  readonly switchingSession: boolean;
+  readonly machineId: string;
+  readonly existing: Runtime | undefined;
+  readonly target: SshTarget;
+  readonly moving: boolean;
+  readonly resumeRetry: boolean;
+}
+
 export class MachineManager {
   private machines = new Map<string, Runtime>();
   private jobs = new Map<string, JobState>();
@@ -1207,108 +1222,111 @@ export class MachineManager {
     const generation = ++runtime.generation;
     this.showUpdate(job);
     ssh.onOutput = (text) => { if (job.public.phase === "connecting" || job.public.phase === "authentication") job.public.ssh_output = text || null; };
-    let reached = false;
-    job.finished = (async () => {
-      try {
-        // an automatic update never asks: a PC that needs a password says so and waits
-        await ssh.start(auto || options.keysOnly ? undefined : (prompt, host) => {
-          job.public.phase = "authentication";
-          job.public.challenge = { id: randomUUID(), kind: host ? "host_key" : "secret", prompt };
-          this.step(job, { code: host ? "fingerprint" : "authentication" });
-          return this.wait(job);
-        });
-        reached = true;
-        this.stage(job, "checking", { code: "checking" });
-        await this.prepare(runtime, job);
-        if (job.abort.signal.aborted || runtime.generation !== generation || this.stopped) throw new Error("Setup cancelled");
-        if (job.accountAdd) job.public.account_add = await this.inspectForAccount(job, ssh, generation);
-        if (job.abort.signal.aborted || runtime.generation !== generation || this.stopped) throw new Error("Setup cancelled");
-        runtime.machine.enabled = true;
-        // the PC answered and was prepared: what fails from here on is a new run of failures
-        runtime.failingSince = undefined;
-        if (!switchingSession) this.machines.set(machineId, runtime);
-        await this.observe(runtime);
-        if (job.abort.signal.aborted || runtime.generation !== generation || this.stopped) throw new Error("Setup cancelled");
-        if (switchingSession && this.machines.get(machineId) !== existing) throw new Error("Setup cancelled");
-        const move = runtime.move;
-        runtime.move = undefined;
-        const left = { target: runtime.machine.target, error: runtime.machine.error, herdr: runtime.machine.herdr, snapshot: runtime.machine.snapshot, ownOvisAt: runtime.ownOvisAt, finishes: runtime.finishes.copy() };
-        try {
-          // The default session chosen by its socket is saved as herdr to start there when absent, never as that socket:
-          // a PC pinned to the socket would stop at "no longer running" after its reboot, and one saved with no choice
-          // at all would be asked again whenever another session started there before the default one
-          let saved = target;
-          if (job.defaultSocket) { saved = { ...target, start_new_herdr: true }; delete saved.herdr_socket; }
-          runtime.machine.target = saved;
-          if (move) {
-            runtime.machine.error = null;
-            if (move.herdr) runtime.machine.herdr = move.herdr;
-            if (move.ownOvisAt === null) delete runtime.ownOvisAt; else if (move.ownOvisAt) runtime.ownOvisAt = move.ownOvisAt;
-            if (move.snapshot) this.publish(runtime, move.snapshot, false, move.snapshotServer); else runtime.machine.snapshot = null;
-          }
-          if (runtime.machine.herdr_profile_id) {
-            this.profileState.allowConnection(runtime.machine.herdr_profile_id, saved);
-            if (job.installationApproved) this.profileState.approve(runtime.machine.herdr_profile_id, saved);
-          }
-          if (switchingSession) this.machines.set(machineId, runtime);
-          this.persist();
-        } catch (error) {
-          if (switchingSession) this.machines.set(machineId, existing!);
-          if (move) {
-            Object.assign(runtime.machine, { target: left.target, error: left.error, herdr: left.herdr, snapshot: left.snapshot });
-            if (left.ownOvisAt) runtime.ownOvisAt = left.ownOvisAt; else delete runtime.ownOvisAt;
-            runtime.finishes = left.finishes;
-          }
-          throw error;
-        }
-        if (switchingSession) this.disconnect(existing!);
-        if (move) { clearInterval(runtime.offerTimer); this.watchOwnOffer(runtime, runtime.generation); }
-        this.stage(job, "connected", { code: "connected" });
-        this.emit();
-      } catch (e) {
-        await job.accountAdd?.channel?.close();
-        const ownsRuntime = runtime.generation === generation;
-        if (ownsRuntime && !this.stopped && !job.abort.signal.aborted && job.public.phase !== "cancelled") {
-          this.remoteDiagnostics.failed(machineId, e instanceof MachineActionRequired ? "action_required" : "connection_lost", { operation: "bridge", machine_id: machineId });
-        }
-        const error = e instanceof Error ? e.message : String(e);
-        const unreachable = ownsRuntime && job.update && !!existing && !(e instanceof MachineActionRequired)
-          && (error === OWN_OVIS_AWAY || error === OWN_OVIS_GONE || error === OWN_OVIS_UNANSWERED || error === OWN_CHECK_RUNNING || (reached ? !ssh.connected() : !SSH_REFUSED.test(error)));
-        if (job.cancelling) await job.cancelling;
-        if (ownsRuntime) this.disconnect(runtime);
-        if (job.public.phase === "cancelled" || job.timedOut) {
-          if (ownsRuntime && !moving && runtime.machine.action_required === "windows_start_failed") { runtime.machine.state = "error"; this.emit(); }
-          else if (ownsRuntime && !switchingSession && (job.update || moving || resumeRetry || runtime.machine.action_required === "windows_login") && existing && runtime.machine.enabled && !this.stopped) {
-            runtime.machine.error = null; runtime.machine.action_required = null;
-            if (job.update && !moving && !job.timedOut) runtime.updateCancelled = true;
-            this.retryLater(runtime);
-          }
-          else if (ownsRuntime && runtime.machine.action_required === "windows_login") { runtime.machine.action_required = null; runtime.machine.error = null; this.emit(); }
-        } else {
-          job.public.phase = "failed"; this.step(job, { code: "failed" });
-          job.public.error = error;
-          job.public.error_code = e instanceof MachineActionRequired ? e.code ?? null : null;
-          if (moving) { if (!switchingSession && ownsRuntime && runtime.machine.enabled && !this.stopped) { runtime.machine.error = null; runtime.machine.action_required = null; this.retryLater(runtime); } }
-          else if (ownsRuntime && existing && runtime.machine.enabled && !this.stopped && e instanceof MachineActionRequired && e.action === "windows_login") { runtime.machine.error = error; runtime.machine.action_required = e.action; this.retryLater(runtime); }
-          else if (ownsRuntime && existing && runtime.machine.enabled && !this.stopped && !(e instanceof MachineActionRequired) && (unreachable || resumeRetry || runtime.machine.action_required === "windows_login")) {
-            runtime.machine.error = error;
-            if (!waitsOnApproval(runtime, error)) { runtime.machine.action_required = null; runtime.failingSince ??= this.now(); }
-            this.retryLater(runtime);
-          }
-          else if (ownsRuntime) { runtime.machine.state = "error"; runtime.machine.error = error; runtime.machine.action_required = e instanceof MachineActionRequired ? e.action : job.update && existing ? "update_bridge" : null; runtime.machine.found_herdr_sessions = e instanceof MachineActionRequired ? e.foundHerdrSessions : undefined; runtime.machine.found_ovis = e instanceof MachineActionRequired ? e.foundOvis : undefined; }
-          job.public.action_required = e instanceof MachineActionRequired ? e.action : job.update ? "update_bridge" : null;
-          job.public.found_herdr_sessions = e instanceof MachineActionRequired ? e.foundHerdrSessions : undefined;
-          job.public.found_ovis = e instanceof MachineActionRequired ? e.foundOvis : undefined;
-          if (ownsRuntime && job.runtime) job.runtime.machine.update_error = error;
-          this.emit();
-        }
-      } finally {
-        clearTimeout(job.timer); job.public.challenge = null; job.public.ssh_output = null; job.pending = undefined; job.ssh = undefined;
-        if (switchingSession && this.machines.get(machineId) === existing && existing.machine.enabled && !this.stopped && existing.machine.state === "reconnecting" && existing.retry === undefined) this.retryLater(existing);
-        if (job.runtime && !this.updateQueued.has(job.runtime.machine.id)) { job.runtime.machine.updating = null; this.emit(); }
-      }
-    })();
+    job.finished = this.runSetup(job, { ssh, auto, keysOnly: options.keysOnly, runtime, generation, switchingSession, machineId, existing, target, moving, resumeRetry });
     return job.public;
+  }
+  /** A setup job's run (setup): sign in, prepare, save the PC, or say what failed. What setup decided comes in `run`. */
+  private async runSetup(job: JobState, run: SetupRun): Promise<void> {
+    const { ssh, auto, keysOnly, runtime, generation, switchingSession, machineId, existing, target, moving, resumeRetry } = run;
+    let reached = false;
+    try {
+      // an automatic update never asks: a PC that needs a password says so and waits
+      await ssh.start(auto || keysOnly ? undefined : (prompt, host) => {
+        job.public.phase = "authentication";
+        job.public.challenge = { id: randomUUID(), kind: host ? "host_key" : "secret", prompt };
+        this.step(job, { code: host ? "fingerprint" : "authentication" });
+        return this.wait(job);
+      });
+      reached = true;
+      this.stage(job, "checking", { code: "checking" });
+      await this.prepare(runtime, job);
+      if (job.abort.signal.aborted || runtime.generation !== generation || this.stopped) throw new Error("Setup cancelled");
+      if (job.accountAdd) job.public.account_add = await this.inspectForAccount(job, ssh, generation);
+      if (job.abort.signal.aborted || runtime.generation !== generation || this.stopped) throw new Error("Setup cancelled");
+      runtime.machine.enabled = true;
+      // the PC answered and was prepared: what fails from here on is a new run of failures
+      runtime.failingSince = undefined;
+      if (!switchingSession) this.machines.set(machineId, runtime);
+      await this.observe(runtime);
+      if (job.abort.signal.aborted || runtime.generation !== generation || this.stopped) throw new Error("Setup cancelled");
+      if (switchingSession && this.machines.get(machineId) !== existing) throw new Error("Setup cancelled");
+      const move = runtime.move;
+      runtime.move = undefined;
+      const left = { target: runtime.machine.target, error: runtime.machine.error, herdr: runtime.machine.herdr, snapshot: runtime.machine.snapshot, ownOvisAt: runtime.ownOvisAt, finishes: runtime.finishes.copy() };
+      try {
+        // The default session chosen by its socket is saved as herdr to start there when absent, never as that socket:
+        // a PC pinned to the socket would stop at "no longer running" after its reboot, and one saved with no choice
+        // at all would be asked again whenever another session started there before the default one
+        let saved = target;
+        if (job.defaultSocket) { saved = { ...target, start_new_herdr: true }; delete saved.herdr_socket; }
+        runtime.machine.target = saved;
+        if (move) {
+          runtime.machine.error = null;
+          if (move.herdr) runtime.machine.herdr = move.herdr;
+          if (move.ownOvisAt === null) delete runtime.ownOvisAt; else if (move.ownOvisAt) runtime.ownOvisAt = move.ownOvisAt;
+          if (move.snapshot) this.publish(runtime, move.snapshot, false, move.snapshotServer); else runtime.machine.snapshot = null;
+        }
+        if (runtime.machine.herdr_profile_id) {
+          this.profileState.allowConnection(runtime.machine.herdr_profile_id, saved);
+          if (job.installationApproved) this.profileState.approve(runtime.machine.herdr_profile_id, saved);
+        }
+        if (switchingSession) this.machines.set(machineId, runtime);
+        this.persist();
+      } catch (error) {
+        if (switchingSession) this.machines.set(machineId, existing!);
+        if (move) {
+          Object.assign(runtime.machine, { target: left.target, error: left.error, herdr: left.herdr, snapshot: left.snapshot });
+          if (left.ownOvisAt) runtime.ownOvisAt = left.ownOvisAt; else delete runtime.ownOvisAt;
+          runtime.finishes = left.finishes;
+        }
+        throw error;
+      }
+      if (switchingSession) this.disconnect(existing!);
+      if (move) { clearInterval(runtime.offerTimer); this.watchOwnOffer(runtime, runtime.generation); }
+      this.stage(job, "connected", { code: "connected" });
+      this.emit();
+    } catch (e) {
+      await job.accountAdd?.channel?.close();
+      const ownsRuntime = runtime.generation === generation;
+      if (ownsRuntime && !this.stopped && !job.abort.signal.aborted && job.public.phase !== "cancelled") {
+        this.remoteDiagnostics.failed(machineId, e instanceof MachineActionRequired ? "action_required" : "connection_lost", { operation: "bridge", machine_id: machineId });
+      }
+      const error = e instanceof Error ? e.message : String(e);
+      const unreachable = ownsRuntime && job.update && !!existing && !(e instanceof MachineActionRequired)
+        && (error === OWN_OVIS_AWAY || error === OWN_OVIS_GONE || error === OWN_OVIS_UNANSWERED || error === OWN_CHECK_RUNNING || (reached ? !ssh.connected() : !SSH_REFUSED.test(error)));
+      if (job.cancelling) await job.cancelling;
+      if (ownsRuntime) this.disconnect(runtime);
+      if (job.public.phase === "cancelled" || job.timedOut) {
+        if (ownsRuntime && !moving && runtime.machine.action_required === "windows_start_failed") { runtime.machine.state = "error"; this.emit(); }
+        else if (ownsRuntime && !switchingSession && (job.update || moving || resumeRetry || runtime.machine.action_required === "windows_login") && existing && runtime.machine.enabled && !this.stopped) {
+          runtime.machine.error = null; runtime.machine.action_required = null;
+          if (job.update && !moving && !job.timedOut) runtime.updateCancelled = true;
+          this.retryLater(runtime);
+        }
+        else if (ownsRuntime && runtime.machine.action_required === "windows_login") { runtime.machine.action_required = null; runtime.machine.error = null; this.emit(); }
+      } else {
+        job.public.phase = "failed"; this.step(job, { code: "failed" });
+        job.public.error = error;
+        job.public.error_code = e instanceof MachineActionRequired ? e.code ?? null : null;
+        if (moving) { if (!switchingSession && ownsRuntime && runtime.machine.enabled && !this.stopped) { runtime.machine.error = null; runtime.machine.action_required = null; this.retryLater(runtime); } }
+        else if (ownsRuntime && existing && runtime.machine.enabled && !this.stopped && e instanceof MachineActionRequired && e.action === "windows_login") { runtime.machine.error = error; runtime.machine.action_required = e.action; this.retryLater(runtime); }
+        else if (ownsRuntime && existing && runtime.machine.enabled && !this.stopped && !(e instanceof MachineActionRequired) && (unreachable || resumeRetry || runtime.machine.action_required === "windows_login")) {
+          runtime.machine.error = error;
+          if (!waitsOnApproval(runtime, error)) { runtime.machine.action_required = null; runtime.failingSince ??= this.now(); }
+          this.retryLater(runtime);
+        }
+        else if (ownsRuntime) { runtime.machine.state = "error"; runtime.machine.error = error; runtime.machine.action_required = e instanceof MachineActionRequired ? e.action : job.update && existing ? "update_bridge" : null; runtime.machine.found_herdr_sessions = e instanceof MachineActionRequired ? e.foundHerdrSessions : undefined; runtime.machine.found_ovis = e instanceof MachineActionRequired ? e.foundOvis : undefined; }
+        job.public.action_required = e instanceof MachineActionRequired ? e.action : job.update ? "update_bridge" : null;
+        job.public.found_herdr_sessions = e instanceof MachineActionRequired ? e.foundHerdrSessions : undefined;
+        job.public.found_ovis = e instanceof MachineActionRequired ? e.foundOvis : undefined;
+        if (ownsRuntime && job.runtime) job.runtime.machine.update_error = error;
+        this.emit();
+      }
+    } finally {
+      clearTimeout(job.timer); job.public.challenge = null; job.public.ssh_output = null; job.pending = undefined; job.ssh = undefined;
+      if (switchingSession && this.machines.get(machineId) === existing && existing.machine.enabled && !this.stopped && existing.machine.state === "reconnecting" && existing.retry === undefined) this.retryLater(existing);
+      if (job.runtime && !this.updateQueued.has(job.runtime.machine.id)) { job.runtime.machine.updating = null; this.emit(); }
+    }
   }
   /**
    * Reads, over this job's connection, what the PC's own Ovis says of itself for an account add (its owner's recovery
