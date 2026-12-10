@@ -132,7 +132,7 @@ export function findLeftovers(group: number, token: string, skip: readonly numbe
 
 export type Finder = () => Promise<Search | null>;
 
-/** How many times in a row a look is made again for a process it could not tell yet: an exec ends within one 50 ms read. */
+/** How many looks one settledLook makes at most, for processes it could not tell yet. */
 const MAX_SETTLE_LOOKS = 10;
 
 const identity = ({ pid, started }: { pid: number; started: string | null }): string => `${pid}:${started}`;
@@ -140,14 +140,20 @@ const identity = ({ pid, started }: { pid: number; started: string | null }): st
 /**
  * One look, made again (every 50 ms, a retry interval and no bound on an exec) while it holds a process not seen pending
  * before (`seen`, by pid and start time): the next look finds it past its exec, carrying the token or not. A process
- * pending on two looks is not taken for the file's. One already found stays found while a later look still lists it,
- * found or pending (it may be in an exec of its own), and goes once a look no longer does. `failed` when a look could not
- * list the processes: what was found before it is still given.
+ * pending on two looks is not taken for the file's. One already found (`carried`, from an earlier look, or by an earlier
+ * look of this one) stays found while a later look still lists it, found or pending (it may be in an exec of its own),
+ * and goes once a look no longer does. `failed` when a look could not list the processes: what was found before it is
+ * still given.
  */
-async function settledLook(search: Finder, seen: Set<string>): Promise<{ found: Leftover[]; failed: boolean }> {
+async function settledLook(search: Finder, seen: Set<string>, carried: readonly Leftover[] = []): Promise<{ found: Leftover[]; failed: boolean }> {
+  const keep = (look: Search, earlier: readonly Leftover[]): Leftover[] => {
+    const listed = new Set([...look.found, ...look.pending].map(identity));
+    const now = new Set(look.found.map(identity));
+    return [...look.found, ...earlier.filter((leftover) => listed.has(identity(leftover)) && !now.has(identity(leftover)))];
+  };
   let result = await search();
-  if (result === null) return { found: [], failed: true };
-  let found = result.found;
+  if (result === null) return { found: [...carried], failed: true };
+  let found = keep(result, carried);
   for (let looks = 1; looks < MAX_SETTLE_LOOKS; looks++) {
     const fresh = result.pending.filter((candidate) => !seen.has(identity(candidate)));
     for (const candidate of fresh) seen.add(identity(candidate));
@@ -155,9 +161,7 @@ async function settledLook(search: Finder, seen: Set<string>): Promise<{ found: 
     await Bun.sleep(50);
     const again: Search | null = await search();
     if (again === null) return { found, failed: true };
-    const listed = new Set([...again.found, ...again.pending].map(identity));
-    const now = new Set(again.found.map(identity));
-    found = [...again.found, ...found.filter((leftover) => listed.has(identity(leftover)) && !now.has(identity(leftover)))];
+    found = keep(again, found);
     result = again;
   }
   return { found, failed: false };
@@ -188,10 +192,10 @@ export async function endLeftovers(group: number, token: string, graceMs = 5_000
   let left = first.found;
   while (left.length > 0 && Date.now() < deadline) {
     await Bun.sleep(50);
-    const again = await settledLook(search, seen);
-    // a look that failed keeps what was last found, so that it is still ended and reported
-    if (again.failed) { unknown = true; if (again.found.length > 0) left = again.found; break; }
+    // what was found carries over: a look that sees it mid-exec of its own keeps it, one that fails keeps it too
+    const again = await settledLook(search, seen, left);
     left = again.found;
+    if (again.failed) { unknown = true; break; }
   }
   const reported = new Map<number, Leftover>();
   for (let round = 0; round < 3 && left.length > 0; round++) {

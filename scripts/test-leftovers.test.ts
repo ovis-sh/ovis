@@ -203,6 +203,14 @@ describe("a process caught in the middle of its exec", () => {
     expect(await endLeftovers(1, "t", 0, gone.find)).toEqual({ left: [], unknown: false });
   });
 
+  it("keeps a child it found into the grace while the grace's looks see it mid-exec of its own, and lets it go once one no longer lists it", async () => {
+    const childPending = { pid: child.pid, started: child.started! };
+    const kept = scripted([{ found: [], pending: [childPending] }, { found: [child], pending: [] }, { found: [], pending: [childPending] }]);
+    expect(await endLeftovers(1, "t", 100, kept.find)).toEqual({ left: [child], unknown: false });
+    const gone = scripted([{ found: [], pending: [childPending] }, { found: [child], pending: [] }, { found: [], pending: [] }]);
+    expect(await endLeftovers(1, "t", 100, gone.find)).toEqual({ left: [], unknown: false });
+  });
+
   it("keeps a child it found when the look again cannot list the processes, and says so", async () => {
     const { find } = scripted([{ found: [child], pending: [stranger] }, null]);
     expect(await endLeftovers(1, "t", 0, find)).toEqual({ left: [child], unknown: true });
