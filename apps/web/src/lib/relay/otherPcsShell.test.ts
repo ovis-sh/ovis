@@ -190,7 +190,7 @@ describe("the account's PCs the sidebar lists (shellOtherPcs, pcOpenability)", (
         pcs.setInUse(otherPcId(row.server_id));
         await Promise.race([both.promise, new Promise((_, fail) => setTimeout(() => fail(new Error(`opened ${listeners.length}`)), 3_000))]);
       } finally { pcs.dispose(); }
-      expect(listeners).toEqual([undefined, undefined]);
+      expect(listeners.map((listener) => listener === undefined)).toEqual([true, true]);
     });
 
     it("PR 16: counts a tree the account key opened as account_key", async () => {
