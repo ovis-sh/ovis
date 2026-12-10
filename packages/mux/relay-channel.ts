@@ -5,10 +5,12 @@
 import type { DeviceKind } from "../protocol/access.ts";
 import { PENDING_MS, pairFingerprint, signPairProof } from "../protocol/pair-fingerprint.ts";
 import { ACCOUNT_APPROVAL } from "./relay-mux.ts";
-import { channelBinding, openClientSecureChannel, PROTECTED_HANDSHAKE_FAILED_CLOSE_CODE } from "./relay-e2ee.ts";
+import { channelBinding, helloDigest, openClientSecureChannel, PROTECTED_HANDSHAKE_FAILED_CLOSE_CODE } from "./relay-e2ee.ts";
+import { nextSuiteRecord, suiteNotice } from "../crypto/suite-record.ts";
+import type { SuiteNotice, SuiteRecord } from "../crypto/suite-record.ts";
 import { fromBase64Url, PAIR_APPROVAL_MS, pairCommitment, pairDigits, randomPairNonce, toBase64Url } from "../crypto/relay-pair-sas.ts";
 import type { SecureChannel, Transport } from "./relay-e2ee.ts";
-import { ACCOUNT_FEATURE, ACCOUNT_LISTING_ERRORS, ACCOUNT_OPENS_ALL_FEATURE, decodeFrame, DIRECT_CARRIER, E2EE_REKEY, DIRECT_TAILNET, FrameType, isDirectCarrier, isTailnetCarrier, KEY_PROOF_FEATURE, LARGE_WS_MESSAGES, LIMITS_V1, MuxProtocolError, PAIR_INTENT_ACCOUNT, PAIR_INTENT_PC, PAIR_INTENT_VOUCHED, PAIR_PC_PROOF, PAIR_SAS_FEATURE, PC_CODE_ACCOUNT_ONLY, RELAY_HINTS, RELAY_PROTOCOL, SERVER_TIME_HEADER } from "./relay-mux.ts";
+import { ACCOUNT_FEATURE, ACCOUNT_LISTING_ERRORS, ACCOUNT_OPENS_ALL_FEATURE, decodeFrame, DIRECT_CARRIER, E2EE_REKEY, E2EE_SUITE, DIRECT_TAILNET, FrameType, isDirectCarrier, isTailnetCarrier, KEY_PROOF_FEATURE, LARGE_WS_MESSAGES, LIMITS_V1, MuxProtocolError, PAIR_INTENT_ACCOUNT, PAIR_INTENT_PC, PAIR_INTENT_VOUCHED, PAIR_PC_PROOF, PAIR_SAS_FEATURE, PC_CODE_ACCOUNT_ONLY, RELAY_HINTS, RELAY_PROTOCOL, SERVER_TIME_HEADER } from "./relay-mux.ts";
 import { hintedRelay, hintedRelays, relayCandidates } from "../protocol/relay-regions.ts";
 import { MuxEngine, MUX_SETUP_MS } from "./relay-mux-engine.ts";
 import type { MuxOptions, SessionFrame } from "./relay-mux-engine.ts";
@@ -97,6 +99,23 @@ export class RelayAdmissionTimeoutError extends Error {
     this.name = "RelayAdmissionTimeoutError";
   }
 }
+
+/** The close a client sends when the PC's `hello_sha256` is not the digest of the hello it sent: the offer was changed on the way. */
+export const OFFER_CHANGED_CLOSE = 4012;
+
+/**
+ * The PC answered another hello than the one this client sent: something on the way changed the security offer. Final,
+ * never retried: its code is one the transport already ends an attempt on.
+ */
+export class SecurityOfferChangedError extends MuxProtocolError {
+  constructor() {
+    super("unsupported_transport", "The connection changed the security offer on its way to the PC");
+    this.name = "SecurityOfferChangedError";
+  }
+}
+
+/** The Noise suite every channel opened here runs: NK, suite 1. */
+const CHANNEL_SUITE = 1;
 
 export class RelayPcOfflineError extends MuxProtocolError {
   constructor() {
@@ -235,6 +254,11 @@ export interface RelayChannel {
    * channel openRelayChannel makes has it; a stand-in a caller makes may not.
    */
   readonly epochs?: () => { send: number; receive: number };
+  /**
+   * The suite this channel runs, and the notice to show when it is weaker than the strongest this device had with the PC
+   * (packages/crypto/suite-record.ts suiteNotice). Every channel openRelayChannel makes has it; a stand-in may not.
+   */
+  readonly security?: { readonly suite: number; readonly notice?: SuiteNotice };
   close(): void;
 }
 
@@ -307,7 +331,8 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
     const opensAll = options.accountOpensAll === true && !comparing;
     // an older PC selects none of these; a comparison names what it asks for, so the PC's prompt can say it
     // rekey is offered by every attempt: a PC that selects it names its interval in the final WELCOME
-    const offered: readonly string[] = [E2EE_REKEY, ...comparing
+    // and the strip check: a PC that selects it states which hello it answered, in its final WELCOME
+    const offered: readonly string[] = [E2EE_REKEY, E2EE_SUITE, ...comparing
       ? [ACCOUNT_FEATURE, PAIR_SAS_FEATURE, options.intent === "account" ? PAIR_INTENT_ACCOUNT : options.intent === "vouched" ? PAIR_INTENT_VOUCHED : PAIR_INTENT_PC, ...(options.intent === "vouched" ? [PAIR_PC_PROOF] : []),
         // and reads why a PC refused it when the account service did not answer that PC (account_unreachable)
         ...(options.intent === "account" ? [ACCOUNT_LISTING_ERRORS] : [])]
@@ -333,6 +358,8 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
     let answered: Uint8Array | undefined;
     let server: RelayServerInfo = { version: "", relayProtocol: RELAY_PROTOCOL };
     let receipt: Uint8Array | undefined;
+    /** set once a final WELCOME stated the digest of this client's hello and it matched, with the record it carried */
+    let stated: { readonly record: unknown } | undefined;
     let incoming = Promise.resolve();
     const isClosed = (): boolean => phase === "closed";
     const stop = (error: Error, code = 4000): void => {
@@ -372,6 +399,21 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
       mux.sendSession(frame);
       return mux.flush();
     };
+    /**
+     * The first thing done with a final WELCOME, before its version or features are read or anything is sent on it. The
+     * decoder already refused a `hello_sha256` that is not the canonical spelling of 32 bytes; a WELCOME that selects the
+     * check without one is an inconsistent answer from the authenticated PC: both are protocol errors, never a changed
+     * offer. Only a well-formed digest is compared, and another one than this client's means its hello was changed on the
+     * way. No digest and no selection: a PC from before the check, never a strip.
+     */
+    const checkOffer = (payload: { readonly features: readonly string[]; readonly hello_sha256?: string; readonly suite_record?: unknown }): void => {
+      if (payload.hello_sha256 === undefined) {
+        if (payload.features.includes(E2EE_SUITE)) throw new MuxProtocolError("protocol_error", "The PC selected the strip check without hello_sha256");
+        return;
+      }
+      if (!secure || payload.hello_sha256 !== helloDigest(secure)) throw new SecurityOfferChangedError();
+      stated = { record: payload.suite_record };
+    };
     const receive = async (data: string | ArrayBuffer): Promise<void> => {
       if (phase === "closed") return;
       if (typeof data === "string") throw new MuxProtocolError("protocol_error", "Expected binary mux frame");
@@ -387,6 +429,7 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
       }
       if (phase === "welcome" && frame.type === FrameType.WELCOME) {
         if (comparing && frame.payload.provisional && !passed) { passed = bytes; return; }
+        if (!frame.payload.provisional) checkOffer(frame.payload);
         // before any credential: a PC of another relay generation is an update, not a pairing
         if (frame.payload.relay_protocol !== RELAY_PROTOCOL) throw new MuxProtocolError("unsupported_version", `The PC speaks relay protocol ${frame.payload.relay_protocol}`);
         server = { version: frame.payload.server_version, relayProtocol: frame.payload.relay_protocol, features: frame.payload.features, minSupportedClient: frame.payload.min_supported_client };
@@ -471,6 +514,7 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
       // a PC that selects something (the account feature) answers HELLO after the provisional WELCOME this
       // phone already signed in on: the same nonce, so the sign-in stands, and only what it selected is new
       if (phase === "auth" && frame.type === FrameType.WELCOME && !frame.payload.provisional && provisionalNonce !== undefined && !answered) {
+        checkOffer(frame.payload);
         if (frame.payload.nonce !== provisionalNonce || frame.payload.relay_protocol !== RELAY_PROTOCOL) throw new MuxProtocolError("protocol_error", "The PC's answer to HELLO changed its WELCOME");
         if (frame.payload.features.some((feature) => !offered.includes(feature))) throw new MuxProtocolError("unsupported_extension", "Server selected unoffered features");
         server = { version: frame.payload.server_version, relayProtocol: frame.payload.relay_protocol, features: frame.payload.features, minSupportedClient: frame.payload.min_supported_client };
@@ -485,6 +529,8 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
       if (offer.code === undefined && !comparing && frame.payload.device_id !== device.device_id) {
         throw new MuxProtocolError("auth_failed", "AUTH_OK named a different device");
       }
+      let security: { readonly suite: number; readonly notice?: SuiteNotice } = { suite: CHANNEL_SUITE };
+      let recordChange: string | undefined;
       const admitted = await store.update(offer.server_id, (current) => {
         // a first pairing's key is saved only now that the PC has admitted it (device.ts getDevice)
         const kept = current ?? (device.device_id === null ? device : undefined);
@@ -496,9 +542,23 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
         // in place of the PC's own preference: the next start opens there first
         const { relays: _named, ...rest } = kept;
         const relays = hintedRelays(kept.relay, frame.payload.relays);
+        // a PC that stated the digest is new enough to say which suite it chose; one that did not is older software.
+        // The record only from the first: checked and stored, or logged and ignored, never a reason to refuse
+        const { best, notice } = suiteNotice(kept.suite?.best, CHANNEL_SUITE, stated !== undefined);
+        security = { suite: CHANNEL_SUITE, ...(notice === undefined ? {} : { notice }) };
+        let record: SuiteRecord | undefined = kept.suite?.record;
+        if (stated) {
+          const next = nextSuiteRecord(record, stated.record, offer.server_id);
+          record = next.record;
+          recordChange = next.change;
+        }
         return { ...rest, device_id: frame.payload.device_id, relay: hintedRelay(kept.relay, raced ? [raced.relay] : frame.payload.relays),
-          ...(relays ? { relays } : {}), ...(options.offerDirect ? { direct: frame.payload.direct ?? [] } : {}) };
+          ...(relays ? { relays } : {}), ...(options.offerDirect ? { direct: frame.payload.direct ?? [] } : {}),
+          suite: { best, ...(record === undefined ? {} : { record }) } };
       });
+      if (security.notice !== undefined) console.warn(`Ovis: the connection to PC ${offer.server_id} uses a weaker security suite (${security.notice})`);
+      if (recordChange === "invalid") console.warn(`Ovis: PC ${offer.server_id} sent a suite record that did not verify; it was not stored`);
+      else if (recordChange !== undefined) console.warn(`Ovis: PC ${offer.server_id} sent a suite record that replaced the stored one (${recordChange})`);
       if (options.signal?.aborted || !secure?.isOpen() || !mux || !welcome) return;
       if (passed) mux.receive(passed);
       mux.receive(welcome);
@@ -514,9 +574,11 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
         ...(direct === undefined ? {} : { direct }),
         get carrierOpen() { return phase === "ready" && socket.readyState === OPEN; },
         epochs: () => secure?.epochs() ?? { send: 0, receive: 0 },
+        security,
         close: () => stop(new MuxProtocolError("internal_error", "Relay channel closed")) });
     };
-    const failed = (error: unknown): void => stop(error instanceof Error ? error : new Error(String(error)));
+    const failed = (error: unknown): void => stop(error instanceof Error ? error : new Error(String(error)),
+      error instanceof SecurityOfferChangedError ? OFFER_CHANGED_CLOSE : undefined);
     let rekeying = false;
     /**
      * Turns rekey on as the final WELCOME that selects it is decrypted, not in the queue `receive` reads it from: the

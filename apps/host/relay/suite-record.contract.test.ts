@@ -1,0 +1,493 @@
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { utf8ToBytes } from "@noble/hashes/utils.js";
+import { fromBase64Url, toBase64Url } from "../../../packages/crypto/relay-pair-sas.ts";
+import { deriveServerId } from "../../../packages/crypto/relay-server-proof.ts";
+import { signSuiteRecord, verifySuiteRecord } from "../../../packages/crypto/suite-record.ts";
+import type { SuiteRecord } from "../../../packages/crypto/suite-record.ts";
+import { OFFER_CHANGED_CLOSE, openRelayChannel, SecurityOfferChangedError } from "../../../packages/mux/relay-channel.ts";
+import type { RelaySocket } from "../../../packages/mux/relay-channel.ts";
+import type { RelayDevice, RelayDeviceStore } from "../../../packages/mux/relay-device.ts";
+import {
+  exportPublicKey, generateKeyPair, helloDigest, openClientSecureChannel, openDaemonSecureChannel, PROTECTED_HANDSHAKE_FAILED_CLOSE_CODE,
+} from "../../../packages/mux/relay-e2ee.ts";
+import type { KeyPair, SecureChannel, Transport, TransportMessage } from "../../../packages/mux/relay-e2ee.ts";
+import { ACCOUNT_FEATURE, decodeFrame, E2EE_REKEY, E2EE_SUITE, FrameType, MuxProtocolError, PAIR_INTENT_PC, PAIR_SAS_FEATURE } from "../../../packages/mux/relay-mux.ts";
+import type { MuxFrame } from "../../../packages/mux/relay-mux.ts";
+import type { RelayOffer } from "../../../packages/mux/relay-offer.ts";
+import { DirectCarrier } from "./direct.ts";
+import { loadRelayIdentity } from "./identity.ts";
+import { RelaySession } from "./session.ts";
+import { signedSuiteRecord } from "./suites.ts";
+import { bounded, deferred, relayConnection, relayDevice, relayFixture } from "./test-helpers.ts";
+
+const cleanup: (() => unknown)[] = [];
+afterEach(async () => { for (const step of cleanup.splice(0).reverse()) await step(); });
+
+const SEQ = 1_765_324_800_123;
+interface Close { readonly by: "phone" | "pc"; readonly code: number }
+
+/**
+ * The relay between the phone's socket and the PC's carrier, in memory: the relay's `assigned` as soon as the phone
+ * listens, then every frame straight across, the text frames kept as the relay saw them. `editHello` rewrites the first
+ * text the phone sends, the Noise hello, on its way to the PC. An end that closes is told nothing back; the other end
+ * hears the relay's close (1001 to the PC, 1012 to the phone).
+ */
+function relayTap(editHello?: (text: string) => string) {
+  const texts: { readonly from: "phone" | "pc"; readonly text: string }[] = [];
+  const closed = deferred<Close>();
+  let first: Close | undefined;
+  let listener: RelaySocket["onmessage"] = null;
+  let assigned = false;
+  const end = (close: Close): void => {
+    if (first) return;
+    first = close;
+    closed.resolve(close);
+    if (close.by === "phone") pc.onclose?.(1001, "client gone");
+    else phone.onclose?.(new CloseEvent("close", { code: 1012, reason: "server gone" }));
+  };
+  const phone: RelaySocket = {
+    binaryType: "arraybuffer",
+    get readyState() { return first ? 3 : 1; },
+    send: (data) => {
+      if (first) return;
+      let sent = data;
+      if (typeof data === "string") {
+        if (editHello && !texts.some((text) => text.from === "phone")) sent = editHello(data);
+        texts.push({ from: "phone", text: sent as string });
+      }
+      void pc.onmessage?.({ data: sent, isBinary: typeof sent !== "string" });
+    },
+    close: (code = 1000) => end({ by: "phone", code }),
+    get onmessage() { return listener; },
+    set onmessage(handler) {
+      listener = handler;
+      if (!handler || assigned) return;
+      assigned = true;
+      handler(new MessageEvent("message", { data: JSON.stringify({ type: "assigned", connection_id: "0".repeat(32) }) }));
+    },
+    onclose: null,
+    onerror: null,
+  };
+  const pc: Transport = {
+    send: (data) => {
+      if (first) return;
+      if (typeof data === "string") texts.push({ from: "pc", text: data });
+      phone.onmessage?.(new MessageEvent("message", { data }));
+    },
+    close: (code = 1000) => end({ by: "pc", code }),
+    onmessage: null, onclose: null, onerror: null,
+  };
+  return {
+    phone, pc, closed: closed.promise,
+    get ended(): Close | undefined { return first; },
+    get hello(): string | undefined { return texts.find((text) => text.from === "phone")?.text; },
+  };
+}
+
+/**
+ * Rewrites the JSON of the PC's final WELCOME past the PC's own encoder, which refuses what these tests send. The
+ * channel itself keeps its place, so the PC still reads the digest of the hello it kept for it.
+ */
+function rewriteFinalWelcome(daemon: SecureChannel, rewrite: (welcome: Record<string, unknown>) => Record<string, unknown>): void {
+  const send = daemon.send.bind(daemon);
+  daemon.send = (data) => {
+    if (typeof data === "string" || new Uint8Array(data)[1] !== FrameType.WELCOME) return send(data);
+    const bytes = new Uint8Array(data);
+    const welcome = JSON.parse(new TextDecoder().decode(bytes.subarray(8))) as Record<string, unknown>;
+    if (welcome.provisional === true) return send(data);
+    const body = new TextEncoder().encode(JSON.stringify(rewrite(welcome)));
+    const changed = new Uint8Array(8 + body.byteLength);
+    changed.set(bytes.subarray(0, 8));
+    changed.set(body, 8);
+    return send(changed.buffer);
+  };
+}
+
+const sign = (keys: KeyPair, suites: readonly number[], seq: number): SuiteRecord =>
+  signSuiteRecord(keys.secretKey, deriveServerId(keys.publicKey), suites, seq);
+
+interface Pc { readonly keys: KeyPair; readonly serverId: string }
+
+/** A paired phone signing in to a real host session through `relayTap`, with an in-memory device store. */
+async function connect({ editHello, editWelcome, record, suite }: {
+  readonly editHello?: (text: string) => string;
+  readonly editWelcome?: (welcome: Record<string, unknown>) => Record<string, unknown>;
+  /** what the PC sends as its suite record; a fresh one over [1] by default */
+  readonly record?: (pc: Pc) => unknown;
+  /** what the phone stored of this PC's suites before */
+  readonly suite?: (pc: Pc) => RelayDevice["suite"];
+} = {}) {
+  const fixture = relayFixture();
+  cleanup.push(() => fixture.close());
+  const device = await relayDevice(fixture);
+  const keys = generateKeyPair();
+  const pc: Pc = { keys, serverId: deriveServerId(keys.publicKey) };
+  const offer: RelayOffer = { v: 1, server_id: pc.serverId, server_public_key: exportPublicKey(keys.publicKey), relay: "wss://relay.ovis.example" };
+  const stored = suite?.(pc);
+  let saved: RelayDevice | undefined = { server_id: offer.server_id, device_id: device.id, private_key: device.keys.privateKey,
+    public_spki: device.publicKey, label: "Phone", server_public_key: offer.server_public_key, relay: offer.relay, ...(stored ? { suite: stored } : {}) };
+  let writes = 0;
+  const store: RelayDeviceStore = {
+    get: async () => saved, update: async (_id, change) => { writes += 1; return (saved = change(saved)); },
+    list: async () => saved ? [saved] : [], remove: async () => { saved = undefined; },
+  };
+  const tap = relayTap(editHello);
+  // what the PC's session read, by frame type: the phone's HELLO may come before the session exists, and is held for it
+  const read: number[] = [];
+  const early: (string | ArrayBuffer)[] = [];
+  let session: RelaySession | undefined;
+  const daemonOpening = openDaemonSecureChannel(tap.pc, { daemonKeyPair: keys, events: { onmessage: (data) => {
+    if (typeof data !== "string") read.push(decodeFrame(new Uint8Array(data)).type);
+    if (session) session.receive(data); else early.push(data);
+  } } });
+  const opening = openRelayChannel(offer, { store, socket: () => tap.phone });
+  // a refused open is read by its test, after this returns
+  opening.catch(() => {});
+  const daemon = await bounded(daemonOpening, 10_000, "the PC's protected channel");
+  if (editWelcome) rewriteFinalWelcome(daemon, editWelcome);
+  const sent = record?.(pc);
+  session = new RelaySession({
+    channel: daemon, services: fixture.app.context.services, port: fixture.app.port,
+    serverId: offer.server_id, serverVersion: "0.5.17", minSupportedClient: "0.4.20", routingOverhead: 0, maxWireMessageBytes: 256 * 1024,
+    suiteRecord: () => (sent ?? sign(keys, [1], SEQ)) as SuiteRecord,
+  });
+  for (const data of early.splice(0)) session.receive(data);
+  return {
+    tap, daemon, pc, opening, read,
+    get saved(): RelayDevice | undefined { return saved; },
+    get writes(): number { return writes; },
+    async opened() {
+      const channel = await bounded(opening, 10_000, "the phone's channel");
+      cleanup.push(() => channel.close());
+      return channel;
+    },
+  };
+}
+
+function warnings(): () => string[] {
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  cleanup.push(() => warn.mockRestore());
+  return () => warn.mock.calls.map((call) => String(call[0]));
+}
+
+const digestOf = (text: string | undefined): string => toBase64Url(sha256(utf8ToBytes(text ?? "")));
+
+describe("E-03 strip check and suite record, real host session and real phone channel", () => {
+  it("states the digest of the hello the relay carried, and the phone stores the record over [1] with best 1", async () => {
+    const log = warnings();
+    const link = await connect();
+    const channel = await link.opened();
+    expect(channel.server.features).toContain(E2EE_SUITE);
+    expect(helloDigest(link.daemon)).toBe(digestOf(link.tap.hello));
+    expect(channel.security).toEqual({ suite: 1 });
+    expect(link.saved?.suite?.best).toBe(1);
+    expect(link.saved?.suite?.record).toEqual(sign(link.pc.keys, [1], SEQ));
+    expect(log()).toEqual([]);
+  });
+
+  // (d): the last three leave the JSON equal and change only its bytes
+  it.each([
+    ["changes key", (text: string) => JSON.stringify({ ...JSON.parse(text), key: exportPublicKey(generateKeyPair().publicKey) })],
+    ["reorders two fields", (text: string) => { const { type, key, ...rest } = JSON.parse(text); return JSON.stringify({ key, type, ...rest }); }],
+    ["appends a space", (text: string) => `${text} `],
+    ["writes one letter of a field name as an escape", (text: string) => text.replace('"type"', '"t\\u0079pe"')],
+  ])("refuses a hello the relay %s: SecurityOfferChangedError, a 4012 close, no stream and no store write", async (_, edit) => {
+    const link = await connect({ editHello: edit });
+    const refusal = await bounded(link.opening.then(() => undefined, (error: unknown) => error), 10_000, "the refused open");
+    expect(refusal).toBeInstanceOf(SecurityOfferChangedError);
+    expect(await bounded(link.tap.closed, 10_000, "the carrier's close")).toEqual({ by: "phone", code: OFFER_CHANGED_CLOSE });
+    // the PC answered the hello it got: the refusal is the phone's, on the PC's own word
+    expect(helloDigest(link.daemon)).toBe(digestOf(link.tap.hello));
+    expect(link.read.every((type) => type === FrameType.HELLO || type === FrameType.AUTH)).toBe(true);
+    expect(link.writes).toBe(0);
+  });
+
+  // (i)
+  it.each([
+    ["a flipped signature bit", (pc: Pc) => { const record = sign(pc.keys, [1], SEQ + 1); const sig = fromBase64Url(record.sig); sig[0]! ^= 1; return { ...record, sig: toBase64Url(sig) }; }, false, "did not verify"],
+    ["another key than the stored one", (pc: Pc) => signSuiteRecord(generateKeyPair().secretKey, pc.serverId, [1], SEQ + 1), true, "other_key"],
+    ["the stored seq with other suites", (pc: Pc) => sign(pc.keys, [2, 1], SEQ), true, "same_seq_other_suites"],
+    ["a lower seq", (pc: Pc) => sign(pc.keys, [1], SEQ - 1), true, "lower_seq"],
+  ] as const)("connects on a record with %s: stored or not, logged, never refused", async (_, record, stored, logged) => {
+    const log = warnings();
+    let sent: unknown;
+    let before: SuiteRecord | undefined;
+    const link = await connect({
+      record: (pc) => (sent = record(pc)),
+      suite: (pc) => ({ best: 1, record: before = sign(pc.keys, [1], SEQ) }),
+    });
+    const channel = await link.opened();
+    expect(channel.security).toEqual({ suite: 1 });
+    expect(link.tap.ended).toBeUndefined();
+    expect(link.saved?.suite).toEqual({ best: 1, record: (stored ? sent : before) as SuiteRecord });
+    expect(log().filter((line) => line.includes(logged))).toHaveLength(1);
+  });
+
+  // (j)
+  it("stores no record keyed by a small-order point with an all-zero signature, and connects", async () => {
+    const log = warnings();
+    const link = await connect({ record: (pc) => ({ v: 1, server_id: pc.serverId, suites: [1], seq: SEQ,
+      key: toBase64Url(Uint8Array.from([1, ...new Uint8Array(31)])), sig: toBase64Url(new Uint8Array(64)) }) });
+    const channel = await link.opened();
+    expect(channel.security).toEqual({ suite: 1 });
+    expect(link.saved?.suite).toEqual({ best: 1 });
+    expect(log().filter((line) => line.includes("did not verify"))).toHaveLength(1);
+  });
+
+  // (k): each value differs from the phone's digest, and the shape is judged before the comparison
+  it.each([
+    ["no hello_sha256", (welcome: Record<string, unknown>) => { const { hello_sha256: _, ...rest } = welcome; return rest; }],
+    ["a hello_sha256 of 42 characters", (welcome: Record<string, unknown>) => ({ ...welcome, hello_sha256: String(welcome.hello_sha256).slice(0, 42) })],
+    ["a hello_sha256 of 43 characters that does not encode back to itself", (welcome: Record<string, unknown>) => {
+      const digest = String(welcome.hello_sha256);
+      const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+      return { ...welcome, hello_sha256: digest.slice(0, 42) + alphabet[alphabet.indexOf(digest.at(-1)!) + 1] };
+    }],
+  ])("fails the open as a protocol error when a PC selects the check with %s: not a changed offer, no 4012", async (_, rewrite) => {
+    const link = await connect({ editWelcome: rewrite });
+    const refusal = await bounded(link.opening.then(() => undefined, (error: unknown) => error), 10_000, "the refused open");
+    expect(refusal).toBeInstanceOf(MuxProtocolError);
+    expect(refusal).not.toBeInstanceOf(SecurityOfferChangedError);
+    expect((refusal as MuxProtocolError).code).toBe("protocol_error");
+    const close = await bounded(link.tap.closed, 10_000, "the carrier's close");
+    expect(close.by).toBe("phone");
+    expect(close.code).not.toBe(OFFER_CHANGED_CLOSE);
+    expect(link.writes).toBe(0);
+  });
+
+  it("reads a WELCOME without the check as an older PC: connects on suite 1, names it with a stored best of 2, and keeps best and record", async () => {
+    const log = warnings();
+    let before: SuiteRecord | undefined;
+    const link = await connect({
+      editWelcome: ({ hello_sha256: _, suite_record: __, ...welcome }) => ({ ...welcome, features: (welcome.features as string[]).filter((name) => name !== E2EE_SUITE) }),
+      suite: (pc) => ({ best: 2, record: before = sign(pc.keys, [2, 1], SEQ) }),
+    });
+    const channel = await link.opened();
+    expect(channel.server.features).not.toContain(E2EE_SUITE);
+    expect(channel.security).toEqual({ suite: 1, notice: "pc_older" });
+    expect(link.saved?.suite).toEqual({ best: 2, record: before! });
+    expect(log().filter((line) => line.includes("pc_older"))).toHaveLength(1);
+  });
+
+  // (m): the invariant that lets a WELCOME without the digest mean an older PC
+  it("states the digest in a final WELCOME that selects the check, for every combination of what the PC selects", async () => {
+    const offers = [[E2EE_SUITE], [E2EE_SUITE, E2EE_REKEY, ACCOUNT_FEATURE], [E2EE_SUITE, ACCOUNT_FEATURE, PAIR_SAS_FEATURE, PAIR_INTENT_PC]];
+    const wrong: string[] = [];
+    for (const signInOnly of [false, true]) for (const noSasPairing of [false, true]) for (const windowOpen of [false, true]) for (const features of offers) {
+      const named = `signInOnly ${signInOnly}, noSasPairing ${noSasPairing}, window ${windowOpen ? "open" : "closed"}, offer ${features.join(" ")}`;
+      const fixture = relayFixture();
+      cleanup.push(() => fixture.close());
+      const approvals = fixture.app.context.services.relay.approvals;
+      if (windowOpen) approvals.openWindow();
+      const connection = await relayConnection(fixture, { signInOnly, noSasPairing });
+      if (windowOpen) approvals.closeWindow();
+      const final = deferred<MuxFrame>();
+      connection.onFrame = (frame) => { if (frame.type === FrameType.WELCOME && !frame.payload.provisional) final.resolve(frame); };
+      await connection.hello(features);
+      const welcome = await bounded(final.promise, 10_000, `the final WELCOME with ${named}`);
+      const payload = welcome.type === FrameType.WELCOME ? welcome.payload : undefined;
+      if (!payload?.features.includes(E2EE_SUITE) || payload.hello_sha256 !== helloDigest(connection.daemon)
+        || helloDigest(connection.daemon) !== helloDigest(connection.channel)) wrong.push(named);
+      connection.stop();
+    }
+    expect(wrong).toEqual([]);
+  }, 30_000);
+});
+
+/**
+ * A client and the PC's end of a Noise handshake, joined in memory, with the client's hello handed to the PC as `deliver`
+ * makes it: as byte-backed text, as binary, with its bytes changed. What the PC sends, and the code it closes with, are kept.
+ */
+async function pcFedHello(deliver: (hello: string) => TransportMessage) {
+  const keys = generateKeyPair();
+  const sentByPc: (string | ArrayBuffer)[] = [];
+  const pcClosed = deferred<number>();
+  let hello: string | undefined;
+  const client: Transport = {
+    onmessage: null, onclose: null, onerror: null,
+    send: (data) => {
+      const first = hello === undefined && typeof data === "string";
+      if (first) hello = data;
+      pc.onmessage?.(first ? deliver(data) : { data, isBinary: typeof data !== "string" });
+    },
+    close: () => {},
+  };
+  const pc: Transport = {
+    onmessage: null, onclose: null, onerror: null,
+    send: (data) => { sentByPc.push(data); client.onmessage?.({ data, isBinary: typeof data !== "string" }); },
+    close: (code = 1000, reason = "") => { pcClosed.resolve(code); pc.onclose?.(code, reason); },
+  };
+  const opening = openDaemonSecureChannel(pc, { daemonKeyPair: keys });
+  const settled = opening.then(() => undefined, (error: unknown) => error);
+  const clientChannel = await openClientSecureChannel(client, { daemonPublicKeyB64: exportPublicKey(keys.publicKey) });
+  cleanup.push(() => clientChannel.close());
+  return { opening, settled, clientChannel, sentByPc, pcClosed: pcClosed.promise, get hello() { return hello ?? ""; } };
+}
+
+const bytesOf = (text: string, before: readonly number[] = []): ArrayBuffer => Uint8Array.from([...before, ...utf8ToBytes(text)]).buffer;
+
+/**
+ * A client WebSocket written by hand over TCP, so that a text message can go out in several frames as RFC 6455 allows:
+ * the first text it sends, the Noise hello, in `parts` frames, everything else in one. It reads the server's unfragmented
+ * frames, answers a ping and a close, and holds what comes before anyone listens.
+ */
+async function handWrittenSocket(port: number, parts: number) {
+  const frames: { readonly fin: boolean; readonly opcode: number; readonly payload: Uint8Array }[] = [];
+  const upgraded = deferred<void>();
+  const held: (string | ArrayBuffer)[] = [];
+  let listener: RelaySocket["onmessage"] = null;
+  let state = 0;
+  let textSent = false;
+  let buffered = new Uint8Array(0);
+  let socket: Awaited<ReturnType<typeof Bun.connect>> | undefined;
+  const write = (fin: boolean, opcode: number, payload: Uint8Array): void => {
+    frames.push({ fin, opcode, payload: payload.slice() });
+    const head = payload.length < 126 ? 2 : payload.length < 65_536 ? 4 : 10;
+    const frame = new Uint8Array(head + 4 + payload.length);
+    const view = new DataView(frame.buffer);
+    frame[0] = (fin ? 0x80 : 0) | opcode;
+    if (head === 2) frame[1] = 0x80 | payload.length;
+    else if (head === 4) { frame[1] = 0x80 | 126; view.setUint16(2, payload.length); }
+    else { frame[1] = 0x80 | 127; view.setBigUint64(2, BigInt(payload.length)); }
+    const mask = crypto.getRandomValues(new Uint8Array(4));
+    frame.set(mask, head);
+    for (let at = 0; at < payload.length; at++) frame[head + 4 + at] = payload[at]! ^ mask[at % 4]!;
+    socket?.write(frame);
+  };
+  const closed = (code: number): void => {
+    if (state === 3) return;
+    state = 3;
+    relay.onclose?.(new CloseEvent("close", { code }));
+  };
+  const deliver = (data: string | ArrayBuffer): void => {
+    if (listener) listener(new MessageEvent("message", { data }));
+    else held.push(data);
+  };
+  const read = (): void => {
+    if (state === 0) {
+      const text = new TextDecoder("latin1").decode(buffered);
+      const end = text.indexOf("\r\n\r\n");
+      if (end < 0) return;
+      if (!text.startsWith("HTTP/1.1 101")) { upgraded.reject(new Error(text.slice(0, text.indexOf("\r\n")))); return; }
+      state = 1;
+      buffered = buffered.slice(end + 4);
+      upgraded.resolve();
+    }
+    for (;;) {
+      if (buffered.length < 2) return;
+      const view = new DataView(buffered.buffer, buffered.byteOffset, buffered.byteLength);
+      const opcode = buffered[0]! & 0x0f;
+      let length = buffered[1]! & 0x7f;
+      let at = 2;
+      if (length === 126) { if (buffered.length < 4) return; length = view.getUint16(2); at = 4; }
+      else if (length === 127) { if (buffered.length < 10) return; length = Number(view.getBigUint64(2)); at = 10; }
+      if (buffered.length < at + length) return;
+      const payload = buffered.slice(at, at + length);
+      buffered = buffered.slice(at + length);
+      if (opcode === 1) deliver(new TextDecoder().decode(payload));
+      else if (opcode === 2) deliver(payload.buffer);
+      else if (opcode === 9) write(true, 10, payload);
+      else if (opcode === 8) {
+        const code = payload.length >= 2 ? new DataView(payload.buffer).getUint16(0) : 1005;
+        if (state === 1) write(true, 8, payload.slice(0, 2));
+        closed(code);
+        socket?.end();
+      }
+    }
+  };
+  const relay: RelaySocket = {
+    binaryType: "arraybuffer",
+    get readyState() { return state; },
+    send: (data) => {
+      const payload = typeof data === "string" ? utf8ToBytes(data) : new Uint8Array(data);
+      if (typeof data !== "string" || textSent) { write(true, typeof data === "string" ? 1 : 2, payload); return; }
+      textSent = true;
+      const size = Math.ceil(payload.length / parts);
+      for (let part = 0; part < parts; part++) write(part === parts - 1, part === 0 ? 1 : 0, payload.subarray(part * size, (part + 1) * size));
+    },
+    close: (code = 1000) => {
+      if (state !== 1) return;
+      state = 2;
+      const body = new Uint8Array(2);
+      new DataView(body.buffer).setUint16(0, code);
+      write(true, 8, body);
+    },
+    get onmessage() { return listener; },
+    set onmessage(handler) {
+      listener = handler;
+      for (const data of held.splice(0)) handler?.(new MessageEvent("message", { data }));
+    },
+    onclose: null,
+    onerror: null,
+  };
+  const key = toBase64Url(crypto.getRandomValues(new Uint8Array(16))).replace(/-/g, "+").replace(/_/g, "/") + "==";
+  socket = await Bun.connect({ hostname: "127.0.0.1", port, socket: {
+    open: (opened) => { opened.write(`GET /v1/ws?v=1 HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ${key}\r\n\r\n`); },
+    data: (_socket, chunk) => {
+      const next = new Uint8Array(buffered.length + chunk.byteLength);
+      next.set(buffered);
+      next.set(chunk, buffered.length);
+      buffered = next;
+      read();
+    },
+    close: () => closed(1006),
+    error: () => closed(1006),
+  } });
+  const opened = socket;
+  cleanup.push(() => opened.end());
+  await bounded(upgraded.promise, 10_000, "the direct carrier's switch to WebSocket");
+  return { socket: relay, frames };
+}
+
+describe("E-03 the bytes that are hashed", () => {
+  it("hashes the whole text message when the hello comes to the direct endpoint in three frames, and connects", async () => {
+    const fixture = relayFixture();
+    const identity = loadRelayIdentity(fixture.stateDir);
+    const direct = new DirectCarrier({ identity, services: fixture.app.context.services, port: fixture.app.port,
+      addresses: () => ["127.0.0.1"], preferredPort: 0, peerAllowed: () => true, suiteRecord: () => signedSuiteRecord(fixture.stateDir, identity) });
+    await direct.start();
+    cleanup.push(() => fixture.close(), () => direct.stop());
+    const device = await relayDevice(fixture);
+    const offer: RelayOffer = { v: 1, server_id: identity.server_id, server_public_key: identity.public_key, relay: "wss://relay.ovis.example" };
+    let saved: RelayDevice | undefined = { server_id: offer.server_id, device_id: device.id, private_key: device.keys.privateKey,
+      public_spki: device.publicKey, label: "Phone", server_public_key: offer.server_public_key, relay: offer.relay };
+    const store: RelayDeviceStore = {
+      get: async () => saved, update: async (_id, change) => (saved = change(saved)),
+      list: async () => saved ? [saved] : [], remove: async () => { saved = undefined; },
+    };
+    const raw = await handWrittenSocket(direct.port!, 3);
+    const channel = await bounded(openRelayChannel(offer, { store, socket: () => raw.socket }), 10_000, "the phone's channel over the direct carrier");
+    cleanup.push(() => channel.close());
+    const hello = raw.frames.slice(0, 3);
+    expect(hello.map(({ fin, opcode }) => [fin, opcode])).toEqual([[false, 1], [false, 0], [true, 0]]);
+    expect(JSON.parse(new TextDecoder().decode(Uint8Array.from(hello.flatMap(({ payload }) => [...payload]))))).toMatchObject({ type: "e2ee_hello" });
+    // the PC selected the check, and the phone found its own digest in it: what the PC hashed is the whole message
+    expect(channel.server.features).toContain(E2EE_SUITE);
+    expect(channel.security).toEqual({ suite: 1 });
+    expect(saved?.suite?.record !== undefined && verifySuiteRecord(saved.suite.record, identity.server_id)).toBe(true);
+  });
+
+  it("hashes a hello handed to the PC as byte-backed text as it hashes the same hello as a string", async () => {
+    const fed = await pcFedHello((hello) => ({ data: bytesOf(hello), isBinary: false }));
+    const daemon = await bounded(fed.opening, 10_000, "the PC's protected channel");
+    expect(helloDigest(daemon)).toBe(digestOf(fed.hello));
+    expect(helloDigest(daemon)).toBe(helloDigest(fed.clientChannel));
+  });
+
+  it.each([
+    ["behind a byte order mark", (hello: string) => bytesOf(hello, [0xef, 0xbb, 0xbf])],
+    ["with one byte that is not UTF-8", (hello: string) => { const bytes = new Uint8Array(bytesOf(hello)); bytes[9] = 0xff; return bytes.buffer; }],
+  ])("refuses a byte-backed hello %s as broken: no ready", async (_, bytes) => {
+    const fed = await pcFedHello((hello) => ({ data: bytes(hello), isBinary: false }));
+    expect(await bounded(fed.pcClosed, 10_000, "the PC's close")).toBe(PROTECTED_HANDSHAKE_FAILED_CLOSE_CODE);
+    expect(await bounded(fed.settled, 10_000, "the PC's refused handshake")).toBeInstanceOf(Error);
+    expect(fed.sentByPc).toEqual([]);
+  });
+
+  it("refuses the hello's bytes as a binary message: no ready", async () => {
+    const fed = await pcFedHello((hello) => ({ data: bytesOf(hello), isBinary: true }));
+    expect(await bounded(fed.settled, 10_000, "the PC's refused handshake")).toBeInstanceOf(Error);
+    expect(fed.sentByPc).toEqual([]);
+  });
+});
