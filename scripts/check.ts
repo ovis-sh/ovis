@@ -19,6 +19,8 @@ import { finished } from "node:stream/promises";
 import { actionlintArchive, actionlintSupported, cacheActionlint } from "./actionlint-asset.ts";
 import { DISPOSABLE_CONFIG_ENV, DISPOSABLE_CONFIG_FILE } from "./disposable-config.ts";
 import { testShellEnv } from "./test-shell.ts";
+import { admissionPortOf, MAX_LOCK_PORT, MAX_RUNS_LIMIT, QUEUE_TICKETS, slotPort, ticketDesk, ticketPorts } from "./check/slot-ports.ts";
+export { MAX_LOCK_PORT, MAX_RUNS_LIMIT, QUEUE_TICKETS, slotPort, ticketDesk, ticketPorts };
 import {
   artifactIdentity,
   artifactUnchangedAfterBuild,
@@ -249,9 +251,6 @@ export function lockPort(env: Record<string, string | undefined>): number {
   if (!(port >= 1024 && port <= MAX_LOCK_PORT)) throw new Error(`CHECK_LOCK_PORT must be a whole number from 1024 to ${MAX_LOCK_PORT}, not "${asked}"`);
   return port;
 }
-export const MAX_RUNS_LIMIT = 12;
-export const QUEUE_TICKETS = 24;
-export const MAX_LOCK_PORT = 65535 - MAX_RUNS_LIMIT - 1 - QUEUE_TICKETS;
 
 /**
  * How many herdr-backed runs may share this PC: CHECK_MAX_RUNS (1 to 12), else one per eight cores,
@@ -475,31 +474,6 @@ export type SlotHolder = Holder & { port: number; queuedAt?: number };
 type MarkerOwner = { pid: number; checkout: string; start?: string };
 
 export type Ticket = { at: number; port: number };
-
-/**
- * The slots a check.ts from before the limit rose to 12 knew: they sit right below the admission port, the ticket
- * desk and the tickets, which therefore stay where that check.ts looks for them while both run on one host (a
- * branch that has not merged main yet), and every slot past them takes a port after the last ticket.
- */
-const FIRST_SLOTS = 8;
-/** The port of slot <index> from <base>: the first FIRST_SLOTS in a row, the rest after the tickets. */
-export function slotPort(base: number, index: number): number {
-  return index < FIRST_SLOTS ? base + index : base + FIRST_SLOTS + 2 + QUEUE_TICKETS + (index - FIRST_SLOTS);
-}
-
-/** The admission port: right after the slots scanned, and never past the first FIRST_SLOTS. */
-function admissionPortOf(base: number, slots: number, scan: number): number {
-  return base + Math.min(Math.max(slots, scan), FIRST_SLOTS);
-}
-
-export function ticketDesk(base: number, slots: number, scan: number): number {
-  return admissionPortOf(base, slots, scan) + 1;
-}
-
-export function ticketPorts(base: number, slots: number, scan: number): number[] {
-  const first = ticketDesk(base, slots, scan) + 1;
-  return Array.from({ length: QUEUE_TICKETS }, (_, index) => first + index);
-}
 
 const TICKET_LOOKUP_MS = 1_500;
 export const DESK_WAIT_MS = 2 * TICKET_LOOKUP_MS;
