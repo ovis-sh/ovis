@@ -20,7 +20,8 @@ const dir = mkdtempSync(join(tmpdir(), "ovis-device-requests-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 const routes: string[] = [];
-spyOn(http, "setRequestRoute").mockImplementation((route: string) => { routes.push(route); });
+const routeSpy = spyOn(http, "setRequestRoute").mockImplementation((route: string) => { routes.push(route); });
+afterAll(() => routeSpy.mockRestore());
 
 const ROW = "<row>";
 const ABSENT = "0000000000000000";
@@ -71,6 +72,8 @@ const local: Access = { level: "full", via: "token", role: "drive" };
 const open: Access = { level: "full", via: "open", role: "drive" };
 const none: Access = { level: "none", reason: "pairing_required" };
 const relayDriver = (): Access => ({ level: "full", via: "relay", role: "drive", device: { id: rowId, label: "Phone", role: "drive" } });
+const OTHER = "1111111111111111";
+const relayOther: Access = { level: "full", via: "relay", role: "drive", device: { id: OTHER, label: "Tablet", role: "drive" } };
 const relayWatcher = (): Access => ({ level: "full", via: "relay", role: "watch", device: { id: rowId, label: "Phone", role: "watch" } });
 let rowId = "";
 
@@ -267,9 +270,9 @@ describe("GET /api/devices", () => {
   });
   test("a caller without the PC's Revoke authority gets its verdict per row and Revoke all as local only", async () => {
     const restricted = { policy: true, pcRevoke: false, verdict: "older" } as const;
-    expectAnswer(await ask(restricted, relayDriver, "/api/devices"), {
+    expectAnswer(await ask(restricted, relayOther, "/api/devices"), {
       status: 200, body: { devices: [{ id: ROW, remote_revoke: "older" }], revoke_all: "local_only" }, cache: "no-store", routes: LIST,
-      calls: [`remoteRevoke("${ROW}","${ROW}")`],
+      calls: [`remoteRevoke("${OTHER}","${ROW}")`],
     });
     expectAnswer(await ask(restricted, relayWatcher, "/api/devices"), {
       status: 200, body: { devices: [{ id: ROW, remote_revoke: "read_only" }], revoke_all: "local_only" }, cache: "no-store", routes: LIST,
@@ -397,11 +400,15 @@ describe("/api/devices/:device_id", () => {
   });
   test("DELETE without the PC's Revoke authority follows the row's verdict", async () => {
     const del = { method: "DELETE", headers: manage() };
-    expectAnswer(await askOwn({ ...restricted, verdict: "older" }, relayDriver, "DELETE"), {
-      status: 403, code: "older_device", routes: route, calls: [`remoteRevoke("${ROW}","${ROW}")`],
+    expectAnswer(await askOwn({ ...restricted, verdict: "older" }, relayOther, "DELETE"), {
+      status: 403, code: "older_device", routes: route, calls: [`remoteRevoke("${OTHER}","${ROW}")`],
     });
     expectAnswer(await askOwn({ ...restricted, verdict: "unorderable" }, relayDriver, "DELETE"), {
       status: 403, code: "local_required", routes: route, calls: [`remoteRevoke("${ROW}","${ROW}")`],
+    });
+    expectAnswer(await askOwn({ ...restricted, verdict: "allowed" }, relayOther, "DELETE"), {
+      status: 204, body: null, routes: route, revoked: [ROW],
+      calls: [`remoteRevoke("${OTHER}","${ROW}")`, `revoke("${ROW}",{"device_id":"${OTHER}","label":"Tablet"})`],
     });
     expectAnswer(await askOwn({ ...restricted, verdict: "allowed" }, relayDriver, "DELETE"), {
       status: 204, body: null, routes: route, revoked: [ROW],
