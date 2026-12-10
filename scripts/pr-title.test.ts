@@ -53,7 +53,7 @@ describe.skipIf(process.platform === "win32")("PR title check", () => {
   });
 
   it("is rechecked on an edit, reading the repository only, with no pull_request_target", () => {
-    expect(Object.keys(workflow.on)).toEqual(["pull_request"]);
+    expect(Object.keys(workflow.on)).toEqual(["pull_request", "merge_group"]);
     expect(workflow.on.pull_request!.types).toEqual(["opened", "edited", "synchronize", "reopened"]);
     expect(source).not.toContain("pull_request_target");
     expect(workflow.permissions).toEqual({ contents: "read" });
