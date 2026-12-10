@@ -51,6 +51,28 @@ describe("relay OS sleep/wake detector", () => {
     expect(pending).toBeUndefined();
   });
 
+  it("check() finds a wall-clock jump before the next tick, fires once, and the tick after it does not fire again", () => {
+    const clock = new TestClock();
+    let wall = 1_000_000;
+    let wakes = 0;
+    const detector = startWakeDetector({ clock, wallNow: () => wall, onWake: () => { wakes++; } });
+
+    clock.advance(1_000);
+    wall += 1_000;
+    expect([detector.check(), wakes]).toEqual([false, 0]);
+
+    wall += 20_000;
+    expect([detector.check(), wakes]).toEqual([true, 1]);
+
+    wall += WAKE_CHECK_MS;
+    clock.advance(WAKE_CHECK_MS);
+    expect(wakes).toBe(1);
+
+    detector.stop();
+    wall += 60_000;
+    expect([detector.check(), wakes]).toEqual([false, 1]);
+  });
+
   it("ignores backwards wall-clock adjustments and stops cleanly", () => {
     const clock = new TestClock();
     let wall = 1_000_000;

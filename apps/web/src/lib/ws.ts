@@ -1519,7 +1519,8 @@ export class HerdrSocket {
     if (!this.connected || socket === null || this.mode === "observe") return null;
     // the pane's input as it was when the field was sent, as insert reads it
     const lease = this.inputLease(paneId);
-    return (async (): Promise<SubmitResult> => {
+    // owned from acceptance to its outcome as every action is (the action holds no part of the value)
+    return this.owned(async (): Promise<SubmitResult> => {
       // right after a reconnect the terminal's output can arrive before the frame that says
       // whether the server takes masked input: wait for it, as a submit does
       await Promise.race([this.featuresSeen, new Promise((resolve) => window.setTimeout(resolve, FEATURES_WAIT_MS))]);
@@ -1557,7 +1558,7 @@ export class HerdrSocket {
         this.requests.delete(id);
       } finally { secret = ""; }
       return result;
-    })();
+    });
   }
 
   private matchesRequest(id: number, type: "submit" | "pending-action" | "secret" | "insert", paneId: string, pendingId?: string): boolean {

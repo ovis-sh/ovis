@@ -21,6 +21,8 @@ import { applyToDraft, draftIsEmpty, EMPTY_DRAFT, holdBefore, type InputDraft } 
 import { PaneWaitList } from "../paneWaitList.ts";
 import { CarrierDownError, nativeTransport, setTransport, type ResumeNotice, type Transport } from "../transport.ts";
 import { otherPcId, routedTransport, type OtherPcTransport } from "./otherPcs.ts";
+import { SecurityOfferChangedError } from "./channel.ts";
+import { clearPcRefusal, refusePc } from "./pcRefusals.ts";
 import type { ClientResumeAttempt } from "../../../../../packages/mux/relay-resume.ts";
 import { arrayBufferToBase64, base64ToArrayBuffer } from "../../../../../packages/crypto/vendor/paseo-e2ee/base64.ts";
 import { directSocketFactory, type DirectBridge, type DirectEvent, type DirectFrame } from "./directSocket.ts";
@@ -305,12 +307,16 @@ async function setup({ direct = false, carriers = [DIRECT], plugin = false, head
       else if (message.type === "input") {
         pane.received.push(message.text!);
         if (message.id !== undefined && !pane.holdReceipts) reply(stream, { type: "input-result", id: message.id, pane_id: message.pane_id, ok: true });
+      } else if (message.type === "secret") {
+        // a password form's frame: that it came, never its value
+        pane.received.push("secret");
+        if (!pane.holdReceipts) reply(stream, { type: "secret-result", id: message.id, pane_id: message.pane_id, ok: true });
       } else if (message.type === "submit") pane.received.push(`submit:${message.text}`);
       else if (message.type === "keys") pane.received.push(`keys:${(message as unknown as { keys: string[] }).keys.join(",")}`);
       signal();
     };
     stream.accept();
-    reply(stream, { type: "features", features: ["ping", "input-receipt", "input-ready", "submit", "pending-input"], connection: "c1" });
+    reply(stream, { type: "features", features: ["ping", "input-receipt", "input-ready", "submit", "pending-input", "secret-input"], connection: "c1" });
   };
   const dispatch = (async (request: Request): Promise<Response> => {
     const path = new URL(request.url).pathname;
@@ -398,7 +404,7 @@ async function setup({ direct = false, carriers = [DIRECT], plugin = false, head
     taps: taps.map((tap) => [tap.url.replace(/^.*\/\/([^/]+).*$/, "$1"), tap.openedAt, tap.opening, tap.open, tap.textsFrom("pc").map((text) => (JSON.parse(text) as { type?: string }).type), tap.records]),
   });
   return {
-    clock, table, events, transport, socket, pane, http, taps, plans, network, notices, opened, slow: () => slow(), plugin: app,
+    clock, table, events, transport, socket, pane, http, taps, plans, network, notices, opened, slow: () => slow(), plugin: app, offer,
     /** A sleep of `ms` that only the wall clock counts. */
     sleep: (ms: number): void => { slept += ms; },
     /** A record from the PC on the live carrier now: the answer to a mux PING. */
@@ -502,6 +508,21 @@ async function cutAndResume(h: Harness, plan: TapPlan = {}): Promise<Tap> {
   return next;
 }
 
+/** The carrier goes with the network, which comes back `gap` ms later; resolves once the next channel took the stream. */
+async function gapThenBack(h: Harness, gap: number): Promise<"resume" | "hello"> {
+  const notices = h.notices.length;
+  const disconnects = h.disconnects;
+  h.network.down = true;
+  h.live.cut();
+  // the first attempt found no carrier and pauses: the gap passes from there
+  await until(() => (h.transport as unknown as { cancelRetry?: unknown }).cancelRetry !== undefined, "the first attempt's pause");
+  h.clock.advance(gap);
+  h.network.down = false;
+  h.transport.reconnectNow();
+  await until(() => h.notices.length > notices || h.disconnects > disconnects, "the next channel");
+  return h.disconnects > disconnects ? "hello" : "resume";
+}
+
 describe("E-02 through the web's RelayTransport", () => {
   it("Connected again: reads connected after a resume whose only frame was the PC's proof, with no attach and one hello", async () => {
     const h = await setup();
@@ -532,6 +553,8 @@ describe("E-02 through the web's RelayTransport", () => {
       "a composer submit": (h: Harness) => { expect(h.socket.submit(PANE, "x", "x")).not.toBeNull(); },
       "a POST through the mux": (h: Harness) => { void h.transport.fetch("/act", { method: "POST", body: "x" }).catch(() => {}); },
       "a named key (Ctrl+C)": (h: Harness) => { expect(h.socket.sendKeys(PANE, ["ctrl+c"])).toBe(true); },
+      // the masked field's own send (PaneTerminal's sendSecret), not a key typed at the prompt (Astra confirm B1)
+      "a password form": (h: Harness) => { expect(h.socket.sendSecret(PANE, "Password:", "pw", () => true)).not.toBeNull(); },
     } as const;
     for (const [what, act] of Object.entries(actions)) {
       for (const gap of [3_000, 1_000]) {
@@ -567,19 +590,6 @@ describe("E-02 through the web's RelayTransport", () => {
           expect(h.http).not.toContain("POST /now");
         });
       }
-    }
-
-    /** The carrier goes with the network, which comes back `gap` ms later; resolves once the next channel took the stream. */
-    async function gapThenBack(h: Harness, gap: number): Promise<"resume" | "hello"> {
-      h.network.down = true;
-      h.live.cut();
-      // the first attempt found no carrier and pauses: the gap passes from there
-      await until(() => (h.transport as unknown as { cancelRetry?: unknown }).cancelRetry !== undefined, "the first attempt's pause");
-      h.clock.advance(gap);
-      h.network.down = false;
-      h.transport.reconnectNow();
-      await until(() => h.notices.length > 0 || h.disconnects > 0, "the next channel");
-      return h.disconnects > 0 ? "hello" : "resume";
     }
 
     it("a submit pressed while the terminal's probe waits for its pong, then a cut and a gap of 3 s: a fresh handshake, and the PC never receives it", async () => {
@@ -820,6 +830,24 @@ describe("E-02 through the web's RelayTransport", () => {
       // the detector's check at 5 s sees 20.5 s more on the wall clock: the attempt's 5 s deadline at 8 s is not reached
       h.sleep(20_500);
       h.clock.advance(2_000);
+      tap.release("toPhone");
+      await until(() => h.notices.some((notice) => notice.state !== "provisional"), "the attempt's end");
+      expect(h.notices.map((notice) => notice.state)).toEqual(["provisional", "given-up"]);
+      expect(h.pane.received).toEqual([]);
+      expect(pane.draft.text).toContain("x");
+    });
+
+    it("(10) a sleep while provisional, and the proof handled before the detector's next check (Astra confirm B2): the proof releases nothing, what was in flight and what waits is not sent", async () => {
+      const h = await setup({ wall: true });
+      const pane = paneOf(h);
+      h.clock.advance(3_000);
+      await h.record();
+      const { tap } = await provisional(h, pane);
+      pane.type("x"); pane.type("\r");
+      await until(() => tap.kept.toPhone.length > 0, "the PC's proof, held");
+      // 20.5 s on the wall clock alone, and the proof comes before the detector's check at 5 s
+      h.sleep(20_500);
+      expect(h.clock.now()).toBeLessThan(5_000);
       tap.release("toPhone");
       await until(() => h.notices.some((notice) => notice.state !== "provisional"), "the attempt's end");
       expect(h.notices.map((notice) => notice.state)).toEqual(["provisional", "given-up"]);
@@ -1469,5 +1497,79 @@ describe("Review round 1 (Sol + Astra)", () => {
       h.clock.advance(due - h.clock.now());
     }
     expect(endedAt).toBeLessThanOrEqual(end);
+  });
+});
+
+describe("Review round 2 (Astra confirm)", () => {
+  it("Window across a sleep (B3): offline and suspended, a sleep the monotonic clock did not count takes the wall clock past the window: the wake lets the session go, and no attempt follows", async () => {
+    const h = await setup({ wall: true });
+    const view = h.transport as unknown as { resuming?: unknown; cancelRetry?: unknown; channel?: { resume?: { windowMs: number } } };
+    const lostAt = h.clock.now();
+    h.network.down = true;
+    h.live.cut();
+    await until(() => view.resuming !== undefined && view.cancelRetry !== undefined, "the loop's pause, offline");
+    const windowMs = view.channel!.resume!.windowMs;
+    const gen = attemptOf(h);
+    // at the detector's check at 5 s: 15 s past the window on the wall clock, 5 s since the loss on the monotonic one
+    h.sleep(windowMs + 15_000 - (5_000 - lostAt));
+    h.clock.advance(5_000 - h.clock.now());
+    await until(() => view.resuming === undefined || attemptOf(h) !== gen, "the session let go, or its next attempt");
+    expect(view.resuming).toBeUndefined();
+  });
+
+  it("Refusal stands (B4): a 4012 recorded while the session runs on its one direct carrier: when that carrier goes, no resume lane opens, and the transport stands down", async () => {
+    const h = await setup({ direct: true });
+    // the session moves to its direct carrier: the relay finds none, the direct lane resumes it
+    h.plans.relay.push({ refuse: true });
+    h.plans.direct.push({});
+    h.live.cut();
+    await h.resumed();
+    expect(h.transport.route).toBe("direct");
+    // the record the relay's 4012 writes while the one direct try is under way (pcRefusals)
+    refusePc(h.offer.server_id, new SecurityOfferChangedError("relay"));
+    cleanup.push(() => clearPcRefusal(h.offer.server_id));
+    const from = h.taps.length;
+    h.plans.relay.push({});
+    h.plans.direct.push({});
+    h.live.cut();
+    await until(() => h.taps.length > from || h.disconnects === 1, "a lane, or the stream's end");
+    expect(h.taps.length).toBe(from);
+    expect((h.transport as unknown as { stopped: boolean }).stopped).toBe(true);
+  });
+
+  it("Votes per session (B5): a POST of the first session whose body is still being read, a fresh hello, then the idle second session loses its carrier for 3 s: it resumes, and the old POST is never sent", async () => {
+    // Firefox: no Request.body, so the transport reads the body before it opens the request
+    let ready = (): void => {};
+    const prepared = new Promise<void>((resolve) => { ready = resolve; });
+    let asked = false;
+    const native = globalThis.Request;
+    globalThis.Request = class FirefoxRequest extends native {
+      override get body(): null { return undefined as unknown as null; }
+      override async blob(): Promise<Blob> {
+        if (!this.url.endsWith("/prepared")) return super.blob();
+        asked = true;
+        signal();
+        await prepared;
+        return super.blob();
+      }
+    };
+    cleanup.push(() => { globalThis.Request = native; });
+    const h = await setup();
+    const outcome = h.transport.fetch("/prepared", { method: "POST", body: "x" }).then(() => null, (error: unknown) => error);
+    await until(() => asked, "the body being read");
+    globalThis.Request = native;
+    const renewed = h.transport.renew();
+    await until(() => h.disconnects === 1, "the stream renew ends");
+    h.clock.advance(RETRY_FIRST_MS);
+    await bounded(renewed, WAIT, "the second session");
+    await until(() => h.opened("e2ee_hello") === 2 && h.socket.canInput(PANE), "the second session's pane");
+    h.plans.relay.push({});
+    expect(await gapThenBack(h, 3_000)).toBe("resume");
+    await h.resumed();
+    ready();
+    expect(await bounded(outcome, WAIT, "the old POST's outcome")).toBeInstanceOf(CarrierDownError);
+    await h.record();
+    expect(h.http).not.toContain("POST /prepared");
+    expect(h.opened("e2ee_hello")).toBe(2);
   });
 });

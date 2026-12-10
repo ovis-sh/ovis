@@ -29,6 +29,8 @@ export interface WakeDetectorOptions {
 }
 
 export interface WakeDetector {
+  /** The tick's comparison, now: a decision that must not rest on time from before a sleep reads it where it is made. True when it found one (onWake has run). */
+  check(): boolean;
   stop(): void;
 }
 
@@ -47,9 +49,7 @@ export function startWakeDetector(options: WakeDetectorOptions): WakeDetector {
     cancel = clock.setTimeout(tick, checkMs);
   };
 
-  const tick = (): void => {
-    cancel = undefined;
-    if (stopped) return;
+  const compare = (): boolean => {
     const mono = clock.now();
     const wall = wallNow();
     const monoDelta = mono - lastMono;
@@ -58,12 +58,24 @@ export function startWakeDetector(options: WakeDetectorOptions): WakeDetector {
     lastWall = wall;
     const wallAhead = wallDelta > 0 && (wallDelta - monoDelta) > jumpMs;
     const timerOverslept = monoDelta > checkMs + jumpMs && options.timersThrottled?.() !== true;
+    return wallAhead || timerOverslept;
+  };
+
+  const tick = (): void => {
+    cancel = undefined;
+    if (stopped) return;
+    const woke = compare();
     arm();
-    if (wallAhead || timerOverslept) onWake();
+    if (woke) onWake();
   };
 
   arm();
   return {
+    check() {
+      if (stopped || !compare()) return false;
+      onWake();
+      return true;
+    },
     stop() {
       if (stopped) return;
       stopped = true;

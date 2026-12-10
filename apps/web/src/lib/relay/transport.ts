@@ -314,8 +314,8 @@ export class RelayTransport implements Transport {
   private suspensions = 0;
   /** a sleep the monotonic clock may not have counted came since the last carrier was up: no gap is short enough (mayResume) */
   private slept = false;
-  /** requests that are not GET or HEAD, from the call until their stream ended or they failed unsent (mayResume) */
-  private unsafeHttp = 0;
+  /** requests that are not GET or HEAD, each with the session it was made on, from the call until their stream ended or they failed unsent (mayResume) */
+  private readonly unsafeHttp = new Set<{ readonly session: RelayChannel | undefined }>();
   private readonly resumeChecks = new Set<() => boolean>();
   private readonly notices = new Set<(notice: ResumeNotice) => void>();
   /** the plugin's place of each direct socket this transport opened, settled once the plugin let that socket go */
@@ -990,13 +990,20 @@ export class RelayTransport implements Transport {
     const mine = (): boolean => !this.stopped && this.resuming === channel && this.suspensions === suspension;
     let used: SuspensionUse = { misses: 0, recovery: false };
     let last: AttemptReport | undefined;
+    // the wall clock at the loss: after a detected sleep it counts the time the monotonic clock may not have
+    const wallNow = this.options.now ?? Date.now;
+    const lostWall = wallNow();
     while (mine()) {
       const core = channel.resume;
       // one reading: the gap mayResume is asked about, the window, and the attempt's start, which its deadline counts from
       const now = timers.now();
-      const next = core && nextResumeStep({ ...last ? { last } : {}, used, windowOver: core.windowOver(now), genLeft: true, mayResume: this.mayResume(now - core.lastRecordAt) });
-      // no generation left reads as the hello too: attempt() gives none
-      const attempt = next && next.step !== "hello" ? core.attempt(now, next.step) : null;
+      const windowOver = core !== undefined && (core.windowOver(now) || (this.slept && wallNow() - lostWall >= core.windowMs));
+      const next = core && nextResumeStep({ ...last ? { last } : {}, used, windowOver, genLeft: true, mayResume: this.mayResume(now - core.lastRecordAt) });
+      // a PC refused for a changed security offer (pcRefusals): no lane of a resume opens it either, only a press
+      const refused = pcRefusal(this.offer.server_id) !== undefined;
+      // no generation left reads as the hello too: attempt() gives none. An answer or a proof checks for a sleep the
+      // detector has not seen yet where it checks the deadline, so a proof never releases across one
+      const attempt = !refused && next && next.step !== "hello" ? core.attempt(now, next.step, () => this.wakeDetector?.check() === true) : null;
       if (!core || !next || !attempt) { this.resumeEnded(channel); return; }
       used = next.used;
       const report = await this.runAttempt(attempt);
@@ -1073,7 +1080,8 @@ export class RelayTransport implements Transport {
 
   /** May a resume go after `gapMs` with no record (DESIGN 2.5 "Input and actions that were on their way")? */
   private mayResume(gapMs: number): boolean {
-    return (gapMs <= LATE_INPUT_MS && !this.slept) || (this.unsafeHttp === 0 && [...this.resumeChecks].every((check) => check()));
+    // a request of an earlier session could only ever be delivered by that session: it says nothing of this one
+    return (gapMs <= LATE_INPUT_MS && !this.slept) || (![...this.unsafeHttp].some((owner) => owner.session === this.channel) && [...this.resumeChecks].every((check) => check()));
   }
 
   /** The pause between attempts that did not reach the PC, as between reconnects, ending at `until` at the latest (the window); a wake ends it at once. */
@@ -1298,9 +1306,9 @@ export class RelayTransport implements Transport {
     const request = new Request(address, { ...init, credentials: "omit", mode: "cors" });
     if (request.method === "GET" || request.method === "HEAD") return this.send(request, init, { mux, connected, buffered, release: () => {} });
     // one that may change something is owned from here until its stream ends or it fails unsent (mayResume): its body's preparation too
-    this.unsafeHttp++;
-    let owned = true;
-    const release = (): void => { if (owned) { owned = false; this.unsafeHttp--; } };
+    const owner = { session: this.channel };
+    this.unsafeHttp.add(owner);
+    const release = (): void => { this.unsafeHttp.delete(owner); };
     return this.send(request, init, { mux, connected, buffered, release }).catch((error: unknown) => { release(); throw error; });
   }
 

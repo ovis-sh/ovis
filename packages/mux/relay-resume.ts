@@ -630,12 +630,13 @@ export class ClientResume {
   /**
    * A new attempt with the next generation. `start` is the base clock's reading at which the attempt rule was applied,
    * and the attempt's one deadline is `start + RESUME_ANSWER_MS`. Null unless suspended, or once out of generations.
+   * `slept`: whether a sleep the base clock did not count came, read with the deadline where it is read.
    */
-  attempt(start: number, kind: "every" | "direct" = "every"): ClientResumeAttempt | null {
+  attempt(start: number, kind: "every" | "direct" = "every", slept?: () => boolean): ClientResumeAttempt | null {
     if (this.state !== "suspended" || (this.current !== undefined && this.current.phase !== "over")) return null;
     const keys = this.keys.attempt();
     if (!keys) return null;
-    this.current = new ClientResumeAttempt(this, keys, kind, start + RESUME_ANSWER_MS);
+    this.current = new ClientResumeAttempt(this, keys, kind, start + RESUME_ANSWER_MS, slept);
     return this.current;
   }
 
@@ -679,7 +680,7 @@ export class ClientResumeAttempt {
   /** Lanes the caller scheduled and has not registered yet: the attempt is not over while one is held. */
   private reserved = 0;
 
-  constructor(readonly session: ClientResume, readonly keys: ResumeAttempt, readonly kind: "every" | "direct", readonly deadline: number) {
+  constructor(readonly session: ClientResume, readonly keys: ResumeAttempt, readonly kind: "every" | "direct", readonly deadline: number, private readonly slept?: () => boolean) {
     const settled = Promise.withResolvers<AttemptReport>();
     this.report = settled.promise;
     this.settle = settled.resolve;
@@ -695,8 +696,8 @@ export class ClientResumeAttempt {
   /** The session's current attempt, not over. */
   get current(): boolean { return this.session.current === this && this.phase !== "over"; }
 
-  /** One reading of the clock, before the deadline. */
-  before(): boolean { return this.session.clock.now() < this.deadline; }
+  /** One reading of the clock, before the deadline, with no sleep since that the clock did not count: a proof after one releases nothing. */
+  before(): boolean { return this.session.clock.now() < this.deadline && this.slept?.() !== true; }
 
   counts(): { acknowledged: bigint; received: bigint; submitted: bigint } { return this.session.adapter.counts(); }
 
