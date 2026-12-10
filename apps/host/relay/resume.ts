@@ -23,7 +23,7 @@ export interface ResumeHost {
   /** The session's confirmed carrier went: its engine parks and its clock stops, and its sockets read away. */
   suspend(): void;
   /** A resume was confirmed on `channel`: the proof goes first, then every frame above the client's `received`. */
-  confirm(channel: SecureChannel, peerReceived: bigint): void;
+  confirm(channel: SecureChannel, peerReceived: bigint, peerSubmitted: bigint): void;
   /** A record of the session's live carrier. */
   receive(data: string | ArrayBuffer): void;
   /** The table ended the session: its deadline passed, or a request with a valid tag carried impossible counts. */
@@ -56,6 +56,8 @@ interface Attached {
   readonly resume?: AcceptedResume;
   /** The client's `received` in the request this carrier was accepted on. */
   readonly peerReceived: bigint;
+  /** The client's `submitted` in that request: what it sends again above this end's count. */
+  readonly peerSubmitted: bigint;
   cancelConfirm?: () => void;
 }
 
@@ -69,6 +71,8 @@ interface Entry {
   /** Rises each time a deadline is set: the deadline's timer acts only for the window it was started for. */
   window: number;
   cancelDeadline?: () => void;
+  /** The live carrier a session that unregistered itself still reads until it closes; it never suspends again. */
+  teardown?: Attached;
 }
 
 /** A session's place in the table. */
@@ -101,7 +105,7 @@ export class ResumeTable {
   /** A resumable session that opened a stream, live on `channel`, the carrier of its handshake (generation 0). */
   register(host: ResumeHost, candidates: ResumeCandidates, channel: SecureChannel): ResumeRegistration {
     const entry: Entry = { rid: toBase64url(candidates.rid), host, candidates, window: 0, deadline: undefined,
-      carrier: { gen: 0, channel, confirmed: true, cutoff: Infinity, peerReceived: 0n } };
+      carrier: { gen: 0, channel, confirmed: true, cutoff: Infinity, peerReceived: 0n, peerSubmitted: 0n } };
     this.entries.set(entry.rid, entry);
     return {
       carrierClosed: (closed) => {
@@ -144,20 +148,22 @@ export class ResumeTable {
       this.detach(entry, previous);
       this.options.observe?.({ type: "retired", gen: previous.gen });
       if (previous.confirmed) this.suspend(entry, now);
-      previous.channel.close(4000, "resumed on another carrier");
+      this.close(previous, "resumed on another carrier");
     }
     const resume = result.resume;
     this.options.observe?.({ type: "accepted", gen: resume.gen, under: result.under });
     // 6. the new carrier, its cutoff from the same reading, and the answer; 7. nothing else is sent on it yet
     const carrier: Attached = { gen: resume.gen, channel: undefined as unknown as SecureChannel, confirmed: false,
-      cutoff: now + RESUME_CONFIRM_MS, resume, peerReceived: parsed.received };
+      cutoff: now + RESUME_CONFIRM_MS, resume, peerReceived: parsed.received, peerSubmitted: parsed.submitted };
     carrier.channel = openKeyedChannel(transport, {
-      // copies: the channel's cipher states own theirs and clear them at its close, and the candidates wipe the originals
-      // when the resume settles or the session ends, while a live carrier may still send its last frames
-      role: "daemon", sendKey: resume.keys.h2c.slice(), receiveKey: resume.keys.c2h.slice(),
+      // the handle hands its keys to the channel's cipher states, which replace them at each rekey and clear them at its
+      // close: no epoch-0 key outlives its cipher state
+      role: "daemon", keys: resume.keys,
       events: {
         onmessage: (data) => this.record(entry, carrier, data),
         onclose: () => this.carrierClosed(entry, carrier),
+        // its socket failed, or a send on it was dropped: retired here before the socket is asked to close
+        onerror: () => this.carrierFailed(entry, carrier),
       },
       onText: (repeat) => this.repeat(entry, carrier, transport, repeat),
     });
@@ -188,7 +194,11 @@ export class ResumeTable {
 
   /** A record that authenticated on `carrier` (PC step 8): the first one on an unconfirmed carrier passes the gate and confirms. */
   private record(entry: Entry, carrier: Attached, data: string | ArrayBuffer): void {
-    if (entry.carrier !== carrier) return;
+    if (entry.carrier !== carrier) {
+      // a session that unregistered itself still reads its live carrier until that closes: the peer's close replies
+      if (entry.teardown === carrier) entry.host.receive(data);
+      return;
+    }
     if (carrier.confirmed) { entry.host.receive(data); return; }
     const now = this.options.clock.now();
     if (entry.deadline !== undefined && now >= entry.deadline) { this.end(entry, "deadline"); return; }
@@ -202,7 +212,7 @@ export class ResumeTable {
     carrier.cancelConfirm = undefined;
     carrier.confirmed = true;
     this.options.observe?.({ type: "confirmed", gen: carrier.gen });
-    entry.host.confirm(carrier.channel, carrier.peerReceived);
+    entry.host.confirm(carrier.channel, carrier.peerReceived, carrier.peerSubmitted);
     entry.host.receive(data);
   }
 
@@ -214,18 +224,47 @@ export class ResumeTable {
 
   /** The close of `carrier`: an unconfirmed one goes and leaves the session unresolved; a confirmed one starts a suspension. */
   private carrierClosed(entry: Entry, carrier: Attached): void {
+    if (entry.teardown === carrier) {
+      // the last carrier of a session that is no longer resumable: its loss ends the session, never a suspension
+      entry.teardown = undefined;
+      entry.host.end();
+      return;
+    }
     if (entry.carrier !== carrier) return;
     if (!carrier.confirmed) { this.retireUnconfirmed(entry, carrier); return; }
     this.detach(entry, carrier);
     this.suspend(entry, this.options.clock.now());
   }
 
+  /**
+   * The socket under `carrier` failed: a carrier this end retires, not one the network already closed. It leaves the
+   * table as at its close (an unconfirmed one unresolved, a confirmed one into a suspension, both candidates kept), then
+   * its keys are zeroed, and only then is its socket asked to close.
+   */
+  private carrierFailed(entry: Entry, carrier: Attached): void {
+    if (entry.carrier === carrier) {
+      if (!carrier.confirmed) { this.retireUnconfirmed(entry, carrier); return; }
+      this.detach(entry, carrier);
+      this.suspend(entry, this.options.clock.now());
+    }
+    // detached already, or the last carrier of a session no longer resumable: its close (carrierClosed) ends that session
+    this.close(carrier, "relay carrier failed");
+  }
+
   /** PC step 9: the carrier goes with its keys and the kept bytes; both candidates and the deadline stay. */
   private retireUnconfirmed(entry: Entry, carrier: Attached): void {
     this.detach(entry, carrier);
-    carrier.resume?.retire();
+    this.close(carrier, "resume not confirmed");
     this.options.observe?.({ type: "unresolved", gen: carrier.gen });
-    carrier.channel.close(4000, "resume not confirmed");
+  }
+
+  /**
+   * A detached carrier goes: its channel, the one holder of its keys, clears its cipher states before it closes the
+   * socket, the first call that leaves this table, and then its key handle is retired.
+   */
+  private close(carrier: Attached, reason: string): void {
+    carrier.channel.close(4000, reason);
+    carrier.resume?.retire();
   }
 
   private detach(entry: Entry, carrier: Attached): void {
@@ -274,20 +313,22 @@ export class ResumeTable {
     this.forget(entry, true);
   }
 
+  /**
+   * Every terminal path of an entry, in one order: out of the table and its carrier detached, then every secret the entry
+   * owned zeroed (base, pending, RID, MAC keys and the carrier's keys), and only then the carrier's close.
+   */
   private forget(entry: Entry, keepLive = false): boolean {
     if (this.entries.get(entry.rid) !== entry) return false;
     this.entries.delete(entry.rid);
     entry.cancelDeadline?.();
     entry.cancelDeadline = undefined;
     const carrier = entry.carrier;
-    if (carrier) {
-      this.detach(entry, carrier);
-      if (!(keepLive && carrier.confirmed)) {
-        carrier.resume?.retire();
-        carrier.channel.close(4000, "relay session ended");
-      }
-    }
+    if (carrier) this.detach(entry, carrier);
+    // a live confirmed carrier is the session's to close, after its last frames
+    const closing = carrier && !(keepLive && carrier.confirmed) ? carrier : undefined;
+    if (carrier && !closing) entry.teardown = carrier;
     entry.candidates.end();
+    if (closing) this.close(closing, "relay session ended");
     return true;
   }
 

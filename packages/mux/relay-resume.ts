@@ -176,9 +176,11 @@ export class ResumeClock implements MuxClock {
     }
   }
 
-  thaw(grace = RESUME_TIMER_GRACE_MS): void {
-    if (this.frozenAt === undefined) return;
-    this.offset += this.base.now() - this.frozenAt;
+  /** Runs time again, and returns how long it stood still. */
+  thaw(grace = RESUME_TIMER_GRACE_MS): number {
+    if (this.frozenAt === undefined) return 0;
+    const stood = this.base.now() - this.frozenAt;
+    this.offset += stood;
     this.frozenAt = undefined;
     const now = this.now();
     for (const timer of this.timers) {
@@ -186,6 +188,7 @@ export class ResumeClock implements MuxClock {
       timer.due = now + remaining;
       this.schedule(timer, remaining);
     }
+    return stood;
   }
 
   private schedule(timer: { readonly callback: () => void; due: number; cancel: CancelTimer | undefined }, milliseconds: number): void {
@@ -235,14 +238,18 @@ export class ResumeAdapter {
   /**
    * `keep`: copy counted frames from the start (an end that may make the session resumable); a session that is not
    * resumable writes straight to its carrier, and a failed write fails the engine as before. `lost`: a write to the live
-   * carrier failed while copies are kept; the owner treats it as a lost carrier.
+   * carrier failed while copies are kept; the owner treats it as a lost carrier. `overflowed`: the copies passed the
+   * engine's flight and were dropped, so the session must not be resumed; the owner ends its resumability.
    */
-  constructor(base: MuxClock, keep: boolean, private readonly lost: () => void = () => {}) {
+  constructor(base: MuxClock, keep: boolean, private readonly lost: () => void = () => {},
+    private readonly overflowed: () => void = () => {}) {
     this.clock = new ResumeClock(base);
     this.keeping = keep;
   }
 
   bind(engine: MuxEngine, carrier: ResumeCarrier): void {
+    // a resume sends the proof, the receipt and every kept frame at once: one burst of the peer's must take them
+    if (RESUME_MAX_FRAMES + 2 > engine.receiveBurst) throw new Error("A resume's flight does not fit the peer's receive burst");
     this.engine = engine;
     this.carrier = carrier;
   }
@@ -263,8 +270,20 @@ export class ResumeAdapter {
     return { acknowledged: this.engine?.stats.acknowledged ?? 0n, received: this.receivedCount, submitted: this.submittedCount };
   }
 
-  /** The engine's `send`. */
+  /**
+   * The engine's `send`. A frame that comes while no carrier is live waits unnumbered until one is: a resume's request
+   * and answer sign this end's count, the peer is granted exactly the frames that count names, and this frame goes after
+   * that replay as live traffic, charged as any. A receipt that waited is dropped at the resume: the receipt or proof
+   * this end sends first on the new carrier carries its whole count, so this one would reach the peer only as a stale
+   * receipt, charged against its allowance.
+   */
   readonly send = (bytes: Uint8Array): Promise<void> => {
+    if (!this.carrier && this.keeping) return this.park().then(() => bytes[1] === FrameType.RECEIVED ? undefined : this.submit(bytes));
+    return this.submit(bytes);
+  };
+
+  /** Numbers and keeps a frame, and writes it on the live carrier, or parks it numbered when that carrier was just lost. */
+  private submit(bytes: Uint8Array): Promise<void> {
     if (counted(bytes)) {
       this.submittedCount += 1n;
       if (this.keeping) {
@@ -272,7 +291,11 @@ export class ResumeAdapter {
         this.copies.push({ n: this.submittedCount, bytes: bytes.slice() });
         this.copyBytes += bytes.byteLength;
         // the engine bounds its flight; more than that here is a fault, and resume is turned off rather than a frame dropped
-        if (this.copyBytes > MUX_FLIGHT.total || this.copies.length > RESUME_MAX_FRAMES) this.stopKeeping();
+        if (this.copyBytes > MUX_FLIGHT.total || this.copies.length > RESUME_MAX_FRAMES) {
+          this.stopKeeping();
+          // the frames it no longer holds could not be sent again: the session is no longer resumable at all
+          this.overflowed();
+        }
       }
     }
     const carrier = this.carrier;
@@ -287,7 +310,7 @@ export class ResumeAdapter {
       if (this.carrier === carrier) this.lost();
       return this.park();
     });
-  };
+  }
 
   /** A record decrypted on one of this session's carriers. */
   inbound(data: string | ArrayBuffer): void {
@@ -308,16 +331,51 @@ export class ResumeAdapter {
     this.clock.freeze();
   }
 
+  /**
+   * At a resume, before the peer's proof or receipt reaches the engine: the peer sends that record and then every frame
+   * it kept above this end's count, at once. Their number is known from the authenticated counts, at most
+   * RESUME_MAX_FRAMES, and the engine takes exactly that many on top of its balance; the peer's live traffic after them
+   * meets the normal limit.
+   */
+  grantReplay(peerSubmitted: bigint): void {
+    const replay = peerSubmitted > this.receivedCount ? peerSubmitted - this.receivedCount : 0n;
+    this.engine?.grantReceive(1 + Number(replay > BigInt(RESUME_MAX_FRAMES) ? BigInt(RESUME_MAX_FRAMES) : replay));
+  }
+
+  /**
+   * Before a record of the peer's reaches the engine: a RECEIVED frame that acknowledges frames this end sent and the
+   * peer had not acknowledged yet is not charged against the peer's receive allowance (one token is granted for the one
+   * the engine takes). There is at most one such frame per frame this end sent, so it cannot add to the allowance; a
+   * duplicate, stale or impossible receipt and every other frame are charged as always. Returns whether it granted.
+   */
+  creditReceipt(bytes: Uint8Array): boolean {
+    if (!this.engine || bytes[1] !== FrameType.RECEIVED) return false;
+    let through: bigint;
+    try {
+      const frame = decodeFrame(bytes);
+      if (frame.type !== FrameType.RECEIVED) return false;
+      through = frame.payload;
+    } catch { return false; }
+    if (through <= this.engine.stats.acknowledged || through > this.submittedCount) return false;
+    this.engine.grantReceive(1);
+    return true;
+  }
+
   /** The adapter's own RECEIVED frame, the first record its end sends on a resumed carrier: the receipt or the proof. */
   ownReceipt(): Uint8Array {
     return receiptFrame(this.receivedCount);
   }
 
-  /** The peer's authenticated count: flight up to it is released, as a receipt from the peer would. */
+  /**
+   * The peer's authenticated count: flight up to it is released, as a receipt from the peer would, without spending
+   * any of the peer's receive allowance (it is no frame of the peer's).
+   */
   acknowledge(peerReceived: bigint): void {
-    this.engine?.receive(receiptFrame(peerReceived));
+    this.engine?.reconcile(peerReceived);
     this.prune();
   }
+
+
 
   /**
    * On a resume proven or confirmed: every kept frame numbered above `peerReceived` goes again on `carrier`, in order,
@@ -330,7 +388,8 @@ export class ResumeAdapter {
       if (copy.n <= peerReceived) continue;
       void carrier.send(copy.bytes.slice().buffer).catch(() => { if (this.carrier === carrier) this.lost(); });
     }
-    this.clock.thaw(RESUME_TIMER_GRACE_MS);
+    // the peer could send nothing while the session was held: its receive allowance refilled for that time
+    this.engine?.restAfterSuspension(this.clock.thaw(RESUME_TIMER_GRACE_MS));
     for (const waiting of this.parked.splice(0)) waiting.resolve();
   }
 
@@ -395,7 +454,7 @@ export class ClientResumeLane {
   /** The code of the refusal this lane read, if it read one. */
   get refusedWith(): ResumeRefusalCode | undefined { return this.refusal; }
 
-  /** The socket this lane asked for: closed at once when the lane already left its attempt. */
+  /** The socket this lane holds, or what stands for it until one is picked: closed at once when the lane already left its attempt. */
   bind(socket: LaneSocket): void {
     this.socket = socket;
     this.sample();
@@ -419,14 +478,15 @@ export class ClientResumeLane {
    */
   assigned(pcOnline: boolean | undefined): string | null {
     if (!this.owns("lane")) return null;
-    // at or after the deadline nothing is signed or sent: the PC must not accept, and retire its carrier, for nothing
+    // one reading decides both: at or after the deadline nothing is signed or sent (the PC must not accept, and retire its
+    // carrier, for nothing), and a direct lane has not opened in time
     if (!this.attempt.before()) {
       this.attempt.over();
       return null;
     }
     this.assignedRead = true;
     if (this.route === "relay" && pcOnline === true) this.attempt.pcOnline = true;
-    if (this.route === "direct" && this.attempt.before()) this.openedInTime = true;
+    if (this.route === "direct") this.openedInTime = true;
     if (this.attempt.phase !== "open") return null;
     this.requested = this.attempt.keys.lane(this.attempt.counts());
     return this.requested.request;
@@ -461,17 +521,18 @@ export class ClientResumeLane {
 
   /** The socket closed or failed, whoever closed it. */
   closed(): void {
+    // a lane that already ended closed its socket itself: that close is no failure of the network
+    if (this.role === "ended") return;
     this.sample();
     if (this.route === "direct" && !this.assignedRead && this.named) this.failedSocket = true;
-    if (this.role === "ended") return;
     const owned = this.attempt.current && this.role === "lane";
     const provisional = owned && this.attempt.taken?.lane === this;
-    // ownership goes first, then the socket and any keys on it are closed, for an error as for a close
+    // ownership goes first; a provisional carrier that went before the proof is a miss, and its keys are zeroed before
+    // the socket is closed
     this.role = "ended";
-    this.socket?.close();
-    // the provisional carrier went before the proof: a miss
     if (provisional) this.attempt.over();
-    else if (owned) this.attempt.laneEnded();
+    this.socket?.close();
+    if (owned && !provisional) this.attempt.laneEnded();
   }
 
   /** A first frame that is no valid `assigned`: a direct lane failed. */
@@ -581,11 +642,19 @@ export class ClientResume {
   }
 
   end(): void {
-    if (this.state === "ended") return;
+    if (this.retire()) this.adapter.end();
+  }
+
+  /**
+   * The session can no longer be resumed: ended first, then its secret and MAC keys zeroed, and only then is a pending
+   * attempt over, whose lanes' closes and hooks run outside. A live carrier carries on until it is lost.
+   */
+  retire(): boolean {
+    if (this.state === "ended") return false;
     this.state = "ended";
-    this.current?.over();
     this.keys.end();
-    this.adapter.end();
+    this.current?.over();
+    return true;
   }
 }
 
@@ -659,13 +728,16 @@ export class ClientResumeAttempt {
     if (this.phase === "open" && this.lanes.every((lane) => lane.role !== "lane")) this.over();
   }
 
-  /** Ends the attempt: its observers and lanes leave and close, and a provisional carrier that proved nothing goes with its keys. */
+  /**
+   * Ends the attempt, in the order of every terminal path: over first, then the keys of a provisional carrier that proved
+   * nothing wiped (the handle closes the channel that holds them, which clears its cipher states), and only then do its lanes leave and close and its hooks run.
+   */
   over(): void {
     if (this.phase === "over") return;
     this.phase = "over";
     this.cancelTimer();
-    for (const lane of this.lanes) if (this.taken?.lane !== lane || !this.success) lane.detach();
     if (this.taken && !this.success) this.taken.keys.wipe();
+    for (const lane of this.lanes) if (this.taken?.lane !== lane || !this.success) lane.detach();
     this.settle({ kind: this.kind, lanes: this.lanes.map((lane) => lane.report(this.success)), pcOnline: this.pcOnline, proven: this.success });
     for (const hook of this.overHooks.splice(0)) hook();
   }

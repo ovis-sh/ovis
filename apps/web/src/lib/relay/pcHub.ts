@@ -81,10 +81,9 @@ export function rosterUsable(self: Pick<Machine, "state"> | null | undefined): b
 }
 
 /** A page PC that exhausted its roster/admission deadlines answers probes all the same; only a press re-offers it.
- * A window open deadline is not a roster deadline: a newer answered check may get past the PC's join hold. A changed
- * security offer is final on every surface: a check only proves the PC, never the offer, so only a press re-offers it. */
+ * A window open deadline is not a roster deadline: a newer answered check may get past the PC's join hold. */
 export function reofferOnEvidence(adapter: "page" | "desktop", reason: RelayFailure | undefined, newer: boolean): boolean {
-  return newer && reason !== "offer-changed" && (adapter === "desktop" || reason !== "pc-unresponsive");
+  return newer && (adapter === "desktop" || reason !== "pc-unresponsive");
 }
 
 /**
