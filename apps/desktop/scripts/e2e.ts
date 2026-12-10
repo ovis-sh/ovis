@@ -253,8 +253,8 @@ async function launch(app: string, userData: string | null, options: { env?: Rec
   const dataArgs = userData === null ? [] : [`--user-data-dir=${userData}`];
   const proc = spawn(command(app), [`--inspect-brk=127.0.0.1:${port}`, ...dataArgs, "--lang=en-US", ...(options.args ?? [])], { env: appEnv(options.env), stdio: ["ignore", "pipe", "pipe"], cwd: join(root, "work") });
   owned.push(proc);
-  proc.stdout!.on("data", (chunk: Buffer) => output.write(chunk));
-  proc.stderr!.on("data", (chunk: Buffer) => output.write(chunk));
+  proc.stdout!.on("data", (chunk: Buffer) => { void output.write(chunk); });
+  proc.stderr!.on("data", (chunk: Buffer) => { void output.write(chunk); });
   proc.once("exit", () => void output.end());
   const inspector = await Inspector.connect(port);
   const paused = new Promise<any>((done) => inspector.on((method, params) => { if (method === "Debugger.paused") done(params); }));
@@ -522,7 +522,7 @@ async function linkBrowser(app: App): Promise<void> {
 }
 
 async function packageVersion(version: string, output: string, feed?: string): Promise<void> {
-  const args = [join(here, "node_modules", ".bin", "electron-builder"), "--linux", `--${process.arch}`, "--publish", "never", `-c.extraMetadata.version=${version}`, `-c.directories.output=${output}`];
+  const args = [join(here, "..", "..", "node_modules", ".bin", "electron-builder"), "--linux", `--${process.arch}`, "--publish", "never", `-c.extraMetadata.version=${version}`, `-c.directories.output=${output}`];
   if (feed) args.push("-c.publish.provider=generic", `-c.publish.url=${feed}`);
   const child = Bun.spawn(args, { cwd: here, env: process.env, stdin: "ignore", stdout: "inherit", stderr: "inherit" });
   if (await child.exited !== 0) throw new Error(`electron-builder failed for ${version}`);
@@ -695,7 +695,7 @@ async function update(): Promise<void> {
     }, 120_000).catch(() => null);
     check("Restart to Update starts the updated app again, on its data", relaunched !== null, relaunched ? `server ${relaunched} on port ${port}` : "nothing started");
   } finally {
-    feed.stop(true);
+    void feed.stop(true);
   }
 }
 

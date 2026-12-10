@@ -126,7 +126,7 @@ None of them is in this repository.
 The app's main process bundles [electron-updater](https://github.com/electron-userland/electron-builder)
 6.8.11 (MIT) and the packages it uses: builder-util-runtime, debug, fs-extra, has-flag, js-yaml,
 jsonfile, lazy-val, lodash.escaperegexp, lodash.isequal, ms, supports-color and universalify (MIT),
-graceful-fs and semver (ISC), and sax (Blue Oak Model License 1.0.0). Their license texts, with
+semver (ISC), and graceful-fs and sax (Blue Oak Model License 1.0.0). Their license texts, with
 their copyright notices, ship in the app as `out/THIRD_PARTY_LICENSES.txt`, which
 `apps/desktop/scripts/build.ts` writes from the packages the bundle took in.
 
@@ -284,7 +284,10 @@ Copyright (c) 2026 T3 Tools Inc.
 - `src/lib/typography.ts`, `src/lib/settings.ts`, `src/components/SettingsAppearancePage.tsx` <-
   `apps/web/src/appearanceFonts.ts`,
   `apps/web/src/components/settings/SettingsPanels.tsx`
-- `src/components/Composer.tsx`, `src/components/Composer.css` <-
+- `src/components/Composer.tsx`, `src/components/Composer.css`, `src/components/ComposerMenu.tsx`,
+  `src/components/ComposerAttachments.tsx`, `src/components/ComposerNoteLine.tsx`,
+  `src/components/ComposerStatus.tsx`, `src/components/useComposerAttachments.ts`,
+  `src/components/ComposerControls.tsx`, `src/components/composerTaps.ts`, `src/components/useComposerFit.ts` <-
   `apps/web/src/components/chat/ComposerSurface.tsx`,
   `apps/web/src/components/chat/ComposerControl.tsx`,
   `apps/web/src/components/chat/ChatComposer.tsx`

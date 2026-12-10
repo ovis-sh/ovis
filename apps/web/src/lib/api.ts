@@ -7,103 +7,15 @@ import type { AgentCatalogResponse, AgentTabStarted } from "../../../../packages
 import { AGENT_MODELS_MISSING_CODES, AGENT_MODELS_PATH, type AgentModels, type AgentModelsMissing } from "../../../../packages/protocol/agent-models.ts";
 import type { ConversationSearchResponse } from "../../../../packages/protocol/conversation-search.ts";
 import { resumeConnectionTraces } from "./connectionTrace.ts";
-import type { PullRequestCheckLog, PullRequestMergeRequest, PullRequestView } from "../../../../packages/protocol/pull-request.ts";
 import type { SystemReport } from "../../../../packages/protocol/system.ts";
 import type { PaneModelChange, PaneModelChanged, PaneModelState } from "../../../../packages/protocol/pane-model.ts";
 import type { MovePlanResponse, MoveStartRequest, MoveStopAllOffer, MoveStopAllRequest, MoveStopRequest } from "../../../../packages/protocol/runtime-move.ts";
-import type { EditableText, PaneDocuments, TextSaved, TextSaveRequest } from "../../../../packages/protocol/files.ts";
+import type { PaneDocuments } from "../../../../packages/protocol/files.ts";
 import { parseSystemReport } from "./systemReport.ts";
 import { TAILNET_NODE_ROUTES, type TailnetNodesAnswer } from "../../../../packages/protocol/tailnet-nodes.ts";
 import { otherPcServer } from "./relay/otherPcs.ts";
 import { LOCAL_MACHINE, MACHINE_ACTIONS, MACHINE_ACTIONS_QUERY, machinePath, type OwnJoinRequest, type BridgeHealth, type HerdrCoreFacts, type HerdrIdentity, type HerdrRuntimeFacts, type Machine, type MachineRoster, type PcInstallJob, type PcInstallRequest, type PendingKey, type RuntimeName, type SetupAction, type SetupJob, type SetupRequest } from "../../../../packages/protocol/machines.ts";
-import type {
-  WorkspaceMoved,
-  HerdrPane,
-  AgentKind,
-  AgentRenameRequest,
-  CommandOutcome,
-  ConversationResponse,
-  CreateWorktreeRequest,
-  CreateTabRequest,
-  CreateWorkspaceRequest,
-  DevicesRevokedAll,
-  DirectoryCreated,
-  DirectoryListing,
-  FileInfo,
-  FocusPaneRequest,
-  HealthAuth,
-  IntegrationsResponse,
-  LanExposure,
-  DirectExposure,
-  SecuritySummary,
-  InteractivePrompt,
-  MoveTabRequest,
-  MoveTabToWorkspaceRequest,
-  TabMoved,
-  TabMovedToWorkspace,
-  OmoActivity,
-  ClaudeArtifact,
-  OmpBtwHistory,
-  SideQuestionAnswer,
-  PaneBackgroundAgentDetail,
-  OpenWorktreeRequest,
-  DeviceKind,
-  PairedDevice,
-  PairingCode,
-  PaneDirection,
-  PaneInfo,
-  PanePlan,
-  PanePromptResponse,
-  PaneReadResult,
-  PaneResized,
-  RepoBranchComparison,
-  RepoDiffFileList,
-  RepoDiffFilePatch,
-  RepoDiffRefs,
-  RepoDiffScope,
-  PaneSplit,
-  PaneSwapped,
-  PaneZoomed,
-  PaneFindRequest,
-  PaneFindResponse,
-  PlanStep,
-  ProjectFavicon,
-  PromptAnswer,
-  PushKey,
-  PortalAuth,
-  PortalInvite,
-  PushSubscriptionStatus,
-  PortalStatus,
-  RelayStatus,
-  RemoteAccess,
-  RemoveWorktreeRequest,
-  ResizePaneRequest,
-  SessionHistoryAgent,
-  SessionHistoryResponse,
-  SessionResumeRequest,
-  SessionResumeResponse,
-  SessionSnapshot,
-  SetSplitRatioRequest,
-  SlashCommand,
-  SplitPaneDirection,
-  SplitPaneRequest,
-  SwapPaneRequest,
-  MovePaneRequest,
-  PaneMoved,
-  TabCreated,
-  UpdateInstallRequest,
-  StatuslineState, UsageReport,
-  WorkspaceCreated,
-  PluginActionRequest,
-  PluginActionResult,
-  PluginActions,
-  PluginActionsResponse,
-  WorktreeInventory,
-  WorktreeListing,
-  WorktreeOpened,
-  WorktreeRemoved,
-  ZoomPaneRequest,
-} from "../../../../packages/protocol/protocol.ts";
+import type { HerdrPane, AgentKind, AgentRenameRequest, CommandOutcome, ConversationResponse, DevicesRevokedAll, FocusPaneRequest, HealthAuth, IntegrationsResponse, LanExposure, DirectExposure, SecuritySummary, InteractivePrompt, OmoActivity, ClaudeArtifact, OmpBtwHistory, SideQuestionAnswer, PaneBackgroundAgentDetail, DeviceKind, PairedDevice, PairingCode, PaneDirection, PaneInfo, PanePlan, PanePromptResponse, PaneReadResult, PaneResized, PaneSplit, PaneSwapped, PaneZoomed, PaneFindRequest, PaneFindResponse, PlanStep, PromptAnswer, PushKey, PortalAuth, PortalInvite, PushSubscriptionStatus, PortalStatus, RelayStatus, RemoteAccess, ResizePaneRequest, SessionSnapshot, SetSplitRatioRequest, SlashCommand, SplitPaneDirection, SplitPaneRequest, SwapPaneRequest, MovePaneRequest, PaneMoved, UpdateInstallRequest, StatuslineState, UsageReport, PluginActionRequest, PluginActionResult, PluginActions, PluginActionsResponse, ZoomPaneRequest } from "../../../../packages/protocol/protocol.ts";
 import { SUPPORTED_AGENT_KINDS } from "../../../../packages/protocol/supported-agents.ts";
 import type { PaneScrollInfo } from "../../../../packages/protocol/herdr-api.generated.ts";
 import { readInstalledNotes, readUpdateNotes, type HerdrUpdateStatus, type InstalledNotes, type UpdateNotes, type UpdateRequest, type UpdateStatus } from "../../../../packages/protocol/update.ts";
@@ -392,7 +304,6 @@ export async function fetchOwnJoins(): Promise<OwnJoinRequest[]> {
   return (await getJson<{ readonly joins: OwnJoinRequest[] }>("/api/relay/joins")).joins;
 }
 
-
 /** GET /api/account/status, for why this PC lets nobody of its account in: what a PC that cannot read its own account state says (403 `strict`). Null for none. */
 export async function fetchListReason(): Promise<string | null> {
   const response = await apiFetch("/api/account/status", { cache: "no-store" });
@@ -553,7 +464,7 @@ export async function errorFrom(url: string, response: Response): Promise<ApiErr
   return new ApiError(url, response.status, detail, code, seconds === null ? null : seconds * 1000, fromStatusText);
 }
 
-async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
+export async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await apiFetch(url, init);
   if (!response.ok) throw await errorFrom(url, response);
   return (await response.json()) as T;
@@ -1043,7 +954,7 @@ export async function uploadPaneImage(paneId: string, file: Blob, machineId = "l
   return ((await response.json()) as { path: string }).path;
 }
 
-async function sendJson(url: string, method: "POST" | "PATCH" | "PUT" | "DELETE", body: unknown, keepalive = false): Promise<Response> {
+export async function sendJson(url: string, method: "POST" | "PATCH" | "PUT" | "DELETE", body: unknown, keepalive = false): Promise<Response> {
   const response = await apiFetch(url, {
     method,
     headers: { "content-type": "application/json", "x-herdr-machine": "1" },
@@ -1210,207 +1121,7 @@ export async function fetchIntegrations(machineId = "local"): Promise<Integratio
   return (await getJson<IntegrationsResponse>(machinePath(machineId, "integrations"))).integrations;
 }
 
-export async function fetchDirectories(path: string, hidden: boolean, machineId = "local", files = false, paneId: string | null = null): Promise<DirectoryListing> {
-  const query = new URLSearchParams({ path, ...(hidden ? { hidden: "1" } : {}), ...(files ? { files: "1" } : {}), ...(paneId ? { pane_id: paneId } : {}) });
-  return getJson<DirectoryListing>(machinePath(machineId, `workspace/directories?${query.toString()}`));
-}
-
-export async function createDirectory(path: string, name: string, machineId = "local"): Promise<DirectoryCreated> {
-  const response = await sendJson(machinePath(machineId, "workspace/directories"), "POST", { path, name });
-  return (await response.json()) as DirectoryCreated;
-}
-
-function fileQuery(path: string, paneId: string | null): string {
-  return new URLSearchParams({ path, ...(paneId ? { pane_id: paneId } : {}) }).toString();
-}
-
-export async function fetchFileInfo(path: string, paneId: string | null, machineId = "local"): Promise<FileInfo | { candidates: string[] }> {
-  const url = machinePath(machineId, `fs/stat?${fileQuery(path, paneId)}`);
-  const response = await apiFetch(url);
-  if (response.status === 409) {
-    const body = (await response.json().catch(() => null)) as { error?: { candidates?: unknown } } | null;
-    if (Array.isArray(body?.error?.candidates)) return { candidates: body.error.candidates.map(String) };
-  }
-  if (!response.ok) throw await errorFrom(url, response);
-  return (await response.json()) as FileInfo;
-}
-
-export async function fetchEditableText(path: string, paneId: string, machineId = "local"): Promise<EditableText> {
-  return getJson<EditableText>(machinePath(machineId, `fs/text?${fileQuery(path, paneId)}`), { cache: "no-store" });
-}
-
-export async function saveEditableText(request: TextSaveRequest, machineId = "local"): Promise<TextSaved> {
-  return (await (await sendJson(machinePath(machineId, "fs/text"), "PUT", request)).json()) as TextSaved;
-}
-
-export async function fetchProjectFavicon(root: string, machineId = "local"): Promise<FileInfo | null> {
-  return (await getJson<ProjectFavicon>(projectFaviconUrl(root, machineId))).icon;
-}
-
-export function projectFaviconUrl(root: string, machineId = "local"): string {
-  return machinePath(machineId, `fs/favicon?${new URLSearchParams({ root }).toString()}`);
-}
-
-export function fileUrl(path: string, paneId: string | null, machineId = "local", download = false): string {
-  return machinePath(machineId, `fs/file?${fileQuery(path, paneId)}${download ? "&download=1" : ""}`);
-}
-
-export interface RepoDiffQuery {
-  paneId: string | null;
-  directory: string | null;
-  scope: RepoDiffScope;
-  base: string | null;
-  head: string | null;
-  comparison: RepoBranchComparison | null;
-}
-
-function repoDiffQuery(query: RepoDiffQuery): URLSearchParams {
-  const pinned = query.scope === "branch" && query.comparison !== null;
-  return new URLSearchParams({
-    ...(query.paneId ? { pane_id: query.paneId } : {}),
-    ...(query.directory ? { directory: query.directory } : {}),
-    scope: query.scope,
-    ...((query.scope === "commit" || query.scope === "branch") && !pinned && query.base ? { base: query.base } : {}),
-    ...(query.scope === "commit" && query.head ? { head: query.head } : {}),
-    ...(pinned ? { comparison: JSON.stringify(query.comparison) } : {}),
-  });
-}
-
-export async function fetchRepoDiffRefs(query: Pick<RepoDiffQuery, "paneId" | "directory">, machineId = "local"): Promise<RepoDiffRefs> {
-  const params = new URLSearchParams({ ...(query.paneId ? { pane_id: query.paneId } : {}), ...(query.directory ? { directory: query.directory } : {}) });
-  return getJson<RepoDiffRefs>(machinePath(machineId, `workspace/diff/refs?${params.toString()}`));
-}
-
-export async function fetchRepoDiffFiles(query: RepoDiffQuery, machineId = "local"): Promise<RepoDiffFileList> {
-  return getJson<RepoDiffFileList>(machinePath(machineId, `workspace/diff/files?${repoDiffQuery(query).toString()}`));
-}
-
-export async function fetchRepoDiffFile(query: RepoDiffQuery, path: string, oldPath: string | null, machineId = "local"): Promise<RepoDiffFilePatch> {
-  const params = repoDiffQuery(query);
-  params.set("path", path);
-  if (oldPath !== null) params.set("old_path", oldPath);
-  return getJson<RepoDiffFilePatch>(machinePath(machineId, `workspace/diff/file?${params.toString()}`));
-}
-
-export interface PullRequestTarget { paneId: string | null; directory: string | null }
-
-function pullRequestParams(target: PullRequestTarget): URLSearchParams {
-  return new URLSearchParams({ ...(target.paneId ? { pane_id: target.paneId } : {}), ...(target.directory ? { directory: target.directory } : {}) });
-}
-
-export async function fetchPullRequest(target: PullRequestTarget, machineId = "local"): Promise<PullRequestView> {
-  return getJson<PullRequestView>(machinePath(machineId, `workspace/pr?${pullRequestParams(target).toString()}`));
-}
-
-export async function fetchPullRequestLog(target: PullRequestTarget, jobId: string, host: string, machineId = "local"): Promise<PullRequestCheckLog> {
-  const params = pullRequestParams(target);
-  params.set("job_id", jobId);
-  params.set("host", host);
-  return getJson<PullRequestCheckLog>(machinePath(machineId, `workspace/pr/log?${params.toString()}`));
-}
-
-/** POST /api/workspace/pr/merge: merges the pull request at the head it was read at, with the method shown. */
-export async function mergePullRequest(target: PullRequestTarget, merge: Pick<PullRequestMergeRequest, "number" | "head_oid" | "base_ref" | "method">, machineId = "local"): Promise<void> {
-  await sendJson(machinePath(machineId, "workspace/pr/merge"), "POST", { ...(target.paneId ? { pane_id: target.paneId } : {}), ...(target.directory ? { directory: target.directory } : {}), ...merge } satisfies PullRequestMergeRequest);
-}
-
 export type { CreateTabRequest, CreateWorkspaceRequest } from "../../../../packages/protocol/protocol.ts";
-
-/**
- * POST /api/workspace/create: a new herdr workspace (and an agent started in its root
- * pane when `agent` is given). Slow when an agent starts: herdr waits for the agent's
- * interactive prompt (up to 60s) before answering.
- */
-export async function createWorkspace(request: CreateWorkspaceRequest, machineId = "local"): Promise<WorkspaceCreated> {
-  const response = await sendJson(machinePath(machineId, "workspace/create"), "POST", request);
-  return (await response.json()) as WorkspaceCreated;
-}
-
-export async function createWorktree(request: CreateWorktreeRequest, machineId = "local"): Promise<WorktreeOpened> {
-  const response = await sendJson(machinePath(machineId, "worktree/create"), "POST", request);
-  return (await response.json()) as WorktreeOpened;
-}
-
-export function listWorktrees(workspaceId: string, machineId = "local"): Promise<WorktreeListing> {
-  return getJson<WorktreeListing>(`${machinePath(machineId, "worktree/list")}?workspace_id=${encodeURIComponent(workspaceId)}`);
-}
-
-export function readWorktreeInventory(workspaceIds: readonly string[], machineId = "local"): Promise<WorktreeInventory> {
-  return getJson<WorktreeInventory>(`${machinePath(machineId, "worktree/inventory")}?${workspaceIds.map((id) => `workspace_id=${encodeURIComponent(id)}`).join("&")}`);
-}
-
-export async function openWorktree(request: OpenWorktreeRequest, machineId = "local"): Promise<WorktreeOpened> {
-  const response = await sendJson(machinePath(machineId, "worktree/open"), "POST", request);
-  return (await response.json()) as WorktreeOpened;
-}
-
-export function fetchSessionHistory(workspaceId: string, agent: SessionHistoryAgent, machineId = "local", paneId: string | null = null): Promise<SessionHistoryResponse> {
-  const query = new URLSearchParams({ workspace_id: workspaceId, agent, ...(paneId === null ? {} : { pane_id: paneId }) });
-  return getJson<SessionHistoryResponse>(`${machinePath(machineId, "sessions/history")}?${query.toString()}`, { cache: "no-store" });
-}
-export async function resumeSession(request: SessionResumeRequest, machineId = "local"): Promise<SessionResumeResponse> {
-  const response = await sendJson(machinePath(machineId, "sessions/resume"), "POST", request);
-  return (await response.json()) as SessionResumeResponse;
-}
-/**
- * Whether the PC's bridge has the session history route, asked without a query so no session is
- * listed: a bridge that has it refuses the query (400), one from before it answers not_found (404).
- * Any other refusal (403 for a device that only watches) still says the route is there; a PC that
- * could not be asked rejects, so the caller asks again when it comes back.
- */
-export async function sessionHistoryOffered(machineId = "local"): Promise<boolean> {
-  try { await getJson(machinePath(machineId, "sessions/history")); return true; }
-  catch (error) {
-    if (routeMissing(error)) return false;
-    if (error instanceof ApiError && error.status < 500) return true;
-    throw error;
-  }
-}
-export async function createTab(request: CreateTabRequest, machineId = "local"): Promise<TabCreated> {
-  const response = await sendJson(machinePath(machineId, "tab/create"), "POST", request);
-  return (await response.json()) as TabCreated;
-}
-
-export async function renameTab(tabId: string, label: string, machineId = "local"): Promise<void> {
-  await sendJson(machinePath(machineId, "tab/rename"), "POST", { tab_id: tabId, label });
-}
-
-export async function moveTab(tabId: string, insertIndex: number, machineId = "local"): Promise<TabMoved> {
-  const request: MoveTabRequest = { tab_id: tabId, insert_index: insertIndex };
-  const response = await sendJson(machinePath(machineId, "tab/move"), "POST", request);
-  return (await response.json()) as TabMoved;
-}
-
-/** A one-pane tab into a new tab of another workspace; its pane answers under its new ID. */
-export async function moveTabToWorkspace(tabId: string, workspaceId: string, machineId = "local"): Promise<TabMovedToWorkspace> {
-  const request: MoveTabToWorkspaceRequest = { tab_id: tabId, workspace_id: workspaceId };
-  const response = await sendJson(machinePath(machineId, "tab/move-to-workspace"), "POST", request);
-  return (await response.json()) as TabMovedToWorkspace;
-}
-
-/** POST /api/tab/close: the tab and every pane in it; a workspace's last tab takes the workspace with it. */
-export async function closeTab(tabId: string, machineId = "local"): Promise<void> {
-  await sendJson(machinePath(machineId, "tab/close"), "POST", { tab_id: tabId });
-}
-
-export async function renameWorkspace(workspaceId: string, label: string, machineId = "local"): Promise<void> {
-  await sendJson(machinePath(machineId, "workspace/rename"), "POST", { workspace_id: workspaceId, label });
-}
-
-export async function moveWorkspace(workspaceId: string, insertIndex: number, machineId = "local"): Promise<WorkspaceMoved> {
-  const response = await sendJson(machinePath(machineId, "workspace/move"), "POST", { workspace_id: workspaceId, insert_index: insertIndex });
-  return (await response.json().catch(() => ({ ok: true }))) as WorkspaceMoved;
-}
-
-/** closeGroup takes the repository's open worktree workspaces with it; herdr refuses to close over them otherwise. */
-export async function closeWorkspace(workspaceId: string, machineId = "local", closeGroup = false): Promise<void> {
-  await sendJson(machinePath(machineId, "workspace/close"), "POST", { workspace_id: workspaceId, ...(closeGroup ? { close_group: true } : {}) });
-}
-
-export async function removeWorktree(request: RemoveWorktreeRequest, machineId = "local"): Promise<WorktreeRemoved> {
-  const response = await sendJson(machinePath(machineId, "worktree/remove"), "POST", request);
-  return (await response.json()) as WorktreeRemoved;
-}
 
 export async function fetchPaneCommands(paneId: string, machineId = "local"): Promise<SlashCommand[]> {
   // a read that never answers would be shared by every later caller for good: it fails at a deadline instead,
