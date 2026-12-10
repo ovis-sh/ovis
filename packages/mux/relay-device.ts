@@ -34,10 +34,11 @@ export interface RelayDevice {
   /**
    * `best`: the strongest Noise suite this device negotiated with this PC's key (packages/crypto/suite-record.ts
    * suiteNotice). `record`: the last suite record the PC signed that checked out (verifySuiteRecord). `unshown`: a notice that
-   * is shown once and was not shown yet (openRelayChannel onSecurityNotice). None of them ever refuses
+   * is shown once and was not shown yet (openRelayChannel onSecurityNotice). `applied`: the ids of the latest observations in
+   * it (suite_pending), so a copy of one left on another row is not applied twice. None of them ever refuses
    * a connection.
    */
-  readonly suite?: { readonly best: number; readonly record?: SuiteRecord; readonly unshown?: "pc_suite_off" };
+  readonly suite?: { readonly best: number; readonly record?: SuiteRecord; readonly unshown?: "pc_suite_off"; readonly applied?: readonly string[] };
   /**
    * What connections on this row saw of the PC's suites that is not in the suite history yet (openRelayChannel): kept
    * with admission and cleared once a write of the history has it, so a write that fails loses nothing, also after a

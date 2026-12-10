@@ -141,6 +141,8 @@ interface Outcome { readonly notices: readonly SuiteNotice[]; readonly change?: 
  */
 interface KeyHistory {
   tail: Promise<void>;
+  /** observations of this client not in the history yet, beside their row copies: a fresh row of the same PC key replays them too */
+  readonly pending: Map<string, SuiteObservation>;
   readonly inFlight: Set<string>;
   readonly waiting: Map<string, (outcome: Outcome) => void>;
 }
@@ -152,6 +154,8 @@ interface KeyHistory {
 export const HISTORY_ORDER_MS = 1_000;
 /** The most observations a row keeps waiting for the history (RelayDevice suite_pending); the oldest go first. */
 const SUITE_PENDING_MAX = 16;
+/** How many of the latest observations the history names as applied (RelayDevice suite `applied`). */
+const SUITE_APPLIED_MAX = 32;
 /** `previous`, or the end of HISTORY_ORDER_MS, whichever comes first. */
 function after(previous: Promise<void>): Promise<void> {
   return new Promise<void>((resolve) => {
@@ -164,7 +168,7 @@ function keyHistory(history: SuiteHistory, key: string): KeyHistory {
   let byKey = keyHistories.get(history);
   if (!byKey) keyHistories.set(history, byKey = new Map());
   let kept = byKey.get(key);
-  if (!kept) byKey.set(key, kept = { tail: Promise.resolve(), inFlight: new Set(), waiting: new Map() });
+  if (!kept) byKey.set(key, kept = { tail: Promise.resolve(), pending: new Map(), inFlight: new Set(), waiting: new Map() });
   return kept;
 }
 /** A store without a history by key keeps it on the PC's row, written through the same one-step update. */
@@ -195,6 +199,8 @@ function enqueue(kept: KeyHistory, serverId: string, step: () => Promise<void>):
  * one is owed from before, by the first observation of the write (`claimed`): one owner for each, never a copy.
  */
 function applyObservation(value: RelayDevice["suite"], observation: SuiteObservation, serverId: string, claimed: boolean) {
+  // one already in the history (a copy left on another row that went with a write of its own) changes nothing again
+  if (value !== undefined && value.applied?.includes(observation.id)) return { suite: value, outcome: { notices: [] }, claimed };
   const decided = suiteNotice(value?.best, CHANNEL_SUITE, observation.checked);
   const next = observation.checked ? nextSuiteRecord(value?.record, observation.record, serverId) : { record: value?.record };
   const notices: SuiteNotice[] = [];
@@ -204,7 +210,7 @@ function applyObservation(value: RelayDevice["suite"], observation: SuiteObserva
   else if (unshown !== undefined && !owns) { notices.push(unshown); owns = true; }
   if (decided.notice === "pc_older") notices.push(decided.notice);
   const suite: NonNullable<RelayDevice["suite"]> = { best: decided.best, ...(next.record === undefined ? {} : { record: next.record }),
-    ...(unshown === undefined ? {} : { unshown }) };
+    ...(unshown === undefined ? {} : { unshown }), applied: [...value?.applied ?? [], observation.id].slice(-SUITE_APPLIED_MAX) };
   return { suite, outcome: { notices, ...(next.change === undefined ? {} : { change: next.change }) }, claimed: owns };
 }
 const logRecordChange = (serverId: string, change: string | undefined): void => {
@@ -220,7 +226,9 @@ function writeObservations(store: RelayDeviceStore, history: SuiteHistory, serve
   const kept = keyHistory(history, `${serverId} ${serverPublicKey}`);
   enqueue(kept, serverId, async () => {
     const row = await store.get(serverId);
-    const batch = (row?.suite_pending ?? []).filter((observation) => !kept.inFlight.has(observation.id));
+    // what the row keeps from earlier runs (older), then this client's own, each once, in the order they were seen
+    const onRow = (row?.suite_pending ?? []).filter((observation) => !kept.pending.has(observation.id));
+    const batch = [...onRow, ...kept.pending.values()].filter((observation) => !kept.inFlight.has(observation.id));
     if (batch.length === 0) return;
     for (const observation of batch) kept.inFlight.add(observation.id);
     const outcomes = new Map<string, Outcome>();
@@ -243,6 +251,7 @@ function writeObservations(store: RelayDeviceStore, history: SuiteHistory, serve
         return;
       }
       const written = new Set(batch.map((observation) => observation.id));
+      for (const id of written) kept.pending.delete(id);
       await store.update(serverId, (current) => {
         if (!current) throw new Error("The PC's row is gone");
         return { ...current, suite_pending: (current.suite_pending ?? []).filter((observation) => !written.has(observation.id)) };
@@ -259,9 +268,12 @@ function writeObservations(store: RelayDeviceStore, history: SuiteHistory, serve
       kept.waiting.delete(observation.id);
       try {
         if (done) done(outcome);
-        // an observation from a connection no longer here (another run of this client): its record change is still said,
-        // and a notice it owned stays owed in the history for the next connection
-        else logRecordChange(serverId, outcome.change);
+        // an observation from a connection no longer here (another run of this client): what it found is still said, as
+        // that earlier connection's, never told to the connection here now; a pc_suite_off it owned stays owed
+        else {
+          logRecordChange(serverId, outcome.change);
+          for (const notice of outcome.notices) console.warn(`Ovis: an earlier connection to PC ${serverId} used a weaker security suite (${notice})`);
+        }
       } catch (error) {
         console.warn(`Ovis: a follow-up of the suite history of PC ${serverId} failed`, error instanceof Error ? error.name : error);
       }
@@ -746,6 +758,7 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
         logRecordChange(offer.server_id, outcome.change);
         for (const notice of outcome.notices) deliver(notice, history);
       });
+      keyHistory(history, `${offer.server_id} ${device.server_public_key}`).pending.set(observation.id, observation);
       writeObservations(options.store, history, offer.server_id, device.server_public_key);
     };
     const failed = (error: unknown): void => stop(error instanceof Error ? error : new Error(String(error)));
