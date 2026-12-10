@@ -28,7 +28,7 @@ async function adapter(): Promise<{ socket: string; calls: string[]; subscribed:
 describe("herdr-core's adapter socket", () => {
   it("answers a request from the wire, and its refusal as herdr's", async () => {
     const { socket, calls } = await adapter();
-    expect(await herdrRpc("test.call", {}, socket)).toEqual({ answered: "test.call" });
+    expect(await herdrRpc<{ answered: string }>("test.call", {}, socket)).toEqual({ answered: "test.call" });
     await expect(herdrRpc("test.refused", {}, socket)).rejects.toMatchObject({ code: "pane_not_found", fromReply: true });
     expect(calls).toEqual(["test.call", "test.refused"]);
   });
@@ -50,7 +50,7 @@ describe("herdr-core's adapter socket", () => {
     const { socket } = await adapter();
     const second = startHerdrCoreAdapter({ call: async () => ({ result: null }), subscribe: () => ({ close: () => {} }) }, socket);
     await expect(second).rejects.toThrow(/still listening/);
-    expect(await herdrRpc("test.call", {}, socket)).toEqual({ answered: "test.call" });
+    expect(await herdrRpc<{ answered: string }>("test.call", {}, socket)).toEqual({ answered: "test.call" });
   });
 
   it("replaces a socket file a killed server left behind", async () => {
@@ -65,6 +65,6 @@ describe("herdr-core's adapter socket", () => {
     expect(existsSync(dead)).toBe(true);
     const started = await startHerdrCoreAdapter({ call: async () => ({ result: "fresh" }), subscribe: () => ({ close: () => {} }) }, dead);
     cleanups.push(() => started.stop());
-    expect(await herdrRpc("test.call", {}, dead)).toBe("fresh");
+    expect(await herdrRpc<string>("test.call", {}, dead)).toBe("fresh");
   });
 });
