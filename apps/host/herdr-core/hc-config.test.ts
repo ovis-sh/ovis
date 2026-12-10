@@ -1,5 +1,5 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { editHcConfig, withHistoryMb } from "./hc-config.ts";
@@ -72,6 +72,22 @@ describe("editHcConfig", () => {
     expect([readFileSync(path, "utf8"), statSync(path).mode & 0o777]).toEqual(["history_mb = 2\nnotes = false\n", 0o600]);
     // the partial a stopped edit staged is gone
     expect(readdirSync(join(dir, "herdr-core"))).toEqual(["config.toml"]);
+  });
+
+  it("edits the file a linked settings file points to, and keeps the link; a link to nothing is left alone", () => {
+    const dotfiles = join(dir, "dotfiles");
+    mkdirSync(dotfiles, { recursive: true });
+    mkdirSync(join(dir, "herdr-core"), { recursive: true });
+    writeFileSync(join(dotfiles, "hc.toml"), "notes = false\n");
+    symlinkSync(join(dotfiles, "hc.toml"), path);
+    editHcConfig(path, withHistoryMb);
+    expect([lstatSync(path).isSymbolicLink(), readFileSync(join(dotfiles, "hc.toml"), "utf8"), readdirSync(dotfiles)])
+      .toEqual([true, "history_mb = 10\nnotes = false\n", ["hc.toml"]]);
+    rmSync(path);
+    symlinkSync(join(dotfiles, "gone.toml"), path);
+    editHcConfig(path, withHistoryMb);
+    expect([lstatSync(path).isSymbolicLink(), readdirSync(dotfiles)]).toEqual([true, ["hc.toml"]]);
+    rmSync(dotfiles, { recursive: true, force: true });
   });
 
   it("throws a read that fails, rather than taking the file for one it may not edit", () => {

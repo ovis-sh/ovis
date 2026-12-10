@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -23,7 +23,16 @@ export function topLevelKeyLine(lines: string[], key: string): number {
  * The file is the person's own, read by every hc client of this user (the Herdr app, `hc` in a shell): an edit
  * changes its own key's line only.
  */
-export function editHcConfig(path: string, edit: (text: string) => string): void {
+export function editHcConfig(link: string, edit: (text: string) => string): void {
+  // a settings file linked from elsewhere (dotfiles) is edited where it lives, so the link stays one; a link to
+  // nothing is left as it is
+  let path = link;
+  try { path = realpathSync(link); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    try { if (lstatSync(link).isSymbolicLink()) return; }
+    catch (missing) { if ((missing as NodeJS.ErrnoException).code !== "ENOENT") throw missing; }
+  }
   const read = (): { text: string | null; mode: number } | null => {
     let bytes: Buffer;
     let mode: number;
