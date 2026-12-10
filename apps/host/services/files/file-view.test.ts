@@ -187,7 +187,7 @@ describe("file view", () => {
 
   it("puts a page's own pictures, stylesheet and script into it, and nothing from outside its folder", async () => {
     const root = temp();
-    const site = join(root, "apps", "web", "site");
+    const site = join(root, "site");
     mkdirSync(join(site, "shots"), { recursive: true });
     mkdirSync(join(site, ".ssh"));
     const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==", "base64");
@@ -230,7 +230,7 @@ describe("file view", () => {
 
   it("plays a page's video too large to put into it from an address only its render gives out", async () => {
     const root = temp();
-    const site = join(root, "apps", "web", "site");
+    const site = join(root, "site");
     mkdirSync(join(site, "clips"), { recursive: true });
     mkdirSync(join(site, ".cache"));
     const big = 8 * 1024 * 1024 + 1;
@@ -496,7 +496,7 @@ describe("page files read through the descriptor that was validated", () => {
   const layout = () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "herdr-page-fd-")));
     roots.push(root);
-    const site = join(root, "apps", "web", "site");
+    const site = join(root, "site");
     const sub = join(site, "sub");
     const outside = join(root, "outside");
     mkdirSync(sub, { recursive: true });

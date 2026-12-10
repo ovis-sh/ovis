@@ -89,9 +89,9 @@ describe("workspace slugs", () => {
   });
 
   it("carries a file over its pane and a section on its Settings page, and nothing without them", () => {
-    const base = { machine: "local", workspace: "w2", workspaceSlug: null, pane: "w2:p1", view: null, file: "apps/web/src/App.tsx", settings: "about", section: "updates" };
+    const base = { machine: "local", workspace: "w2", workspaceSlug: null, pane: "w2:p1", view: null, file: "src/App.tsx", settings: "about", section: "updates" };
     expect(linkSearch(base)).toBe("?ws=w2&pane=w2%3Ap1&file=src%2FApp.tsx&settings=about&section=updates");
-    expect(readLink(linkSearch(base))).toMatchObject({ file: "apps/web/src/App.tsx", section: "updates" });
+    expect(readLink(linkSearch(base))).toMatchObject({ file: "src/App.tsx", section: "updates" });
     expect(linkSearch({ ...base, pane: null, settings: null })).toBe("?ws=w2");
     expect(readLink("?section=updates").section).toBeNull();
   });

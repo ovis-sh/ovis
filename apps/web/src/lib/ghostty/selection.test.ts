@@ -11,7 +11,7 @@ async function readSelection<T>(cols: number, rows: number, stream: string, read
   finally { term.dispose(); }
 }
 
-const SCREEN = "$ ls (apps/web/src/lib) 한글단어 x\r\n👨‍👩‍👧 emoji-word, \"quoted\"\r\n" + "averyveryverylongwordthatwraps".repeat(2) + " tail\r\n  \tindented   line   \r\n";
+const SCREEN = "$ ls (src/lib) 한글단어 x\r\n👨‍👩‍👧 emoji-word, \"quoted\"\r\n" + "averyveryverylongwordthatwraps".repeat(2) + " tail\r\n  \tindented   line   \r\n";
 
 test("a double click counts wide cells and follows a wrapped word", async () => {
   const points: [number, number][] = [[14, 0], [1, 1], [1, 3], [3, 4], [0, 6]];
@@ -77,7 +77,7 @@ test("a triple click and a copy join soft wraps but retain hard breaks", async (
   });
   const expected = {
     ranges: ([[0, 1], [0, 1], [2, 3], [2, 3], [4, 7], [4, 7], [4, 7]] as const).map(([first, last]) => ({ first, last })),
-    text: "s (apps/web/src/lib) 한글단어 x\n👨‍👩‍👧 emoji-word, \"quoted\"\naveryveryverylongwordthatwrapsaveryveryverylo",
+    text: "s (src/lib) 한글단어 x\n👨‍👩‍👧 emoji-word, \"quoted\"\naveryveryverylongwordthatwrapsaveryveryverylo",
     oneRow: "어 x", column: "ls (src\n어 x\n emoji-\n\"\neryvery\nhatwrap\nylongwo", empty: "",
   };
   expect(await readSelection(20, 8, SCREEN, read)).toEqual(expected);

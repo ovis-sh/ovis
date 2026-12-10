@@ -97,7 +97,7 @@ describe("a pull request's reach into the browser jobs", () => {
   });
 
   it("reads a last line that has no newline", () => {
-    const result = spawnSync("bash", [join(root, "scripts/ci-browser-reach.sh")], { input: "push-relay/src/index.ts\nsrc/App.tsx", encoding: "utf8" });
+    const result = spawnSync("bash", [join(root, "scripts/ci-browser-reach.sh")], { input: "push-relay/src/index.ts\napps/web/src/App.tsx", encoding: "utf8" });
     expect(result.stdout).toBe("browser=true\n");
   });
 
@@ -107,7 +107,7 @@ describe("a pull request's reach into the browser jobs", () => {
 
   it("leaves out no path that a browser job's script names", () => {
     const lane = serialBrowserScripts();
-    const sources = [...new Set([...lane, "vite.config.ts", "scripts/build-cache.ts", "scripts/ci-browser-parallel.ts", "scripts/ci-browser.sh", "scripts/demo-server.ts", "scripts/test-herdr.ts", "scripts/test-shell.ts", "scripts/ci-chromium.sh", "scripts/ci-ffmpeg.sh", "scripts/check.ts"])].filter((file) => existsSync(join(root, file)));
+    const sources = [...new Set([...lane, "apps/web/vite.config.ts", "scripts/build-cache.ts", "scripts/ci-browser-parallel.ts", "scripts/ci-browser.sh", "scripts/demo-server.ts", "scripts/test-herdr.ts", "scripts/test-shell.ts", "scripts/ci-chromium.sh", "scripts/ci-ffmpeg.sh", "scripts/check.ts"])].filter((file) => existsSync(join(root, file)));
     expect(lane.length).toBeGreaterThan(100);
     const named = namedPaths(sources);
     for (const script of lane) (named.get(script) ?? named.set(script, new Set()).get(script)!).add("scripts/ci-browser.sh");

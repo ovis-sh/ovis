@@ -161,7 +161,7 @@ describe("insertAtCaret", () => {
   });
 
   it("replaces a selection mid-text", () => {
-    expect(insertAtCaret("open old file", 5, 8, "apps/web/src/app.ts")).toEqual({ value: "open apps/web/src/app.ts file", start: 5, end: 15 });
+    expect(insertAtCaret("open old file", 5, 8, "src/app.ts")).toEqual({ value: "open src/app.ts file", start: 5, end: 15 });
     expect(insertAtCaret("abcdef", 2, 4, "X")).toEqual({ value: "ab X ef", start: 3, end: 4 });
   });
 

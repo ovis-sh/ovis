@@ -5,6 +5,7 @@ import { themeBootstrapBuild } from "../../scripts/theme-bootstrap-build.ts";
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import { execFileSync } from "node:child_process";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import { taggedVersion } from "../../packages/protocol/update.ts";
@@ -23,13 +24,13 @@ try { dirty = execFileSync("git", ["status", "--porcelain", "--untracked-files=n
 // (apps/host/platform/build-version.ts), so the page, Settings, /api/health and `ovis --version` say the same
 let tags: string[] = [];
 try { tags = execFileSync("git", ["tag", "--points-at", "HEAD"], { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"] }).split("\n"); } catch { /* non-Git build: package.json's */ }
-const version = taggedVersion(tags) ?? (JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { version: string }).version;
+const version = taggedVersion(tags) ?? (JSON.parse(readFileSync(join(repo, "package.json"), "utf8")) as { version: string }).version;
 
 // agentSvgMarks.ts carries LobeHub Icons paths (MIT): their notice ships with every built client
 const thirdPartyNotices: Plugin = {
   name: "third-party-notices",
   generateBundle() {
-    this.emitFile({ type: "asset", fileName: "THIRD_PARTY_NOTICES.md", source: readFileSync(new URL("../../THIRD_PARTY_NOTICES.md", import.meta.url), "utf8") });
+    this.emitFile({ type: "asset", fileName: "THIRD_PARTY_NOTICES.md", source: readFileSync(join(repo, "THIRD_PARTY_NOTICES.md"), "utf8") });
   },
 };
 

@@ -95,7 +95,7 @@ describe("cacheKey", () => {
 
   it("never uses the cache while ignored files sit where the build reads them", () => {
     const root = checkout();
-    mkdirSync(join(root, "apps", "web", "public"));
+    mkdirSync(join(root, "apps", "web", "public"), { recursive: true });
     writeFileSync(join(root, "apps", "web", "public", "extra.log"), "copied into dist/ by Vite");
     expect(cacheKey(root, {}, [])).toEqual({ bypass: "ignored files where the build reads" });
     rmSync(join(root, "apps", "web", "public", "extra.log"));
@@ -118,7 +118,7 @@ describe("cacheKey", () => {
 
   it("never uses the cache while the commit tracks a link where the build reads", () => {
     const root = checkout();
-    mkdirSync(join(root, "apps", "web", "src"));
+    mkdirSync(join(root, "apps", "web", "src"), { recursive: true });
     symlinkSync("/etc/hostname", join(root, "apps", "web", "src", "link"));
     git(root, "add", "apps/web/src/link");
     git(root, "commit", "-q", "-m", "link");
@@ -214,7 +214,7 @@ describe("store and restore", () => {
     expect(readdirSync(outbox).sort()).toEqual(["k.claim", "k.tar"]);
     expect(readFileSync(join(outbox, "k.claim"), "utf8")).toBe("123 2\n");
     const listed = spawnSync("tar", ["-tf", join(outbox, "k.tar")], { encoding: "utf8" }).stdout.split("\n").filter(Boolean).sort();
-    expect(listed).toEqual(["./", "./assets/", "./assets/a.js", "./apps/web/index.html"]);
+    expect(listed).toEqual(["./", "./assets/", "./assets/a.js", "./index.html"]);
   });
 
   it("stores no build that holds a file named like the manifest", () => {
@@ -769,7 +769,7 @@ echo "container-of-$slot true 2026-11-10T12:00:00.5Z"
     expect(runner.pass().status).toBe(0);
     expect(runner.filed()).toEqual(["100/", `100/${mine}`]);
     const sum = new Bun.CryptoHasher("sha256").update("<p>").digest("hex");
-    expect(readFileSync(join(runner.entries, "100", mine, ".manifest"), "utf8")).toBe(`${sum}  ./apps/web/index.html\n`);
+    expect(readFileSync(join(runner.entries, "100", mine, ".manifest"), "utf8")).toBe(`${sum}  ./index.html\n`);
     // readable by the runners' user, as the entries themselves are
     expect(statSync(join(runner.entries, "100")).mode & 0o777).toBe(0o755);
     expect(statSync(join(runner.entries, "100", mine)).mode & 0o777).toBe(0o755);
