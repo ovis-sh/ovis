@@ -2,7 +2,7 @@ import { describe, expect, it, spyOn } from "bun:test";
 import type { MuxClock } from "./relay-mux-engine.ts";
 import { MUX_FLIGHT, MuxEngine } from "./relay-mux-engine.ts";
 import { decodeFrame, encodeFrame, FrameType } from "./relay-mux.ts";
-import { ClientResume, receiptFrame, RESUME_ANSWER_MS, RESUME_MAX_FRAMES, RESUME_PACE_MS, RESUME_TIMER_GRACE_MS, ResumeAdapter, ResumeClock } from "./relay-resume.ts";
+import { ClientResume, receiptFrame, RESUME_ANSWER_MS, RESUME_MAX_FRAMES, RESUME_TIMER_GRACE_MS, ResumeAdapter, ResumeClock } from "./relay-resume.ts";
 import { ResumeClient } from "../crypto/resume-keys.ts";
 import * as vendor from "../crypto/vendor/paseo-e2ee/e2ee.ts";
 import { exportPublicKey, generateKeyPair, openClientSecureChannel, openDaemonCarrier } from "./relay-e2ee.ts";
@@ -44,7 +44,8 @@ function engine() {
   const stub = { stats: { acknowledged: 0n }, receive(bytes: Uint8Array) {
     const frame = decodeFrame(bytes);
     if (frame.type === FrameType.RECEIVED) { received.push(frame.payload); stub.stats.acknowledged = frame.payload; }
-  }, reconcile(through: bigint) { received.push(through); stub.stats.acknowledged = through; } };
+  }, reconcile(through: bigint) { received.push(through); stub.stats.acknowledged = through; },
+  receiveBurst: 8192, restAfterSuspension() {} };
   return { stub, received, engine: stub as unknown as MuxEngine };
 }
 
@@ -256,25 +257,15 @@ describe("the receive allowance at a resume", () => {
     expect(engine.stats.acknowledged).toBe(1n);
   });
 
-  it("paces what arrives after a resume into a spent allowance, in order, then takes live frames under the normal limit", () => {
+  it("refills the peer's allowance for the time the session was held, and only up to its burst", () => {
     const { clock, adapter, engine } = spentEngine();
-    const taken: number[] = [];
-    adapter.paceAfterResume();
-    for (const n of [1, 2, 3]) adapter.admit(() => { engine.receive(receiptFrame(0n)); taken.push(n); });
-    expect(taken).toEqual([]);
-    clock.advance(1);
-    expect(taken).toEqual([1, 2, 3]);
+    adapter.suspend();
+    clock.advance(1_000);
+    adapter.resume(carrier(), 0n);
+    // a second held refilled 4096 frames: they go, and the next one is over the limit
+    for (let n = 0; n < 4096; n++) engine.receive(receiptFrame(0n));
     expect(engine.active).toBe(true);
-    // past the pacing window: straight to the engine, which still fails a peer over the rate
-    clock.advance(RESUME_PACE_MS);
-    for (let n = 0; n <= 8192; n++) adapter.admit(() => engine.receive(receiptFrame(0n)));
-    expect(engine.active).toBe(false);
-  });
-
-  it("fails a peer that floods a whole burst while what arrives after a resume is paced", () => {
-    const { adapter, engine } = spentEngine();
-    adapter.paceAfterResume();
-    for (let n = 0; n <= 8192; n++) adapter.admit(() => engine.receive(receiptFrame(0n)));
+    engine.receive(receiptFrame(0n));
     expect(engine.active).toBe(false);
   });
 });
