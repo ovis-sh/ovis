@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
   CI_JOBS, CI_MATRIX_JOB, CI_SHARD_COUNTS, CI_WORKFLOW, type Finding, type Get, jobsFinding, jobsPath, main, matrixJobs, namesProblem,
-  outputLines, pushRun, type Run, reuse, runProblem, runsPath,
+  comparePath, observe, outputLines, pullsPath, pushRun, queueRunsPath, type Run, reuse, runProblem, runsPath,
 } from "./release-ci-reuse.ts";
 import { root, runScript } from "./shell-workflow-rules.ts";
 import { HOME, read, under } from "./source-scan.ts";
@@ -718,7 +718,8 @@ describe("ci.yml", () => {
   });
 
   it("gives a job only a condition that a push run meets", () => {
-    const met = [undefined, "needs.changes.outputs.code == 'true'", "needs.changes.outputs.code == 'true' && needs.changes.outputs.browser != 'false'", "needs.changes.outputs.code == 'true' && needs.changes.outputs.server != 'false'", "always()"];
+    // covered: a push run whose commit a merge queue run passed skips them, and scripts/release-ci-reuse.ts then takes that queue run
+    const met = [undefined, "needs.changes.outputs.covered == ''", "needs.changes.outputs.code == 'true'", "needs.changes.outputs.code == 'true' && needs.changes.outputs.browser != 'false'", "needs.changes.outputs.code == 'true' && needs.changes.outputs.server != 'false'", "always()"];
     const conditional = Object.entries(ci.jobs).filter(([, job]) => !met.includes(job.if)).map(([id, job]) => `${id}: ${job.if}`);
     expect(conditional, "A push run of main may skip these jobs, and a skipped job is not a passed one: a Release run would then never take main's run. Give the job a condition a push always meets, or teach scripts/release-ci-reuse.ts which jobs a push run skips").toEqual([]);
     expect(ci.jobs["changes"]!.if).toBeUndefined();
@@ -774,6 +775,9 @@ describe("ci.yml", () => {
     "jobs.changes.steps.pull.env.NUMBER": "${{ github.event.pull_request.number }}",
     "jobs.macos-session.runs-on": "${{ inputs.hosted_only && 'macos-15' || github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'macos-15' || fromJSON(github.workflow == 'CI' && vars.CI_MAC_LABELS || '\"macos-15\"') }}",
     "jobs.changes.steps.route.env.EVENT_NAME": "${{ github.event_name }}",
+    // only CI's own push run of main looks for a merge queue run of its commit; a Release run's own ci.yml validates in
+    // full, and a release takes a covered push run through that queue run (scripts/release-ci-reuse.ts)
+    "jobs.changes.steps.covered.env.EVENT_NAME": "${{ github.event_name }}",
     "jobs.changes.steps.route.env.HEAD_REPO": "${{ github.event.pull_request.head.repo.full_name }}",
     // only which machine a draft's Native Windows install fails on: empty for a push to main and for a Release run alike
     "jobs.changes.steps.route.env.PR_DRAFT": "${{ github.event.pull_request.draft }}",
@@ -856,7 +860,7 @@ describe("ci.yml", () => {
 
   it.skipIf(process.platform === "win32")("runs CI for pushes and server fixture changes and skips heavy checks for docs-only PRs", async () => {
     const filter = ci.jobs["changes"]!.steps!.find((step) => step.id === "filter")!;
-    expect(filter.env).toEqual({ EVENT_NAME: "${{ github.event_name }}", PR_DRAFT: "${{ github.event.pull_request.draft }}", BASE_SHA: "${{ github.event.pull_request.base.sha }}",
+    expect(filter.env).toEqual({ COVERED: "${{ steps.covered.outputs.run }}", EVENT_NAME: "${{ github.event_name }}", PR_DRAFT: "${{ github.event.pull_request.draft }}", BASE_SHA: "${{ github.event.pull_request.base.sha }}",
       HEAD_SHA: "${{ github.event.pull_request.head.sha }}", HEAD_REPO: "${{ github.event.pull_request.head.repo.full_name }}", REPOSITORY: "${{ github.repository }}" });
     const dir = mkdtempSync(join(tmpdir(), "release-ci-reuse-filter-"));
     try {
@@ -1042,4 +1046,84 @@ if asked "$@"; then printf '%s\\n' $PASSED; else printf '%s\\n' $ANY; fi
       rmSync(dir, { recursive: true, force: true });
     }
   }, 30_000);
+});
+
+describe("a push run of main covered by its merge queue run", () => {
+  const QUEUE = 48600000777;
+  const BASE = "b".repeat(40);
+  const EARLIER = "c".repeat(40);
+  const queueBranch = `gh-readonly-queue/main/pr-6000-${BASE}`;
+  // the push run of a commit a merge queue run passed: Detect changes, the gate and CI verdict ran, the rest skipped
+  const kept = ["Detect changes", "Integration and browser", "CI verdict"];
+  const coveredPush = withJob(SELF_HOSTED, Object.fromEntries(SELF_HOSTED.filter((name) => !kept.includes(name)).map((name) => [name, { conclusion: "skipped" }])));
+  const queueRun = (over: Fields = {}) => listedRun({ id: QUEUE, event: "merge_group", head_branch: queueBranch, ...over });
+  const queueJobs = (changed: Record<string, Fields | null> = {}) =>
+    withJob(SELF_HOSTED, Object.fromEntries(SELF_HOSTED.map((name) => [name, changed[name] === null ? null : { run_id: QUEUE, ...(changed[name] ?? {}) }])));
+  const pull = (from: string) => ({ head: { repo: { full_name: from } }, base: { repo: { full_name: REPO } } });
+  function github(answers: Record<string, unknown>) {
+    const calls: string[] = [];
+    const read = async (path: string): Promise<unknown> => {
+      calls.push(path);
+      if (!(path in answers)) throw new Error(`unexpected path ${path}`);
+      return answers[path];
+    };
+    return { read, calls };
+  }
+  const answers = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
+    [runsPath(commit)]: runs(listedRun()),
+    [jobsPath(commit, RUN)]: coveredPush,
+    [queueRunsPath(commit)]: runs(queueRun()),
+    [jobsPath(commit, QUEUE)]: queueJobs(),
+    [comparePath(commit, BASE, SHA)]: { status: "ahead", total_commits: 2, commits: [{ sha: EARLIER }, { sha: SHA }] },
+    [pullsPath(commit, EARLIER)]: [pull(REPO)],
+    [pullsPath(commit, SHA)]: [pull(REPO)],
+    ...over,
+  });
+
+  it("takes the one merge queue run that passed the commit, when its group holds this repository's pull requests alone", async () => {
+    expect(await observe(commit, github(answers()).read)).toEqual({ answer: "yes", run: QUEUE, queue: true });
+    expect(queueRunsPath(commit)).toBe(`/repos/${REPO}/actions/workflows/ci.yml/runs?head_sha=${SHA}&event=merge_group&per_page=100`);
+    expect(await reuse(commit, github(answers()).read, WAIT, clock())).toEqual({ green: true, run: QUEUE, why: `merge queue run ${QUEUE}, main's CI for this commit, passed it` });
+  });
+
+  it("refuses a queue run of another commit, branch or workflow, none, or more than one", async () => {
+    for (const over of [
+      { [queueRunsPath(commit)]: runs(queueRun({ head_sha: "d".repeat(40) })) },
+      { [queueRunsPath(commit)]: runs(queueRun({ head_branch: "gh-readonly-queue/release/pr-6000-" + BASE })) },
+      { [queueRunsPath(commit)]: runs(queueRun({ head_branch: "topic" })) },
+      { [queueRunsPath(commit)]: runs(queueRun({ path: ".github/workflows/other.yml" })) },
+      { [queueRunsPath(commit)]: runs(queueRun({ head_repository: { full_name: "someone/ovis" } })) },
+      { [queueRunsPath(commit)]: runs() },
+      { [queueRunsPath(commit)]: runs(queueRun({ conclusion: "failure" })) },
+      { [queueRunsPath(commit)]: runs(queueRun(), queueRun({ id: QUEUE + 1 })) },
+    ]) expect((await observe(commit, github(answers(over)).read)).answer).toBe("no");
+  });
+
+  it("refuses a queue run with any job skipped or cancelled", async () => {
+    const plants: Array<Record<string, Fields | null>> = [{ "Fast checks": { conclusion: "skipped" } }, { "Native Windows install": { conclusion: "cancelled" } }, { "Hook kill tests (container)": null }];
+    for (const changed of plants) {
+      const finding = await observe(commit, github(answers({ [jobsPath(commit, QUEUE)]: queueJobs(changed) })).read);
+      expect(finding.answer).toBe("no");
+    }
+  });
+
+  it("refuses a queue run whose group held a pull request from another repository, or a commit of no single pull request", async () => {
+    for (const over of [
+      { [pullsPath(commit, EARLIER)]: [pull("someone/ovis")] },
+      { [pullsPath(commit, SHA)]: [{ head: { repo: null }, base: { repo: { full_name: REPO } } }] },
+      { [pullsPath(commit, EARLIER)]: [] },
+      { [pullsPath(commit, EARLIER)]: [pull(REPO), pull(REPO)] },
+      { [comparePath(commit, BASE, SHA)]: { status: "diverged", total_commits: 2, commits: [{ sha: EARLIER }, { sha: SHA }] } },
+      { [comparePath(commit, BASE, SHA)]: { status: "ahead", total_commits: 3, commits: [{ sha: EARLIER }, { sha: SHA }] } },
+    ]) {
+      const finding = await observe(commit, github(answers(over)).read);
+      expect(finding.answer).toBe("no");
+    }
+  });
+
+  it("reads no queue run for a push run that is not covered: one whose verdict did not pass is a no as before", async () => {
+    const api = github(answers({ [jobsPath(commit, RUN)]: withJob(SELF_HOSTED, { "Fast checks": { conclusion: "skipped" }, "CI verdict": { conclusion: "failure" } }) }));
+    expect((await observe(commit, api.read)).answer).toBe("no");
+    expect(api.calls).not.toContain(queueRunsPath(commit));
+  });
 });

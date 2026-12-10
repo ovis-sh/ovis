@@ -12,7 +12,7 @@ const verdict = ci.jobs["verdict"]!;
 const decide = verdict.steps!.find((step) => step.name === "Check the needed jobs")!;
 const titleStep = verdict.steps!.find((step) => step.name === "Check the pull request's current title and description")!;
 
-const PASSED = { CHANGES_RESULT: "success", CODE: "true", FAST_RESULT: "success", INTEGRATION_BROWSER_RESULT: "success", WINDOWS_RESULT: "success", HOOK_RESULT: "success" };
+const PASSED = { CHANGES_RESULT: "success", CODE: "true", FAST_RESULT: "success", INTEGRATION_BROWSER_RESULT: "success", WINDOWS_RESULT: "success", HOOK_RESULT: "success", COVERED: "" };
 function decided(results: Partial<typeof PASSED>): { status: number | null; output: string } {
   const result = spawnSync("bash", ["-e", "-o", "pipefail", "-c", decide.run!], { encoding: "utf8", env: { PATH: process.env.PATH ?? "", ...PASSED, ...results } });
   return { status: result.status, output: `${result.stdout}${result.stderr}` };
@@ -31,6 +31,7 @@ describe.skipIf(process.platform === "win32")("CI verdict", () => {
       INTEGRATION_BROWSER_RESULT: "${{ needs.integration-browser.result }}",
       WINDOWS_RESULT: "${{ needs.windows-install.result }}",
       HOOK_RESULT: "${{ needs.hook-kill-tests.result }}",
+      COVERED: "${{ needs.changes.outputs.covered }}",
     });
     // the hook kill tests run in ci.yml itself, on GitHub's hosted runner, under the check's old name
     expect([ci.jobs["hook-kill-tests"]!.name, (ci.jobs["hook-kill-tests"] as { "runs-on"?: string })["runs-on"]]).toEqual(["Hook kill tests (container)", "ubuntu-24.04"]);
@@ -52,6 +53,16 @@ describe.skipIf(process.platform === "win32")("CI verdict", () => {
     expect(decided({ CODE: "false", WINDOWS_RESULT: "failure" }).status).toBe(1);
     // Detect changes failed: no output says no code changed, so a skipped Windows install fails too
     expect(decided({ CHANGES_RESULT: "failure", CODE: "", WINDOWS_RESULT: "skipped" }).status).toBe(1);
+  });
+
+  it("passes a push to main whose commit a merge queue run passed, naming that run, and only with Detect changes passed", () => {
+    const skipped = { CODE: "false", FAST_RESULT: "skipped", INTEGRATION_BROWSER_RESULT: "success", WINDOWS_RESULT: "skipped", HOOK_RESULT: "skipped" };
+    const covered = decided({ ...skipped, COVERED: "48600000001" });
+    expect(covered.status).toBe(0);
+    expect(covered.output).toContain("passed merge queue run");
+    expect(covered.output).toContain("/actions/runs/48600000001");
+    expect(decided({ ...skipped, COVERED: "48600000001", CHANGES_RESULT: "failure" }).status).toBe(1);
+    expect(decided(skipped).status).toBe(1);
   });
 
   it("checks the pull request's current title from the API whenever the run has a pull request, the merge queue's included", () => {

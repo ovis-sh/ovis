@@ -60,6 +60,7 @@ jobs:
       hc: ${{ steps.route.outputs.hc }}
       ratchet_base: ${{ steps.ratchet.outputs.base }}
       pull: ${{ steps.pull.outputs.number }}
+      covered: ${{ steps.covered.outputs.run }}
     steps:
       # the pull request a run checks, for CI verdict's title check: its own, or the one a merge queue run carries
       - id: pull
@@ -155,8 +156,30 @@ jobs:
             sleep $((try * 5))
           done
           echo "::warning::The Actions API did not list main's passed CI runs."
+      # CI's own run of a push to main whose exact commit a merge queue run of this workflow passed: that run was its CI
+      # (the queue makes main that very commit), so the heavy jobs do not run again and CI verdict names the run. Any
+      # other run, a workflow that calls ci.yml, or an API that does not answer, validates in full.
+      - id: covered
+        name: Find the merge queue run that passed this commit
+        env:
+          WORKFLOW: ${{ github.workflow }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          REPOSITORY: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$WORKFLOW" != CI ] || [ "$EVENT_NAME" != push ] || [ "$REF" != refs/heads/main ]; then exit 0; fi
+          [[ "$SHA" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || exit 0
+          run=$(gh api "repos/$REPOSITORY/actions/runs?event=merge_group&head_sha=$SHA&status=success&per_page=30" --jq \
+            "[.workflow_runs[] | select(.head_sha == \"$SHA\" and .path == \".github/workflows/ci.yml\" and .conclusion == \"success\")] | first | .id // empty" 2>/dev/null) || run=""
+          if [[ "$run" =~ ^[0-9]+$ ]]; then
+            echo "run=$run" >> "$GITHUB_OUTPUT"
+            echo "main's commit $SHA passed merge queue run $GITHUB_SERVER_URL/$REPOSITORY/actions/runs/$run: the heavy jobs do not run again"
+          fi
       - id: filter
         env:
+          COVERED: ${{ steps.covered.outputs.run }}
           EVENT_NAME: ${{ github.event_name }}
           PR_DRAFT: ${{ github.event.pull_request.draft }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -168,6 +191,11 @@ jobs:
             echo "draft=true" >> "$GITHUB_OUTPUT"
           else
             echo "draft=false" >> "$GITHUB_OUTPUT"
+          fi
+          # the commit a merge queue run passed (above): nothing runs again
+          if [ -n "$COVERED" ]; then
+            printf '%s\n' code=false browser=false server=false >> "$GITHUB_OUTPUT"
+            exit 0
           fi
           # Only a pull request may skip the heavy jobs as docs-only. Every other event validates in
           # full, including workflow_call for a release (release-validate.yml) and manual pages.yml
@@ -473,6 +501,8 @@ jobs:
   fast:
     name: Fast checks
     needs: changes
+    # not again for a push to main whose commit a merge queue run passed (Detect changes' covered)
+    if: needs.changes.outputs.covered == ''
     runs-on: ${{ inputs.hosted_only && 'ubuntu-24.04' || fromJSON(needs.changes.outputs.fast) }}
     timeout-minutes: 15
     env:
@@ -828,6 +858,9 @@ jobs:
   hook-kill-tests:
     # the check's name, as branch protection and the merge tool match it: never renamed
     name: Hook kill tests (container)
+    needs: changes
+    # not again for a push to main whose commit a merge queue run passed (Detect changes' covered)
+    if: needs.changes.outputs.covered == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -890,7 +923,13 @@ jobs:
           INTEGRATION_BROWSER_RESULT: ${{ needs.integration-browser.result }}
           WINDOWS_RESULT: ${{ needs.windows-install.result }}
           HOOK_RESULT: ${{ needs.hook-kill-tests.result }}
+          COVERED: ${{ needs.changes.outputs.covered }}
         run: |
+          # a push to main whose exact commit a merge queue run passed: that run is this commit's verdict
+          if [ -n "$COVERED" ] && [ "$CHANGES_RESULT" = success ]; then
+            echo "main's commit $GITHUB_SHA passed merge queue run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$COVERED"
+            exit 0
+          fi
           failed=""
           [ "$CHANGES_RESULT" = success ] || failed="$failed Detect changes ($CHANGES_RESULT);"
           [ "$FAST_RESULT" = success ] || failed="$failed Fast checks ($FAST_RESULT);"
