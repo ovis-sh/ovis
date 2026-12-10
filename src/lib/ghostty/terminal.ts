@@ -717,14 +717,14 @@ export class GhosttyTerminal {
     this.draining = setTimeout(() => this.drainWrites());
   }
 
-  /** `entries`: at most this many writes; `whileHeld`: stop once no synchronized update is open */
+  /** `entries`: at most this many writes; `whileHeld`: stop once the timed-out update closed (a new one arms a new timer) */
   private drainWrites({ budget = WRITE_BUDGET_MS, entries = Number.POSITIVE_INFINITY, whileHeld = false } = {}): void {
     this.draining = null;
     this.inDrain = true;
     const start = performance.now();
     let taken = 0;
     try {
-      while (!this.disposed && !this.pending && this.writeHead < this.writes.length && taken < entries && (!whileHeld || this.syncOutputMode())) {
+      while (!this.disposed && !this.pending && this.writeHead < this.writes.length && taken < entries && (!whileHeld || (this.holdTimer === null && this.syncOutputMode()))) {
         if (performance.now() - start > budget) {
           this.draining = setTimeout(() => this.drainWrites());
           return;
