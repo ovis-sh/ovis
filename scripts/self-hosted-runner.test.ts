@@ -354,7 +354,13 @@ printf 'docker %s\\n' "$(printf '%s' "$*" | tr '\\n' ' ')" >> "$RUNNER_TEST_LOG"
 for last; do :; done
 case "$1" in
   # the label of the tree the image was built from: the last build's, else the one the test names
-  image) case "$*" in *org.ovis.runner-tree*) cat "$RUNNER_TEST_LOG.image-tree" 2>/dev/null || echo "\${RUNNER_TEST_IMAGE_TREE:-}" ;; esac; exit 0 ;;
+  image)
+    case "$*" in *org.ovis.runner-tree*)
+      tree="$(cat "$RUNNER_TEST_LOG.image-tree" 2>/dev/null || echo "\${RUNNER_TEST_IMAGE_TREE:-}")"
+      # an image without the label (the tests that name no tree) is the tag itself, as their calls expect
+      case "$*" in *.Id*) if [ -n "$tree" ]; then echo "sha256:image-of-$tree $tree"; else echo "herdr-ci-runner:local"; fi ;; *) echo "$tree" ;; esac ;;
+    esac
+    exit 0 ;;
   build)
     case "$*" in *org.ovis.runner-tree=*)
       cat > /dev/null
@@ -523,7 +529,8 @@ case "$1" in
     case "$RUNNER_TEST_DEFAULT_BRANCH" in
       fail) exit 128 ;;
       '') ;;
-      *) printf 'ref: refs/heads/%s\\tHEAD\\n' "$RUNNER_TEST_DEFAULT_BRANCH" ;;
+      *) printf 'ref: refs/heads/%s\\tHEAD\\n' "$RUNNER_TEST_DEFAULT_BRANCH"
+         if [ "$RUNNER_TEST_DEFAULT_BRANCH" = main ]; then printf '%s\\tHEAD\\n' ${commitSha}; else printf '%s\\tHEAD\\n' ${otherCommit}; fi ;;
     esac ;;
   archive) printf 'a tar of %s\\n' "$last" ;;
   # a new bare repository's HEAD names refs/heads/main (init.defaultBranch), as with real git
@@ -537,7 +544,8 @@ case "$1" in
       case "$rev" in
         "refs/heads/$branch"|"refs/heads/$branch^{commit}") echo "$commit"; exit 0 ;;
         "refs/heads/$branch:bun.lock") echo "$lock"; exit 0 ;;
-        "refs/heads/$branch:scripts/self-hosted-runner") [ -n "\${RUNNER_TEST_RUNNER_TREE:-}" ] || exit 1; echo "$RUNNER_TEST_RUNNER_TREE"; exit 0 ;;
+        "$commit^{commit}") echo "$commit"; exit 0 ;;
+        "$commit:scripts/self-hosted-runner") [ -n "\${RUNNER_TEST_RUNNER_TREE:-}" ] || exit 1; echo "$RUNNER_TEST_RUNNER_TREE"; exit 0 ;;
       esac
     done
     exit 1 ;;
@@ -1367,6 +1375,8 @@ describe.skipIf(process.platform === "win32")("self-hosted runner launcher", () 
         expect(lines.findIndex((call) => call.startsWith("docker build -q --label"))).toBeLessThan(lines.findIndex((call) => runnerRun.test(call)));
         expect(lines).toContain(`git -C ${join(cacheHome, "ovis-ci-runner/owner/repo/git/repo.git")} archive --format=tar ${tree}`);
         expect(token(calls)).toBe(true);
+        // the container starts from the image checked, by its id, not from the tag a later build may move
+        expect(calls.split("\n").find((call) => runnerRun.test(call))).toEndWith(` sha256:image-of-${tree}`);
       } finally {
         rmSync(cacheHome, { recursive: true, force: true });
       }

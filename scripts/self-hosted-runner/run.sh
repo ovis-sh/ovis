@@ -452,6 +452,10 @@ refresh_mirror() {
   head="$(sed -n 's|^ref: \(refs/heads/[^[:space:]]*\)[[:space:]]*HEAD$|\1|p' "$STATE_DIR/default-branch")"
   case "$head" in refs/heads/?*) ;; *) return 1 ;; esac
   git -C "$MIRROR" rev-parse --verify -q "$head^{commit}" >/dev/null || return 1
+  # the commit GitHub names as that branch's head in the same answer: the runner image follows that one, not whatever
+  # the mirror held under the name before this fetch
+  DEFAULT_COMMIT="$(sed -n 's|^\([0-9a-f]\{40,64\}\)[[:space:]]*HEAD$|\1|p' "$STATE_DIR/default-branch")"
+  git -C "$MIRROR" rev-parse --verify -q "$DEFAULT_COMMIT^{commit}" >/dev/null || return 1
   if [ "$(git -C "$MIRROR" symbolic-ref -q HEAD)" != "$head" ]; then
     git -C "$MIRROR" symbolic-ref HEAD "$head" || return 1
   fi
@@ -527,23 +531,38 @@ refresh_bun_cache() {
 }
 
 # The runner image follows the default branch's scripts/self-hosted-runner: an image built from an older one lacks
-# what that branch's jobs expect of it (a toolchain, a target) and fails them in ways that read as their own bugs. Each
-# refresh compares the tree it was built from (its label org.ovis.runner-tree) with the branch's and builds it again,
-# at the lowest priority, when they differ; until an image of the branch's tree is there no slot starts a runner. A
-# branch without that folder, or a tree that cannot be read, leaves the image as it is.
+# what that branch's jobs expect of it (a toolchain, a target) and fails them in ways that read as their own bugs.
+# publish_runner_tree names the tree the image must be built from in runner-tree (none: the branch has no such folder,
+# and any image will do), before anything else of the refresh; until it has, and while the image's label
+# org.ovis.runner-tree names another tree, no slot starts a runner. refresh_image builds the image of that tree, bounded
+# by IMAGE_BUILD_SECONDS, and says in runner-image whether a build runs or failed.
+IMAGE_BUILD_SECONDS=1800
+publish_runner_tree() {
+  local tree
+  tree="$(git -C "$MIRROR" rev-parse --verify -q "$DEFAULT_COMMIT:scripts/self-hosted-runner")" || tree=none
+  # a file only ever whole: a slot never reads a half-written one, and one that cannot be written is no answer
+  if ! { printf '%s\n' "$tree" > "$STATE_DIR/runner-tree.new" && mv -f "$STATE_DIR/runner-tree.new" "$STATE_DIR/runner-tree"; }; then
+    rm -f "$STATE_DIR/runner-tree" "$STATE_DIR/runner-tree.new"
+    return 1
+  fi
+}
+image_state() { printf '%s\n' "$1" > "$STATE_DIR/runner-image.new" && mv -f "$STATE_DIR/runner-image.new" "$STATE_DIR/runner-image"; }
 refresh_image() {
-  local tree have
-  [ -n "$DEFAULT_REF" ] || return 1
-  tree="$(git -C "$MIRROR" rev-parse --verify -q "$DEFAULT_REF:scripts/self-hosted-runner")" || return 0
-  printf '%s\n' "$tree" > "$STATE_DIR/runner-tree"
+  local tree have status
+  tree="$(cat "$STATE_DIR/runner-tree" 2>/dev/null)" || return 1
+  [ "$tree" = none ] && return 0
   have="$(docker image inspect -f '{{index .Config.Labels "org.ovis.runner-tree"}}' "$IMAGE" 2>/dev/null || true)"
-  [ "$have" = "$tree" ] && return 0
+  [ "$have" = "$tree" ] && { image_state ready; return 0; }
   echo "[image] building $IMAGE from the default branch's scripts/self-hosted-runner ($tree); built from ${have:-an unknown tree}" >&2
-  git -C "$MIRROR" archive --format=tar "$tree" > "$STATE_DIR/runner-context.tar" || return 1
-  nice -n 19 docker build -q ${CGROUP_PARENT:+--cgroup-parent "$CGROUP_PARENT"} --label "org.ovis.runner-tree=$tree" -t "$IMAGE" - \
-    < "$STATE_DIR/runner-context.tar" >/dev/null
-  local status=$?
+  image_state building
+  if ! git -C "$MIRROR" archive --format=tar "$tree" > "$STATE_DIR/runner-context.tar"; then
+    rm -f "$STATE_DIR/runner-context.tar"; image_state failed; return 1
+  fi
+  timeout -k 30 "$IMAGE_BUILD_SECONDS" docker build -q ${CGROUP_PARENT:+--cgroup-parent "$CGROUP_PARENT"} \
+    --label "org.ovis.runner-tree=$tree" -t "$IMAGE" - < "$STATE_DIR/runner-context.tar" >/dev/null
+  status=$?
   rm -f "$STATE_DIR/runner-context.tar"
+  if [ "$status" = 0 ]; then image_state ready; else image_state failed; fi
   return "$status"
 }
 
@@ -556,13 +575,20 @@ refresh_caches() (
   trap 'exit 143' TERM
   if ! refresh_mirror; then
     echo "[cache] could not refresh the git mirror $MIRROR from github.com/$REPO, or GitHub named no default branch it holds" >&2
+    # with no default branch to follow yet, the runners start on the image there is, as without the host caches
+    if [ ! -e "$STATE_DIR/runner-tree" ]; then
+      echo "[image] no default branch to build the runner image from yet: the runners start on the image there is" >&2
+      printf 'none\n' > "$STATE_DIR/runner-tree.new" && mv -f "$STATE_DIR/runner-tree.new" "$STATE_DIR/runner-tree"
+    fi
     return 0
+  fi
+  if ! publish_runner_tree; then
+    echo "[image] could not record which tree the runner image follows: no runner starts until it can" >&2
+  elif ! refresh_image; then
+    echo "[image] could not build $IMAGE from the default branch's scripts/self-hosted-runner: no runner starts on the old image" >&2
   fi
   if ! refresh_bun_cache; then
     echo "[cache] could not build the Bun cache in $BUN_CACHES for the default branch's bun.lock" >&2
-  fi
-  if ! refresh_image; then
-    echo "[image] could not build $IMAGE from the default branch's scripts/self-hosted-runner: no runner starts on the old image" >&2
   fi
   return 0
 )
@@ -837,6 +863,26 @@ offer_wait() {
   done
 }
 
+# Whether this slot may start a runner on the image there is now: with the host caches, only on one built from the tree
+# runner-tree names (or any, where it names none), and not before a refresh has named one. Sets IMAGE_ID, the image the
+# container then starts from (not the tag, which a build may move in between), IMAGE_TREE and IMAGE_PROBLEM.
+image_ready() {
+  local have=""
+  IMAGE_ID="$IMAGE" IMAGE_TREE="" IMAGE_PROBLEM=""
+  [ -n "$STATE_DIR" ] || return 0
+  IMAGE_TREE="$(cat "$STATE_DIR/runner-tree" 2>/dev/null || true)"
+  read -r IMAGE_ID have < <(docker image inspect -f '{{.Id}} {{index .Config.Labels "org.ovis.runner-tree"}}' "$IMAGE" 2>/dev/null || true)
+  if [ -z "$IMAGE_TREE" ]; then IMAGE_PROBLEM="the default branch's scripts/self-hosted-runner is not known yet"
+  elif [ -z "$IMAGE_ID" ]; then IMAGE_PROBLEM="there is no image $IMAGE"
+  elif [ "$IMAGE_TREE" != none ] && [ "$have" != "$IMAGE_TREE" ]; then
+    case "$(cat "$STATE_DIR/runner-image" 2>/dev/null)" in
+      building) IMAGE_PROBLEM="the runner image is being built from the default branch's scripts/self-hosted-runner" ;;
+      *) IMAGE_PROBLEM="the runner image is not built from the default branch's scripts/self-hosted-runner yet" ;;
+    esac
+  fi
+  [ -z "$IMAGE_PROBLEM" ]
+}
+
 slot_loop() {
   local slot="$1" name token container_status running problem labels="$LABELS"
   name="${PREFIX}${slot}"
@@ -865,15 +911,18 @@ slot_loop() {
     if [ "$OFFER" = 1 ] && [ "$slot" -gt "$((10#$RESERVED))" ]; then offer_wait "$name" "https://github.com/$REPO $labels"; fi
     if ! start_slots; then problem="could not make the check slots in $SLOTS"
     elif ! slot_network "$name-net" "$slot"; then problem="$NETWORK_PROBLEM"
-    elif [ -s "$STATE_DIR/runner-tree" ] && [ "$(docker image inspect -f '{{index .Config.Labels "org.ovis.runner-tree"}}' "$IMAGE" 2>/dev/null)" != "$(cat "$STATE_DIR/runner-tree")" ]; then
-      problem="the runner image is not built from the default branch's scripts/self-hosted-runner yet"
+    elif ! image_ready; then problem="$IMAGE_PROBLEM"
     # bounded, so an offer claim (ten minutes) always outlives the attempt that made it
     elif ! token="$(timeout 120 gh api -X POST "repos/$REPO/actions/runners/registration-token" --jq .token)"; then problem="could not fetch a registration token"
+    # the tree may have moved while the token came: the image checked before it is then not the one to run
+    elif [ -n "$STATE_DIR" ] && [ "$(cat "$STATE_DIR/runner-tree" 2>/dev/null)" != "$IMAGE_TREE" ]; then
+      problem="the default branch's scripts/self-hosted-runner changed while this slot waited for a token"
     fi
     if [ -n "$problem" ]; then
       rm -f "$OFFER_STATE/offer-$HOST.claim.$name" || true
       echo "[$name] $problem; retrying in ${delay}s" >&2
-      [ "$ONCE" = 1 ] && return 1
+      # a build of the image still running ends in this refresh: wait for it, also for one runner
+      [ "$ONCE" = 1 ] && [[ $problem != "the runner image is being built"* ]] && return 1
       sleep "$delay"
       # every slot asks for a token, and GitHub limits these POSTs per hour: a fixed 30 s keeps the
       # account over that limit for as long as it lasts, so back off to 10 minutes
@@ -907,7 +956,7 @@ slot_loop() {
       ${WORK_TMPFS_ARGS[@]+"${WORK_TMPFS_ARGS[@]}"} \
       "${SLOTS_ENV[@]}" \
       ${ENV_ARGS[@]+"${ENV_ARGS[@]}"} \
-      "$IMAGE"; then
+      "$IMAGE_ID"; then
       container_status=0
     else
       container_status=$?
@@ -969,6 +1018,12 @@ if [ "$CACHE" = 1 ]; then
   done
   if [ ! -e "$STATE_DIR/warm" ]; then
     echo "[cache] the caches are not ready after ${CACHE_WAIT}s: starting the runners without waiting for them" >&2
+    # no answer about the default branch in that time either: the runners start on the image there is, as when the
+    # mirror cannot be refreshed, until a refresh names a tree
+    if [ ! -e "$STATE_DIR/runner-tree" ]; then
+      echo "[image] no default branch to build the runner image from yet: the runners start on the image there is" >&2
+      printf 'none\n' > "$STATE_DIR/runner-tree.new" && mv -f "$STATE_DIR/runner-tree.new" "$STATE_DIR/runner-tree"
+    fi
   fi
 fi
 
