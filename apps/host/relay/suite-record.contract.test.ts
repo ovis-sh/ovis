@@ -407,6 +407,15 @@ describe("E-03 with suite 2 on the wire", () => {
     expect(link.writes).toBe(0);
   });
 
+  it("refuses a hello whose ovis.suites the relay cut to [1]: the PC answers classically, and the phone closes with 4012", async () => {
+    const dropTwo = (text: string): string => { const hello = JSON.parse(text) as { ovis: Record<string, unknown> }; return JSON.stringify({ ...hello, ovis: { ...hello.ovis, suites: [1] } }); };
+    const link = await connect({ pcSuites: [2, 1], editHello: dropTwo });
+    expect(await bounded(link.opening.then(() => undefined, (error: unknown) => error), 10_000, "the refused open")).toBeInstanceOf(SecurityOfferChangedError);
+    expect(await bounded(link.tap.closed, 10_000, "the carrier's close")).toEqual({ by: "phone", code: OFFER_CHANGED_CLOSE });
+    expect(envelope(link.tap.ready)).toHaveProperty("protected");
+    expect(link.writes).toBe(0);
+  });
+
   // (f)
   it("connects on suite 1 to a PC whose owner turned suite 2 off: pc_suite_off once, best drops to 1, the next connection shows nothing", async () => {
     const log = warnings();

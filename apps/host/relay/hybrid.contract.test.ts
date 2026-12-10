@@ -8,7 +8,7 @@ import { deriveServerId } from "../../../packages/crypto/relay-server-proof.ts";
 import { createNoiseInitiator, generateNoiseKeyPair, NOISE_NKHFS_PROTOCOL_NAME } from "../../../packages/crypto/vendor/paseo-e2ee/noise/index.ts";
 import { concat, SymmetricState } from "../../../packages/crypto/vendor/paseo-e2ee/noise/symmetric-state.ts";
 import { memoryDeviceStore, relayCarrier, relayPc } from "../../../packages/mux/relay-carrier.test-helpers.ts";
-import { openRelayChannel } from "../../../packages/mux/relay-channel.ts";
+import { openRelayChannel, openRelayChannelWithFallback } from "../../../packages/mux/relay-channel.ts";
 import type { RelaySocket } from "../../../packages/mux/relay-channel.ts";
 import type { RelayDevice, RelayDeviceStore } from "../../../packages/mux/relay-device.ts";
 import {
@@ -49,6 +49,7 @@ const envelope = (text: string | undefined): Record<string, unknown> => JSON.par
 const decoded = (base64: unknown): Uint8Array => Uint8Array.from(Buffer.from(String(base64), "base64"));
 const base64 = (bytes: Uint8Array): string => Buffer.from(bytes).toString("base64");
 const isReady = (text: string): boolean => envelope(text).type === "e2ee_ready";
+const settled = (promise: Promise<unknown>): Promise<unknown> => promise.then(() => undefined, (error: unknown) => error);
 
 /** The hello with its `ovis` field changed by `change`, as a relay on the way would write it. */
 const editOvis = (change: (ovis: Record<string, unknown>) => Record<string, unknown>) => (text: string): string => {
@@ -229,17 +230,52 @@ describe("E-04 never down: a failure of suite 2 is an error, never a classical s
     expect(phone.readies()).toEqual([]);
   });
 
-  it("rejects the open on a flipped bit in the KEM ciphertext with a 4002, and offers suite 2 again on the next hello", async () => {
+  it("rejects the open on a flipped bit in the KEM ciphertext with a 4002, opens nothing classical after it, and offers suite 2 again to the same PC", async () => {
     const flip = editReady((ready) => {
       const ovis = ready.ovis as Record<string, unknown>;
       const m2 = decoded(ovis.m2);
       m2[32 + 100]! ^= 0x01;
       return { ...ready, ovis: { ...ovis, m2: base64(m2) } };
     });
-    await refusesReady(flip);
-    const next = await tappedConnection(cleanup, { pcSuites: [2, 1] });
-    expect(envelope(next.tap.hello)).toHaveProperty("ovis.suites", [2, 1]);
-    expect((await next.opened()).security).toEqual({ suite: 2 });
+    // one PC, one device store, one caller (the fallback the apps open through): every carrier it opens is recorded
+    const fixture = relayFixture();
+    cleanup.push(() => fixture.close());
+    const services = fixture.app.context.services;
+    const device = await relayDevice(fixture);
+    const keys = generateKeyPair();
+    const serverId = deriveServerId(keys.publicKey);
+    const offer: RelayOffer = { v: 1, server_id: serverId, server_public_key: exportPublicKey(keys.publicKey), relay: "wss://relay.ovis.example" };
+    const store = memoryDeviceStore();
+    await store.update(serverId, () => ({ server_id: serverId, device_id: device.id, private_key: device.keys.privateKey, public_spki: device.publicKey,
+      label: "Phone", server_public_key: offer.server_public_key, relay: offer.relay }));
+    const taps: ReturnType<typeof relayTap>[] = [];
+    const socket = (): RelaySocket => {
+      const tap = relayTap(taps.length === 0 ? { ready: flip } : {});
+      taps.push(tap);
+      void relayPc((deliver) => openDaemonSecureChannel(tap.pc, { daemonKeyPair: keys, suites: () => [2, 1], events: { onmessage: deliver } }),
+        (channel) => new RelaySession({ channel, services, port: fixture.app.port, serverId, serverVersion: "0.5.17", minSupportedClient: "0.4.20",
+          routingOverhead: 0, maxWireMessageBytes: 64 * 1024 })).catch(() => {});
+      return tap.phone;
+    };
+    const open = () => openRelayChannelWithFallback(offer, { store, socket }, openRelayChannel);
+    expect(await bounded(open().then(() => undefined, (error: unknown) => error), 10_000, "the refused open")).toBeInstanceOf(Error);
+    expect(await bounded(taps[0]!.closed, 10_000, "the carrier's close")).toEqual({ by: "phone", code: PROTECTED_HANDSHAKE_FAILED_CLOSE_CODE });
+    expect(taps.map((tap) => Object.hasOwn(envelope(tap.hello), "ovis"))).toEqual([true]);
+    const { channel } = await bounded(open(), 10_000, "the next open");
+    cleanup.push(() => channel.close());
+    expect(taps.map((tap) => Object.hasOwn(envelope(tap.hello), "ovis"))).toEqual([true, true]);
+    expect(channel.security).toEqual({ suite: 2 });
+  });
+
+  it("refuses a structurally broken suite 2 offer even on a PC with suite 2 off: no ready of either suite", async () => {
+    const tap = relayTap({ hello: editOvis((ovis) => ({ ...ovis, m2: base64(Uint8Array.of(1)) })) });
+    const keys = generateKeyPair();
+    const pc = settled(openDaemonSecureChannel(tap.pc, { daemonKeyPair: keys, suites: () => [1] }));
+    const offer: RelayOffer = { v: 1, server_id: deriveServerId(keys.publicKey), server_public_key: exportPublicKey(keys.publicKey), relay: "wss://relay.ovis.example" };
+    const opening = openRelayChannel(offer, { store: memoryDeviceStore(), socket: () => tap.phone });
+    opening.catch(() => {});
+    expect(await bounded(pc, 10_000, "the PC's refused handshake")).toBeInstanceOf(Error);
+    expect(tap.ready).toBeUndefined();
   });
 
   it.each([

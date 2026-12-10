@@ -1,4 +1,4 @@
-// Ovis fork of getpaseo/paseo@1aef1ec6 packages/relay/src/noise/symmetric-state.ts (Apache-2.0), modified by Ovis: clear() wipes the chaining key and cipher of a handshake that will not finish.
+// Ovis fork of getpaseo/paseo@1aef1ec6 packages/relay/src/noise/symmetric-state.ts (Apache-2.0), modified by Ovis: clear() wipes the chaining key and cipher of a handshake that will not finish, and mixKey() wipes the chaining key it replaces.
 import { sha256 } from "@noble/hashes/sha2.js";
 import { hmac } from "@noble/hashes/hmac.js";
 import { CipherState } from "./cipher-state.js";
@@ -27,6 +27,7 @@ export class SymmetricState {
 
   mixKey(inputKeyMaterial: Uint8Array): void {
     const [ck, tempK] = hkdf2(this.ck, inputKeyMaterial);
+    this.ck.fill(0);
     this.ck = ck;
     this.cipher.initializeKey(tempK);
   }

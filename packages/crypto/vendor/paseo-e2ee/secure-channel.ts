@@ -1,4 +1,4 @@
-// Ovis fork of getpaseo/paseo@1aef1ec6 packages/relay/src/secure-channel.ts (Apache-2.0), modified by Ovis: enableRekey() and epochs() on the channel, strict transport cipher states, a failing protected channel closes its transport with the failure's code before its close callbacks run, and the hybrid suite 2 (NKhfs) beside NK: the dual offer under `ovis`, its selection and refusals, payload version 2, and suite() and handshakeHash() on the channel.
+// Ovis fork of getpaseo/paseo@1aef1ec6 packages/relay/src/secure-channel.ts (Apache-2.0), modified by Ovis: enableRekey() and epochs() on the channel, strict transport cipher states, a failing protected channel closes its transport with the failure's code before its close callbacks run, and the hybrid suite 2 (NKhfs) beside NK: the dual offer under `ovis`, its selection and refusals, payload version 2, suite() and handshakeHash() on the channel, and handshake secrets wiped on every path, a failed construction or send included.
 /// <reference lib="dom" />
 /**
  * Endpoint security for relay-carried daemon sessions.
@@ -24,7 +24,9 @@
  * `ovis` (`{ v: 2, suites, m2 }`), and a daemon that runs it answers `ovis` (`{ v: 2, suite: 2, m2 }`) instead of
  * `protected`. Its prologue binds the offered suite ids and the classical message 1 of the same hello. A well-formed
  * suite 2 offer whose handshake fails, at any step, fails the handshake: it is never answered with `protected`, and a
- * client whose suite 2 handshake failed never retries with the classical offer alone.
+ * client whose suite 2 handshake failed never retries with the classical offer alone. The client closes with 4002 a
+ * failure it detects itself while its carrier is open; a failure on the daemon's side closes the carrier, and reaches
+ * the client as a closed transport, never as a diagnosis a relay could forge.
  *
  * See docs/relay-endpoint-security.md for the byte-level mapping.
  */
@@ -48,6 +50,9 @@ import { arrayBufferToBase64, base64ToArrayBuffer } from "./base64.js";
 import {
   createNoiseInitiator,
   createNoiseResponder,
+  DH_BYTES,
+  KEM_PUBLIC_KEY_BYTES,
+  NOISE_TAG_BYTES,
   NoiseProtocolError,
   type CipherState,
   type NoiseHandshake,
@@ -153,16 +158,18 @@ const OVIS_SUITES_MAX = 8;
 const OVIS_SUITE_ID_MAX = 255;
 const HYBRID_PROLOGUE_LABEL = new TextEncoder().encode("ovis-relay-e2ee/2");
 const PARAMS_VERSION_HYBRID = 0x02;
+/** Suite 2's message 1: `e`, the sealed KEM public key, the sealed two-byte payload. */
+const HYBRID_MESSAGE_1_BYTES = DH_BYTES + KEM_PUBLIC_KEY_BYTES + NOISE_TAG_BYTES + 2 + NOISE_TAG_BYTES;
 
 interface ProtectedEnvelope {
   v: number;
   message: string;
 }
 
-/** A well-formed suite 2 offer: `m2` is there whenever `suites` lists 2. */
+/** A well-formed suite 2 offer: `m2`, its message 1 decoded, is there whenever `suites` lists 2. */
 interface OvisOffer {
   suites: number[];
-  m2?: string;
+  m2?: Uint8Array;
 }
 
 interface OvisAnswer {
@@ -208,19 +215,15 @@ export async function openClientSecureChannel(
   const minimumMode = options.minimumMode ?? "legacy";
   const daemonPublicKey = importPublicKey(options.daemonPublicKeyB64);
 
+  const offered: NegotiatedParams = { binaryCiphertext: true };
+  const suites = [SUITE_NKHFS, SUITE_NK];
+  const { noise, hybrid, msg1, hybridMsg1 } = writeOffers(daemonPublicKey, offered, suites, options.hybrid === true);
   // Separate ephemeral keys per protocol: the legacy box key is routing and
   // compatibility input only; the Noise ephemeral lives inside the handshake.
+  // Ovis: only a client that may fall back to legacy keeps the box's shared key, and no client keeps its secret half.
   const legacyKeyPair = generateKeyPair();
-  const legacySharedKey = deriveSharedKey(legacyKeyPair.secretKey, daemonPublicKey);
-  const noise = createNoiseInitiator({ remoteStatic: daemonPublicKey, prologue: NOISE_PROLOGUE });
-  const offered: NegotiatedParams = { binaryCiphertext: true };
-  const msg1 = noise.writeMessage(encodeParams(offered));
-  // Suite 2 runs in a handshake state and with ephemeral keys of its own, bound to the classical message beside it.
-  const suites = [SUITE_NKHFS, SUITE_NK];
-  const hybrid = options.hybrid
-    ? createNoiseInitiator({ remoteStatic: daemonPublicKey, prologue: hybridPrologue(suites, msg1), pattern: "NKhfs" })
-    : null;
-  const hybridMsg1 = hybrid?.writeMessage(encodeParams(offered, PARAMS_VERSION_HYBRID));
+  const legacySharedKey = minimumMode === "protected" ? null : deriveSharedKey(legacyKeyPair.secretKey, daemonPublicKey);
+  legacyKeyPair.secretKey.fill(0);
   const hello: HelloEnvelope = {
     type: "e2ee_hello",
     key: exportPublicKey(legacyKeyPair.publicKey),
@@ -275,13 +278,33 @@ export async function openClientSecureChannel(
   return channel;
 }
 
+/**
+ * Ovis: the client's first message of NK and, with `hybrid`, of suite 2, which runs in a handshake state and with
+ * ephemeral keys of its own, bound to the classical message beside it. A throw at any step wipes both states.
+ */
+function writeOffers(daemonPublicKey: Uint8Array, offered: NegotiatedParams, suites: readonly number[], hybrid: boolean) {
+  const noise = createNoiseInitiator({ remoteStatic: daemonPublicKey, prologue: NOISE_PROLOGUE });
+  let hybridNoise: NoiseHandshake | null = null;
+  try {
+    const msg1 = noise.writeMessage(encodeParams(offered));
+    if (!hybrid) return { noise, hybrid: null, msg1, hybridMsg1: undefined };
+    hybridNoise = createNoiseInitiator({ remoteStatic: daemonPublicKey, prologue: hybridPrologue(suites, msg1), pattern: "NKhfs" });
+    return { noise, hybrid: hybridNoise, msg1, hybridMsg1: hybridNoise.writeMessage(encodeParams(offered, PARAMS_VERSION_HYBRID)) };
+  } catch (error) {
+    noise.discard();
+    hybridNoise?.discard();
+    throw error;
+  }
+}
+
 interface ClientHandshakeState {
   minimumMode: SecurityMode;
   noise: NoiseHandshake;
   /** Suite 2's handshake, when this client offered it. */
   hybrid: NoiseHandshake | null;
   offered: NegotiatedParams;
-  legacySharedKey: Uint8Array;
+  /** Kept only by a client that may fall back to legacy; handed to the legacy channel, or wiped. */
+  legacySharedKey: Uint8Array | null;
 }
 
 /**
@@ -384,7 +407,10 @@ class ClientSecureChannel implements SecureChannel {
     if (handshake.minimumMode === "protected") {
       throw new Error("daemon offered only legacy endpoint security");
     }
-    const legacy = new EncryptedChannel(this.transport, handshake.legacySharedKey, this.events, {
+    const sharedKey = handshake.legacySharedKey!;
+    // the legacy channel owns it from here: dropHandshake() must not wipe it
+    handshake.legacySharedKey = null;
+    const legacy = new EncryptedChannel(this.transport, sharedKey, this.events, {
       binaryCiphertext: ready.capabilities?.binaryCiphertext === true,
     });
     legacy.setState("open");
@@ -395,6 +421,7 @@ class ClientSecureChannel implements SecureChannel {
   private dropHandshake(): void {
     this.handshake?.noise.discard();
     this.handshake?.hybrid?.discard();
+    this.handshake?.legacySharedKey?.fill(0);
     this.handshake = null;
   }
 
@@ -613,22 +640,28 @@ async function acceptProtectedHello(
     throw new NoiseProtocolError("unsupported protected envelope version");
   }
   const noise = createNoiseResponder({ localStatic: daemonKeyPair, prologue: NOISE_PROLOGUE });
-  const msg1 = new Uint8Array(base64ToArrayBuffer(envelope.message));
-  const offered = decodeParams(noise.readMessage(msg1));
-  const selected: NegotiatedParams = { binaryCiphertext: offered.binaryCiphertext };
-  const msg2 = noise.writeMessage(encodeParams(selected));
-  const ready: ReadyEnvelope = {
-    type: "e2ee_ready",
-    protected: { v: PROTECTED_ENVELOPE_VERSION, message: arrayBufferToBase64(toArrayBuffer(msg2)) },
-  };
-  const readyText = JSON.stringify(ready);
-  await transport.send(readyText);
-  const handshakeHash = noise.handshakeHash();
-  const keys = noise.split();
-  return new ProtectedChannel(transport, events, keys.send, keys.receive, selected, {
-    retry: { helloText, readyText },
-    failureCloseCode: DAEMON_RECORD_FAILURE_CLOSE_CODE,
-  }, { suite: SUITE_NK, handshakeHash });
+  try {
+    const msg1 = new Uint8Array(base64ToArrayBuffer(envelope.message));
+    const offered = decodeParams(noise.readMessage(msg1));
+    const selected: NegotiatedParams = { binaryCiphertext: offered.binaryCiphertext };
+    const msg2 = noise.writeMessage(encodeParams(selected));
+    const ready: ReadyEnvelope = {
+      type: "e2ee_ready",
+      protected: { v: PROTECTED_ENVELOPE_VERSION, message: arrayBufferToBase64(toArrayBuffer(msg2)) },
+    };
+    const readyText = JSON.stringify(ready);
+    await transport.send(readyText);
+    const handshakeHash = noise.handshakeHash();
+    const keys = noise.split();
+    return new ProtectedChannel(transport, events, keys.send, keys.receive, selected, {
+      retry: { helloText, readyText },
+      failureCloseCode: DAEMON_RECORD_FAILURE_CLOSE_CODE,
+    }, { suite: SUITE_NK, handshakeHash });
+  } catch (error) {
+    // Ovis: a failed read, write or ready send leaves no handshake secret behind
+    noise.discard();
+    throw error;
+  }
 }
 
 /**
@@ -650,8 +683,7 @@ async function acceptHybridHello(
     pattern: "NKhfs",
   });
   try {
-    const msg1 = new Uint8Array(base64ToArrayBuffer(offer.m2!));
-    const offered = decodeParams(noise.readMessage(msg1), PARAMS_VERSION_HYBRID);
+    const offered = decodeParams(noise.readMessage(offer.m2!), PARAMS_VERSION_HYBRID);
     const selected: NegotiatedParams = { binaryCiphertext: offered.binaryCiphertext };
     const msg2 = noise.writeMessage(encodeParams(selected, PARAMS_VERSION_HYBRID));
     const ready: ReadyEnvelope = {
@@ -995,8 +1027,9 @@ function isReadyEnvelope(value: unknown): value is ReadyEnvelope {
 
 /**
  * The suite 2 offer of a hello. Undefined when there is none or its `v` is not 2, which reads as an older or later
- * client: the daemon answers classical. A `v` 2 offer that is malformed throws, so it is refused, never downgraded:
- * `suites` holds 1 to 8 distinct ids from 1 to 255 (unknown ids are ignored), and `m2` is there when it lists 2.
+ * client: the daemon answers classical. A `v` 2 offer that is malformed throws, so it is refused, never downgraded,
+ * whether or not this daemon runs suite 2: `suites` holds 1 to 8 distinct ids from 1 to 255 (unknown ids are ignored),
+ * and when it lists 2, `m2` is canonical base64 of exactly the size of suite 2's message 1.
  */
 function ovisOffer(hello: HelloEnvelope): OvisOffer | undefined {
   const ovis = hello.ovis;
@@ -1011,8 +1044,16 @@ function ovisOffer(hello: HelloEnvelope): OvisOffer | undefined {
   if (!valid) throw new NoiseProtocolError("malformed ovis offer");
   const list = suites as number[];
   if (!list.includes(SUITE_NKHFS)) return { suites: list };
-  if (typeof ovis.m2 !== "string" || ovis.m2.length === 0) throw new NoiseProtocolError("malformed ovis offer");
-  return { suites: list, m2: ovis.m2 };
+  const m2 = typeof ovis.m2 === "string" ? canonicalBase64(ovis.m2, HYBRID_MESSAGE_1_BYTES) : undefined;
+  if (!m2) throw new NoiseProtocolError("malformed ovis offer");
+  return { suites: list, m2 };
+}
+
+/** The bytes of `text` when it is canonical padded base64 of exactly `length` bytes. */
+function canonicalBase64(text: string, length: number): Uint8Array | undefined {
+  if (text.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(text)) return undefined;
+  const bytes = new Uint8Array(base64ToArrayBuffer(text));
+  return bytes.byteLength === length && arrayBufferToBase64(toArrayBuffer(bytes)) === text ? bytes : undefined;
 }
 
 /** Suite 2's prologue: "ovis-relay-e2ee/2" || 0x00 || u8(count) || suite ids || u32be(length) || NK message 1. */
