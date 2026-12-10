@@ -175,12 +175,26 @@ async function offRow(page: Page, group: Locator, scenario: Scenario): Promise<v
   // a 240 px sidebar has no room beside the words: Check again goes under them
   if (scenario.desktopSidebar && (scenario.sidebarWidth ?? 240) === 240) assert.ok(fit.button.top >= fit.words.bottom - 1, `${scenario.name} Check again wraps under the words in a narrow sidebar: ${JSON.stringify(fit)}`);
   if (scenario.screenshots && evidenceDir) await page.screenshot({ path: join(evidenceDir, `sidebar-machine-layout-${scenario.name}-off.png`) });
+  // Check again is held RECHECK_HOLD_MS (MachineOffLine.tsx) from its press, whatever the read answers, and a loaded runner
+  // can outlast that before it looks. So the page catches the hold as it is drawn and presses again there: the timer that
+  // ends the hold is set only after that drawing, and cannot run before it. (Playwright waits for an aria-disabled button
+  // to be enabled, which would press it after the hold.)
+  assert.equal(await button.getAttribute("aria-disabled"), null, `${scenario.name} Check again is free before a press`);
+  const held = await button.evaluateHandle((element) => {
+    const seen = { pressedAgain: false };
+    new MutationObserver((_, observer) => {
+      if (element.getAttribute("aria-disabled") !== "true") return;
+      observer.disconnect();
+      element.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      seen.pressedAgain = true;
+    }).observe(element, { attributes: true, attributeFilter: ["aria-disabled"] });
+    return seen;
+  });
   const reads = await getHook(page, "calls.sessionReads") as number;
   await press(button, scenario);
-  await page.waitForFunction((count) => (window as unknown as { machineControlsFixture: { calls: { sessionReads: number } } }).machineControlsFixture.calls.sessionReads === count, reads + 1);
-  assert.equal(await button.getAttribute("aria-disabled"), "true", `${scenario.name} Check again is held after a press`);
-  // Playwright waits for an aria-disabled button to be enabled, which would press it after the hold: the click is sent now
-  await button.dispatchEvent("click");
+  await page.waitForFunction((count) => (window as unknown as { machineControlsFixture: { calls: { sessionReads: number } } }).machineControlsFixture.calls.sessionReads >= count, reads + 1);
+  await page.waitForFunction((seen) => seen.pressedAgain, held)
+    .catch(() => assert.fail(`${scenario.name} Check again is held after a press`));
   assert.equal(await getHook(page, "calls.sessionReads"), reads + 1, `${scenario.name} a second press while held asks nothing`);
   await button.focus();
   await setRemote({ state: "connected", error: null });
