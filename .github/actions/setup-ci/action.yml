@@ -18,7 +18,7 @@ inputs:
     required: false
     default: 'false'
   pty-host:
-    description: "'true' puts the Rust PTY host for this checkout's crates/pty-sidecar where the server finds it (Linux and macOS): the release's binary when the crate tree matches, else a cargo build. The step fails unless the server's own check takes it, so the job's terminal attaches run on it."
+    description: "'true' puts the Rust PTY host for this checkout's crates/pty-sidecar where the server finds it (Linux and macOS): a matching release binary that runs here, else a cargo build. The step fails unless the server's own check takes it, so the job's terminal attaches run on it."
     required: false
     default: 'false'
   cache:
@@ -119,20 +119,28 @@ runs:
         LAUNCHER_TREE: ${{ steps.pty-trees.outputs.launcher }}
         GITHUB_TOKEN: ${{ github.token }}
       run: bash ./scripts/ci-pty-host.sh
-    - name: Build the Rust PTY host when no release matches
-      if: inputs.pty-host == 'true' && runner.os != 'Windows' && steps.pty-download.outputs.build == 'true'
-      shell: bash
-      run: |
-        if ! command -v cargo >/dev/null; then
-          echo "::error::no released Rust PTY host for this checkout, and no cargo on this runner to build one (a self-hosted image from before its Rust layer: rebuild scripts/self-hosted-runner/Dockerfile)" >&2
-          exit 1
-        fi
-        cargo build --release --locked --manifest-path crates/pty-sidecar/Cargo.toml
     - name: Verify the Rust PTY host
       if: inputs.pty-host == 'true' && runner.os != 'Windows'
       shell: bash
+      env:
+        BUILD_PTY_HOST: ${{ steps.pty-download.outputs.build }}
       run: |
-        bun -e 'const { rustSidecar } = await import("./apps/host/pty/host.ts"); process.exit(rustSidecar() ? 0 : 1)'
+        verify_pty_host() {
+          bun -e 'const { rustSidecar } = await import("./apps/host/pty/host.ts"); process.exit(rustSidecar() ? 0 : 1)'
+        }
+        if [ "$BUILD_PTY_HOST" != true ]; then
+          if verify_pty_host; then exit 0; fi
+          # The latest-release fallback can stage directly in Cargo's output path.
+          rm -f crates/pty-sidecar/target/release/ovis-pty-sidecar
+        fi
+        if ! command -v cargo >/dev/null; then
+          echo "::error::no usable released Rust PTY host for this checkout, and no cargo on this runner to build one (a self-hosted image from before its Rust layer: rebuild scripts/self-hosted-runner/Dockerfile)" >&2
+          exit 1
+        fi
+        # Otherwise the server would still prefer the installed release over the build.
+        rm -f bin/ovis-pty-sidecar bin/ovis-pty-sidecar.json
+        cargo build --release --locked --manifest-path crates/pty-sidecar/Cargo.toml
+        verify_pty_host
     - name: Install checksum-pinned herdr 0.9.3
       if: inputs.herdr == 'true' && runner.environment != 'self-hosted'
       shell: bash

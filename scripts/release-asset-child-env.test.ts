@@ -36,7 +36,7 @@ function fixture() {
       return target;
     },
     seen: () => readFileSync(log, "utf8").trimEnd().split("\n"),
-    run: (argv: string[], extra: Record<string, string> = {}) =>
+    run: (argv: string[], extra: Record<string, string | undefined> = {}) =>
       Bun.spawnSync(argv, { cwd: dir, env: { ...env, ...extra }, stdin: "ignore", stdout: "pipe", stderr: "pipe" }),
     [Symbol.dispose]() { rmSync(dir, { recursive: true, force: true }); },
   };
@@ -169,26 +169,87 @@ linux("the pinned ffmpeg download does not execute the downloaded binary", () =>
 });
 
 const tree = "a".repeat(40);
-linux("the PTY download step stages a matching release without Git or binary execution", () => {
-  using f = fixture();
+
+function ptyDownloadFixture(f: ReturnType<typeof fixture>, fetchBody: string) {
   const script = f.copy("scripts/ci-pty-host.sh");
   f.copy("scripts/release-asset.ts");
   f.copy("scripts/pty-sidecar.ts");
   f.write("package.json", '{"version":"1.0.0"}');
-  const binary = `#!/bin/sh\nprintf '%s\\n' executed >> ${JSON.stringify(f.env.TOKEN_PROBE)}\necho 'pty-sidecar: usage:' >&2\nexit 2\n`;
+  const fetch = f.write("fetch.ts", `globalThis.fetch = async (url, init) => { ${fetchBody} };`);
+  f.write("bin/bun", `#!/bin/sh\nexec ${JSON.stringify(bin)} --preload ${JSON.stringify(fetch)} "$@"\n`, 0o755);
+  return script;
+}
+
+function ptyReleaseFixture(f: ReturnType<typeof fixture>, binary: string) {
   const manifest = {
     version: "1.0.0", crate: tree,
     assets: { "linux-x64": { file: "ovis-pty-sidecar-linux-x64", sha256: createHash("sha256").update(binary).digest("hex") } },
   };
-  const fetch = f.write("fetch.ts", `
-    globalThis.fetch = async (url) => new URL(url).pathname.endsWith(".json")
+  return ptyDownloadFixture(f, `
+    return new URL(url).pathname.endsWith(".json")
       ? Response.json(${JSON.stringify(manifest)}) : new Response(${JSON.stringify(binary)});
   `);
-  f.write("bin/bun", `#!/bin/sh\nexec ${JSON.stringify(bin)} --preload ${JSON.stringify(fetch)} "$@"\n`, 0o755);
+}
+
+linux("the PTY download step stages a matching release without Git or binary execution", () => {
+  using f = fixture();
+  const binary = `#!/bin/sh\nprintf '%s\\n' executed >> ${JSON.stringify(f.env.TOKEN_PROBE)}\necho 'pty-sidecar: usage:' >&2\nexit 2\n`;
+  const script = ptyReleaseFixture(f, binary);
   f.plant("bin/git", "unexpected-git", `if [ "$1" = rev-parse ]; then echo ${tree}; fi`);
   const result = f.run(["bash", script], { PTY_TREE: tree });
   expect(result.exitCode, result.stderr.toString()).toBe(0);
   expect(readFileSync(join(f.dir, "bin/ovis-pty-sidecar"), "utf8")).toBe(binary);
+  expect(f.seen()).toEqual([""]);
+});
+
+linux("setup-ci builds and verifies a local host when the checksum-matching release cannot run", () => {
+  using f = fixture();
+  const released = f.plant("released", "released-host", "exit 126");
+  const script = ptyReleaseFixture(f, readFileSync(released, "utf8"));
+  const built = "crates/pty-sidecar/target/release/ovis-pty-sidecar";
+  const runnable = f.plant("runnable", "built-host", `
+    if [ "$#" -eq 0 ]; then echo 'pty-sidecar: usage:' >&2; exit 2; fi
+    [ "$*" = '1 1 true' ]
+  `);
+  f.plant("bin/cargo", "cargo", `
+    [ "$*" = 'build --release --locked --manifest-path crates/pty-sidecar/Cargo.toml' ] || exit 5
+    mkdir -p "${dirname(built)}"
+    cp "${runnable}" "${built}"
+  `);
+  for (const file of ["apps/host/pty/host.ts", "apps/host/platform/entries.ts", "apps/host/platform/native-binary.ts"]) f.copy(file);
+  const action = Bun.YAML.parse(readFileSync(join(root, ".github/actions/setup-ci/action.yml"), "utf8")) as {
+    runs: { steps: { name?: string; run?: string }[] };
+  };
+  const verify = action.runs.steps.find(({ name }) => name === "Verify the Rust PTY host")?.run;
+  if (!verify) throw new Error("Missing PTY verification step");
+  const output = f.write("outputs", "");
+  const download = f.run(["bash", script], { PTY_TREE: tree, GITHUB_OUTPUT: output });
+  expect(download.exitCode, download.stderr.toString()).toBe(0);
+  expect(f.seen()).toEqual([""]);
+  const checked = f.run(["bash", "-eo", "pipefail", "-c", verify], {
+    GITHUB_TOKEN: undefined,
+    OVIS_PTY_SIDECAR_BIN: undefined,
+    BUILD_PTY_HOST: readFileSync(output, "utf8").includes("build=true") ? "true" : "",
+  });
+  expect(checked.exitCode, checked.stderr.toString()).toBe(0);
+  expect(f.seen()).toEqual(["released-host:", "cargo:", "built-host:", "built-host:"]);
+  expect(checked.stdout.toString()).toContain(built);
+});
+
+linux("the PTY download stops on a refused token without asking for another release or a build", () => {
+  using f = fixture();
+  const script = ptyDownloadFixture(f, `
+    const host = new URL(url).hostname;
+    const status = host === "github.com" ? 403 : new Headers(init.headers).has("authorization") ? 401 : 500;
+    console.log("fixture HTTP", status);
+    return new Response(null, { status });
+  `);
+  f.plant("bin/curl", "unexpected-curl", "exit 19");
+  const output = f.write("outputs", "");
+  const download = f.run(["bash", script], { PTY_TREE: tree, GITHUB_OUTPUT: output });
+  expect(download.exitCode).toBe(1);
+  expect(download.stdout.toString().match(/fixture HTTP \d+/g)).toEqual(["fixture HTTP 403", "fixture HTTP 401"]);
+  expect(readFileSync(output, "utf8")).toBe("");
   expect(f.seen()).toEqual([""]);
 });
 
