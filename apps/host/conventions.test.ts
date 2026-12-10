@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { existsSync } from "node:fs";
 import { join, posix } from "node:path";
 import ts from "typescript-api";
-import { HOME, fail, folders, importClosure, isTestCode, lineOf, ofRoles, read, relativeImports, repo, stripComments, under, within } from "../../scripts/source-scan.ts";
+import { HOME, SOURCE_EXTENSIONS, fail, folders, importClosure, isTestCode, lineOf, ofRoles, read, relativeImports, repo, stripComments, under, within } from "../../scripts/source-scan.ts";
 
 // The top-level folders, by role (scripts/ratchets/roots.json), each named by its home: a move of a folder changes
 // roots.json and nothing here. A file of a role with several folders is found with within().
@@ -252,12 +252,14 @@ describe("herdr socket", () => {
   // herdr-core's answers are served in this process (the host's herdr/wire.ts): nothing of herdr-core listens for
   // another process, on a unix socket, a pipe or a port. A presence a peer checks lives outside it (the host's
   // platform/presence.ts) and speaks nothing
-  const LISTEN = /\bBun\s*\.\s*(?:listen|serve)\s*\(|(?<![.\w$])createServer\s*\(|\.\s*listen\s*\(/;
+  // a direct call, or one through a computed name (`net["createServer"]()`, `server["listen"](…)`)
+  const LISTEN = /\bBun\s*\.\s*(?:listen|serve)\s*\(|(?<![.\w$])createServer\s*\(|\.\s*listen\s*\(|\[\s*["'`](?:listen|serve|createServer)["'`]\s*\]\s*\(/;
   const listens = (file: string, code: string): string[] => {
     const stripped = stripComments(code);
     return [...stripped.matchAll(new RegExp(LISTEN.source, "g"))].map((match) => `${file}:${lineOf(stripped, match.index)}`);
   };
-  const herdrCoreCode = (): string[] => [...ofRoles([host], "herdr-core/**/*.{ts,mjs,js}"), ...ofRoles([hc], "**/*.{ts,mjs,js}")].filter((file) => !isTestCode(file));
+  const sources = `{${SOURCE_EXTENSIONS.map((extension) => extension.slice(1)).join(",")}}`;
+  const herdrCoreCode = (): string[] => [...ofRoles([host], `herdr-core/**/*.${sources}`), ...ofRoles([hc], `**/*.${sources}`)].filter((file) => !isTestCode(file));
 
   it("listens on nothing in herdr-core", () => {
     expect(herdrCoreCode()).toContain(`${host}/herdr-core/runtime.ts`);
@@ -270,6 +272,7 @@ describe("herdr socket", () => {
     expect(found("Bun.listen({ unix: path, socket })")).toBe(1);
     expect(found("Bun.serve({ unix: path, fetch })")).toBe(1);
     expect(found("import { createServer } from \"node:net\";\ncreateServer().listen(path);")).toBe(2);
+    expect(found("const server = net[\"createServer\"]();\nserver['listen'](path);")).toBe(2);
     expect(found("// Bun.listen({ unix }) was the adapter\nconst listening = herdrMayListen(path);")).toBe(0);
   });
 

@@ -1,18 +1,20 @@
-import { chmodSync, existsSync, rmSync } from "node:fs";
+import { chmodSync, lstatSync, unlinkSync } from "node:fs";
 import { createConnection } from "node:net";
 
 /**
- * A socket at herdr-core's address (apps/host/herdr-core/pipe.ts adapterAddress) that accepts a connection and closes
- * it at once, reading nothing: no protocol is spoken there. herdr-core is answered in this process
- * (apps/host/herdr/wire.ts); the socket stays for what reads the address from outside, an SSH peer that checks a
- * socket is there (`test -S`, its dev:ino as the bridge's socket_id, machines.ts) and a server of the previous
- * version, whose start probes it and refuses while something answers. POSIX only: no peer reads a Windows host's
- * address, and the state folder's lock is what keeps one owner (herdr-core/runtime.ts).
+ * A socket at herdr-core's address (herdr-core/pipe.ts adapterAddress) that accepts a connection and closes it at once,
+ * reading and writing nothing: no protocol is spoken there. herdr-core is answered in this process (herdr/wire.ts);
+ * the socket stays for what reads the address from outside: an SSH peer that checks a socket is there (`test -S`, its
+ * dev:ino as the bridge's socket_id, services/machines/machines.ts) and a server of the previous version, whose start
+ * probes the address (on Windows, binds the same pipe) and refuses while something holds it. One owner per state folder
+ * is the folder's lock (herdr-core/runtime.ts); this keeps the older servers, which take no lock, out.
  */
 export interface Presence {
   readonly path: string;
   stop: () => void;
 }
+
+export class PresenceUnsafe extends Error {}
 
 /** Whether something accepts a connection at `path`; a socket file no one listens on is not. */
 function answering(path: string): Promise<boolean> {
@@ -26,20 +28,48 @@ function answering(path: string): Promise<boolean> {
   });
 }
 
-export async function holdPresence(path: string): Promise<Presence> {
-  if (process.platform === "win32") throw new Error("a presence socket is POSIX only");
-  if (existsSync(path)) {
-    if (await answering(path)) throw new Error("Another Ovis owns this state directory: the herdr-core socket is still listening");
-    rmSync(path, { force: true });
+function entryAt(path: string): ReturnType<typeof lstatSync> | null {
+  try { return lstatSync(path); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; }
+}
+
+function listenAt(path: string): ReturnType<typeof Bun.listen<undefined>> {
+  return Bun.listen<undefined>({ unix: path, socket: { open(socket) { socket.end(); }, data() {} } });
+}
+
+export async function holdPresence(path: string, platform: NodeJS.Platform = process.platform): Promise<Presence> {
+  // a Windows pipe has no file: a second holder of the name is refused by the system, and it ends with its holder
+  if (platform === "win32") {
+    let listener: ReturnType<typeof listenAt>;
+    try { listener = listenAt(path); }
+    catch (error) { throw new Error(`Another Ovis owns this state directory: ${path} is held (${error instanceof Error ? error.message : String(error)})`); }
+    return { path, stop: () => listener.stop(true) };
   }
-  const listener = Bun.listen<undefined>({ unix: path, socket: { open(socket) { socket.end(); }, data() {} } });
-  try { chmodSync(path, 0o600); }
-  catch (error) { listener.stop(true); rmSync(path, { force: true }); throw error; }
+  const found = entryAt(path);
+  if (found !== null) {
+    if (await answering(path)) throw new Error("Another Ovis owns this state directory: the herdr-core socket is still listening");
+    // nobody listens: a server that died left it. Only a socket of this user's, the very entry looked at, is removed
+    const uid = process.getuid?.();
+    if (!found.isSocket() || (uid !== undefined && found.uid !== uid)) throw new PresenceUnsafe(`${path} is not a socket of this user's: it is left as it is`);
+    const now = entryAt(path);
+    if (now !== null && now.ino === found.ino) unlinkSync(path);
+  }
+  const listener = listenAt(path);
+  let bound: number | null = null;
+  try {
+    chmodSync(path, 0o600);
+    bound = lstatSync(path).ino;
+  } catch (error) {
+    listener.stop(true);
+    throw error;
+  }
   return {
     path,
     stop: () => {
       listener.stop(true);
-      rmSync(path, { force: true });
+      // only the socket this holder bound: one a later start made at the name is never removed by this stop
+      const now = entryAt(path);
+      if (now !== null && now.ino === bound) try { unlinkSync(path); } catch {}
     },
   };
 }

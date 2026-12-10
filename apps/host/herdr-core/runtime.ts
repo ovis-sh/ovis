@@ -264,12 +264,13 @@ export async function startRuntime(stateDirGiven: string, find: (onRefused?: (bi
     const reached_ = hc;
     if (coreRuns) void reading.then((env) => { if (connection === reached_) terminalEnvironment = env; });
     // herdr-core's answers (core-wire.ts): this server's own calls reach them in this process at the address
-    // (apps/host/herdr/wire.ts), and nothing listens for another process. On POSIX a presence at the address
-    // (platform/presence.ts) is what an SSH peer checks and what a server of the previous version probes
+    // (apps/host/herdr/wire.ts), and nothing of herdr-core listens for another process. A presence at the address
+    // (platform/presence.ts), which speaks nothing, is what an SSH peer checks and what keeps a server of the previous
+    // version, which takes no folder lock, out: its probe (POSIX) or its bind (a Windows pipe) finds it held
     core = coreWire(hc, (terminal, turn, labels) => coreSeenMarker().observe(terminal, turn, labels),
       // another machine's OpenCode keeps its sessions there: none of its panes is bound to one here
       hcMachine() !== null ? { otherMachine: true } : { opencodeTitled: (title) => opencodeSessionsTitled(opencodeDatabasePath(), title), opencodeRoots: (ids, pid) => opencodeTabsOn((pid === null ? null : processEnvironment(pid)) ?? process.env) ? [] : opencodeRootSessions(opencodeDatabasePath(), ids), terminalEnv: terminalEnvFor(hc, reading, hcEnv() ?? process.env, coreEnvironment, unix ? join(stateDir, "shell") : undefined) });
-    presence = unix ? await holdPresence(address) : null;
+    presence = await holdPresence(address, platform);
     unserve = serveWire(address, core.wire);
     // how its Claude or Codex comes back after hc lost a kept terminal, read off this PC's processes: another machine's are not here
     const processes = hcMachine() === null ? platformProcesses(platform) : null;

@@ -203,12 +203,32 @@ export function coreWire(hc: HcConnection, observeSeen?: SeenObserver, options: 
   const layoutWatchers = new Set<() => void>();
   const answers = createAnswers(hc, firstTurn, forgetTurns, options, () => { for (const watcher of layoutWatchers) watcher(); }, places, sessionOf);
   const host = coreHost(options.otherMachine, options.platform);
+  // every subscription open now: a stop ends each one, its hc side closed and its subscriber told once, as the
+  // socket's close told every client it held, a focus-only one with no hc stream of its own too
+  const open = new Set<() => void>();
   return {
     wire: {
       call: (method, params) => answers({ method, params }),
-      subscribe: (subscriptions, handlers) => subscribe(hc, subscriptions, handlers, firstTurn, host, layoutWatchers, places, observeSeen, noteSession),
+      subscribe: (subscriptions, handlers) => {
+        let ended = false;
+        let inner: Subscription | null = null;
+        const end = () => {
+          if (ended) return;
+          ended = true;
+          open.delete(stopOne);
+          handlers.onClose?.();
+        };
+        const stopOne = () => { inner?.close(); end(); };
+        open.add(stopOne);
+        inner = subscribe(hc, subscriptions, { ...handlers, onClose: end }, firstTurn, host, layoutWatchers, places, observeSeen, noteSession);
+        if (ended) inner.close();
+        return { close: () => { if (ended) return; ended = true; open.delete(stopOne); inner?.close(); } };
+      },
     },
-    stop: (options) => sessionLabels.stop(options),
+    stop: (options) => {
+      for (const stopOne of [...open]) stopOne();
+      return sessionLabels.stop(options);
+    },
   };
 }
 

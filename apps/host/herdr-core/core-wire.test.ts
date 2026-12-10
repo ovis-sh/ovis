@@ -175,6 +175,22 @@ async function setup(terminals: HcTerminal[], extra: Record<string, Handler> = {
 }
 
 describe("herdr-core adapter", () => {
+  it("ends every open subscription when it stops, a focus-only one with no hc stream too, telling each subscriber once", async () => {
+    const { hc } = await setup([terminal("t1")]);
+    const dir = mkdtempSync(join(tmpdir(), "ovis-wire-stop-"));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    const core = startCoreWire(hc, join(dir, "herdr.sock"));
+    let closes = 0;
+    const started = Promise.withResolvers<void>();
+    const closed = Promise.withResolvers<void>();
+    const focus = subscribeEvents([{ type: "pane.focused" }], { onStarted: () => started.resolve(), onEvent: () => {}, onClose: () => { closes++; closed.resolve(); } }, core.address);
+    cleanups.push(() => focus.close());
+    await started.promise;
+    await core.stop();
+    await closed.promise;
+    expect(closes).toBe(1);
+  });
+
   it("refreshes the host logout warning from server.status instead of keeping the hello result", async () => {
     let safe: boolean | null = false;
     let failed = false;
