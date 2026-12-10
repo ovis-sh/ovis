@@ -6,8 +6,9 @@
 //   bun scripts/ratchets/tighten.ts [--measured <out.json>] [--since <previous.json>]
 //     --measured  writes what each recorded entry measures now, for the next run's --since
 //     --since     lists the entries that measure more than at that run (slack regained under the ceiling)
-import { existsSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { randomUUID } from "node:crypto";
+import { existsSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { repo } from "../source-scan.ts";
 import { AGENT_FOLDERS, CYCLES, LONG_FILES, type LongFiles, VIOLATIONS, agentFolderCrossings, countByFile, cycleGraph, fileLengths, importCycles, layerEdges } from "./measure.ts";
 
@@ -146,17 +147,30 @@ export function runCli(argv: readonly string[], io: Io): string {
   return result.body;
 }
 
+/** The command line with each file the caller names resolved against the caller's folder `cwd`. */
+export function callerPaths(argv: readonly string[], cwd: string): string[] {
+  return argv.map((arg, at) => ["--measured", "--since"].includes(argv[at - 1] ?? "") && !arg.startsWith("--") ? resolve(cwd, arg) : arg);
+}
+
+/** Whether `target` is `root` or lies under it, by the platform's own separators. */
+export function contains(root: string, target: string): boolean {
+  const rest = relative(root, target);
+  return rest === "" || (rest !== ".." && !rest.startsWith(`..${sep}`) && !isAbsolute(rest));
+}
+
 if (import.meta.main) {
   const realRepo = realpathSync(repo);
   const real = (path: string): string => existsSync(path) ? realpathSync(path) : join(realpathSync(dirname(path)), basename(path));
-  // a file the caller names is read from the caller's folder; the records sit in the repository
-  const argv = process.argv.slice(2).map((arg, at, all) => ["--measured", "--since"].includes(all[at - 1] ?? "") && !arg.startsWith("--") ? resolve(arg) : arg);
   const at = (path: string): string => isAbsolute(path) ? path : join(repo, path);
-  console.log(runCli(argv, {
+  console.log(runCli(callerPaths(process.argv.slice(2), process.cwd()), {
     read: (path) => readFileSync(at(path), "utf8"),
-    // a new file renamed over the old replaces its entry, so a hard link elsewhere keeps the old bytes
-    write: (path, text) => { const temp = `${at(path)}.${process.pid}.tmp`; writeFileSync(temp, text); renameSync(temp, at(path)); },
+    // a new file, made under a name nothing holds yet, renamed over the old replaces its entry: a link elsewhere keeps its bytes
+    write: (path, text) => {
+      const temp = join(dirname(at(path)), `.${basename(path)}.${randomUUID()}.tmp`);
+      writeFileSync(temp, text, { flag: "wx" });
+      try { renameSync(temp, at(path)); } catch (error) { rmSync(temp, { force: true }); throw error; }
+    },
     measure: (records) => ({ lengths: fileLengths(records.longFiles.roles), violations: countByFile(layerEdges()), agentFolders: countByFile(agentFolderCrossings()), cycles: importCycles(cycleGraph()) }),
-    inRepo: (path) => `${real(at(path))}/`.startsWith(`${realRepo}/`),
+    inRepo: (path) => contains(realRepo, real(at(path))),
   }));
 }

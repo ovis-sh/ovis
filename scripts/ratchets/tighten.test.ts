@@ -2,10 +2,10 @@ import { describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { repo } from "../source-scan.ts";
 import { AGENT_FOLDERS, CYCLES, LONG_FILES, VIOLATIONS } from "./measure.ts";
-import { type Records, lowered, measuredEntries, parseOptions, recordText, regained, runCli, tighten, tightenCounts, tightenCycles, tightenLongFiles } from "./tighten.ts";
+import { type Records, callerPaths, contains, lowered, measuredEntries, parseOptions, recordText, regained, runCli, tighten, tightenCounts, tightenCycles, tightenLongFiles } from "./tighten.ts";
 
 describe("tightening long files", () => {
   const record = { limit: 1500, roles: ["host"], files: { "a.ts": 2000, "b.ts": 1800, "c.ts": 1700, "gone.ts": 1600, "strict.ts": 1200 } };
@@ -160,5 +160,19 @@ describe("the tighten command line", () => {
     } finally {
       rmSync(outside, { recursive: true, force: true });
     }
+  });
+
+  it("resolves the files the caller names against the caller's folder, and nothing else", () => {
+    expect(callerPaths(["--measured", "m.json", "--since", "../last.json"], "/home/me/elsewhere")).toEqual(["--measured", "/home/me/elsewhere/m.json", "--since", "/home/me/last.json"]);
+    expect(callerPaths(["--since", "--measured", "m.json"], "/x")).toEqual(["--since", "--measured", "/x/m.json"]);
+  });
+
+  it("tells a path under the repository from one beside it, by the platform's separators", () => {
+    const root = join(sep, "repo");
+    expect(contains(root, join(root, "scripts", "turn-waits.json"))).toBe(true);
+    expect(contains(root, root)).toBe(true);
+    expect(contains(root, join(root, "..foo", "x.json"))).toBe(true);
+    expect(contains(root, join(sep, "repo-other", "x.json"))).toBe(false);
+    expect(contains(root, join(sep, "tmp", "m.json"))).toBe(false);
   });
 });
