@@ -34,9 +34,9 @@ it("applies each update to the history as it is then, so two at once both land, 
   const record = { v: 1, suites: [1], seq: 3 } as unknown as NonNullable<Suite>["record"];
   await Promise.all([
     indexedSuiteHistory.update(offer.server_id, offer.server_public_key, (kept) => ({ ...kept!, best: 1 })),
-    indexedSuiteHistory.update(offer.server_id, offer.server_public_key, (kept) => ({ ...kept!, record, recordObservedAt: 42 })),
+    indexedSuiteHistory.update(offer.server_id, offer.server_public_key, (kept) => ({ ...kept!, record, recordObservedAt: 42, recordObservedIds: ["seen-42"] })),
   ]);
-  expect(await held()).toEqual({ best: 1, record, recordObservedAt: 42 });
+  expect(await held()).toEqual({ best: 1, record, recordObservedAt: 42, recordObservedIds: ["seen-42"] });
   expect(await held(indexedSuiteHistory, "another-key")).toBeUndefined();
 });
 
@@ -53,10 +53,10 @@ it("keeps an observation a failed history write left on the account row for the 
   const accountKey = await key();
   const first = withAccountDevice(indexedDeviceStore, accountDevice(offer, accountKey));
   const observation = { id: "seen-once", at: 1_700_000_000_000, checked: true };
-  await first.update(offer.server_id, (row) => ({ ...row!, suite: { best: 1, recordObservedAt: 7 }, suite_pending: [observation], suite_stamp: 1_700_000_000_000 }));
+  await first.update(offer.server_id, (row) => ({ ...row!, suite: { best: 1, recordObservedAt: 7, recordObservedIds: ["seen-7"] }, suite_pending: [observation], suite_stamp: 1_700_000_000_000 }));
   const next = await withAccountDevice(indexedDeviceStore, accountDevice(offer, accountKey)).get(offer.server_id);
   expect({ suite: next?.suite, pending: next?.suite_pending, stamp: next?.suite_stamp, key: next?.public_spki })
-    .toEqual({ suite: { best: 1, recordObservedAt: 7 }, pending: [observation], stamp: 1_700_000_000_000, key: accountKey.public_spki });
+    .toEqual({ suite: { best: 1, recordObservedAt: 7, recordObservedIds: ["seen-7"] }, pending: [observation], stamp: 1_700_000_000_000, key: accountKey.public_spki });
   // another sign-in key is another row on that PC: it starts with none
   expect((await withAccountDevice(indexedDeviceStore, accountDevice(offer, await key())).get(offer.server_id))?.suite_pending).toBeUndefined();
 });
