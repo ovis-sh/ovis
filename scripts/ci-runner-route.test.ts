@@ -638,7 +638,11 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
       // their runners all busy with nothing queued yet: Integration tests still go there, the live contract does not
       const full = actions({ in_progress: { 1: running(7, p620) } });
       expect(allOutputs({ ...pr, FAKE_GH: full })).toMatchObject({ integration: p620, hc: "ubuntu-24.04" });
-      expect(route({ ...pr, FAKE_GH: actions({ in_progress: { 1: running(7, p620) } }) }).stderr).toContain("herdr-core live contract: the fastest machines' labels are in use (longest wait 0s, 7 running)");
+      expect(route({ ...pr, FAKE_GH: actions({ in_progress: { 1: running(7, p620) } }) }).stderr).toContain("herdr-core live contract: the fastest machines' labels are in use (0 queued, 7 running)");
+      // a job of theirs queued a moment ago (no wait yet) or with no time keeps it off them too, while Integration tests go
+      for (const queuedJob of [waiting(1, 0, p620), waiting(1, 0, p620).map((job) => ({ ...job, created_at: undefined }))]) {
+        expect(allOutputs({ ...pr, FAKE_GH: actions({ queued: { 1: queuedJob } }) })).toMatchObject({ integration: p620, hc: "ubuntu-24.04" });
+      }
       // a fork, hosted_only and main's reserved runners never send it there
       for (const env of [
         { ...pr, HEAD_REPO: "someone/fork" },
@@ -651,6 +655,8 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
       const vm = { VM_LABELS: JSON.stringify(vmLabels), VM_SEEN: String(now - 30), VM_RUNNERS: `${now - 30} 12 12`, ROUTE_NOW: String(now), VM_FIRST: "true" };
       expect(allOutputs({ ...pr, ...vm, FAKE_GH: actions({}) }).hc).toEqual(p620);
       expect(allOutputs({ ...pr, ...vm, FAKE_GH: busy() }).hc).toEqual(vmLabels);
+      // only running there, with the VMs free: the live contract goes to the VMs
+      expect(allOutputs({ ...pr, ...vm, FAKE_GH: actions({ in_progress: { 1: running(1, p620) } }) }).hc).toEqual(vmLabels);
       // without the variable, as before: the VM runners or GitHub-hosted
       expect(allOutputs({ EVENT_NAME: "pull_request", HEAD_REPO: repo, FAKE_GH: actions({}) }).hc).toBe("ubuntu-24.04");
     });
