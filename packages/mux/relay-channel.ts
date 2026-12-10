@@ -208,10 +208,15 @@ function applyObservation(value: RelayDevice["suite"], observation: SuiteObserva
   // one this run admitted is new by its admission: it goes past whatever the history holds, though its stamp came from a
   // row that saw less; one replayed from a row's list from an earlier run keeps its own stamp, so a stale copy stays stale
   const at = live ? Math.max(observation.at, (value?.recordObservedAt ?? 0) + 1) : observation.at;
-  const current = value?.recordObservedAt === undefined || at > value.recordObservedAt;
+  // stale: strictly older than the record's time, or at that very time and already applied there (`recordObservedIds`). Two
+  // rows of one device can give the same stamp (admission reads no history), so a tie with another id was never applied
+  const tie = at === value?.recordObservedAt;
+  const current = value?.recordObservedAt === undefined || at > value.recordObservedAt || tie && !value.recordObservedIds?.includes(observation.id);
   const next = observation.checked && current ? nextSuiteRecord(value?.record, observation.record, serverId) : { record: value?.record };
   // a valid record brought now, new or the same again, is the record as of now
-  const recordObservedAt = observation.checked && current && next.change !== "invalid" && next.record !== undefined ? at : value?.recordObservedAt;
+  const sets = observation.checked && current && next.change !== "invalid" && next.record !== undefined;
+  const recordObservedAt = sets ? at : value?.recordObservedAt;
+  const recordObservedIds = !sets ? value?.recordObservedIds : tie ? [...value?.recordObservedIds ?? [], observation.id] : [observation.id];
   const notices: SuiteNotice[] = [];
   let unshown = value?.unshown;
   let owns = claimed;
@@ -219,7 +224,8 @@ function applyObservation(value: RelayDevice["suite"], observation: SuiteObserva
   else if (unshown !== undefined && !owns) { notices.push(unshown); owns = true; }
   if (decided.notice === "pc_older") notices.push(decided.notice);
   const suite: NonNullable<RelayDevice["suite"]> = { best: decided.best, ...(next.record === undefined ? {} : { record: next.record }),
-    ...(recordObservedAt === undefined ? {} : { recordObservedAt }), ...(unshown === undefined ? {} : { unshown }) };
+    ...(recordObservedAt === undefined ? {} : { recordObservedAt }), ...(recordObservedIds === undefined ? {} : { recordObservedIds }),
+    ...(unshown === undefined ? {} : { unshown }) };
   return { suite, outcome: { notices, ...(next.change === undefined ? {} : { change: next.change }) }, claimed: owns };
 }
 /**

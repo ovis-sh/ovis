@@ -226,7 +226,7 @@ function warnings(): () => string[] {
 }
 
 /** A history's value without when its record was observed (bookkeeping, not what the tests compare). */
-const withoutIds = (suite: RelayDevice["suite"]): RelayDevice["suite"] => suite && { ...suite, recordObservedAt: undefined };
+const withoutIds = (suite: RelayDevice["suite"]): RelayDevice["suite"] => suite && { ...suite, recordObservedAt: undefined, recordObservedIds: undefined };
 
 const digestOf = (text: string | undefined): string => toBase64Url(sha256(utf8ToBytes(text ?? "")));
 
@@ -637,6 +637,68 @@ describe("E-03 strip check and suite record, real host session and real phone ch
     expect(log().filter((line) => line.includes("lower_seq"))).toHaveLength(seq === 102 ? 1 : 0);
   });
 
+  // Astra, confirm 4: a record admitted at the same stamp as the stored one, never applied, is not stale after a restart
+  it.each(["held", "refused"] as const)("keeps a 104 whose write was %s at the stored record's time when an older PC's open on its row writes next after a restart", async (how) => {
+    warnings();
+    const at = Date.now();
+    const phone = await onePhone();
+    const values = new Map<string, NonNullable<RelayDevice["suite"]>>();
+    const rowsA = new Map(phone.rows);
+    const rowsB = new Map(phone.rows);
+    const open = (rows: Map<string, RelayDevice>, suites: RelayDeviceStore["suites"], options: Parameters<typeof connect>[0]) =>
+      connect({ on: phone.fixture, device: phone.device, keys: phone.keys, store: rowStore(rows, suites), ...options });
+    const first = keyedStore(values);
+    stillClock(at);
+    (await (await open(rowsA, first.suites, { record: () => sign(phone.keys, [1], 101) })).opened()).close();
+    stillClock(at + 1);
+    (await (await open(rowsB, first.suites, { record: () => sign(phone.keys, [1], 103) })).opened()).close();
+    // a new run on row A, at the same time as row B's record; its write does not land
+    const second = keyedStore(values);
+    if (how === "held") second.hold(new Promise<never>(() => {})); else second.failNext();
+    (await (await open(rowsA, second.suites, { record: () => sign(phone.keys, [1], 104) })).opened(false)).close();
+    await bounded(second.attempted(1), 10_000, "the write that does not land");
+    expect(values.get(phone.key)?.record?.seq).toBe(103);
+    expect(rowsA.get(phone.serverId)?.suite_pending).toHaveLength(1);
+    // the next run, on row A, with a PC that brings no record
+    (await (await open(rowsA, keyedStore(values).suites, { editWelcome: asOlderPc })).opened()).close();
+    expect(values.get(phone.key)?.record?.seq).toBe(104);
+    expect(rowsA.get(phone.serverId)?.suite_pending).toEqual([]);
+  });
+
+  // why the history keeps every id applied at its time, not one: two at one stamp are both applied, and a copy of the first is
+  // still stale afterwards
+  it("keeps the later of two records applied at one stamp when a copy of the earlier one is replayed", async () => {
+    warnings();
+    const at = Date.now();
+    const phone = await onePhone();
+    const values = new Map<string, NonNullable<RelayDevice["suite"]>>();
+    const [rowsA, rowsB, rowsC] = [new Map(phone.rows), new Map(phone.rows), new Map(phone.rows)];
+    const open = (rows: Map<string, RelayDevice>, suites: RelayDeviceStore["suites"], options: Parameters<typeof connect>[0] = {}) =>
+      connect({ on: phone.fixture, device: phone.device, keys: phone.keys, store: rowStore(rows, suites), ...options });
+    stillClock(at);
+    (await (await open(rowsA, keyedStore(values).suites, { record: () => sign(phone.keys, [1], 101) })).opened()).close();
+    // run 1 at T+1: 103 on row B does not land there, then lands through row C; B keeps its copy
+    stillClock(at + 1);
+    const run1 = keyedStore(values);
+    run1.failNext();
+    (await (await open(rowsB, run1.suites, { record: () => sign(phone.keys, [1], 103) })).opened(false)).close();
+    await bounded(run1.attempted(1), 10_000, "the write the store refuses");
+    (await (await open(rowsC, run1.suites, { editWelcome: asOlderPc })).opened()).close();
+    expect(values.get(phone.key)?.record?.seq).toBe(103);
+    expect(rowsB.get(phone.serverId)?.suite_pending).toHaveLength(1);
+    // run 2 at T+1 on row A: 104 at the same stamp, its write refused; run 3 on row A applies it
+    const run2 = keyedStore(values);
+    run2.failNext();
+    (await (await open(rowsA, run2.suites, { record: () => sign(phone.keys, [1], 104) })).opened(false)).close();
+    await bounded(run2.attempted(1), 10_000, "the write the store refuses");
+    (await (await open(rowsA, keyedStore(values).suites, { editWelcome: asOlderPc })).opened()).close();
+    expect(values.get(phone.key)?.record?.seq).toBe(104);
+    // run 4 on row B: its copy of 103 has the same stamp, and was applied there
+    (await (await open(rowsB, keyedStore(values).suites, { editWelcome: asOlderPc })).opened()).close();
+    expect(values.get(phone.key)?.record?.seq).toBe(104);
+    expect(rowsB.get(phone.serverId)?.suite_pending).toEqual([]);
+  });
+
   // Astra, final: an earlier connection's notice, replayed after a restart, is said as that connection's and told to no one
   it.each([1, -1])("logs an earlier older-PC connection's pc_older when its observation is written after a restart, and tells the new connection only its own, with the clock moved %p ms between them", async (delta) => {
     const log = warnings();
@@ -749,10 +811,10 @@ describe("E-03 strip check and suite record, real host session and real phone ch
     const offer: RelayOffer = { v: 1, server_id: serverId, server_public_key: exportPublicKey(keys.publicKey), relay: "wss://relay.ovis.example" };
     const record = sign(keys, [2, 1], SEQ);
     writeFileSync(path, JSON.stringify({ v: 1, offer, device_id: device.id, label: "Relay PC", public_spki: publicKey,
-      private_pkcs8: Buffer.from(await crypto.subtle.exportKey("pkcs8", pair.privateKey)).toString("base64url"), suite: { best: 2, record, recordObservedAt: 1_000 } }));
+      private_pkcs8: Buffer.from(await crypto.subtle.exportKey("pkcs8", pair.privateKey)).toString("base64url"), suite: { best: 2, record, recordObservedAt: 1_000, recordObservedIds: ["first"] } }));
     const reconnect = async (expected: string) => {
       const store = await RelayPcKey.load(path, () => true);
-      expect([expected, (await store.get(serverId))?.suite]).toEqual([expected, { best: 2, record, recordObservedAt: 1_000 }]);
+      expect([expected, (await store.get(serverId))?.suite]).toEqual([expected, { best: 2, record, recordObservedAt: 1_000, recordObservedIds: ["first"] }]);
       const link = await connect({ on: fixture, device, keys, store, editWelcome: asOlderPc });
       const channel = await link.opened();
       channel.close();
@@ -760,7 +822,7 @@ describe("E-03 strip check and suite record, real host session and real phone ch
     };
     await reconnect("the first start");
     await reconnect("after a reload");
-    expect(JSON.parse(readFileSync(path, "utf8")).suite).toEqual({ best: 2, record, recordObservedAt: 1_000 });
+    expect(JSON.parse(readFileSync(path, "utf8")).suite).toEqual({ best: 2, record, recordObservedAt: 1_000, recordObservedIds: ["first"] });
     expect(log().filter((line) => line.includes("pc_older"))).toHaveLength(2);
   });
 
