@@ -1280,6 +1280,15 @@ export async function verifySourceBoot(machineId: string, signal: AbortSignal): 
     signal.removeEventListener("abort", end);
   }
 }
+/**
+ * This device showed relay PC `machineId`'s one-time notice of carrier `carrier` (Machine.security_notice,
+ * security_carrier): that PC's server no longer owes it. An owner's action on its PCs, as machineRequest's are.
+ */
+export async function securityNoticeSeen(machineId: string, carrier: string): Promise<void> {
+  const url = `/api/machines/${encodeURIComponent(machineId)}/security-notice-seen`;
+  const response = await apiFetch(url, { method: "POST", headers: { "content-type": "application/json", "x-herdr-machine": "1", "x-herdr-update": "1" }, body: JSON.stringify({ carrier }) });
+  if (!response.ok) throw await errorFrom(url, response);
+}
 export async function machineRequest<T>(path: string, method = "GET", body?: unknown): Promise<T> {
   // x-herdr-update: an owner's actions on its PCs (updates, turning one on, approving an install) need it, as this PC's own updates do
   const response = await apiFetch(`/api/machines${path}`, { method, headers: { "content-type": "application/json", "x-herdr-machine": "1", "x-herdr-update": "1" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });

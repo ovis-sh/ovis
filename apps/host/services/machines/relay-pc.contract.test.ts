@@ -836,8 +836,14 @@ it("names a PC that chose suite 1 after a kept best of 2 on its machine row once
   expect(machine.security_notice).toBe("pc_suite_off");
   // this server passes no onSecurityNotice: the notice stays owed until a device that draws the row saw it
   expect((await key.get(offer.server_id))?.suite).toMatchObject({ best: 1, unshown: "pc_suite_off" });
-  await tunnel.noticeSeen();
+  // only the OK on this carrier's notice uses it up
+  expect(await tunnel.noticeSeen(`${machine.security_carrier}-before`)).toBe(false);
+  expect((await key.get(offer.server_id))?.suite?.unshown).toBe("pc_suite_off");
+  expect(await tunnel.noticeSeen(machine.security_carrier!)).toBe(true);
   expect((await key.get(offer.server_id))?.suite?.unshown).toBeUndefined();
+  // and the carrier names it no more
+  routeFrom(machine, tunnel);
+  expect({ notice: machine.security_notice, carrier: machine.security_carrier }).toEqual({ notice: undefined, carrier: undefined });
 }, 60_000);
 
 // Astra A2 on #5878: a probe stops before the protected HELLO, so it answers on a route whose full admission changes the

@@ -577,7 +577,17 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
     }
     if (parts.length === 2 && parts[1] === "security-notice-seen" && request.method === "POST") {
       setRequestRoute("/api/machines/:machine_id/security-notice-seen");
-      return manager.securityNoticeSeen(id) ? new Response(null, { status: 204 }) : fail("no_notice", "This PC's connection names no downgrade", 409);
+      const text = await request.text();
+      let body: unknown = null;
+      try { body = JSON.parse(text); } catch { body = null; }
+      if (!isJsonObject(body) || typeof body.carrier !== "string") return fail("invalid_body", "Expected { carrier } of the notice shown", 400);
+      let seen: boolean;
+      try { seen = await manager.securityNoticeSeen(id, body.carrier); }
+      catch (error) {
+        console.warn("Ovis: the downgrade notice stays owed", error instanceof Error ? error.name : error);
+        return fail("notice_not_saved", "This PC could not keep the notice as seen. It shows again.", 503);
+      }
+      return seen ? new Response(null, { status: 204 }) : fail("no_notice", "This PC's connection names no such downgrade", 409);
     }
     if (parts.length === 2 && parts[1] === "update-bridge" && request.method === "POST") {
       setRequestRoute("/api/machines/:machine_id/update-bridge");

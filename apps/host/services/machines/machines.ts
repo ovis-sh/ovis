@@ -2594,7 +2594,7 @@ export class MachineManager {
       for (const { ssh } of webForwards.open.values()) void ssh.close().catch(() => {});
       webForwards.open.clear();
     }
-    runtime.tunnel?.close(); runtime.tunnel = undefined; delete runtime.machine.route; delete runtime.machine.direct_via; delete runtime.machine.security_notice;
+    runtime.tunnel?.close(); runtime.tunnel = undefined; delete runtime.machine.route; delete runtime.machine.direct_via; delete runtime.machine.security_notice; delete runtime.machine.security_carrier;
     runtime.forward?.close(); runtime.forward = undefined;
     if (runtime.hc?.bridge) {
       const drain = runtime.hc.bridge.stop().catch((error) => console.warn("Could not stop the machine bridge:", error));
@@ -2927,8 +2927,8 @@ export class MachineManager {
   }
 
   /** closes one PC the window opened (or is still opening); idempotent when already gone */
-  /** A device showed relay PC `id`'s downgrade notice (Machine.security_notice): a one-time one is used up only now. */
-  securityNoticeSeen(id: string): boolean { const tunnel = this.machines.get(id)?.tunnel; if (tunnel?.security?.notice !== "pc_suite_off") return false; void tunnel.noticeSeen().catch((error: unknown) => console.warn("Ovis: the downgrade notice stays owed", error instanceof Error ? error.name : error)); return true; }
+  /** A device showed relay PC `id`'s downgrade notice of carrier `carrier` (Machine.security_carrier): RelayPcTunnel.noticeSeen. */
+  securityNoticeSeen(id: string, carrier: string): Promise<boolean> { return this.machines.get(id)?.tunnel?.noticeSeen(carrier) ?? Promise.resolve(false); }
 
   closeAccountPc(serverId: string): void {
     const opening = this.openingWindowPcs.get(serverId);

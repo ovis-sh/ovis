@@ -1065,6 +1065,48 @@ describe("a carrier admitted beside the relay", () => {
     expect({ relayUp: relay.carrierOpen, route: transport.route, opened: pc.channels.length - opened, terminal: terminal.readyState })
       .toEqual({ relayUp: true, route: "relay", opened: 0, terminal: WebSocket.OPEN });
   });
+
+  // one lane's carrier waits for the switch beside a busy relay when the other lane admits one too: one waits, the other goes
+  it("keeps the first carrier waiting for the switch when the other lane admits one beside a busy relay, and closes the later one", async () => {
+    const pc = await pcFixture([], undefined, [TAILNET]);
+    const clock = new TestClock();
+    let transport: RelayTransport | undefined;
+    const plugin = iosPlugin(pc, clock, () => transport);
+    const admitted: { channel: RelayChannel; closed: boolean }[] = [];
+    const first = deferred<void>(), second = deferred<void>(), oneClosed = deferred<void>();
+    const openChannel = async (channelOffer: RelayOffer, options?: RelayChannelOptions): Promise<RelayChannel> => {
+      if (options?.direct === undefined) return pc.openChannel(channelOffer, options);
+      const channel = await pc.openChannel(channelOffer, options);
+      const entry = { channel, closed: false };
+      // the transport lets a candidate go by closing it
+      const close = channel.close.bind(channel);
+      channel.close = () => { entry.closed = true; oneClosed.resolve(); close(); };
+      admitted.push(entry);
+      (admitted.length === 1 ? first : second).resolve();
+      return channel;
+    };
+    transport = await transportFor(pc, new MemoryStore(), pc.offer, { openChannel, directSocket: plugin.socket, directTailnet: () => true, clock });
+    expect(transport.route).toBe("relay");
+    const relay = pc.channels[0]!;
+    await drained(plugin.probing);
+    // the relay carries traffic: the switch waits for quiet seconds on the test's clock, which stands still
+    const terminal = transport.openSocket("/ws");
+    cleanup.push(() => terminal.close());
+    await bounded(new Promise<void>((resolve, reject) => { terminal.onopen = () => resolve(); terminal.onclose = () => reject(new Error("closed")); }));
+    terminal.send(JSON.stringify({ type: "ping" }));
+    // Tailscale answers first: its lane admits a carrier, which waits for the switch
+    plugin.mode.tailscale = "answer";
+    globalThis.dispatchEvent(new Event("online"));
+    await bounded(first.promise, 15_000);
+    const waiting = admitted[0]!.channel;
+    // then the LAN answers too, and its lane admits another
+    plugin.mode.lan = "answer";
+    globalThis.dispatchEvent(new Event("online"));
+    await bounded(second.promise, 15_000);
+    await bounded(oneClosed.promise, 15_000);
+    expect({ closed: admitted.map((entry) => entry.closed), waiting: (transport as unknown as { adopted?: { channel: RelayChannel } }).adopted?.channel === waiting, relayUp: relay.carrierOpen })
+      .toEqual({ closed: [false, true], waiting: true, relayUp: true });
+  });
 });
 
 describe("what holds a switch back", () => {

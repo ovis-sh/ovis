@@ -1,5 +1,5 @@
 /** The desktop adapter: sign only for this window's current key and keep each tunnel on its server. */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { isWindowPc, pcServerId, type Machine } from "../../../../../packages/protocol/machines.ts";
 import { sign } from "../../../../../packages/mux/relay-device.ts";
 import { fromBase64Url } from "../../../../../packages/crypto/relay-pair-sas.ts";
@@ -11,7 +11,7 @@ import { herdrAwayOnServer } from "../relay/pcSession.ts";
 import type { PcStatus } from "../relay/pcStatus.ts";
 import type { RelayFailure } from "../relay/shellState.ts";
 import { SecurityOfferChangedError } from "../relay/channel.ts";
-import { clearPcRefusal, pcRefusal, refusePc } from "../relay/pcRefusals.ts";
+import { clearPcRefusal, onPcRefusals, pcRefusal, pcRefusals, refusePc } from "../relay/pcRefusals.ts";
 import { usePageVisible } from "../visibility.ts";
 import { backoffDelay } from "../ws.ts";
 import { accountDevice } from "./accountDevice.ts";
@@ -84,13 +84,17 @@ export function useWindowPcTunnels({ enabled, publicKey, store, reread }: Window
   // done (failed, or handed to that window PC). A refused pairing with no entry yet is waiting for its try to start.
   const [fallbackTries, setFallbackTries] = useState<ReadonlyMap<string, { readonly serverId: string; readonly done: boolean }>>(new Map());
   const [readyKey, setReadyKey] = useState<string>();
+  // a PC refused for a changed offer stays refused after a new signs stream forgot its outcome, and whoever's open found it:
+  // its row says so, and offers Check again, the one way it opens again
+  const refused = useSyncExternalStore(onPcRefusals, pcRefusals);
   const view = useMemo(() => {
     const failures = new Map<string, RelayFailure>(), awaitingRegistration = new Set<string>();
     for (const [id, outcome] of outcomes) {
       if (outcome === "awaiting-registration") awaitingRegistration.add(id); else failures.set(id, outcome);
     }
+    for (const id of refused.keys()) if (!failures.has(id)) failures.set(id, "offer-changed");
     return { failures, awaitingRegistration };
-  }, [outcomes]);
+  }, [outcomes, refused]);
   const pressed = useRef<((serverId: string) => void) | null>(null);
   // Electron hides the window on Close (to the tray), and another app over it reads hidden too: the server drops its
   // PCs once the page has been hidden for AWAY_KEEP_MS

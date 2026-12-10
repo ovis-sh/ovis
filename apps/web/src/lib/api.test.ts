@@ -1,7 +1,7 @@
 import { afterEach, expect, it, jest } from "bun:test";
 import { MAX_ATTACHMENT_BYTES } from "../../../../packages/protocol/attachments.ts";
 import { NOTICE_VERSION } from "../../../../packages/protocol/telemetry-notice.ts";
-import { AttachmentTooLargeError, ApiError, cancelUsageLogin, changeTelemetry, errorFrom, fetchAgentCatalog, fetchAgentKinds, fetchPanePromptState, fetchTelemetry, movePaneBeside, addAddressPc, openAccountPc, requestRelay, swapPaneWith, uploadPaneImage, verifySourceBoot } from "./api.ts";
+import { AttachmentTooLargeError, ApiError, cancelUsageLogin, changeTelemetry, errorFrom, fetchAgentCatalog, fetchAgentKinds, fetchPanePromptState, fetchTelemetry, movePaneBeside, addAddressPc, openAccountPc, requestRelay, securityNoticeSeen, swapPaneWith, uploadPaneImage, verifySourceBoot } from "./api.ts";
 import { chatReadDeadlineMs } from "./chatReadDeadline.ts";
 import { movingHerdrFocusOn } from "./followFocus.ts";
 import { setCurrentLanguage } from "./i18n.ts";
@@ -240,6 +240,23 @@ it("posts the full safe telemetry snapshot and current notice version", async ()
   expect(body.settings).not.toHaveProperty("usageHidden");
   expect((body.settings as Record<string, unknown>).terminalFontCustom).toBe(true);
   expect((body.settings as Record<string, unknown>).usageHiddenCount).toBe(1);
+});
+
+// an owner's action on its PCs: the server takes it only with the app's own header (machine-api.ts, updateRequestAllowed)
+it("tells a relay PC's server its notice was seen as an owner's action, naming the carrier, and says a refusal", async () => {
+  let requestUrl = "";
+  let requestInit: RequestInit | undefined;
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    requestUrl = url;
+    requestInit = init;
+    return new Response(null, { status: 204 });
+  }) as typeof fetch;
+  await securityNoticeSeen("account-pc1", "carrier-a");
+  const headers = new Headers(requestInit?.headers);
+  expect({ url: requestUrl, method: requestInit?.method, machine: headers.get("x-herdr-machine"), update: headers.get("x-herdr-update"), body: JSON.parse(String(requestInit?.body)) })
+    .toEqual({ url: "/api/machines/account-pc1/security-notice-seen", method: "POST", machine: "1", update: "1", body: { carrier: "carrier-a" } });
+  globalThis.fetch = (async (_url: string) => Response.json({ error: { code: "notice_not_saved", message: "Not kept" } }, { status: 503 })) as typeof fetch;
+  expect(await securityNoticeSeen("account-pc1", "carrier-a").catch((error: unknown) => error)).toMatchObject({ status: 503, code: "notice_not_saved" });
 });
 
 it("preserves telemetry API errors", async () => {

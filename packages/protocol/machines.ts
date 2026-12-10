@@ -73,6 +73,11 @@ export interface Machine {
    */
   security_notice?: "pc_older" | "pc_suite_off";
   /**
+   * The carrier that names `security_notice`, with it: each carrier the server installs gets its own. A device keys its
+   * OK by it, and names it when it tells the server the notice was seen, so an OK never uses up a later carrier's.
+   */
+  security_carrier?: string;
+  /**
    * Connected, its roster read every few seconds instead of pushed: the PC ended or refused its event stream to this
    * device (the hosted app's other PCs, relay/otherPcs.ts). No server sends it.
    */
