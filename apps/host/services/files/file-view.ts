@@ -98,10 +98,10 @@ export function pathsByName(path: string): string[] {
 
 export async function locateFile(input: string, cwd: string | null, anyForm = false): Promise<{ info: FileInfo } | { candidates: string[] } | null> {
   const path = resolveFilePath(input, cwd);
-  const info = anyForm || path === null ? null : await fileTask<InfoOperation>({ op: "info", path });
+  const info = anyForm || path === null ? null : await fileTask({ op: "info", path });
   if (info !== null) return { info };
   if (anyForm && path !== null) {
-    const matches = await fileTask<NamedOperation>({ op: "named", path });
+    const matches = await fileTask({ op: "named", path });
     if (matches.length === 1) return { info: matches[0]! };
     if (matches.length > 1) return { candidates: matches.map((match) => match.path) };
   }
@@ -110,7 +110,7 @@ export async function locateFile(input: string, cwd: string | null, anyForm = fa
   if (anyForm && !/[^\x00-\x7f]/.test(relative)) return null;
   const found = (await filesNamed(cwd, relative, 10, anyForm)).map((match) => resolve(cwd, match));
   if (found.length === 1) {
-    const only = await fileTask<InfoOperation>({ op: "info", path: found[0]! });
+    const only = await fileTask({ op: "info", path: found[0]! });
     return only === null ? null : { info: only };
   }
   return found.length > 1 ? { candidates: found } : null;
@@ -133,8 +133,8 @@ export async function locateFileInFolder(input: string, folder: string, anyForm 
   if (isAbsolute(relative) || relative.startsWith("~") || !resolve(folder, relative).startsWith(resolve(folder) + sep)) return null;
   const found = walk ? await locateFile(relative, folder, anyForm) : await locateFile(resolve(folder, relative), null, anyForm);
   if (found === null) return null;
-  if ("candidates" in found) return await fileTask<WithinOperation>({ op: "within", paths: found.candidates, folder }) ? found : null;
-  return await fileTask<DescribeOperation>({ op: "describe", path: found.info.path, folder });
+  if ("candidates" in found) return await fileTask({ op: "within", paths: found.candidates, folder }) ? found : null;
+  return await fileTask({ op: "describe", path: found.info.path, folder });
 }
 
 /**
@@ -978,7 +978,7 @@ export async function fileResponse(info: FileInfo, download: boolean, render = f
     const watch = media === null ? null : (watched ?? watchPageMedia());
     let rendered: RenderedPage;
     try {
-      rendered = await fileTask<RenderOperation>({ op: "render", path: info.path, media, within }, request?.signal);
+      rendered = await fileTask({ op: "render", path: info.path, media, within }, request?.signal);
       if (rendered.html === null) return gone();
       if (watch !== null) keepPageMedia(rendered.grants, Date.now(), watch.since);
     } finally {
@@ -993,7 +993,7 @@ export async function fileResponse(info: FileInfo, download: boolean, render = f
   // A Bun file body is sized/chunked by Bun.serve, which relay dispatch never enters. Its JS
   // reader may return the entire file at once, overflowing the mux's per-session buffer.
   // Keep the descriptor and use bounded reads for relay files, including their Content-Length.
-  const opened = await fileTask<OpenOperation>({ op: "open", path: info.path, get, within, fastDiskMs: stream ? 0 : pageFileHooks.fastDiskMs }, request?.signal);
+  const opened = await fileTask({ op: "open", path: info.path, get, within, fastDiskMs: stream ? 0 : pageFileHooks.fastDiskMs }, request?.signal);
   if (opened === null) return gone();
   headers.set("content-type", type);
   headers.set("accept-ranges", "bytes");
@@ -1029,4 +1029,15 @@ export async function fileResponse(info: FileInfo, download: boolean, render = f
     return response;
   }
   return new Response(descriptorBody(opened.fd!, start, length, null), { status, headers });
+}
+
+declare module "../../platform/file-pool.ts" {
+  interface FileOperations {
+    "info": InfoOperation;
+    "named": NamedOperation;
+    "within": WithinOperation;
+    "describe": DescribeOperation;
+    "render": RenderOperation;
+    "open": OpenOperation;
+  }
 }

@@ -108,7 +108,7 @@ export type RecordTailOperation = FileOperation<"record-tail", { readonly path: 
 
 /** A session file's last lines (record-tail.ts), read on a file thread. */
 async function tail(path: string): Promise<string> {
-  return await fileTask<RecordTailOperation>({ op: "record-tail", path });
+  return await fileTask({ op: "record-tail", path });
 }
 
 /**
@@ -197,4 +197,10 @@ export async function withGjcRecordAt(paneId: string, card: InteractivePrompt, s
   }
   const shown = withRecord(parsed, request, screen, gjcRecord);
   return shown === parsed ? card : publicPrompt(shown);
+}
+
+declare module "../platform/file-pool.ts" {
+  interface FileOperations {
+    "record-tail": RecordTailOperation;
+  }
 }

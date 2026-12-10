@@ -6,8 +6,7 @@ import { join } from "node:path";
 import { commandScansSettled, scanPaneCommands, setCommandsWait, setUnclaimedLimits, type CommandsOperation } from "../panes/commands.ts";
 import { FileBusyError, filePoolSize, fileTask, fileThreadsClosed, holdFilePool, setFilePoolOptions } from "./file-pool.ts";
 import type { FileTask } from "../services/files/file-tasks.ts";
-import type { DescribeOperation, InfoOperation, OpenOperation } from "../services/files/file-view.ts";
-import type { DocumentsOperation, WalkOperation } from "../services/files/files.ts";
+import type { DocumentsOperation } from "../services/files/files.ts";
 import type { ClaudeTasksOperation } from "../agents/claude/claude-task-scan.ts";
 import type { LettaOutputOperation } from "../agents/letta/letta.ts";
 
@@ -56,10 +55,10 @@ describe("file threads", () => {
   it("refuses at once past its threads and its waiting places, and runs the rest once threads answer", async () => {
     setUp({ workers: 2, waiting: 1, deadlineMs: 30_000 });
     const hold = gate();
-    const running = [fileTask<InfoOperation>(held({ op: "info", path: file }, hold.buffer)), fileTask<InfoOperation>(held({ op: "info", path: file }, hold.buffer))];
-    const waiting = fileTask<InfoOperation>({ op: "info", path: file });
+    const running = [fileTask(held({ op: "info", path: file }, hold.buffer)), fileTask(held({ op: "info", path: file }, hold.buffer))];
+    const waiting = fileTask({ op: "info", path: file });
     expect(filePoolSize()).toEqual({ threads: 2, idle: 0, waiting: 1 });
-    await expect(fileTask<InfoOperation>({ op: "info", path: file })).rejects.toBeInstanceOf(FileBusyError);
+    await expect(fileTask({ op: "info", path: file })).rejects.toBeInstanceOf(FileBusyError);
     hold.release();
     for (const answer of await Promise.all([...running, waiting])) expect(answer).toMatchObject({ name: "notes.txt", size: 5 });
     expect(filePoolSize()).toEqual({ threads: 2, idle: 2, waiting: 0 });
@@ -70,10 +69,10 @@ describe("file threads", () => {
     // would race the thread's answer and its own turn on it against 200 ms
     setUp({ workers: 1, waiting: 1, deadlineMs: 200, longDeadlineMs: 30_000 });
     const hold = gate();
-    await expect(fileTask<InfoOperation>(held({ op: "info", path: file }, hold.buffer))).rejects.toBeInstanceOf(FileBusyError);
-    await expect(fileTask<InfoOperation>({ op: "info", path: file })).rejects.toBeInstanceOf(FileBusyError);
+    await expect(fileTask(held({ op: "info", path: file }, hold.buffer))).rejects.toBeInstanceOf(FileBusyError);
+    await expect(fileTask({ op: "info", path: file })).rejects.toBeInstanceOf(FileBusyError);
     expect(filePoolSize()).toEqual({ threads: 1, idle: 0, waiting: 0 });
-    const next = fileTask<WalkOperation>({ op: "walk", cwd: root });
+    const next = fileTask({ op: "walk", cwd: root });
     hold.release();
     expect([...await next].sort()).toEqual(["big.bin", "notes.txt"]);
     expect(filePoolSize()).toEqual({ threads: 1, idle: 1, waiting: 0 });
@@ -83,10 +82,10 @@ describe("file threads", () => {
     // only the held task has the short deadline; the next one, a folder walk, has the long one
     setUp({ workers: 1, waiting: 1, deadlineMs: 300, longDeadlineMs: 30_000 });
     const hold = gate();
-    await expect(fileTask<OpenOperation>(held({ op: "open", path: big, get: whole, fastDiskMs: -1 }, hold.buffer))).rejects.toBeInstanceOf(FileBusyError);
+    await expect(fileTask(held({ op: "open", path: big, get: whole, fastDiskMs: -1 }, hold.buffer))).rejects.toBeInstanceOf(FileBusyError);
     const fd = await hold.ran();
     expect(fd).toBeGreaterThanOrEqual(0);
-    const next = fileTask<WalkOperation>({ op: "walk", cwd: root });
+    const next = fileTask({ op: "walk", cwd: root });
     hold.release();
     expect([...await next].sort()).toEqual(["big.bin", "notes.txt"]);
     expect(() => fstatSync(fd)).toThrow();
@@ -96,37 +95,37 @@ describe("file threads", () => {
     setUp({ workers: 1, waiting: 1, deadlineMs: 30_000 });
     const hold = gate();
     const abort = new AbortController();
-    const opening = fileTask<OpenOperation>(held({ op: "open", path: big, get: whole, fastDiskMs: -1 }, hold.buffer), abort.signal);
+    const opening = fileTask(held({ op: "open", path: big, get: whole, fastDiskMs: -1 }, hold.buffer), abort.signal);
     const fd = await hold.ran();
     abort.abort();
     await expect(opening).rejects.toThrow("cancelled");
     expect(fstatSync(fd).size).toBe(300 * 1024);
     expect(filePoolSize()).toEqual({ threads: 1, idle: 0, waiting: 0 });
     const queued = new AbortController();
-    const waiting = fileTask<InfoOperation>({ op: "info", path: file }, queued.signal);
+    const waiting = fileTask({ op: "info", path: file }, queued.signal);
     expect(filePoolSize().waiting).toBe(1);
     queued.abort();
     await expect(waiting).rejects.toThrow("cancelled");
     expect(filePoolSize().waiting).toBe(0);
-    const next = fileTask<InfoOperation>({ op: "info", path: file });
+    const next = fileTask({ op: "info", path: file });
     hold.release();
     expect(await next).toMatchObject({ size: 5 });
     expect(() => fstatSync(fd)).toThrow();
-    await expect(fileTask<InfoOperation>({ op: "info", path: file }, AbortSignal.abort())).rejects.toThrow("cancelled");
+    await expect(fileTask({ op: "info", path: file }, AbortSignal.abort())).rejects.toThrow("cancelled");
   });
 
   it("reads a body of one read on its thread, inside the deadline, and hands over only a larger one", async () => {
     setUp({ workers: 1, waiting: 0, deadlineMs: 30_000 });
-    const small = await fileTask<OpenOperation>({ op: "open", path: file, get: whole });
+    const small = await fileTask({ op: "open", path: file, get: whole });
     expect(small).toMatchObject({ size: 5, range: null, fd: null });
     expect(new TextDecoder().decode(small!.bytes!)).toBe("hello");
-    const part = await fileTask<OpenOperation>({ op: "open", path: big, get: { range: "bytes=10-19", ifRange: false } });
+    const part = await fileTask({ op: "open", path: big, get: { range: "bytes=10-19", ifRange: false } });
     expect(part).toMatchObject({ size: 300 * 1024, range: [10, 19], fd: null });
     expect(part!.bytes!.length).toBe(10);
-    expect(await fileTask<OpenOperation>({ op: "open", path: big, get: { range: `bytes=${300 * 1024}-`, ifRange: false } })).toMatchObject({ range: "unsatisfiable", bytes: null, fd: null });
-    expect(await fileTask<OpenOperation>({ op: "open", path: big, get: null })).toMatchObject({ size: 300 * 1024, bytes: null, fd: null });
-    expect(await fileTask<OpenOperation>({ op: "open", path: big, get: whole })).toMatchObject({ size: 300 * 1024, range: null, bytes: null, fd: null, fast: true });
-    const stream = await fileTask<OpenOperation>({ op: "open", path: big, get: whole, fastDiskMs: -1 });
+    expect(await fileTask({ op: "open", path: big, get: { range: `bytes=${300 * 1024}-`, ifRange: false } })).toMatchObject({ range: "unsatisfiable", bytes: null, fd: null });
+    expect(await fileTask({ op: "open", path: big, get: null })).toMatchObject({ size: 300 * 1024, bytes: null, fd: null });
+    expect(await fileTask({ op: "open", path: big, get: whole })).toMatchObject({ size: 300 * 1024, range: null, bytes: null, fd: null, fast: true });
+    const stream = await fileTask({ op: "open", path: big, get: whole, fastDiskMs: -1 });
     expect(stream).toMatchObject({ range: null, bytes: null, fast: false });
     expect(fstatSync(stream!.fd!).size).toBe(300 * 1024);
     closeSync(stream!.fd!);
@@ -135,8 +134,8 @@ describe("file threads", () => {
   it("gives a folder walk, many calls rather than one, the longer deadline", async () => {
     setUp({ workers: 2, waiting: 0, deadlineMs: 150, longDeadlineMs: 30_000 });
     const hold = gate();
-    const walk = fileTask<WalkOperation>(held({ op: "walk", cwd: root }, hold.buffer));
-    await expect(fileTask<InfoOperation>(held({ op: "info", path: file }, hold.buffer))).rejects.toBeInstanceOf(FileBusyError);
+    const walk = fileTask(held({ op: "walk", cwd: root }, hold.buffer));
+    await expect(fileTask(held({ op: "info", path: file }, hold.buffer))).rejects.toBeInstanceOf(FileBusyError);
     hold.release();
     expect([...await walk].sort()).toEqual(["big.bin", "notes.txt"]);
   });
@@ -149,10 +148,10 @@ describe("file threads", () => {
     mkdirSync(join(root, ".claude", "skills", "listed"), { recursive: true });
     writeFileSync(join(root, ".claude", "skills", "listed", "SKILL.md"), "---\nname: listed\ndescription: A skill in the scanned home.\n---\n");
     const hold = gate();
-    const scans = [fileTask<CommandsOperation>(held(scan(), hold.buffer)), fileTask<CommandsOperation>(held(scan(), hold.buffer))];
-    const third = fileTask<CommandsOperation>(scan());
+    const scans = [fileTask(held(scan(), hold.buffer)), fileTask(held(scan(), hold.buffer))];
+    const third = fileTask(scan());
     expect(filePoolSize()).toEqual({ threads: 2, idle: 0, waiting: 1 });
-    expect(await fileTask<InfoOperation>({ op: "info", path: file })).toMatchObject({ size: 5 });
+    expect(await fileTask({ op: "info", path: file })).toMatchObject({ size: 5 });
     expect(filePoolSize()).toEqual({ threads: 3, idle: 1, waiting: 1 });
     hold.release();
     for (const commands of await Promise.all([...scans, third])) expect(names(commands)).toContain("listed");
@@ -163,10 +162,10 @@ describe("file threads", () => {
   it("runs one Claude task-list scan at a time, and a stuck one leaves commands scans a thread", async () => {
     setUp({ workers: 4, waiting: 4, deadlineMs: 30_000, longDeadlineMs: 30_000, scanDeadlineMs: 30_000, scans: 2, taskScans: 1 });
     const hold = gate();
-    const stuck = fileTask<ClaudeTasksOperation>(held(tasks(), hold.buffer));
-    const second = fileTask<ClaudeTasksOperation>(tasks());
+    const stuck = fileTask(held(tasks(), hold.buffer));
+    const second = fileTask(tasks());
     expect(filePoolSize()).toEqual({ threads: 1, idle: 0, waiting: 1 });
-    const commands = fileTask<CommandsOperation>(held(scan(), hold.buffer));
+    const commands = fileTask(held(scan(), hold.buffer));
     expect(filePoolSize()).toEqual({ threads: 2, idle: 0, waiting: 1 });
     hold.release();
     await Promise.all([stuck, second, commands]);
@@ -175,10 +174,10 @@ describe("file threads", () => {
   it("counts scans of both kinds against `scans` together, so file tasks always keep two of four threads", async () => {
     setUp({ workers: 4, waiting: 4, deadlineMs: 30_000, longDeadlineMs: 30_000, scanDeadlineMs: 30_000, scans: 2, taskScans: 1 });
     const hold = gate();
-    const running = [fileTask<CommandsOperation>(held(scan(), hold.buffer)), fileTask<CommandsOperation>(held(scan(), hold.buffer))];
-    const waiting = [fileTask<ClaudeTasksOperation>(tasks()), fileTask<CommandsOperation>(scan())];
+    const running = [fileTask(held(scan(), hold.buffer)), fileTask(held(scan(), hold.buffer))];
+    const waiting = [fileTask(tasks()), fileTask(scan())];
     expect(filePoolSize()).toEqual({ threads: 2, idle: 0, waiting: 2 });
-    await Promise.all([fileTask<InfoOperation>({ op: "info", path: file }), fileTask<InfoOperation>({ op: "info", path: file })]);
+    await Promise.all([fileTask({ op: "info", path: file }), fileTask({ op: "info", path: file })]);
     expect(filePoolSize()).toEqual({ threads: 4, idle: 2, waiting: 2 });
     hold.release();
     await Promise.all([...running, ...waiting]);
@@ -188,12 +187,12 @@ describe("file threads", () => {
     setUp({ workers: 4, waiting: 4, deadlineMs: 30_000, longDeadlineMs: 30_000, scanDeadlineMs: 30_000, scans: 2, taskScans: 1 });
     const hold = gate();
     const listing = (): DocumentsOperation["request"] => ({ op: "documents", cwd: root, paths: null });
-    const stuck = fileTask<DocumentsOperation>(held(listing(), hold.buffer));
-    const second = fileTask<DocumentsOperation>(listing());
+    const stuck = fileTask(held(listing(), hold.buffer));
+    const second = fileTask(listing());
     expect(filePoolSize()).toEqual({ threads: 1, idle: 0, waiting: 1 });
-    const commands = [fileTask<CommandsOperation>(held(scan(), hold.buffer)), fileTask<CommandsOperation>(held(scan(), hold.buffer))];
+    const commands = [fileTask(held(scan(), hold.buffer)), fileTask(held(scan(), hold.buffer))];
     expect(filePoolSize()).toEqual({ threads: 3, idle: 0, waiting: 1 });
-    await fileTask<InfoOperation>({ op: "info", path: file });
+    await fileTask({ op: "info", path: file });
     expect(filePoolSize()).toEqual({ threads: 4, idle: 1, waiting: 1 });
     hold.release();
     await Promise.all([stuck, second, ...commands]);
@@ -206,10 +205,10 @@ describe("file threads", () => {
     const { dev, ino } = statSync(transcript);
     const output = (): LettaOutputOperation["request"] => ({ op: "letta-output", path: transcript, ref: "Bash-1-1", file: { dev, ino }, max: 2_000_000 });
     const hold = gate();
-    const stuck = fileTask<LettaOutputOperation>(held(output(), hold.buffer));
-    const second = fileTask<LettaOutputOperation>(output());
+    const stuck = fileTask(held(output(), hold.buffer));
+    const second = fileTask(output());
     expect(filePoolSize()).toEqual({ threads: 1, idle: 0, waiting: 1 });
-    await expect(fileTask<InfoOperation>(held({ op: "info", path: file }, hold.buffer))).rejects.toBeInstanceOf(FileBusyError);
+    await expect(fileTask(held({ op: "info", path: file }, hold.buffer))).rejects.toBeInstanceOf(FileBusyError);
     expect(filePoolSize()).toEqual({ threads: 2, idle: 0, waiting: 1 });
     hold.release();
     expect(await Promise.all([stuck, second])).toEqual(["the call's output", "the call's output"]);
@@ -218,8 +217,8 @@ describe("file threads", () => {
   it("gives a commands scan a deadline of its own, longer than a folder walk's", async () => {
     setUp({ workers: 2, waiting: 0, deadlineMs: 150, longDeadlineMs: 150, scanDeadlineMs: 30_000 });
     const hold = gate();
-    const scanning = fileTask<CommandsOperation>(held(scan(), hold.buffer));
-    await expect(fileTask<WalkOperation>(held({ op: "walk", cwd: root }, hold.buffer))).rejects.toBeInstanceOf(FileBusyError);
+    const scanning = fileTask(held(scan(), hold.buffer));
+    await expect(fileTask(held({ op: "walk", cwd: root }, hold.buffer))).rejects.toBeInstanceOf(FileBusyError);
     hold.release();
     expect(names(await scanning)).toContain("clear");
   });
@@ -244,10 +243,10 @@ describe("file threads", () => {
     setCommandsWait(30_000);
     try {
       const hold = gate();
-      const busy = fileTask<InfoOperation>(held({ op: "info", path: file }, hold.buffer));
+      const busy = fileTask(held({ op: "info", path: file }, hold.buffer));
       await expect(scanPaneCommands("claude", root, {}, null, undefined, performance.now() - 30_000)).rejects.toBeInstanceOf(FileBusyError);
       expect(filePoolSize().waiting).toBe(0);
-      const next = fileTask<InfoOperation>({ op: "info", path: file });
+      const next = fileTask({ op: "info", path: file });
       hold.release();
       expect(await busy).toMatchObject({ size: 5 });
       expect(await next).toMatchObject({ size: 5 });
@@ -294,7 +293,7 @@ describe("file threads", () => {
   it("closes a descriptor whose thread is ended before it answers", async () => {
     setUp({ workers: 1, waiting: 0, deadlineMs: 30_000 });
     const hold = gate();
-    const opening = fileTask<OpenOperation>(held({ op: "open", path: big, get: whole, fastDiskMs: -1 }, hold.buffer));
+    const opening = fileTask(held({ op: "open", path: big, get: whole, fastDiskMs: -1 }, hold.buffer));
     const fd = await hold.ran();
     expect(fstatSync(fd).size).toBe(300 * 1024);
     setFilePoolOptions();
@@ -309,7 +308,7 @@ describe("file threads", () => {
     expect(Bun.spawnSync(["mkfifo", fifo]).exitCode).toBe(0);
     const hold = gate();
     const describingTask = { op: "describe", path: file, folder: root, authorizeGate: { cells: hold.buffer, fifo } } as const;
-    const describing = fileTask<DescribeOperation>(describingTask);
+    const describing = fileTask(describingTask);
     // the thread holds the file open inside its check, blocked in a system call ending it cannot cut short
     const fd = await hold.ran();
     expect(fstatSync(fd).size).toBe(5);
@@ -331,7 +330,7 @@ describe("file threads", () => {
     const release = holdFilePool();
     const hold = gate();
     const readingTask = { op: "open", path: file, get: whole, readGate: { cells: hold.buffer, fifo } } as const;
-    const reading = fileTask<OpenOperation>(readingTask);
+    const reading = fileTask(readingTask);
     // the thread is inside the read of `file`, blocked in a system call ending it cannot cut short
     const fd = await hold.ran();
     release();
@@ -354,9 +353,9 @@ describe("file threads", () => {
     setUp({ workers: 2, waiting: 0, deadlineMs: 30_000 });
     const [first, second] = [holdFilePool(), holdFilePool()];
     const hold = gate();
-    const opening = fileTask<OpenOperation>(held({ op: "open", path: big, get: whole, fastDiskMs: -1 }, hold.buffer));
+    const opening = fileTask(held({ op: "open", path: big, get: whole, fastDiskMs: -1 }, hold.buffer));
     const fd = await hold.ran();
-    expect(await fileTask<InfoOperation>({ op: "info", path: file })).toMatchObject({ size: 5 });
+    expect(await fileTask({ op: "info", path: file })).toMatchObject({ size: 5 });
     expect(filePoolSize().threads).toBe(2);
     first();
     first();
@@ -367,13 +366,13 @@ describe("file threads", () => {
     await fileThreadsClosed();
     expect(() => fstatSync(fd)).toThrow();
     const later = holdFilePool();
-    expect(await fileTask<InfoOperation>({ op: "info", path: file })).toMatchObject({ size: 5 });
+    expect(await fileTask({ op: "info", path: file })).toMatchObject({ size: 5 });
     later();
   });
 
   it("refuses a task waiting for a thread at its deadline", async () => {
     setUp({ workers: 1, waiting: 1, deadlineMs: 200 });
-    const [stuck, waiting] = await Promise.allSettled([fileTask<InfoOperation>({ op: "info", path: join(root, "stuck") }), fileTask<InfoOperation>({ op: "info", path: file })]);
+    const [stuck, waiting] = await Promise.allSettled([fileTask({ op: "info", path: join(root, "stuck") }), fileTask({ op: "info", path: file })]);
     expect(stuck.status === "rejected" && stuck.reason).toBeInstanceOf(FileBusyError);
     expect(waiting.status === "rejected" && waiting.reason).toBeInstanceOf(FileBusyError);
     expect(filePoolSize()).toEqual({ threads: 1, idle: 0, waiting: 0 });
@@ -383,10 +382,10 @@ describe("file threads", () => {
     setFilePoolOptions();
     root = mkdtempSync(join(tmpdir(), "ovis-file-pool-"));
     writeFileSync(join(root, "a.log"), "line\n");
-    expect(await fileTask<InfoOperation>({ op: "info", path: join(root, "a.log") })).toMatchObject({ name: "a.log", kind: "text", size: 5 });
-    expect(await fileTask<InfoOperation>({ op: "info", path: root })).toBeNull();
-    expect(await fileTask<WalkOperation>({ op: "walk", cwd: root })).toEqual(["a.log"]);
-    const opened = await fileTask<OpenOperation>({ op: "open", path: join(root, "a.log"), get: whole });
+    expect(await fileTask({ op: "info", path: join(root, "a.log") })).toMatchObject({ name: "a.log", kind: "text", size: 5 });
+    expect(await fileTask({ op: "info", path: root })).toBeNull();
+    expect(await fileTask({ op: "walk", cwd: root })).toEqual(["a.log"]);
+    const opened = await fileTask({ op: "open", path: join(root, "a.log"), get: whole });
     expect(opened).toMatchObject({ size: 5, fd: null });
     expect(new TextDecoder().decode(opened!.bytes!)).toBe("line\n");
   });

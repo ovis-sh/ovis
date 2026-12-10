@@ -166,8 +166,14 @@ export type LettaOutputOperation = FileOperation<"letta-output", { readonly path
  */
 export async function lettaToolOutputOffThread(path: string, ref: string, file: FileIdentity, max: number): Promise<string | null> {
   let answer: string | LettaScanCutAnswer | null;
-  try { answer = await fileTask<LettaOutputOperation>({ op: "letta-output", path, ref, file: { dev: file.dev, ino: file.ino }, max }); }
+  try { answer = await fileTask({ op: "letta-output", path, ref, file: { dev: file.dev, ino: file.ino }, max }); }
   catch (error) { if (error instanceof FileBusyError) throw error; return null; }
   if (answer !== null && typeof answer === "object") throw new FileBusyError(SCAN_CUT);
   return answer;
+}
+
+declare module "../../platform/file-pool.ts" {
+  interface FileOperations {
+    "letta-output": LettaOutputOperation;
+  }
 }

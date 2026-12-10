@@ -135,7 +135,7 @@ export function scanPaneCommands(agent: string | null | undefined, cwd: string |
   if (scan === undefined) {
     const abort = new AbortController();
     const started: Scan = { result: Promise.resolve([]), waiters: 0, running: false, abort };
-    started.result = fileTask<CommandsOperation>(task, abort.signal, () => { started.running = true; });
+    started.result = fileTask(task, abort.signal, () => { started.running = true; });
     started.result.then((commands) => {
       if (scans.get(key) === started) scans.delete(key);
       if (started.waiters === 0) keepUnclaimed(key, commands);
@@ -190,4 +190,10 @@ export function paneCommands(agent: string | null | undefined, cwd: string | nul
     .map<SlashCommand>((command) => command.source === "builtin" && source.chatPaletteHidden?.includes(command.name)
       ? { ...command, chatPaletteHidden: true } : command)
     .sort((left, right) => left.name.localeCompare(right.name) || left.source.localeCompare(right.source));
+}
+
+declare module "../platform/file-pool.ts" {
+  interface FileOperations {
+    "commands": CommandsOperation;
+  }
 }

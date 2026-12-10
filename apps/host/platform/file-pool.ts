@@ -12,6 +12,15 @@ export type FileOperation<Name extends FileOpName, Fields extends object, Result
   readonly result: Result;
 };
 
+/**
+ * Each operation by its name, as its producer declares it: the producer registers it beside its declaration with
+ * `declare module "<path>/platform/file-pool.ts" { interface FileOperations { "<name>": <Operation> } }`. A caller names
+ * the operation in its task, and `fileTask` takes the request and result from here, never from the caller.
+ */
+export interface FileOperations {}
+type RequestOf<Name extends keyof FileOperations> = FileOperations[Name] extends { readonly request: infer Request } ? Request : never;
+type ResultOf<Name extends keyof FileOperations> = FileOperations[Name] extends { readonly result: infer Result } ? Result : never;
+
 type PoolTask = { readonly op: FileOpName; readonly opened?: Int32Array<SharedArrayBuffer> };
 
 /**
@@ -142,11 +151,11 @@ export function filePoolSize(): { threads: number; idle: number; waiting: number
  * until its call returns, and what that late answer opened is closed then, never under it.
  * `onRun`: called once the task is handed to a thread (it no longer waits for one).
  */
-export function fileTask<Operation extends FileOperation<FileOpName, object, unknown> = never>(
-  task: Operation["request"], signal?: AbortSignal, onRun?: () => void,
-): Promise<Operation["result"]> {
+export function fileTask<Name extends keyof FileOperations>(
+  task: { readonly op: Name } & RequestOf<Name>, signal?: AbortSignal, onRun?: () => void,
+): Promise<ResultOf<Name>> {
   // A thread answers only the task it took. The worker checks that each handler returns its operation's result.
-  return runTask(task, signal, onRun) as Promise<Operation["result"]>;
+  return runTask(task, signal, onRun) as Promise<ResultOf<Name>>;
 }
 
 function runTask(task: PoolTask, signal?: AbortSignal, onRun?: () => void): Promise<unknown> {

@@ -107,7 +107,7 @@ export type AgyPendingOperation = FileOperation<"agy-pending", { readonly path: 
 
 /** `agyPendingSteps` on a file thread, as `agyCatalogOffThread`: it copies the same database. */
 export async function agyPendingStepsOffThread(path: string): Promise<AgyPendingStep[]> {
-  try { return await fileTask<AgyPendingOperation>({ op: "agy-pending", path }); }
+  try { return await fileTask({ op: "agy-pending", path }); }
   catch (error) { throw error instanceof FileBusyError ? error : new AgyUnavailable(); }
 }
 
@@ -126,7 +126,7 @@ export type AgyCatalogOperation = FileOperation<"agy-catalog", { readonly path: 
  */
 export async function agyCatalogOffThread(path: string): Promise<{ indices: Set<number>; stopped: number | null }> {
   let rows: AgyCatalogRows;
-  try { rows = await fileTask<AgyCatalogOperation>({ op: "agy-catalog", path }); }
+  try { rows = await fileTask({ op: "agy-catalog", path }); }
   catch (error) { throw error instanceof FileBusyError ? error : new AgyUnavailable(); }
   return { indices: new Set(rows.indices), stopped: rows.stopped };
 }
@@ -601,5 +601,12 @@ export async function agyImage(path: string, ref: string): Promise<{ mediaType: 
     return null;
   } finally {
     dir.close();
+  }
+}
+
+declare module "../../platform/file-pool.ts" {
+  interface FileOperations {
+    "agy-pending": AgyPendingOperation;
+    "agy-catalog": AgyCatalogOperation;
   }
 }

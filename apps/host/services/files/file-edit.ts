@@ -245,3 +245,9 @@ export async function readCappedText(request: Request, limit: number): Promise<s
   }
   return Buffer.concat(chunks).toString("utf8");
 }
+
+declare module "../../platform/file-pool.ts" {
+  interface FileOperations {
+    "text-read": TextReadOperation;
+  }
+}

@@ -9,7 +9,7 @@ import type { Access } from "../services/access/access.ts";
 import { isSecureRequest } from "../services/access/auth.ts";
 import { claudeSessionTempDir, claudeTempBases } from "../agents/claude/claude-store.ts";
 import { claudePaneSession } from "../panes/conversation.ts";
-import { MAX_TEXT_SAVE_BODY_BYTES, readCappedText, saveEditableText, TextEditRefused, type TextReadOperation, type TextTaskResult } from "../services/files/file-edit.ts";
+import { MAX_TEXT_SAVE_BODY_BYTES, readCappedText, saveEditableText, TextEditRefused, type TextTaskResult } from "../services/files/file-edit.ts";
 import { fileTask } from "../platform/file-pool.ts";
 import { fileResponse, findFile, crossSiteFileRead, pageMediaResponse, pageMediaSource, PAGE_MEDIA_PATH, watchPageMedia } from "../services/files/file-view.ts";
 import { paneGet } from "../herdr/client.ts";
@@ -69,7 +69,7 @@ async function textRoute(request: Request, url: URL): Promise<Response> {
   if (request.method === "GET") {
     const paneId = url.searchParams.get("pane_id") ?? "";
     if (paneId === "") return badRequest("missing_pane", "pane_id is required");
-    return textAnswer(await fileTask<TextReadOperation>({ op: "text-read", path: url.searchParams.get("path") ?? "", cwd: (await paneContext(paneId)).cwd }));
+    return textAnswer(await fileTask({ op: "text-read", path: url.searchParams.get("path") ?? "", cwd: (await paneContext(paneId)).cwd }));
   }
   // JSON only: a form or a text/plain body from another page is refused before it is read
   if (request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/json") return jsonResponse({ error: { code: "invalid_content_type", message: "send application/json" } }, 415);

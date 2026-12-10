@@ -628,7 +628,7 @@ export type HermesPendingOperation = FileOperation<"hermes-pending", { readonly 
 
 /** `hermesPendingMessages` on a file thread: copying state.db must not hold the server's thread. */
 export async function hermesPendingMessagesOffThread(dbPath: string, sessionId: string): Promise<HermesMessage[]> {
-  try { return await fileTask<HermesPendingOperation>({ op: "hermes-pending", path: dbPath, session: sessionId }); }
+  try { return await fileTask({ op: "hermes-pending", path: dbPath, session: sessionId }); }
   catch (error) { throw error instanceof FileBusyError ? error : new SnapshotUnavailable(); }
 }
 
@@ -909,4 +909,10 @@ export function parseHermesRows(rows: readonly HermesMessageRow[], identity?: st
       && !(turnContinues && turn === turns.at(-1))) last.phase = "final_answer";
   }
   return turns;
+}
+
+declare module "../../platform/file-pool.ts" {
+  interface FileOperations {
+    "hermes-pending": HermesPendingOperation;
+  }
 }
