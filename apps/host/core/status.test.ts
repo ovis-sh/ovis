@@ -11,7 +11,7 @@ import * as copilot from "../agents/copilot/copilot-foreground.ts";
 import * as herdr from "../herdr/client.ts";
 import * as gjc from "../agents/gjc/gjc-status.ts";
 import * as omo from "../agents/omo/omo.ts";
-import * as records from "../agents/omo/omo-records.ts";
+import * as records from "../agents/common/omo-records.ts";
 import * as service from "../agents/opencode/opencode-service.ts";
 import * as agyStore from "../agents/agy/agy-store.ts";
 import { BackgroundWait, WAIT_LIMIT_MS } from "../panes/background-wait.ts";
@@ -713,6 +713,7 @@ describe("pane end during native transcript replay", () => {
       const replay = tracker.refresh([pane]);
       try {
         await started.promise;
+        expect(reader).toHaveBeenCalled();
         expect(reduced).toBe(1);
         expect(h.last().status).toBeUndefined();
         handlers.onPaneEnded(pane.pane_id);
