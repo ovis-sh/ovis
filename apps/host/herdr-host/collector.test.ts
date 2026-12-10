@@ -84,6 +84,40 @@ describe("herdr liveness", () => {
     return { herdr, socket, said, collector };
   }
 
+  it("collects anonymously when no herdr identity has ever been available", async () => {
+    const herdr = fakeHerdr([paneOf("p", "working")]);
+    const { handlers, log } = recorder();
+    const collector = startStatusCollector({ ...handlers, herdrLive: { identity: () => null, onChange() {} } }, herdr.deps);
+    try {
+      herdr.lifecycle().start();
+      expect(herdr.snapshotCalls()).toBe(1);
+      await herdr.firstStatus;
+      herdr.status()!.start();
+      await collector.ready;
+      herdr.status()!.emit(statusFrame("p", "idle"));
+      expect(log.statuses).toEqual(["p:idle"]);
+    } finally { collector.stop(); }
+  });
+
+  it("checks the identity once per synchronous batch of status frames", async () => {
+    let reads = 0;
+    const herdr = fakeHerdr([paneOf("p", "working")]);
+    const { handlers, log } = recorder();
+    const collector = startStatusCollector({ ...handlers, herdrLive: { identity: () => { reads++; return "same"; }, onChange() {} } }, herdr.deps);
+    try {
+      herdr.lifecycle().start();
+      await herdr.firstStatus;
+      const stream = herdr.status()!;
+      stream.start();
+      await collector.ready;
+      const before = reads;
+      stream.emit(statusFrame("p", "idle"));
+      stream.emit(statusFrame("p", "working"));
+      expect(reads - before).toBe(1);
+      expect(log.statuses).toEqual(["p:idle", "p:working"]);
+    } finally { collector.stop(); }
+  });
+
   it("names the herdr that answers the lifecycle subscription, until it closes (#2257)", () => {
     const { herdr, said, collector } = watched();
     try {
@@ -168,13 +202,13 @@ describe("lifecycle invalidations", () => {
     } finally { collector.stop(); }
   });
 
-  it("ends a tracked pane missing from the replacement herdr", async () => {
+  it("retires tracked panes quietly on replacement, without reporting a program exit", async () => {
     let identity = "old";
     const ended: string[] = [];
     const herdr = fakeHerdr([paneOf("w1:p1", "idle")]);
-    const applied = Promise.withResolvers<void>();
+    let applied = Promise.withResolvers<void>();
     const collector = startStatusCollector({ ...recorder().handlers, onPaneEnded: (id) => ended.push(id),
-      onReconciled: (panes) => { if (!panes.length) applied.resolve(); },
+      onReconciled: () => applied.resolve(),
       herdrLive: { identity: () => identity, onChange() {} } }, herdr.deps);
     try {
       collector.trackPane("w1:p1");
@@ -182,10 +216,17 @@ describe("lifecycle invalidations", () => {
       herdr.status()!.start();
       await collector.ready;
       identity = "new";
-      herdr.setPanes([]);
+      applied = Promise.withResolvers<void>();
+      herdr.setPanes([paneOf("w1:p1", "working")]); // Same ID, different program.
       herdr.status()!.handlers.onClose?.();
       await applied.promise;
-      expect(ended).toEqual(["w1:p1"]);
+      expect(ended).toEqual([]);
+      // Its later disappearance is not the old verified program ending either.
+      applied = Promise.withResolvers<void>();
+      herdr.setPanes([]);
+      collector.refresh();
+      await applied.promise;
+      expect(ended).toEqual([]);
     } finally { collector.stop(); }
   });
 
@@ -202,6 +243,60 @@ describe("lifecycle invalidations", () => {
       await collector.ready;
       expect(reads).toBe(2);
       await herdr.firstStatus;
+      expect(log.structure).toBe(1);
+    } finally { collector.stop(); }
+  });
+
+  it("batches all startup discoveries until the first structure catch-up", async () => {
+    const herdr = fakeHerdr([]);
+    const { log, handlers } = recorder();
+    let applied = Promise.withResolvers<void>();
+    handlers.onReconciled = () => applied.resolve();
+    const collector = startStatusCollector(handlers, herdr.deps);
+    try {
+      await collector.ready;
+      for (const ids of [["p"], ["p", "q"]]) {
+        herdr.setPanes(ids.map(id => paneOf(id, "idle")));
+        applied = Promise.withResolvers<void>();
+        collector.refresh();
+        await applied.promise;
+        applied = Promise.withResolvers<void>();
+        herdr.status()!.start();
+        await applied.promise;
+      }
+      const beforeStart = log.structure;
+      applied = Promise.withResolvers<void>();
+      herdr.lifecycle().start();
+      await applied.promise;
+      expect([beforeStart, log.structure]).toEqual([0, 1]);
+    } finally { collector.stop(); }
+  });
+
+  it("keeps an agent discovery on an existing pane for the post-start refresh", async () => {
+    const herdr = fakeHerdr([paneOf("p", "idle")]);
+    const { log, handlers } = recorder();
+    let applied = Promise.withResolvers<void>();
+    let agent: string | null = null;
+    handlers.onReconciled = panes => {
+      const next = panes[0]?.agent ?? null;
+      const change = next !== agent;
+      agent = next;
+      applied.resolve();
+      return change;
+    };
+    const collector = startStatusCollector(handlers, herdr.deps);
+    try {
+      await herdr.firstStatus;
+      herdr.status()!.start();
+      await collector.ready;
+      herdr.setPanes([{ ...paneOf("p", "idle"), agent: "aider" }]);
+      applied = Promise.withResolvers<void>();
+      collector.refresh();
+      await applied.promise;
+      expect(log.structure).toBe(0);
+      applied = Promise.withResolvers<void>();
+      herdr.lifecycle().start();
+      await applied.promise;
       expect(log.structure).toBe(1);
     } finally { collector.stop(); }
   });
@@ -719,7 +814,7 @@ function recorder() {
       log.baselines += 1;
       for (const [paneId, status] of new Map(created)) log.created.push(`${paneId}:${status}`);
     },
-    onReconciled: (panes) => log.order.push(`reconciled ${panes.map((p) => `${p.pane_id}:${p.agent_status}`).join(" ")}`),
+    onReconciled: (panes) => { log.order.push(`reconciled ${panes.map((p) => `${p.pane_id}:${p.agent_status}`).join(" ")}`); },
     onResync: (panes, newer) => log.resyncs.push({ panes: panes.map((p) => p.pane_id), newer: [...newer].sort() }),
     onPaneEnded: () => {},
     onStructureChange: () => { log.structure += 1; },

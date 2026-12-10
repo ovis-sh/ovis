@@ -155,7 +155,7 @@ export class CompletionTracker {
     for (const history of [this.worked, this.finished, this.reported, this.failedRest, this.failedRestEnds, this.pending]) history.clear();
   }
 
-  async readSnapshot(read: () => Promise<SessionSnapshot>, label?: (snapshot: SessionSnapshot) => Promise<SessionSnapshot>): Promise<SessionSnapshot> {
+  async readSnapshot(read: () => Promise<SessionSnapshot>, label?: (snapshot: SessionSnapshot) => Promise<SessionSnapshot>, current?: () => boolean): Promise<SessionSnapshot> {
     const order = ++this.order;
     const newer = new Map<string, AgentStatus | null>();
     this.pending.set(order, newer);
@@ -165,7 +165,7 @@ export class CompletionTracker {
       const display = label ? await label(raw) : raw;
       // A client read overlapping a replacement retries in the new epoch. Its old
       // answer must not seed the new tracker's work before that retry.
-      return this.pending.has(order) ? this.project(raw, newer, order, display) : display;
+      return current?.() !== false && this.pending.has(order) ? this.project(raw, newer, order, display) : display;
     }
     finally { this.pending.delete(order); }
   }

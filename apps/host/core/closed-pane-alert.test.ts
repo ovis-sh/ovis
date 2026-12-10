@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, spyOn, type Mock } from "bun:test";
 
 import type { AgentStatus, HerdrPane } from "../../../packages/protocol/protocol.ts";
+import * as herdr from "../herdr/client.ts";
 import { startFakePushService, type FakePushService } from "../services/notify/push.fake.ts";
-import { useStatusFixtures, handlers, hub } from "./status.fake.ts";
+import { useStatusFixtures, handlers } from "./status.fake.ts";
 
-useStatusFixtures();
+const { hub } = useStatusFixtures();
 
 let device: FakePushService;
 beforeAll(async () => { device = await startFakePushService(); });
@@ -15,7 +16,7 @@ const pane = { pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1", terminal_i
 const moved = { ...pane, pane_id: "w2:p1", workspace_id: "w2", tab_id: "w2:t1" } as HerdrPane;
 const bodies: Record<"blocked" | "done", string> = { blocked: "waiting for your input", done: "work finished" };
 
-it("cancels a queued finish when a client first observes a replacement herdr", async () => {
+it.each(["client", "alert timer"])("cancels a queued finish when the %s first observes a replacement herdr", async (first) => {
   let identity = "old";
   const h = hub(undefined, undefined, undefined, () => identity, { short: 0, long: 0, longTurn: 0 });
   (h.status.push.onStatus as Mock<typeof h.status.push.onStatus>).mockRestore();
@@ -25,10 +26,15 @@ it("cancels a queued finish when a client first observes a replacement herdr", a
   await h.snapshot();
   handlers.onStatus(pane.pane_id, "done", "gemini");
   identity = "new";
-  h.herdrSays({ ...pane, agent_status: "idle" });
-  await h.status.clientSnapshot();
-  await h.status.push.settled();
-  expect(device.received).toEqual([]);
+  const replacement = { ...pane, terminal_title: "replacement title", agent_status: "idle" };
+  h.herdrSays(replacement);
+  const lookup = spyOn(herdr, "paneGet").mockResolvedValue(replacement);
+  try {
+    if (first === "client") await h.status.clientSnapshot();
+    await h.status.push.settled();
+    expect(device.received).toEqual([]);
+    expect(lookup).not.toHaveBeenCalled();
+  } finally { lookup.mockRestore(); }
 });
 
 it.each(["destination status", "destination roster", "repeated destination roster", "destination's first blocked reading"] as const)("keeps a question when the %s arrives before the move (#4709)", async (first) => {
