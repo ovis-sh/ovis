@@ -179,7 +179,7 @@ async function detect(c: PrepareContext): Promise<void> {
   // without an Ovis chosen connects as before, whatever runs beside it (its herdr may answer with no bridge in front yet)
   c.asked = !!c.job && !c.job.auto;
   // an account add looks for that PC's own Ovis whether or not the PC was added here before
-  c.adding = c.asked && !c.job.fromInstall && (c.job.accountAdd !== undefined || !c.manager.machines.has(c.runtime.machine.id));
+  c.adding = c.asked && !c.job!.fromInstall && (c.job!.accountAdd !== undefined || !c.manager.machines.has(c.runtime.machine.id));
   return chooseOwnOvis(c);
 }
 
@@ -366,7 +366,7 @@ async function approveInstalls(c: PrepareContext): Promise<void> {
       await c.manager.wait(c.job);
     }
     c.job.installationApproved = c.update || !c.descriptor;
-    if (c.update || !c.descriptor && !c.hasBundle) { c.manager.stage(c.job, "installing", { code: "install_bundle", platform: c.platform }); await c.host.installBundle(c.ssh, c.platform, c.job.abort.signal, { cacheDir: join(c.manager.stateDir, "bundles"), owner: installLockOwner(c.manager.stateDir, c.target), onProgress: (stage, done, total) => c.manager.progress(c.job, stage, done, total) }); }
+    if (c.update || !c.descriptor && !c.hasBundle) { c.manager.stage(c.job, "installing", { code: "install_bundle", platform: c.platform }); await c.host.installBundle(c.ssh, c.platform, c.job.abort.signal, { cacheDir: join(c.manager.stateDir, "bundles"), owner: installLockOwner(c.manager.stateDir, c.target), onProgress: (stage, done, total) => c.manager.progress(c.job!, stage, done, total) }); }
     if (!c.descriptor && !c.herdrPath && c.host.installHerdr) { c.manager.stage(c.job, "installing", { code: "install_herdr" }); c.herdrPath = await c.host.installHerdr(c.ssh); }
     if (c.ssh.usedSecret && !c.job.accountAdd) {
       c.manager.stage(c.job, "installing", { code: "register_key" });
@@ -463,7 +463,7 @@ async function startBridge(c: PrepareContext): Promise<void> {
         if (!waitingForLogin) {
           waitingForLogin = true;
           clearTimeout(c.job.timer);
-          c.job.timer = setTimeout(() => c.manager.cancelJob(c.job.public.id, true), 600_000);
+          c.job.timer = setTimeout(() => c.manager.cancelJob(c.job!.public.id, true), 600_000);
           c.job.timer.unref();
         }
         if (!c.job.headlessStart) {
@@ -489,8 +489,8 @@ async function startBridge(c: PrepareContext): Promise<void> {
 
 /** The bridge kept is verified, and its endpoint and herdr published to the runtime. */
 async function verifyAndPublish(c: PrepareContext): Promise<void> {
-  learnServer(c, c.descriptor);
-  try { c.verified = c.currentBridge ?? await c.manager.verify(c.ssh, c.descriptor, c.expectedSocket); }
+  learnServer(c, c.descriptor!);
+  try { c.verified = c.currentBridge ?? await c.manager.verify(c.ssh, c.descriptor!, c.expectedSocket); }
   catch (error) {
     if (c.ownUpdate && c.job && error instanceof MachineActionRequired) ownRefused(c, c.ownUpdate, error, c.job);
     if (c.target.own_ovis && !(error instanceof MachineActionRequired)) throw await chosenOvisFailed(c);
@@ -499,7 +499,7 @@ async function verifyAndPublish(c: PrepareContext): Promise<void> {
   if (c.runtime.generation !== c.generation || c.manager.stopped || c.job?.abort.signal.aborted) throw new Error("Setup cancelled");
   if (c.target.own_ovis) {
     try {
-      if (c.verified.identity.pid !== c.descriptor.pid || c.verified.identity.managed_remote !== false || c.verified.identity.herdr.runtime !== "herdr-core" || !await ownedRegistration(c.ssh, c.descriptor)) throw await coreUnavailable(c);
+      if (c.verified.identity.pid !== c.descriptor!.pid || c.verified.identity.managed_remote !== false || c.verified.identity.herdr.runtime !== "herdr-core" || !await ownedRegistration(c.ssh, c.descriptor!)) throw await coreUnavailable(c);
     } catch (error) {
       if (error instanceof MachineActionRequired) throw error;
       throw await coreUnavailable(c);
@@ -511,13 +511,13 @@ async function verifyAndPublish(c: PrepareContext): Promise<void> {
     if (!await coreSocketConfined(c.ssh, c.target.own_ovis, c.verified.identity.socket_id)) throw new MachineActionRequired(OWN_OVIS_SOCKET_REFUSED, "choose_herdr", false, await localSessions(c));
     if (c.runtime.generation !== c.generation || c.manager.stopped || c.job?.abort.signal.aborted) throw new Error("Setup cancelled");
   }
-  if (c.verified.identity.pid !== c.descriptor.pid) throw new Error("Bridge process verification failed; ownership was not changed");
+  if (c.verified.identity.pid !== c.descriptor!.pid) throw new Error("Bridge process verification failed; ownership was not changed");
   if (c.runtime.generation !== c.generation || c.manager.stopped || c.job?.abort.signal.aborted) throw new Error("Setup cancelled");
   learnServer(c, c.verified.identity, true);
   if (c.job?.accountAdd) {
     // proved over its own credential just now: the process registered there is that PC's own Ovis, not a bridge
-    if (c.verified.identity.managed_remote !== false || c.descriptor.managed_remote !== false) throw new MachineActionRequired(ACCOUNT_ADD_BRIDGE_ONLY, "setup");
-    c.job.accountAdd.remoteSocket = c.descriptor.recover_socket;
+    if (c.verified.identity.managed_remote !== false || c.descriptor!.managed_remote !== false) throw new MachineActionRequired(ACCOUNT_ADD_BRIDGE_ONLY, "setup");
+    c.job.accountAdd.remoteSocket = c.descriptor!.recover_socket;
   }
   c.runtime.endpoint = c.verified.endpoint;
   if (c.moving) c.runtime.move!.herdr = c.verified.identity.herdr; else c.runtime.machine.herdr = c.verified.identity.herdr;
