@@ -474,6 +474,15 @@ await withComposerFitDemo(async ({ app, browser, withCard }) => {
         const drafts = ["", "A short message. 짧은 메시지", "long_unbroken_text_".repeat(100), Array.from({ length: 40 }, (_, i) => `Line ${i + 1}: a long draft`).join("\n")];
         for (const [draft, text] of drafts.entries()) {
           const draftLabel = `${width}px, draft ${draft}`;
+          // Chrome's renderer can deadlock in its blocking system-font fallback while a glyph's web font is
+          // still loading and layout zoom rewraps the text (crbug.com/436776372): load the composer's own
+          // faces for every character this draft and the placeholder draw before any zoom step, so no step
+          // falls back to a system font.
+          await withComposerDeadline(page, `${draftLabel}: fonts`, () => box.evaluate(async (node: HTMLTextAreaElement, value: string) => {
+            const style = getComputedStyle(node);
+            await document.fonts.load(`${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`, `${value}${node.placeholder}` || " ");
+            await document.fonts.ready;
+          }, text));
           await withComposerDeadline(page, `${draftLabel}: fill`, () => box.fill(text));
           for (const zoom of [0.8, 1, 1.25, 1.5, 2, 1]) {
             const zoomLabel = `${draftLabel}, zoom ${zoom}`;
