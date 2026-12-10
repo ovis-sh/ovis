@@ -571,6 +571,14 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
       expect(allOutputs({ ...queue, HOOK_LABELS: JSON.stringify(ciLabels), VM_RUNNERS: `${runners(10, 6)} 6`, FAKE_GH: actions({}) }).linux).toEqual(linuxLabels);
       // none CI-only idle: hosted
       expect(hook({ ...queue, HOOK_LABELS: JSON.stringify(ciLabels), VM_RUNNERS: `${runners(10, 7)} 0`, FAKE_GH: actions({}) })).toBe("ubuntu-24.04");
+      // without CI_VM_CI_LABELS the scan still reads on for the hook job: run 1's pool and shared VM jobs have waited past
+      // both limits (where the scan could stop), run 2's CI-only job 200 s, which closes the CI-only runners: hosted
+      const lateCi = actions({ in_progress: { 1: running(2, vmLabels), 2: running(1, ciLabels) }, queued: { 1: [...waiting(1, 300), ...waiting(1, 300, vmLabels)], 2: waiting(1, 200, ciLabels) } });
+      const noCi = { ...queueFirst, LINUX_COMMON_LABELS: JSON.stringify(linuxLabels), HOOK_LABELS: JSON.stringify(ciLabels) };
+      expect(hook({ ...noCi, VM_RUNNERS: `${runners(14, 10)} 8`, FAKE_GH: lateCi })).toBe("ubuntu-24.04");
+      // the same with run 2's CI-only job just queued: the hook job takes one
+      const lateShort = actions({ in_progress: { 1: running(2, vmLabels), 2: running(1, ciLabels) }, queued: { 1: [...waiting(1, 300), ...waiting(1, 300, vmLabels)], 2: waiting(1, 30, ciLabels) } });
+      expect(hook({ ...noCi, VM_RUNNERS: `${runners(14, 10)} 8`, FAKE_GH: lateShort })).toEqual(ciLabels);
       // a push to main or a fork never asks
       expect(hook({ EVENT_NAME: "push", REF: "refs/heads/main", HOOK_LABELS: JSON.stringify(ciLabels), VM_RUNNERS: `${runners(14, 13)} 12` })).toBe("ubuntu-24.04");
       expect(hook({ EVENT_NAME: "pull_request", HEAD_REPO: "someone/fork", HOOK_LABELS: JSON.stringify(ciLabels), VM_RUNNERS: `${runners(14, 13)} 12` })).toBe("ubuntu-24.04");
