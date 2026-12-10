@@ -295,7 +295,7 @@ async function setup({ direct = false, carriers = [DIRECT], plugin = false, head
   const table = new ResumeTable({ clock, observe: (event) => { events.push(event); signal(); } });
 
   /** The PC's pane, as its terminal bridge answers this app: what reached it, its attaches, and the pings it answers. */
-  const pane = { received: [] as string[], attaches: 0, holdPongs: false, heldPongs: [] as { stream: WsStream; id: number }[], holdReceipts: false };
+  const pane = { received: [] as string[], roles: [] as string[], attaches: 0, holdPongs: false, heldPongs: [] as { stream: WsStream; id: number }[], holdReceipts: false };
   const http: string[] = [];
   let slow: () => void = () => {};
   const slowAnswered = new Promise<void>((resolve) => { slow = resolve; });
@@ -304,6 +304,7 @@ async function setup({ direct = false, carriers = [DIRECT], plugin = false, head
     stream.onMessage = (raw) => {
       const message = JSON.parse(typeof raw === "string" ? raw : new TextDecoder().decode(raw)) as { type: string; id?: number; pane_id?: string; text?: string };
       if (message.type === "attach") { pane.attaches++; reply(stream, { type: "input-ready", pane_id: message.pane_id, ready: true }); }
+      else if (message.type === "role") pane.roles.push((message as unknown as { mode: string }).mode);
       else if (message.type === "ping" && pane.holdPongs) pane.heldPongs.push({ stream, id: message.id! });
       else if (message.type === "ping") reply(stream, { type: "pong", id: message.id });
       else if (message.type === "input") {
@@ -1833,5 +1834,24 @@ describe("Review round 4 (CodeRabbit): the pause between attempts, and a role ch
     h.clock.advance(RETRY_FIRST_MS * 4);
     await bounded(renewed, WAIT, "the renewed carrier");
     expect([h.opened("e2ee_hello"), h.opened("e2ee_resume")]).toEqual([2, 0]);
+  });
+
+  it("a role changed while the carrier is down reaches the PC once the resume is proven; a resume with the role unchanged sends none", async () => {
+    const h = await setup();
+    const roles = h.pane.roles;
+    h.socket.setMode("observe");
+    await until(() => roles.at(-1) === "observe", "the observer's role at the PC");
+    const sent = roles.length;
+    await cutAndResume(h);
+    await h.resumed();
+    expect(roles.length).toBe(sent);
+    await offlinePause(h);
+    h.socket.setMode("interact");
+    h.network.down = false;
+    h.transport.reconnectNow();
+    await h.resumed();
+    await until(() => roles.length > sent, "the role changed in the gap, at the PC");
+    expect(roles.slice(sent)).toEqual(["interact"]);
+    expect(h.disconnects).toBe(0);
   });
 });

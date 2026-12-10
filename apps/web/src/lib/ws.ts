@@ -246,6 +246,8 @@ export class HerdrSocket {
     this.connectionState = "waiting";
   };
   private mode: ClientRole = "interact";
+  /** the role the PC last had from this connection, sent or acknowledged: a resume sends the role only when it differs */
+  private hostMode: ClientRole | null = null;
   private presence: boolean | null = null;
   private stopped = false;
   private stoppedHidden = false;
@@ -398,7 +400,7 @@ export class HerdrSocket {
       // while disconnected (setMode stores it without sending), so without this frame
       // the reconnect would leave the server on the stale role and no ack would ever
       // arrive - the UI would stay stuck in the old role while the header pill lies
-      this.rawSend({ type: "role", mode: this.mode });
+      this.sendRole();
       this.superseded.clear();
       if (this.presence !== null) this.rawSend({ type: "presence", active: this.presence });
       for (const handler of this.beforeReplayHandlers) handler();
@@ -480,7 +482,7 @@ export class HerdrSocket {
         }
       }
       if (message.type === "role-ack") {
-        this.mode = message.mode; this.roleChanges += 1;
+        this.mode = message.mode; this.hostMode = message.mode; this.roleChanges += 1;
         if (message.mode === "observe") for (const state of this.attached.values()) if (state.fitOffered) state.keepSize = true;
       }
       const readyPane = "pane_id" in message && typeof message.pane_id === "string" ? message.pane_id : null;
@@ -912,7 +914,8 @@ export class HerdrSocket {
     const stops = [transport.onRouteChange?.(() => {
       if (transport.route !== undefined && !this.left && this.socket?.readyState !== SOCKET_OPEN) this.wake();
       // a resumed carrier: the stream never closed and reads OPEN again, which no socket event says (DESIGN 2.5)
-      else if (transport.route !== undefined && this.connected) this.tellCarrier({ state: "up" });
+      // a role set while the carrier was down (setMode sent nothing) goes first, before the proof's notice offers what waited
+      else if (transport.route !== undefined && this.connected) { if (this.hostMode !== this.mode) this.sendRole(); this.tellCarrier({ state: "up" }); }
     }), transport.onResumeNotice?.((notice) => this.tellCarrier(notice)),
     // what a resume after LATE_INPUT_MS would deliver late: typing, a password's keys, a submit or an action unconfirmed
     transport.onResumeCheck?.(() => this.unconfirmed.size + this.unconfirmedSecrets.size + this.actions.size === 0)];
@@ -948,6 +951,8 @@ export class HerdrSocket {
   private rawSend(message: ClientMessage): void {
     this.socket?.send(JSON.stringify(message));
   }
+
+  private sendRole(): void { this.hostMode = this.mode; this.rawSend({ type: "role", mode: this.mode }); }
 
   private send(message: ClientMessage): void {
     if (this.connected) this.rawSend(message);
@@ -1238,7 +1243,7 @@ export class HerdrSocket {
     // an observer's attach promoted before the server finished it is no longer announced to
     if (mode === "interact") for (const state of this.attached.values()) if (!state.keepSize) state.announcementOwed = false;
     this.roleChanges += 1;
-    if (this.connected) this.rawSend({ type: "role", mode });
+    if (this.connected) this.sendRole();
   }
 
   canInput(paneId: string): boolean {
