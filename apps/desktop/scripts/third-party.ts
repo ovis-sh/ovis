@@ -7,23 +7,29 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.`;
 
+/** What `bun build --metafile` writes: for each output, the input files that gave it bytes, as paths from the folder the build ran in. */
+export type Metafile = { outputs: Record<string, { inputs: Record<string, { bytesInOutput: number }> }> };
+
 /**
- * The licence texts of the packages Bun bundled into `bundle`, for THIRD_PARTY_LICENSES.txt. Bun starts each
- * bundled file with a `// <path>` comment relative to `from`, the folder it ran in: `node_modules/<name>/…`
- * when the app had a node_modules of its own, `../../node_modules/<name>/…` from the workspace root, and
- * `…/node_modules/<a>/node_modules/<b>/…` for a copy nested under the package that needs it. Each package is
- * read from the folder its comment names, so a nested copy is listed at the version that ships.
+ * The licence texts of the packages Bun bundled, for THIRD_PARTY_LICENSES.txt. They come from the build's metafile, so
+ * only files that gave an output bytes count, never a path that merely appears in the bundle's text. A file's package
+ * is the folder after the last `node_modules/` in its path (the app's own, the workspace root's, or a copy nested under
+ * the package that needs it), read from that folder so the version listed is the one that ships.
  *
- * Throws when a name in `required` is not among them: a comment shape this does not read would otherwise
- * leave the list empty and the app shipped without its notices.
+ * Throws when a name in `required` is not among them: the app would otherwise ship without its notices.
  */
-export function thirdPartyLicenses(bundle: string, from: string, required: readonly string[]): { names: string[]; text: string } {
+export function thirdPartyLicenses(meta: Metafile, from: string, required: readonly string[]): { names: string[]; text: string } {
   const dirs = new Map<string, string>();
-  for (const [, prefix, name] of bundle.matchAll(/^\/\/ (.*node_modules\/)((?:@[^/\n]+\/)?[^/\n]+)\//gm)) dirs.set(resolve(from, prefix! + name!), name!);
+  for (const output of Object.values(meta.outputs)) {
+    for (const [input, { bytesInOutput }] of Object.entries(output.inputs)) {
+      const match = bytesInOutput > 0 ? /^(.*node_modules\/)((?:@[^/]+\/)?[^/]+)\//.exec(input.replaceAll("\\", "/")) : null;
+      if (match) dirs.set(resolve(from, match[1]! + match[2]!), match[2]!);
+    }
+  }
   const packages = [...dirs].map(([dir, name]) => ({ dir, name })).sort((a, b) => a.name.localeCompare(b.name) || a.dir.localeCompare(b.dir));
   const names = packages.map((entry) => entry.name);
   const missing = required.filter((name) => !names.includes(name));
-  if (missing.length > 0) throw new Error(`The bundle's licence list lacks ${missing.join(", ")} (it found ${names.length} packages): a bundled package Bun names in a comment shape this does not read would ship without its notice`);
+  if (missing.length > 0) throw new Error(`The bundle's licence list lacks ${missing.join(", ")} (it found ${names.length} packages in the build's metafile)`);
   const texts = packages.map(({ dir, name }) => {
     const { version, license, author } = JSON.parse(readFileSync(resolve(dir, "package.json"), "utf8")) as { version: string; license: string; author?: string | { name: string } };
     const file = readdirSync(dir).find((entry) => /^(licen[cs]e|copying)(\.(md|txt))?$/i.test(entry));

@@ -8,6 +8,10 @@ on:
   pull_request:
     paths:
       - 'apps/desktop/**'
+      # the app installs from the root, so its packages change with these
+      - 'package.json'
+      - 'bun.lock'
+      - 'bunfig.toml'
       - '.github/workflows/desktop-check.yml'
 permissions:
   contents: read

@@ -123,9 +123,11 @@ async function stageAll(): Promise<void> {
 
 async function bundle(): Promise<void> {
   rmSync(join(here, "out"), { recursive: true, force: true });
-  await sh(["bun", "build", "src/main.ts", "src/preload.ts", "--target=node", "--format=cjs", "--outdir=out", "--external", "electron"], here);
+  // the metafile stays out of out/, which the app ships
+  const metafile = join(here, ".cache", "bundle-meta.json");
+  await sh(["bun", "build", "src/main.ts", "src/preload.ts", "--target=node", "--format=cjs", "--outdir=out", "--external", "electron", `--metafile=${metafile}`], here);
   // the main process imports electron-updater, so a list without it read none of the bundle's packages
-  const { names, text } = thirdPartyLicenses(readFileSync(join(here, "out", "main.js"), "utf8"), here, ["electron-updater"]);
+  const { names, text } = thirdPartyLicenses(JSON.parse(readFileSync(metafile, "utf8")), here, ["electron-updater"]);
   writeFileSync(join(here, "out", "THIRD_PARTY_LICENSES.txt"), text);
   console.log(`THIRD_PARTY_LICENSES.txt names the ${names.length} packages the main process bundles`);
 }
