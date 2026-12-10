@@ -132,6 +132,17 @@ describe("the Link over a link serve child", () => {
     expect(await child.exited).toBe(0);
   });
 
+  it("refuses a wait_ms it cannot honour, before anything is sent, and the pipe goes on serving", async () => {
+    const child = start();
+    const link = pipeLink(child);
+    for (const wait_ms of [-1, 1.5, 2 ** 40, "10"]) {
+      expect(await link.call("thread_list", { wait_ms })).toMatchObject({ kind: "error", error: { code: "invalid_arguments", details: { field: "wait_ms" } } });
+    }
+    expect(await link.call("thread_list", {})).toMatchObject({ kind: "ok" });
+    expect((child.sent() as { method?: string }[]).filter((frame) => frame.method === "call")).toHaveLength(1);
+    await link.close();
+  });
+
   it("answers hello_failed, not reached, when the child ends without a hello", async () => {
     const child = start([process.execPath, "-e", "process.exit(2)"]);
     const link = pipeLink(child);

@@ -54,6 +54,8 @@ function selectorFor(op: string, params: JsonObject): "exact" | "bare" | undefin
 
 /** The events a caller grants at a time, and how few may be left before it grants more (the spec's 64 and 32). */
 export const WINDOW = 64;
+/** The longest wait a call may ask for (`wait_ms`); a longer, negative or fractional one is refused before it is sent. */
+export const MAX_WAIT_MS = 3_600_000;
 const TOP_UP_AT = 32;
 
 export interface PipeLinkOptions {
@@ -189,6 +191,15 @@ export function pipeLink(pipe: LinePipe, { helloMs = 30_000, callMs = 120_000, c
       return refused({ code: "invalid_arguments", message: "A call's params are an object.", details: { reason: "params_not_object" } });
     }
     const fields = params as JsonObject;
+    const wait = fields["wait_ms"];
+    if (wait !== undefined && !(typeof wait === "number" && Number.isSafeInteger(wait) && wait >= 0 && wait <= MAX_WAIT_MS)) {
+      return refused({ code: "invalid_arguments", message: `wait_ms is a whole number of milliseconds, at most ${MAX_WAIT_MS}.`, details: { reason: "invalid_field", field: "wait_ms" } });
+    }
+    try {
+      JSON.stringify(fields);
+    } catch {
+      return refused({ code: "invalid_arguments", message: "A call's params must be plain JSON.", details: { reason: "params_not_json" } });
+    }
     if (limits?.signal?.aborted) return refused(linkFailure("aborted", "not_reached", "The call was stopped before it was sent."));
     let host: Hello;
     try {
@@ -201,7 +212,7 @@ export function pipeLink(pipe: LinePipe, { helloMs = 30_000, callMs = 120_000, c
     }
     const selector = selectorFor(op, fields);
     const frame = { op, params: fields, ...(ENV_GIVEN_OPS.has(op) ? { env_given: false } : {}), ...(selector === undefined ? {} : { selector }) } as CallParams;
-    const waitMs = typeof fields["wait_ms"] === "number" ? fields["wait_ms"] + 5_000 : 0;
+    const waitMs = typeof wait === "number" ? wait + 5_000 : 0;
     const reply = await request({ jsonrpc: "2.0", id: nextId++, method: "call", params: frame }, Math.max(callMs, waitMs), limits?.signal);
     const write = RETRY[op] !== "read";
     const mayHaveRun = (why: string) => transport(linkFailure("delivery_unknown", "unanswered", `${why}: read the thread before calling again.`, { prior_effect: true }));
