@@ -1,7 +1,7 @@
 import type { Delivered, FapError, Json, Link, Result, StopSignal, SubscribeParams } from "../../../../packages/fap-link/link.ts";
 import { type ChildPipe, linkServeCommand, spawnLinkServe, type Command, type Unavailable } from "./link-serve.ts";
 import { RETRY } from "./ops.ts";
-import { LinkError, linkFailure, pipeLink, type PipeLink, type PipeLinkOptions, transportReason } from "./pipe-link.ts";
+import { LinkError, linkFailure, pipeLink, type PipeLink, type PipeLinkOptions, preflight, transportReason } from "./pipe-link.ts";
 
 export interface Timer {
   set(run: () => void, ms: number): unknown;
@@ -59,8 +59,10 @@ export function createBridge({ command = linkServeCommand, spawn = (argv) => spa
   let ending: ChildPipe | undefined;
 
   const fail = (reason: Unavailable, detail?: string) => {
-    failed = detail === undefined ? { reason } : { reason, detail };
-    timer.set(() => { failed = undefined; }, FAILED_MS);
+    const entry = detail === undefined ? { reason } : { reason, detail };
+    failed = entry;
+    // a later failure is not expired by an earlier one's timer
+    timer.set(() => { if (failed === entry) failed = undefined; }, FAILED_MS);
   };
 
   const unavailable = (): FapError => {
@@ -103,22 +105,8 @@ export function createBridge({ command = linkServeCommand, spawn = (argv) => spa
     pipe.busy += 1;
   };
 
-  /** The ready pipe, started if there is none, or why there can be none. */
-  const open = async (): Promise<Pipe | FapError> => {
-    if (closed) return linkFailure("link_closed", "not_reached", "This link to the agent host is closed.");
-    if (current !== undefined) {
-      const pipe = current;
-      take(pipe);
-      if (pipe.ready) return pipe;
-      try {
-        await pipe.link.hello();
-        return pipe;
-      } catch {
-        settle(pipe);
-        return unavailable();
-      }
-    }
-    if (failed !== undefined || ending !== undefined) return unavailable();
+  /** One start: resolve the command, spawn, hello. Its result, a failure classified once the child has exited, is every waiting caller's. */
+  const start = async (): Promise<Pipe | FapError> => {
     const resolved = command();
     if ("reason" in resolved) {
       fail(resolved.reason, resolved.detail);
@@ -130,7 +118,7 @@ export function createBridge({ command = linkServeCommand, spawn = (argv) => spa
       return unavailable();
     }
     const holder: { pipe?: Pipe } = {};
-    const pipe: Pipe = { child, link: pipeLink(child, { ...pipeOptions, onBroken: () => { if (holder.pipe) drop(holder.pipe); } }), ready: false, busy: 1 };
+    const pipe: Pipe = { child, link: pipeLink(child, { ...pipeOptions, onBroken: () => { if (holder.pipe) drop(holder.pipe); } }), ready: false, busy: 0 };
     holder.pipe = pipe;
     current = pipe;
     // a pipe that ended (the child closed it, broke the protocol, stalled or was retired) leaves no child behind
@@ -164,12 +152,36 @@ export function createBridge({ command = linkServeCommand, spawn = (argv) => spa
     }
   };
 
+  let starting: Promise<Pipe | FapError> | undefined;
+
+  /** The ready pipe, taken for one caller; a start under way is joined, not repeated. */
+  const open = async (): Promise<Pipe | FapError> => {
+    if (closed) return linkFailure("link_closed", "not_reached", "This link to the agent host is closed.");
+    if (current?.ready) {
+      take(current);
+      return current;
+    }
+    if (starting === undefined) {
+      if (failed !== undefined || ending !== undefined) return unavailable();
+      const begun = start();
+      starting = begun;
+      void begun.finally(() => { if (starting === begun) starting = undefined; });
+    }
+    const opened = await starting;
+    if (!("link" in opened)) return opened;
+    take(opened);
+    return opened;
+  };
+
   const call = async (op: string, params: Json, signal: StopSignal | undefined, resent: boolean): Promise<Result> => {
+    // checked before a child is opened: a call the pipe would refuse starts nothing
+    const checked = preflight(params);
+    if ("error" in checked) return { kind: "error", error: checked.error };
     const pipe = await open();
     if (!("link" in pipe)) return { kind: "error", error: pipe };
     let answer: Result;
     try {
-      answer = await pipe.link.call(op, params, signal === undefined ? undefined : { signal });
+      answer = await pipe.link.call(op, checked.params, signal === undefined ? undefined : { signal });
     } finally {
       settle(pipe);
     }
@@ -180,7 +192,7 @@ export function createBridge({ command = linkServeCommand, spawn = (argv) => spa
     // a write that may have run leaves a working pipe working (an abort or a late answer); a pipe that broke is dropped
     // where it ends (pipe.link.ended above)
     if (reason === "link_lost") drop(pipe);
-    if (RAN_NOTHING.has(reason) || (reason === "link_lost" && RETRY[op] === "read")) return call(op, params, signal, true);
+    if (RAN_NOTHING.has(reason) || (reason === "link_lost" && RETRY[op] === "read")) return call(op, checked.params, signal, true);
     return answer;
   };
 
@@ -206,6 +218,9 @@ export function createBridge({ command = linkServeCommand, spawn = (argv) => spa
     subscribe(params: SubscribeParams): AsyncIterable<Delivered> {
       return {
         [Symbol.asyncIterator]() {
+          if (params.signal?.aborted) {
+            return { next: async () => ({ done: true, value: undefined }), return: async () => ({ done: true, value: undefined }) };
+          }
           let inner: AsyncIterator<Delivered> | undefined;
           let pipe: Pipe | undefined;
           let finished = false;
@@ -214,12 +229,10 @@ export function createBridge({ command = linkServeCommand, spawn = (argv) => spa
           const finish = () => {
             if (finished) return;
             finished = true;
+            params.signal?.removeEventListener("abort", onAbort);
             stopped();
             if (pipe !== undefined) settle(pipe);
           };
-          if (params.signal?.aborted) {
-            return { next: async () => ({ done: true, value: undefined }), return: async () => ({ done: true, value: undefined }) };
-          }
           const opening = open().then((opened) => {
             if (!("link" in opened)) throw new LinkError(opened);
             pipe = opened;
@@ -229,7 +242,7 @@ export function createBridge({ command = linkServeCommand, spawn = (argv) => spa
           });
           // a refusal is the first next()'s to throw; one nobody asks for is not left unhandled
           opening.catch(() => undefined);
-          return {
+          const iterator: AsyncIterator<Delivered> = {
             async next() {
               let values = inner;
               if (values === undefined) {
@@ -259,6 +272,10 @@ export function createBridge({ command = linkServeCommand, spawn = (argv) => spa
               return { done: true, value: undefined };
             },
           };
+          // an abort ends the stream as return() does, whether it is opening or waiting for its next event
+          function onAbort() { void iterator.return?.(); }
+          params.signal?.addEventListener("abort", onAbort, { once: true });
+          return iterator;
         },
       };
     },

@@ -21,6 +21,10 @@ function manualTimer() {
   return {
     timer,
     waiting: (ms: number) => [...timers.values()].filter((entry) => entry.ms === ms).length,
+    fireFirst(ms: number) {
+      const found = [...timers].find(([, entry]) => entry.ms === ms);
+      if (found) { timers.delete(found[0]); found[1].run(); }
+    },
     fire(ms: number) {
       for (const [handle, entry] of [...timers]) if (entry.ms === ms) { timers.delete(handle); entry.run(); }
     },
@@ -32,7 +36,8 @@ let bridges: Bridge[] = [];
 let children: ChildPipe[] = [];
 afterEach(async () => {
   await Promise.all(bridges.map((bridge) => bridge.close()));
-  for (const child of children) child.kill();
+  // SIGKILL: a test that failed early may leave a child that ignores SIGTERM (the linger fake)
+  for (const child of children) child.kill("SIGKILL");
   await Promise.all(children.map((child) => child.exited));
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
   dirs = []; bridges = []; children = [];
@@ -202,6 +207,40 @@ describe("the bridge to link serve", () => {
     const { bridge, sent } = setup();
     expect(await bridge.call("thread_send", { thread: "says-not-sent", message: "hi" })).toMatchObject({ kind: "error", error: { details: { reason: "not_sent" } } });
     expect(sent().filter((line) => line.includes("thread_send"))).toHaveLength(1);
+  });
+
+  it("refuses params the pipe cannot carry before it starts a child", async () => {
+    const { bridge } = setup();
+    expect(await bridge.call("thread_list", [] as never)).toMatchObject({ kind: "error", error: { code: "invalid_arguments" } });
+    expect(await bridge.call("thread_list", { wait_ms: -1 })).toMatchObject({ kind: "error", error: { code: "invalid_arguments" } });
+    expect(children).toHaveLength(0);
+  });
+
+  it("gives two callers of one failed start the same reason, and starts one child", async () => {
+    const { bridge } = setup({}, { command: () => ({ argv: [process.execPath, "-e", "console.error('usage: cli.ts call <op>'); process.exit(2)"] }) });
+    const answers = await Promise.all([bridge.call("thread_list", {}), bridge.call("thread_list", {})]);
+    for (const answer of answers) expect(answer).toMatchObject({ kind: "error", error: { details: { reason: "link_serve_missing" } } });
+    expect(children).toHaveLength(1);
+  });
+
+  it("lets an earlier failure's timer expire that failure only", async () => {
+    const clock = manualTimer();
+    const { bridge } = setup({}, { timer: clock.timer, command: () => ({ argv: [process.execPath, "-e", "console.error('usage: cli.ts call <op>'); process.exit(2)"] }) });
+    expect(await bridge.call("thread_list", {})).toMatchObject({ kind: "error", error: { details: { reason: "link_serve_missing" } } });
+    expect(clock.waiting(FAILED_MS)).toBe(2);
+    clock.fireFirst(FAILED_MS);
+    expect(bridge.status()).toMatchObject({ state: "failed", reason: "link_serve_missing" });
+    clock.fireFirst(FAILED_MS);
+    expect(bridge.status()).toEqual({ state: "none" });
+  });
+
+  it("ends a stream whose signal aborts while the child is still starting", async () => {
+    const { bridge } = setup({ FAKE_MODE: "mute" });
+    const stop = new AbortController();
+    const values = bridge.subscribe({ thread: UUID, signal: stop.signal })[Symbol.asyncIterator]();
+    const next = values.next();
+    stop.abort();
+    expect(await next).toEqual({ done: true, value: undefined });
   });
 
   it("refuses every call after close, starting nothing", async () => {
