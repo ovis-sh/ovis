@@ -17,10 +17,12 @@ interface StandIn {
   seen: () => string;
   /** whether an update has taken herdr's status away (statusGoesAfterUpdate) */
   statusGone: () => boolean;
+  /** lets an update held by holdAfterStatusGoes go on */
+  release: () => void;
   status: (status: { server: string; binary: string; stale: boolean; handoff?: boolean }) => void;
 }
 
-function standIn(says: string, code = 0, options: { handoffCode?: number; sleep?: number; hang?: boolean; ignoreTerm?: boolean; statusGoesAfterUpdate?: boolean } = {}): StandIn {
+function standIn(says: string, code = 0, options: { handoffCode?: number; sleep?: number; hang?: boolean; ignoreTerm?: boolean; statusGoesAfterUpdate?: boolean; holdAfterStatusGoes?: boolean } = {}): StandIn {
   const dir = mkdtempSync(join(root, "herdr-"));
   const path = join(dir, "herdr");
   const calls = join(dir, "calls");
@@ -29,6 +31,7 @@ function standIn(says: string, code = 0, options: { handoffCode?: number; sleep?
   const fresh = join(dir, "status-after-handoff.json");
   // written once the update has taken the status away, so that a test can wait for that moment
   const gone = join(dir, "status-gone");
+  const release = join(dir, "release");
   const write = (file: string, server: string, binary: string, stale: boolean, handoff: boolean): void => writeFileSync(file, JSON.stringify({
     client: { version: binary, binary: path },
     server: { running: true, version: server, capabilities: { live_handoff: handoff } },
@@ -41,7 +44,9 @@ function standIn(says: string, code = 0, options: { handoffCode?: number; sleep?
     `  "status --json") echo "warning: herdr integrations need updating" >&2; cat '${statusFile}' 2>/dev/null || exit 1 ;;`,
     '  "update --handoff")',
     `    { echo "env=\${HERDR_ENV-unset} pane=\${HERDR_PANE_ID-unset} socket=\${HERDR_SOCKET_PATH-unset} web=\${OVIS_STATE_DIR-unset}"; if [ -t 0 ]; then echo stdin=tty; else echo stdin=closed; fi; } > '${seen}'`,
-    options.statusGoesAfterUpdate ? `    rm -f '${statusFile}'; : > '${gone}'` : "    :",
+    // with holdAfterStatusGoes, the update then waits for the test to release it, so that it is surely still running
+    options.statusGoesAfterUpdate ? `    rm -f '${statusFile}' && : > '${gone}' || exit 1` : "    :",
+    options.holdAfterStatusGoes ? `    while [ ! -e '${release}' ]; do sleep 0.05; done` : "    :",
     options.ignoreTerm ? "    trap '' TERM" : "    :",
     // a hung herdr is the process itself, so that stopping it leaves no child behind (an ignored TERM stays ignored)
     options.hang ? "    exec sleep 30" : options.sleep ? `    sleep ${options.sleep}` : "    :",
@@ -63,6 +68,7 @@ function standIn(says: string, code = 0, options: { handoffCode?: number; sleep?
     calls: () => existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n") : [],
     seen: () => existsSync(seen) ? readFileSync(seen, "utf8") : "",
     statusGone: () => existsSync(gone),
+    release: () => writeFileSync(release, ""),
     status: ({ server, binary, stale, handoff = true }) => {
       write(statusFile, server, binary, stale, handoff);
       write(fresh, binary, binary, false, handoff);
@@ -184,15 +190,19 @@ describe("updating herdr from the app", () => {
   });
 
   it("keeps the controls while an update runs although the status does not answer", async () => {
-    const herdr = standIn("update failed: no network", 1, { statusGoesAfterUpdate: true, sleep: 1 });
+    const herdr = standIn("update failed: no network", 1, { statusGoesAfterUpdate: true, holdAfterStatusGoes: true });
     const updater = new HerdrUpdater({ bin: herdr.path, statusRetryMs: 10 });
     updater.start();
-    // the update is under way and has taken herdr's status away: the controls must stay all the same
+    // the update is under way, held there, and has taken herdr's status away: the controls must stay all the same
     for (const deadline = Date.now() + 5_000; !herdr.statusGone();) {
       if (Date.now() > deadline) throw new Error("the stand-in never took the status away");
       await Bun.sleep(10);
     }
-    expect(await updater.status()).toMatchObject({ supported: true, phase: "updating" });
+    try {
+      expect(await updater.status()).toMatchObject({ supported: true, phase: "updating" });
+    } finally {
+      herdr.release();
+    }
     expect(await finished(updater)).toMatchObject({ supported: true, phase: "error", output: "update failed: no network" });
   });
 
