@@ -61,7 +61,10 @@ async function waitForRepeats(page: Page, { before, key }: { before: number; key
   await page.waitForFunction(({ before, key, pane, count }) =>
     (window as unknown as Recorder).keyBarFrames.slice(before).filter((frame) =>
       frame.pane_id === pane && (frame.type === "input" ? frame.text === key : frame.keys.length === 1 && frame.keys[0] === key),
-    ).length >= count, { before, key, pane: panes.api, count: REPEAT_COUNT }, { timeout: 5_000 });
+    ).length >= count, { before, key, pane: panes.api, count: REPEAT_COUNT }, { timeout: 5_000 }).catch(async (error: unknown) => {
+    const sent = (await framesSince(page, before)).length;
+    throw new Error(`a held ${JSON.stringify(key)} repeats before release (got ${sent} sends, want ${REPEAT_COUNT})`, { cause: error });
+  });
 }
 
 async function holdToRepeats(page: Page, cdp: CDPSession, key: Locator, expected: { before: number; key: string }): Promise<InputFrame[]> {
@@ -130,12 +133,14 @@ await withDemoBrowser({ tempPrefix: "herdr-key-bar-hold-repeat-", afterTransport
     before = (await framesOf(page)).length;
     // Keep the press short even if the test driver is descheduled between touch events.
     const shortHold = await centerOf(left);
+    await page.evaluate(() => { (window as unknown as Recorder).keyBarReleaseFrameCount = null; });
     await page.clock.pauseAt(await page.evaluate(() => Date.now()) + 1_000);
     try {
       await touch(cdp, "touchStart", shortHold);
       await page.clock.runFor(KEY_REPEAT_DELAY_MS - 1);
       assert.deepEqual(await framesSince(page, before), [], "a short hold sends no key while the finger is down");
       await touch(cdp, "touchEnd");
+      assert.ok(await page.evaluate(() => (window as unknown as Recorder).keyBarReleaseFrameCount) !== null, "a short held finger ends with pointerup");
       await page.clock.runFor(NO_SEND_WAIT_MS);
     } finally {
       await page.clock.resume();
