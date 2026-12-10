@@ -38,6 +38,19 @@ export interface RelayDevice {
    * a connection.
    */
   readonly suite?: { readonly best: number; readonly record?: SuiteRecord; readonly unshown?: "pc_suite_off" };
+  /**
+   * What connections on this row saw of the PC's suites that is not in the suite history yet (openRelayChannel): kept
+   * with admission and cleared once a write of the history has it, so a write that fails loses nothing, also after a
+   * restart.
+   */
+  readonly suite_pending?: readonly SuiteObservation[];
+}
+
+/** One connection's observation: whether the PC stated the digest, and the record its final WELCOME carried, unchecked. */
+export interface SuiteObservation {
+  readonly id: string;
+  readonly checked: boolean;
+  readonly record?: unknown;
 }
 
 export interface RelayDeviceStore {
