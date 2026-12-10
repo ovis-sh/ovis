@@ -1414,6 +1414,8 @@ function subscribe(hc: HcConnection, subscriptions: readonly HerdrSubscription[]
     const model = coreModel({ firstTurn, host, observeSeen, noteSession });
     try {
       timed = statusTimeSupported((await hc.hello()).version);
+      // closed while hc said hello (a stop of the wire, or the subscriber's own close): no stream is opened for it
+      if (ended || closed) { end(); return; }
       const { result, channel } = await openEventStream(hc, {
         event: (event) => {
           places.hear(event);

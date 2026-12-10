@@ -175,6 +175,19 @@ async function setup(terminals: HcTerminal[], extra: Record<string, Handler> = {
 }
 
 describe("herdr-core adapter", () => {
+  it("opens no hc stream for a subscription its wire stopped while hc was saying hello", async () => {
+    const { cores, hc } = await setup([terminal("t1")]);
+    const dir = mkdtempSync(join(tmpdir(), "ovis-wire-hello-"));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    const core = startCoreWire(hc, join(dir, "herdr.sock"));
+    core.wire.subscribe([{ type: "pane.agent_status_changed", pane_id: "t1" }], { onEvent: () => {} });
+    void core.stop();
+    await hc.hello();
+    // a call after the hello goes out after anything the stopped subscription could still have sent
+    await hc.call("terminal.list", {});
+    expect(cores.flatMap((each) => each.calls.map((call) => call.method))).not.toContain("events.subscribe");
+  });
+
   it("ends every open subscription when it stops, a focus-only one with no hc stream too, telling each subscriber once", async () => {
     const { hc } = await setup([terminal("t1")]);
     const dir = mkdtempSync(join(tmpdir(), "ovis-wire-stop-"));
