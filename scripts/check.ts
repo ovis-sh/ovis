@@ -19,6 +19,7 @@ import { finished } from "node:stream/promises";
 import { actionlintArchive, actionlintSupported, cacheActionlint } from "./actionlint-asset.ts";
 import { DISPOSABLE_CONFIG_ENV, DISPOSABLE_CONFIG_FILE } from "./disposable-config.ts";
 import { refuseHeavyHere } from "./no-heavy-here.ts";
+import { sanitizeCommand } from "./check-command.ts";
 import { testShellEnv } from "./test-shell.ts";
 import {
   artifactIdentity,
@@ -61,32 +62,6 @@ export function plan(args: readonly string[]): { fast: boolean; lanes: Lane[]; c
 
 export function needsLock(todo: ReturnType<typeof plan>): boolean {
   return todo.lanes.length > 0 || todo.command !== null || todo.concurrent;
-}
-
-/** Keep command arguments useful without persisting common inline credentials. Environment values are never serialized. */
-export function sanitizeCommand(command: readonly string[]): string[] {
-  const sensitive = /token|secret|password|passwd|api[-_]?key|auth|cookie|credential|bearer/i;
-  let redactNext = false;
-  const sanitized = command.map((argument) => {
-    if (redactNext) { redactNext = false; return "[REDACTED]"; }
-    if (/^(?:authorization|cookie):\s*/i.test(argument)) return argument.replace(/:.*/, ":[REDACTED]");
-    if (/^--?[^=]+$/.test(argument) && sensitive.test(argument)) { redactNext = true; return argument; }
-    const equals = argument.indexOf("=");
-    if (equals > 0 && sensitive.test(argument.slice(0, equals))) return `${argument.slice(0, equals)}=[REDACTED]`;
-    return argument.replace(/([?&][^=]*(?:token|secret|password|key|auth|credential)[^=]*=)[^&]*/gi, "$1[REDACTED]");
-  });
-  let remaining = 8_192;
-  const bounded: string[] = [];
-  for (const argument of sanitized) {
-    if (remaining <= 0) { bounded.push("[ARGUMENTS TRUNCATED]"); break; }
-    if (argument.length > remaining) {
-      bounded.push(`${argument.slice(0, Math.max(0, remaining - 14))}[TRUNCATED]`);
-      break;
-    }
-    bounded.push(argument);
-    remaining -= argument.length;
-  }
-  return bounded;
 }
 
 /** A unix socket's path holds about 104 bytes on macOS and 108 on Linux. */

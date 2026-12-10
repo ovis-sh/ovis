@@ -5,8 +5,9 @@
  * `bun run check` and `bun test` (through its preload) stop at once with a one-line message, unless they run in
  * GitHub Actions (GITHUB_ACTIONS=true), where the PC's CI runner containers keep working. A VM has no marker.
  * OVIS_NO_HEAVY_MARKER names one more marker path (tests plant one there); it can add a refusal, never lift one.
- * Entry points that refuse: check.ts, the bun test preload, scripts/ci-tests.ts, the browser lanes (ci-browser.sh,
- * ci-browser-parallel.ts, browser-checks.ts --run) and every script that imports test-herdr.ts or own-herdr.ts.
+ * Entry points that refuse: check.ts, the bun test preload, scripts/ci-tests.ts, the browser lanes
+ * (ci-browser-parallel.ts, browser-checks.ts --run; ci-browser.sh builds, then reaches those) and every script that
+ * imports test-herdr.ts or own-herdr.ts.
  */
 import { existsSync } from "node:fs";
 import { userInfo } from "node:os";

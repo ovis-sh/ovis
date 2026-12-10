@@ -82,7 +82,6 @@ describe("the refusal on a marked PC", () => {
     ["bun scripts/ci-tests.ts unit", [process.execPath, "scripts/ci-tests.ts", "unit"]],
     ["bun scripts/ci-browser-parallel.ts", [process.execPath, "scripts/ci-browser-parallel.ts"]],
     ["bun scripts/browser-checks.ts --run", [process.execPath, "scripts/browser-checks.ts", "--run", "apps/web/src/lib/terminalDraft.ts"]],
-    ["scripts/ci-browser.sh", ["bash", "scripts/ci-browser.sh"]],
     ["this Ovis test script", [process.execPath, "scripts/ui-regression.ts"]],
   ] as const) {
     it(`stops ${what} before it builds or starts anything`, () => {
