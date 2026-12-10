@@ -4,16 +4,16 @@ Ovis includes material from the projects below, under their own licenses.
 
 ## Paseo endpoint encryption
 
-`shared/vendor/paseo-e2ee/` vendors the Noise NK endpoint encryption from
+`packages/crypto/vendor/paseo-e2ee/` vendors the Noise NK endpoint encryption from
 [getpaseo/paseo](https://github.com/getpaseo/paseo) at revision
 `1aef1ec6625f2c32cbd62cfbeb02cffb43a275d2`, under Apache-2.0,
 Copyright (c) 2025-present Mohamed Boudra. The full upstream license is included
-at `shared/vendor/paseo-e2ee/LICENSE`; the Apache-2.0 text below also applies.
+at `packages/crypto/vendor/paseo-e2ee/LICENSE`; the Apache-2.0 text below also applies.
 The Noise fixture retains its rweather/noise-c source URLs. Its vector assertions
-are ported to `shared/relay-e2ee.spike.test.ts`. The vendored sources and LICENSE are unchanged;
+are ported to `packages/mux/relay-e2ee.spike.test.ts`. The vendored sources and LICENSE are unchanged;
 only `tsconfig.json` is adapted to the flattened layout, as that directory's README says.
 
-The relay code also bundles the MIT-licensed packages those files and `shared/relay-mux.ts` import.
+The relay code also bundles the MIT-licensed packages those files and `packages/mux/relay-mux.ts` import.
 The MIT license text below applies, with these copyright notices:
 
 - `@noble/ciphers` 2.4.0: `Copyright (c) 2022 Paul Miller (https://paulmillr.com)` and
@@ -1596,7 +1596,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ## libghostty-vt
 
-`shared/ghostty/ghostty-vt.wasm` is libghostty-vt from [Ghostty](https://github.com/ghostty-org/ghostty) at
+`packages/ghostty-wasm/ghostty-vt.wasm` is libghostty-vt from [Ghostty](https://github.com/ghostty-org/ghostty) at
 commit e95bed6, built for wasm32 by `scripts/ghostty-vt/build.sh` with `kitty-on-wasm.patch`
 (Kitty graphics on, file media off), `screen-generation.patch` (a read-only screen generation
 for TUI selections) and `erase-ends-wrap.patch` (ends soft wraps on erases and line feeds as in xterm),
@@ -2737,3 +2737,35 @@ The server sends Web Push notifications with [web-push](https://github.com/web-p
 published on npm and at the link above.
 
 Copyright 2015 Marco Castelluccio.
+
+## FAP link contract
+
+`packages/fap-link/link.ts` states the Link (`hello`, `call`, `subscribe`, `close`) and its pipe
+frames as the public FAP specification describes them,
+[sisyphuslabs/fap](https://github.com/sisyphuslabs/fap) at revision
+`4a91ea69030fc625cc74df02824c151fed382f0b` (`docs/protocol/link.mdx`, `docs/protocol/events.mdx`, `schema/ops.json` and `schema/events.json`), under the MIT
+license below. The type shapes follow those documents; no code was copied.
+
+```
+MIT License
+
+Copyright (c) 2026 Sisyphus Labs
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
