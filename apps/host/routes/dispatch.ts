@@ -29,7 +29,7 @@ import type { PendingRedemption, PendingRedemptions } from "../account/pending.t
 import type { KeyProofPairings } from "../account/key-proof.ts";
 import type { AccountMailbox } from "../account/mailbox.ts";
 import type { AccountMove } from "../account/account-move.ts";
-import type { accountRowsFor } from "../account/account-devices.ts";
+import type { accountRowsFor } from "../account/account-row-source.ts";
 import type { RelayService } from "../relay/service.ts";
 import { type SystemSampler } from "../services/system-stats.ts";
 import type { UsageAccountList } from "../services/usage/usage-account-list.ts";
