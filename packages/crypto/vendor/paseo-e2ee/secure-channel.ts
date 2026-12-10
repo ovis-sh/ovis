@@ -1,4 +1,4 @@
-// Ovis fork of getpaseo/paseo@1aef1ec6 packages/relay/src/secure-channel.ts (Apache-2.0), modified by Ovis: enableRekey() and epochs() on the channel, strict transport cipher states, a failing protected channel closes its transport with the failure's code before its close callbacks run, the split's resume key handed to onResumeKey (or zeroed, with the split's keys, when the hook throws or returns anything), never handed over once the daemon's opener rejected, a client or daemon its hook closed stays closed, an abandoned client or daemon handshake destroyed, openKeyedSecureChannel() for a protected channel from given keys, a protected channel whose transport refuses its callbacks clears both states and stays closed, close() closes the transport even when a close callback throws, and a keyed channel drops records undecrypted once its owner cancels it.
+// Ovis fork of getpaseo/paseo@1aef1ec6 packages/relay/src/secure-channel.ts (Apache-2.0), modified by Ovis: enableRekey() and epochs() on the channel, strict transport cipher states, a failing protected channel closes its transport with the failure's code before its close callbacks run, the split's resume key handed to onResumeKey (or zeroed, with the split's keys, when the hook throws or returns anything), never handed over once the daemon's opener rejected, a client or daemon its hook closed stays closed, an abandoned client or daemon handshake destroyed, every client end committed (closed, handshake destroyed, retry stopped) before outside code runs, a daemon opener cancelled by a close requested through its transport, openKeyedSecureChannel() for a protected channel from given keys, a protected channel whose transport refuses its callbacks clears both states and stays closed, close() closes the transport even when a close callback throws, and a keyed channel drops records undecrypted once its owner cancels it.
 /// <reference lib="dom" />
 /**
  * Endpoint security for relay-carried daemon sessions.
@@ -224,7 +224,6 @@ export async function openClientSecureChannel(
     throw error;
   }
 
-  let retry: ReturnType<typeof setInterval> | null = null;
   const emitSendError = (error: unknown) => {
     events.onerror?.(error instanceof Error ? error : new Error(String(error)));
   };
@@ -237,24 +236,9 @@ export async function openClientSecureChannel(
       emitSendError(error);
     }
   };
-  const clearRetry = () => {
-    if (retry) {
-      clearInterval(retry);
-      retry = null;
-    }
-  };
-  channel.onTransitionToOpen(clearRetry);
-  channel.onClose(clearRetry);
-
   sendHello();
-  retry = setInterval(() => {
-    if (channel.isOpen()) {
-      clearRetry();
-      return;
-    }
-    sendHello();
-  }, HANDSHAKE_RETRY_MS);
-  unref(retry);
+  // The client may already have ended during that send; it then arms no retry.
+  channel.keepSendingHello(sendHello);
 
   return channel;
 }
@@ -279,6 +263,7 @@ class ClientSecureChannel implements SecureChannel {
   private readonly onOpenCallbacks: Array<() => void> = [];
   private readonly onCloseCallbacks: Array<() => void> = [];
   private handshake: ClientHandshakeState | null;
+  private retry: ReturnType<typeof setInterval> | null = null;
 
   constructor(
     private readonly transport: Transport,
@@ -316,8 +301,7 @@ class ClientSecureChannel implements SecureChannel {
       }
     } catch (error) {
       const err = error instanceof Error ? error : new Error(String(error));
-      this.events.onerror?.(err);
-      this.fail(PROTECTED_HANDSHAKE_FAILED_CLOSE_CODE, err.message);
+      this.fail(PROTECTED_HANDSHAKE_FAILED_CLOSE_CODE, err.message, err);
     }
   }
 
@@ -359,50 +343,75 @@ class ClientSecureChannel implements SecureChannel {
     this.becomeOpen(new LegacyInner(legacy));
   }
 
+  // Every way this client ends or opens follows one rule: its own state is committed first (closed or open, the
+  // handshake destroyed, the hello retry stopped), and only then does outside code run (event handlers, callbacks,
+  // the transport), each call through runAll so that a throw cannot skip the rest.
+
   private becomeOpen(inner: InnerChannel): void {
     this.endHandshake();
+    this.stopRetry();
     this.inner = inner;
     this.state = "open";
     // The mode implementation now owns the transport callbacks; mirror its close.
     inner.onClose(() => this.notifyClosed());
-    this.events.onopen?.();
-    for (const cb of this.onOpenCallbacks) cb();
     const pending = this.pendingSends;
     this.pendingSends = [];
-    void (async () => {
+    const flush = async (): Promise<void> => {
       try {
         for (const item of pending) await inner.send(item);
       } catch (error) {
         const err = error instanceof Error ? error : new Error(String(error));
-        this.events.onerror?.(err);
-        this.fail(PROTECTED_RECORD_FAILED_CLOSE_CODE, err.message);
+        this.fail(PROTECTED_RECORD_FAILED_CLOSE_CODE, err.message, err);
       }
-    })();
+    };
+    runAll([() => this.events.onopen?.(), ...this.onOpenCallbacks, () => void flush()]);
   }
 
   /** Transport closed while this wrapper still owned its callbacks (handshaking). */
   private handleTransportClose(code: number, reason: string): void {
-    this.events.onclose?.(code, reason);
-    this.notifyClosed();
+    this.notifyClosed(() => this.events.onclose?.(code, reason));
   }
 
-  private notifyClosed(): void {
-    this.state = "closed";
-    this.endHandshake();
-    if (this.closeNotified) return;
+  /** The transport or the open channel closed: this client's end is committed, then `tell` and the close callbacks run. */
+  private notifyClosed(tell?: () => void): void {
+    this.commitEnd();
+    const callbacks = this.closeNotified ? [] : this.onCloseCallbacks;
     this.closeNotified = true;
-    for (const cb of this.onCloseCallbacks) cb();
+    runAll([tell, ...callbacks]);
   }
 
-  private fail(code: number, reason: string): void {
+  private fail(code: number, reason: string, error?: Error): void {
     if (this.state === "closed") return;
+    this.commitEnd();
+    runAll([
+      error ? () => this.events.onerror?.(error) : undefined,
+      () => {
+        try {
+          this.transport.close(code, reason);
+        } catch {
+          // The transport may be closing already; this client has ended either way.
+        }
+      },
+    ]);
+  }
+
+  /** This client's end, committed before any outside code runs: closed, the handshake destroyed, no hello retry. */
+  private commitEnd(): void {
     this.state = "closed";
     this.endHandshake();
-    try {
-      this.transport.close(code, reason);
-    } catch {
-      // ignore
-    }
+    this.stopRetry();
+  }
+
+  /** Resends the hello every {@link HANDSHAKE_RETRY_MS} while handshaking; a client that already ended arms nothing. */
+  keepSendingHello(send: () => void): void {
+    if (this.state !== "handshaking") return;
+    this.retry = setInterval(send, HANDSHAKE_RETRY_MS);
+    unref(this.retry);
+  }
+
+  private stopRetry(): void {
+    if (this.retry) clearInterval(this.retry);
+    this.retry = null;
   }
 
   async send(data: string | ArrayBuffer): Promise<void> {
@@ -416,13 +425,13 @@ class ClientSecureChannel implements SecureChannel {
   }
 
   close(code = 1000, reason = "Normal closure"): void {
-    if (this.inner) {
-      this.inner.close(code, reason);
+    const inner = this.inner;
+    this.commitEnd();
+    if (inner) {
+      inner.close(code, reason);
     } else {
       this.transport.close(code, reason);
     }
-    this.state = "closed";
-    this.endHandshake();
   }
 
   /**
@@ -493,10 +502,28 @@ export async function openDaemonSecureChannel(
       : (options.minimumMode ?? "legacy");
   return new Promise((resolve, reject) => {
     const buffered: TransportMessage[] = [];
-    // A send the transport has not settled may fulfil after a close rejected this opener: nothing is split then.
-    let rejected = false;
+    // The opener is cancelled once its transport reported a close or an error, or once a close was requested through
+    // it (by the resume-key hook, say): a carrier need not report its close at once, so the request itself counts. A
+    // cancelled opener first destroys the handshake it holds, then tells anyone; it splits, installs and opens nothing.
+    let cancelled = false;
+    const held: { noise: NoiseHandshake | null } = { noise: null };
+    const stop = (): void => {
+      cancelled = true;
+      held.noise?.destroy();
+    };
+    const requestClose = transport.close;
+    const ownClose = Object.prototype.hasOwnProperty.call(transport, "close");
+    transport.close = (code?: number, reason?: string): void => {
+      stop();
+      requestClose.call(transport, code, reason);
+    };
+    const restoreClose = (): void => {
+      if (ownClose) transport.close = requestClose;
+      else Reflect.deleteProperty(transport, "close");
+    };
     const fail = (error: Error): void => {
-      rejected = true;
+      stop();
+      restoreClose();
       reject(error);
     };
 
@@ -526,7 +553,7 @@ export async function openDaemonSecureChannel(
                 parsed,
                 helloText,
                 options.onResumeKey,
-                () => rejected,
+                { cancelled: () => cancelled, hold: (noise) => { held.noise = noise; } },
               )
             : await acceptLegacyHello(
                 transport,
@@ -536,12 +563,19 @@ export async function openDaemonSecureChannel(
                 minimumMode(),
               );
 
+        // A close requested or reported while the channel was awaited: it is closed, never opened.
+        if (cancelled) {
+          channel.close();
+          throw new Error("handshake ended before the channel opened");
+        }
+        restoreClose();
         events.onopen?.();
         // The channel now owns the transport: buffered records are decoded and a
         // buffered hello retry gets the same exact-transcript answer as a live one.
         for (const next of buffered) transport.onmessage?.(next);
         resolve(channel);
       } catch (error) {
+        restoreClose();
         reject(error);
       }
     };
@@ -562,13 +596,14 @@ async function acceptProtectedHello(
   hello: HelloEnvelope,
   helloText: string,
   onResumeKey: ((key: Uint8Array) => undefined) | undefined,
-  rejected: () => boolean,
+  opener: { cancelled: () => boolean; hold: (noise: NoiseHandshake) => void },
 ): Promise<SecureChannel> {
   const envelope = hello.protected!;
   if (envelope.v !== PROTECTED_ENVELOPE_VERSION) {
     throw new NoiseProtocolError("unsupported protected envelope version");
   }
   const noise = createNoiseResponder({ localStatic: daemonKeyPair, prologue: NOISE_PROLOGUE });
+  opener.hold(noise);
   let keys: { send: CipherState; receive: CipherState };
   let selected: NegotiatedParams;
   let readyText: string;
@@ -583,15 +618,15 @@ async function acceptProtectedHello(
     };
     readyText = JSON.stringify(ready);
     await transport.send(readyText);
-    if (rejected()) throw new Error("handshake ended while its ready was sent");
+    if (opener.cancelled()) throw new Error("handshake ended while its ready was sent");
     keys = splitHandingOver(noise, onResumeKey);
   } catch (error) {
     // An abandoned handshake leaves none of its secrets behind; after a split this changes nothing.
     noise.destroy();
     throw error;
   }
-  // The callback is the caller's and may close the transport, which rejects this opener: nothing is installed then.
-  if (rejected()) {
+  // The callback is the caller's and may close the transport, which cancels this opener: nothing is installed then.
+  if (opener.cancelled()) {
     keys.send.clear();
     keys.receive.clear();
     throw new Error("handshake ended while its resume key was handed over");
@@ -1015,4 +1050,17 @@ function unref(timer: unknown): void {
   if (typeof timer === "object" && timer !== null && "unref" in timer) {
     (timer as { unref: () => void }).unref();
   }
+}
+
+/** Runs every call in order, even when one throws; once all ran, the first error is thrown. */
+function runAll(calls: ReadonlyArray<(() => void) | undefined>): void {
+  let failure: { error: unknown } | null = null;
+  for (const call of calls) {
+    try {
+      call?.();
+    } catch (error) {
+      failure ??= { error };
+    }
+  }
+  if (failure) throw failure.error;
 }

@@ -252,6 +252,8 @@ describe("the split's third output", () => {
       clientPipe.close();
       await expect(daemon).rejects.toThrow("Connection closed during handshake");
       expect(handled).toHaveLength(1);
+      // Destroyed at the close itself, before the send settles.
+      expect(held.filter((one) => !one.initiator).map(live)).toEqual([[false, false, false]]);
       release.resolve();
       await sent;
       await Promise.all(handled);
@@ -274,6 +276,104 @@ describe("the split's third output", () => {
       daemonPipe.send(JSON.stringify({ type: "e2ee_ready", protected: { v: hello.protected.v, message: "AAAA" } }));
       expect([client.isOpen(), clientPipe.closedWith !== undefined]).toEqual([false, true]);
       expect(held.map(live)).toEqual([[false, false, false]]);
+    });
+  });
+
+  type ClientEvents = NonNullable<Parameters<typeof openClientSecureChannel>[1]["events"]>;
+
+  /** Runs `body` while every interval armed and cleared is recorded; the real timers are still made and cleared. */
+  async function recordingIntervals(body: (intervals: { armed: unknown[]; cleared: unknown[] }) => Promise<void>): Promise<void> {
+    const intervals = { armed: [] as unknown[], cleared: [] as unknown[] };
+    const arm = globalThis.setInterval;
+    const disarm = globalThis.clearInterval;
+    const armSpy = spyOn(globalThis, "setInterval").mockImplementation(((handler: () => void, ms?: number) => {
+      const timer = arm(handler, ms);
+      intervals.armed.push(timer);
+      return timer;
+    }) as unknown as typeof setInterval);
+    const disarmSpy = spyOn(globalThis, "clearInterval").mockImplementation(((timer: Parameters<typeof clearInterval>[0]) => {
+      intervals.cleared.push(timer);
+      disarm(timer);
+    }) as unknown as typeof clearInterval);
+    try {
+      await body(intervals);
+    } finally {
+      armSpy.mockRestore();
+      disarmSpy.mockRestore();
+    }
+  }
+
+  /**
+   * A handshaking client whose PC is the test, on a transport whose close only calls `close`: by default it is
+   * recorded and reaches nobody, as a carrier's close may not be reported at once. `badReady` fails the handshake.
+   */
+  async function clientOnLateClose(events: ClientEvents, close?: () => void) {
+    const [clientPipe, daemonPipe] = pipePair();
+    const hellos: string[] = [];
+    daemonPipe.onmessage = ({ data }) => { if (typeof data === "string") hellos.push(data); };
+    const closes: (number | undefined)[] = [];
+    const { transport } = through(clientPipe);
+    transport.close = close ?? ((code) => { closes.push(code); });
+    const client = await openClientSecureChannel(transport, { daemonPublicKeyB64: exportPublicKey(generateKeyPair().publicKey),
+      minimumMode: "protected", events });
+    const { v } = (JSON.parse(hellos[0]!) as { protected: { v: number } }).protected;
+    return { client, daemonPipe, closes, badReady: JSON.stringify({ type: "e2ee_ready", protected: { v, message: "AAAA" } }) };
+  }
+
+  it("ends a client whose onerror throws on a bad ready: handshake destroyed, close requested, no retry left", async () => {
+    await recordingIntervals(async (intervals) => recordingHandshakes(async (held) => {
+      const { client, daemonPipe, closes, badReady } = await clientOnLateClose({ onerror: () => { throw new Error("onerror failed"); } });
+      expect(() => { daemonPipe.send(badReady); }).toThrow("onerror failed");
+      expect([client.isOpen(), closes.length]).toEqual([false, 1]);
+      expect(held.map(live)).toEqual([[false, false, false]]);
+      expect(intervals.armed).toHaveLength(1);
+      expect(intervals.cleared).toEqual(intervals.armed);
+    }));
+  });
+
+  it("ends a client whose onclose throws on a close it receives: handshake destroyed, no retry left", async () => {
+    await recordingIntervals(async (intervals) => recordingHandshakes(async (held) => {
+      const { client, daemonPipe } = await clientOnLateClose({ onclose: () => { throw new Error("onclose failed"); } });
+      expect(() => { daemonPipe.close(); }).toThrow("onclose failed");
+      expect(client.isOpen()).toBe(false);
+      expect(held.map(live)).toEqual([[false, false, false]]);
+      expect(intervals.armed).toHaveLength(1);
+      expect(intervals.cleared).toEqual(intervals.armed);
+    }));
+  });
+
+  it("ends a client closed before its split even when the transport's close throws: handshake destroyed, no retry left", async () => {
+    await recordingIntervals(async (intervals) => recordingHandshakes(async (held) => {
+      const { client } = await clientOnLateClose({}, () => { throw new Error("close failed"); });
+      expect(() => { client.close(); }).toThrow("close failed");
+      expect(client.isOpen()).toBe(false);
+      expect(held.map(live)).toEqual([[false, false, false]]);
+      expect(intervals.armed).toHaveLength(1);
+      expect(intervals.cleared).toEqual(intervals.armed);
+    }));
+  });
+
+  it("installs nothing when the PC's hook asks its transport to close and the close is reported later: no keys, no open", async () => {
+    await recordingSplits(async (splits) => {
+      const [clientPipe, daemonPipe] = pipePair();
+      const keys = generateKeyPair();
+      const { transport: daemonEnd, handled } = through(daemonPipe);
+      const requested: (number | undefined)[] = [];
+      daemonEnd.close = (code) => { requested.push(code); };
+      const opened: string[] = [];
+      const daemon = openDaemonSecureChannel(daemonEnd, { daemonKeyPair: keys, minimumMode: "protected",
+        onResumeKey: () => { daemonEnd.close(); }, events: { onopen: () => opened.push("daemon") } });
+      daemon.catch(() => {});
+      await openClientSecureChannel(clientPipe, { daemonPublicKeyB64: exportPublicKey(keys.publicKey), minimumMode: "protected" });
+      await expect(daemon).rejects.toThrow("handshake ended while its resume key was handed over");
+      expect(handled).toHaveLength(1);
+      await Promise.all(handled);
+      expect([opened, requested]).toEqual([[], [undefined]]);
+      // The PC's split, after the client's: its hook owns the resume key, and both transport states are cleared.
+      expect(splits).toHaveLength(2);
+      expect(zeroed(splits[1]!)).toEqual([false, true, true]);
+      // The close is reported only now, with nothing installed for it to clear.
+      daemonPipe.close();
     });
   });
 
