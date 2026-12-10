@@ -14,9 +14,9 @@ describe("stripComments", () => {
       "await new Promise(setImmediate);         ",
     ]);
     expect(stripComments(code)).toBe(code.replace(" // after", "         "));
-    // a long comment before a regex does not hide the token that allows it
-    const long = "x = (\n// " + "y".repeat(300) + "\n/[`]/.test(s));";
-    expect(stripComments(long, { strings: true }).split("\n")[2]).toBe("/   /.test(s));");
+    // a long comment does not hide the token before a slash: here a value, so it divides
+    const long = "x = total\n// " + "y".repeat(300) + "\n/ 2 / `t`;";
+    expect(stripComments(long, { strings: true }).split("\n")[2]).toBe("/ 2 / ` `;");
   });
 
   it("still reads a slash after a value as division", () => {
