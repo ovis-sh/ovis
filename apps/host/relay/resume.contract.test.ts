@@ -179,6 +179,17 @@ class Tap {
     queueMicrotask(() => { if (open) this.pc.onclose?.(1001, "client gone"); });
   }
 
+  /** The network goes inside the send that is under way: the phone's socket hears its close before that send returns. */
+  cutNow(): void {
+    if (this.ending) return;
+    this.ending = true;
+    this.phoneOpen = false;
+    this.phone.onclose?.(new CloseEvent("close", { code: 1006, reason: "" }));
+    const pc = this.pcOpen;
+    this.pcOpen = false;
+    if (pc) queueMicrotask(() => this.pc.onclose?.(1001, "client gone"));
+  }
+
   /** The phone's side alone went: its socket hears a close, and the PC's end hears nothing. */
   phoneGone(): void {
     if (this.ending) return;
@@ -2022,3 +2033,88 @@ it("H4 after a resume: past the cap on a resumed carrier, that carrier's loss en
   await bounded(h.sessionClosed, WAIT, "the session's end at its resumed carrier's loss");
   expect(await refusal(h.lane(h.attempt()))).toBe(RESUME_UNKNOWN_SESSION);
 }, 30_000);
+
+/** The phone's resume secret as it stands: the array a later wipe must zero. */
+function phoneSecret(h: Harness): Uint8Array {
+  return (h.channel.resume!.keys as unknown as { held: { secret: Uint8Array } }).held.secret;
+}
+
+describe("E-02 resume: the third Sol code review's findings", () => {
+  it.each(["first", "resumed"] as const)("1 deliberate close: the %s carrier lost while the GOAWAY drains ends the channel, never a suspension", async (carrier) => {
+    const h = await setup();
+    if (carrier === "resumed") {
+      await suspended(h);
+      await bounded(h.lane(h.attempt()), WAIT, "the resume");
+    } else {
+      h.print(1);
+      await h.line(1);
+    }
+    await h.quiet();
+    const secret = phoneSecret(h);
+    const tap = h.taps.at(-1)!;
+    // the GOAWAY never leaves: the network goes in the very send that carries it
+    tap.rule = (direction, data) => {
+      if (direction !== "toPc" || typeof data === "string") return undefined;
+      tap.cutNow();
+      return "swallow";
+    };
+    const lost = h.lost.length;
+    h.channel.close();
+    await bounded(h.channel.mux.flush(), WAIT, "the phone's engine ending");
+    expect(h.lost.length).toBe(lost);
+    expect(h.channel.mux.active).toBe(false);
+    expect(h.channel.resumable).toBe(false);
+    expect(secret.every((byte) => byte === 0)).toBe(true);
+  });
+
+  it.each([false, true])("2 the caller's signal: a lane whose caller already aborted opens no socket (direct %p)", async (direct) => {
+    const h = await setup();
+    await suspended(h);
+    const before = h.taps.length;
+    const aborted = new AbortController();
+    aborted.abort();
+    const lane = h.lane(h.attempt(), { direct, signal: aborted.signal });
+    expect(await bounded(settle(lane), WAIT, "the lane's end")).toBeInstanceOf(Error);
+    expect(h.taps.length).toBe(before);
+    h.plans.length = 0;
+  });
+
+  it.each([false, true])("2 the caller's signal: a lane aborted while it waits for its `assigned` signs and sends nothing (direct %p), and the PC keeps its carrier", async (direct) => {
+    const h = await setup();
+    h.print(1);
+    await h.line(1);
+    h.taps[0]!.deafPc = true;
+    h.channel.suspend?.();
+    const cancel = new AbortController();
+    const lane = h.lane(h.attempt(), { direct, assigned: "manual", signal: cancel.signal });
+    const tap = h.taps.at(-1)!;
+    cancel.abort();
+    tap.assignNow();
+    expect(await bounded(settle(lane), WAIT, "the lane's end")).toBeInstanceOf(Error);
+    expect(tap.textsFrom("phone")).toEqual([]);
+    expect(tap.phone.readyState).toBe(3);
+    expect(h.inspect()).toMatchObject({ accepted: 0, carrier: { gen: 0, confirmed: true } });
+  });
+
+  it("3 client overflow: past the cap on the phone, its resume secret is zeroed and it no longer says resumable, and its carrier carries on", async () => {
+    const h = await setup();
+    h.print(1);
+    await h.line(1);
+    await h.quiet();
+    // the PC's frame bucket full: it takes the whole held flight at once, 8191 frames and the phone's receipt
+    h.clock.advance(3_000);
+    await h.quiet();
+    const secret = phoneSecret(h);
+    const tap = h.taps.at(-1)!;
+    tap.holdRecords.toPc = true;
+    for (let n = 1; n <= RESUME_MAX_FRAMES + 1; n++) h.stream.send(`c${n}`);
+    await bounded(h.channel.mux.flush(), WAIT, "the phone's sends");
+    expect(h.channel.resumable).toBe(false);
+    expect(h.channel.resume).toBeUndefined();
+    expect(secret.every((byte) => byte === 0)).toBe(true);
+    tap.release("toPc");
+    await h.read(`c${RESUME_MAX_FRAMES + 1}`);
+    expect(h.channel.carrierOpen).toBe(true);
+    expect(h.session.mux.active).toBe(true);
+  }, 30_000);
+});

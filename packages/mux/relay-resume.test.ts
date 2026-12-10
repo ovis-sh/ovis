@@ -1,9 +1,12 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import type { MuxClock, MuxEngine } from "./relay-mux-engine.ts";
 import { MUX_FLIGHT } from "./relay-mux-engine.ts";
 import { decodeFrame, encodeFrame, FrameType } from "./relay-mux.ts";
 import { ClientResume, receiptFrame, RESUME_ANSWER_MS, RESUME_MAX_FRAMES, RESUME_TIMER_GRACE_MS, ResumeAdapter, ResumeClock } from "./relay-resume.ts";
 import { ResumeClient } from "../crypto/resume-keys.ts";
+import * as vendor from "../crypto/vendor/paseo-e2ee/e2ee.ts";
+import { exportPublicKey, generateKeyPair, openClientSecureChannel, openDaemonCarrier } from "./relay-e2ee.ts";
+import type { Transport } from "./relay-e2ee.ts";
 
 class Clock implements MuxClock {
   time = 0;
@@ -195,5 +198,32 @@ describe("a lane's assignment", () => {
     const report = await attempt.report;
     expect(request).not.toBeNull();
     expect(report.lanes[0]?.direct).toBe("open");
+  });
+});
+
+describe("the PC's end of a carrier", () => {
+  it("4 handoff: a handshake that fails after its split never hands the resume key over, and zeroes it", async () => {
+    const keys = generateKeyPair();
+    const hello = Promise.withResolvers<string>();
+    const client: Transport = { send: async (data) => { if (typeof data === "string") hello.resolve(data); }, close: () => {}, onmessage: null, onclose: null, onerror: null };
+    void openClientSecureChannel(client, { daemonPublicKeyB64: exportPublicKey(keys.publicKey) }).catch(() => {});
+    const text = await hello.promise;
+    let exported: Uint8Array | undefined;
+    const real = vendor.openDaemonSecureChannel;
+    const spy = spyOn(vendor, "openDaemonSecureChannel").mockImplementation((transport, options) => real(transport, {
+      ...options, onResumeKey: (key) => { exported = key; options.onResumeKey?.(key); },
+    }));
+    try {
+      let handed: Uint8Array | undefined;
+      const pc: Transport = { send: async () => {}, close: () => { pc.onclose?.(1011, "closed"); }, onmessage: null, onclose: null, onerror: null };
+      const opening = openDaemonCarrier(pc, { daemonKeyPair: keys, onResumeKey: (key) => { handed = key; }, onResume: () => {} });
+      // the hello and, in the same turn, a record that cannot open: the PC replays it right after its split, and fails
+      void pc.onmessage?.({ data: text, isBinary: false });
+      void pc.onmessage?.({ data: new Uint8Array(64).buffer, isBinary: true });
+      await expect(opening).rejects.toThrow();
+      expect(exported).toBeDefined();
+      expect(exported!.every((byte) => byte === 0)).toBe(true);
+      expect(handed).toBeUndefined();
+    } finally { spy.mockRestore(); }
   });
 });
