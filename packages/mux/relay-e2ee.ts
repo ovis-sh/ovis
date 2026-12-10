@@ -2,6 +2,7 @@ import {
   openClientSecureChannel as openClient, openDaemonSecureChannel as openDaemon,
   PROTECTED_HANDSHAKE_FAILED_CLOSE_CODE, PROTECTED_RECORD_FAILED_CLOSE_CODE,
 } from "../crypto/vendor/paseo-e2ee/e2ee.ts";
+import { openKeyedSecureChannel } from "../crypto/vendor/paseo-e2ee/secure-channel.ts";
 import type {
   ClientSecureChannelOptions as ClientOptions, DaemonSecureChannelOptions as DaemonOptions, Transport,
   TransportMessage,
@@ -318,6 +319,90 @@ export function openDaemonSecureChannel(transport: Transport, options: DaemonSec
     if (guard.isClosed()) throw new Error("Connection closed during handshake");
     bindings.set(channel, { record, serverPublicKey: options.daemonKeyPair.publicKey });
     return channel;
+  });
+}
+
+/** The longest first message read as an `e2ee_resume`: a request is about 250 bytes. */
+const RESUME_REQUEST_BYTES = 1024;
+
+function resumeRequestText(message: TransportMessage): string | undefined {
+  if (message.isBinary) return;
+  const size = typeof message.data === "string" ? message.data.length : message.data.byteLength;
+  if (size > RESUME_REQUEST_BYTES) return;
+  const text = carrierText(message.data);
+  try {
+    const value: unknown = JSON.parse(text);
+    return typeof value === "object" && value !== null && "type" in value && value.type === "e2ee_resume" ? text : undefined;
+  } catch { return; }
+}
+
+/**
+ * The PC's side of a new carrier: its first message decides. An `e2ee_resume` goes to `onResume`, which takes the
+ * carrier, and the promise resolves with null; anything else goes to the protected hello handler as before.
+ */
+export function openDaemonCarrier(transport: Transport,
+  options: DaemonSecureChannelOptions & { readonly onResume?: (text: string) => void }): Promise<Channel | null> {
+  const { onResume, ...daemon } = options;
+  if (!onResume) return openDaemonSecureChannel(transport, daemon);
+  const hello: Transport = {
+    send: (data) => transport.send(data), close: (code, reason) => transport.close(code, reason),
+    onmessage: null, onclose: null, onerror: null,
+  };
+  let first = true;
+  let resumed = false;
+  const taken = Promise.withResolvers<null>();
+  transport.onmessage = (message) => {
+    if (resumed) return;
+    if (first) {
+      first = false;
+      const text = resumeRequestText(message);
+      if (text !== undefined) {
+        resumed = true;
+        // the hello handler never saw a byte: told the carrier is not its own, it lets go
+        hello.onclose?.(4000, "resumed");
+        taken.resolve(null);
+        onResume(text);
+        return;
+      }
+    }
+    return hello.onmessage?.(message);
+  };
+  transport.onclose = (code, reason) => { if (!resumed) hello.onclose?.(code, reason); };
+  transport.onerror = (error) => { if (!resumed) hello.onerror?.(error); };
+  const opening = openDaemonSecureChannel(hello, daemon).catch((error: unknown) => {
+    if (resumed) return null;
+    throw error;
+  });
+  return Promise.race([opening, taken.promise]);
+}
+
+/**
+ * A protected channel from the two keys of a resume, open at once on `transport`, behind the same size guard as a
+ * channel from a handshake. A text message on it goes to `onText` and never reaches the record parser: the repeats of
+ * a request or an answer that a resumed carrier may see. `binaryCiphertext` is what every client that offers resume
+ * asks for and every PC selects (the vendor's protected hello).
+ */
+export function openKeyedChannel(transport: Transport, options: {
+  readonly role: "client" | "daemon";
+  readonly sendKey: Uint8Array;
+  readonly receiveKey: Uint8Array;
+  readonly events: NonNullable<ClientSecureChannelOptions["events"]>;
+  readonly onText: (text: string) => void;
+}): Channel {
+  const closeCode = options.role === "client" ? PROTECTED_RECORD_FAILED_CLOSE_CODE : DAEMON_RECORD_FAILURE_CLOSE_CODE;
+  const guard = guardCarrier(transport, () => closeCode, false, () => true);
+  const records: Transport = {
+    send: (data) => guard.transport.send(data), close: (code, reason) => guard.transport.close(code, reason),
+    onmessage: null, onclose: null, onerror: null,
+  };
+  guard.transport.onmessage = (message) => {
+    if (!message.isBinary) { options.onText(carrierText(message.data)); return; }
+    return records.onmessage?.(message);
+  };
+  guard.transport.onclose = (code, reason) => records.onclose?.(code, reason);
+  guard.transport.onerror = (error) => records.onerror?.(error);
+  return openKeyedSecureChannel(records, {
+    role: options.role, sendKey: options.sendKey, receiveKey: options.receiveKey, binaryCiphertext: true, events: options.events,
   });
 }
 
