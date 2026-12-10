@@ -15,6 +15,7 @@ import { expand, extract } from "@noble/hashes/hkdf.js";
 import { hmac } from "@noble/hashes/hmac.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { concatBytes, randomBytes, utf8ToBytes } from "@noble/hashes/utils.js";
+import type { KeyedChannelKeys, SecureChannel } from "./vendor/paseo-e2ee/secure-channel.ts";
 
 /** The request is authenticated and not newer than the last accepted one. */
 export const RESUME_STALE_GENERATION = 4010;
@@ -232,19 +233,61 @@ function generation(value: unknown): number | null {
   return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= MAX_RESUME_GENERATION ? value : null;
 }
 
-/** The object of a JSON text with exactly `keys`, `type` and `v` 1, or null. */
-function fields(text: string, type: string, keys: readonly string[]): Record<string, unknown> | null {
-  let value: unknown;
-  try {
-    value = JSON.parse(text);
-  } catch {
-    return null;
+const WHITESPACE = /[ \t\n\r]*/y;
+const STRING_TOKEN = /"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"/y;
+const NUMBER_TOKEN = /-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/y;
+
+/**
+ * The members of a flat JSON object, read from its text rather than through JSON.parse, which keeps only the last of
+ * two members of one name and rounds a number to the nearest double. A value is a string, or a number written as a
+ * plain non-negative integer of at most 15 digits, below 2^53 and so read exactly. Null for anything else: a name given twice, a
+ * fraction, an exponent, a sign, a nested value, a literal.
+ */
+function members(text: string): Map<string, string | number> | null {
+  const found = new Map<string, string | number>();
+  let at = 0;
+  const token = (pattern: RegExp): string | null => {
+    pattern.lastIndex = at;
+    const match = pattern.exec(text);
+    if (!match) return null;
+    at = pattern.lastIndex;
+    return match[0];
+  };
+  const punctuation = (char: string): boolean => {
+    token(WHITESPACE);
+    if (text[at] !== char) return false;
+    at += 1;
+    return true;
+  };
+  if (!punctuation("{")) return null;
+  if (!punctuation("}")) {
+    do {
+      token(WHITESPACE);
+      const name = token(STRING_TOKEN);
+      if (name === null) return null;
+      const key = JSON.parse(name) as string;
+      if (found.has(key) || !punctuation(":")) return null;
+      token(WHITESPACE);
+      const value = token(STRING_TOKEN);
+      if (value !== null) {
+        found.set(key, JSON.parse(value) as string);
+        continue;
+      }
+      const number = token(NUMBER_TOKEN);
+      if (number === null || !/^(?:0|[1-9][0-9]{0,14})$/.test(number)) return null;
+      found.set(key, Number(number));
+    } while (punctuation(","));
+    if (!punctuation("}")) return null;
   }
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
-  const record = value as Record<string, unknown>;
-  const present = Object.keys(record);
-  if (present.length !== keys.length || !keys.every((key) => Object.hasOwn(record, key))) return null;
-  return record["type"] === type && record["v"] === 1 ? record : null;
+  token(WHITESPACE);
+  return at === text.length ? found : null;
+}
+
+/** The members of a JSON text with exactly `keys`, each once, `type` and `v` 1, or null. */
+function fields(text: string, type: string, keys: readonly string[]): Record<string, unknown> | null {
+  const found = members(text);
+  if (!found || found.size !== keys.length || !keys.every((key) => found.has(key))) return null;
+  return found.get("type") === type && found.get("v") === 1 ? Object.fromEntries(found) : null;
 }
 
 const REQUEST_KEYS = ["type", "v", "rid", "gen", "nonce", "received", "submitted", "tag"] as const;
@@ -333,20 +376,50 @@ class Secret {
   }
 }
 
-/** The traffic keys of one resumed carrier. Whoever installs them in cipher states hands those the same arrays. */
-export class ResumeTrafficKeys {
-  constructor(readonly c2h: Uint8Array, readonly h2c: Uint8Array) {}
+/**
+ * The two traffic keys of one resumed carrier, installable once: `openKeyedSecureChannel` takes them for its cipher
+ * states, which own them from then on, and a second open throws.
+ */
+export class ResumeTrafficKeys implements KeyedChannelKeys {
+  private c2h: Uint8Array | null;
+  private h2c: Uint8Array | null;
+  private channel: SecureChannel | null = null;
 
-  /** Zeroes both keys: their carrier was given up or retired. */
+  constructor(c2h: Uint8Array, h2c: Uint8Array) {
+    this.c2h = c2h;
+    this.h2c = h2c;
+  }
+
+  consume(role: "client" | "daemon"): { sendKey: Uint8Array; receiveKey: Uint8Array } {
+    const { c2h, h2c } = this;
+    if (!c2h || !h2c) throw new Error("resume keys already installed or wiped");
+    this.c2h = null;
+    this.h2c = null;
+    return role === "client" ? { sendKey: c2h, receiveKey: h2c } : { sendKey: h2c, receiveKey: c2h };
+  }
+
+  installed(channel: SecureChannel): void {
+    this.channel = channel;
+  }
+
+  /**
+   * The carrier is given up or retired: keys not installed yet are zeroed, and a channel that holds them is closed,
+   * which clears the keys its cipher states use now, rekeyed or not. The keys can never be installed afterwards.
+   */
   wipe(): void {
-    this.c2h.fill(0);
-    this.h2c.fill(0);
+    this.c2h?.fill(0);
+    this.h2c?.fill(0);
+    this.c2h = null;
+    this.h2c = null;
+    this.channel?.close();
+    this.channel = null;
   }
 }
 
 /** What the PC accepted on one carrier: the answer to send, the carrier's keys, and the request bytes it answers. */
 export class AcceptedResume {
   private request: string | null;
+  private gone = false;
 
   constructor(readonly gen: number, request: string, readonly answer: string, readonly keys: ResumeTrafficKeys) {
     this.request = request;
@@ -365,8 +438,16 @@ export class AcceptedResume {
     this.request = null;
   }
 
-  /** The carrier is retired: its keys are zeroed and the request bytes dropped. */
+  get retired(): boolean {
+    return this.gone;
+  }
+
+  /**
+   * The carrier is retired: its keys are wiped and the request bytes dropped. Nothing else changes; in particular it
+   * can no longer be confirmed, and both candidates stay.
+   */
   retire(): void {
+    this.gone = true;
     this.request = null;
     this.keys.wipe();
   }
@@ -466,7 +547,7 @@ export class ResumeCandidates {
    * accept that is still unconfirmed.
    */
   confirm(resume: AcceptedResume): boolean {
-    if (resume !== this.carrier || !this.pending || !this.base) return false;
+    if (resume !== this.carrier || resume.retired || !this.pending || !this.base) return false;
     this.base.wipe();
     this.base = this.pending;
     this.pending = null;

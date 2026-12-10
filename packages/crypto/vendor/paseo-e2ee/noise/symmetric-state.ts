@@ -67,18 +67,29 @@ export class SymmetricState {
   }
 }
 
-/** Noise spec 4.3 HKDF with three outputs; the temporary key and the copies of earlier outputs are zeroed. */
+/**
+ * Noise spec 4.3 HKDF with three outputs. The temporary key and the copies of earlier outputs are zeroed however it
+ * ends, and so are the outputs made so far when it throws.
+ */
 function hkdf3(chainingKey: Uint8Array, inputKeyMaterial: Uint8Array): [Uint8Array, Uint8Array, Uint8Array] {
-  const tempKey = hmac(sha256, chainingKey, inputKeyMaterial);
-  const output1 = hmac(sha256, tempKey, new Uint8Array([0x01]));
-  const input2 = concat(output1, new Uint8Array([0x02]));
-  const output2 = hmac(sha256, tempKey, input2);
-  const input3 = concat(output2, new Uint8Array([0x03]));
-  const output3 = hmac(sha256, tempKey, input3);
-  tempKey.fill(0);
-  input2.fill(0);
-  input3.fill(0);
-  return [output1, output2, output3];
+  const scratch: Uint8Array[] = [];
+  const outputs: Uint8Array[] = [];
+  const keep = (list: Uint8Array[], bytes: Uint8Array): Uint8Array => {
+    list.push(bytes);
+    return bytes;
+  };
+  try {
+    const tempKey = keep(scratch, hmac(sha256, chainingKey, inputKeyMaterial));
+    const output1 = keep(outputs, hmac(sha256, tempKey, new Uint8Array([0x01])));
+    const output2 = keep(outputs, hmac(sha256, tempKey, keep(scratch, concat(output1, new Uint8Array([0x02])))));
+    const output3 = keep(outputs, hmac(sha256, tempKey, keep(scratch, concat(output2, new Uint8Array([0x03])))));
+    return [output1, output2, output3];
+  } catch (error) {
+    for (const bytes of outputs) bytes.fill(0);
+    throw error;
+  } finally {
+    for (const bytes of scratch) bytes.fill(0);
+  }
 }
 
 /** Noise spec §4.3 HKDF with two outputs: HMAC chain with 0x01 and 0x02 info bytes. */
