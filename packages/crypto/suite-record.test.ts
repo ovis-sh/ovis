@@ -88,6 +88,10 @@ function concat(...parts: Uint8Array[]): Uint8Array {
   return out;
 }
 
+const BASE64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+/** `text` with the lowest bit of its last character flipped: a padding bit, so the decoded bytes stay the same. */
+const flipPadBit = (text: string) => `${text.slice(0, -1)}${BASE64URL[BASE64URL.indexOf(text.at(-1)!) ^ 1]}`;
+
 /** The signing bytes of a `[2, 1]` record at `SEQ`, written out from the design rather than through signingBytes. */
 function designSigningBytes(key: string): Uint8Array {
   const field = (text: string) => concat(u32(utf8(text).length), utf8(text));
@@ -164,6 +168,14 @@ describe("the suite key", () => {
     expect(seen.seed[0]!.ref).toEqual(new Uint8Array(32));
   });
 
+  test("a Buffer secret, whose slice() is a view, is left unchanged and still signs the known key", () => {
+    const secret = Buffer.from(SECRET, "hex");
+    expect(keyHex(signSuiteRecord(secret, SERVER_ID, [2, 1], SEQ))).toBe(ED25519_PUBLIC);
+    expect(secret.toString("hex")).toBe(SECRET);
+    expect(seen.ikm[0]!.ref.buffer).not.toBe(secret.buffer);
+    expect(seen.ikm[0]!.ref).toEqual(new Uint8Array(32));
+  });
+
   test("the clamped copy and the seed read zero when the signing step throws", () => {
     seen.failSign = true;
     const secret = hexToBytes(SECRET);
@@ -173,6 +185,14 @@ describe("the suite key", () => {
     expect(seen.ikm[0]!.ref).toEqual(new Uint8Array(32));
     expect(seen.seed[0]!.at).toBe(SUITE_SEED);
     expect(seen.seed[0]!.ref).toEqual(new Uint8Array(32));
+  });
+
+  test("the suites it signs are the ones it checked, read by index, whatever the list's iterator yields", () => {
+    const list = [2, 1];
+    Object.defineProperty(list, Symbol.iterator, { value: function* () { yield 3; } });
+    const record = signSuiteRecord(hexToBytes(SECRET), SERVER_ID, list, SEQ);
+    expect(record.suites).toEqual([2, 1]);
+    expect(verifySuiteRecord(record, SERVER_ID)).toBe(true);
   });
 
   test("the module exports nothing that returns a secret or signs bytes the caller chose", () => {
@@ -197,6 +217,11 @@ describe("signSuiteRecord inputs", () => {
     ["a negative suite", () => signSuiteRecord(secret, SERVER_ID, [-1], 1)],
     ["a fractional suite", () => signSuiteRecord(secret, SERVER_ID, [1.5], 1)],
     ["a suite as text", () => signSuiteRecord(secret, SERVER_ID, ["1"] as unknown as number[], 1)],
+    ["a list with a hole", () => {
+      const holed = [2, 3, 1];
+      delete holed[1];
+      return signSuiteRecord(secret, SERVER_ID, holed, 1);
+    }],
     ["seq 0", () => signSuiteRecord(secret, SERVER_ID, [1], 0)],
     ["a negative seq", () => signSuiteRecord(secret, SERVER_ID, [1], -1)],
     ["a fractional seq", () => signSuiteRecord(secret, SERVER_ID, [1], 1.5)],
@@ -223,6 +248,20 @@ describe("verifySuiteRecord", () => {
     expect(verifySuiteRecord(record, SERVER_ID)).toBe(true);
   });
 
+  test("a key or signature spelled with other padding bits is refused, though it decodes to the same bytes", () => {
+    const record = sign();
+    // the signature alone respelled: same bytes, so only the canonical check can refuse it
+    const sig = flipPadBit(record.sig);
+    expect(fromBase64Url(sig)).toEqual(fromBase64Url(record.sig));
+    expect(verifySuiteRecord({ ...record, sig }, SERVER_ID)).toBe(false);
+    // the key respelled and the record signed again over that spelling: a valid signature, refused for the spelling
+    const key = flipPadBit(record.key);
+    expect(fromBase64Url(key)).toEqual(fromBase64Url(record.key));
+    const resigned = toBase64Url(ed25519.sign(designSigningBytes(key), hexToBytes(SUITE_SEED)));
+    expect(ed25519.verify(fromBase64Url(resigned), designSigningBytes(key), fromBase64Url(key), { zip215: false })).toBe(true);
+    expect(verifySuiteRecord({ ...record, key, sig: resigned }, SERVER_ID)).toBe(false);
+  });
+
   test("a changed or foreign record is refused", () => {
     const record = sign();
     const flipped = fromBase64Url(record.sig);
@@ -239,7 +278,6 @@ describe("verifySuiteRecord", () => {
       "v 2": { ...record, v: 2 },
       "an extra field": { ...record, extra: 1 },
       "no sig": { v: 1, server_id: SERVER_ID, suites: [2, 1], seq: SEQ, key: record.key },
-      "a key that is not canonical base64url": { ...record, key: `${record.key.slice(0, 42)}${record.key.endsWith("A") ? "B" : "A"}` },
       "an array": [record],
       "null": null,
     };

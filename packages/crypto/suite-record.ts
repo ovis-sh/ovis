@@ -36,9 +36,13 @@ export interface SuiteRecord {
   readonly sig: string;
 }
 
-const isSuites = (suites: unknown): suites is readonly number[] =>
-  Array.isArray(suites) && suites.length >= 1 && suites.length <= SUITES_MAX
-  && suites.every((suite) => Number.isSafeInteger(suite) && suite >= 1) && new Set(suites).size === suites.length;
+/** A plain copy of `suites` read by index (a hole reads as undefined), or undefined when it is not 1 to 8 distinct positive integers. */
+function suiteList(suites: unknown): number[] | undefined {
+  if (!Array.isArray(suites) || suites.length < 1 || suites.length > SUITES_MAX) return undefined;
+  const list: unknown[] = Array.from({ length: suites.length }, (_, index) => suites[index]);
+  const valid = list.every((suite) => Number.isSafeInteger(suite) && (suite as number) >= 1) && new Set(list).size === list.length;
+  return valid ? list as number[] : undefined;
+}
 const isSeq = (seq: unknown): seq is number => Number.isSafeInteger(seq) && (seq as number) >= 1;
 const isBase64Url = (text: unknown, form: RegExp): text is string =>
   typeof text === "string" && form.test(text) && toBase64Url(fromBase64Url(text)) === text;
@@ -51,16 +55,18 @@ function recordBytes(record: Omit<SuiteRecord, "sig">): Uint8Array {
 export function signSuiteRecord(staticSecret: Uint8Array, serverId: string, suites: readonly number[], seq: number): SuiteRecord {
   if (!(staticSecret instanceof Uint8Array) || staticSecret.length !== 32) throw new TypeError("The static secret is 32 bytes");
   if (typeof serverId !== "string" || !SERVER_ID.test(serverId)) throw new TypeError("server_id is 32 lowercase hex characters");
-  if (!isSuites(suites)) throw new TypeError("suites holds 1 to 8 positive integers with no repeats");
+  const list = suiteList(suites);
+  if (!list) throw new TypeError("suites holds 1 to 8 positive integers with no repeats");
   if (!isSeq(seq)) throw new TypeError("seq is an integer from 1 to 2^53-1");
-  const ikm = staticSecret.slice();
+  // a fresh array: Buffer.prototype.slice is a view, and wiping a view would wipe the caller's secret
+  const ikm = Uint8Array.from(staticSecret);
   let seed: Uint8Array | undefined;
   try {
     ikm[0]! &= 248;
     ikm[31]! &= 127;
     ikm[31]! |= 64;
     seed = hkdf(sha256, ikm, SUITE_SIGN_SALT, new TextEncoder().encode(serverId), 32);
-    const unsigned = { v: 1 as const, server_id: serverId, suites: [...suites], seq, key: toBase64Url(ed25519.getPublicKey(seed)) };
+    const unsigned = { v: 1 as const, server_id: serverId, suites: list, seq, key: toBase64Url(ed25519.getPublicKey(seed)) };
     return { ...unsigned, sig: toBase64Url(ed25519.sign(recordBytes(unsigned), seed)) };
   } finally {
     ikm.fill(0);
@@ -79,8 +85,9 @@ export function verifySuiteRecord(record: unknown, serverId: string): record is 
   if (Object.keys(fields).length !== RECORD_FIELDS.length || !RECORD_FIELDS.every((name) => Object.hasOwn(fields, name))) return false;
   const { v, server_id, suites, seq, key, sig } = fields;
   if (v !== 1 || server_id !== serverId || typeof server_id !== "string" || !SERVER_ID.test(server_id)) return false;
-  if (!isSuites(suites) || !isSeq(seq) || !isBase64Url(key, KEY_TEXT) || !isBase64Url(sig, SIG_TEXT)) return false;
-  return ed25519.verify(fromBase64Url(sig), recordBytes({ v, server_id, suites, seq, key }), fromBase64Url(key), { zip215: false });
+  const list = suiteList(suites);
+  if (!list || !isSeq(seq) || !isBase64Url(key, KEY_TEXT) || !isBase64Url(sig, SIG_TEXT)) return false;
+  return ed25519.verify(fromBase64Url(sig), recordBytes({ v, server_id, suites: list, seq, key }), fromBase64Url(key), { zip215: false });
 }
 
 /** Why a stored record changed in a way the stored one would not lead to; each is logged and none refuses. */
