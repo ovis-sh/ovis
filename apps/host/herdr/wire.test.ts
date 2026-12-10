@@ -9,7 +9,7 @@ const ADDRESS = "/nonexistent/ovis-wire-test/herdr-core.sock";
 const cleanups: (() => void)[] = [];
 afterEach(() => { for (const cleanup of cleanups.splice(0)) cleanup(); });
 
-interface Served { calls: { method: string; params: Record<string, unknown> }[]; subscribers: { handlers: SubscribeHandlers; closed: boolean }[]; unserve: () => void }
+interface Served { calls: { method: string; params: Record<string, unknown> }[]; subscribers: { handlers: SubscribeHandlers; closed: boolean; closes: number }[]; unserve: () => void }
 
 /**
  * A runtime served in this process that answers from `answer` and hands each subscription's handlers to the test;
@@ -21,10 +21,10 @@ function served(answer: (method: string, params: Record<string, unknown>) => Wir
   const wire: HerdrWire = {
     call: async (method, params) => { calls.push({ method, params }); return answer(method, params); },
     subscribe: (_subscriptions, handlers) => {
-      const subscriber = { handlers, closed: false };
+      const subscriber = { handlers, closed: false, closes: 0 };
       subscribers.push(subscriber);
       onSubscribe?.(handlers);
-      return { close: () => { subscriber.closed = true; } };
+      return { close: () => { subscriber.closed = true; subscriber.closes++; } };
     },
   };
   const unserve = serveWire(address, wire);
@@ -96,6 +96,35 @@ describe("a call to a runtime served in this process", () => {
     expect(await failure(herdrRpc("test.answer", {}, ADDRESS))).toMatchObject({ code: "bad_frame" });
   });
 
+  it("hands nothing to a registration that ended while the sender was confirmed, or that another took the place of", async () => {
+    const { calls, unserve } = served();
+    const entered = Promise.withResolvers<void>();
+    const confirmed = Promise.withResolvers<boolean>();
+    const call = failure(herdrRpc("test.confirming", {}, ADDRESS, 1000, undefined, () => { entered.resolve(); return confirmed.promise; }));
+    await entered.promise;
+    unserve();
+    confirmed.resolve(true);
+    expect(await call).toMatchObject({ code: "connect_failed" });
+    const again = served();
+    const wire = wireAt(ADDRESS)!;
+    const waiting = failure(herdrRpc("test.replaced", {}, ADDRESS));
+    again.unserve();
+    cleanups.push(serveWire(ADDRESS, wire));
+    expect(await waiting).toMatchObject({ code: "connect_failed" });
+    expect([...calls, ...again.calls]).toEqual([]);
+  });
+
+  it("tells an answer JSON cannot carry as socket_error, and a refusal longer than a line as bad_frame", async () => {
+    served((method) => method === "test.function" ? { result: () => 1 } : { error: { code: "pane_not_found", message: "x".repeat(LINE_BYTES) } });
+    expect(await failure(herdrRpc("test.function", {}, ADDRESS))).toMatchObject({ code: "socket_error", fromReply: false });
+    expect(await failure(herdrRpc("test.refused", {}, ADDRESS))).toMatchObject({ code: "bad_frame" });
+  });
+
+  it("takes an answer longer than a line from the methods herdr answers with large lines", async () => {
+    served(() => ({ result: { text: "x".repeat(LINE_BYTES) } }));
+    expect(((await herdrRpc<{ text: string }>("pane.read", {}, ADDRESS)).text).length).toBe(LINE_BYTES);
+  });
+
   it("reaches no runtime that left its address while the call waited for its turn", async () => {
     const { calls, unserve } = served();
     const call = failure(herdrRpc("test.call", {}, ADDRESS));
@@ -138,12 +167,14 @@ describe("the address a runtime is served under", () => {
   it("is refused as herdr's own session is, before it is looked up", async () => {
     const live = join(homedir(), ".config", "herdr", "herdr.sock");
     const { calls } = served(undefined, undefined, live);
-    const saved = { session: process.env["HERDR_TEST_SESSION"], allow: process.env["OVIS_ALLOW_LIVE_HERDR"] };
+    const saved = { session: process.env["HERDR_TEST_SESSION"], allow: process.env["OVIS_ALLOW_LIVE_HERDR"], live: process.env["HERDR_TEST_LIVE"] };
     process.env["HERDR_TEST_SESSION"] = "wire-test";
     delete process.env["OVIS_ALLOW_LIVE_HERDR"];
+    delete process.env["HERDR_TEST_LIVE"];
     cleanups.push(() => {
       if (saved.session === undefined) delete process.env["HERDR_TEST_SESSION"]; else process.env["HERDR_TEST_SESSION"] = saved.session;
       if (saved.allow !== undefined) process.env["OVIS_ALLOW_LIVE_HERDR"] = saved.allow;
+      if (saved.live !== undefined) process.env["HERDR_TEST_LIVE"] = saved.live;
     });
     expect(await failure(herdrRpc("test.call", {}, live))).toMatchObject({ code: "live_herdr_refused" });
     expect(calls).toEqual([]);
@@ -230,16 +261,45 @@ describe("an events subscription to a runtime served in this process", () => {
     expect(seen).toEqual(["t1", "t2"]);
   });
 
-  it("ends with bad_frame on an event it cannot carry, and closes the runtime's side", async () => {
-    for (const data of [{ pane_id: "x".repeat(LINE_BYTES) }, { pane_id: 1n }]) {
+  it("ends with bad_frame on an event told while the runtime subscribed, and closes the runtime's side once it can", async () => {
+    const { subscribers } = served(undefined, (handlers) => { handlers.onStarted?.(); handlers.onEvent({ event: "pane.created", data: { pane_id: 1n } }); });
+    const { told, closed } = subscribe();
+    await closed;
+    expect(told).toEqual(["started", "error bad_frame", "closed"]);
+    expect(subscribers[0]!.closes).toBe(1);
+  });
+
+  it("goes on to the next handler when a failing one's error cannot even be named", async () => {
+    const { subscribers } = served();
+    const seen: string[] = [];
+    const closed = Promise.withResolvers<void>();
+    subscribeEvents([{ type: "pane.created" }], {
+      onEvent: (frame) => {
+        seen.push(String(frame.data?.["pane_id"]));
+        const odd = new Error("hidden");
+        Object.defineProperty(odd, "name", { get() { throw new Error("no name"); } });
+        Object.defineProperty(odd, "stack", { get() { throw new Error("no stack"); } });
+        throw odd;
+      },
+      onClose: () => closed.resolve(),
+    }, ADDRESS);
+    subscribers[0]!.handlers.onEvent({ event: "pane.created", data: { pane_id: "t1" } });
+    subscribers[0]!.handlers.onEvent({ event: "pane.created", data: { pane_id: "t2" } });
+    subscribers[0]!.handlers.onClose?.();
+    await closed.promise;
+    expect(seen).toEqual(["t1", "t2"]);
+  });
+
+  it("ends with bad_frame on an event it cannot carry or that is no event, and closes the runtime's side once", async () => {
+    for (const frame of [{ event: "pane.created", data: { pane_id: "x".repeat(LINE_BYTES) } }, { event: "pane.created", data: { pane_id: 1n } }, { event: "pane.created", data: "not an object" }] as unknown as EventFrame[]) {
       const { subscribers } = served();
       const { told, closed } = subscribe();
       subscribers[0]!.handlers.onStarted?.();
-      subscribers[0]!.handlers.onEvent({ event: "pane.created", data });
+      subscribers[0]!.handlers.onEvent(frame);
       subscribers[0]!.handlers.onEvent({ event: "pane.created", data: { pane_id: "late" } });
       await closed;
       expect(told).toEqual(["started", "error bad_frame", "closed"]);
-      expect(subscribers[0]!.closed).toBe(true);
+      expect(subscribers[0]!.closes).toBe(1);
       cleanups.pop()!();
     }
   });

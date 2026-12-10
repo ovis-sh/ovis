@@ -21,7 +21,7 @@ import { runtimeIdentity } from "../runtime/capabilities.ts";
 import { makeLineReader } from "../../../server/herdr-core/line-reader.ts";
 import type { WorktreeInfo } from "../../../server/herdr-core/worktree-info.ts";
 import { liveSessionsRefused, sameSocket } from "../../../server/herdr-core/test-session.ts";
-import { anyServed, type HerdrWire, wireAt, type WireReply } from "./wire.ts";
+import { anyServed, type HerdrWire, registrationAt, type WireReply } from "./wire.ts";
 
 const DEFAULT_TIMEOUT_MS = process.env["OVIS_HC_MACHINE"] ? 30_000 : 10_000;
 /**
@@ -263,7 +263,7 @@ export async function herdrRpc(
   });
   try {
     const served = servedWire(socketPath);
-    const result = served !== null ? await wireCall(served, method, params, timeoutMs, guard, confirm, () => { connectedAt = performance.now(); }) : await new Promise<unknown>((resolve, reject) => {
+    const result = served !== null ? await wireCall(served, id, method, params, timeoutMs, guard, confirm, () => { connectedAt = performance.now(); }) : await new Promise<unknown>((resolve, reject) => {
       let settled = false;
       let socket: { end: () => void; write: (data: Uint8Array) => number } | null = null;
       let timer: ReturnType<typeof setTimeout> | null = null;
@@ -391,27 +391,44 @@ export async function herdrRpc(
 /**
  * The runtime served in this process at `socketPath` (wire.ts), or null to dial it. Asked in the order a dial asks:
  * the live-session refusal on the address as given, then the machine profile's check; with nothing served (herdr),
- * nothing is asked here and the dial asks as before.
+ * nothing is asked here and the dial asks as before. (With some runtime served elsewhere, a dial asks the check again:
+ * a machine profile, the one server that installs a check, serves herdr alone.)
  */
 function servedWire(socketPath: string): Served | null {
   if (!anyServed()) return null;
   refuseLiveHerdr(socketPath);
   const address = checkedHerdrSocket(socketPath);
-  const wire = wireAt(address);
-  return wire === null ? null : { wire, address };
+  const registration = registrationAt(address);
+  return registration === null ? null : { wire: registration.wire, address, registration };
 }
 
-interface Served { wire: HerdrWire; address: string }
+interface Served { wire: HerdrWire; address: string; registration: { readonly wire: HerdrWire } }
 
 /** What a failure in this process tells a caller, as a failure on herdr's socket does: `socket_error` with its message. */
 function socketError(error: unknown): HerdrError {
-  return new HerdrError("socket_error", error instanceof Error ? error.message : "herdr socket error");
+  let message = "herdr socket error";
+  try { if (error instanceof Error && typeof error.message === "string") message = error.message; } catch {}
+  return new HerdrError("socket_error", message);
 }
 
-/** Where a failure was, never what it carried: the error's kind and its stack frames, without its message. */
-function failedAt(error: unknown): string {
-  if (!(error instanceof Error)) return typeof error;
-  return [error.name, ...(error.stack ?? "").split("\n").filter((line) => line.trimStart().startsWith("at ")).slice(0, 4)].join(" ");
+/** A failure's kind for a log line, never what it carried; nothing it does can throw here. */
+function failedAs(error: unknown): string {
+  try {
+    const name = error instanceof Error ? error.name : typeof error;
+    return typeof name === "string" && /^[A-Za-z]{1,40}$/.test(name) ? name : "unknown";
+  } catch { return "unknown"; }
+}
+
+function logged(what: string, error: unknown): void {
+  try { console.error(`herdr wire: ${what} (${failedAs(error)})`); } catch {}
+}
+
+/** The bytes of one line of herdr's socket that would carry `frame`, or null for what JSON cannot carry. */
+function lineOf(frame: unknown): string | null {
+  try {
+    const line = JSON.stringify(frame);
+    return typeof line === "string" ? line : null;
+  } catch { return null; }
 }
 
 /**
@@ -419,19 +436,23 @@ function failedAt(error: unknown): string {
  * promises its handlers. The wire's own calls only queue: each handler runs later, on a turn of its own and in
  * order, so none runs on the runtime's stack (where a throw would end hc's connection and every terminal on it),
  * none before this returns, and none after `close`. A handler that throws is logged and the next one still runs.
- * An event is a copy of its own, made when it is told; one that cannot be copied, or is longer than a line of
- * herdr's socket may be, ends the subscription with `bad_frame`, as on the socket, so the subscriber reads afresh.
- * `onClose` comes once, after any `onError`.
+ * An event is a copy of its own, made when it is told; one that is no event (a string `event`, an object `data`),
+ * cannot be copied, or is longer than a line of herdr's socket may be ends the subscription with `bad_frame`, as
+ * on the socket, so the subscriber reads afresh. A request longer than a line is never sent: it ends at once.
+ * `onClose` comes once, after any `onError`. The runtime's side is closed at most once, also when it ended
+ * before the runtime's `subscribe` returned.
  */
-function wireSubscription(served: Served, subscriptions: HerdrSubscription[], handlers: SubscribeHandlers): Subscription {
+function wireSubscription(served: Served, id: string, subscriptions: HerdrSubscription[], handlers: SubscribeHandlers): Subscription {
   let closed = false;
   let ended = false;
   let inner: Subscription | null = null;
+  let innerClosed = false;
+  let closeWanted = false;
   const queue: (() => void)[] = [];
   const drain = () => {
     while (queue.length > 0 && !closed) {
       try { queue.shift()!(); }
-      catch (error) { console.error(`herdr wire: an events handler failed: ${failedAt(error)}`); }
+      catch (error) { logged("an events handler failed", error); }
     }
     queue.length = 0;
   };
@@ -440,29 +461,37 @@ function wireSubscription(served: Served, subscriptions: HerdrSubscription[], ha
     if (queue.push(told) === 1) setImmediate(drain);
   };
   const closeInner = () => {
-    try { inner?.close(); }
-    catch (error) { console.error(`herdr wire: a subscription did not close: ${failedAt(error)}`); }
+    if (inner === null) { closeWanted = true; return; }
+    if (innerClosed) return;
+    innerClosed = true;
+    try { inner.close(); }
+    catch (error) { logged("a subscription did not close", error); }
   };
   const end = (error?: HerdrError) => {
     if (error) later(() => handlers.onError?.(error));
     later(() => { closed = true; handlers.onClose?.(); });
     ended = true;
   };
+  const request = lineOf({ id, method: "events.subscribe", params: { subscriptions } });
+  if (request === null || Buffer.byteLength(request) > LINE_BYTES) {
+    end();
+    return { close() { closed = true; ended = true; } };
+  }
   try {
-    inner = served.wire.subscribe(copied(subscriptions), {
+    inner = served.wire.subscribe((JSON.parse(request) as { params: { subscriptions: HerdrSubscription[] } }).params.subscriptions, {
       onStarted: () => later(() => handlers.onStarted?.()),
       onEvent: (frame) => {
         if (ended) return;
-        let line: string;
-        try { line = JSON.stringify(frame); }
-        catch { line = ""; }
-        if (!line || Buffer.byteLength(line) > LINE_BYTES) {
-          end(new HerdrError("bad_frame", `herdr sent an invalid events.subscribe frame (${line ? `over the ${LINE_BYTES}-byte line limit` : "not a frame"}, ${Buffer.byteLength(line)} bytes)`));
+        const line = lineOf(frame);
+        const bytes = line === null ? 0 : Buffer.byteLength(line);
+        const copy = line === null || bytes > LINE_BYTES ? null : JSON.parse(line) as unknown;
+        if (copy === null || !isRecord(copy) || typeof copy["event"] !== "string" || !isRecord(copy["data"])) {
+          const reason = line === null ? "not a frame" : bytes > LINE_BYTES ? `over the ${LINE_BYTES}-byte line limit` : "malformed event";
+          end(new HerdrError("bad_frame", `herdr sent an invalid events.subscribe frame (${reason}, ${bytes} bytes)`));
           closeInner();
           return;
         }
-        const copy = JSON.parse(line) as EventFrame;
-        later(() => handlers.onEvent(copy));
+        later(() => handlers.onEvent(copy as EventFrame));
       },
       onError: (error) => later(() => handlers.onError?.(error)),
       onClose: () => end(),
@@ -470,6 +499,7 @@ function wireSubscription(served: Served, subscriptions: HerdrSubscription[], ha
   } catch (error) {
     end(new HerdrError("connect_failed", error instanceof Error ? error.message : String(error)));
   }
+  if (closeWanted) closeInner();
   return {
     close() {
       if (closed) return;
@@ -480,48 +510,43 @@ function wireSubscription(served: Served, subscriptions: HerdrSubscription[], ha
   };
 }
 
-/** The same value, sharing nothing with it: what herdr's socket gave either side, a line of JSON. */
-function copied<T>(value: T): T {
-  return value === undefined ? value : JSON.parse(JSON.stringify(value)) as T;
-}
-
 /**
  * One request to a runtime served in this process (wire.ts), kept as a request over herdr's socket is: the time
  * limit runs from the start; like the socket's connect, the call goes on only on a later turn of the event loop, so
- * the sender's confirm and guard are never asked in the caller's turn (a caller may still change what they read),
- * and a runtime that left its address meanwhile is not reached (`connect_failed`); a confirm or guard that refuses
- * sends nothing (`cancelled`), nor does a call whose time ran out meanwhile; a request longer than a line of herdr's
- * socket is cut off (`closed`), and so is an answer (`bad_frame`); the wire and the caller each hold their own copy;
- * a refusal is a HerdrError from the reply, and any other failure on the way `socket_error`, as on the socket.
+ * the sender's confirm and guard are never asked in the caller's turn (a caller may still change what they read);
+ * a confirm or guard that refuses sends nothing (`cancelled`), nor does a call whose time ran out meanwhile, nor one
+ * whose registration ended before it was handed over (`connect_failed`), checked with nothing awaited between that
+ * and the hand-over; a request line longer than herdr's socket takes is cut off (`closed`), and so is a reply line
+ * (`bad_frame`); the wire and the caller each hold their own copy; a refusal is a HerdrError from the reply, and any
+ * other failure on the way `socket_error`, as on the socket.
  */
-async function wireCall(served: Served, method: string, params: object, timeoutMs: number, guard: (() => boolean) | undefined, confirm: (() => Promise<boolean>) | undefined, connected: () => void): Promise<unknown> {
+async function wireCall(served: Served, id: string, method: string, params: object, timeoutMs: number, guard: (() => boolean) | undefined, confirm: (() => Promise<boolean>) | undefined, connected: () => void): Promise<unknown> {
   const timeout = new HerdrError("timeout", `herdr ${method} timed out after ${timeoutMs}ms`);
   const { promise: timedOut, reject } = Promise.withResolvers<never>();
   const timer = setTimeout(() => reject(timeout), timeoutMs);
   const ours = (error: unknown): HerdrError => error === timeout ? timeout : socketError(error);
   try {
     await Promise.race([new Promise<void>((resolve) => setImmediate(resolve)), timedOut]);
-    if (wireAt(served.address) !== served.wire) throw new HerdrError("connect_failed", `cannot reach herdr at ${served.address}: it is no longer served`);
     connected();
     let allowed: boolean;
     try { allowed = (confirm ? await Promise.race([confirm(), timedOut]) : true) && (!guard || guard()); }
     catch (error) { throw ours(error); }
     if (!allowed) throw new HerdrError("cancelled", `herdr ${method} was not sent: the sender may no longer send`);
-    let request: string;
-    try { request = JSON.stringify(params); }
-    catch (error) { throw socketError(error); }
+    const request = lineOf({ id, method, params });
+    if (request === null) throw socketError(new Error(`herdr ${method}'s request could not be written`));
     if (Buffer.byteLength(request) > LINE_BYTES) throw new HerdrError("closed", `herdr closed the connection before answering ${method}`);
+    // nothing is awaited from here to the hand-over: a registration that ended is never handed this call
+    if (registrationAt(served.address) !== served.registration) throw new HerdrError("connect_failed", `cannot reach herdr at ${served.address}: it is no longer served`);
     let reply: WireReply;
-    try { reply = await Promise.race([served.wire.call(method, JSON.parse(request) as Record<string, unknown>), timedOut]); }
+    try { reply = await Promise.race([served.wire.call(method, (JSON.parse(request) as { params: Record<string, unknown> }).params), timedOut]); }
     catch (error) { throw ours(error); }
-    if ("error" in reply) throw new HerdrError(String(reply.error.code), String(reply.error.message), true);
-    if (reply.result === undefined) return undefined;
-    let answer: string;
-    try { answer = JSON.stringify(reply.result); }
-    catch (error) { throw socketError(error); }
     const limit = LARGE_REPLY_METHODS.has(method) ? LARGE_REPLY_BYTES : LINE_BYTES;
+    const answer = lineOf("error" in reply ? { id, error: { code: String(reply.error.code), message: String(reply.error.message) } } : { id, result: reply.result });
+    if (answer === null || (!("error" in reply) && reply.result !== undefined && !Object.hasOwn(JSON.parse(answer) as object, "result"))) throw socketError(new Error(`herdr-core answered ${method} with what JSON cannot carry`));
     if (Buffer.byteLength(answer) > limit) throw new HerdrError("bad_frame", `herdr sent an invalid reply to ${method} (over the ${limit}-byte line limit, ${Buffer.byteLength(answer)} bytes)`);
-    return JSON.parse(answer) as unknown;
+    const parsed = JSON.parse(answer) as { result?: unknown; error?: { code: string; message: string } };
+    if (parsed.error) throw new HerdrError(parsed.error.code, parsed.error.message, true);
+    return parsed.result;
   } finally {
     clearTimeout(timer);
   }
@@ -1282,7 +1307,7 @@ export function subscribeEvents(
 ): Subscription {
   if (rpcCounts) rpcCounts.set("events.subscribe", (rpcCounts.get("events.subscribe") ?? 0) + 1);
   const served = servedWire(socketPath);
-  if (served !== null) return wireSubscription(served, subscriptions, handlers);
+  if (served !== null) return wireSubscription(served, nextId(), subscriptions, handlers);
   let closed = false;
   let socket: { end: () => void } | null = null;
   let started = false;

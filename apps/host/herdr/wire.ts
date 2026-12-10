@@ -40,3 +40,13 @@ export function anyServed(): boolean {
 export function wireAt(address: string): HerdrWire | null {
   return served.get(address)?.wire ?? null;
 }
+
+/**
+ * The registration serving `address` now, to hold until a call is handed over: a call handed nothing once the
+ * registration it looked up ended (or another took its place). Ending a registration hands nothing more to its wire;
+ * a call already handed over runs to its answer, and a subscription already open stays until its runtime or its
+ * subscriber ends it.
+ */
+export function registrationAt(address: string): { readonly wire: HerdrWire } | null {
+  return served.get(address) ?? null;
+}
