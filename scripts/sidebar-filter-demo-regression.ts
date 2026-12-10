@@ -883,7 +883,7 @@ await withDemoBrowser({ tempPrefix: "herdr-sidebar-filter-", prefix: "/",
   writeFileSync(join(app, "sidebar-filter.js"), patch);
   url = baseUrl;
   const only = process.env["SIDEBAR_FILTER_CASE"];
-  if (only && only !== "en" && only !== "ko") return;
+  if (only && only !== "en" && only !== "ko") throw new Error(`SIDEBAR_FILTER_CASE must be "en" or "ko", got ${JSON.stringify(only)}`);
   const repoKey = await checkoutRepoKey(browser);
   if (!only || only === "en") for (const phone of [false, true]) for (const theme of ["dark", "light"] as const) {
     const scene: Scene = { phone, theme, language: "en" };
