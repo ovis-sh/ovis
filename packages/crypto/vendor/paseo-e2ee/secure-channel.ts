@@ -1,4 +1,4 @@
-// Ovis fork of getpaseo/paseo@1aef1ec6 packages/relay/src/secure-channel.ts (Apache-2.0), modified by Ovis: enableRekey() and epochs() on the channel, strict transport cipher states, a failing protected channel closes its transport with the failure's code before its close callbacks run, and the hybrid suite 2 (NKhfs) beside NK: the dual offer under `ovis`, its selection and refusals, payload version 2, suite() and handshakeHash() on the channel, and handshake secrets wiped on every path, a failed construction or send included.
+// Ovis fork of getpaseo/paseo@1aef1ec6 packages/relay/src/secure-channel.ts (Apache-2.0), modified by Ovis: enableRekey() and epochs() on the channel, strict transport cipher states, a failing protected channel closes its transport with the failure's code before its close callbacks run, the split's resume key handed to onResumeKey (or zeroed, with the split's keys, when the hook throws or returns anything), never handed over once the daemon's opener rejected, a client or daemon its hook closed stays closed, an abandoned client or daemon handshake destroyed, every client end committed (closed, handshake destroyed, retry stopped) before outside code runs, a daemon opener cancelled by a close requested through its transport, openKeyedSecureChannel() for a protected channel from given keys, a protected channel whose transport refuses its callbacks clears both states and stays closed, close() closes the transport even when a close callback throws, a keyed channel drops records undecrypted once its owner cancels it, and the hybrid suite 2 (NKhfs) beside NK: the dual offer under `ovis`, its selection and refusals, payload version 2, suite() and handshakeHash() on the channel, and handshake secrets wiped on every path, a failed construction or send included.
 /// <reference lib="dom" />
 /**
  * Endpoint security for relay-carried daemon sessions.
@@ -48,13 +48,13 @@ import {
 } from "./crypto.js";
 import { arrayBufferToBase64, base64ToArrayBuffer } from "./base64.js";
 import {
+  CipherState,
   createNoiseInitiator,
   createNoiseResponder,
   DH_BYTES,
   KEM_PUBLIC_KEY_BYTES,
   NOISE_TAG_BYTES,
   NoiseProtocolError,
-  type CipherState,
   type NoiseHandshake,
 } from "./noise/index.js";
 import {
@@ -82,9 +82,12 @@ export interface SecureChannel {
   enableRekey(every: number): void;
   /** Rekeys done in each direction. */
   epochs(): { send: number; receive: number };
-  /** The Noise suite of a protected channel: 1 for NK, 2 for NKhfs. Undefined in legacy mode and before open. */
+  /**
+   * The Noise suite of a protected channel: 1 for NK, 2 for NKhfs. Undefined in legacy mode, before open, and on a
+   * keyed channel, which ran no handshake.
+   */
   suite(): number | undefined;
-  /** A copy of the Noise handshake hash of a protected channel. Undefined in legacy mode and before open. */
+  /** A copy of the Noise handshake hash of a protected channel. Undefined where {@link suite} is. */
   handshakeHash(): Uint8Array | undefined;
   onTransitionToOpen(cb: () => void): void;
   onClose(cb: () => void): void;
@@ -97,6 +100,8 @@ export interface ClientSecureChannelOptions {
   /** Offer suite 2 beside the classical message (`ovis`). Off by default: the hello is then upstream's. */
   hybrid?: boolean;
   events?: SecureChannelEvents;
+  /** See {@link DaemonSecureChannelOptions.onResumeKey}. A client the callback closes is not opened. */
+  onResumeKey?: (key: Uint8Array) => undefined;
 }
 
 export interface DaemonSecureChannelOptions {
@@ -113,6 +118,31 @@ export interface DaemonSecureChannelOptions {
    */
   hybrid?: boolean | (() => boolean);
   events?: SecureChannelEvents;
+  /**
+   * Protected mode only, either suite: receives the split's resume key (output 3 of its HKDF, 32 bytes), once, before the channel
+   * opens. A synchronous call: once it returns, the callback owns the array and zeroes it when done. When it throws or
+   * returns anything (a promise from an async callback included), the key and both transport states are zeroed and the
+   * handshake fails. Without a callback the key is zeroed at the split. It is not called once the opener rejected.
+   */
+  onResumeKey?: (key: Uint8Array) => undefined;
+}
+
+/** A protected channel made from keys a resume derived, with no handshake on its transport. */
+export interface KeyedSecureChannelOptions {
+  /** The end this is: it picks the close code a failed record sends, as for a channel from a handshake. */
+  role: "client" | "daemon";
+  /** Key of the records this end sends. The channel's new cipher state owns it from the call on, and zeroes it. */
+  sendKey: Uint8Array;
+  /** Key of the records this end receives, owned the same way. */
+  receiveKey: Uint8Array;
+  /** What the session's first handshake negotiated. */
+  binaryCiphertext: boolean;
+  events?: SecureChannelEvents;
+  /**
+   * Asked before each inbound record is decrypted, binding time included: once it says true, records are dropped
+   * undecrypted and nothing reaches `events`. Lets the key's owner cancel a channel that is still being built.
+   */
+  cancelled?: () => boolean;
 }
 
 /** Thrown by {@link openDaemonSecureChannel} when the handshake is refused; carries the close to send. */
@@ -215,9 +245,15 @@ export async function openClientSecureChannel(
   const minimumMode = options.minimumMode ?? "legacy";
   const daemonPublicKey = importPublicKey(options.daemonPublicKeyB64);
 
-  const { channel, helloText } = startClient(transport, events, options.hybrid === true, daemonPublicKey, minimumMode);
+  const { channel, helloText } = startClient(
+    transport,
+    events,
+    options.hybrid === true,
+    daemonPublicKey,
+    minimumMode,
+    options.onResumeKey,
+  );
 
-  let retry: ReturnType<typeof setInterval> | null = null;
   const emitSendError = (error: unknown) => {
     events.onerror?.(error instanceof Error ? error : new Error(String(error)));
   };
@@ -230,24 +266,9 @@ export async function openClientSecureChannel(
       emitSendError(error);
     }
   };
-  const clearRetry = () => {
-    if (retry) {
-      clearInterval(retry);
-      retry = null;
-    }
-  };
-  channel.onTransitionToOpen(clearRetry);
-  channel.onClose(clearRetry);
-
   sendHello();
-  retry = setInterval(() => {
-    if (channel.isOpen()) {
-      clearRetry();
-      return;
-    }
-    sendHello();
-  }, HANDSHAKE_RETRY_MS);
-  unref(retry);
+  // The client may already have ended during that send; it then arms no retry.
+  channel.keepSendingHello(sendHello);
 
   return channel;
 }
@@ -255,7 +276,8 @@ export async function openClientSecureChannel(
 /**
  * Ovis: the client's hello, with NK's first message and, with `hybrid`, suite 2's, which runs in a handshake state and
  * with ephemeral keys of its own, bound to the classical message beside it; and the channel that takes those states
- * over. Until that channel exists one scope owns every secret made here, and a throw at any step wipes them all.
+ * over. Until that channel exists one scope owns every secret made here, and a throw at any step wipes them all; from
+ * then on the channel ends them.
  */
 function startClient(
   transport: Transport,
@@ -263,6 +285,7 @@ function startClient(
   hybrid: boolean,
   daemonPublicKey: Uint8Array,
   minimumMode: SecurityMode,
+  onResumeKey: ((key: Uint8Array) => undefined) | undefined,
 ): { channel: ClientSecureChannel; helloText: string } {
   const offered: NegotiatedParams = { binaryCiphertext: true };
   const suites = [SUITE_NKHFS, SUITE_NK];
@@ -299,11 +322,12 @@ function startClient(
       hybrid: hybridNoise,
       offered,
       legacySharedKey,
+      onResumeKey,
     });
     return { channel, helloText };
   } catch (error) {
-    noise?.discard();
-    hybridNoise?.discard();
+    noise?.destroy();
+    hybridNoise?.destroy();
     legacySharedKey?.fill(0);
     throw error;
   } finally {
@@ -319,6 +343,7 @@ interface ClientHandshakeState {
   offered: NegotiatedParams;
   /** Kept only by a client that may fall back to legacy; handed to the legacy channel, or wiped. */
   legacySharedKey: Uint8Array | null;
+  onResumeKey: ((key: Uint8Array) => undefined) | undefined;
 }
 
 /**
@@ -333,6 +358,7 @@ class ClientSecureChannel implements SecureChannel {
   private readonly onOpenCallbacks: Array<() => void> = [];
   private readonly onCloseCallbacks: Array<() => void> = [];
   private handshake: ClientHandshakeState | null;
+  private retry: ReturnType<typeof setInterval> | null = null;
 
   constructor(
     private readonly transport: Transport,
@@ -375,12 +401,7 @@ class ClientSecureChannel implements SecureChannel {
       }
     } catch (error) {
       const err = error instanceof Error ? error : new Error(String(error));
-      // reported first, as upstream does; the wipe and the close do not depend on the report returning
-      try {
-        this.events.onerror?.(err);
-      } finally {
-        this.fail(PROTECTED_HANDSHAKE_FAILED_CLOSE_CODE, err.message);
-      }
+      this.fail(PROTECTED_HANDSHAKE_FAILED_CLOSE_CODE, err.message, err);
     }
   }
 
@@ -389,7 +410,7 @@ class ClientSecureChannel implements SecureChannel {
     if (envelope.v !== PROTECTED_ENVELOPE_VERSION) {
       throw new NoiseProtocolError("unsupported protected envelope version");
     }
-    handshake.hybrid?.discard();
+    handshake.hybrid?.destroy();
     const msg2 = new Uint8Array(base64ToArrayBuffer(envelope.message));
     this.openNoise(handshake.noise, decodeParams(handshake.noise.readMessage(msg2)), SUITE_NK);
   }
@@ -400,18 +421,26 @@ class ClientSecureChannel implements SecureChannel {
     if (envelope.suite !== SUITE_NKHFS || !handshake.hybrid) {
       throw new NoiseProtocolError("daemon selected an unoffered suite");
     }
-    handshake.noise.discard();
+    handshake.noise.destroy();
     const msg2 = new Uint8Array(base64ToArrayBuffer(envelope.m2));
     const payload = handshake.hybrid.readMessage(msg2);
     this.openNoise(handshake.hybrid, decodeParams(payload, PARAMS_VERSION_HYBRID), SUITE_NKHFS);
   }
 
   private openNoise(noise: NoiseHandshake, selected: NegotiatedParams, suite: number): void {
-    if (selected.binaryCiphertext && !this.handshake!.offered.binaryCiphertext) {
+    const handshake = this.handshake!;
+    if (selected.binaryCiphertext && !handshake.offered.binaryCiphertext) {
       throw new NoiseProtocolError("daemon selected an unoffered parameter");
     }
     const handshakeHash = noise.handshakeHash();
-    const keys = noise.split();
+    const keys = splitHandingOver(noise, handshake.onResumeKey);
+    // The callback is the caller's and may close this client: a closed client is never opened, and the keys it would
+    // have used are cleared.
+    if (this.state !== "handshaking") {
+      keys.send.clear();
+      keys.receive.clear();
+      return;
+    }
     this.becomeOpen(
       new ProtectedChannel(this.transport, this.events, keys.send, keys.receive, selected, {
         retry: null,
@@ -428,67 +457,81 @@ class ClientSecureChannel implements SecureChannel {
     const legacy = new EncryptedChannel(this.transport, handshake.legacySharedKey!, this.events, {
       binaryCiphertext: ready.capabilities?.binaryCiphertext === true,
     });
-    // the legacy channel owns the key from here: dropHandshake() must not wipe it
+    // the legacy channel owns the key from here: endHandshake() must not wipe it
     handshake.legacySharedKey = null;
     legacy.setState("open");
     this.becomeOpen(new LegacyInner(legacy));
   }
 
-  /** Wipes what is left of both handshake states: the suite that was not chosen, or both when none was. */
-  private dropHandshake(): void {
-    this.handshake?.noise.discard();
-    this.handshake?.hybrid?.discard();
-    this.handshake?.legacySharedKey?.fill(0);
-    this.handshake = null;
-  }
+  // Every way this client ends or opens follows one rule: its own state is committed first (closed or open, the
+  // handshake destroyed, the hello retry stopped), and only then does outside code run (event handlers, callbacks,
+  // the transport), each call through runAll so that a throw cannot skip the rest.
 
   private becomeOpen(inner: InnerChannel): void {
-    this.dropHandshake();
+    this.endHandshake();
+    this.stopRetry();
     this.inner = inner;
     this.state = "open";
     // The mode implementation now owns the transport callbacks; mirror its close.
     inner.onClose(() => this.notifyClosed());
-    this.events.onopen?.();
-    for (const cb of this.onOpenCallbacks) cb();
     const pending = this.pendingSends;
     this.pendingSends = [];
-    void (async () => {
+    const flush = async (): Promise<void> => {
       try {
         for (const item of pending) await inner.send(item);
       } catch (error) {
         const err = error instanceof Error ? error : new Error(String(error));
-        this.events.onerror?.(err);
-        this.fail(PROTECTED_RECORD_FAILED_CLOSE_CODE, err.message);
+        this.fail(PROTECTED_RECORD_FAILED_CLOSE_CODE, err.message, err);
       }
-    })();
+    };
+    runAll([() => this.events.onopen?.(), ...this.onOpenCallbacks, () => void flush()]);
   }
 
   /** Transport closed while this wrapper still owned its callbacks (handshaking). */
   private handleTransportClose(code: number, reason: string): void {
-    try {
-      this.events.onclose?.(code, reason);
-    } finally {
-      this.notifyClosed();
-    }
+    this.notifyClosed(() => this.events.onclose?.(code, reason));
   }
 
-  private notifyClosed(): void {
-    this.state = "closed";
-    this.dropHandshake();
-    if (this.closeNotified) return;
+  /** The transport or the open channel closed: this client's end is committed, then `tell` and the close callbacks run. */
+  private notifyClosed(tell?: () => void): void {
+    this.commitEnd();
+    const callbacks = this.closeNotified ? [] : this.onCloseCallbacks;
     this.closeNotified = true;
-    for (const cb of this.onCloseCallbacks) cb();
+    runAll([tell, ...callbacks]);
   }
 
-  private fail(code: number, reason: string): void {
+  private fail(code: number, reason: string, error?: Error): void {
     if (this.state === "closed") return;
+    this.commitEnd();
+    runAll([
+      error ? () => this.events.onerror?.(error) : undefined,
+      () => {
+        try {
+          this.transport.close(code, reason);
+        } catch {
+          // The transport may be closing already; this client has ended either way.
+        }
+      },
+    ]);
+  }
+
+  /** This client's end, committed before any outside code runs: closed, the handshake destroyed, no hello retry. */
+  private commitEnd(): void {
     this.state = "closed";
-    this.dropHandshake();
-    try {
-      this.transport.close(code, reason);
-    } catch {
-      // ignore
-    }
+    this.endHandshake();
+    this.stopRetry();
+  }
+
+  /** Resends the hello every {@link HANDSHAKE_RETRY_MS} while handshaking; a client that already ended arms nothing. */
+  keepSendingHello(send: () => void): void {
+    if (this.state !== "handshaking") return;
+    this.retry = setInterval(send, HANDSHAKE_RETRY_MS);
+    unref(this.retry);
+  }
+
+  private stopRetry(): void {
+    if (this.retry) clearInterval(this.retry);
+    this.retry = null;
   }
 
   async send(data: string | ArrayBuffer): Promise<void> {
@@ -502,16 +545,26 @@ class ClientSecureChannel implements SecureChannel {
   }
 
   close(code = 1000, reason = "Normal closure"): void {
-    try {
-      if (this.inner) {
-        this.inner.close(code, reason);
-      } else {
-        this.transport.close(code, reason);
-      }
-    } finally {
-      this.state = "closed";
-      this.dropHandshake();
+    const inner = this.inner;
+    this.commitEnd();
+    if (inner) {
+      inner.close(code, reason);
+    } else {
+      this.transport.close(code, reason);
     }
+  }
+
+  /**
+   * Ends the handshake however it ends: a bad ready, a transport close or error, a callback that throws, a close, or
+   * the open. Both Noise states are destroyed, so this side's ephemeral and KEM secrets, chaining keys and handshake
+   * ciphers are zeroed and nothing can split them any more (after a split this changes nothing for that suite), and a
+   * legacy box key no legacy channel took is wiped.
+   */
+  private endHandshake(): void {
+    this.handshake?.noise.destroy();
+    this.handshake?.hybrid?.destroy();
+    this.handshake?.legacySharedKey?.fill(0);
+    this.handshake = null;
   }
 
   isOpen(): boolean {
@@ -580,6 +633,30 @@ export async function openDaemonSecureChannel(
       : (options.minimumMode ?? "legacy");
   return new Promise((resolve, reject) => {
     const buffered: TransportMessage[] = [];
+    // The opener is cancelled once its transport reported a close or an error, or once a close was requested through
+    // it (by the resume-key hook, say): a carrier need not report its close at once, so the request itself counts. A
+    // cancelled opener first destroys the handshake it holds, then tells anyone; it splits, installs and opens nothing.
+    let cancelled = false;
+    const held: { noise: NoiseHandshake | null } = { noise: null };
+    const stop = (): void => {
+      cancelled = true;
+      held.noise?.destroy();
+    };
+    const requestClose = transport.close;
+    const ownClose = Object.prototype.hasOwnProperty.call(transport, "close");
+    transport.close = (code?: number, reason?: string): void => {
+      stop();
+      requestClose.call(transport, code, reason);
+    };
+    const restoreClose = (): void => {
+      if (ownClose) transport.close = requestClose;
+      else Reflect.deleteProperty(transport, "close");
+    };
+    const fail = (error: Error): void => {
+      stop();
+      restoreClose();
+      reject(error);
+    };
 
     const handleHello = async (message: TransportMessage): Promise<void> => {
       try {
@@ -603,6 +680,7 @@ export async function openDaemonSecureChannel(
         // record is not mistaken for a second hello.
         Object.assign(transport, { onmessage: (next: TransportMessage) => buffered.push(next) });
 
+        const opener: Opener = { cancelled: () => cancelled, hold: (noise) => { held.noise = noise; } };
         const runHybrid =
           ovis?.suites.includes(SUITE_NKHFS) === true &&
           (typeof options.hybrid === "function" ? options.hybrid() : options.hybrid === true);
@@ -616,6 +694,8 @@ export async function openDaemonSecureChannel(
                   parsed,
                   ovis!,
                   helloText,
+                  options.onResumeKey,
+                  opener,
                 )
               : await acceptProtectedHello(
                   transport,
@@ -623,6 +703,8 @@ export async function openDaemonSecureChannel(
                   options.daemonKeyPair,
                   parsed,
                   helloText,
+                  options.onResumeKey,
+                  opener,
                 )
             : await acceptLegacyHello(
                 transport,
@@ -632,23 +714,36 @@ export async function openDaemonSecureChannel(
                 minimumMode(),
               );
 
+        // A close requested or reported while the channel was awaited: it is closed, never opened.
+        if (cancelled) {
+          channel.close();
+          throw new Error("handshake ended before the channel opened");
+        }
+        restoreClose();
         events.onopen?.();
         // The channel now owns the transport: buffered records are decoded and a
         // buffered hello retry gets the same exact-transcript answer as a live one.
         for (const next of buffered) transport.onmessage?.(next);
         resolve(channel);
       } catch (error) {
+        restoreClose();
         reject(error);
       }
     };
 
     Object.assign(transport, {
       onmessage: handleHello,
-      onerror: (error: Error) => reject(error),
+      onerror: (error: Error) => fail(error),
       onclose: (code: number, reason: string) =>
-        reject(new Error(`Connection closed during handshake: ${code} ${reason}`)),
+        fail(new Error(`Connection closed during handshake: ${code} ${reason}`)),
     });
   });
+}
+
+/** The daemon's opener, as its accept sees it: whether it was cancelled, and where it holds the handshake to destroy. */
+interface Opener {
+  cancelled: () => boolean;
+  hold: (noise: NoiseHandshake) => void;
 }
 
 async function acceptProtectedHello(
@@ -657,34 +752,16 @@ async function acceptProtectedHello(
   daemonKeyPair: KeyPair,
   hello: HelloEnvelope,
   helloText: string,
+  onResumeKey: ((key: Uint8Array) => undefined) | undefined,
+  opener: Opener,
 ): Promise<SecureChannel> {
   const envelope = hello.protected!;
   if (envelope.v !== PROTECTED_ENVELOPE_VERSION) {
     throw new NoiseProtocolError("unsupported protected envelope version");
   }
   const noise = createNoiseResponder({ localStatic: daemonKeyPair, prologue: NOISE_PROLOGUE });
-  try {
-    const msg1 = new Uint8Array(base64ToArrayBuffer(envelope.message));
-    const offered = decodeParams(noise.readMessage(msg1));
-    const selected: NegotiatedParams = { binaryCiphertext: offered.binaryCiphertext };
-    const msg2 = noise.writeMessage(encodeParams(selected));
-    const ready: ReadyEnvelope = {
-      type: "e2ee_ready",
-      protected: { v: PROTECTED_ENVELOPE_VERSION, message: arrayBufferToBase64(toArrayBuffer(msg2)) },
-    };
-    const readyText = JSON.stringify(ready);
-    await transport.send(readyText);
-    const handshakeHash = noise.handshakeHash();
-    const keys = noise.split();
-    return new ProtectedChannel(transport, events, keys.send, keys.receive, selected, {
-      retry: { helloText, readyText },
-      failureCloseCode: DAEMON_RECORD_FAILURE_CLOSE_CODE,
-    }, { suite: SUITE_NK, handshakeHash });
-  } catch (error) {
-    // Ovis: a failed read, write or ready send leaves no handshake secret behind
-    noise.discard();
-    throw error;
-  }
+  const message1 = (): Uint8Array => new Uint8Array(base64ToArrayBuffer(envelope.message));
+  return answerHello(transport, events, noise, message1, SUITE_NK, helloText, onResumeKey, opener);
 }
 
 /**
@@ -698,6 +775,8 @@ async function acceptHybridHello(
   hello: HelloEnvelope,
   offer: OvisOffer,
   helloText: string,
+  onResumeKey: ((key: Uint8Array) => undefined) | undefined,
+  opener: Opener,
 ): Promise<SecureChannel> {
   const nkMessage1 = new Uint8Array(base64ToArrayBuffer(hello.protected!.message));
   const noise = createNoiseResponder({
@@ -705,26 +784,98 @@ async function acceptHybridHello(
     prologue: hybridPrologue(offer.suites, nkMessage1),
     pattern: "NKhfs",
   });
+  return answerHello(transport, events, noise, () => offer.m2!, SUITE_NKHFS, helloText, onResumeKey, opener);
+}
+
+/**
+ * The daemon's answer in `suite`, on a responder the opener holds from the start: reads message 1, sends the ready
+ * (`protected` for suite 1, `ovis` for suite 2), splits and hands the resume key over. A failure or a cancel at any
+ * step destroys the handshake, so none of its secrets stay behind.
+ */
+async function answerHello(
+  transport: Transport,
+  events: SecureChannelEvents,
+  noise: NoiseHandshake,
+  message1: () => Uint8Array,
+  suite: number,
+  helloText: string,
+  onResumeKey: ((key: Uint8Array) => undefined) | undefined,
+  opener: Opener,
+): Promise<SecureChannel> {
+  opener.hold(noise);
+  const version = suite === SUITE_NKHFS ? PARAMS_VERSION_HYBRID : PARAMS_VERSION;
+  let keys: { send: CipherState; receive: CipherState };
+  let selected: NegotiatedParams;
+  let readyText: string;
+  let handshakeHash: Uint8Array;
   try {
-    const offered = decodeParams(noise.readMessage(offer.m2!), PARAMS_VERSION_HYBRID);
-    const selected: NegotiatedParams = { binaryCiphertext: offered.binaryCiphertext };
-    const msg2 = noise.writeMessage(encodeParams(selected, PARAMS_VERSION_HYBRID));
-    const ready: ReadyEnvelope = {
-      type: "e2ee_ready",
-      ovis: { v: OVIS_ENVELOPE_VERSION, suite: SUITE_NKHFS, m2: arrayBufferToBase64(toArrayBuffer(msg2)) },
-    };
-    const readyText = JSON.stringify(ready);
+    const offered = decodeParams(noise.readMessage(message1()), version);
+    selected = { binaryCiphertext: offered.binaryCiphertext };
+    const msg2 = arrayBufferToBase64(toArrayBuffer(noise.writeMessage(encodeParams(selected, version))));
+    const ready: ReadyEnvelope =
+      suite === SUITE_NKHFS
+        ? { type: "e2ee_ready", ovis: { v: OVIS_ENVELOPE_VERSION, suite, m2: msg2 } }
+        : { type: "e2ee_ready", protected: { v: PROTECTED_ENVELOPE_VERSION, message: msg2 } };
+    readyText = JSON.stringify(ready);
     await transport.send(readyText);
-    const handshakeHash = noise.handshakeHash();
-    const keys = noise.split();
-    return new ProtectedChannel(transport, events, keys.send, keys.receive, selected, {
-      retry: { helloText, readyText },
-      failureCloseCode: DAEMON_RECORD_FAILURE_CLOSE_CODE,
-    }, { suite: SUITE_NKHFS, handshakeHash });
+    if (opener.cancelled()) throw new Error("handshake ended while its ready was sent");
+    handshakeHash = noise.handshakeHash();
+    keys = splitHandingOver(noise, onResumeKey);
   } catch (error) {
-    noise.discard();
+    // An abandoned handshake leaves none of its secrets behind; after a split this changes nothing.
+    noise.destroy();
     throw error;
   }
+  // The callback is the caller's and may close the transport, which cancels this opener: nothing is installed then.
+  if (opener.cancelled()) {
+    keys.send.clear();
+    keys.receive.clear();
+    throw new Error("handshake ended while its resume key was handed over");
+  }
+  return new ProtectedChannel(transport, events, keys.send, keys.receive, selected, {
+    retry: { helloText, readyText },
+    failureCloseCode: DAEMON_RECORD_FAILURE_CLOSE_CODE,
+  }, { suite, handshakeHash });
+}
+
+/**
+ * Splits, and hands the resume key to `take`, which owns it once it returns. Without `take` the key is zeroed; when
+ * `take` throws or returns anything (an async callback's promise), the key and both transport states are, since
+ * nothing will install them.
+ */
+function splitHandingOver(noise: NoiseHandshake, take: ((key: Uint8Array) => undefined) | undefined): { send: CipherState; receive: CipherState } {
+  const keys = noise.split();
+  if (!take) {
+    keys.resume.fill(0);
+    return keys;
+  }
+  try {
+    const returned: unknown = take(keys.resume);
+    if (returned !== undefined) throw new TypeError("onResumeKey must take the key synchronously and return nothing");
+  } catch (error) {
+    keys.resume.fill(0);
+    keys.send.clear();
+    keys.receive.clear();
+    throw error;
+  }
+  return keys;
+}
+
+/**
+ * A protected channel that is open at once over `transport`, from two keys given by the caller instead of a
+ * handshake. Every option is read first; from then on each key belongs to a new strict cipher state at nonce 0, and
+ * when the channel cannot be built both keys are zeroed before this throws. The transport carries no hello or ready,
+ * and a hello on it is never answered.
+ */
+export function openKeyedSecureChannel(transport: Transport, options: KeyedSecureChannelOptions): SecureChannel {
+  const { role, sendKey, receiveKey, binaryCiphertext, cancelled } = options;
+  const events = options.events ?? {};
+  const failureCloseCode = role === "client" ? PROTECTED_RECORD_FAILED_CLOSE_CODE : DAEMON_RECORD_FAILURE_CLOSE_CODE;
+  const sender = new CipherState();
+  const receiver = new CipherState();
+  sender.initializeKey(sendKey);
+  receiver.initializeKey(receiveKey);
+  return new ProtectedChannel(transport, events, sender, receiver, { binaryCiphertext }, { retry: null, failureCloseCode, cancelled });
 }
 
 async function acceptLegacyHello(
@@ -829,24 +980,35 @@ class ProtectedChannel implements InnerChannel {
       /** Daemon side only: exact transcript used to answer identical retries. */
       retry: DaemonRetryTranscript | null;
       failureCloseCode: number;
+      /** Keyed channels only: see {@link KeyedSecureChannelOptions.cancelled}. */
+      cancelled?: (() => boolean) | undefined;
     },
-    private readonly handshake: { suite: number; handshakeHash: Uint8Array },
+    /** The handshake this channel came from; a keyed channel ran none. */
+    private readonly handshake?: { suite: number; handshakeHash: Uint8Array },
   ) {
     // A cleared state must never pass a record through in the clear.
     sender.strict();
     receiver.strict();
-    Object.assign(transport, {
-      onmessage: (message: TransportMessage) => this.handleMessage(message),
-      onclose: (code: number, reason: string) => {
-        this.markClosed();
-        this.events.onclose?.(code, reason);
-      },
-      onerror: (error: Error) => this.events.onerror?.(error),
-    });
+    try {
+      Object.assign(transport, {
+        onmessage: (message: TransportMessage) => this.handleMessage(message),
+        onclose: (code: number, reason: string) => {
+          this.markClosed();
+          this.events.onclose?.(code, reason);
+        },
+        onerror: (error: Error) => this.events.onerror?.(error),
+      });
+    } catch (error) {
+      // A transport that refused some callbacks may hold the others: this channel is closed and its keys are gone.
+      this.state = "closed";
+      sender.clear();
+      receiver.clear();
+      throw error;
+    }
   }
 
   private async handleMessage(message: TransportMessage): Promise<void> {
-    if (this.state !== "open") return;
+    if (this.state !== "open" || this.role.cancelled?.()) return;
     try {
       const handshake = !message.isBinary ? parseHandshakeEnvelope(message.data) : null;
       if (handshake) {
@@ -922,12 +1084,12 @@ class ProtectedChannel implements InnerChannel {
     return { send: Number(this.sender.epoch()), receive: Number(this.receiver.epoch()) };
   }
 
-  suite(): number {
-    return this.handshake.suite;
+  suite(): number | undefined {
+    return this.handshake?.suite;
   }
 
-  handshakeHash(): Uint8Array {
-    return this.handshake.handshakeHash.slice();
+  handshakeHash(): Uint8Array | undefined {
+    return this.handshake?.handshakeHash.slice();
   }
 
   outboundWireByteLength(data: string | ArrayBuffer): number {
@@ -938,8 +1100,12 @@ class ProtectedChannel implements InnerChannel {
   }
 
   close(code = 1000, reason = "Normal closure"): void {
-    this.markClosed();
-    this.transport.close(code, reason);
+    try {
+      this.markClosed();
+    } finally {
+      // A close callback that throws must not keep the transport open.
+      this.transport.close(code, reason);
+    }
   }
 
   private fail(code: number, reason: string): void {
@@ -1157,4 +1323,17 @@ function unref(timer: unknown): void {
   if (typeof timer === "object" && timer !== null && "unref" in timer) {
     (timer as { unref: () => void }).unref();
   }
+}
+
+/** Runs every call in order, even when one throws; once all ran, the first error is thrown. */
+function runAll(calls: ReadonlyArray<(() => void) | undefined>): void {
+  let failure: { error: unknown } | null = null;
+  for (const call of calls) {
+    try {
+      call?.();
+    } catch (error) {
+      failure ??= { error };
+    }
+  }
+  if (failure) throw failure.error;
 }

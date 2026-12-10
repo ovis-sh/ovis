@@ -12,8 +12,8 @@
     "scripts",
     "apps/cli",
     "apps/host/integrations",
-    "site",
-    "app/scripts"
+    "apps/web/site",
+    "apps/mobile/scripts"
   ],
   "exclude": [
     "scripts/*.tmp.ts",

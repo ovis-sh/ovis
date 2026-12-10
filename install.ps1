@@ -469,7 +469,7 @@ function Test-OvisLauncher([string]$Path) {
 }
 # The Ovis launcher (plugin start runs it in place of the Bun launcher), optional: kept in $Release\bin only when its
 # own signed ovis-launcher-server.json names it for this very ovis-server.json and version, as install.sh and
-# scripts/install-keeper.ts check it. Any problem leaves it out and says so; the server installs as before.
+# scripts/install-launcher.ts check it. Any problem leaves it out and says so; the server installs as before.
 function Install-OvisLauncher([string]$At, [string]$Release, [string]$Version) {
     $name = 'ovis-launcher-server.json'
     $without = 'the plugin keeps Ovis running with its Bun launcher'
@@ -671,7 +671,7 @@ command = ["herdr", "plugin", "pane", "open", "--plugin", "$pluginId", "--entryp
 }
 
 # herdr's start at this account's sign-in, Windows' counterpart of the LaunchAgent install.sh sets up on a Mac: the value
-# Ovis under HKCU's Run key, the one the Ovis app sets (app/windows/src/LoginItem.cs), so there is one start whichever of
+# Ovis under HKCU's Run key, the one the Ovis app sets (apps/mobile/windows/src/LoginItem.cs), so there is one start whichever of
 # the two wrote it. It needs no administrator, runs inside the signed-in desktop, so herdr's terminals have it, and shows
 # in Task Manager's Startup apps, where it can be turned off. Ours runs start-herdr.ps1 (Write-HerdrLauncher) in a hidden
 # Windows PowerShell; the app's runs Ovis.exe --start, which does the same with no console, and is left as it is.
