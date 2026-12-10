@@ -9,7 +9,7 @@ it("selects live account browser checks for a moved host route, and recognizes r
   expect(account.surfaces).toContain("account");
   expect(account.matches.some((match) => match.reasons.some((reason) => reason.startsWith("surface account")))).toBe(true);
   expect(account.matches.filter((match) => match.kind === "demo")).toEqual([]);
-  expect(findBrowserChecks(["server/herdr-core/snapshot.ts"]).surfaces).toContain("machines");
+  expect(findBrowserChecks(["packages/hc/snapshot.ts"]).surfaces).toContain("machines");
 });
 
 it("indexes source tokens under both the moved and retained host roots", async () => {

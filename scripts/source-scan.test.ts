@@ -74,15 +74,15 @@ describe("roles", () => {
   it("lists the files of every folder of a role, passes over a folder that is not there, and refuses a scope with no file", () => {
     const root = mkdtempSync(join(tmpdir(), "ovis-roles-"));
     try {
-      for (const file of ["apps/host/index.ts", "server/herdr-core/snapshot.ts", "apps/web/main.tsx", "docs/guide.md"]) {
+      for (const file of ["apps/host/index.ts", "packages/hc/snapshot.ts", "apps/web/main.tsx", "docs/guide.md"]) {
         mkdirSync(join(root, dirname(file)), { recursive: true });
         writeFileSync(join(root, file), "");
       }
-      expect(under(["apps/host"], "**/*.ts", roles, root)).toEqual(["apps/host/index.ts", "server/herdr-core/snapshot.ts"]);
+      expect(under(["apps/host"], "**/*.ts", roles, root)).toEqual(["apps/host/index.ts", "packages/hc/snapshot.ts"]);
       // packages/hc is not there yet: the scope reads the folders that are
       expect(under(["apps/web", "packages/hc"], "**/*.{ts,tsx}", roles, root)).toEqual(["apps/web/main.tsx"]);
       // docs/ is there and holds none, which the other folder of the scope makes up for
-      expect(under(["apps/host", "docs"], "**/*.ts", roles, root)).toEqual(["apps/host/index.ts", "server/herdr-core/snapshot.ts"]);
+      expect(under(["apps/host", "docs"], "**/*.ts", roles, root)).toEqual(["apps/host/index.ts", "packages/hc/snapshot.ts"]);
       expect(() => under(["packages/hc"], "**/*.ts", roles, root)).toThrow("No file matches **/*.ts in a folder of packages/hc that is there (none)");
       expect(() => under(["docs"], "**/*.ts", roles, root)).toThrow("No file matches **/*.ts in a folder of docs that is there (docs)");
       expect(() => under(["server"], "**/*.ts", roles, root)).toThrow("server is the home of no role");

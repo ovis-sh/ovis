@@ -265,8 +265,8 @@ describe("herdr socket", () => {
 
   it(`subscribes to status only in ${host}/herdr-host/collector.ts`, () => {
     const subscribers = matches(serverCode(), /\bsubscribeEvents\b/).filter((match) => match.file !== `${host}/herdr/client.ts` && match.file !== `${host}/herdr-host/collector.ts`);
-    // server/herdr-core/core.fake.ts is the tests' stand-in for hc, answering the method as hc does
-    // server/herdr-core/event-stream.ts opens that hc stream for the adapter (and the terminal screen)
+    // packages/hc/core.fake.ts is the tests' stand-in for hc, answering the method as hc does
+    // packages/hc/event-stream.ts opens that hc stream for the adapter (and the terminal screen)
     const HC_STREAM_TYPES = [`${host}/herdr-core/adapter.ts`, ...["event-stream.ts", "hc-api.generated.ts", "connection.ts", "core.fake.ts"].map((name) => within(hc, `herdr-core/${name}`)), `${scripts}/hc-types.ts`, `${host}/herdr-core/pin-label.ts`, `${host}/herdr-core/machine-scope.ts`];
     const raw = matches(ofRoles([host, hc, web, shared, scripts], "**/*.{ts,tsx,mjs,js}").filter((file) => !file.endsWith(".test.ts")), /["']events\.subscribe["']/).filter((match) => match.file !== `${host}/herdr/client.ts` && !HC_STREAM_TYPES.includes(match.file));
     fail([...subscribers, ...raw].map((match) => match.at),
