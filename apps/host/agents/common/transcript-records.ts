@@ -1,10 +1,10 @@
 import { askedQuestions } from "../../../../packages/protocol/askQuestions.ts";
 import type { ConversationPart, ConversationTurn, GoalWaitSources, OmoTaskResult } from "../../../../packages/protocol/protocol.ts";
-import type { SubagentDetail, TaskNotification } from "../claude/claude-subagents.ts";
+import type { SubagentDetail, TaskNotification } from "./subagent-detail.ts";
 import { skillInvocationPrompt, skillPromptMessage } from "./skill-activity.ts";
 import { trimOutput } from "./tool-output.ts";
 import { inlineImageType, ompBlobDigest, ompBlobImageType } from "./codex-images.ts";
-import { omoAnswerEntry, type OmoAskState, omoAskUpdates } from "../omo/omo-ask.ts";
+import { omoAnswerEntry, type OmoAskState, omoAskUpdates } from "./omo-ask.ts";
 
 type Row = Record<string, unknown>;
 export const record = (value: unknown): Row => value !== null && typeof value === "object" && !Array.isArray(value) ? value as Row : {};
