@@ -449,7 +449,15 @@ fi
 echo "fast=$fast"
 echo "$rust_line"
 echo "integration=$(prefer "Integration tests" CI_INTEGRATION_SELF_HOSTED_LABELS "${INTEGRATION_LABELS:-}" 6)"
-echo "hc=${hc_line:-$hosted}"
+# herdr-core live contract (a job for each supported hc) takes the fastest machines' labels like Integration tests while
+# their queue is short. Otherwise it takes the VM runners when its jobs fit there (hc_line), else GitHub-hosted. It
+# never takes the shared pool, where it took a slot of every run.
+hc=$(prefer "herdr-core live contract" CI_INTEGRATION_SELF_HOSTED_LABELS "${INTEGRATION_LABELS:-}" 6)
+if [[ "$hc" == "$linux" ]]; then
+  hc=${hc_line:-$hosted}
+  echo "herdr-core live contract: $hc (not the fastest machines' labels, and never the shared pool)" >&2
+fi
+echo "hc=$hc"
 
 if [[ -n "$winvm_why" ]]; then
   why=$winvm_why

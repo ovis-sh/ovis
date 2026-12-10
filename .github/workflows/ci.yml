@@ -339,10 +339,11 @@ jobs:
     name: herdr-core live contract (${{ matrix.version }})
     needs: changes
     if: needs.changes.outputs.code == 'true' && needs.changes.outputs.server != 'false'
-    # GitHub-hosted: it runs there faster than on the self-hosted pool, where it took a slot of every run. The repository
-    # variable CI_HC_LIVE_LABELS (a self-hosted label list) moves it back; without it the route's hc (the VM runners while
-    # CI_VM_FIRST is "true" and one for each version is free, scripts/ci-runner-route.sh) or GitHub-hosted. Fork pull
-    # requests stay GitHub-hosted whatever either says (scripts/light-runner-workflow.test.ts)
+    # Never the shared self-hosted pool, where it took a slot of every run. The repository variable CI_HC_LIVE_LABELS (a
+    # self-hosted label list) moves it; without it the route's hc: the fastest machines' labels while their queue is
+    # short, else the VM runners while CI_VM_FIRST is "true" and one for each version is free, else GitHub-hosted
+    # (scripts/ci-runner-route.sh). Fork pull requests stay GitHub-hosted whatever either says
+    # (scripts/light-runner-workflow.test.ts)
     runs-on: ${{ inputs.hosted_only && 'ubuntu-24.04' || github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON(vars.CI_HC_LIVE_LABELS || needs.changes.outputs.hc || '"ubuntu-24.04"') }}
     # every version runs and names its failed files, whichever version failed first
     strategy:

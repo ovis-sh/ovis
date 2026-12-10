@@ -630,6 +630,21 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
       expect(both({ ...push, FAKE_GH: actions({ queued: { 1: waiting(3, 200) } }) })).toEqual({ fast: p620, integration: p620 });
     });
 
+    it("take herdr-core live contract too, and once they fall back, the VM runners or GitHub-hosted, never the pool", () => {
+      expect(allOutputs({ ...pr, FAKE_GH: actions({}) }).hc).toEqual(p620);
+      const busy = () => actions({ in_progress: { 1: running(1, p620) }, queued: { 2: waiting(1, 150, p620) } });
+      expect(allOutputs({ ...pr, FAKE_GH: busy() }).hc).toBe("ubuntu-24.04");
+      expect(route({ ...pr, FAKE_GH: busy() }).stderr).toContain(`herdr-core live contract: "ubuntu-24.04" (not the fastest machines' labels, and never the shared pool)`);
+      // twelve free VM runners: the browser jobs' six and the live contract's three leave three
+      const vmLabels = ["self-hosted", "ovis-vm"];
+      const now = Math.floor(Date.now() / 1000);
+      const vm = { VM_LABELS: JSON.stringify(vmLabels), VM_SEEN: String(now - 30), VM_RUNNERS: `${now - 30} 12 12`, ROUTE_NOW: String(now), VM_FIRST: "true" };
+      expect(allOutputs({ ...pr, ...vm, FAKE_GH: actions({}) }).hc).toEqual(p620);
+      expect(allOutputs({ ...pr, ...vm, FAKE_GH: busy() }).hc).toEqual(vmLabels);
+      // without the variable, as before: the VM runners or GitHub-hosted
+      expect(allOutputs({ EVENT_NAME: "pull_request", HEAD_REPO: repo, FAKE_GH: actions({}) }).hc).toBe("ubuntu-24.04");
+    });
+
     it("read past the run that settles the Linux route, while they are still open", () => {
       const state = actions({ queued: { 1: waiting(1, 300), 2: waiting(1, 150, p620) } });
       expect(both({ ...push, FAKE_GH: state })).toEqual({ fast: ovis, integration: ovis });
