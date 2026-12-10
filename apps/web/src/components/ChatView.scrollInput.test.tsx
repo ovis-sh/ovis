@@ -502,7 +502,7 @@ test("a minimap row jump still waiting for the list to settle lands on its row a
     const targets = new Set([...observers].flatMap((observer) => [...observer.targets]));
     for (const row of page.container.querySelectorAll<HTMLElement>("[data-chat-row]")) {
       let target = row.parentElement;
-      while (target !== null && target !== box() && !targets.has(target) && !Object.hasOwn(target, listResize)) target = target.parentElement;
+      while (target !== null && target !== box() && !targets.has(target)) target = target.parentElement;
       if (target && target !== box()) resize(target, height);
     }
   };
@@ -586,7 +586,7 @@ async function mountLaidOutChat(paneId: string, turnCount: number) {
   const rowBox = (row: Element) => {
     const targets = new Set([...observers].flatMap((observer) => [...observer.targets]));
     let target = row.parentElement;
-    while (target !== null && target !== box() && !targets.has(target) && !Object.hasOwn(target, listResize)) target = target.parentElement;
+    while (target !== null && target !== box() && !targets.has(target)) target = target.parentElement;
     if (!target || target === box()) throw new Error("The list did not observe its item");
     return target;
   };
