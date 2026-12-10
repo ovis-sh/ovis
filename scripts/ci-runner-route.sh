@@ -559,9 +559,9 @@ prefer() {
     echo "$linux"; return
   fi
   if [[ "$chosen" == "$linux" ]]; then echo "$linux"; return; fi
-  # with the Linux runners' common label a run's jobs wait for the pool, or for the VMs-first route: a preferred label set
-  # (a VM's, the main runs' reserved one) is not taken
-  if [[ "$linux_labels" != '[]' ]]; then
+  # with the Linux runners' common label a pull request's or an opted-in merge queue run's jobs wait for the pool, or for
+  # the VMs-first route: a preferred label set (a VM's, the main runs' reserved one) is not taken; a push keeps it
+  if [[ "$linux_labels" != '[]' && "$event" != push ]]; then
     echo "$name: self-hosted $linux (CI_LINUX_COMMON_LABELS: $variable is not taken)" >&2
     echo "$linux"; return
   fi

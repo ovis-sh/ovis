@@ -574,6 +574,12 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
       expect(routed({ ...vm, EVENT_NAME: "pull_request", HEAD_REPO: "someone/fork", ...set })).toBe("ubuntu-24.04");
       expect(routed({ ...vm, EVENT_NAME: "workflow_dispatch", ...set })).toBe("ubuntu-24.04");
       expect(routed({ ...vm, EVENT_NAME: "push", REF: "refs/heads/main", ...set })).toEqual(["self-hosted", "self-hosted-ovis"]);
+      // a push keeps Fast checks' and Integration tests' preferred labels and the live contract's route as without it
+      const dedicated = '["self-hosted","self-hosted-ovis-dedicated"]';
+      const pushEnv = { ...vm, EVENT_NAME: "push", REF: "refs/heads/main", FAST_LABELS: dedicated, INTEGRATION_LABELS: dedicated, FAKE_GH: actions({}) };
+      const without = allOutputs(pushEnv);
+      expect(allOutputs({ ...pushEnv, LINUX_COMMON_LABELS: '["self-hosted","ovis-linux"]' })).toEqual(without);
+      expect([without.fast, without.integration]).toEqual([JSON.parse(dedicated), JSON.parse(dedicated)]);
       expect(routed({ ...vm, EVENT_NAME: "merge_group", REF: "refs/heads/gh-readonly-queue/main/pr-1-0123abc", ...set })).toBe("ubuntu-24.04");
     });
 
