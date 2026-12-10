@@ -46,6 +46,20 @@ describe.skipIf(process.platform !== "linux")("on Linux", () => {
     expect(await findLeftovers(NO_GROUP, token)).toEqual([{ pid: child.pid, command: "sleep 30", started: expect.any(String), inGroup: false }]);
   });
 
+  it("names a command as it was written, in UTF-8", async () => {
+    const token = `leftovers-test-${crypto.randomUUID()}`;
+    const env: Record<string, string | undefined> = { ...process.env, [RUN_TOKEN]: token };
+    const child = Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 30000)", "café"], { env, detached: true, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+    started.push(child);
+    const deadline = Date.now() + 5_000;
+    let found = await findLeftovers(2 ** 30, token);
+    while (!(found ?? []).some(({ command }) => command.endsWith(" café")) && Date.now() < deadline) {
+      await Bun.sleep(10);
+      found = await findLeftovers(2 ** 30, token);
+    }
+    expect((found ?? []).map(({ pid, command }) => [pid, command.split(" ").at(-1)])).toEqual([[child.pid, "café"]]);
+  });
+
   it("passes over a process that neither is in the group nor carries the token", async () => {
     const child = await detachedSleep(null);
     expect(pids(await findLeftovers(NO_GROUP, `leftovers-test-${crypto.randomUUID()}`))).not.toContain(child.pid);

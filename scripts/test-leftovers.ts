@@ -43,7 +43,8 @@ export function parseStat(pid: number, stat: string): Proc | null {
 }
 
 const read = (path: string): string | null => {
-  try { return readFileSync(path, "latin1"); } catch { return null; }
+  // UTF-8, as a command line is mostly written: the token's ASCII reads the same either way
+  try { return readFileSync(path, "utf8"); } catch { return null; }
 };
 
 const startOf = (pid: number): string | null => {
