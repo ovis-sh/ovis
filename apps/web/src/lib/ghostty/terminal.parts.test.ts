@@ -368,9 +368,21 @@ describe("the opened terminal", () => {
     // a mouse press lands on whole rows
     host.dispatchEvent(new PointerEvent("pointerdown", { pointerType: "mouse" }));
     expect([priv.fromBottom, priv.subRow]).toEqual([3, 0]);
-    host.dispatchEvent(new WheelEvent("wheel", { deltaY: 1, deltaMode: WheelEvent.DOM_DELTA_PAGE }));
-    // a page is more than a few rows: it glides, and the first frame has not come yet
+    // a page is the screen's six rows, more than a few: it glides there over frames, run here on the fake clock
+    jest.useFakeTimers();
+    const frames = new Map<number, FrameRequestCallback>();
+    let nextFrame = 1;
+    setGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => { frames.set(nextFrame, callback); return nextFrame++; });
+    setGlobal("cancelAnimationFrame", (id: number) => { frames.delete(id); });
+    host.dispatchEvent(new WheelEvent("wheel", { deltaY: -1, deltaMode: WheelEvent.DOM_DELTA_PAGE }));
     expect(priv.fromBottom).toBe(3);
+    for (let step = 0; step < 120 && frames.size > 0; step++) {
+      jest.advanceTimersByTime(16);
+      const due = [...frames.values()];
+      frames.clear();
+      for (const callback of due) callback(performance.now());
+    }
+    expect([priv.fromBottom, priv.subRow]).toEqual([9, 0]);
   });
 
   test("a wheel leaves the view alone where the screen keeps no history, and quiets the screen reader for a moment", async () => {
@@ -410,5 +422,14 @@ describe("the selection's rows", () => {
     // backwards, as a drag up makes it
     expect(rows(priv.makeRowSelection({ start: [9, 13], end: [2, 12], column: true }, 10))).toEqual([null, null, [2, 9], [2, 9]]);
     expect(rows(priv.makeRowSelection({ start: [4, 10], end: [4, 10], column: false }, 10))).toEqual([null, null, null, null]);
+  });
+
+  test("a kept row selection reads the width at each call, as the renderer repaints cached rows after a resize", () => {
+    const term = new GhosttyTerminal({ cols: 20, rows: 4 });
+    terms.push(term);
+    const selected = inside(term).makeRowSelection({ start: [3, 11], end: [5, 13], column: false }, 10);
+    expect(selected(2)).toEqual([0, 20]);
+    term.resize(12, 4);
+    expect([selected(1), selected(2)]).toEqual([[3, 12], [0, 12]]);
   });
 });

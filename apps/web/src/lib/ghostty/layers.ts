@@ -40,8 +40,11 @@ export function underlineLayer(screen: HTMLElement): HTMLElement {
   return underline;
 }
 
-/** the selection's columns on each row of a view whose first row is `viewportY`, a line or a block (`column`) of them */
-export function rowSelection(drawn: ReturnType<Selection["drawnSelection"]>, viewportY: number, cols: number): RowSelection {
+/**
+ * the selection's columns on each row of a view whose first row is `viewportY`, a line or a block (`column`) of them;
+ * the renderer keeps it to repaint cached rows after a resize, so it reads the width at each call
+ */
+export function rowSelection(drawn: ReturnType<Selection["drawnSelection"]>, viewportY: number, cols: () => number): RowSelection {
   return (y) => {
     if (!drawn) return null;
     const line = viewportY + y;
@@ -49,7 +52,7 @@ export function rowSelection(drawn: ReturnType<Selection["drawnSelection"]>, vie
     if (line < Math.min(start[1], end[1]) || line > Math.max(start[1], end[1])) return null;
     const [from, to] = column
       ? [Math.min(start[0], end[0]), Math.max(start[0], end[0])]
-      : [line === start[1] ? start[0] : 0, line === end[1] ? end[0] : cols];
+      : [line === start[1] ? start[0] : 0, line === end[1] ? end[0] : cols()];
     return to > from ? [from, to] : null;
   };
 }

@@ -239,7 +239,7 @@ export class GhosttyTerminal {
   }
 
   private makeRowSelection(drawn: ReturnType<Selection["drawnSelection"]>, viewportY: number): RowSelection {
-    return rowSelection(drawn, viewportY, this.cols);
+    return rowSelection(drawn, viewportY, () => this.cols);
   }
 
   private handleNativeScroll(laidOutFromBottom: number, nextSub: number): void {
