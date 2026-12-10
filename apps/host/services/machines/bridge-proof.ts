@@ -3,22 +3,12 @@
  * file and process are the SSH account's own, and a chosen Ovis's core socket is confined to that account.
  */
 import { createHash } from "node:crypto";
-import { createServer as tcpServer } from "node:net";
 import { posix } from "node:path";
 import { isCoreAdapterSocket } from "../../herdr-core/pipe.ts";
 import { shellQuote } from "../access/machine-security.ts";
 import type { BridgeDescriptor } from "./bridge.ts";
 import { registeredIn } from "./pc-install.ts";
 import type { SshConnection } from "./ssh.ts";
-
-/** A free TCP port on `host`, for a local end of an SSH forward. */
-export async function freePort(host = "127.0.0.1"): Promise<number> {
-  const server = tcpServer();
-  await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(0, host, resolve); });
-  const port = (server.address() as { port: number }).port;
-  await new Promise<void>((resolve) => server.close(() => resolve()));
-  return port;
-}
 
 /**
  * The registry file and live process must belong to the SSH uid, not merely be readable by it. The process is the one
