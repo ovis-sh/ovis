@@ -8,5 +8,6 @@
   "packages/mux/relay-mux-engine.ts#socket": "7a6acad3221ff60df9097b22e24ff4283f7dd9f424bd4fc2a78a75fc31c733b5",
   "packages/mux/relay-mux-engine.ts#accounting": "9fc2c94df36ea9695cbd2138c31689f42127a8f749da0c4b8a9b11abf9adacfa",
   "packages/mux/relay-mux-engine.ts#stream": "d868bb2de02b7accc9de36aa356071dbac9a504f912bf03c12bf1aaf6619310e",
-  "packages/mux/relay-mux-engine.ts#fields": "e9f3a62c6e04b5da8d9dacb37480254f80bd8d5618e7de2c14c174dc1119e35e"
+  "packages/mux/relay-mux-engine.ts#fields": "e9f3a62c6e04b5da8d9dacb37480254f80bd8d5618e7de2c14c174dc1119e35e",
+  "packages/mux/relay-resume.ts#adapter": "95af53f359befc7b4133c6e2f10fb999924ae0a4cf41e48b23877be7c47c7e60"
 }
