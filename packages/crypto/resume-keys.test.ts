@@ -860,6 +860,55 @@ describe("the PC's candidates and the client's step", () => {
     expect(secret.every(isZero)).toBe(true);
   });
 
+  it("signs and sends the same counts when a getter changes on its second read, and the PC accepts", () => {
+    const { pc, client } = session();
+    let reads = 0;
+    const counts = { get received() { return reads++ === 0 ? CLIENT.received : CLIENT.received + 1n; }, submitted: CLIENT.submitted };
+    const lane = next(client).lane(counts);
+    expect(accepted(pc.accept(lane.request, PC)).under).toBe("base");
+    expect(reads).toBe(1);
+  });
+
+  it("takes the counts from a class whose getters live on its prototype", () => {
+    class Counts {
+      get received(): bigint { return CLIENT.received; }
+      get submitted(): bigint { return CLIENT.submitted; }
+    }
+    const { pc, client } = session();
+    expect(accepted(pc.accept(next(client).lane(new Counts()).request, PC)).under).toBe("base");
+  });
+
+  it("keeps each lane's own nonce when the random source reuses one buffer, and only the accepted lane takes", () => {
+    const scratch = new Uint8Array(32);
+    let draws = 0;
+    const reused = (length: number): Uint8Array => {
+      expect(length).toBe(32);
+      return scratch.fill(++draws);
+    };
+    const pc = ResumeCandidates.fromHandshake(range(0x00), range(0x20), source(0x80).random);
+    const client = ResumeClient.fromHandshake(range(0x00), range(0x20), reused);
+    const attempt = next(client);
+    const first = attempt.lane(CLIENT);
+    const second = attempt.lane(CLIENT);
+    const accept = accepted(pc.accept(first.request, PC));
+    expect(second.take(accept.resume.answer, CLIENT)).toEqual({ kind: "refused", reason: "tag" });
+    expect(first.take(accept.resume.answer, CLIENT).kind).toBe("resumed");
+  });
+
+  it("builds no request for an attempt that the random source replaced while drawing its nonce", () => {
+    let hook: (() => void) | null = null;
+    const draws = source(0x10);
+    const client = ResumeClient.fromHandshake(range(0x00), range(0x20), (length) => {
+      const run = hook;
+      hook = null;
+      run?.();
+      return draws.random(length);
+    });
+    const attempt = next(client);
+    hook = () => { client.attempt(); };
+    expect(() => attempt.lane(CLIENT)).toThrow("not the current resume attempt");
+  });
+
   it("never wraps the generation", () => {
     const { client } = session();
     client["lastGen"] = MAX_RESUME_GENERATION - 1;

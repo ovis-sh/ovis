@@ -559,7 +559,7 @@ export class ResumeCandidates {
       }
       // The random source is the caller's and may change this session; if it did, the request is judged again.
       const before = this.transitions;
-      const pcNonce = this.random(RESUME_NONCE_BYTES);
+      const pcNonce = this.random(RESUME_NONCE_BYTES).slice();
       if (this.transitions !== before) continue;
       const { under, held: base } = verified;
       const made = this.derive(request, text, base, own, pcNonce);
@@ -691,10 +691,16 @@ export class ResumeClient {
 
   /** @internal The request of a new lane of `attempt`. */
   request(attempt: ResumeAttempt, counts: { received: bigint; submitted: bigint }): { text: string; nonce: Uint8Array } {
+    this.usable(attempt);
+    // The counts are read once and the draw copied at once: the same values are signed and sent, and a source that
+    // reuses its buffer cannot change this lane's nonce later.
+    const received = counts.received;
+    const submitted = counts.submitted;
+    const nonce = sized(this.random(RESUME_NONCE_BYTES), RESUME_NONCE_BYTES, "client nonce").slice();
+    // The getters and the random source are the caller's: the attempt must still be usable after them.
     const held = this.usable(attempt);
-    const nonce = sized(this.random(RESUME_NONCE_BYTES), RESUME_NONCE_BYTES, "client nonce");
-    const tag = requestTag(held.macs.request, this.root.rid, attempt.gen, nonce, counts.received, counts.submitted);
-    return { text: encodeResumeRequest({ rid: this.root.rid, gen: attempt.gen, nonce, ...counts, tag }), nonce };
+    const tag = requestTag(held.macs.request, this.root.rid, attempt.gen, nonce, received, submitted);
+    return { text: encodeResumeRequest({ rid: this.root.rid, gen: attempt.gen, nonce, received, submitted, tag }), nonce };
   }
 
   /**
