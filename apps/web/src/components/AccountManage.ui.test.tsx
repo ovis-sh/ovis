@@ -364,8 +364,10 @@ describe("Manage account's devices and PCs", () => {
       const root = await mount();
       await act(async () => { action(root, "remove-pc").click(); });
       await act(async () => { press(root, "Remove"); });
+      // the account let the PC go; the pairing is untouched, and the confirm stays open with the load's failure in it
       expect(calls).toEqual([`remove ${"b".repeat(32)}`]);
-      expect(root.querySelector('[role="dialog"]')).toBeNull();
+      expect(failed).toHaveBeenCalledTimes(1);
+      expect(textOf(one(dialog(root), '[role="alert"]'))).not.toBe("");
     } finally { failed.mockRestore(); inShell = false; }
   });
 

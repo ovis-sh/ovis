@@ -9,7 +9,6 @@ import type { SecuritySummary } from "../../../../packages/protocol/access.ts";
 import type { Machine } from "../../../../packages/protocol/machines.ts";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 import { indexedDeviceStore } from "../lib/relay/device.ts";
-import * as SavedPcs from "../lib/relay/updateFlow.ts";
 import { sweepLocks } from "../lib/relay/pcSweepLocks.fixture.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import type { SecurityFacts } from "../lib/useAccess.ts";
@@ -58,11 +57,23 @@ afterEach(async () => {
 
 const button = (label: string) => [...page.container.ownerDocument.querySelectorAll<HTMLButtonElement>("button")].find((found) => found.textContent === label);
 
-it("forgets this device's saved pairing with the PC whose page it is, then goes to the start page", async () => {
-  const steps: string[] = [];
-  const forget = spyOn(SavedPcs, "forgetSavedPc").mockImplementation(async (serverId) => { steps.push(`forget ${serverId}`); });
-  const assign = spyOn(page.window.location, "assign").mockImplementation((url) => { steps.push(`go ${String(url)}`); });
-  undo.push(() => { forget.mockRestore(); assign.mockRestore(); });
+it("forgets this device's saved pairing with the PC whose page it is, and goes to the start page only once it is gone", async () => {
+  const other = "e".repeat(32);
+  const pairings = new Set([here, other]);
+  const removing = Promise.withResolvers<void>();
+  const removal = Promise.withResolvers<void>();
+  const gone: string[] = [];
+  // the real forgetSavedPc runs against the store; its removal is held until the test lets it finish
+  const remove = spyOn(indexedDeviceStore, "remove").mockImplementation(async (serverId) => {
+    removing.resolve();
+    await removal.promise;
+    pairings.delete(serverId);
+    gone.push(serverId);
+  });
+  const went: string[] = [];
+  const left = Promise.withResolvers<void>();
+  const assign = spyOn(page.window.location, "assign").mockImplementation((url) => { went.push(String(url)); left.resolve(); });
+  undo.push(() => { remove.mockRestore(); assign.mockRestore(); });
   await page.render(
     <SettingsProvider><PagePcs machines={[host]} shown>
       <div className="settings-dialog">
@@ -72,6 +83,8 @@ it("forgets this device's saved pairing with the PC whose page it is, then goes 
     </PagePcs></SettingsProvider>,
   );
   await act(async () => { button("Forget this PC")!.click(); });
-  await act(async () => { button("Forget")!.click(); });
-  expect(steps).toEqual([`forget ${here}`, "go /"]);
+  await act(async () => { button("Forget")!.click(); await removing.promise; });
+  expect(went).toEqual([]);
+  await act(async () => { removal.resolve(); await left.promise; });
+  expect([gone, [...pairings], went]).toEqual([[here], [other], ["/"]]);
 });
