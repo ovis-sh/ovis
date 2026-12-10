@@ -1,5 +1,5 @@
 diff --git a/react.d.ts b/react.d.ts
-index b6c7481603f4119495551b3e4c1c071984c144af..7fba09c4ba014c5fb43884bff1029fad3c244d03 100644
+index b6c7481603f4119495551b3e4c1c071984c144af..245dba0f868f49572f99fa6e830677c0aa55a1a5 100644
 --- a/react.d.ts
 +++ b/react.d.ts
 @@ -32,7 +32,7 @@ interface MaintainVisibleContentPositionNormalized<ItemT = any> {
@@ -28,16 +28,19 @@ index b6c7481603f4119495551b3e4c1c071984c144af..7fba09c4ba014c5fb43884bff1029fad
          index: number;
          viewOffset?: number | undefined;
          viewPosition?: number | undefined;
-@@ -676,6 +679,7 @@ type LegendListRef$1 = {
+@@ -676,7 +679,10 @@ type LegendListRef$1 = {
      scrollToOffset(params: {
          offset: number;
          animated?: boolean | undefined;
 +        layoutScroll?: boolean | undefined;
      }): Promise<void>;
++    /** Ends a scroll to the end that has started; a scroll still waiting to start is kept. */
++    endScrollToEnd(): void;
      /**
       * Sets a measured item size and recalculates list positions as needed.
+      * @param itemKey - The key of the item whose size changed.
 diff --git a/react.mjs b/react.mjs
-index 95465f2ab89ce41a10553f58af83618f7310e83c..8d9db06cb51cea25772aa3671a50d0bdb99a4316 100644
+index 95465f2ab89ce41a10553f58af83618f7310e83c..4b6d33bfe21bd40545b555dd31a02f5a3b286849 100644
 --- a/react.mjs
 +++ b/react.mjs
 @@ -1251,7 +1251,40 @@ function calculateOffsetWithOffsetPosition(ctx, offsetParam, params) {
@@ -402,7 +405,7 @@ index 95465f2ab89ce41a10553f58af83618f7310e83c..8d9db06cb51cea25772aa3671a50d0bd
              void contentNode.offsetHeight;
              scrollBy();
              if (resetPaddingRafRef.current !== void 0) {
-@@ -7194,10 +7281,12 @@ function scrollToEnd(ctx, options) {
+@@ -7194,12 +7281,16 @@ function scrollToEnd(ctx, options) {
    }
    const paddingBottom = state.props.stylePaddingBottom || 0;
    const footerSize = peek$(ctx, "footerSize") || 0;
@@ -415,8 +418,12 @@ index 95465f2ab89ce41a10553f58af83618f7310e83c..8d9db06cb51cea25772aa3671a50d0bd
 +    viewOffset: -paddingBottom - footerSize - unmeasured + ((options == null ? void 0 : options.viewOffset) || 0),
      viewPosition: 1
    });
++  // the scroll started here is one to the end, whatever rows come after it (endScrollToEnd)
++  if (state.scrollingTo) state.scrollingTo.toEnd = true;
    return true;
-@@ -7286,6 +7375,7 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+ }
+ 
+@@ -7286,6 +7377,7 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
      }
    };
    const startImperativeScroll = (resolve) => {
@@ -424,7 +431,7 @@ index 95465f2ab89ce41a10553f58af83618f7310e83c..8d9db06cb51cea25772aa3671a50d0bd
      state.scheduledWork.cancel("imperativeScrollReady");
      const token = ++imperativeScrollToken;
      settlePendingImperativeScroll(state);
-@@ -7436,15 +7526,24 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -7436,15 +7528,40 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
          params.index >= 0 ? () => isScrollToIndexReady(params.index) : void 0
        );
      },
@@ -453,6 +460,22 @@ index 95465f2ab89ce41a10553f58af83618f7310e83c..8d9db06cb51cea25772aa3671a50d0bd
 +        }
 +        return false;
 +      });
++    },
++    // A scroll to the end that has started keeps the end in view as rows change size until its scroll
++    // event or its timer ends it; it ends here, as its timer would. A scroll still waiting to start, and
++    // one to a row, are left alone (scrollToItem with no row would supersede them).
++    endScrollToEnd: () => {
++      const scrollingTo = state.scrollingTo;
++      if (!scrollingTo || scrollingTo.isInitialScroll || !scrollingTo.toEnd) {
++        return;
++      }
++      // A request made since this scroll began and still waiting to start holds the resolver: it is that
++      // request's, resolved when its own scroll is over, not when this one ends.
++      const waiting = state.pendingScrollToEnd !== void 0 || state.scheduledWork.has("imperativeScrollReady");
++      const resolveWaiting = waiting ? state.pendingScrollResolve : void 0;
++      if (waiting) state.pendingScrollResolve = void 0;
++      finishScrollTo(ctx);
++      if (waiting) state.pendingScrollResolve = resolveWaiting;
 +    },
      scrollToOffset: (params) => runScrollWithPromise(() => {
        scrollTo(ctx, params);

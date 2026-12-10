@@ -15,7 +15,7 @@ import { OPENCODE_TOOL_REF } from "../agents/opencode/opencode.ts";
 import { openCodeFlagVersion, openCodeInstalledVersion } from "../agents/opencode/opencode-service.ts";
 import { DevinHistoryChanged } from "../agents/devin/devin.ts";
 import { agentRename, HerdrError, integrationList, layoutSetSplitRatio, paneClear, paneClose, paneFind, paneFocus, paneGet, paneMoveBeside, paneProcessInfo, paneRead, paneRename, paneResize, paneScroll, paneScrollInfo, paneSelectionRead, paneSendKeys, paneSendText, paneSplit, paneSwap, paneSwapWith, paneZoom } from "../herdr/client.ts";
-import { plainPosixShell } from "../agents/common/shell-agent.ts";
+import { plainPosixShell } from "../platform/shell-quote.ts";
 import { paneContext, resolveAgent } from "../agents/common/pane-context.ts";
 import { versionSourceOf } from "../panes/pane-agent.ts";
 import { capabilities } from "../runtime/capabilities.ts";
@@ -465,7 +465,7 @@ export async function handlePaneRequest(request: Request, url: URL, pathname: st
           // pending's omp start guard counts typing before the first key lands
           if (text) personTyped?.(paneId);
           // a line typed into a shell ends with the Enter a person presses (CR), as Ovis's own start lines do
-          // (shell-agent.ts): herdr-core holds a send for up to a minute while a typed line has no CR, Ctrl+C or Ctrl+U,
+          // (shell-agents.ts): herdr-core holds a send for up to a minute while a typed line has no CR, Ctrl+C or Ctrl+U,
           // so one ended with LF, which the shell runs all the same, would hold the chat of the agent it started (#5525).
           // Only a plain POSIX shell known to be in front: anything else (an agent, one behind ssh, a pane not read)
           // keeps its bytes, as LF is Ctrl+J there, a new line in an agent's box

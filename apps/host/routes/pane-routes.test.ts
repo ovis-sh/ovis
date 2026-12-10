@@ -14,7 +14,7 @@ import * as directories from "../services/files/directories.ts";
 import { handlePaneRequest } from "./pane-routes.ts";
 import { createServer } from "../index.ts";
 import { resolveAgent } from "../agents/common/pane-context.ts";
-import { paneAgentOf } from "../panes/pane-agent.ts";
+import { paneAgentOf, versionSourceOf } from "../panes/pane-agent.ts";
 import { openCodeServiceOptions } from "../agents/opencode/opencode-service.ts";
 import * as conversation from "../panes/conversation.ts";
 import * as processStart from "../platform/process-start.ts";
@@ -644,7 +644,8 @@ it("answers OpenCode's commands for a folder with no pane while its opencode.jso
   const fifo = join(project, "opencode.json");
   expect(await Bun.spawn(["mkfifo", fifo]).exited).toBe(0);
   const opening = join(root, "fifo-opening");
-  const writer = Bun.spawn(["sh", "-c", `sleep 20; touch '${opening}'; printf '{}' > '${fifo}'`]);
+  // a group of its own, which is ended whole: its sleep too, not only the shell
+  const writer = Bun.spawn(["sh", "-c", `sleep 20; touch '${opening}'; printf '{}' > '${fifo}'`], { detached: true });
   try {
     const url = new URL(`http://x/api/agent/commands?agent=opencode&cwd=${encodeURIComponent(project)}`);
     const response = (await handlePaneRequest(new Request(url), url, "/api/agent/commands", { openCodeStateDir: join(root, "no-opencode-state") }))!;
@@ -652,7 +653,8 @@ it("answers OpenCode's commands for a folder with no pane while its opencode.jso
     expect(response.status).toBe(200);
     expect(((await response.json()) as { commands: unknown[] }).commands.length).toBeGreaterThan(0);
   } finally {
-    writer.kill();
+    process.kill(-writer.pid, "SIGKILL");
+    await writer.exited;
     rmSync(fifo, { force: true });
     if (homeBefore === undefined) delete process.env["HOME"];
     else process.env["HOME"] = homeBefore;
@@ -683,6 +685,22 @@ it("reads a version from the store the pane's own transcript names, and leaks no
   expect(resolveAgent(pane("claude"), { omo: { agentDir: null, pluginDir: null } }, { path: first })).toEqual({ agent: "omo", version: null });
   expect(resolveAgent({ agent_session: { agent: "codex" } } as never, null).agent).toBe("codex");
   expect(resolveAgent({} as never, null)).toEqual({ agent: null, version: null });
+});
+
+it("reads an OpenCode pane's version with the reader its source hands in, and none for a session that records none", () => {
+  const database = join(root, "opencode-versions.db");
+  const db = new Database(database, { create: true });
+  db.exec("CREATE TABLE session_v2 (id text PRIMARY KEY, project_id text NOT NULL, slug text NOT NULL, directory text NOT NULL, title text, version text NOT NULL, revert text, time_created integer NOT NULL, time_updated integer NOT NULL)");
+  const insert = db.query("INSERT INTO session_v2 (id, project_id, slug, directory, title, version, time_created, time_updated) VALUES (?, 'global', 's', ?, 't', ?, 0, 0)");
+  insert.run("ses_paneRoutesKept", root, "1.19.3");
+  insert.run("ses_paneRoutesBlank", root, "");
+  db.close();
+  const pane = { agent: "opencode" } as never;
+  const source = (session: string) => versionSourceOf({ source: "opencode-transcript", path: database, session });
+  expect(resolveAgent(pane, null, source("ses_paneRoutesKept")).version).toBe("1.19.3");
+  expect(resolveAgent(pane, null, source("ses_paneRoutesBlank")).version).toBeNull();
+  expect(resolveAgent(pane, null, source("ses_paneRoutesGone")).version).toBeNull();
+  expect(resolveAgent(pane, null, { path: database, sessionId: "ses_paneRoutesKept" }).version).toBeNull();
 });
 
 it("asks the share rule about the folder an agent's commands are listed for, as one nobody chose and no pane's", async () => {
