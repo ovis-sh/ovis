@@ -22,6 +22,10 @@ export const RESUME_ANSWER_MS = 5_000;
 export const RESUME_CONFIRM_MS = 5_000;
 /** On thaw every pending timer of the session gets at least this much of its time left. */
 export const RESUME_TIMER_GRACE_MS = 10_000;
+/** How long after a resume what arrives is paced into the engine: the time a spent frame burst takes to refill (8192 at 4096 a second). */
+export const RESUME_PACE_MS = 2_000;
+/** The most records that wait for their turn; past it the peer sent a whole burst faster than the limit. */
+const RESUME_PACE_QUEUE = 8_192;
 /** The PC's resume window by default (WELCOME `resume_window_ms`). */
 export const RESUME_WINDOW_MS = 60_000;
 /**
@@ -231,6 +235,10 @@ export class ResumeAdapter {
   private readonly parked: { resolve: () => void; reject: (error: Error) => void }[] = [];
   private keeping: boolean;
   private ended = false;
+  /** Until when, on the engine's clock, a resume's burst is paced into the engine, and what waits for its turn. */
+  private pacingUntil = -Infinity;
+  private readonly admitting: (() => void)[] = [];
+  private wake: CancelTimer | undefined;
 
   /**
    * `keep`: copy counted frames from the start (an end that may make the session resumable); a session that is not
@@ -319,10 +327,48 @@ export class ResumeAdapter {
     return receiptFrame(this.receivedCount);
   }
 
-  /** The peer's authenticated count: flight up to it is released, as a receipt from the peer would. */
+  /**
+   * The peer's authenticated count: flight up to it is released, as a receipt from the peer would, without spending
+   * any of the peer's receive allowance (it is no frame of the peer's).
+   */
   acknowledge(peerReceived: bigint): void {
-    this.engine?.receive(receiptFrame(peerReceived));
+    this.engine?.reconcile(peerReceived);
     this.prune();
+  }
+
+  /**
+   * After a resume both ends send at once what the other's allowance would have taken over time: the peer's proof or
+   * receipt, every frame above this end's count, and its acknowledgements of what this end sends again, while this
+   * end's allowance stood still as long as the session was held. For one burst's refill time from here, what arrives
+   * reaches the engine only as fast as its frame rate allows, in order; after that the normal limit applies alone.
+   */
+  paceAfterResume(): void {
+    this.pacingUntil = this.clock.now() + RESUME_PACE_MS;
+  }
+
+  /** A record decrypted on the live carrier goes to the engine through here: `pass` runs when the engine may take it. */
+  admit(pass: () => void): void {
+    const pacing = this.clock.now() < this.pacingUntil;
+    if (this.admitting.length === 0 && (!pacing || !this.engine || this.engine.receiveWait() === 0)) { pass(); return; }
+    // a peer that sends a whole burst faster than the limit is failed as the engine would fail it
+    if (this.admitting.length >= RESUME_PACE_QUEUE) {
+      this.admitting.length = 0;
+      this.engine?.fail("resource_exhausted", "Frame rate exceeded");
+      return;
+    }
+    this.admitting.push(pass);
+    this.admitNext();
+  }
+
+  private admitNext(): void {
+    while (this.admitting.length > 0 && this.engine && !this.wake) {
+      const wait = this.engine.receiveWait();
+      if (wait > 0) {
+        this.wake = this.clock.setTimeout(() => { this.wake = undefined; this.admitNext(); }, wait);
+        return;
+      }
+      this.admitting.shift()!();
+    }
   }
 
   /**
@@ -344,6 +390,9 @@ export class ResumeAdapter {
   end(): void {
     this.ended = true;
     this.carrier = undefined;
+    this.admitting.length = 0;
+    this.wake?.();
+    this.wake = undefined;
     this.stopKeeping();
   }
 

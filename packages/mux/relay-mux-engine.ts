@@ -1323,6 +1323,17 @@ export class MuxEngine {
     this.timer(() => this.shutdown(this.fatal ?? new MuxProtocolError(code, message, receipts, hold)), 5000);
     this.kick();
   }
+  /**
+   * Takes an authenticated count of the peer's from outside the frame stream (a resume's counts): the flight up to it is
+   * released as a receipt would release it, but nothing was received, so no frame of the peer's allowance is spent.
+   */
+  reconcile(through: bigint): void {
+    this.receipt(through);
+  }
+  /** How long until the peer's next frame fits the receive rate, 0 when one fits now; nothing is spent. */
+  receiveWait(): number {
+    return this.frameBucket.ready(this.options.clock.now()) ? 0 : this.frameBucket.untilNext();
+  }
   carrierLost(error = new MuxProtocolError("internal_error", "Carrier lost")): void { this.shutdown(error); }
   private shutdown(error: MuxProtocolError): void {
     if (this.state === "closed") return;
