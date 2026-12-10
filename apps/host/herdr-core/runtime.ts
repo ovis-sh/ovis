@@ -18,7 +18,7 @@ import { opencodeDatabasePath, opencodeRootSessions, opencodeSessionsTitled, ope
 import { processEnvironment } from "../agents/letta/letta-store.ts";
 import { HERDR_CORE, serveRuntime } from "../runtime/capabilities.ts";
 import { holdFolderForLife, holdForLife, OwnerGuardBusy } from "../platform/owner-guard.ts";
-import type { RuntimeName } from "../../../shared/machines.ts";
+import type { RuntimeName } from "../../../packages/protocol/machines.ts";
 
 export type Runtime = RuntimeName;
 
