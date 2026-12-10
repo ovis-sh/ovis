@@ -476,8 +476,24 @@ type MarkerOwner = { pid: number; checkout: string; start?: string };
 
 export type Ticket = { at: number; port: number };
 
+/**
+ * The slots a check.ts from before the limit rose to 12 knew: they sit right below the admission port, the ticket
+ * desk and the tickets, which therefore stay where that check.ts looks for them while both run on one host (a
+ * branch that has not merged main yet), and every slot past them takes a port after the last ticket.
+ */
+const FIRST_SLOTS = 8;
+/** The port of slot <index> from <base>: the first FIRST_SLOTS in a row, the rest after the tickets. */
+export function slotPort(base: number, index: number): number {
+  return index < FIRST_SLOTS ? base + index : base + FIRST_SLOTS + 2 + QUEUE_TICKETS + (index - FIRST_SLOTS);
+}
+
+/** The admission port: right after the slots scanned, and never past the first FIRST_SLOTS. */
+function admissionPortOf(base: number, slots: number, scan: number): number {
+  return base + Math.min(Math.max(slots, scan), FIRST_SLOTS);
+}
+
 export function ticketDesk(base: number, slots: number, scan: number): number {
-  return base + Math.max(slots, scan) + 1;
+  return admissionPortOf(base, slots, scan) + 1;
 }
 
 export function ticketPorts(base: number, slots: number, scan: number): number[] {
@@ -788,7 +804,7 @@ async function claimMarker(marker: string, pid: number, checkout: string, alive:
 export async function acquire(
   { slots, checkout, base = DEFAULT_LOCK_PORT, pid = process.pid, scan = MAX_RUNS_LIMIT, resources = [], reports = [], checkoutLock, ticket, retry = false, fileTakeover = process.platform !== "linux", dir }: { slots: number; checkout: string; base?: number; pid?: number; scan?: number; resources?: readonly string[]; reports?: readonly string[]; checkoutLock?: string; ticket?: Ticket; retry?: boolean; fileTakeover?: boolean; dir?: string },
 ): Promise<{ release: () => void; port: number | null } | { refused: "busy" | "same-checkout" | "resource"; holders: SlotHolder[]; resource?: string }> {
-  const admissionPort = base + Math.max(slots, scan);
+  const admissionPort = admissionPortOf(base, slots, scan);
   const claims = [...resources.map((path) => ({ path, report: false, checkout: false })), ...reports.map((path) => ({ path, report: true, checkout: false }))];
   if (checkoutLock) claims.push({ path: checkoutLock, report: true, checkout: true });
   // A waiting run (`retry`, with a ticket or without one when every ticket was held) with an older
@@ -833,13 +849,13 @@ export async function acquire(
       if (queued.length > 0) return { refused: "busy", holders: queued };
     }
     for (let index = 0; index < slots; index++) {
-      const port = base + index;
+      const port = slotPort(base, index);
       const result = await lock(port, pid, checkout, dir);
       if ("release" in result) { taken = { release: result.release, port }; break; }
     }
     const holders: SlotHolder[] = [];
     for (let index = 0; slots > 0 && index < Math.max(slots, scan); index++) {
-      const port = base + index;
+      const port = slotPort(base, index);
       if (port === taken?.port) continue;
       const holder = await ask(port, dir);
       if (holder) holders.push({ ...holder, port });
