@@ -58,7 +58,7 @@ function missingWorkflowPaths(file: string, workflow: PathWorkflow, tracked: str
   const missing: string[] = [];
   const checkPattern = (location: string, entry: string, hash = false) => {
     if (!hash && entry.startsWith("!")) return;
-    const pattern = hash ? posix.normalize(entry.replace(/^!/, "").replace(/^\//, "") || ".") : entry;
+    const pattern = hash && entry !== "" ? posix.normalize(entry.replace(/^!/, "").replace(/^\//, "")) : entry;
     const glob = new Bun.Glob(pattern);
     // hashFiles also walks the files below a matched directory.
     const below = hash ? new Bun.Glob(pattern === "." || pattern === "./" ? "**" : `${pattern.replace(/\/$/, "")}/**`) : undefined;
@@ -94,7 +94,7 @@ function missingWorkflowPaths(file: string, workflow: PathWorkflow, tracked: str
       }
       // Do not infer shell control flow. Only a preceding, unconditional mkdir step is evidence.
       const mkdir = /^mkdir[ \t]+(?:-p[ \t]+)?((?![-/])[\w./-]+)$/.exec(step.run?.trim() ?? "");
-      if (mkdir?.[1] && !step.if && !("continue-on-error" in step)) created.add(posix.join(dir ?? jobDir ?? workflowDir ?? ".", mkdir[1]));
+      if (mkdir?.[1] && step.if === undefined && !("continue-on-error" in step)) created.add(posix.join(dir ?? jobDir ?? workflowDir ?? ".", mkdir[1]));
     }
     if (!usedJobDir) checkDirectory(`jobs.${job}.defaults.run`, jobDir);
   }
