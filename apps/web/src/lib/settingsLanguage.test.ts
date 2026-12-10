@@ -57,14 +57,16 @@ describe("the language SettingsProvider shows", () => {
   it("has t() outside a component follow the language it switches to", async () => {
     const arrived = Promise.withResolvers<void>();
     spyOn(dictionaries, "loadLanguage").mockImplementation(() => arrived.promise);
-    DICTIONARIES.ja = { "Rename pane": "ペインの名前を変更" };
+    const shipped = DICTIONARIES.ja;
+    DICTIONARIES.ja = { ...shipped, "Rename pane": "ペインの名前を変更" };
     try {
       await page.render(createElement(SettingsProvider, null, createElement(Probe)));
       expect([t("Rename pane"), currentLocale()]).toEqual(["Rename pane", "en-US"]);
       await act(async () => { arrived.resolve(); await arrived.promise; });
       expect([t("Rename pane"), currentLocale()]).toEqual(["ペインの名前を変更", "ja-JP"]);
     } finally {
-      delete DICTIONARIES.ja;
+      if (shipped === undefined) delete DICTIONARIES.ja;
+      else DICTIONARIES.ja = shipped;
       setCurrentLanguage("en");
     }
   });
