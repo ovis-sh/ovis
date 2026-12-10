@@ -179,7 +179,7 @@ describe("reading the records back from a run", () => {
   });
 
   it("carries the runner's resources, and drops numbers of another shape", () => {
-    const resources = { seconds: 60, throttledPercent: 12.5, throttledSeconds: 7.5, memorySomeSeconds: 0.4, memoryFullSeconds: 0, infraSuspect: true };
+    const resources = { seconds: 60, throttledPercent: 12.5, throttledSeconds: 7.5, memorySomeSeconds: 0.4, memoryFullSeconds: 0, memoryScope: "cgroup" as const, infraSuspect: true };
     expect(recordsOf({ title: FLAKE_TITLE, message: line({ ...record, resources }) }).records).toEqual([{ ...record, resources }]);
     expect(recordsOf({ title: FLAKE_TITLE, message: line({ ...record, resources: { ...resources, throttledPercent: "12" } }) }).records).toEqual([record]);
   });

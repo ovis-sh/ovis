@@ -18,6 +18,8 @@ import { reportResources, resourceClock, type Resources } from "./runner-resourc
 const suite = process.argv[2];
 if (suite !== "unit" && suite !== "integration") throw new Error("Usage: bun scripts/ci-tests.ts unit|integration");
 const kind: "unit" | "integration" = suite;
+// from the runner's start, its setup included: what the tests ran under (scripts/runner-resources.ts)
+const clock = resourceClock();
 const timings = readTestTimings();
 const integrationShard = process.env["INTEGRATION_SHARD"]?.trim();
 const selected = suiteTestFiles(testFiles(process.cwd()), suite, { timings, shard: integrationShard });
@@ -43,7 +45,6 @@ const totals = { pass: 0, fail: 0, skip: 0 };
 const failures: { file: string; output: string; resources: Resources }[] = [];
 const unread: string[] = [];
 const startedAt = Date.now();
-const clock = resourceClock();
 
 /** Counts a file's first run. One that failed, or printed no count to read, is one of `failures`. */
 function tally(file: string, { code, output }: FileRun): void {

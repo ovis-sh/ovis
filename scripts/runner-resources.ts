@@ -1,11 +1,17 @@
 /**
  * How starved the runner was while the tests ran, read from the job's own cgroup: the CPU throttling of its quota
  * (`cpu.stat`: the share of the scheduler's periods in which the quota ran out) and the time its tasks stalled on
- * memory (`memory.pressure`, else the host's /proc/pressure/memory). The test runners (scripts/ci-tests.ts,
- * scripts/ci-browser-parallel.ts) take a sample when they start; each flake record carries what changed from then to
- * the moment it failed, and the job summary what changed over the whole run. A record over INFRA_SUSPECT_PERCENT
- * throttled is `infraSuspect`: the runner, not only the test, may be to blame. Each number is null where this host does
- * not tell it (no quota, PSI off, not Linux).
+ * memory (`memory.pressure`, else the host's /proc/pressure/memory, which is said to be the host's). The test runners
+ * (scripts/ci-tests.ts, scripts/ci-browser-parallel.ts) take a sample when they start; each flake record carries what
+ * changed from then to the moment it failed, and the job summary what changed over the whole run. A record over
+ * INFRA_SUSPECT_PERCENT throttled is `infraSuspect`: the runner, not only the test, may be to blame.
+ *
+ * The cgroup's folder is found through /proc/self/mountinfo: a cgroup filesystem mounted at P from its root R holds the
+ * process's cgroup C at P + (C less R), and only when C is under R (a container sees its own cgroup at its mount's root;
+ * a host sees the whole tree). A cgroup no mount reaches is not read, rather than a parent's or the host's in its place;
+ * a limit set on an ancestor outside the container's view is not seen either. Each number is null where this host does
+ * not tell it (no quota, PSI off, not Linux, a counter that went back), and a number is the difference of two samples
+ * only when both came from the same file.
  */
 import { appendFileSync, readFileSync } from "node:fs";
 
@@ -16,6 +22,11 @@ export type ReadFile = (path: string) => string | null;
 const readText: ReadFile = (path) => {
   try { return readFileSync(path, "utf8"); } catch { return null; }
 };
+
+interface Counted<T> {
+  readonly source: string;
+  readonly value: T;
+}
 
 interface CpuStat {
   readonly periods: number;
@@ -30,8 +41,8 @@ interface MemoryPressure {
 
 export interface CgroupSample {
   readonly at: number;
-  readonly cpu: CpuStat | null;
-  readonly memory: MemoryPressure | null;
+  readonly cpu: Counted<CpuStat> | null;
+  readonly memory: Counted<MemoryPressure> | null;
 }
 
 export interface Resources {
@@ -40,6 +51,8 @@ export interface Resources {
   readonly throttledSeconds: number | null;
   readonly memorySomeSeconds: number | null;
   readonly memoryFullSeconds: number | null;
+  /** "host" when the memory stalls are the whole host's (/proc/pressure/memory), not the job's cgroup's */
+  readonly memoryScope?: "cgroup" | "host" | null;
   readonly infraSuspect: boolean;
 }
 
@@ -49,39 +62,57 @@ const fields = (text: string): Map<string, number> =>
     return key && value !== undefined && /^\d+$/.test(value) ? [[key, Number(value)] as const] : [];
   }));
 
-/** The cgroup paths of this process: v2's one (`0::/path`), and v1's cpu controller's, by its mount's name. */
-function cgroupPaths(read: ReadFile): { v2: string | null; v1cpu: { mount: string; path: string } | null } {
+interface Mount {
+  readonly root: string;
+  readonly point: string;
+  readonly type: string;
+  readonly options: readonly string[];
+}
+
+/** /proc/self/mountinfo's cgroup mounts: `id parent dev root point options ... - type source super-options`. */
+export function cgroupMounts(mountinfo: string): Mount[] {
+  const unescape = (path: string): string => path.replace(/\\([0-7]{3})/g, (_, octal: string) => String.fromCharCode(Number.parseInt(octal, 8)));
+  return mountinfo.split("\n").flatMap((line) => {
+    const [head, tail] = line.split(" - ");
+    const before = head?.split(" ") ?? [];
+    const [type, , superOptions] = tail?.split(" ") ?? [];
+    if (before.length < 5 || (type !== "cgroup2" && type !== "cgroup")) return [];
+    return [{ root: unescape(before[3]!), point: unescape(before[4]!), type, options: (superOptions ?? "").split(",") }];
+  });
+}
+
+/** Where a mount shows cgroup `path`: its point plus the path below its root, or null when the path is not under it. */
+export function folderOf(mount: Mount, path: string): string | null {
+  const root = mount.root === "/" ? "" : mount.root.replace(/\/+$/, "");
+  if (path !== root && !path.startsWith(`${root}/`)) return null;
+  const below = path.slice(root.length).replace(/\/+$/, "");
+  return `${mount.point.replace(/\/+$/, "")}${below}` || "/";
+}
+
+/** The folders of this process's cgroup: v2's (`0::/path`), and v1's cpu controller's. */
+function cgroupFolders(read: ReadFile): { v2: string | null; v1cpu: string | null } {
+  const mounts = cgroupMounts(read("/proc/self/mountinfo") ?? "");
   let v2: string | null = null;
-  let v1cpu: { mount: string; path: string } | null = null;
+  let v1cpu: string | null = null;
   for (const line of (read("/proc/self/cgroup") ?? "").split("\n")) {
     const [id, controllers, ...rest] = line.split(":");
     const path = rest.join(":");
-    if (id === "0" && controllers === "") v2 = path;
-    else if (controllers?.split(",").includes("cpu")) v1cpu = { mount: controllers, path };
+    if (id === "0" && controllers === "") {
+      v2 = mounts.filter((mount) => mount.type === "cgroup2").map((mount) => folderOf(mount, path)).find((folder) => folder !== null) ?? null;
+    } else if (controllers?.split(",").includes("cpu")) {
+      v1cpu = mounts.filter((mount) => mount.type === "cgroup" && mount.options.includes("cpu")).map((mount) => folderOf(mount, path)).find((folder) => folder !== null) ?? null;
+    }
   }
   return { v2, v1cpu };
 }
 
-/** The first of `dirs` (the cgroup's own folder, then the mount's root, as a container sees its own) that has `file`. */
-const firstRead = (read: ReadFile, dirs: readonly string[], file: string): string | null => {
-  for (const dir of dirs) {
-    const text = read(`${dir.replace(/\/+$/, "")}/${file}`);
-    if (text !== null) return text;
-  }
-  return null;
-};
-
-function cpuStat(read: ReadFile, paths: ReturnType<typeof cgroupPaths>): CpuStat | null {
-  if (paths.v2 !== null) {
-    const stat = firstRead(read, [`/sys/fs/cgroup${paths.v2}`, "/sys/fs/cgroup"], "cpu.stat");
-    const values = stat === null ? null : fields(stat);
-    if (values?.has("nr_periods")) return { periods: values.get("nr_periods")!, throttled: values.get("nr_throttled") ?? 0, throttledSeconds: (values.get("throttled_usec") ?? 0) / 1e6 };
-  }
-  if (paths.v1cpu !== null) {
-    const root = `/sys/fs/cgroup/${paths.v1cpu.mount}`;
-    const stat = firstRead(read, [`${root}${paths.v1cpu.path}`, root], "cpu.stat");
-    const values = stat === null ? null : fields(stat);
-    if (values?.has("nr_periods")) return { periods: values.get("nr_periods")!, throttled: values.get("nr_throttled") ?? 0, throttledSeconds: (values.get("throttled_time") ?? 0) / 1e9 };
+function cpuStat(read: ReadFile, folders: ReturnType<typeof cgroupFolders>): Counted<CpuStat> | null {
+  for (const [folder, unit, key] of [[folders.v2, 1e6, "throttled_usec"], [folders.v1cpu, 1e9, "throttled_time"]] as const) {
+    if (folder === null) continue;
+    const source = `${folder}/cpu.stat`;
+    const text = read(source);
+    const values = text === null ? null : fields(text);
+    if (values?.has("nr_periods")) return { source, value: { periods: values.get("nr_periods")!, throttled: values.get("nr_throttled") ?? 0, throttledSeconds: (values.get(key) ?? 0) / unit } };
   }
   return null;
 }
@@ -96,62 +127,89 @@ export function parsePressure(text: string): MemoryPressure | null {
   return some === null ? null : { someSeconds: some, fullSeconds: total("full") };
 }
 
-function memoryPressure(read: ReadFile, paths: ReturnType<typeof cgroupPaths>): MemoryPressure | null {
-  const own = paths.v2 === null ? null : firstRead(read, [`/sys/fs/cgroup${paths.v2}`, "/sys/fs/cgroup"], "memory.pressure");
-  const text = own ?? read("/proc/pressure/memory");
-  return text === null ? null : parsePressure(text);
+const HOST_PRESSURE = "/proc/pressure/memory";
+
+function memoryPressure(read: ReadFile, folders: ReturnType<typeof cgroupFolders>): Counted<MemoryPressure> | null {
+  for (const source of [folders.v2 === null ? null : `${folders.v2}/memory.pressure`, HOST_PRESSURE]) {
+    const text = source === null ? null : read(source);
+    const value = text === null ? null : parsePressure(text);
+    if (value !== null) return { source: source!, value };
+  }
+  return null;
 }
 
-export function readSample(read: ReadFile = readText, now = Date.now()): CgroupSample {
-  const paths = cgroupPaths(read);
-  return { at: now, cpu: cpuStat(read, paths), memory: memoryPressure(read, paths) };
+export function readSample(read: ReadFile = readText, now = performance.now()): CgroupSample {
+  const folders = cgroupFolders(read);
+  return { at: now, cpu: cpuStat(read, folders), memory: memoryPressure(read, folders) };
 }
 
 const rounded = (value: number, places = 1): number => Math.round(value * 10 ** places) / 10 ** places;
+/** a difference of two counters of one file, or null when they came from two files or the counter went back */
+const delta = (start: number | null | undefined, end: number | null | undefined): number | null =>
+  start == null || end == null || end < start ? null : end - start;
 
 export function resourcesBetween(start: CgroupSample, end: CgroupSample): Resources {
-  const cpu = start.cpu && end.cpu ? { periods: end.cpu.periods - start.cpu.periods, throttled: end.cpu.throttled - start.cpu.throttled, seconds: end.cpu.throttledSeconds - start.cpu.throttledSeconds } : null;
-  const throttledPercent = cpu && cpu.periods > 0 ? rounded((100 * cpu.throttled) / cpu.periods) : null;
-  const memorySome = start.memory && end.memory ? end.memory.someSeconds - start.memory.someSeconds : null;
-  const memoryFull = start.memory?.fullSeconds != null && end.memory?.fullSeconds != null ? end.memory.fullSeconds - start.memory.fullSeconds : null;
+  const cpu = start.cpu && end.cpu && start.cpu.source === end.cpu.source ? { start: start.cpu.value, end: end.cpu.value } : null;
+  const periods = delta(cpu?.start.periods, cpu?.end.periods);
+  const throttled = delta(cpu?.start.throttled, cpu?.end.throttled);
+  const share = periods !== null && throttled !== null && periods > 0 && throttled <= periods ? (100 * throttled) / periods : null;
+  const memory = start.memory && end.memory && start.memory.source === end.memory.source ? { start: start.memory.value, end: end.memory.value, source: start.memory.source } : null;
+  // two places, so that a share just over the line never reads as the line itself; the mark follows what is shown
+  const throttledPercent = share === null ? null : rounded(share, 2);
+  const throttledSeconds = delta(cpu?.start.throttledSeconds, cpu?.end.throttledSeconds);
+  const memorySome = delta(memory?.start.someSeconds, memory?.end.someSeconds);
+  const memoryFull = delta(memory?.start.fullSeconds, memory?.end.fullSeconds);
   return {
-    seconds: rounded((end.at - start.at) / 1000),
+    seconds: rounded(Math.max(0, end.at - start.at) / 1000),
     throttledPercent,
-    throttledSeconds: cpu ? rounded(cpu.seconds) : null,
+    throttledSeconds: throttledSeconds === null ? null : rounded(throttledSeconds),
     memorySomeSeconds: memorySome === null ? null : rounded(memorySome, 2),
     memoryFullSeconds: memoryFull === null ? null : rounded(memoryFull, 2),
+    memoryScope: memory === null ? null : memory.source === HOST_PRESSURE ? "host" : "cgroup",
     infraSuspect: throttledPercent !== null && throttledPercent > INFRA_SUSPECT_PERCENT,
   };
 }
 
-export function resourceClock(read: ReadFile = readText, now: () => number = Date.now): { since: () => Resources } {
+export function resourceClock(read: ReadFile = readText, now: () => number = () => performance.now()): { since: () => Resources } {
   const start = readSample(read, now());
   return { since: () => resourcesBetween(start, readSample(read, now())) };
 }
 
-const numberOrNull = (value: unknown): boolean => value === null || (typeof value === "number" && Number.isFinite(value));
+const measure = (value: unknown, max = Number.POSITIVE_INFINITY): boolean => value === null || (typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= max);
 
-/** `value` as Resources when it has their shape (a record read back from a warning is untrusted text), else null. */
+/**
+ * `value` as Resources when it has their shape and its numbers are possible (a record read back from a warning is text
+ * a run wrote, not a measurement this reader took), else null; the suspect mark is worked out again from the share.
+ */
 export function resourcesOf(value: unknown): Resources | null {
   if (typeof value !== "object" || value === null) return null;
-  const { seconds, throttledPercent, throttledSeconds, memorySomeSeconds, memoryFullSeconds, infraSuspect } = value as Record<string, unknown>;
-  if (typeof seconds !== "number" || !Number.isFinite(seconds) || typeof infraSuspect !== "boolean") return null;
-  if (![throttledPercent, throttledSeconds, memorySomeSeconds, memoryFullSeconds].every(numberOrNull)) return null;
-  return { seconds, throttledPercent, throttledSeconds, memorySomeSeconds, memoryFullSeconds, infraSuspect } as Resources;
+  const { seconds, throttledPercent, throttledSeconds, memorySomeSeconds, memoryFullSeconds, memoryScope } = value as Record<string, unknown>;
+  if (typeof seconds !== "number" || !measure(seconds) || !measure(throttledPercent, 100)) return null;
+  if (![throttledSeconds, memorySomeSeconds, memoryFullSeconds].every((number) => measure(number))) return null;
+  const percent = throttledPercent as number | null;
+  return {
+    seconds, throttledPercent: percent, throttledSeconds: throttledSeconds as number | null,
+    memorySomeSeconds: memorySomeSeconds as number | null, memoryFullSeconds: memoryFullSeconds as number | null,
+    memoryScope: memoryScope === "host" || memoryScope === "cgroup" ? memoryScope : null,
+    infraSuspect: percent !== null && percent > INFRA_SUSPECT_PERCENT,
+  };
 }
 
+/** The run's line in the log and, best effort, the job summary: a summary that cannot be written changes no result. */
 export function reportResources(label: string, resources: Resources, env: Record<string, string | undefined> = process.env, log: (line: string) => void = console.log): void {
   log(`${label}: runner ${resourcesLine(resources)}`);
   const summary = env["GITHUB_STEP_SUMMARY"];
-  if (summary) appendFileSync(summary, `### Runner resources (${label})\n\n${resourcesLine(resources)}\n`);
+  if (!summary) return;
+  try { appendFileSync(summary, `### Runner resources (${label})\n\nFrom the runner's start: ${resourcesLine(resources)}\n`); }
+  catch (error) { log(`${label}: the job summary could not be written (${error instanceof Error ? error.message : String(error)})`); }
 }
 
 export function resourcesLine(resources: Resources): string {
   const throttle = resources.throttledPercent === null
     ? "CPU throttling not reported (no quota, or no cgroup cpu.stat)"
-    : `CPU throttled in ${resources.throttledPercent}% of periods (${resources.throttledSeconds}s)`;
+    : `CPU throttled in ${resources.throttledPercent}% of periods (${resources.throttledSeconds ?? "-"}s)`;
   const memory = resources.memorySomeSeconds === null
     ? "memory pressure not reported (PSI off)"
-    : `memory stalls ${resources.memorySomeSeconds}s some, ${resources.memoryFullSeconds ?? "-"}s full`;
+    : `${resources.memoryScope === "host" ? "the host's " : ""}memory stalls ${resources.memorySomeSeconds}s some, ${resources.memoryFullSeconds ?? "-"}s full`;
   return `${throttle}; ${memory}; over ${resources.seconds}s${resources.infraSuspect ? `; over ${INFRA_SUSPECT_PERCENT}% throttled: infra-suspect` : ""}`;
 }
