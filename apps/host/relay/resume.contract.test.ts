@@ -7,12 +7,20 @@ import type { RelayDevice, RelayDeviceStore } from "../../../packages/mux/relay-
 import { exportPublicKey, generateKeyPair, openDaemonCarrier } from "../../../packages/mux/relay-e2ee.ts";
 import type { Transport } from "../../../packages/mux/relay-e2ee.ts";
 import type { WsStream } from "../../../packages/mux/relay-mux-engine.ts";
-import { E2EE_RESUME } from "../../../packages/mux/relay-mux.ts";
+import { decodeFrame, E2EE_RESUME, FrameType } from "../../../packages/mux/relay-mux.ts";
+import { appendFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { herdrRpc, paneSendKeys, paneSendText } from "../herdr/client.ts";
+import { PtySession } from "../pty/session.ts";
+import { CoreAttachSession } from "../herdr-core/attach-session.ts";
+import { MirrorSession } from "../terminal/mirror.ts";
 import type { RelayOffer } from "../../../packages/mux/relay-offer.ts";
 import { nextResumeStep, RESUME_ANSWER_MS, RESUME_CONFIRM_MS, RESUME_WINDOW_MS } from "../../../packages/mux/relay-resume.ts";
 import type { AttemptReport, ClientResumeAttempt, SuspensionUse } from "../../../packages/mux/relay-resume.ts";
 import { RESUME_STALE_GENERATION, RESUME_UNKNOWN_SESSION } from "../../../packages/crypto/resume-keys.ts";
 import { ResumeTable } from "./resume.ts";
+import { SEOUL_RELAY } from "../../../packages/protocol/relay-regions.ts";
+import { encodeFrame } from "../../../packages/mux/relay-mux.ts";
 import type { ResumeEvent } from "./resume.ts";
 import { RelaySession } from "./session.ts";
 import { bounded, deferred, relayDevice, relayFixture, TestClock } from "./test-helpers.ts";
@@ -26,8 +34,8 @@ const WAIT = 3_000;
 type Direction = "toPc" | "toPhone";
 
 interface TapPlan {
-  /** `manual`: the carrier's `assigned` waits for `assign()`, as a direct socket that is slow to open. */
-  readonly assigned?: "auto" | "manual";
+  /** `manual`: the carrier's `assigned` waits for `assign()`, as a direct socket that is slow to open. `sync`: it comes as the client listens. */
+  readonly assigned?: "auto" | "manual" | "sync";
   /** What the relay's `assigned` says of the PC; absent from an older relay. */
   readonly pcOnline?: boolean;
   /** The app named the socket: it reads OPEN before its `assigned`. */
@@ -60,6 +68,8 @@ class Tap {
   rule: ((direction: Direction, data: string | ArrayBuffer) => TapVerdict | undefined) | undefined;
   /** Runs after a message was let through, in the same turn: a later microtask follows its delivery. */
   afterPass: ((direction: Direction, data: string | ArrayBuffer) => void) | undefined;
+  /** The socket says it was named, as a direct socket of the app can, whatever its readyState reads. */
+  reportsNamed = false;
   /** The phone's close never reaches the PC: the client noticed the loss first. */
   deafPc = false;
   /** A close began: nothing more is sent, and what was on its way is still delivered before it. */
@@ -75,6 +85,7 @@ class Tap {
     this.phone = {
       binaryType: "arraybuffer",
       get readyState() { return tap.phoneOpen && !tap.ending ? (tap.named ? 1 : 0) : 3; },
+      get named() { return tap.reportsNamed ? true : undefined; },
       send: (data) => {
         if (!this.phoneOpen || this.ending) throw new Error("Tap socket closed");
         this.pass("toPc", data);
@@ -83,7 +94,8 @@ class Tap {
       get onmessage() { return tap.listener; },
       set onmessage(handler) {
         tap.listener = handler;
-        if (handler && plan.assigned !== "manual") tap.assign();
+        if (handler && plan.assigned === "sync") tap.assignNow();
+        else if (handler && plan.assigned !== "manual") tap.assign();
       },
       onclose: null, onerror: null,
     };
@@ -92,6 +104,24 @@ class Tap {
       close: (code = 1000) => { this.pcClosedWith ??= code; this.end("pc"); },
       onmessage: null, onclose: null, onerror: null,
     };
+  }
+
+  /** The carrier's `assigned`, once, delivered before this returns. */
+  assignNow(): void {
+    if (this.assignedSent) return;
+    this.assignedSent = true;
+    this.listener?.(new MessageEvent("message", { data: JSON.stringify({ type: "assigned", connection_id: "0".repeat(32) }) }));
+  }
+
+  /** Delivers every record kept for the phone and then the network's loss, all before this returns: one task. */
+  flushAndCut(): void {
+    for (const data of this.kept.toPhone.splice(0)) this.listener?.(new MessageEvent("message", { data }));
+    this.ending = true;
+    this.phoneOpen = false;
+    this.phone.onclose?.(new CloseEvent("close", { code: 1006, reason: "" }));
+    const pc = this.pcOpen;
+    this.pcOpen = false;
+    if (pc) queueMicrotask(() => this.pc.onclose?.(1001, "client gone"));
   }
 
   /** The carrier's `assigned`, once. */
@@ -193,8 +223,9 @@ class Tap {
   }
 }
 
-async function setup({ windowMs = RESUME_WINDOW_MS, resumable = true }: { windowMs?: number; resumable?: boolean } = {}) {
-  const fixture = relayFixture();
+async function setup({ windowMs = RESUME_WINDOW_MS, resumable = true, pane = false, rekeyEvery }: { windowMs?: number; resumable?: boolean; pane?: boolean; rekeyEvery?: number } = {}) {
+  // a pane mode PC serves /ws from its core, and its panes are in the isolated test herdr (scripts/test-herdr.ts)
+  const fixture = relayFixture(false, pane ? { sidecar: true } : {});
   cleanup.push(() => fixture.close());
   const device = await relayDevice(fixture);
   const keys = generateKeyPair();
@@ -233,9 +264,10 @@ async function setup({ windowMs = RESUME_WINDOW_MS, resumable = true }: { window
       session = new RelaySession({
         channel, services: fixture.app.context.services, port: fixture.app.port, serverId: offer.server_id,
         serverVersion: "0.5.17", minSupportedClient: "0.4.20", routingOverhead: 0, maxWireMessageBytes: 256 * 1024, clock,
-        resumeTable: table, ...ask ? { resumeKey: ask } : {},
+        resumeTable: table, ...ask ? { resumeKey: ask } : {}, ...rekeyEvery === undefined ? {} : { rekeyEvery },
         onClose: () => sessionClosed.resolve(),
-        onWs: (stream) => {
+        ...pane ? { websocket: fixture.app.context.services.core.socketHandlers } : {},
+        onWs: pane ? undefined : (stream) => {
           wsOpens++;
           pcStream = stream;
           stream.onMessage = (message) => {
@@ -263,7 +295,7 @@ async function setup({ windowMs = RESUME_WINDOW_MS, resumable = true }: { window
   const lost: number[] = [];
   let lostWaiter: (() => void) | undefined;
   const open = async (): Promise<RelayChannel> => {
-    const channel = await bounded(openRelayChannel(offer, { store, socket, resumable, clock, onCarrierLost: () => { lost.push(clock.now()); lostWaiter?.(); } }), WAIT, "the phone's channel");
+    const channel = await bounded(openRelayChannel(offer, { store, socket, resumable, clock, onCarrierLost: () => { lost.push(clock.now()); lostWaiter?.(); harness.onLost?.(); } }), WAIT, "the phone's channel");
     cleanup.push(() => channel.close());
     return channel;
   };
@@ -275,9 +307,13 @@ async function setup({ windowMs = RESUME_WINDOW_MS, resumable = true }: { window
     lines.push(typeof message === "string" ? message : new TextDecoder().decode(message));
     for (const waiter of lineWaiters) waiter();
   };
-  await bounded(streamOpened.promise, WAIT, "the PC's WS stream");
+  const accepted = deferred<void>();
+  stream.onAccept = () => accepted.resolve();
+  await bounded(pane ? accepted.promise : streamOpened.promise, WAIT, "the PC's WS stream");
 
   const harness = {
+    /** Runs inside the phone's own handling of a lost carrier, in the task that lost it. */
+    onLost: undefined as (() => void) | undefined,
     fixture, device, offer, store, clock, table, events, sessions, taps, plans, channel, lines, lost, stream, socket, open,
     get session(): RelaySession { return sessions[0]!; },
     get wsOpens() { return wsOpens; },
@@ -334,9 +370,11 @@ async function setup({ windowMs = RESUME_WINDOW_MS, resumable = true }: { window
       return attempt;
     },
     /** A lane of `attempt`: the relay, or the direct carrier. */
-    lane(attempt: ClientResumeAttempt, plan: TapPlan & { direct?: boolean } = {}): Promise<RelayChannel> {
+    lane(attempt: ClientResumeAttempt, plan: TapPlan & { direct?: boolean; race?: TapPlan } = {}): Promise<RelayChannel> {
       plans.push(plan);
-      const lane = openRelayChannel(offer, { store, socket, resume: attempt, ...plan.direct ? { direct: DIRECT } : {} });
+      if (plan.race) plans.push(plan.race);
+      const lane = openRelayChannel(plan.race ? { ...offer, relay: SEOUL_RELAY } : offer,
+        { store, socket, resume: attempt, ...plan.direct ? { direct: DIRECT } : {}, ...plan.race ? { race: true } : {} });
       lane.catch(() => {});
       return lane;
     },
@@ -1455,5 +1493,372 @@ describe("E-02 resume: no key and nonce pair is used twice", () => {
     expect(used.length).toBeGreaterThan(20);
     expect(new Set(used).size).toBe(used.length);
     expect(h.lines).toEqual(linesUpTo(n));
+  });
+});
+
+describe("E-02 resume: frames on their way at the cut", () => {
+  it("Queued frames (B1): three records decrypted and not yet dispatched when the count is read each arrive once after the resume", async () => {
+    const h = await setup();
+    h.print(1);
+    await h.line(1);
+    const tap = h.taps.at(-1)!;
+    const kept = deferred<void>();
+    let held = 0;
+    tap.rule = (direction, data) => {
+      if (direction !== "toPhone" || typeof data === "string") return undefined;
+      if (++held === 3) kept.resolve();
+      return "hold";
+    };
+    h.print(2, 3, 4);
+    await bounded(kept.promise, WAIT, "three records kept by the relay");
+    // the phone's next attempt is made inside its handling of the loss, in the same task as the three records: its
+    // request is built while the three still wait in the queue that dispatches them
+    let lane: Promise<RelayChannel> | undefined;
+    let countedBefore: bigint | undefined;
+    h.onLost = () => {
+      h.onLost = undefined;
+      countedBefore = h.channel.resume!.adapter.received;
+      lane = h.lane(h.attempt(), { assigned: "sync" });
+    };
+    const dispatched = h.lines.length;
+    tap.flushAndCut();
+    expect(h.lines.length).toBe(dispatched);
+    expect(lane).toBeDefined();
+    const request = JSON.parse(resumeText(h.taps.at(-1)!)) as { received: string };
+    expect(BigInt(request.received)).toBe(countedBefore!);
+    await bounded(lane!, WAIT, "the resume");
+    h.print(5);
+    await h.line(5);
+    expect(h.lines).toEqual(linesUpTo(5));
+  });
+});
+
+/** The terminal socket of a real pane on a mux WS stream: what the pane printed live, and its repaints, acknowledged as read. */
+function terminal(stream: WsStream, paneId: string) {
+  const state = { live: "", replays: 0, frames: 0 };
+  const waiters = new Set<() => void>();
+  stream.onMessage = (raw) => {
+    const message = JSON.parse(typeof raw === "string" ? raw : new TextDecoder().decode(raw)) as { type: string; pane_id?: string; data?: string; replay?: boolean; flow?: Record<string, unknown> };
+    if (message.type !== "pty-data" || message.pane_id !== paneId) return;
+    state.frames++;
+    if (message.replay) state.replays++;
+    else state.live += message.data ?? "";
+    if (message.flow) stream.send(JSON.stringify({ type: "pty-ack", pane_id: paneId, ...message.flow }));
+    for (const waiter of waiters) waiter();
+  };
+  const until = async (check: () => boolean, what: string): Promise<void> => {
+    if (check()) return;
+    const met = deferred<void>();
+    const waiter = (): void => { if (check()) met.resolve(); };
+    waiters.add(waiter);
+    try { await bounded(met.promise, WAIT, what); } finally { waiters.delete(waiter); }
+  };
+  return {
+    state, until,
+    attach() { stream.send(JSON.stringify({ type: "attach", pane_id: paneId, cols: 100, rows: 30, flow_control: "ack" })); },
+    /** The numbered lines the pane printed live, in the order they came. */
+    numbers: () => [...state.live.matchAll(/LINE-(\d{4})-END/g)].map((match) => Number(match[1])),
+  };
+}
+
+const workspaces: string[] = [];
+afterEach(async () => { for (const id of workspaces.splice(0)) await herdrRpc("workspace.close", { workspace_id: id }); });
+
+/** A pane of the isolated test herdr that runs `command`. */
+async function testPane(dir: string, command: string): Promise<string> {
+  const created = await herdrRpc<{ workspace: { workspace_id: string }; root_pane: { pane_id: string } }>("workspace.create", { label: "ovis-test-relay-resume", cwd: dir, focus: false });
+  workspaces.push(created.workspace.workspace_id);
+  await paneSendText(created.root_pane.pane_id, command);
+  await paneSendKeys(created.root_pane.pane_id, ["Enter"]);
+  return created.root_pane.pane_id;
+}
+
+/** Resolves once the session's engine handed its adapter a WS_DATA frame whose text holds `text`. */
+function engineSent(h: Harness, text: string): Promise<void> {
+  const adapter = (h.session as unknown as { adapter: { send: (bytes: Uint8Array) => Promise<void> } }).adapter;
+  const send = adapter.send;
+  const seen = deferred<void>();
+  adapter.send = (bytes) => {
+    const frame = decodeFrame(bytes);
+    if (frame.type === FrameType.WS_DATA && new TextDecoder().decode(frame.payload.data).includes(text)) seen.resolve();
+    return send(bytes);
+  };
+  return bounded(seen.promise, WAIT, `the PC sending ${text}`);
+}
+
+const line = (n: number): string => `LINE-${String(n).padStart(4, "0")}-END\n`;
+/** SESSION_LIMIT of apps/host/relay/session.ts. */
+const SESSION_LIMIT = 32 * 1024 * 1024;
+
+describe("E-02 resume with a real pane of the test herdr", () => {
+  it("resumes a cut session on a real pane's output: no repaint, no attach after the cut, lines 1 to 8 once and in order", async () => {
+    const h = await setup({ pane: true });
+    const file = join(h.fixture.stateDir, "pane-lines.txt");
+    writeFileSync(file, "");
+    const paneId = await testPane(h.fixture.stateDir, `tail -n +1 -F ${file}`);
+    const core = h.fixture.app.context.services.core.socketHandlers;
+    const received: string[] = [];
+    const message = core.message;
+    const seen = spyOn(core, "message").mockImplementation((socket, raw) => {
+      received.push((JSON.parse(String(raw)) as { type: string }).type);
+      return message(socket, raw);
+    });
+    cleanup.push(() => seen.mockRestore());
+    const pane = terminal(h.stream, paneId);
+    pane.attach();
+    for (const n of [1, 2, 3]) appendFileSync(file, line(n));
+    await pane.until(() => pane.numbers().includes(3), "line 3 at the phone");
+    const tap = h.taps.at(-1)!;
+    tap.hold.toPhone = true;
+    const fifth = engineSent(h, "LINE-0005-END");
+    for (const n of [4, 5]) appendFileSync(file, line(n));
+    await fifth;
+    const replays = pane.state.replays;
+    const attaches = received.filter((type) => type === "attach").length;
+    await h.cut();
+    for (const n of [6, 7, 8]) appendFileSync(file, line(n));
+    await bounded(h.lane(h.attempt()), WAIT, "the resume");
+    await pane.until(() => pane.numbers().includes(8), "line 8 at the phone");
+    expect(pane.numbers()).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(pane.state.replays - replays).toBe(0);
+    expect(received.filter((type) => type === "attach").length - attaches).toBe(0);
+    expect(h.helloCarriers).toBe(1);
+    expect(h.resumeCarriers).toBe(1);
+  }, 20_000);
+
+  it("Two viewers (M6): the pane never pauses for the away device, its stream is reset upstream_lost and not closed 4008, and it repaints once after the resume", async () => {
+    const h = await setup({ pane: true });
+    // a paced real terminal animation, as the relay socket tests use: started before anyone attaches
+    const paneId = await testPane(h.fixture.stateDir, `python3 -u -c 'import sys,time,itertools
+for i in itertools.count(): sys.stdout.write("\\033[H"+(str(i%10)*79+"\\n")*23); sys.stdout.flush(); time.sleep(.01)'`);
+    const away = terminal(h.stream, paneId);
+    away.attach();
+    await away.until(() => away.state.frames > 2, "the device's first frames");
+    // the local viewer: a native socket to this PC, which reads and acknowledges everything
+    const local = new WebSocket(`ws://127.0.0.1:${h.fixture.app.port}/ws`);
+    cleanup.push(() => local.close());
+    let localFrames = 0;
+    const localSeen = deferred<void>();
+    local.onmessage = (event) => {
+      const message = JSON.parse(String(event.data)) as { type: string; pane_id?: string; flow?: Record<string, unknown> };
+      if (message.type !== "pty-data" || message.pane_id !== paneId) return;
+      if (++localFrames > 2) localSeen.resolve();
+      if (message.flow) local.send(JSON.stringify({ type: "pty-ack", pane_id: paneId, ...message.flow }));
+    };
+    await bounded(new Promise<void>((resolve) => { local.onopen = () => resolve(); }), WAIT, "the local viewer's socket");
+    local.send(JSON.stringify({ type: "attach", pane_id: paneId, cols: 100, rows: 30, flow_control: "ack" }));
+    await bounded(localSeen.promise, WAIT, "the local viewer's frames");
+    const frames: { type: number; stream: number; code?: unknown }[] = [];
+    const receive = h.channel.mux.receive.bind(h.channel.mux);
+    h.channel.mux.receive = (bytes) => {
+      const frame = decodeFrame(bytes);
+      if (frame.type === FrameType.RESET || frame.type === FrameType.WS_CLOSE) frames.push({ type: frame.type, stream: frame.stream_id, code: "code" in (frame.payload as object) ? (frame.payload as { code: unknown }).code : undefined });
+      receive(bytes);
+    };
+    let gap = false;
+    let pauses = 0;
+    for (const kind of [PtySession, CoreAttachSession, MirrorSession]) {
+      const pause = kind.prototype.pause;
+      const spy = spyOn(kind.prototype, "pause").mockImplementation(function (this: never) { if (gap) pauses++; return pause.call(this); });
+      cleanup.push(() => spy.mockRestore());
+    }
+    const core = h.fixture.app.context.services.core.socketHandlers;
+    const stalled = deferred<number>();
+    const close = core.close;
+    const closes = spyOn(core, "close").mockImplementation((socket, code, reason) => {
+      if ((socket as { data: { away?: boolean } }).data.away) stalled.resolve(code);
+      return close(socket, code, reason);
+    });
+    cleanup.push(() => closes.mockRestore());
+    const closed = deferred<number>();
+    h.stream.onClose = ({ code }) => closed.resolve(code);
+    gap = true;
+    await h.cut();
+    // the core's own stall bound, on the real clock: the time is the behaviour here
+    expect(await bounded(stalled.promise, 20_000, "the away device's socket stopped by the core")).toBe(4008);
+    expect(pauses).toBe(0);
+    expect(h.session.bufferedBytes).toBeLessThan(SESSION_LIMIT);
+    const before = localFrames;
+    await bounded(new Promise<void>((resolve) => { const check = local.onmessage; local.onmessage = (event) => { check?.call(local, event); if (localFrames > before + 2) resolve(); }; }), WAIT, "the local viewer still reading");
+    gap = false;
+    await bounded(h.lane(h.attempt()), WAIT, "the resume");
+    expect(await bounded(closed.promise, WAIT, "the away device's terminal stream ending")).toBe(1006);
+    const ended = frames.filter((frame) => frame.stream === h.stream.id);
+    expect(ended).toEqual([{ type: FrameType.RESET, stream: h.stream.id!, code: "upstream_lost" }]);
+    // the device's terminal socket reads a lost connection: it opens again and attaches, and that is its one repaint
+    const again = h.channel.mux.openWs({ target: "/ws", headers: [], protocols: [] });
+    const reattached = terminal(again, paneId);
+    const accepted = deferred<void>();
+    again.onAccept = () => accepted.resolve();
+    await bounded(accepted.promise, WAIT, "the new terminal stream");
+    reattached.attach();
+    await reattached.until(() => reattached.state.frames > 2, "the reattached pane's frames");
+    expect(reattached.state.replays).toBe(1);
+    expect(away.state.replays).toBe(1);
+  }, 40_000);
+});
+
+const ping = (): Uint8Array => encodeFrame({ type: FrameType.PING, flags: 0, stream_id: 0, payload: 7n });
+
+describe("E-02 resume: the Sol code review's findings", () => {
+  it("M1 rekey after resume: a resumed carrier rekeys at the interval both ends selected, from its first record, on both ends", async () => {
+    const h = await setup({ rekeyEvery: 64 });
+    let n = 0;
+    const exchange = async (count: number): Promise<void> => {
+      for (let i = 0; i < count; i++) { h.print(++n); h.stream.send(`c${n}`); }
+      await h.line(n);
+      await h.read(`c${n}`);
+      await h.quiet();
+    };
+    await exchange(80);
+    await h.cut();
+    await bounded(h.lane(h.attempt()), WAIT, "the resume");
+    await exchange(150);
+    const phone = h.channel.epochs!();
+    const pc = (h.session as unknown as { carrier: { epochs(): { send: number; receive: number } } }).carrier.epochs();
+    expect(phone.send).toBeGreaterThanOrEqual(2);
+    expect(phone.receive).toBeGreaterThanOrEqual(2);
+    expect(pc).toEqual({ send: phone.receive, receive: phone.send });
+    expect(h.lines).toEqual(linesUpTo(n));
+  });
+
+  it("M3 stale socket: a late over-cap close of the relay socket the session left does not end the session that resumed on a direct carrier", async () => {
+    const h = await setup();
+    await suspended(h);
+    await bounded(h.lane(h.attempt(), { direct: true }), WAIT, "the direct resume");
+    h.taps[0]!.phone.onclose?.(new CloseEvent("close", { code: 4430, reason: "" }));
+    h.taps[0]!.phone.onerror?.(new Event("error"));
+    h.print(4);
+    await h.line(4);
+    expect(h.channel.carrierOpen).toBe(true);
+    expect(h.lines).toEqual(linesUpTo(4));
+  });
+
+  it.each([false, true])("M4 late request: an `assigned` read at the attempt's deadline sends no request (direct %p), and the PC keeps its carrier", async (direct) => {
+    const h = await setup();
+    h.print(1);
+    await h.line(1);
+    // the phone noticed the loss first: the PC still holds its confirmed carrier
+    h.taps[0]!.deafPc = true;
+    h.channel.suspend?.();
+    const attempt = h.attempt();
+    withhold(h.clock, attempt.deadline);
+    const lane = h.lane(attempt, { direct, assigned: "manual" });
+    const tap = h.taps.at(-1)!;
+    h.clock.advance(attempt.deadline - h.clock.now());
+    tap.assign();
+    expect(await bounded(settle(lane), WAIT, "the lane's end")).toBeInstanceOf(Error);
+    expect(tap.textsFrom("phone")).toEqual([]);
+    expect(h.inspect()).toMatchObject({ accepted: 0, carrier: { gen: 0, confirmed: true } });
+  });
+
+  it("M5 error only: a provisional carrier that sees an error and no close is closed with its keys, and the attempt is a miss", async () => {
+    const h = await setup();
+    await suspended(h);
+    const attempt = h.attempt();
+    const confirmed = h.next("confirmed");
+    const lane = h.lane(attempt, { setup: (tap) => { tap.holdRecords.toPhone = true; } });
+    await confirmed;
+    const tap = h.taps.at(-1)!;
+    const keys = attempt.taken!.keys;
+    tap.phone.onerror?.(new Event("error"));
+    expect(await bounded(settle(lane), WAIT, "the lane's end")).toBeInstanceOf(Error);
+    expect(tap.phone.readyState).toBe(3);
+    expect((await attempt.report).proven).toBe(false);
+    expect([...keys.c2h, ...keys.h2c].every((byte) => byte === 0)).toBe(true);
+  });
+
+  it("M5 error only: an observer that sees an error and no close is closed", async () => {
+    const h = await setup();
+    await suspended(h);
+    const attempt = h.attempt();
+    const plan = dropping(false);
+    void h.lane(attempt, plan);
+    const observer = h.lane(attempt, { direct: true, assigned: "manual" });
+    const directTap = h.taps.at(-1)!;
+    await bounded(plan.receipt, WAIT, "the phone's receipt on the relay");
+    directTap.phone.onerror?.(new Event("error"));
+    await bounded(settle(observer), WAIT, "the observer's end");
+    expect(directTap.phone.readyState).toBe(3);
+  });
+
+  it("m1 proof type: a first record from the PC that is not RECEIVED proves nothing, and the phone sends nothing more", async () => {
+    const h = await setup();
+    await suspended(h);
+    h.stream.send("k1");
+    (h.session as unknown as { adapter: { ownReceipt: () => Uint8Array } }).adapter.ownReceipt = ping;
+    const confirmed = h.next("confirmed");
+    const lane = h.lane(h.attempt());
+    await confirmed;
+    expect(await bounded(settle(lane), WAIT, "the lane's end")).toBeInstanceOf(Error);
+    expect(h.taps.at(-1)!.records.toPc).toBe(1);
+    expect(h.pcRead).not.toContain("k1");
+  });
+
+  it("m1 receipt type: a first record from the phone that is not RECEIVED confirms nothing on the PC", async () => {
+    const h = await setup();
+    await suspended(h);
+    h.channel.resume!.adapter.ownReceipt = ping;
+    const unresolved = h.next("unresolved");
+    void h.lane(h.attempt());
+    await unresolved;
+    expect(h.events.some((event) => event.type === "confirmed")).toBe(false);
+    expect(h.taps.at(-1)!.records.toPhone).toBe(0);
+  });
+
+  it("m2 revocation: revoking a device live on a resumed carrier still delivers its SESSION_ERROR, with no new suspension", async () => {
+    const h = await setup();
+    await suspended(h);
+    await bounded(h.lane(h.attempt()), WAIT, "the resume");
+    const told = deferred<string>();
+    const receive = h.channel.mux.receive.bind(h.channel.mux);
+    h.channel.mux.receive = (bytes) => {
+      const frame = decodeFrame(bytes);
+      if (frame.type === FrameType.SESSION_ERROR) told.resolve(frame.payload.code);
+      receive(bytes);
+    };
+    const suspensions = h.events.filter((event) => event.type === "suspended").length;
+    h.fixture.app.context.services.devices.revoke(h.device.id);
+    expect(await bounded(told.promise, WAIT, "the policy close")).toBe("auth_revoked");
+    expect(h.events.filter((event) => event.type === "suspended")).toHaveLength(suspensions);
+    expect(h.table.size).toBe(0);
+  });
+
+  it("m3 named evidence: a direct socket the app named reads failed when it fails, though it reads CLOSED by the time its close is handled", async () => {
+    const h = await setup();
+    await suspended(h);
+    const attempt = h.attempt();
+    const relay = h.lane(attempt, dropping(true));
+    void h.lane(attempt, { direct: true, assigned: "manual", named: false });
+    const directTap = h.taps.at(-1)!;
+    directTap.reportsNamed = true;
+    directTap.cut();
+    await bounded(settle(relay), WAIT, "the relay lane's end");
+    expect((await attempt.report).lanes.find((lane) => lane.route === "direct")?.direct).toBe("failed");
+  });
+
+  it("m3 race: a relay race of a lane ends with its attempt, and leaves no socket open", async () => {
+    const h = await setup();
+    await suspended(h);
+    const attempt = h.attempt();
+    const lane = h.lane(attempt, { assigned: "manual", race: { assigned: "manual" } });
+    const raced = h.taps.slice(-2);
+    expect(raced).toHaveLength(2);
+    h.clock.advance(attempt.deadline - h.clock.now());
+    expect(await bounded(settle(lane), WAIT, "the lane's end")).toBeInstanceOf(Error);
+    expect(raced.map((tap) => tap.phone.readyState)).toEqual([3, 3]);
+  });
+
+  it("Replay (Sol m3, invariant 2): a request with a forged tag at a generation already accepted gets 4011, never 4010", async () => {
+    const h = await setup();
+    await suspended(h);
+    const accepted = h.next("accepted");
+    void h.lane(h.attempt(), { setup: (tap) => { tap.holdRecords.toPc = true; } });
+    await accepted;
+    const request = JSON.parse(resumeText(h.taps.at(-1)!)) as Record<string, unknown>;
+    const raw = h.raw();
+    raw.send(JSON.stringify({ ...request, tag: "B".repeat(43) }));
+    expect(JSON.parse(await raw.answered).code).toBe(RESUME_UNKNOWN_SESSION);
+    expect(h.inspect()?.accepted).toBe(1);
   });
 });

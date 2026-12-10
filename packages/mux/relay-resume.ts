@@ -14,7 +14,7 @@ import type { ResumeAnswer, ResumeClient, ResumeAttempt, ResumeLane, ResumeRefus
 import { parseResumeAnswer, RESUME_UNKNOWN_SESSION } from "../crypto/resume-keys.ts";
 import { MUX_FLIGHT } from "./relay-mux-engine.ts";
 import type { MuxClock, MuxEngine } from "./relay-mux-engine.ts";
-import { encodeFrame, FrameType } from "./relay-mux.ts";
+import { decodeFrame, encodeFrame, FrameType } from "./relay-mux.ts";
 
 /** One attempt of the client, its answer and its proof together, from one reading of its clock. */
 export const RESUME_ANSWER_MS = 5_000;
@@ -205,6 +205,12 @@ export interface ResumeCarrier {
 /** The frames that count: every type but RECEIVED, and the final SESSION_ERROR the engine sends uncounted. */
 const counted = (bytes: Uint8Array): boolean => bytes[1] !== FrameType.RECEIVED && bytes[1] !== FrameType.SESSION_ERROR;
 
+/** A record that decodes as a mux RECEIVED frame: the only first record a resumed carrier takes as the other end's receipt or proof. */
+export function isReceipt(data: string | ArrayBuffer): boolean {
+  if (typeof data === "string") return false;
+  try { return decodeFrame(new Uint8Array(data)).type === FrameType.RECEIVED; } catch { return false; }
+}
+
 /** A RECEIVED frame that carries `count`. */
 export function receiptFrame(count: bigint): Uint8Array {
   return encodeFrame({ type: FrameType.RECEIVED, flags: 0, stream_id: 0, payload: count });
@@ -354,6 +360,8 @@ export class ResumeAdapter {
 export interface LaneSocket {
   /** The socket's readyState now: a direct socket that reads OPEN was named by the app. */
   readonly readyState: number;
+  /** The app named the socket (its plugin answered `open`), when the socket can say so: a failure then reads failed, whatever readyState says by then. */
+  readonly named?: boolean;
   /** Closes the socket, and the keys installed on it. */
   close(): void;
 }
@@ -396,7 +404,7 @@ export class ClientResumeLane {
 
   /** Reads the socket's state: a direct socket that read OPEN once was named by the app. */
   private sample(): void {
-    if (this.socket?.readyState === 1) this.named = true;
+    if (this.socket?.readyState === 1 || this.socket?.named === true) this.named = true;
   }
 
   /** Every handler asks this first: this lane, in this role, of the attempt that is current. */
@@ -411,6 +419,11 @@ export class ClientResumeLane {
    */
   assigned(pcOnline: boolean | undefined): string | null {
     if (!this.owns("lane")) return null;
+    // at or after the deadline nothing is signed or sent: the PC must not accept, and retire its carrier, for nothing
+    if (!this.attempt.before()) {
+      this.attempt.over();
+      return null;
+    }
     this.assignedRead = true;
     if (this.route === "relay" && pcOnline === true) this.attempt.pcOnline = true;
     if (this.route === "direct" && this.attempt.before()) this.openedInTime = true;
@@ -451,14 +464,14 @@ export class ClientResumeLane {
     this.sample();
     if (this.route === "direct" && !this.assignedRead && this.named) this.failedSocket = true;
     if (this.role === "ended") return;
-    if (!this.attempt.current || this.role === "observer") { this.role = "ended"; return; }
-    if (this.attempt.taken?.lane === this) {
-      // the provisional carrier closed before the proof: a miss
-      this.role = "ended";
-      this.attempt.over();
-      return;
-    }
-    this.leave();
+    const owned = this.attempt.current && this.role === "lane";
+    const provisional = owned && this.attempt.taken?.lane === this;
+    // ownership goes first, then the socket and any keys on it are closed, for an error as for a close
+    this.role = "ended";
+    this.socket?.close();
+    // the provisional carrier went before the proof: a miss
+    if (provisional) this.attempt.over();
+    else if (owned) this.attempt.laneEnded();
   }
 
   /** A first frame that is no valid `assigned`: a direct lane failed. */

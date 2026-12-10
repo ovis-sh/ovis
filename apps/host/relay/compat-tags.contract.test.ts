@@ -46,6 +46,7 @@ for (const [tag, commit] of RELAY_COMPAT_TAGS) {
     const keys = generateKeyPair();
     const offer: RelayOffer = { v: 1, server_id: "cd".repeat(16), server_public_key: exportPublicKey(keys.publicKey), relay: "wss://relay.example" };
     const store = memoryDeviceStore();
+    const resumes = new ResumeTable({ clock: new TestClock() });
 
     const connect = async (through: RelayOffer) => {
       const carrier = relayCarrier();
@@ -53,8 +54,10 @@ for (const [tag, commit] of RELAY_COMPAT_TAGS) {
       const offered: string[][] = [];
       const selected: string[][] = [];
       const sentKeys: string[][] = [];
+      // this PC has resume on, as a PC of this release does: an old app must still get none of it
+      let resumeKey: Uint8Array | undefined;
       const pc = relayPc((deliver) => openDaemonSecureChannel(carrier.pc, {
-        daemonKeyPair: keys,
+        daemonKeyPair: keys, onResumeKey: (key) => { resumeKey = key; },
         events: { onmessage: (data) => { offered.push(...features(data, FrameType.HELLO)); deliver(data); } },
       }), (channel) => {
         const send = channel.send.bind(channel);
@@ -62,6 +65,7 @@ for (const [tag, commit] of RELAY_COMPAT_TAGS) {
         return new RelaySession({
           channel, services, port: fixture.app.port, serverId: through.server_id, serverVersion: "0.5.17", minSupportedClient: "0.4.20",
           routingOverhead: 0, maxWireMessageBytes: 64 * 1024, websocket: services.core.socketHandlers,
+          resumeTable: resumes, ...resumeKey ? { resumeKey } : {},
         });
       });
       // both ends at once, so a PC that fails is seen while the app still waits for admission
@@ -87,6 +91,8 @@ for (const [tag, commit] of RELAY_COMPAT_TAGS) {
     paired.close();
     const signedIn = await connect(offer);
     expect(await pingOverWs(signedIn.mux, (promise, what) => bounded(promise, 10_000, what))).toEqual({ type: "pong", id: 7 });
+    // the stream opened, and still the session holds no place in the resume table
+    expect(resumes.size).toBe(0);
   }, 30_000);
 }
 

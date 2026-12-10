@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import type { MuxClock, MuxEngine } from "./relay-mux-engine.ts";
 import { MUX_FLIGHT } from "./relay-mux-engine.ts";
 import { decodeFrame, encodeFrame, FrameType } from "./relay-mux.ts";
-import { receiptFrame, RESUME_TIMER_GRACE_MS, ResumeAdapter, ResumeClock } from "./relay-resume.ts";
+import { receiptFrame, RESUME_MAX_FRAMES, RESUME_TIMER_GRACE_MS, ResumeAdapter, ResumeClock } from "./relay-resume.ts";
 
 class Clock implements MuxClock {
   time = 0;
@@ -151,6 +151,16 @@ describe("the resume adapter", () => {
     for (let i = 0; i * big.byteLength <= MUX_FLIGHT.total; i++) void adapter.send(big);
     expect(adapter.resumable).toBe(false);
     expect(adapter.kept).toBe(0);
+  });
+
+  it("Exactly once (frame-rate cap): a flight of tiny frames up to the peer's burst stays resumable, and one past it turns resume off", () => {
+    const adapter = new ResumeAdapter(new Clock(), true);
+    adapter.bind(engine().engine, carrier());
+    for (let n = 1; n <= RESUME_MAX_FRAMES; n++) void adapter.send(ping(n));
+    expect(adapter.resumable).toBe(true);
+    expect(adapter.kept).toBe(RESUME_MAX_FRAMES);
+    void adapter.send(ping(RESUME_MAX_FRAMES + 1));
+    expect(adapter.resumable).toBe(false);
   });
 
   it("fails a write as before when the session is not resumable", async () => {

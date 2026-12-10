@@ -626,6 +626,8 @@ export class RelayService {
     this.passRefused = false;
     // a code names this PC's key: it goes with the link
     this.pairCodes?.cancel();
+    // every held session ends with the service, its secrets zeroed now: the links and carriers below hold no suspended one
+    this.resumeTable.endAll();
     this.ending = Promise.all([this.ending, link?.stop(), regional?.stop(), this.stopDirect()]).then(() => undefined);
     return this.ending;
   }

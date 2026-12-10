@@ -221,6 +221,8 @@ export class RelaySession implements ResumeHost {
   private resumable = false;
   private registration: ResumeRegistration | undefined;
   private suspendedAtClose = false;
+  /** The interval both ends switched to at HELLO (E2EE_REKEY): every resumed carrier keeps it. */
+  rekeyEvery: number | undefined;
 
   constructor(private readonly options: RelaySessionOptions) {
     if (!options.channel.isOpen() || options.channel.securityMode() !== "protected") {
@@ -532,6 +534,7 @@ export class RelaySession implements ResumeHost {
         // switched here, while this HELLO's record is handled and before the WELCOME that names it is queued: the
         // device switches as it decrypts that WELCOME, and neither end has handled a record past the first boundary
         if (rekeyEvery !== undefined) this.options.channel.enableRekey(rekeyEvery);
+        this.rekeyEvery = rekeyEvery;
         if (!this.welcomed || selected.length > 0) {
           const suiteRecord = helloSha256 === undefined ? undefined : this.options.suiteRecord?.();
           this.welcome(selected, false, { ...rekeyEvery === undefined ? {} : { rekey_every: rekeyEvery },

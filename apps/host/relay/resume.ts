@@ -9,13 +9,15 @@
 import type { MuxClock } from "../../../packages/mux/relay-mux-engine.ts";
 import { openKeyedChannel } from "../../../packages/mux/relay-e2ee.ts";
 import type { SecureChannel, Transport } from "../../../packages/mux/relay-e2ee.ts";
-import { RESUME_CONFIRM_MS, RESUME_WINDOW_MS } from "../../../packages/mux/relay-resume.ts";
+import { isReceipt, RESUME_CONFIRM_MS, RESUME_WINDOW_MS } from "../../../packages/mux/relay-resume.ts";
 import { encodeResumeRefusal, parseResumeRequest, RESUME_UNKNOWN_SESSION, toBase64url } from "../../../packages/crypto/resume-keys.ts";
 import type { AcceptedResume, ResumeCandidates, ResumeCounts, ResumeRefusalCode } from "../../../packages/crypto/resume-keys.ts";
 
 /** What the table asks of a session it holds. */
 export interface ResumeHost {
   readonly deviceId: string | undefined;
+  /** The rekey interval both ends switched to on the first carrier: each resumed carrier rekeys at the same boundaries. */
+  readonly rekeyEvery: number | undefined;
   /** The adapter's counts: acknowledged by the client, received, submitted. */
   counts(): ResumeCounts;
   /** The session's confirmed carrier went: its engine parks and its clock stops, and its sockets read away. */
@@ -36,7 +38,7 @@ export type ResumeEvent =
   | { readonly type: "confirmed"; readonly gen: number }
   | { readonly type: "unresolved"; readonly gen: number }
   | { readonly type: "retired"; readonly gen: number }
-  | { readonly type: "ended"; readonly why: "deadline" | "counts" | "failed" };
+  | { readonly type: "ended"; readonly why: "deadline" | "counts" | "failed" | "stopped" };
 
 export interface ResumeTableOptions {
   readonly clock: MuxClock;
@@ -150,13 +152,17 @@ export class ResumeTable {
     const carrier: Attached = { gen: resume.gen, channel: undefined as unknown as SecureChannel, confirmed: false,
       cutoff: now + RESUME_CONFIRM_MS, resume, peerReceived: parsed.received };
     carrier.channel = openKeyedChannel(transport, {
-      role: "daemon", sendKey: resume.keys.h2c, receiveKey: resume.keys.c2h,
+      // copies: the channel's cipher states own theirs and clear them at its close, and the candidates wipe the originals
+      // when the resume settles or the session ends, while a live carrier may still send its last frames
+      role: "daemon", sendKey: resume.keys.h2c.slice(), receiveKey: resume.keys.c2h.slice(),
       events: {
         onmessage: (data) => this.record(entry, carrier, data),
         onclose: () => this.carrierClosed(entry, carrier),
       },
       onText: (repeat) => this.repeat(entry, carrier, transport, repeat),
     });
+    // from its first record, as the client's keyed channel does: both count from zero under the new keys
+    if (entry.host.rekeyEvery !== undefined) carrier.channel.enableRekey(entry.host.rekeyEvery);
     entry.carrier = carrier;
     carrier.cancelConfirm = this.options.clock.setTimeout(() => this.confirmTimer(entry, carrier), RESUME_CONFIRM_MS);
     void transport.send(resume.answer);
@@ -187,7 +193,8 @@ export class ResumeTable {
     const now = this.options.clock.now();
     if (entry.deadline !== undefined && now >= entry.deadline) { this.end(entry, "deadline"); return; }
     if (now >= carrier.cutoff) { this.retireUnconfirmed(entry, carrier); return; }
-    if (!carrier.resume || !entry.candidates.confirm(carrier.resume)) { this.retireUnconfirmed(entry, carrier); return; }
+    // the client's receipt and nothing else confirms: a protected RECEIVED frame
+    if (!isReceipt(data) || !carrier.resume || !entry.candidates.confirm(carrier.resume)) { this.retireUnconfirmed(entry, carrier); return; }
     entry.deadline = undefined;
     entry.cancelDeadline?.();
     entry.cancelDeadline = undefined;
@@ -245,17 +252,29 @@ export class ResumeTable {
   }
 
   /** The table ends a session: out of the table first, the carrier detached and closed, every secret zeroed, then the session. */
-  private end(entry: Entry, why: "deadline" | "counts" | "failed"): void {
+  private end(entry: Entry, why: "deadline" | "counts" | "failed" | "stopped"): void {
     if (!this.forget(entry)) return;
     this.options.observe?.({ type: "ended", why });
     entry.host.end();
   }
 
-  private remove(entry: Entry): void {
-    this.forget(entry);
+  /**
+   * The relay service stops: every held session ends now, live, suspended or unconfirmed, and every secret is zeroed.
+   * A device that comes back opens a fresh channel.
+   */
+  endAll(): void {
+    for (const entry of [...this.entries.values()]) this.end(entry, "stopped");
   }
 
-  private forget(entry: Entry): boolean {
+  /**
+   * The session closed itself (a revocation, a role change, an internal failure): its secrets go now. A live confirmed
+   * carrier is left to the session, whose last frames (the policy close) still go out on it before it closes it.
+   */
+  private remove(entry: Entry): void {
+    this.forget(entry, true);
+  }
+
+  private forget(entry: Entry, keepLive = false): boolean {
     if (this.entries.get(entry.rid) !== entry) return false;
     this.entries.delete(entry.rid);
     entry.cancelDeadline?.();
@@ -263,8 +282,10 @@ export class ResumeTable {
     const carrier = entry.carrier;
     if (carrier) {
       this.detach(entry, carrier);
-      carrier.resume?.retire();
-      carrier.channel.close(4000, "relay session ended");
+      if (!(keepLive && carrier.confirmed)) {
+        carrier.resume?.retire();
+        carrier.channel.close(4000, "relay session ended");
+      }
     }
     entry.candidates.end();
     return true;
