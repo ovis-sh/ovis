@@ -1504,6 +1504,8 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     return identity === null || identity !== liveHerdr ? undefined : herdrLifetime(identity);
   };
   return { push, alertWebhook, captureLifetime: () => lifetime.capture(),
+    /** per-pane state kept outside the hub resets on the same herdr replacement as the hub's own */
+    onHerdrReplaced: (reset: () => void): (() => void) => lifetime.onReplace(reset),
     get omo() { return omo; },
     get gjc() { return gjc; },
     get letta() { return letta; },

@@ -27,27 +27,91 @@ function unowned(code: string): string[] {
     }
     ts.forEachChild(node, child => inspect(child, name));
   }
-  // Also inspect later assignments to a hub variable (a lazily created store).
+  // Also inspect later assignments to a hub variable or a field of one, wherever they run (a lazily created store:
+  // `cache = new Map()`, `cache ??= makeCache()`, `state.cache = makeCache()` in a callback). A name the hub's
+  // `lifetime.onReplace` callback resets is registered, and a local of the same name is not the hub's.
   const names = new Set<string>();
   for (const stmt of [...source.statements, ...hub.body.statements]) if (ts.isVariableStatement(stmt)) {
     for (const decl of stmt.declarationList.declarations) {
-      names.add(decl.name.getText(source));
+      for (const name of bound(decl.name)) names.add(name);
       if (decl.initializer) inspect(decl.initializer, decl.name.getText(source));
     }
   }
-  function assignments(node: ts.Node) {
-    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(node.left)
-      && names.has(node.left.text) && ts.isNewExpression(node.right)) inspect(node.right, node.left.text);
-    ts.forEachChild(node, assignments);
+  const reset = new Set<string>();
+  function resets(node: ts.Node) {
+    if (ts.isCallExpression(node) && node.expression.getText(source) === "lifetime.onReplace") {
+      const mark = (inner: ts.Node): void => {
+        const target = assigned(inner);
+        if (target) reset.add(target);
+        ts.forEachChild(inner, mark);
+      };
+      node.arguments.forEach(mark);
+    }
+    ts.forEachChild(node, resets);
   }
-  assignments(hub.body);
+  resets(hub.body);
+  function assignments(node: ts.Node, shadowed: ReadonlySet<string>) {
+    if (node !== hub!.body) {
+      const local = declared(node);
+      if (local.length > 0) shadowed = new Set([...shadowed, ...local]);
+    }
+    const target = assigned(node);
+    if (target && names.has(target) && !shadowed.has(target) && !reset.has(target)) inspect((node as ts.BinaryExpression).right, target);
+    ts.forEachChild(node, child => assignments(child, shadowed));
+  }
+  assignments(hub.body, new Set());
   return rejected;
+}
+
+const ASSIGNMENTS = new Set([ts.SyntaxKind.EqualsToken, ts.SyntaxKind.QuestionQuestionEqualsToken, ts.SyntaxKind.BarBarEqualsToken, ts.SyntaxKind.AmpersandAmpersandEqualsToken]);
+
+/** The root variable an assignment writes (`cache` of `cache = …` and of `state.cache ??= …`), if any. */
+function assigned(node: ts.Node): string | undefined {
+  if (!ts.isBinaryExpression(node) || !ASSIGNMENTS.has(node.operatorToken.kind)) return undefined;
+  let left: ts.Expression = node.left;
+  while (ts.isPropertyAccessExpression(left) || ts.isElementAccessExpression(left) || ts.isParenthesizedExpression(left)) left = left.expression;
+  return ts.isIdentifier(left) ? left.text : undefined;
+}
+
+function bound(name: ts.BindingName): string[] {
+  if (ts.isIdentifier(name)) return [name.text];
+  return name.elements.flatMap(element => ts.isOmittedExpression(element) ? [] : bound(element.name));
+}
+
+/** The names a function's parameters, a block or a loop header declare for the code inside it. */
+function declared(node: ts.Node): string[] {
+  const names = ts.isFunctionLike(node) ? node.parameters.flatMap(parameter => bound(parameter.name)) : [];
+  const lists = ts.isBlock(node) ? node.statements.filter(ts.isVariableStatement).map(stmt => stmt.declarationList)
+    : (ts.isForStatement(node) || ts.isForOfStatement(node) || ts.isForInStatement(node)) && node.initializer && ts.isVariableDeclarationList(node.initializer) ? [node.initializer]
+    : [];
+  for (const list of lists) for (const decl of list.declarations) names.push(...bound(decl.name));
+  if (ts.isCatchClause(node) && node.variableDeclaration) names.push(...bound(node.variableDeclaration.name));
+  return names;
 }
 
 it("registers every persistent collection and tracker allocated by the status hub", () => {
   const source = read("apps/host/core/status.ts");
   expect(unowned(source)).toEqual([]);
   expect(unowned(source.replace("lifetime.map<string, AgentStatus>()", "new Map<string, AgentStatus>()"))).toContain("lettaTitled: Map");
+});
+
+it("catches a store the hub creates later, in a callback or a closure", () => {
+  const hub = (body: string) => unowned(`function createStatusHub() {\n  let cache: Map<string, number> | undefined;\n  const state: { cache?: Map<string, number> } = {};\n${body}\n}`);
+  const planted: [string, string][] = [
+    ["onChange(() => { cache = new Map(); });", "cache: Map"],
+    ["onChange(() => { cache = makeCache(); });", "cache: makeCache"],
+    ["const lookup = () => (cache ??= makeCache());", "cache: makeCache"],
+    ["onChange(() => { cache ||= new Map(); });", "cache: Map"],
+    ["onChange(() => { cache = ready ? makeCache() : undefined; });", "cache: makeCache"],
+    ["onChange(() => { state.cache = makeCache(); });", "state: makeCache"],
+    ["const remember = (() => { const seen = new Map<string, number>(); return (id: string) => seen.get(id); })();", "remember: (() => { const seen = new Map<string, number>(); return (id: string) => seen.get(id); })"],
+    ["function remembering() { const seen = new Map<string, number>(); return (id: string) => seen.get(id); }\n  const remember = remembering();", "remember: remembering"],
+  ];
+  for (const [body, found] of planted) expect(hub(body)).toEqual([found]);
+  // registered, reset by the boundary, or a local that only shares the name
+  expect(hub("onChange(() => { cache = lifetime.map(); });")).toEqual([]);
+  expect(hub("onChange(() => { cache = makeCache(); });\n  lifetime.onReplace(() => { cache = undefined; });")).toEqual([]);
+  expect(hub("onChange((cache: Map<string, number>) => { cache = new Map(); });\n  onChange(() => { let cache; cache = makeCache(); });")).toEqual([]);
 });
 
 it("retires the actual store, its outstanding work and its timer exactly once per lifetime", () => {

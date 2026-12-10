@@ -342,9 +342,10 @@ export function startStatusCollector(handlers: StatusCollectorHandlers, override
   let haveBaseline = false;
   let refreshPending = false;
   let reconnectAfterReplacement = false;
-  // Keep the first roster throughout the unobserved window. The terminal IDs also
-  // distinguish a move from a new pane when comparing the post-start roster.
+  // Keep the first roster throughout the unobserved window: each pane's terminal and place. A move inside one
+  // workspace keeps the pane ID and changes only its tab, so the post-start roster compares the place too.
   let beforeStructure: Map<string, string> | null = null;
+  const placeOf = (pane: HerdrPane): string => `${pane.terminal_id}\0${pane.workspace_id}\0${pane.tab_id}`;
   let deferredDiscovery = false;
   /**
    * each pane's `display_agent` as last heard. A plugin's new line for an agent comes only as a
@@ -477,11 +478,14 @@ export function startStatusCollector(handlers: StatusCollectorHandlers, override
       // ended during a loss is still to be settled, or it would read as going on for good
       const newer = new Set([...lastEventOf, ...actedOn].filter(([, seq]) => seq > askedAt).map(([paneId]) => paneId));
       const paneIds = snapshot.panes.map((pane) => pane.pane_id);
-      // A client can already have read a pane missed before the structure subscription started.
+      // A client can already have read a pane created or moved, unheard, before the structure subscription started.
       // Refresh once for the batch, without treating any pane's first status as a transition.
       const previousRoster = beforeStructure;
-      const missedCreation = !askedBeforeStructure && previousRoster !== null && paneIds.some((id) => !previousRoster.has(id) && !born.has(id));
-      beforeStructure = askedBeforeStructure ? previousRoster ?? new Map(snapshot.panes.map(pane => [pane.pane_id, pane.terminal_id])) : null;
+      const missedChange = !askedBeforeStructure && previousRoster !== null && snapshot.panes.some((pane) => {
+        const before = previousRoster.get(pane.pane_id);
+        return before === undefined ? !born.has(pane.pane_id) : before !== placeOf(pane);
+      });
+      beforeStructure = askedBeforeStructure ? previousRoster ?? new Map(snapshot.panes.map(pane => [pane.pane_id, placeOf(pane)])) : null;
       // a snapshot asked for before then may list a new pane that went (or, after a herdr started again, another pane
       // under its ID), and the snapshot asked for after may come after the alert's wait: it tells no first change, as for
       // any pane
@@ -506,7 +510,7 @@ export function startStatusCollector(handlers: StatusCollectorHandlers, override
         handlers.onResync?.(snapshot.panes, newer, askedTime);
         for (const pane of snapshot.panes) if (!newer.has(pane.pane_id)) displayAgents.set(pane.pane_id, pane.display_agent ?? null);
       }
-      const refreshed = resynced || missedCreation || refreshPending || (!askedBeforeStructure && deferredDiscovery);
+      const refreshed = resynced || missedChange || refreshPending || (!askedBeforeStructure && deferredDiscovery);
       refreshPending = false;
       haveBaseline = true;
       replacementBaseline = false;

@@ -1398,6 +1398,20 @@ describe("startStatusCollector recovery", () => {
     collector.stop();
   });
 
+  it("refreshes the roster once for a pane moved to another tab, keeping its ID, before the lifecycle subscription's first start", async () => {
+    const placed = (tab_id: string) => ({ ...paneOf("w1:p1", "idle"), workspace_id: "w1", tab_id, terminal_id: "term_w1:p1" }) as HerdrPane;
+    const herdr = fakeHerdr([placed("w1:t1")]);
+    const { log, handlers } = recorder();
+    const collector = startStatusCollector(handlers, herdr.deps);
+    await elapse();
+    herdr.setPanes([placed("w1:t2")]);
+    herdr.lifecycle().start();
+    await elapse(20);
+    expect(herdr.status()?.paneIds).toEqual(["w1:p1"]);
+    expect(log.structure).toBe(1);
+    collector.stop();
+  });
+
   it("backs off while a subscription keeps closing before it starts, and resets once one starts", async () => {
     const herdr = fakeHerdr([]);
     const { handlers } = recorder();

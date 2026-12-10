@@ -76,15 +76,17 @@ export function createCore({ options, devices, preferences, usage, usageLogin, b
 
   let watchedOpenCode = new OpenCodePromptState();
   let watchedOmp: OmpLookups = new Map();
-  const promptWatch = createPromptWatch({ clients, read: async (pane, panes) =>
+  const promptWatch = createPromptWatch({ clients, capture: () => status.captureLifetime(), read: async (pane, panes) =>
     shownPromptText(pane, panes, { codexHome: options.codexHome, openCodeStateDir: options.openCodeStateDir, openCodeState: watchedOpenCode, ompLookups: watchedOmp, answers: options.openCodeState }),
   });
 
   const { mayType, chatConnected, authorizeSocket, admit, setRole, watchPane, unwatchPane, killWatches, end } = createConnections({ clients, present, pending: { close: closeConnection }, devices, detachClaimed,
     dropClaims: (client) => { dropClaims(client); promptWatch.drop(client); } });
-  const status = createStatusHub({ options: { ...options, resetLocalPaneBindings: () => { watchedOpenCode = new OpenCodePromptState(); watchedOmp = new Map(); options.resetLocalPaneBindings?.(); } }, devices, preferences, clients, present, pending, drainPending, holdPendingPane, usage, usageLogin,
+  const status = createStatusHub({ options, devices, preferences, clients, present, pending, drainPending, holdPendingPane, usage, usageLogin,
     // the messages first: the old ID's terminal closing holds what it still leases
     paneMoved: (from, to) => { movePendingPane(from, to); paneMoved(from, to); } });
+  // the hub's one herdr lifetime: a pane ID the herdr before used names no pane of the next one
+  status.onHerdrReplaced(() => { watchedOpenCode = new OpenCodePromptState(); watchedOmp = new Map(); promptWatch.replaced(); });
   const { push, alertWebhook, clientSnapshot, deliverySnapshot, currentHerdrLifetime, queueHeld, countVisit, machines, broadcastAll, logPushError, collector, waitTimer, hookTurn, contextChanged } = status;
   const socketHandlers = createSocket({
     chatLeft: options.chatLeft,
