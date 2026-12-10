@@ -8,13 +8,14 @@ let browser: Browser;
 let context: BrowserContext;
 let page: Page;
 
-// Keep the fixture build and browser launch outside the navigation deadlines.
+// Keep the fixture build and browser launch outside the navigation deadlines, with their own bound: a hosted runner
+// took about 10 s just to start Chrome (as the step2 upgrade tests bound theirs).
 beforeAll(async () => {
   const { outputs: [bundle] } = await Bun.build({ entrypoints: ["./apps/web/src/lib/relay/shellRoute.ts"], target: "browser" });
   if (!bundle) throw new Error("No shell route bundle was built");
   js = await bundle.text();
   browser = await chromium.launch({ executablePath: chromePath(), args: ["--no-sandbox", "--disable-dev-shm-usage"] });
-});
+}, 30_000);
 beforeEach(async () => {
   context = await appContext(browser);
   page = await context.newPage();
