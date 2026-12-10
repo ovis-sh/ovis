@@ -36,7 +36,7 @@ const HELLO = { link: 1, wire: 1, ops: ["thread_list"], access: "operate", prese
 describe("the web's agent link", () => {
   it("calls a host whose socket never opens not offering, and does not try it again for that boot", async () => {
     const opened: ReturnType<typeof fakeSocket>[] = [];
-    const support = linkSupport(() => { const fake = fakeSocket(); opened.push(fake); queueMicrotask(() => fake.refuse()); return fake.socket; }, async () => 200);
+    const support = linkSupport(() => { const fake = fakeSocket(); opened.push(fake); queueMicrotask(() => fake.refuse()); return fake.socket; }, async () => 200, () => true);
     expect(await support.connect("boot-a")).toEqual({ unavailable: { reason: "not_offered" } });
     expect(await support.connect("boot-a")).toEqual({ unavailable: { reason: "not_offered" } });
     expect(opened).toHaveLength(1);
@@ -47,11 +47,29 @@ describe("the web's agent link", () => {
   it("does not remember a socket that failed to open on a host that has the path, or on a lost carrier", async () => {
     for (const probe of [async () => 503, async () => 426, async () => { throw new TypeError("offline"); }]) {
       let opens = 0;
-      const support = linkSupport(() => { opens += 1; const fake = fakeSocket(); queueMicrotask(() => fake.refuse()); return fake.socket; }, probe);
+      const support = linkSupport(() => { opens += 1; const fake = fakeSocket(); queueMicrotask(() => fake.refuse()); return fake.socket; }, probe, () => true);
       expect(await support.connect("boot")).toEqual({ unavailable: { reason: "lost" } });
       await support.connect("boot");
       expect(opens).toBe(2);
     }
+  });
+
+  it("remembers a page answer only while the terminal socket to the same host is up", async () => {
+    let opens = 0;
+    const support = linkSupport(() => { opens += 1; const fake = fakeSocket(); queueMicrotask(() => fake.refuse()); return fake.socket; }, async () => 200, () => false);
+    expect(await support.connect("boot")).toEqual({ unavailable: { reason: "lost" } });
+    await support.connect("boot");
+    expect(opens).toBe(2);
+  });
+
+  it("answers at once when the opener throws or the params cannot be sent", async () => {
+    const thrown = socketLink(() => { throw new Error("no carrier"); });
+    expect(await thrown.call("thread_list", {})).toMatchObject({ kind: "error", error: { details: { link: { phase: "not_reached" } } } });
+    const fake = fakeSocket();
+    const link = socketLink(() => fake.socket);
+    const cyclic: Record<string, unknown> = {};
+    cyclic["self"] = cyclic;
+    expect(await link.call("thread_list", cyclic as never)).toMatchObject({ kind: "error", error: { code: "invalid_arguments" } });
   });
 
   it("says why a host has no link (101), and tries again next time", async () => {
@@ -64,7 +82,7 @@ describe("the web's agent link", () => {
         void fake.next().then((hello) => fake.answer({ jsonrpc: "2.0", id: hello["id"], error: { code: 101, message: "x", data: { reason: "not_installed", detail: "/home/u/cli.ts" } } }));
       });
       return fake.socket;
-    }, async () => 200);
+    }, async () => 200, () => true);
     expect(await support.connect("boot")).toEqual({ unavailable: { reason: "not_installed", detail: "/home/u/cli.ts" } });
     await support.connect("boot");
     expect(opens).toBe(2);
@@ -165,7 +183,7 @@ describe("the web's agent link", () => {
     fine.answer({ jsonrpc: "2.0", id: 1, result: HELLO });
     await greeted;
     await closed.close();
-    expect(((await closed.hello().catch((caught: unknown) => caught)) as LinkUnavailableError).why).toEqual({ reason: "closed" });
+    expect(((await closed.hello().catch((caught: unknown) => caught)) as LinkUnavailableError).error).toMatchObject({ code: "device_unavailable", details: { reason: "link_closed" } });
   });
 
   it("grants 64 with a subscribe and tops up to 64 once 32 are left", async () => {

@@ -20,13 +20,15 @@ function tracked(folder: string): string[] {
  * rest of the web reaches the link only through lib/fap, so it has no reason to name either.
  */
 function reachesLink(sources: readonly { file: string; code: string }[]): string[] {
-  return sources.filter(({ file, code }) => !file.startsWith(LIB_FAP) && /\/ws\/fap\b|fap-link/.test(code)).map(({ file }) => file);
+  // the app's manifest lists the package as its dependency: that is how the web may import it at all
+  const manifest = `${dirname(WEB)}/package.json`;
+  return sources.filter(({ file, code }) => !file.startsWith(LIB_FAP) && file !== manifest && /\/ws\/fap\b|fap-link/.test(code)).map(({ file }) => file);
 }
 
 describe("the web's way to the agent link", () => {
   it("is lib/fap alone: no other web file names /ws/fap or fap-link, and a planted one is reported", () => {
-    // every text file of the web, and the page that loads it
-    const web = [...tracked(WEB), ...tracked(dirname(WEB)).filter((file) => file.endsWith(".html") && !file.includes("/site/"))]
+    // every text file of the web app: its source, its page, its public scripts and service worker
+    const web = tracked(dirname(WEB))
       .map((file) => ({ file, code: readFileSync(join(repo, file), "utf8") }))
       .filter(({ code }) => !code.includes("\0"));
     // the scan read the real web: its socket client, and lib/fap naming both

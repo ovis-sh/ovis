@@ -21,8 +21,20 @@ export type LinkUnavailable =
   | { readonly reason: "not_offered" | "app_outdated" | "link_version" | "lost" | "closed" }
   | { readonly reason: Unavailable; readonly detail?: string };
 
+/** The refusal as the Link contract shapes it (packages/fap-link): a closed link is device_unavailable, link_closed. */
+function asFapError(why: LinkUnavailable): FapError {
+  const reason = why.reason === "closed" ? "link_closed" : why.reason;
+  const code = why.reason === "app_outdated" || why.reason === "link_version" || why.reason === "link_serve_missing" ? "unsupported" : "device_unavailable";
+  return { code, message: `The agent link is not available here (${reason}).`, details: { reason, ...("detail" in why && why.detail !== undefined ? { detail: why.detail } : {}) } };
+}
+
 export class LinkUnavailableError extends Error {
-  constructor(readonly why: LinkUnavailable) { super(`The agent link is not available here (${why.reason}).`); }
+  readonly error: FapError;
+  constructor(readonly why: LinkUnavailable) {
+    const error = asFapError(why);
+    super(error.message);
+    this.error = error;
+  }
 }
 
 /** A stream the host or the socket ended with an error, kept whole so a caller can resume after `details.seq`. */
@@ -74,7 +86,14 @@ export function socketLink(open: (path: FapSocketPath) => WebSocketLike): Link &
     if (wasOpen || finished !== undefined) { resolve(); return; }
     opening.push(resolve);
     if (socket !== undefined) return;
-    const ws = open(FAP_SOCKET_PATH);
+    let ws: WebSocketLike;
+    try {
+      ws = open(FAP_SOCKET_PATH);
+    } catch {
+      // an opener that throws is a socket that never opened: the link ends, and everything waiting is answered
+      finish({ reason: "lost" });
+      return;
+    }
     socket = ws;
     ws.onopen = () => { wasOpen = true; release(); };
     ws.onmessage = (event) => {
@@ -103,7 +122,7 @@ export function socketLink(open: (path: FapSocketPath) => WebSocketLike): Link &
       void connected().then(() => {
         if (finished !== undefined) { waiting.delete(id); resolve(undefined); return; }
         if (waiting.has(id)) send({ jsonrpc: "2.0", id, method, params });
-      });
+      }).catch(() => { waiting.delete(id); resolve(undefined); });
     });
     return { id, answer };
   };
@@ -129,6 +148,11 @@ export function socketLink(open: (path: FapSocketPath) => WebSocketLike): Link &
   const call = async (op: string, params: Json, limits?: { readonly signal?: StopSignal }): Promise<Result> => {
     if (finished !== undefined) return local(finished.reason === "closed" ? "link_closed" : "link_lost", "not_reached", "This link is closed.");
     if (typeof params !== "object" || params === null || Array.isArray(params)) return local("params_not_object", "not_reached", "A call's params are an object.", "invalid_arguments");
+    try {
+      JSON.stringify(params);
+    } catch {
+      return local("params_not_json", "not_reached", "A call's params must be plain JSON.", "invalid_arguments");
+    }
     try {
       await hello();
     } catch (error) {
