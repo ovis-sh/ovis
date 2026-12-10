@@ -29,6 +29,11 @@
     "apps/host/routes/agents-routes.ts"
   ],
   [
+    "apps/host/panes/command-data-send.ts",
+    "apps/host/panes/opencode-native.ts",
+    "apps/host/panes/prompt.ts"
+  ],
+  [
     "apps/host/agents/claude/claude-command-history.ts",
     "apps/host/agents/claude/claude-subagents.ts"
   ],
