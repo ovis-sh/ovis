@@ -2174,65 +2174,92 @@ function allowance(engine: unknown): number {
   return Math.floor(bucket.frameBucket.tokens);
 }
 
+/**
+ * Leaves `left` frames of an engine's receive allowance at this instant, as a busy peer would have: spent by traffic at
+ * a standing clock, the acknowledgements would spend the other side's allowance as well, so the test sets it.
+ */
+function spend(engine: unknown, left: number): void {
+  allowance(engine);
+  (engine as { frameBucket: { tokens: number } }).frameBucket.tokens = left;
+}
+
 describe("E-02 resume: Sol's final sign-off, the receive allowance at a resume", () => {
-  // the receiver's burst mostly spent by valid traffic at one instant; then more frames are held at the cut than what is
-  // left of it. The two seconds the session is held refill the receiver's allowance, as they would have live, so the
-  // proof and the replay fit when they come at once
+  // the receiver has 50 frames of its allowance left, a flight of 6000 frames is held at the cut (all of it on the wire:
+  // the engine's byte flight takes it, so nothing waits in a stream queue to go out live after the resume), and no time
+  // passes at all while the session is held: only the grant the authenticated counts name lets the proof and the replay in
+  const HELD = 6_000;
+  const LEFT = 50;
 
-  it("a busy phone with a spent allowance takes a timely proof and the whole replay at once: the session stays live, each line once and in order", async () => {
-    const h = await setup();
-    const live = 8_000;
-    for (let n = 1; n <= live; n++) h.print(n);
-    await h.line(live);
-    await h.quiet();
-    const held = allowance(h.channel.mux) + 50;
-    expect(held).toBeLessThan(RESUME_MAX_FRAMES);
-    h.taps.at(-1)!.hold.toPhone = true;
-    for (let n = live + 1; n <= live + held; n++) h.print(n);
-    await h.quiet();
-    await h.cut();
-    h.clock.advance(2_000);
-    await bounded(h.lane(h.attempt()), WAIT, "the resume");
-    await h.line(live + held);
-    expect(h.channel.mux.active).toBe(true);
-    expect(h.lines).toEqual(linesUpTo(live + held));
-    h.print(live + held + 1);
-    await h.line(live + held + 1);
-  }, 30_000);
-
-  it("a busy PC with a spent allowance takes a timely receipt and the whole replay at once: the session stays live, each message once and in order", async () => {
+  it("a busy phone with a spent allowance takes a timely proof and a full flight after a near-zero gap: the session stays live, each line once and in order", async () => {
     const h = await setup();
     h.print(1);
     await h.line(1);
-    const live = 3_000;
-    for (let n = 1; n <= live; n++) h.stream.send(`c${n}`);
-    await h.read(`c${live}`);
     await h.quiet();
-    const held = allowance(h.session.mux) + 50;
-    expect(held).toBeLessThan(RESUME_MAX_FRAMES);
-    h.taps.at(-1)!.hold.toPc = true;
-    for (let n = live + 1; n <= live + held; n++) h.stream.send(`c${n}`);
+    h.taps.at(-1)!.hold.toPhone = true;
+    for (let n = 2; n <= HELD + 1; n++) h.print(n);
     await h.quiet();
+    expect((h.session as unknown as { adapter: { kept: number } }).adapter.kept).toBe(HELD);
+    spend(h.channel.mux, LEFT);
     await h.cut();
-    h.clock.advance(2_000);
     await bounded(h.lane(h.attempt()), WAIT, "the resume");
-    await h.read(`c${live + held}`);
+    await h.line(HELD + 1);
+    expect(h.channel.mux.active).toBe(true);
+    expect(h.lines).toEqual(linesUpTo(HELD + 1));
+    h.print(HELD + 2);
+    await h.line(HELD + 2);
+  }, 30_000);
+
+  it("a busy PC with a spent allowance takes a timely receipt and a full flight after a near-zero gap: the session stays live, each message once and in order", async () => {
+    const h = await setup();
+    h.print(1);
+    await h.line(1);
+    await h.quiet();
+    h.taps.at(-1)!.hold.toPc = true;
+    for (let n = 1; n <= HELD; n++) h.stream.send(`c${n}`);
+    await bounded(h.channel.mux.flush(), WAIT, "the phone's sends");
+    expect(h.channel.resume!.adapter.kept).toBe(HELD);
+    spend(h.session.mux, LEFT);
+    await h.cut();
+    await bounded(h.lane(h.attempt()), WAIT, "the resume");
+    await h.read(`c${HELD}`);
     expect(h.session.mux.active).toBe(true);
-    expect(h.pcRead.filter((text) => text.startsWith("c"))).toEqual(Array.from({ length: live + held }, (_, i) => `c${i + 1}`));
+    expect(h.pcRead.filter((text) => text.startsWith("c"))).toEqual(Array.from({ length: HELD }, (_, i) => `c${i + 1}`));
     h.stream.send("after");
     await h.read("after");
   }, 30_000);
 
-  it("a phone that floods more than a burst right after the resume is failed by the normal limit, resource_exhausted", async () => {
+  it("a phone that sends more than the authenticated replay right after the resume is failed by the normal limit, resource_exhausted", async () => {
     const h = await setup();
-    await suspended(h);
-    h.clock.advance(2_000);
-    await bounded(h.lane(h.attempt()), WAIT, "the resume");
+    h.print(1);
+    await h.line(1);
     await h.quiet();
+    h.taps.at(-1)!.hold.toPc = true;
+    for (let n = 1; n <= 300; n++) h.stream.send(`c${n}`);
+    await bounded(h.channel.mux.flush(), WAIT, "the phone's sends");
+    spend(h.session.mux, LEFT);
+    await h.cut();
+    await bounded(h.lane(h.attempt()), WAIT, "the resume");
+    await h.read("c300");
+    // the replay used its grant; the 50 frames the PC had left are all there is for what comes after it
     const failed = deferred<string>();
     const fail = h.session.mux.fail.bind(h.session.mux);
     h.session.mux.fail = (code, ...rest) => { failed.resolve(code); fail(code, ...rest); };
-    for (let n = 1; n <= 8_300; n++) h.stream.send(`f${n}`);
-    expect(await bounded(failed.promise, WAIT, "the PC's engine failing the flood")).toBe("resource_exhausted");
+    for (let n = 1; n <= LEFT + 100; n++) h.stream.send(`f${n}`);
+    expect(await bounded(failed.promise, WAIT, "the PC's engine failing what came after the replay")).toBe("resource_exhausted");
   }, 30_000);
 });
+
+it("a phone that floods duplicate RECEIVED frames is failed by the normal limit: a receipt that acknowledges nothing new is charged", async () => {
+  const h = await setup();
+  h.print(1);
+  await h.line(1);
+  await h.quiet();
+  const failed = deferred<string>();
+  const fail = h.session.mux.fail.bind(h.session.mux);
+  h.session.mux.fail = (code, ...rest) => { failed.resolve(code); fail(code, ...rest); };
+  // a receipt for nothing, again and again, a burst and more of them at one instant, each as a decrypted record of the
+  // carrier reaches the session (the phone's own engine would not put so many on the wire)
+  const duplicate = encodeFrame({ type: FrameType.RECEIVED, flags: 0, stream_id: 0, payload: 0n });
+  for (let n = 0; n <= 8_192 && h.session.mux.active; n++) h.session.receive(duplicate.slice().buffer);
+  expect(await bounded(failed.promise, WAIT, "the PC's engine failing the duplicate receipts")).toBe("resource_exhausted");
+}, 30_000);

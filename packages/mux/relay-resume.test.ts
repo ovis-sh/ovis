@@ -257,6 +257,16 @@ describe("the receive allowance at a resume", () => {
     expect(engine.stats.acknowledged).toBe(1n);
   });
 
+  it("takes exactly the frames a resume's counts grant on top of a spent allowance, and fails the next one", () => {
+    const { adapter, engine } = spentEngine();
+    adapter.grantReplay(5n);
+    // the proof or receipt and five replayed frames
+    for (let n = 0; n < 6; n++) engine.receive(receiptFrame(0n));
+    expect(engine.active).toBe(true);
+    engine.receive(receiptFrame(0n));
+    expect(engine.active).toBe(false);
+  });
+
   it("refills the peer's allowance for the time the session was held, and only up to its burst", () => {
     const { clock, adapter, engine } = spentEngine();
     adapter.suspend();
