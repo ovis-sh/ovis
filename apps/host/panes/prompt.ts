@@ -18,7 +18,7 @@ import { kiroRecord } from "../dialogs/kiro-record.ts";
 import { isPiProcess, piTranscriptPath } from "../agents/pi/pi.ts";
 import { PI_BUILTIN_REGISTRY } from "../skills/pi.ts";
 import { heldOmoProcess } from "../agents/omo/omo.ts";
-import { OmoAskReader, ompAsksAfter, type OmoAsks } from "../agents/omo/omo-ask.ts";
+import { OmoAskReader, ompAsksAfter, type OmoAsks } from "../agents/common/omo-ask.ts";
 import { ompCallPrompt, ompFormPrompt, ompMarkdownPrompt, ompOpenCall, ompStepPrompt } from "../agents/omp/omp-ask.ts";
 import { ompFormOnScreen, ompFormTextareaFocus } from "../dialogs/omp-form.ts";
 import { gjcCallStillOpen, gjcCallStillOpenInFile, withGjcFallback } from "./gjc-ask.ts";
@@ -58,7 +58,7 @@ import { SUGGESTION_READ_MS, claudeHeldIsGrey, claudeInputBoxContent, claudeInpu
 import { parseGjcSuggestion, parseOmpSuggestion } from "../agents/omp/omp-input.ts";
 import { OMO_FORM_RE, omoAskOf, omoAsksFor } from "../agents/omo/omo-questions.ts";
 import { answerOmoPending } from "../agents/omo/omo-answer.ts";
-import { omoPaneSocket } from "./command-data-send.ts";
+import { omoPaneSocket } from "./omo-pane-socket.ts";
 import { codexQueuedPrompt, queuedQuestionCount, type QueueFront } from "../agents/codex/codex-queue.ts";
 import { OpenCodePromptState } from "../agents/opencode/opencode-prompt.ts";
 export { removedInvisible } from "../dialogs/claude.ts";

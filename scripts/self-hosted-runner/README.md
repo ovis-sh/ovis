@@ -41,6 +41,10 @@ Runners register with `--disableupdate`, so `RUNNER_VERSION` in the Dockerfile s
 
 The launcher keeps a bare git mirror and Bun's install cache for the default branch's lockfile in `<--cache-dir>/OWNER/NAME` (default `~/.cache/ovis-ci-runner/OWNER/NAME`), mounted read-only at `/cache` in every runner container. A cache it cannot refresh only means more downloads; the journal says `[cache] ...`. The first runners wait for the first refresh up to `--cache-wait` seconds (default 120). `--no-cache` turns both off.
 
+## The runner image follows the default branch
+
+With the host caches on, every cache refresh (once a minute) compares the tree of the default branch's `scripts/self-hosted-runner` with the one the image `herdr-ci-runner:local` was built from (its label `org.ovis.runner-tree`). When they differ, the launcher builds the image again from that tree (`git archive` from the mirror; a build is cut off after 30 minutes), and until an image of that tree is there no slot starts a runner: the slot logs why ("is being built", "is not built from the default branch's scripts/self-hosted-runner yet") and retries. The tree is published before anything else of a refresh, so no slot starts on an old image while the Bun cache refreshes; until GitHub has named the default branch's head (no answer within `--cache-wait`, or a mirror that cannot be refreshed before any answer), the runners start on the image there is; after that, never. A slot starts its container from the image id it checked, not from the tag, and checks the tree again after its registration token arrives. The next job after a build uses the new image without a restart. A host started with `--no-cache` keeps the image it has; build it again with `--build`.
+
 ## Build cache
 
 `run.sh --build-cache DIR --build-cache-writer LOGIN` lets the first job of a run that runs `bun run build` build it and the others restore its `dist/` (`scripts/build-cache.ts`). Point DIR at RAM (`/dev/shm/ovis-build-cache`); `--build-cache-mb` (default 2048) bounds it. Under SELinux the launcher's `container_file_t` label lasts only until the next `restorecon`, so give the cache directory and the outboxes (`~/.local/state/ovis-ci-runner/build-outbox`) a `semanage fcontext` rule for it.
@@ -211,7 +215,7 @@ This is a public repository, and a fork PR's run uses the fork's workflow files 
 - Containers are ephemeral (`--ephemeral`, `--rm`), unprivileged (`--cap-drop ALL`, `no-new-privileges`, no `--privileged`), with no host mount but the read-only caches, no Docker socket and no sudo. The registration token reaches the container on stdin, never through its environment.
 - Never run these runners on a docker daemon with `"iptables": false`: docker's own packet filter rules are what keep the slots' networks apart.
 
-CI runs the hook's refusals and kill in the check "Hook kill tests (container)" (`.github/workflows/hook-kill-tests.yml`); elsewhere those tests skip. A person runs them the same way: `docker build -t <image> -f scripts/self-hosted-runner/hook-test.Dockerfile scripts/self-hosted-runner`, then `bun install --frozen-lockfile --ignore-scripts` in a checkout, then `bash scripts/self-hosted-runner/hook-test-container.sh <image> <checkout> <empty directory>`.
+CI runs the hook's refusals and kill in the check "Hook kill tests (container)" (ci.yml's `hook-kill-tests` job, which CI verdict needs); elsewhere those tests skip. A person runs them the same way: `docker build -t <image> -f scripts/self-hosted-runner/hook-test.Dockerfile scripts/self-hosted-runner`, then `bun install --frozen-lockfile --ignore-scripts` in a checkout, then `bash scripts/self-hosted-runner/hook-test-container.sh <image> <checkout> <empty directory>`.
 
 A job can fill or hold the check slot files (and the build cache's locks volume), which makes other jobs' lanes wait or fail while it runs. The host caches and the build cache are read-only to jobs and written only by the launcher.
 
