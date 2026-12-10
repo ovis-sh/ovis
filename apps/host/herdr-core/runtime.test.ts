@@ -207,19 +207,22 @@ it.skipIf(platform === "win32")("refuses a state folder another server holds, an
 
 it.skipIf(platform === "win32")("starts once a server that held the state folder died, though a program it started lives on", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ovis-hc-heir-"));
-  cleanup = () => rmSync(dir, { recursive: true, force: true });
+  const pidFile = join(dir, "..", `${dir.split("/").pop()}.heir`);
+  const previous = { HC_SOCKET: process.env["HC_SOCKET"], OVIS_HC_ENV: process.env["OVIS_HC_ENV"] };
+  // after the holder is killed (children go first): the pid is handed over whole (written, then renamed) or not at all
+  cleanup = () => {
+    const pid = existsSync(pidFile) ? Number(readFileSync(pidFile, "utf8")) : NaN;
+    if (Number.isInteger(pid) && pid > 1) { try { process.kill(pid, "SIGKILL"); } catch {} }
+    rmSync(pidFile, { force: true });
+    rmSync(`${pidFile}.part`, { force: true });
+    rmSync(dir, { recursive: true, force: true });
+    for (const [name, value] of Object.entries(previous)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+  };
+  process.env["HC_SOCKET"] = `${dir}.hc.sock`;
+  delete process.env["OVIS_HC_ENV"];
   // as hc's core outlives the server that started it: a child started the way that keeps every open file a program
   // did not mark close-on-exec (node:child_process, as hc connect's own children are) must not keep the lock
-  const pidFile = join(dir, "..", `${dir.split("/").pop()}.heir`);
-  // owned before it can start: a run that fails before reading the pid still kills the child and removes the file
-  children.push({ kill: async () => {
-    try { process.kill(Number(readFileSync(pidFile, "utf8")), "SIGKILL"); } catch {}
-    rmSync(pidFile, { force: true });
-  } });
-  const previousHcSocket = process.env["HC_SOCKET"];
-  children.push({ kill: async () => { if (previousHcSocket === undefined) delete process.env["HC_SOCKET"]; else process.env["HC_SOCKET"] = previousHcSocket; } });
-  process.env["HC_SOCKET"] = `${dir}.hc.sock`;
-  const holder = await holding(`const { holdFolderForLife } = await import(${JSON.stringify(join(import.meta.dir, "..", "platform", "owner-guard.ts"))});\nholdFolderForLife(${JSON.stringify(dir)});\nconst heir = (await import("node:child_process")).spawn("sleep", ["600"], { stdio: "ignore", detached: true });\nheir.unref();\nawait Bun.write(${JSON.stringify(pidFile)}, String(heir.pid));`);
+  const holder = await holding(`const { holdFolderForLife } = await import(${JSON.stringify(join(import.meta.dir, "..", "platform", "owner-guard.ts"))});\nholdFolderForLife(${JSON.stringify(dir)});\nconst heir = (await import("node:child_process")).spawn("sleep", ["120"], { stdio: "ignore", detached: true });\nheir.unref();\nawait Bun.write(${JSON.stringify(`${pidFile}.part`)}, String(heir.pid));\n(await import("node:fs")).renameSync(${JSON.stringify(`${pidFile}.part`)}, ${JSON.stringify(pidFile)});`);
   const heir = Number(readFileSync(pidFile, "utf8"));
   await holder.kill();
   expect(() => process.kill(heir, 0)).not.toThrow();
@@ -227,6 +230,17 @@ it.skipIf(platform === "win32")("starts once a server that held the state folder
   const adapter = await startRuntime(dir, standIn, noLogin);
   if (!adapter) throw new Error("runtime did not start");
   await adapter.stop();
+});
+
+it.skipIf(platform === "win32" || process.getuid?.() === 0)("repairs a state folder of its owner it may not read, and holds it", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ovis-hc-unreadable-"));
+  cleanup = () => { chmodSync(dir, 0o700); rmSync(dir, { recursive: true, force: true }); };
+  chmodSync(dir, 0o300);
+  process.env["OVIS_RUNTIME"] = "herdr-core";
+  const adapter = await startRuntime(dir, standIn, noLogin);
+  if (!adapter) throw new Error("runtime did not start");
+  try { expect(statSync(dir).mode & 0o777).toBe(0o700); }
+  finally { await adapter.stop(); }
 });
 
 it.skipIf(platform === "win32")("refuses a state folder that is a link, and leaves what it points to as it was", async () => {
@@ -238,6 +252,7 @@ it.skipIf(platform === "win32")("refuses a state folder that is a link, and leav
   symlinkSync(target, join(dir, "state"));
   process.env["OVIS_RUNTIME"] = "herdr-core";
   await expect(startRuntime(join(dir, "state"), standIn, noLogin)).rejects.toThrow(/state directory is a link/);
+  await expect(startRuntime(`${join(dir, "state")}/`, standIn, noLogin)).rejects.toThrow(/state directory is a link/);
   expect(statSync(target).mode & 0o777).toBe(0o755);
   expect(readdirSync(target)).toEqual([]);
 });

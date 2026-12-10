@@ -175,7 +175,7 @@ export async function coreRestoreScreen(on: boolean): Promise<void> {
   writeRestoreScreen(hcConfigPath(hcEnv() ?? process.env), on);
 }
 
-export async function startRuntime(stateDir: string, find: (onRefused?: (bin: string, reason: string) => void) => Promise<FoundHc | null> = (onRefused) => findHc(onRefused ? { onRefused } : {}),
+export async function startRuntime(stateDirGiven: string, find: (onRefused?: (bin: string, reason: string) => void) => Promise<FoundHc | null> = (onRefused) => findHc(onRefused ? { onRefused } : {}),
   terminalEnv: () => Promise<Record<string, string>> = () => userTerminalEnv(hcEnv() ?? process.env)): Promise<HerdrCoreAdapter | null> {
   if (runtime() !== "herdr-core") return null;
   const platform = process.platform;
@@ -190,6 +190,9 @@ export async function startRuntime(stateDir: string, find: (onRefused?: (bin: st
   };
   const reading = hcMachine() === null ? terminalEnv().catch(failed) : Promise.resolve({});
   const unix = platform !== "win32";
+  // a trailing slash makes a path to a link name the folder it points to: it is checked, held and changed as written
+  // without one, and nothing else of the spelling is changed
+  const stateDir = unix ? stateDirGiven.replace(/(?<=.)\/+$/, "") : stateDirGiven;
   // this start's hold on the state folder, let go of by its own failure or stop only
   let release: () => void = () => {};
   try {
@@ -212,6 +215,8 @@ export async function startRuntime(stateDir: string, find: (onRefused?: (bin: st
     // is refused before anything is changed (its lock never follows one either), so a refused start changes nothing
     if (unix && lstatSync(stateDir).isSymbolicLink()) throw new Error(`the herdr-core state directory is a link: ${stateDir}`);
     if (unix && lstatSync(stateDir).uid !== process.geteuid?.()) throw new Error("the herdr-core state directory is not owned by this user");
+    // made the owner's alone before it is opened to be held: an owner's folder it may not read is repaired, not refused
+    if (unix) chmodSync(stateDir, 0o700);
     // one server serves herdr-core from a state folder: a second one's labels, resumes and moves would race the first's.
     // A kernel lock (owner-guard.ts), taken before this server touches the core, which a killed holder lets go of, and
     // which another spelling of the folder reaches as the same one: on the folder itself on POSIX, so a start that is
@@ -234,7 +239,6 @@ export async function startRuntime(stateDir: string, find: (onRefused?: (bin: st
   let address: string;
   let coreRuns = false;
   try {
-    if (unix) chmodSync(stateDir, 0o700);
     // on Windows the pipe is named after the folder itself: a junction or a short (8.3) spelling of it names the same pipe
     address = adapterAddress(unix ? stateDir : realpathSync.native(stateDir), platform);
     // a server of the previous version takes no lock: its adapter's socket says it serves the folder. Asked before
@@ -264,9 +268,9 @@ export async function startRuntime(stateDir: string, find: (onRefused?: (bin: st
     // its first call starts `hc connect`, which takes HERDR_SOCKET as it was before the adapter's (herdrSocketBefore)
     resumes?.start();
   } catch (error) {
-    // a start that fails leaves nothing it started: no adapter, no line to the core, no hold on the folder, so a
-    // caller that goes on (a saved choice falls back to herdr in this process, apps/host/index.ts) starts afresh. The
-    // start's own failure is what the caller is told; one in cleaning up after it is logged
+    // a start that fails leaves nothing it started: no adapter, no line to the core, no hold on the folder, so a later
+    // start in this process begins afresh. The start's own failure is what the caller is told; one in cleaning up
+    // after it is logged
     resumes?.stop();
     if (adapter !== null) await Promise.resolve().then(() => adapter!.stop()).catch((stopError: unknown) => console.warn(`[herdr-core] a failed start's adapter did not stop: ${stopError instanceof Error ? stopError.message : String(stopError)}`));
     try { finish(); }
