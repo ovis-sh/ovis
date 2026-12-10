@@ -162,6 +162,21 @@ describe("the bridge to link serve", () => {
     expect(ended).toBe(true);
   });
 
+  it("ends a stalled child that ignores SIGTERM with SIGKILL, and answers the stalled write delivery_unknown", async () => {
+    const clock = manualTimer();
+    const { bridge } = setup({ FAKE_MODE: "stall_linger" }, { timer: clock.timer, callMs: 300 });
+    expect(await bridge.call("thread_send", { thread: UUID, message: "hi" })).toMatchObject({ kind: "error", error: { details: { reason: "delivery_unknown", prior_effect: true } } });
+    const child = children[0];
+    let ended = false;
+    void child?.exited.then(() => { ended = true; });
+    expect(clock.waiting(EXIT_MS)).toBeGreaterThanOrEqual(1);
+    clock.fire(EXIT_MS);
+    expect(ended).toBe(false);
+    clock.fire(EXIT_MS);
+    await child?.exited;
+    expect(ended).toBe(true);
+  });
+
   it("remembers a start whose child never answers hello, and spawns no second child meanwhile", async () => {
     const { bridge } = setup({ FAKE_MODE: "mute" }, { helloMs: 200 });
     const refusal = { kind: "error", error: { details: { reason: "hello_failed", link: { phase: "not_reached" } } } };

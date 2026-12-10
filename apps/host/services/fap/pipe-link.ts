@@ -60,6 +60,8 @@ export interface PipeLinkOptions {
   helloMs?: number;
   callMs?: number;
   closeMs?: number;
+  /** Told when this link gives the pipe up (no frame, a stall, a refused write), so the owner ends the far end for good. */
+  onBroken?: () => void;
 }
 
 type Reply = { result: JsonObject } | { error: { code: number; message: string } };
@@ -84,7 +86,7 @@ export interface PipeLink extends Link {
  * (`prior_effect`) and is never sent again; `link_lost` and `timeout` are a read that got no answer. A line that is no
  * frame, or a call past its deadline on a pipe silent since it went out, ends the pipe.
  */
-export function pipeLink(pipe: LinePipe, { helloMs = 30_000, callMs = 120_000, closeMs = 5_000 }: PipeLinkOptions = {}): PipeLink {
+export function pipeLink(pipe: LinePipe, { helloMs = 30_000, callMs = 120_000, closeMs = 5_000, onBroken }: PipeLinkOptions = {}): PipeLink {
   let nextId = 1;
   let closed = false;
   let ended = false;
@@ -104,6 +106,7 @@ export function pipeLink(pipe: LinePipe, { helloMs = 30_000, callMs = 120_000, c
 
   const broken = () => {
     if (pipe.kill) pipe.kill(); else void pipe.close();
+    onBroken?.();
   };
 
   const reading = (async () => {

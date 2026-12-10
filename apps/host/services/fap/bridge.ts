@@ -129,7 +129,9 @@ export function createBridge({ command = linkServeCommand, spawn = (argv) => spa
       fail(child.reason, child.detail);
       return unavailable();
     }
-    const pipe: Pipe = { child, link: pipeLink(child, pipeOptions), ready: false, busy: 1 };
+    const holder: { pipe?: Pipe } = {};
+    const pipe: Pipe = { child, link: pipeLink(child, { ...pipeOptions, onBroken: () => { if (holder.pipe) drop(holder.pipe); } }), ready: false, busy: 1 };
+    holder.pipe = pipe;
     current = pipe;
     // a pipe that ended (the child closed it, broke the protocol, stalled or was retired) leaves no child behind
     void pipe.link.ended.then(() => {
@@ -146,16 +148,17 @@ export function createBridge({ command = linkServeCommand, spawn = (argv) => spa
       const said = error instanceof LinkError ? error.error.details?.["reason"] : undefined;
       endChild(child);
       void pipe.link.close();
+      ending = child;
       if (said === "link_version") {
         fail("link_version");
+        void child.exited.then(() => { if (ending === child) ending = undefined; });
         return unavailable();
       }
       // remembered at once, so no other request starts a child while this one ends. Its exit code then says whether it
       // was a skill from before link serve, which prints its usage, writes nothing on stdout and exits 2
       fail("hello_failed");
-      ending = child;
       const code = await child.exited;
-      ending = undefined;
+      if (ending === child) ending = undefined;
       if (code === 2 && child.bytesRead() === 0) fail("link_serve_missing");
       return unavailable();
     }
