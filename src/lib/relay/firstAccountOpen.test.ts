@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isValidElement, type ReactNode } from "react";
-import { startBunRelay } from "../../../relay/bun.ts";
+import { startBunRelay } from "../../../apps/relay/bun.ts";
 import { unitHerdrOnly } from "../../../scripts/test-herdr.ts";
 import { ACCOUNT, pressInto } from "../../../apps/host/account/listed-pc.test-helpers.ts";
 import { RelayService } from "../../../apps/host/relay/service.ts";
@@ -89,11 +89,25 @@ test("the first account-key open reaches a listed PC before its first periodic m
   await bounded(synced.promise);
 
   const page = openPage(WEB_REDIRECT);
+  // Keep the shell's global listeners with this page, on a target that accepts Bun's Event.
+  const pageEvents = new EventTarget();
+  const events = ["addEventListener", "removeEventListener", "dispatchEvent"] as const;
+  const original = events.map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+  for (const key of events) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: pageEvents[key].bind(pageEvents) });
   closes.push(async () => {
-    Object.defineProperty(page.window.document, "visibilityState", { value: "hidden" });
-    page.window.document.dispatchEvent(new page.window.Event("visibilitychange"));
-    page.window.dispatchEvent(new page.window.Event("pagehide"));
-    await page.close();
+    try {
+      Object.defineProperty(page.window.document, "visibilityState", { value: "hidden" });
+      page.window.document.dispatchEvent(new page.window.Event("visibilitychange"));
+      page.window.dispatchEvent(new page.window.Event("pagehide"));
+      pageEvents.dispatchEvent(new Event("pagehide"));
+    } finally {
+      try { await page.close(); } finally {
+        for (const [key, descriptor] of original) {
+          if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+          else Reflect.deleteProperty(globalThis, key);
+        }
+      }
+    }
   }, () => setTransport(nativeTransport));
   const accountStore = memoryAccountStore();
   const screens: RelayShellProps[] = [];
