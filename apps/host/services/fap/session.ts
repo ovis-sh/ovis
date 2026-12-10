@@ -27,7 +27,15 @@ export const LIMITS = {
   queuedBytes: 2 * 1_048_576,
   /** how deeply a frame's params may nest */
   depth: 32,
+  /**
+   * upstream streams open at once on this host, across its sockets: each holds up to the spec's credit window (64
+   * events) of what the browser has not read yet, so their number bounds that memory
+   */
+  hostStreams: 64,
 } as const;
+
+/** Upstream streams open now on this host (LIMITS.hostStreams). */
+let hostStreams = 0;
 
 const UNAVAILABLE: ReadonlySet<string> = new Set<Unavailable>(["bad_command", "not_installed", "runtime_missing", "start_failed", "link_serve_missing", "hello_failed", "link_version"]);
 const SUBSCRIBE_KEYS = new Set(["thread", "from_seq", "from_turn", "replay", "until_idle", "vocabulary"]);
@@ -223,7 +231,9 @@ export function createSession(link: Link, limits: Partial<Record<keyof typeof LI
       ended = true;
       send({ jsonrpc: "2.0", method: "end", params: { sub: id, ...(error === undefined ? {} : { error }) } });
     };
-    const values = link.subscribe({ ...(params as { thread: string }), signal: stream.stop.signal })[Symbol.asyncIterator]();
+    // the upstream stream opens only once the browser has granted credit: one it never reads holds nothing on the host
+    let values: AsyncIterator<Delivered> | undefined;
+    let counted = false;
     try {
       while (!stream.cancelled && !ended && !closed) {
         if (queued > bound.backlogBytes) {
@@ -235,7 +245,19 @@ export function createSession(link: Link, limits: Partial<Record<keyof typeof LI
           stream.wake = undefined;
           continue;
         }
+        if (values === undefined) {
+          if (hostStreams >= bound.hostStreams) {
+            end({ code: "device_unavailable", message: "Too many agent streams are open on this PC: close one and subscribe again.", details: { reason: "busy", limit: "host_streams" } });
+            break;
+          }
+          hostStreams += 1;
+          counted = true;
+          values = link.subscribe({ ...(params as { thread: string }), signal: stream.stop.signal })[Symbol.asyncIterator]();
+        }
         const next = await values.next();
+        if (stream.cancelled || closed) break;
+        // streams that pulled at once wait here for the queue to drain, so together they cannot pass its byte cap
+        while (queued > bound.backlogBytes && !closed) await sending;
         if (stream.cancelled || closed) break;
         if (next.done) { end(); break; }
         const event: Delivered = next.value;
@@ -250,7 +272,8 @@ export function createSession(link: Link, limits: Partial<Record<keyof typeof LI
     } catch (error) {
       end(error instanceof LinkError ? error.error : { code: "device_unavailable", message: "The link to the agent host was lost.", details: { reason: "link_lost" } });
     } finally {
-      await values.return?.();
+      await values?.return?.();
+      if (counted) hostStreams -= 1;
       // the slot is free only once the link has let the stream go
       if (streams.get(id) === stream) streams.delete(id);
     }

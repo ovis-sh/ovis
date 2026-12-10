@@ -11,6 +11,7 @@ function memoryLink(hello: () => Promise<Hello> = async () => HELLO) {
   const pushed: Delivered[] = [];
   let wake: (() => void) | undefined;
   let pulls = 0;
+  let opened = 0;
   const link: Link = {
     hello,
     async call(op, params): Promise<Result> {
@@ -18,6 +19,7 @@ function memoryLink(hello: () => Promise<Hello> = async () => HELLO) {
       return { kind: "ok", op };
     },
     subscribe(params: SubscribeParams): AsyncIterable<Delivered> {
+      opened += 1;
       return {
         [Symbol.asyncIterator]: () => ({
           async next() {
@@ -33,7 +35,7 @@ function memoryLink(hello: () => Promise<Hello> = async () => HELLO) {
     },
     async close() {},
   };
-  return { link, calls, push: (event: Delivered) => { pushed.push(event); wake?.(); }, pulls: () => pulls };
+  return { link, calls, push: (event: Delivered) => { pushed.push(event); wake?.(); }, pulls: () => pulls, opened: () => opened };
 }
 
 /** A socket that records what is sent and how it closed; `next()` waits for the next frame sent. */
@@ -206,12 +208,13 @@ describe("an agent link socket session", () => {
   });
 
   it("sends a stream's events only as the browser grants credit, and nothing after cancel", async () => {
-    const { session, next, push, pulls, pending } = await greeted();
+    const { session, next, push, pulls, pending, opened } = await greeted();
     session.message(frame({ jsonrpc: "2.0", id: 2, method: "subscribe", params: { thread: "t", replay: true } }));
     expect(await next()).toEqual({ jsonrpc: "2.0", id: 2, result: { sub: 2 } });
     push({ kind: "cursor", seq: 0 });
     push({ kind: "assistant", seq: 1, turn_id: "t1", at: "2026-01-01T00:00:00Z", text: "a" });
-    expect(pulls()).toBe(0);
+    // no credit yet: the upstream stream is not even opened, so it holds nothing on the host
+    expect([opened(), pulls()]).toEqual([0, 0]);
     session.message(frame({ jsonrpc: "2.0", method: "credit", params: { sub: 2, n: 1 } }));
     expect(await next()).toEqual({ jsonrpc: "2.0", method: "event", params: { sub: 2, event: { kind: "cursor", seq: 0 } } });
     session.message(frame({ jsonrpc: "2.0", method: "credit", params: { sub: 2, n: 5 } }));
@@ -231,6 +234,19 @@ describe("an agent link socket session", () => {
     }
     session.message(frame({ jsonrpc: "2.0", id: 66, method: "subscribe", params: { thread: "t66" } }));
     expect(await next()).toMatchObject({ id: 66, error: { code: 103, data: { limit: "subscriptions" } } });
+  });
+
+  it("ends a stream with busy past the host's limit of upstream streams, opened only on credit", async () => {
+    const { session, next, opened } = await greeted(memoryLink(), { hostStreams: 1 });
+    for (const id of [2, 3]) {
+      session.message(frame({ jsonrpc: "2.0", id, method: "subscribe", params: { thread: `t${id}` } }));
+      expect(await next()).toEqual({ jsonrpc: "2.0", id, result: { sub: id } });
+    }
+    expect(opened()).toBe(0);
+    session.message(frame({ jsonrpc: "2.0", method: "credit", params: { sub: 2, n: 1 } }));
+    session.message(frame({ jsonrpc: "2.0", method: "credit", params: { sub: 3, n: 1 } }));
+    expect(await next()).toMatchObject({ method: "end", params: { sub: 3, error: { details: { reason: "busy", limit: "host_streams" } } } });
+    expect(opened()).toBe(1);
   });
 
   it("answers 104 for an answer larger than a frame may be, and goes on answering", async () => {
