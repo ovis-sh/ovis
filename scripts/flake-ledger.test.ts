@@ -101,6 +101,15 @@ describe("what a run records", () => {
     expect(sightingsIn([bot(commentBody(forged, REPO))])).toEqual([forged]);
     expect(sightingsIn([bot(commentBody(one, REPO))], "scripts/other.test.ts")).toEqual([]);
     expect(sightingsIn([bot(commentBody({ ...one, retry: "invented" as Sighting["retry"] }, REPO))])).toEqual([]);
+    // a block in another shape, in a comment otherwise as the recorder writes it
+    const stored = (value: unknown) => bot(commentBody(one, REPO).replace(JSON.stringify(one), JSON.stringify(value)));
+    const unplaced: Record<string, unknown> = { ...one };
+    delete unplaced["run"];
+    delete unplaced["attempt"];
+    expect(sightingsIn([stored(one)])).toEqual([one]);
+    expect(sightingsIn([stored(unplaced)])).toEqual([]);
+    expect(sightingsIn([stored({ ...one, memoryScope: "elsewhere" })])).toEqual([]);
+    expect(sightingsIn([stored({ ...one, testCount: -1 })])).toEqual([]);
   });
 
   it("links a run page of this repository only, and keeps every run-written text in one code span", () => {
@@ -182,14 +191,20 @@ describe("folding the old stores in", () => {
       byHand,
       old("scripts/b.test.ts > x", "x", run, "someone"),
       { ...byHand, body: "<!-- queue-flake:   -->", html_url: "https://github.com/ovis-sh/ovis/issues/5454#issuecomment-10" },
+      { ...byHand, body: "<!-- queue-flake:  -->", html_url: "https://github.com/ovis-sh/ovis/issues/5454#issuecomment-11" },
+      { ...byHand, body: "Seen once more by hand.\n\n<!-- queue-flake: scripts/m.test.ts > keeps the draft when the tab is hidden -->", html_url: "https://github.com/ovis-sh/ovis/issues/5454#issuecomment-12" },
     ];
     const { sightings, unresolved, marked } = queueIssueSightings(comments, "ovis-sh/ovis");
     expect(sightings.map(({ test, retry, suite, event, run: page }) => [test, retry, suite, event, page])).toEqual([
       ["scripts/m.test.ts > keeps the draft when the tab is hidden", "reported", "unknown", null, "https://github.com/ovis-sh/ovis/actions/runs/48"],
+      ["scripts/m.test.ts > keeps the draft when the tab is hidden", "reported", "unknown", null, null],
       ["scripts/a.test.ts > it's `x`", "passed", "unit", "merge_group", run],
       ["scripts/crash.test.ts", "passed", "unit", "merge_group", run],
     ]);
     expect(sightings[0]!.link).toBe("https://github.com/ovis-sh/ovis/issues/5454#issuecomment-9");
-    expect([marked, unresolved]).toEqual([7, ["https://github.com/ovis-sh/ovis/issues/5454#issuecomment-10"]]);
+    expect([marked, unresolved]).toEqual([9, ["https://github.com/ovis-sh/ovis/issues/5454#issuecomment-10", "https://github.com/ovis-sh/ovis/issues/5454#issuecomment-11"]]);
+    // two hand reports of one test with no run are two sightings, told apart by their comments
+    expect(accepted(sightings).sightings.length).toBe(sightings.length);
+    expect(sightings.find(({ test }) => test === "scripts/crash.test.ts")?.links?.length).toBe(4);
   });
 });

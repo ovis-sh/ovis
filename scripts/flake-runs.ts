@@ -38,8 +38,10 @@ export function recordOf(line: string): FlakeRecord | null {
   if (!text(suite) || !SUITES.includes(suite) || !text(file) || file.length > MAX_FILE || !FILE.test(file) || file.split("/").includes("..")) return null;
   if (!Array.isArray(tests) || tests.length > MAX_TESTS || !tests.every((test) => text(test) && test.length <= MAX_TEST)) return null;
   if (!textOrNull(run) || !textOrNull(runner) || !textOrNull(job)) return null;
+  // a record from before the field was written says nothing of it, and was a retry that passed; any other value is no record
+  if (retry !== undefined && retry !== "passed" && retry !== "failed" && retry !== "not-rerun") return null;
   return {
-    suite: suite as FlakeRecord["suite"], file, tests, retry: retry === "failed" || retry === "not-rerun" ? retry : "passed",
+    suite: suite as FlakeRecord["suite"], file, tests, retry: retry ?? "passed",
     run, attempt: orNull(attempt, isCount), event: orNull(event, text), sha: orNull(sha, text), runner, job, resources: resourcesOf(resources),
   };
 }

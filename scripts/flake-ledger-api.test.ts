@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { BOT, LEDGER_LABEL, OWNER_LABEL, issueBody, record, runSightings, sightingsIn, sightingsOf, type Api, type LedgerIssue, type Sighting } from "./flake-ledger.ts";
+import { BOT, CUT_MARK, LEDGER_LABEL, OWNER_LABEL, commentBody, issueBody, record, runSightings, sightingsIn, sightingsOf, type Api, type LedgerIssue, type Sighting } from "./flake-ledger.ts";
 import { flakeRecord, recordLines } from "./queue-flakes.ts";
 
 const REPO = "o/r";
@@ -101,6 +101,27 @@ describe("recording sightings", () => {
     expect(gh.comments.has(45)).toBe(false);
   });
 
+  it("moves a twin's own sightings to the issue kept before closing it, so that each is held once", async () => {
+    const gh = new FakeGitHub();
+    owned(gh, 41, "scripts/a.test.ts");
+    owned(gh, 45, "scripts/a.test.ts");
+    const replayed = sighting("scripts/a.test.ts", 9);
+    const historical = sighting("scripts/a.test.ts", 8);
+    gh.comments.set(45, [replayed, historical].map((one) => ({ body: commentBody(one, REPO), user: { login: BOT }, author_association: "NONE" })));
+    expect(await record(REPO, [replayed], { dryRun: false, cap: 20 }, quiet, gh.api)).toBe(0);
+    expect(sightingsIn(gh.comments.get(41)!, "scripts/a.test.ts").map(({ run }) => run).sort()).toEqual([historical.run, replayed.run].sort());
+    expect(gh.issues.find(({ number }) => number === 45)?.state).toBe("closed");
+  });
+
+  it("leaves a twin open when its comments cannot be read", async () => {
+    const gh = new FakeGitHub();
+    owned(gh, 41, "scripts/a.test.ts");
+    owned(gh, 45, "scripts/a.test.ts");
+    gh.unreadable.add(45);
+    expect(await record(REPO, [sighting("scripts/a.test.ts")], { dryRun: false, cap: 20 }, quiet, gh.api)).toBe(1);
+    expect(gh.issues.find(({ number }) => number === 45)?.state).toBe("open");
+  });
+
   it("takes no issue it did not open, however it is labelled, and opens its own", async () => {
     const gh = new FakeGitHub();
     owned(gh, 41, "scripts/a.test.ts", "someone");
@@ -155,6 +176,17 @@ describe("reading a run", () => {
     expect((await runSightings(REPO, "7", 1, quiet, gh.api)).sightings).toEqual([]);
     gh.runs.set("7", run({ name: "Soak", event: "workflow_dispatch", head_branch: "main" }));
     expect((await runSightings(REPO, "7", 1, quiet, gh.api)).sightings.map(({ source }) => source)).toEqual(["soak"]);
+  });
+
+  it("keeps the warnings' records when the job's log was cut before its record lines, and counts the cut", async () => {
+    const gh = new FakeGitHub();
+    gh.runs.set("7", run());
+    gh.jobs.set("7/1", [job(1, "Fast checks")]);
+    gh.annotations.set(1, [...warning(flakeRecord("unit", "scripts/a.test.ts", ["t"], {})), { title: "Flaky test recorded", message: "ovis-flake-more: 3 more records are in the job's log" }]);
+    gh.logs.set(1, `2026-12-10T00:00:00Z lots of output\n${CUT_MARK}`);
+    const { sightings, partial } = await runSightings(REPO, "7", 1, quiet, gh.api);
+    expect(sightings.map(({ test }) => test)).toEqual(["scripts/a.test.ts > t"]);
+    expect(partial).toBe(1);
   });
 
   it("counts a job that passed rerun once: not again for a browser script its failed attempt recorded", async () => {

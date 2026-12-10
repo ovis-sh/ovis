@@ -35,6 +35,15 @@ describe("a failed job's log", () => {
   });
 });
 
+describe("a record's outcome", () => {
+  it("is passed when the field is absent (a record from before it), and no record when it holds anything else", () => {
+    const older: Record<string, unknown> = { ...flakeRecord("unit", "scripts/a.test.ts", ["t"], {}) };
+    delete older["retry"];
+    expect(recordsInLog(stamped([`ovis-flake: ${JSON.stringify(older)}`])).records.map(({ retry }) => retry)).toEqual(["passed"]);
+    expect(recordsInLog(stamped([`ovis-flake: ${JSON.stringify({ ...older, retry: "succeeded" })}`]))).toEqual({ records: [], unreadable: 1 });
+  });
+});
+
 describe("a rerun of failed jobs", () => {
   const job = (id: number, name: string, conclusion: string): Job => ({ id, name, conclusion, runner_name: "vm-pen-cc-03" });
 

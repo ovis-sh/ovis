@@ -7,19 +7,22 @@ const PROBE = join(import.meta.dir, "flake-ledger-probe.sh");
 const dir = mkdtempSync(join(tmpdir(), "flake-ledger-probe-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-// a gh that answers the probe's two questions as FAKE_JOBS and FAKE_TITLES say; "fail" makes that call fail
+// a gh that answers the probe's two questions as FAKE_JOBS and the FAKE_TITLES file say; "fail" makes that call fail
+// (the titles are a file: one environment string holds at most 128 KiB)
+const titlesFile = join(dir, "titles");
 writeFileSync(join(dir, "gh"), `#!/bin/sh
 case "$2" in
   */jobs*) [ "$FAKE_JOBS" = fail ] && exit 1; printf '%s\\n' $FAKE_JOBS ;;
-  */annotations*) [ "$FAKE_TITLES" = fail ] && exit 1; printf '%s\\n' "$FAKE_TITLES" ;;
+  */annotations*) [ "$(head -c 4 "${titlesFile}")" = fail ] && exit 1; cat "${titlesFile}" ;;
 esac
 `, { mode: 0o755 });
 
 async function probe(run: Record<string, string>, fake: { jobs?: string; titles?: string } = {}): Promise<string> {
+  writeFileSync(titlesFile, `${fake.titles ?? "Flaky browser script"}\n`);
   const child = Bun.spawn(["bash", PROBE], {
     env: {
       PATH: `${dir}:${process.env["PATH"]}`, REPO: "o/r", RUN_ID: "7", RUN_ATTEMPT: "1", RUN_EVENT: "pull_request", RUN_CONCLUSION: "success", RUN_NAME: "CI",
-      FAKE_JOBS: fake.jobs ?? "11 12", FAKE_TITLES: fake.titles ?? "Flaky browser script", ...run,
+      FAKE_JOBS: fake.jobs ?? "11 12", ...run,
     },
     stdin: "ignore", stdout: "pipe", stderr: "pipe",
   });
@@ -33,6 +36,7 @@ describe("the flake ledger's first look", () => {
     expect(await probe({})).toBe("found=false");
     expect(await probe({}, { titles: "Flaky test recorded" })).toBe("found=true");
     expect(await probe({}, { titles: "Flaky test in the merge queue" })).toBe("found=true");
+    expect(await probe({}, { titles: ["Flaky test recorded", ...Array.from({ length: 20_000 }, (_, n) => `other warning ${n}`)].join("\n") })).toBe("found=true");
   });
 
   it("records when it cannot tell: the jobs or a job's warnings could not be read, or a job id is not a number", async () => {

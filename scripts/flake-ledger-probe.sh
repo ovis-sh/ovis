@@ -19,9 +19,11 @@ for job in $jobs; do
     echo found=true
     exit 0
   fi
-  if printf '%s\n' "$titles" | grep -q -x -e 'Flaky test recorded' -e 'Flaky test in the merge queue'; then
-    echo found=true
-    exit 0
-  fi
+  # compared line by line in the shell: a pipe into grep -q could stop its writer early and read as no match
+  while IFS= read -r title; do
+    case "$title" in
+      'Flaky test recorded'|'Flaky test in the merge queue') echo found=true; exit 0 ;;
+    esac
+  done <<< "$titles"
 done
 echo found=false
