@@ -471,6 +471,10 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
       // seven free less two queued: five, too few for the six browser jobs anywhere; the CI-only six less two are four
       expect(moved({ ...first, VM_CI_LABELS: JSON.stringify(ciLabels), VM_RUNNERS: `${runners(10, 7)} 6`, FAKE_GH: queued })).toEqual([hosted, ovis, ovis, ciLabels]);
       expect(route({ ...first, VM_CI_LABELS: JSON.stringify(ciLabels), VM_RUNNERS: `${runners(10, 7)} 6`, FAKE_GH: queued }).stderr).toContain("2 queued");
+      // with CI_VM_CI_LABELS unset since, the jobs still queued there count too: eight free less two leave six, too few
+      // for the six browser jobs with two kept, enough for the live contract's three
+      expect(moved({ ...first, VM_RUNNERS: runners(10, 8), FAKE_GH: queued })).toEqual([hosted, ovis, ovis, vmLabels]);
+      expect(moved({ ...first, VM_RUNNERS: runners(10, 8), FAKE_GH: actions({}) })).toEqual([vmLabels, ovis, ovis, hosted]);
     });
 
     it("sends nothing there without a fresh, whole CI_VM_RUNNERS", () => {
