@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { checkHerdrSockets, type EventFrame, HerdrError, herdrAcceptsConnection, herdrMayListen, herdrRpc, LINE_BYTES, type SubscribeHandlers, subscribeEvents } from "./client.ts";
@@ -94,6 +94,14 @@ describe("a call to a runtime served in this process", () => {
     expect(await failure(herdrRpc("test.long", { text: "x".repeat(LINE_BYTES) }, ADDRESS))).toMatchObject({ code: "closed" });
     expect(calls).toEqual([]);
     expect(await failure(herdrRpc("test.answer", {}, ADDRESS))).toMatchObject({ code: "bad_frame" });
+  });
+
+  it("refuses an answer longer than a line without reading it back", async () => {
+    served(() => ({ result: new Array<number>(LINE_BYTES).fill(0) }));
+    const parse = spyOn(JSON, "parse");
+    cleanups.push(() => parse.mockRestore());
+    expect(await failure(herdrRpc("test.answer", {}, ADDRESS))).toMatchObject({ code: "bad_frame" });
+    expect(parse.mock.calls.filter(([text]) => typeof text === "string" && text.length > LINE_BYTES)).toEqual([]);
   });
 
   it("hands nothing to a registration that ended while the sender was confirmed, or that another took the place of", async () => {

@@ -411,12 +411,14 @@ function socketError(error: unknown): HerdrError {
   return new HerdrError("socket_error", message);
 }
 
-/** A failure's kind for a log line, never what it carried; nothing it does can throw here. */
+const ERROR_KINDS = new Set(["Error", "TypeError", "RangeError", "SyntaxError", "ReferenceError", "HerdrError", "AbortError"]);
+
+/** A failure's kind for a log line, one of a fixed few, never what it carried; nothing it does can throw here. */
 function failedAs(error: unknown): string {
   try {
-    const name = error instanceof Error ? error.name : typeof error;
-    return typeof name === "string" && /^[A-Za-z]{1,40}$/.test(name) ? name : "unknown";
-  } catch { return "unknown"; }
+    const name = error instanceof Error ? error.name : null;
+    return typeof name === "string" && ERROR_KINDS.has(name) ? name : "other";
+  } catch { return "other"; }
 }
 
 function logged(what: string, error: unknown): void {
@@ -475,6 +477,11 @@ function wireSubscription(served: Served, id: string, subscriptions: HerdrSubscr
   const request = lineOf({ id, method: "events.subscribe", params: { subscriptions } });
   if (request === null || Buffer.byteLength(request) > LINE_BYTES) {
     end();
+    return { close() { closed = true; ended = true; } };
+  }
+  // nothing is awaited from here to the hand-over: a registration that ended (or another took the place of) gets nothing
+  if (registrationAt(served.address) !== served.registration) {
+    end(new HerdrError("connect_failed", `cannot reach herdr at ${served.address}: it is no longer served`));
     return { close() { closed = true; ended = true; } };
   }
   try {
@@ -542,10 +549,13 @@ async function wireCall(served: Served, id: string, method: string, params: obje
     catch (error) { throw ours(error); }
     const limit = LARGE_REPLY_METHODS.has(method) ? LARGE_REPLY_BYTES : LINE_BYTES;
     const answer = lineOf("error" in reply ? { id, error: { code: String(reply.error.code), message: String(reply.error.message) } } : { id, result: reply.result });
-    if (answer === null || (!("error" in reply) && reply.result !== undefined && !Object.hasOwn(JSON.parse(answer) as object, "result"))) throw socketError(new Error(`herdr-core answered ${method} with what JSON cannot carry`));
-    if (Buffer.byteLength(answer) > limit) throw new HerdrError("bad_frame", `herdr sent an invalid reply to ${method} (over the ${limit}-byte line limit, ${Buffer.byteLength(answer)} bytes)`);
+    if (answer === null) throw socketError(new Error(`herdr-core answered ${method} with what JSON cannot carry`));
+    // sized before it is read back, as the socket's line reader does: an answer over the limit is never decoded
+    const bytes = Buffer.byteLength(answer);
+    if (bytes > limit) throw new HerdrError("bad_frame", `herdr sent an invalid reply to ${method} (over the ${limit}-byte line limit, ${bytes} bytes)`);
     const parsed = JSON.parse(answer) as { result?: unknown; error?: { code: string; message: string } };
     if (parsed.error) throw new HerdrError(parsed.error.code, parsed.error.message, true);
+    if (!("error" in reply) && reply.result !== undefined && !Object.hasOwn(parsed, "result")) throw socketError(new Error(`herdr-core answered ${method} with what JSON cannot carry`));
     return parsed.result;
   } finally {
     clearTimeout(timer);
