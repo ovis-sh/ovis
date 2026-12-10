@@ -556,6 +556,34 @@ describe("E-02 through the web's RelayTransport", () => {
     expect(h.transport.security?.suite).toBe(2);
   });
 
+  describe("What reconnecting found, while the session is held for a resume (the PC row's words for a lost carrier)", () => {
+    const paused = (h: Harness): boolean => (h.transport as unknown as { cancelRetry?: unknown }).cancelRetry !== undefined;
+
+    it("an attempt that reached no relay says relay, as a reconnect that failed does, and the resume clears it", async () => {
+      const h = await setup();
+      h.network.down = true;
+      h.live.cut();
+      await until(() => paused(h), "the first attempt's pause");
+      expect([h.transport.route, h.transport.unreached]).toEqual([undefined, "relay"]);
+      h.network.down = false;
+      h.transport.reconnectNow();
+      await h.resumed();
+      expect([h.transport.unreached, h.disconnects, h.opened("e2ee_hello")]).toEqual([undefined, 0, 1]);
+    });
+
+    it("a relay that has nobody for the PC says pc, and the attempt's end without an answer leaves it pc", async () => {
+      const h = await setup();
+      h.plans.relay.push({ pcOnline: false, setup: (tap) => { tap.rule = () => "swallow"; } });
+      const next = h.next("relay");
+      h.live.cut();
+      await next;
+      await until(() => h.transport.unreached === "pc", "the relay's word on the PC");
+      h.clock.advance(RESUME_ANSWER_MS);
+      await until(() => paused(h), "the attempt's pause");
+      expect([h.transport.route, h.transport.unreached]).toEqual([undefined, "pc"]);
+    });
+  });
+
   describe("Late actions (B2)", () => {
     const actions = {
       "typed text": (h: Harness) => { expect(h.socket.sendInput(PANE, "x")).toBe(true); },
