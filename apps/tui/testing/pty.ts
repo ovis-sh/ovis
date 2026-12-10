@@ -46,6 +46,8 @@ export interface PtyRun {
   readonly exited: Promise<number | null>;
   /** hangs the pty up through the PTY host and waits for the end */
   stop(): Promise<void>;
+  /** the transcript bound this run enforces (`PtyOptions.maxOutputChars`); undefined: unbounded */
+  readonly maxOutputChars: number | undefined;
 }
 
 const WASM = join(import.meta.dir, "../../../packages/ghostty-wasm/ghostty-vt.wasm");
@@ -152,6 +154,7 @@ export function runOnPty(options: PtyOptions): PtyRun {
   });
   live.add(stop);
   return {
+    maxOutputChars,
     output: () => output,
     type: (text) => { session.write(text); },
     resize: (cols, rows) => { session.resize(cols, rows); },

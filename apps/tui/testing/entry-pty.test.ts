@@ -53,10 +53,14 @@ describe("runBounded with a signal", () => {
 });
 
 describe("entryPty", () => {
-  it("bounds the transcript by default, and keeps a bound the caller sets", () => {
+  it("bounds the transcript by default, and keeps a bound the caller sets", async () => {
     expect(entryLimits({}).maxOutputChars).toBe(ENTRY_MAX_OUTPUT_CHARS);
     expect(entryLimits({ maxOutputChars: 4096 }).maxOutputChars).toBe(4096);
-  });
+    // the run itself carries the bound it enforces, so a default dropped between entryPty and the run fails here
+    const run = entryPty(["true"], { PATH: "/usr/bin:/bin", HOME: scratch, TMPDIR: scratch }, 80, 24);
+    expect(run.maxOutputChars).toBe(ENTRY_MAX_OUTPUT_CHARS);
+    await run.exited;
+  }, TEST_MS);
 
   // a bound far below the default, so the flood passes it however slow the machine; the deadline outlasts the test, so
   // only the bound can end the run in time
