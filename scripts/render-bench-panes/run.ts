@@ -138,7 +138,10 @@ try {
         const again: RowRuns[] = [];
         for (const scene of crept.map((line) => line.split(":")[0]!)) again.push(await runScene(browser, scene, origins, true));
         confirms.push(...again);
-        const twice = creep(baseline, fingerprint, Object.fromEntries(again.map((row) => [row.scene, busyOf(row.base)])), Object.fromEntries(again.map((row) => [row.scene, busyOf(row.candidate)])));
+        // a second measurement with failed or missing rounds confirms nothing: that row is inconclusive instead
+        const complete = again.filter((row) => [row.base, row.candidate].every((side) => side.failures === 0 && side.samples.length === ROUNDS));
+        for (const row of again) if (!complete.includes(row)) drift.push(`${row.scene}: creep not confirmed, the second measurement was incomplete`);
+        const twice = creep(baseline, fingerprint, Object.fromEntries(complete.map((row) => [row.scene, busyOf(row.base)])), Object.fromEntries(complete.map((row) => [row.scene, busyOf(row.candidate)])));
         crept = crept.filter((line) => twice.some((other) => other.split(":")[0] === line.split(":")[0]));
       }
       code = exitCode(verdicts, values.main);
