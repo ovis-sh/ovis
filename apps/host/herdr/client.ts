@@ -435,9 +435,10 @@ function lineOf(frame: unknown): string | null {
 
 /**
  * An events subscription on a runtime served in this process, held to what a subscription over herdr's socket
- * promises its handlers. The wire's own calls only queue: the handlers run later, in order, on a turn after the
- * wire's (those queued together in one, as lines read in one chunk do over the socket), so none runs on the runtime's stack (where a throw would end hc's connection and every terminal on it),
- * none before this returns, and none after `close`. A handler that throws is logged and the next one still runs.
+ * promises its handlers. The wire's own calls only queue: the handlers run later, in order, once the runtime's code
+ * and the caller's have returned (those queued together in one go, as lines read in one chunk are over the socket),
+ * so none runs on the runtime's stack (where a throw would end hc's connection and every terminal on it), none
+ * before this returns, and none after `close`. A handler that throws is logged and the next one still runs.
  * An event is a copy of its own, made when it is told; one that is no event (a string `event`, an object `data`),
  * cannot be copied, or is longer than a line of herdr's socket may be ends the subscription with `bad_frame`, as
  * on the socket, so the subscriber reads afresh. A request longer than a line is never sent: it ends at once.
@@ -460,7 +461,9 @@ function wireSubscription(served: Served, id: string, subscriptions: HerdrSubscr
   };
   const later = (told: () => void) => {
     if (ended) return;
-    if (queue.push(told) === 1) setImmediate(drain);
+    // a microtask, after the runtime's code and the caller's have returned: no timer, which a test's fake clock (or
+    // its restoring) can hold back, as an immediate and a timer of 0 were seen to be in core-wire.test.ts
+    if (queue.push(told) === 1) queueMicrotask(drain);
   };
   const closeInner = () => {
     if (inner === null) { closeWanted = true; return; }
@@ -519,8 +522,8 @@ function wireSubscription(served: Served, id: string, subscriptions: HerdrSubscr
 
 /**
  * One request to a runtime served in this process (wire.ts), kept as a request over herdr's socket is: the time
- * limit runs from the start; like the socket's connect, the call goes on only on a later turn of the event loop, so
- * the sender's confirm and guard are never asked in the caller's turn (a caller may still change what they read);
+ * limit runs from the start; like the socket's connect, the call goes on only once the caller's own code has
+ * returned, so the sender's confirm and guard are never asked before it has (a caller may still change what they read);
  * a confirm or guard that refuses sends nothing (`cancelled`), nor does a call whose time ran out meanwhile, nor one
  * whose registration ended before it was handed over (`connect_failed`), checked with nothing awaited between that
  * and the hand-over; a request line longer than herdr's socket takes is cut off (`closed`), and so is a reply line
@@ -533,7 +536,8 @@ async function wireCall(served: Served, id: string, method: string, params: obje
   const timer = setTimeout(() => reject(timeout), timeoutMs);
   const ours = (error: unknown): HerdrError => error === timeout ? timeout : socketError(error);
   try {
-    await Promise.race([new Promise<void>((resolve) => setImmediate(resolve)), timedOut]);
+    // after the caller's own code has returned, without a timer: see wireSubscription
+    await Promise.resolve();
     connected();
     let allowed: boolean;
     try { allowed = (confirm ? await Promise.race([confirm(), timedOut]) : true) && (!guard || guard()); }

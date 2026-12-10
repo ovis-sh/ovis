@@ -35,14 +35,14 @@ function served(answer: (method: string, params: Record<string, unknown>) => Wir
 const failure = (promise: Promise<unknown>) => promise.then(() => null, (error: unknown) => error);
 
 describe("a call to a runtime served in this process", () => {
-  it("asks the sender's guard only on a later turn of the event loop than the call", async () => {
-    served();
+  it("asks the sender's guard only once the caller's own code has returned, and hands the call over right after it", async () => {
+    const { calls } = served();
     const order: string[] = [];
-    setImmediate(() => order.push("turn"));
-    const call = herdrRpc("test.call", {}, ADDRESS, 1000, () => { order.push("guard"); return true; });
+    const call = herdrRpc("test.call", {}, ADDRESS, 1000, () => { order.push(`guard, ${calls.length} handed over`); return true; });
     order.push("caller");
     await call;
-    expect(order).toEqual(["caller", "turn", "guard"]);
+    expect(order).toEqual(["caller", "guard, 0 handed over"]);
+    expect(calls.map((handed) => handed.method)).toEqual(["test.call"]);
   });
 
   it("asks the sender's confirm before its guard, and sends nothing when either refuses", async () => {
