@@ -252,11 +252,30 @@ describe("herdr socket", () => {
   // herdr-core's answers are served in this process (the host's herdr/wire.ts): nothing of herdr-core listens for
   // another process, on a unix socket, a pipe or a port. A presence a peer checks lives outside it (the host's
   // platform/presence.ts) and speaks nothing
-  // a direct call, or one through a computed name (`net["createServer"]()`, `server["listen"](…)`)
-  const LISTEN = /\bBun\s*\.\s*(?:listen|serve)\s*\(|(?<![.\w$])createServer\s*\(|\.\s*listen\s*\(|\[\s*["'`](?:listen|serve|createServer)["'`]\s*\]\s*\(/;
+  // read off the code's calls, never its strings or comments: a call of `createServer`, of `listen` on anything, or of
+  // Bun's `serve`, written plainly, generic (`Bun.listen<State>(…)`), on a member (`net.createServer()`) or by a
+  // computed name (`server["listen"](…)`)
+  const LISTEN_NAMES = new Set(["listen", "createServer"]);
+  const calledName = (callee: ts.Expression): { name: string; on: string | null } | null => {
+    if (ts.isIdentifier(callee)) return { name: callee.text, on: null };
+    if (ts.isPropertyAccessExpression(callee)) return { name: callee.name.text, on: ts.isIdentifier(callee.expression) ? callee.expression.text : "" };
+    if (ts.isElementAccessExpression(callee) && ts.isStringLiteralLike(callee.argumentExpression)) return { name: callee.argumentExpression.text, on: ts.isIdentifier(callee.expression) ? callee.expression.text : "" };
+    return null;
+  };
   const listens = (file: string, code: string): string[] => {
-    const stripped = stripComments(code);
-    return [...stripped.matchAll(new RegExp(LISTEN.source, "g"))].map((match) => `${file}:${lineOf(stripped, match.index)}`);
+    const source = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true);
+    const found: string[] = [];
+    const visit = (node: ts.Node): void => {
+      if (ts.isCallExpression(node)) {
+        const called = calledName(ts.isParenthesizedExpression(node.expression) ? node.expression.expression : node.expression);
+        if (called && (LISTEN_NAMES.has(called.name) || (called.name === "serve" && called.on === "Bun"))) {
+          found.push(`${file}:${source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1}`);
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+    return found;
   };
   const sources = `{${SOURCE_EXTENSIONS.map((extension) => extension.slice(1)).join(",")}}`;
   const herdrCoreCode = (): string[] => [...ofRoles([host], `herdr-core/**/*.${sources}`), ...ofRoles([hc], `**/*.${sources}`)].filter((file) => !isTestCode(file));
@@ -273,7 +292,11 @@ describe("herdr socket", () => {
     expect(found("Bun.serve({ unix: path, fetch })")).toBe(1);
     expect(found("import { createServer } from \"node:net\";\ncreateServer().listen(path);")).toBe(2);
     expect(found("const server = net[\"createServer\"]();\nserver['listen'](path);")).toBe(2);
+    // the adapter's own listen, before this rule removed it
+    expect(found("const server = Bun.listen<ConnectionState>({ unix: socketPath, socket: {} });")).toBe(1);
+    expect(found("import net from \"node:net\";\nnet.createServer().listen(path);")).toBe(2);
     expect(found("// Bun.listen({ unix }) was the adapter\nconst listening = herdrMayListen(path);")).toBe(0);
+    expect(found("const hint = \"Bun.listen({ unix: path })\";\nconst also = `server.listen(${path})`;")).toBe(0);
   });
 
   it("tells a unix socket from a TCP one", () => {
