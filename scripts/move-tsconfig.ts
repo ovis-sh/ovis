@@ -1,9 +1,12 @@
 import { posix } from "node:path";
+import { parse, type ParseError } from "jsonc-parser";
 import type { MoveTree } from "./move-map.ts";
 
 /** Unlike source scans, tsconfig globs are relative to the project and do not take brace alternatives. */
 export function moveTsconfig(file: string, text: string, { at, trackedSet, byHand }: MoveTree): string {
-  const config = JSON.parse(text);
+  const errors: ParseError[] = [];
+  const config = parse(text, errors, { allowTrailingComma: true, disallowComments: false });
+  if (errors.length > 0) throw new SyntaxError(`${file}: invalid JSONC tsconfig`);
   const from = posix.dirname(file), to = posix.dirname(at(file));
   const relative = (path: string) => posix.relative(to, path) || ".";
   const pathAt = (path: string) => {
