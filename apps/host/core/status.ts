@@ -148,8 +148,13 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
   const stopMutes = preferences.subscribe(() => push.mutesChanged());
 
   // on herdr-core every status is the program's own report (completion.ts reportedOnly)
-  const completions = new CompletionTracker(join(options.stateDir ?? defaultStateDir(), "completions.json"), undefined, () => capabilities().agents === "reported");
-  const finishes = new Finishes(options.herdrIdentity);
+  let alertRoster = new Map<string, string | null>();
+  const completions = new CompletionTracker(join(options.stateDir ?? defaultStateDir(), "completions.json"), options.herdrIdentity, () => capabilities().agents === "reported");
+  const finishes = new Finishes(options.herdrIdentity, () => {
+    completions.reset();
+    push.gone([], new Set());
+    alertRoster.clear();
+  });
   const remoteHc = hcMachine() !== null;
   let liveHerdr: string | null = null;
   const omo = new OmoStatus({
@@ -1289,7 +1294,6 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     forgetPaneTranscriptState(paneId);
     bridgeAgents?.ended(paneId);
   }
-  let alertRoster = new Map<string, string | null>();
   let holderLostAt = -Infinity;
   const collector = startStatusCollector({
     onStatus,
@@ -1351,7 +1355,7 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
       }
       if (startup.takeRecovery()) broadcastAll({ type: "session-changed" });
     },
-    onReconciled: (panes) => {
+    onReconciled: (panes, refreshed) => {
       const verified = new Set(openCodeNativeState().panes);
       // herdr can keep calling a pane OpenCode after it left (0.9.3 on a loaded host): the shell alone in front says it did
       for (const pane of panes) {
@@ -1359,7 +1363,7 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
         const left = pane.agent === "opencode" ? shellSnapshots.has(pane) : pane.agent || pane.agent_status !== "unknown" || shellSnapshots.has(pane);
         if (left) releaseOpenCodePane(pane.pane_id, snapshotVerifications.get(pane));
       }
-      if (machines) machines.localAgents(panes); else bridgeAgents!.reconciled(panes);
+      if (machines) machines.localAgents(panes); else if (refreshed) bridgeAgents!.status(panes); else bridgeAgents!.reconciled(panes);
     },
     onResync: (panes, newer, askedAt = Date.now()) => {
       const projected = panes.map((pane) => ({ ...pane, agent_status: resting(pane.pane_id, pane.agent, pane.agent_status) }));
@@ -1496,12 +1500,8 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
   const untrackOpenCode = trackVerifiedOpenCodePanes((paneId) => collector.trackPane(paneId), () => collector.refresh());
   const tracked = { ...collector, stop() { stopped = true; cardsStopped = true; cardFollowUp.clear(); for (const timer of codexLookTimers) clearTimeout(timer); codexLookTimers.clear(); clearInterval(activityTimer); copilotActivity.stop(); untrackOpenCode(); stopMutes(); stopSubmitted(); stopAnswered(); stopCardTimer(); desktopActivity?.stop(); taskAgents.stop(); stopServed(); collector.stop(); } };
 
-  /**
-   * `fresh` is asked of every caller: a wiring that dropped it would make delivery's last checks read an answer up
-   * to a poll old, with every test still passing. Read fresh, a rest the queue has on the transcript's word alone,
-   * herdr reading the pane at work (restingClaude), ends with a turn begun since the last read, also one a poll read
-   * first. A turn herdr tells is not this: a message typed at once still commits into it.
-   */
+  // Delivery must ask afresh: a transcript-only rest ends when another turn starts, even one a poll saw first.
+  // A turn herdr reports is different: a message typed at once still commits into it.
   const queueHeld = (paneId: string, fresh: boolean): boolean => {
     if (!fresh) return queueStatus(paneId, "idle") === "working";
     if (agentNow.get(paneId) === "copilot") return stoppedOnHook.get(paneId)?.kind === "copilot";

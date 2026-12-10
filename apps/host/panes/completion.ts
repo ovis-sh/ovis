@@ -151,6 +151,10 @@ export class CompletionTracker {
     return this.reported.get(paneId);
   }
 
+  reset(): void {
+    for (const history of [this.worked, this.finished, this.reported, this.failedRest, this.failedRestEnds, this.pending]) history.clear();
+  }
+
   async readSnapshot(read: () => Promise<SessionSnapshot>, label?: (snapshot: SessionSnapshot) => Promise<SessionSnapshot>): Promise<SessionSnapshot> {
     const order = ++this.order;
     const newer = new Map<string, AgentStatus | null>();
@@ -158,7 +162,10 @@ export class CompletionTracker {
     try {
       const raw = await read();
       // Display labels such as omo must not replace the herdr identity used to match a finish.
-      return this.project(raw, newer, order, label ? await label(raw) : raw);
+      const display = label ? await label(raw) : raw;
+      // A client read overlapping a replacement retries in the new epoch. Its old
+      // answer must not seed the new tracker's work before that retry.
+      return this.pending.has(order) ? this.project(raw, newer, order, display) : display;
     }
     finally { this.pending.delete(order); }
   }

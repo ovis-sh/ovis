@@ -117,6 +117,113 @@ describe("herdr liveness", () => {
 });
 
 describe("lifecycle invalidations", () => {
+  it("reopens an ambiguous startup stream and retains the new herdr's creation across an old read", async () => {
+    const herdr = fakeHerdr([]);
+    const { handlers, log } = recorder();
+    const stale = Promise.withResolvers<{ panes: HerdrPane[] }>();
+    const reopened = Promise.withResolvers<void>();
+    let identity = "old";
+    let first = true;
+    const collector = startStatusCollector({ ...handlers, herdrLive: { identity: () => identity, onChange() {} } }, {
+      ...herdr.deps,
+      subscribe: (subs, callbacks) => {
+        const connection = herdr.deps.subscribe!(subs, callbacks);
+        if (herdr.lifecycles().length === 2) reopened.resolve();
+        return connection;
+      },
+      snapshot: () => {
+        if (!first) return Promise.resolve({ panes: [paneOf("w1:p1", "blocked")] });
+        first = false;
+        return stale.promise;
+      },
+    });
+    try {
+      const old = herdr.lifecycle();
+      identity = "new";
+      old.start();
+      expect(old.closedByCollector).toBe(true);
+      await reopened.promise;
+      herdr.lifecycle().start();
+      herdr.lifecycle().emit(createdFrame("w1:p1", "idle"));
+      stale.resolve({ panes: [] });
+      await herdr.firstStatus;
+      expect(log.created).toEqual(["w1:p1:idle"]);
+    } finally { stale.resolve({ panes: [] }); collector.stop(); }
+  });
+
+  it.each(["new", null])("ignores a late focus when the herdr identity becomes %s", async (next) => {
+    const herdr = fakeHerdr([]);
+    let identity: string | null = "old";
+    const focused: string[] = [];
+    const collector = startStatusCollector({ ...recorder().handlers, onFocus: (id) => focused.push(id),
+      herdrLive: { identity: () => identity, onChange() {} } }, herdr.deps);
+    try {
+      const focus = herdr.subscriptions.find((sub) => sub.types.includes("pane.focused"))!;
+      focus.start();
+      await collector.focusReady;
+      identity = next;
+      focus.emit({ data: { type: "pane_focused", pane_id: "w1:p1" } });
+      expect(focused).toEqual([]);
+      expect(focus.closedByCollector).toBe(true);
+    } finally { collector.stop(); }
+  });
+
+  it("ends a tracked pane missing from the replacement herdr", async () => {
+    let identity = "old";
+    const ended: string[] = [];
+    const herdr = fakeHerdr([paneOf("w1:p1", "idle")]);
+    const applied = Promise.withResolvers<void>();
+    const collector = startStatusCollector({ ...recorder().handlers, onPaneEnded: (id) => ended.push(id),
+      onReconciled: (panes) => { if (!panes.length) applied.resolve(); },
+      herdrLive: { identity: () => identity, onChange() {} } }, herdr.deps);
+    try {
+      collector.trackPane("w1:p1");
+      await herdr.firstStatus;
+      herdr.status()!.start();
+      await collector.ready;
+      identity = "new";
+      herdr.setPanes([]);
+      herdr.status()!.handlers.onClose?.();
+      await applied.promise;
+      expect(ended).toEqual(["w1:p1"]);
+    } finally { collector.stop(); }
+  });
+
+  it("rereads a startup roster requested before structure started even if it answered afterwards", async () => {
+    const herdr = fakeHerdr([paneOf("w1:p1", "idle")]);
+    const { handlers, log } = recorder();
+    const first = Promise.withResolvers<{ panes: HerdrPane[] }>();
+    let reads = 0;
+    const collector = startStatusCollector(handlers, { ...herdr.deps,
+      snapshot: () => ++reads === 1 ? first.promise : herdr.deps.snapshot!() });
+    try {
+      herdr.lifecycle().start();
+      first.resolve({ panes: [] });
+      await collector.ready;
+      expect(reads).toBe(2);
+      await herdr.firstStatus;
+      expect(log.structure).toBe(1);
+    } finally { collector.stop(); }
+  });
+
+  it("does not rediscover a resting startup pane after focus", async () => {
+    const herdr = fakeHerdr([paneOf("w1:p1", "idle")]);
+    const { log, handlers } = recorder();
+    const collector = startStatusCollector(handlers, herdr.deps);
+    try {
+      await herdr.firstStatus;
+      herdr.status()!.start();
+      await collector.ready;
+      const focus = herdr.subscriptions.find((sub) => sub.types.includes("pane.focused"))!;
+      focus.start();
+      focus.emit({ data: { type: "pane_focused", pane_id: "w1:p1" } });
+      const applied = Promise.withResolvers<void>();
+      handlers.onReconciled = () => applied.resolve();
+      herdr.lifecycle().start();
+      await applied.promise;
+      expect(log.structure).toBe(0);
+    } finally { collector.stop(); }
+  });
   it("tells when the lifecycle subscription is live, also when only a reopened one starts", async () => {
     const herdr = fakeHerdr([]);
     const collector = startStatusCollector(recorder().handlers, herdr.deps);
@@ -516,6 +623,7 @@ interface FakeSubscription {
 }
 
 function fakeHerdr(initial: HerdrPane[]) {
+  const firstStatus = Promise.withResolvers<void>();
   const subscriptions: FakeSubscription[] = [];
   let panes = initial;
   const snapshots: { at: number; resolve: () => void }[] = [];
@@ -542,6 +650,7 @@ function fakeHerdr(initial: HerdrPane[]) {
         },
       };
       subscriptions.push(record);
+      if (record.types[0] === "pane.agent_status_changed") firstStatus.resolve();
       return { close: () => { record.closedByCollector = true; } };
     },
     snapshot: () => {
@@ -556,6 +665,7 @@ function fakeHerdr(initial: HerdrPane[]) {
   };
   return {
     deps,
+    firstStatus: firstStatus.promise,
     subscriptions,
     snapshotCalls: () => calls,
     setPanes: (next: HerdrPane[]) => { panes = next; },

@@ -110,6 +110,9 @@ it("does not replay a finish across a herdr replacement during the first collect
     },
   });
   try {
+    await collector.structureReady;
+    handlers.onStatus(pane.pane_id, "working", "aider");
+    const changes = h.sessionChanges();
     identity = "replacement";
     pane.agent_status = "idle";
     first.resolve();
@@ -120,26 +123,26 @@ it("does not replay a finish across a herdr replacement during the first collect
       status: snapshot.panes[0]?.agent_status,
       finish: snapshot.panes[0]?.finish_id,
       alerts: h.alerts,
-      refreshed: h.sessionChanges() > 0,
-    }).toEqual({ event: undefined, status: "idle", finish: 0, alerts: [], refreshed: true });
+      refreshes: h.sessionChanges() - changes,
+    }).toEqual({ event: "working", status: "idle", finish: 0, alerts: ["working"], refreshes: 1 });
   } finally {
     collector.stop();
     source.mockRestore();
   }
 });
 
-it("refreshes a client that saw work on a pane created before the structure subscription started", async () => {
-  const h = hub();
+it.each([null, "aider"])("refreshes once for a missed startup pane (agent %s)", async (agent) => {
+  const h = hub(undefined, undefined, undefined, () => "same");
   const pane: HerdrPane = {
     pane_id: "w1:p1", terminal_id: "t1", workspace_id: "w1", tab_id: "w1:t1",
-    agent: "aider", agent_status: "working", focused: false, revision: 0,
+    agent, agent_status: "working", focused: false, revision: 0,
   };
   const structure = Promise.withResolvers<void>();
   const reconciled = Promise.withResolvers<void>();
   let statusLive = false;
   const collector = originalCollector({
     ...handlers,
-    onReconciled: () => { if (statusLive) reconciled.resolve(); },
+    onReconciled: (...args) => { handlers.onReconciled(...args); if (statusLive) reconciled.resolve(); },
   }, {
     snapshot: collectorSnapshot,
     subscribe: (subscriptions, callbacks) => {
@@ -159,14 +162,66 @@ it("refreshes a client that saw work on a pane created before the structure subs
     h.herdrSays({ ...pane, agent_status: "done" });
     structure.resolve();
     await reconciled.promise;
-    const shown = h.sessionChanges() > 0 ? await h.status.clientSnapshot() : firstPaint;
-    expect(shown.panes[0]?.agent_status).toBe("done");
     expect(h.sessionChanges()).toBe(1);
+    expect((await h.status.clientSnapshot()).panes[0]?.agent_status).toBe("done");
     expect(h.last().status).toBeUndefined();
     expect(h.alerts).toEqual([]);
   } finally {
     collector.stop();
   }
+});
+
+it.each(["idle frame", "finish frame", "gap"] as const)("recovers only work of the replacement herdr (%s)", async (mode) => {
+  let identity = "original";
+  const { h, pane, source, holdCollectorRead } = startupReads(() => identity);
+  const first = holdCollectorRead();
+  let initial = true;
+  const collector = originalCollector(handlers, {
+    snapshot: () => {
+      if (!initial) return collectorSnapshot();
+      initial = false;
+      return first.read;
+    },
+    subscribe: (subs, callbacks) => {
+      queueMicrotask(() => {
+        if (subs[0]?.type === "pane.agent_status_changed") pane.agent_status = "idle";
+        callbacks.onStarted?.();
+        if (mode !== "gap" && subs[0]?.type === "pane.agent_status_changed") {
+          callbacks.onEvent({ event: "pane.agent_status_changed", data: { ...pane } });
+        }
+      });
+      return { close() {} };
+    },
+  });
+  try {
+    await collector.structureReady;
+    handlers.onStatus(pane.pane_id, "working", "aider");
+    identity = "replacement";
+    pane.agent_status = mode === "idle frame" ? "idle" : "working";
+    first.resolve();
+    await collector.ready;
+    const expected = mode === "idle frame" ? "idle" : "done";
+    expect(h.last().status).toBe(expected);
+    expect(h.alerts).toEqual(["working", expected]);
+    expect((await h.status.clientSnapshot()).panes[0]?.finish_id).toBe(expected === "done" ? 1 : 0);
+  } finally {
+    collector.stop();
+    source.mockRestore();
+  }
+});
+
+it("does not seed replacement work from an old client read released after the new baseline", async () => {
+  let identity = "old";
+  const h = hub(undefined, undefined, undefined, () => identity);
+  const pane = { ...claude, agent: "aider", agent_session: null };
+  h.herdrSays({ ...pane, agent_status: "working" });
+  const release = await h.heldSnapshot();
+  identity = "new";
+  h.herdrSays();
+  expect((await h.status.clientSnapshot()).panes).toHaveLength(0);
+  h.herdrSays({ ...pane, agent_status: "idle" });
+  await release();
+  expect((await h.status.clientSnapshot()).panes[0]).toMatchObject({ agent_status: "idle", finish_id: 0 });
 });
 
 it("startup snapshot does not overwrite a completion observed before the client read", async () => {

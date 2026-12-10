@@ -45,21 +45,27 @@ export class Finishes {
   private readonly panes = new Map<string, { status: AgentStatus; id: number }>();
   private readonly movedTo = new Map<string, string>();
 
-  constructor(private readonly herdr: () => string | null = finishHerdrIdentity) {
+  constructor(private readonly herdr: () => string | null = finishHerdrIdentity, private readonly replaced?: () => void) {
     this.identity = herdr();
   }
 
-  herdrIdentity(): string | null { return this.herdr(); }
-
-  get epoch(): string {
+  herdrIdentity(): string | null {
     const identity = this.herdr();
     if (identity !== null) {
-      if (this.identity !== null && identity !== this.identity) {
+      const previous = this.identity;
+      this.identity = identity;
+      if (previous !== null && identity !== previous) {
         this.generation = crypto.randomUUID();
         this.panes.clear();
+        this.movedTo.clear();
+        this.replaced?.();
       }
-      this.identity = identity;
     }
+    return identity;
+  }
+
+  get epoch(): string {
+    this.herdrIdentity();
     return this.generation;
   }
 
