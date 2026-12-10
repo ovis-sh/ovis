@@ -310,6 +310,8 @@ export class RelayTransport implements Transport {
   private provisionalVia: string | undefined;
   /** a resumable session whose carrier is down: its resume attempts run (resumeLoop) and it counts as down until one is proven */
   private resuming: RelayChannel | undefined;
+  /** the session the resume rule ended for a hello (resumeEnded), until its close comes */
+  private ending: RelayChannel | undefined;
   /** the losses of a live carrier so far: each starts a suspension of its own, and a request is bound to the carrier up when it was made */
   private suspensions = 0;
   /** a sleep the monotonic clock may not have counted came since the last carrier was up: no gap is short enough (mayResume) */
@@ -488,6 +490,9 @@ export class RelayTransport implements Transport {
       onClose: (error) => {
         if (generation !== this.generation || this.stopped) return;
         const switching = this.switching !== undefined && this.switching === this.channel;
+        // the session the rule ended for a hello (resumeEnded): this close is the client's choice, no word on reaching anything
+        const chosen = this.ending !== undefined && this.ending === this.channel;
+        this.ending = undefined;
         // a direct carrier lost on its own is most often a handover: it may answer again once the new network settles
         if (!switching && this.channel !== undefined && this.via !== undefined) this.settle();
         this.switching = undefined;
@@ -505,7 +510,7 @@ export class RelayTransport implements Transport {
           if (this.channel && this.via === undefined) this.probeBackoff = Math.min(this.probeBackoff * 2, 12);
           else if (this.channel) this.probeBackoff = 1;
         }).catch((failure: unknown) => this.failed(failure));
-        else this.failed(error, true);
+        else this.failed(error, true, chosen);
       },
     };
     let opened: { channel: RelayChannel; relay: string; candidates: readonly string[]; missed?: string };
@@ -1078,6 +1083,7 @@ export class RelayTransport implements Transport {
 
   /** The rule said hello: the channel ends for good and the reconnect is today's, at once, a fresh handshake. */
   private resumeEnded(channel: RelayChannel): void {
+    this.ending = channel;
     this.resuming = undefined;
     this.slept = false;
     this.wakeReconnect = true;
@@ -1201,7 +1207,8 @@ export class RelayTransport implements Transport {
     return up;
   }
 
-  private failed(error: unknown, carrierClosed = false): void {
+  /** `chosen`: the client closed the carrier itself (resumeEnded), so the close tells nothing of what can be reached. */
+  private failed(error: unknown, carrierClosed = false, chosen = false): void {
     if (this.stopped) return;
     // A lost, already-open carrier also reports internal_error. Keep the app mounted for that reconnect;
     // only an internal_error from an attempt to open a carrier can be a refusal to sign in.
@@ -1213,7 +1220,7 @@ export class RelayTransport implements Transport {
       if (error instanceof RelayPcOfflineError && globalThis.document?.visibilityState !== "hidden") this.delay = RETRY_PC_AWAY_MS;
       const busy = error instanceof MuxProtocolError && error.code === "resource_exhausted";
       if (busy) this.delay = Math.max(this.delay, RETRY_JITTER_FROM_MS);
-      this.unreachedNow(error instanceof RelayPcOfflineError ? "pc" : "relay");
+      if (!chosen) this.unreachedNow(error instanceof RelayPcOfflineError ? "pc" : "relay");
       this.retry(busy);
       if (error instanceof RelayPcOfflineError) this.options.onPcAway?.();
       return;

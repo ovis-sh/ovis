@@ -629,6 +629,27 @@ describe("E-02 through the web's RelayTransport", () => {
       expect([h.transport.route, h.transport.unreached]).toEqual([undefined, undefined]);
     });
 
+    it("Refusal on the sole relay lane (Astra cifix3): 41 s offline, the PC ends the session, the relay says it has nobody for the PC, then delivers the PC's 4011: no route and no cause once the session ends for a fresh hello", async () => {
+      const h = await setup();
+      h.network.down = true;
+      h.live.cut();
+      await until(() => paused(h), "the first attempt's pause");
+      h.clock.advance(41_000);
+      // the PC ends the suspended session: what reaches it next gets 4011
+      h.table.endAll();
+      h.network.down = false;
+      let relay: Tap | undefined;
+      h.plans.relay.push({ pcOnline: false, setup: (tap) => {
+        relay = tap;
+        tap.rule = (direction, data) => direction === "toPc" && typeof data === "string" ? "hold" : "pass";
+      } });
+      h.transport.reconnectNow();
+      await until(() => relay !== undefined && h.transport.unreached === "pc", "the relay's word on the PC, the request held");
+      relay!.releaseWhere("toPc", () => true);
+      await until(() => relay!.textsFrom("pc").some((text) => text.includes("e2ee_resume_refused")) && h.disconnects === 1, "the PC's 4011 on the relay lane, and the session's end");
+      expect([h.transport.route, h.transport.unreached, h.opened("e2ee_hello")]).toEqual([undefined, undefined, 1]);
+    });
+
     it("No hint (Astra cifix 2b): an older relay gives no pc_online and the PC answers: no cause is told, before its answer arrives or while the proof is held", async () => {
       const h = await setup();
       const tap = await cutAndResume(h, { setup: holdAnswer });

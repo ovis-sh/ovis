@@ -523,9 +523,10 @@ export class ClientResumeLane {
   refused(code: ResumeRefusalCode): boolean {
     if (!this.owns("lane") || this.attempt.taken?.lane === this) return false;
     this.refusal = code;
-    this.leave();
+    // told before the lane leaves: on the attempt's last lane, leaving ends the attempt and its listeners with it
     this.attempt.pcAnswered = true;
     this.attempt.found();
+    this.leave();
     return true;
   }
 
