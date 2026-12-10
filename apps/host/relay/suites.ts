@@ -24,6 +24,11 @@ export const suitesPath = (stateDir: string): string => join(stateDir, "relay", 
 /** The highest seq issued for each file in this process: the floor a file put back or broken meanwhile cannot lower. */
 const issued = new Map<string, number>();
 
+/** The identity the file's seqs belonged to is gone (service.ts resetIdentity): the next one starts again from the clock. */
+export function forgetIssuedSeq(stateDir: string): void {
+  issued.delete(suitesPath(stateDir));
+}
+
 type Stored = { readonly state: "missing" } | { readonly state: "broken"; readonly why: string }
   | { readonly state: "valid"; readonly seq: number; readonly suites: readonly number[] };
 

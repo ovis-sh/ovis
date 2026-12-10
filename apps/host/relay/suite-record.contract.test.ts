@@ -116,7 +116,7 @@ const sign = (keys: KeyPair, suites: readonly number[], seq: number): SuiteRecor
 interface Pc { readonly keys: KeyPair; readonly serverId: string }
 
 /** A paired phone signing in to a real host session through `relayTap`, with an in-memory device store. */
-async function connect({ editHello, editWelcome, record, suite, keys = generateKeyPair(), history, channel, holdFinalWelcome, afterFinalWelcome }: {
+async function connect({ editHello, editWelcome, record, suite, keys = generateKeyPair(), history, suites, channel, holdFinalWelcome, afterFinalWelcome }: {
   readonly editHello?: (text: string) => string;
   readonly editWelcome?: (welcome: Record<string, unknown>) => Record<string, unknown>;
   /** what the PC sends as its suite record; a fresh one over [1] by default */
@@ -127,6 +127,8 @@ async function connect({ editHello, editWelcome, record, suite, keys = generateK
   readonly keys?: KeyPair;
   /** the store's suite history by PC key (RelayDeviceStore.suites), which outlives the row */
   readonly history?: Map<string, NonNullable<RelayDevice["suite"]>>;
+  /** the store's suite history as given, in place of `history` */
+  readonly suites?: RelayDeviceStore["suites"];
   readonly channel?: Partial<RelayChannelOptions>;
   /** the PC sends its final WELCOME only once this settles */
   readonly holdFinalWelcome?: Promise<unknown>;
@@ -145,6 +147,7 @@ async function connect({ editHello, editWelcome, record, suite, keys = generateK
   const store: RelayDeviceStore = {
     get: async () => saved, update: async (_id, change) => { writes += 1; return (saved = change(saved)); },
     list: async () => saved ? [saved] : [], remove: async () => { saved = undefined; },
+    ...(suites ? { suites } : {}),
     ...(history ? { suites: {
       get: async (serverId: string, serverPublicKey: string) => history.get(`${serverId} ${serverPublicKey}`),
       set: async (serverId: string, serverPublicKey: string, kept: NonNullable<RelayDevice["suite"]>) => { history.set(`${serverId} ${serverPublicKey}`, kept); },
@@ -352,6 +355,46 @@ describe("E-03 strip check and suite record, real host session and real phone ch
       expect(history.get(key)).toEqual({ best: 2, record: sign(keys, [2, 1], SEQ) });
     }
     expect(log().filter((line) => line.includes("pc_older"))).toHaveLength(2);
+  });
+
+  // Sol, second pass: the history is advice in time too, so a store that never answers cannot hold an open
+  it("opens though the store's suite history never answers a read, and writes nothing over what it could not read", async () => {
+    const log = warnings();
+    const asked: string[] = [];
+    const link = await connect({ suites: {
+      get: () => { asked.push("get"); return new Promise<never>(() => {}); },
+      set: async () => { asked.push("set"); },
+    } });
+    const channel = await link.opened();
+    expect(channel.security).toEqual({ suite: 1 });
+    expect(link.saved?.suite?.best).toBe(1);
+    expect(asked).toEqual(["get"]);
+    expect(log().filter((line) => line.includes("did not answer"))).toHaveLength(1);
+  });
+
+  it("opens though the store's suite history never answers a save", async () => {
+    const saving = deferred<NonNullable<RelayDevice["suite"]>>();
+    const link = await connect({ suites: {
+      get: async () => undefined,
+      set: (_id, _key, suite) => { saving.resolve(suite); return new Promise<never>(() => {}); },
+    } });
+    const channel = await link.opened();
+    expect(channel.security).toEqual({ suite: 1 });
+    expect(await bounded(saving.promise, 10_000, "the history's save")).toEqual(link.saved!.suite!);
+  });
+
+  // Astra, second pass: where the store answers for the PC's key, a pairing row's own suite is not the source
+  it.each([
+    ["a valid record and best 2", 2, "pc_older"],
+    ["a valid record and best 1", 1, undefined],
+  ] as const)("keeps the key's history (%s) over a stale row's best 1 when an older PC answers", async (_, best, notice) => {
+    const keys = generateKeyPair();
+    const key = `${deriveServerId(keys.publicKey)} ${exportPublicKey(keys.publicKey)}`;
+    const kept = { best, record: sign(keys, best === 2 ? [2, 1] : [1], SEQ) };
+    const history = new Map([[key, kept]]);
+    const channel = await (await connect({ keys, history, suite: () => ({ best: 1 }), editWelcome: asOlderPc })).opened();
+    expect(channel.security).toEqual({ suite: 1, ...(notice === undefined ? {} : { notice }) });
+    expect(history.get(key)).toEqual(kept);
   });
 
   // (m): the invariant that lets a WELCOME without the digest mean an older PC

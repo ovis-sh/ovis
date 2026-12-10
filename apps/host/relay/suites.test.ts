@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { verifySuiteRecord } from "../../../packages/crypto/suite-record.ts";
 import { privateStateFs } from "../platform/private-state.ts";
 import { loadRelayIdentity } from "./identity.ts";
-import { PC_SUITES, signedSuiteRecord, suitesPath, suitesSeq } from "./suites.ts";
+import { forgetIssuedSeq, PC_SUITES, signedSuiteRecord, suitesPath, suitesSeq } from "./suites.ts";
 
 const dirs: string[] = [];
 const restores: (() => void)[] = [];
@@ -88,8 +88,15 @@ describe("the suite record's seq file", () => {
     expect(errors().filter((line) => line.includes("cannot go past"))).toHaveLength(2);
   });
 
-  it("says so when the folder of a new seq was not flushed", () => {
-    const warnings = said("warn");
+  /** Runs `body` as if this PC were on `platform`: the private-state helper and suites.ts read it when they are called. */
+  function on(platform: NodeJS.Platform, body: () => void): void {
+    const real = Object.getOwnPropertyDescriptor(process, "platform")!;
+    Object.defineProperty(process, "platform", { ...real, value: platform });
+    try { body(); } finally { Object.defineProperty(process, "platform", real); }
+  }
+
+  /** The folder's flush fails wherever the helper tries one (it opens the folder with "r", then flushes it). */
+  function folderFlushFails(): void {
     const folders = new Set<number>();
     const open = privateStateFs.openSync;
     const fsync = privateStateFs.fsyncSync;
@@ -103,9 +110,36 @@ describe("the suite record's seq file", () => {
       fsync(fd);
     });
     restores.push(() => { opening.mockRestore(); flushing.mockRestore(); });
+  }
+
+  // a folder can be opened and flushed only off Windows, so this one runs where the host is not Windows
+  it.skipIf(process.platform === "win32")("says so where the folder of a new seq could be flushed and was not", () => {
+    const warnings = said("warn");
+    folderFlushFails();
     const dir = stateDir();
-    expect(suitesSeq(dir, [1], 1_000)).toBe(1_000);
+    on("linux", () => expect(suitesSeq(dir, [1], 1_000)).toBe(1_000));
+    expect(saved(dir)).toEqual({ v: 1, seq: 1_000, suites: [1] });
     expect(warnings().filter((line) => line.includes("was not flushed"))).toHaveLength(1);
+  });
+
+  it("writes a new seq without a word on Windows, where the helper flushes no folder", () => {
+    const warnings = said("warn");
+    folderFlushFails();
+    const dir = stateDir();
+    on("win32", () => expect(suitesSeq(dir, [1], 1_000)).toBe(1_000));
+    expect(saved(dir)).toEqual({ v: 1, seq: 1_000, suites: [1] });
+    expect(warnings().filter((line) => line.includes("was not flushed"))).toEqual([]);
+  });
+
+  it("keeps the floor of the seqs it issued when the file is lost, and drops it with the identity", () => {
+    said("error");
+    const dir = stateDir(JSON.stringify({ v: 1, seq: Number.MAX_SAFE_INTEGER, suites: [1] }));
+    expect(suitesSeq(dir, [1], 2_000)).toBe(Number.MAX_SAFE_INTEGER);
+    rmSync(suitesPath(dir));
+    // the same identity: a lost file does not bring an issued seq back
+    expect(suitesSeq(dir, [1], 2_000)).toBeUndefined();
+    forgetIssuedSeq(dir);
+    expect(suitesSeq(dir, [1], 2_000)).toBe(2_000);
   });
 
   it("signs the PC's suites with its identity's suite key, under the seq the file holds", () => {

@@ -130,6 +130,8 @@ const OPEN = 1;
 export const ASSIGNMENT_MS = 10_000;
 export const PC_ANSWER_MS = 15_000;
 export const ADMISSION_MS = MUX_SETUP_MS;
+/** How long admission waits for the suite history kept by a PC's key (RelayDeviceStore.suites): advice, never what fails an open. */
+export const SUITE_HISTORY_MS = 1_000;
 /**
  * How long a window that signs AUTH for this side (`signAuth`) has to answer. The PC ends its setup MUX_SETUP_MS after it
  * accepted the connection and does not wait longer for a signature, so the signature must come well inside that.
@@ -531,10 +533,20 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
       let security: { readonly suite: number; readonly notice?: SuiteNotice } = { suite: CHANNEL_SUITE };
       let recordChange: string | undefined;
       // the history kept by the PC's key stands in for a row that has none, as an account sign-in's fresh row: advice
-      // only, so a store that cannot answer leaves the row's own
-      const history = await store.suites?.get(offer.server_id, device.server_public_key).catch((error: unknown) => {
-        console.warn(`Ovis: the suite history of PC ${offer.server_id} could not be read`, error instanceof Error ? error.name : error);
-        return undefined;
+      // only, so a store that cannot answer in time leaves the row's own, and admission goes on without it
+      // Where it answers, the history by the key is the source: a pairing row's suite can be stale (another credential
+      // connected since), and seeds the key only where the store has nothing for it
+      const suites = store.suites;
+      const history = suites === undefined ? undefined : await new Promise<{ readonly answered: boolean; readonly suite?: RelayDevice["suite"] }>((resolve) => {
+        const timer = setTimeout(() => {
+          console.warn(`Ovis: the suite history of PC ${offer.server_id} did not answer within ${SUITE_HISTORY_MS} ms`);
+          resolve({ answered: false });
+        }, SUITE_HISTORY_MS);
+        Promise.resolve().then(() => suites.get(offer.server_id, device.server_public_key)).then((read) => { clearTimeout(timer); resolve({ answered: true, suite: read }); }, (error: unknown) => {
+          clearTimeout(timer);
+          console.warn(`Ovis: the suite history of PC ${offer.server_id} could not be read`, error instanceof Error ? error.name : error);
+          resolve({ answered: false });
+        });
       });
       const admitted = await store.update(offer.server_id, (current) => {
         // a first pairing's key is saved only now that the PC has admitted it (device.ts getDevice)
@@ -549,7 +561,7 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
         const relays = hintedRelays(kept.relay, frame.payload.relays);
         // a PC that stated the digest is new enough to say which suite it chose; one that did not is older software.
         // The record only from the first: checked and stored, or logged and ignored, never a reason to refuse
-        const known = kept.suite ?? history;
+        const known = history?.suite ?? kept.suite;
         const { best, notice } = suiteNotice(known?.best, CHANNEL_SUITE, stated !== undefined);
         security = { suite: CHANNEL_SUITE, ...(notice === undefined ? {} : { notice }) };
         let record: SuiteRecord | undefined = known?.record;
@@ -562,7 +574,10 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
           ...(relays ? { relays } : {}), ...(options.offerDirect ? { direct: frame.payload.direct ?? [] } : {}),
           suite: { best, ...(record === undefined ? {} : { record }) } };
       });
-      if (admitted.suite) await store.suites?.set(offer.server_id, device.server_public_key, admitted.suite).catch((error: unknown) => {
+      // saved on its own time: nothing of the open waits for it. A history that did not answer is not written over: what
+      // this open knew may be less than what it holds
+      const saving = admitted.suite;
+      if (suites && saving && history?.answered) void Promise.resolve().then(() => suites.set(offer.server_id, device.server_public_key, saving)).catch((error: unknown) => {
         console.warn(`Ovis: the suite history of PC ${offer.server_id} was not saved`, error instanceof Error ? error.name : error);
       });
       if (security.notice !== undefined) console.warn(`Ovis: the connection to PC ${offer.server_id} uses a weaker security suite (${security.notice})`);
