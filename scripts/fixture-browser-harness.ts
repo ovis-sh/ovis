@@ -108,11 +108,11 @@ export async function withViteFixtureBrowser<T>(
     symlinkSync(join(REPO, "node_modules"), join(root, "node_modules"), "dir");
     symlinkSync(join(REPO, options.fixture), join(root, "fixture.tsx"));
     writeFileSync(
-      join(root, "apps", "web", "index.html"),
+      join(root, "index.html"),
       options.html ?? '<html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/fixture.tsx"></script></body></html>',
     );
     await viteBuild({
-      configFile: join(REPO, "vite.config.ts"),
+      configFile: join(REPO, "apps/web/vite.config.ts"),
       root,
       publicDir: false,
       logLevel: "warn",

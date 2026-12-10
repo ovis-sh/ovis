@@ -148,7 +148,7 @@ async function legacyRelayShellQa(tree: RelayServerTree): Promise<void> {
   };
 
   const shellDir = mkdtempSync(join(tmpdir(), "ovis-relay-shell-qa-site-"));
-  const built = Bun.spawnSync([process.execPath, "--bun", join(repo, "node_modules/.bin/vite"), "build", "--mode", "shell", "--outDir", shellDir, "--emptyOutDir", "--logLevel", "warn"], { cwd: repo, stdout: "inherit", stderr: "inherit" });
+  const built = Bun.spawnSync([process.execPath, "--bun", join(repo, "node_modules/.bin/vite"), "build", "apps/web", "--mode", "shell", "--outDir", shellDir, "--emptyOutDir", "--logLevel", "warn"], { cwd: repo, stdout: "inherit", stderr: "inherit" });
   if (built.exitCode !== 0) throw new Error(`the shell build failed with exit code ${built.exitCode}`);
   const hostRequests: string[] = [];
   const site = servePagesSite(shellDir, 0, "127.0.0.1", (request) => {

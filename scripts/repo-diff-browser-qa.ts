@@ -698,7 +698,7 @@ try {
   const repo = join(import.meta.dir, ".."), output = join(root, "dist");
   symlinkSync(join(repo, "node_modules"), join(root, "node_modules"), "dir");
   symlinkSync(join(repo, "scripts/repo-diff-fixture.tsx"), join(root, "fixture.tsx"));
-  writeFileSync(join(root, "apps", "web", "index.html"), '<html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/fixture.tsx"></script></body></html>');
+  writeFileSync(join(root, "index.html"), '<html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/fixture.tsx"></script></body></html>');
   await viteBuild({ configFile: join(repo, "apps", "web", "vite.config.ts"), root, publicDir: false, logLevel: "warn", build: { outDir: output, emptyOutDir: true } });
   const policy = (await serveStatic("/")).headers.get("content-security-policy");
   assert.ok(policy, "build the app before its enforcing CSP regression");

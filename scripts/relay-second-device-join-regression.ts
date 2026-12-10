@@ -53,7 +53,7 @@ const built = shellDir === null ? mkdtempSync(join(tmpdir(), "ovis-second-device
 let code = 0;
 try {
   if (built !== null) {
-    const build = Bun.spawn([process.execPath, "--bun", join(root, "node_modules/.bin/vite"), "build", "--mode", "shell", "--outDir", built, "--emptyOutDir", "--logLevel", "warn"], {
+    const build = Bun.spawn([process.execPath, "--bun", join(root, "node_modules/.bin/vite"), "build", "apps/web", "--mode", "shell", "--outDir", built, "--emptyOutDir", "--logLevel", "warn"], {
       cwd: root, env: process.env, stdin: "ignore", stdout: "inherit", stderr: "inherit",
     });
     if (await build.exited !== 0) fail("the shell build failed");

@@ -10,7 +10,7 @@
 # load, by import or by a path read beside them, is left out.
 set -euo pipefail
 
-client='^(src|public|changelog\.d)/.|^index\.html$'
+client='^(apps/web/(src|public)|changelog\.d)/.|^apps/web/index\.html
 shared='^apps/web/src/lib/(account|relay|i18n)/|^apps/web/src/lib/(nativeApp|shellMode|pcNames|phone|settings|agentLaunchMode|keyBar|keys|shortcutBindings|webPanel|i18n(\.(ko|ja|zh))?|themes(\.generated)?|theme(Boot|Contrast|Derive|For|Roles)|colorMath|customThemes|fontFamily|typography|filePaths|filePresentation|namedAgentGroups|sidebarPins|workspaceOrder|tabOrder)\.ts$'
 
 seen=0

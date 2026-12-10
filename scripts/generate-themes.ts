@@ -15,7 +15,7 @@ export const OUTPUTS = {
   module: "apps/web/src/lib/themes.generated.ts",
   tui: "tui/theme.generated.ts",
   design: "DESIGN.md",
-  index: "index.html",
+  index: "apps/web/index.html",
   manifest: "apps/web/public/manifest.webmanifest",
 } as const;
 

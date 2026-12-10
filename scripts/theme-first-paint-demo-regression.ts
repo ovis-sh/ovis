@@ -478,7 +478,7 @@ async function warmServiceWorker(url: string): Promise<Record<string, unknown>> 
 try {
   // one after the other: both builds write the same xterm source cache (vite.config.ts)
   await buildDemoApp(demoDir);
-  const vite = Bun.spawn([process.execPath, "--bun", join(repo, "node_modules/.bin/vite"), "build", "--outDir", rootDir, "--emptyOutDir", "--logLevel", "warn"], { cwd: repo, stdout: "ignore", stderr: "pipe" });
+  const vite = Bun.spawn([process.execPath, "--bun", join(repo, "node_modules/.bin/vite"), "build", "apps/web", "--outDir", rootDir, "--emptyOutDir", "--logLevel", "warn"], { cwd: repo, stdout: "ignore", stderr: "pipe" });
   if ((await vite.exited) !== 0) throw new Error(`the production build failed:\n${await new Response(vite.stderr).text()}`);
   const demoIndex = join(demoDir, "index.html");
   writeFileSync(demoIndex, readFileSync(demoIndex, "utf8").replace(/<script type="module"/, () => `<script src="./demo-transport.js"></script>\n    <script type="module"`));
