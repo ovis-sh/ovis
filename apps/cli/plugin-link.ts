@@ -40,7 +40,8 @@ import { importPublicKey } from "../../packages/mux/relay-e2ee.ts";
 import { startDeviceSignIn, startLinkPageSignIn } from "../web/src/lib/account/deviceSignIn.ts";
 import { NEW_PC_MS } from "../web/src/lib/account/myPcs.ts";
 import { ownPcProof } from "../web/src/lib/account/pcProof.ts";
-import { AccountService, AccountServiceError, DEVICE_PROVIDERS, offeredProviders, type DeviceProvider, type DirectoryPc } from "../web/src/lib/account/service.ts";
+import { AccountService } from "../web/src/lib/account/service.ts";
+import { AccountServiceError, DEVICE_PROVIDERS, offeredProviders, type DeviceProvider, type DirectoryPc } from "../web/src/lib/account/service-wire.ts";
 import { memoryAccountStore, memoryLock, type AccountProvider } from "../web/src/lib/account/store.ts";
 import { shortAccount } from "./plugin-cli.ts";
 
