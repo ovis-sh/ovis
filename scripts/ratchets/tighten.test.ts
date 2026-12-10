@@ -128,6 +128,13 @@ describe("holding entries that open pull requests or an older main still need", 
     expect(tighten(records, now, undefined, { floor }).records.cycles).toEqual([["c.ts", "d.ts", "e.ts"]]);
   });
 
+  it("leaves out an earlier cycle that no group the record holds now holds, so it joins no live cycles of a group since split", () => {
+    const split: Records = { longFiles: { limit: 1500, roles: ["host"], files: {} }, violations: {}, agentFolders: {}, cycles: [["a.ts", "b.ts"], ["c.ts", "d.ts"]] };
+    const floor = { counts: {}, cycles: { [`${CYCLES} a.ts b.ts c.ts d.ts`]: [["b.ts", "c.ts"]] } };
+    const live = { lengths: new Map<string, number>(), violations: {}, agentFolders: {}, cycles: [["a.ts", "b.ts"], ["c.ts", "d.ts"]] };
+    expect(tighten(split, live, undefined, { floor }).records.cycles).toEqual([["a.ts", "b.ts"], ["c.ts", "d.ts"]]);
+  });
+
   it("never raises an entry or adds one, whatever is held and whatever the floor says", () => {
     for (const keep of [[], ["conversation.ts"], ["v.ts", "x.ts", "new.ts"]]) for (const scale of [0, 1, 2]) {
       const floor = { counts: { [`${LONG_FILES} conversation.ts`]: 3930 * scale, [`${VIOLATIONS} v.ts`]: 3 * scale, [`${VIOLATIONS} w.ts`]: 5 }, cycles: { [`${CYCLES} x.ts y.ts`]: scale ? [["x.ts", "y.ts"]] : [] } };

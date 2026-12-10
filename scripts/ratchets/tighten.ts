@@ -80,7 +80,7 @@ export function lowered(path: string, before: Readonly<Record<string, number>>, 
   return Object.entries(before).filter(([file, count]) => after[file] !== count).map(([file, count]) => `${path} ${file}: ${count} -> ${after[file] ?? "removed"}`);
 }
 
-/** The cycles with any two that share a file joined into one: two runs' cycles of one recorded group may overlap. */
+/** The cycles with any two that share a file joined into one: two runs' cycles of one recorded group may overlap, and the record's groups share no file, so a joined cycle stays within its group. */
 function joinOverlapping(cycles: readonly (readonly string[])[]): string[][] {
   const joined: string[][] = [];
   for (const cycle of cycles) {
@@ -111,8 +111,9 @@ export function heldMeasures(records: Records, now: Measures, keep: ReadonlySet<
     return held;
   };
   const whole = records.cycles.filter((group) => group.some((file) => keep.has(file)));
-  const found = [...now.cycles, ...floor === undefined ? [] : Object.values(floor.cycles).flat()]
-    .filter((cycle) => !whole.some((group) => cycle.every((file) => group.includes(file))));
+  // an earlier cycle counts only within a group the record holds now: one the record has since split holds none of it
+  const earlier = floor === undefined ? [] : Object.values(floor.cycles).flat().filter((cycle) => within(cycle, records.cycles));
+  const found = [...now.cycles, ...earlier].filter((cycle) => !whole.some((group) => cycle.every((file) => group.includes(file))));
   return {
     lengths,
     violations: counts(VIOLATIONS, records.violations, now.violations),
