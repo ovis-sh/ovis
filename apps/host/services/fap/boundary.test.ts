@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { HOME, read, relativeImports, repo, SOURCE_EXTENSIONS, stripComments } from "../../../../scripts/source-scan.ts";
+import ts from "typescript-api";
+import { HOME, isTestCode, read, relativeImports, repo, SOURCE_EXTENSIONS, stripComments } from "../../../../scripts/source-scan.ts";
 import { FOLDERS } from "../../layers.ts";
 
 const FAP = `${HOME.host}/services/fap`;
@@ -40,6 +41,30 @@ function coreReachesFap(sources: readonly { file: string; code: string }[]): str
   return [...new Set([...importsInto(inCore, FAP), ...named])];
 }
 
+/**
+ * Each place a non-test file of the agent core loads a module by a computed specifier (`import(a + b)`, `require(x)`):
+ * a path assembled at run time could reach services/fap unseen, so the core loads only what it names. Tests may: they
+ * load the module under test or a script they write.
+ */
+function computedLoads(sources: readonly { file: string; code: string }[]): string[] {
+  const found: string[] = [];
+  for (const { file, code } of sources) {
+    if (!CORE.some((folder) => file.startsWith(folder)) || isTestCode(file)) continue;
+    const source = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true);
+    const visit = (node: ts.Node): void => {
+      if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(node.expression) && node.expression.text === "require"))) {
+        const argument = node.arguments[0];
+        if (argument !== undefined && !ts.isStringLiteral(argument) && !ts.isNoSubstitutionTemplateLiteral(argument)) {
+          found.push(`${file}:${source.getLineAndCharacterOfPosition(node.getStart()).line + 1}`);
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+  }
+  return found;
+}
+
 /** Each file outside services/fap that names omo-harness: the bridge alone knows which program it starts. */
 function namesOmoHarness(sources: readonly { file: string; code: string }[]): string[] {
   return sources.filter(({ file, code }) => !file.startsWith(`${FAP}/`) && /omo-harness/i.test(code)).map(({ file }) => file);
@@ -58,6 +83,13 @@ describe("the agent link's boundaries", () => {
 
   it("finds no file of the agent core reaching services/fap, and reports each planted way", () => {
     expect(coreReachesFap(core)).toEqual([]);
+    expect(computedLoads(core)).toEqual([]);
+    expect(computedLoads([
+      { file: `${HOME.host}/agents/g.ts`, code: "export const load = () => import(\"../services/\" + \"fap/bridge.ts\");\n" },
+      { file: `${HOME.host}/panes/h.cjs`, code: "const name = \"fap\";\nmodule.exports = require(\"../services/\" + name);\n" },
+      { file: `${HOME.host}/agents/g.test.ts`, code: "await import(process.env.MODULE);\n" },
+      { file: `${HOME.host}/agents/i.ts`, code: "export const load = () => import(\"./i-impl.ts\");\n" },
+    ])).toEqual([`${HOME.host}/agents/g.ts:1`, `${HOME.host}/panes/h.cjs:2`]);
     const planted = [
       { file: `${HOME.host}/agents/a.ts`, code: "import { hostBridge } from \"../services/fap/bridge.ts\";\n" },
       { file: `${HOME.host}/pane-models/b.ts`, code: "import type { LinkError } from \"../services/fap/pipe-link.ts\";\n" },
@@ -83,10 +115,12 @@ describe("the agent link's boundaries", () => {
       const code = text(file);
       return code === undefined ? [] : [{ file, code }];
     });
-    // the scan reads files of every kind, and the bridge itself is among them
-    expect(tree.some(({ file }) => file.startsWith("packages/"))).toBe(true);
+    // the scan read the real tree: files of the host, of a package and of other kinds, and the bridge's own command
+    // resolver (not this test) naming the program it starts
+    const scanned = new Map(tree.map(({ file, code }) => [file, code]));
+    for (const known of [`${HOME.host}/routes/dispatch.ts`, `${HOME.host}/layers.ts`, "packages/fap-link/link.ts"]) expect([known, scanned.has(known)]).toEqual([known, true]);
     expect(tree.some(({ file }) => !isSource(file) && !file.endsWith(".json") && !file.endsWith(".md"))).toBe(true);
-    expect(tree.filter(({ file, code }) => file.startsWith(`${FAP}/`) && /omo-harness/i.test(code)).length).toBeGreaterThan(0);
+    expect(/omo-harness/.test(scanned.get(`${FAP}/link-serve.ts`) ?? "")).toBe(true);
     expect(namesOmoHarness(tree)).toEqual([]);
     expect(namesOmoHarness([
       { file: `${HOME.host}/panes/planted.ts`, code: "// runs omo-harness link serve" },
