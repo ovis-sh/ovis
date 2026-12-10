@@ -93,9 +93,9 @@ const BASE64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz012345678
 const flipPadBit = (text: string) => `${text.slice(0, -1)}${BASE64URL[BASE64URL.indexOf(text.at(-1)!) ^ 1]}`;
 
 /** The signing bytes of a `[2, 1]` record at `SEQ`, written out from the design rather than through signingBytes. */
-function designSigningBytes(key: string): Uint8Array {
+function designSigningBytes(key: string, v = "1"): Uint8Array {
   const field = (text: string) => concat(u32(utf8(text).length), utf8(text));
-  return concat(utf8("ovis-e2ee-suite/1"), field("1"), field(SERVER_ID), field("2,1"), field(String(SEQ)), field(key));
+  return concat(utf8("ovis-e2ee-suite/1"), field(v), field(SERVER_ID), field("2,1"), field(String(SEQ)), field(key));
 }
 
 describe("the suite key", () => {
@@ -282,7 +282,8 @@ describe("verifySuiteRecord", () => {
       "seq edited": { ...record, seq: SEQ + 1 },
       "another key": { ...record, key: otherKey.key },
       "flipped signature": { ...record, sig: toBase64Url(flipped) },
-      "v 2": { ...record, v: 2 },
+      // signed over its own version, so only the version check can refuse it
+      "v 2": { ...record, v: 2, sig: toBase64Url(ed25519.sign(designSigningBytes(record.key, "2"), hexToBytes(SUITE_SEED))) },
       "an extra field": { ...record, extra: 1 },
       "no sig": { v: 1, server_id: SERVER_ID, suites: [2, 1], seq: SEQ, key: record.key },
       "an array": [record],
@@ -327,6 +328,12 @@ describe("nextSuiteRecord: stored and logged, never refused", () => {
     flipped[0]! ^= 1;
     expect(nextSuiteRecord(stored, { ...stored, sig: toBase64Url(flipped) }, SERVER_ID)).toEqual({ record: stored, change: "invalid" });
     expect(nextSuiteRecord(undefined, { malformed: true }, SERVER_ID)).toEqual({ record: undefined, change: "invalid" });
+  });
+
+  test("a stored record that no longer verifies counts as none, and nothing throws", () => {
+    const corrupt = { ...stored, suites: "2,1" } as unknown as SuiteRecord;
+    expect(nextSuiteRecord(corrupt, stored, SERVER_ID)).toEqual({ record: stored });
+    expect(nextSuiteRecord(corrupt, { malformed: true }, SERVER_ID)).toEqual({ record: undefined, change: "invalid" });
   });
 
   test("a higher seq or the same record replaces the stored one in silence", () => {

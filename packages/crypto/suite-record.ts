@@ -101,10 +101,12 @@ export type SuiteRecordChange = "invalid" | "other_key" | "lower_seq" | "same_se
  * valid one is stored as it is, and logged when its key, `seq` or suites differ from what the stored one leads to.
  */
 export function nextSuiteRecord(stored: SuiteRecord | undefined, received: unknown, serverId: string): { record: SuiteRecord | undefined; change?: SuiteRecordChange } {
-  if (!verifySuiteRecord(received, serverId)) return { record: stored, change: "invalid" };
-  if (!stored) return { record: received };
-  if (received.key !== stored.key) return { record: received, change: "other_key" };
-  if (received.seq < stored.seq) return { record: received, change: "lower_seq" };
-  if (received.seq === stored.seq && received.suites.join(",") !== stored.suites.join(",")) return { record: received, change: "same_seq_other_suites" };
+  // a stored record that no longer verifies (a corrupt store) counts as none, so this never throws
+  const prior = stored !== undefined && verifySuiteRecord(stored, serverId) ? stored : undefined;
+  if (!verifySuiteRecord(received, serverId)) return { record: prior, change: "invalid" };
+  if (!prior) return { record: received };
+  if (received.key !== prior.key) return { record: received, change: "other_key" };
+  if (received.seq < prior.seq) return { record: received, change: "lower_seq" };
+  if (received.seq === prior.seq && received.suites.join(",") !== prior.suites.join(",")) return { record: received, change: "same_seq_other_suites" };
   return { record: received };
 }
