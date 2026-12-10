@@ -1,14 +1,14 @@
 import { subscribeMachineEvents, type MachineEventDocument } from "../services/machines/machine-events.ts";
-import { UNASKED_ROSTER_WIRE, wireMachineEvent, type RosterWire } from "../../../shared/compact-agents.ts";
-import type { ClientRole, ServerMessage } from "../../../shared/protocol.ts";
-import { OUTPUT_STALLED_CLOSE_CODE } from "../../../shared/terminal-flow.ts";
+import { UNASKED_ROSTER_WIRE, wireMachineEvent, type RosterWire } from "../../../packages/protocol/compact-agents.ts";
+import type { ClientRole, ServerMessage } from "../../../packages/protocol/protocol.ts";
+import { OUTPUT_STALLED_CLOSE_CODE } from "../../../packages/protocol/terminal-flow.ts";
 import type { DeviceStore } from "../services/access/devices.ts";
 import { checkedHerdrSocket, HerdrError, herdrSocketPath, LARGE_REPLY_BYTES } from "../herdr/client.ts";
 import { crossingMs, OUTPUT_HARD_BYTES, OUTPUT_LOW_BYTES, OUTPUT_STALL_MS, type OutputWindow } from "../terminal/output-window.ts";
 import type { PendingInputs } from "../panes/pending-input.ts";
 import { PaneWatch, type PaneWatchOptions } from "../terminal/watch.ts";
-import type { TelemetryIngress, TelemetrySurface } from "../../../shared/telemetry.ts";
-import type { MachineEvent } from "../../../shared/machines.ts";
+import type { TelemetryIngress, TelemetrySurface } from "../../../packages/protocol/telemetry.ts";
+import type { MachineEvent } from "../../../packages/protocol/machines.ts";
 
 /** Whoever owns a socket in the core's place: it is handed the socket, each message and the close. Another PC's relay is one; an agent link session (services/fap) is another. */
 export interface SocketOwner { bind(client: ReturnType<typeof relayClient>): void; message(raw: string | Buffer): void; close(code?: number, reason?: string): void }

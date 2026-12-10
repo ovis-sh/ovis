@@ -14,8 +14,8 @@
  */
 import { FAP_SOCKET_PATH } from "../fap/ops.ts";
 import { timingSafeEqual } from "node:crypto";
-import type { AccessRefusal } from "../../../../shared/access.ts";
-import { WINDOW_SECRET_HEADER } from "../../../../shared/machines.ts";
+import type { AccessRefusal } from "../../../../packages/protocol/access.ts";
+import { WINDOW_SECRET_HEADER } from "../../../../packages/protocol/machines.ts";
 
 import { isLoopbackAddress } from "./access.ts";
 import { PAGE_MEDIA_ROUTE } from "../files/file-view.ts";

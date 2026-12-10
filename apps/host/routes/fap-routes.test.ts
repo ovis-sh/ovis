@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import type { AccessVia, DeviceRole } from "../../../shared/access.ts";
+import type { AccessVia, DeviceRole } from "../../../packages/protocol/access.ts";
 import type { Access } from "../services/access/access.ts";
 import { fapRefusal } from "./fap-routes.ts";
 

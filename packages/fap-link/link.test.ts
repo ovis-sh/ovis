@@ -28,6 +28,8 @@ const hostFrames: HostFrame[] = [
   { jsonrpc: "2.0", method: "end", params: { sub: 4 } },
   // a host that speaks only link 2 is read, so its version can be refused
   { jsonrpc: "2.0", id: 1, result: { link: 2, ops: [], access: "read", preset_ceiling: "read-only" } },
+  // an info line carries the session's title and updated_at, and other details (events.mdx)
+  { jsonrpc: "2.0", method: "event", params: { sub: 4, event: { v: 2, kind: "info", seq: 12, turn_id: "t0002", at: "2026-01-01T10:00:05.000Z", title: "Renamed", updated_at: "2026-01-01T10:00:05.000Z", branch: "main" } } },
   // extensions: a `_`-prefixed enum value, and a kind this contract does not list, are kept
   { jsonrpc: "2.0", method: "event", params: { sub: 4, event: { v: 2, kind: "message", seq: 10, turn_id: "t0002", at: "2026-01-01T10:00:03.000Z", message_id: "m1", role: "_automated" } } },
   { jsonrpc: "2.0", method: "event", params: { sub: 4, event: { v: 2, kind: "_x_board", seq: 11, turn_id: "t0002", at: "2026-01-01T10:00:04.000Z", cells: 3 } } },
