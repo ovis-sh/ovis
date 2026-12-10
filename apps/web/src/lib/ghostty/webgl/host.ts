@@ -125,7 +125,7 @@ export class GlHost {
     // a face that loads late (the Hangul and icon fonts load on demand) changes glyphs a slot already holds: start over
     document.fonts?.addEventListener("loadingdone", () => {
       if (!this.programs || this.dropped) return;
-      this.programs.atlas.clear();
+      this.programs.atlas.fontsChanged();
       this.repaint();
     });
   }
@@ -161,7 +161,10 @@ export class GlHost {
   }
 
   /** a frame that does not fit an empty atlas cannot be drawn this way: the page goes to DOM */
-  giveUp(): void { this.drop("a frame's glyphs do not fit an empty atlas"); }
+  giveUp(): void {
+    // after the frame that found it returns: the DOM layer then starts from a full paint, not from that frame's rows
+    queueMicrotask(() => this.drop("a frame's glyphs do not fit an empty atlas"));
+  }
 
   private repaint(): void {
     for (const listener of this.repaintListeners) listener();
@@ -209,6 +212,7 @@ export class GlHost {
 
   /** for browser scripts: lose the context on purpose (resolved once the loss was handled), and give it back */
   loseForTest(): Promise<void> {
+    if (!this.loseContext) return Promise.reject(new Error("WEBGL_lose_context is not available"));
     // resolved in the task after the loss event: a context lets itself be restored only once that event's dispatch ended
     const lost = new Promise<void>((resolve) => this.canvas.addEventListener("webglcontextlost", () => {
       const next = new MessageChannel();
@@ -220,6 +224,7 @@ export class GlHost {
   }
   /** resolved once the context came back and the panes drew again, or the page dropped to DOM instead */
   restoreForTest(): Promise<void> {
+    if (!this.loseContext) return Promise.reject(new Error("WEBGL_lose_context is not available"));
     const settled = new Promise<void>((resolve) => {
       const done = (): void => { stopRepaint(); stopDrop(); resolve(); };
       const stopRepaint = this.onRepaint(done);

@@ -106,7 +106,11 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
         if (!placeholder && cell.text.trim() !== "") {
           const slot = atlas.glyph(cell.text, (run.flags & STYLE_BOLD) !== 0, (run.flags & STYLE_ITALIC) !== 0, cells);
           // the slot is the font's own box: drawn at the cell's left edge on the row's baseline, never stretched
-          if (slot) out.glyphs.push(x0, top + baseline - atlas.baselinePx, slot.w, slot.h, slot.x, slot.y, slot.w, slot.h, ...ink, isColourGlyph(cell.text) ? 1 : 0);
+          // and clipped to its cells, as the DOM rows clip it: ink past the cell's rounded edge would cross into the next
+          if (slot) {
+            const w = Math.min(slot.w, x1 - x0);
+            out.glyphs.push(x0, top + baseline - atlas.baselinePx, w, slot.h, slot.x, slot.y, w, slot.h, ...ink, isColourGlyph(cell.text) ? 1 : 0);
+          }
         }
         if (!placeholder && run.flags & STYLE_UNDERLINE_MASK) out.over.push(x0, top + Math.min(height - line, baseline + line), x1 - x0, line, ...ink);
         if (!placeholder && run.flags & STYLE_STRIKE) out.over.push(x0, top + Math.round(height / 2), x1 - x0, line, ...ink);
@@ -131,6 +135,9 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
         host.present(target, frame);
         return;
       }
+      // rows encoded across the reset hold slots of both generations: none of them is kept, and the retry starts empty
+      cache.length = 0;
+      atlas.clear();
     }
     host.giveUp();
   };
