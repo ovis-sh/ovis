@@ -480,8 +480,21 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
       const sharedWaits = actions({ in_progress: { 1: running(2, vmLabels) }, queued: { 2: waiting(1, 200, vmLabels) } });
       expect(moved({ ...ci, VM_RUNNERS: `${runners(8, 6)} 6`, FAKE_GH: sharedWaits })).toEqual([ciLabels, ovis, ovis, hosted]);
       // a CI-only job waits 200 s: the CI-only runners are closed, the eight shared take the browser jobs
+      // (eight CI-only idle less the one queued leave seven, enough but for the wait)
       const ciWaits = actions({ in_progress: { 1: running(2, ciLabels) }, queued: { 2: waiting(1, 200, ciLabels) } });
-      expect(moved({ ...ci, VM_RUNNERS: `${runners(16, 14)} 6`, FAKE_GH: ciWaits })).toEqual([vmLabels, ovis, ovis, hosted]);
+      expect(moved({ ...ci, VM_RUNNERS: `${runners(18, 16)} 8`, FAKE_GH: ciWaits })).toEqual([vmLabels, ovis, ovis, hosted]);
+      const ciShort = actions({ in_progress: { 1: running(2, ciLabels) }, queued: { 2: waiting(1, 30, ciLabels) } });
+      // a short CI-only wait closes nothing: the browser jobs take the CI-only runners, the live contract the shared ones
+      expect(moved({ ...ci, VM_RUNNERS: `${runners(18, 16)} 8`, FAKE_GH: ciShort })).toEqual([ciLabels, ovis, ovis, vmLabels]);
+    });
+
+    it("reads every run's jobs while the CI-only runners may take a batch, though the pool and the shared VMs wait long", () => {
+      const ci = { ...queueFirst, VM_CI_LABELS: JSON.stringify(ciLabels) };
+      // run 1: a pool job and a shared VM job have waited 300 s (past both limits, where the scan used to stop); run 2: a CI-only job started after the heartbeat counted
+      // six idle there. Five are left: the browser jobs go hosted, the live contract's three to the CI-only label
+      const late = actions({ in_progress: { 1: running(2, vmLabels), 2: running(1, ciLabels, 10) }, queued: { 1: [...waiting(1, 300), ...waiting(1, 300, vmLabels)] } });
+      const [linux, , , hc] = moved({ ...ci, VM_RUNNERS: `${runners(10, 8)} 6`, FAKE_GH: late });
+      expect([linux, hc]).toEqual([hosted, ciLabels]);
     });
 
     it("takes a malformed fourth count as none without CI_VM_CI_LABELS, so it stops nothing", () => {

@@ -232,7 +232,7 @@ pool_jobs() {
       && { [[ -n "$winvm_why" ]] || (( winvm_taken > 0 )); } \
       && { [[ "$fast_prefer" == '[]' ]] || (( fast_wait > prefer_queue_limit )); } \
       && { [[ "$integration_prefer" == '[]' ]] || (( integration_wait > prefer_queue_limit )); } \
-      && { [[ "$vm_labels" == '[]' ]] || (( vm_wait > vm_queue_limit )); } \
+      && { [[ "$vm_labels" == '[]' ]] || { (( vm_shared_wait > vm_queue_limit )) && { [[ "$vm_ci_labels" == '[]' ]] || (( vm_ci_wait > vm_queue_limit )); }; }; } \
       && { [[ "$overflow_labels" == '[]' ]] || [[ "$event" != pull_request && "$queue_pool" != true ]] || (( overflow_wait > prefer_queue_limit )); }; then break; fi
   done
   echo "$longest $running $rust_longest $winvm_taken $fast_wait $fast_live $integration_wait $integration_live $vm_wait $vm_live $vm_queued $integration_queued $overflow_wait $overflow_live $vm_started $vm_ci_queued $vm_ci_started $vm_own_ci $vm_shared_wait $vm_shared_live $vm_ci_wait $vm_ci_live"
