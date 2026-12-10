@@ -79,11 +79,10 @@ RUN bunx playwright-core@${PLAYWRIGHT_VERSION} install-deps chromium \
  && chmod -R a+rX "${PLAYWRIGHT_BROWSERS_PATH}" \
  && rm -rf /root/.bun /root/.cache /var/lib/apt/lists/*
 
-# Rust for the Rust PTY host job and the static (musl) Linux PTY host a remote bundle carries (scripts/pty-sidecar.ts
-# build linux-x64: the toolchain is read-only to jobs, so the target is installed here), after every other tool so an
-# image without it rebuilds only this
-# layer. The toolchain is root's and read-only to jobs; cargo keeps a job's registry downloads in the
-# runner's own ~/.cargo (CARGO_HOME is left unset), which ends with the container. gcc links.
+# Rust for the Rust PTY host job and for the static (musl) Linux PTY host a remote bundle carries (scripts/pty-sidecar.ts
+# build linux-x64, so its target is installed here), after every other tool so a change here reuses the layers before
+# it. The toolchain is root's and read-only to jobs; cargo keeps a job's registry downloads in the runner's own
+# ~/.cargo (CARGO_HOME is left unset), which ends with the container. gcc links.
 ENV RUSTUP_HOME=/opt/rustup
 ENV PATH=/opt/cargo/bin:$PATH
 RUN apt-get update \
