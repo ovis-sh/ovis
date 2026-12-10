@@ -4,12 +4,13 @@ import { posix } from "node:path";
 import { scanImports } from "../layer-scan.ts";
 import { HOME, SOURCE_EXTENSIONS, isTestCode, lineOf, read, resolveSource, stripComments, under } from "../source-scan.ts";
 
-const { web, host, shared, hc, scripts } = HOME;
+const { web, host, shared, hc, scripts, site, telemetry, tui, integrations, pushRelay, relay, native } = HOME;
 
 export const LONG_FILES = `${scripts}/ratchets/long-files.json`;
 export const VIOLATIONS = `${scripts}/ratchets/layer-violations.json`;
 export const AGENT_FOLDERS = `${scripts}/ratchets/agent-folders.json`;
 export const CYCLES = `${scripts}/ratchets/import-cycles.json`;
+export const SUPPRESSIONS = `${scripts}/ratchets/suppressions.json`;
 export const AGENTS = `${host}/agents`;
 
 export type LongFiles = { limit: number; roles: string[]; files: Record<string, number> };
@@ -109,3 +110,28 @@ export const agentFolderCrossings = () =>
 
 /** The graph of value imports among the folders the cycle check reads. */
 export const cycleGraph = () => valueImports(under([host, web, shared, hc], "**/*.{ts,tsx}").filter((file) => !isTestCode(file)), read);
+
+/**
+ * The comments in `code` that turn a lint or type check off: `oxlint-disable`, `eslint-disable` (each with its
+ * `-next-line` and `-line` forms), `@ts-ignore`, `@ts-expect-error` and `biome-ignore`, after `//` or `/*`. Each is
+ * one, whatever it names after it.
+ */
+export function suppressions(code: string): { line: number; kind: string }[] {
+  const comment = /\/[/*]\s*(oxlint-disable(?:-next-line|-line)?|eslint-disable(?:-next-line|-line)?|@ts-ignore|@ts-expect-error|biome-ignore(?:-all|-start)?)(?![\w-])/g;
+  return [...code.matchAll(comment)].map((match) => ({ line: lineOf(code, match.index), kind: match[1]! }));
+}
+
+/** The code files the suppression count reads: every role's, test code included; the two files that spell the comments out to find them are not. */
+export const suppressionFiles = (): string[] =>
+  under([host, web, shared, scripts, site, telemetry, tui, integrations, pushRelay, relay, native, hc], `**/*.{${SOURCE_EXTENSIONS.map((ext) => ext.slice(1)).join(",")}}`)
+    .filter((file) => file !== `${scripts}/ratchets/measure.ts` && file !== `${scripts}/conventions.test.ts`);
+
+/** Each code file's suppression comments, a file with none left out. */
+export function suppressionCounts(): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const file of suppressionFiles()) {
+    const found = suppressions(read(file)).length;
+    if (found > 0) counts[file] = found;
+  }
+  return counts;
+}

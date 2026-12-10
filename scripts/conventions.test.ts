@@ -8,7 +8,7 @@ import { demoLaunchCounts, demoLaunches, directContextCounts, directContexts } f
 import { fixedSleepCounts, fixedSleeps, isTurnWaitFile, markedWaitCounts, markedWaits, turnWaitCounts, turnWaitFiles, turnWaits } from "./fixed-sleeps.ts";
 import { INSTEAD, pendingTable, say, scanImports, serverCode, unplaced, wrongWay } from "./layer-scan.ts";
 import { pcRowOffenders, pcSurfaces } from "./pc-row-convention.ts";
-import { AGENT_FOLDERS, AGENTS, CYCLES, LONG_FILES, type LongFiles, VIOLATIONS, agentFolderCrossings, agentFolderImports, countByFile, cycleGraph, fileLengths, importCycles, specifiersIn, valueImports } from "./ratchets/measure.ts";
+import { AGENT_FOLDERS, AGENTS, CYCLES, LONG_FILES, type LongFiles, SUPPRESSIONS, VIOLATIONS, agentFolderCrossings, agentFolderImports, countByFile, cycleGraph, fileLengths, importCycles, specifiersIn, suppressionCounts, suppressions, valueImports } from "./ratchets/measure.ts";
 import { FOLDERS, HOME, fail, files, folderOf, folders, importClosure, isTestCode, lineOf, named, read, repo, resolveSource, roleOf, stripComments, under, within } from "./source-scan.ts";
 
 // The top-level folders, by role, each named by its home (ratchets/roots.json gives a role one folder or a list, its
@@ -733,6 +733,28 @@ describe("server layers", () => {
     ].join("\n"));
     expect(table.rows.map((row) => `${row.path} ${row.folder}`)).toEqual(["a.ts platform", "b.ts panes", "c.ts routes", "d.ts core"]);
     expect(table.unread).toEqual(["line 5: ...OTHER"]);
+  });
+});
+
+describe("suppression comments", () => {
+  countRatchet({
+    json: SUPPRESSIONS, what: "suppression comment", counts: suppressionCounts,
+    list: (file) => suppressions(read(file)).map(({ line, kind }) => `${file}:${line} ${kind}`),
+    instead: "Fix what the comment silences instead of turning the check off: type the value, narrow it, or handle the case the rule names. A suppression that must stay takes the place of one taken out of the same file.",
+  });
+  noCopiedEntries(SUPPRESSIONS);
+
+  it("counts the comments that turn a lint or type check off, whatever follows them, and no other text", () => {
+    const kinds = (code: string) => suppressions(code).map(({ line, kind }) => `${line} ${kind}`);
+    expect(kinds([
+      "// @ts-ignore",
+      "const a = 1; // @ts-expect-error: a wrong type on purpose",
+      "/* eslint-disable no-console */",
+      "// oxlint-disable-next-line no-explicit-any",
+      "{/* biome-ignore lint/a11y: a label above */}",
+      "// eslint-disable-line",
+    ].join("\n"))).toEqual(["1 @ts-ignore", "2 @ts-expect-error", "3 eslint-disable", "4 oxlint-disable-next-line", "5 biome-ignore", "6 eslint-disable-line"]);
+    expect(kinds('const words = "ts-ignore eslint-disable";\n// a note on @ts-ignore-like names\n// eslint-disabled\n')).toEqual([]);
   });
 });
 
