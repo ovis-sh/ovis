@@ -162,45 +162,78 @@ jobs:
       # As in release.yml: a preview whose probe failed (or a rehearsal, which fails it on purpose) puts back the shell
       # of the newest release that has one, on the preview branch only: its attached
       # dist-shell.tar.gz, checked against its attached SHA-256 and unpacked by the same checks, deployed by the same
-      # pinned wrangler to the same branch, then probed. Never main, never a new build. The job stays red: a release
-      # rolled back is a failed release, and shell-attach (after a deploy that did not fail) attaches nothing for it.
+      # pinned wrangler to the same branch, then probed. Never main, never a new build. Each step runs only after the one
+      # before it succeeded. The job stays red: a release rolled back is a failed release, and shell-attach (after a
+      # deploy that did not fail) attaches nothing for it.
       - name: Fetch the previous release's shell
         id: previous
         if: failure() && steps.verify.outcome == 'failure'
         env:
+          GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ''
-          RELEASES_API: https://api.github.com/repos/${{ github.repository }}/releases?per_page=50
+          ANY_RELEASE: 'true'
+          RELEASES_API: https://api.github.com/repos/${{ github.repository }}/releases
           DOWNLOADS: https://github.com/${{ github.repository }}/releases/download/
         run: |
+          # the release this one rolls back from: vX.Y.Z, or none only where ANY_RELEASE says so (the preview rehearsal)
+          if [ "$ANY_RELEASE" = true ]; then
+            [ -z "$RELEASE_TAG" ] || { echo "::error::ANY_RELEASE takes no RELEASE_TAG." >&2; exit 1; }
+          elif [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::'$RELEASE_TAG' is not a release tag (vX.Y.Z): the rollback has no release to stay below." >&2
+            exit 1
+          fi
           mkdir -p "$RUNNER_TEMP/previous/shell"
-          curl --fail --silent --show-error --location --retry 3 --max-time 30 -o "$RUNNER_TEMP/previous/releases.json" "$RELEASES_API"
-          # the newest published vX.Y.Z release older than this one (any when this is no release) with both shell assets
+          # every page of the releases, until an empty one (at most 20 pages of 100)
+          echo '[]' > "$RUNNER_TEMP/previous/releases.json"
+          for page in $(seq 1 20); do
+            curl --fail --silent --show-error --location --retry 3 --max-time 30 --get --data-urlencode per_page=100 --data-urlencode "page=$page" -o "$RUNNER_TEMP/previous/page.json" "$RELEASES_API" ||
+              { echo "::error::the releases could not be listed (page $page): the rollback cannot pick a release." >&2; exit 1; }
+            # shellcheck disable=SC2016 # JavaScript, not shell
+            count=$(bun -e '
+              const [all, page] = await Promise.all(process.argv.slice(1, 3).map(async (file) => JSON.parse(await Bun.file(file).text())));
+              if (!Array.isArray(page)) throw new Error("not a list of releases");
+              await Bun.write(process.argv[1], JSON.stringify([...all, ...page]));
+              console.log(page.length);' "$RUNNER_TEMP/previous/releases.json" "$RUNNER_TEMP/previous/page.json") ||
+              { echo "::error::page $page of the releases is not a list of releases." >&2; exit 1; }
+            [ "$count" -gt 0 ] || break
+          done
+          # the newest published vX.Y.Z release older than RELEASE_TAG (any, with ANY_RELEASE) with both shell assets
           # shellcheck disable=SC2016 # JavaScript, not shell
           pick=$(bun -e '
             const releases = JSON.parse(await Bun.file(process.argv[1]).text());
             const version = (tag) => /^v(\d+)\.(\d+)\.(\d+)$/.exec(tag)?.slice(1).map(Number);
             const order = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
-            const current = version(process.argv[2] ?? "");
+            const current = version(process.argv[2]);
             const found = releases.flatMap((release) => {
               const at = version(release.tag_name);
               const assets = Object.fromEntries((release.assets ?? []).map((asset) => [asset.name, asset.browser_download_url]));
               const ok = !release.draft && !release.prerelease && at && (!current || order(at, current) < 0) && assets["dist-shell.tar.gz"] && assets["dist-shell.tar.gz.sha256"];
               return ok ? [{ tag: release.tag_name, at, tarball: assets["dist-shell.tar.gz"], sum: assets["dist-shell.tar.gz.sha256"] }] : [];
             }).sort((a, b) => order(b.at, a.at))[0];
-            if (found) console.log(found.tag, found.tarball, found.sum);' "$RUNNER_TEMP/previous/releases.json" "$RELEASE_TAG") || pick=""
+            if (found) console.log(found.tag, found.tarball, found.sum);' "$RUNNER_TEMP/previous/releases.json" "$RELEASE_TAG")
           read -r tag tarball sum <<<"$pick" || true
           if [ -z "${tag:-}" ]; then echo "::error::no earlier release carries a shell tarball: nothing to roll back to." >&2; exit 1; fi
-          for url in "$tarball" "$sum"; do
-            case $url in "$DOWNLOADS$tag/"*) ;; *) echo "::error::$url is not a download of release $tag of this repository." >&2; exit 1 ;; esac
-          done
+          # exactly this repository's download of these two files of that release
+          [ "$tarball" = "${DOWNLOADS}$tag/dist-shell.tar.gz" ] || { echo "::error::$tarball is not $tag's dist-shell.tar.gz of this repository." >&2; exit 1; }
+          [ "$sum" = "${DOWNLOADS}$tag/dist-shell.tar.gz.sha256" ] || { echo "::error::$sum is not $tag's dist-shell.tar.gz.sha256 of this repository." >&2; exit 1; }
           curl --fail --silent --show-error --location --retry 3 --max-time 60 -o "$RUNNER_TEMP/previous/shell/dist-shell.tar.gz" "$tarball"
           curl --fail --silent --show-error --location --retry 3 --max-time 30 -o "$RUNNER_TEMP/previous/shell/dist-shell.tar.gz.sha256" "$sum"
           sha256=$(cut -d ' ' -f 1 "$RUNNER_TEMP/previous/shell/dist-shell.tar.gz.sha256")
           [[ "$sha256" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::$tag's dist-shell.tar.gz.sha256 holds no SHA-256." >&2; exit 1; }
-          echo "::error title=Hosted shell rolled back::${RELEASE_TAG:-this deploy} failed its probe; putting back the shell of $tag."
+          # The bytes must carry the build attestation release.yml of this repository made for them, which shell-attach
+          # makes only after the production probe passed; the revision to probe for comes from it, not from the archive.
+          # A release from before attestations began has none: then there is no rollback (fail closed).
+          gh attestation verify "$RUNNER_TEMP/previous/shell/dist-shell.tar.gz" --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" --format json > "$RUNNER_TEMP/previous/attestation.json" ||
+            { echo "::error::$tag's dist-shell.tar.gz carries no build attestation from this repository's release.yml: no rollback." >&2; exit 1; }
+          # shellcheck disable=SC2016 # JavaScript, not shell
+          revision=$(bun -e 'const [first] = JSON.parse(await Bun.file(process.argv[1]).text()); const commit = first?.verificationResult?.statement?.predicate?.buildDefinition?.resolvedDependencies?.[0]?.digest?.gitCommit; if (typeof commit === "string") console.log(commit)' "$RUNNER_TEMP/previous/attestation.json" 2>/dev/null) || revision=""
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::$tag's build attestation names no commit." >&2; exit 1; }
+          echo "::warning title=Rolling back the hosted shell::${RELEASE_TAG:-this deploy} failed its probe; trying the shell of $tag."
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
       - name: Check and unpack the previous release's shell
+        id: previous-unpack
         if: failure() && steps.verify.outcome == 'failure' && steps.previous.outcome == 'success'
         working-directory: ${{ runner.temp }}/previous
         env:
@@ -234,14 +267,19 @@ jobs:
           done
       - name: Read the previous release's revision
         id: previous-revision
-        if: failure() && steps.verify.outcome == 'failure' && steps.previous.outcome == 'success'
+        if: failure() && steps.verify.outcome == 'failure' && steps.previous-unpack.outcome == 'success'
         working-directory: ${{ runner.temp }}/previous
+        env:
+          ATTESTED_REVISION: ${{ steps.previous.outputs.revision }}
         run: |
+          # the archive's own build.json must name the commit its attestation names
           # shellcheck disable=SC2016 # JavaScript, not shell
           revision=$(bun -e 'const body = JSON.parse(await Bun.file(process.argv[1]).text()); if (typeof body?.revision === "string") console.log(body.revision)' dist-shell/build.json 2>/dev/null) || revision=""
-          [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::the previous release's build.json names no revision." >&2; exit 1; }
-          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+          [[ "$ATTESTED_REVISION" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no attested revision to compare with." >&2; exit 1; }
+          [ "$revision" = "$ATTESTED_REVISION" ] || { echo "::error::the previous release's build.json names ${revision:-no revision}, its attestation $ATTESTED_REVISION." >&2; exit 1; }
+          echo "revision=$ATTESTED_REVISION" >> "$GITHUB_OUTPUT"
       - name: Deploy the previous release's shell to the Pages preview branch
+        id: previous-deploy
         if: failure() && steps.verify.outcome == 'failure' && steps.previous-revision.outcome == 'success'
         working-directory: ${{ runner.temp }}/previous
         env:
@@ -249,7 +287,8 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: ../deploy-tools/node_modules/.bin/wrangler pages deploy dist-shell --project-name ovis-app --branch preview --no-bundle
       - name: Verify the preview serves the previous release
-        if: failure() && steps.verify.outcome == 'failure' && steps.previous-revision.outcome == 'success'
+        id: previous-verify
+        if: failure() && steps.verify.outcome == 'failure' && steps.previous-deploy.outcome == 'success'
         env:
           SHELL_BUILD_URL: https://preview.ovis-app.pages.dev/build.json
           EXPECTED_REVISION: ${{ steps.previous-revision.outputs.revision }}
@@ -269,3 +308,10 @@ jobs:
           done
           echo "::error::$SHELL_BUILD_URL did not serve revision $EXPECTED_REVISION (last HTTP $code)." >&2
           exit 1
+      - name: Say the preview is rolled back
+        if: failure() && steps.verify.outcome == 'failure' && steps.previous-verify.outcome == 'success'
+        env:
+          RELEASE_TAG: ''
+          PREVIOUS_TAG: ${{ steps.previous.outputs.tag }}
+          PREVIOUS_REVISION: ${{ steps.previous-revision.outputs.revision }}
+        run: echo "::error title=Hosted shell rolled back::${RELEASE_TAG:-this deploy} failed its probe; the shell of $PREVIOUS_TAG ($PREVIOUS_REVISION) serves again."

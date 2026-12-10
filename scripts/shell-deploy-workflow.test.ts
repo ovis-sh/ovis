@@ -73,6 +73,7 @@ test("the deploy job runs exactly its pinned steps: no checkout, no local action
     "Read the previous release's revision",
     "Deploy the previous release's shell to Cloudflare Pages",
     "Verify app.ovis.sh serves the previous release",
+    "Say the hosted shell is rolled back",
   ]);
   const setupCi = Bun.YAML.parse(readFileSync(join(root, ".github/actions/setup-ci/action.yml"), "utf8")) as { inputs: Record<string, { default: string }> };
   expect(deploy().steps![0]!.with).toEqual({ "bun-version": setupCi.inputs["bun-version"]!.default, "no-cache": true } as unknown as Record<string, string>);
@@ -137,12 +138,12 @@ test("only the attach job may write; it checks nothing out, holds no secret and 
   const job = attach();
   expect(job.needs).toEqual(["shell-build", "shell-deploy"]);
   expect(job.if).toBeUndefined();
-  expect(job.permissions).toEqual({ contents: "write" });
+  expect(job.permissions).toEqual({ contents: "write", "id-token": "write", attestations: "write" });
   expect(job.environment).toBeUndefined();
   expect(JSON.stringify(job)).not.toContain("secrets.");
-  expect(actionProblems("shell-attach", job, [DEPLOY_ACTIONS[1]!])).toEqual([]);
-  expect(stepList(job)).toEqual(["actions/download-artifact", "Attach the shell tarball and its SHA-256 to the release"]);
-  const step = job.steps![1]!;
+  expect(actionProblems("shell-attach", job, [DEPLOY_ACTIONS[1]!, "actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8"])).toEqual([]);
+  expect(stepList(job)).toEqual(["actions/download-artifact", "Attest the probed shell", "Attach the shell tarball and its SHA-256 to the release"]);
+  const step = job.steps![2]!;
   expect(step.if).toBeUndefined();
   expect(step.env?.EXPECTED_SHA256).toBe(SHA256_OUTPUT);
   expect(step.run).toContain('echo "$EXPECTED_SHA256  dist-shell.tar.gz" | sha256sum --check --strict');
@@ -295,27 +296,37 @@ test("verification fails when the top-level revision is not a string", async () 
   expect(result.code).not.toBe(0);
 }, 30_000);
 
-const ROLLBACK = ["Fetch the previous release's shell", "Check and unpack the previous release's shell", "Read the previous release's revision", "Deploy the previous release's shell to Cloudflare Pages", "Verify app.ovis.sh serves the previous release"];
+const ROLLBACK = ["Fetch the previous release's shell", "Check and unpack the previous release's shell", "Read the previous release's revision", "Deploy the previous release's shell to Cloudflare Pages", "Verify app.ovis.sh serves the previous release", "Say the hosted shell is rolled back"];
 const step = (name: string): Step => find(deploy(), (candidate) => candidate.name === name);
 
-test("the rollback runs only after the probe failed following a deploy, each step only after the one it needs", () => {
+test("the rollback runs only after the probe failed following a deploy, each step only after the step before it succeeded", () => {
   const failed = "failure() && steps.cloudflare.outputs.ready == 'true' && steps.verify.outcome == 'failure'";
   expect(step("Verify app.ovis.sh serves this revision").id).toBe("verify");
+  expect(ROLLBACK.map((name) => step(name).id)).toEqual(["previous", "previous-unpack", "previous-revision", "previous-deploy", "previous-verify", undefined]);
   expect(ROLLBACK.map((name) => step(name).if)).toEqual([
     failed,
     `${failed} && steps.previous.outcome == 'success'`,
-    `${failed} && steps.previous.outcome == 'success'`,
+    `${failed} && steps.previous-unpack.outcome == 'success'`,
     `${failed} && steps.previous-revision.outcome == 'success'`,
-    `${failed} && steps.previous-revision.outcome == 'success'`,
+    `${failed} && steps.previous-deploy.outcome == 'success'`,
+    `${failed} && steps.previous-verify.outcome == 'success'`,
   ]);
 });
 
-test("the rollback puts back only a release's checked artifact, by the deploy's own checks, wrangler and probe, never main or a new build", () => {
+test("the rollback is bound to this release: it looks only below its tag, and only the preview may take any release", () => {
+  expect(step("Fetch the previous release's shell").env).toEqual({
+    GH_TOKEN: "${{ github.token }}", RELEASE_TAG: "v${{ inputs.version }}", ANY_RELEASE: "false",
+    RELEASES_API: "https://api.github.com/repos/${{ github.repository }}/releases", DOWNLOADS: "https://github.com/${{ github.repository }}/releases/download/",
+  });
+});
+
+test("the rollback puts back only a release's attested artifact, by the deploy's own checks, wrangler and probe, never main or a new build", () => {
   const unpacked = step("Check and unpack the previous release's shell");
   expect(unpacked.run).toBe(step("Check and unpack the shell").run);
   expect(unpacked["working-directory"]).toBe("${{ runner.temp }}/previous");
   expect(unpacked.env).toEqual({ EXPECTED_SHA256: "${{ steps.previous.outputs.sha256 }}" });
   expect(step("Check and unpack the shell")["working-directory"]).toBe("${{ runner.temp }}");
+  expect(step("Read the previous release's revision").env).toEqual({ ATTESTED_REVISION: "${{ steps.previous.outputs.revision }}" });
   const redeploy = step("Deploy the previous release's shell to Cloudflare Pages");
   expect(redeploy.run).toBe(`../${deploy().steps![deployIndex()]!.run}`);
   expect(redeploy["working-directory"]).toBe("${{ runner.temp }}/previous");
@@ -323,48 +334,86 @@ test("the rollback puts back only a release's checked artifact, by the deploy's 
   expect(probe.run).toBe(step("Verify app.ovis.sh serves this revision").run);
   expect(probe.env).toEqual({ SHELL_BUILD_URL: "https://app.ovis.sh/build.json", EXPECTED_REVISION: "${{ steps.previous-revision.outputs.revision }}" });
   for (const name of ROLLBACK) expect(step(name).run ?? "").not.toMatch(/\b(git|bun (run|install|build)|actions\/checkout)\b/);
+  expect(step("Fetch the previous release's shell").run).toContain('gh attestation verify "$RUNNER_TEMP/previous/shell/dist-shell.tar.gz" --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"');
 });
 
-/** Runs the fetch step with a curl that serves `releases` for the API and each asset's body for its URL. */
-const fetchPrevious = async (dir: string, releases: unknown[], assets: Record<string, string>, releaseTag = "v1.4.0") => {
+test("the shell is attested only after its production probe passed, and only the attach job may sign", () => {
+  expect(deploy().outputs).toEqual({ probed: "${{ steps.verify.outcome == 'success' }}" });
+  const attest = find(attach(), (candidate) => candidate.name === "Attest the probed shell");
+  expect(attest.if).toBe("needs.shell-deploy.outputs.probed == 'true'");
+  expect(attest.uses).toBe("actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8");
+  expect(attest.with).toEqual({ "subject-path": "${{ runner.temp }}/shell/dist-shell.tar.gz" });
+  for (const [name, job] of Object.entries(loadWorkflow().jobs)) {
+    if (name.startsWith("shell-") && name !== "shell-attach") expect(JSON.stringify(job.permissions)).not.toMatch(/id-token|attestations/);
+  }
+});
+
+/**
+ * Runs `script` (a fetch step) with a curl that serves `releases` as page 1 of the API (an empty page 2) and each asset's
+ * body for its URL, and a gh whose `attestation verify` names `attested` as the commit (or fails when it is null).
+ */
+const fetchPrevious = async (script: string, dir: string, releases: unknown, assets: Record<string, string>, env: Record<string, string>, attested: string | null = "c".repeat(40)) => {
   const bin = join(dir, "bin");
   mkdirSync(bin);
-  writeFileSync(join(dir, "releases.json"), JSON.stringify(releases));
+  writeFileSync(join(dir, "page1.json"), JSON.stringify(releases));
   for (const [url, body] of Object.entries(assets)) writeFileSync(join(dir, url.replace(/[/:]/g, "_")), body);
-  writeFileSync(join(bin, "curl"), `#!/bin/bash\nout=''; for ((i = 1; i <= $#; i++)); do [ "\${!i}" = -o ] && { j=$((i + 1)); out=\${!j}; }; done; url=\${!#}\ncase $url in *"/releases?per_page="*) cp "${dir}/releases.json" "$out" ;; *) f="${dir}/$(printf %s "$url" | tr '/:' '__')"; [ -f "$f" ] || exit 22; cp "$f" "$out" ;; esac\n`);
-  Bun.spawnSync(["chmod", "755", join(bin, "curl")]);
+  writeFileSync(join(bin, "curl"), `#!/bin/bash\nout=''; for ((i = 1; i <= $#; i++)); do [ "\${!i}" = -o ] && { j=$((i + 1)); out=\${!j}; }; done; url=\${!#}\npage=''; for a in "$@"; do case $a in page=*) page=\${a#page=} ;; esac; done\ncase $url in *"/releases") if [ "$page" = 1 ]; then cp "${dir}/page1.json" "$out"; else [ -n "\${LIST_FAILS:-}" ] && exit 22; echo '[]' > "$out"; fi ;; *) f="${dir}/$(printf %s "$url" | tr '/:' '__')"; [ -f "$f" ] || exit 22; cp "$f" "$out" ;; esac\n`);
+  writeFileSync(join(bin, "gh"), attested === null ? "#!/bin/bash\necho 'no attestation' >&2\nexit 1\n" : `#!/bin/bash\n[ "$1 $2" = "attestation verify" ] || exit 9\necho '[{"verificationResult":{"statement":{"predicate":{"buildDefinition":{"resolvedDependencies":[{"digest":{"gitCommit":"${attested}"}}]}}}}}]'\n`);
+  Bun.spawnSync(["chmod", "755", join(bin, "curl"), join(bin, "gh")]);
   writeFileSync(join(dir, "output"), "");
-  const result = await runScript(step("Fetch the previous release's shell").run!, dir, {
-    PATH: `${bin}:${dirname(process.execPath)}:${process.env.PATH}`, GITHUB_OUTPUT: join(dir, "output"), RELEASE_TAG: releaseTag,
-    RELEASES_API: "https://api.github.com/repos/ovis-sh/ovis/releases?per_page=50", DOWNLOADS: "https://github.com/ovis-sh/ovis/releases/download/",
+  const result = await runScript(script, dir, {
+    PATH: `${bin}:${dirname(process.execPath)}:${process.env.PATH}`, GITHUB_OUTPUT: join(dir, "output"), GITHUB_REPOSITORY: "ovis-sh/ovis",
+    RELEASES_API: "https://api.github.com/repos/ovis-sh/ovis/releases", DOWNLOADS: "https://github.com/ovis-sh/ovis/releases/download/", ...env,
   });
-  return { ...result, output: result.output, outputs: readFileSync(join(dir, "output"), "utf8") };
+  return { ...result, outputs: readFileSync(join(dir, "output"), "utf8") };
 };
 const release = (tag: string, extra: Record<string, unknown> = {}, names = ["dist-shell.tar.gz", "dist-shell.tar.gz.sha256"]) =>
   ({ tag_name: tag, draft: false, prerelease: false, assets: names.map((name) => ({ name, browser_download_url: `https://github.com/ovis-sh/ovis/releases/download/${tag}/${name}` })), ...extra });
 const SUM = `${"b".repeat(64)}  dist-shell.tar.gz\n`;
 const assetsOf = (tag: string) => ({ [`https://github.com/ovis-sh/ovis/releases/download/${tag}/dist-shell.tar.gz`]: "tarball", [`https://github.com/ovis-sh/ovis/releases/download/${tag}/dist-shell.tar.gz.sha256`]: SUM });
+const fetchStep = () => step("Fetch the previous release's shell").run!;
+const BOUND = { RELEASE_TAG: "v1.4.0", ANY_RELEASE: "false" };
 
-test("the rollback takes the newest published release older than this one that carries both shell assets", async () => {
+test("the rollback takes the newest published release older than this one that carries both shell assets, and the commit its attestation names", async () => {
   await withDir(async (dir) => {
     const releases = [release("v1.4.0"), release("v1.3.2", { prerelease: true }), release("v1.3.1", { draft: true }), release("v1.3.0", {}, ["dist-shell.tar.gz"]), release("v1.2.9"), release("v1.2.10"), release("beta/v1.3.5")];
-    const result = await fetchPrevious(dir, releases, { ...assetsOf("v1.2.10"), ...assetsOf("v1.2.9") });
+    const result = await fetchPrevious(fetchStep(), dir, releases, { ...assetsOf("v1.2.10"), ...assetsOf("v1.2.9") }, BOUND);
     expect(result.code).toBe(0);
-    expect(result.outputs).toBe(`tag=v1.2.10\nsha256=${"b".repeat(64)}\n`);
+    expect(result.outputs).toBe(`tag=v1.2.10\nsha256=${"b".repeat(64)}\nrevision=${"c".repeat(40)}\n`);
     expect(readFileSync(join(dir, "previous/shell/dist-shell.tar.gz"), "utf8")).toBe("tarball");
   });
 });
 
-test("the rollback refuses an asset from anywhere but this repository's release downloads, and fails with no earlier release", async () => {
-  await withDir(async (dir) => {
-    const foreign = { ...release("v1.2.0"), assets: [{ name: "dist-shell.tar.gz", browser_download_url: "https://example.com/dist-shell.tar.gz" }, { name: "dist-shell.tar.gz.sha256", browser_download_url: "https://example.com/x.sha256" }] };
-    const result = await fetchPrevious(dir, [release("v1.4.0"), foreign], {});
-    expect(result.code).not.toBe(0);
-    expect(result.output).toContain("is not a download of release v1.2.0 of this repository");
-  });
-  await withDir(async (dir) => {
-    const result = await fetchPrevious(dir, [release("v1.4.0"), release("v1.5.0")], {});
-    expect(result.code).not.toBe(0);
-    expect(result.output).toContain("nothing to roll back to");
-  });
+test("the rollback fails closed: no attestation, a foreign or misnamed asset, a failed listing, no earlier release, or no release bound", async () => {
+  const fails = async (releases: unknown, assets: Record<string, string>, env: Record<string, string>, said: string, attested: string | null = "c".repeat(40)) => {
+    await withDir(async (dir) => {
+      const result = await fetchPrevious(fetchStep(), dir, releases, assets, env, attested);
+      expect(result.code).not.toBe(0);
+      expect(result.output).toContain(said);
+      expect(result.outputs).toBe("");
+    });
+  };
+  await fails([release("v1.4.0"), release("v1.2.0")], assetsOf("v1.2.0"), BOUND, "carries no build attestation from this repository's release.yml", null);
+  const foreign = { ...release("v1.2.0"), assets: [{ name: "dist-shell.tar.gz", browser_download_url: "https://example.com/dist-shell.tar.gz" }, { name: "dist-shell.tar.gz.sha256", browser_download_url: "https://example.com/x.sha256" }] };
+  await fails([foreign], {}, BOUND, "is not v1.2.0's dist-shell.tar.gz of this repository");
+  const misnamed = { ...release("v1.2.0"), assets: [{ name: "dist-shell.tar.gz", browser_download_url: "https://github.com/ovis-sh/ovis/releases/download/v1.2.0/other.tar.gz" }, { name: "dist-shell.tar.gz.sha256", browser_download_url: "https://github.com/ovis-sh/ovis/releases/download/v1.2.0/dist-shell.tar.gz.sha256" }] };
+  await fails([misnamed], {}, BOUND, "is not v1.2.0's dist-shell.tar.gz of this repository");
+  await fails([release("v1.2.0")], assetsOf("v1.2.0"), { ...BOUND, LIST_FAILS: "1" }, "the releases could not be listed (page 2)");
+  await fails([release("v1.4.0"), release("v1.5.0")], {}, BOUND, "nothing to roll back to");
+  await fails([release("v1.2.0")], assetsOf("v1.2.0"), { RELEASE_TAG: "", ANY_RELEASE: "false" }, "is not a release tag (vX.Y.Z)");
+  await fails([release("v1.2.0")], assetsOf("v1.2.0"), { RELEASE_TAG: "1.4", ANY_RELEASE: "false" }, "is not a release tag (vX.Y.Z)");
+});
+
+test("the rollback deploys only an archive whose build.json names the attested commit", async () => {
+  const read = step("Read the previous release's revision").run!;
+  for (const [named, code] of [["c".repeat(40), 0], ["d".repeat(40), 1]] as const) {
+    await withDir(async (dir) => {
+      mkdirSync(join(dir, "dist-shell"));
+      writeFileSync(join(dir, "dist-shell/build.json"), JSON.stringify({ revision: named }));
+      writeFileSync(join(dir, "output"), "");
+      const result = await runScript(read, dir, { ATTESTED_REVISION: "c".repeat(40), GITHUB_OUTPUT: join(dir, "output") });
+      expect(result.code).toBe(code);
+      expect(readFileSync(join(dir, "output"), "utf8")).toBe(code === 0 ? `revision=${"c".repeat(40)}\n` : "");
+    });
+  }
 });

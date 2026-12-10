@@ -63,6 +63,7 @@ test("the deploy job runs exactly its pinned steps: no checkout, no local action
     "Read the previous release's revision",
     "Deploy the previous release's shell to the Pages preview branch",
     "Verify the preview serves the previous release",
+    "Say the preview is rolled back",
   ]);
   for (const step of deploy().steps!.slice(0, 7)) expect(step.if).toBeUndefined();
   for (const step of deploy().steps!.slice(7)) expect(step.if?.startsWith("failure() && steps.verify.outcome == 'failure'")).toBe(true);
@@ -112,7 +113,10 @@ test("a rehearsal fails the probe on purpose, and the rollback runs release.yml'
   const named = (job: Job, name: string): Step => find(job, (step) => step.name === name);
   for (const name of ["Fetch the previous release's shell", "Check and unpack the previous release's shell", "Read the previous release's revision"])
     expect(named(deploy(), name).run).toBe(named(release, name).run);
-  expect(named(deploy(), "Fetch the previous release's shell").env?.RELEASE_TAG).toBe("");
+  // the preview alone may take any release, the newest: it has no release of its own to stay below
+  expect(named(deploy(), "Fetch the previous release's shell").env).toEqual({ ...named(release, "Fetch the previous release's shell").env, RELEASE_TAG: "", ANY_RELEASE: "true" });
+  const conditions = deploy().steps!.slice(7).map((step) => step.if);
+  expect(conditions).toEqual(release.steps!.slice(7).map((step) => step.if!.replace("steps.cloudflare.outputs.ready == 'true' && ", "")));
   const redeploy = named(deploy(), "Deploy the previous release's shell to the Pages preview branch").run!;
   expect(redeploy).toBe(named(release, "Deploy the previous release's shell to Cloudflare Pages").run!.replace("--branch main", "--branch preview"));
   expect(flag(redeploy, "branch")).toBe("preview");
