@@ -412,7 +412,9 @@ export class ResumeTrafficKeys {
     this.#opening = true;
     let channel: SecureChannel;
     try {
-      channel = openKeyedSecureChannel(transport, { role, binaryCiphertext, events, sendKey, receiveKey });
+      // A record the transport hands over while it binds, after a retirement, is dropped undecrypted.
+      channel = openKeyedSecureChannel(transport, { role, binaryCiphertext, events, sendKey, receiveKey,
+        cancelled: () => this.#retiredWhileOpening });
     } finally {
       this.#opening = false;
     }
@@ -480,6 +482,7 @@ export class AcceptedResume {
   }
 }
 
+/** A refusal's `ended` says that the session is over once the call returns, whether this call or an earlier one ended it. */
 export type ResumeAcceptance =
   | { kind: "accepted"; resume: AcceptedResume; under: "base" | "pending" }
   | { kind: "refused"; code: ResumeRefusalCode; text: string; ended: boolean };
@@ -531,49 +534,53 @@ export class ResumeCandidates {
    * accept, and ratchets: the answer and its keys come from that secret, and the ratcheted one becomes `pending`.
    */
   accept(text: string, own: ResumeCounts): ResumeAcceptance {
+    // One transaction: whatever throws, the caller's callbacks and the random source included, ends the session.
+    try {
+      // The caller's counts are read once, here, and never again.
+      return this.judge(text, { acknowledged: own.acknowledged, received: own.received, submitted: own.submitted });
+    } catch (error) {
+      this.end();
+      throw error;
+    }
+  }
+
+  /** One accept, on a snapshot of the caller's counts. */
+  private judge(text: string, own: Readonly<ResumeCounts>): ResumeAcceptance {
     const request = parseResumeRequest(text);
-    if (!request || !this.base || !equalBytes(request.rid, this.root.rid)) return refused(RESUME_UNKNOWN_SESSION);
-    const verified = this.verifiedUnder(request);
-    if (!verified) return refused(RESUME_UNKNOWN_SESSION);
-    if (request.gen <= this.acceptedGen) return refused(RESUME_STALE_GENERATION);
-    if (!countsPossible(request, own)) {
-      this.end();
-      return refused(RESUME_UNKNOWN_SESSION, true);
-    }
-    // The random source is the caller's and may change this session; if it did, the request is judged again.
-    const before = this.transitions;
-    const pcNonce = this.random(RESUME_NONCE_BYTES);
-    if (this.transitions !== before) return this.accept(text, own);
-    const { under, held: base } = verified;
-    let made: { pending: Secret; resume: AcceptedResume };
-    try {
-      made = this.derive(request, text, base, own, pcNonce);
-    } catch (error) {
-      this.end();
-      throw error;
-    }
-    // The whole transition is committed before anything outside runs. The candidate the tag did not verify under is
-    // the one the client does not hold.
-    const previous = this.carrier;
-    (under === "pending" ? this.base : this.pending)?.wipe();
-    this.base = base;
-    this.pending = made.pending;
-    this.carrier = made.resume;
-    this.acceptedGen = request.gen;
-    this.transitions += 1;
-    // Closing the previous carrier runs its close callbacks, which may end this session or accept a newer request.
-    try {
+    for (;;) {
+      if (!this.base) return refused(RESUME_UNKNOWN_SESSION, true);
+      if (!request || !equalBytes(request.rid, this.root.rid)) return refused(RESUME_UNKNOWN_SESSION);
+      const verified = this.verifiedUnder(request);
+      if (!verified) return refused(RESUME_UNKNOWN_SESSION);
+      if (request.gen <= this.acceptedGen) return refused(RESUME_STALE_GENERATION);
+      if (!countsPossible(request, own)) {
+        this.end();
+        return refused(RESUME_UNKNOWN_SESSION, true);
+      }
+      // The random source is the caller's and may change this session; if it did, the request is judged again.
+      const before = this.transitions;
+      const pcNonce = this.random(RESUME_NONCE_BYTES);
+      if (this.transitions !== before) continue;
+      const { under, held: base } = verified;
+      const made = this.derive(request, text, base, own, pcNonce);
+      // The whole transition is committed before anything outside runs. The candidate the tag did not verify under
+      // is the one the client does not hold.
+      const previous = this.carrier;
+      (under === "pending" ? this.base : this.pending)?.wipe();
+      this.base = base;
+      this.pending = made.pending;
+      this.carrier = made.resume;
+      this.acceptedGen = request.gen;
+      this.transitions += 1;
+      // Closing the previous carrier runs its close callbacks, which may end this session or accept a newer request.
       previous?.retire();
-    } catch (error) {
-      this.end();
-      throw error;
+      if (this.carrier !== made.resume) return refused(this.ended ? RESUME_UNKNOWN_SESSION : RESUME_STALE_GENERATION, this.ended);
+      return { kind: "accepted", resume: made.resume, under };
     }
-    if (this.carrier !== made.resume) return refused(this.ended ? RESUME_UNKNOWN_SESSION : RESUME_STALE_GENERATION, this.ended);
-    return { kind: "accepted", resume: made.resume, under };
   }
 
   /** The new pending candidate and what is accepted on the carrier; what it made so far is zeroed when it throws. */
-  private derive(request: ResumeRequest, text: string, base: Secret, own: ResumeCounts, nonce: Uint8Array): { pending: Secret; resume: AcceptedResume } {
+  private derive(request: ResumeRequest, text: string, base: Secret, own: Readonly<ResumeCounts>, nonce: Uint8Array): { pending: Secret; resume: AcceptedResume } {
     const pcNonce = sized(nonce, RESUME_NONCE_BYTES, "PC nonce");
     const keys = deriveGeneration(base.secret, request.gen, request.nonce, pcNonce);
     let pending: Secret | null = null;

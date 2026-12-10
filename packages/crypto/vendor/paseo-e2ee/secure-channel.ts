@@ -1,4 +1,4 @@
-// Ovis fork of getpaseo/paseo@1aef1ec6 packages/relay/src/secure-channel.ts (Apache-2.0), modified by Ovis: enableRekey() and epochs() on the channel, strict transport cipher states, a failing protected channel closes its transport with the failure's code before its close callbacks run, the split's resume key handed to onResumeKey (or zeroed, with the split's keys, when the hook throws), openKeyedSecureChannel() for a protected channel from given keys, a protected channel whose transport refuses its callbacks clears both states and stays closed, and close() closes the transport even when a close callback throws.
+// Ovis fork of getpaseo/paseo@1aef1ec6 packages/relay/src/secure-channel.ts (Apache-2.0), modified by Ovis: enableRekey() and epochs() on the channel, strict transport cipher states, a failing protected channel closes its transport with the failure's code before its close callbacks run, the split's resume key handed to onResumeKey (or zeroed, with the split's keys, when the hook throws), openKeyedSecureChannel() for a protected channel from given keys, a protected channel whose transport refuses its callbacks clears both states and stays closed, close() closes the transport even when a close callback throws, and a keyed channel drops records undecrypted once its owner cancels it.
 /// <reference lib="dom" />
 /**
  * Endpoint security for relay-carried daemon sessions.
@@ -113,6 +113,11 @@ export interface KeyedSecureChannelOptions {
   /** What the session's first handshake negotiated. */
   binaryCiphertext: boolean;
   events?: SecureChannelEvents;
+  /**
+   * Asked before each inbound record is decrypted, binding time included: once it says true, records are dropped
+   * undecrypted and nothing reaches `events`. Lets the key's owner cancel a channel that is still being built.
+   */
+  cancelled?: () => boolean;
 }
 
 /** Thrown by {@link openDaemonSecureChannel} when the handshake is refused; carries the close to send. */
@@ -577,14 +582,14 @@ function splitHandingOver(noise: NoiseHandshake, take: ((key: Uint8Array) => voi
  * and a hello on it is never answered.
  */
 export function openKeyedSecureChannel(transport: Transport, options: KeyedSecureChannelOptions): SecureChannel {
-  const { role, sendKey, receiveKey, binaryCiphertext } = options;
+  const { role, sendKey, receiveKey, binaryCiphertext, cancelled } = options;
   const events = options.events ?? {};
   const failureCloseCode = role === "client" ? PROTECTED_RECORD_FAILED_CLOSE_CODE : DAEMON_RECORD_FAILURE_CLOSE_CODE;
   const sender = new CipherState();
   const receiver = new CipherState();
   sender.initializeKey(sendKey);
   receiver.initializeKey(receiveKey);
-  return new ProtectedChannel(transport, events, sender, receiver, { binaryCiphertext }, { retry: null, failureCloseCode });
+  return new ProtectedChannel(transport, events, sender, receiver, { binaryCiphertext }, { retry: null, failureCloseCode, cancelled });
 }
 
 async function acceptLegacyHello(
@@ -683,6 +688,8 @@ class ProtectedChannel implements InnerChannel {
       /** Daemon side only: exact transcript used to answer identical retries. */
       retry: DaemonRetryTranscript | null;
       failureCloseCode: number;
+      /** Keyed channels only: see {@link KeyedSecureChannelOptions.cancelled}. */
+      cancelled?: (() => boolean) | undefined;
     },
   ) {
     // A cleared state must never pass a record through in the clear.
@@ -707,7 +714,7 @@ class ProtectedChannel implements InnerChannel {
   }
 
   private async handleMessage(message: TransportMessage): Promise<void> {
-    if (this.state !== "open") return;
+    if (this.state !== "open" || this.role.cancelled?.()) return;
     try {
       const handshake = !message.isBinary ? parseHandshakeEnvelope(message.data) : null;
       if (handshake) {

@@ -727,7 +727,7 @@ describe("the PC's candidates and the client's step", () => {
     const { pc, client, beforeNextDraw } = sessionWithDrawHook();
     const lane = next(client).lane(CLIENT);
     beforeNextDraw(() => pc.end());
-    expect(pc.accept(lane.request, PC)).toMatchObject({ kind: "refused", code: RESUME_UNKNOWN_SESSION });
+    expect(pc.accept(lane.request, PC)).toMatchObject({ kind: "refused", code: RESUME_UNKNOWN_SESSION, ended: true });
     expect([pc["base"], pc["pending"], pc["carrier"], pc.ended, pc.accepted]).toEqual([null, null, null, true, 0]);
   });
 
@@ -740,6 +740,64 @@ describe("the PC's candidates and the client's step", () => {
     expect(pc.accept(older, PC)).toMatchObject({ kind: "refused", code: RESUME_STALE_GENERATION });
     const inner = accepted(seen.inner!);
     expect([pc.accepted, pc["carrier"]]).toEqual([2, inner.resume]);
+  });
+
+  it("ends the session when the nonce draw throws: the active carrier is retired and both candidates are wiped", () => {
+    const { pc, client, beforeNextDraw } = sessionWithDrawHook();
+    const first = next(client).lane(CLIENT);
+    const accept = accepted(pc.accept(first.request, PC));
+    const pcChannel = accept.resume.keys.open(pipePair()[1], { role: "daemon", binaryCiphertext: true });
+    const arrays = [...held(pc["base"]), ...held(pc["pending"]), ...inUse(pcChannel)];
+    beforeNextDraw(() => { throw new Error("no entropy"); });
+    expect(() => pc.accept(next(client).lane(CLIENT).request, PC)).toThrow("no entropy");
+    expect([pc.ended, pcChannel.isOpen(), accept.resume.repeat(first.request)]).toEqual([true, false, null]);
+    expect(arrays.every(isZero)).toBe(true);
+  });
+
+  it("decides on the counts as they were when accept was called, even when the draw changes the caller's object", () => {
+    const { pc, client, beforeNextDraw } = sessionWithDrawHook();
+    const lane = next(client).lane(CLIENT);
+    const own = { ...PC };
+    // Read again after the draw, these counts would make the request impossible and the answer different.
+    beforeNextDraw(() => { own.acknowledged = CLIENT.received + 5n; own.received = 99n; own.submitted = 99n; });
+    const accept = accepted(pc.accept(lane.request, own));
+    expect(parseResumeAnswer(accept.resume.answer)).toMatchObject({ received: PC.received, submitted: PC.submitted });
+  });
+
+  it("reads each count once: an accessor that would end the session on a second read never runs twice", () => {
+    const { pc, client } = session();
+    const lane = next(client).lane(CLIENT);
+    const reads = { acknowledged: 0, received: 0, submitted: 0 };
+    const own = {
+      get acknowledged() { reads.acknowledged++; return PC.acknowledged; },
+      get received() { if (++reads.received > 1) pc.end(); return PC.received; },
+      get submitted() { reads.submitted++; return PC.submitted; },
+    };
+    expect(accepted(pc.accept(lane.request, own)).under).toBe("base");
+    expect(reads).toEqual({ acknowledged: 1, received: 1, submitted: 1 });
+    expect([pc.ended, isZero(pc.rid)]).toEqual([false, false]);
+  });
+
+  it("refuses, and stays ended, when a count accessor ends the session as accept reads it", () => {
+    const { pc, client } = session();
+    const lane = next(client).lane(CLIENT);
+    const own = { ...PC, get received() { pc.end(); return PC.received; } };
+    expect(pc.accept(lane.request, own)).toMatchObject({ kind: "refused", code: RESUME_UNKNOWN_SESSION, ended: true });
+    expect([pc.ended, pc["base"], pc["pending"]]).toEqual([true, null, null]);
+  });
+
+  it("drops undecrypted a record the transport hands over while binding, once a setter retired the carrier", () => {
+    const { pc, accept, expected } = resumedOnce();
+    const delivered: unknown[] = [];
+    let drainQueued = (): void => {};
+    const transport = binding(() => {
+      pc.end();
+      drainQueued();
+    });
+    drainQueued = () => { void transport.onmessage?.(firstRecord(expected.c2h)); };
+    expect(() => accept.resume.keys.open(transport, { role: "daemon", binaryCiphertext: true,
+      events: { onmessage: (data) => { delivered.push(data); } } })).toThrow("resume carrier retired while its channel opened");
+    expect(delivered).toEqual([]);
   });
 
   it("stops an accept that a newer one, made while closing the previous carrier, superseded", async () => {
