@@ -4,7 +4,7 @@
 // node scripts/pr-title-check.mjs [file]: the file holds {"pull_request": {"title", "body"}}; without one the event's
 // payload (GITHUB_EVENT_PATH) is read, and an event other than a pull request has no title to check.
 // node scripts/pr-title-check.mjs --pull N reads pull request N's current title and description from the API
-// (GITHUB_API_URL, GITHUB_REPOSITORY, with GITHUB_TOKEN when set) instead.
+// (GITHUB_API_URL, GITHUB_REPOSITORY, with GH_TOKEN or GITHUB_TOKEN when set) instead.
 import fs from "node:fs";
 const pullArg = process.argv[2] === "--pull" ? process.argv[3] : undefined;
 const file = pullArg === undefined ? process.argv[2] : undefined;
@@ -15,7 +15,7 @@ if (pullArg !== undefined) {
     process.exit(1);
   }
   const response = await fetch(`${process.env.GITHUB_API_URL ?? "https://api.github.com"}/repos/${process.env.GITHUB_REPOSITORY}/pulls/${pullArg}`, {
-    headers: { accept: "application/vnd.github+json", ...(process.env.GITHUB_TOKEN ? { authorization: `Bearer ${process.env.GITHUB_TOKEN}` } : {}) },
+    headers: { accept: "application/vnd.github+json", ...((process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN) ? { authorization: `Bearer ${process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN}` } : {}) },
   }).catch(() => null);
   if (!response?.ok) {
     console.log(`::error title=Pull request title::Pull request ${pullArg}'s current title could not be read (${response ? `HTTP ${response.status}` : "no answer"}).`);

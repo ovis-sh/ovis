@@ -835,7 +835,7 @@ jobs:
       # Bun at the repository's version; its dependency cache is only restored, never saved from this job
       - uses: ./.github/actions/setup-ci
         with:
-          cache: restore
+          cache: ${{ inputs.hosted_only && 'none' || 'restore' }}
       # the tests' preload (bunfig.toml) needs node_modules: installed here on GitHub's VM, running no package's
       # scripts, then mounted read-only into the container, which has no network
       - name: Install dependencies without their scripts
@@ -909,5 +909,5 @@ jobs:
         if: needs.changes.outputs.pull != ''
         env:
           PULL: ${{ needs.changes.outputs.pull }}
-          GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/pr-title-check.mjs --pull "$PULL"

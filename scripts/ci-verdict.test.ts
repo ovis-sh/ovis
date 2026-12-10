@@ -31,7 +31,8 @@ describe("CI verdict", () => {
       WINDOWS_RESULT: "${{ needs.windows-install.result }}",
       HOOK_RESULT: "${{ needs.hook-kill-tests.result }}",
     });
-    expect(ci.jobs["hook-kill-tests"]!.uses).toBe("./.github/workflows/hook-kill-tests.yml");
+    // the hook kill tests run in ci.yml itself, on GitHub's hosted runner, under the check's old name
+    expect([ci.jobs["hook-kill-tests"]!.name, (ci.jobs["hook-kill-tests"] as { "runs-on"?: string })["runs-on"]]).toEqual(["Hook kill tests (container)", "ubuntu-24.04"]);
     expect(ci.jobs["windows-install"]!.if).toBe("needs.changes.outputs.code == 'true'");
   });
 
@@ -55,7 +56,7 @@ describe("CI verdict", () => {
   it("checks the pull request's current title from the API whenever the run has a pull request, the merge queue's included", () => {
     expect(titleStep.if).toBe("needs.changes.outputs.pull != ''");
     expect(titleStep.run).toBe('node scripts/pr-title-check.mjs --pull "$PULL"');
-    expect(titleStep.env).toEqual({ PULL: "${{ needs.changes.outputs.pull }}", GITHUB_TOKEN: "${{ github.token }}" });
+    expect(titleStep.env).toEqual({ PULL: "${{ needs.changes.outputs.pull }}", GH_TOKEN: "${{ github.token }}" });
     expect(verdict.permissions).toEqual({ contents: "read", "pull-requests": "read" });
     const pullStep = ci.jobs["changes"]!.steps!.find((step) => step.run?.includes("gh-readonly-queue"))!;
     const number = (env: Record<string, string>): string => {
@@ -81,7 +82,7 @@ describe("CI verdict", () => {
       const missing = await Bun.spawn(["node", `${root}scripts/pr-title-check.mjs`, "--pull", "8"], { env: { PATH: process.env.PATH ?? "", GITHUB_API_URL: `http://127.0.0.1:${server.port}`, GITHUB_REPOSITORY: "ovis-sh/ovis" }, stdout: "pipe", stderr: "pipe" }).exited;
       expect(missing).toBe(1);
     } finally {
-      server.stop(true);
+      await server.stop(true);
     }
   });
 });
