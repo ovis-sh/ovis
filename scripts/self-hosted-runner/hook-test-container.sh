@@ -93,7 +93,7 @@ while ! gone && [ "$SECONDS" -lt "$deadline" ]; do sleep 1; done
 removed=no
 if gone; then removed=yes; fi
 # what a container still there 30 s after its status is doing: running (a process left in it), or exited and not removed
-[ "$removed" = yes ] || docker inspect --format 'state: {{.State.Status}} running={{.State.Running}} pid={{.State.Pid}} exit={{.State.ExitCode}} finished={{.State.FinishedAt}} removal={{.State.RemovalInProgress}}' "$cid" 2>&1 || true
+[ "$removed" = yes ] || docker inspect --format 'state: {{.State.Status}} running={{.State.Running}} pid={{.State.Pid}} exit={{.State.ExitCode}} finished={{.State.FinishedAt}} dead={{.State.Dead}} error={{.State.Error}}' "$cid" 2>&1 || true
 [ "$removed" = yes ] || docker top "$cid" 2>&1 || true
 echo "----- the container's log"; cat "$out/log.txt"; echo "----- end of the container's log"
 status=$(cat "$out/status")
