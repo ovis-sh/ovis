@@ -39,7 +39,8 @@ function fakeGh(scenario: Record<string, Answer>): { gh: string[]; calls: () => 
     calls: () => { try { return readFileSync(join(dir, "calls.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as string[]); } catch { return []; } },
     release: () => {
       if (!existsSync(held)) return;
-      for (const pid of readFileSync(held, "utf8").split("\n").filter(Boolean)) try { process.kill(Number(pid), "SIGKILL"); } catch {}
+      // a positive pid only: anything else (a line cut short) would signal a group or this process
+      for (const pid of readFileSync(held, "utf8").split("\n").filter((line) => /^[1-9]\d*$/.test(line))) try { process.kill(Number(pid), "SIGKILL"); } catch {}
     },
   };
 }

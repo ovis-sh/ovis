@@ -102,16 +102,56 @@ describe("a unit test file that passes only when run again", () => {
 });
 
 describe.skipIf(process.platform !== "linux")("a unit test file that leaves a process running", () => {
+  const statOf = (pid: number): string | null => {
+    try { return readFileSync(`/proc/${pid}/stat`, "utf8"); } catch { return null; }
+  };
+  /** Gone, or a zombie its new parent has not reaped yet; waited for within a deadline, as it may still be exiting. */
+  async function ended(pid: number): Promise<boolean> {
+    const deadline = Date.now() + 5_000;
+    for (;;) {
+      const stat = statOf(pid);
+      if (stat === null || parseStat(pid, stat)?.state === "Z") return true;
+      if (Date.now() > deadline) return false;
+      await Bun.sleep(25);
+    }
+  }
+  const leaked = (text: string): number[] => [...text.matchAll(/^LEAKED (\d+)$/gm)].map((match) => Number(match[1]));
+  // were the runner to miss them, the planted children are still this test's to end: the sleep it started, by its pid
+  const release = (pids: readonly number[]): void => {
+    for (const pid of pids) {
+      let command = "";
+      try { command = readFileSync(`/proc/${pid}/cmdline`, "utf8"); } catch { continue; }
+      if (command === "sleep\u0000300\u0000") try { process.kill(pid, "SIGKILL"); } catch {}
+    }
+  };
+
   it("fails the run naming the detached child's pid and command, and ends it", async () => {
     const run = await unitRun("pull_request", ["leaky", "fine"]);
-    expect(run.code).toBe(1);
-    const pid = Number(/^LEAKED (\d+)$/m.exec(run.text)?.[1]);
-    expect(run.text).toContain(`pid ${pid}: sleep 300`);
-    expect(run.text).toMatch(/^FAILED scripts\/leaky\.test\.ts$/m);
-    expect(run.text).not.toMatch(/^FAILED scripts\/fine\.test\.ts$/m);
-    // ended: gone, or a zombie its new parent has not reaped yet
-    const stat = existsSync(`/proc/${pid}/stat`) ? readFileSync(`/proc/${pid}/stat`, "utf8") : null;
-    expect(stat === null || parseStat(pid, stat)?.state === "Z").toBe(true);
+    const pids = leaked(run.text);
+    try {
+      expect(run.code).toBe(1);
+      expect(pids.length).toBe(1);
+      expect(run.text).toContain(`pid ${pids[0]}: sleep 300`);
+      expect(run.text).toMatch(/^FAILED scripts\/leaky\.test\.ts$/m);
+      expect(run.text).not.toMatch(/^FAILED scripts\/fine\.test\.ts$/m);
+      expect(await ended(pids[0]!)).toBe(true);
+    } finally {
+      release(pids);
+    }
+  }, 70_000);
+
+  it("still fails a merge queue run over a file that leaves one again when run alone", async () => {
+    const run = await unitRun("merge_group", ["leaky", "fine"]);
+    const pids = leaked(run.text);
+    try {
+      expect(run.code).toBe(1);
+      expect(pids.length).toBe(2);
+      expect(run.text).toContain("FAILED AGAIN scripts/leaky.test.ts");
+      expect(run.records).toBeNull();
+      for (const pid of pids) expect(await ended(pid)).toBe(true);
+    } finally {
+      release(pids);
+    }
   }, 70_000);
 });
 

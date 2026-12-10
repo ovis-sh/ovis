@@ -371,8 +371,12 @@ it("ends a lookup at its limit even when something ssh started holds its output 
   // an "ssh" whose child outlives it, holding stdout, as a hung Match exec can; the child is ended by the pid it wrote
   const ssh = join(dir, "ssh");
   const held = join(dir, "held.pid");
-  writeFileSync(ssh, `#!/bin/sh\nsleep 30 &\necho $! > '${held}'\nexec sleep 30\n`, { mode: 0o755 });
-  cleanups.push(() => { if (existsSync(held)) try { process.kill(Number(readFileSync(held, "utf8")), "SIGKILL"); } catch {} });
+  // written whole or not at all (renamed into place), and read as a positive pid only: an empty one would be kill(0)
+  writeFileSync(ssh, `#!/bin/sh\nsleep 30 &\necho $! > '${held}.part' && mv '${held}.part' '${held}'\nexec sleep 30\n`, { mode: 0o755 });
+  cleanups.push(() => {
+    const pid = existsSync(held) ? readFileSync(held, "utf8").trim() : "";
+    if (/^[1-9]\d*$/.test(pid)) try { process.kill(Number(pid), "SIGKILL"); } catch {}
+  });
   const before = process.env["OVIS_SSH"];
   process.env["OVIS_SSH"] = ssh;
   cleanups.push(() => { if (before === undefined) delete process.env["OVIS_SSH"]; else process.env["OVIS_SSH"] = before; });

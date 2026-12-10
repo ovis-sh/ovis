@@ -10,12 +10,13 @@
  * that passes then is a flake, recorded and not failed (scripts/queue-flakes.ts). Anywhere else a failed file fails the
  * run. A unit run without `sh` runs every file in one bun process, and none again.
  */
+import { randomUUID } from "node:crypto";
 import { availableParallelism } from "node:os";
 import { probeRustHost, RUST_HOST_FIX, rustSidecarPath } from "../apps/host/pty/host.ts";
 import { readTestTimings, suiteTestFiles, testFiles, testQueue } from "./ci-test-timings.ts";
 import { install, PTY_HOST } from "./pty-sidecar.ts";
 import { retryAlone, type FileRun } from "./queue-flakes.ts";
-import { endLeftovers, leftoverReport, RUN_TOKEN } from "./test-leftovers.ts";
+import { collectOutput, endLeftovers, leftoverReport, RUN_TOKEN } from "./test-leftovers.ts";
 
 const suite = process.argv[2];
 if (suite !== "unit" && suite !== "integration") throw new Error("Usage: bun scripts/ci-tests.ts unit|integration");
@@ -109,23 +110,27 @@ if (suite === "unit") {
     });
   }
 
-  let fileRuns = 0;
+  // what the file left may hold its output open past every kill: the read stops this long after the leftovers are ended
+  const OUTPUT_LIMIT_MS = 10_000;
   async function runFile(file: string, label: string): Promise<FileRun> {
     const fileStartedAt = Date.now();
-    const token = `${process.pid}-${++fileRuns}`;
+    const token = randomUUID();
     const child = Bun.spawn(["sh", "-c", 'exec "$@" 2>&1', "sh", process.execPath, "test", "--timeout", "60000", `./${file}`], {
       env: { ...process.env, HERDR_TEST_MODE: suite!, [RUN_TOKEN]: token },
       // Windows (Git's sh on PATH) has no process groups for the kills below to reach
       stdin: "ignore", stdout: "pipe", stderr: "inherit", detached: process.platform !== "win32",
     });
     running.set(child.pid, child.exited);
-    const read = new Response(child.stdout).text();
+    const read = collectOutput(child.stdout);
     const exit = await child.exited;
-    // what the file left running, which may still hold its output open (Windows' sh has no groups to search)
-    const left = process.platform === "win32" ? [] : await endLeftovers(child.pid, token);
+    // what the file left running (Windows' sh has no groups to search)
+    const { left, unknown } = process.platform === "win32" ? { left: [], unknown: false } : await endLeftovers(child.pid, token);
     running.delete(child.pid);
-    const code = exit === 0 && left.length > 0 ? 1 : exit;
-    const output = (await read) + (left.length > 0 ? `\n${leftoverReport(left)}` : "")
+    const { text, complete } = await read.within(OUTPUT_LIMIT_MS);
+    const code = exit === 0 && (left.length > 0 || !complete) ? 1 : exit;
+    const output = text + (left.length > 0 ? `\n${leftoverReport(left)}` : "")
+      + (unknown ? "\nci-tests: the processes the file may have left could not be listed" : "")
+      + (complete ? "" : `\nci-tests: the file's output was still held open ${OUTPUT_LIMIT_MS / 1000}s after its tests ended, by something it started that this runner did not find; the rest of it was not read`)
       + (child.signalCode ? `\nci-tests: the file's test process was ended by ${child.signalCode}` : "");
     console.log(`\n--- ${file} (${label}, ${((Date.now() - fileStartedAt) / 1000).toFixed(1)}s, exit ${code})\n${output.trimEnd()}`);
     return { code, output };
