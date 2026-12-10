@@ -46,7 +46,8 @@ function standIn(says: string, code = 0, options: { handoffCode?: number; sleep?
     `    { echo "env=\${HERDR_ENV-unset} pane=\${HERDR_PANE_ID-unset} socket=\${HERDR_SOCKET_PATH-unset} web=\${OVIS_STATE_DIR-unset}"; if [ -t 0 ]; then echo stdin=tty; else echo stdin=closed; fi; } > '${seen}'`,
     // with holdAfterStatusGoes, the update then waits for the test to release it, so that it is surely still running
     options.statusGoesAfterUpdate ? `    rm -f '${statusFile}' && : > '${gone}' || exit 1` : "    :",
-    options.holdAfterStatusGoes ? `    while [ ! -e '${release}' ]; do sleep 0.05; done` : "    :",
+    // held at most 10 s (200 reads), so that a test that fails before releasing it leaves no stand-in behind for long
+    options.holdAfterStatusGoes ? `    i=0; while [ ! -e '${release}' ] && [ "$i" -lt 200 ]; do sleep 0.05; i=$((i + 1)); done` : "    :",
     options.ignoreTerm ? "    trap '' TERM" : "    :",
     // a hung herdr is the process itself, so that stopping it leaves no child behind (an ignored TERM stays ignored)
     options.hang ? "    exec sleep 30" : options.sleep ? `    sleep ${options.sleep}` : "    :",
@@ -193,17 +194,21 @@ describe("updating herdr from the app", () => {
     const herdr = standIn("update failed: no network", 1, { statusGoesAfterUpdate: true, holdAfterStatusGoes: true });
     const updater = new HerdrUpdater({ bin: herdr.path, statusRetryMs: 10 });
     updater.start();
-    // the update is under way, held there, and has taken herdr's status away: the controls must stay all the same
-    for (const deadline = Date.now() + 5_000; !herdr.statusGone();) {
-      if (Date.now() > deadline) throw new Error("the stand-in never took the status away");
-      await Bun.sleep(10);
-    }
+    let done = false;
     try {
+      // the update is under way, held there, and has taken herdr's status away: the controls must stay all the same
+      for (const deadline = Date.now() + 5_000; !herdr.statusGone();) {
+        if (Date.now() > deadline) throw new Error("the stand-in never took the status away");
+        await Bun.sleep(10);
+      }
       expect(await updater.status()).toMatchObject({ supported: true, phase: "updating" });
-    } finally {
       herdr.release();
+      expect(await finished(updater)).toMatchObject({ supported: true, phase: "error", output: "update failed: no network" });
+      done = true;
+    } finally {
+      // whatever failed, the stand-in is let go and its update waited for, so that the test leaves nothing running
+      if (!done) { herdr.release(); await finished(updater).catch(() => {}); }
     }
-    expect(await finished(updater)).toMatchObject({ supported: true, phase: "error", output: "update failed: no network" });
   });
 
   it("kills a herdr that ignores being stopped, and is free for the next update", async () => {
