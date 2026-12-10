@@ -7,7 +7,7 @@
 //   FAKE_STATE   a file counting starts; FAKE_FIRST applies on the first start only, FAKE_MODE on every start
 //   FAKE_FIRST / FAKE_MODE: "goodbye" answers every call with error 2; "stall" answers no call; "exit_after_call"
 //   answers one call and exits 0; "mute" answers nothing, hello included; "linger" ignores SIGTERM and the end of its
-//   input, so only SIGKILL ends it
+//   input, so only SIGKILL ends it; "stall_linger" is both "stall" and "linger"
 // A subscription to the thread "many" holds 200 events, sent as credit allows; a cancel drops what is left of one.
 // thread_send to the thread "says-not-sent" is answered by the host itself with details.reason "not_sent".
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -20,7 +20,8 @@ if (stateFile !== undefined) writeFileSync(stateFile, String(starts));
 const mode = (starts === 1 ? process.env["FAKE_FIRST"] : undefined) ?? process.env["FAKE_MODE"] ?? "serve";
 if (record !== undefined) appendFileSync(record, `${JSON.stringify({ start: starts, env: Object.keys(process.env).sort() })}\n`);
 
-if (mode === "linger") process.on("SIGTERM", () => undefined);
+const lingers = mode === "linger" || mode === "stall_linger";
+if (lingers) process.on("SIGTERM", () => undefined);
 
 const OPS = ["thread_create", "thread_list", "thread_send"];
 const ENV_GIVEN = new Set(["thread_create", "thread_send"]);
@@ -85,7 +86,7 @@ function serve(line: string): boolean {
       reply(id, { link: 1, ops: OPS, access: "operate", preset_ceiling: "auto", host_id: "00000000-0000-4000-8000-00000000fa11", skill_head: "fake" });
       return true;
     case "call": {
-      if (mode === "stall") return true;
+      if (mode === "stall" || mode === "stall_linger") return true;
       if (mode === "goodbye") {
         write({ jsonrpc: "2.0", id, error: { code: 2, message: "The host had said goodbye and ran none of this request: send it on a fresh pipe." } });
         return true;
@@ -132,7 +133,7 @@ function serve(line: string): boolean {
       return true;
     case "close":
       reply(id, {});
-      return mode === "linger";
+      return lingers;
     default:
       return false;
   }
@@ -150,4 +151,4 @@ for await (const chunk of Bun.stdin.stream()) {
     if (!serve(line)) process.exit(0);
   }
 }
-if (mode === "linger") setInterval(() => undefined, 1 << 30);
+if (lingers) setInterval(() => undefined, 1 << 30);

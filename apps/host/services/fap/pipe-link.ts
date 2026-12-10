@@ -54,12 +54,16 @@ function selectorFor(op: string, params: JsonObject): "exact" | "bare" | undefin
 
 /** The events a caller grants at a time, and how few may be left before it grants more (the spec's 64 and 32). */
 export const WINDOW = 64;
+/** The longest wait a call may ask for (`wait_ms`); a longer, negative or fractional one is refused before it is sent. */
+export const MAX_WAIT_MS = 3_600_000;
 const TOP_UP_AT = 32;
 
 export interface PipeLinkOptions {
   helloMs?: number;
   callMs?: number;
   closeMs?: number;
+  /** Told when this link gives the pipe up (no frame, a stall, a refused write), so the owner ends the far end for good. */
+  onBroken?: () => void;
 }
 
 type Reply = { result: JsonObject } | { error: { code: number; message: string } };
@@ -84,7 +88,7 @@ export interface PipeLink extends Link {
  * (`prior_effect`) and is never sent again; `link_lost` and `timeout` are a read that got no answer. A line that is no
  * frame, or a call past its deadline on a pipe silent since it went out, ends the pipe.
  */
-export function pipeLink(pipe: LinePipe, { helloMs = 30_000, callMs = 120_000, closeMs = 5_000 }: PipeLinkOptions = {}): PipeLink {
+export function pipeLink(pipe: LinePipe, { helloMs = 30_000, callMs = 120_000, closeMs = 5_000, onBroken }: PipeLinkOptions = {}): PipeLink {
   let nextId = 1;
   let closed = false;
   let ended = false;
@@ -104,6 +108,7 @@ export function pipeLink(pipe: LinePipe, { helloMs = 30_000, callMs = 120_000, c
 
   const broken = () => {
     if (pipe.kill) pipe.kill(); else void pipe.close();
+    onBroken?.();
   };
 
   const reading = (async () => {
@@ -144,7 +149,8 @@ export function pipeLink(pipe: LinePipe, { helloMs = 30_000, callMs = 120_000, c
     const heardAtSend = heard;
     // a trailer (a stream's first credit) goes in the same write, so no other frame comes between the two
     const line = trailer === undefined ? JSON.stringify(frame) : `${JSON.stringify(frame)}\n${JSON.stringify(trailer)}`;
-    const refusedWrite = pipe.write(line).then(() => new Promise<never>(() => undefined), () => ({ lost: true }) as const);
+    // a write the pipe refused leaves the pipe unusable: it is ended, so its child is ended with it
+    const refusedWrite = pipe.write(line).then(() => new Promise<never>(() => undefined), () => { pending.delete(frame.id); broken(); return { lost: true } as const; });
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<Outcome>((resolve) => { timer = setTimeout(() => resolve({ late: true, stalled: heard === heardAtSend }), ms); });
     const stop = signal === undefined ? [] : [new Promise<Outcome>((resolve) => {
@@ -185,6 +191,15 @@ export function pipeLink(pipe: LinePipe, { helloMs = 30_000, callMs = 120_000, c
       return refused({ code: "invalid_arguments", message: "A call's params are an object.", details: { reason: "params_not_object" } });
     }
     const fields = params as JsonObject;
+    const wait = fields["wait_ms"];
+    if (wait !== undefined && !(typeof wait === "number" && Number.isSafeInteger(wait) && wait >= 0 && wait <= MAX_WAIT_MS)) {
+      return refused({ code: "invalid_arguments", message: `wait_ms is a whole number of milliseconds, at most ${MAX_WAIT_MS}.`, details: { reason: "invalid_field", field: "wait_ms" } });
+    }
+    try {
+      JSON.stringify(fields);
+    } catch {
+      return refused({ code: "invalid_arguments", message: "A call's params must be plain JSON.", details: { reason: "params_not_json" } });
+    }
     if (limits?.signal?.aborted) return refused(linkFailure("aborted", "not_reached", "The call was stopped before it was sent."));
     let host: Hello;
     try {
@@ -197,7 +212,7 @@ export function pipeLink(pipe: LinePipe, { helloMs = 30_000, callMs = 120_000, c
     }
     const selector = selectorFor(op, fields);
     const frame = { op, params: fields, ...(ENV_GIVEN_OPS.has(op) ? { env_given: false } : {}), ...(selector === undefined ? {} : { selector }) } as CallParams;
-    const waitMs = typeof fields["wait_ms"] === "number" ? fields["wait_ms"] + 5_000 : 0;
+    const waitMs = typeof wait === "number" ? wait + 5_000 : 0;
     const reply = await request({ jsonrpc: "2.0", id: nextId++, method: "call", params: frame }, Math.max(callMs, waitMs), limits?.signal);
     const write = RETRY[op] !== "read";
     const mayHaveRun = (why: string) => transport(linkFailure("delivery_unknown", "unanswered", `${why}: read the thread before calling again.`, { prior_effect: true }));
@@ -226,6 +241,7 @@ export function pipeLink(pipe: LinePipe, { helloMs = 30_000, callMs = 120_000, c
     const stop = () => {
       if (done) return;
       done = true;
+      queue.length = 0;
       if (id !== undefined) {
         feeds.delete(id);
         if (over === undefined && !ended) void send({ jsonrpc: "2.0", method: "cancel", params: { id } }).catch(() => undefined);
@@ -296,7 +312,7 @@ export function pipeLink(pipe: LinePipe, { helloMs = 30_000, callMs = 120_000, c
 
     return {
       next() {
-        if (done && queue.length === 0) return Promise.resolve({ done: true, value: undefined });
+        if (done) return Promise.resolve({ done: true, value: undefined });
         return new Promise<IteratorResult<Delivered>>((resolve, reject) => {
           waiters.push({ resolve, reject });
           settle();
