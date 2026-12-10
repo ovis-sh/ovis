@@ -1,8 +1,8 @@
 import { describe, expect, it, spyOn } from "bun:test";
-import type { MuxClock, MuxEngine } from "./relay-mux-engine.ts";
-import { MUX_FLIGHT } from "./relay-mux-engine.ts";
+import type { MuxClock } from "./relay-mux-engine.ts";
+import { MUX_FLIGHT, MuxEngine } from "./relay-mux-engine.ts";
 import { decodeFrame, encodeFrame, FrameType } from "./relay-mux.ts";
-import { ClientResume, receiptFrame, RESUME_ANSWER_MS, RESUME_MAX_FRAMES, RESUME_TIMER_GRACE_MS, ResumeAdapter, ResumeClock } from "./relay-resume.ts";
+import { ClientResume, receiptFrame, RESUME_ANSWER_MS, RESUME_MAX_FRAMES, RESUME_PACE_MS, RESUME_TIMER_GRACE_MS, ResumeAdapter, ResumeClock } from "./relay-resume.ts";
 import { ResumeClient } from "../crypto/resume-keys.ts";
 import * as vendor from "../crypto/vendor/paseo-e2ee/e2ee.ts";
 import { exportPublicKey, generateKeyPair, openClientSecureChannel, openDaemonCarrier } from "./relay-e2ee.ts";
@@ -44,7 +44,7 @@ function engine() {
   const stub = { stats: { acknowledged: 0n }, receive(bytes: Uint8Array) {
     const frame = decodeFrame(bytes);
     if (frame.type === FrameType.RECEIVED) { received.push(frame.payload); stub.stats.acknowledged = frame.payload; }
-  } };
+  }, reconcile(through: bigint) { received.push(through); stub.stats.acknowledged = through; } };
   return { stub, received, engine: stub as unknown as MuxEngine };
 }
 
@@ -225,5 +225,56 @@ describe("the PC's end of a carrier", () => {
       expect(exported!.every((byte) => byte === 0)).toBe(true);
       expect(handed).toBeUndefined();
     } finally { spy.mockRestore(); }
+  });
+});
+
+describe("the receive allowance at a resume", () => {
+  /** A real server engine whose frame allowance the peer spent to its last token, on a clock that does not move. */
+  function spentEngine() {
+    const clock = new Clock();
+    const adapter = new ResumeAdapter(clock, true);
+    const failures: string[] = [];
+    const engine = new MuxEngine({
+      role: "server", clock: adapter.clock, send: adapter.send, close: () => {}, onClose: (error) => failures.push(error.code),
+      outboundWireByteLength: (bytes) => bytes.byteLength + 32, routingOverhead: 0, maxWireMessageBytes: 256 * 1024,
+    });
+    engine.authenticate("0123456789abcdef");
+    adapter.bind(engine, carrier());
+    // the peer's burst, all of it, at one instant: frames that cost a token each and change nothing else
+    for (let n = 1; n <= 8192; n++) engine.receive(receiptFrame(0n));
+    expect(engine.active).toBe(true);
+    return { clock, adapter, engine, failures };
+  }
+
+  it("reconciles an authenticated count without spending the peer's allowance", async () => {
+    const { adapter, engine } = spentEngine();
+    // one frame of this end's own on the wire, for the count to name
+    engine.enqueueControl({ type: FrameType.PING, flags: 0, stream_id: 0, payload: 1n });
+    await engine.flush();
+    adapter.acknowledge(1n);
+    expect(engine.active).toBe(true);
+    expect(engine.stats.acknowledged).toBe(1n);
+  });
+
+  it("paces what arrives after a resume into a spent allowance, in order, then takes live frames under the normal limit", () => {
+    const { clock, adapter, engine } = spentEngine();
+    const taken: number[] = [];
+    adapter.paceAfterResume();
+    for (const n of [1, 2, 3]) adapter.admit(() => { engine.receive(receiptFrame(0n)); taken.push(n); });
+    expect(taken).toEqual([]);
+    clock.advance(1);
+    expect(taken).toEqual([1, 2, 3]);
+    expect(engine.active).toBe(true);
+    // past the pacing window: straight to the engine, which still fails a peer over the rate
+    clock.advance(RESUME_PACE_MS);
+    for (let n = 0; n <= 8192; n++) adapter.admit(() => engine.receive(receiptFrame(0n)));
+    expect(engine.active).toBe(false);
+  });
+
+  it("fails a peer that floods a whole burst while what arrives after a resume is paced", () => {
+    const { adapter, engine } = spentEngine();
+    adapter.paceAfterResume();
+    for (let n = 0; n <= 8192; n++) adapter.admit(() => engine.receive(receiptFrame(0n)));
+    expect(engine.active).toBe(false);
   });
 });
