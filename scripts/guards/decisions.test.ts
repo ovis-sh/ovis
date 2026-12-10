@@ -42,8 +42,9 @@ function decisionProblems(name: string, text: string, exists: (path: string) => 
     bad(`the date ${JSON.stringify(date)} is not a real YYYY-MM-DD day`, "write the day the decision was taken, as 2026-12-10");
   } else if (date > today) bad(`the date ${date} is after today (${today})`, "write the day the decision was taken");
   const link = value("Link");
-  if (!LINK.test(link) && !(/^[\w./-]+$/.test(link) && !link.startsWith("/") && !link.split("/").includes("..") && exists(link))) {
-    bad(`the link ${JSON.stringify(link)} is neither a pull request or issue of ovis-sh/ovis nor a file in this repository`, "link the pull request that carried the decision, or a file that holds it");
+  const insideRepo = /^[\w./-]+$/.test(link) && !link.startsWith("/") && !link.split("/").some((part) => part === ".." || part === ".");
+  if (!LINK.test(link) && !(insideRepo && exists(link))) {
+    bad(`the link ${JSON.stringify(link)} is neither shaped as a pull request or issue of ovis-sh/ovis nor a file git tracks here`, "link the pull request that carried the decision, or a committed file that holds it");
   }
   return problems;
 }
@@ -56,18 +57,25 @@ function numberingProblems(names: readonly string[]): string[] {
   });
 }
 
-const tracked = spawnSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "--", FOLDER], { cwd: repo, encoding: "utf8" }).stdout
-  .split("\n").filter((file) => file !== "" && existsSync(join(repo, file)));
-const files = tracked.map((file) => file.slice(FOLDER.length + 1)).filter((name) => name !== "README.md" && !name.includes("/"));
+function gitFiles(...args: string[]): string[] {
+  const listed = spawnSync("git", ["ls-files", "-z", ...args], { cwd: repo, encoding: "utf8" });
+  if (listed.status !== 0) throw new Error(`git ls-files ${args.join(" ")} failed: ${listed.stderr}`);
+  return listed.stdout.split("\0").filter((file) => file !== "");
+}
+const entries = gitFiles("--cached", "--others", "--exclude-standard", "--", FOLDER)
+  .filter((file) => existsSync(join(repo, file))).map((file) => file.slice(FOLDER.length + 1)).filter((name) => name !== "README.md");
+const files = entries.filter((name) => !name.includes("/"));
+const committed = new Set(gitFiles("--cached"));
 const today = new Date().toISOString().slice(0, 10);
-const inRepo = (path: string) => existsSync(join(repo, path));
+const inRepo = (path: string) => committed.has(path);
 
 describe("docs/decisions", () => {
-  it("holds decision files", () => {
+  it("holds decision files, all at the top of the folder", () => {
     expect(files.length).toBeGreaterThan(0);
+    expect(entries.filter((name) => name.includes("/")).map((name) => `${FOLDER}/${name}: a decision lives at the top of ${FOLDER}. Fix: move it up`)).toEqual([]);
   });
 
-  it("gives each decision its fields, at most 10 lines, a real date and a link that resolves", () => {
+  it("gives each decision its fields, at most 10 lines, a real date and a link shaped right or to a committed file", () => {
     expect(files.flatMap((name) => decisionProblems(name, readFileSync(join(repo, FOLDER, name), "utf8"), inRepo, today))).toEqual([]);
   });
 
@@ -78,7 +86,8 @@ describe("docs/decisions", () => {
 
 describe("the decision checks catch what they name", () => {
   const good = "# D-0001: A title\n\n- Date: 2026-12-10\n- Choice: c\n- Alternatives: a\n- Reason: r\n- Link: https://github.com/ovis-sh/ovis/pull/1\n";
-  const check = (text: string, name = "0001-a-title.md") => decisionProblems(name, text, (path) => path === "CONTRIBUTING.md", "2026-12-11");
+  const present = new Set(["CONTRIBUTING.md", "../CONTRIBUTING.md", "./CONTRIBUTING.md", "/CONTRIBUTING.md"]);
+  const check = (text: string, name = "0001-a-title.md") => decisionProblems(name, text, (path) => present.has(path), "2026-12-11");
 
   it("passes a well-formed file", () => {
     expect(check(good)).toEqual([]);
@@ -99,6 +108,9 @@ describe("the decision checks catch what they name", () => {
     ["a link to another repository", good.replace("ovis-sh/ovis/pull/1", "someone/else/pull/1"), undefined, "the link"],
     ["a link to a missing file", good.replace("https://github.com/ovis-sh/ovis/pull/1", "docs/nope.md"), undefined, "the link"],
     ["a link out of the repository", good.replace("https://github.com/ovis-sh/ovis/pull/1", "../CONTRIBUTING.md"), undefined, "the link"],
+    ["a link through a dot folder", good.replace("https://github.com/ovis-sh/ovis/pull/1", "./CONTRIBUTING.md"), undefined, "the link"],
+    ["an absolute link", good.replace("https://github.com/ovis-sh/ovis/pull/1", "/CONTRIBUTING.md"), undefined, "the link"],
+    ["a link to a folder or an uncommitted file", good.replace("https://github.com/ovis-sh/ovis/pull/1", "docs"), undefined, "the link"],
   ])("fails %s", (_, text, name, words) => {
     const problems = check(text, name);
     expect(problems.join("\n")).toContain(words);
