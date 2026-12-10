@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { repo } from "./source-scan.ts";
@@ -35,6 +35,15 @@ const run = (cwd: string, args: string[]) => {
   return { status: result.status, output: `${result.stdout}${result.stderr}` };
 };
 const build = (cwd: string, project: string) => run(cwd, ["--bun", "tsc", "-b", project, "--emitDeclarationOnly", "--pretty", "false"]);
+/**
+ * A file's time moves in the kernel's coarse ticks, so a file written twice inside one tick keeps the time it had: a
+ * build that trusts file times then takes the planted file for the one it last read. Plant with the file's old time.
+ */
+const keepTime = (path: string, write: () => void): void => {
+  const { atime, mtime } = statSync(path);
+  write();
+  utimesSync(path, atime, mtime);
+};
 
 describe("bun run typecheck's environments", () => {
   it("fail the project of the environment each planted violation breaks, and only that one", () => {
@@ -56,10 +65,10 @@ describe("bun run typecheck's environments", () => {
       for (const plant of PLANTS) {
         const path = join(root, plant.file);
         const before = readFileSync(path, "utf8");
-        appendFileSync(path, `\n${plant.code}\n`);
+        keepTime(path, () => appendFileSync(path, `\n${plant.code}\n`));
         const failed = build(root, plant.fails);
         const built = plant.builds === undefined ? undefined : build(root, plant.builds);
-        writeFileSync(path, before);
+        keepTime(path, () => writeFileSync(path, before));
         expect([plant.what, failed.status === 0, failed.output.includes(`error ${plant.error}`)], failed.output).toEqual([plant.what, false, true]);
         if (built !== undefined) expect([plant.what, plant.builds, built.status], built.output).toEqual([plant.what, plant.builds, 0]);
       }
