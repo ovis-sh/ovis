@@ -702,9 +702,11 @@ export class GhosttyTerminal {
     if (this.draining === null && !this.inDrain && this.writeHead < this.writes.length) this.draining = setTimeout(() => this.drainWrites());
     if (this.forgiveTimer !== null) clearTimeout(this.forgiveTimer);
     this.forgiveTimer = null;
-    const own = error instanceof WebAssembly.RuntimeError || (!(error instanceof EngineLostError) && this.vt?.trappedHere === true);
-    if (own) this.alone = true;
-    const neighbour = !own && error instanceof EngineLostError;
+    // once the instance recorded its trap, whose call it was decides, whatever error reached this terminal first (a
+    // refusal it caught, a raw trap a callback passed on); before that, only a trap of its own call or the loss tells
+    const trap = this.vt?.trap ?? null;
+    const neighbour = trap !== null ? !this.vt!.trappedHere : error instanceof EngineLostError;
+    if (!neighbour && (trap !== null || error instanceof WebAssembly.RuntimeError)) this.alone = true;
     const restarting = neighbour ? this.neighbourRestarts < NEIGHBOUR_RESTARTS : this.restarts < MAX_RESTARTS;
     if (neighbour && restarting) {
       this.neighbourRestarts++;

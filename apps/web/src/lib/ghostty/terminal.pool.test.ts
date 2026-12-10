@@ -205,27 +205,46 @@ test("a trap in a terminal's own mode read is that terminal's: it starts again a
   await drawsAgain(culprit, "culprit draws again");
 });
 
+test("a neighbour that meets the refusal before the loss is told stays a neighbour, uncharged", async () => {
+  await openTerminals(2);
+  const [culprit, neighbour] = terms as [GhosttyTerminal, GhosttyTerminal];
+  const engine = inside(culprit).vt!.engine as unknown as { x: Record<string, (...args: number[]) => number> };
+  engine.x = { ...engine.x, ghostty_terminal_get: () => { throw new WebAssembly.RuntimeError("unreachable"); } };
+  const restarted = [culprit, neighbour].map((term) => nextFailure(hostOf(term), (detail) => detail.restarting));
+  // the culprit's read traps and its error is caught; in the same turn, before the pool tells anyone, the neighbour reads
+  // its own engine and meets the shared instance's refusal
+  expect(() => (inside(culprit).vt as unknown as { syncOutput(): boolean }).syncOutput()).toThrow();
+  neighbour.resizeSent();
+  await Promise.all(restarted);
+  expect(inside(culprit).restarts).toBe(1);
+  expect(inside(neighbour).restarts).toBe(0);
+  expect(moduleOf(culprit)).not.toBe(moduleOf(neighbour));
+});
+
 test("a trap in a read an input event makes is that terminal's: it starts again alone and charged, its neighbour uncharged", async () => {
   await openTerminals(2, { scrollback: 100 });
   const [culprit, neighbour] = terms as [GhosttyTerminal, GhosttyTerminal];
   expect(moduleOf(culprit)).toBe(moduleOf(neighbour));
-  const engine = inside(culprit).vt!.engine as unknown as { x: Record<string, (...args: number[]) => number> };
-  engine.x = { ...engine.x, ghostty_terminal_get: () => { throw new WebAssembly.RuntimeError("unreachable"); } };
+  const engine = inside(culprit).vt!.engine as unknown as { x: Record<string, (...args: number[]) => number>; e: { GhosttyTerminalData: { ACTIVE_SCREEN: number } } };
+  const get = engine.x["ghostty_terminal_get"]!;
+  let read = 0;
+  engine.x = { ...engine.x, ghostty_terminal_get: (terminal, key, out) => {
+    if (key !== engine.e.GhosttyTerminalData.ACTIVE_SCREEN) return get(terminal, key, out);
+    read++;
+    throw new WebAssembly.RuntimeError("unreachable");
+  } };
   const restarted = [culprit, neighbour].map((term) => nextFailure(hostOf(term), (detail) => detail.restarting));
-  // a wheel over the pane asks the engine which screen it shows; the listener lets the trap go, so only the loss tells
-  const reported: unknown[] = [];
-  const onError = (event: Event): void => { reported.push((event as ErrorEvent).error); event.preventDefault(); };
+  // a wheel over the pane asks the engine which screen it shows; whether that error leaves the listener is not the point
   const window = page.window as unknown as Window;
-  window.addEventListener("error", onError);
+  const swallow = (event: Event): void => event.preventDefault();
+  window.addEventListener("error", swallow);
   try {
     hostOf(culprit).dispatchEvent(new WheelEvent("wheel", { deltaY: 40, bubbles: true }));
-  } catch (error) {
-    reported.push(error);
-  } finally {
-    window.removeEventListener("error", onError);
+  } catch { /* the trap left the listener */ } finally {
+    window.removeEventListener("error", swallow);
   }
   await Promise.all(restarted);
-  expect(reported.length).toBeGreaterThan(0);
+  expect(read).toBe(1);
   expect(inside(culprit).restarts).toBe(1);
   expect(inside(neighbour).restarts).toBe(0);
   expect(moduleOf(culprit)).not.toBe(moduleOf(neighbour));
