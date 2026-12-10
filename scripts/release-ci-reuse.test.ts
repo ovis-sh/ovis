@@ -1083,7 +1083,7 @@ describe("the merge queue run that stands for main's push run (queueCovers)", ()
   const verdict = async (over: Record<string, unknown> = {}) => (await queueCovers(commit, github(answers(over)).read)).answer;
 
   it("takes the one merge queue run that passed the commit, when its group is main's queue of this repository's pull requests", async () => {
-    expect(await queueCovers(commit, github(answers()).read)).toEqual({ answer: "yes", run: QUEUE });
+    expect(await queueCovers(commit, github(answers()).read)).toEqual({ answer: "yes", run: QUEUE, base: BASE });
     expect(queueRunsPath(commit)).toBe(`/repos/${REPO}/actions/workflows/ci.yml/runs?head_sha=${SHA}&event=merge_group&per_page=100`);
   });
 

@@ -166,6 +166,7 @@ jobs:
         name: Find the merge queue run that passed this commit
         env:
           GH_TOKEN: ${{ github.token }}
+          LAST_GREEN: ${{ steps.ratchet.outputs.base }}
         # scripts/ci-queue-covered.ts checks the run (ci.yml's own, a push to main) from the runner's environment, then
         # the merge queue run, its jobs and its group; anything else, or a failure, leaves covered empty
         run: |

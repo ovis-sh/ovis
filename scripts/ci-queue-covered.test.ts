@@ -1,5 +1,9 @@
 import { describe, expect, it } from "bun:test";
-import { coveringRun } from "./ci-queue-covered.ts";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { coveringRun, lastGreenProblem } from "./ci-queue-covered.ts";
 
 const REPO = "ovis-sh/ovis";
 const SHA = "a".repeat(40);
@@ -29,5 +33,24 @@ describe("ci-queue-covered.ts", () => {
     expect(asked).toEqual([`https://api.github.com/repos/${REPO}/actions/workflows/ci.yml/runs?head_sha=${SHA}&event=merge_group&per_page=100`]);
     const none = async () => Response.json({ total_count: 0, workflow_runs: [] });
     expect(await coveringRun(own, none)).toEqual({ run: null, why: "0 merge queue runs of ci.yml passed this commit, not one" });
+  });
+
+  it("covers a commit only when main's last passed commit is the group's base or after it", () => {
+    // main: a, b, c; the merge queue group that passed c was built on b
+    const dir = mkdtempSync(join(tmpdir(), "ci-queue-covered-"));
+    try {
+      const git = (...args: string[]) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: dir, encoding: "utf8" }).stdout.trim();
+      git("init", "-q", "-b", "main");
+      const [a, b, c] = ["a", "b", "c"].map((name) => { git("commit", "-q", "--allow-empty", "-m", name); return git("rev-parse", "HEAD"); });
+      const isAncestor = (older: string, newer: string) => spawnSync("git", ["merge-base", "--is-ancestor", older, newer], { cwd: dir }).status === 0;
+      // b's own CI did not pass: a to b was never compared, so c's push runs in full
+      expect(lastGreenProblem(b!, a, isAncestor)).toContain("comes before");
+      expect(lastGreenProblem(b!, b, isAncestor)).toBeNull();
+      expect(lastGreenProblem(a!, b, isAncestor)).toBeNull();
+      expect(lastGreenProblem(b!, "", isAncestor)).toBe("main has no passed commit to start from");
+      expect(lastGreenProblem(b!, c, isAncestor)).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

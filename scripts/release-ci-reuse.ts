@@ -57,7 +57,7 @@ const API_ATTEMPTS = 3;
 export type Get = (url: string, init: RequestInit) => Promise<Response>;
 export interface Commit { repository: string; sha: string }
 export interface Run { id: number; status: string; conclusion: string | null; attempt: number; branch?: string }
-export type Finding = { answer: "yes"; run: number } | { answer: "wait"; why: string } | { answer: "no"; why: string; failed?: true };
+export type Finding = { answer: "yes"; run: number; base?: string } | { answer: "wait"; why: string } | { answer: "no"; why: string; failed?: true };
 export interface Outcome { green: boolean; run: number | null; why: string; failed?: true }
 export interface Clock { now: () => number; sleep: (ms: number) => Promise<unknown>; log: (line: string) => void; timeout?: (ms: number) => AbortSignal }
 
@@ -256,7 +256,7 @@ export async function queueCovers(commit: Commit, read: (path: string) => Promis
   const finding = runProblem(queue) ?? jobsFinding(await read(jobsPath(commit, queue.id)), queue, commit);
   if (finding.answer !== "yes") return finding;
   const outside = await groupProblem(commit, queue.branch!, read);
-  return outside ? no(`merge queue run ${queue.id}: ${outside}`) : finding;
+  return outside ? no(`merge queue run ${queue.id}: ${outside}`) : { ...finding, base: QUEUE_BRANCH.exec(queue.branch!)![2]! };
 }
 
 /**
