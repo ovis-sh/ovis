@@ -507,6 +507,43 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
       expect([linux, hc]).toEqual([hosted, ciLabels]);
     });
 
+    it("sends what the preferred runners cannot take to CI_LINUX_COMMON_LABELS, never GitHub-hosted", () => {
+      const linuxLabels = ["self-hosted", "ovis-linux"];
+      const common = { ...first, VM_CI_LABELS: JSON.stringify(ciLabels), LINUX_COMMON_LABELS: JSON.stringify(linuxLabels) };
+      // two shared and no CI-only free, a pool job waiting 300 s: the browser jobs, the live contract and the pool's jobs
+      // would all go hosted; with the common label they wait for any Linux runner, the pool's on the pool
+      const busy = actions({ queued: { 2: waiting(1, 300) } });
+      expect(moved({ ...first, VM_CI_LABELS: JSON.stringify(ciLabels), VM_RUNNERS: `${runners(10, 2)} 0`, FAKE_GH: busy })).toEqual([hosted, hosted, hosted, hosted]);
+      expect(moved({ ...common, VM_RUNNERS: `${runners(10, 2)} 0`, FAKE_GH: busy })).toEqual([linuxLabels, ovis, ovis, linuxLabels]);
+      // the preferred runners still come first: a merge queue run's batch on the free CI-only VMs, a pull request's on the
+      // shared ones under the reserve
+      expect(moved({ ...common, ...queueFirst, VM_RUNNERS: `${runners(10, 7)} 6`, FAKE_GH: actions({}) })).toEqual([ciLabels, ovis, ovis, linuxLabels]);
+      expect(moved({ ...common, VM_RUNNERS: `${runners(10, 10)} 2`, FAKE_GH: actions({}) })).toEqual([vmLabels, ovis, ovis, linuxLabels]);
+      // nothing known about the VMs (no heartbeat): the common label all the same
+      const noBeat = { ...common } as Record<string, string>;
+      delete noBeat["VM_RUNNERS"];
+      expect(moved({ ...noBeat, FAKE_GH: actions({}) })).toEqual([linuxLabels, ovis, ovis, linuxLabels]);
+    });
+
+    it("sends a run whose jobs cannot be read to CI_LINUX_COMMON_LABELS and the pool, not GitHub-hosted", () => {
+      const linuxLabels = ["self-hosted", "ovis-linux"];
+      const refused = actions({ in_progress: { 1: running(1) } });
+      writeFileSync(join(refused, "refuse-jobs-1"), "");
+      expect(moved({ ...first, LINUX_COMMON_LABELS: JSON.stringify(linuxLabels), FAKE_GH: refused })).toEqual([linuxLabels, ovis, ovis, linuxLabels]);
+    });
+
+    it("takes CI_LINUX_COMMON_LABELS only as exactly the two labels, and never for a fork, a push or a manual run", () => {
+      const busy = actions({ queued: { 2: waiting(1, 300) } });
+      for (const labels of ['["OVIS-LINUX","Self-Hosted"]']) expect(moved({ ...first, LINUX_COMMON_LABELS: labels, VM_RUNNERS: runners(10, 2), FAKE_GH: busy })[0]).toEqual(["self-hosted", "ovis-linux"]);
+      for (const labels of ['["self-hosted","ovis-linux","x"]', '["ovis-linux"]', '["self-hosted","self-hosted-ovis"]', "not json", ""]) {
+        expect(moved({ ...first, LINUX_COMMON_LABELS: labels, VM_RUNNERS: runners(10, 2), FAKE_GH: busy })).toEqual([hosted, hosted, hosted, hosted]);
+      }
+      const set = { LINUX_COMMON_LABELS: '["self-hosted","ovis-linux"]', FAKE_GH: busy };
+      expect(routed({ ...vm, EVENT_NAME: "pull_request", HEAD_REPO: "someone/fork", ...set })).toBe("ubuntu-24.04");
+      expect(routed({ ...vm, EVENT_NAME: "workflow_dispatch", ...set })).toBe("ubuntu-24.04");
+      expect(routed({ ...vm, EVENT_NAME: "merge_group", REF: "refs/heads/gh-readonly-queue/main/pr-1-0123abc", ...set })).toBe("ubuntu-24.04");
+    });
+
     it("takes a malformed fourth count as none without CI_VM_CI_LABELS, so it stops nothing", () => {
       expect(moved({ ...first, VM_RUNNERS: `${runners(10, 10)} junk`, FAKE_GH: actions({}) })).toEqual([vmLabels, ovis, ovis, hosted]);
     });
@@ -1236,6 +1273,8 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
       const busy = actions({ in_progress: { 1: running(6) } });
       expect(parts({ EVENT_NAME: "pull_request", HEAD_REPO: repo, VM_LABELS: '["self-hosted","ovis-vm"]', VM_SEEN: vmSeen, FAKE_GH: busy })).toEqual([1, 2, 3, 4, 5]);
       expect(parts({ EVENT_NAME: "push", REF: "refs/heads/main", MAIN_LABELS: '["self-hosted","self-hosted-ovis-main"]', HOSTED_ONLY: "true" })).toEqual([1, 2, 3, 4]);
+      // the Linux runners' common label: five, sized for the VMs among them
+      expect(parts({ EVENT_NAME: "pull_request", HEAD_REPO: repo, VM_FIRST: "true", VM_LABELS: '["self-hosted","ovis-vm"]', LINUX_COMMON_LABELS: '["self-hosted","ovis-linux"]', FAKE_GH: actions({ queued: { 1: waiting(1, 300) } }) })).toEqual([1, 2, 3, 4, 5]);
     });
   });
 });

@@ -91,6 +91,17 @@ if jq -se 'length == 1 and (.[0] | type == "array" and length == 2 and all(.[]; 
 else
   vm_ci_labels='[]'
 fi
+# The Linux runners' common label (CI_LINUX_COMMON_LABELS, ["self-hosted","ovis-linux"] exactly, in any case or order, else
+# []): the CI-only VMs and every non-VM pool runner carry it, the shared VMs not (their lanes' reserve stays). With it a
+# same-repository pull request's or an opted-in merge queue run's jobs never go GitHub-hosted: what the preferred
+# runners cannot take now waits for whichever of those frees first, the browser jobs and herdr-core live contract on it,
+# Fast checks and Integration tests on the pool (their Codex app server cases need UNIX_DIAG, which the VMs lack).
+if jq -se 'length == 1 and (.[0] | type == "array" and length == 2 and all(.[]; type == "string")
+      and ([.[] | ascii_downcase] | sort) == ["ovis-linux","self-hosted"])' <<<"${LINUX_COMMON_LABELS:-}" >/dev/null 2>&1; then
+  linux_labels='["self-hosted","ovis-linux"]'
+else
+  linux_labels='[]'
+fi
 # what the VM jobs' counts read: the VM runners' labels and the CI-only ones' alike, the latter even with
 # CI_VM_CI_LABELS unset, so jobs a batch sent there before it was unset still count
 vm_count_labels=$(jq -c 'if length > 0 then . + ["self-hosted","ovis-vm-ci"] | unique else . end' <<<"$vm_labels")
@@ -321,6 +332,13 @@ route_pull_request() {
   local counts waited running vm_wait vm_live vm_queued overflow_wait overflow_live vm_started vm_ci_queued vm_ci_started vm_own_ci vm_shared_wait vm_shared_live vm_ci_wait vm_ci_live closed who="pull request"
   if [[ "$queue_pool" == true ]]; then who="merge queue run"; fi
   if ! counts=$(pool_counts); then
+    if [[ "$linux_labels" != '[]' ]]; then
+      echo "::warning::could not read the self-hosted runners' jobs; using CI_LINUX_COMMON_LABELS $linux_labels and the pool" >&2
+      echo "linux=$linux_labels"
+      echo "pool=$default_labels"
+      echo "hc=$linux_labels"
+      return
+    fi
     echo "::warning::could not read the self-hosted runners' jobs; using ubuntu-24.04" >&2
     echo "linux=$hosted"
     return
@@ -330,7 +348,10 @@ route_pull_request() {
   local last_why=""
   if [[ "$overflow_labels" != '[]' ]]; then last_why="; last tier: $closed"; fi
   local pool
-  if (( waited > queue_limit )); then
+  if [[ "$linux_labels" != '[]' ]]; then
+    echo "Runner: self-hosted $default_labels (CI_LINUX_COMMON_LABELS: no hosted fallback; longest self-hosted wait ${waited}s, $running running, $who)" >&2
+    pool=$default_labels
+  elif (( waited > queue_limit )); then
     echo "Runner: ubuntu-24.04 (a self-hosted job has waited ${waited}s for a runner, $who)" >&2
     pool=$hosted
   elif (( running == 0 && waited > offline_wait )); then
@@ -354,6 +375,10 @@ route_pull_request() {
   if [[ "$vm_first" == true ]]; then
     if [[ -n "$browser_vm" ]]; then
       echo "Browser regression: self-hosted $browser_vm (CI_VM_FIRST: $free VM runners free, $ci_free CI-only and $shared_free shared, $vm_live VM jobs running, $vm_queued queued; $vm_reserve shared kept free)" >&2
+    elif [[ "$linux_labels" != '[]' ]]; then
+      echo "Browser regression: self-hosted $linux_labels (CI_LINUX_COMMON_LABELS: whichever Linux runner frees first; ${free:-unknown} VM runners free for $vm_run_jobs jobs, $ci_free CI-only and $shared_free shared)" >&2
+      echo "linux=$linux_labels"
+      echo "pool=$pool"
     elif [[ -z "$closed" ]]; then
       echo "Browser regression: self-hosted $overflow_labels (CI_OVERFLOW_SELF_HOSTED_LABELS, the last self-hosted tier: ${free:-unknown} VM runners free for $vm_run_jobs jobs and $vm_reserve kept free; its longest wait ${overflow_wait}s)" >&2
       echo "linux=$overflow_labels"
@@ -382,6 +407,9 @@ route_pull_request() {
   if [[ -n "$hc_vm" ]]; then
     echo "herdr-core live contract: self-hosted $hc_vm (CI_VM_FIRST, $free VM runners free after this run's browser jobs, $ci_free CI-only and $shared_free shared, for its $vm_hc_jobs jobs)" >&2
     echo "hc=$hc_vm"
+  elif [[ "$linux_labels" != '[]' ]]; then
+    echo "herdr-core live contract: self-hosted $linux_labels when not the fastest machines' (CI_LINUX_COMMON_LABELS)" >&2
+    echo "hc=$linux_labels"
   elif [[ -z "$closed" ]]; then
     echo "herdr-core live contract: self-hosted $overflow_labels when not the fastest machines' (CI_OVERFLOW_SELF_HOSTED_LABELS, its longest wait ${overflow_wait}s)" >&2
     echo "hc=$overflow_labels"
