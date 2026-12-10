@@ -100,6 +100,9 @@ describe("completion replay across a moved subscription key", () => {
     let moving = false;
     let delayedWorking: (() => void) | undefined;
     let reconciled = Promise.withResolvers<void>();
+    // herdr sends pane_moved only to a lifecycle subscription that has started, and the collector's
+    // ready waits for the status subscription alone
+    const lifecycleStarted = Promise.withResolvers<void>();
     const collector = startStatusCollector({
       onStatus(paneId, status, _agent, replay) {
         statuses.push({ paneId, before: replay?.before });
@@ -117,8 +120,13 @@ describe("completion replay across a moved subscription key", () => {
       },
       subscribe(subs, handlers, ...rest) {
         const subscribedIds = new Set(subs.flatMap((sub) => "pane_id" in sub ? [sub.pane_id] : []));
+        const lifecycle = subs.some((sub) => sub.type === "workspace.created");
         return subscribeEvents(subs, {
           ...handlers,
+          onStarted() {
+            handlers.onStarted?.();
+            if (lifecycle) lifecycleStarted.resolve();
+          },
           onEvent(frame) {
             const data = frame.data as { type?: string; pane_id?: string; agent_status?: string };
             if (frame.event === "pane.agent_status_changed" && data.pane_id === workspace.root_pane.pane_id && data.agent_status === "working") {
@@ -143,6 +151,7 @@ describe("completion replay across a moved subscription key", () => {
     });
     try {
       await collector.ready;
+      await lifecycleStarted.promise;
       await herdrRpc("pane.report_agent", { pane_id: workspace.root_pane.pane_id, source: "manual", agent: "codex", state: "working" });
       await queued.promise;
       expect(statuses).toEqual([]);
