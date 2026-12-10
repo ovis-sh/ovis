@@ -157,12 +157,13 @@ export function suppressions(code: string, file: string): { line: number; kind: 
 }
 
 /**
- * The files the suppression count reads: every code file oxlint reads (the folders the lint script names) and every
+ * Where the suppression count reads: every code file oxlint reads (the folders the lint script names) and every
  * role's folder from ratchets/roots.json (the typechecked relay, which lint skips), less the ignore patterns of
- * .oxlintrc.json, test code included. The lint script must stay `oxlint <flags> <folders>`: a word that is no folder
- * stops the count rather than widening or narrowing it unseen.
+ * .oxlintrc.json, test code included. `reads` tells a path from the repository's root, there or since taken out. The
+ * lint script must stay `oxlint <flags> <folders>`: a word that is no folder stops the count rather than widening or
+ * narrowing it unseen.
  */
-export function suppressionFiles(): string[] {
+export function suppressionScope(): { folders: string[]; reads: (file: string) => boolean } {
   const lint = (JSON.parse(read("package.json")) as { scripts: Record<string, string> }).scripts["lint"]!;
   const [command, ...words] = lint.trim().split(/\s+/);
   if (command !== "oxlint") throw new Error(`the lint script is not \`oxlint <flags> <folders>\`: ${lint}`);
@@ -171,9 +172,21 @@ export function suppressionFiles(): string[] {
     if (!existsSync(join(repo, folder)) || !statSync(join(repo, folder)).isDirectory()) throw new Error(`the lint script names ${folder}, which is no folder: give suppressionFiles its roots another way`);
   const ignored = ((JSON.parse(read(".oxlintrc.json")) as { ignorePatterns?: string[] }).ignorePatterns ?? []).map((pattern) => new Bun.Glob(pattern));
   const extensions = SOURCE_EXTENSIONS.map((ext) => ext.slice(1)).join(",");
-  const code = (folder: string) => [...new Bun.Glob(`${folder}/**/*.{${extensions}}`).scanSync({ cwd: repo })];
-  const all = new Set([...lintFolders, ...FOLDERS].flatMap(code));
-  return [...all].filter((file) => !file.split("/").includes("node_modules") && !ignored.some((glob) => glob.match(file))).sort();
+  const folders = [...new Set([...lintFolders, ...FOLDERS])];
+  const code = new Bun.Glob(`**/*.{${extensions}}`);
+  return {
+    folders,
+    reads: (file) => folders.some((folder) => file.startsWith(`${folder}/`)) && code.match(file)
+      && !file.split("/").includes("node_modules") && !ignored.some((glob) => glob.match(file)),
+  };
+}
+
+/** The files the suppression count reads, as suppressionScope gives them. */
+export function suppressionFiles(): string[] {
+  const { folders, reads } = suppressionScope();
+  const extensions = SOURCE_EXTENSIONS.map((ext) => ext.slice(1)).join(",");
+  const all = new Set(folders.flatMap((folder) => [...new Bun.Glob(`${folder}/**/*.{${extensions}}`).scanSync({ cwd: repo })]));
+  return [...all].filter(reads).sort();
 }
 
 /** Each code file's suppression comments, a file with none left out. */

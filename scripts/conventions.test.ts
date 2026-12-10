@@ -8,7 +8,7 @@ import { demoLaunchCounts, demoLaunches, directContextCounts, directContexts } f
 import { fixedSleepCounts, fixedSleeps, isTurnWaitFile, markedWaitCounts, markedWaits, turnWaitCounts, turnWaitFiles, turnWaits } from "./fixed-sleeps.ts";
 import { INSTEAD, pendingTable, say, scanImports, serverCode, unplaced, wrongWay } from "./layer-scan.ts";
 import { pcRowOffenders, pcSurfaces } from "./pc-row-convention.ts";
-import { AGENT_FOLDERS, AGENTS, CYCLES, LONG_FILES, type LongFiles, SUPPRESSIONS, VIOLATIONS, agentFolderCrossings, agentFolderImports, countByFile, cycleGraph, fileLengths, importCycles, specifiersIn, suppressionCounts, suppressionFiles, suppressions, valueImports } from "./ratchets/measure.ts";
+import { AGENT_FOLDERS, AGENTS, CYCLES, LONG_FILES, type LongFiles, SUPPRESSIONS, VIOLATIONS, agentFolderCrossings, agentFolderImports, countByFile, cycleGraph, fileLengths, importCycles, specifiersIn, suppressionCounts, suppressionFiles, suppressionScope, suppressions, valueImports } from "./ratchets/measure.ts";
 import { FOLDERS, HOME, fail, files, folderOf, folders, importClosure, isTestCode, lineOf, named, read, repo, resolveSource, roleOf, stripComments, under, within } from "./source-scan.ts";
 
 // The top-level folders, by role, each named by its home (ratchets/roots.json gives a role one folder or a list, its
@@ -253,8 +253,8 @@ function renamesSince(base: string, cwd: string = repo): Map<string, string> {
   return moves;
 }
 
-const atBase = (base: string, file: string): string | null => {
-  const shown = gitIn(repo, "show", `${base}:${file}`);
+const atBase = (base: string, file: string, cwd: string = repo): string | null => {
+  const shown = gitIn(cwd, "show", `${base}:${file}`);
   return shown.status === 0 ? shown.stdout : null;
 };
 
@@ -315,39 +315,65 @@ describe("the ratchets' base", () => {
   });
 });
 
+/** The files of those given that a move since the ratchets' base covers, each with how much it took in. */
+type MovedInto = (files: readonly string[]) => ReadonlyMap<string, number>;
+
 /**
  * Holds every file to its ceiling in `json`, which may not rise above the one at the ratchets' base.
- * `instead` says what to do in place of raising it.
+ * `instead` says what to do in place of raising it. `moved`, given, lets a file exceed its ceiling, and the record
+ * raise its entry, by what moved into it from other files since `base`.
  */
-function countRatchet({ json, what, counts, list, instead }: {
+function countRatchet({ json, what, counts, list, instead, moved }: {
   json: string; what: string; counts: () => Record<string, number>; list: (file: string) => string[]; instead: string;
+  moved?: (base: string, files: readonly string[]) => ReadonlyMap<string, number>;
 }): void {
   const baseline = JSON.parse(read(json)) as Record<string, number>;
 
-  const committed = (): { counts: Record<string, number>; renames: Map<string, string> } | null => {
+  const movedSince = (base: string | null): MovedInto | undefined => {
+    if (moved === undefined || base === null) return undefined;
+    const [take, at] = [moved, base];
+    return (files) => take(at, files);
+  };
+
+  const committed = (): { base: string; counts: Record<string, number>; renames: Map<string, string> } | null => {
     const base = ratchetBase();
     const text = base === null ? null : atBase(base, json);
-    return base === null || text === null ? null : { counts: JSON.parse(text) as Record<string, number>, renames: renamesSince(base) };
+    return base === null || text === null ? null : { base, counts: JSON.parse(text) as Record<string, number>, renames: renamesSince(base) };
   };
 
   it(`never raises ${json} above the one at the ratchets' base`, () => {
     const at = committed();
     if (at === null) return;
-    const before = at.counts;
-    const was = (file: string): number => before[file] ?? before[at.renames.get(file) ?? ""] ?? 0;
-    const total = (counts: Record<string, number>) => Object.values(counts).reduce((sum, count) => sum + count, 0);
-    fail([
-      ...Object.entries(baseline).filter(([file, count]) => count > was(file)).map(([file, count]) => `${file}: ${count}, the base has ${was(file)}`),
-      ...total(baseline) > total(before) ? [`total: ${total(baseline)}, the base has ${total(before)}`] : [],
-    ], `${json} may only shrink: ${instead} A renamed file takes its entry along with the same count, which keeps the total.`);
+    fail(raisedAbove(baseline, at.counts, at.renames, movedSince(at.base)),
+      `${json} may only shrink: ${instead} A renamed file takes its entry along with the same count, which keeps the total.`);
   });
 
   it(`allows no file to exceed its ${what} baseline`, () => {
-    const now = counts();
-    const grown = Object.entries(now).filter(([file, count]) => count > (baseline[file] ?? 0));
-    fail(grown.flatMap(([file, count]) => [`${file}: ${count} ${what}s, baseline ${baseline[file] ?? 0}`, ...list(file).map((line) => `  ${line}`)]),
+    fail(overCeiling(counts(), baseline, movedSince(moved === undefined ? null : ratchetBase())).flatMap(([file, count]) => [`${file}: ${count} ${what}s, baseline ${baseline[file] ?? 0}`, ...list(file).map((line) => `  ${line}`)]),
       `${instead} Never raise ${json}; when a file was renamed, move its entry to the new path with the same count.`);
   });
+}
+
+/**
+ * The entries of `record` above the base's `before` (a renamed file's under its old path) by more than `movedInto`
+ * says moved into them, and a total above the base's.
+ */
+function raisedAbove(record: Readonly<Record<string, number>>, before: Readonly<Record<string, number>>, renames: ReadonlyMap<string, string>, movedInto?: MovedInto): string[] {
+  const was = (file: string): number => before[file] ?? before[renames.get(file) ?? ""] ?? 0;
+  const total = (counts: Readonly<Record<string, number>>) => Object.values(counts).reduce((sum, count) => sum + count, 0);
+  const raised = Object.entries(record).filter(([file, count]) => count > was(file));
+  const moved = raised.length > 0 && movedInto ? movedInto(raised.map(([file]) => file)) : new Map<string, number>();
+  return [
+    ...raised.filter(([file, count]) => count - was(file) > (moved.get(file) ?? 0)).map(([file, count]) => `${file}: ${count}, the base has ${was(file)}`),
+    ...total(record) > total(before) ? [`total: ${total(record)}, the base has ${total(before)}`] : [],
+  ];
+}
+
+/** The files of `now` above their ceiling in `baseline` (none for a file it leaves out) by more than `movedInto` says moved into them, with their counts. */
+function overCeiling(now: Readonly<Record<string, number>>, baseline: Readonly<Record<string, number>>, movedInto?: MovedInto): [string, number][] {
+  const over = Object.entries(now).filter(([file, count]) => count > (baseline[file] ?? 0));
+  const moved = over.length > 0 && movedInto ? movedInto(over.map(([file]) => file)) : new Map<string, number>();
+  return over.filter(([file, count]) => count - (baseline[file] ?? 0) > (moved.get(file) ?? 0));
 }
 
 /** The base entries two entries of `now` both take, a renamed file's under its old path: a rename moves an entry, it never copies one. */
@@ -736,11 +762,75 @@ describe("server layers", () => {
   });
 });
 
+/** Each changed file's suppression lines at the ratchets' base and now. */
+type SuppressionChanges = ReadonlyMap<string, { before: readonly string[]; after: readonly string[] }>;
+
+/**
+ * Each file `reads` takes that changed from `base` to the working tree (one not yet committed included, a renamed file
+ * read as its old path taken out and its new one added), with its suppression lines at `base` and now: each comment's
+ * whole line, code and indentation included.
+ */
+function suppressionChanges(base: string, reads: (file: string) => boolean, cwd: string = repo): SuppressionChanges {
+  const listed = (...args: string[]): string[] => gitIn(cwd, ...args).stdout.split("\0").filter(Boolean);
+  const changed = new Set([...listed("diff", "-z", "--name-only", "--no-renames", base), ...listed("ls-files", "-z", "--others", "--exclude-standard")]);
+  const lines = (code: string | null, file: string): string[] => {
+    if (code === null) return [];
+    const all = code.split("\n");
+    return suppressions(code, file).map(({ line }) => all[line - 1]!);
+  };
+  return new Map([...changed].filter(reads).sort().map((file) => [file, {
+    before: lines(atBase(base, file, cwd), file),
+    after: lines(existsSync(join(cwd, file)) ? readFileSync(join(cwd, file), "utf8") : null, file),
+  }]));
+}
+
+/** `from` less one of its lines for each line of `less`: a difference of multisets. */
+const without = (from: readonly string[], less: readonly string[]): string[] => {
+  const left = [...from];
+  for (const line of less) {
+    const at = left.indexOf(line);
+    if (at >= 0) left.splice(at, 1);
+  }
+  return left;
+};
+
+/**
+ * The files of `into` a move covers, each with the suppression lines it took in: every line it gained since the base is,
+ * byte for byte, one that another file of `changes` lost (each lost line taken once), and each file that gave lines
+ * fell by at least as many as it gave. A file with one gained line no lost line matches takes nothing: a sum over
+ * files never stands in for a line.
+ */
+function movesInto(into: readonly string[], changes: SuppressionChanges): Map<string, number> {
+  let lost = new Map([...changes].map(([file, { before, after }]) => [file, without(before, after)]));
+  let room = new Map([...changes].map(([file, { before, after }]) => [file, before.length - after.length]));
+  const moved = new Map<string, number>();
+  for (const file of [...into].sort()) {
+    const change = changes.get(file);
+    const gained = change === undefined ? [] : without(change.after, change.before);
+    const pool = new Map([...lost].map(([from, lines]) => [from, [...lines]]));
+    const left = new Map(room);
+    const matched = gained.length > 0 && gained.every((line) => {
+      const from = [...pool.keys()].find((source) => source !== file && left.get(source)! > 0 && pool.get(source)!.includes(line));
+      if (from === undefined) return false;
+      pool.get(from)!.splice(pool.get(from)!.indexOf(line), 1);
+      left.set(from, left.get(from)! - 1);
+      return true;
+    });
+    if (matched) {
+      lost = pool;
+      room = left;
+      moved.set(file, gained.length);
+    }
+  }
+  return moved;
+}
+
 describe("suppression comments", () => {
   countRatchet({
     json: SUPPRESSIONS, what: "suppression comment", counts: suppressionCounts,
     list: (file) => suppressions(read(file), file).map(({ line, kind }) => `${file}:${line} ${kind}`),
-    instead: "Fix what the comment silences instead of turning the check off: type the value, narrow it, or handle the case the rule names. A suppression that must stay takes the place of one taken out of the same file.",
+    instead: "Fix what the comment silences instead of turning the check off: type the value, narrow it, or handle the case the rule names. A suppression that must stay takes the place of one taken out of the same file, or moves byte for byte, with the code on its line, from a file that drops it in the same change: the old file's entry falls and the new file's takes the moved count.",
+    moved: (base, files) => movesInto(files, suppressionChanges(base, suppressionScope().reads)),
   });
   noCopiedEntries(SUPPRESSIONS);
 
@@ -787,6 +877,87 @@ describe("suppression comments", () => {
     expect(scanned.has(`${scripts}/ratchets/measure.ts`)).toBe(true);
     expect([...scanned].some((file) => file.startsWith(`${relay}/`))).toBe(true);
     expect([...scanned].some((file) => file.split("/").some((part) => part === "vendor" || part === "dist"))).toBe(false);
+  });
+
+  describe("a suppression moved to another file", () => {
+    const silenced = (at: number) => `export const value${at} = ${at} as number; // eslint-disable-line`;
+    const kept = Array.from({ length: 10 }, (_, at) => silenced(at));
+    const fresh = "export const fresh = 1 as number; // eslint-disable-line";
+    /**
+     * Commits `start` (a.ts with ten suppressions) as the base, then makes the change to `files` (committed unless
+     * `commit` is false), and returns the rule for a record (the change's suppressions.json): what exceeds its ceiling,
+     * and what the record raises above the base's, which counts `start`.
+     */
+    const judge = (files: Record<string, string[]>, { start = { "a.ts": kept }, commit = true }: { start?: Record<string, string[]>; commit?: boolean } = {}) => {
+      const root = mkdtempSync(join(tmpdir(), "ovis-suppression-moves-"));
+      try {
+        const git = (...args: string[]) => gitIn(root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args);
+        const lines = (text: string[]) => `${text.join("\n")}\n`;
+        git("init", "-q", "-b", "work");
+        const counted = (written: Record<string, string[]>) => Object.fromEntries(Object.entries(written).map(([file, text]) => [file, suppressions(lines(text), file).length]));
+        for (const [file, text] of Object.entries(start)) writeFileSync(join(root, file), lines(text));
+        git("add", "-A");
+        git("commit", "-q", "-m", "base");
+        const base = git("rev-parse", "HEAD").stdout.trim();
+        for (const [file, text] of Object.entries(files)) writeFileSync(join(root, file), lines(text));
+        if (commit) {
+          git("add", "-A");
+          git("commit", "-q", "-m", "change");
+        }
+        const now = counted({ ...start, ...files });
+        const before = counted(start);
+        const renames = renamesSince(base, root);
+        const changes = suppressionChanges(base, () => true, root);
+        const into: MovedInto = (files) => movesInto(files, changes);
+        return (record: Record<string, number>) => ({ grown: overCeiling(now, record, into), raised: raisedAbove(record, before, renames, into) });
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    };
+
+    it("passes a split: six lines move byte for byte to a new file, the old one drops six and the record moves six", () => {
+      const rule = judge({ "a.ts": kept.slice(0, 4), "b.ts": kept.slice(4) });
+      expect(rule({ "a.ts": 10 })).toEqual({ grown: [], raised: [] });
+      expect(rule({ "a.ts": 4, "b.ts": 6 })).toEqual({ grown: [], raised: [] });
+    });
+
+    it("passes a move from two files at once that is not committed yet, and fails it when one line is unmatched", () => {
+      const start = { "a.ts": kept.slice(0, 5), "c.ts": kept.slice(5) };
+      const record = { "a.ts": 3, "c.ts": 3, "b.ts": 4 };
+      expect(judge({ "a.ts": kept.slice(0, 3), "c.ts": kept.slice(5, 8), "b.ts": [...kept.slice(3, 5), ...kept.slice(8)] }, { start, commit: false })(record))
+        .toEqual({ grown: [], raised: [] });
+      expect(judge({ "a.ts": kept.slice(0, 3), "c.ts": kept.slice(5, 9), "b.ts": [...kept.slice(3, 5), kept[8]!, fresh] }, { start, commit: false })({ ...record, "c.ts": 4, "b.ts": 3 }).grown)
+        .toEqual([["b.ts", 4]]);
+    });
+
+    it("fails a fresh suppression planted in a new file", () => {
+      expect(judge({ "b.ts": [fresh] })({ "a.ts": 10 }).grown).toEqual([["b.ts", 1]]);
+    });
+
+    it("fails a split that moves five lines and adds one fresh, in the count and in the record", () => {
+      const rule = judge({ "a.ts": kept.slice(0, 5), "b.ts": [...kept.slice(5), fresh] });
+      expect(rule({ "a.ts": 10 }).grown).toEqual([["b.ts", 6]]);
+      expect(rule({ "a.ts": 4, "b.ts": 6 }).raised).toEqual(["b.ts: 6, the base has 0"]);
+    });
+
+    it("fails a copy: the lines appear in the new file and the old one keeps them", () => {
+      expect(judge({ "b.ts": kept.slice(4) })({ "a.ts": 10 }).grown).toEqual([["b.ts", 6]]);
+    });
+
+    it("fails a moved line whose code changed, though its comment is the same", () => {
+      const rule = judge({ "a.ts": kept.slice(0, 9), "b.ts": [kept[9]!.replace("as number", "as never")] });
+      expect(rule({ "a.ts": 10 }).grown).toEqual([["b.ts", 1]]);
+      expect(rule({ "a.ts": 9, "b.ts": 1 }).raised).toEqual(["b.ts: 1, the base has 0"]);
+    });
+
+    it("fails a move from a file whose count did not drop by the lines it gave", () => {
+      const refilled = [...kept.slice(0, 4), ...Array.from({ length: 6 }, (_, at) => silenced(at + 10))];
+      expect(judge({ "a.ts": refilled, "b.ts": kept.slice(4) })({ "a.ts": 10 }).grown).toEqual([["b.ts", 6]]);
+    });
+
+    it("fails a record that raises a file no move went into", () => {
+      expect(judge({ "b.ts": [fresh] })({ "a.ts": 9, "b.ts": 1 }).raised).toEqual(["b.ts: 1, the base has 0"]);
+    });
   });
 });
 
