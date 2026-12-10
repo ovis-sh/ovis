@@ -12,22 +12,42 @@ export type WireReply = { result: unknown } | { error: { code: string; message: 
  * as herdr's `events.subscribe` does: `onStarted` once the stream is open, then `onEvent`, and an end is `onError`
  * (if it failed) then `onClose`. The client keeps the caller's side as it does over herdr's socket: the time limit,
  * the sender's confirm and guard on a later turn than the call, the copies of params, answers and events, and every
- * handler called on a turn of its own, never on the runtime's stack.
+ * handler called later, in order, never on the runtime's stack, before `subscribe` returns or after `close` returns.
+ * Events told together may reach their handlers in one turn, as lines read in one chunk do over the socket.
  */
 export interface HerdrWire {
   call(method: string, params: Record<string, unknown>): Promise<WireReply>;
   subscribe(subscriptions: HerdrSubscription[], handlers: SubscribeHandlers): Subscription;
 }
 
-const served = new Map<string, HerdrWire>();
+const served = new Map<string, { wire: HerdrWire }>();
 
-/** Serves `wire` under `address` until the returned function is called; an address serves one wire at a time. */
+/**
+ * Serves `wire` under `address` until the returned function is called; an address serves one wire at a time. Each
+ * registration ends only itself: a stale call does not end a later one of the same wire.
+ */
 export function serveWire(address: string, wire: HerdrWire): () => void {
   if (served.has(address)) throw new Error(`a herdr runtime is served at ${address} already`);
-  served.set(address, wire);
-  return () => { if (served.get(address) === wire) served.delete(address); };
+  const registration = { wire };
+  served.set(address, registration);
+  return () => { if (served.get(address) === registration) served.delete(address); };
+}
+
+/** Whether any runtime is served in this process: none on herdr, so its calls look nothing up. */
+export function anyServed(): boolean {
+  return served.size > 0;
 }
 
 export function wireAt(address: string): HerdrWire | null {
+  return served.get(address)?.wire ?? null;
+}
+
+/**
+ * The registration serving `address` now, to hold until a call is handed over: a call handed nothing once the
+ * registration it looked up ended (or another took its place). Ending a registration hands nothing more to its wire;
+ * a call already handed over runs to its answer, and a subscription already open stays until its runtime or its
+ * subscriber ends it.
+ */
+export function registrationAt(address: string): { readonly wire: HerdrWire } | null {
   return served.get(address) ?? null;
 }
