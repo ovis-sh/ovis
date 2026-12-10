@@ -57,6 +57,7 @@ function pluginScript(knows: "add" | "link" | "neither" = "add", tui = false): s
   if (existsSync(process.env.SCRATCH + "/add-waits")) {
     await new Promise((resolve) => {
       process.once("SIGINT", resolve);
+      // an open stdin keeps this process alive until the signal: a pending promise alone would let it exit
       process.stdin.resume();
       console.log("waiting for an approval");
     });
