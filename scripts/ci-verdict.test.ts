@@ -82,6 +82,8 @@ describe.skipIf(process.platform === "win32")("CI verdict", () => {
       // a bun that records each start and always answers a run: only the step's own gate keeps it from counting
       mkdirSync(join(dir, "bin"));
       writeFileSync(join(dir, "bin", "bun"), `#!/bin/sh\necho ran >> '${join(dir, "ran")}'\necho run=42\n`, { mode: 0o755 });
+      // the lookup is bounded: a bun that never answers covers nothing (the step's timeout cuts it off)
+      expect(step.run).toContain("timeout -k 5 90 bun scripts/ci-queue-covered.ts");
       const own = { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/main", GITHUB_REPOSITORY: "o/r", GITHUB_WORKFLOW_REF: "o/r/.github/workflows/ci.yml@refs/heads/main" };
       const output = join(dir, "output");
       const covered = (env: Record<string, string>): string => {
