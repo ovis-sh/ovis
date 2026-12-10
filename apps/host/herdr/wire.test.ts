@@ -64,10 +64,10 @@ describe("a call to a runtime served in this process", () => {
 
   it("hands over no call whose time ran out while its request was read for the runtime", async () => {
     const { calls } = served();
-    const clock = spyOn(performance, "now");
-    const read = JSON.parse;
     const started = performance.now();
-    // reading the outgoing request takes past the call's time
+    // the clock stands still until the outgoing request is read, so only that read can take the call past its time
+    const clock = spyOn(performance, "now").mockImplementation(() => started);
+    const read = JSON.parse;
     const parse = spyOn(JSON, "parse").mockImplementation(((text: string, reviver?: Parameters<typeof JSON.parse>[1]) => {
       if (typeof text === "string" && text.includes('"test.slow-read"')) clock.mockImplementation(() => started + 60_000);
       return read.call(JSON, text, reviver);
