@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { morePastWarnings, recordsInLog, recordsOf } from "./flake-runs.ts";
-import { FLAKE_TITLE, MAX_LINE_TESTS, MAX_MESSAGE, MAX_NAME, MAX_STRICT_RERUNS, MAX_WARNINGS, cutName, failedTests, flakeRecord, flakeWarnings, passed, recordLines, reportFlakes, retryAlone, type FlakeRecord } from "./queue-flakes.ts";
+import { FLAKE_TITLE, MAX_LINE_TESTS, consequence, MAX_MESSAGE, MAX_NAME, MAX_STRICT_RERUNS, MAX_WARNINGS, cutName, failedTests, flakeRecord, flakeWarnings, passed, recordLines, reportFlakes, retryAlone, type FlakeRecord } from "./queue-flakes.ts";
 
 const CI_TESTS = join(import.meta.dir, "ci-tests.ts");
 
@@ -201,6 +201,26 @@ describe("a strict run's reruns", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("a run again that cannot start", () => {
+  it("counts as failed again, and the other files are still run", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "queue-flakes-spawn-"));
+    try {
+      const env = { GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: "merge_group", CHECK_DIR: dir };
+      const failures = [{ file: "scripts/a.test.ts", output: "" }, { file: "scripts/b.test.ts", output: "" }];
+      const rerun = async (file: string) => { if (file === "scripts/a.test.ts") throw new Error("spawn failed"); return { code: 0, output: " 1 pass\n 0 fail\n" }; };
+      const { failed, flakes } = await retryAlone("unit", failures, rerun, env, () => {});
+      expect([failed, flakes.map(({ file }) => file)]).toEqual([["scripts/a.test.ts"], ["scripts/b.test.ts"]]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("says a quarantined browser script fails nothing when the lane passed", () => {
+    expect(consequence({}, false)).toContain("it does not fail this job (quarantined)");
+    expect(consequence({})).toContain("the job still fails");
   });
 });
 

@@ -35,6 +35,14 @@ describe("a failed job's log", () => {
   });
 });
 
+describe("a record's file", () => {
+  it("may be named in any script, but is a relative path of named parts", () => {
+    const read = (file: string) => recordsInLog(stamped([`ovis-flake: ${JSON.stringify({ ...flakeRecord("unit", "scripts/a.test.ts", ["t"], {}), file })}`])).records.length;
+    expect(["scripts/café.test.ts", "apps/web/src/한글.test.tsx"].map(read)).toEqual([1, 1]);
+    expect(["../a.test.ts", "/abs.test.ts", "scripts/a b.test.ts", "scripts/a\nb.test.ts"].map(read)).toEqual([0, 0, 0, 0]);
+  });
+});
+
 describe("a record's outcome", () => {
   it("is passed when the field is absent (a record from before it), and no record when it holds anything else", () => {
     const older: Record<string, unknown> = { ...flakeRecord("unit", "scripts/a.test.ts", ["t"], {}) };

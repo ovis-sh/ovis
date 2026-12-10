@@ -654,7 +654,7 @@ async function main(): Promise<void> {
     reportFlakes("browser", [
       ...flaky.map((r) => flakeRecord("browser", r.script, [], process.env, r.firstResources ?? null)),
       ...(soakRun() ? failed.map((r) => flakeRecord("browser", r.script, [], process.env, r.firstResources ?? null, r.firstLog === undefined ? "not-rerun" : "failed")) : []),
-    ]);
+    ], process.env, console.log, failed.length > 0 || unexcused.length > 0);
   }
   reportResources("browser", clock.since());
   for (const result of flaky) {

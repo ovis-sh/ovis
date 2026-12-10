@@ -24,11 +24,11 @@ on:
         default: ''
 permissions:
   contents: read
-# one group per run attempt, never one for all: GitHub keeps one waiting run a group and cancels the one it replaces,
-# which would drop that run's flakes. Two runs that open an issue for one test at once keep the older one
-# (scripts/flake-ledger.ts).
+# one group per recorded run attempt, never one for all: GitHub keeps one waiting run a group and cancels the one it
+# replaces, which would drop that run's flakes. Two runs that open an issue for one test at once keep the older one
+# (scripts/flake-ledger.ts). Imports by hand share one group, so that two never post the same sighting at once.
 concurrency:
-  group: flake-ledger-${{ github.event.workflow_run.id || github.run_id }}-${{ github.event.workflow_run.run_attempt || github.run_attempt }}
+  group: ${{ github.event_name == 'workflow_dispatch' && 'flake-ledger-import' || format('flake-ledger-{0}-{1}', github.event.workflow_run.id, github.event.workflow_run.run_attempt) }}
   cancel-in-progress: false
 jobs:
   record:
@@ -81,6 +81,12 @@ jobs:
       IMPORT_ISSUE: ${{ inputs.import_issue }}
       IMPORT_LOG: ${{ inputs.import_log }}
     steps:
+      # main's reviewed code only: a branch's own scripts never run with this job's issues: write token
+      - name: Main only
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::An import runs from main only, not $GITHUB_REF"
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
