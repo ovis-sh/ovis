@@ -157,6 +157,11 @@ class Tap {
 
   textsFrom(from: "phone" | "pc"): string[] { return this.texts.filter((text) => text.from === from).map((text) => text.text); }
 
+  /** Delivers the first `count` messages kept for `direction`, in order, and keeps holding the rest. */
+  releaseFirst(direction: Direction, count: number): void {
+    for (const data of this.kept[direction].splice(0, count)) this.deliver(direction, data);
+  }
+
   /** Delivers what was kept for `direction` and matches `which`, and keeps holding the rest. */
   releaseWhere(direction: Direction, which: (data: string | ArrayBuffer) => boolean): void {
     const kept = this.kept[direction].splice(0);
@@ -2034,6 +2039,25 @@ it("H4 after a resume: past the cap on a resumed carrier, that carrier's loss en
   expect(await refusal(h.lane(h.attempt()))).toBe(RESUME_UNKNOWN_SESSION);
 }, 30_000);
 
+/**
+ * Lines 1 at the phone, then 8191 frames from the phone held by the network: past the cap, so the phone retires its
+ * resume session while its first carrier stays the live one. Returns the secret it held and the carrier's tap.
+ */
+async function overflowPhone(h: Harness): Promise<{ secret: Uint8Array; tap: Tap }> {
+  h.print(1);
+  await h.line(1);
+  await h.quiet();
+  // the PC's frame bucket full: it takes the whole held flight at once, 8191 frames and the phone's receipt
+  h.clock.advance(3_000);
+  await h.quiet();
+  const secret = phoneSecret(h);
+  const tap = h.taps.at(-1)!;
+  tap.holdRecords.toPc = true;
+  for (let n = 1; n <= RESUME_MAX_FRAMES + 1; n++) h.stream.send(`c${n}`);
+  await bounded(h.channel.mux.flush(), WAIT, "the phone's sends");
+  return { secret, tap };
+}
+
 /** The phone's resume secret as it stands: the array a later wipe must zero. */
 function phoneSecret(h: Harness): Uint8Array {
   return (h.channel.resume!.keys as unknown as { held: { secret: Uint8Array } }).held.secret;
@@ -2098,23 +2122,47 @@ describe("E-02 resume: the third Sol code review's findings", () => {
 
   it("3 client overflow: past the cap on the phone, its resume secret is zeroed and it no longer says resumable, and its carrier carries on", async () => {
     const h = await setup();
-    h.print(1);
-    await h.line(1);
-    await h.quiet();
-    // the PC's frame bucket full: it takes the whole held flight at once, 8191 frames and the phone's receipt
-    h.clock.advance(3_000);
-    await h.quiet();
-    const secret = phoneSecret(h);
-    const tap = h.taps.at(-1)!;
-    tap.holdRecords.toPc = true;
-    for (let n = 1; n <= RESUME_MAX_FRAMES + 1; n++) h.stream.send(`c${n}`);
-    await bounded(h.channel.mux.flush(), WAIT, "the phone's sends");
+    const overflowSecret = await overflowPhone(h);
+    const { secret, tap } = overflowSecret;
     expect(h.channel.resumable).toBe(false);
     expect(h.channel.resume).toBeUndefined();
     expect(secret.every((byte) => byte === 0)).toBe(true);
-    tap.release("toPc");
-    await h.read(`c${RESUME_MAX_FRAMES + 1}`);
+    await releaseInHalves(h, tap);
     expect(h.channel.carrierOpen).toBe(true);
     expect(h.session.mux.active).toBe(true);
+    // the PC still reaches the phone on the same first carrier and the same stream
+    h.print(2);
+    await h.line(2);
+    // a cut, with no write of the phone's to notice it: the channel ends at once, and is never held
+    const lost = h.lost.length;
+    tap.cut();
+    await bounded(h.channel.mux.flush(), WAIT, "the phone's engine ending at the cut");
+    expect(h.channel.mux.active).toBe(false);
+    expect(h.lost.length).toBe(lost);
+    expect(h.channel.carrierOpen).toBe(false);
   }, 30_000);
 });
+
+it("3 client overflow, then a deliberate close: the retired but healthy carrier still says GOAWAY, and the PC does not hold the session", async () => {
+  const h = await setup();
+  const { tap } = await overflowPhone(h);
+  await releaseInHalves(h, tap);
+  expect(h.table.size).toBe(1);
+  h.channel.close();
+  await bounded(h.sessionClosed, WAIT, "the PC's session end");
+  expect(h.events.some((event) => event.type === "suspended")).toBe(false);
+  expect(h.table.size).toBe(0);
+}, 30_000);
+
+/**
+ * Lets the phone's held flight reach the PC in two halves, with a second of the PC's frame bucket refilled between
+ * them: the flight and the receipts the phone sent while it was held (one for each batch the PC sent it) are more
+ * than one burst. The hold stays on until the last release, so the newer records queue behind the held ones, in order.
+ */
+async function releaseInHalves(h: Harness, tap: Tap): Promise<void> {
+  tap.releaseFirst("toPc", Math.ceil(tap.kept.toPc.length / 2));
+  await h.read(`c${Math.floor(RESUME_MAX_FRAMES / 2)}`);
+  h.clock.advance(1_000);
+  tap.release("toPc");
+  await h.read(`c${RESUME_MAX_FRAMES + 1}`);
+}
