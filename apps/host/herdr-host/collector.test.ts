@@ -1141,6 +1141,42 @@ describe("startStatusCollector recovery", () => {
     collector.stop();
   });
 
+  it("does not end recovery on an empty reply requested before the replacement stream started", async () => {
+    const herdr = fakeHerdr([paneOf("p", "working")]);
+    const { log, handlers } = recorder();
+    let applied = Promise.withResolvers<void>();
+    handlers.onReconciled = () => applied.resolve();
+    const collector = startStatusCollector(handlers, herdr.deps);
+    const answer = () => {
+      applied = Promise.withResolvers<void>();
+      herdr.answerAll();
+      return applied.promise;
+    };
+    try {
+      herdr.lifecycle().start();
+      await herdr.firstStatus;
+      herdr.hold();
+      const lost = herdr.status()!;
+      lost.start();
+      lost.handlers.onClose?.();
+      await answer(); // The lost stream's reply opens its replacement and queues another read.
+      const replacement = herdr.status()!;
+      replacement.start();
+      replacement.emit(statusFrame("p", "idle"));
+      replacement.emit(statusFrame("p", "working"));
+      herdr.setPanes([]);
+      herdr.lifecycle().emit({ data: { type: "pane_closed", pane_id: "p" } });
+      await answer(); // Empty, but requested before replacement.start().
+      expect(log.resyncs).toEqual([]);
+
+      herdr.setPanes([paneOf("q", "working")]);
+      await answer();
+      herdr.status()!.start();
+      await answer();
+      expect(log.resyncs).toEqual([{ panes: ["q"], newer: [] }]);
+    } finally { collector.stop(); }
+  });
+
   it("resubscribes after events_lost and resyncs from a snapshot taken after the start", async () => {
     const herdr = fakeHerdr([paneOf("w1:p1", "working"), paneOf("w1:p2", "working")]);
     const { log, handlers } = recorder();

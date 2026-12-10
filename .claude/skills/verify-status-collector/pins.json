@@ -1,8 +1,9 @@
 {
   "apps/host/herdr-host/collector.ts#parseStatusFrame": "2f63bfe840f203f71213781b2ee547244d9935c370515b7f797c903ea9a2a29a",
   "apps/host/herdr-host/collector.ts#parseStructureFrame": "af0e0079f3460aa8c3f310ce2c496f9e05418761208bbf4481dc51893af9f7e0",
-  "apps/host/herdr-host/collector.ts#resilientSubscription": "ff8896f210f392334f4606505e23c03a8812b46f63c38fe48d47e3f86fe15e3d",
-  "apps/host/herdr-host/collector.ts#startStatusCollector": "7fa5d7fe5b646d7b20091d8098f0c61c5ff6ceca50fb959aadf2a729bf338b28",
+  "apps/host/herdr-host/collector.ts#collectorLifetime": "3c604abe7f2b33cbbba82d146666e6606bc4e1ce485c0cef540ad61f83e796c9",
+  "apps/host/herdr-host/collector.ts#resilientSubscription": "d1007f46f758cf6f89110a9a823da340714d49b2df5d343f8726256a43f4d5a8",
+  "apps/host/herdr-host/collector.ts#startStatusCollector": "090dcdc8be9129dc1346fe4e860e6f36635529cbff3a6dc4e1d6070b1198d63d",
   "apps/host/herdr/client.ts#subscribeEvents": "a33ca3c2518c390539de99421bd03d130c1eed54945f993d5a85e82e9b115eff",
   "apps/host/herdr/client.ts#wireSubscription": "074949001fa7c484161d8c44fdb405b371cc064b28d5e60fbc947970e4e55fb3"
 }

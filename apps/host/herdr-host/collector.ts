@@ -498,7 +498,8 @@ export function startStatusCollector(handlers: StatusCollectorHandlers, override
       for (const pane of snapshot.panes) if (!displayAgents.has(pane.pane_id)) displayAgents.set(pane.pane_id, pane.display_agent ?? null);
       // Seed the hub from the replacement's first reading, not its post-subscribe
       // reading. A frame or a replay can then finish work in this lifetime.
-      const resynced = replacementBaseline || recovering && paneIds.length === 0
+      // After a stream loss even an empty roster can answer a pre-start request.
+      const resynced = replacementBaseline
         || resync !== null && resync === statusGeneration && statusSubscription !== null;
       if (resynced) {
         recovering = false;
