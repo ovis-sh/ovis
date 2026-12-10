@@ -35,6 +35,7 @@ import { sshCandidates, type SshCandidatesOptions } from "./ssh-candidates.ts";
 import { followOwnUpdate, offerFromStatus, readOwnStatus, cancelledWords, cancelOwnUpdate, installIdOf, OwnUpdateCancelled } from "./pc-update.ts";
 import { appRelease, INSTALLER, installPlanFor, PcInstaller, samePc, type InstallConnect, type InstallPlan } from "./pc-install.ts";
 import { coreSocketConfined, freePort, ownedRegistration } from "./bridge-proof.ts";
+import { AccountPcError, accountPcOffer } from "./account-pc-offer.ts";
 import { warmSshAddresses } from "./ssh-address.ts";
 import { readMoveOffer } from "./remote-move.ts";
 
@@ -47,7 +48,6 @@ import { base64url } from "../../../../packages/mux/relay-device.ts";
 import { relayClock } from "../../relay/session.ts";
 import { importPublicKey } from "../../../../packages/mux/relay-e2ee.ts";
 import { deriveServerId } from "../../../../packages/crypto/relay-server-proof.ts";
-import { validateOffer } from "../../../../packages/mux/relay-offer.ts";
 import type { HcMachine, MachineBridge } from "../../herdr-core/machine-bridge.ts";
 import { AccountAddChannel } from "./account-add-channel.ts";
 import { addressBootId, addressOrigin, AddressPcError, AddressPcRefused, checkAddressTarget, loadAddressPcToken, openAddressPcForward, pairAddressPc, removeAddressPcToken, saveAddressPcToken, type AddressPcForward } from "./address-pc.ts";
@@ -90,18 +90,9 @@ interface WebForwards {
   tail: Promise<unknown>;
 }
 
-export type AccountPcFailure = "invalid" | "added" | "self" | "outdated" | "offline" | "throttled" | "gone" | "busy" | "refused" | "declined" | "unanswered" | "cancelled";
 
 /** A key this PC made for another PC of the account (startAccountPc), in memory only, and its comparison while one runs. */
 type HeldAccountPc = { offer: RelayOffer; key: RelayPcKey; id: string; name: string; at: number; running?: { comparison: AbortController; done: Promise<void> } };
-export class AccountPcError extends Error {
-  readonly retryAfterMs: number | undefined;
-  constructor(readonly failure: AccountPcFailure, message: string, options?: ErrorOptions & { readonly retryAfterMs?: number }) {
-    super(message, options);
-    this.name = "AccountPcError";
-    this.retryAfterMs = options?.retryAfterMs;
-  }
-}
 
 type StoredMachine = { id: string; name: string; enabled: boolean; snapshot?: SessionSnapshot | null }
   & ({ kind?: "ssh"; target: SshTarget; server_id?: string } | { kind: "relay"; relay: NonNullable<Machine["relay"]> } | { kind: "address"; address: string });
@@ -1366,7 +1357,7 @@ export class MachineManager {
           else if (ownsRuntime && existing && runtime.machine.enabled && !this.stopped && e instanceof MachineActionRequired && e.action === "windows_login") { runtime.machine.error = error; runtime.machine.action_required = e.action; this.retryLater(runtime); }
           else if (ownsRuntime && existing && runtime.machine.enabled && !this.stopped && !(e instanceof MachineActionRequired) && (unreachable || resumeRetry || runtime.machine.action_required === "windows_login")) {
             runtime.machine.error = error;
-            if (!this.waitsOnApproval(runtime, error)) { runtime.machine.action_required = null; runtime.failingSince ??= this.now(); }
+            if (!waitsOnApproval(runtime, error)) { runtime.machine.action_required = null; runtime.failingSince ??= this.now(); }
             this.retryLater(runtime);
           }
           else if (ownsRuntime) { runtime.machine.state = "error"; runtime.machine.error = error; runtime.machine.action_required = e instanceof MachineActionRequired ? e.action : job.update && existing ? "update_bridge" : null; runtime.machine.found_herdr_sessions = e instanceof MachineActionRequired ? e.foundHerdrSessions : undefined; runtime.machine.found_ovis = e instanceof MachineActionRequired ? e.foundOvis : undefined; }
@@ -2383,17 +2374,8 @@ export class MachineManager {
       return;
     }
     runtime.machine.action_required = error instanceof MachineActionRequired ? error.action : null;
-    if (!(error instanceof MachineActionRequired)) this.waitsOnApproval(runtime, message);
+    if (!(error instanceof MachineActionRequired)) waitsOnApproval(runtime, message);
     this.retryLater(runtime);
-  }
-  /**
-   * A try Tailscale held for the person's approval (Tailscale SSH in check mode): the PC waits on them, as on a sign-in, so no
-   * failed try is counted, and the try after it comes at once, since the approval is the person's and lets the next try in.
-   */
-  private waitsOnApproval(runtime: Runtime, message: string): boolean {
-    if (runtime.machine.kind !== "ssh" || !waitsOnTailscale(message)) return false;
-    runtime.machine.action_required = "tailscale_check"; runtime.failingSince = undefined; runtime.attempts = 0;
-    return true;
   }
   private retryLater(runtime: Runtime): void {
     runtime.machine.state = "reconnecting";
@@ -2474,7 +2456,7 @@ export class MachineManager {
     runtime.ssh = new SshConnection(runtime.machine.target!, this.sshDir, join(this.sshDir, runtime.machine.id));
     // Tailscale holding this login for an approval is said while ssh still waits, with its link: a try after the approval gets in
     runtime.ssh.onOutput = (text) => {
-      if (generation !== runtime.generation || this.stopped || (runtime.machine.action_required === "tailscale_check" && runtime.machine.error === text) || !this.waitsOnApproval(runtime, text)) return;
+      if (generation !== runtime.generation || this.stopped || (runtime.machine.action_required === "tailscale_check" && runtime.machine.error === text) || !waitsOnApproval(runtime, text)) return;
       runtime.machine.error = text;
       this.emit();
     };
@@ -2757,21 +2739,6 @@ export class MachineManager {
     return this.addRelay(undefined, name, found.ticket);
   }
 
-  /**
-   * Another PC of the account as the page read it from the account's directory: an entry nobody vouches for, so its
-   * `server_id` must be the one its key gives (docs/account.md, rule 7) and its relay a wss: origin.
-   */
-  private accountPcOffer(pc: unknown): { offer: RelayOffer; name: string } {
-    const fields = typeof pc === "object" && pc !== null && !Array.isArray(pc) ? pc as Record<string, unknown> : {};
-    let offer: RelayOffer;
-    try { offer = validateOffer({ v: 1, server_id: fields.server_id, server_public_key: fields.server_public_key, relay: fields.relay }); }
-    catch { throw new AccountPcError("invalid", "That PC's entry in the account is not one this PC can use."); }
-    let derived: string | null = null;
-    try { derived = deriveServerId(importPublicKey(offer.server_public_key)); } catch { derived = null; }
-    if (derived !== offer.server_id) throw new AccountPcError("invalid", "That PC's ID is not the one its key gives. Nothing was added.");
-    const name = typeof fields.name === "string" && fields.name.trim() !== "" ? fields.name.trim().slice(0, 64) : "PC";
-    return { offer: { ...offer, name }, name };
-  }
 
   watchWindowSigns(signer: WindowSigner, publicKey: string): () => void {
     // another sign-in in the window: what the previous key opened, and its challenges, end now, whether or not the new
@@ -2883,7 +2850,7 @@ export class MachineManager {
 
   async openAccountPc(pc: unknown, publicKey: unknown, refusedPairing?: string): Promise<Machine> {
     if (this.stopped) throw new WindowPcError("machine_unavailable", "Server stopping");
-    const { offer, name } = this.accountPcOffer(pc);
+    const { offer, name } = accountPcOffer(pc);
     const serverId = offer.server_id;
     if (typeof publicKey !== "string" || !/^[A-Za-z0-9_-]{122}$/.test(publicKey)) throw new WindowPcError("invalid_body", "Expected the window's public sign-in key.");
     // another sign-in in the window: what the previous one opened, and its challenges, end before anything opens for this one
@@ -2981,7 +2948,7 @@ export class MachineManager {
   async checkAccountPcs(pcs: unknown): Promise<{ server_id: string; state: VouchedSupport; retry_after_ms?: number }[]> {
     if (this.stopped) throw new Error("Server stopping");
     if (!Array.isArray(pcs) || pcs.length > 32) throw new AccountPcError("invalid", "Expected the account's PCs");
-    const offers = pcs.map((pc) => this.accountPcOffer(pc).offer);
+    const offers = pcs.map((pc) => accountPcOffer(pc).offer);
     // as long as a device waits for a PC (PC_ANSWER_MS): a busy PC answers late, and a PC that does not answer is not known to be off
     return Promise.all(offers.map(async (offer) => {
       const result = await this.checkAccountPc(offer);
@@ -2996,7 +2963,7 @@ export class MachineManager {
    */
   async startAccountPc(pc: unknown): Promise<{ ticket: string; key: string; label: string }> {
     if (this.stopped) throw new Error("Server stopping");
-    const { offer, name } = this.accountPcOffer(pc);
+    const { offer, name } = accountPcOffer(pc);
     if (offer.server_id === this.serverId?.()) throw new AccountPcError("self", "That is this PC.");
     if (this.relayServerIds().has(offer.server_id)) throw new AccountPcError("added", "That PC is already added.");
     const { state: support, retry_after_ms: retryAfterMs } = await this.checkAccountPc(offer, "add");
@@ -3158,6 +3125,16 @@ export class MachineManager {
     this.stopping.abort();
     await Promise.allSettled(this.bridgeWork.values());
   }
+}
+
+/**
+ * A try Tailscale held for the person's approval (Tailscale SSH in check mode): the PC waits on them, as on a sign-in, so no
+ * failed try is counted, and the try after it comes at once, since the approval is the person's and lets the next try in.
+ */
+function waitsOnApproval(runtime: Runtime, message: string): boolean {
+  if (runtime.machine.kind !== "ssh" || !waitsOnTailscale(message)) return false;
+  runtime.machine.action_required = "tailscale_check"; runtime.failingSince = undefined; runtime.attempts = 0;
+  return true;
 }
 
 export function paneAfterStatus(p: HerdrPane, message: Extract<ServerMessage, { type: "pane-status" }>): HerdrPane {
