@@ -12,7 +12,7 @@ import { importPublicKey, importSecretKey } from "../../../../packages/mux/relay
 import { answerServerChallenge } from "../../../../packages/crypto/relay-server-proof.ts";
 import type { RelayIdentity } from "../../relay/identity.ts";
 import { discoverDirectMdns } from "../../relay/mdns.ts";
-import { DirectCarrierUnusableError, openRelayChannel, openRelayChannelWithFallback, orderDirectRoutes, probeDirect, RelayPcOfflineError, UnsafeRelayDestinationError } from "../../../../packages/mux/relay-channel.ts";
+import { DirectCarrierUnusableError, openRelayChannel, openRelayChannelWithFallback, orderDirectRoutes, probeDirect, RelayPcOfflineError, SUITE_APPLIED_MAX, UnsafeRelayDestinationError } from "../../../../packages/mux/relay-channel.ts";
 import type { RelayChannelOptions } from "../../../../packages/mux/relay-channel.ts";
 import type { RelayChannel, RelaySocket } from "../../../../packages/mux/relay-channel.ts";
 import { base64url, ServerIdentityChangedError } from "../../../../packages/mux/relay-device.ts";
@@ -102,12 +102,11 @@ function savedObservations(value: unknown): SuiteObservation[] {
 /** The saved suite history, kept only as far as it still holds: a record that no longer verifies for this PC is dropped. */
 function savedSuite(value: unknown, serverId: string): RelayDevice["suite"] {
   if (typeof value !== "object" || value === null) return undefined;
-  const { best, record, recordObservedAt, recordObservedIds, unshown } = value as Record<string, unknown>;
+  const { best, record, applied, unshown } = value as Record<string, unknown>;
   if (!Number.isSafeInteger(best) || (best as number) < 1) return undefined;
   const held = verifySuiteRecord(record, serverId);
-  return { best: best as number, ...(held ? { record } : {}),
-    ...(held && Number.isSafeInteger(recordObservedAt) ? { recordObservedAt: recordObservedAt as number } : {}),
-    ...(held && Array.isArray(recordObservedIds) ? { recordObservedIds: recordObservedIds.filter((id): id is string => typeof id === "string") } : {}),
+  const ids = Array.isArray(applied) ? applied.filter((id): id is string => typeof id === "string").slice(-SUITE_APPLIED_MAX) : [];
+  return { best: best as number, ...(held ? { record } : {}), ...(ids.length === 0 ? {} : { applied: ids }),
     ...(unshown === "pc_suite_off" ? { unshown } : {}) };
 }
 
