@@ -455,6 +455,8 @@ refresh_mirror() {
   # the commit GitHub names as that branch's head in the same answer: the runner image follows that one, not whatever
   # the mirror held under the name before this fetch
   DEFAULT_COMMIT="$(sed -n 's|^\([0-9a-f]\{40,64\}\)[[:space:]]*HEAD$|\1|p' "$STATE_DIR/default-branch")"
+  # GitHub has answered from here on: the runner image's fallback no longer applies, even if the mirror lacks the commit
+  [ -z "$DEFAULT_COMMIT" ] || : > "$STATE_DIR/runner-tree-answered"
   git -C "$MIRROR" rev-parse --verify -q "$DEFAULT_COMMIT^{commit}" >/dev/null || return 1
   if [ "$(git -C "$MIRROR" symbolic-ref -q HEAD)" != "$head" ]; then
     git -C "$MIRROR" symbolic-ref HEAD "$head" || return 1
