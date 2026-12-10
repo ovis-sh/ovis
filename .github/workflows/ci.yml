@@ -174,7 +174,8 @@ jobs:
           # only ci.yml's own run of a push to main, decided here before any script of the checkout runs
           if [ "$GITHUB_EVENT_NAME" != push ] || [ "$GITHUB_REF" != refs/heads/main ] \
             || [ "$GITHUB_WORKFLOW_REF" != "$GITHUB_REPOSITORY/.github/workflows/ci.yml@refs/heads/main" ]; then exit 0; fi
-          if command -v bun > /dev/null && run=$(bun scripts/ci-queue-covered.ts) && [[ "$run" =~ ^run=[0-9]+$ ]]; then
+          # bounded well inside Detect changes' five minutes: a lookup that runs out covers nothing, and the push validates in full
+          if command -v bun > /dev/null && run=$(timeout -k 5 90 bun scripts/ci-queue-covered.ts) && [[ "$run" =~ ^run=[0-9]+$ ]]; then
             echo "$run" >> "$GITHUB_OUTPUT"
           fi
       - id: filter
