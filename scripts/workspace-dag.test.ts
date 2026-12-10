@@ -48,8 +48,6 @@ describe("packages/hc", () => {
   });
 
   it("imports only its own files and protocol", () => {
-    const { deps } = realGraph().workspaces.find(({ dir }) => dir === "packages/hc")!;
-    expect(deps, `The hc manifest may declare only its reviewed dependencies in ${DAG}.`).toEqual(policy.hcDependencies);
     const extensions = SOURCE_EXTENSIONS.map((ext) => ext.slice(1)).join(",");
     const sources = new Set([...hc, ...new Bun.Glob(`packages/hc/**/*.{${extensions}}`).scanSync({ cwd: repo })].filter((file) => !file.split("/").includes("node_modules") && (!isTestCode(file) || hc.has(file))));
     fail(hcLeaks(sources, (path) => existsSync(join(repo, path)) ? read(path) : undefined),
@@ -58,13 +56,13 @@ describe("packages/hc", () => {
 
   it("finds a value, a type, a dynamic and every computed import that leave hc, keeps literal ones, and does not follow protocol", () => {
     const graph: Record<string, string> = {
-      "packages/hc/a.ts": 'import { b } from "./b.ts";\nimport type { T } from "../../apps/host/panes/conversation.ts";\nimport { p } from "../../packages/protocol/protocol.ts";\nimport { m } from "../../packages/mux/relay-mux.ts";',
+      "packages/hc/a.ts": 'import { b } from "./b.ts";\nimport type { T } from "../../apps/host/panes/conversation.ts";\nimport { p } from "../protocol/protocol.ts";\nimport { m } from "../mux/relay-mux.ts";',
       "packages/hc/b.ts": 'export const b = () => import("../../apps/host/index.ts");\nexport const c = (name: string) => import(name);\nexport const d = (name: string) => import("../" + name + ".ts");\nexport const e = (name: string) => import(`../${name}.ts`);\nexport const f = () => import(`./a.ts`);',
       "packages/protocol/protocol.ts": 'import "../crypto/account-records.ts";',
     };
     expect(hcLeaks(new Set(["packages/hc/a.ts", "packages/hc/b.ts"]), (path) => graph[path])).toEqual([
       "packages/hc/a.ts:2: ../../apps/host/panes/conversation.ts (apps/host/panes/conversation.ts)",
-      "packages/hc/a.ts:4: ../../packages/mux/relay-mux.ts (packages/mux/relay-mux.ts)",
+      "packages/hc/a.ts:4: ../mux/relay-mux.ts (packages/mux/relay-mux.ts)",
       "packages/hc/b.ts:1: ../../apps/host/index.ts (apps/host/index.ts)",
       "packages/hc/b.ts:2: an import with a computed name",
       "packages/hc/b.ts:3: an import with a computed name",
@@ -201,7 +199,10 @@ describe("the workspace graph", () => {
   });
 
   it("holds on this tree", () => {
-    expect(workspaceProblems(realGraph())).toEqual([]);
+    const graph = realGraph();
+    expect(workspaceProblems(graph)).toEqual([]);
+    expect(graph.workspaces.find(({ dir }) => dir === "packages/hc")?.deps,
+      `The hc manifest may declare only its reviewed dependencies in ${DAG}.`).toEqual(policy.hcDependencies);
   });
 
   describe("planted", () => {
