@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { findHc } from "./discovery.ts";
-import { coreConnection, HC_MOVED, hcBin, hcRecovery, startRuntime } from "./runtime.ts";
+import { coreConnection, coreHistoryBudget, HC_MOVED, hcBin, hcRecovery, startRuntime } from "./runtime.ts";
 import { capabilities, HERDR, HERDR_CORE } from "../runtime/capabilities.ts";
 import { socketAddress } from "../herdr/client.ts";
 import { finishHerdrIdentity } from "../panes/finishes.ts";
@@ -175,13 +175,11 @@ it.skipIf(platform === "win32")("tightens an existing state directory and socket
  * A process of the test's own that runs `code` until it is killed, once it said `ready` on a line of its own. It is
  * killed (by its pid alone) and awaited after the test whatever happens, from the moment it starts.
  */
-/** `keepStdin`: the child's stdin is a pipe this test holds until it ends, killed or not: what the child hands it on to ends then */
-async function holding(code: string, keepStdin = false): Promise<{ kill: () => Promise<void> }> {
-  const child = Bun.spawn([process.execPath, "-e", `${code}\nconsole.log("ready");\nsetInterval(() => {}, 60_000);`], { stdin: keepStdin ? "pipe" : "ignore", stdout: "pipe", stderr: "inherit" });
+async function holding(code: string): Promise<{ kill: () => Promise<void> }> {
+  const child = Bun.spawn([process.execPath, "-e", `${code}\nconsole.log("ready");\nsetInterval(() => {}, 60_000);`], { stdin: "ignore", stdout: "pipe", stderr: "inherit" });
   let killed: Promise<void> | null = null;
   const handle = { kill: () => { killed ??= (async () => { child.kill("SIGKILL"); await child.exited; })(); return killed; } };
   children.push(handle);
-  if (keepStdin) children.push({ kill: async () => { await (child.stdin as import("bun").FileSink).end(); } });
   const said = child.stdout.getReader();
   let text = "";
   while (!text.includes("\n")) {
@@ -211,9 +209,9 @@ it.skipIf(platform === "win32")("starts once a server that held the state folder
   const dir = mkdtempSync(join(tmpdir(), "ovis-hc-heir-"));
   const pidFile = join(dir, "..", `${dir.split("/").pop()}.heir`);
   const previous = { HC_SOCKET: process.env["HC_SOCKET"], OVIS_HC_ENV: process.env["OVIS_HC_ENV"] };
-  // the child reads the holder's stdin, a pipe this test holds until teardown: it outlives the holder, and ends when
-  // teardown closes the pipe whether or not its pid was handed over; a pid handed over whole (written, then renamed)
-  // is also killed
+  // the child sleeps on its own, reading nothing: one that read the holder's stdin was seen to end with the holder (the
+  // pipe closed with it, about 1 in 4 starts). Its pid is handed over whole (written, then renamed) before the holder
+  // says it is ready, and teardown kills it; a sleep that is bounded ends by itself if a run is cut short
   cleanup = () => {
     const pid = existsSync(pidFile) ? Number(readFileSync(pidFile, "utf8")) : NaN;
     if (Number.isInteger(pid) && pid > 1) { try { process.kill(pid, "SIGKILL"); } catch {} }
@@ -226,7 +224,7 @@ it.skipIf(platform === "win32")("starts once a server that held the state folder
   delete process.env["OVIS_HC_ENV"];
   // as hc's core outlives the server that started it: a child started the way that keeps every open file a program
   // did not mark close-on-exec (node:child_process, as hc connect's own children are) must not keep the lock
-  const holder = await holding(`const { holdFolderForLife } = await import(${JSON.stringify(join(import.meta.dir, "..", "platform", "owner-guard.ts"))});\nholdFolderForLife(${JSON.stringify(dir)});\nconst heir = (await import("node:child_process")).spawn("cat", [], { stdio: ["inherit", "ignore", "ignore"], detached: true });\nheir.unref();\nawait Bun.write(${JSON.stringify(`${pidFile}.part`)}, String(heir.pid));\n(await import("node:fs")).renameSync(${JSON.stringify(`${pidFile}.part`)}, ${JSON.stringify(pidFile)});`, true);
+  const holder = await holding(`const { holdFolderForLife } = await import(${JSON.stringify(join(import.meta.dir, "..", "platform", "owner-guard.ts"))});\nholdFolderForLife(${JSON.stringify(dir)});\nconst heir = (await import("node:child_process")).spawn("sleep", ["300"], { stdio: "ignore", detached: true });\nheir.unref();\nawait Bun.write(${JSON.stringify(`${pidFile}.part`)}, String(heir.pid));\n(await import("node:fs")).renameSync(${JSON.stringify(`${pidFile}.part`)}, ${JSON.stringify(pidFile)});`);
   const heir = Number(readFileSync(pidFile, "utf8"));
   await holder.kill();
   expect(() => process.kill(heir, 0)).not.toThrow();
@@ -297,6 +295,33 @@ it.skipIf(platform === "win32")("runs hc connect with HERDR_SOCKET as it was bef
     await coreConnection().hello().catch(() => null);
     const env = readFileSync(out, "utf8").split("\n");
     expect(env.filter((line) => line.startsWith("HERDR_SOCKET="))).toEqual([`HERDR_SOCKET=${join(dir, "herdr.sock")}`]);
+  } finally {
+    await adapter.stop();
+  }
+});
+
+it.skipIf(platform === "win32")("writes history_mb into the own core's settings file where it names none, and leaves one the person set", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ovis-hc-history-"));
+  const previous = { HC_SOCKET: process.env["HC_SOCKET"], OVIS_HC_ENV: process.env["OVIS_HC_ENV"] };
+  cleanup = () => {
+    for (const [name, value] of Object.entries(previous)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    rmSync(dir, { recursive: true, force: true });
+  };
+  const bin = join(dir, "herdr-core");
+  writeFileSync(bin, "#!/bin/sh\necho 'hc 0.1.17'\n", { mode: 0o755 });
+  process.env["OVIS_RUNTIME"] = "herdr-core";
+  process.env["HC_SOCKET"] = join(dir, "hc.sock");
+  process.env["OVIS_HC_ENV"] = JSON.stringify({ XDG_CONFIG_HOME: join(dir, "config") });
+  const config = join(dir, "config", "herdr-core", "config.toml");
+  const adapter = await startRuntime(join(dir, "state"), async () => ({ bin, version: "0.1.17" }), noLogin);
+  if (!adapter) throw new Error("runtime did not start");
+  try {
+    coreHistoryBudget();
+    expect(readFileSync(config, "utf8")).toBe("history_mb = 10\n");
+    const theirs = "# mine\nhistory_mb = 3\n\n[machines.box]\n";
+    writeFileSync(config, theirs);
+    coreHistoryBudget();
+    expect(readFileSync(config, "utf8")).toBe(theirs);
   } finally {
     await adapter.stop();
   }

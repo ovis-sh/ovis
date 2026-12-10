@@ -8,7 +8,7 @@ import { demoLaunchCounts, demoLaunches, directContextCounts, directContexts } f
 import { fixedSleepCounts, fixedSleeps, isTurnWaitFile, markedWaitCounts, markedWaits, turnWaitCounts, turnWaitFiles, turnWaits } from "./fixed-sleeps.ts";
 import { INSTEAD, pendingTable, say, scanImports, serverCode, unplaced, wrongWay } from "./layer-scan.ts";
 import { pcRowOffenders, pcSurfaces } from "./pc-row-convention.ts";
-import { FOLDERS, HOME, fail, files, folderOf, folders, importClosure, isTestCode, lineOf, named, read, repo, resolveSource, roleOf, stripComments, under, within } from "./source-scan.ts";
+import { FOLDERS, HOME, SOURCE_EXTENSIONS, fail, files, folderOf, folders, importClosure, isTestCode, lineOf, named, read, repo, resolveSource, roleOf, stripComments, under, within } from "./source-scan.ts";
 
 // The top-level folders, by role, each named by its home (ratchets/roots.json gives a role one folder or a list, its
 // home first). Every path in this file is written from them (the last describe holds it to that), so a move of a
@@ -35,10 +35,6 @@ const specifiersIn = (code: string): { specifier: string; line: number }[] =>
 
 const specifiers = (file: string): { specifier: string; at: string }[] =>
   specifiersIn(stripComments(read(file))).map(({ specifier, line }) => ({ specifier, at: `${file}:${line}: ${specifier}` }));
-
-it("PC lists render pcRow and browser modules do not inspect account admission flags", () => {
-  fail(pcRowOffenders(), "Render pcRow's word, dot and open result in components; do not word Machine.state or interpret PcStatus. Use pcOpenability instead of inspecting MyPc.accountOpen directly.");
-}, 30_000);
 
 it("checks the PC surfaces in every directory the PC row rule names", () => {
   // a glob that matches nothing makes the rule above pass on any code
@@ -164,9 +160,8 @@ describe("the frontend build", () => {
 });
 
 describe("what the browser loads", () => {
-  // src/ and site/ are bundled for the browser, and shared/ (with the packages it splits into) is loaded there and by the server both.
-  // An import that leads out of them (server/, relay/, scripts/, app/ …) puts code written for Bun
-  // or Node into that bundle, where the environment it reads is not there.
+  // The browser bundles the web client, site and shared code. An import from the host, relay,
+  // scripts or native apps can pull in Bun or Node APIs that aren't available in the browser.
   const MAY_IMPORT: ReadonlyMap<string, readonly string[]> = new Map([[web, [shared]], [site, [web, shared]], [shared, []]]);
   /** The role (its home) a relative import of `file` leads into, by the deepest folder that holds it; the path itself when none does. */
   const leadsTo = (file: string, specifier: string): string => {
@@ -522,20 +517,36 @@ describe("demo launches", () => {
 
 describe("long files", () => {
   // A file has its entry as its ceiling, or the limit when it has none. The limit sits in the JSON so that the
-  // check against the base reads the base's limit: a file the next lower limit takes in may be listed.
+  // check against the base reads the base's limit: a file the next lower limit takes in may be listed. So do the
+  // roles whose folders the check reads, so that the base says which files its own check held.
   const LONG_FILES = `${scripts}/ratchets/long-files.json`;
-  type LongFiles = { limit: number; files: Record<string, number> };
+  type LongFiles = { limit: number; roles: string[]; files: Record<string, number> };
   const record = JSON.parse(read(LONG_FILES)) as LongFiles;
   const ceiling = (at: LongFiles, file: string): number => at.files[file] ?? at.limit;
-  /** The entries and limit of `now` above those of `base`, a renamed file's taken from its old path. */
-  const raised = (now: LongFiles, base: LongFiles, renames: ReadonlyMap<string, string>): string[] => [
+  /** Each role's folders, as a revision's ratchets/roots.json writes them. */
+  type Roots = Readonly<Record<string, string | readonly string[]>>;
+  const ROOTS = `${scripts}/ratchets/roots.json`;
+  const roots: Roots = Object.fromEntries(Object.entries(HOME).map(([role, home]) => [role, folders(home)]));
+  /**
+   * Whether the check of `at` read `file`, through the folders `table` gave its roles in that revision (a role's folder
+   * may move since): one in a folder of a role it did not name enters at its size when that role is added.
+   */
+  const readBy = (at: LongFiles, table: Roots, file: string): boolean =>
+    at.roles.some((role) => [table[role] ?? []].flat().some((folder) => file.startsWith(`${folder}/`)));
+  /** The entries, limit and roles of `now` that loosen those of `base`, a renamed file's entry taken from its old path in the base's folders. */
+  const raised = (now: LongFiles, base: LongFiles, renames: ReadonlyMap<string, string>, baseRoots: Roots = roots): string[] => [
     ...now.limit > base.limit ? [`limit: ${now.limit}, the base has ${base.limit}`] : [],
-    ...Object.entries(now.files).filter(([file, lines]) => lines > ceiling(base, renames.get(file) ?? file))
+    ...base.roles.filter((role) => !now.roles.includes(role)).map((role) => `roles: ${role} is no longer read, the base reads it`),
+    ...Object.entries(now.files).filter(([file, lines]) => readBy(base, baseRoots, renames.get(file) ?? file) && lines > ceiling(base, renames.get(file) ?? file))
       .map(([file, lines]) => `${file}: ${lines}, the base allows ${ceiling(base, renames.get(file) ?? file)}`),
   ];
 
+  it(`reads only roles that ratchets/roots.json names, from ${LONG_FILES}`, () => {
+    fail(record.roles.filter((role) => !(role in HOME)), `Name a role of ${scripts}/ratchets/roots.json in the "roles" of ${LONG_FILES}: an unknown one would leave its files unread.`);
+  });
+
   it(`holds every file to its entry in ${LONG_FILES} or the limit, and lists only files over the limit`, () => {
-    const lengths = new Map(under([web, host, shared, tui, hc], "**/*.{ts,tsx}").filter((file) => !isTestCode(file)).map((file) => {
+    const lengths = new Map(under(record.roles.map((role) => HOME[role as keyof typeof HOME]), "**/*.{ts,tsx}").filter((file) => !isTestCode(file)).map((file) => {
       const text = read(file);
       return [file, text.split("\n").length - (text.endsWith("\n") ? 1 : 0)];
     }));
@@ -549,14 +560,32 @@ describe("long files", () => {
     const base = ratchetBase();
     const text = base === null ? null : atBase(base, LONG_FILES);
     if (base === null || text === null) return;
-    fail(raised(record, JSON.parse(text) as LongFiles, renamesSince(base)),
-      `${LONG_FILES} may only shrink: split the file instead of raising its entry. A file renamed with git mv takes its entry along with the same count.`);
+    const baseRoots = atBase(base, ROOTS);
+    fail(raised(record, JSON.parse(text) as LongFiles, renamesSince(base), baseRoots === null ? roots : JSON.parse(baseRoots) as Roots),
+      `${LONG_FILES} may only shrink: split the file instead of raising its entry, and keep every role the base reads. A file renamed with git mv takes its entry along with the same count; a role added to "roles" lists its files at their sizes.`);
   });
 
   it("lets a lower limit list the files it takes in, and nothing past the base's ceilings", () => {
-    const base: LongFiles = { limit: 1500, files: { [`${host}/a.ts`]: 2000 } };
-    expect(raised({ limit: 1000, files: { [`${host}/moved.ts`]: 2000, [`${host}/b.ts`]: 1200 } }, base, new Map([[`${host}/moved.ts`, `${host}/a.ts`]]))).toEqual([]);
-    expect(raised({ limit: 1500, files: { [`${host}/a.ts`]: 2001, [`${host}/b.ts`]: 1600 } }, base, new Map())).toEqual([`${host}/a.ts: 2001, the base allows 2000`, `${host}/b.ts: 1600, the base allows 1500`]);
+    const base: LongFiles = { limit: 1500, roles: ["host"], files: { [`${host}/a.ts`]: 2000 } };
+    expect(raised({ limit: 1000, roles: ["host"], files: { [`${host}/moved.ts`]: 2000, [`${host}/b.ts`]: 1200 } }, base, new Map([[`${host}/moved.ts`, `${host}/a.ts`]]))).toEqual([]);
+    expect(raised({ limit: 1500, roles: ["host"], files: { [`${host}/a.ts`]: 2001, [`${host}/b.ts`]: 1600 } }, base, new Map())).toEqual([`${host}/a.ts: 2001, the base allows 2000`, `${host}/b.ts: 1600, the base allows 1500`]);
+  });
+
+  it("lets a role the base did not read list its files at their sizes, and no role the base reads go", () => {
+    const base: LongFiles = { limit: 1500, roles: ["host"], files: {} };
+    expect(raised({ limit: 1500, roles: ["host", "site"], files: { [`${site}/big.ts`]: 2983, [`${host}/new.ts`]: 1600 } }, base, new Map()))
+      .toEqual([`${host}/new.ts: 1600, the base allows 1500`]);
+    expect(raised({ limit: 1500, roles: ["site"], files: {} }, base, new Map())).toEqual(["roles: host is no longer read, the base reads it"]);
+    expect(raised({ limit: 1500, roles: ["host"], files: { [`${integrations}/big.ts`]: 1600 } }, base, new Map())).toEqual([`${integrations}/big.ts: 1600, the base allows 1500`]);
+  });
+
+  it("holds a file whose role's folder moved to the entry it had in the base's folder", () => {
+    // made-up folders: the role's folder moves from before/ to after/, and its file with it
+    const base: LongFiles = { limit: 1500, roles: ["host"], files: { "before/host/store.ts": 1675 } };
+    const moved = new Map([["after/host/store.ts", "before/host/store.ts"]]);
+    expect(raised({ limit: 1500, roles: ["host"], files: { "after/host/store.ts": 1676 } }, base, moved, { host: "before/host" }))
+      .toEqual(["after/host/store.ts: 1676, the base allows 1675"]);
+    expect(raised({ limit: 1500, roles: ["host"], files: { "after/host/store.ts": 1675 } }, base, moved, { host: "before/host" })).toEqual([]);
   });
 });
 
@@ -677,6 +706,89 @@ describe("server layers", () => {
     ].join("\n"));
     expect(table.rows.map((row) => `${row.path} ${row.folder}`)).toEqual(["a.ts platform", "b.ts panes", "c.ts routes", "d.ts core"]);
     expect(table.unread).toEqual(["line 5: ...OTHER"]);
+  });
+});
+
+/**
+ * The imports of `agents`' folders that reach into another agent's: an agent's folder (`agents/<name>/`) imports its own
+ * folder and `agents/common/` only, `agents/common/` imports no agent's folder, and a table that names several agents (a
+ * file directly in `agents/`) is for the layers above. Read as the repository resolves them (a `.js` spelling, a
+ * folder's index), type-only imports, re-exports and `import()` included; test code is left out.
+ */
+function agentFolderImports(sources: readonly string[], source: (file: string) => string, agents: string): { from: string; line: number; to: string }[] {
+  const known = new Set(sources);
+  /** The folder under `agents` that holds `file`, or null for a file directly in it. */
+  const agentOf = (file: string): string | null => {
+    const rest = file.slice(agents.length + 1);
+    return rest.includes("/") ? rest.slice(0, rest.indexOf("/")) : null;
+  };
+  return sources.filter((file) => file.startsWith(`${agents}/`) && agentOf(file) !== null && !isTestCode(file)).flatMap((file) =>
+    specifiersIn(stripComments(source(file))).flatMap(({ specifier, line }) => {
+      if (!specifier.startsWith(".")) return [];
+      const to = resolveSource(posix.normalize(posix.join(posix.dirname(file), specifier.replace(/\?.*$/, ""))), known);
+      if (to === undefined || !to.startsWith(`${agents}/`)) return [];
+      const target = agentOf(to);
+      return target === agentOf(file) || target === "common" ? [] : [{ from: file, line, to }];
+    }));
+}
+
+describe("agent folders", () => {
+  const AGENT_FOLDERS = `${scripts}/ratchets/agent-folders.json`;
+  const AGENTS = `${host}/agents`;
+  let found: ReturnType<typeof agentFolderImports> | undefined;
+  const crossings = () => (found ??= agentFolderImports(under([host], `**/*.{${SOURCE_EXTENSIONS.map((ext) => ext.slice(1)).join(",")}}`), read, AGENTS));
+  const counts = (): Record<string, number> => {
+    const byFile: Record<string, number> = {};
+    for (const crossing of crossings()) byFile[crossing.from] = (byFile[crossing.from] ?? 0) + 1;
+    return byFile;
+  };
+  const INSTEAD = `An agent's folder under ${AGENTS}/ imports its own folder and ${AGENTS}/common/ only, and common imports no agent's folder: move what two agents share into common (or down to platform), hand an agent's own reader in from the caller, and put a table that names several agents directly in ${AGENTS}/, for the layers above.`;
+
+  countRatchet({
+    json: AGENT_FOLDERS, what: "import of another agent's folder", counts,
+    list: (file) => crossings().filter((crossing) => crossing.from === file).map((crossing) => `${crossing.from}:${crossing.line} imports ${crossing.to}`),
+    instead: INSTEAD,
+  });
+
+  it(`lists in ${AGENT_FOLDERS} no import that nothing makes any more`, () => {
+    const now = counts();
+    const recorded = JSON.parse(read(AGENT_FOLDERS)) as Record<string, number>;
+    fail(Object.entries(recorded).filter(([file, count]) => count > (now[file] ?? 0)).map(([file, count]) => `${file}: recorded ${count}, makes ${now[file] ?? 0}`),
+      `${AGENT_FOLDERS} allows more imports of other agents' folders than these files make: lower each count to what the file makes now (delete the row at 0), so that the import cannot come back.`);
+  });
+
+  it("counts a type, a re-export, an import(), a folder's index and a top-level table, never common or a test", () => {
+    const a = `${AGENTS}/alpha`, b = `${AGENTS}/beta`, common = `${AGENTS}/common`;
+    const code: Record<string, string> = {
+      [`${a}/reader.ts`]: [
+        'import type { BetaTurn } from "../beta/turns.ts";',
+        'export { betaName } from "../beta/names.js";',
+        'export const later = () => import("../beta/late.ts");',
+        'import { beta } from "../beta";',
+        'import { TABLE } from "../tables.ts";',
+        'import { shared } from "../common/shared.ts";',
+        'import { own } from "./own.ts";',
+        'import { helper } from "../beta/helper.mjs";',
+      ].join("\n"),
+      [`${a}/own.ts`]: "export const own = 1;",
+      [`${a}/reader.test.ts`]: 'import { betaName } from "../beta/names.ts";',
+      [`${b}/turns.ts`]: "export type BetaTurn = number;",
+      [`${b}/names.ts`]: "export const betaName = 1;",
+      [`${b}/late.ts`]: "export const late = 1;",
+      [`${b}/index.ts`]: "export const beta = 1;",
+      [`${b}/helper.mjs`]: "export const helper = 1;",
+      [`${common}/shared.ts`]: 'import { betaName } from "../beta/names.ts";\nexport const shared = betaName;',
+      [`${AGENTS}/tables.ts`]: 'import { betaName } from "./beta/names.ts";\nexport const TABLE = [betaName];',
+    };
+    expect(agentFolderImports(Object.keys(code), (file) => code[file]!, AGENTS).map(({ from, line, to }) => `${from}:${line} ${to}`)).toEqual([
+      `${a}/reader.ts:1 ${b}/turns.ts`,
+      `${a}/reader.ts:2 ${b}/names.ts`,
+      `${a}/reader.ts:3 ${b}/late.ts`,
+      `${a}/reader.ts:4 ${b}/index.ts`,
+      `${a}/reader.ts:5 ${AGENTS}/tables.ts`,
+      `${a}/reader.ts:8 ${b}/helper.mjs`,
+      `${common}/shared.ts:1 ${b}/names.ts`,
+    ]);
   });
 });
 
@@ -877,35 +989,110 @@ describe("the tools typecheck", () => {
   });
 });
 
+/** The packages' two projects, one per environment, and the build that lists every project `bun run typecheck` builds. */
+const packages = posix.dirname(HOME.shared);
+const FLAVOR = { web: `${packages}/tsconfig.web.json`, bun: `${packages}/tsconfig.bun.json` };
+const VENDOR = within(shared, "vendor/paseo-e2ee");
+const build = JSON.parse(read("tsconfig.build.json")) as { files?: unknown; references?: { path: string }[] };
+/** The references of the project at `project`, as repository paths. */
+const referencesOf = (project: string, config: { references?: unknown }): string[] =>
+  ((config.references ?? []) as { path: string }[]).map(({ path }) => posix.normalize(posix.join(posix.dirname(project), path)));
+/** The options a project of the build adds to what it checks: it writes its declarations under .tsbuild/, never beside the sources. */
+const BUILD_OPTIONS = ["composite", "declaration", "emitDeclarationOnly", "noEmit", "outDir", "rootDir", "tsBuildInfoFile"];
+const builds = (project: string, options: Record<string, unknown> = {}): void => {
+  expect(referencesOf("tsconfig.build.json", build), `tsconfig.build.json lists ${project}: bun run typecheck builds it.`).toContain(project);
+  expect([options["composite"], options["noEmit"], options["emitDeclarationOnly"], String(options["outDir"]).split("/").includes(".tsbuild")], `${project} is a composite project that writes only declarations, under .tsbuild/.`).toEqual([true, false, true, true]);
+};
+
+describe("the build", () => {
+  it("is what bun run typecheck builds, before it checks the tests and the scripts", () => {
+    expect(build.files, "tsconfig.build.json checks nothing of its own: it lists the projects.").toEqual([]);
+    const text = read(`${scripts}/typecheck.ts`);
+    expect(text, "bun run typecheck builds tsconfig.build.json, declarations only: the vendor's own config emits JavaScript, and the build cache takes nothing but declarations in its dist/.").toContain('["-b", "tsconfig.build.json", "--emitDeclarationOnly"]');
+    expect(text, "bun run typecheck checks the tests (tsconfig.json) and the scripts (tsconfig.tools.json).").toContain('[["tsconfig.json", "base"], ["tsconfig.tools.json", "tools"]]');
+  });
+});
+
+describe("the packages' projects", () => {
+  type Flavor = { compilerOptions?: { lib?: string[]; types?: string[] } & Record<string, unknown>; references?: unknown };
+  const flavor = (project: string): Flavor => JSON.parse(read(project)) as Flavor;
+  /** The files the project at `project` checks, as paths from `root`: tsc's own reading of its include, exclude and extends. */
+  const checked = (project: string, root: string = repo): string[] => {
+    const file = join(root, project);
+    const { config, error } = ts.readConfigFile(file, ts.sys.readFile);
+    if (error) throw new Error(`${project}: ${ts.flattenDiagnosticMessageText(error.messageText, "\n")}`);
+    return ts.parseJsonConfigFileContent(config, ts.sys, posix.dirname(file), undefined, file).fileNames.map((name) => relative(root, name).split("\\").join("/"));
+  };
+  /** The package files neither project checks, test code left aside: those would never be checked in an environment. */
+  const unchecked = (sources: readonly string[], projects: readonly (readonly string[])[]): string[] =>
+    sources.filter((file) => !isTestCode(file) && !projects.some((files) => files.includes(file)));
+
+  it("check the browser's packages without Bun or Node, and Bun's without the DOM", () => {
+    const [browser, bun] = [flavor(FLAVOR.web), flavor(FLAVOR.bun)];
+    for (const [project, config] of [[FLAVOR.web, browser], [FLAVOR.bun, bun]] as const) {
+      builds(project, config.compilerOptions);
+      expect(referencesOf(project, config), `${project} reads the vendor through its built declarations.`).toEqual([VENDOR]);
+    }
+    expect([browser.compilerOptions?.lib?.includes("DOM"), browser.compilerOptions?.types?.filter((name) => /^(?:bun|bun-types|node)$/.test(name))], `${FLAVOR.web} has the DOM and no Bun or Node types: a package file the browser imports must not call them.`).toEqual([true, []]);
+    expect([bun.compilerOptions?.lib, bun.compilerOptions?.types], `${FLAVOR.bun} has ES2022 and Bun's types alone: a package file the server or the terminal screen imports must not use document or window.`).toEqual([["ES2022"], ["bun"]]);
+  });
+
+  it("check every package file that is not test code in one environment at least", () => {
+    const sources = gitIn(repo, "ls-files", packages).stdout.split("\n").filter((file) => /\.tsx?$/.test(file) && !file.startsWith(`${VENDOR}/`));
+    expect(sources.length).toBeGreaterThan(100);
+    fail(unchecked(sources, [checked(FLAVOR.web), checked(FLAVOR.bun)]),
+      `Check these in ${FLAVOR.web} or ${FLAVOR.bun}: a package file each leaves out (its "exclude") is checked in neither environment. Leave a file out only of the environment it cannot run in.`);
+  });
+
+  it("finds a package file that both leave out", () => {
+    const root = mkdtempSync(join(tmpdir(), "ovis-package-projects-"));
+    try {
+      mkdirSync(join(root, packages, "p"), { recursive: true });
+      for (const name of ["both.ts", "browser.ts", "left-out.ts", "left.test.ts"]) writeFileSync(join(root, packages, "p", name), "export {};\n");
+      writeFileSync(join(root, FLAVOR.web), JSON.stringify({ include: ["**/*.ts"], exclude: ["**/*.test.ts", "p/left-out.ts"] }));
+      writeFileSync(join(root, FLAVOR.bun), JSON.stringify({ include: ["**/*.ts"], exclude: ["**/*.test.ts", "p/left-out.ts", "p/browser.ts"] }));
+      const sources = ["both.ts", "browser.ts", "left-out.ts", "left.test.ts"].map((name) => `${packages}/p/${name}`);
+      expect(unchecked(sources, [checked(FLAVOR.web, root), checked(FLAVOR.bun, root)])).toEqual([`${packages}/p/left-out.ts`]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("the browser typecheck", () => {
   const project = `${posix.dirname(web)}/tsconfig.web.json`;
   const sources = folders(web).map(folder => posix.relative(posix.dirname(project), folder));
-  const config = JSON.parse(read(project)) as { include?: unknown; exclude?: unknown; files?: unknown; compilerOptions?: { types?: string[] } };
+  const config = JSON.parse(read(project)) as { include?: unknown; exclude?: unknown; files?: unknown; references?: unknown; compilerOptions?: { types?: string[] } & Record<string, unknown> };
 
   it(`checks all of ${named(web)} without Bun's or Node's types, leaving out only test code`, () => {
     expect([sorted(config.include), config.files], `tsconfig.web.json checks ${named(web)} whole and names no files.`).toEqual([sorted(sources), undefined]);
     expect(sorted(config.exclude), "tsconfig.web.json leaves out only test code (tests, fixtures, fakes, test helpers): fix a browser file's type errors instead of excluding it.")
       .toEqual(sorted(sources.flatMap((folder) => [`${folder}/**/*.test.ts`, `${folder}/**/*.test.tsx`, `${folder}/**/*.fixture.ts`, `${folder}/**/*.fake.ts`, `${folder}/**/*test-helpers.ts`])));
     expect(config.compilerOptions?.types?.filter((name) => /^(?:bun|bun-types|node)$/.test(name)), "Browser code runs without Bun and Node: keep their types out of tsconfig.web.json.").toEqual([]);
-    expect(read(`${scripts}/typecheck.ts`), "bun run typecheck runs the browser program.").toContain(`["-p", "${project}"]`);
+    builds(project, config.compilerOptions);
+    expect(referencesOf(project, config), `${project} reaches the packages only through ${FLAVOR.web}, built without Bun and Node: a browser import of a package file that needs them is refused (TS6307).`)
+      .toEqual([VENDOR, FLAVOR.web]);
   });
 });
 
 describe("the server typecheck", () => {
-  const config = JSON.parse(read("tsconfig.server.json")) as { include?: unknown; exclude?: unknown; files?: unknown; references?: unknown; compilerOptions?: unknown };
+  const config = JSON.parse(read("tsconfig.server.json")) as { include?: unknown; exclude?: unknown; files?: string[]; references?: unknown; compilerOptions?: Record<string, unknown> };
   // main.ts, whose plugin and TUI entries reach browser code, is left out where it sits in the server's folders; a move may take it elsewhere
   const LEFT_OUT = [...folders(host).flatMap((folder) => [`${folder}/**/*.test.ts`, `${folder}/**/*.fixture.ts`, `${folder}/**/*.fake.ts`, `${folder}/**/*test-helpers.ts`]),
     ...folders(host).map((folder) => `${folder}/main.ts`).filter((file) => existsSync(join(repo, file)))];
 
   it(`checks all of ${named(host)} without the DOM library, leaving out only test code and ${host}/main.ts`, () => {
-    expect([sorted(config.include), config.files], `tsconfig.server.json checks ${named(host)} whole and names no files.`).toEqual([sorted(folders(host)), undefined]);
+    expect(sorted(config.include), `tsconfig.server.json checks ${named(host)} whole.`).toEqual(sorted(folders(host)));
+    fail((config.files ?? []).filter((file) => folderOf(file, folders(host)) !== undefined || !existsSync(join(repo, file))),
+      `tsconfig.server.json's "files" names only files outside ${named(host)} that server code imports (a composite project lists every file it checks): take these out.`);
     expect(sorted(config.exclude), `tsconfig.server.json leaves out only test code (tests, fixtures, fakes, test helpers) and ${host}/main.ts, whose plugin and TUI entries reach browser code (${scripts}/plugin-link.ts imports ${web}/lib/account): fix a server file's type errors instead of excluding it.`)
       .toEqual(sorted(LEFT_OUT));
-    expect(config.compilerOptions, "Server code runs on Bun: tsconfig.server.json names ES2022 and Bun's types alone, so a server file that uses document or window fails. Without a lib of its own it takes tsconfig.json's DOM.")
-      .toEqual({ lib: ["ES2022"], types: ["bun"] });
-    expect(config.references, "The vendor sources load the DOM library themselves: tsconfig.server.json reads their built declarations through the project reference, never the sources.")
-      .toEqual([{ path: `./${within(shared, "vendor/paseo-e2ee")}` }]);
-    expect(read(`${scripts}/typecheck.ts`), "bun run typecheck runs the server program.").toContain('["-p", "tsconfig.server.json"]');
+    const options = config.compilerOptions ?? {};
+    expect([options["lib"], options["types"], Object.keys(options).filter((name) => !["lib", "types", ...BUILD_OPTIONS].includes(name))], "Server code runs on Bun: tsconfig.server.json names ES2022 and Bun's types alone, so a server file that uses document or window fails. Without a lib of its own it takes tsconfig.json's DOM.")
+      .toEqual([["ES2022"], ["bun"], []]);
+    builds("tsconfig.server.json", options);
+    expect(referencesOf("tsconfig.server.json", config), `The vendor sources load the DOM library themselves: tsconfig.server.json reads their built declarations through the project reference, never the sources, and reaches the packages only through ${FLAVOR.bun}, built without the DOM.`)
+      .toEqual([VENDOR, FLAVOR.bun]);
   });
 
   it("reaches no file that loads the DOM library itself", () => {

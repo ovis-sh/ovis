@@ -15,6 +15,8 @@ import { expand, extract } from "@noble/hashes/hkdf.js";
 import { hmac } from "@noble/hashes/hmac.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { concatBytes, randomBytes, utf8ToBytes } from "@noble/hashes/utils.js";
+import type { SecureChannel, SecureChannelEvents, Transport } from "./vendor/paseo-e2ee/e2ee.ts";
+import { openKeyedSecureChannel } from "./vendor/paseo-e2ee/secure-channel.ts";
 
 /** The request is authenticated and not newer than the last accepted one. */
 export const RESUME_STALE_GENERATION = 4010;
@@ -232,19 +234,61 @@ function generation(value: unknown): number | null {
   return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= MAX_RESUME_GENERATION ? value : null;
 }
 
-/** The object of a JSON text with exactly `keys`, `type` and `v` 1, or null. */
-function fields(text: string, type: string, keys: readonly string[]): Record<string, unknown> | null {
-  let value: unknown;
-  try {
-    value = JSON.parse(text);
-  } catch {
-    return null;
+const WHITESPACE = /[ \t\n\r]*/y;
+const STRING_TOKEN = /"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"/y;
+const NUMBER_TOKEN = /-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/y;
+
+/**
+ * The members of a flat JSON object, read from its text rather than through JSON.parse, which keeps only the last of
+ * two members of one name and rounds a number to the nearest double. A value is a string, or a number written as a
+ * plain non-negative integer of at most 15 digits, below 2^53 and so read exactly. Null for anything else: a name given twice, a
+ * fraction, an exponent, a sign, a nested value, a literal.
+ */
+function members(text: string): Map<string, string | number> | null {
+  const found = new Map<string, string | number>();
+  let at = 0;
+  const token = (pattern: RegExp): string | null => {
+    pattern.lastIndex = at;
+    const match = pattern.exec(text);
+    if (!match) return null;
+    at = pattern.lastIndex;
+    return match[0];
+  };
+  const punctuation = (char: string): boolean => {
+    token(WHITESPACE);
+    if (text[at] !== char) return false;
+    at += 1;
+    return true;
+  };
+  if (!punctuation("{")) return null;
+  if (!punctuation("}")) {
+    do {
+      token(WHITESPACE);
+      const name = token(STRING_TOKEN);
+      if (name === null) return null;
+      const key = JSON.parse(name) as string;
+      if (found.has(key) || !punctuation(":")) return null;
+      token(WHITESPACE);
+      const value = token(STRING_TOKEN);
+      if (value !== null) {
+        found.set(key, JSON.parse(value) as string);
+        continue;
+      }
+      const number = token(NUMBER_TOKEN);
+      if (number === null || !/^(?:0|[1-9][0-9]{0,14})$/.test(number)) return null;
+      found.set(key, Number(number));
+    } while (punctuation(","));
+    if (!punctuation("}")) return null;
   }
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
-  const record = value as Record<string, unknown>;
-  const present = Object.keys(record);
-  if (present.length !== keys.length || !keys.every((key) => Object.hasOwn(record, key))) return null;
-  return record["type"] === type && record["v"] === 1 ? record : null;
+  token(WHITESPACE);
+  return at === text.length ? found : null;
+}
+
+/** The members of a JSON text with exactly `keys`, each once, `type` and `v` 1, or null. */
+function fields(text: string, type: string, keys: readonly string[]): Record<string, unknown> | null {
+  const found = members(text);
+  if (!found || found.size !== keys.length || !keys.every((key) => found.has(key))) return null;
+  return found.get("type") === type && found.get("v") === 1 ? Object.fromEntries(found) : null;
 }
 
 const REQUEST_KEYS = ["type", "v", "rid", "gen", "nonce", "received", "submitted", "tag"] as const;
@@ -333,20 +377,78 @@ class Secret {
   }
 }
 
-/** The traffic keys of one resumed carrier. Whoever installs them in cipher states hands those the same arrays. */
+/**
+ * The two traffic keys of one resumed carrier, as an opaque handle with one owner at a time: the handle until `open()`,
+ * then the channel's cipher states. Nothing hands the raw keys out.
+ */
 export class ResumeTrafficKeys {
-  constructor(readonly c2h: Uint8Array, readonly h2c: Uint8Array) {}
+  #c2h: Uint8Array | null;
+  #h2c: Uint8Array | null;
+  #channel: SecureChannel | null = null;
+  #opening = false;
+  #retiredWhileOpening = false;
 
-  /** Zeroes both keys: their carrier was given up or retired. */
+  /** Made only in this module, from keys it derived: `MINT` is not exported. */
+  constructor(mint: typeof MINT, c2h: Uint8Array, h2c: Uint8Array) {
+    if (mint !== MINT) throw new Error("resume traffic keys are made only by a resume");
+    this.#c2h = c2h;
+    this.#h2c = h2c;
+  }
+
+  /**
+   * Opens the carrier's protected channel on these keys, oriented for `role`, once. The options are read first, so a
+   * getter that throws leaves the handle as it was. Then the handle is spent, so another open throws whether this one
+   * opened or failed; when it fails, both keys are zeroed. When the carrier is retired while the channel binds its
+   * transport (a callback setter that ends the session), the channel is closed and this throws.
+   */
+  open(transport: Transport, options: { role: "client" | "daemon"; binaryCiphertext: boolean; events?: SecureChannelEvents }): SecureChannel {
+    const { role, binaryCiphertext, events } = options;
+    const c2h = this.#c2h;
+    const h2c = this.#h2c;
+    if (!c2h || !h2c) throw new Error("resume keys already installed or wiped");
+    this.#c2h = null;
+    this.#h2c = null;
+    const [sendKey, receiveKey] = role === "client" ? [c2h, h2c] : [h2c, c2h];
+    this.#opening = true;
+    let channel: SecureChannel;
+    try {
+      // A record the transport hands over while it binds, after a retirement, is dropped undecrypted.
+      channel = openKeyedSecureChannel(transport, { role, binaryCiphertext, events, sendKey, receiveKey,
+        cancelled: () => this.#retiredWhileOpening });
+    } finally {
+      this.#opening = false;
+    }
+    if (this.#retiredWhileOpening) {
+      channel.close();
+      throw new Error("resume carrier retired while its channel opened");
+    }
+    this.#channel = channel;
+    return channel;
+  }
+
+  /**
+   * The carrier is given up or retired: keys not installed yet are zeroed, and the channel that holds them is let go,
+   * then closed, which clears the keys its cipher states use now, rekeyed or not, and runs its close callbacks. A
+   * retirement while `open()` runs is kept, and that open closes its channel.
+   */
   wipe(): void {
-    this.c2h.fill(0);
-    this.h2c.fill(0);
+    if (this.#opening) this.#retiredWhileOpening = true;
+    const channel = this.#channel;
+    this.#channel = null;
+    this.#c2h?.fill(0);
+    this.#h2c?.fill(0);
+    this.#c2h = null;
+    this.#h2c = null;
+    channel?.close();
   }
 }
+
+const MINT: unique symbol = Symbol("resume traffic keys");
 
 /** What the PC accepted on one carrier: the answer to send, the carrier's keys, and the request bytes it answers. */
 export class AcceptedResume {
   private request: string | null;
+  private gone = false;
 
   constructor(readonly gen: number, request: string, readonly answer: string, readonly keys: ResumeTrafficKeys) {
     this.request = request;
@@ -365,13 +467,22 @@ export class AcceptedResume {
     this.request = null;
   }
 
-  /** The carrier is retired: its keys are zeroed and the request bytes dropped. */
+  get retired(): boolean {
+    return this.gone;
+  }
+
+  /**
+   * The carrier is retired: its keys are wiped and the request bytes dropped. Nothing else changes; in particular it
+   * can no longer be confirmed, and both candidates stay.
+   */
   retire(): void {
+    this.gone = true;
     this.request = null;
     this.keys.wipe();
   }
 }
 
+/** A refusal's `ended` says that the session is over once the call returns, whether this call or an earlier one ended it. */
 export type ResumeAcceptance =
   | { kind: "accepted"; resume: AcceptedResume; under: "base" | "pending" }
   | { kind: "refused"; code: ResumeRefusalCode; text: string; ended: boolean };
@@ -386,6 +497,8 @@ export class ResumeCandidates {
   private pending: Secret | null = null;
   private carrier: AcceptedResume | null = null;
   private acceptedGen = 0;
+  /** Counts the changes of state, so that an accept can tell that a caller's callback changed the session under it. */
+  private transitions = 0;
 
   /** Takes ownership of both arrays of `root`. */
   constructor(private readonly root: ResumeRoot, private readonly random: RandomBytes = randomBytes) {
@@ -421,68 +534,105 @@ export class ResumeCandidates {
    * accept, and ratchets: the answer and its keys come from that secret, and the ratcheted one becomes `pending`.
    */
   accept(text: string, own: ResumeCounts): ResumeAcceptance {
-    const request = parseResumeRequest(text);
-    if (!request || !this.base || !equalBytes(request.rid, this.root.rid)) return refused(RESUME_UNKNOWN_SESSION);
-    const verified = this.verifiedUnder(request);
-    if (!verified) return refused(RESUME_UNKNOWN_SESSION);
-    if (request.gen <= this.acceptedGen) return refused(RESUME_STALE_GENERATION);
-    if (!countsPossible(request, own)) {
-      this.end();
-      return refused(RESUME_UNKNOWN_SESSION, true);
-    }
-    const { under, held: base } = verified;
+    // One transaction: whatever throws, the caller's callbacks and the random source included, ends the session.
     try {
-      // The candidate the tag did not verify under is the one the client does not hold.
-      (under === "pending" ? this.base : this.pending)?.wipe();
-      this.base = base;
-      this.pending = null;
-      this.carrier?.retire();
-      this.carrier = null;
-      this.acceptedGen = request.gen;
-      const pcNonce = sized(this.random(RESUME_NONCE_BYTES), RESUME_NONCE_BYTES, "PC nonce");
-      const keys = deriveGeneration(base.secret, request.gen, request.nonce, pcNonce);
-      try {
-        this.pending = Secret.of(keys.next);
-        const answer = encodeResumeAnswer({
-          gen: request.gen, nonce: pcNonce, received: own.received, submitted: own.submitted,
-          tag: answerTag(base.macs.answer, this.root.rid, request.gen, request.nonce, pcNonce, own.received, own.submitted),
-        });
-        this.carrier = new AcceptedResume(request.gen, text, answer, new ResumeTrafficKeys(keys.c2h, keys.h2c));
-      } catch (error) {
-        keys.c2h.fill(0);
-        keys.h2c.fill(0);
-        throw error;
-      }
-      return { kind: "accepted", resume: this.carrier, under };
+      // The caller's counts are read once, here, and never again.
+      return this.judge(text, { acknowledged: own.acknowledged, received: own.received, submitted: own.submitted });
     } catch (error) {
       this.end();
       throw error;
     }
   }
 
+  /** One accept, on a snapshot of the caller's counts. */
+  private judge(text: string, own: Readonly<ResumeCounts>): ResumeAcceptance {
+    const request = parseResumeRequest(text);
+    for (;;) {
+      if (!this.base) return refused(RESUME_UNKNOWN_SESSION, true);
+      if (!request || !equalBytes(request.rid, this.root.rid)) return refused(RESUME_UNKNOWN_SESSION);
+      const verified = this.verifiedUnder(request);
+      if (!verified) return refused(RESUME_UNKNOWN_SESSION);
+      if (request.gen <= this.acceptedGen) return refused(RESUME_STALE_GENERATION);
+      if (!countsPossible(request, own)) {
+        this.end();
+        return refused(RESUME_UNKNOWN_SESSION, true);
+      }
+      // The random source is the caller's and may change this session; if it did, the request is judged again.
+      const before = this.transitions;
+      // A copy, not .slice(): on a Node Buffer that is a view of the source's memory.
+      const pcNonce = new Uint8Array(this.random(RESUME_NONCE_BYTES));
+      if (this.transitions !== before) continue;
+      const { under, held: base } = verified;
+      const made = this.derive(request, text, base, own, pcNonce);
+      // The whole transition is committed before anything outside runs. The candidate the tag did not verify under
+      // is the one the client does not hold.
+      const previous = this.carrier;
+      (under === "pending" ? this.base : this.pending)?.wipe();
+      this.base = base;
+      this.pending = made.pending;
+      this.carrier = made.resume;
+      this.acceptedGen = request.gen;
+      this.transitions += 1;
+      // Closing the previous carrier runs its close callbacks, which may end this session or accept a newer request.
+      previous?.retire();
+      if (this.carrier !== made.resume) return refused(this.ended ? RESUME_UNKNOWN_SESSION : RESUME_STALE_GENERATION, this.ended);
+      return { kind: "accepted", resume: made.resume, under };
+    }
+  }
+
+  /** The new pending candidate and what is accepted on the carrier; what it made so far is zeroed when it throws. */
+  private derive(request: ResumeRequest, text: string, base: Secret, own: Readonly<ResumeCounts>, nonce: Uint8Array): { pending: Secret; resume: AcceptedResume } {
+    const pcNonce = sized(nonce, RESUME_NONCE_BYTES, "PC nonce");
+    const keys = deriveGeneration(base.secret, request.gen, request.nonce, pcNonce);
+    let pending: Secret | null = null;
+    try {
+      pending = Secret.of(keys.next);
+      const answer = encodeResumeAnswer({
+        gen: request.gen, nonce: pcNonce, received: own.received, submitted: own.submitted,
+        tag: answerTag(base.macs.answer, this.root.rid, request.gen, request.nonce, pcNonce, own.received, own.submitted),
+      });
+      return { pending, resume: new AcceptedResume(request.gen, text, answer, new ResumeTrafficKeys(MINT, keys.c2h, keys.h2c)) };
+    } catch (error) {
+      keys.c2h.fill(0);
+      keys.h2c.fill(0);
+      pending?.wipe();
+      throw error;
+    }
+  }
+
   /**
    * The first record under the accepted carrier's keys arrived: the client holds the pending secret. The base is
-   * zeroed and the pending one is the session's one secret. False, and nothing changes, for anything but the latest
-   * accept that is still unconfirmed.
+   * zeroed and the pending one is the session's one secret. The confirmed carrier, with its key handle, is handed to
+   * the caller (one owner at a time): its live channel is the session's now, and nothing here retires it again, not
+   * `end()` and not a later accept. False, and nothing changes, for anything but the latest accept that is still
+   * unconfirmed.
    */
   confirm(resume: AcceptedResume): boolean {
-    if (resume !== this.carrier || !this.pending || !this.base) return false;
+    if (resume !== this.carrier || resume.retired || !this.pending || !this.base) return false;
+    this.transitions += 1;
     this.base.wipe();
     this.base = this.pending;
     this.pending = null;
+    this.carrier = null;
     resume.settle();
     return true;
   }
 
-  /** The session ended, for any reason, its deadline among them: every secret, MAC key and the carrier's keys are zeroed. */
+  /**
+   * The session ended, for any reason, its deadline among them: every secret, MAC key, the id and the keys of a carrier
+   * still accepted here are zeroed; a confirmed carrier was handed off (`confirm()`) and is its owner's to retire. The
+   * session is ended before the carrier is closed, so a close callback that throws leaves nothing behind.
+   */
   end(): void {
-    this.base?.wipe();
-    this.pending?.wipe();
-    this.carrier?.retire();
-    this.root.rid.fill(0);
+    const { base, pending, carrier } = this;
+    this.transitions += 1;
     this.base = null;
     this.pending = null;
     this.carrier = null;
+    base?.wipe();
+    pending?.wipe();
+    this.root.rid.fill(0);
+    carrier?.retire();
   }
 
   /** Pending first, then base, each compared in constant time. */
@@ -500,7 +650,7 @@ function refused(code: ResumeRefusalCode, ended = false): ResumeAcceptance {
 
 export type ResumeTake =
   | { kind: "resumed"; keys: ResumeTrafficKeys }
-  | { kind: "refused"; reason: "malformed" | "generation" | "tag" | "counts" };
+  | { kind: "refused"; reason: "malformed" | "generation" | "tag" | "counts" | "ended" | "superseded" };
 
 /** The client's resume secret of one session, and its attempts. */
 export class ResumeClient {
@@ -546,34 +696,53 @@ export class ResumeClient {
 
   /** @internal The request of a new lane of `attempt`. */
   request(attempt: ResumeAttempt, counts: { received: bigint; submitted: bigint }): { text: string; nonce: Uint8Array } {
+    this.usable(attempt);
+    // The counts are read once and the draw copied at once: the same values are signed and sent, and a source that
+    // reuses its buffer cannot change this lane's nonce later. new Uint8Array copies; a Node Buffer's .slice() would not.
+    const received = counts.received;
+    const submitted = counts.submitted;
+    const nonce = new Uint8Array(sized(this.random(RESUME_NONCE_BYTES), RESUME_NONCE_BYTES, "client nonce"));
+    // The getters and the random source are the caller's: the attempt must still be usable after them.
     const held = this.usable(attempt);
-    const nonce = sized(this.random(RESUME_NONCE_BYTES), RESUME_NONCE_BYTES, "client nonce");
-    const tag = requestTag(held.macs.request, this.root.rid, attempt.gen, nonce, counts.received, counts.submitted);
-    return { text: encodeResumeRequest({ rid: this.root.rid, gen: attempt.gen, nonce, ...counts, tag }), nonce };
+    const tag = requestTag(held.macs.request, this.root.rid, attempt.gen, nonce, received, submitted);
+    return { text: encodeResumeRequest({ rid: this.root.rid, gen: attempt.gen, nonce, received, submitted, tag }), nonce };
   }
 
-  /** @internal Takes an answer for `attempt` on the lane whose nonce is `nonce`. */
+  /**
+   * @internal Takes an answer for `attempt` on the lane whose nonce is `nonce`. A call for an attempt that cannot take
+   * one throws before anything is read. The rest is one transaction: whatever throws ends the client.
+   */
   take(attempt: ResumeAttempt, nonce: Uint8Array, text: string, own: ResumeCounts): ResumeTake {
-    const held = this.usable(attempt);
-    const answer = parseResumeAnswer(text);
-    if (!answer) return { kind: "refused", reason: "malformed" };
-    if (answer.gen !== attempt.gen) return { kind: "refused", reason: "generation" };
-    const expected = answerTag(held.macs.answer, this.root.rid, attempt.gen, nonce, answer.nonce, answer.received, answer.submitted);
-    if (!equalBytes(answer.tag, expected)) return { kind: "refused", reason: "tag" };
-    if (!countsPossible(answer, own)) return { kind: "refused", reason: "counts" };
-    attempt.markTaken();
-    const keys = deriveGeneration(held.secret, attempt.gen, nonce, answer.nonce);
-    let next: Secret;
+    this.usable(attempt);
     try {
-      next = Secret.of(keys.next);
+      // The caller's counts are read once, here; their getters may end the client or take this attempt's answer.
+      const counts: ResumeCounts = { acknowledged: own.acknowledged, received: own.received, submitted: own.submitted };
+      const held = this.held;
+      if (!held) return { kind: "refused", reason: "ended" };
+      if (attempt !== this.current || attempt.taken) return { kind: "refused", reason: "superseded" };
+      const answer = parseResumeAnswer(text);
+      if (!answer) return { kind: "refused", reason: "malformed" };
+      if (answer.gen !== attempt.gen) return { kind: "refused", reason: "generation" };
+      const expected = answerTag(held.macs.answer, this.root.rid, attempt.gen, nonce, answer.nonce, answer.received, answer.submitted);
+      if (!equalBytes(answer.tag, expected)) return { kind: "refused", reason: "tag" };
+      if (!countsPossible(answer, counts)) return { kind: "refused", reason: "counts" };
+      attempt.markTaken();
+      const keys = deriveGeneration(held.secret, attempt.gen, nonce, answer.nonce);
+      let next: Secret;
+      try {
+        next = Secret.of(keys.next);
+      } catch (error) {
+        keys.c2h.fill(0);
+        keys.h2c.fill(0);
+        throw error;
+      }
+      held.wipe();
+      this.held = next;
+      return { kind: "resumed", keys: new ResumeTrafficKeys(MINT, keys.c2h, keys.h2c) };
     } catch (error) {
-      keys.c2h.fill(0);
-      keys.h2c.fill(0);
+      this.end();
       throw error;
     }
-    held.wipe();
-    this.held = next;
-    return { kind: "resumed", keys: new ResumeTrafficKeys(keys.c2h, keys.h2c) };
   }
 
   private usable(attempt: ResumeAttempt): Secret {
