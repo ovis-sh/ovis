@@ -146,6 +146,8 @@ interface KeyHistory {
   readonly pending: Map<string, SuiteObservation>;
   readonly inFlight: Set<string>;
   readonly waiting: Map<string, (outcome: Outcome) => void>;
+  /** the last admission stamp this client gave an observation of the key (admissionStamp) */
+  lastStamp: number;
 }
 /**
  * How long a write of a PC key's suite history waits for this client's previous one before it goes anyway: one that never
@@ -167,7 +169,7 @@ function keyHistory(history: SuiteHistory, key: string): KeyHistory {
   let byKey = keyHistories.get(history);
   if (!byKey) keyHistories.set(history, byKey = new Map());
   let kept = byKey.get(key);
-  if (!kept) byKey.set(key, kept = { tail: Promise.resolve(), pending: new Map(), inFlight: new Set(), waiting: new Map() });
+  if (!kept) byKey.set(key, kept = { tail: Promise.resolve(), pending: new Map(), inFlight: new Set(), waiting: new Map(), lastStamp: 0 });
   return kept;
 }
 /** A store without a history by key keeps it on the PC's row, written through the same one-step update. */
@@ -201,12 +203,15 @@ function enqueue(kept: KeyHistory, serverId: string, step: () => Promise<void>):
  * an observation from before that (a copy left on a row, replayed later) never changes it. One made after it applies by
  * the record's own rule (nextSuiteRecord), so a later authentic lower seq is still taken, and logged.
  */
-function applyObservation(value: RelayDevice["suite"], observation: SuiteObservation, serverId: string, claimed: boolean) {
+function applyObservation(value: RelayDevice["suite"], observation: SuiteObservation, serverId: string, claimed: boolean, live: boolean) {
   const decided = suiteNotice(value?.best, CHANNEL_SUITE, observation.checked);
-  const current = value?.recordObservedAt === undefined || observation.at >= value.recordObservedAt;
+  // one this run admitted is new by its admission: it goes past whatever the history holds, though its stamp came from a
+  // row that saw less; one replayed from a row's list from an earlier run keeps its own stamp, so a stale copy stays stale
+  const at = live ? Math.max(observation.at, (value?.recordObservedAt ?? 0) + 1) : observation.at;
+  const current = value?.recordObservedAt === undefined || at > value.recordObservedAt;
   const next = observation.checked && current ? nextSuiteRecord(value?.record, observation.record, serverId) : { record: value?.record };
   // a valid record brought now, new or the same again, is the record as of now
-  const recordObservedAt = observation.checked && current && next.change !== "invalid" && next.record !== undefined ? observation.at : value?.recordObservedAt;
+  const recordObservedAt = observation.checked && current && next.change !== "invalid" && next.record !== undefined ? at : value?.recordObservedAt;
   const notices: SuiteNotice[] = [];
   let unshown = value?.unshown;
   let owns = claimed;
@@ -216,6 +221,16 @@ function applyObservation(value: RelayDevice["suite"], observation: SuiteObserva
   const suite: NonNullable<RelayDevice["suite"]> = { best: decided.best, ...(next.record === undefined ? {} : { record: next.record }),
     ...(recordObservedAt === undefined ? {} : { recordObservedAt }), ...(unshown === undefined ? {} : { unshown }) };
   return { suite, outcome: { notices, ...(next.change === undefined ? {} : { change: next.change }) }, claimed: owns };
+}
+/**
+ * The order of this device's admissions to one PC key: the clock, but always past every stamp it gave before, in this run
+ * (`kept`) or in an earlier one (the row's `suite_stamp`, its pending observations and its record's time). Two admissions
+ * never share a stamp and a clock set back never puts a later one first.
+ */
+function admissionStamp(kept: KeyHistory, row: RelayDevice): number {
+  const last = Math.max(kept.lastStamp, row.suite_stamp ?? 0, row.suite?.recordObservedAt ?? 0, ...(row.suite_pending ?? []).map((observation) => observation.at));
+  kept.lastStamp = Math.max(Date.now(), last + 1);
+  return kept.lastStamp;
 }
 const logRecordChange = (serverId: string, change: string | undefined): void => {
   if (change === "invalid") console.warn(`Ovis: PC ${serverId} sent a suite record that did not verify; it was not stored`);
@@ -244,11 +259,13 @@ function writeObservations(store: RelayDeviceStore, history: SuiteHistory, serve
           let value = current ?? row?.suite;
           let claimed = false;
           for (const observation of batch) {
-            const applied = applyObservation(value, observation, serverId, claimed);
+            const applied = applyObservation(value, observation, serverId, claimed, kept.pending.has(observation.id));
             value = applied.suite;
             claimed = applied.claimed;
             outcomes.set(observation.id, applied.outcome);
           }
+          // this run's next admissions go past the history's time too
+          kept.lastStamp = Math.max(kept.lastStamp, value?.recordObservedAt ?? 0);
           return value;
         });
       } catch (error) {
@@ -693,7 +710,8 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
         throw new MuxProtocolError("auth_failed", "AUTH_OK named a different device");
       }
       // what this connection saw of the PC's suites, kept on its row with admission until the history has it
-      const observation: SuiteObservation = { id: crypto.randomUUID(), at: Date.now(), checked: stated !== undefined, ...(stated?.record === undefined ? {} : { record: stated.record }) };
+      const stamps = keyHistory(suiteHistory(store), `${offer.server_id} ${device.server_public_key}`);
+      const made: { observation?: SuiteObservation } = {};
       const admitted = await store.update(offer.server_id, (current) => {
         // a first pairing's key is saved only now that the PC has admitted it (device.ts getDevice)
         const kept = current ?? (device.device_id === null ? device : undefined);
@@ -706,13 +724,16 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
         const { relays: _named, ...rest } = kept;
         const relays = hintedRelays(kept.relay, frame.payload.relays);
         // admission writes no history: the row's own suite only seeds a history by key that holds nothing yet
+        const observation: SuiteObservation = { id: crypto.randomUUID(), at: admissionStamp(stamps, kept), checked: stated !== undefined,
+          ...(stated?.record === undefined ? {} : { record: stated.record }) };
+        made.observation = observation;
         const pending = [...kept.suite_pending ?? [], observation];
         if (pending.length > SUITE_PENDING_MAX) console.warn(`Ovis: PC ${offer.server_id} has more suite observations waiting than are kept; the oldest go`);
         return { ...rest, device_id: frame.payload.device_id, relay: hintedRelay(kept.relay, raced ? [raced.relay] : frame.payload.relays),
           ...(relays ? { relays } : {}), ...(options.offerDirect ? { direct: frame.payload.direct ?? [] } : {}),
-          suite_pending: pending.slice(-SUITE_PENDING_MAX) };
+          suite_pending: pending.slice(-SUITE_PENDING_MAX), suite_stamp: observation.at };
       });
-      observe(observation);
+      if (made.observation) observe(made.observation);
       if (options.signal?.aborted || !secure?.isOpen() || !mux || !welcome) return;
       if (passed) mux.receive(passed);
       mux.receive(welcome);

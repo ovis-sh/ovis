@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, jest, spyOn } from "bun:test";
+import { afterEach, describe, expect, it, jest, setSystemTime, spyOn } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { sha256 } from "@noble/hashes/sha2.js";
@@ -211,6 +211,12 @@ async function connect({ editHello, editWelcome, record, suite, keys = generateK
       return channel;
     },
   };
+}
+
+/** Holds this process's wall clock at `at` (ms) until the test ends: admission stamps read it. */
+function stillClock(at: number): void {
+  setSystemTime(new Date(at));
+  cleanup.push(() => setSystemTime());
 }
 
 function warnings(): () => string[] {
@@ -564,8 +570,9 @@ describe("E-03 strip check and suite record, real host session and real phone ch
 
   // Astra, final: the same live history replays an observation whose write failed, though the next open is on another row
   // Astra, final and confirm: a copy left on a row is older than the record it would replace, however many connections came between
-  it.each([0, 33])("keeps a record 102 whose write failed once on a fresh row through the same history, and a later 103 when the stale copy is replayed after %p more connections", async (between) => {
+  it.each([[0, "a running clock"], [33, "a running clock"], [33, "a clock that stands still"]] as const)("keeps a record 102 whose write failed once on a fresh row through the same history, and a later 103 when the stale copy is replayed after %p more connections, with %s", async (between, clock) => {
     const log = warnings();
+    if (clock === "a clock that stands still") stillClock(Date.now());
     const phone = await onePhone();
     const values = new Map([[phone.key, { best: 1, record: sign(phone.keys, [1], 101) }]]);
     const keyed = keyedStore(values);
@@ -592,9 +599,49 @@ describe("E-03 strip check and suite record, real host session and real phone ch
     expect(log().filter((line) => line.includes("lower_seq"))).toHaveLength(1);
   });
 
-  // Astra, final: an earlier connection's notice, replayed after a restart, is said as that connection's and told to no one
-  it("logs an earlier older-PC connection's pc_older when its observation is written after a restart, and tells the new connection only its own", async () => {
+  // Astra, confirm 2: admissions are ordered by stamps that only go up, whatever the clock does between them
+  it.each([1, 0, -1])("stores a later 102 after 103 on the same row and history, and logs lower_seq, with the clock moved %p ms between them", async (delta) => {
     const log = warnings();
+    const at = Date.now();
+    const phone = await onePhone();
+    const keyed = keyedStore();
+    const store = rowStore(phone.rows, keyed.suites);
+    stillClock(at);
+    (await (await connect({ on: phone.fixture, device: phone.device, keys: phone.keys, store, record: () => sign(phone.keys, [1], 103) })).opened()).close();
+    stillClock(at + delta);
+    (await (await connect({ on: phone.fixture, device: phone.device, keys: phone.keys, store, record: () => sign(phone.keys, [1], 102) })).opened()).close();
+    expect(keyed.values.get(phone.key)?.record?.seq).toBe(102);
+    expect(log().filter((line) => line.includes("lower_seq"))).toHaveLength(1);
+  });
+
+  // Astra, confirm 3: a row written before, opened again after a restart, gives a record that is new now its place
+  it.each([[2, 104], [1, 104], [0, 104], [2, 102], [1, 102], [0, 102]] as const)("stores a new record on row A after a restart though row B wrote later, with the clock at T+%p and the record %p", async (delta, seq) => {
+    const log = warnings();
+    const at = Date.now();
+    const phone = await onePhone();
+    const values = new Map<string, NonNullable<RelayDevice["suite"]>>();
+    const rowsA = new Map(phone.rows);
+    const rowsB = new Map(phone.rows);
+    const keyed = keyedStore(values);
+    const open = async (rows: Map<string, RelayDevice>, suites: RelayDeviceStore["suites"], record: number) =>
+      (await (await connect({ on: phone.fixture, device: phone.device, keys: phone.keys, store: rowStore(rows, suites), record: () => sign(phone.keys, [1], record) })).opened()).close();
+    stillClock(at);
+    await open(rowsA, keyed.suites, 101);
+    stillClock(at + 1);
+    await open(rowsB, keyed.suites, 103);
+    expect(values.get(phone.key)?.record?.seq).toBe(103);
+    // the client starts again, back on row A
+    stillClock(at + delta);
+    await open(rowsA, keyedStore(values).suites, seq);
+    expect(values.get(phone.key)?.record?.seq).toBe(seq);
+    expect(log().filter((line) => line.includes("lower_seq"))).toHaveLength(seq === 102 ? 1 : 0);
+  });
+
+  // Astra, final: an earlier connection's notice, replayed after a restart, is said as that connection's and told to no one
+  it.each([1, -1])("logs an earlier older-PC connection's pc_older when its observation is written after a restart, and tells the new connection only its own, with the clock moved %p ms between them", async (delta) => {
+    const log = warnings();
+    const at = Date.now();
+    stillClock(at);
     const phone = await onePhone();
     const values = new Map([[phone.key, { best: 2 }]]);
     let keyed = keyedStore(values);
@@ -603,6 +650,7 @@ describe("E-03 strip check and suite record, real host session and real phone ch
     (await earlier.opened(false)).close();
     await bounded(keyed.attempted(1), 10_000, "the write the store refuses");
     expect(earlier.notices).toEqual([]);
+    stillClock(at + delta);
     keyed = keyedStore(values);
     const now = await connect({ on: phone.fixture, device: phone.device, keys: phone.keys, store: rowStore(phone.rows, keyed.suites) });
     (await now.opened()).close();
