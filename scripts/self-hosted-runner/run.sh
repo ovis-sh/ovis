@@ -539,6 +539,9 @@ refresh_bun_cache() {
 IMAGE_BUILD_SECONDS=1800
 publish_runner_tree() {
   local tree
+  # once a refresh has had GitHub's answer the fallback below never names a tree: should this one fail to write it,
+  # slots wait for the next refresh rather than start on an image of no known tree
+  : > "$STATE_DIR/runner-tree-answered" || return 1
   tree="$(git -C "$MIRROR" rev-parse --verify -q "$DEFAULT_COMMIT:scripts/self-hosted-runner")" || tree=none
   # a file only ever whole: a slot never reads a half-written one, and one that cannot be written is no answer
   if ! { printf '%s\n' "$tree" > "$STATE_DIR/runner-tree.refresh" && mv -f "$STATE_DIR/runner-tree.refresh" "$STATE_DIR/runner-tree"; }; then
@@ -549,6 +552,7 @@ publish_runner_tree() {
 # Runners start on the image there is, until a refresh names a tree: written only where no tree is named yet (noclobber
 # creates the file or fails), so it never replaces one a refresh published in between, and a later refresh replaces it.
 runner_tree_fallback() {
+  [ -e "$STATE_DIR/runner-tree-answered" ] && return 0
   if ( set -C; printf 'none\n' > "$STATE_DIR/runner-tree" ) 2>/dev/null; then
     echo "[image] no default branch to build the runner image from yet: the runners start on the image there is" >&2
   fi
@@ -956,7 +960,6 @@ slot_loop() {
     if [ -n "$STATE_DIR" ] && [ "$(cat "$STATE_DIR/runner-tree" 2>/dev/null)" != "$IMAGE_TREE" ]; then
       rm -f "$OFFER_STATE/offer-$HOST.claim.$name" || true
       echo "[$name] the default branch's scripts/self-hosted-runner changed while this slot got ready; starting again" >&2
-      [ "$ONCE" = 1 ] && return 1
       continue
     fi
     if printf '%s\n' "$token" | docker run ${PLACE_ARGS[@]+"${PLACE_ARGS[@]}"} --rm -i \
