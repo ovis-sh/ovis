@@ -100,6 +100,26 @@ budget. As in the original mux contract, this bounds counted payload/queues,
 not JavaScript heap overhead, retained backing stores, crypto scratch, browser
 socket buffers, or whole-file blobs owned by the application.
 
+## Resume buffer
+
+A session that can be resumed ([Resuming a session](relay.md#resuming-a-session)) keeps a copy of
+every counted frame it has sent until the peer acknowledges it, so it can send again what the peer
+didn't get. That buffer is the protected-wire flight above and nothing more: the engine submits a
+frame only while unacknowledged flight stays within 424 KiB, so the copies are at most 424 KiB of
+wire cost per direction. `RECEIVED` isn't counted or copied. If the resume adapter ever sees more
+than the flight allows, it turns resume off for that session, and a lost carrier then ends the
+session as it did before; it never drops a frame quietly.
+
+While a session is suspended, output keeps going into the queues that hold it for any slow client:
+the 4 MiB outgoing mux queue and 1 MiB per socket on the PC. Nothing else grows. Live and suspended
+sessions share the PC's session limits (8 in all, 4 per device), and a suspended one gives way first.
+Per session, the PC also keeps the resume secret (32 bytes), a second candidate between an accepted
+resume and its confirmation (at most until the window ends), two 32-byte MAC keys per candidate, the
+16-byte session id, and the last request and answer (about 250 and 190 bytes) while a carrier is
+unconfirmed. The accounting bound above doesn't change.
+
+None of these limits move for resume: no frame type, window, flight cap or credit rule is edited.
+
 ## Reproduce
 
 ```sh
