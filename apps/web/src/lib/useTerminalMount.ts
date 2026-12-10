@@ -16,7 +16,7 @@ import { paneStorageId } from "../../../../packages/protocol/machines.ts";
 import { createSecretScreen, throttledReads } from "./secretScreen.ts";
 import type { ClientRole, ServerMessage } from "../../../../packages/protocol/protocol.ts";
 import type { ConversationDeltaFrame } from "./conversationStream.ts";
-import type { Settings } from "./settings-model.ts";
+import type { Settings } from "./settings.ts";
 import type { TerminalColors } from "./themes.ts";
 import { measurableFontStack, openingFontStack, TERMINAL_FONT_STACK } from "./fontFamily.ts";
 import type { Translate } from "./i18n.ts";
