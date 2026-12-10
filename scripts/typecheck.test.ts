@@ -48,7 +48,8 @@ describe("bun run typecheck's environments", () => {
       }
       symlinkSync(join(repo, "node_modules"), join(root, "node_modules"), "dir");
       const clean = run(root, [join(root, "scripts", "typecheck.ts")]);
-      expect([clean.status, clean.output], "bun run typecheck passes on the copy before anything is planted").toEqual([0, ""]);
+      // a bare typecheck leaves the PC row rule to `bun run check` and says so in one line (scripts/typecheck.ts)
+      expect([clean.status, clean.output], "bun run typecheck passes on the copy before anything is planted").toEqual([0, "PC-row rule: run by bun run check\n"]);
       const vendorOut = join(root, "packages", "crypto", "vendor", "paseo-e2ee", "dist");
       expect(readdirSync(vendorOut, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile() && !/\.d\.ts(?:\.map)?$|\.tsbuildinfo$/.test(entry.name)).map((entry) => entry.name),
         "the vendor's dist/ holds declarations only: the build cache (scripts/build-cache.ts) is bypassed for anything else").toEqual([]);
