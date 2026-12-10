@@ -20,7 +20,7 @@ import { relayResourceUrl, serveRelayResources } from "./resources.ts";
 import { isEventStream, RelayEventSource, RelayWebSocket, utf8Length } from "./relayStreams.ts";
 
 export { RelayEventSource, RelayWebSocket, SSE_BUFFER_LIMIT } from "./relayStreams.ts";
-import { startWakeDetector, WAKE_CHECK_MS, type WakeDetector } from "../../../../../packages/mux/relay-wake.ts";
+import { startWakeDetector, type WakeDetector } from "../../../../../packages/mux/relay-wake.ts";
 
 export interface RelayTransportOptions extends RelayChannelOptions {
   readonly openChannel?: typeof openRelayChannel;
@@ -297,6 +297,8 @@ export class RelayTransport implements Transport {
   private found: "pc" | "relay" | undefined;
   private readonly relayWinners: Set<string>;
   private wakeDetector: WakeDetector | undefined;
+  /** the armed resume pause's check of its end on the session's clock, run on every wake detector tick */
+  private pauseTick: (() => void) | undefined;
   private wakeReconnect = false;
   private probingChannel: RelayChannel | undefined;
   private cancelCarrierProbe: (() => void) | undefined;
@@ -436,7 +438,8 @@ export class RelayTransport implements Transport {
       this.sleptWake();
     },
       // a hidden page keeps its live channel; showing it again checks the carrier (wake)
-      timersThrottled: () => typeof document !== "undefined" && document.visibilityState === "hidden" });
+      timersThrottled: () => typeof document !== "undefined" && document.visibilityState === "hidden",
+      onTick: () => this.pauseTick?.() });
   }
 
   connect(): Promise<void> {
@@ -1087,16 +1090,12 @@ export class RelayTransport implements Transport {
     const end = Math.min(elapsed.now() + this.delay, until);
     this.delay = Math.min(RETRY_MAX_MS, this.delay * 2);
     return new Promise((done) => {
-      let cancel = (): void => {};
-      // its end is on `elapsed`, read again at least every detector tick: a sleep under the detector's threshold wakes
-      // nothing, and still brings the end closer
-      const wait = (): void => {
-        const left = end - elapsed.now();
-        if (left <= 0) { this.cancelRetry = undefined; done(); return; }
-        cancel = timers.setTimeout(wait, Math.min(left, WAKE_CHECK_MS));
-      };
-      this.cancelRetry = () => { cancel(); done(); };
-      wait();
+      const ended = (): void => { cancel(); this.cancelRetry = undefined; this.pauseTick = undefined; done(); };
+      // the timer is the backoff's; the end is on `elapsed`, read again on every detector tick: a sleep under the
+      // detector's threshold wakes nothing, and still brings the end closer
+      const cancel = timers.setTimeout(ended, Math.max(0, end - elapsed.now()));
+      this.pauseTick = () => { if (end - elapsed.now() <= 0) ended(); };
+      this.cancelRetry = () => { cancel(); this.pauseTick = undefined; done(); };
     });
   }
 

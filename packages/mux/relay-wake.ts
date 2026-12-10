@@ -26,6 +26,8 @@ export interface WakeDetectorOptions {
    */
   readonly timersThrottled?: () => boolean;
   readonly onWake: () => void;
+  /** Every tick, after onWake when it found a sleep: a wait on time that is not this detector's can read its clock again here. */
+  readonly onTick?: () => void;
 }
 
 export interface WakeDetector {
@@ -87,6 +89,7 @@ export function startWakeDetector(options: WakeDetectorOptions): WakeDetector {
     const woke = compare();
     arm();
     if (woke) onWake();
+    options.onTick?.();
   };
 
   arm();

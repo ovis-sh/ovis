@@ -1634,8 +1634,8 @@ describe("Review round 3 (Astra confirm 2): time a sleep took counts however sho
     expect(view.resuming).toBeUndefined();
   });
 
-  it("astra12-window-clock, armed pause (B3 residual): offline at 50 s, a 7 s sleep under the detector's threshold during a pause already armed: within the next 5 s of base time the session is let go", async () => {
-    const h = await setup({ wall: true });
+  /** Offline from now: the session's core, the loss's time, and a run of the base clock's timers to `at`, one due timer at a time, the loop settled into its pause after each. */
+  async function offline(h: Harness) {
     const view = h.transport as unknown as { resuming?: unknown; cancelRetry?: unknown; channel?: { resume?: { state: string; windowMs: number } } };
     const lostAt = h.clock.now();
     h.network.down = true;
@@ -1643,8 +1643,6 @@ describe("Review round 3 (Astra confirm 2): time a sleep took counts however sho
     const paused = (): Promise<void> => until(() => view.resuming === undefined || view.cancelRetry !== undefined, "the loop's pause, offline");
     await paused();
     const core = view.channel!.resume!;
-    expect(core.windowMs).toBe(60_000);
-    /** Runs the base clock's timers up to `at`, one due timer at a time, letting the loop settle into its pause after each. */
     const runTo = async (at: number): Promise<void> => {
       for (;;) {
         await paused();
@@ -1653,11 +1651,31 @@ describe("Review round 3 (Astra confirm 2): time a sleep took counts however sho
         h.clock.advance(due - h.clock.now());
       }
     };
+    return { view, core, lostAt, runTo };
+  }
+
+  it("astra12-window-clock, armed pause (B3 residual): offline at 50 s, a 7 s sleep under the detector's threshold during a pause already armed: within the next 5 s of base time the session is let go", async () => {
+    const h = await setup({ wall: true });
+    const { view, core, lostAt, runTo } = await offline(h);
+    expect(core.windowMs).toBe(60_000);
     await runTo(lostAt + 50_000);
     expect([core.state, view.resuming !== undefined, view.cancelRetry !== undefined]).toEqual(["suspended", true, true]);
     // 7 s on the wall clock alone: under WAKE_JUMP_MS, so no wake; the effective window ends 3 s of base time from here
     h.sleep(7_000);
     await runTo(lostAt + 55_000);
+    expect([core.state, view.resuming]).toEqual(["ended", undefined]);
+  });
+
+  it("astra12-window-clock, pause and tick (B3 neighbor): a 9.9 s sleep under the detector's threshold right after the pause's timer was set for base 56.75 s: the detector's tick at 55 s ends the session", async () => {
+    const h = await setup({ wall: true });
+    const { view, core, lostAt, runTo } = await offline(h);
+    // Astra's schedule: the backoff's last pause, its timer due no sooner than 56,750
+    await runTo(lostAt + 51_751);
+    expect([core.state, view.cancelRetry !== undefined]).toEqual(["suspended", true]);
+    // the window ends on the elapsed clock at once (61,651 > 60,000); the detector sees no jump above its threshold
+    h.sleep(9_900);
+    // one detector tick (at 55,000) is the lag allowed: ended by base 55,101, effective 65,001, at the latest
+    await runTo(lostAt + 55_101);
     expect([core.state, view.resuming]).toEqual(["ended", undefined]);
   });
 });
