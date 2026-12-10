@@ -1003,13 +1003,11 @@ export class RelayTransport implements Transport {
       const attempt = !refused && next && next.step !== "hello" ? core.attempt(now, next.step) : null;
       if (!core || !next || !attempt) { this.resumeEnded(channel); return; }
       used = next.used;
-      // what the attempt found, told as a reconnect that failed tells it (failed), so the PC's row says why it is lost
-      let relayAnswered = false;
-      const report = await this.runAttempt(attempt, (pcOnline) => {
-        if (!mine() || !attempt.current) return;
-        relayAnswered = true;
-        if (pcOnline !== true) this.unreachedNow("pc");
-      });
+      // what the attempt hears, as it hears it, so the PC's row says why it is lost (as failed() does for a reconnect):
+      // a relay with nobody for the PC is `pc`; the PC's answer, a relay that has it, or one that gives no word (an older
+      // relay) contradict any cause, and an unknown one is told as none
+      attempt.onFound(() => { if (mine() && attempt.current) this.unreachedNow(attempt.taken === undefined && attempt.relayHint === "absent" ? "pc" : undefined); });
+      const report = await this.runAttempt(attempt);
       if (!mine()) {
         // its proven carrier went before this: nothing waits for that proof any more
         if (report.proven && this.provisional === attempt) this.tell({ state: "given-up", attempt: attempt.gen });
@@ -1020,7 +1018,11 @@ export class RelayTransport implements Transport {
         return;
       }
       last = report;
-      if (!relayAnswered && report.kind === "every" && !attemptReached(report) && !report.lanes.some((lane) => lane.end.kind === "refused")) this.unreachedNow("relay");
+      // an attempt no relay and no PC answered: a direct lane that opened reached the PC; on every lane, none reached is `relay`
+      if (attempt.relayHint === undefined && attempt.taken === undefined) {
+        if (attemptReached(report)) this.unreachedNow(undefined);
+        else if (report.kind === "every" && !report.lanes.some((lane) => lane.end.kind === "refused")) this.unreachedNow("relay");
+      }
       // a miss goes on at once, and so does an attempt a lane was refused in (something answered there) or the recovery
       // attempt (the rule says hello next); an attempt on every lane whose lanes found nothing waits the usual pause
       // (DESIGN 2.5 "What is counted")
@@ -1029,14 +1031,14 @@ export class RelayTransport implements Transport {
   }
 
   /** One attempt's lanes: a race on every lane as a reconnect races, or the recovery attempt on the direct carriers alone. */
-  private async runAttempt(attempt: ClientResumeAttempt, onAssigned: (pcOnline?: boolean) => void): Promise<AttemptReport> {
+  private async runAttempt(attempt: ClientResumeAttempt): Promise<AttemptReport> {
     const lanes = new AbortController();
     // a miss takes what is left of its lanes down; the proven lane's carrier is the session's from here
     attempt.onOver(() => { if (!attempt.proven) lanes.abort(); });
     const over = new Promise<void>((done) => attempt.onOver(done));
     const { code: _code, ...offer } = this.offer;
     const socket = this.options.socket ?? ((url: string) => new WebSocket(url) as unknown as RelaySocket);
-    const options = { ...this.options, signal: AbortSignal.any([this.abort.signal, lanes.signal]), resume: attempt, onAssigned, onClose: undefined,
+    const options = { ...this.options, signal: AbortSignal.any([this.abort.signal, lanes.signal]), resume: attempt, onAssigned: undefined, onClose: undefined,
       socket: (url: string) => untilClosed(socket(url), () => {}, this.receiptOf(attempt, undefined)) };
     if (attempt.kind === "direct") {
       // the recovery attempt asks for its sockets once the plugin let go of every one this transport closed, inside its
@@ -1172,7 +1174,7 @@ export class RelayTransport implements Transport {
    */
   get unreached(): "pc" | "relay" | undefined { return this.channel && !this.resuming ? undefined : this.found; }
 
-  private unreachedNow(found: "pc" | "relay"): void {
+  private unreachedNow(found: "pc" | "relay" | undefined): void {
     if (this.found === found) return;
     this.found = found;
     this.routeChanged();

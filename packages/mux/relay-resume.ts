@@ -489,7 +489,11 @@ export class ClientResumeLane {
       return null;
     }
     this.assignedRead = true;
-    if (this.route === "relay" && pcOnline === true) this.attempt.pcOnline = true;
+    if (this.route === "relay") {
+      if (pcOnline === true) this.attempt.pcOnline = true;
+      this.attempt.relayHint = pcOnline === true ? "online" : pcOnline === false ? "absent" : "unknown";
+      this.attempt.found();
+    }
     if (this.route === "direct") this.openedInTime = true;
     if (this.attempt.phase !== "open") return null;
     this.requested = this.attempt.keys.lane(this.attempt.counts());
@@ -670,12 +674,15 @@ export class ClientResumeAttempt {
   phase: "open" | "provisional" | "over" = "open";
   readonly lanes: ClientResumeLane[] = [];
   pcOnline = false;
+  /** What a relay lane's `assigned` said of the PC: there, absent, or nothing (an older relay gives no `pc_online`). */
+  relayHint: "online" | "absent" | "unknown" | undefined;
   taken: { readonly lane: ClientResumeLane; readonly keys: ResumeTrafficKeys } | undefined;
   readonly report: Promise<AttemptReport>;
   private readonly settle: (report: AttemptReport) => void;
   private readonly cancelTimer: CancelTimer;
   private success = false;
   private readonly overHooks: (() => void)[] = [];
+  private readonly foundHooks: (() => void)[] = [];
   /** Lanes the caller scheduled and has not registered yet: the attempt is not over while one is held. */
   private reserved = 0;
 
@@ -730,12 +737,21 @@ export class ClientResumeAttempt {
     else this.overHooks.push(hook);
   }
 
+  /** Runs each time a relay lane's `assigned` or the PC's answer, taken, says where the PC is (`relayHint`, `taken`). */
+  onFound(hook: () => void): void {
+    if (this.phase !== "over") this.foundHooks.push(hook);
+  }
+
+  /** @internal */
+  found(): void { for (const hook of [...this.foundHooks]) hook(); }
+
   /** @internal An answer was taken on `lane`: every other lane leaves its place first, and only then are sockets closed. */
   took(lane: ClientResumeLane, keys: ResumeTrafficKeys): void {
     this.taken = { lane, keys };
     this.phase = "provisional";
     const closing = this.lanes.filter((other) => other !== lane && other.role === "lane" && other.yieldRole() === "ended");
     for (const other of closing) other.closeSocket();
+    this.found();
   }
 
   /** @internal The proof was handled in time. */
@@ -757,6 +773,7 @@ export class ClientResumeAttempt {
   over(): void {
     if (this.phase === "over") return;
     this.phase = "over";
+    this.foundHooks.length = 0;
     this.cancelTimer();
     if (this.taken && !this.success) this.taken.keys.wipe();
     for (const lane of this.lanes) if (this.taken?.lane !== lane || !this.success) lane.detach();

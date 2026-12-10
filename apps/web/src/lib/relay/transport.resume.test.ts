@@ -582,6 +582,47 @@ describe("E-02 through the web's RelayTransport", () => {
       await until(() => paused(h), "the attempt's pause");
       expect([h.transport.route, h.transport.unreached]).toEqual([undefined, "pc"]);
     });
+
+    it("Answered relay (Astra cifix 1): a relay that said it has nobody for the PC, took the request and closed while a direct lane was pending says pc, never relay", async () => {
+      const h = await setup({ direct: true });
+      h.plans.direct.push({ assigned: "manual" });
+      let relay: Tap | undefined;
+      h.plans.relay.push({ pcOnline: false, setup: (tap) => {
+        relay = tap;
+        tap.rule = (direction, data) => { if (direction === "toPc" && typeof data === "string") queueMicrotask(() => tap.cut()); return "pass"; };
+      } });
+      h.live.cut();
+      await until(() => relay !== undefined && relay.opening === "e2ee_resume" && !relay.open, "the relay lane's close after the request");
+      h.clock.advance(RESUME_ANSWER_MS);
+      await until(() => paused(h), "the attempt's pause");
+      expect([h.transport.route, h.transport.unreached]).toEqual([undefined, "pc"]);
+    });
+
+    it("Contradicted cause (Astra cifix 2a): no relay reached says relay; the next attempt's relay says the PC is there and the PC answers: the cause is gone while the proof is held", async () => {
+      const h = await setup();
+      h.network.down = true;
+      h.live.cut();
+      await until(() => paused(h), "the first attempt's pause");
+      expect(h.transport.unreached).toBe("relay");
+      h.network.down = false;
+      h.plans.relay.push({ pcOnline: true, setup: holdProof });
+      const shown = h.provisional();
+      h.transport.reconnectNow();
+      await shown;
+      expect([h.transport.route, h.transport.unreached, h.opened("e2ee_hello")]).toEqual([undefined, undefined, 1]);
+    });
+
+    it("No hint (Astra cifix 2b): an older relay gives no pc_online and the PC answers: no cause is told, before its answer arrives or while the proof is held", async () => {
+      const h = await setup();
+      const tap = await cutAndResume(h, { setup: holdAnswer });
+      await until(() => h.events.some((event) => event.type === "accepted"), "the PC's accept");
+      expect([h.transport.route, h.transport.unreached]).toEqual([undefined, undefined]);
+      const shown = h.provisional();
+      holdProof(tap);
+      tap.releaseWhere("toPhone", () => true);
+      await shown;
+      expect([h.transport.route, h.transport.unreached]).toEqual([undefined, undefined]);
+    });
   });
 
   describe("Late actions (B2)", () => {

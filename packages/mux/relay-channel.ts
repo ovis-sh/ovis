@@ -1060,8 +1060,6 @@ function openResumeLane(offer: RelayOffer, options: RelayChannelOptions, attempt
           // an observer reads this one frame and goes, whatever it is
           if (lane.role === "observer") { lane.observed(assigned !== null); done(new RelayResumeMissedError()); return; }
           if (assigned === null) { lane.invalid(); socket.close(4000, "resume lane done"); done(new MuxProtocolError("protocol_error", "Invalid relay assignment")); return; }
-          // what the relay says of the PC, as an open's lane tells it
-          if (direct === undefined) options.onAssigned?.(assigned.pcOnline);
           const request = lane.assigned(direct === undefined ? assigned.pcOnline : undefined);
           if (request === null) { socket.close(4000, "resume lane done"); done(new RelayResumeMissedError()); return; }
           try { socket.send(request); } catch { ended(); }
