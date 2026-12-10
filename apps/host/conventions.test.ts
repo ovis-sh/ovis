@@ -328,7 +328,7 @@ describe("conversations told by their text", () => {
 });
 
 describe("remote PC bundle boundary", () => {
-  // scripts/build-remote-bundle.ts ships server/, shared/ and apps/host/integrations/ but not src/ or relay/: code
+  // scripts/build-remote-bundle.ts ships server/, shared/ and apps/host/integrations/ but not apps/web/src/ or relay/: code
   // there that imports either loads from a checkout, where every check runs, and not on a remote PC (#2220)
   // every import that climbs out of its folder; leavesBundle then decides by role whether it leaves the bundle
   const SRC_IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*)["']((?:\.\.\/)+[^"']+)["']/;

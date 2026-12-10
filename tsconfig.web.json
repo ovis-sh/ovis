@@ -19,13 +19,13 @@
     }
   ],
   "include": [
-    "src"
+    "apps/web/src"
   ],
   "exclude": [
-    "src/**/*.test.ts",
-    "src/**/*.test.tsx",
-    "src/**/*.fixture.ts",
-    "src/**/*.fake.ts",
-    "src/**/*test-helpers.ts"
+    "apps/web/src/**/*.test.ts",
+    "apps/web/src/**/*.test.tsx",
+    "apps/web/src/**/*.fixture.ts",
+    "apps/web/src/**/*.fake.ts",
+    "apps/web/src/**/*test-helpers.ts"
   ]
 }

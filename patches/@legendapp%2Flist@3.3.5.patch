@@ -54,7 +54,7 @@ index 95465f2ab89ce41a10553f58af83618f7310e83c..cb92502393ab9dcfc6fc7522722b3008
 +  finally { node.dispatchEvent(new NodeEvent("ovis:layout-scroll-end", { bubbles: true })); }
 +}
 +
- // src/core/clampScrollOffset.ts
+ // apps/web/src/core/clampScrollOffset.ts
 +function scrollableMaxOffset(state) {
 +  var _a3, _b;
 +  const node = (_b = (_a3 = state.refScroller.current) == null ? void 0 : _a3.getScrollableNode) == null ? void 0 : _b.call(_a3);
@@ -256,7 +256,7 @@ index 95465f2ab89ce41a10553f58af83618f7310e83c..cb92502393ab9dcfc6fc7522722b3008
        } else {
          container.appendChild(element);
 @@ -5715,35 +5803,22 @@ function findLIS(arr) {
- // src/hooks/useDOMOrder.ts
+ // apps/web/src/hooks/useDOMOrder.ts
  function useDOMOrder(ref) {
    const ctx = useStateContext();
 -  const debounceRef = useRef(void 0);

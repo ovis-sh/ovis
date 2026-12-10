@@ -36,7 +36,7 @@ export type TelemetryThemeId = typeof TELEMETRY_THEME_IDS[number];
 /**
  * Current setting values safe to report. Only finite enums, booleans and bounded numbers are
  * represented; user-entered strings and account identifiers are summarized or omitted by the
- * browser producer in src/lib/settings.ts.
+ * browser producer in apps/web/src/lib/settings.ts.
  */
 export interface TelemetrySettings {
   terminalInputMode: "auto" | "line" | "direct";
@@ -106,7 +106,7 @@ export interface TelemetryChange {
    * from before an off it did not hear are not kept
    */
   generation?: number;
-  /** a pane alert was tapped (public/sw.js): counted in today's `alerts_opened`, and nothing else */
+  /** a pane alert was tapped (apps/web/public/sw.js): counted in today's `alerts_opened`, and nothing else */
   alert_opened?: true;
   /** what a browser used since it last told: added to today's counts (TelemetryCounts). A server before it answers 400 */
   counts?: TelemetryCountsChange;
@@ -235,7 +235,7 @@ export function telemetryHarnesses(value: unknown): TelemetryHarness[] | null {
 }
 
 /**
- * The kind of screen a visit opened the app on (src/lib/telemetrySurface.ts): the iOS, Android and
+ * The kind of screen a visit opened the app on (apps/web/src/lib/telemetrySurface.ts): the iOS, Android and
  * Mac apps, an installed web app on a phone or a computer, or a browser tab on either.
  */
 export const TELEMETRY_SURFACES = ["android-app", "browser", "ios-app", "mac-app", "mobile-browser", "mobile-pwa", "pwa"] as const;
@@ -482,7 +482,7 @@ export const TELEMETRY_SHOWN = [
 export type TelemetryShown = typeof TELEMETRY_SHOWN[number];
 
 /**
- * Where the app was used: a window at most 640px wide (src/lib/sheets.ts SHEET_QUERY, where dialogs
+ * Where the app was used: a window at most 640px wide (apps/web/src/lib/sheets.ts SHEET_QUERY, where dialogs
  * are bottom sheets) is narrow, any other wide. One definition for every count.
  */
 export type TelemetryWidth = "narrow" | "wide";

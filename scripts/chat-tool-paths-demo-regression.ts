@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Browser, BrowserContext, Locator, Page } from "playwright-core";
 import { appFaces } from "./app-faces.ts";
-import panes from "../site/demo/fixtures/panes.json";
+import panes from "../apps/web/site/demo/fixtures/panes.json";
 import { appContext } from "./app-context.ts";
 import { buildDemoApp } from "./demo-build.ts";
 import { chromePath } from "./chrome-path.ts";
@@ -30,7 +30,7 @@ const LABELS: Record<string, string> = {
   "/work/app/src/c.ts": "app/src/c.ts",
   "/work/app/docs/notes.md": "app/docs/notes.md",
   "/etc/hosts": "/etc/hosts",
-  "src/relative.ts": "src/relative.ts",
+  "apps/web/src/relative.ts": "apps/web/src/relative.ts",
   "C:\\work\\app\\win.ts": "C:\\work\\app\\win.ts",
   "\\\\server\\share\\app\\unc.ts": "\\\\server\\share\\app\\unc.ts",
   "//server/share/app/fwd.ts": "//server/share/app/fwd.ts",
@@ -49,7 +49,7 @@ const TURNS = [
     tool("apply_patch", "2 files", "*** Begin Patch\n*** Update File: /work/app/src/b.ts\n@@\n-let b = 1;\n+const b = 1;\n*** Add File: /work/app-2/a.ts\n+export {};\n*** End Patch\n"),
     tool("MultiEdit", "/work/app/src/c.ts", { file_path: "/work/app/src/c.ts", edits: [{ old_string: "var c", new_string: "let c" }, { old_string: "c = 2", new_string: "c = 3" }] }),
     tool("SendUserFile", "2 files", { caption: "The notes", files: ["/work/app/docs/notes.md", "/etc/hosts"] }),
-    read("src/relative.ts"),
+    read("apps/web/src/relative.ts"),
     read("C:\\work\\app\\win.ts"),
     read("\\\\server\\share\\app\\unc.ts"),
     read("//server/share/app/fwd.ts"),
@@ -59,7 +59,7 @@ const TURNS = [
     { kind: "text", text: REPLY },
   ] },
 ];
-const ORDER = ["/work/app/src/a.ts", "/work/app/src/b.ts", "/work/app-2/a.ts", "/work/app/src/c.ts", "/work/app/docs/notes.md", "/etc/hosts", "src/relative.ts", "C:\\work\\app\\win.ts", "\\\\server\\share\\app\\unc.ts", "//server/share/app/fwd.ts", "/work/app/../etc/passwd", "/work/app/문서/설계 노트.md", LONG];
+const ORDER = ["/work/app/src/a.ts", "/work/app/src/b.ts", "/work/app-2/a.ts", "/work/app/src/c.ts", "/work/app/docs/notes.md", "/etc/hosts", "apps/web/src/relative.ts", "C:\\work\\app\\win.ts", "\\\\server\\share\\app\\unc.ts", "//server/share/app/fwd.ts", "/work/app/../etc/passwd", "/work/app/문서/설계 노트.md", LONG];
 
 const CWD: Record<string, string | null> = { [panes.omp]: ROOT, [panes.api]: null, [panes.cli]: "C:\\work\\app" };
 const results: Record<string, unknown[]> = { "relative-tool-target": [], "unknown-or-outside-root": [] };
@@ -192,12 +192,12 @@ async function prepareDemo(): Promise<string> {
 
 async function prepareBare(): Promise<void> {
   const entry = `
-import "./src/styles.css";
+import "./apps/web/src/styles.css";
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
-import { ChatView } from "./src/components/ChatView.tsx";
-import { MachineContext } from "./src/lib/machineContext.tsx";
-import { SettingsProvider } from "./src/lib/settings.ts";
+import { ChatView } from "./apps/web/src/components/ChatView.tsx";
+import { MachineContext } from "./apps/web/src/lib/machineContext.tsx";
+import { SettingsProvider } from "./apps/web/src/lib/settings.ts";
 const FOLDERS = { local: "${ROOT}", remote: "/srv/other", unknown: null, unc: "//server/share/app" };
 function Fixture() {
   const [machine, setMachine] = useState("local");
@@ -297,7 +297,7 @@ async function copyChecks(page: Page, scope: Locator, form: string): Promise<voi
     getSelection()!.removeAllRanges();
     getSelection()!.addRange(range);
   });
-  assert.equal(part.text, "src/a.ts", `${form}: a part of a label copies that part`);
+  assert.equal(part.text, "apps/web/src/a.ts", `${form}: a part of a label copies that part`);
   const cards = await copyOf(page, scope, (labels) => {
     const range = document.createRange();
     range.setStartBefore(labels[0]!);
@@ -399,7 +399,7 @@ async function demoChecks(browser: Browser, base: string): Promise<void> {
     const outside = (await shownFiles(pane))[ORDER.indexOf("/etc/hosts")]!;
     assert.equal(outside.text, "/etc/hosts");
     record("unknown-or-outside-root", "a sibling folder's file and a file outside the folder read as written", { sibling, outside });
-    for (const path of ["src/relative.ts", "C:\\work\\app\\win.ts", "\\\\server\\share\\app\\unc.ts", "//server/share/app/fwd.ts"]) assert.equal((await shownFiles(pane))[ORDER.indexOf(path)]!.text, path);
+    for (const path of ["apps/web/src/relative.ts", "C:\\work\\app\\win.ts", "\\\\server\\share\\app\\unc.ts", "//server/share/app/fwd.ts"]) assert.equal((await shownFiles(pane))[ORDER.indexOf(path)]!.text, path);
     record("unknown-or-outside-root", "a relative path, a Windows drive path and a UNC path read as written", ORDER.filter((path) => !path.startsWith("/")));
     // `..` under the folder resolves outside it: never a label that looks inside
     assert.equal((await shownFiles(pane))[ORDER.indexOf("/work/app/../etc/passwd")]!.text, "/work/app/../etc/passwd");
@@ -541,7 +541,7 @@ async function captureSet(browser: Browser, base: string, bareBase: string, widt
     await shot(page, name("pressed"), true);
     await page.mouse.move(0, 0);
     await page.mouse.up();
-    await pane.locator(".chat-tool-file").nth(ORDER.indexOf("src/relative.ts")).scrollIntoViewIfNeeded();
+    await pane.locator(".chat-tool-file").nth(ORDER.indexOf("apps/web/src/relative.ts")).scrollIntoViewIfNeeded();
     await shot(page, name("outside"));
     await pane.locator(".chat-tool-file").nth(ORDER.indexOf(LONG)).scrollIntoViewIfNeeded();
     await shot(page, name("long"));

@@ -29,8 +29,8 @@ Unlicense).
 
 ## Herdr app tab bar and status line
 
-The desktop header's one row (`src/App.tsx` `stripInHeader`, `src/styles.css` `.header-tabs`) and
-the pane column's status bar (`src/components/StatusBar.tsx`) follow the Herdr app,
+The desktop header's one row (`apps/web/src/App.tsx` `stripInHeader`, `apps/web/src/styles.css` `.header-tabs`) and
+the pane column's status bar (`apps/web/src/components/StatusBar.tsx`) follow the Herdr app,
 <https://github.com/herdrdev/herdr-app> (`defaults/mods/tabs/main.js` and
 `defaults/mods/workspace-status/main.js`, commit `cfcf836`): the workspace's tabs in the top row
 with `+` after them and the side panel's Files button at the far end, the sidebar's head with the
@@ -42,7 +42,7 @@ app's authors.
 ## Herdr app agents list
 
 The Agents list's state headings that fold, and the time each row says its agent has been in its
-state (`src/components/AgentSidebar.tsx`, `src/lib/agentStateSince.ts`), follow the Herdr app's
+state (`apps/web/src/components/AgentSidebar.tsx`, `apps/web/src/lib/agentStateSince.ts`), follow the Herdr app's
 agents mod, <https://github.com/herdrdev/herdr-app> (`defaults/mods/agents/main.js`, commit
 `93b097f`): a section header in its state's colour that folds its rows and says their count, a
 time in the form `<1m`, `5m`, `2h`, `3d` counted from the state change the app saw and kept across
@@ -56,7 +56,7 @@ app's authors.
 `apps/host/routes/request-log.ts` adapts the request-completion boundary and client correlation-ID
 validation approach from
 [`agent-of-empires/agent-of-empires`](https://github.com/agent-of-empires/agent-of-empires),
-`src/server/router.rs` and `src/server/access.rs`, under MIT, Copyright (c) 2026 Nathan Brake.
+`apps/web/src/server/router.rs` and `apps/web/src/server/access.rs`, under MIT, Copyright (c) 2026 Nathan Brake.
 The MIT license text below applies. Ovis uses independent server IDs,
 bounded private storage and absent-only response defaults.
 
@@ -81,7 +81,7 @@ Copyright (c) 2026 Altan Sarisin. The MIT license text below applies. The sessio
 
 ## GOAT FleetGraph orbit layout and spring drag
 
-`src/lib/relayOrbitLayout.ts` and `src/components/RelayOrbitDialog.tsx` adapt the radial orbit
+`apps/web/src/lib/relayOrbitLayout.ts` and `apps/web/src/components/RelayOrbitDialog.tsx` adapt the radial orbit
 geometry, compact overflow folding, and rubber-band / damped-spring drag motion from
 [`goat-si/goat`](https://github.com/goat-si/goat):
 `packages/v1/client-runtime/src/state/fleetLayout.ts`, and `fleetDrag.ts` and `FleetGraph.tsx` in
@@ -116,7 +116,7 @@ their copyright notices, ship in the app as `out/THIRD_PARTY_LICENSES.txt`, whic
 
 ## oh-my-pi figure tokens
 
-`src/lib/svgFigure.ts` adapts the figure token vocabulary and the token and root-tag resolution of
+`apps/web/src/lib/svgFigure.ts` adapts the figure token vocabulary and the token and root-tag resolution of
 `prepareSvg` from [`can1357/oh-my-pi`](https://github.com/can1357/oh-my-pi),
 `packages/tui/src/chat/svg-source.ts`, under MIT, Copyright (c) 2025 Mario Zechner,
 Copyright (c) 2025-2026 Can Bölük, Copyright (c) 2026 Stencil Labs, Inc. The MIT license text
@@ -206,12 +206,12 @@ Copyright (c) Meta Platforms, Inc. and affiliates.
 
 ## agent-of-empires
 
-The sidebar's label filter (`src/lib/sidebarFilter.ts`) adapts the idea of
+The sidebar's label filter (`apps/web/src/lib/sidebarFilter.ts`) adapts the idea of
 [agent-of-empires](https://github.com/agent-of-empires/agent-of-empires)'
 `web/src/components/sidebar/filterGroups.ts` at revision
 `b3141c8a310338dedf87ebbd13a0d67ecd69030d`, that a sidebar row survives a typed filter when it, a
 header over it or a row under it matches; its substring matcher, facets and sunk/trash semantics are
-not taken over. `src/lib/pushHealth.ts` adapts its push health classifier (`web/src/lib/pushHealth.ts`)
+not taken over. `apps/web/src/lib/pushHealth.ts` adapts its push health classifier (`web/src/lib/pushHealth.ts`)
 at the same revision. Under the MIT License printed above, with this copyright notice:
 
 ```
@@ -228,60 +228,60 @@ copyright notice:
 Copyright (c) 2026 T3 Tools Inc.
 ```
 
-- `src/lib/chatTimestamp.ts` <- `apps/web/src/timestampFormat.ts`
-- `src/lib/followScroll.ts` <- `apps/web/src/components/chat/MessagesTimeline.tsx`
-- `src/lib/composerMenuHighlight.ts` <- `apps/web/src/components/chat/composerMenuHighlight.ts`
-- `src/lib/composerImageMime.ts` <- `apps/web/src/components/chat/composerAttachmentFiles.ts`
-- `src/lib/terminalQuote.ts` <- `apps/web/src/lib/terminalContext.ts`
-- `src/lib/imageBox.ts`, `src/components/Markdown.tsx` <- `apps/web/src/components/ChatMarkdown.tsx`
-- `src/lib/skillMentions.ts` <- `apps/web/src/components/chat/SkillInlineText.tsx`
-- `src/components/RepoDiffViewer.tsx`, `src/components/Skeleton.tsx` <-
+- `apps/web/src/lib/chatTimestamp.ts` <- `apps/web/src/timestampFormat.ts`
+- `apps/web/src/lib/followScroll.ts` <- `apps/web/src/components/chat/MessagesTimeline.tsx`
+- `apps/web/src/lib/composerMenuHighlight.ts` <- `apps/web/src/components/chat/composerMenuHighlight.ts`
+- `apps/web/src/lib/composerImageMime.ts` <- `apps/web/src/components/chat/composerAttachmentFiles.ts`
+- `apps/web/src/lib/terminalQuote.ts` <- `apps/web/src/lib/terminalContext.ts`
+- `apps/web/src/lib/imageBox.ts`, `apps/web/src/components/Markdown.tsx` <- `apps/web/src/components/ChatMarkdown.tsx`
+- `apps/web/src/lib/skillMentions.ts` <- `apps/web/src/components/chat/SkillInlineText.tsx`
+- `apps/web/src/components/RepoDiffViewer.tsx`, `apps/web/src/components/Skeleton.tsx` <-
   `apps/web/src/components/DiffFilePathCopyButton.tsx`,
   `apps/web/src/components/DiffPanelShell.tsx`
-- `src/lib/paletteSettings.ts` <- `apps/web/src/components/settings/settingsSearch.ts`,
+- `apps/web/src/lib/paletteSettings.ts` <- `apps/web/src/components/settings/settingsSearch.ts`,
   `apps/web/src/components/CommandPalette.logic.ts`
-- `src/components/AnimatedHeight.tsx`, `src/lib/animatedHeight.ts` <-
+- `apps/web/src/components/AnimatedHeight.tsx`, `apps/web/src/lib/animatedHeight.ts` <-
   `apps/web/src/components/AnimatedHeight.tsx`, `apps/web/src/lib/observeResize.ts`
-- `src/lib/workspacePath.ts` <- `apps/web/src/filePathDisplay.ts`
-- `src/lib/fileIcons.ts`, `src/components/FileGlyph.tsx` <- `apps/web/src/pierre-icons.ts`,
+- `apps/web/src/lib/workspacePath.ts` <- `apps/web/src/filePathDisplay.ts`
+- `apps/web/src/lib/fileIcons.ts`, `apps/web/src/components/FileGlyph.tsx` <- `apps/web/src/pierre-icons.ts`,
   `apps/web/src/components/chat/PierreEntryIcon.tsx`
-- `src/styles.css` <- `apps/web/src/index.css`
-- `src/lib/composerNotices.ts` <- `apps/web/src/components/chat/ComposerBannerStack.tsx`
-- `src/lib/changeTree.ts`, `src/components/RepoChanges.tsx` <-
+- `apps/web/src/styles.css` <- `apps/web/src/index.css`
+- `apps/web/src/lib/composerNotices.ts` <- `apps/web/src/components/chat/ComposerBannerStack.tsx`
+- `apps/web/src/lib/changeTree.ts`, `apps/web/src/components/RepoChanges.tsx` <-
   `apps/web/src/components/diffs/diffFileTree.logic.ts`,
   `apps/web/src/components/diffs/DiffFileTree.tsx`
-- `src/lib/installedFonts.ts`, `src/components/SettingsAppearancePage.tsx` <-
+- `apps/web/src/lib/installedFonts.ts`, `apps/web/src/components/SettingsAppearancePage.tsx` <-
   `apps/web/src/components/settings/FontFamilyPicker.tsx`, `apps/web/src/appearanceFonts.ts`
-- `src/lib/idleLease.ts`, `src/components/DiffWorkerPool.tsx` <-
+- `apps/web/src/lib/idleLease.ts`, `apps/web/src/components/DiffWorkerPool.tsx` <-
   `apps/web/src/components/DiffWorkerPoolProvider.tsx`
-- `src/lib/paletteFolders.ts`, `src/components/CommandPalette.tsx` <-
+- `apps/web/src/lib/paletteFolders.ts`, `apps/web/src/components/CommandPalette.tsx` <-
   `apps/web/src/components/CommandPalette.logic.ts`,
   `packages/client-runtime/src/state/filesystem.ts`
-- `src/components/ImageLightbox.tsx`, `src/lib/imageViewer.ts`, `src/lib/clipboard.ts` <-
+- `apps/web/src/components/ImageLightbox.tsx`, `apps/web/src/lib/imageViewer.ts`, `apps/web/src/lib/clipboard.ts` <-
   `apps/web/src/components/chat/ZoomableImage.tsx`,
   `apps/web/src/components/chat/ExpandedImageDialog.tsx`,
   `apps/web/src/components/chat/ExpandedImagePreview.ts`,
   `apps/web/src/components/media/mediaContent.ts`,
   `apps/web/src/components/media/MediaActions.tsx`
-- `src/lib/markdownClipboard.ts`, `src/components/ChatTimeline.tsx` <-
+- `apps/web/src/lib/markdownClipboard.ts`, `apps/web/src/components/ChatTimeline.tsx` <-
   `apps/web/src/markdown-clipboard.ts`, `apps/web/src/components/chat/MessagesTimeline.tsx`
-- `src/lib/typography.ts`, `src/lib/settings.ts`, `src/components/SettingsAppearancePage.tsx` <-
+- `apps/web/src/lib/typography.ts`, `apps/web/src/lib/settings.ts`, `apps/web/src/components/SettingsAppearancePage.tsx` <-
   `apps/web/src/appearanceFonts.ts`,
   `apps/web/src/components/settings/SettingsPanels.tsx`
-- `src/components/Composer.tsx`, `src/components/Composer.css` <-
+- `apps/web/src/components/Composer.tsx`, `apps/web/src/components/Composer.css` <-
   `apps/web/src/components/chat/ComposerSurface.tsx`,
   `apps/web/src/components/chat/ComposerControl.tsx`,
   `apps/web/src/components/chat/ChatComposer.tsx`
-- `src/lib/chatScrollMemory.ts`, `src/components/ChatView.tsx` <-
+- `apps/web/src/lib/chatScrollMemory.ts`, `apps/web/src/components/ChatView.tsx` <-
   `apps/web/src/components/chat/timelineScrollAnchoring.ts`,
   `apps/web/src/components/chat/MessagesTimeline.tsx`
-- `src/lib/chatMinimap.ts`, `src/components/ChatMinimap.tsx` <-
+- `apps/web/src/lib/chatMinimap.ts`, `apps/web/src/components/ChatMinimap.tsx` <-
   `apps/web/src/components/chat/MessagesTimeline.logic.ts`,
   `apps/web/src/components/chat/timelineMinimapItems.ts`
-- `src/lib/userMessageFold.ts`, `src/components/ChatTurn.tsx` <-
+- `apps/web/src/lib/userMessageFold.ts`, `apps/web/src/components/ChatTurn.tsx` <-
   `apps/web/src/components/chat/MessagesTimeline.logic.ts`,
   `apps/web/src/components/chat/MessagesTimeline.tsx`
-- `src/components/ComposerModel.tsx`, `src/components/ComposerModel.css` <-
+- `apps/web/src/components/ComposerModel.tsx`, `apps/web/src/components/ComposerModel.css` <-
   `apps/web/src/components/chat/ModelPickerContent.tsx`,
   `apps/web/src/components/chat/ModelListRow.tsx`,
   `apps/web/src/components/chat/ComposerModelEffort.tsx`,
@@ -857,7 +857,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ## LobeHub Icons
 
-The agent marks in `src/components/agentSvgMarks.ts` other than droid, maki and letta, which the
+The agent marks in `apps/web/src/components/agentSvgMarks.ts` other than droid, maki and letta, which the
 built client in `dist/` and the ovis.sh home page (`ovis-site/index.html`) carry, come from
 [LobeHub Icons](https://github.com/lobehub/lobe-icons) (`@lobehub/icons-static-svg`). The marks themselves belong to their owners.
 
@@ -887,11 +887,11 @@ SOFTWARE.
 
 ## Nerd Fonts Symbols Only
 
-`src/fonts/SymbolsNerdFontMono-Regular.woff2` is Symbols Nerd Font Mono from the
+`apps/web/src/fonts/SymbolsNerdFontMono-Regular.woff2` is Symbols Nerd Font Mono from the
 [Nerd Fonts](https://github.com/ryanoasis/nerd-fonts) v3.5.1 release (`NerdFontsSymbolsOnly.zip`),
 converted from TrueType to WOFF2 and otherwise unchanged. Nerd Fonts is under the MIT license
 below. The icon sets it gathers keep their own licenses, as Nerd Fonts lists them in
-[src/glyphs/README.md](https://github.com/ryanoasis/nerd-fonts/blob/v3.5.1/src/glyphs/README.md):
+[apps/web/src/glyphs/README.md](https://github.com/ryanoasis/nerd-fonts/blob/v3.5.1/src/glyphs/README.md):
 
 | Icon set | Upstream | Version | License | Copyright |
 |---|---|---|---|---|
@@ -1491,7 +1491,7 @@ Geist Variable from [Geist](https://github.com/vercel/geist-font) (`@fontsource-
 
 ## Pretendard
 
-`src/fonts/pretendard/` is Pretendard Variable from the [pretendard](https://github.com/orioncactus/pretendard)
+`apps/web/src/fonts/pretendard/` is Pretendard Variable from the [pretendard](https://github.com/orioncactus/pretendard)
 1.3.9 npm package: the 92 files of `dist/web/variable/woff2-dynamic-subset/` and the stylesheet
 `dist/web/variable/pretendardvariable-dynamic-subset.css` that gives each its unicode-range, all
 unchanged. It is the app's interface and chat typeface, under the SIL Open Font License 1.1 below
@@ -1697,7 +1697,7 @@ See [./licenses](./licenses) for licenses of code being used in the repo:
 
 ## JetBrains Mono
 
-`src/fonts/JetBrainsMono-Regular.woff2` and `src/fonts/JetBrainsMono-Bold.woff2` are
+`apps/web/src/fonts/JetBrainsMono-Regular.woff2` and `apps/web/src/fonts/JetBrainsMono-Bold.woff2` are
 `fonts/webfonts/JetBrainsMono-Regular.woff2` and `fonts/webfonts/JetBrainsMono-Bold.woff2` from the
 [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) v2.304 release, unchanged. They draw the
 terminal's Latin and the code in the chat and the interface (the stylesheet loads them under the family
@@ -1801,12 +1801,12 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ## D2Coding
 
-`src/fonts/OvisHangulMono-Regular.woff2` and `src/fonts/OvisHangulMono-Bold.woff2` are derived from
+`apps/web/src/fonts/OvisHangulMono-Regular.woff2` and `apps/web/src/fonts/OvisHangulMono-Bold.woff2` are derived from
 `D2Coding-Ver1.3.2-20180524.ttf` and `D2CodingBold-Ver1.3.2-20180524.ttf` of the
 [D2Coding](https://github.com/naver/d2codingfont) 1.3.2 release: only the Hangul syllables and
 compatibility jamo (U+3131-318E, U+AC00-D7A3) are kept, hinting is removed, and they are renamed
 "Ovis Hangul Mono", since the license reserves the names D2Coding and D2Coding-Bold for the original.
-The terminal draws Korean in them (`src/components/PaneTerminal.css`), under the SIL Open Font
+The terminal draws Korean in them (`apps/web/src/components/PaneTerminal.css`), under the SIL Open Font
 License 1.1 below (the repository's `LICENSE.md`).
 
 ```
@@ -1911,23 +1911,23 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 The browser terminal uses libghostty and includes code adapted from xterm.js, not the xterm.js package.
 
-`src/lib/terminalInput` adapts the browser input code from xterm.js 6.0.0, including Ovis's
+`apps/web/src/lib/terminalInput` adapts the browser input code from xterm.js 6.0.0, including Ovis's
 local keyboard, mouse, and composition patches. The MIT license below applies to that port.
-xterm.js 6 includes parts of Visual Studio Code's base library (`src/vs/base`), under the same
+xterm.js 6 includes parts of Visual Studio Code's base library (`apps/web/src/vs/base`), under the same
 MIT license.
 The queue/watermark approach follows joonhoekim's MIT-licensed proposal in
 https://github.com/xtermjs/xterm.js/pull/6090.
-`src/lib/ghostty/selection.ts` adapts xterm.js 6's selection rules (selected text, word and line
+`apps/web/src/lib/ghostty/selection.ts` adapts xterm.js 6's selection rules (selected text, word and line
 selection, from `SelectionService` and `Buffer`) to read libghostty's rows.
-`src/lib/terminalSelection/` adapts xterm.js 6.0.0's `SelectionService`, `SelectionModel`,
+`apps/web/src/lib/terminalSelection/` adapts xterm.js 6.0.0's `SelectionService`, `SelectionModel`,
 mouse coordinates, `Linkifier` and `LinkProviderService` for Ovis under the same MIT license.
-`src/lib/terminalSelection/webLinks.ts` adapts the Web Links addon 0.12.0.
-`src/components/PaneTerminal.css` adapts the input helper, composition and cursor styles from xterm.js.
+`apps/web/src/lib/terminalSelection/webLinks.ts` adapts the Web Links addon 0.12.0.
+`apps/web/src/components/PaneTerminal.css` adapts the input helper, composition and cursor styles from xterm.js.
 
 Copyright (c) 2017-2019, The xterm.js authors (https://github.com/xtermjs/xterm.js)
 Copyright (c) 2014-2016, SourceLair Private Company (https://www.sourcelair.com)
 Copyright (c) 2012-2013, Christopher Jeffrey (https://github.com/chjj/)
-Copyright (c) Microsoft Corporation (`src/vs/base`)
+Copyright (c) Microsoft Corporation (`apps/web/src/vs/base`)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -2006,7 +2006,7 @@ Copyright 2024 Mozilla Foundation, under the Apache License 2.0, whose full text
 (MIT). The image decoders the build copies to `assets/pdfjs-wasm/` keep their own licenses, in
 `node_modules/pdfjs-dist/wasm/`: the JBIG2 decoder from PDFium (BSD-3-Clause) and OpenJPEG
 (BSD-2-Clause), as compiled by pdf.js (Apache-2.0). The text layer's rules in
-`src/components/FileViewer.css` are adapted from pdf.js's `web/pdf_viewer.css` (Apache-2.0).
+`apps/web/src/components/FileViewer.css` are adapted from pdf.js's `web/pdf_viewer.css` (Apache-2.0).
 
 ## Mermaid
 

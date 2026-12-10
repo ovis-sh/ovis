@@ -71,7 +71,7 @@ export const expect = async ({ page, width, scheme, box, menu, scenario, clear, 
     await box.fill("@src/");
     await menu.locator(".menu-item").first().waitFor();
     assert.deepEqual(await menu.locator(".menu-heading").allTextContents(), ["Files"]);
-    assert.ok((await rowLabels()).every((label) => label.startsWith("src/")), "only files match a path");
+    assert.ok((await rowLabels()).every((label) => label.startsWith("apps/web/src/")), "only files match a path");
     await clear();
     await box.fill("/");
     await menu.locator(".menu-item").first().waitFor();

@@ -46,7 +46,7 @@ async function shot(page: Page, name: string, state: string): Promise<void> {
 }
 /**
  * The page's clock is Playwright's (installed before the load, it runs on its own): run past the demo's
- * one-shot turn completion (site/demo/transport.ts, 4500 ms after load), so every shot shows its
+ * one-shot turn completion (apps/web/site/demo/transport.ts, 4500 ms after load), so every shot shows its
  * finished status, and its finish droplet is not drawn, as in terminal-keyboard-demo-regression.ts.
  */
 async function pastDemoTurn(page: Page): Promise<void> {
@@ -85,7 +85,7 @@ async function check(browser: Browser, origin: string, width: 390 | 1440, theme:
     await installClock(page);
     await page.goto(origin);
     await pastDemoTurn(page);
-    await openDiff(page, phone, "src/money.ts");
+    await openDiff(page, phone, "apps/web/src/money.ts");
     if (language === "ko") {
       await page.evaluate((theme) => localStorage.setItem("ovis:settings", JSON.stringify({ language: "ko", theme })), theme);
       await page.reload();
@@ -266,7 +266,7 @@ async function checkIpad(browser: Browser, origin: string, width: 1180 | 820, ui
     await installClock(page);
     await page.goto(origin);
     await pastDemoTurn(page);
-    await openDiff(page, false, "src/money.ts");
+    await openDiff(page, false, "apps/web/src/money.ts");
     await rows(page);
     const query = page.locator(".repo-diff-find input");
     const size = () => query.evaluate((input) => getComputedStyle(input).fontSize);

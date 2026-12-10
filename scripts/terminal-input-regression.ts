@@ -3,7 +3,7 @@ import type { Browser } from "playwright-core";
 import { openSettingsPage } from "./settings-page.ts";
 import { chromePath } from "./chrome-path.ts";
 import { shownRows } from "./shown-rows.ts";
-import { KEY_BAR_FULL_ITEMS } from "../src/lib/keyBar.ts";
+import { KEY_BAR_FULL_ITEMS } from "../apps/web/src/lib/keyBar.ts";
 import { ptyFrameText } from "./pty-frame-text.ts";
 
 export async function checkTerminalInput(browser: Browser, origin: string, pane: string, otherPane: string): Promise<void> {
@@ -144,21 +144,21 @@ export async function checkTerminalInput(browser: Browser, origin: string, pane:
     await until(async () => !(await insertButton.isDisabled()));
     await line.fill("");
     await until(() => insertButton.isDisabled());
-    await line.fill("cd src/lib");
+    await line.fill("cd apps/web/src/lib");
     sent.length = 0;
     acknowledgeInsert = undefined;
     const resizesBeforeInsert = resizes.length;
     await insertButton.click();
     await until(() => sent.length === 1 && !!acknowledgeInsert);
-    assert.deepEqual([sent[0].type, sent[0].text, sent[0].pane_id], ["insert", "cd src/lib", sentPane], "Insert sends the line as one insert frame, no Enter");
+    assert.deepEqual([sent[0].type, sent[0].text, sent[0].pane_id], ["insert", "cd apps/web/src/lib", sentPane], "Insert sends the line as one insert frame, no Enter");
     assert.equal(await insertButton.isDisabled(), true, "Insert waits for the answer");
     assert.equal(await page.getByRole("button", { name: "Send to the terminal", exact: true }).isDisabled(), true, "so does Send");
-    assert.equal(await line.inputValue(), "cd src/lib", "the line keeps its text until the bridge answers");
+    assert.equal(await line.inputValue(), "cd apps/web/src/lib", "the line keeps its text until the bridge answers");
     await line.fill("");
-    await line.fill("cd src/components");
+    await line.fill("cd apps/web/src/components");
     acknowledgeInsert!();
     await until(async () => !(await insertButton.isDisabled()));
-    assert.equal(await line.inputValue(), "cd src/components", "a late insert acknowledgement cannot erase replacement text");
+    assert.equal(await line.inputValue(), "cd apps/web/src/components", "a late insert acknowledgement cannot erase replacement text");
     assert.equal(sent.length, 1, "nothing but the insert frame went: no input, no submit, no Enter");
     assert.equal(await page.evaluate(() => (window as any).gridResized), 0, "the grid stayed still through Insert");
     assert.equal(resizes.length, resizesBeforeInsert, "Insert takes no grid back: no resize went with it");

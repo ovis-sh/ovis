@@ -128,7 +128,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 async function bundle(): Promise<void> {
   rmSync(join(here, "out"), { recursive: true, force: true });
-  await sh(["bun", "build", "src/main.ts", "src/preload.ts", "--target=node", "--format=cjs", "--outdir=out", "--external", "electron"], here);
+  await sh(["bun", "build", "apps/web/src/main.ts", "apps/web/src/preload.ts", "--target=node", "--format=cjs", "--outdir=out", "--external", "electron"], here);
   const main = readFileSync(join(here, "out", "main.js"), "utf8");
   const packages = [...new Set([...main.matchAll(/^\/\/ node_modules\/((?:@[^/\n]+\/)?[^/\n]+)\//gm)].map((match) => match[1]!))].sort();
   const texts = packages.map((name) => {

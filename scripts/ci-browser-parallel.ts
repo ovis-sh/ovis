@@ -98,7 +98,7 @@ export function importClosure(root: string, entry: string, cache = new Map<strin
 }
 
 /** What scripts/demo-build.ts builds the demo from: the client's entries and the demo transport. */
-const DEMO_APP = ["scripts/demo-build.ts", "vite.config.ts", "src/main.tsx", "src/pwa.ts", "site/demo/transport.ts"];
+const DEMO_APP = ["scripts/demo-build.ts", "vite.config.ts", "apps/web/src/main.tsx", "apps/web/src/pwa.ts", "apps/web/site/demo/transport.ts"];
 /** A string with server as one of its path's names: "server", "server/…", `${root}/server/…`, "cat apps/host/x", "//server/share". */
 const NAMES_SERVER = /(["'`])(?:(?:[^"'`\n]*\/)?(?:server|apps\/(?:host|cli))|(?:[^"'`\n]*[\s/])?(?:server|apps\/(?:host|cli))\/[^"'`\n]*)\1/;
 

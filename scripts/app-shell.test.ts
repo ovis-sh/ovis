@@ -340,7 +340,7 @@ describe("why an address did not open", () => {
   it("keeps the loading spinner the native apps wait on in index.html's root", () => {
     // MainActivity (PAGE_SCRIPT) lifts its cover once #root no longer holds .boot: a page whose
     // root starts without it would lift the cover before the client is up
-    const page = readFileSync(join(import.meta.dir, "../index.html"), "utf8");
+    const page = readFileSync(join(import.meta.dir, "../apps/web/index.html"), "utf8");
     expect(page).toMatch(/<div id="root">\s*<div class="boot"/);
   });
 
@@ -824,7 +824,7 @@ chmod +x "$last"
     const phase = /(\w+) \/\* Check the hosted origin \*\/ = \{\s*isa = PBXShellScriptBuildPhase;[^}]*check-hosted-origin\.sh/.exec(project)?.[1];
     expect(phase).toBeDefined();
     expect(/504EC3031FED79650016851F \/\* App \*\/ = \{[^}]*buildPhases = \(([^)]*)\)/.exec(project)?.[1]).toContain(`${phase} /* Check the hosted origin */`);
-    expect(gradle).toContain('file("src/main/assets/public/shell.js")');
+    expect(gradle).toContain('file("apps/web/src/main/assets/public/shell.js")');
     // both checks take the first screen too: the pages say which one they were built for (APP_HOME in shell.js)
     expect(APP_HOME).toBe("hosted");
     expect(gradle).toContain("export const APP_HOME = ");

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Reads a pull request's changed paths, one a line, and prints server=false when every one of them is the client's
-# own (src/, public/, index.html) or a changelog fragment, server=true otherwise. The jobs it gates (herdr-core live
+# own (apps/web/src/, apps/web/public/, index.html) or a changelog fragment, server=true otherwise. The jobs it gates (herdr-core live
 # contract, Rust PTY host, Native macOS session identity) build crates/ and run bun tests of server/, shared/, tui/
 # and scripts/, which load none of those files but the client's account and relay code that the ovis command
 # (apps/cli/plugin.ts, which the terminal client's tests start) shares, with what that code loads (i18n, settings,
@@ -11,7 +11,7 @@
 set -euo pipefail
 
 client='^(src|public|changelog\.d)/.|^index\.html$'
-shared='^src/lib/(account|relay|i18n)/|^src/lib/(nativeApp|shellMode|pcNames|phone|settings|agentLaunchMode|keyBar|keys|shortcutBindings|webPanel|i18n(\.(ko|ja|zh))?|themes(\.generated)?|theme(Boot|Contrast|Derive|For|Roles)|colorMath|customThemes|fontFamily|typography|filePaths|filePresentation|namedAgentGroups|sidebarPins|workspaceOrder|tabOrder)\.ts$'
+shared='^apps/web/src/lib/(account|relay|i18n)/|^apps/web/src/lib/(nativeApp|shellMode|pcNames|phone|settings|agentLaunchMode|keyBar|keys|shortcutBindings|webPanel|i18n(\.(ko|ja|zh))?|themes(\.generated)?|theme(Boot|Contrast|Derive|For|Roles)|colorMath|customThemes|fontFamily|typography|filePaths|filePresentation|namedAgentGroups|sidebarPins|workspaceOrder|tabOrder)\.ts$'
 
 seen=0
 while IFS= read -r path || [ -n "$path" ]; do

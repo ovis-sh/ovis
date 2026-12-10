@@ -22,10 +22,10 @@ afterEach(() => {
 function fixture(): string {
   const root = mkdtempSync(join(tmpdir(), "files-search-"));
   roots.push(root);
-  mkdirSync(join(root, "src", "components"), { recursive: true });
+  mkdirSync(join(root, "apps", "web", "src", "components"), { recursive: true });
   mkdirSync(join(root, "node_modules", "hidden"), { recursive: true });
-  writeFileSync(join(root, "src", "components", "PromptCard.tsx"), "export {};");
-  writeFileSync(join(root, "src", "api.ts"), "export {};");
+  writeFileSync(join(root, "apps", "web", "src", "components", "PromptCard.tsx"), "export {};");
+  writeFileSync(join(root, "apps", "web", "src", "api.ts"), "export {};");
   writeFileSync(join(root, "README.md"), "read me");
   writeFileSync(join(root, "node_modules", "hidden", "prompt.ts"), "hidden");
   return root;
@@ -34,8 +34,8 @@ function fixture(): string {
 describe("paneFiles", () => {
   it("walks a non-git tree, skips heavy directories, and ranks matches", async () => {
     const root = fixture();
-    expect(await paneFiles(root, "prompt", 20)).toEqual(["src/components/PromptCard.tsx"]);
-    expect(await paneFiles(root, "sat", 20)).toContain("src/api.ts");
+    expect(await paneFiles(root, "prompt", 20)).toEqual(["apps/web/src/components/PromptCard.tsx"]);
+    expect(await paneFiles(root, "sat", 20)).toContain("apps/web/src/api.ts");
     expect(await paneFiles(root, "", 2)).toHaveLength(2);
   });
 
@@ -45,7 +45,7 @@ describe("paneFiles", () => {
     expect(init.exitCode).toBe(0);
     writeFileSync(join(root, ".gitignore"), "README.md\n");
     const files = await paneFiles(root, "", 100);
-    expect(files).toContain("src/api.ts");
+    expect(files).toContain("apps/web/src/api.ts");
     expect(files).not.toContain("README.md");
   });
 
@@ -81,7 +81,7 @@ describe("paneFiles", () => {
       "docs/readme.md",
       "ée/x.md",
       "éé/x.md".normalize("NFD"),
-      "src/main.ts",
+      "apps/web/src/main.ts",
       "x.md",
       "메모.md",
       "문서.md".normalize("NFD"),
@@ -113,9 +113,9 @@ describe("paneFiles", () => {
   it("honors git ignores from a nested working directory", async () => {
     const root = fixture();
     expect(Bun.spawnSync(["git", "init", "-q", root]).exitCode).toBe(0);
-    writeFileSync(join(root, ".gitignore"), "src/secret.txt\n");
-    writeFileSync(join(root, "src", "secret.txt"), "private");
-    expect(await paneFiles(join(root, "src"), "", 100)).toEqual(["api.ts", "components/PromptCard.tsx"]);
+    writeFileSync(join(root, ".gitignore"), "apps/web/src/secret.txt\n");
+    writeFileSync(join(root, "apps", "web", "src", "secret.txt"), "private");
+    expect(await paneFiles(join(root, "apps", "web", "src"), "", 100)).toEqual(["api.ts", "components/PromptCard.tsx"]);
   });
 
   it("keeps files listed after a folder of thousands in the git inventory", async () => {
@@ -294,11 +294,11 @@ describe("git inventories", () => {
     const [output, exitCode] = await Promise.all([new Response(child.stdout).text(), child.exited]);
     expect(exitCode).toBe(0);
     const { listed, foreign: foreignNamed, api } = JSON.parse(output) as { listed: string[]; foreign: string[]; api: string[] };
-    expect(listed).toContain("src/api.ts");
+    expect(listed).toContain("apps/web/src/api.ts");
     expect(listed).not.toContain("README.md");
     expect(listed).not.toContain("foreign-only.txt");
     expect(foreignNamed).toEqual([]);
-    expect(api).toEqual(["src/api.ts"]);
+    expect(api).toEqual(["apps/web/src/api.ts"]);
   });
 
   it("keeps an inherited common directory's excludes and config out of both inventories", async () => {
@@ -311,13 +311,13 @@ describe("git inventories", () => {
     roots.push(foreign);
     expect(Bun.spawnSync(["git", "init", "-q", foreign]).exitCode).toBe(0);
     mkdirSync(join(foreign, ".git", "info"), { recursive: true });
-    writeFileSync(join(foreign, ".git", "info", "exclude"), "src/api.ts\n");
+    writeFileSync(join(foreign, ".git", "info", "exclude"), "apps/web/src/api.ts\n");
     writeFileSync(join(foreign, "excludes"), "buried.txt\n");
     expect(Bun.spawnSync(["git", "-C", foreign, "config", "core.excludesFile", join(foreign, "excludes")]).exitCode).toBe(0);
 
     process.env["GIT_COMMON_DIR"] = join(foreign, ".git");
     const listed = await paneFiles(root, "", 100);
-    expect(listed).toContain("src/api.ts");
+    expect(listed).toContain("apps/web/src/api.ts");
     expect(listed).toContain(buried);
     expect(listed).not.toContain("README.md");
     expect(await filesNamed(root, "buried.txt")).toEqual([buried]);
@@ -366,9 +366,9 @@ describe("git inventories", () => {
     process.env["PATH"] = `${onPath}${delimiter}${process.env["PATH"] ?? ""}`;
 
     const files = await paneFiles(root, "", 100);
-    expect(files).toContain("src/components/PromptCard.tsx");
+    expect(files).toContain("apps/web/src/components/PromptCard.tsx");
     expect(files).not.toContain("README.md");
-    expect(await filesNamed(root, "PromptCard.tsx")).toEqual(["src/components/PromptCard.tsx"]);
+    expect(await filesNamed(root, "PromptCard.tsx")).toEqual(["apps/web/src/components/PromptCard.tsx"]);
     expect(existsSync(join(hook.folder, "ran"))).toBe(false);
     expect(existsSync(join(onPath, "ran"))).toBe(false);
     expect(readFileSync(join(root, ".git", "config"), "utf8")).toBe(config);
@@ -392,7 +392,7 @@ describe("git inventories", () => {
         expect(listed).toEqual([second, "ghost-first"].sort());
         expect(named).toEqual([second]);
       } else {
-        expect(listed).toEqual(["README.md", "src/api.ts", "src/components/PromptCard.tsx"]);
+        expect(listed).toEqual(["README.md", "apps/web/src/api.ts", "apps/web/src/components/PromptCard.tsx"]);
         expect(named).toEqual([]);
         expect(await filesNamed(root, "ghost-first")).toEqual([]);
       }
@@ -409,17 +409,17 @@ describe("git inventories", () => {
     for (const output of ["ghost-partial", "ghost-whole\0ghost-partial"]) {
       writeFileSync(listing, output);
       clearFileCache();
-      expect(await paneFiles(root, "", 100)).toEqual(["README.md", "src/api.ts", "src/components/PromptCard.tsx"]);
+      expect(await paneFiles(root, "", 100)).toEqual(["README.md", "apps/web/src/api.ts", "apps/web/src/components/PromptCard.tsx"]);
       expect(await filesNamed(root, "ghost-partial")).toEqual([]);
       expect(await filesNamed(root, "ghost-whole")).toEqual([]);
-      expect(await filesNamed(root, "api.ts")).toEqual(["src/api.ts"]);
+      expect(await filesNamed(root, "api.ts")).toEqual(["apps/web/src/api.ts"]);
     }
   });
 
   it("ends an inventory whose descendant holds stdout", async () => {
     const root = fixture();
     const deadlineMs = 300;
-    const walk = ["README.md", "src/api.ts", "src/components/PromptCard.tsx"];
+    const walk = ["README.md", "apps/web/src/api.ts", "apps/web/src/components/PromptCard.tsx"];
 
     const asyncHolder = heldGit();
     setGitListOptions({ git: asyncHolder.git, deadlineMs });
@@ -471,7 +471,7 @@ describe("git inventories", () => {
       expect(answered).toBe(false);
       await within(writeFile(join(folder, "go"), "\n"), 5_000, "git's release");
       expect(await within(named, 5_000, "the name lookup")).toEqual(["slow-name"]);
-      expect(await within(again, 5_000, "the second lookup")).toEqual(["src/api.ts"]);
+      expect(await within(again, 5_000, "the second lookup")).toEqual(["apps/web/src/api.ts"]);
       expect(spawn).toHaveBeenCalledTimes(1);
     } finally {
       spawn.mockRestore();
@@ -514,7 +514,7 @@ describe("git inventories", () => {
     }) as unknown as typeof Bun.spawn);
     try {
       const first = await within(paneFiles(root, "", 20), 1_000, "first lookup past stuck exit");
-      expect(first).toEqual(["README.md", "src/api.ts", "src/components/PromptCard.tsx"]);
+      expect(first).toEqual(["README.md", "apps/web/src/api.ts", "apps/web/src/components/PromptCard.tsx"]);
       clearFileCache();
       const second = await within(paneFiles(root, "", 20), 1_000, "second lookup after stuck exit");
       expect(second).toEqual(["fresh"]);
@@ -693,7 +693,7 @@ describe("git inventories", () => {
       "c/item.ts",
       "d/item.ts",
       "item.ts",
-      "src/item-extra.ts",
+      "apps/web/src/item-extra.ts",
       "café.txt".normalize("NFD"),
       "Straße.txt",
       "😀XXb.txt",

@@ -455,7 +455,7 @@ export function findBrowserChecks(targets: readonly string[], options: { root?: 
     && effectivePaths.size > 0
     && [...effectivePaths].every((path) => HOST_ROOTS.some((dir) => path.startsWith(`${dir}/`)));
 
-  // Collect rare tokens for the changed files, plus 1-hop importer/CSS companions in src/.
+  // Collect rare tokens for the changed files, plus 1-hop importer/CSS companions in apps/web/src/.
   const targetTokenWeights = new Map<string, number>();
   const addTokensFrom = (file: string, multiplier: number): void => {
     const tokens = index.sourceTokens.get(file);
@@ -603,9 +603,9 @@ const USAGE = `Usage:
 
 Examples:
   bun scripts/browser-checks.ts                                  # match changed files vs origin/main
-  bun scripts/browser-checks.ts src/components/FileViewer.tsx    # match explicit file(s)
+  bun scripts/browser-checks.ts apps/web/src/components/FileViewer.tsx    # match explicit file(s)
   bun scripts/browser-checks.ts --surface files --limit 5        # list top scripts in a surface
-  bun scripts/browser-checks.ts --run src/lib/sidebarPeek.ts     # run matched scripts in isolation`;
+  bun scripts/browser-checks.ts --run apps/web/src/lib/sidebarPeek.ts     # run matched scripts in isolation`;
 
 export function runCli(argv: readonly string[], root = REPO): number {
   let base: string | undefined;

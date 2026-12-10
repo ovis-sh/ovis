@@ -12,7 +12,7 @@ out=$(cd "${3:?$usage}" && pwd)
 name=ovis-hook-kill-tests
 expected="0 fail;8 pass;"
 gone() { [ -z "$(docker ps -a --filter "name=^/$name\$" --format '{{.Names}}')" ]; }
-test -d "$src/node_modules" || { echo "STOP: $src has no node_modules: run bun install --frozen-lockfile --ignore-scripts there first"; exit 1; }
+test -d "$apps/web/src/node_modules" || { echo "STOP: $src has no node_modules: run bun install --frozen-lockfile --ignore-scripts there first"; exit 1; }
 test -z "$(ls -A "$out")" || { echo "STOP: $out is not empty"; exit 1; }
 gone || { echo "STOP: a container named $name exists already"; exit 1; }
 chmod 0777 "$out"

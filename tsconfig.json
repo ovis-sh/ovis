@@ -43,7 +43,7 @@
     "apps/host/integrations/pi-ask.ts"
   ],
   "include": [
-    "src",
+    "apps/web/src",
     "apps/host",
     "server/agent-identity.test.ts",
     "server/agent-identity.ts",
@@ -74,7 +74,7 @@
     "telemetry",
     "push-relay",
     "relay",
-    "vite.config.ts",
+    "apps/web/vite.config.ts",
     "tui/emulator/wasm.d.ts"
   ]
 }

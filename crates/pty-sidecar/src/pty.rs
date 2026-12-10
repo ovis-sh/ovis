@@ -15,7 +15,7 @@ fn check(rc: libc::c_int) -> io::Result<libc::c_int> {
     }
 }
 
-/// node-pty 1.1.0's termios (src/unix/pty.cc), so a program sees the same line discipline under either host.
+/// node-pty 1.1.0's termios (apps/web/src/unix/pty.cc), so a program sees the same line discipline under either host.
 fn termios() -> libc::termios {
     // SAFETY: termios is plain C data, for which all zero bytes is a valid value
     let mut term: libc::termios = unsafe { std::mem::zeroed() };

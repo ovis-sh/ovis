@@ -43,7 +43,7 @@ import type { SecureChannel, Transport } from "../packages/mux/relay-e2ee.ts";
 import { encodeFrame, FrameType } from "../packages/mux/relay-mux.ts";
 import { decodeOffer, encodeOffer } from "../packages/mux/relay-offer.ts";
 import type { RelayOffer } from "../packages/mux/relay-offer.ts";
-import { ADMISSION_MS, ASSIGNMENT_MS, PC_ANSWER_MS } from "../src/lib/relay/channel.ts";
+import { ADMISSION_MS, ASSIGNMENT_MS, PC_ANSWER_MS } from "../apps/web/src/lib/relay/channel.ts";
 import { chromePath } from "./chrome-path.ts";
 import { assertCspClean, watchCsp } from "./csp-violations.ts";
 import type { CspWatch } from "./csp-violations.ts";
@@ -1469,7 +1469,7 @@ async function legacyRelayShellQa(tree: RelayServerTree): Promise<void> {
       say(`push: fake A received ${fakeA.received.length}, fake B received ${fakeB.received.length}; ${requests.length} page requests, none to either PC's own address (${base}, ${base2})`);
       keep("task-18-push.txt", `# relay-shell-browser-qa (l): push alerts over the relay, two PCs in one shell origin\n${push.join("\n")}\n`);
 
-      // (l2) the sidebar's other PCs (src/lib/relay/otherPcs.ts): on PC A's page, Laptop (PC B) is a fold-able tree of its
+      // (l2) the sidebar's other PCs (apps/web/src/lib/relay/otherPcs.ts): on PC A's page, Laptop (PC B) is a fold-able tree of its
       // own, reached on a relay session the page opens while it is unfolded and drops while the page is hidden
       {
         const trees: string[] = [];

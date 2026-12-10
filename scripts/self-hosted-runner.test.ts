@@ -2122,7 +2122,7 @@ PATH="\${PATH#*:}" exec stat "$@"
     const run = promote();
     expect(run.status).toBe(0);
     expect(run.entries).toEqual([`7/${key}`]);
-    expect(run.manifest).toBe(`${sha("a")}  ./assets/a.js\n${sha("<p>")}  ./index.html\n`);
+    expect(run.manifest).toBe(`${sha("a")}  ./assets/a.js\n${sha("<p>")}  ./apps/web/index.html\n`);
     expect(run.outbox).toEqual([`judged-${key}`]);
   });
 

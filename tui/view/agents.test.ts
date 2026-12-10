@@ -3,7 +3,7 @@ import type { CoreChange } from "../../server/herdr-core/core-model.ts";
 import { FakeHcCore } from "../../server/herdr-core/core.fake.ts";
 import { buildSnapshot, coreHost, type HcTerminal, PANE_NAME_LABEL, SPACE_LABEL, TAB_LABEL, TAB_NAME_LABEL, WORKSPACE_NAME_LABEL } from "../../server/herdr-core/snapshot.ts";
 import type { Machine } from "../../packages/protocol/machines.ts";
-import { agentRoster, groupAgentRows as browserGroups } from "../../src/lib/agentRoster.ts";
+import { agentRoster, groupAgentRows as browserGroups } from "../../apps/web/src/lib/agentRoster.ts";
 import { CoreWorld, jumpOrder } from "../core/world.ts";
 import { focused } from "../model/focus.ts";
 import { initialState, type ModelEvent, type ModelState, reduce } from "../model/reduce.ts";
@@ -150,7 +150,7 @@ describe("the agent list in the browser's order", () => {
     for (let index = 0; index < 36; index++) {
       const records = tableState(index);
       const screen = worldOf(records).view().agents.map((agent) => agent.paneId);
-      // the browser (src/lib/agentInbox.ts inboxOrder, src/components/AgentSidebar.tsx): its roster of the PC, then its groups;
+      // the browser (apps/web/src/lib/agentInbox.ts inboxOrder, apps/web/src/components/AgentSidebar.tsx): its roster of the PC, then its groups;
       // the first snapshot dates every state alike, as the browser's empty counters do
       const snapshot = buildSnapshot(records, null, "", (terminal) => terminal.turn ?? 0, null, undefined, coreHost(false));
       const machine = { id: "local", state: "connected", snapshot } as unknown as Machine;

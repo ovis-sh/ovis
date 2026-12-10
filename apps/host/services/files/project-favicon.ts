@@ -10,14 +10,14 @@ import { findFile } from "./file-view.ts";
  */
 export const FAVICON_CANDIDATES = [
   "favicon.svg", "favicon.ico", "favicon.png",
-  "public/favicon.svg", "public/favicon.ico", "public/favicon.png",
+  "apps/web/public/favicon.svg", "apps/web/public/favicon.ico", "apps/web/public/favicon.png",
   "static/favicon.svg", "static/favicon.ico", "static/favicon.png",
   "app/icon.svg", "app/icon.png", "app/favicon.ico",
-  "src/app/icon.svg", "src/app/icon.png", "src/app/favicon.ico",
-  "public/icon.svg", "public/icon.png", "public/apple-touch-icon.png",
+  "apps/web/src/app/icon.svg", "apps/web/src/app/icon.png", "apps/web/src/app/favicon.ico",
+  "apps/web/public/icon.svg", "apps/web/public/icon.png", "apps/web/public/apple-touch-icon.png",
   "icon.svg", "icon.png", "build/icon.png", "resources/icon.png", "assets/icon.png",
-  "logo.svg", "logo.png", "assets/logo.svg", "assets/logo.png", "public/logo.svg", "public/logo.png",
-  "src/assets/logo.svg", "src/assets/logo.png", ".github/logo.svg", ".github/logo.png",
+  "logo.svg", "logo.png", "assets/logo.svg", "assets/logo.png", "apps/web/public/logo.svg", "apps/web/public/logo.png",
+  "apps/web/src/assets/logo.svg", "apps/web/src/assets/logo.png", ".github/logo.svg", ".github/logo.png",
 ] as const;
 
 /**

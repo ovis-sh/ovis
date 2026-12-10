@@ -11,8 +11,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Browser, BrowserContext, Locator, Page } from "playwright-core";
-import { KEY_BAR_FULL_ITEMS, type KeyBarItem } from "../src/lib/keyBar.ts";
-import panes from "../site/demo/fixtures/panes.json";
+import { KEY_BAR_FULL_ITEMS, type KeyBarItem } from "../apps/web/src/lib/keyBar.ts";
+import panes from "../apps/web/site/demo/fixtures/panes.json";
 import { appContext, installClock } from "./app-context.ts";
 import { withDemoBrowser } from "./demo-browser.ts";
 import { buildDemoApp } from "./demo-build.ts";
@@ -830,7 +830,7 @@ async function captureSet(browser: Browser, dir: string): Promise<Capture[]> {
       await shot(page, `390-${theme}-line-refused`, meta("line mode, composition in the line: the control refuses (aria-disabled)"));
       await composition(page, lineOf(page), "compositionend", "echo 한글 draft");
       await page.keyboard.press("End");
-      for (const word of [" && git log --oneline -20", " && bun test ./src/lib/keyboard.test.ts", " && echo a line long enough to wrap the box", " && echo the last line of a long draft"]) await page.keyboard.type(word);
+      for (const word of [" && git log --oneline -20", " && bun test ./apps/web/src/lib/keyboard.test.ts", " && echo a line long enough to wrap the box", " && echo the last line of a long draft"]) await page.keyboard.type(word);
       await lineOf(page).evaluate((node: HTMLTextAreaElement) => { node.scrollTop = node.scrollHeight; });
       await shot(page, `390-${theme}-line-long-draft-end`, meta("line mode, keyboard up, a long draft scrolled to its end"));
       await page.evaluate(() => { const bar = document.querySelector<HTMLElement>(".pane-frame:not(.is-hidden) .key-bar-row")!; bar.scrollLeft = bar.scrollWidth; });
