@@ -34,10 +34,12 @@ const run = (cwd: string, args: string[]) => {
   const result = spawnSync(process.execPath, args, { cwd, env, encoding: "utf8" });
   return { status: result.status, output: `${result.stdout}${result.stderr}` };
 };
-const build = (cwd: string, project: string) => run(cwd, ["--bun", "tsc", "-b", project, "--emitDeclarationOnly", "--pretty", "false"]);
+// --force: each build checks every file again, so no state an earlier build left (file times included) can call a planted project up to date
+const build = (cwd: string, project: string) => run(cwd, ["--bun", "tsc", "-b", project, "--force", "--emitDeclarationOnly", "--pretty", "false"]);
 /**
- * A file's time moves in the kernel's coarse ticks, so a file written twice inside one tick keeps the time it had: a
- * build that trusts file times then takes the planted file for the one it last read. Plant with the file's old time.
+ * `tsc -b` hashes a known file only when its time is newer than the project's .tsbuildinfo, so a content change whose
+ * time is not newer (two writes inside one coarse clock tick, or a tool that keeps or sets back file times) leaves the
+ * project up to date with the change unchecked. Plant and take out each violation that way, keeping the file's time.
  */
 const keepTime = (path: string, write: () => void): void => {
   const { atime, mtime } = statSync(path);
