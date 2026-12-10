@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { baselineNote, confirmed, creep, exitCode, judgeRow, ROUNDS, ROWS, runnerDrift, type Baseline, type Row, type RowKind, type Side } from "./gate.ts";
 
-const side = (busyPct: number, { writesPct = 99, framesPct = 99, failures = 0, rounds = ROUNDS } = {}): Side => ({
-  samples: Array.from({ length: rounds }, () => ({ busyPct, writesPct, framesPct })), failures,
+const side = (busyPct: number, { writesPct = 99, framesPct = 99, drainMs = 100, failures = 0, rounds = ROUNDS } = {}): Side => ({
+  samples: Array.from({ length: rounds }, () => ({ busyPct, writesPct, framesPct, drainMs })), failures,
 });
 const row = (scene: string): Row => ROWS.find((each) => each.scene === scene)!;
 const judge = (scene: string, base: Side, candidate: Side) => judgeRow(row(scene), { scene, base, candidate });
@@ -30,6 +30,12 @@ describe("a row", () => {
     expect(judge("15", side(50), side(40, { framesPct: 90 })).kind).toBe("regression");
   });
 
+  test("a candidate that draws its last output much later is slower, even when a longer window lowers its busy share", () => {
+    expect(judge("15", side(50, { drainMs: 300 }), side(30, { drainMs: 5000 })).kind).toBe("regression");
+    expect(judge("15", side(50, { drainMs: 300 }), side(50, { drainMs: 450 })).kind).toBe("pass");
+    expect(judge("15", side(50, { drainMs: 100 }), side(50, { drainMs: 290 })).kind).toBe("pass");
+  });
+
   test("the stress row is reported, never gated, also when a page run failed", () => {
     expect(judge("50", side(83, { writesPct: 56 }), side(99)).kind).toBe("reported");
     expect(judge("50", side(83), side(83, { failures: 1, rounds: 4 })).kind).toBe("reported");
@@ -46,7 +52,7 @@ describe("a row", () => {
   });
 
   test("the median decides, not one slow round", () => {
-    const candidate: Side = { samples: [50, 51, 49, 90, 50].map((busyPct) => ({ busyPct, writesPct: 99, framesPct: 99 })), failures: 0 };
+    const candidate: Side = { samples: [50, 51, 49, 90, 50].map((busyPct) => ({ busyPct, writesPct: 99, framesPct: 99, drainMs: 100 })), failures: 0 };
     expect(judge("15", side(50), candidate).kind).toBe("pass");
   });
 });
@@ -83,7 +89,7 @@ describe("the exit", () => {
 });
 
 describe("the baseline guards", () => {
-  const baseline: Baseline = { fingerprint: { cpu: "Intel(R) Xeon(R) Processor", cpus: 4, chromeMajor: 157 }, busyPct: { "1": 13.7, "15": 58.4, "50/6": 52.6 } };
+  const baseline: Baseline = { protocol: 2, fingerprint: { cpu: "Intel(R) Xeon(R) Processor", cpus: 4, chromeMajor: 157 }, busyPct: { "1": 13.7, "15": 58.4, "50/6": 52.6 } };
   const same = baseline.fingerprint;
   const other = { ...same, chromeMajor: 158 };
   const recorded = { "1": 13.7, "15": 58.4, "50/6": 52.6 };
@@ -96,11 +102,20 @@ describe("the baseline guards", () => {
     expect(baselineNote(baseline, same)).toContain("applies to this runner");
   });
 
+  test("a record made with another measuring window applies nowhere", () => {
+    const old: Baseline = { ...baseline, protocol: 1 };
+    expect(runnerDrift(old, same, { "1": 30, "15": 90, "50/6": 90 })).toEqual([]);
+    expect(creep(old, same, recorded, { "1": 30, "15": 90, "50/6": 90 })).toEqual([]);
+    expect(baselineNote(old, same)).toContain("another measuring window");
+  });
+
   test("main more than 10% over the record is creep, only where its base still measures as recorded", () => {
     expect(creep(baseline, same, recorded, { "1": 14.5, "15": 63, "50/6": 55 })).toEqual([]);
     expect(creep(baseline, same, recorded, { "1": 14.5, "15": 65, "50/6": 55 })).toEqual(["15: main measures 65.0% busy, recorded 58.4%"]);
     // the runner moved: base and main both higher is drift, not creep
     expect(creep(baseline, same, { ...recorded, "15": 68 }, { "1": 14.5, "15": 68, "50/6": 55 })).toEqual([]);
+    // inside the drift tolerance but not the control's: base and main both at 63% is the runner, not creep
+    expect(creep(baseline, same, { ...recorded, "15": 63 }, { "1": 14.5, "15": 65, "50/6": 55 })).toEqual([]);
     expect(creep(baseline, other, recorded, { "1": 30, "15": 90, "50/6": 90 })).toEqual([]);
   });
 });

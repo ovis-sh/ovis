@@ -12,8 +12,14 @@ export const MIN_WRITES_PCT = 95;
 export const MIN_FRAMES_PCT = 97;
 /** on the baseline's own runner class the base side must measure within this share of the recorded numbers */
 export const GUARD_TOLERANCE = 0.15;
-/** main fails when a gated row is this much over the recorded baseline while its base matches the record */
+/** main fails when a gated row is this much over the recorded baseline while its base stays this close to it */
 export const CREEP_TOLERANCE = 0.1;
+export const CREEP_CONTROL = 0.05;
+/** a candidate that draws the last marker this much later than the base, and this many ms later, is slower */
+export const DRAIN_FACTOR = 1.5;
+export const DRAIN_FLOOR_MS = 200;
+/** the measuring window's version: a baseline recorded with another one does not apply */
+export const PROTOCOL = 2;
 
 export interface Row {
   /** "<panes>" or "<panes>/<stride>", as the harness names a scene */
@@ -33,6 +39,8 @@ export interface Sample {
   readonly busyPct: number;
   readonly writesPct: number;
   readonly framesPct: number;
+  /** from the last tick until every pane drew the end marker */
+  readonly drainMs: number;
 }
 
 export interface Side {
@@ -85,6 +93,12 @@ export function judgeRow(row: Row, runs: RowRuns): RowVerdict {
   const candidateDelivered = delivered(runs.candidate);
   // less work done can look cheaper: a candidate that falls behind where the base kept up is slower, whatever its share
   if (!keptUp(candidateDelivered)) return verdict("regression", `the base kept up and the candidate delivered ${share(candidateDelivered)}`);
+  const baseDrain = median(runs.base.samples.map((sample) => sample.drainMs)) ?? 0;
+  const candidateDrain = median(runs.candidate.samples.map((sample) => sample.drainMs)) ?? 0;
+  // a late last draw lengthens the window and so lowers the busy share: it is judged on its own
+  if (candidateDrain >= baseDrain * DRAIN_FACTOR && candidateDrain - baseDrain >= DRAIN_FLOOR_MS) {
+    return verdict("regression", `the candidate drew its last output ${Math.round(candidateDrain)} ms after its last write, the base ${Math.round(baseDrain)} ms`);
+  }
   const slower = candidate! >= base! * REGRESSION_FACTOR && candidate! - base! >= row.floor;
   return verdict(slower ? "regression" : "pass", `${base!.toFixed(1)}% -> ${candidate!.toFixed(1)}% busy`);
 }
@@ -123,12 +137,15 @@ export interface Fingerprint {
 }
 
 export interface Baseline {
+  readonly protocol?: number;
   readonly fingerprint: Fingerprint;
   /** recorded median busy share per scene */
   readonly busyPct: Readonly<Record<string, number>>;
 }
 
-export const sameRunnerClass = (a: Fingerprint, b: Fingerprint): boolean => a.cpu === b.cpu && a.cpus === b.cpus && a.chromeMajor === b.chromeMajor;
+const sameRunnerClass = (a: Fingerprint, b: Fingerprint): boolean => a.cpu === b.cpu && a.cpus === b.cpus && a.chromeMajor === b.chromeMajor;
+/** a record applies to a run on its runner class measured with the same window */
+export const baselineApplies = (baseline: Baseline, here: Fingerprint): boolean => baseline.protocol === PROTOCOL && sameRunnerClass(baseline.fingerprint, here);
 
 type Medians = Readonly<Record<string, number | null | undefined>>;
 const gated = () => ROWS.filter((row) => row.floor !== null).map((row) => row.scene);
@@ -136,7 +153,7 @@ const near = (measured: number, recorded: number) => Math.abs(measured - recorde
 
 /** guard 1: on the baseline's runner class, a base side that measures far from the record makes main inconclusive */
 export function runnerDrift(baseline: Baseline, here: Fingerprint, baseMedians: Medians): string[] {
-  if (!sameRunnerClass(baseline.fingerprint, here)) return [];
+  if (!baselineApplies(baseline, here)) return [];
   return gated().flatMap((scene) => {
     const recorded = baseline.busyPct[scene];
     const measured = baseMedians[scene];
@@ -150,13 +167,13 @@ export function runnerDrift(baseline: Baseline, here: Fingerprint, baseMedians: 
  * where the base, run beside it, still measures as recorded (otherwise the runner moved, which guard 1 reports)
  */
 export function creep(baseline: Baseline, here: Fingerprint, baseMedians: Medians, candidateMedians: Medians): string[] {
-  if (!sameRunnerClass(baseline.fingerprint, here)) return [];
+  if (!baselineApplies(baseline, here)) return [];
   return gated().flatMap((scene) => {
     const recorded = baseline.busyPct[scene];
     const control = baseMedians[scene];
     const measured = candidateMedians[scene];
     if (recorded === undefined || control === null || control === undefined || measured === null || measured === undefined) return [];
-    if (!near(control, recorded) || measured <= recorded * (1 + CREEP_TOLERANCE)) return [];
+    if (Math.abs(control - recorded) > recorded * CREEP_CONTROL || measured <= recorded * (1 + CREEP_TOLERANCE)) return [];
     return [`${scene}: main measures ${measured.toFixed(1)}% busy, recorded ${recorded.toFixed(1)}%`];
   });
 }
@@ -164,7 +181,8 @@ export function creep(baseline: Baseline, here: Fingerprint, baseMedians: Median
 /** what the report says about the baseline guards on this runner */
 export function baselineNote(baseline: Baseline, here: Fingerprint): string {
   const { cpu, cpus, chromeMajor } = baseline.fingerprint;
-  return sameRunnerClass(baseline.fingerprint, here)
+  if (baseline.protocol !== PROTOCOL) return "baseline.json was recorded with another measuring window: drift and creep are not checked.";
+  return baselineApplies(baseline, here)
     ? "baseline.json applies to this runner: drift and creep are checked."
     : `baseline.json was recorded on ${cpu}, ${cpus} CPUs, Chrome ${chromeMajor}: not this runner, so drift and creep are not checked.`;
 }

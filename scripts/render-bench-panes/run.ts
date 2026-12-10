@@ -9,7 +9,7 @@ import { chromium, type Browser } from "playwright-core";
 import { appContext } from "../app-context.ts";
 import { chromePath } from "../chrome-path.ts";
 import {
-  baselineNote, confirmed, creep, EXIT, exitCode, judgeRow, median, needsConfirm, ROUNDS, ROWS, runnerDrift, table,
+  baselineNote, confirmed, PROTOCOL, creep, EXIT, exitCode, judgeRow, median, needsConfirm, ROUNDS, ROWS, runnerDrift, table,
   type Baseline, type Fingerprint, type RowRuns, type RowVerdict, type Sample, type Side,
 } from "./gate.ts";
 
@@ -71,7 +71,7 @@ async function measure(browser: Browser, origin: string, panes: number, stride: 
     const after = await metrics();
     if (errors.length > 0) throw new Error(errors.join("; "));
     const delta = (name: string) => after.get(name)! - before.get(name)!;
-    return { busyPct: (100 * delta("TaskDuration")) / delta("Timestamp"), writesPct: result.writesPct, framesPct: result.framesPct };
+    return { busyPct: (100 * delta("TaskDuration")) / delta("Timestamp"), writesPct: result.writesPct, framesPct: result.framesPct, drainMs: result.drainMs };
   } finally {
     await context.close();
   }
@@ -117,7 +117,7 @@ try {
     for (const row of ROWS) runs.push(await runScene(browser, row.scene, origins));
     const busyOf = (side: Side) => median(side.samples.map((sample) => sample.busyPct));
     if (values.record) {
-      const record: Baseline = { fingerprint, busyPct: Object.fromEntries(runs.map((row) => [row.scene, Number(busyOf(row.candidate)?.toFixed(1))])) };
+      const record: Baseline = { protocol: PROTOCOL, fingerprint, busyPct: Object.fromEntries(runs.map((row) => [row.scene, Number(busyOf(row.candidate)?.toFixed(1))])) };
       console.log(JSON.stringify({ ...record, chrome: browser.version(), recorded: new Date().toISOString().slice(0, 10) }, null, 2));
     } else {
       const verdicts: RowVerdict[] = [];
@@ -132,7 +132,15 @@ try {
       const baseline: Baseline = JSON.parse(readFileSync(join(import.meta.dir, "baseline.json"), "utf8"));
       const baseMedians = Object.fromEntries(runs.map((row) => [row.scene, busyOf(row.base)]));
       const drift = runnerDrift(baseline, fingerprint, baseMedians);
-      const crept = values.main ? creep(baseline, fingerprint, baseMedians, Object.fromEntries(runs.map((row) => [row.scene, busyOf(row.candidate)]))) : [];
+      let crept = values.main ? creep(baseline, fingerprint, baseMedians, Object.fromEntries(runs.map((row) => [row.scene, busyOf(row.candidate)]))) : [];
+      if (crept.length > 0) {
+        // creep counts only when a second measurement of those rows shows it again
+        const again: RowRuns[] = [];
+        for (const scene of crept.map((line) => line.split(":")[0]!)) again.push(await runScene(browser, scene, origins, true));
+        confirms.push(...again);
+        const twice = creep(baseline, fingerprint, Object.fromEntries(again.map((row) => [row.scene, busyOf(row.base)])), Object.fromEntries(again.map((row) => [row.scene, busyOf(row.candidate)])));
+        crept = crept.filter((line) => twice.some((other) => other.split(":")[0] === line.split(":")[0]));
+      }
       code = exitCode(verdicts, values.main);
       if (code === EXIT.pass && crept.length > 0) code = EXIT.regression;
       if (code === EXIT.pass && values.main && drift.length > 0) code = EXIT.inconclusive;
