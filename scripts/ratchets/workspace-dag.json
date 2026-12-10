@@ -1,5 +1,6 @@
 {
   "hcDependencies": ["packages/protocol"],
+  "bundled": ["apps/desktop", "apps/mobile"],
   "leaves": [
     "packages/crypto",
     "packages/fap-link",
