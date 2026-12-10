@@ -63,6 +63,8 @@ export async function scanWorkspaceFiles(
         worker.addEventListener("message", (event: MessageEvent<WorkspaceImport[]>) => resolve(event.data), { once: true });
         worker.addEventListener("error", (event) => reject(event.error ?? new Error(event.message)), { once: true });
         worker.addEventListener("messageerror", () => reject(new Error("Could not receive workspace imports")), { once: true });
+        // a worker that exits with no answer would otherwise leave this pending until the test times out
+        worker.addEventListener("close", () => reject(new Error("A workspace import worker exited without an answer")), { once: true });
         worker.postMessage({ files, dirOf });
       });
     });
