@@ -13,9 +13,11 @@ import { probeRustHost, RUST_HOST_FIX, rustSidecarPath } from "../apps/host/pty/
 import { readTestTimings, suiteTestFiles, testFiles, testQueue } from "./ci-test-timings.ts";
 import { install, PTY_HOST } from "./pty-sidecar.ts";
 import { retryAlone, type FileRun } from "./queue-flakes.ts";
+import { refuseHeavyHere } from "./no-heavy-here.ts";
 
 const suite = process.argv[2];
 if (suite !== "unit" && suite !== "integration") throw new Error("Usage: bun scripts/ci-tests.ts unit|integration");
+refuseHeavyHere(`bun scripts/ci-tests.ts ${suite}`);
 const kind: "unit" | "integration" = suite;
 const timings = readTestTimings();
 const integrationShard = process.env["INTEGRATION_SHARD"]?.trim();

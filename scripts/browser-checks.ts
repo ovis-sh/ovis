@@ -11,6 +11,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, posix, relative, resolve } from "node:path";
 import { demoOnlyScripts, serialBrowserScripts } from "./ci-browser-parallel.ts";
+import { refuseHeavyHere } from "./no-heavy-here.ts";
 
 const REPO = resolve(import.meta.dir, "..");
 const DEFAULT_LIMIT = 12;
@@ -702,6 +703,7 @@ export function runCli(argv: readonly string[], root = REPO): number {
 }
 
 if (import.meta.main) {
+  if (process.argv.includes("--run")) refuseHeavyHere("bun scripts/browser-checks.ts --run");
   try {
     process.exit(runCli(process.argv.slice(2)));
   } catch (error) {
