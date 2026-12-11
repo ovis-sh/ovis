@@ -226,6 +226,8 @@ function RuntimeMoveDialog({ answer, onAnswer, onClose, onSwitchOnly, onOpenPane
 
   if (!answer.available) return null;
   const { plan } = answer;
+  // the agents the server says can be reopened now: the button names them, and is drawn only while there are some
+  const reopenable = status.state === "interrupted" && status.reopen === true ? status.left.filter((item) => item.why === "reopenable").length : 0;
   const untried = runningCommands(plan).filter((pane) => !stopping.some((entry) => entry.pane_id === pane.pane_id)).length;
   return createPortal(
     <div className="modal-scrim" onMouseDown={(event) => { if (event.target === event.currentTarget && !pending) onClose(); }}>
@@ -260,7 +262,7 @@ function RuntimeMoveDialog({ answer, onAnswer, onClose, onSwitchOnly, onOpenPane
           {(view === "moving" || view === "done") && <button ref={first} type="button" className="btn" onClick={onClose}>{t("Close")}</button>}
           {view === "result" && <>
             <button ref={first} type="button" className="btn" disabled={pending} onClick={onClose}>{t("Close")}</button>
-            {status.state === "interrupted" && status.reopen === true && <button type="button" className="btn" disabled={pending} onClick={reopen}>{t("Reopen these agents")}</button>}
+            {reopenable > 0 && <button type="button" className="btn" disabled={pending} onClick={reopen}>{reopenable === 1 ? t("Reopen 1 agent") : t("Reopen {n} agents", { n: reopenable })}</button>}
             <button type="button" className="btn btn-primary" disabled={pending} onClick={() => void again()}>{t("Try again")}</button>
           </>}
         </footer>

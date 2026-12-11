@@ -85,7 +85,7 @@ export function moveReasonText(t: Translate, reason: string): string {
   if (reason === "herdr_app") return t("The Herdr app arranges herdr-core on this PC.");
   if (reason.startsWith("switch_refused")) return t("The switch to herdr-core was refused.");
   if (reason === "switch_not_started") return t("The switch to herdr-core did not come up; the agents run there. Switch again in Settings.");
-  if (reason === "core_taken") return t("The switch to herdr-core did not complete because another Ovis took that core. These agents were ended in herdr and were not reopened.");
+  if (reason === "core_taken") return t("The switch to herdr-core did not complete because another Ovis took that core. Ovis had already ended these agents in herdr.");
   if (reason === "reopened") return t("Ovis reopened in herdr the agents whose conversation was not open anywhere. The ones below were not reopened.");
   if (reason === "resume_unconfirmed") return t("An agent did not reopen its conversation on herdr-core.");
   if (reason === "runtime_switching") return t("The server was switching its runtime.");

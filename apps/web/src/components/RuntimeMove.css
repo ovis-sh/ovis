@@ -22,6 +22,20 @@
   margin: 0 0 var(--space-3);
 }
 
+/* an interrupted move's agents, one group per what is true of them: each heading sits on its own items, apart from the last group's */
+.runtime-move-group {
+  margin-top: var(--space-4);
+}
+
+.runtime-move-group + .runtime-move-group {
+  padding-top: var(--space-3);
+  border-top: var(--hairline) solid var(--border);
+}
+
+.runtime-move-group > .runtime-move-note {
+  margin: 0 0 var(--space-1);
+}
+
 .runtime-move-reason {
   margin: 0;
   color: var(--text);
