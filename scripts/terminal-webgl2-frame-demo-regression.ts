@@ -12,7 +12,7 @@ import { withDemoBrowser } from "./demo-browser.ts";
 import { installGhosttyFixture } from "./ghostty-demo-fixture.ts";
 import { squarePng } from "./terminal-demo-pictures.ts";
 
-declare global { interface Window { ovisRendererTest?: { lose(): Promise<void>; restore(): Promise<void>; stats(): { encoded: number; mirrorWrites: number }; clearAtlas(): void; refuseGlyphs(count: number): void } } }
+declare global { interface Window { ovisRendererTest?: { lose(): Promise<void>; restore(): Promise<void>; stats(): { encoded: number; mirrorWrites: number }; clearAtlas(): void; refuseGlyph(text: string): void } } }
 
 const PANE = ".pane-frame.is-current .pane-terminal[data-renderer='ghostty']";
 
@@ -355,8 +355,8 @@ await withDemoBrowser({
       await page.evaluate((text) => window.ghosttyFixture.print(text), `BELOW \x1b_Gf=100,a=T,i=32,c=2,r=1,z=-1;${png}\x1b\\\r\n`);
     });
     await fallbackCase("glyphs that overflow an empty atlas", "atlas-full", async (page) => {
-      // the atlas refuses the next two places: the frame's first try and its retry from an empty atlas
-      await page.evaluate(() => window.ovisRendererTest!.refuseGlyphs(2));
+      // one glyph that finds room in no atlas, not even an empty one: only the pane that draws it cannot use the backdrop
+      await page.evaluate(() => window.ovisRendererTest!.refuseGlyph("\u4E00"));
       await page.evaluate((text) => window.ghosttyFixture.print(text), "OVERFLOW-\u4E00\r\n");
     });
     await fallbackCase("a terminal peeked over the chat, with no output", "chat-peek", async (page, right) => {

@@ -515,6 +515,6 @@ export function pageRendererKind(): RendererKind {
   if (typeof location === "undefined" || forcedRenderer(location.search, storedRenderer()) !== "webgl2") return "dom";
   // asked for even where no host can draw: the renderer then draws with DOM and names why (renderer.ts)
   const page = glHost();
-  if (page) (globalThis as { ovisRendererTest?: unknown }).ovisRendererTest ??= { lose: () => page.loseForTest(), restore: () => page.restoreForTest(), stats: () => ({ ...page.counts }), clearAtlas: () => page.atlas?.clear(), refuseGlyphs: (count: number) => page.atlas?.refuseForTest(count) };
+  if (page) (globalThis as { ovisRendererTest?: unknown }).ovisRendererTest ??= { lose: () => page.loseForTest(), restore: () => page.restoreForTest(), stats: () => ({ ...page.counts }), clearAtlas: () => page.atlas?.clear(), refuseGlyph: (text: string) => page.atlas?.refuseForTest(text) };
   return "webgl2";
 }

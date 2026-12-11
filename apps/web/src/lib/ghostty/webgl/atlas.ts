@@ -36,13 +36,13 @@ export class GlyphAtlas {
   private lineBox = 0;
   private ascent = 0;
 
-  /** places the next `refused` glyphs are refused, as an atlas with no room left refuses them (browser scripts) */
-  private refused = 0;
+  /** a glyph this atlas never finds room for, as if it could not fit even an empty page (browser scripts) */
+  private refused: string | null = null;
 
   /** `onFace` is told when a face this atlas asked for has arrived: glyphs drawn before it are drawn again (host.ts) */
   constructor(private readonly gl: WebGL2RenderingContext, readonly texture: WebGLTexture, private readonly onFace: () => void) {}
 
-  refuseForTest(count: number): void { this.refused = count; }
+  refuseForTest(text: string): void { this.refused = text; }
 
   /** the font the glyphs are drawn in; a different one empties the atlas */
   use(font: AtlasFont): void {
@@ -99,9 +99,7 @@ export class GlyphAtlas {
     // the glyph is kept whole, wider than its cells where it is (a Nerd icon is 1em): the rows narrow it as DOM does
     const natural = ctx.measureText(text).width;
     const w = Math.max(1, Math.ceil(Math.max(this.advance * cells, natural))), h = Math.max(1, this.lineBox);
-    const refused = this.refused > 0;
-    if (refused) this.refused--;
-    const placed = refused ? null : this.packer.place(w, h);
+    const placed = text === this.refused ? null : this.packer.place(w, h);
     if (!placed) {
       this.clear();
       return null;
