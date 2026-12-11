@@ -206,13 +206,18 @@ export function lintAtBase(base: string, root: string, flags: readonly string[],
       else {
         baseModules(root, at);
         if (existsSync(join(at, "tsconfig.build.json"))) {
-          const built = Bun.spawnSync([...TSC, ...DECLARATION_BUILD], { cwd: at, env: tscEnv(), stdout: "pipe", stderr: "pipe" });
-          if (built.exitCode !== 0) note = `the base's declarations did not build (tsc ${DECLARATION_BUILD.join(" ")}: exit ${built.exitCode})`;
+          try {
+            buildDeclarations(at);
+          } catch (error) {
+            if (!(error instanceof LintSetupError)) throw error;
+            note = `at the base, ${error.message}`;
+          }
         }
       }
     }
     const used = note === undefined ? flags : flags.filter((flag) => flag !== "--type-aware");
-    return { found: texts.size > 0 ? lintDiagnostics([...used, ...texts.keys()], at) : [], texts, ...note === undefined ? {} : { note } };
+    // built above, or left out with --type-aware: lintDiagnostics would only run the build again
+    return { found: texts.size > 0 ? oxlintReport([...used, ...texts.keys()], at) : [], texts, ...note === undefined ? {} : { note } };
   } finally {
     rmSync(at, { recursive: true, force: true });
   }
@@ -312,12 +317,23 @@ export function readReport(run: OxlintRun): Diagnostic[] {
  * build that fails throws, in one line: no type rule is judged over declarations that are not there.
  */
 export function buildDeclarations(root: string = repo): void {
-  const build = Bun.spawnSync([...TSC, ...DECLARATION_BUILD], { cwd: root, env: tscEnv(), stdout: "pipe", stderr: "pipe" });
-  if (build.exitCode === 0) return;
-  const output = `${build.stdout.toString()}${build.stderr.toString()}`.split("\n").map((line) => line.trim()).filter(Boolean);
-  const first = output.find((line) => /\berror TS\d+:/.test(line)) ?? output[0] ?? "it printed nothing";
-  throw new LintSetupError(`the declarations the type-aware rules read did not build (tsc ${DECLARATION_BUILD.join(" ")}, ${ended({ exitCode: build.exitCode, signalCode: build.signalCode ? String(build.signalCode) : null })}): ${first}`);
+  mustCompile([...TSC, ...DECLARATION_BUILD], root, tscEnv(), `the declarations the type-aware rules read did not build (tsc ${DECLARATION_BUILD.join(" ")})`);
 }
+
+/**
+ * Runs `command`, a type check lint needs done first, in the checkout at `root`. One that fails throws, in one line:
+ * `what`, how it ended, and its first error (tsc's `error TS`), or its first line when it names none.
+ */
+function mustCompile(command: readonly string[], root: string, env: Record<string, string | undefined>, what: string): void {
+  const run = Bun.spawnSync([...command], { cwd: root, env, stdout: "pipe", stderr: "pipe" });
+  if (run.exitCode === 0) return;
+  const output = `${run.stdout.toString()}${run.stderr.toString()}`.split("\n").map((line) => line.trim()).filter(Boolean);
+  const first = output.find((line) => /\berror TS\d+:/.test(line)) ?? output[0] ?? "it printed nothing";
+  throw new LintSetupError(`${what} (${ended({ exitCode: run.exitCode, signalCode: run.signalCode ? String(run.signalCode) : null })}): ${first}`);
+}
+
+/** The diagnostics of a finished oxlint run with `args` in the checkout at `root` (readReport), building nothing first. */
+const oxlintReport = (args: readonly string[], root: string): Diagnostic[] => readReport(oxlint([...args, "--format", "json"], root));
 
 /**
  * oxlint's diagnostics for `args` in the checkout at `root`, from a run that finished (readReport). A type-aware run
@@ -325,7 +341,7 @@ export function buildDeclarations(root: string = repo): void {
  */
 export function lintDiagnostics(args: readonly string[], root: string = repo): Diagnostic[] {
   if (args.includes("--type-aware") && existsSync(join(root, "tsconfig.build.json"))) buildDeclarations(root);
-  return readReport(oxlint([...args, "--format", "json"], root));
+  return oxlintReport(args, root);
 }
 
 /**
@@ -533,10 +549,14 @@ export function carryMoves(root: string, since: string, diagnostics: readonly Di
 }
 
 /**
- * The diagnostics of the lint script in the checkout at `root`, through lintDiagnostics, so the declarations its
- * type-aware rules read are built first.
+ * The diagnostics of the lint script in the checkout at `root` for a command that writes a record (--measure, --moves,
+ * the tighten measure): after the checkout's whole typecheck (scripts/typecheck.ts). Its projects reach files the
+ * declaration build leaves out, the scripts and the tests among them, where a type the checker cannot resolve is an
+ * error type the type-aware rules would count into a record. A typecheck that fails throws, in one line, and nothing is
+ * written. A plain lint only judges, and builds the declarations alone (lintDiagnostics).
  */
 function typedDiagnostics(root: string): Diagnostic[] {
+  mustCompile([process.execPath, join("scripts", "typecheck.ts")], root, process.env, "typecheck failed, so lint writes no record (bun scripts/typecheck.ts)");
   return lintDiagnostics(scriptArguments(root), root);
 }
 
