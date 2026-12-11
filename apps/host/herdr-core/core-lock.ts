@@ -79,15 +79,20 @@ const filesystem: PathLookup = {
 /** as many links as a lookup follows before it gives up (Linux's MAXSYMLINKS) */
 const LINKS_FOLLOWED = 40;
 
+/** what a case-folding volume leaves out of a name when it compares two (ext4's casefold ignores them) */
+const IGNORED = /\p{Default_Ignorable_Code_Point}/gu;
+
 /**
- * A path as one key spells it in every case: one Unicode form (NFC), then upper-cased and lower-cased again until that
- * changes nothing, so every spelling a full case fold takes as one meets (final sigma and sigma, capital sharp s, sharp s
- * and ss). Folding past a volume's own only makes two names share a key: a second server is refused, never let in.
+ * A path as one key spells it in every case: one Unicode form (NFC) without the code points a case-folding volume
+ * ignores (a soft hyphen, zero-width joiners), then upper-cased and lower-cased again until that changes nothing, so
+ * every spelling a full case fold takes as one meets (final sigma and sigma, capital sharp s, sharp s and ss). Folding
+ * past a volume's own only makes two names share a key: a second server is refused, never let in.
  */
 function foldCase(path: string): string {
-  let folded = path.normalize("NFC");
-  for (let next = folded.toUpperCase().toLowerCase(); next !== folded; next = folded.toUpperCase().toLowerCase()) folded = next;
-  return folded.normalize("NFC");
+  const step = (name: string): string => name.normalize("NFC").replace(IGNORED, "").toUpperCase().toLowerCase().normalize("NFC");
+  let folded = path;
+  for (let next = step(folded); next !== folded; next = step(folded)) folded = next;
+  return folded;
 }
 
 /** a path's last name, as a socket's must be: not empty (a trailing slash), not "." or ".." */
