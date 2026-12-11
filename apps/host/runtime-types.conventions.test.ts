@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import ts from "typescript-api";
-import { HOME, SOURCE_EXTENSIONS, fail, isTestCode, ofRoles, read, repo, resolveSource } from "../../scripts/source-scan.ts";
+import { HOME, SOURCE_EXTENSIONS, fail, folders, isTestCode, ofRoles, read, repo, resolveSource } from "../../scripts/source-scan.ts";
 import { workspaceImports } from "../../scripts/workspace-imports.ts";
 
 /**
@@ -12,7 +12,7 @@ import { workspaceImports } from "../../scripts/workspace-imports.ts";
  * (its compat test holds the two equal). No export of the protocol package resolves to a declaration there, however
  * re-exported, and nothing outside that folder imports the file, test code (scripts/source-scan.ts isTestCode) aside.
  */
-const { host, shared } = HOME;
+const { host, shared, scripts } = HOME;
 const LEGACY = `${host}/herdr/legacy/`;
 const LEGACY_TYPES = `${LEGACY}herdr-api.generated.ts`;
 const GENERATED_NAME = "herdr-api.generated.ts";
@@ -99,7 +99,7 @@ describe("runtime types", () => {
   });
 
   it("finds an import of the generated file however it is written", () => {
-    const from = "apps/cli/x.ts";
+    const from = `${folders(scripts)[1]}/x.ts`;
     const known = new Set([LEGACY_TYPES, from]);
     const packages = new Map([["@ovis/host", host]]);
     const relative = posix.relative(posix.dirname(from), LEGACY_TYPES);
