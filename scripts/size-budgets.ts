@@ -1,0 +1,96 @@
+// Holds the web app's initial JS and the desktop app's app.asar under the limits in size-budgets.json.
+//   bun scripts/size-budgets.ts web [dist]          after `bun --bun vite build apps/web --manifest`
+//   bun scripts/size-budgets.ts asar <app.asar>     after the desktop build (apps/desktop: bun run dist)
+// Prints each measure against its limit, and exits 1 over a limit or when the build output is missing.
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { gzipSync } from "node:zlib";
+
+export const BUDGETS = join(import.meta.dir, "size-budgets.json");
+
+export type Budgets = {
+  initialJs: { comment: string; rawBytes: number; gzipBytes: number };
+  appAsar: { comment: string; bytes: number };
+};
+export type Manifest = Record<string, { file: string; isEntry?: boolean; isDynamicEntry?: boolean; imports?: string[]; dynamicImports?: string[]; css?: string[] }>;
+type Row = { name: string; measured: number; limit: number };
+export type Result = { rows: Row[]; over: string[]; lines: string[] };
+
+export const loadBudgets = (path: string = BUDGETS): Budgets => JSON.parse(readFileSync(path, "utf8")) as Budgets;
+
+/** The files the page loads before its first paint: each entry chunk and every chunk it imports statically, transitively. */
+export function initialChunks(manifest: Manifest): string[] {
+  const seen = new Set<string>();
+  const visit = (key: string): void => {
+    if (seen.has(key)) return;
+    const chunk = manifest[key];
+    if (!chunk) throw new Error(`the manifest names ${key} as an import but holds no such chunk`);
+    seen.add(key);
+    for (const next of chunk.imports ?? []) visit(next);
+  };
+  for (const [key, chunk] of Object.entries(manifest)) if (chunk.isEntry) visit(key);
+  return [...seen].map((key) => manifest[key]!.file).sort();
+}
+
+function verdict(rows: Row[], keys: Record<string, string>): Result {
+  const over = rows.filter((row) => row.measured > row.limit).map((row) => row.name);
+  const lines = rows.map((row) => {
+    const status = row.measured > row.limit ? "OVER" : "ok";
+    return `${status.padEnd(4)} ${row.name}: ${row.measured} bytes, limit ${row.limit} (${((row.measured / row.limit) * 100).toFixed(1)}%)`;
+  });
+  for (const name of over) {
+    lines.push(`${name} is over its budget. Cut the growth, or raise ${keys[name]} in scripts/size-budgets.json in a pull request that says why.`);
+  }
+  return { rows, over, lines };
+}
+
+export function checkInitialJs(dist: string, budgets: Budgets): Result {
+  const manifestPath = join(dist, ".vite", "manifest.json");
+  if (!existsSync(manifestPath)) throw new Error(`${manifestPath} is missing: build the web app with \`bun --bun vite build apps/web --manifest\` first`);
+  const files = initialChunks(JSON.parse(readFileSync(manifestPath, "utf8")) as Manifest);
+  let raw = 0;
+  let gzip = 0;
+  for (const file of files) {
+    const path = join(dist, file);
+    if (!existsSync(path)) throw new Error(`${path} is missing: the manifest names it as an initial chunk`);
+    const bytes = readFileSync(path);
+    raw += bytes.length;
+    gzip += gzipSync(bytes).length;
+  }
+  return verdict(
+    [
+      { name: "initial JS (raw)", measured: raw, limit: budgets.initialJs.rawBytes },
+      { name: "initial JS (gzip)", measured: gzip, limit: budgets.initialJs.gzipBytes },
+    ],
+    { "initial JS (raw)": "initialJs.rawBytes", "initial JS (gzip)": "initialJs.gzipBytes" },
+  );
+}
+
+export function checkAsar(asar: string, budgets: Budgets): Result {
+  if (!existsSync(asar)) throw new Error(`${asar} is missing: build the desktop app (apps/desktop: bun run dist) first`);
+  return verdict([{ name: "app.asar", measured: statSync(asar).size, limit: budgets.appAsar.bytes }], { "app.asar": "appAsar.bytes" });
+}
+
+if (import.meta.main) {
+  const args = process.argv.slice(2);
+  const at = args.indexOf("--budgets");
+  const budgetsPath = at === -1 ? BUDGETS : args.splice(at, 2)[1];
+  const [kind, path] = args;
+  if ((kind !== "web" && kind !== "asar") || (kind === "asar" && !path) || !budgetsPath) {
+    console.error("Usage: bun scripts/size-budgets.ts web [dist] | asar <app.asar> [--budgets <file>]");
+    process.exit(2);
+  }
+  try {
+    const budgets = loadBudgets(budgetsPath);
+    const result = kind === "web" ? checkInitialJs(path ?? join(import.meta.dir, "..", "dist"), budgets) : checkAsar(path!, budgets);
+    if (result.over.length === 0) {
+      console.log(result.lines.join("\n"));
+    } else {
+      console.error(result.lines.join("\n"));
+      process.exit(1);
+    }
+  } catch (error) {
+    console.error(`size budgets: ${(error as Error).message}`);
+    process.exit(1);
+  }
+}

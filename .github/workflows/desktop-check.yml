@@ -12,6 +12,9 @@ on:
       - 'package.json'
       - 'bun.lock'
       - 'bunfig.toml'
+      # app.asar's budget
+      - 'scripts/size-budgets.json'
+      - 'scripts/size-budgets.ts'
       - '.github/workflows/desktop-check.yml'
 permissions:
   contents: read
@@ -66,6 +69,9 @@ jobs:
           OVIS_UPDATE_FEED: ''
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: bun run dist
+      # linux-unpacked or win-unpacked: one app.asar either way
+      - name: Hold app.asar to its budget
+        run: bun scripts/size-budgets.ts asar apps/desktop/dist/*-unpacked/resources/app.asar
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ovis-desktop-check-${{ matrix.target }}
