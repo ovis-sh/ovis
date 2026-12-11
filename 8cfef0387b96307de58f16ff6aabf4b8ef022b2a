@@ -1,0 +1,99 @@
+Red runs and green run (recorded 2026-12-11 via dori heavy, 8 busy loops on 4 cores; no commit rewritten): the restart test 40 times on 9a9782d8e (3 failures, a Bearer heard after the clear, no forward opened), the whole file 40 times with only that test fixed (4 failures of the herdr-listed test), then the whole file 40 times on this commit.
+
+--- red 1
+load: 8 busy loops on 4 cores
+ 37 pass
+ 3 fail
+
+apps/host/services/machines/bridge-fallback.test.ts: (run #9)
+
+apps/host/services/machines/bridge-fallback.test.ts: (run #10)
+
+apps/host/services/machines/bridge-fallback.test.ts: (run #11)
+
+apps/host/services/machines/bridge-fallback.test.ts: (run #12)
+154 |     const refused = await until(again, (all) => pc(all, id)?.error === BRIDGE_CHANNEL_GONE);
+155 |     expect(pc(refused, id)?.state).not.toBe("connected");
+156 |     expect(pc(refused, id)?.bridge_fallback).toBeUndefined();
+157 |     expect(again.fallbackPcs()).toEqual([]);
+158 |     expect(forwards).toEqual([]);
+159 |     expect([...heard.values()].flat()).toEqual([]);
+                                             ^
+error: expect(received).toEqual(expected)
+
+- []
++ [
++   "Bearer bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
++ ]
+
+- Expected  - 1
++ Received  + 3
+
+      at <anonymous> (apps/host/services/machines/bridge-fallback.test.ts:159:40)
+(fail) the protected channel's fallback for bridges too old for it > refuses a registration without the channel once the PC's bridge has opened it, after a restart too, and sends it nothing [50.75ms]
+
+apps/host/services/machines/bridge-fallback.test.ts: (run #13)
+
+apps/host/services/machines/bridge-fallback.test.ts: (run #14)
+
+apps/host/services/machines/bridge-fallback.test.ts: (run #15)
+
+apps/host/services/machines/bridge-fallback.test.ts: (run #16)
+154 |     const refused = await until(again, (all) => pc(all, id)?.error === BRIDGE_CHANNEL_GONE);
+155 |     expect(pc(refused, id)?.state).not.toBe("connected");
+156 |     expect(pc(refused, id)?.bridge_fallback).toBeUndefined();
+157 |     expect(again.fallbackPcs()).toEqual([]);
+158 |     expect(forwards).toEqual([]);
+159 |     expect([...heard.values()].flat()).toEqual([]);
+                                             ^
+error: expect(received).toEqual(expected)
+
+- []
++ [
++   "Bearer bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
++ ]
+
+- Expected  - 1
++ Received  + 3
+
+      at <anonymous> (apps/host/services/machines/bridge-fallback.test.ts:159:40)
+(fail) the protected channel's fallback for bridges too old for it > refuses a registration without the channel once the PC's bridge has opened it, after a restart too, and sends it nothing [42.79ms]
+--
+
+apps/host/services/machines/bridge-fallback.test.ts: (run #36)
+
+apps/host/services/machines/bridge-fallback.test.ts: (run #37)
+
+apps/host/services/machines/bridge-fallback.test.ts: (run #38)
+
+apps/host/services/machines/bridge-fallback.test.ts: (run #39)
+154 |     const refused = await until(again, (all) => pc(all, id)?.error === BRIDGE_CHANNEL_GONE);
+155 |     expect(pc(refused, id)?.state).not.toBe("connected");
+156 |     expect(pc(refused, id)?.bridge_fallback).toBeUndefined();
+157 |     expect(again.fallbackPcs()).toEqual([]);
+158 |     expect(forwards).toEqual([]);
+159 |     expect([...heard.values()].flat()).toEqual([]);
+                                             ^
+spinners stopped: 8
+EXIT 141
+
+--- red 2
+load: 8 busy loops on 4 cores
+ 4 fail
+ 516 pass
+(fail) the protected channel's fallback for bridges too old for it > refuses the same PC listed by herdr once its bridge advertised the channel [108.07ms]
+(fail) the protected channel's fallback for bridges too old for it > refuses the same PC listed by herdr once its bridge advertised the channel [118.15ms]
+(fail) the protected channel's fallback for bridges too old for it > refuses the same PC listed by herdr once its bridge advertised the channel [60.77ms]
+(fail) the protected channel's fallback for bridges too old for it > refuses the same PC listed by herdr once its bridge advertised the channel [87.23ms]
+LINT-RC 0
+spinners stopped: 8
+EXIT 0
+
+--- green
+dori heavy: load 25 >= 0, running jflake5 on pen-cc-16
+load: 8 busy loops on 4 cores
+ 0 fail
+ 520 pass
+LINT-RC 0
+spinners stopped: 8
+EXIT 0
