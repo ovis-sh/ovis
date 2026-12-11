@@ -5,7 +5,7 @@ import { directoryProbeTargets } from "../account/myPcs.ts";
 import { noteSession, SEEN_PCS_MAX } from "../account/seenPcs.ts";
 import { keepFinding } from "./keptPcFacts.ts";
 import { importPublicKey } from "../../../../../packages/mux/relay-e2ee.ts";
-import { SignedOutError } from "../account/service-wire.ts";
+import { SignedOutError } from "../../../../../packages/account/service-wire.ts";
 import { setTransport } from "../transport.ts";
 import type { SavedDevice } from "./device.ts";
 import { clearPcRemoved } from "./removedPcs.ts";
