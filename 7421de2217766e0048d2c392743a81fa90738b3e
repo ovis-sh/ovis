@@ -1,0 +1,20 @@
+Red run (recorded 2026-12-11 via dori heavy; no commit rewritten): the two "byte limits" tests as an out-of-repo probe on
+this commit's parent product code e1b8deec3, which has no channelQueuedBytes(), so the probe reads the process's RSS growth
+instead. The held test is behavioral: the parent took all 32 MiB a caller sent while its channel never opened. RSS is a
+weak gauge for the slow-reader test (it also grows ~88 MiB on this commit, from encryption churn); there the red rests on
+the parent having no queue bound at all.
+
+== RED M6: probe on parent product code (e1b8deec3); caps in file: 0
+error: expect(received).toBeLessThan(expected)
+Expected: < 16777216
+Received: 33554432
+(fail) the bridge channel's byte limits > reads no more of a caller while its channel opens than what was already on its way, and ends it at the deadline [511.55ms]
+error: expect(received).toBeLessThan(expected)
+Expected: < 25165824
+Received: 121757696
+(fail) the bridge channel's byte limits > holds a bounded number of bytes for a caller that reads slower than the bridge sends [1101.55ms]
+ 0 pass
+ 2 fail
+
+Green on this commit: bridge-channel.test.ts 9/9 (held peak <= 1 MiB of queue, slow reader peak < 8 MiB, all 64 MiB
+delivered); machines folder, machine routes, remote-entry contract and api contract 1240 pass, 0 fail.
