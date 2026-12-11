@@ -1,0 +1,39 @@
+Red and green (recorded 2026-12-11; no commit rewritten): Windows behaviour, proven on winvm.
+
+winvm (real Windows, recorded 2026-12-11; tests from 7d8b540dd, product code of this round vs the round-2 base 205e0fe7f restored for the red):
+INSTALL-EXIT 0
+PROOF-SKIPPED (it passed on this head)
+== GREEN windows tests: 6427|junction, creating nothing|replaces every entry|another account may read|only as regular files
+
+(pass) reads the old folder's registrations only as regular files, 16 KiB and a byte at most each [620.58ms]
+(pass) starts a bridge only into a bridges folder of the account's own, writing nothing into one that is not (#6427) [3753.55ms]
+(pass) refuses a ~\.ovis that is a junction, creating nothing where it points [4.12ms]
+(pass) replaces every entry of a bridges folder that was there before, an extra read entry another account would inherit included [1840.34ms]
+(pass) refuses a bridges folder or a registration another account may read [5089.69ms]
+ 5 pass
+ 0 fail
+== RED windows tests on the parent's product code (apply 0)
+error: expect(received).toEqual(expected)
+- Expected  - 0
++ Received  + 1
+(fail) reads the old folder's registrations only as regular files, 16 KiB and a byte at most each [1170.16ms]
+error: expect(received).toContain(expected)
+Expected to contain: "at C:\\Users\\devswha\\AppData\\Local\\Temp\\ovis-bridge-start-WjNdKJ\\.ovis\\bridges "
+Received: "started"
+(fail) starts a bridge only into a bridges folder of the account's own, writing nothing into one that is not (#6427) [2314.09ms]
+error: expect(received).toThrow(expected)
+Expected substring: "is a link or not a folder"
+Received function did not throw
+Received value: undefined
+(fail) refuses a ~\.ovis that is a junction, creating nothing where it points [553.27ms]
+error: expect(received).toEqual(expected)
+- Expected  - 0
++ Received  + 1
+(fail) replaces every entry of a bridges folder that was there before, an extra read entry another account would inherit included [1476.17ms]
+error: Received value must be an array type, or both received and expected values must be strings.
+(fail) refuses a bridges folder or a registration another account may read [3615.57ms]
+ 0 pass
+ 5 fail
+CLONE-REMOVED True C:\Users\devswha\AppData\Local\Temp\ovis-proof-c3972f95
+
+EXIT 1
