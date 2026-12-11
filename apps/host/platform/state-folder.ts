@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync } from "node:fs";
+import { accessSync, chmodSync, constants, lstatSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { holdFolderForLife, holdForLife, OwnerGuardBusy, OwnerGuardUnavailable } from "./owner-guard.ts";
 
@@ -94,18 +94,29 @@ export function claimStateFolder(stateDir: string, { heldHere }: { heldHere: boo
  * Rust launcher runs, the TypeScript supervisor), on `given` as defaultStateDir names it, before anything resolves it:
  * the settings and the spelling serve() refuses (refuseStateSettings, stateFolderEntry), then the server's own check
  * (claimStateFolder) with its lease let go of at once. A parent holds no lease for its life, as the server it starts may
- * hold the folder for herdr-core. A folder of this account's it cannot open to try the lease (one it may not read) is
- * left to the server's start, which repairs its mode before it holds it (startRuntime) or says why it cannot. Returns
- * why the folder cannot be used, said as the server says it, or null.
+ * hold the folder for herdr-core. A folder of this account's it may not read cannot be opened to try the lease: it is
+ * made the owner's alone first, as the server's start makes it (startRuntime), and tried again. A lease it still cannot
+ * try is no lease found: nothing is written. Returns why the folder cannot be used, said as the server says it, or null.
  */
 export function stateFolderRefusal(given: string, env: Readonly<Record<string, string | undefined>>, platform: NodeJS.Platform = process.platform): string | null {
   try {
     refuseStateSettings(env, platform);
-    claimStateFolder(stateFolderEntry(given, platform), { heldHere: false }, platform)();
+    const stateDir = stateFolderEntry(given, platform);
+    try { claimStateFolder(stateDir, { heldHere: false }, platform)(); }
+    catch (error) {
+      // claimStateFolder checked the folder is this account's own before it tried the lease
+      if (!(error instanceof OwnerGuardUnavailable) || platform === "win32" || readable(stateDir)) throw error;
+      chmodSync(stateDir, 0o700);
+      claimStateFolder(stateDir, { heldHere: false }, platform)();
+    }
   } catch (error) {
     if (error instanceof StateFolderRefusal) return `Ovis cannot start: ${error.message}.`;
-    if (error instanceof OwnerGuardUnavailable) return null;
+    if (error instanceof OwnerGuardUnavailable) return `Ovis cannot start: whether another Ovis holds the state directory could not be checked (${error.message}). Check that the folder is yours and readable, or set OVIS_STATE_DIR to a folder of your own.`;
     throw error;
   }
   return null;
 }
+
+const readable = (dir: string): boolean => {
+  try { accessSync(dir, constants.R_OK); return true; } catch { return false; }
+};
