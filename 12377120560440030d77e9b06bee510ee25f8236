@@ -1,0 +1,21 @@
+Red run and green run (recorded 2026-12-11 via dori heavy; no commit rewritten): the two new registry-permissions tests on this commit's parent remote-host.ts (f54880f68), then on this commit (typecheck, lint, registry tests 3 runs, the machines and routes suites). The Windows half runs on winvm with H4.
+
+2026-12-11T18:11:08Z run=devswha-ThinkStation-P620-20261212031059-776231 session=ovis-test removed=1 ids=wA8Y failed=0
+== RED on parent (f54880f68)
+Expected: "This PC's bridge registration at /tmp/ovis-registry-pYK4zC/.ovis/bridges/a1.json is a link, or other users could change it, so Ovis did not trust it. Fix the permissions on /tmp/ovis-registry-pYK4zC/.ovis/bridges/a1.json: owned by you, not writable by group or others, and not a link."
+Received: [
+(fail) reading a PC's bridge registrations from ~/.ovis/bridges under one strict rule > refuses a registration that names no slot (no socket_path), naming it, so it shadows nothing as an empty one [18.00ms]
+- Expected  - 0
++ Received  + 1
+(fail) reading a PC's bridge registrations from ~/.ovis/bridges under one strict rule > reads from the folder older releases used only the files of the sockets it is asked for [4.22ms]
+ 0 pass
+ 2 fail
+== GREEN
+TYPECHECK-RC 0
+LINT-RC 0
+$ bun scripts/ratchets/lint.ts --type-aware --deny-warnings apps/cli apps/desktop apps/host apps/mobile apps/push-relay apps/relay apps/telemetry apps/tui apps/web packages server scripts
+lint: clean (each file at or under its ceiling)
+ 0 fail
+ 129 pass
+ 0 fail
+ 1517 pass
