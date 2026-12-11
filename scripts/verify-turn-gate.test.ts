@@ -92,6 +92,10 @@ describe("verify-turn-gate enforcement", () => {
     const undrained = collectorCode.replace("gate.baseline(pane.pane_id, status, askedAt);\n        gate.drain(pane.pane_id);", "gate.baseline(pane.pane_id, status, askedAt);");
     expect(undrained).not.toBe(collectorCode);
     expect(extractCallerGateSlice(COLLECTOR, undrained)).not.toBe(extractCallerGateSlice(COLLECTOR, collectorCode));
+    // the hub handing the collector's handlers another gate, while both files' calls stay as they are
+    const swappedGate = statusCode.replace(/(statusCollectorArgs\(\{[\s\S]*?)\bgate,/, "$1gate: { status() {}, baseline() {}, drain() {} },");
+    expect(swappedGate).not.toBe(statusCode);
+    expect(extractCallerGateSlice("apps/host/core/status.ts", swappedGate)).not.toBe(extractCallerGateSlice("apps/host/core/status.ts", statusCode));
 
     const serverCore = read("apps/host/core/server-core.ts");
     expect(extractCallerGateSlice("apps/host/core/server-core.ts", serverCore.replace("for (const paneId of pending.expire())", "for (const paneId of ([] as string[]))")))
