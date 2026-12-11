@@ -59,7 +59,8 @@ describe("the uninstallers, which cannot import this, name the same session and 
   });
 
   it("before-remove.sh hands hc the app's session", () => {
-    expect([...script.matchAll(/HC_SESSION=(\S+)/g)].map((match) => match[1])).toEqual([APP_SESSION]);
+    const commands = script.split("\n").filter((line) => !/^\s*#/.test(line)).join("\n");
+    expect([...commands.matchAll(/HC_SESSION=(\S+)/g)].map((match) => match[1])).toEqual([APP_SESSION]);
   });
 
   it("stop-ovis-core.ps1 names the session's pipe as appSessionSocket does, and hands hc that session", () => {
