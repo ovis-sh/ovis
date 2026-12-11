@@ -12,7 +12,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { repo } from "../source-scan.ts";
-import { lintCounts } from "./lint.ts";
+import { lintCounts, readCeilingRecord } from "./lint.ts";
 import { AGENT_FOLDERS, CYCLES, LINT_CORRECTNESS, LONG_FILES, type LongFiles, SUPPRESSIONS, VIOLATIONS, agentFolderCrossings, countByFile, cycleGraph, fileLengths, importCycles, layerEdges, suppressionCounts } from "./measure.ts";
 
 export type Records = { longFiles: LongFiles; violations: Record<string, number>; agentFolders: Record<string, number>; suppressions: Record<string, number>; lintCorrectness: Record<string, number>; cycles: string[][] };
@@ -208,7 +208,7 @@ export function runCli(argv: readonly string[], io: Io): string {
   const previous = earlier("--since", options.since);
   const floor = earlier("--floor", options.floor);
   const keep = new Set(options.keep === undefined ? [] : io.read(options.keep).split("\n").map((line) => line.trim()).filter(Boolean));
-  const records: Records = { longFiles: JSON.parse(io.read(LONG_FILES)), violations: JSON.parse(io.read(VIOLATIONS)), agentFolders: JSON.parse(io.read(AGENT_FOLDERS)), suppressions: JSON.parse(io.read(SUPPRESSIONS)), lintCorrectness: JSON.parse(io.read(LINT_CORRECTNESS)), cycles: JSON.parse(io.read(CYCLES)) };
+  const records: Records = { longFiles: JSON.parse(io.read(LONG_FILES)), violations: JSON.parse(io.read(VIOLATIONS)), agentFolders: JSON.parse(io.read(AGENT_FOLDERS)), suppressions: JSON.parse(io.read(SUPPRESSIONS)), lintCorrectness: readCeilingRecord(io.read(LINT_CORRECTNESS), LINT_CORRECTNESS), cycles: JSON.parse(io.read(CYCLES)) };
   const result = tighten(records, io.measure(records), previous, { keep, floor });
   for (const [path, value] of [[LONG_FILES, result.records.longFiles], [VIOLATIONS, result.records.violations], [AGENT_FOLDERS, result.records.agentFolders], [SUPPRESSIONS, result.records.suppressions], [LINT_CORRECTNESS, result.records.lintCorrectness], [CYCLES, result.records.cycles]] as const) {
     if (io.read(path) !== recordText(value)) io.write(path, recordText(value));

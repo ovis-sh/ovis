@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { repo } from "../source-scan.ts";
 import { AGENT_FOLDERS, CYCLES, LINT_CORRECTNESS, LONG_FILES, SUPPRESSIONS, VIOLATIONS } from "./measure.ts";
+import { LintSetupError } from "./lint.ts";
 import { type Records, callerPaths, contains, heldMeasures, lowered, measuredEntries, parseOptions, recordText, regained, runCli, tighten, tightenCounts, tightenCycles, tightenLongFiles } from "./tighten.ts";
 
 describe("tightening long files", () => {
@@ -225,6 +226,19 @@ describe("the tighten command line", () => {
     expect(JSON.parse(files[VIOLATIONS]!)).toEqual({ "v.ts": 2 });
     expect(body).toContain("- v.ts");
     expect(() => runCli(["--floor", "/out/keep.txt"], io)).toThrow();
+  });
+
+  it("writes no record, nor --measured, when the measure cannot be taken (an oxlint run that did not finish)", () => {
+    const { writes, io } = memory({ lengths: new Map([["a.ts", 1900]]), violations: {} });
+    const failing = { ...io, measure: () => { throw new LintSetupError("oxlint did not finish its run (signal SIGKILL)"); } };
+    expect(() => runCli(["--measured", "/out/m.json"], failing)).toThrow("did not finish");
+    expect(writes).toEqual([]);
+  });
+
+  it("refuses a lint-correctness.json count that is no number before it measures or writes", () => {
+    const { writes, io } = memory({ lengths: new Map([["a.ts", 1900]]), violations: {} }, { [LINT_CORRECTNESS]: '{"l.ts": "9"}' });
+    expect(() => runCli([], io)).toThrow("is no count");
+    expect(writes).toEqual([]);
   });
 
   it("writes only the records that changed", () => {

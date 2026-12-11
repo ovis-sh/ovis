@@ -183,17 +183,23 @@ export function lintArguments(manifest: string): string[] {
 export function suppressionScopeOf(text: (file: string) => string | null): SuppressionScope | null {
   const [manifest, oxlintrc, roots] = [text("package.json"), text(".oxlintrc.json"), text(`${scripts}/ratchets/roots.json`)];
   if (manifest === null || oxlintrc === null || roots === null) return null;
-  const lintFolders = lintArguments(manifest).filter((word) => !word.startsWith("-"));
-  const ignored = ((JSON.parse(oxlintrc) as { ignorePatterns?: string[] }).ignorePatterns ?? []).map((pattern) => new Bun.Glob(pattern));
-  const extensions = SOURCE_EXTENSIONS.map((ext) => ext.slice(1)).join(",");
+  const lintFolders = lintFolderList(manifest);
   const folders = [...new Set([...lintFolders, ...Object.values(JSON.parse(roots) as Record<string, string | string[]>).flat()])];
-  const code = new Bun.Glob(`**/*.{${extensions}}`);
-  return {
-    lintFolders,
-    folders,
-    reads: (file) => folders.some((folder) => file.startsWith(`${folder}/`)) && code.match(file)
-      && !file.split("/").includes("node_modules") && !ignored.some((glob) => glob.match(file)),
-  };
+  return { lintFolders, folders, reads: codeIn(folders, oxlintrc) };
+}
+
+/** The folders the lint script in `manifest` (package.json's text) names. */
+export const lintFolderList = (manifest: string): string[] => lintArguments(manifest).filter((word) => !word.startsWith("-"));
+
+/**
+ * Whether a path from the repository's root is a code file in one of `folders` that oxlint reads: not under
+ * node_modules, and matching none of the ignore patterns of `oxlintrc` (.oxlintrc.json's text).
+ */
+export function codeIn(folders: readonly string[], oxlintrc: string): (file: string) => boolean {
+  const ignored = ((JSON.parse(oxlintrc) as { ignorePatterns?: string[] }).ignorePatterns ?? []).map((pattern) => new Bun.Glob(pattern));
+  const code = new Bun.Glob(`**/*.{${SOURCE_EXTENSIONS.map((ext) => ext.slice(1)).join(",")}}`);
+  return (file) => folders.some((folder) => file.startsWith(`${folder}/`)) && code.match(file)
+    && !file.split("/").includes("node_modules") && !ignored.some((glob) => glob.match(file));
 }
 
 /** The suppression count's scope in the checkout at `root`, whose lint script must name folders that are there. */
