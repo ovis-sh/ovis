@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { closeSync, fstatSync, statSync } from "node:fs";
 import type { ConversationMetadata, ConversationTurn } from "../../../packages/protocol/protocol.ts";
-import { createCodexTranscriptParser, defaultCodexHome, parseCodexTranscript, readRange } from "../agents/codex/codex.ts";
+import { defaultCodexHome, readRange } from "../agents/codex/codex.ts";
 import { ompBlobStore } from "../agents/omp/omp.ts";
 import { cmdModelCatalogPath } from "../agents/cmd/cmd.ts";
 import { parseGrokTranscript, GrokUnavailable } from "../agents/grok/grok.ts";
@@ -24,6 +24,7 @@ import { lineNotifications, subagentDetails } from "../agents/claude/claude-suba
 import type { SubagentDetail } from "../agents/common/subagent-detail.ts";
 import { type PromptChain, turnStarts } from "./transcript-turns.ts";
 import { copilotSetAside } from "../agents/copilot/copilot.ts";
+import { createCodexTranscriptParser, parseCodexTranscript } from "../agents/codex/codex-transcript-parser.ts";
 import { cache, clearScans, liveScans, settledTurns, remember, copilotTurnScans, forgetCopilotTurns, liveTranscriptTurns } from "./transcript-state.ts";
 import { METADATA_HEAD_BYTES, type TranscriptStream, transcriptStream, readStream, mergedRanges, countBefore, applyHistoryBoundary, bytesBefore } from "./transcript-stream.ts";
 import { IMAGE_SEARCH_WINDOW } from "./transcript-images.ts";

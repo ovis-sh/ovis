@@ -39,7 +39,7 @@ import { OPENCODE_LAST_SEEN_SOURCE } from "../../../packages/protocol/opencode-s
 import { herdrSocketPath, paneProcessInfo, paneRead, paneScrollInfo, sessionSnapshot } from "../herdr/client.ts";
 import { servedStatus } from "../approvals/codex.ts";
 import type { ServedThreadSettings } from "../approvals/codex-status.ts";
-import { codexFreshSession, codexHistorySegments, codexOutputText, defaultCodexHome, readRange, rolloutThread } from "../agents/codex/codex.ts";
+import { codexFreshSession, codexHistorySegments, defaultCodexHome, readRange, rolloutThread } from "../agents/codex/codex.ts";
 import { finish } from "../agents/common/codex-images.ts";
 import { opencodeConversation, opencodeDatabasePath, opencodeFreshSession, opencodeReadKey, opencodeToolOutput } from "../agents/opencode/opencode.ts";
 import { DevinHistoryUnavailable, devinConversation } from "../agents/devin/devin.ts";
@@ -64,6 +64,7 @@ import { POLL_TOOL, REPL_TOOL, replDeliveries, replDispatched, replOutput, virtu
 import { launchedAgents } from "./launched-agents.ts";
 import { readsStartScreen, startScreenMetadata } from "../agents/common/start-screen.ts";
 import { userHome } from "../../../packages/protocol/user-home.ts";
+import { codexOutputText } from "../agents/codex/codex-transcript-parser.ts";
 import { writtenSessions, copilotBindings, remember, PANE_READS_MAX, rememberPaneRead, rememberPaneSession, rememberPaneDevin, noteBinding, rebound, forgets, forgottenSince } from "./transcript-state.ts";
 import { copilotHistoryIdentity, RevisionUnchecked, authorizedFile, pageFile, readSettled, transcriptStream, readStream, windowStart, readAuthorized } from "./transcript-stream.ts";
 import { copilotTranscriptPath, type ResolvedTranscript, type NativeTranscript, resolveTranscript, paneTranscript } from "./transcript-paths.ts";
