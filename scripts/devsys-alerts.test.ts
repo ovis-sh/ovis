@@ -62,7 +62,7 @@ describe("devsys alerts", () => {
   });
 });
 
-function fakeGitHub(over: { main?: unknown[]; fail?: string } = {}): Api {
+function fakeGitHub(over: { main?: unknown[]; fail?: string; moved?: boolean } = {}): Api {
   return <T>(path: string, every: boolean): T => {
     if (over.fail && path.includes(over.fail)) throw new Error(`gh api ${path}: HTTP 502`);
     if (path.includes("/workflows/ci.yml/runs?")) {
@@ -74,7 +74,7 @@ function fakeGitHub(over: { main?: unknown[]; fail?: string } = {}): Api {
     expect(every).toBe(true);
     if (path.includes("/actions/runners")) return [{ runners: [{ id: 7, name: "vm-1", status: "online", busy: false }] }] as T;
     if (path.includes("status=queued")) return [{ workflow_runs: [{ id: 9, created_at: ago(30) }] }] as T;
-    if (path.includes("status=in_progress")) return [{ workflow_runs: [] }] as T;
+    if (path.includes("status=in_progress")) return [{ workflow_runs: over.moved ? [{ id: 9, created_at: ago(30) }] : [] }] as T;
     if (path.includes("/runs/9/jobs")) {
       return [
         { jobs: [{ name: "running", status: "in_progress", html_url: "r", labels: ["self-hosted"], created_at: ago(29) }] },
@@ -92,6 +92,8 @@ describe("what the alerts read", () => {
     expect(seen.queued.map((queued) => queued.name)).toEqual(["waiting"]);
     expect(seen.runners).toEqual([{ id: 7, name: "vm-1", status: "online" }]);
     expect(observe(fakeGitHub({ main: [] }), "ovis-sh/ovis", 6, now).main).toBeNull();
+    // a run that turns in_progress between the two reads is listed by both: its jobs are read once
+    expect(observe(fakeGitHub({ moved: true }), "ovis-sh/ovis", 6, now).queued.map((queued) => queued.name)).toEqual(["waiting"]);
   });
 });
 

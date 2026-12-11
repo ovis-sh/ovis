@@ -74,7 +74,8 @@ export function observe(api: Api, repo: string, maxAgeHours: number, now: Date):
   const since = new Date(now.getTime() - maxAgeHours * 60 * MINUTE).toISOString();
   const open = ["queued", "in_progress"].flatMap((status) =>
     api<{ workflow_runs: Run[] }[]>(`repos/${repo}/actions/runs?status=${status}&created=>=${since}&per_page=100`, true).flatMap((page) => page.workflow_runs));
-  const queued = open.flatMap((run) => api<{ jobs: Job[] }[]>(`repos/${repo}/actions/runs/${run.id}/jobs?per_page=100`, true)
+  const runs = [...new Map(open.map((run) => [run.id, run])).values()];
+  const queued = runs.flatMap((run) => api<{ jobs: Job[] }[]>(`repos/${repo}/actions/runs/${run.id}/jobs?per_page=100`, true)
     .flatMap((page) => page.jobs).filter((job) => job.status === "queued")
     .map((job) => ({ name: job.name, url: job.html_url, labels: job.labels, createdAt: job.created_at, runCreatedAt: run.created_at })));
   return { main: last ? { conclusion: last.conclusion, attempt: last.run_attempt, url: last.html_url, sha: last.head_sha } : null, runners, queued };
