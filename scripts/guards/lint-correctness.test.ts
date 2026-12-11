@@ -223,12 +223,12 @@ describe("a violation moved to another file", () => {
   /** A failure line less the advice after its first sentence. */
   const raise = (line: string): string => line.split(". An entry")[0]!;
   /**
-   * Lints a git checkout whose base commit holds src/a.ts with `kept` and `moved`, two violations held at 2, after
+   * Lints a git checkout whose base commit holds src/a.ts as `start` (`kept` and `moved`), two violations held at 2, after
    * `change` (each file's lines; null takes it out) and `record`, written over the record and added to git's index as
    * `git mv` leaves a move, with `bun scripts/ratchets/lint.ts --moves` run first when `carry`. Gives what fails and the
    * record linted against.
    */
-  const judgeMove = (change: Record<string, string[] | null>, { carry = true, record }: { carry?: boolean; record?: Record<string, number> } = {}) => {
+  const judgeMove = (change: Record<string, string[] | null>, { carry = true, record, start = [kept, ...moved] }: { carry?: boolean; record?: Record<string, number>; start?: string[] } = {}) => {
     const root = mkdtempSync(join(tmpdir(), "ovis-lint-moves-"));
     try {
       const git = gitAt(root);
@@ -247,7 +247,7 @@ describe("a violation moved to another file", () => {
       git("init", "-q");
       put({
         "package.json": JSON.stringify({ scripts: { lint: "bun scripts/ratchets/lint.ts src" } }), ".oxlintrc.json": JSON.stringify({ categories: { correctness: "error" } }),
-        [LINT_CORRECTNESS]: JSON.stringify({ "src/a.ts": 2 }), "src/a.ts": [kept, ...moved, ""].join("\n"),
+        [LINT_CORRECTNESS]: JSON.stringify({ "src/a.ts": 2 }), "src/a.ts": [...start, ""].join("\n"),
       });
       commit();
       const base = git("rev-parse", "HEAD").stdout.trim();
@@ -273,6 +273,13 @@ describe("a violation moved to another file", () => {
 
   it("passes a pure move: a function cut from src/a.ts into a new file, a's entry falling by what b's takes", () => {
     expect(judgeMove({ "src/a.ts": [kept], "src/b.ts": moved })).toEqual({ failures: [], record: { "src/a.ts": 1, "src/b.ts": 1 } });
+  });
+
+  it("passes a split that exports the moved function and indents its body anew, as a split does", () => {
+    const steps = ["function* steps(): Generator<number, number> {", "  return 1;", "}"];
+    const start = [kept, ...steps, "export const use = steps;"];
+    const change = { "src/a.ts": ['import { steps } from "./b.ts";', kept, "export const use = steps;"], "src/b.ts": [`export ${steps[0]}`, "    return 1;", "}"] };
+    expect(judgeMove(change, { start })).toEqual({ failures: [], record: { "src/a.ts": 1, "src/b.ts": 1 } });
   });
 
   it("fails a move beside one fresh violation by exactly the one", () => {

@@ -85,10 +85,17 @@ export function judge(diagnostics: readonly Diagnostic[], ceilings: readonly Hel
   return { others, over, seed, raised };
 }
 
+/** What a line's indentation and leading `export` take up: a move between files and scopes may add, drop or change them. */
+const MOVE_PREFIX = /^\s*(?:export\s+(?:default\s+)?)?/;
+
+/** `text` as a move key reads it, each line less its indentation and leading `export`. */
+const bare = (text: string): string => text.split("\n").map((line) => line.replace(MOVE_PREFIX, "")).join("\n");
+
 /**
  * The move key of each of `found`, diagnostics in a file whose text is `text`: the rule, where the span lies in the whole
- * lines it touches, and those lines byte for byte, so the same violation matches wherever the same lines go. A
- * diagnostic without a span has a key no other file's can match. `lines` gives each key's lines.
+ * lines it touches, and those lines, so the same violation matches wherever the same lines go. The lines are byte for
+ * byte but for each one's indentation and leading `export` (bare). A diagnostic without a span has a key no other
+ * file's can match. `lines` gives each key's lines, bare.
  */
 export function lintKeys(found: readonly Diagnostic[], text: string, lines: Map<string, string>): string[] {
   const bytes = Buffer.from(text);
@@ -98,13 +105,15 @@ export function lintKeys(found: readonly Diagnostic[], text: string, lines: Map<
     const start = bytes.lastIndexOf(0x0a, span.offset - 1) + 1;
     const newline = bytes.indexOf(0x0a, span.offset + span.length);
     const block = bytes.subarray(start, newline < 0 ? bytes.length : newline).toString();
-    const key = `${code}\n${span.offset - start}+${span.length}\n${block}`;
-    lines.set(key, block);
+    // the prefix is whitespace and ASCII, so its length in characters is its length in bytes
+    const at = span.offset - start - MOVE_PREFIX.exec(block)![0].length;
+    const key = `${code}\n${at}+${span.length}\n${bare(block)}`;
+    lines.set(key, bare(block));
     return key;
   });
 }
 
-/** How many times the whole lines `block` stand in `text`, each a run of its lines. */
+/** How many times the whole lines `block` stand in `text`, each a run of its lines; both bare. */
 function occurrences(block: string, text: string): number {
   const [lines, wanted] = [`\n${text}\n`, `\n${block}\n`];
   let count = 0;
@@ -124,8 +133,10 @@ function occurrences(block: string, text: string): number {
 export function lintChanges(base: string, root: string, diagnostics: readonly Diagnostic[], codes: ReadonlySet<string>, renames: ReadonlyMap<string, string>,
   readsNow: (file: string) => boolean, readsAtBase: (file: string) => boolean): CountChanges {
   const lines = new Map<string, string>();
+  const read = new Map<string, string>();
   const textNow = (file: string): string => existsSync(join(root, file)) ? readFileSync(join(root, file), "utf8") : "";
-  const textAtBase = (file: string): string => atBase(base, file, root) ?? "";
+  const bareNow = (file: string): string => read.get(`now ${file}`) ?? read.set(`now ${file}`, bare(textNow(file))).get(`now ${file}`)!;
+  const bareAtBase = (file: string): string => read.get(`base ${file}`) ?? read.set(`base ${file}`, bare(atBase(base, file, root) ?? "")).get(`base ${file}`)!;
   const changed = [...changedSince(base, root, renames)].sort();
   const sourceOf = (file: string): string => renames.get(file) ?? file;
   const after = new Map(changed.map((file) => [file, lintKeys(diagnostics.filter((found) => found.filename === file && codes.has(found.code)), textNow(file), lines)]));
@@ -134,13 +145,13 @@ export function lintChanges(base: string, root: string, diagnostics: readonly Di
   const beforeOf = (source: string): string[] => {
     const known = befores.get(source);
     if (known !== undefined) return known;
-    const was = textAtBase(source);
+    const was = bareAtBase(source);
     const paths = changed.filter((file) => sourceOf(file) === source);
     const kept = new Map<string, number>();
     for (const key of paths.flatMap((file) => after.get(file)!)) kept.set(key, (kept.get(key) ?? 0) + 1);
     const before = [...kept].flatMap(([key, count]) => Array<string>(Math.min(count, lines.has(key) ? occurrences(lines.get(key)!, was) : 0)).fill(key));
     for (const key of found) {
-      const gone = occurrences(lines.get(key)!, was) - paths.reduce((sum, file) => sum + occurrences(lines.get(key)!, textNow(file)), 0);
+      const gone = occurrences(lines.get(key)!, was) - paths.reduce((sum, file) => sum + occurrences(lines.get(key)!, bareNow(file)), 0);
       if (gone > 0) before.push(...Array<string>(gone).fill(key));
     }
     befores.set(source, before);
