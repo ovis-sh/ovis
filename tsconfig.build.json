@@ -5,13 +5,28 @@
       "path": "./packages/crypto/vendor/paseo-e2ee"
     },
     {
+      "path": "./packages/crypto/tsconfig.web.json"
+    },
+    {
+      "path": "./packages/crypto/tsconfig.bun.json"
+    },
+    {
       "path": "./packages/tsconfig.web.json"
     },
     {
       "path": "./packages/tsconfig.bun.json"
     },
     {
-      "path": "./packages/fap-link"
+      "path": "./packages/fap-link/tsconfig.web.json"
+    },
+    {
+      "path": "./packages/fap-link/tsconfig.bun.json"
+    },
+    {
+      "path": "./packages/ghostty-wasm/tsconfig.web.json"
+    },
+    {
+      "path": "./packages/ghostty-wasm/tsconfig.bun.json"
     },
     {
       "path": "./apps/web/tsconfig.web.json"

@@ -45,7 +45,7 @@ import { platformProcesses, ResumeReports } from "./agents/resume-report.ts";
 import { opencodeDatabasePath, opencodeRootSessions, opencodeSessionsTitled, opencodeTabsOn } from "./agents/opencode/opencode.ts";
 import { processEnvironment } from "./agents/letta/letta-store.ts";
 import { capabilities } from "./runtime/capabilities.ts";
-import { chooseRuntime, runtimeService, type RuntimeChoice } from "./herdr-core/runtime-choice.ts";
+import { chooseRuntime, runtimeService, type RuntimeChoice, type RuntimeService } from "./herdr-core/runtime-choice.ts";
 import { moveService, type HcInstaller } from "./services/machines/runtime-move-service.ts";
 import { moveLockPath } from "./services/machines/runtime-move-lock.ts";
 import { bridgePins } from "./herdr-core/pin-label.ts";
@@ -69,7 +69,8 @@ import { AccountMailbox, accountServiceUrl, passAccountService } from "./account
 import { PcAccountState } from "./account/pc-binding.ts";
 import { savedServerId } from "./relay/identity.ts";
 import { snapshotPorts } from "./account/snapshot-ports.ts";
-import { mergeLocalRevokes, migrateAccountState, realStateDirectory } from "./account/legacy-state.ts";
+import { mergeLocalRevokes, migrateAccountState } from "./account/legacy-state.ts";
+import { claimStateFolder, realStateDirectory, refuseDotSegments, stateFolderEntry } from "./platform/state-folder.ts";
 import { deviceStoreRows } from "./account/device-store-rows.ts";
 import { mergeAccountState } from "./account/account-merge.ts";
 import { AccountMove } from "./account/account-move.ts";
@@ -595,6 +596,9 @@ export function createServer(
     }
   }
 
+  // listening: the runtime's default is read now, or once the launcher has taken this server (index.ts calls up again)
+  options.runtimeService?.up?.();
+
   const requestLog = new RequestLog(stateDir);
   // a port file an earlier run left names a port anyone may have taken since
   try { rmSync(join(stateDir, LOCAL_CONFIRM_FILE), { force: true }); }
@@ -823,6 +827,15 @@ export async function serve(): Promise<void> {
     console.log(machineHerdrBinary());
     if (process.env["OVIS_TOKEN"]) console.log(`OVIS_TOKEN is not used by the machine profile: this account's programs reach it on ${ownership.socket}, and its port tells anyone only that it is alive.`);
   } else {
+    // with no OVIS_STATE_DIR, XDG_CONFIG_HOME names the state folder: its dot segments are refused before defaultStateDir's
+    // join drops them, and an XDG_CONFIG_HOME an OVIS_STATE_DIR leaves unused is not looked at
+    if (!process.env["OVIS_STATE_DIR"]) {
+      try { refuseDotSegments(process.env["XDG_CONFIG_HOME"] ?? "", "XDG_CONFIG_HOME"); }
+      catch (err) {
+        console.error(`Ovis cannot start: ${err instanceof Error ? err.message : String(err)}.`);
+        process.exit(1);
+      }
+    }
     // a folder a machine profile marked is its own, with or without the preview, before anything reads, moves or writes it
     const refusal = profileFolderRefusal(defaultStateDir());
     if (refusal !== null) {
@@ -832,8 +845,14 @@ export async function serve(): Promise<void> {
   }
   // SSH connection folders an earlier server left in /tmp; here, not in createServer, so tests never touch them
   if (!profile) void sweepSshDirs();
-  // resolved once, for the same reason as in createServer
-  const stateDir = ownership?.stateDir ?? defaultStateDir();
+  // resolved once, for the same reason as in createServer, and spelled once (stateFolderEntry) as every check and writer
+  // below names it: the runtime's start, the folder's claim, telemetry, recover/ and the account state
+  let stateDir: string;
+  try { stateDir = stateFolderEntry(ownership?.stateDir ?? defaultStateDir()); }
+  catch (err) {
+    console.error(`Ovis cannot start: ${err instanceof Error ? err.message : String(err)}.`);
+    process.exit(1);
+  }
   if (!profile && fleetPreview() && process.platform !== "win32") {
     try {
       mkdirSync(stateDir, { recursive: true, mode: 0o700 });
@@ -847,8 +866,12 @@ export async function serve(): Promise<void> {
     }
   }
   let launchAccepted = process.env["OVIS_MANAGED"] !== "1";
+  let serverRuntime: RuntimeService | undefined;
   process.on("message", (message: unknown) => {
-    if (message !== null && typeof message === "object" && (message as { type?: unknown }).type === "bridge-accepted") launchAccepted = true;
+    if (message !== null && typeof message === "object" && (message as { type?: unknown }).type === "bridge-accepted") {
+      launchAccepted = true;
+      serverRuntime?.up?.();
+    }
   });
   const startEnv = { ...process.env };
   let herdrCore: Awaited<ReturnType<typeof startRuntime>>;
@@ -861,7 +884,7 @@ export async function serve(): Promise<void> {
       const refusal = await machineSocket(stateDir, engine);
       machineRefusal = machineSocketRefusal;
       setRuntime("herdr");
-      choice = { runtime: "herdr", source: "env", reason: "machine profile" };
+      choice = { runtime: "herdr", source: "env", reason: "machine profile", detected: "herdr" };
       herdrCore = null;
       console.log(`Machine engine: ${engine}${refusal ? ` (${refusal})` : ""}`);
     } else {
@@ -891,6 +914,17 @@ export async function serve(): Promise<void> {
     void herdrCore?.stop();
     process.exit(1);
   }
+  // the folder this server writes to from here on (telemetry.json first), checked as it is now, whichever runtime it
+  // serves and after any fallback, and leased for this server's life (let go of as the process ends): a machine
+  // profile's own folder was claimed above (claimServerState)
+  if (!profile) {
+    try { claimStateFolder(stateDir, { heldHere: herdrCore !== null }); }
+    catch (err) {
+      console.error(`Ovis cannot start: ${err instanceof Error ? err.message : String(err)}.`);
+      void herdrCore?.stop();
+      process.exit(1);
+    }
+  }
   // named after any fallback above, so the line says what this server serves
   if (!profile) console.log(`Runtime: ${choice.runtime} (${choice.reason})`);
   const updates = connectUpdater(LAUNCHED_BY_RUST ? launcherUpdates() : undefined);
@@ -903,10 +937,11 @@ export async function serve(): Promise<void> {
   const lanConfig = profile ? null : lanHttpsConfig(process.env);
   if (lanConfig !== null && "error" in lanConfig) console.error(`LAN HTTPS is off: ${lanConfig.error}.`);
   let instance: ReturnType<typeof createServer>;
+  serverRuntime = profile ? undefined : runtimeService({ stateDir, port: Number(startEnv["PORT"] || DEFAULT_PORT), serving: choice.runtime, source: choice.source, detected: choice.detected, ...(fallback ? { fallback } : {}), env: startEnv, core: herdrCoreFacts, accepted: () => launchAccepted, restart: (id) => process.send?.({ type: "runtime-restart", id }) });
   try {
     instance = createServer({ updates, ...(profile ? { profile: "machine", machineRefusal, port: Number(startEnv["PORT"] ?? 0) } : { herdrUpdate: new HerdrUpdater(), herdrCoreFacts, herdrCoreInstaller: herdrCoreInstaller(),
       launchAccepted: () => launchAccepted,
-      runtimeService: runtimeService({ stateDir, port: Number(startEnv["PORT"] || DEFAULT_PORT), serving: choice.runtime, source: choice.source, ...(fallback ? { fallback } : {}), env: startEnv, core: herdrCoreFacts, accepted: () => launchAccepted, restart: (id) => process.send?.({ type: "runtime-restart", id }) }) }),
+      ...(serverRuntime ? { runtimeService: serverRuntime } : {}) }),
       portal, relay: createRelay, tailnet, telemetry, registerBridge: true, herdrProfiles: readHerdrProfiles, shellAgents: new ShellAgentLocator(), agentDetector: new AgentDetector({ locate: catalogLocator({ probe: defaultLoginProbe() }) }), stateDir, siblingStateDir: siblingStateDir(stateDir),
       desktopActivity: process.env["OVIS_DESKTOP_APP"] === "1",
       ...(desktopOwnerFd !== null ? { desktopOwner: desktopOwnerFdChannel(desktopOwnerFd) } : {}),
