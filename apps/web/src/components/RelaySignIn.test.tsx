@@ -644,7 +644,8 @@ describe("the relay tab's Sign in in the desktop app", () => {
     const serverId = deriveServerId(publicKey);
     moveRequest = (body) => {
       expect(body.into).toBe("acct_new");
-      switch (body.stage) {
+      // a request without a stage is the move itself
+      switch (body.stage ?? "move") {
         case "prepare":
           expect(fake.pcs("acct_new")).toHaveLength(0);
           return Response.json({ state: "prepare", pc: { server_id: serverId, public_key: exportPublicKey(publicKey), relay: "wss://relay.test" } });
@@ -653,7 +654,7 @@ describe("the relay tab's Sign in in the desktop app", () => {
           expect(fake.pcs("acct_new")).toMatchObject([{ server_id: serverId }]);
           settled.resolve();
           return Response.json({ state: "aborted", reason: "cancelled", account: "acct_new" });
-        default:
+        case "move":
           expect(refused).toBe(false);
           expect(fake.pcs("acct_new")).toMatchObject([{ server_id: serverId, admitted_at: expect.any(String) }]);
           pcAccountId = "acct_new";
