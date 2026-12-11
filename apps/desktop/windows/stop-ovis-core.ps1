@@ -32,6 +32,7 @@ function ConfigMayNameSocket([string]$Path) {
     }
     return $false
 }
+$asked = $false
 try {
     # The process serving a pipe, and that process's own environment, read from its process parameters (PEB, x64, a
     # 64-bit process of the same account only); then hc's protocol on that same connection: its hello in one plain line,
@@ -242,31 +243,35 @@ public static class OvisPipePeer {
             Write-Output "the server on $pipe (process $server) does not serve session $session by its own settings, so nothing is stopped"
             exit 0
         }
-        # hc's hello: the answer to ours (id 0), no error, generation 1 switched to frames, and server.stop among its methods
-        $hello = $connection.Hello(5000) | ConvertFrom-Json
-        if ($hello.id -ne 0 -or $null -ne $hello.error -or $hello.result.generation -ne 1 -or $hello.result.framed -ne $true -or @($hello.result.methods) -notcontains 'server.stop') {
+        # hc's hello: the answer to ours (a numeric id 0), no error, generation 1 switched to frames, and server.stop
+        # among its methods; the whole exchange fits the uninstaller's 15 seconds with room to say what happened
+        $numeric = { param($id) ($id -is [int] -or $id -is [long]) }
+        $hello = $connection.Hello(4000) | ConvertFrom-Json
+        if (-not (& $numeric $hello.id) -or $hello.id -ne 0 -or $null -ne $hello.error -or $hello.result.generation -ne 1 -or $hello.result.framed -ne $true -or @($hello.result.methods) -notcontains 'server.stop') {
             Write-Output "the server on $pipe did not answer as a herdr-core that can be stopped, so nothing is stopped. $hand"
             exit 0
         }
-        if (-not $connection.Ask('server.stop', 5000)) {
-            Write-Output "the server on $pipe did not take the stop in time, so nothing is stopped. $hand"
-            exit 0
-        }
-        # the answer to the stop (id 1) within 10 seconds in all; one that does not come leaves it unknown
-        $deadline = [DateTime]::UtcNow.AddSeconds(10)
+        # from here the stop may have reached the core: anything short of its own answer leaves the outcome unknown
+        $asked = $true
         $answer = $null
-        while ($null -eq $answer) {
-            $message = $connection.NextMessage($deadline)
-            if ($null -eq $message) { break }
-            $parsed = $message | ConvertFrom-Json
-            if ($parsed.id -eq 1) { $answer = $parsed }
-        }
+        try {
+            if ($connection.Ask('server.stop', 2000)) {
+                $deadline = [DateTime]::UtcNow.AddSeconds(6)
+                while ($null -eq $answer) {
+                    $message = $connection.NextMessage($deadline)
+                    if ($null -eq $message) { break }
+                    $parsed = $message | ConvertFrom-Json
+                    if ((& $numeric $parsed.id) -and $parsed.id -eq 1) { $answer = $parsed }
+                }
+            }
+        } catch { $answer = $null }
     } finally { $connection.Dispose() }
-    if ($null -eq $answer) { Write-Output "the stop was asked of the herdr-core server of session $session, but it did not answer in time, so whether it stopped is not known. $hand" }
+    if ($null -eq $answer) { Write-Output "the stop was asked of the herdr-core server of session $session, but no answer came, so whether it stopped is not known. $hand" }
     elseif ($null -eq $answer.error -and $answer.result.stopped -is [bool] -and $answer.result.stopped) { Write-Output "the herdr-core server of session $session is stopped, with the terminals in it; cores on other sessions keep running" }
     elseif ($null -eq $answer.error -and $answer.result.stopped -is [bool]) { Write-Output "the herdr-core server of session $session had already ended; nothing was stopped" }
     else { Write-Output "could not stop the herdr-core server of session $session; it may still run. $hand" }
 } catch {
-    Write-Output "could not check the herdr-core server of this install: $($_.Exception.Message). $hand"
+    if ($asked) { Write-Output "the stop was asked of the herdr-core server of this install, but no answer came, so whether it stopped is not known. $hand" }
+    else { Write-Output "could not check the herdr-core server of this install: $($_.Exception.Message). $hand" }
 }
 exit 0
