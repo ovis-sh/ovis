@@ -1,0 +1,15 @@
+Red run and green run (recorded 2026-12-11 via dori heavy; no commit rewritten): registry-permissions.test.ts's host-detection test on this commit's parent code aa2ab40a1 (the POSIX shell's error came back instead), then on this commit (plus windows-native, remote-host, machines, fallback, core-choice and own-update suites). The PowerShell side is proven on real Windows in the winvm round.
+
+== RED #5: new test on parent's code (aa2ab40a1)
+Expected: "This PC's bridge registration at C:\Users\u\.config\herdr-web-ui\bridges\a1.json is a link, or other users could change it, so Ovis did not trust it. Fix the permissions on C:\Users\u\.config\herdr-web-ui\bridges\a1.json: owned by you, not writable by group or others, and not a link."
+Received: "'uname' is not recognized as an internal or external command, operable program or batch file."
+(fail) a PC's registry refusal past host detection > keeps a Windows PC's refusal with its path, never the error of the POSIX shell tried before it [0.82ms]
+ 0 pass
+ 1 fail
+== GREEN #5
+TYPECHECK-RC 0
+LINT-RC 0
+$ bun scripts/ratchets/lint.ts --type-aware --deny-warnings apps/cli apps/desktop apps/host apps/mobile apps/push-relay apps/relay apps/telemetry apps/tui apps/web packages server scripts
+lint: clean (each file at or under its ceiling)
+ 0 fail
+ 237 pass
