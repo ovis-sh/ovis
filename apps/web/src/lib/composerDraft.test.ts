@@ -161,7 +161,6 @@ it.each(["sent", "discarded", "dismissed"] as const)("restores an edited row onl
         paneId: "p", paneRef: { current: "p" }, queueOwner: owner,
         socketRef: { current: socket as HerdrSocket }, pendingScopeRef: { current: "scope" },
         stillOpenRef: { current: null }, settings: { autoSendQueued: false }, answering: null, pendingAnswer: null,
-        knownOutcomes: () => [], inputRowNow: () => "ready",
       };
       actions = useComposerSends(deps as ComposerSendsDeps);
       return null;
@@ -202,7 +201,7 @@ it("drops a busy saved copy when its delayed resend learns that another tab with
         socketRef: { current: { connected: true } as HerdrSocket }, pendingScopeRef: { current: "other" },
         heldRef: { current: false }, secretRef: { current: null }, observeRef: { current: false },
         draftHeldForRef: { current: null }, stillOpenRef: { current: null }, answering: null, pendingAnswer: null,
-        settings: { autoSendQueued: false }, knownOutcomes: () => [], inputRowNow: () => "ready",
+        settings: { autoSendQueued: false },
         submitComposerMessage: () => { started.resolve(); return reply.promise; },
       };
       actions = useComposerSends(deps as ComposerSendsDeps);
@@ -238,7 +237,7 @@ it("does not restore an already-editing row after another tab's ambiguous resend
   const server = new PendingInputs<string, null>((_owner, pane, messages, removed) => {
     pendingMessages.publish(owner, messages, removed ?? [], "scope");
     for (const receipt of removed ?? []) removals.push(receipt.outcome);
-    for (const listener of listeners) listener({ type: "pending-messages", pane_id: pane, messages, removed });
+    for (const listener of listeners) listener({ type: "pending-messages", pane_id: pane, messages, ...(removed === undefined ? {} : { removed }) });
   });
   const item = server.enqueue("original", "p", 1, "ambiguous Enter", null, { agent: "claude", terminalId: "p", session: null }, true);
   let deliveries = 0;
@@ -263,7 +262,6 @@ it("does not restore an already-editing row after another tab's ambiguous resend
         paneId: "p", paneRef: { current: "p" }, queueOwner: owner,
         socketRef: { current: socket as HerdrSocket }, pendingScopeRef: { current: "scope" },
         stillOpenRef: { current: null }, settings: { autoSendQueued: false }, answering: null, pendingAnswer: null,
-        knownOutcomes: () => [], inputRowNow: () => "ready",
       };
       actions = useComposerSends(deps as ComposerSendsDeps);
       return null;

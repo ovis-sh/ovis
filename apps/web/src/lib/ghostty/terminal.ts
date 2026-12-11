@@ -19,6 +19,7 @@ import { hookedStream, ParserHooks, type OscStringState } from "./hooks.ts";
 import { itermPictureWriter } from "./itermPictureWriter.ts";
 import { cellDimensions, measureChar, proposeGrid, type CellDimensions } from "./cellMetrics.ts";
 import { createRowsRenderer, themeColors, type RendererTheme, type RowsRenderer } from "./renderer.ts";
+import { pageRendererKind } from "./webgl/host.ts";
 import { GhosttyVt, rgb } from "./vt.ts";
 import { Emitter, type Disposable } from "./emitter.ts";
 import { answerModesAsXterm, inputModes, TRACKING_NAME, xtermModes } from "./modes.ts";
@@ -197,6 +198,7 @@ export class GhosttyTerminal {
   private written = false;
   private announceUntil = 0;
   private nativeScrollWanted = false;
+  private domOnly = false;
   private nativeScrollOn = false;
   private nativeScrollNeedsTop = false;
   /** the rows the engine kept above the screen when the native scroller last laid them out */
@@ -248,6 +250,12 @@ export class GhosttyTerminal {
   /** Requests browser-native touch scrolling when local history is scrollable (not alternate screen or mouse reporting). */
   setNativeScroll(wanted: boolean): void {
     this.nativeScrollWanted = wanted;
+    // the native scroller scrolls DOM rows: a terminal that asked for it once draws with DOM for the rest of its life,
+    // across engine restarts, whether the scroller can turn on now or not
+    if (wanted && !this.domOnly) {
+      this.domOnly = true;
+      this.renderer?.useDom();
+    }
     this.syncNativeScrollMode();
   }
 
@@ -466,7 +474,14 @@ export class GhosttyTerminal {
       this.renderer = createRowsRenderer(this.screen!, vt, () => ({
         fontFamily: this.options.fontFamily, fontSize: this.options.fontSize, fontWeight: this.options.fontWeight,
         fontWeightBold: this.options.fontWeightBold, theme: this.options.theme, minimumContrastRatio: this.options.minimumContrastRatio,
-      }));
+      }), this.domOnly ? "dom" : pageRendererKind(), (kind) => {
+        // the text layer in use, beside data-renderer="ghostty": scripts check a forced run really drew with it
+        this.host?.setAttribute("data-renderer-kind", kind);
+        this.paintViewport();
+        // a new layer holds no row over the first: the next frame that sits between rows fetches it again
+        this.edgeFor = null;
+        if (this.renderer) this.schedule(true);
+      });
       vt.setScrollback(this.options.scrollback);
       this.fitEngine();
       this.syncNativeScrollMode();
@@ -543,6 +558,9 @@ export class GhosttyTerminal {
     try { this.vt?.dispose(); } catch { /* a trapped engine is gone already */ }
     this.renderer = null;
     this.vt = null;
+    // no layer draws now: scripts must not read a kind for it
+    this.host?.removeAttribute("data-renderer-kind");
+    this.paintViewport();
     this.host?.dispatchEvent(new CustomEvent<TerminalFailure>(TERMINAL_FAILED_EVENT, { detail: { error, restarting: false } }));
   }
 
@@ -554,6 +572,9 @@ export class GhosttyTerminal {
     this.vt = null;
     this.nativeScrollOn = false;
     this.host?.removeAttribute("data-native-scroll");
+    // the next engine's layer names its kind once it is made
+    this.host?.removeAttribute("data-renderer-kind");
+    this.paintViewport();
     this.stream.reset();
     this.decoder = new TextDecoder();
     this.pictures.reset();
@@ -730,6 +751,15 @@ export class GhosttyTerminal {
     return { fit: () => this.fit(), proposeDimensions: () => this.proposeDimensions() };
   }
 
+  /**
+   * the viewport paints the terminal's background, but stays see-through over a pane drawn on the WebGL2 backdrop
+   * (webgl/host.ts), which lies under it: the backdrop's text would be hidden
+   */
+  private paintViewport(): void {
+    if (!this.viewport) return;
+    this.viewport.style.background = this.host?.getAttribute("data-renderer-kind") === "webgl2" ? "transparent" : themeColors(this.options.theme).background;
+  }
+
   private optionChanged(key: keyof GhosttyTerminalOptions): void {
     switch (key) {
       case "fontFamily": case "fontSize": case "lineHeight": case "letterSpacing":
@@ -737,7 +767,7 @@ export class GhosttyTerminal {
         this.measure(true);
         break;
       case "theme":
-        if (this.viewport) this.viewport.style.background = themeColors(this.options.theme).background;
+        this.paintViewport();
         this.drawnSelectionKey = null;
         this.renderer?.restyle();
         this.schedule();
@@ -1079,6 +1109,7 @@ export class GhosttyTerminal {
     this.vt = null;
     if (this.host) {
       delete this.host.dataset["renderer"];
+      this.host.removeAttribute("data-renderer-kind");
       this.host.removeAttribute("data-native-scroll");
     }
     this.element?.remove();

@@ -69,7 +69,7 @@ export interface PendingMessage {
    * pane at rest, or one on its way). Gone once that is over. */
   waiting?: "omp_starting";
   /** its submit was `agent_only`: a resend of a saved copy says so again */
-  agent_only?: true;
+  agent_only?: true | undefined;
 }
 
 export type ClientMessage =
@@ -81,7 +81,7 @@ export type ClientMessage =
    */
   | { type: "machine-events"; enabled: boolean; compact_agents?: boolean; notify?: boolean; actions?: readonly MachineAction[] }
   /** keep_size: the grid is covered (the chat lens), so the attach leaves the shared pty's size as it is */
-  | { type: "attach"; pane_id: string; cols: number; rows: number; flow_control?: "ack"; /** Output of this stream may come zstd-compressed (packages/protocol/terminal-zstd.ts); an older server ignores it. */ compress?: "zstd"; keep_size?: boolean; /** Understands an explicit fixed:false geometry grant on a Windows mirror. Never grants authority by itself. */ windows_fit?: boolean; /** Opaque browser UUID for device-bound Pi presentation receipts only; never input authority. */ receipt_resume_id?: string }
+  | { type: "attach"; pane_id: string; cols: number; rows: number; flow_control?: "ack"; /** Output of this stream may come zstd-compressed (packages/protocol/terminal-zstd.ts); an older server ignores it. */ compress?: "zstd"; keep_size?: boolean; /** Understands an explicit fixed:false geometry grant on a Windows mirror. Never grants authority by itself. */ windows_fit?: boolean; /** Opaque browser UUID for device-bound Pi presentation receipts only; never input authority. */ receipt_resume_id?: string | undefined }
   | { type: "detach"; pane_id: string }
   /** Native invalidations require "conversation-watch" and an attachment; observers may subscribe.
    * Detaching clears interest, so reconnect/reattach must enable it again. REST remains authoritative.
@@ -104,7 +104,9 @@ export type ClientMessage =
    * `id` (feature "input-receipt"): a per-connection integer the bridge answers with an input-result once the
    * text was written or refused. Without it no input-result comes, as on an older bridge. */
   | { type: "input"; pane_id: string; text: string; stop?: true; automatic?: true; id?: number }
-  | { type: "keys"; pane_id: string; keys: string[] }
+  /** `id` (feature "keys-receipt"): numbered with `input`'s ids, and answered with an input-result the same way once
+   * herdr or the attach took the keys, or they were refused. Without it no input-result comes, as on an older bridge. */
+  | { type: "keys"; pane_id: string; keys: string[]; id?: number }
   /** a composer message, sent to servers whose snapshot lists "submit": the server types it and
    * its own Enter after a short gap, and answers with a submit-result of the same id. `text` is
    * the message as written (agent.prompt pastes it itself), `payload` the same shaped for the
@@ -233,6 +235,8 @@ export interface ClientConnectionTrace {
  * client's own terminal knows how the program reads a plain arrow, so the browser types it as xterm encodes it (`input`),
  * in order with the keys typed around it. Without it the attach never says (herdr), and a plain arrow is a named key
  * (`keys`) herdr encodes for the program.
+ * `keys-receipt`: a `keys` frame's `id` is answered with an input-result, as an `input`'s is. A bridge with only
+ * `input-receipt` ignores that id, so the browser confirms its keys with a ping, as before.
  * `conversation-search`: GET /api/pane/conversation/search answers; without it the browser offers no conversation search.
  * `conversation-watch-detached` and `prompt-watch`: a client may follow a pane's conversation and prompt without
  * attaching it (the `conversation-watch` and `prompt-watch` frames).
@@ -245,7 +249,7 @@ export interface ClientConnectionTrace {
  * table P10, P15, T57). Only then may the server send `device-notice` and `device-notice-replay`, and only then does a
  * client send `notice-seen` and `notice-answer`.
  */
-export type ServerFeature = typeof ACCOUNT_OPENS_ALL_CAPABILITY | "submit" | "pending-input" | "pending-hold" | "secret-input" | "input-ready" | "take-over" | "watch" | "conversation-watch" | "ping" | "terminal-insert" | "agent-only" | "machine-events" | "machine-events-notify" | "terminal-history" | "terminal-modes" | "input-receipt" | "conversation-search" | "conversation-watch-detached" | "prompt-watch" | "secret-prompts-2" | "secret-prompts-3";
+export type ServerFeature = typeof ACCOUNT_OPENS_ALL_CAPABILITY | "submit" | "pending-input" | "pending-hold" | "secret-input" | "input-ready" | "take-over" | "watch" | "conversation-watch" | "ping" | "terminal-insert" | "agent-only" | "machine-events" | "machine-events-notify" | "terminal-history" | "terminal-modes" | "input-receipt" | "keys-receipt" | "conversation-search" | "conversation-watch-detached" | "prompt-watch" | "secret-prompts-2" | "secret-prompts-3";
 
 /** Where a connection's machine events go on once the PC ends them on its socket (machine-events-ended). */
 export type MachineEventsFallback = "sse" | "poll";
@@ -299,14 +303,15 @@ export type ServerMessage =
    * `sending_at`: on an ok for a message this request typed (an immediate send, or one with
    * `typed_now`), the PC's clock (ISO 8601) before it typed anything, as a queued row's `sending_at`:
    * the message's turn is written after it on that clock. An older server never sends it. */
-  | { type: "submit-result"; id: number; pane_id: string; ok: boolean; pending?: PendingMessage; replayed?: true; typed_now?: true; sending_at?: string; code?: string; message?: string; draft?: string; box?: string }
+  | { type: "submit-result"; id: number; pane_id: string; ok: boolean; pending?: PendingMessage; replayed?: true; typed_now?: true; sending_at?: string; code?: string; message?: string | undefined; draft?: string; box?: string }
   | { type: "pending-result"; id: number; pane_id: string; pending_id: string; ok: boolean; code?: string; message?: string }
   /** ok once herdr accepted the inserted bytes (`pane.send_text` answered), never that the program
    * took or ran them; a refusal names why and nothing was typed, except `insert_failed`, whose bytes
    * may or may not have arrived. Older bridges never send it. */
-  | { type: "insert-result"; id: number; pane_id: string; ok: boolean; code?: string; message?: string }
-  /** the answer to an `input` with an `id` (feature "input-receipt"): ok once its bytes were written to the pty or
-   * herdr took them, never that the program read them; a refusal names why (an error frame says it to the user too).
+  | { type: "insert-result"; id: number; pane_id: string; ok: boolean; code?: string; message?: string | undefined }
+  /** the answer to an `input` with an `id` (feature "input-receipt") or `keys` with one (feature "keys-receipt"): ok
+   * once its bytes were written to the pty or herdr took them, never that the program read them; a refusal names why
+   * (an error frame says it to the user too). Answers are matched by id, not ordered.
    * Input whose connection ended before its turn is never typed, and nothing answers it. */
   | { type: "input-result"; id: number; pane_id: string; ok: boolean; code?: string }
   /** Owner-only receipt and state; only an explicit removed outcome permits deleting a retained client message.

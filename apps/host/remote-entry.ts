@@ -1,5 +1,6 @@
 import "./platform/adopt-legacy-env.ts";
 import { createServer } from "./index.ts";
+import { refuseStateFolderEntry, StateFolderRefusal } from "./platform/state-folder.ts";
 import { ROOT } from "./platform/entries.ts";
 import { bridgeIdentity, descriptorLive, descriptorPath, registerBridge } from "./services/machines/bridge.ts";
 import { newBridgeKey } from "./services/machines/bridge-channel.ts";
@@ -72,6 +73,14 @@ function staleWindowsMarker(path: string): boolean {
 
 const descriptor = descriptorPath();
 mkdirSync(dirname(descriptor), { recursive: true, mode: 0o700 });
+// the bridges folder holds this bridge's lock, log and results before its own state folder is checked (createServer):
+// a link there, or another account's folder, is refused before the first write in it
+try { refuseStateFolderEntry(dirname(descriptor)); }
+catch (error) {
+  if (!(error instanceof StateFolderRefusal)) throw error;
+  console.error(`The SSH bridge cannot start: ${error.message.replace(/\. Set OVIS_STATE_DIR .*$/, "")}. Make ${dirname(descriptor)} a folder of this account's own, then connect again.`);
+  process.exit(1);
+}
 async function startBridge(): Promise<void> {
 const resultDirectory = dirname(descriptor);
 const currentResult = process.env["HERDR_REMOTE_RESULT"];

@@ -820,7 +820,7 @@ describe("AddThisPc", () => {
     pc.account = ACCOUNT;
     await advance(ADDED_POLL_MS);
     expect(buttons(renderer)).toEqual(["Stop waiting"]);
-    pc.healthId = undefined;
+    delete pc.healthId;
     await advance(ADDED_POLL_MS);
     expect(words(renderer)).toContain("Added");
   });

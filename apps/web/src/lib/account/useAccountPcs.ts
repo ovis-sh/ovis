@@ -204,13 +204,13 @@ function clearDeferredTimer(round: Round): void {
   }
 }
 
-/** an Add under way: `waiting` once that PC took the request and waits for a member's approval on another device */
+/** an Add under way: `waiting` once that PC took the request and checks this PC's admission with the account */
 export type Pairing = { server_id: string; waiting: boolean; abort: AbortController };
 
 /** A PC's answer and when it arrived (Date.now()): each answer, the same word as before or not, has its own time. */
 export interface AccountPcAnswer { readonly state: AccountPcState; readonly at: number }
 
-/** The account's other PCs as the sidebar uses them: which would pair, and Add, which pairs one once a member approves it. */
+/** The account's other PCs as the sidebar uses them: which would pair, and Add, which pairs one with nothing to approve. */
 export interface AccountPcs {
   /** the account's PCs but this one; null until read, when not signed in, or when this PC will not check them */
   pcs: readonly AccountPcRow[] | null;
@@ -239,7 +239,7 @@ function failureWords(error: unknown, t: ReturnType<typeof useT>): string {
 /**
  * `enabled` gates the directory read. With `canCheck`, each eligible peer is asked whether it would pair, so a
  * PC slow to answer (offline) holds no other row on Checking…. Add has this PC's server pair with it through the relay
- * once a member of the account approves it on another device (docs/account.md, "Adding a PC of your account"), then
+ * once a member of the account approves it on another device (docs/remote-pcs.md, "Through the relay"), then
  * hands the new PC to `onAdded`. With `expect`, only that account's PCs are kept, and a press asks nothing once this page
  * is signed in to another account or none. Reading the directory doesn't need this PC's relay; losing permission to
  * check ends a pairing under way without losing the directory.

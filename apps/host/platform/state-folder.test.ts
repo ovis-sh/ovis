@@ -1,9 +1,11 @@
-import { afterEach, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { afterEach, expect, it, spyOn } from "bun:test";
+import * as fs from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type RuntimeAgents, setRuntime, startRuntime } from "../herdr-core/runtime.ts";
-import { claimStateFolder, holdStateFolder, StateFolderRefusal } from "./state-folder.ts";
+import { guardLibrary } from "./owner-guard.ts";
+import { claimStateFolder, holdStateFolder, StateFolderRefusal, stateFolderRefusal } from "./state-folder.ts";
 
 let cleanup = () => {};
 /** herdr-core's start points HERDR_SOCKET at its adapter: put back for the files that run after these */
@@ -54,7 +56,7 @@ it.skipIf(process.platform === "win32")("refuses a folder herdr-core holds, unle
   const release = holdStateFolder(state);
   try {
     expect(() => claimStateFolder(state, { heldHere: false })).toThrow(StateFolderRefusal);
-    claimStateFolder(state, { heldHere: true })();
+    claimStateFolder(state, { heldHere: release })();
   } finally { release(); }
 });
 
@@ -85,4 +87,95 @@ it.skipIf(process.platform === "win32")("lets servers that serve herdr share the
   expect(() => holdStateFolder(dir)).toThrow(StateFolderRefusal);
   first();
   second();
+});
+
+/** The folder at `state` swapped for another real folder of this account's the moment its lock is taken: after every look by name, on the folder it opened. */
+function swappedAtLock(state: string): void {
+  let swapped = false;
+  guardLibrary.posix = (calls) => ({ ...calls, flock: (fd, operation) => {
+    delete guardLibrary.posix;
+    // once, as the lock is taken: the same wrapped calls let go of it later
+    if (!swapped) {
+      swapped = true;
+      renameSync(state, `${state}.old`);
+      mkdirSync(state, { mode: 0o700 });
+    }
+    return calls.flock(fd, operation);
+  } });
+  const restore = cleanup;
+  cleanup = () => { delete guardLibrary.posix; restore(); };
+}
+
+it.skipIf(process.platform === "win32")("refuses a folder replaced between its check and its lease, and writes nothing in the one there now", () => {
+  const state = join(scratch(), "state");
+  mkdirSync(state, { mode: 0o700 });
+  swappedAtLock(state);
+  expect(() => claimStateFolder(state, { heldHere: false })).toThrow(StateFolderRefusal);
+  expect(readdirSync(state)).toEqual([]);
+});
+
+it.skipIf(process.platform === "win32")("refuses herdr-core's hold on a folder replaced between its check and its lock", () => {
+  const state = join(scratch(), "state");
+  mkdirSync(state, { mode: 0o700 });
+  swappedAtLock(state);
+  expect(() => holdStateFolder(state)).toThrow(StateFolderRefusal);
+});
+
+it.skipIf(process.platform === "win32")("lets this server's own herdr-core hold pass only while the folder at that path is the one it holds", () => {
+  const state = join(scratch(), "state");
+  mkdirSync(state, { mode: 0o700 });
+  const held = holdStateFolder(state);
+  try {
+    claimStateFolder(state, { heldHere: held })();
+    renameSync(state, `${state}.old`);
+    mkdirSync(state, { mode: 0o700 });
+    expect(() => claimStateFolder(state, { heldHere: held })).toThrow(StateFolderRefusal);
+  } finally { held(); }
+});
+
+it.skipIf(process.platform === "win32")("changes no mode of a folder another Ovis serving herdr-core holds when its own start is refused", async () => {
+  const state = join(scratch(), "state");
+  mkdirSync(state, { mode: 0o700 });
+  chmodSync(state, 0o750);
+  const other = holdStateFolder(state);
+  try {
+    await expect(startCore(state)).rejects.toThrow(/Another Ovis owns this state directory/);
+    expect(statSync(state).mode & 0o777).toBe(0o750);
+  } finally { other(); }
+});
+
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a parent repairs the mode of the folder it checked alone, not of one a link puts in its place right before", () => {
+  const dir = scratch();
+  const state = join(dir, "state");
+  const shared = join(dir, "shared");
+  mkdirSync(state, { mode: 0o700 });
+  chmodSync(state, 0o300);
+  mkdirSync(shared, { mode: 0o700 });
+  chmodSync(shared, 0o750);
+  const real = fs.accessSync;
+  // the look at whether the folder may be read finds it may not, and a link to another folder takes its place at once
+  const swap = spyOn(fs, "accessSync").mockImplementation(((path: fs.PathLike, mode?: number) => {
+    try { real(path, mode); }
+    finally {
+      swap.mockRestore();
+      renameSync(state, `${state}.real`);
+      symlinkSync(shared, state);
+    }
+  }) as typeof fs.accessSync);
+  const restore = cleanup;
+  cleanup = () => { swap.mockRestore(); chmodSync(`${state}.real`, 0o700); restore(); };
+  const refused = stateFolderRefusal(state, { OVIS_STATE_DIR: state });
+  expect(statSync(shared).mode & 0o777).toBe(0o750);
+  expect(refused).toContain("Ovis cannot start");
+});
+
+it.skipIf(process.platform === "win32")("makes no folder in the place of the one this server holds, when that one was moved away", () => {
+  const state = join(scratch(), "state");
+  mkdirSync(state, { mode: 0o700 });
+  const held = holdStateFolder(state);
+  try {
+    renameSync(state, `${state}.old`);
+    expect(() => claimStateFolder(state, { heldHere: held })).toThrow(StateFolderRefusal);
+    expect(existsSync(state)).toBe(false);
+  } finally { held(); }
 });
