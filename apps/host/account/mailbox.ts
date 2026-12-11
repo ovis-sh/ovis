@@ -18,7 +18,7 @@ import type { AccountHolds } from "./holds.ts";
 import { UNPINNED_CLEAR } from "./pc-binding.ts";
 import type { UsedReport } from "../../../packages/protocol/account-snapshot.ts";
 import type { PageAnswer, ReadOutcome, SnapshotPorts } from "./snapshot-read.ts";
-import { readAccountSnapshot, type ListingVerdict, type NamedListing, type SnapshotReadPorts } from "./mailbox-snapshot.ts";
+import { readAccountSnapshot, snapshotReadDevices, type ListingVerdict, type NamedListing, type SnapshotReadPorts } from "./mailbox-snapshot.ts";
 import { applyAccountRecords, type AddGates, type RecordOutcome } from "./records.ts";
 
 /** The account service refused a PC route: its status and error code, when it named one. */
@@ -428,17 +428,7 @@ export class AccountMailbox {
    */
   private snapshotReadPorts(): SnapshotReadPorts {
     return {
-      devices: {
-        accountRowsMoving: () => this.options.devices.accountRowsMoving(),
-        serviceBinding: () => this.options.devices.serviceBinding(),
-        linkBinding: () => this.options.devices.linkBinding(),
-        serviceListing: () => this.options.devices.serviceListing(),
-        waitClock: () => this.options.devices.waitClock(),
-        awaitsFirstListing: () => this.options.devices.awaitsFirstListing(),
-        clearAccountBinding: (reason, by) => this.options.devices.clearAccountBinding(reason, by),
-        pinServiceListing: (binding, listing) => this.options.devices.pinServiceListing(binding, listing),
-        dropListedRemoved: (list) => this.options.devices.dropListedRemoved(list),
-      },
+      devices: () => snapshotReadDevices(this.options.devices),
       snapshot: () => this.options.snapshot,
       stopped: () => this.stopped,
       pendingError: () => this.pendingError,

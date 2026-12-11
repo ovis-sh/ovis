@@ -24,12 +24,28 @@ export interface SnapshotRefusal { readonly status: number; readonly code: strin
 export type SnapshotReadDevices = Pick<DeviceStore, "accountRowsMoving" | "serviceBinding" | "linkBinding" | "serviceListing" | "waitClock"
   | "awaitsFirstListing" | "clearAccountBinding" | "pinServiceListing" | "dropListedRemoved">;
 
+/** Those members of `store`, and no other, each bound to that one store. */
+export function snapshotReadDevices(store: DeviceStore): SnapshotReadDevices {
+  return {
+    accountRowsMoving: () => store.accountRowsMoving(),
+    serviceBinding: () => store.serviceBinding(),
+    linkBinding: () => store.linkBinding(),
+    serviceListing: () => store.serviceListing(),
+    waitClock: () => store.waitClock(),
+    awaitsFirstListing: () => store.awaitsFirstListing(),
+    clearAccountBinding: (reason, by) => store.clearAccountBinding(reason, by),
+    pinServiceListing: (binding, listing) => store.pinServiceListing(binding, listing),
+    dropListedRemoved: (list) => store.dropListedRemoved(list),
+  };
+}
+
 /**
  * What one read needs of its mailbox: the state it reads, and the mailbox's own calls for each thing it writes. Each is
  * looked up live where the read uses it.
  */
 export interface SnapshotReadPorts {
-  readonly devices: SnapshotReadDevices;
+  /** The mailbox's device store as it is at this call: each use before the page asks again, as the mailbox did. */
+  devices(): SnapshotReadDevices;
   snapshot(): { account(): string | null; ports(): SnapshotPorts | null; used?(): UsedReport } | undefined;
   stopped(): boolean;
   pendingError(): string | null;
@@ -50,7 +66,7 @@ export interface SnapshotReadPorts {
 /** `switching`: the read right before a move's switch, where a source that no longer exists has nothing left to apply. */
 export async function readAccountSnapshot(mailbox: SnapshotReadPorts, answer?: NamedListing, switching = false): Promise<{ outcome: ReadOutcome | null; adds: number; whole: boolean }> {
   const empty = { outcome: null, adds: 0, whole: true };
-  if (mailbox.devices.accountRowsMoving()) return { ...empty, whole: false };
+  if (mailbox.devices().accountRowsMoving()) return { ...empty, whole: false };
   const snapshot = mailbox.snapshot();
   if (!snapshot || mailbox.stopped()) return empty;
   const account = snapshot.account();
@@ -58,18 +74,18 @@ export async function readAccountSnapshot(mailbox: SnapshotReadPorts, answer?: N
   if (account === null || ports === null) return empty;
   const used = snapshot.used?.();
   // the binding this read is for: a refusal answers for it alone, never for one made after it to the same account
-  const binding = mailbox.devices.serviceBinding();
+  const binding = mailbox.devices().serviceBinding();
   // A PC a device's link bound lets the account's rows in under the listing the account named at their first read.
   // Another listing since is another add of this PC, made with no word of it: it leaves, as when it is not listed
-  const linked = mailbox.devices.linkBinding();
+  const linked = mailbox.devices().linkBinding();
   // an answer is for the binding and account it was asked for: one that came back to another names nothing
   const named = answer !== undefined && answer.binding === linked && answer.account === account ? answer.listing : undefined;
-  const pinned = linked === null ? undefined : mailbox.devices.serviceListing();
-  const askedAt = mailbox.devices.waitClock().now();
+  const pinned = linked === null ? undefined : mailbox.devices().serviceListing();
+  const askedAt = mailbox.devices().waitClock().now();
   const wallAt = Date.now();
   if (pinned !== undefined && typeof named === "string" && named !== pinned) {
     logAccess({ event: "account.listing.replaced" });
-    mailbox.devices.clearAccountBinding("unlisted", "account");
+    mailbox.devices().clearAccountBinding("unlisted", "account");
     return empty;
   }
   let unlisted = false;
@@ -93,10 +109,10 @@ export async function readAccountSnapshot(mailbox: SnapshotReadPorts, answer?: N
       // the snapshot is whole and checked, so the service answered this PC: the listing's answer is the newest thing the commit rests on
       // one a link bound lets more in only under the listing its rows were let in under, named by this read's own mailbox
       widen: async () => mailbox.pendingError() === null && (binding !== null ? await mailbox.checkListing(binding) === "confirmed" && mailbox.listingFresh(binding) : (linked === null || (typeof named === "string" && (pinned === undefined || named === pinned)))),
-      narrow: (snapshot) => { mailbox.devices.dropListedRemoved(snapshot); },
+      narrow: (snapshot) => { mailbox.devices().dropListedRemoved(snapshot); },
     });
     if (step2Off && !mailbox.stopped()) ports.step2Off?.();
-    const devices = mailbox.devices;
+    const devices = mailbox.devices();
     // A PC stands in its account on the account's listing of it: once the account stops listing it, it leaves. One a
     // device's link just bound is listed by that device after its link: until then, for a bounded time, it is not yet listed
     // An account that no longer exists removed nobody: the PC stays bound to it, rows and all, until its own window,
