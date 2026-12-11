@@ -39,6 +39,13 @@ const CONFIGS: [string, string | null, boolean][] = [
   ["a literal multiline string", "note = '''\nx\n'''\n", true],
   ["an array over several lines", "list = [\n  1,\n]\n", true],
   ["a folder in its place", "<dir>", true],
+  ["a nested array whose inner line looks like a table", "list = [\n  [1]\n]\nsocket = \"/configured\"\n", true],
+  ["an inline table", "ui = { socket = \"/x\" }\n", true],
+  ["scalars of every allowed kind, with comments", "name = \"a#b\" # c\nescaped = \"a\\\"b\"\nraw = 'x'\nn = 1_000\nf = -1.5e3\non = true\noff = false # no\n", false],
+  ["lines ending in CRLF", "level = 1\r\ntheme = \"dark\"\r\n", false],
+  ["a basic string left open", "name = \"open\nsocket = \"/x\"\n", true],
+  ["a hexadecimal integer", "n = 0x10\n", true],
+  ["a key with no value", "name =\n", true],
 ];
 
 function configFile(text: string | null): string {
@@ -61,15 +68,24 @@ describe.skipIf(process.platform === "win32")("hc's config, read before any stop
 
   it.each(CONFIGS)("stop-ovis-core.ps1's patterns take %s as maybe naming a socket: %p", (_, text, names) => {
     const ps1 = readFileSync(PS1, "utf8");
-    // the script's own pattern assigned to `$<name>`, or one that matches nothing when it has none
-    const pattern = (name: string): RegExp => new RegExp(new RegExp(`^\\s*\\$${name} = '([^']+)'$`, "m").exec(ps1)?.[1] ?? "(?!)");
+    // the script's own pattern assigned to `$<name>` (a PowerShell single-quoted string, '' for a quote), or one that matches nothing
+    const pattern = (name: string): RegExp => new RegExp((new RegExp(`^\\s*\\$${name} = '((?:[^']|'')+)'$`, "m").exec(ps1)?.[1] ?? "(?!)").replaceAll("''", "'"));
     const [blank, table, plain] = [pattern("blank"), pattern("table"), pattern("plain")];
     const path = configFile(text);
     const lines = text === null || text === "<dir>" ? [] : readFileSync(path, "utf8").split(/\r?\n/);
-    const header = lines.findIndex((line) => table.test(line));
-    const top = header < 0 ? lines : lines.slice(0, header);
-    const maybe = text === "<dir>" || top.some((line) => !blank.test(line) && (line.includes('"""') || line.includes("'''") || plain.exec(line)?.[1] === undefined || plain.exec(line)?.[1] === "socket"));
-    expect({ maybe, uses: ["$blank", "$table", "$plain"].every((name) => ps1.includes(`-match ${name}`) || ps1.includes(`-notmatch ${name}`)) }).toEqual({ maybe: names, uses: true });
+    // each line passes or ends the read: a table counts only after every line before it passed
+    let maybe = text === "<dir>";
+    for (const line of lines) {
+      if (blank.test(line)) continue;
+      if (table.test(line)) break;
+      const key = plain.exec(line)?.[1];
+      if (key === undefined || key === "socket") {
+        maybe = true;
+        break;
+      }
+    }
+    const uses = ["blank", "table", "plain"].every((name) => new RegExp(`-c?(?:not)?match \\$${name}\\b`).test(ps1));
+    expect({ maybe, uses }).toEqual({ maybe: names, uses: true });
   });
 });
 
