@@ -43,7 +43,7 @@ Ovis 运行在智能体所在的那台电脑上，手机或任意浏览器都可
 
 1. **安装：** Linux 或 macOS 上运行 `curl -fsSL https://ovis.sh/install.sh | sh`，Windows 上在 PowerShell 里运行 `irm https://ovis.sh/install.ps1 | iex`。
 2. **打开：** http://127.0.0.1:7317（有桌面的电脑上，安装程序会替你打开）。
-3. **运行时：** 在 Linux 和 macOS 上安装并使用 herdr-core（有 Herdr 应用时用它自带的）；只要已有 herdr 或以前装过的 Ovis 插件，就继续用 herdr。在 Windows 上，除非装了 herdr-core 而没有 herdr，安装程序都用 herdr，用其他方式启动的 Ovis 也用 herdr。在 **设置 > 运行时** 里可以看到并更改当前用的是哪一个。
+3. **运行时：** 在 Linux 和 macOS 上安装并使用 herdr-core（有 Herdr 应用时用它自带的）；只要已有 herdr 或以前装过的 Ovis 插件，就继续用 herdr。有 Herdr 应用但它的 herdr-core 没有响应时也用 herdr，不会去下载 herdr-core。在 Windows 上，除非装了 herdr-core 而没有 herdr，安装程序都用 herdr，用其他方式启动的 Ovis 也用 herdr。在 **设置 > 运行时** 里可以看到并更改当前用的是哪一个。
 
 **在手机上：** iPhone 应用已在 [App Store](https://apps.apple.com/app/id6824664162) 上架，Android 应用已在 [Google Play](https://play.google.com/store/apps/details?id=sh.ovis.app) 上架（也可通过签名的 [GitHub APK / Obtainium](docs/guide.md#android-apk-without-google-play) 安装）。打开应用就是 **连接电脑** 页面。[手机设置 →](docs/guide.md#on-your-phone)
 

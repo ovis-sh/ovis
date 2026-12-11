@@ -43,7 +43,7 @@ Ovis は、エージェントが作業しているコンピューター上で動
 
 1. **インストール：** Linux か macOS では `curl -fsSL https://ovis.sh/install.sh | sh`、Windows では PowerShell で `irm https://ovis.sh/install.ps1 | iex`。
 2. **開く：** http://127.0.0.1:7317（画面のある PC ではインストーラーが開きます）。
-3. **ランタイム：** Linux と macOS では herdr-core を入れて使います（Herdr アプリがあればそのアプリのものを使います）。herdr か以前の Ovis プラグインがあれば herdr のままです。Windows では herdr-core があって herdr がないときを除いて herdr を使い、ほかの方法で起動した Ovis も herdr を使います。どちらで動いているかは **設定 > ランタイム** で確認・変更できます。
+3. **ランタイム：** Linux と macOS では herdr-core を入れて使います（Herdr アプリがあればそのアプリのものを使います）。herdr か以前の Ovis プラグインがあれば herdr のままです。Herdr アプリがあってもその herdr-core が応答しなければ herdr を使い、herdr-core はダウンロードしません。Windows では herdr-core があって herdr がないときを除いて herdr を使い、ほかの方法で起動した Ovis も herdr を使います。どちらで動いているかは **設定 > ランタイム** で確認・変更できます。
 
 **スマートフォンで：** iPhone アプリは [App Store](https://apps.apple.com/app/id6824664162)、Android アプリは [Google Play](https://play.google.com/store/apps/details?id=sh.ovis.app) にあります（署名済み [GitHub APK / Obtainium](docs/guide.md#android-apk-without-google-play) も利用できます）。アプリは **PC を接続** 画面から始まります。[スマートフォンの設定 →](docs/guide.md#on-your-phone)
 

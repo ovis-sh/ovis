@@ -29,7 +29,8 @@ herdr status server  # whether the herdr server runs
 
 - Supported platforms: Linux x64 and arm64, macOS, Windows x64. Windows uses the [screen mirror](docs/remote-pcs.md#windows-pcs) and has no Rust PTY host. Other platforms (Alpine, 32-bit ARM) have no build.
 - herdr missing: on Linux or macOS with no herdr and no earlier Ovis plugin, the installer in step 2
-  sets up herdr-core instead and needs no herdr (with the Herdr app, its herdr-core where it answers). Otherwise, and on Windows unless herdr-core is
+  sets up herdr-core instead and needs no herdr (with the Herdr app, its herdr-core where it answers; the
+  Herdr app with no answering herdr-core takes herdr and never makes it download herdr-core). Otherwise, and on Windows unless herdr-core is
   installed and herdr is not, it installs herdr for the user. herdr not running: the installer starts
   it, or the user starts `herdr` in a terminal first. Say which when you **Ask** in step 2.
   herdr: <https://herdr.dev>.
@@ -69,10 +70,12 @@ plugin, the installer installs no herdr and links nothing into it. It takes the 
 core the Herdr desktop app runs on) already there, or, with no Herdr app, installs herdr-core 0.1.23 into
 `~/.local/bin` (checked against a pinned SHA-256, no sudo): Ovis runs on herdr-core, started at login by
 a user service (`ovis.service` with `systemctl --user` on Linux, the `sh.ovis.server` LaunchAgent on
-macOS), or started once and no service with `--no-service`. Its settings record herdr-core as a default
-(`OVIS_DEFAULT_RUNTIME`) that **Settings → Runtime** changes; an Ovis release from before that setting gets
-`OVIS_RUNTIME=herdr-core` instead, as before. `OVIS_RUNTIME=herdr` or
-`OVIS_RUNTIME=herdr-core` before `sh` picks the runtime instead, and Settings then leaves it as it is.
+macOS), or started once and no service with `--no-service`. It saves herdr-core as **Settings →
+Runtime**'s choice (`runtime-<port>.json` in Ovis's state folder), which every Ovis version reads and
+Settings changes; it writes no `OVIS_RUNTIME` and leaves one an earlier install wrote as it is (that one
+decides, and Settings cannot change it while it is there). A PC an earlier install set up on herdr-core
+stays on it when herdr shows up later; only a fresh PC goes by the traces. `OVIS_RUNTIME=herdr` or
+`OVIS_RUNTIME=herdr-core` before `sh` picks the runtime for this install instead.
 Where herdr already runs Ovis, it adds no second one and says how to switch that one to herdr-core.
 
 On Windows x64, use `irm https://ovis.sh/install.ps1 | iex` in PowerShell. It requires Git for

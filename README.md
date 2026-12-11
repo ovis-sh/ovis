@@ -41,7 +41,7 @@ Ovis runs on the computer where your agents work, and your phone or any browser 
 
 1. **Install:** `curl -fsSL https://ovis.sh/install.sh | sh` on Linux or macOS, or `irm https://ovis.sh/install.ps1 | iex` in PowerShell on Windows.
 2. **Open** http://127.0.0.1:7317 (on a PC with a desktop, the installer opens it for you).
-3. **Runtime:** on Linux or macOS the installer sets up herdr-core (with the Herdr app, its own), unless herdr or an earlier Ovis plugin is there, which keeps herdr. On Windows the installer keeps herdr unless herdr-core is installed and herdr is not, and Ovis started there any other way stays on herdr. **Settings > Runtime** shows which one runs and changes it.
+3. **Runtime:** on Linux or macOS the installer sets up herdr-core (with the Herdr app, its own), unless herdr or an earlier Ovis plugin is there, which keeps herdr; the Herdr app with no answering herdr-core also keeps herdr and never makes it download one. On Windows the installer keeps herdr unless herdr-core is installed and herdr is not, and Ovis started there any other way stays on herdr. **Settings > Runtime** shows which one runs and changes it.
 
 **On your phone:** the iPhone app is on the [App Store](https://apps.apple.com/app/id6824664162) and the Android app is on [Google Play](https://play.google.com/store/apps/details?id=sh.ovis.app) (or as a signed [GitHub APK / Obtainium](docs/guide.md#android-apk-without-google-play)). It opens on **Connect a PC**. [Phone setup →](docs/guide.md#on-your-phone)
 

@@ -45,11 +45,13 @@
 #   curl -fsSL https://ovis.sh/install.sh | sh -s -- --add --account <id>
 #
 # On a PC with no trace of herdr and no earlier Ovis plugin (pick_runtime), steps 1 and 2 are instead:
-# herdr-core (hc), the one already here (the Herdr app's included) or, with no Herdr app, the pinned one
-# (HC_VERSION, checked against its SHA-256) installed into ~/.local/bin, and the compiled server alone (from source: Bun, and Ovis in its own checkout,
-# ~/.local/share/ovis/app), started on herdr-core as a user service that starts again at login (systemd's on
-# Linux, launchd's on macOS; none with --no-service). Its settings record herdr-core as a default that
-# Settings > Runtime changes (OVIS_DEFAULT_RUNTIME), or as OVIS_RUNTIME=herdr-core where this ran with it.
+# herdr-core (hc), the one already here (the Herdr app's included; the Herdr app with none answering keeps herdr
+# and downloads nothing) or the pinned one (HC_VERSION, checked against its SHA-256) installed into ~/.local/bin,
+# and the compiled server alone (from source: Bun, and Ovis in its own checkout, ~/.local/share/ovis/app), started
+# on herdr-core as a user service that starts again at login (systemd's on Linux, launchd's on macOS; none with
+# --no-service). It saves herdr-core as Settings > Runtime's choice (runtime-<port>.json, save_core_choice), which
+# every Ovis reads and Settings changes. A PC set up on herdr-core by an earlier install stays on it when a herdr
+# trace appears later; only a fresh PC goes by the traces.
 #
 #   OVIS_REF=<branch or tag>   install that ref instead of the latest release (a branch: from source)
 #   OVIS_RELEASES_URL=<https:// address or file:// folder>   where releases are downloaded from,
