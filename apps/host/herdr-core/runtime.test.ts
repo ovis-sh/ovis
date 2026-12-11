@@ -518,8 +518,9 @@ async function appCoreServed(options: { noColor: boolean; next: string; gate?: b
 
 it.skipIf(platform !== "linux")("never restarts the core it reaches, which no process of Ovis starts as its own child, and says terminals pick up the login environment at the engine's next start", async () => {
   const served = await appCoreServed({ noColor: true, next: "0.1.23" });
-  try { await coreFactsSettled(); } finally { await served.adapter.stop(); }
-  const facts = runningCoreFacts();
+  let facts: ReturnType<typeof runningCoreFacts>;
+  // read while the run lasts: its end drops what it found
+  try { await coreFactsSettled(); facts = runningCoreFacts(); } finally { await served.adapter.stop(); }
   expect({ facts, restarts: (await served.calls()).filter((method) => method === "server.restart") }).toEqual({ facts: { login_env_missing: true }, restarts: [] });
 });
 
