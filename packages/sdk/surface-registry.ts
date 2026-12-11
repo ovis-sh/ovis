@@ -14,10 +14,6 @@ export interface OvisSurfaceEntry {
   readonly access: SurfaceAccess;
   /** True when the operation is strictly passive and permitted under read-only mode. */
   readonly readOnly?: boolean;
-  /** False for tools withheld from the default MCP surface unless explicitly opted in via `--only`. */
-  readonly defaultMcp?: boolean;
-  /** True for unscoped host filesystem read tools (`files.read`, `files.stat`, `files.diff`). */
-  readonly unscopedFile?: boolean;
   readonly description: string;
   readonly inputSchema: JsonSchemaObject;
 }
@@ -700,83 +696,6 @@ export const OVIS_SDK_SURFACE: readonly OvisSurfaceEntry[] = [
   },
 
   // files.*
-  {
-    name: "files.read",
-    category: "files",
-    access: "read",
-    readOnly: false,
-    defaultMcp: false,
-    unscopedFile: true,
-    description: "Read a file from the host (returning UTF-8 text or base64 for binary content).",
-    inputSchema: {
-      type: "object",
-      properties: {
-        ...MACHINE_ID_PROP,
-        path: { type: "string" },
-        paneId: { type: "string" },
-        download: { type: "boolean" },
-        render: { type: "boolean" },
-        maxBytes: { type: "integer", minimum: 1 },
-      },
-      required: ["path"],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "files.stat",
-    category: "files",
-    access: "read",
-    readOnly: false,
-    defaultMcp: false,
-    unscopedFile: true,
-    description: "Read file metadata (size, MIME type, modified timestamp, and kind).",
-    inputSchema: {
-      type: "object",
-      properties: {
-        ...MACHINE_ID_PROP,
-        path: { type: "string" },
-        paneId: { type: "string" },
-      },
-      required: ["path"],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "files.diff",
-    category: "files",
-    access: "read",
-    readOnly: false,
-    defaultMcp: false,
-    unscopedFile: true,
-    description: "List changed repository files or read a single file's git diff patch.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        ...MACHINE_ID_PROP,
-        paneId: { type: "string" },
-        directory: { type: "string" },
-        scope: { type: "string", enum: ["workspace", "staged", "commit", "branch"] },
-        base: { type: "string" },
-        head: { type: "string" },
-        path: { type: "string" },
-        oldPath: { type: "string" },
-        status: { type: "string" },
-        comparison: {
-          type: "object",
-          properties: {
-            repository_root: { type: "string" },
-            head_oid: { type: "string" },
-            base_oid: { type: "string" },
-            merge_base_oid: { type: "string" },
-          },
-          required: ["repository_root", "head_oid", "base_oid", "merge_base_oid"],
-          additionalProperties: false,
-        },
-        contextLines: { type: "integer", minimum: 0 },
-      },
-      additionalProperties: false,
-    },
-  },
   {
     name: "files.search_conversation",
     category: "files",

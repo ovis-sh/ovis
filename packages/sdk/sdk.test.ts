@@ -170,6 +170,15 @@ describe("createHttpTransport", () => {
       headers: { Origin: "https://ovis.example:8443", Authorization: "Bearer SENTINEL_ORIGIN_TOKEN" },
     });
     expect(wsSeen[1]?.options).toEqual({ headers: {} });
+
+    // credentials a caller puts on the request itself get the same rules as a configured token
+    const bare = createHttpTransport({ url: "https://ovis.example:8443", fetchImpl });
+    await bare.fetch("/api/machines", { headers: { authorization: "Device SENTINEL_PER_REQUEST" } });
+    expect(seen.at(-1)?.init?.redirect).toBe("error");
+    const before = seen.length;
+    expect(() => bare.fetch("https://evil.example/api/machines", { headers: { authorization: "Device SENTINEL_PER_REQUEST" } }))
+      .toThrow(expect.objectContaining({ code: "credential_cross_origin" }));
+    expect(seen.length).toBe(before);
   });
 
   it("keeps operate and read FAP links isolated inside OvisClient", async () => {
@@ -213,13 +222,14 @@ describe("createHttpTransport", () => {
   });
 
   it("validates machineId strictly against traversal, encoding, and control chars", () => {
+    // an explicit empty id is invalid too, never silently the local host
     for (const bad of [".", "..", "a/b", "../x", "a\\b", "%2e%2e", "a%2fb", "a b", "a\x00b", ""]) {
-      if (bad !== "") {
-        expect(() => machinePath("/api/session", bad)).toThrow(OvisError);
-        expect(() => fapSocketPath(bad)).toThrow(OvisError);
-        expect(() => wsEventsPath(bad)).toThrow(OvisError);
-      }
+      expect(() => machinePath("/api/session", bad)).toThrow(OvisError);
+      expect(() => fapSocketPath(bad)).toThrow(OvisError);
+      expect(() => wsEventsPath(bad)).toThrow(OvisError);
     }
+    expect(machinePath("/api/session")).toBe("/api/session");
+    expect(machinePath("/api/session", "local")).toBe("/api/session");
     const transport: OvisTransport = {
       fetch: async () => jsonResp({ ok: true }),
       openSocket: () => new MockSocket(),
@@ -317,7 +327,7 @@ describe("createOvisClient domain APIs", () => {
           path === "/api/session/passive" ||
           path === "/api/session" ||
           path.endsWith("/session") ||
-          path.endsWith("/session?passive=1")
+          path.endsWith("/session/passive")
         ) {
           return jsonResp({
             snapshot: {
@@ -613,7 +623,9 @@ describe("createOvisClient domain APIs", () => {
     // Machine-scoped client routes HTTP through /api/machines/:id/... and refuses remote FAP cleanly
     const remote = client.machine("east-1");
     await remote.terminals.list();
-    expect(requests.some((r) => r.path === "/api/machines/east-1/session?passive=1")).toBe(true);
+    // a remote PC's passive roster goes through the proxy's passive route, never the active one with a query
+    expect(requests.some((r) => r.path === "/api/machines/east-1/session/passive")).toBe(true);
+    expect(requests.some((r) => r.path.startsWith("/api/machines/east-1/session?"))).toBe(false);
     await expect(remote.agents.harnesses()).rejects.toMatchObject({
       kind: "unsupported",
       code: "remote_fap_unsupported",
@@ -826,6 +838,52 @@ describe("createOvisClient domain APIs", () => {
     expect(ended.done).toBe(true);
     expect(ws.closed).toBe(true);
   });
+
+  it("openOvisEvents ends with a typed error when the resync snapshot cannot be read, and fetches it once", async () => {
+    // the stream closing its socket is the signal that the failed resync was handled
+    class WatchedSocket extends MockSocket {
+      readonly gone = Promise.withResolvers<void>();
+      override close(code?: number, reason?: string): void {
+        super.close(code, reason);
+        this.gone.resolve();
+      }
+    }
+    let ws!: WatchedSocket;
+    let resyncCalls = 0;
+    const transport: OvisTransport = {
+      async fetch(path) {
+        resyncCalls += 1;
+        // an older host has no passive roster route
+        return jsonResp({ error: { code: "not_found", message: `unknown endpoint ${path}` } }, 404);
+      },
+      openSocket() {
+        ws = new WatchedSocket();
+        queueMicrotask(() => {
+          ws.open();
+          ws.receive({ type: "snapshot", snapshot: { protocol: 22, version: "initial", workspaces: [], tabs: [], panes: [], agents: [], layouts: [] } });
+        });
+        return ws;
+      },
+    };
+    await using stream = openOvisEvents(transport, undefined, { maxQueue: 2 });
+    const iter = stream[Symbol.asyncIterator]();
+    expect((await iter.next()).value?.kind).toBe("snapshot");
+
+    // overflow while the consumer is not reading
+    for (let i = 0; i < 3; i += 1) ws.receive({ type: "session-changed" });
+    await ws.gone.promise;
+    // a second burst after the failure starts no further fetch
+    for (let i = 0; i < 3; i += 1) ws.receive({ type: "session-changed" });
+
+    expect((await iter.next()).value).toEqual({ kind: "missed", dropped: 3 });
+    const failed = await iter.next().catch((caught: unknown) => caught);
+    expect(failed).toBeInstanceOf(OvisError);
+    expect((failed as OvisError).code).toBe("resync_failed");
+    expect(resyncCalls).toBe(1);
+    expect(ws.closed).toBe(true);
+    // the stream stays ended
+    expect((await iter.next()).done).toBe(true);
+  });
 });
 
 describe("connectLocalHc (@ovis/sdk/local)", () => {
@@ -900,6 +958,14 @@ describe("connectLocalHc (@ovis/sdk/local)", () => {
 
     for (const badSession of ["", ".", "..", "../evil", "a/b", "a\\b", "has space", "a".repeat(65)]) {
       await expect(connectLocalHc({ session: badSession })).rejects.toMatchObject({
+        kind: "usage",
+        code: "invalid_session",
+      });
+    }
+
+    // an empty socket override counts as none, so the environment's session name builds the path: it is checked
+    for (const HC_SOCKET of ["", "  "]) {
+      await expect(connectLocalHc({ env: { HC_SOCKET, HC_SESSION: "../evil" } })).rejects.toMatchObject({
         kind: "usage",
         code: "invalid_session",
       });

@@ -190,6 +190,20 @@ describe("OvisError", () => {
     expect(JSON.stringify(safeRaw)).not.toContain("SENTINEL_Q");
   });
 
+  it("passes only protocol-defined upstream codes, never a secret-shaped identifier that merely looks like a code", () => {
+    // each of these would pass a spelling check
+    const http = fromHttpError(500, { error: { code: "ghp_SENTINEL0123456789abcdef" } });
+    expect(http.code).toBe("http_500");
+    const fap = fromFapError({ code: "sk-live-SENTINEL0123456789" as never, message: "x" });
+    expect(fap.code).toBe("fap_error");
+    const relayed = new OvisError({ kind: "internal", code: "AKIASENTINEL0123456789", message: "x", upstream: true });
+    expect(toSafeErrorPayload(relayed).code).toBe("upstream_error");
+    for (const error of [http, fap, relayed]) expect(JSON.stringify(toSafeErrorPayload(error))).not.toContain("SENTINEL");
+    // protocol codes still pass
+    expect(fromHttpError(409, { error: { code: "watch_roster_unsupported" } }).code).toBe("watch_roster_unsupported");
+    expect(toSafeErrorPayload(fromFapError({ code: "cursor_stale", message: "x" })).code).toBe("cursor_stale");
+  });
+
   it("toOvisError preserves OvisError and normalizes AbortError", () => {
     const existing = new OvisError({ kind: "not_found", code: "x", message: "missing" });
     expect(toOvisError(existing)).toBe(existing);

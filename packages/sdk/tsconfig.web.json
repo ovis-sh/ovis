@@ -34,7 +34,6 @@
   ],
   "exclude": [
     "local.ts",
-    "local-files.ts",
     "**/*.test.ts",
     "**/*test-helpers.ts",
     "**/*.fixture.ts"

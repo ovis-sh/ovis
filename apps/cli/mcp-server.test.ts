@@ -1,7 +1,4 @@
 import { describe, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import {
   OVIS_SDK_SURFACE,
   createOvisClient,
@@ -22,7 +19,8 @@ const EXPECTED_PASSIVE_READ_ONLY_TOOLS = [
   "workspaces.worktrees_list",
 ];
 
-const UNSCOPED_FILE_TOOLS = ["files.diff", "files.read", "files.stat"];
+/** Host file reads wait for a grant enforced on the machine that opens the file: not tools yet. */
+const HOST_FILE_TOOLS = ["files.diff", "files.read", "files.stat"];
 import {
   LOOPBACK_HOST,
   MCP_SERVER_NAME,
@@ -210,13 +208,12 @@ describe("MCP JSON-RPC 2.0 handler & surface filtering", () => {
 
     const list = (await handler.handleMessage({ jsonrpc: "2.0", id: 2, method: "tools/list" })) as JsonRpcSuccessResponse;
     const listedTools = (list.result as { tools: Array<{ name: string; description: string; inputSchema: unknown }> }).tools;
-    const defaultExpectedNames = OVIS_SDK_SURFACE.map((e) => e.name).filter((name) => !UNSCOPED_FILE_TOOLS.includes(name));
-    expect(listedTools.map((t) => t.name)).toEqual(defaultExpectedNames);
-    for (const hidden of UNSCOPED_FILE_TOOLS) {
-      expect(listedTools.some((t) => t.name === hidden)).toBe(false);
+    expect(listedTools.map((t) => t.name)).toEqual(OVIS_SDK_SURFACE.map((e) => e.name));
+    for (const absent of HOST_FILE_TOOLS) {
+      expect(listedTools.some((t) => t.name === absent)).toBe(false);
     }
 
-    // Calling hidden unscoped file tool on default MCP is refused with tool_filtered.
+    // A host file read is not a tool: calling one is refused as unknown.
     const fileBlocked = (await handler.handleMessage({
       jsonrpc: "2.0",
       id: 20,
@@ -225,7 +222,7 @@ describe("MCP JSON-RPC 2.0 handler & surface filtering", () => {
     })) as JsonRpcSuccessResponse;
     const fileBlockedRes = fileBlocked.result as { isError: boolean; content: Array<{ text: string }> };
     expect(fileBlockedRes.isError).toBe(true);
-    expect((JSON.parse(fileBlockedRes.content[0]!.text) as { error: { code: string } }).error.code).toBe("tool_filtered");
+    expect((JSON.parse(fileBlockedRes.content[0]!.text) as { error: { code: string } }).error.code).toBe("unknown_tool");
 
     const call = (await handler.handleMessage({
       jsonrpc: "2.0",
@@ -260,11 +257,9 @@ describe("MCP JSON-RPC 2.0 handler & surface filtering", () => {
     expect(readOnlyHandler.tools.some((tool) => tool.name === "usage.quotas")).toBe(false);
     expect(readOnlyHandler.tools.some((tool) => tool.name === "files.read")).toBe(false);
 
-    // Even explicit --only files.read NEVER allows files.read under --read-only, while allowing it without --read-only.
-    const optedInReadOnly = createMcpHandler({ client, readOnly: true, only: ["files.read"] });
-    expect(optedInReadOnly.tools).toEqual([]);
-    const optedInNonReadOnly = createMcpHandler({ client, only: ["files.read"] });
-    expect(optedInNonReadOnly.tools.map((t) => t.name)).toEqual(["files.read"]);
+    // --only cannot bring back a host file read, in either mode.
+    expect(createMcpHandler({ client, readOnly: true, only: ["files.read"] }).tools).toEqual([]);
+    expect(createMcpHandler({ client, only: ["files.read"] }).tools).toEqual([]);
 
     const writeBlocked = (await readOnlyHandler.handleMessage({
       jsonrpc: "2.0",
@@ -347,7 +342,8 @@ describe("MCP JSON-RPC 2.0 handler & surface filtering", () => {
     expect(text1).not.toContain("SENTINEL_MCP_UPSTREAM_MSG");
     expect(text1).not.toContain("SENTINEL_MCP_UPSTREAM_HINT");
     expect(text1).not.toContain("SENTINEL_MCP_NESTED_SECRET");
-    expect(JSON.parse(text1)).toMatchObject({ error: { kind: "unreachable", code: "upstream_fail", status: 502 } });
+    // a code the host protocol does not define is reported by status, never passed through
+    expect(JSON.parse(text1)).toMatchObject({ error: { kind: "unreachable", code: "http_502", status: 502 } });
 
     const res2 = (await handler.handleMessage({
       jsonrpc: "2.0",
@@ -644,107 +640,5 @@ describe("MCP --http transport security invariants", () => {
 
     abort.abort();
     expect(await runPromise).toBe(0);
-  });
-
-  it("supports repeatable --allow-root for workspace-scoped read-only files.read while blocking Ovis tokens, symlinks, and traversal", async () => {
-    const sandbox = mkdtempSync(join(tmpdir(), "ovis-mcp-scope-"));
-    const ws1 = join(sandbox, "ws1");
-    const ws2 = join(sandbox, "ws2");
-    const stateDir = join(sandbox, "ovis-state");
-    const fakeHome = join(sandbox, "home");
-    mkdirSync(ws1, { recursive: true });
-    mkdirSync(ws2, { recursive: true });
-    mkdirSync(stateDir, { recursive: true });
-    mkdirSync(join(fakeHome, ".local", "state", "ovis"), { recursive: true });
-
-    const okFile = join(ws1, "README.md");
-    const okFile2 = join(ws2, "notes.txt");
-    const stateToken = join(stateDir, "token");
-    const homeToken = join(fakeHome, ".local", "state", "ovis", "token");
-    const wsEnv = join(ws1, ".env");
-    const symlinkToken = join(ws1, "token-link.txt");
-    writeFileSync(okFile, "hello workspace\n");
-    writeFileSync(okFile2, "second root\n");
-    writeFileSync(stateToken, "SECRET_TOKEN");
-    writeFileSync(homeToken, "HOME_SECRET");
-    writeFileSync(wsEnv, "DB_PASS=secret");
-    symlinkSync(stateToken, symlinkToken);
-
-    try {
-      const env = { OVIS_STATE_DIR: stateDir, HOME: fakeHome };
-      // Flag-shaped value rejection (A3-5)
-      expect(() => parseMcpArgs(["--allow-root", "--read-only"], env)).toThrow();
-      // Reject Ovis state dir as an allowed root at startup
-      expect(() => parseMcpArgs(["--read-only", "--allow-root", stateDir], env)).toThrow();
-
-      const parsed = parseMcpArgs(["--read-only", "--allow-root", ws1, "--allow-root", ws2], env);
-      expect(parsed.filter.readOnly).toBe(true);
-      expect(parsed.filter.allowedRoots?.length).toBe(2);
-
-      let hostFetches = 0;
-      const client = makeFakeClient((url) => {
-        hostFetches += 1;
-        if (new URL(url).pathname === "/api/fs/file") {
-          return new Response("hello workspace\n", {
-            status: 200,
-            headers: { "content-type": "text/plain; charset=utf-8" },
-          });
-        }
-        return Response.json({});
-      });
-
-      const handler = createMcpHandler({
-        client,
-        ...parsed.filter,
-        env,
-      });
-
-      // tools/list exposes workspace-scoped file tools alongside passive read-only tools
-      const listRes = (await handler.handleMessage({
-        jsonrpc: "2.0",
-        id: 1,
-        method: "tools/list",
-      })) as JsonRpcSuccessResponse;
-      const toolNames = (listRes.result as { tools: Array<{ name: string }> }).tools.map((t) => t.name);
-      expect(toolNames).toContain("files.read");
-      expect(toolNames).toContain("files.stat");
-      expect(toolNames).toContain("files.diff");
-      expect(toolNames).not.toContain("terminals.send");
-
-      // (a) Ovis state dir token, (b) symlink inside workspace to token, (c) ../ traversal, (d) .env inside workspace -> ALL refused with 0 host calls
-      for (const badPath of [stateToken, homeToken, symlinkToken, `${ws1}/../ovis-state/token`, wsEnv]) {
-        const denied = (await handler.handleMessage({
-          jsonrpc: "2.0",
-          id: 2,
-          method: "tools/call",
-          params: { name: "files.read", arguments: { path: badPath } },
-        })) as JsonRpcSuccessResponse;
-        const payload = denied.result as { isError?: boolean; content: Array<{ text: string }> };
-        expect(payload.isError).toBe(true);
-      }
-      expect(hostFetches).toBe(0);
-
-      // Normal workspace files in both roots succeed
-      const allowed1 = (await handler.handleMessage({
-        jsonrpc: "2.0",
-        id: 3,
-        method: "tools/call",
-        params: { name: "files.read", arguments: { path: okFile } },
-      })) as JsonRpcSuccessResponse;
-      const res1 = allowed1.result as { isError?: boolean; content: Array<{ text: string }> };
-      expect(res1.isError).toBeUndefined();
-      expect(JSON.parse(res1.content[0]!.text)).toMatchObject({ text: "hello workspace\n" });
-
-      const allowed2 = (await handler.handleMessage({
-        jsonrpc: "2.0",
-        id: 4,
-        method: "tools/call",
-        params: { name: "files.read", arguments: { path: okFile2 } },
-      })) as JsonRpcSuccessResponse;
-      expect((allowed2.result as { isError?: boolean }).isError).toBeUndefined();
-      expect(hostFetches).toBe(2);
-    } finally {
-      rmSync(sandbox, { recursive: true, force: true });
-    }
   });
 });

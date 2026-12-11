@@ -162,9 +162,8 @@ export function createWorkspacesApi(transport: OvisTransport, machineId?: string
         assertKnownKeys(options as unknown as Record<string, unknown>, LIST_KEYS, "workspaces.list");
       }
       const passive = options?.passive ?? true;
-      const sessionPath = passive
-        ? (machineId === undefined ? "/api/session/passive" : `${pathOf("/api/session")}?passive=1`)
-        : pathOf("/api/session");
+      // a remote PC's passive roster goes through the proxy's passive route, which refuses rather than reading actively
+      const sessionPath = pathOf(passive ? "/api/session/passive" : "/api/session");
       const init: RequestInit = { method: "GET", ...(options?.signal !== undefined ? { signal: options.signal } : {}) };
       const body = await requestJson<{ snapshot: SessionSnapshot }>(transport, sessionPath, init);
       return body.snapshot.workspaces;

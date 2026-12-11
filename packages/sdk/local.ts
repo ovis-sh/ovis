@@ -146,7 +146,9 @@ function resolveSocketTarget(options: LocalHcOptions): { readonly socketPath: st
   }
   const env = options.env ?? process.env;
   const envSession = env["HC_SESSION"]?.trim();
-  if (env["HC_SOCKET"] === undefined && envSession !== undefined && envSession.length > 0) {
+  // an empty socket override counts as none (core-socket.ts), so the session name then builds the path: check it
+  const socketOverride = env["HC_SOCKET"]?.trim();
+  if ((socketOverride === undefined || socketOverride.length === 0) && envSession !== undefined && envSession.length > 0) {
     validateSessionName(envSession);
   }
   const discovered = coreSocket(socketOpts);
@@ -235,11 +237,5 @@ export async function connectLocalHc(options: LocalHcOptions = {}): Promise<Loca
   };
 }
 
-export {
-  assertScopedFilePath,
-  createLocalFileScopeResolver,
-  validateAllowedRoots,
-  type LocalFileScopeOptions,
-} from "./local-files.ts";
 export { HcConnection, HcError, coreSocket, sessionSocket, connectCoreSocket };
 export type { Channel, ChannelHandlers, CoreSocketOptions, HcMethod, HcMethods, HcStreamMethod, HcTransport, HelloInfo };

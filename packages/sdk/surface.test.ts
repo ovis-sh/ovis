@@ -1,9 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import {
-  DEFAULT_MAX_FILE_READ_BYTES,
   OVIS_SDK_SURFACE,
   type OvisTransport,
   type OvisWebSocketLike,
@@ -12,7 +8,6 @@ import {
   invokeSurface,
   listSurfaceEntries,
 } from "./index.ts";
-import { createLocalFileScopeResolver, validateAllowedRoots } from "./local.ts";
 
 class StubFapSocket implements OvisWebSocketLike {
   readonly CONNECTING = 0 as const;
@@ -121,12 +116,8 @@ describe("OVIS_SDK_SURFACE and invokeSurface", () => {
     // Handoff tools belong to Part B and must not be registered in Part C.
     expect(getSurfaceEntry("agents.open_in_terminal")).toBeUndefined();
     expect(getSurfaceEntry("agents.release_handoff")).toBeUndefined();
-    // Unscoped file tools are withheld from default MCP surface.
-    expect(listSurfaceEntries({ defaultMcp: false }).map((e) => e.name).sort()).toEqual([
-      "files.diff",
-      "files.read",
-      "files.stat",
-    ]);
+    // Host file reads wait for a grant enforced on the machine that opens the file: not tools yet.
+    for (const name of ["files.read", "files.stat", "files.diff"]) expect(getSurfaceEntry(name)).toBeUndefined();
   });
 
   it("withholds side-effecting reads, verifySourceBoot, and operate FAP links in readOnly mode", async () => {
@@ -155,9 +146,6 @@ describe("OVIS_SDK_SURFACE and invokeSurface", () => {
 
     // Every withheld read tool MUST be blocked under readOnly: true with zero host/socket calls.
     const withheldCalls: Array<[string, Record<string, unknown>]> = [
-      ["files.read", { path: "/etc/passwd" }],
-      ["files.stat", { path: "/etc/passwd" }],
-      ["files.diff", {}],
       ["agents.models", { harness: "codex" }],
       ["agents.config_get", { threadId: "th-1" }],
       ["agents.sessions", { harness: "codex" }],
@@ -239,10 +227,6 @@ describe("OVIS_SDK_SURFACE and invokeSurface", () => {
       kind: "usage",
       code: "invalid_arguments",
     });
-    await expect(invokeSurface(client, "files.read", { path: "/a", maxBytes: 0 })).rejects.toMatchObject({
-      kind: "usage",
-      code: "invalid_arguments",
-    });
 
     // Inherited prototype properties are ignored (treated as missing).
     const inherited = Object.create({ paneId: "w1:p1", text: "hi" }) as Record<string, unknown>;
@@ -311,19 +295,31 @@ describe("OVIS_SDK_SURFACE and invokeSurface", () => {
       code: "missing_argument",
     });
 
-    // Dispatches across categories + machineId scoping + files.read text serialization
+    // Dispatches across categories + machineId scoping
     const panes = await invokeSurface(client, "terminals.list", { machineId: "m2" });
     expect(panes).toEqual([]);
-    expect(seenPaths).toContain("/api/machines/m2/session?passive=1");
+    expect(seenPaths).toContain("/api/machines/m2/session/passive");
 
     const created = await invokeSurface(client, "agents.create", { harness: "codex" });
     expect(created).toEqual({ threadId: "th-9", result: { kind: "ok", thread: "th-9" } });
 
-    const readText = await invokeSurface(client, "files.read", { path: "/tmp/a.txt" });
-    expect(readText).toEqual({ path: "/tmp/a.txt", contentType: "text/plain", size: 3, text: "abc" });
-
     const usageAccounts = await invokeSurface(client, "usage.accounts", {});
     expect(usageAccounts).toEqual({ accounts: [], removed: [] });
+  });
+
+  it("refuses read-only agent calls on a client with no read-mode link instead of using its operate link", async () => {
+    const operateCalls: string[] = [];
+    const agents = new Proxy({}, { get: (_target, op) => () => { operateCalls.push(String(op)); return Promise.resolve([]); } });
+    // a structural client: domain APIs only, no fapLink
+    const client = { agents, machines: {}, machine: () => ({}), terminals: {}, workspaces: {}, files: {}, usage: {} } as never;
+    for (const tool of ["agents.list", "agents.read", "agents.harnesses"]) {
+      await expect(invokeSurface(client, tool, tool === "agents.read" ? { threadId: "th-1" } : {}, { readOnly: true }))
+        .rejects.toMatchObject({ kind: "unsupported", code: "read_link_required" });
+    }
+    expect(operateCalls).toEqual([]);
+    // without read-only the ordinary agents API is used as before
+    await invokeSurface(client, "agents.list", {});
+    expect(operateCalls).toEqual(["list"]);
   });
 
   it("refuses remote machineId on FAP agents.* surface tools cleanly with unsupported OvisError", async () => {
@@ -501,228 +497,5 @@ describe("OVIS_SDK_SURFACE and invokeSurface", () => {
       { op: "entity_cancel", params: { thread: "th-9", entity: "tool_call", entity_id: "tc-1" } },
       { op: "request_answer", params: { thread: "th-9", request_id: "req-1", option_id: "allow_once", comment: "looks good" } },
     ]);
-  });
-
-  it("enforces workspace-scoped files.{read,stat,diff} containment and unconditionally denies Ovis state & credentials", async () => {
-    const sandbox = mkdtempSync(join(tmpdir(), "ovis-sdk-scope-"));
-    const workspace = join(sandbox, "workspace");
-    const outside = join(sandbox, "outside");
-    const fakeHome = join(sandbox, "home");
-    const stateDir = join(sandbox, "custom-ovis-state");
-    mkdirSync(join(workspace, "src"), { recursive: true });
-    mkdirSync(join(workspace, ".ssh"), { recursive: true });
-    mkdirSync(join(workspace, ".aws"), { recursive: true });
-    mkdirSync(join(workspace, ".claude"), { recursive: true });
-    mkdirSync(join(workspace, ".codex"), { recursive: true });
-    mkdirSync(outside, { recursive: true });
-    mkdirSync(join(fakeHome, ".local", "state", "ovis"), { recursive: true });
-    mkdirSync(join(fakeHome, ".config", "ovis-dev"), { recursive: true });
-    mkdirSync(join(fakeHome, ".ovis"), { recursive: true });
-    mkdirSync(stateDir, { recursive: true });
-
-    const normalFile = join(workspace, "src", "hello.ts");
-    const outsideFile = join(outside, "secret.txt");
-    const stateToken = join(stateDir, "token");
-    const homeStateToken = join(fakeHome, ".local", "state", "ovis", "token");
-    const homeConfigDevices = join(fakeHome, ".config", "ovis-dev", "devices.json");
-    const homeDotOvis = join(fakeHome, ".ovis", "session");
-    const wsDevices = join(workspace, "devices.json");
-    const wsToken = join(workspace, "token");
-    const wsKey = join(workspace, "server.key");
-    const wsEnv = join(workspace, ".env.local");
-    const wsSsh = join(workspace, ".ssh", "id_rsa");
-    const wsAws = join(workspace, ".aws", "credentials");
-    const wsClaude = join(workspace, ".claude", ".credentials.json");
-    const wsCodex = join(workspace, ".codex", "auth.json");
-    const symlinkToToken = join(workspace, "src", "leak-token.txt");
-    const symlinkToOutside = join(workspace, "src", "leak-outside.txt");
-    const symlinkToEnv = join(workspace, "src", "leak-env.txt");
-
-    writeFileSync(normalFile, "export const ok = true;\n");
-    writeFileSync(outsideFile, "OUTSIDE_SECRET");
-    writeFileSync(stateToken, "OVIS_STATE_TOKEN");
-    writeFileSync(homeStateToken, "HOME_OVIS_TOKEN");
-    writeFileSync(homeConfigDevices, "{}");
-    writeFileSync(homeDotOvis, "session");
-    writeFileSync(wsDevices, "{}");
-    writeFileSync(wsToken, "WS_TOKEN");
-    writeFileSync(wsKey, "PRIVATE_KEY");
-    writeFileSync(wsEnv, "API_KEY=123");
-    writeFileSync(wsSsh, "SSH_KEY");
-    writeFileSync(wsAws, "AWS_SECRET");
-    writeFileSync(wsClaude, "CLAUDE_CREDS");
-    writeFileSync(wsCodex, "CODEX_AUTH");
-    symlinkSync(stateToken, symlinkToToken);
-    symlinkSync(outsideFile, symlinkToOutside);
-    symlinkSync(wsEnv, symlinkToEnv);
-
-    try {
-      const env = { OVIS_STATE_DIR: stateDir, HOME: fakeHome };
-      const canonicalRoots = validateAllowedRoots([workspace], { env, homeDir: fakeHome });
-      const resolveFilePath = createLocalFileScopeResolver({ env, homeDir: fakeHome });
-      const fetchedUrls: string[] = [];
-
-      const transport: OvisTransport = {
-        async fetch(path) {
-          fetchedUrls.push(path);
-          if (path.startsWith("/api/fs/file")) {
-            return new Response("export const ok = true;\n", {
-              status: 200,
-              headers: { "content-type": "text/plain; charset=utf-8" },
-            });
-          }
-          if (path.startsWith("/api/fs/stat")) {
-            return Response.json({ path: realpathSync(normalFile), size: 24, kind: "file" });
-          }
-          if (path.startsWith("/api/workspace/diff/")) {
-            return Response.json({ files: [] });
-          }
-          return Response.json({});
-        },
-        openSocket() {
-          return new StubFapSocket();
-        },
-      };
-      const client = createOvisClient({ transport });
-
-      // Default readOnly without allowedRoots withholds files.{read,stat,diff}
-      expect(listSurfaceEntries({ readOnly: true }).map((e) => e.name)).not.toContain("files.read");
-      expect(listSurfaceEntries({ readOnly: true, allowedRoots: canonicalRoots }).map((e) => e.name)).toContain("files.read");
-
-      // Fail closed if allowedRoots is passed without a realpath-backed resolver
-      await expect(
-        invokeSurface(client, "files.read", { path: normalFile }, { readOnly: true, allowedRoots: canonicalRoots }),
-      ).rejects.toMatchObject({ code: "missing_file_scope_resolver" });
-
-      // (a) Ovis state dirs / tokens denied (including even if fakeHome were somehow allowed)
-      const deniedPaths = [
-        stateToken,
-        homeStateToken,
-        homeConfigDevices,
-        homeDotOvis,
-        // (b) symlinks escaping workspace or targeting sensitive files
-        symlinkToToken,
-        symlinkToOutside,
-        symlinkToEnv,
-        // (c) ../ traversal, relative paths, and home-relative paths
-        `${workspace}/../outside/secret.txt`,
-        `${workspace}/src/../../outside/secret.txt`,
-        "src/hello.ts",
-        "../outside/secret.txt",
-        "~/.local/state/ovis/token",
-        // Sensitive credential files even directly inside allowed workspace root
-        wsDevices,
-        wsToken,
-        wsKey,
-        wsEnv,
-        wsSsh,
-        wsAws,
-        wsClaude,
-        wsCodex,
-      ];
-      for (const badPath of deniedPaths) {
-        await expect(
-          invokeSurface(
-            client,
-            "files.read",
-            { path: badPath },
-            { readOnly: true, allowedRoots: canonicalRoots, resolveFilePath },
-          ),
-        ).rejects.toMatchObject({ kind: "forbidden" });
-      }
-
-      // Disallow paneId, render, remote machineId, and >4MiB maxBytes in scoped mode
-      await expect(
-        invokeSurface(
-          client,
-          "files.read",
-          { path: normalFile, paneId: "w1:p1" },
-          { readOnly: true, allowedRoots: canonicalRoots, resolveFilePath },
-        ),
-      ).rejects.toMatchObject({ code: "file_scope_pane_forbidden" });
-      await expect(
-        invokeSurface(
-          client,
-          "files.read",
-          { path: normalFile, render: true },
-          { readOnly: true, allowedRoots: canonicalRoots, resolveFilePath },
-        ),
-      ).rejects.toMatchObject({ code: "read_only" });
-      await expect(
-        invokeSurface(
-          client,
-          "files.read",
-          { path: normalFile, machineId: "remote-pc" },
-          { readOnly: true, allowedRoots: canonicalRoots, resolveFilePath },
-        ),
-      ).rejects.toMatchObject({ code: "file_scope_remote_forbidden" });
-      await expect(
-        invokeSurface(
-          client,
-          "files.read",
-          { path: normalFile, maxBytes: DEFAULT_MAX_FILE_READ_BYTES + 1 },
-          { readOnly: true, allowedRoots: canonicalRoots, resolveFilePath },
-        ),
-      ).rejects.toMatchObject({ code: "file_too_large" });
-
-      // Zero host requests were made for any blocked attempt
-      expect(fetchedUrls).toEqual([]);
-
-      // (d) Normal file inside allowed workspace succeeds with canonical path
-      const readRes = (await invokeSurface(
-        client,
-        "files.read",
-        { path: normalFile },
-        { readOnly: true, allowedRoots: canonicalRoots, resolveFilePath },
-      )) as { path: string; text: string };
-      expect(readRes.text).toBe("export const ok = true;\n");
-      expect(readRes.path).toBe(realpathSync(normalFile));
-
-      const statRes = (await invokeSurface(
-        client,
-        "files.stat",
-        { path: normalFile },
-        { readOnly: true, allowedRoots: canonicalRoots, resolveFilePath },
-      )) as { kind: string };
-      expect(statRes.kind).toBe("file");
-
-      // files.diff succeeds for directory inside root + safe repo-relative path, rejects traversal/outside
-      await invokeSurface(
-        client,
-        "files.diff",
-        { directory: workspace, path: "src/hello.ts" },
-        { readOnly: true, allowedRoots: canonicalRoots, resolveFilePath },
-      );
-      await expect(
-        invokeSurface(
-          client,
-          "files.diff",
-          { directory: outside },
-          { readOnly: true, allowedRoots: canonicalRoots, resolveFilePath },
-        ),
-      ).rejects.toMatchObject({ kind: "forbidden" });
-      await expect(
-        invokeSurface(
-          client,
-          "files.diff",
-          { directory: workspace, path: "../outside/secret.txt" },
-          { readOnly: true, allowedRoots: canonicalRoots, resolveFilePath },
-        ),
-      ).rejects.toMatchObject({ kind: "forbidden" });
-      await expect(
-        invokeSurface(
-          client,
-          "files.diff",
-          { directory: workspace, path: ".env.local" },
-          { readOnly: true, allowedRoots: canonicalRoots, resolveFilePath },
-        ),
-      ).rejects.toMatchObject({ code: "sensitive_path_denied" });
-
-      // Refuses binding an Ovis state folder itself as an allowed root
-      expect(() => validateAllowedRoots([stateDir], { env, homeDir: fakeHome })).toThrow();
-      expect(() => validateAllowedRoots([join(fakeHome, ".local", "state", "ovis")], { env, homeDir: fakeHome })).toThrow();
-    } finally {
-      rmSync(sandbox, { recursive: true, force: true });
-    }
   });
 });

@@ -60,7 +60,9 @@ export function openOvisEvents(
   const signal = options?.signal;
 
   const queue: OvisEvent[] = [];
-  const waiters: ((result: IteratorResult<OvisEvent>) => void)[] = [];
+  const waiters: { resolve: (result: IteratorResult<OvisEvent>) => void; reject: (error: OvisError) => void }[] = [];
+  /** Why the stream ended, given once to the next read after the queued events. */
+  let failure: OvisError | undefined;
   let ws: OvisWebSocketLike | undefined;
   let closed = false;
   let started = false;
@@ -74,11 +76,14 @@ export function openOvisEvents(
   const flush = (): void => {
     while (waiters.length > 0 && queue.length > 0) {
       const next = queue.shift()!;
-      waiters.shift()!({ done: false, value: next });
+      waiters.shift()!.resolve({ done: false, value: next });
     }
     if (closed && queue.length === 0) {
-      for (const resolve of waiters.splice(0)) {
-        resolve({ done: true, value: undefined });
+      for (const waiter of waiters.splice(0)) {
+        const ended = failure;
+        failure = undefined;
+        if (ended !== undefined) waiter.reject(ended);
+        else waiter.resolve({ done: true, value: undefined });
       }
     }
   };
@@ -88,9 +93,7 @@ export function openOvisEvents(
     resyncing = true;
     resyncController = new AbortController();
     const resyncSignal = resyncController.signal;
-    const resyncPath = role === "observe"
-      ? (machineId === undefined ? "/api/session/passive" : `${machinePath("/api/session", machineId)}?passive=1`)
-      : machinePath("/api/session", machineId);
+    const resyncPath = machinePath(role === "observe" ? "/api/session/passive" : "/api/session", machineId);
     void requestJson<{ snapshot: SessionSnapshot }>(
       transport,
       resyncPath,
@@ -109,15 +112,25 @@ export function openOvisEvents(
         queue.push(snapshotEvent);
         flush();
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         resyncing = false;
+        if (closed) return;
+        // The reader was told events were missed and promised a snapshot: without one the stream cannot continue
+        // consistently (an older host has no passive roster route), so it ends with the reason, fetching nothing more.
+        failure = new OvisError({
+          kind: error instanceof OvisError ? error.kind : "unreachable",
+          code: "resync_failed",
+          message: "Events were missed and the session snapshot could not be read again; reopen the stream.",
+          cause: error,
+        });
+        closeSync();
       });
   };
 
   const enqueue = (event: OvisEvent): void => {
     if (closed) return;
     if (waiters.length > 0 && queue.length === 0) {
-      waiters.shift()!({ done: false, value: event });
+      waiters.shift()!.resolve({ done: false, value: event });
       return;
     }
     if (queue.length >= maxQueue) {
@@ -259,10 +272,12 @@ export function openOvisEvents(
             return Promise.resolve({ done: false, value: queue.shift()! });
           }
           if (closed) {
-            return Promise.resolve({ done: true, value: undefined });
+            const ended = failure;
+            failure = undefined;
+            return ended !== undefined ? Promise.reject(ended) : Promise.resolve({ done: true, value: undefined });
           }
-          return new Promise<IteratorResult<OvisEvent>>((resolve) => {
-            waiters.push(resolve);
+          return new Promise<IteratorResult<OvisEvent>>((resolve, reject) => {
+            waiters.push({ resolve, reject });
           });
         },
         return(): Promise<IteratorResult<OvisEvent>> {

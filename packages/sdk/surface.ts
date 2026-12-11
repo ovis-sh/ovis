@@ -1,6 +1,5 @@
 import type { Json, JsonObject } from "../fap-link/link.ts";
 import type { PaneDirection, SplitPaneDirection } from "../protocol/pane-layout.ts";
-import type { RepoBranchComparison, RepoDiffScope } from "../protocol/repo-diff.ts";
 import type { ReadFormat, ReadSource } from "../protocol/runtime-api.ts";
 import type { UsageProviderId } from "../protocol/usage.ts";
 import {
@@ -17,12 +16,7 @@ import {
 } from "./agents.ts";
 import { OvisError, assertKnownKeys } from "./errors.ts";
 import type { FapLink } from "./fap-client.ts";
-import {
-  DEFAULT_MAX_FILE_READ_BYTES,
-  type FileScopeResolver,
-  type FilesApi,
-  encodeBase64,
-} from "./files.ts";
+import type { FilesApi } from "./files.ts";
 import type { MachineClient, MachinesApi } from "./machine-client.ts";
 import type { TerminalDelivery, TerminalsApi } from "./terminals.ts";
 import type { FapLinkMode, OvisTransport } from "./transport.ts";
@@ -46,8 +40,6 @@ export {
 
 export interface InvokeSurfaceOptions {
   readonly readOnly?: boolean | undefined;
-  readonly allowedRoots?: readonly string[] | undefined;
-  readonly resolveFilePath?: FileScopeResolver | undefined;
   readonly signal?: AbortSignal | undefined;
 }
 
@@ -68,28 +60,9 @@ const SURFACE_BY_NAME: ReadonlyMap<string, OvisSurfaceEntry> = new Map(
   OVIS_SDK_SURFACE.map((entry) => [entry.name, entry]),
 );
 
-/** Returns true iff `entry` is strictly passive and permitted in read-only mode without file roots. */
+/** Returns true iff `entry` is strictly passive and permitted in read-only mode. */
 export function isSurfaceEntryReadOnly(entry: OvisSurfaceEntry): boolean {
   return entry.access === "read" && entry.readOnly !== false;
-}
-
-/** Returns true iff `entry` is a file-inspection tool gated by explicit workspace roots (`--allow-root`). */
-export function isSurfaceEntryScopedFile(entry: OvisSurfaceEntry): boolean {
-  return entry.unscopedFile === true;
-}
-
-/** Returns true iff `entry` is permitted in read-only mode given optional bound `allowedRoots`. */
-export function isSurfaceEntryReadOnlyWithScope(
-  entry: OvisSurfaceEntry,
-  allowedRoots?: readonly string[],
-): boolean {
-  if (isSurfaceEntryReadOnly(entry)) return true;
-  return entry.unscopedFile === true && allowedRoots !== undefined && allowedRoots.length > 0;
-}
-
-/** Returns true iff `entry` is exposed on the default MCP surface without explicit `--only` opt-in. */
-export function isSurfaceEntryDefaultMcp(entry: OvisSurfaceEntry): boolean {
-  return entry.defaultMcp !== false;
 }
 
 export function getSurfaceEntry(toolName: string): OvisSurfaceEntry | undefined {
@@ -100,17 +73,13 @@ export function listSurfaceEntries(filter?: {
   readonly category?: SurfaceCategory | undefined;
   readonly access?: SurfaceAccess | undefined;
   readonly readOnly?: boolean | undefined;
-  readonly defaultMcp?: boolean | undefined;
-  readonly allowedRoots?: readonly string[] | undefined;
 }): readonly OvisSurfaceEntry[] {
   if (filter === undefined) return OVIS_SDK_SURFACE;
   return OVIS_SDK_SURFACE.filter(
     (entry) =>
       (filter.category === undefined || entry.category === filter.category) &&
       (filter.access === undefined || entry.access === filter.access) &&
-      (filter.readOnly === undefined ||
-        isSurfaceEntryReadOnlyWithScope(entry, filter.allowedRoots) === filter.readOnly) &&
-      (filter.defaultMcp === undefined || isSurfaceEntryDefaultMcp(entry) === filter.defaultMcp),
+      (filter.readOnly === undefined || isSurfaceEntryReadOnly(entry) === filter.readOnly),
   );
 }
 
@@ -467,18 +436,6 @@ function readConfigValue(obj: Record<string, unknown>, key: string, toolName: st
   return value;
 }
 
-function isTextContentType(contentType: string): boolean {
-  const mime = contentType.split(";")[0]?.trim().toLowerCase() ?? "";
-  return (
-    mime.startsWith("text/") ||
-    mime === "application/json" ||
-    mime === "application/xml" ||
-    mime === "application/javascript" ||
-    mime === "application/typescript" ||
-    mime.endsWith("+json") ||
-    mime.endsWith("+xml")
-  );
-}
 
 /**
  * Validates and dispatches a declarative Ovis SDK tool invocation (for `ovis sdk` and `ovis mcp`).
@@ -500,9 +457,7 @@ export async function invokeSurface(
       details: { toolName },
     });
   }
-  const allowedRoots = options?.allowedRoots;
-  const hasAllowedRoots = allowedRoots !== undefined && allowedRoots.length > 0;
-  if (options?.readOnly === true && !isSurfaceEntryReadOnlyWithScope(entry, allowedRoots)) {
+  if (options?.readOnly === true && !isSurfaceEntryReadOnly(entry)) {
     throw new OvisError({
       kind: "forbidden",
       code: "read_only",
@@ -522,10 +477,19 @@ export async function invokeSurface(
   const scopeId = machineId !== undefined && machineId !== "local" ? machineId : undefined;
   const target: Pick<OvisSurfaceClient, "agents" | "terminals" | "workspaces" | "files" | "usage"> =
     scopeId !== undefined ? client.machine(scopeId) : client;
-  const agentsTarget: AgentsApi =
-    options?.readOnly === true && typeof client.fapLink === "function"
-      ? createAgentsApi(() => client.fapLink!(scopeId, "read"))
-      : target.agents;
+  // A read-only call goes over a read-mode agent link the host restricts; a client that cannot open one is refused,
+  // never served over its ordinary operate link.
+  const agentsTarget = (): AgentsApi => {
+    if (options?.readOnly !== true) return target.agents;
+    if (typeof client.fapLink !== "function") {
+      throw new OvisError({
+        kind: "unsupported",
+        code: "read_link_required",
+        message: "Read-only agent calls need a client that can open a read-mode agent link.",
+      });
+    }
+    return createAgentsApi(() => client.fapLink!(scopeId, "read"));
+  };
 
   switch (toolName) {
     // machines.*
@@ -548,20 +512,20 @@ export async function invokeSurface(
 
     // agents.*
     case "agents.harnesses":
-      return agentsTarget.harnesses({
+      return agentsTarget().harnesses({
         account: readBoolean(args, "account", toolName),
         harness: readString(args, "harness", toolName),
         refresh: readBoolean(args, "refresh", toolName),
         signal,
       });
     case "agents.models":
-      return agentsTarget.models({
+      return agentsTarget().models({
         harness: readString(args, "harness", toolName, true),
         refresh: readBoolean(args, "refresh", toolName),
         signal,
       });
     case "agents.list":
-      return agentsTarget.list({
+      return agentsTarget().list({
         all_scope: readBoolean(args, "all_scope", toolName),
         state: readStringArray(args, "state", toolName) as ThreadState[] | undefined,
         signal,
@@ -602,7 +566,7 @@ export async function invokeSurface(
       return { threadId: created.thread.id, result: created.result };
     }
     case "agents.read":
-      return agentsTarget.get(readString(args, "threadId", toolName, true)).read({
+      return agentsTarget().get(readString(args, "threadId", toolName, true)).read({
         all_scope: readBoolean(args, "all_scope", toolName),
         cursor: readString(args, "cursor", toolName),
         max_bytes: readNumber(args, "max_bytes", toolName),
@@ -824,214 +788,6 @@ export async function invokeSurface(
       });
 
     // files.*
-    case "files.read": {
-      const rawFilePath = readString(args, "path", toolName, true);
-      const paneId = readString(args, "paneId", toolName);
-      const download = readBoolean(args, "download", toolName);
-      const render = readBoolean(args, "render", toolName);
-      const requestedMaxBytes = readNumber(args, "maxBytes", toolName);
-      let resolvedPath = rawFilePath;
-      let effectivePaneId = paneId;
-      let effectiveRender = render;
-      let effectiveMaxBytes = requestedMaxBytes;
-      if (hasAllowedRoots) {
-        if (scopeId !== undefined) {
-          throw new OvisError({
-            kind: "forbidden",
-            code: "file_scope_remote_forbidden",
-            message: "Workspace-scoped files.read is restricted to the local machine.",
-          });
-        }
-        if (options?.resolveFilePath === undefined) {
-          throw new OvisError({
-            kind: "usage",
-            code: "missing_file_scope_resolver",
-            message: "allowedRoots requires a realpath-backed resolveFilePath validator.",
-          });
-        }
-        if (paneId !== undefined) {
-          throw new OvisError({
-            kind: "forbidden",
-            code: "file_scope_pane_forbidden",
-            message: "Workspace-scoped files.read does not accept paneId; pass an absolute path inside an allowed root.",
-          });
-        }
-        if (render === true) {
-          throw new OvisError({
-            kind: "forbidden",
-            code: "read_only",
-            message: 'files.read option "render" is blocked in workspace-scoped mode.',
-          });
-        }
-        if (requestedMaxBytes !== undefined && requestedMaxBytes > DEFAULT_MAX_FILE_READ_BYTES) {
-          throw new OvisError({
-            kind: "usage",
-            code: "file_too_large",
-            message: `Requested maxBytes exceeds workspace-scoped limit of ${DEFAULT_MAX_FILE_READ_BYTES} bytes.`,
-            details: { maxBytes: DEFAULT_MAX_FILE_READ_BYTES },
-          });
-        }
-        resolvedPath = options.resolveFilePath({
-          rawPath: rawFilePath,
-          allowedRoots,
-          kind: "file",
-        });
-        effectivePaneId = undefined;
-        effectiveRender = undefined;
-        effectiveMaxBytes = requestedMaxBytes ?? DEFAULT_MAX_FILE_READ_BYTES;
-      }
-      const read = await target.files.read({
-        path: resolvedPath,
-        paneId: effectivePaneId,
-        download,
-        render: effectiveRender,
-        maxBytes: effectiveMaxBytes,
-        signal,
-      });
-      if (isTextContentType(read.contentType)) {
-        return { path: read.path, contentType: read.contentType, size: read.size, text: read.text() };
-      }
-      return {
-        path: read.path,
-        contentType: read.contentType,
-        size: read.size,
-        data_base64: encodeBase64(read.bytes),
-      };
-    }
-    case "files.stat": {
-      const rawFilePath = readString(args, "path", toolName, true);
-      const paneId = readString(args, "paneId", toolName);
-      let resolvedPath = rawFilePath;
-      let effectivePaneId = paneId;
-      if (hasAllowedRoots) {
-        if (scopeId !== undefined) {
-          throw new OvisError({
-            kind: "forbidden",
-            code: "file_scope_remote_forbidden",
-            message: "Workspace-scoped files.stat is restricted to the local machine.",
-          });
-        }
-        if (options?.resolveFilePath === undefined) {
-          throw new OvisError({
-            kind: "usage",
-            code: "missing_file_scope_resolver",
-            message: "allowedRoots requires a realpath-backed resolveFilePath validator.",
-          });
-        }
-        if (paneId !== undefined) {
-          throw new OvisError({
-            kind: "forbidden",
-            code: "file_scope_pane_forbidden",
-            message: "Workspace-scoped files.stat does not accept paneId; pass an absolute path inside an allowed root.",
-          });
-        }
-        resolvedPath = options.resolveFilePath({
-          rawPath: rawFilePath,
-          allowedRoots,
-          kind: "file",
-        });
-        effectivePaneId = undefined;
-      }
-      return target.files.stat({
-        path: resolvedPath,
-        paneId: effectivePaneId,
-        signal,
-      });
-    }
-    case "files.diff": {
-      const filePath = readString(args, "path", toolName);
-      const oldPath = readString(args, "oldPath", toolName);
-      const paneId = readString(args, "paneId", toolName);
-      const directory = readString(args, "directory", toolName);
-      const comparison = readObject(args, "comparison", toolName) as RepoBranchComparison | undefined;
-      let effectivePaneId = paneId;
-      let effectiveDirectory = directory;
-      let effectivePath = filePath;
-      let effectiveOldPath = oldPath;
-      let effectiveComparison = comparison;
-
-      if (hasAllowedRoots) {
-        if (scopeId !== undefined) {
-          throw new OvisError({
-            kind: "forbidden",
-            code: "file_scope_remote_forbidden",
-            message: "Workspace-scoped files.diff is restricted to the local machine.",
-          });
-        }
-        if (options?.resolveFilePath === undefined) {
-          throw new OvisError({
-            kind: "usage",
-            code: "missing_file_scope_resolver",
-            message: "allowedRoots requires a realpath-backed resolveFilePath validator.",
-          });
-        }
-        if (paneId !== undefined) {
-          throw new OvisError({
-            kind: "forbidden",
-            code: "file_scope_pane_forbidden",
-            message: "Workspace-scoped files.diff does not accept paneId; pass directory inside an allowed root.",
-          });
-        }
-        if (directory === undefined) {
-          throw new OvisError({
-            kind: "usage",
-            code: "missing_argument",
-            message: 'Workspace-scoped files.diff requires "directory" inside an allowed root.',
-          });
-        }
-        const canonicalDir = options.resolveFilePath({
-          rawPath: directory,
-          allowedRoots,
-          kind: "directory",
-        });
-        effectivePaneId = undefined;
-        effectiveDirectory = canonicalDir;
-        if (comparison !== undefined) {
-          const canonicalRepoRoot = options.resolveFilePath({
-            rawPath: comparison.repository_root,
-            allowedRoots,
-            kind: "directory",
-          });
-          effectiveComparison = { ...comparison, repository_root: canonicalRepoRoot };
-        }
-        if (filePath !== undefined) {
-          effectivePath = options.resolveFilePath({
-            rawPath: filePath,
-            allowedRoots,
-            kind: "repo_relative",
-            baseDir: canonicalDir,
-          });
-        }
-        if (oldPath !== undefined) {
-          effectiveOldPath = options.resolveFilePath({
-            rawPath: oldPath,
-            allowedRoots,
-            kind: "repo_relative",
-            baseDir: canonicalDir,
-          });
-        }
-      }
-
-      const baseOpts = {
-        paneId: effectivePaneId,
-        directory: effectiveDirectory,
-        scope: readString(args, "scope", toolName) as RepoDiffScope | undefined,
-        base: readString(args, "base", toolName),
-        head: readString(args, "head", toolName),
-        signal,
-      };
-      if (effectivePath !== undefined) {
-        return target.files.diff({
-          ...baseOpts,
-          path: effectivePath,
-          oldPath: effectiveOldPath,
-          status: readString(args, "status", toolName),
-          comparison: effectiveComparison,
-          contextLines: readNumber(args, "contextLines", toolName),
-        });
-      }
-      return target.files.diff(baseOpts);
-    }
     case "files.search_conversation":
       return target.files.searchConversation({
         paneId: readString(args, "paneId", toolName, true),

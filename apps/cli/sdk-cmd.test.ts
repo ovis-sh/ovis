@@ -1,7 +1,4 @@
 import { describe, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { DEFAULT_PORT } from "../../packages/protocol/protocol.ts";
 import {
   OVIS_SDK_SURFACE,
@@ -155,6 +152,12 @@ describe("resolveOvisConnection", () => {
     ).toEqual({ url: "http://127.0.0.1:4190/extra", token: "ambient-tok" });
   });
 
+  it("refuses a blank --url rather than falling back to the ambient host and its token", () => {
+    for (const url of ["", "   "]) {
+      expect(() => resolveOvisConnection({ url }, { OVIS_URL: "http://127.0.0.1:4190", OVIS_TOKEN: "ambient-tok" })).toThrow(/--url must not be empty/);
+    }
+  });
+
   it("rejects missing --token-env variables and conflicting auth flags", () => {
     expect(() => resolveOvisConnection({ tokenEnv: "MISSING_VAR" }, {})).toThrow(/unset or empty/);
     expect(() => resolveOvisConnection({ token: "a", tokenEnv: "B" }, { B: "b" })).toThrow(/at most one/);
@@ -171,7 +174,7 @@ describe("ovis sdk CLI", () => {
 
     const listHelp = await runCaptured(["list", "--help"]);
     expect(listHelp.code).toBe(0);
-    expect(listHelp.stdout).toContain("ovis sdk list [--read-only] [--allow-root <dir>] [--json]");
+    expect(listHelp.stdout).toContain("ovis sdk list [--read-only] [--json]");
 
     const callHelp = await runCaptured(["call", "--help"]);
     expect(callHelp.code).toBe(0);
@@ -443,88 +446,5 @@ describe("ovis sdk CLI", () => {
     expect(sdkHelp()).toContain(DEFAULT_OVIS_URL);
     expect(sdkHelp("call")).toContain(DEFAULT_OVIS_URL);
     expect(mcpHelp()).toContain(DEFAULT_OVIS_URL);
-  });
-
-  it("supports --allow-root on ovis sdk list/call in --read-only mode and blocks Ovis tokens, symlinks, traversal, and flag-shaped values", async () => {
-    const sandbox = mkdtempSync(join(tmpdir(), "ovis-sdk-cli-scope-"));
-    const workspace = join(sandbox, "workspace");
-    const stateDir = join(sandbox, "ovis-state");
-    mkdirSync(workspace, { recursive: true });
-    mkdirSync(stateDir, { recursive: true });
-
-    const okFile = join(workspace, "app.ts");
-    const tokenFile = join(stateDir, "token");
-    const symlinkFile = join(workspace, "leak.txt");
-    writeFileSync(okFile, "console.log('ok');\n");
-    writeFileSync(tokenFile, "TOP_SECRET_TOKEN");
-    symlinkSync(tokenFile, symlinkFile);
-
-    try {
-      const env = { OVIS_STATE_DIR: stateDir };
-
-      // Flag-shaped value rejection (A3-5)
-      const badFlag = await runCaptured(["call", "--allow-root", "--read-only", "files.read", "--path", okFile], { env });
-      expect(badFlag.code).toBe(2);
-      expect(JSON.parse(badFlag.stderr)).toMatchObject({ error: { code: "missing_argument" } });
-
-      // `ovis sdk list --read-only --allow-root <ws> --json` includes scoped file tools
-      const scopedList = await runCaptured(["list", "--read-only", "--allow-root", workspace, "--json"], { env });
-      expect(scopedList.code).toBe(0);
-      const listedNames = (JSON.parse(scopedList.stdout) as Array<{ name: string }>).map((e) => e.name);
-      expect(listedNames).toContain("files.read");
-      expect(listedNames).toContain("files.stat");
-      expect(listedNames).toContain("files.diff");
-
-      let hostFetches = 0;
-      const createClient = (): OvisClient =>
-        createOvisClient({
-          transport: {
-            async fetch() {
-              hostFetches += 1;
-              return new Response("console.log('ok');\n", {
-                status: 200,
-                headers: { "content-type": "text/plain; charset=utf-8" },
-              });
-            },
-            openSocket() {
-              return {
-                CONNECTING: 0,
-                OPEN: 1,
-                CLOSING: 2,
-                CLOSED: 3,
-                readyState: 1,
-                onopen: null,
-                onmessage: null,
-                onclose: null,
-                onerror: null,
-                send() {},
-                close() {},
-              } as OvisWebSocketLike;
-            },
-          },
-        });
-
-      // Blocked attempts make 0 host requests
-      for (const badPath of [tokenFile, symlinkFile, `${workspace}/../ovis-state/token`]) {
-        const res = await runCaptured(
-          ["call", "--read-only", "--allow-root", workspace, "files.read", "--path", badPath],
-          { env, createClient },
-        );
-        expect(res.code).toBe(1);
-        expect(JSON.parse(res.stderr)).toMatchObject({ error: { kind: "forbidden" } });
-      }
-      expect(hostFetches).toBe(0);
-
-      // Normal workspace file succeeds
-      const okRes = await runCaptured(
-        ["call", "--read-only", "--allow-root", workspace, "files.read", "--path", okFile],
-        { env, createClient },
-      );
-      expect(okRes.code).toBe(0);
-      expect(JSON.parse(okRes.stdout)).toMatchObject({ text: "console.log('ok');\n" });
-      expect(hostFetches).toBe(1);
-    } finally {
-      rmSync(sandbox, { recursive: true, force: true });
-    }
   });
 });

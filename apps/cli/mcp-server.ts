@@ -10,9 +10,7 @@ import {
   createOvisClient,
   getSurfaceEntry,
   invokeSurface,
-  isSurfaceEntryDefaultMcp,
-  isSurfaceEntryReadOnlyWithScope,
-  isSurfaceEntryScopedFile,
+  isSurfaceEntryReadOnly,
   toOvisError,
   toSafeErrorPayload,
   type JsonSchemaObject,
@@ -21,10 +19,6 @@ import {
   type OvisSurfaceClient,
   type OvisSurfaceEntry,
 } from "../../packages/sdk/index.ts";
-import {
-  createLocalFileScopeResolver,
-  validateAllowedRoots,
-} from "../../packages/sdk/local-files.ts";
 import { DEFAULT_OVIS_URL, resolveOvisConnection, type CliEnv } from "./sdk-cmd.ts";
 
 export const MCP_PROTOCOL_VERSION = "2025-03-26";
@@ -38,7 +32,6 @@ export interface McpFilterOptions {
   readonly readOnly?: boolean;
   readonly only?: readonly string[];
   readonly exclude?: readonly string[];
-  readonly allowedRoots?: readonly string[];
 }
 
 export interface McpToolAnnotations {
@@ -87,7 +80,6 @@ export interface McpHandler {
 export interface McpHandlerOptions extends McpFilterOptions {
   readonly client: OvisSurfaceClient;
   readonly serverVersion?: string;
-  readonly env?: CliEnv;
 }
 
 export interface McpHttpServerOptions {
@@ -161,7 +153,6 @@ export function mcpHelp(): string {
     "",
     "Tool Filtering:",
     "  --read-only                   Hide write tools from tools/list and refuse write calls",
-    "  --allow-root <dir>            Allow workspace-scoped files.{read,stat,diff} strictly within <dir> (repeatable)",
     "  --only <csv>                  Allow only matching tools or prefixes (e.g. agents.*,terminals.read)",
     "  --exclude <csv>               Exclude matching tools or prefixes (e.g. workspaces.*,files.upload_image)",
     "",
@@ -192,28 +183,20 @@ export function matchesToolPattern(entry: OvisSurfaceEntry, rawPattern: string):
   return entry.name === pattern;
 }
 
-/** Filters `OVIS_SDK_SURFACE` according to `--read-only`, `--allow-root`, default MCP policy, `--only`, and `--exclude`. */
+/** Filters `OVIS_SDK_SURFACE` according to `--read-only`, `--only`, and `--exclude`. */
 export function filterSurfaceEntries(options: McpFilterOptions = {}): readonly OvisSurfaceEntry[] {
   const only = options.only?.filter((item) => item.trim().length > 0) ?? [];
   const exclude = options.exclude?.filter((item) => item.trim().length > 0) ?? [];
-  const hasAllowedRoots = options.allowedRoots !== undefined && options.allowedRoots.length > 0;
   return OVIS_SDK_SURFACE.filter((entry) => {
-    if (options.readOnly === true && !isSurfaceEntryReadOnlyWithScope(entry, options.allowedRoots)) return false;
-    const isScopedFileEnabled = isSurfaceEntryScopedFile(entry) && hasAllowedRoots;
-    if (!isSurfaceEntryDefaultMcp(entry) && !isScopedFileEnabled) {
-      if (only.length === 0) return false;
-      const optedIn = only.some((pattern) => pattern.trim() !== "*" && matchesToolPattern(entry, pattern));
-      if (!optedIn) return false;
-    } else if (only.length > 0 && !only.some((pattern) => matchesToolPattern(entry, pattern))) {
-      return false;
-    }
+    if (options.readOnly === true && !isSurfaceEntryReadOnly(entry)) return false;
+    if (only.length > 0 && !only.some((pattern) => matchesToolPattern(entry, pattern))) return false;
     if (exclude.length > 0 && exclude.some((pattern) => matchesToolPattern(entry, pattern))) return false;
     return true;
   });
 }
 
-function toMcpToolDefinition(entry: OvisSurfaceEntry, allowedRoots?: readonly string[]): McpToolDefinition {
-  const isRead = isSurfaceEntryReadOnlyWithScope(entry, allowedRoots);
+function toMcpToolDefinition(entry: OvisSurfaceEntry): McpToolDefinition {
+  const isRead = isSurfaceEntryReadOnly(entry);
   return {
     name: entry.name,
     description: entry.description,
@@ -309,19 +292,9 @@ function isValidRpcId(id: unknown): id is JsonRpcId {
 /** Creates a transport-independent JSON-RPC 2.0 MCP handler driven strictly by `OVIS_SDK_SURFACE`. */
 export function createMcpHandler(options: McpHandlerOptions): McpHandler {
   const readOnly = options.readOnly === true;
-  const scopeOpts = options.env !== undefined ? { env: options.env } : undefined;
-  const allowedRoots =
-    options.allowedRoots !== undefined && options.allowedRoots.length > 0
-      ? validateAllowedRoots(options.allowedRoots, scopeOpts)
-      : undefined;
-  const resolveFilePath =
-    allowedRoots !== undefined ? createLocalFileScopeResolver(scopeOpts) : undefined;
-  const allowedEntries = filterSurfaceEntries({
-    ...options,
-    ...(allowedRoots !== undefined ? { allowedRoots } : {}),
-  });
+  const allowedEntries = filterSurfaceEntries(options);
   const allowedByName = new Map<string, OvisSurfaceEntry>(allowedEntries.map((entry) => [entry.name, entry]));
-  const tools = allowedEntries.map((entry) => toMcpToolDefinition(entry, allowedRoots));
+  const tools = allowedEntries.map((entry) => toMcpToolDefinition(entry));
   const serverVersion = options.serverVersion ?? MCP_SERVER_VERSION;
 
   const handleMessage = async (raw: unknown, signal?: AbortSignal): Promise<JsonRpcResponse | null> => {
@@ -403,7 +376,7 @@ export function createMcpHandler(options: McpHandlerOptions): McpHandler {
             ),
           );
         }
-        if (readOnly && !isSurfaceEntryReadOnlyWithScope(entry, allowedRoots)) {
+        if (readOnly && !isSurfaceEntryReadOnly(entry)) {
           return rpcSuccess(
             id,
             mcpToolErrorResult(
@@ -433,9 +406,6 @@ export function createMcpHandler(options: McpHandlerOptions): McpHandler {
         try {
           const result = await invokeSurface(options.client, toolName, toolArgs ?? {}, {
             readOnly,
-            ...(allowedRoots !== undefined && resolveFilePath !== undefined
-              ? { allowedRoots, resolveFilePath }
-              : {}),
             ...(signal !== undefined ? { signal } : {}),
           });
           return rpcSuccess(id, {
@@ -851,7 +821,6 @@ export function parseMcpArgs(argv: readonly string[], env: CliEnv = process.env)
   let readOnlySetting: boolean | undefined;
   const only: string[] = [];
   const exclude: string[] = [];
-  const rawAllowedRoots: string[] = [];
 
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i]!;
@@ -978,19 +947,6 @@ export function parseMcpArgs(argv: readonly string[], env: CliEnv = process.env)
         i = res.nextIndex;
         break;
       }
-      case "--allow-root": {
-        const res = readNextFlagValue(argv, i, "--allow-root", inlineValue);
-        if (res.value.trim().length === 0) {
-          throw new OvisError({
-            kind: "usage",
-            code: "invalid_allowed_root",
-            message: "--allow-root requires a non-empty directory path.",
-          });
-        }
-        rawAllowedRoots.push(res.value);
-        i = res.nextIndex;
-        break;
-      }
       default:
         throw new OvisError({
           kind: "usage",
@@ -1079,14 +1035,10 @@ export function parseMcpArgs(argv: readonly string[], env: CliEnv = process.env)
     env,
   );
 
-  const allowedRoots =
-    rawAllowedRoots.length > 0 ? validateAllowedRoots(rawAllowedRoots, { env }) : undefined;
-
   const filter: McpFilterOptions = {
     readOnly,
     ...(only.length > 0 ? { only } : {}),
     ...(exclude.length > 0 ? { exclude } : {}),
-    ...(allowedRoots !== undefined ? { allowedRoots } : {}),
   };
 
   return {
@@ -1113,24 +1065,21 @@ export async function runMcpCommand(
   }
 
   let parsed: ParsedMcpArgs;
+  let client: OvisClient;
+  // parsing and building the client (a malformed URL among its errors) answer only through the safe output
   try {
     parsed = parseMcpArgs(argv, deps.env ?? process.env);
+    const clientFactory = deps.createClient ?? createOvisClient;
+    client = clientFactory({
+      ...parsed.connection,
+      ...(parsed.filter.readOnly ? { fapMode: "read" as const } : {}),
+    });
   } catch (error) {
     const ovisError = toOvisError(error);
     stderr(`${JSON.stringify({ error: toSafeErrorPayload(ovisError) }, null, 2)}\n`);
     return ovisError.kind === "usage" ? 2 : 1;
   }
-
-  const clientFactory = deps.createClient ?? createOvisClient;
-  const client = clientFactory({
-    ...parsed.connection,
-    ...(parsed.filter.readOnly ? { fapMode: "read" as const } : {}),
-  });
-  const handler = createMcpHandler({
-    client,
-    ...parsed.filter,
-    ...(deps.env !== undefined ? { env: deps.env } : {}),
-  });
+  const handler = createMcpHandler({ client, ...parsed.filter });
 
   if (parsed.mode === "stdio") {
     const handle = serveMcpStdio(handler, {

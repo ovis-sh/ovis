@@ -105,6 +105,34 @@ const localError = (
 
 const SUBSCRIBE_KEYS = ["thread", "from_seq", "from_turn", "replay", "until_idle", "vocabulary"] as const;
 
+/** An application close code: a browser WebSocket accepts only 1000 and 3000-4999 from script, never 1002. */
+const PROTOCOL_ERROR_CLOSE = 4002;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A reply carries exactly one of an object `result` or an `error` with a numeric code. */
+function isReplyEnvelope(frame: Record<string, unknown>): boolean {
+  const hasResult = Object.hasOwn(frame, "result");
+  const hasError = Object.hasOwn(frame, "error");
+  if (hasResult === hasError) return false;
+  if (hasResult) return isRecord(frame["result"]);
+  const error = frame["error"];
+  return isRecord(error) && typeof error["code"] === "number";
+}
+
+/** The hello fields this client relies on, with their wire types; `access` must say which mode was granted. */
+function isSocketHello(value: unknown): value is SocketHello {
+  if (!isRecord(value)) return false;
+  if (typeof value["wire"] !== "number") return false;
+  if (value["access"] !== "read" && value["access"] !== "operate") return false;
+  const ops = value["ops"];
+  if (!Array.isArray(ops) || !ops.every((op) => typeof op === "string")) return false;
+  const vocabularies = value["vocabularies"];
+  return vocabularies === undefined || (Array.isArray(vocabularies) && vocabularies.every((v) => typeof v === "number"));
+}
+
 function preferredVocabulary(offered: SocketHello, requested: EventVocabulary | undefined): EventVocabulary | undefined {
   if (requested !== undefined) return requested;
   // Prefer vocabulary 2 when advertised by the host; otherwise omit so V1-only hosts stay on V1.
@@ -194,7 +222,7 @@ export function createFapLink(
         details: { reason: "protocol_error", link: { phase: "unanswered", route: "socket" } },
       },
     );
-    if (live) socket?.close(1002, "Protocol error");
+    if (live) socket?.close(PROTOCOL_ERROR_CLOSE, "Protocol error");
   };
 
   const send = (frame: object) => {
@@ -236,11 +264,20 @@ export function createFapLink(
           return;
         }
         const frame = parsed as Record<string, unknown>;
-        if (typeof frame["id"] === "number") {
+        if (Object.hasOwn(frame, "id")) {
           const id = frame["id"];
+          // a reply that cannot be read fails the link, settling every wait, rather than leaving one hanging
+          if (typeof id !== "number" || !isReplyEnvelope(frame)) {
+            failProtocol("Malformed reply received on FAP socket.");
+            return;
+          }
           const settle = waiting.get(id);
           waiting.delete(id);
           settle?.(frame as unknown as Reply);
+          return;
+        }
+        if (typeof frame["method"] !== "string") {
+          failProtocol("Frame with neither an id nor a method received on FAP socket.");
           return;
         }
         const rawParams = frame["params"];
@@ -316,8 +353,9 @@ export function createFapLink(
   };
 
   const hello = (signal?: StopSignal): Promise<SocketHello> => {
-    if (signal?.aborted && !helloSettled) {
-      void close();
+    // a caller that stopped is refused even after a greeting; only a handshake still in progress is closed with it
+    if (signal?.aborted) {
+      if (!helloSettled) void close();
       return Promise.reject(new LinkUnavailableError({ reason: "closed" }));
     }
     if (finished?.reason === "closed") return Promise.reject(new LinkUnavailableError({ reason: "closed" }));
@@ -335,7 +373,7 @@ export function createFapLink(
           });
         }
         if (reply?.result !== undefined) {
-          if (typeof reply.result !== "object" || reply.result === null || Array.isArray(reply.result)) {
+          if (!isSocketHello(reply.result)) {
             failProtocol("Invalid hello result received on FAP socket.");
             throw new OvisError({
               kind: "protocol",
@@ -686,28 +724,43 @@ export function createFapSupport(
   options?: CreateFapLinkOptions,
 ): FapSupport {
   const notOffered = new Set<string>();
+  /** One compatibility probe per boot at a time, shared by every connect that needs it. */
+  const probing = new Map<string, Promise<LinkUnavailable>>();
 
-  const whyNotOpened = async (signal?: StopSignal): Promise<LinkUnavailable> => {
+  const sharedProbe = (bootId: string): Promise<LinkUnavailable> => {
+    let running = probing.get(bootId);
+    if (running === undefined) {
+      running = Promise.resolve()
+        .then(() => probe())
+        .then(
+          (status): LinkUnavailable => (status === 200 && isConnected() ? { reason: "not_offered" } : { reason: "lost" }),
+          (): LinkUnavailable => ({ reason: "lost" }),
+        )
+        .then((why) => {
+          if (why.reason === "not_offered") notOffered.add(bootId);
+          return why;
+        })
+        .finally(() => probing.delete(bootId));
+      probing.set(bootId, running);
+    }
+    return running;
+  };
+
+  // A waiter's own stop ends only its wait: the shared probe runs on for the others.
+  const whyNotOpened = async (bootId: string, signal?: StopSignal): Promise<LinkUnavailable> => {
     if (signal?.aborted) return { reason: "closed" };
+    if (signal === undefined) return sharedProbe(bootId);
     let onAbort: (() => void) | undefined;
     try {
-      const probed = Promise.resolve().then(() => probe(signal));
-      if (signal !== undefined) void probed.catch(() => undefined);
-      const outcome = await (signal === undefined
-        ? probed
-        : Promise.race<number | "aborted">([
-            probed,
-            new Promise<"aborted">((resolve) => {
-              onAbort = () => resolve("aborted");
-              signal.addEventListener("abort", onAbort, { once: true });
-            }),
-          ]));
-      if (outcome === "aborted" || signal?.aborted) return { reason: "closed" };
-      return outcome === 200 && isConnected() ? { reason: "not_offered" } : { reason: "lost" };
-    } catch {
-      return signal?.aborted ? { reason: "closed" } : { reason: "lost" };
+      return await Promise.race<LinkUnavailable>([
+        sharedProbe(bootId),
+        new Promise<LinkUnavailable>((resolve) => {
+          onAbort = () => resolve({ reason: "closed" });
+          signal.addEventListener("abort", onAbort, { once: true });
+        }),
+      ]);
     } finally {
-      if (onAbort !== undefined) signal?.removeEventListener("abort", onAbort);
+      if (onAbort !== undefined) signal.removeEventListener("abort", onAbort);
     }
   };
 
@@ -744,8 +797,7 @@ export function createFapSupport(
           throw error;
         }
         const said: LinkUnavailable = error instanceof LinkUnavailableError ? error.why : { reason: "lost" };
-        const why = link.opened() ? said : await whyNotOpened(signal);
-        if (why.reason === "not_offered" && !signal?.aborted) notOffered.add(bootId);
+        const why = link.opened() ? said : await whyNotOpened(bootId, signal);
         await link.close();
         return { unavailable: signal?.aborted ? { reason: "closed" } : why };
       }

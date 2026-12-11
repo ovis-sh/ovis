@@ -17,10 +17,6 @@ import {
   type OvisClientHttpOptions,
   type OvisSurfaceEntry,
 } from "../../packages/sdk/index.ts";
-import {
-  createLocalFileScopeResolver,
-  validateAllowedRoots,
-} from "../../packages/sdk/local-files.ts";
 
 export const DEFAULT_OVIS_URL = `http://127.0.0.1:${DEFAULT_PORT}`;
 
@@ -142,8 +138,16 @@ export function resolveOvisConnection(
   const envUrlRaw = env["OVIS_URL"]?.trim();
   const ambientUrl = envUrlRaw !== undefined && envUrlRaw.length > 0 ? envUrlRaw : DEFAULT_OVIS_URL;
   const flagUrlRaw = flags.url?.trim();
-  const hasExplicitUrl = flags.url !== undefined && flagUrlRaw !== undefined && flagUrlRaw.length > 0;
-  const url = hasExplicitUrl ? flagUrlRaw : ambientUrl;
+  // a blank target (an unset variable in a script) is an error, never the ambient host and its token
+  if (flags.url !== undefined && (flagUrlRaw === undefined || flagUrlRaw.length === 0)) {
+    throw new OvisError({
+      kind: "usage",
+      code: "invalid_arguments",
+      message: "--url must not be empty.",
+    });
+  }
+  const hasExplicitUrl = flagUrlRaw !== undefined;
+  const url = flagUrlRaw ?? ambientUrl;
 
   const canInheritAmbientAuth =
     !hasExplicitUrl ||
@@ -176,13 +180,12 @@ export function sdkHelp(subcommand?: string): string {
   switch (subcommand ?? "") {
     case "list":
       return [
-        "Usage: ovis sdk list [--read-only] [--allow-root <dir>] [--json]",
+        "Usage: ovis sdk list [--read-only] [--json]",
         "",
         "List all tools registered in OVIS_SDK_SURFACE.",
         "",
         "Flags:",
         "  --read-only         Show only read-only tools",
-        "  --allow-root <dir>  Include workspace-scoped file tools bound to <dir> (repeatable)",
         "  --json              Output tool definitions as JSON",
         "  -h, --help          Show this help",
         "",
@@ -212,7 +215,6 @@ export function sdkHelp(subcommand?: string): string {
         "  --device-token <tok>     Device token (default: $OVIS_DEVICE_TOKEN)",
         "  --device-token-env <ENV> Read device token from environment variable ENV",
         "  --read-only              Refuse mutating (write) tool invocations",
-        "  --allow-root <dir>       Bind workspace-scoped files.{read,stat,diff} strictly to <dir> (repeatable)",
         "  --                       Treat all following --key flags as tool arguments",
         "  -h, --help               Show this help",
         "",
@@ -458,7 +460,6 @@ interface ParsedCallCommand {
   readonly input: Record<string, unknown>;
   readonly connectionFlags: ConnectionFlagInput;
   readonly readOnly: boolean;
-  readonly allowedRoots: readonly string[];
 }
 
 function parseCallArgs(args: readonly string[]): ParsedCallCommand {
@@ -473,7 +474,6 @@ function parseCallArgs(args: readonly string[]): ParsedCallCommand {
   let readOnly = false;
   let readOnlySetting: boolean | undefined;
   let toolFlagsOnly = false;
-  const rawAllowedRoots: string[] = [];
   const toolOverrides: Array<{ readonly key: string; readonly value: unknown; readonly isArray: boolean }> = [];
 
   for (let i = 0; i < args.length; i++) {
@@ -529,19 +529,6 @@ function parseCallArgs(args: readonly string[]): ParsedCallCommand {
       if (name === "--device-token-env") {
         const res = readFlagValue(args, i, "--device-token-env", inlineValue);
         deviceTokenEnv = res.value;
-        i = res.nextIndex;
-        continue;
-      }
-      if (name === "--allow-root") {
-        const res = readFlagValue(args, i, "--allow-root", inlineValue);
-        if (res.value.trim().length === 0) {
-          throw new OvisError({
-            kind: "usage",
-            code: "invalid_allowed_root",
-            message: "--allow-root requires a non-empty directory path.",
-          });
-        }
-        rawAllowedRoots.push(res.value);
         i = res.nextIndex;
         continue;
       }
@@ -671,13 +658,12 @@ function parseCallArgs(args: readonly string[]): ParsedCallCommand {
     ...(deviceTokenEnv !== undefined ? { deviceTokenEnv } : {}),
   };
 
-  return { toolName, input, connectionFlags, readOnly, allowedRoots: rawAllowedRoots };
+  return { toolName, input, connectionFlags, readOnly };
 }
 
-function handleList(args: readonly string[], env: CliEnv, stdout: (text: string) => void): number {
+function handleList(args: readonly string[], stdout: (text: string) => void): number {
   let readOnly = false;
   let asJson = false;
-  const rawAllowedRoots: string[] = [];
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i]!;
     if (arg === "-h" || arg === "--help") {
@@ -693,25 +679,15 @@ function handleList(args: readonly string[], env: CliEnv, stdout: (text: string)
       asJson = true;
       continue;
     }
-    if (name === "--allow-root") {
-      const res = readFlagValue(args, i, "--allow-root", inlineValue);
-      rawAllowedRoots.push(res.value);
-      i = res.nextIndex;
-      continue;
-    }
     throw new OvisError({
       kind: "usage",
       code: "unknown_option",
       message: `Unknown flag "${arg}" for ovis sdk list.`,
-      hint: "Supported flags: --read-only, --allow-root <dir>, --json.",
+      hint: "Supported flags: --read-only, --json.",
     });
   }
 
-  const allowedRoots =
-    rawAllowedRoots.length > 0 ? validateAllowedRoots(rawAllowedRoots, { env }) : undefined;
-  const entries = readOnly
-    ? listSurfaceEntries({ readOnly: true, ...(allowedRoots !== undefined ? { allowedRoots } : {}) })
-    : OVIS_SDK_SURFACE;
+  const entries = readOnly ? listSurfaceEntries({ readOnly: true }) : OVIS_SDK_SURFACE;
   if (asJson) {
     stdout(`${JSON.stringify(entries, null, 2)}\n`);
   } else {
@@ -798,10 +774,6 @@ async function handleCall(args: readonly string[], deps: SdkCommandDeps, stdout:
 
   const env = deps.env ?? process.env;
   const parsed = parseCallArgs(args);
-  const allowedRoots =
-    parsed.allowedRoots.length > 0 ? validateAllowedRoots(parsed.allowedRoots, { env }) : undefined;
-  const resolveFilePath =
-    allowedRoots !== undefined ? createLocalFileScopeResolver({ env }) : undefined;
   const connection = resolveOvisConnection(parsed.connectionFlags, env);
   const clientFactory = deps.createClient ?? createOvisClient;
   const client = clientFactory({
@@ -811,9 +783,6 @@ async function handleCall(args: readonly string[], deps: SdkCommandDeps, stdout:
   try {
     const result = await invokeSurface(client, parsed.toolName, parsed.input, {
       readOnly: parsed.readOnly,
-      ...(allowedRoots !== undefined && resolveFilePath !== undefined
-        ? { allowedRoots, resolveFilePath }
-        : {}),
       ...(deps.signal !== undefined ? { signal: deps.signal } : {}),
     });
     stdout(`${JSON.stringify(result === undefined ? null : result, null, 2)}\n`);
@@ -844,7 +813,7 @@ export async function runSdkCommand(
   try {
     switch (subcommand) {
       case "list":
-        return handleList(rest, deps.env ?? process.env, stdout);
+        return handleList(rest, stdout);
       case "describe":
         return handleDescribe(rest, stdout);
       case "call":

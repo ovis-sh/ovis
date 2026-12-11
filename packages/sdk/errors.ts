@@ -49,6 +49,27 @@ const SAFE_ERROR_CODE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const ALLOWED_LINK_PHASES = new Set(["not_reached", "unanswered"]);
 const ALLOWED_LINK_ROUTES = new Set(["socket"]);
 
+/** The FAP wire's error codes (`packages/fap-link/link.ts`): only these pass from an agent link to output. */
+const FAP_ERROR_CODES: ReadonlySet<string> = new Set([
+  "invalid_arguments", "ambiguous_target", "model_not_found", "model_ambiguous", "thinking_level_unsupported",
+  "message_too_large", "scope_denied", "not_found", "alias_taken", "name_conflict", "cursor_stale",
+  "idempotency_conflict", "expected_turn_mismatch", "driver_changed", "already_answered", "closed", "writes_held",
+  "unsupported", "approval_unavailable", "harness_unavailable", "device_unavailable",
+]);
+
+/** Ovis host error codes the SDK reads or its callers act on: any other host code is reported as `http_<status>`. */
+const HOST_ERROR_CODES: ReadonlySet<string> = new Set([
+  "writes_held", "unsupported", "unsupported_platform", "timeout", "busy", "rate_limited", "conversation_read_pending",
+  "read_only", "owner_only", "forbidden", "unauthorized", "token_required", "not_found", "machine_not_found",
+  "machine_offline", "watch_roster_unsupported", "pc_update_required", "invalid_query", "invalid_arguments",
+  "method_not_allowed", "stale_revision", "file_busy", "pane_not_found", "conflict",
+]);
+
+/** An upstream code that is safe to show: one the protocol defines. A secret-shaped identifier never passes. */
+function knownUpstreamCode(raw: unknown, known: ReadonlySet<string>, fallback: string): string {
+  return typeof raw === "string" && known.has(raw) ? raw : fallback;
+}
+
 function sanitizeCode(raw: unknown, fallback: string): string {
   return typeof raw === "string" && SAFE_ERROR_CODE_RE.test(raw) ? raw : fallback;
 }
@@ -160,7 +181,12 @@ export class OvisError extends Error {
  * Never forwards raw upstream HTTP bodies, arbitrary diagnostic fields, or unvalidated upstream text.
  */
 export function toSafeErrorPayload(error: OvisError): SafeSerializedOvisError {
-  const code = sanitizeCode(error.code, "internal_error");
+  // An upstream code reaches output only if the protocol defines it (or it is the SDK's own `http_<status>` or
+  // `fap_error`); a local code is the SDK's own.
+  const code = error.upstream
+    ? (/^http_[1-5]\d\d$/.test(error.code) || error.code === "fap_error" || error.code === "internal_error"
+      || FAP_ERROR_CODES.has(error.code) || HOST_ERROR_CODES.has(error.code) ? error.code : "upstream_error")
+    : sanitizeCode(error.code, "internal_error");
   const rawStatus = error.details !== undefined ? ownProperty(error.details, "status") : undefined;
   const status = typeof rawStatus === "number" && Number.isInteger(rawStatus) && rawStatus >= 100 && rawStatus <= 599
     ? rawStatus
@@ -215,7 +241,7 @@ export function fromHttpError(status: number, body: unknown, fallbackMessage?: s
   if (isPlainRecord(body)) {
     const rawError = ownProperty(body, "error");
     const inner = isPlainRecord(rawError) ? rawError : body;
-    code = sanitizeCode(ownProperty(inner, "code"), code);
+    code = knownUpstreamCode(ownProperty(inner, "code"), HOST_ERROR_CODES, code);
   }
 
   let kind: OvisErrorKind;
@@ -330,7 +356,7 @@ export function fromFapError(error: FapError, fallbackKind?: OvisErrorKind): Ovi
     }
   }
 
-  const safeCode = sanitizeCode(error.code, "fap_error");
+  const safeCode = knownUpstreamCode(error.code, FAP_ERROR_CODES, "fap_error");
   const safeDetails: Record<string, unknown> = {};
   if (reason !== undefined) safeDetails["reason"] = reason;
   if (phase !== undefined || route !== undefined) {

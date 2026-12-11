@@ -46,7 +46,16 @@ class FakeSocket implements OvisWebSocketLike {
     this.onSend?.(parsed, this);
   }
 
+  /** As a browser WebSocket does: script may close only with 1000 or 3000-4999. */
   close(code?: number, reason?: string): void {
+    if (code !== undefined && code !== 1000 && (code < 3000 || code > 4999)) {
+      throw new Error(`InvalidAccessError: close code ${code} is not allowed from script`);
+    }
+    this.serverClose(code, reason);
+  }
+
+  /** The peer (or network) ends the socket, with any code. */
+  serverClose(code?: number, reason?: string): void {
     if (this.readyState === this.CLOSED) return;
     this.readyState = this.CLOSED;
     this.closedWith = { ...(code !== undefined ? { code } : {}), ...(reason !== undefined ? { reason } : {}) };
@@ -309,7 +318,9 @@ describe("createFapLink", () => {
   });
 
   it("closes socket with protocol error and settles pending waits on malformed or non-object JSON frames", async () => {
-    for (const badPayload of ["{not-json", "null", "[]", "42", '"hello"']) {
+    // the last three are objects a wait could otherwise hang on: a reply with neither result nor error, a frame with
+    // neither id nor method, a reply with a non-numeric id
+    for (const badPayload of ["{not-json", "null", "[]", "42", '"hello"', '{"jsonrpc":"2.0","id":2}', '{"jsonrpc":"2.0"}', '{"id":"2","result":{}}']) {
       let ws!: FakeSocket;
       let markCallSent!: () => void;
       const callSent = new Promise<void>((resolve) => {
@@ -338,7 +349,7 @@ describe("createFapLink", () => {
         expect(result.error.details?.["reason"]).toBe("protocol_error");
       }
       expect(ws.readyState).toBe(ws.CLOSED);
-      expect(ws.closedWith?.code).toBe(1002);
+      expect(ws.closedWith?.code).toBe(4002);
       expect(await link.ended).toEqual({ reason: "lost" });
     }
 
@@ -359,7 +370,54 @@ describe("createFapLink", () => {
     await helloSent;
     helloWs.receiveRaw("null");
     await expect(helloPromise).rejects.toBeInstanceOf(OvisError);
-    expect(helloWs.closedWith?.code).toBe(1002);
+    expect(helloWs.closedWith?.code).toBe(4002);
+  });
+
+  it("fails the link on a hello whose fields have the wrong wire types, settling a pending call and subscription", async () => {
+    const { ops: _ops, ...withoutOps } = makeHello([1]);
+    const badHellos: object[] = [
+      withoutOps,
+      { ...makeHello(), vocabularies: { 2: true } },
+      { ...makeHello([1]), access: undefined },
+      { ...makeHello([1]), access: "admin" },
+    ];
+    for (const result of badHellos) {
+      let ws!: FakeSocket;
+      const link = createFapLink(() => {
+        ws = new FakeSocket((frame, s) => {
+          if (frame["method"] === "hello") s.receive({ jsonrpc: "2.0", id: frame["id"], result });
+        });
+        queueMicrotask(() => ws.open());
+        return ws;
+      });
+      const call = link.call("thread_list", {});
+      const stream = link.subscribe({ thread: "t1" })[Symbol.asyncIterator]().next();
+      const answered = await call;
+      expect(answered.kind).toBe("error");
+      if (answered.kind === "error") expect(answered.error.details?.["reason"]).toBe("protocol_error");
+      await expect(stream).rejects.toBeInstanceOf(StreamEndedError);
+      expect(ws.closedWith?.code).toBe(4002);
+    }
+  });
+
+  it("refuses a caller that stopped before asking, even after the greeting, without closing the shared link", async () => {
+    let ws!: FakeSocket;
+    const link = createFapLink(() => {
+      ws = new FakeSocket((frame, s) => {
+        if (frame["method"] === "hello") s.receive({ jsonrpc: "2.0", id: frame["id"], result: makeHello([1]) });
+        if (frame["method"] === "call") s.receive({ jsonrpc: "2.0", id: frame["id"], result: { kind: "ok" } });
+      });
+      queueMicrotask(() => ws.open());
+      return ws;
+    });
+    await link.hello();
+    const stopped = new AbortController();
+    stopped.abort();
+    await expect(link.hello(stopped.signal)).rejects.toBeInstanceOf(LinkUnavailableError);
+    // the healthy caller on the same socket is unaffected
+    expect(ws.readyState).toBe(ws.OPEN);
+    expect(await link.call("thread_list", {})).toMatchObject({ kind: "ok" });
+    await link.close();
   });
 });
 
@@ -380,7 +438,7 @@ describe("createFapSupport", () => {
         });
         queueMicrotask(() => {
           if (allowOpen) ws.open();
-          else ws.close(1006, "No upgrade");
+          else ws.serverClose(1006, "No upgrade");
         });
         return ws;
       },
@@ -413,6 +471,36 @@ describe("createFapSupport", () => {
     const reconnected = await support.connect("boot-1");
     expect("link" in reconnected).toBe(true);
     if ("link" in reconnected) await reconnected.link.close();
+  });
+
+  it("probes an old host once for concurrent connects to one boot, and one waiter's stop does not end the other's", async () => {
+    let probes = 0;
+    const probeHeld = Promise.withResolvers<number>();
+    const probeStarted = Promise.withResolvers<void>();
+    const support = createFapSupport(
+      () => {
+        const ws = new FakeSocket();
+        // an old host: no upgrade on /ws/fap
+        queueMicrotask(() => ws.serverClose(1006, "No upgrade"));
+        return ws;
+      },
+      () => {
+        probes += 1;
+        probeStarted.resolve();
+        return probeHeld.promise;
+      },
+      () => true,
+    );
+    const stopped = new AbortController();
+    const first = support.connect("boot-old", { signal: stopped.signal });
+    const second = support.connect("boot-old");
+    await probeStarted.promise;
+    stopped.abort();
+    expect(await first).toEqual({ unavailable: { reason: "closed" } });
+    // the probe is still held open: the second waiter keeps waiting on the same one
+    probeHeld.resolve(200);
+    expect(await second).toEqual({ unavailable: { reason: "not_offered" } });
+    expect(probes).toBe(1);
   });
 
   it("closes socket immediately and skips probe when signal aborts during unanswered hello()", async () => {

@@ -97,8 +97,9 @@ export function assertValidMachineId(machineId: string): string {
   return machineId;
 }
 
+/** An omitted id or `local` is this host; an explicit empty id is invalid, never silently local. */
 function normalizeOptionalMachineId(machineId?: string): string | undefined {
-  if (machineId === undefined || machineId === "" || machineId === "local") return undefined;
+  if (machineId === undefined || machineId === "local") return undefined;
   return assertValidMachineId(machineId);
 }
 
@@ -253,7 +254,15 @@ export function createHttpTransport(options: HttpTransportOptions): OvisTranspor
       const target = resolveTarget(path);
       const sameOrigin = target.origin === base.origin;
       const headers = buildHeaders(target, sameOrigin, init?.headers);
-      const isCredentialed = sameOrigin && authHeader !== undefined;
+      // judged on what is actually sent: a configured token, one the caller put in the request, or a cookie
+      const isCredentialed = headers.has("authorization") || headers.has("cookie") || init?.credentials === "include";
+      if (isCredentialed && !sameOrigin) {
+        throw new OvisError({
+          kind: "usage",
+          code: "credential_cross_origin",
+          message: "A request carrying credentials may only go to the configured Ovis host.",
+        });
+      }
       return fetchFn(target.toString(), {
         ...init,
         headers,
