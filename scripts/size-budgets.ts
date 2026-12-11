@@ -1,7 +1,8 @@
 // Holds the web app's initial JS and the desktop app's app.asar under the limits in size-budgets.json.
 //   bun scripts/size-budgets.ts web [dist]          after `bun --bun vite build apps/web --manifest`
 //   bun scripts/size-budgets.ts asar <app.asar>     after the desktop build (apps/desktop: bun run dist)
-// Prints each measure against its limit, and exits 1 over a limit or when the build output is missing.
+// Prints each measure against its limit, and exits 1 over a limit or when the build output is missing, 2 when a limit in
+// the budget file is missing or not a positive whole number.
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
@@ -16,7 +17,21 @@ export type Manifest = Record<string, { file: string; isEntry?: boolean; isDynam
 type Row = { name: string; measured: number; limit: number };
 export type Result = { rows: Row[]; over: string[]; lines: string[] };
 
-export const loadBudgets = (path: string = BUDGETS): Budgets => JSON.parse(readFileSync(path, "utf8")) as Budgets;
+/** A budget file that cannot be compared against: the command exits 2 on it, not 1, since nothing was measured. */
+export class BudgetsError extends Error {}
+
+const LIMITS = [["initialJs", "rawBytes"], ["initialJs", "gzipBytes"], ["appAsar", "bytes"]] as const;
+
+/** The budgets, once every limit is a positive whole number: a misspelled or missing one would compare false and pass anything. */
+export function loadBudgets(path: string = BUDGETS): Budgets {
+  const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
+  for (const [item, key] of LIMITS) {
+    const section: unknown = typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>)[item] : undefined;
+    const limit: unknown = typeof section === "object" && section !== null ? (section as Record<string, unknown>)[key] : undefined;
+    if (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit <= 0) throw new BudgetsError(`${item}.${key} is missing or not a positive whole number of bytes`);
+  }
+  return parsed as Budgets;
+}
 
 /**
  * Each entry chunk and every chunk it imports statically, transitively: the module JavaScript the page loads before it
@@ -97,7 +112,7 @@ if (import.meta.main) {
       process.exit(1);
     }
   } catch (error) {
-    console.error(`size budgets: ${(error as Error).message}`);
-    process.exit(1);
+    console.error(`size budgets: ${(error as Error).message}${error instanceof BudgetsError ? ` in ${budgetsPath}` : ""}`);
+    process.exit(error instanceof BudgetsError ? 2 : 1);
   }
 }

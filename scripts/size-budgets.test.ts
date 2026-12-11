@@ -4,7 +4,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { parseWorkflow, root } from "./shell-workflow-rules.ts";
-import { checkAsar, checkInitialJs, initialChunks, loadBudgets, type Budgets, type Manifest } from "./size-budgets.ts";
+import { BudgetsError, checkAsar, checkInitialJs, initialChunks, loadBudgets, type Budgets, type Manifest } from "./size-budgets.ts";
 import { evaluateValue, type Contexts } from "./workflow-expression.ts";
 
 // a manifest of the shape `vite build apps/web --manifest` writes: the page's entry, a chunk it imports statically
@@ -195,6 +195,33 @@ describe("size budgets", () => {
       expect(uncovered([...reached([...entries]), ...extra, "bun.lock", "package.json", "patches/@legendapp%2Flist@3.3.5.patch", "apps/mobile/patches/x.patch", "scripts/size-budgets.ts", "scripts/size-budgets.json"], patterns)).toEqual([]);
     });
   }
+
+  test("a budget file whose limit is misspelled, missing or not a positive whole number is refused, naming the key", () => {
+    const dir = mkdtempSync(join(tmpdir(), "size-budgets-file-"));
+    const load = (budgets: unknown, raw?: string) => {
+      writeFileSync(join(dir, "budgets.json"), raw ?? JSON.stringify(budgets));
+      return () => loadBudgets(join(dir, "budgets.json"));
+    };
+    const withAsar = (appAsar: unknown) => ({ ...BUDGETS, appAsar });
+    try {
+      expect(load(withAsar({ comment: "x", byte: 1000 }))).toThrow(new BudgetsError("appAsar.bytes is missing or not a positive whole number of bytes"));
+      expect(load({ appAsar: BUDGETS.appAsar })).toThrow("initialJs.rawBytes");
+      expect(load({ ...BUDGETS, initialJs: { comment: "x", rawBytes: 1000 } })).toThrow("initialJs.gzipBytes");
+      for (const bytes of ["1000", 0, -1, 1.5, null]) expect(load(withAsar({ comment: "x", bytes }))).toThrow("appAsar.bytes");
+      // JSON has no NaN or Infinity: a number too large to hold reads as Infinity
+      expect(load(null, JSON.stringify(withAsar({ comment: "x", bytes: 1 })).replace('"bytes":1', '"bytes":1e999'))).toThrow("appAsar.bytes");
+      expect(load(null, JSON.stringify(withAsar({ comment: "x", bytes: 1 })).replace('"bytes":1', '"bytes":NaN'))).toThrow();
+      expect(load([1, 2])).toThrow("initialJs.rawBytes");
+      expect(load(BUDGETS)()).toEqual(BUDGETS);
+
+      writeFileSync(join(dir, "app.asar"), Buffer.alloc(10));
+      writeFileSync(join(dir, "budgets.json"), JSON.stringify(withAsar({ comment: "x", byte: 1000 })));
+      const run = Bun.spawnSync([process.execPath, join(import.meta.dir, "size-budgets.ts"), "asar", join(dir, "app.asar"), "--budgets", join(dir, "budgets.json")], { stdout: "pipe", stderr: "pipe" });
+      expect([run.exitCode, run.stderr.toString()]).toEqual([2, expect.stringContaining("appAsar.bytes")]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 
   test("the repository's budget file holds a positive limit for every item", () => {
     const budgets = loadBudgets();
