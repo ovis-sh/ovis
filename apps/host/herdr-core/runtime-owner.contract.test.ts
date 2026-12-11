@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { copyFileSync, mkdirSync, readlinkSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import { coreFolder, IsolatedCore, stoppedCleanly } from "../../../scripts/test-hc.ts";
+import { coreFolder, IsolatedCore, pidAlive, settle, stoppedCleanly } from "../../../scripts/test-hc.ts";
 import { resetPtyHostForTests } from "../pty/host.ts";
 import { hcVersion } from "./discovery.ts";
 import { coreEnvironmentSettled, type RuntimeAgents, startRuntime } from "./runtime.ts";
@@ -57,11 +57,14 @@ describe.skipIf(!bin || process.platform !== "linux")("the desktop server's envi
     if (version === null) throw new Error(`${own} --version named no hc version`);
     const adapter = await startRuntime(join(root, "ovis-state"), noAgents, async () => ({ bin: own, version }));
     if (!adapter) throw new Error("runtime did not start");
+    let fix: Awaited<ReturnType<typeof coreEnvironmentSettled>>;
     try {
-      await coreEnvironmentSettled();
+      fix = await coreEnvironmentSettled();
     } finally {
       await adapter.stop();
     }
+    // hc's `server.restart` answers before the next core takes over: a core not left as another's is waited for to end
+    if (fix !== "not-own") await settle(() => !pidAlive(before.pid), 10_000);
     return { before, after: await running(), own, foreign };
   }
 
