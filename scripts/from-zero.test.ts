@@ -36,6 +36,17 @@ describe("from-zero", () => {
     ]);
   });
 
+  test("removes the opening fence's indentation from the body, as CommonMark does, and keeps any more than that", async () => {
+    const guide = [
+      "- A step:", "",
+      "  ```bash from-zero", "  cat >> marks <<'EOF'", "    first", "  EOF", " echo second >> marks", "  ```",
+    ].join("\n");
+    const result = await run(guide);
+    expect(result.code, result.err).toBe(0);
+    expect(readFileSync(join(result.dir, "marks"), "utf8")).toBe("  first\nsecond\n");
+    expect(taggedBlocks(guide)).toEqual([{ index: 1, line: 3, code: "cat >> marks <<'EOF'\n  first\nEOF\necho second >> marks" }]);
+  });
+
   test("refuses a tagged block that is never closed", () => {
     expect(() => taggedBlocks("```bash from-zero\necho open\n")).toThrow("The from-zero block at line 1 is never closed");
   });

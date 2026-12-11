@@ -1,6 +1,7 @@
 name: From zero
 # Follows CONTRIBUTING.md on a fresh GitHub-hosted runner with no secret: scripts/from-zero.ts runs its shell blocks
-# tagged ```bash from-zero, in order, in one shell (install the dependencies, then the Fast checks steps). Every night,
+# tagged ```bash from-zero, in order, in one shell (install the dependencies, build the Rust PTY host with the image's
+# cargo, then the Fast checks steps). Every night,
 # from Actions, and for a pull request that changes the guide or this check. Not a required check: a red run means a
 # new contributor following the guide gets stuck right now, so fix the guide or what it names.
 on:

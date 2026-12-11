@@ -33,11 +33,16 @@ export interface Block {
 
 export function taggedBlocks(markdown: string): Block[] {
   const blocks: Block[] = [];
-  let open: { fence: string; tagged: boolean; line: number; body: string[] } | null = null;
+  let open: { fence: string; indent: RegExp; tagged: boolean; line: number; body: string[] } | null = null;
   for (const [i, line] of markdown.split(/\r?\n/).entries()) {
     if (open === null) {
-      const start = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-      if (start) open = { fence: start[1]!, tagged: start[2]!.trim().split(/\s+/).includes(TAG), line: i + 1, body: [] };
+      const start = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(line);
+      if (start) {
+        // CommonMark removes up to the opening fence's indentation from each body line, so a block in a list item runs
+        // as it reads (a heredoc's end marker indented like the fence still ends it), and any more indentation stays
+        const indent = new RegExp(`^ {0,${start[1]!.length}}`);
+        open = { fence: start[2]!, indent, tagged: start[3]!.trim().split(/\s+/).includes(TAG), line: i + 1, body: [] };
+      }
       continue;
     }
     // CommonMark's closing fence: the opening fence's character, at least as many, and nothing after it
@@ -45,7 +50,7 @@ export function taggedBlocks(markdown: string): Block[] {
     if (end && end[1]![0] === open.fence[0] && end[1]!.length >= open.fence.length) {
       if (open.tagged) blocks.push({ index: blocks.length + 1, line: open.line, code: open.body.join("\n") });
       open = null;
-    } else open.body.push(line);
+    } else open.body.push(line.replace(open.indent, ""));
   }
   if (open?.tagged) throw new Error(`The ${TAG} block at line ${open.line} is never closed`);
   return blocks;
