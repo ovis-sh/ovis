@@ -1,4 +1,4 @@
-import { afterEach, expect, it } from "bun:test";
+import { afterEach, expect, it, spyOn } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { MovedTerminal } from "./runtime-move-previous.ts";
@@ -70,6 +70,8 @@ function setup({ agent = false, command = false, earlier = [], source, held, bui
   /** the core each build was given, and each look for an earlier import's terminals was asked of */
   const built: (string | null)[] = [];
   const looked: (string | null | undefined)[] = [];
+  /** herdr answers while `answers`: false is herdr gone with its socket left behind */
+  const herdr = { answers: reads !== "unreachable" };
   const destination: MoveDestination & { close: () => void } = {
     appArranged: async () => false,
     createWorkspace: async () => { did.push("createWorkspace"); return { workspaceId: "cw", tabId: "ct", paneId: "cp" }; },
@@ -88,7 +90,7 @@ function setup({ agent = false, command = false, earlier = [], source, held, bui
     lock: { path: moveLockPath(join(root, "own.sock")) },
     importFrom: { source: source ? source(root) : () => fixed, core: () => heldCore },
     ...reads === "herdr" ? {} : { stopDeps: {
-      snapshot: async () => { if (reads === "unreachable") throw new HerdrError("connect_failed", "cannot reach herdr"); return snapshot; },
+      snapshot: async () => { if (!herdr.answers) throw new HerdrError("connect_failed", "cannot reach herdr"); return snapshot; },
       processInfo: async () => info, sendKeys: async () => { did.push("sendKeys"); }, signalGroup: () => { did.push("signalGroup"); }, ownGroup: async () => 5, terminalGroup: async () => 20,
     } },
     previousCore: {
@@ -102,11 +104,14 @@ function setup({ agent = false, command = false, earlier = [], source, held, bui
   undo.push(() => { service.cancel(); service.stop(); });
   const read = async () => await service.read();
   const revision = async () => ((await read()) as Extract<MovePlanResponse, { available: true }>).plan.revision;
-  return { service, did, read, revision, closed, built, looked, heldCore, fixed, root, snapshot, info };
+  return { service, did, read, revision, closed, built, looked, heldCore, fixed, root, snapshot, info, herdr };
 }
 
-/** herdr as its socket answers the plan's two reads (line-delimited JSON), counting every call it is asked */
-function standInHerdr(path: string, answers: { snapshot: SessionSnapshot; info: PaneProcessInfo }) {
+/**
+ * herdr as its socket answers the plan's two reads (line-delimited JSON), counting every call it is asked. `asked`, when
+ * given, hears each call as it comes; `hold` keeps the snapshot's answer back until it settles.
+ */
+function standInHerdr(path: string, answers: { snapshot: SessionSnapshot; info: PaneProcessInfo; hold?: Promise<void>; asked?: (method: string) => void }) {
   mkdirSync(join(path, ".."), { recursive: true });
   const asked: string[] = [];
   const server = Bun.listen<{ line: string }>({
@@ -119,8 +124,11 @@ function standInHerdr(path: string, answers: { snapshot: SessionSnapshot; info: 
           const request = JSON.parse(socket.data.line.slice(0, at)) as { id: string; method: string };
           socket.data.line = socket.data.line.slice(at + 1);
           asked.push(request.method);
+          answers.asked?.(request.method);
           const result = request.method === "session.snapshot" ? { snapshot: answers.snapshot } : request.method === "pane.process_info" ? { process_info: answers.info } : null;
-          socket.write(`${JSON.stringify(result === null ? { id: request.id, error: { code: "unknown_method", message: request.method } } : { id: request.id, result })}\n`);
+          const reply = `${JSON.stringify(result === null ? { id: request.id, error: { code: "unknown_method", message: request.method } } : { id: request.id, result })}\n`;
+          if (request.method === "session.snapshot" && answers.hold) void answers.hold.then(() => socket.write(reply));
+          else socket.write(reply);
         }
       },
     },
@@ -295,4 +303,84 @@ it("pins herdr's socket where it really is: a config folder link moved from A to
   const lockA = await takeMoveLock(moveLockPath(join(root, "A", "herdr.sock")));
   expect(lockA).not.toBeNull();
   lockA?.release();
+});
+
+/** `~/.config/herdr` as a link to folder A, with a stand-in herdr at A and at B; `relink` points it at B */
+function linkedSources(root: string, answers: { snapshot: SessionSnapshot; info: PaneProcessInfo }, hold?: { promise: Promise<void>; asked?: (method: string) => void }) {
+  const env = { HOME: join(root, "home") };
+  const link = join(root, "home", ".config", "herdr");
+  mkdirSync(join(root, "home", ".config"), { recursive: true });
+  symlinkSync(join(root, "A"), link);
+  const atA = standInHerdr(join(root, "A", "herdr.sock"), { ...answers, ...hold ? { hold: hold.promise, ...hold.asked ? { asked: hold.asked } : {} } : {} });
+  const atB = standInHerdr(join(root, "B", "herdr.sock"), answers);
+  const relink = () => { unlinkSync(link); symlinkSync(join(root, "B"), link); };
+  return { discover: () => herdrImportSocket(env, "linux"), atA, atB, relink };
+}
+
+it("refuses an import whose herdr socket file is itself a link, before any lock is taken", async () => {
+  const root = mkdtempSync("/tmp/ovis-move-import-filelink-");
+  undo.push(() => rmSync(root, { recursive: true, force: true }));
+  listening(join(root, "session", "herdr.sock"));
+  mkdirSync(join(root, "config"));
+  // an Ovis serving this herdr by its config name locks config/, the socket's real folder is session/
+  symlinkSync(join(root, "session", "herdr.sock"), join(root, "config", "herdr.sock"));
+  const { service, read, did } = setup({ root, source: () => () => join(root, "config", "herdr.sock") });
+  expect(await read()).toEqual({ available: false, reason: "herdr_socket_link", mode: "import", status: { state: "idle" } });
+  expect(await service.start("any")).toBe("unavailable");
+  for (const folder of ["config", "session"]) {
+    const lock = await takeMoveLock(moveLockPath(join(root, folder, "herdr.sock")));
+    expect(lock).not.toBeNull();
+    lock?.release();
+  }
+  expect(did).toEqual([]);
+});
+
+it("reads one plan's panes at the herdr its snapshot came from, while the folder link changes mid-read", async () => {
+  const root = mkdtempSync("/tmp/ovis-move-import-midread-");
+  undo.push(() => rmSync(root, { recursive: true, force: true }));
+  const fixture = setup({ root, reads: "herdr", source: () => () => sources.discover() });
+  const held = Promise.withResolvers<void>();
+  const snapshotAsked = Promise.withResolvers<void>();
+  const sources = linkedSources(root, fixture, { promise: held.promise, asked: (method) => { if (method === "session.snapshot") snapshotAsked.resolve(); } });
+  const reading = fixture.read();
+  await snapshotAsked.promise;
+  sources.relink();
+  held.resolve();
+  expect(await reading).toMatchObject({ available: true, mode: "import" });
+  expect(sources.atA).toEqual(["session.snapshot", "pane.process_info"]);
+  expect(sources.atB).toEqual([]);
+});
+
+it("keeps the plan of a wait the server's own timer dropped for a moved herdr, with that result", async () => {
+  const root = mkdtempSync("/tmp/ovis-move-import-timer-");
+  undo.push(() => rmSync(root, { recursive: true, force: true }));
+  const fixture = setup({ root, agent: true, reads: "herdr", source: () => () => sources.discover() });
+  const sources = linkedSources(root, fixture);
+  // the wait's look runs when the test says, not on the clock
+  const timers: { run: () => void; ms: number | undefined }[] = [];
+  const timeout = spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number) => { timers.push({ run, ms }); return 0; }) as unknown as typeof setTimeout);
+  undo.push(() => timeout.mockRestore());
+  const shown = await fixture.revision();
+  expect(await fixture.service.start(shown)).toBeNull();
+  const look = timers.find((timer) => timer.ms === 2000);
+  expect(look).toBeDefined();
+  sources.relink();
+  look!.run();
+  const answer = await fixture.read();
+  expect(answer.status).toMatchObject({ state: "rolled_back", reason: "source_changed" });
+  expect(answer.available && answer.plan.revision).toBe(shown);
+  expect(sources.atB).toEqual([]);
+});
+
+it("ends a live wait whose herdr stopped answering, lets its lock go, and says so", async () => {
+  const { service, read, revision, fixed, herdr } = setup({ agent: true });
+  expect(await service.start(await revision())).toBeNull();
+  expect((await read()).status.state).toBe("waiting");
+  expect(await takeMoveLock(moveLockPath(fixed))).toBeNull();
+  // herdr died and left its socket entry: discovery still finds it
+  herdr.answers = false;
+  expect((await read()).status).toMatchObject({ state: "rolled_back", reason: "herdr_stopped" });
+  const lock = await takeMoveLock(moveLockPath(fixed));
+  expect(lock).not.toBeNull();
+  lock?.release();
 });
