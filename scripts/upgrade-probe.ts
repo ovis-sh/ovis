@@ -114,26 +114,41 @@ export const installedAs = (build: unknown, linked: string | null, release: { ve
 
 const TRIES = 3;
 
-/** `fetchFile`, tried again after a transport failure or a 5xx answer; what it brings is checked by its caller as before. */
-export function retried(fetchFile: typeof fetch = fetch, pauseMs = 1000): typeof fetch {
-  return (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
-    for (let attempt = 1; attempt <= TRIES; attempt++) {
-      try {
-        const response = await fetchFile(input, init);
-        if (response.status < 500 || attempt === TRIES) return response;
-      } catch (error) {
-        if (attempt === TRIES || init?.signal?.aborted) throw error;
-      }
-      await Bun.sleep(pauseMs * attempt);
-    }
-    throw new Error("unreachable");
-  }) as typeof fetch;
+/**
+ * `transfer` (a download and the checks of what it brought), run again when the transfer itself failed: the request, a
+ * 5xx answer, or a body cut off part way. A 4xx, a size limit, or a digest or signature that does not match is never
+ * tried again. TRIES runs at most.
+ */
+export async function patiently<T>(transfer: (fetchFile: typeof fetch) => Promise<T>, fetchFile: typeof fetch = fetch, pauseMs = 1000): Promise<T> {
+  for (let attempt = 1; attempt <= TRIES; attempt++) {
+    let failed = false;
+    const watched = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+      let response: Response;
+      try { response = await fetchFile(input, init); } catch (error) { failed = true; throw error; }
+      if (response.status >= 500) failed = true;
+      if (!response.body) return response;
+      const reader = response.body.getReader();
+      const body = new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          try {
+            const { done, value } = await reader.read();
+            if (done) controller.close();
+            else controller.enqueue(value);
+          } catch (error) { failed = true; controller.error(error); }
+        },
+        cancel: (reason) => reader.cancel(reason),
+      });
+      return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
+    }) as typeof fetch;
+    try { return await transfer(watched); } catch (error) { if (!failed || attempt === TRIES) throw error; }
+    await Bun.sleep(pauseMs * attempt);
+  }
+  throw new Error("unreachable");
 }
-const patient = retried();
 
 async function signedDocument(at: string, name: string): Promise<{ bytes: Buffer; signature: string } | null> {
-  const bytes = await download(`${at}/${name}`, 65_536, name, patient);
-  const signature = bytes && await download(`${at}/${name}.sig`, 1024, `${name}.sig`, patient);
+  const bytes = await patiently((fetchFile) => download(`${at}/${name}`, 65_536, name, fetchFile));
+  const signature = bytes && await patiently((fetchFile) => download(`${at}/${name}.sig`, 1024, `${name}.sig`, fetchFile));
   return bytes && signature ? { bytes: Buffer.from(bytes), signature: Buffer.from(signature).toString("utf8") } : null;
 }
 
@@ -150,9 +165,9 @@ async function mirrorOld(version: string, platform: ServerPlatform, key: { priva
   if (typeof launchers === "string") throw new Error(`v${version}: ${launchers}`);
   const native = ptyAssetFor(platform)!;
   mkdirSync(into, { recursive: true });
-  const swapped = swapKey(await checked(at, manifest.assets[platform], patient), RELEASE_PUBLIC_KEY, key.publicKey);
+  const swapped = swapKey(await patiently((fetchFile) => checked(at, manifest.assets[platform], fetchFile)), RELEASE_PUBLIC_KEY, key.publicKey);
   writeFileSync(join(into, releaseFile(platform)), swapped.bytes);
-  for (const asset of [manifest.dist, manifest.pty[native], launchers[native]]) writeFileSync(join(into, asset.file), await checked(at, asset, patient));
+  for (const asset of [manifest.dist, manifest.pty[native], launchers[native]]) writeFileSync(join(into, asset.file), await patiently((fetchFile) => checked(at, asset, fetchFile)));
   const documents = mirrorDocuments({ server: server.bytes, launcher: launcher.bytes }, platform, swapped.bytes);
   writeFileSync(join(into, MANIFEST), documents.server);
   writeFileSync(join(into, LAUNCHER_MANIFEST), documents.launcher!);

@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { LAUNCHER, LAUNCHER_MANIFEST as LAUNCHER_MANIFEST_NAME, sha256 } from "./release-assets.ts";
 import { release } from "./server-release.test-helpers.ts";
 import { checkLauncherManifest, checkManifest, generateKeyPair, MANIFEST, signManifest, SIGNATURE } from "./server-manifest.ts";
-import { candidateVersion, installedAs, mirrorDocuments, OLDEST_SUPPORTED, probeFrom, retried, swapKey, upgraded, waitFor } from "./upgrade-probe.ts";
+import { checked, download } from "./server-release-files.ts";
+import { candidateVersion, installedAs, mirrorDocuments, OLDEST_SUPPORTED, patiently, probeFrom, swapKey, upgraded, waitFor } from "./upgrade-probe.ts";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -136,31 +137,55 @@ describe("the release the install runs", () => {
 });
 
 describe("a download", () => {
-  const answering = (...steps: (number | Error)[]) => {
-    const calls: number[] = [];
+  const file = Buffer.from("the release file");
+  const asset = { file: "ovis-dist.tar.gz", sha256: sha256(file), size: file.length };
+  const at = "https://releases.example/v1.2.3";
+  /** "ok": a 200 with the file; "cut": a 200 whose body breaks after its first bytes; "wrong": a 200 with other bytes */
+  type Step = "ok" | "cut" | "wrong" | number | Error;
+  const answering = (...steps: Step[]) => {
+    let calls = 0;
     const fetchFile = (async () => {
-      const step = steps[calls.length] ?? 200;
-      calls.push(calls.length);
+      const step = steps[Math.min(calls++, steps.length - 1)]!;
       if (step instanceof Error) throw step;
-      return new Response(null, { status: step });
+      if (typeof step === "number") return new Response("", { status: step });
+      if (step === "wrong") return new Response(Buffer.from("other bytes, same len").subarray(0, file.length));
+      if (step === "ok") return new Response(file);
+      return new Response(new ReadableStream({
+        start(controller) { controller.enqueue(file.subarray(0, 4)); },
+        pull(controller) { controller.error(new Error("connection reset")); },
+      }));
     }) as unknown as typeof fetch;
-    return { calls, fetchFile };
+    return { calls: () => calls, fetchFile };
   };
+  const fetchAsset = (fetchFile: typeof fetch) => patiently((watched) => checked(at, asset, watched), fetchFile, 0);
 
-  it("is tried again after a transport failure or a server error, three times at most", async () => {
-    const flaky = answering(new Error("reset"), 503, 200);
-    expect((await retried(flaky.fetchFile, 0)("https://x")).status).toBe(200);
-    expect(flaky.calls).toHaveLength(3);
-    const down = answering(503, 502, 500, 200);
-    expect((await retried(down.fetchFile, 0)("https://x")).status).toBe(500);
-    expect(down.calls).toHaveLength(3);
-    const gone = answering(new Error("a"), new Error("b"), new Error("c"));
-    await expect(retried(gone.fetchFile, 0)("https://x")).rejects.toThrow("c");
+  it("is run again whole when a 200's body breaks part way, and passes once it arrives", async () => {
+    const flaky = answering("cut", "ok");
+    expect(Buffer.from(await fetchAsset(flaky.fetchFile))).toEqual(file);
+    expect(flaky.calls()).toBe(2);
   });
 
-  it("is not tried again for an answer that is the server's word", async () => {
+  it("fails after three tries when the body keeps breaking", async () => {
+    const broken = answering("cut");
+    await expect(fetchAsset(broken.fetchFile)).rejects.toThrow("connection reset");
+    expect(broken.calls()).toBe(3);
+  });
+
+  it("is run again after a failed request or a 5xx", async () => {
+    const flaky = answering(new Error("refused"), 503, "ok");
+    expect(Buffer.from(await fetchAsset(flaky.fetchFile))).toEqual(file);
+    expect(flaky.calls()).toBe(3);
+  });
+
+  it("is not run again for a 404, another 4xx, or bytes that do not match the signed digest", async () => {
     const missing = answering(404);
-    expect((await retried(missing.fetchFile, 0)("https://x")).status).toBe(404);
-    expect(missing.calls).toHaveLength(1);
+    expect(await patiently((watched) => download(`${at}/${asset.file}`, 1024, asset.file, watched), missing.fetchFile, 0)).toBeNull();
+    expect(missing.calls()).toBe(1);
+    const refused = answering(403);
+    await expect(fetchAsset(refused.fetchFile)).rejects.toThrow("HTTP 403");
+    expect(refused.calls()).toBe(1);
+    const tampered = answering("wrong");
+    await expect(fetchAsset(tampered.fetchFile)).rejects.toThrow("does not match its SHA-256");
+    expect(tampered.calls()).toBe(1);
   });
 });
