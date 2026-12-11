@@ -1,0 +1,6 @@
+Red run (recorded 2026-12-11 via dori heavy; no commit rewritten): the four handshakes of the "own prologue" test as
+an out-of-repo probe on this commit's parent product code ad99ef783 (its vendored secure-channel.ts has no prologue
+option), outcomes printed for (bridge, bridge), (none, none), (bridge client, relay daemon), (relay client, bridge daemon):
+
+== parent ad99ef783: OUTCOMES ["open","open","open","open"]   (the last two must be refused: red)
+== this commit:      OUTCOMES ["open","open","refused","refused"]; bridge-channel.test.ts "own prologue" 1/1 pass
