@@ -1,7 +1,8 @@
 name: Soak
 # A strict run of main's full suites on CI-only VM runners that sit idle, to find flaky tests before they take a pull
 # request out of the merge queue. A timer on the maintainer's PC starts it (scripts/soak-dispatch.ts dispatch) when at
-# least 4 CI-only runners are free and no merge queue run is waiting; its first job, on a Linux pool runner, asks again
+# least 4 CI-only runners are free (8 while a merge queue run is active) and no queue job waits for one, and cancels it
+# once a queue job has waited a minute; its first job, on a Linux pool runner, asks again
 # (scripts/soak-dispatch.ts admit) and gives the soak half of the free ones (`slots`, the most of its jobs at once), or
 # none, and then the soak's jobs are skipped (a run whose soak jobs never started counts as no run). Every test that fails is recorded (OVIS_SOAK=1, scripts/queue-flakes.ts) and nothing is excused, and
 # .github/workflows/queue-flakes.yml writes each into the flake ledger with its runner and the runner's throttling. It
@@ -70,7 +71,7 @@ jobs:
       fail-fast: false
       max-parallel: ${{ fromJSON(needs.admit.outputs.slots) }}
       matrix:
-        part: [unit, integration 1/3, integration 2/3, integration 3/3, browser ui, browser 1/5, browser 2/5, browser 3/5, browser 4/5, browser 5/5, tui seeds, zoom card]
+        part: [unit, integration 1/3, integration 2/3, integration 3/3, browser ui, browser 1/5, browser 2/5, browser 3/5, browser 4/5, browser 5/5, tui seeds 1/2, tui seeds 2/2, zoom card 1/3, zoom card 2/3, zoom card 3/3]
     env:
       CHECK_DIR: ${{ github.workspace }}/.ci
       CHECK_MAX_RUNS: 6

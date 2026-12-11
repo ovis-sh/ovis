@@ -5,11 +5,11 @@ import { tmpdir } from "node:os";
 import { join, posix, relative } from "node:path";
 import ts from "typescript-api";
 import { demoLaunchCounts, demoLaunches, directContextCounts, directContexts } from "./direct-contexts.ts";
-import { fixedSleepCounts, fixedSleeps, isTurnWaitFile, markedWaitCounts, markedWaits, turnWaitCounts, turnWaitFiles, turnWaits } from "./fixed-sleeps.ts";
+import { fixedSleepCounts, fixedSleepKeys, fixedSleeps, isTurnWaitFile, markedWaitCounts, markedWaitKeys, markedWaits, sleepScopeOf, turnWaitCounts, turnWaitFiles, turnWaits } from "./fixed-sleeps.ts";
 import { INSTEAD, pendingTable, say, scanImports, serverCode, unplaced, wrongWay } from "./layer-scan.ts";
 import { pcRowOffenders, pcSurfaces } from "./pc-row-convention.ts";
 import { AGENT_FOLDERS, AGENTS, CYCLES, LONG_FILES, type LongFiles, SUPPRESSIONS, VIOLATIONS, agentFolderCrossings, agentFolderImports, countByFile, cycleGraph, fileLengths, importCycles, specifiersIn, suppressionCounts, suppressionFiles, suppressionScope, suppressionScopeOf, suppressions, valueImports } from "./ratchets/measure.ts";
-import { FOLDERS, HOME, fail, files, folderOf, folders, importClosure, isTestCode, lineOf, named, read, repo, resolveSource, roleOf, stripComments, under, within } from "./source-scan.ts";
+import { FOLDERS, HOME, fail, files, folderOf, folders, importClosure, isTestCode, lineOf, named, read, repo, resolveSource, roleOf, staleEntries, stripComments, under, within } from "./source-scan.ts";
 
 // The top-level folders, by role, each named by its home (ratchets/roots.json gives a role one folder or a list, its
 // home first). Every path in this file is written from them (the last describe holds it to that), so a move of a
@@ -96,17 +96,23 @@ it.each(stateWordFixtures)("rejects a %s wording fixture even in a behaviour rea
 }, 30_000);
 
 describe("imports", () => {
+  // Vite resolves a root path such as "/shared/x.ts" in src/ and site/; the walks in this repository follow only relative ones.
+  const badSpecifier = (file: string, specifier: string): boolean =>
+    specifier.startsWith("@shared/") || (specifier.startsWith("/") && [web, site].includes(roleOf(file) ?? "")) || (specifier.startsWith(".") && !/\.(?:ts|tsx|mjs|js|css|json|md|svg|png|woff2|html|txt|wasm|sh)(?:\?[\w&=-]*)?$/.test(specifier));
+
   it("name relative modules with their extension and never use the @shared alias, nor a root path in browser code", () => {
-    const offenders = SOURCES.flatMap((file) => specifiers(file)
-      // Vite resolves a root path such as "/shared/x.ts" in src/ and site/; the walks in this repository follow only relative ones.
-      .filter(({ specifier }) => specifier.startsWith("@shared/") || (specifier.startsWith("/") && [web, site].includes(roleOf(file) ?? "")) || (specifier.startsWith(".") && !/\.(?:ts|tsx|mjs|js|css|json|md|svg|png|woff2|html|txt|wasm|sh)(?:\?[\w&=-]*)?$/.test(specifier)))
-      .map(({ at }) => at));
+    const offenders = SOURCES.flatMap((file) => specifiers(file).filter(({ specifier }) => badSpecifier(file, specifier)).map(({ at }) => at));
     fail(offenders, `Imports carry explicit .ts/.tsx extensions and relative paths: write "./x.ts" or "../${shared}/x.ts", never "./x", "@shared/x" or "/${shared}/x.ts".`);
   });
 
   it("finds the specifiers and the line each is on", () => {
     expect(specifiersIn("import { a } from \"./a.ts\";\nimport type {\n  B,\n} from '../b';\nimport \"./side.css\";\nconst c = await import(\"./c.tsx\");\nexport * from \"./d.ts\";"))
       .toEqual([{ specifier: "./a.ts", line: 1 }, { specifier: "../b", line: 4 }, { specifier: "./side.css", line: 5 }, { specifier: "./c.tsx", line: 6 }, { specifier: "./d.ts", line: 7 }]);
+  });
+
+  it("refuse an import without its extension, through the alias, or by a root path in browser code", () => {
+    const file = `${web}/lib/x.ts`;
+    expect(["./a", "@shared/protocol.ts", `/${shared}/protocol.ts`, "./a.ts", "node:path"].map((specifier) => badSpecifier(file, specifier))).toEqual([true, true, true, false, false]);
   });
 });
 
@@ -121,19 +127,6 @@ describe("the frontend build", () => {
     const server = [host, hc, relay].flatMap((role) => folders(role));
     const offenders = BUILD_SCRIPTS.flatMap((file) => specifiers(file).filter(({ specifier }) => reaches(file, specifier, server) !== undefined).map(({ at }) => at));
     fail(offenders, `The frontend build scripts import nothing from ${named(host)}, ${named(hc)} or ${named(relay)} (they would load the server's environment): put what both need in ${shared}/ (${shared}/web-policy.ts) and import it from there.`);
-  });
-
-  it("tells an import that reaches a folder, however it is written, from one that does not", () => {
-    // made-up folders: a directory import, a deeper root like a workspace package, and a name that only starts alike
-    const folders = ["packages/back", "back", "wire"];
-    expect([
-      ["tools/a.ts", "../back"], ["tools/a.ts", "../back/http.ts"], ["build.config.ts", "./back/index.ts"],
-      ["tools/a.ts", "../packages/back/index.ts"], ["apps/web/build.ts", "../../packages/back"], ["tools/a.ts", "../wire/core.ts"],
-    ].map(([file, specifier]) => reaches(file!, specifier!, folders))).toEqual(["back", "back", "back", "packages/back", "packages/back", "wire"]);
-    expect([
-      ["tools/a.ts", "../common/policy.ts"], ["tools/a.ts", "../packages/backend/x.ts"], ["tools/a.ts", "../backless.ts"],
-      ["tools/a.ts", "./back-build.ts"], ["tools/a.ts", "node:path"],
-    ].map(([file, specifier]) => reaches(file!, specifier!, folders))).toEqual([undefined, undefined, undefined, undefined, undefined]);
   });
 
   it("tells an import that reaches a folder, however it is written, from one that does not", () => {
@@ -163,15 +156,20 @@ describe("what the browser loads", () => {
     under([own], "**/*.{ts,tsx,mjs,js}").filter((file) => !/\.test\./.test(file)).flatMap((file) =>
       specifiers(file).filter(({ specifier }) => specifier.startsWith(".")).map(({ specifier, at }) => ({ own, to: leadsTo(file, specifier), at })))
       .filter(({ to }) => to !== own));
+  const refused = (own: string, to: string): boolean => !MAY_IMPORT.get(own)?.includes(to);
+  /** The imports MAY_IMPORT allows that none of `made` makes. */
+  const unmade = (made: readonly { own: string; to: string }[]): string[] => {
+    const pairs = new Set(made.map(({ own, to }) => `${named(own)} from ${named(to)}`));
+    return [...MAY_IMPORT].flatMap(([own, others]) => others.map((to) => `${named(own)} from ${named(to)}`)).filter((allowed) => !pairs.has(allowed));
+  };
 
   it("imports only from its own directory and the ones it may", () => {
-    fail(crossings.filter(({ own, to }) => !MAY_IMPORT.get(own)?.includes(to)).map(({ at }) => at),
+    fail(crossings.filter(({ own, to }) => refused(own, to)).map(({ at }) => at),
       `Code the browser loads imports only from the browser's side: ${named(web)} from ${named(web)} and ${named(shared)}, ${named(site)} from ${named(site)}, ${named(web)} and ${named(shared)}, and ${named(shared)} from ${named(shared)} alone, since the server loads it too. Move what both sides need into ${shared}/ (as ${shared}/web-policy.ts and ${shared}/markdown.ts were) and import it from there; a type that describes the wire goes in ${shared}/protocol.ts.`);
   });
 
   it("lists no import that nothing makes any more", () => {
-    const made = new Set(crossings.map(({ own, to }) => `${named(own)} from ${named(to)}`));
-    fail([...MAY_IMPORT].flatMap(([own, others]) => others.map((to) => `${named(own)} from ${named(to)}`)).filter((allowed) => !made.has(allowed)),
+    fail(unmade(crossings),
       `MAY_IMPORT in ${scripts}/conventions.test.ts allows these imports, and no code makes them any more: take them out.`);
   });
 
@@ -181,6 +179,13 @@ describe("what the browser loads", () => {
     // a folder of a role after its home leads to the role
     expect(leadsTo(`${web}/lib/api.ts`, posix.relative(`${web}/lib`, `${folders(shared).at(-1)}/engine.ts`))).toBe(shared);
     expect(leadsTo(`${web}/lib/api.ts`, posix.relative(`${web}/lib`, `${hc}/snapshot.ts`))).toBe(hc);
+  });
+
+  it("refuses an import into the server from browser code, and one into the browser from shared code", () => {
+    expect(refused(web, leadsTo(`${web}/lib/api.ts`, posix.relative(`${web}/lib`, `${host}/index.ts`)))).toBe(true);
+    expect(refused(shared, leadsTo(`${shared}/x.ts`, posix.relative(shared, `${web}/lib/api.ts`)))).toBe(true);
+    expect(refused(site, leadsTo(`${site}/x.ts`, posix.relative(site, `${web}/lib/api.ts`)))).toBe(false);
+    expect(unmade([{ own: web, to: shared }])).toEqual([`${named(site)} from ${named(web)}`, `${named(site)} from ${named(shared)}`]);
   });
 
   // protocol.ts, in whichever folder of the shared role holds it (shared/, then packages/protocol/)
@@ -319,20 +324,32 @@ describe("the ratchets' base", () => {
 type MovedInto = (files: readonly string[]) => ReadonlyMap<string, number>;
 
 /**
+ * How a count ratchet tells a move of what it counts: `keys`, the move key of each item it counts in a file's text, and
+ * `scopeOf`, the files it reads in a tree whose files `text` gives (a checkout, or a commit; null for a file that is
+ * missing), or null when that tree cannot say.
+ */
+type MoveRule = {
+  keys: (code: string, file: string) => string[];
+  scopeOf: (text: (file: string) => string | null) => ((file: string) => boolean) | null;
+  /** the files it reads in the checkout at `cwd`, checked as the count itself checks them; `scopeOf` the checkout's files when absent */
+  checkout?: (cwd: string) => (file: string) => boolean;
+};
+
+/**
  * Holds every file to its ceiling in `json`, which may not rise above the one at the ratchets' base.
  * `instead` says what to do in place of raising it. `moved`, given, lets the record raise a file's entry by what moved
- * into it from other files since `base`; the file's count is still held to the record, so a move takes its entry along.
+ * into it from other files since `base`, as `movesInto` tells it by the rule's keys and scope; the file's count is still
+ * held to the record, so a move takes its entry along.
  */
 function countRatchet({ json, what, counts, list, instead, moved }: {
-  json: string; what: string; counts: () => Record<string, number>; list: (file: string) => string[]; instead: string;
-  moved?: (base: string, files: readonly string[], record: Readonly<Record<string, number>>, before: Readonly<Record<string, number>>) => ReadonlyMap<string, number>;
+  json: string; what: string; counts: () => Record<string, number>; list: (file: string) => string[]; instead: string; moved?: MoveRule;
 }): void {
   const baseline = JSON.parse(read(json)) as Record<string, number>;
 
   const movedSince = (base: string, before: Readonly<Record<string, number>>): MovedInto | undefined => {
     if (moved === undefined) return undefined;
-    const take = moved;
-    return (files) => take(base, files, baseline, before);
+    const rule = moved;
+    return (files) => movesInto(files, countChanges(base, rule), baseline, before);
   };
 
   const committed = (): { base: string; counts: Record<string, number>; renames: Map<string, string> } | null => {
@@ -397,11 +414,22 @@ function noCopiedEntries(json: string): void {
 
 const WAIT_FOR_THE_CONDITION = "Wait for the condition, not for a set time: poll in a loop bounded by a deadline (`const deadline = Date.now() + 10_000; while (!done()) { if (Date.now() > deadline) throw new Error(\"…\"); await Bun.sleep(25); }`), or race a timeout against the event (`Promise.race`).";
 
+/** How the counts of fixed sleeps and of marked waits tell a move: by each wait's line, with its marker's line above it. */
+const SLEEP_MOVES: MoveRule = { keys: fixedSleepKeys, scopeOf: sleepScopeOf };
+const WAIT_MOVES: MoveRule = { keys: markedWaitKeys, scopeOf: sleepScopeOf };
+
+/** The two ratchets as registered: the move tests judge with these same values, so a registration that loses its rule fails there too. */
+const SLEEP_RATCHET = {
+  json: `${scripts}/fixed-sleeps.json`, what: "fixed sleep", counts: fixedSleepCounts, list: fixedSleeps, moved: SLEEP_MOVES,
+  instead: `${WAIT_FOR_THE_CONDITION} A wait that must be fixed (proving that nothing arrives, a settle gap herdr needs) says so with \`// fixed wait: <why>\` on its line or the line above, and counts in ${scripts}/fixed-waits.json instead. A sleep that moves byte for byte, with its whole call and the line above it, from a file that drops it in the same change moves its entry along.`,
+};
+const WAIT_RATCHET = {
+  json: `${scripts}/fixed-waits.json`, what: "marked fixed wait", counts: markedWaitCounts, list: markedWaits, moved: WAIT_MOVES,
+  instead: `A \`// fixed wait:\` takes a wait out of ${scripts}/fixed-sleeps.json, not out of this count. ${WAIT_FOR_THE_CONDITION} To keep a new wait that must be fixed, take out one that no longer has to be. A wait that moves byte for byte, with its whole call and the line above it (its marker's), from a file that drops it in the same change moves its entry along: the old file's entry falls and the new file's takes the moved count.`,
+};
+
 describe("fixed sleeps", () => {
-  countRatchet({
-    json: `${scripts}/fixed-sleeps.json`, what: "fixed sleep", counts: fixedSleepCounts, list: fixedSleeps,
-    instead: `${WAIT_FOR_THE_CONDITION} A wait that must be fixed (proving that nothing arrives, a settle gap herdr needs) says so with \`// fixed wait: <why>\` on its line or the line above, and counts in ${scripts}/fixed-waits.json instead.`,
-  });
+  countRatchet(SLEEP_RATCHET);
 
   it("tells a fixed sleep from a bounded poll", () => {
     const found = (code: string) => fixedSleeps("example.ts", code).length;
@@ -469,8 +497,12 @@ describe("killing by name", () => {
       `pkill, killall and pgrep -f reach every process on the PC, the user's own session and test app included. Name what this run made: a mkdtemp directory or a randomUUID tag in the command line (\`pgrep -f \${tag}\`), or the pids it started (${scripts}/own-processes.ts: \`ownProcesses(/terminal attach t1$/)\` lists the matching processes under this one). A herdr terminal or pane id is no such name: another session has the same ids.`);
   });
 
+  /** The files of `listed` that no longer kill by name: gone (`source` gives undefined) or killing by what the run made. */
+  const noLongerKilling = (listed: readonly string[], source: (file: string) => string | undefined): string[] =>
+    listed.filter((file) => { const text = source(file); return text === undefined || killsByName(file, text).length === 0; });
+
   it("lists only files that still kill by name inside their container", () => {
-    fail(IN_A_CONTAINER.filter((file) => !existsSync(join(repo, file)) || killsByName(file, read(file)).length === 0),
+    fail(noLongerKilling(IN_A_CONTAINER, (file) => existsSync(join(repo, file)) ? read(file) : undefined),
       `IN_A_CONTAINER in ${scripts}/conventions.test.ts lets these files kill by name, and they no longer do: take them out.`);
   });
 
@@ -479,12 +511,116 @@ describe("killing by name", () => {
     expect(found(`Bun.spawnSync(["pkill", "-f", "${host}/index.ts"]);`)).toBe(1);
     expect(found("Bun.spawnSync([\"pgrep\", \"-f\", tag]);")).toBe(0);
   });
+
+  it("takes a container file out once it is gone or kills only what it made", () => {
+    const kills = `Bun.spawnSync(["pkill", "-f", "${host}/index.ts"]);`;
+    expect(noLongerKilling(["gone.ts", "kept.ts", "tagged.ts"], (file) => ({ "kept.ts": kills, "tagged.ts": "Bun.spawnSync([\"pkill\", \"-f\", tag]);" } as Record<string, string>)[file])).toEqual(["gone.ts", "tagged.ts"]);
+  });
 });
 
 describe("waits marked fixed", () => {
-  countRatchet({
-    json: `${scripts}/fixed-waits.json`, what: "marked fixed wait", counts: markedWaitCounts, list: markedWaits,
-    instead: `A \`// fixed wait:\` takes a wait out of ${scripts}/fixed-sleeps.json, not out of this count. ${WAIT_FOR_THE_CONDITION} To keep a new wait that must be fixed, take out one that no longer has to be.`,
+  countRatchet(WAIT_RATCHET);
+
+  describe("a marked wait moved to another file", () => {
+    const roots = `${scripts}/ratchets/roots.json`;
+    const judge = moveJudge(WAIT_RATCHET, { [roots]: [read(roots)] });
+    const plain = (name: string) => Array.from({ length: 12 }, (_, at) => `export const ${name}${at} = "${name} ${at}";`);
+    const settle = (at: number, why = `a settle gap herdr needs, ${at}`) =>
+      [`export async function settle${at}(): Promise<void> {`, `  // fixed wait: ${why}`, `  await Bun.sleep(${at + 1}0);`, "}"];
+    const [a, b] = [`${host}/core/a.ts`, `${host}/core/b.ts`];
+    const four = { start: { [a]: [0, 1, 2, 3].flatMap((at) => settle(at)) }, before: { [a]: 4 } };
+
+    it("passes a split: two waits move byte for byte with their markers, the old file drops two and the record moves two", () => {
+      expect(judge({ ...four, change: { [a]: [0, 1].flatMap((at) => settle(at)), [b]: [2, 3].flatMap((at) => settle(at)) }, record: { [a]: 2, [b]: 2 } }))
+        .toEqual({ grown: [], raised: [] });
+    });
+
+    it("fails a split that moves the waits but not the record", () => {
+      expect(judge({ ...four, change: { [a]: [0, 1].flatMap((at) => settle(at)), [b]: [2, 3].flatMap((at) => settle(at)) }, record: { [a]: 4 } }))
+        .toEqual({ grown: [[b, 2]], raised: [] });
+    });
+
+    it("fails a fresh wait planted in a new file, with the record raised for it and the total kept flat", () => {
+      expect(judge({ ...four, change: { [b]: settle(9) }, record: { [a]: 4 } }).grown).toEqual([[b, 1]]);
+      expect(judge({ ...four, change: { [b]: settle(9) }, record: { [a]: 3, [b]: 1 } }))
+        .toEqual({ grown: [[a, 4]], raised: [`${b}: 1, the base has 0`] });
+      // a wait taken out of the old file makes room in its count, so only the record check is left to refuse the fresh one
+      expect(judge({ ...four, change: { [a]: [0, 1, 2].flatMap((at) => settle(at)), [b]: settle(9) }, record: { [a]: 3, [b]: 1 } }))
+        .toEqual({ grown: [], raised: [`${b}: 1, the base has 0`] });
+    });
+
+    it("fails a moved wait whose call goes on over lines and changed after its first line", () => {
+      const long = (ms: number) => ["export async function settleLong(): Promise<void> {", "  // fixed wait: a settle gap herdr needs", "  await Bun.sleep(", `    ${ms},`, "  );", "}"];
+      const start = { [a]: [...settle(0), ...long(10)] }, before = { [a]: 2 };
+      expect(judge({ start, before, change: { [a]: settle(0), [b]: long(10) }, record: { [a]: 1, [b]: 1 } })).toEqual({ grown: [], raised: [] });
+      expect(judge({ start, before, change: { [a]: settle(0), [b]: long(900) }, record: { [a]: 1, [b]: 1 } })).toEqual({ grown: [], raised: [`${b}: 1, the base has 0`] });
+    });
+
+    it("fails a moved wait whose typed new Promise changed after its first line, though its type argument holds parentheses", () => {
+      const typed = (ms: number) => ["export async function typed(): Promise<void> {", "  // fixed wait: a settle gap herdr needs", "  await new Promise<void | { run(): void }>((resolve) => setTimeout(resolve,", `    ${ms},`, "  ));", "}"];
+      const start = { [a]: [...settle(0), ...typed(10)] }, before = { [a]: 2 };
+      expect(judge({ start, before, change: { [a]: settle(0), [b]: typed(10) }, record: { [a]: 1, [b]: 1 } })).toEqual({ grown: [], raised: [] });
+      expect(judge({ start, before, change: { [a]: settle(0), [b]: typed(900) }, record: { [a]: 1, [b]: 1 } })).toEqual({ grown: [], raised: [`${b}: 1, the base has 0`] });
+    });
+
+    it("gives no move to a wait whose call holds a template, whose brackets the masking cannot always tell", () => {
+      const nested = (ms: number) => ["export async function nested(): Promise<void> {", "  // fixed wait: a settle gap herdr needs", "  await new Promise<void | `outer${`(`}`>((resolve) => setTimeout(resolve,", "    (`outer${`)))`}`.length +", `      ${ms}),`, "  ));", "}"];
+      const start = { [a]: [...settle(0), ...nested(10)] }, before = { [a]: 2 };
+      for (const ms of [10, 900]) {
+        expect(judge({ start, before, change: { [a]: settle(0), [b]: [...nested(ms), ...plain("b")] }, record: { [a]: 1, [b]: 1 } }))
+          .toEqual({ grown: [], raised: [`${b}: 1, the base has 0`] });
+      }
+    });
+
+    it("passes a move into a file whose own unchanged template wait cannot move", () => {
+      const nested = ["export async function nested(): Promise<void> {", "  // fixed wait: a settle gap herdr needs", "  await new Promise<void>((resolve) => setTimeout(resolve, `${10}`.length * 10));", "}"];
+      expect(judge({
+        start: { [a]: [...settle(0), ...settle(1)], [b]: [...nested, ...plain("b")] }, before: { [a]: 2, [b]: 1 },
+        change: { [a]: settle(0), [b]: [...nested, ...plain("b"), ...settle(1)] }, record: { [a]: 1, [b]: 2 },
+      })).toEqual({ grown: [], raised: [] });
+    });
+
+    it("fails a move that counts another call of the same line than the one the old file counted", () => {
+      const line = "  await first(10); await second(20); // fixed wait: a settle gap herdr needs";
+      const binding = (sleeps: string, none: string) => [`const ${sleeps} = Bun.sleep;`, `const ${none} = async (_ms: number): Promise<void> => {};`];
+      const body = ["export async function both(): Promise<void> {", line, "}"];
+      expect(judge({
+        start: { [a]: [...binding("first", "second"), ...body, ...settle(0)] }, before: { [a]: 2 },
+        change: { [a]: [...binding("first", "second"), ...settle(0)], [b]: [...binding("second", "first"), ...body] }, record: { [a]: 1, [b]: 1 },
+      })).toEqual({ grown: [], raised: [`${b}: 1, the base has 0`] });
+    });
+
+    it("fails a moved wait whose marker above changed, though a string on its line looks like a marker", () => {
+      const shaped = (why: string) => ["export async function shaped(): Promise<void> {", `  // fixed wait: ${why}`, '  await Bun.sleep(30); console.log("// fixed wait: example");', "}"];
+      expect(judge({
+        start: { [a]: [...settle(0), ...shaped("gap A")] }, before: { [a]: 2 },
+        change: { [a]: settle(0), [b]: shaped("gap B") }, record: { [a]: 1, [b]: 1 },
+      })).toEqual({ grown: [], raised: [`${b}: 1, the base has 0`] });
+    });
+
+    it("fails a moved wait whose reason changed, though its sleep is the same", () => {
+      expect(judge({ ...four, change: { [a]: [0, 1, 2].flatMap((at) => settle(at)), [b]: settle(3, "another reason") }, record: { [a]: 3, [b]: 1 } }))
+        .toEqual({ grown: [], raised: [`${b}: 1, the base has 0`] });
+    });
+
+    it("fails a wait moved from a file the count does not read, though the base's record has an entry for it", () => {
+      const outside = "notes/x.ts";
+      // the new file holds more than the moved wait, so git reads no rename of the file taken out
+      expect(judge({
+        start: { [a]: settle(0), [outside]: settle(1) }, before: { [a]: 1, [outside]: 1 },
+        change: { [outside]: null, [b]: [...settle(1), ...plain("b")] }, record: { [a]: 1, [b]: 1 },
+      })).toEqual({ grown: [], raised: [`${b}: 1, the base has 0`] });
+    });
+
+    it("passes a split of unmarked fixed sleeps in fixed-sleeps.json the same way", () => {
+      const sleeps = moveJudge(SLEEP_RATCHET, { [roots]: [read(roots)] });
+      const bare = (at: number) => [`export async function pause${at}(): Promise<void> {`, `  await Bun.sleep(${at + 1}0);`, "}"];
+      const start = { [a]: [0, 1, 2].flatMap(bare) };
+      expect(sleeps({ start, before: { [a]: 3 }, change: { [a]: bare(0), [b]: [1, 2].flatMap(bare) }, record: { [a]: 1, [b]: 2 } }))
+        .toEqual({ grown: [], raised: [] });
+      expect(sleeps({ start, before: { [a]: 3 }, change: { [b]: bare(7) }, record: { [a]: 2, [b]: 1 } }).raised)
+        .toEqual([`${b}: 1, the base has 0`]);
+    });
   });
 
   it("counts the set-time waits a marker excuses, and nothing else", () => {
@@ -588,13 +724,17 @@ describe("long files", () => {
       .map(([file, lines]) => `${file}: ${lines}, the base allows ${ceiling(base, renames.get(file) ?? file)}`),
   ];
 
+  const unknownRoles = (roles: readonly string[]): string[] => roles.filter((role) => !(role in HOME));
+  /** The files of `lengths` longer than their ceiling in `at`, each with its length and ceiling. */
+  const tooLong = (lengths: ReadonlyMap<string, number>, at: LongFiles): string[] =>
+    [...lengths].filter(([file, lines]) => lines > ceiling(at, file)).map(([file, lines]) => `${file}: ${lines} lines, ${file in at.files ? "its entry" : "the limit"} ${ceiling(at, file)}`);
+
   it(`reads only roles that ratchets/roots.json names, from ${LONG_FILES}`, () => {
-    fail(record.roles.filter((role) => !(role in HOME)), `Name a role of ${scripts}/ratchets/roots.json in the "roles" of ${LONG_FILES}: an unknown one would leave its files unread.`);
+    fail(unknownRoles(record.roles), `Name a role of ${scripts}/ratchets/roots.json in the "roles" of ${LONG_FILES}: an unknown one would leave its files unread.`);
   });
 
   it(`holds every file to its entry in ${LONG_FILES} or the limit`, () => {
-    const lengths = fileLengths(record.roles);
-    fail([...lengths].filter(([file, lines]) => lines > ceiling(record, file)).map(([file, lines]) => `${file}: ${lines} lines, ${file in record.files ? "its entry" : "the limit"} ${ceiling(record, file)}`),
+    fail(tooLong(fileLengths(record.roles), record),
       `Split these files: move a part that does one job into a module of its own, in a subfolder, until the file is back within its entry in ${LONG_FILES}, or within the limit of ${record.limit} lines for a file with none. Never raise an entry or add one; a file renamed with git mv takes its entry along.`);
   });
 
@@ -605,6 +745,13 @@ describe("long files", () => {
     const baseRoots = atBase(base, ROOTS);
     fail(raised(record, JSON.parse(text) as LongFiles, renamesSince(base), baseRoots === null ? roots : JSON.parse(baseRoots) as Roots),
       `${LONG_FILES} may only shrink: split the file instead of raising its entry, and keep every role the base reads. A file renamed with git mv takes its entry along with the same count; a role added to "roles" lists its files at their sizes.`);
+  });
+
+  it("refuses a role roots.json does not name, and a file past its entry or the limit", () => {
+    expect(unknownRoles(["host", "nowhere"])).toEqual(["nowhere"]);
+    const at: LongFiles = { limit: 1500, roles: ["host"], files: { [`${host}/big.ts`]: 2000 } };
+    expect(tooLong(new Map([[`${host}/big.ts`, 2001], [`${host}/new.ts`, 1501], [`${host}/ok.ts`, 1500]]), at))
+      .toEqual([`${host}/big.ts: 2001 lines, its entry 2000`, `${host}/new.ts: 1501 lines, the limit 1500`]);
   });
 
   it("lets a lower limit list the files it takes in, and nothing past the base's ceilings", () => {
@@ -761,11 +908,11 @@ describe("server layers", () => {
 });
 
 /**
- * The changed files' suppressions, each by its move key: each file's at the base and now, with the base path it comes
+ * The changed files' counted items, each by its move key: each file's at the base and now, with the base path it comes
  * from (its own, or the one it was renamed or copied from), and each base path's at the base, for every base path the
  * count read at the base (only those may give lines).
  */
-type SuppressionChanges = {
+type CountChanges = {
   files: ReadonlyMap<string, { before: readonly string[]; after: readonly string[]; source: string }>;
   sources: ReadonlyMap<string, readonly string[]>;
 };
@@ -780,19 +927,17 @@ function suppressionKeys(code: string, file: string): string[] {
 }
 
 /**
- * Each file the count reads, at the base or now, that changed from `base` to the checkout at `cwd` (one not yet committed
- * included), by its path now or, when it is gone, at the base. A file renamed since the base, or moved out leaving a stub
- * that loads it, comes from its old path: its keys at the base are the old path's, and a stub's own are none. A path
- * that is no file now (a folder) is gone. A base path may give lines only when the count read it at the base, under the
- * base's own scope.
+ * Each file the count `rule` tells reads, at the base or now, that changed from `base` to the checkout at `cwd` (one not
+ * yet committed included), by its path now or, when it is gone, at the base. A file renamed since the base, or moved out
+ * leaving a stub that loads it, comes from its old path: its keys at the base are the old path's, and a stub's own are
+ * none. A path that is no file now (a folder) is gone. A base path may give lines only when the count read it at the
+ * base, under the base's own scope.
  */
-function suppressionChanges(base: string, cwd: string = repo): SuppressionChanges {
+function countChanges(base: string, rule: MoveRule, cwd: string = repo): CountChanges {
   const listed = (...args: string[]): string[] => gitIn(cwd, ...args).stdout.split("\0").filter(Boolean);
   const renames = renamesSince(base, cwd);
   const renamedFrom = new Set(renames.values());
-  const readNow = suppressionScope(cwd).reads;
-  const readAtBase = suppressionScopeOf((file) => atBase(base, file, cwd))?.reads ?? (() => false);
-  const keys = (code: string | null, file: string): string[] => code === null ? [] : suppressionKeys(code, file);
+  const keys = (code: string | null, file: string): string[] => code === null ? [] : rule.keys(code, file);
   const now = (file: string): string | null => {
     const path = join(cwd, file);
     try {
@@ -803,6 +948,8 @@ function suppressionChanges(base: string, cwd: string = repo): SuppressionChange
       throw error;
     }
   };
+  const readNow = rule.checkout?.(cwd) ?? rule.scopeOf(now) ?? (() => false);
+  const readAtBase = rule.scopeOf((file) => atBase(base, file, cwd)) ?? (() => false);
   const changed = new Set([...listed("diff", "-z", "--name-only", "--no-renames", base), ...listed("ls-files", "-z", "--others", "--exclude-standard"), ...renames.keys()]);
   const baseKeys = new Map<string, string[]>();
   const keysAtBase = (source: string): string[] => baseKeys.get(source) ?? baseKeys.set(source, keys(atBase(base, source, cwd), source)).get(source)!;
@@ -871,7 +1018,7 @@ function maxFlow(size: number, edges: readonly (readonly [number, number, number
  * by a maximum flow, so no order of reading rejects a valid move. A file with a line no donor can give takes nothing;
  * files drawing on a common donor are judged together, and when their lines cannot all be given, none of them takes anything.
  */
-function movesInto(into: readonly string[], changes: SuppressionChanges, record: Readonly<Record<string, number>>, baseRecord: Readonly<Record<string, number>>): Map<string, number> {
+function movesInto(into: readonly string[], changes: CountChanges, record: Readonly<Record<string, number>>, baseRecord: Readonly<Record<string, number>>): Map<string, number> {
   const { files, sources } = changes;
   const comeFrom = new Map<string, string[]>();
   for (const [file, { source }] of files) comeFrom.set(source, [...comeFrom.get(source) ?? [], file]);
@@ -928,12 +1075,57 @@ function movesInto(into: readonly string[], changes: SuppressionChanges, record:
   return moved;
 }
 
+/** How the suppressions ratchet tells a move: by each comment's whole span, over the files oxlint and the roles read. */
+const SUPPRESSION_MOVES: MoveRule = { keys: suppressionKeys, scopeOf: (text) => suppressionScopeOf(text)?.reads ?? null, checkout: (cwd) => suppressionScope(cwd).reads };
+
+/** A tree of files by path, each its lines; null takes the path out. */
+type Tree = Record<string, string[] | null>;
+
 /**
- * The files of `into` that a move since `base` covers, each with the suppression lines it took in, read from the
- * checkout at `cwd` against `record` (its suppressions.json) and the base's `before`.
+ * A judge of changes to what the count ratchet `json` counts, as countRatchet runs it with the real `counts` and `rule`.
+ * The judge commits `start` with the `scope` files and `before` as `json` for the base, then makes the change: each of
+ * `moves` with git mv, then `change` and `record` as `json`, committed unless `commit` is false. It returns what
+ * exceeds its ceiling, and what the record raises above the base's.
  */
-function suppressionMoves(base: string, into: readonly string[], record: Readonly<Record<string, number>>, before: Readonly<Record<string, number>>, cwd: string = repo): Map<string, number> {
-  return movesInto(into, suppressionChanges(base, cwd), record, before);
+function moveJudge({ json, counts, moved: rule }: { json: string; counts: (root: string) => Record<string, number>; moved: MoveRule }, scope: Tree) {
+  return ({ start, before, change, record, moves = [], commit = true }: {
+    start: Tree; before: Record<string, number>; change: Tree; record: Record<string, number>; moves?: [string, string][]; commit?: boolean;
+  }) => {
+    const root = mkdtempSync(join(tmpdir(), "ovis-count-moves-"));
+    try {
+      const git = (...args: string[]) => gitIn(root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args);
+      const put = (tree: Tree) => {
+        for (const [file, text] of Object.entries(tree)) if (text === null) rmSync(join(root, file), { recursive: true, force: true });
+        for (const [file, text] of Object.entries(tree)) {
+          if (text === null) continue;
+          mkdirSync(join(root, posix.dirname(file)), { recursive: true });
+          // a file written where a folder was replaces the folder
+          rmSync(join(root, file), { recursive: true, force: true });
+          writeFileSync(join(root, file), `${text.join("\n")}\n`);
+        }
+      };
+      git("init", "-q", "-b", "work");
+      put({ ...scope, ...start, [json]: [JSON.stringify(before)] });
+      git("add", "-A");
+      git("commit", "-q", "-m", "base");
+      const base = git("rev-parse", "HEAD").stdout.trim();
+      for (const [from, to] of moves) {
+        mkdirSync(join(root, posix.dirname(to)), { recursive: true });
+        git("mv", from, to);
+      }
+      put({ ...change, [json]: [JSON.stringify(record)] });
+      if (commit) {
+        git("add", "-A");
+        git("commit", "-q", "-m", "change");
+      }
+      return {
+        grown: overCeiling(counts(root), record),
+        raised: raisedAbove(record, before, renamesSince(base, root), (files) => movesInto(files, countChanges(base, rule, root), record, before)),
+      };
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  };
 }
 
 describe("suppression comments", () => {
@@ -941,7 +1133,7 @@ describe("suppression comments", () => {
     json: SUPPRESSIONS, what: "suppression comment", counts: suppressionCounts,
     list: (file) => suppressions(read(file), file).map(({ line, kind }) => `${file}:${line} ${kind}`),
     instead: "Fix what the comment silences instead of turning the check off: type the value, narrow it, or handle the case the rule names. A suppression that must stay takes the place of one taken out of the same file, or moves byte for byte, with the code on its line, from a file that drops it in the same change: the old file's entry falls and the new file's takes the moved count.",
-    moved: suppressionMoves,
+    moved: SUPPRESSION_MOVES,
   });
   noCopiedEntries(SUPPRESSIONS);
 
@@ -991,8 +1183,6 @@ describe("suppression comments", () => {
   });
 
   describe("a suppression moved to another file", () => {
-    /** A tree of files by path, each its lines; null takes the path out. */
-    type Tree = Record<string, string[] | null>;
     const silenced = (at: number) => `export const value${at} = ${at} as number; // eslint-disable-line`;
     const kept = Array.from({ length: 10 }, (_, at) => silenced(at));
     const other = Array.from({ length: 10 }, (_, at) => `export const other${at} = "${at}" as string; // eslint-disable-line`);
@@ -1003,50 +1193,7 @@ describe("suppression comments", () => {
     const lint = (folders: string) => [JSON.stringify({ scripts: { lint: `oxlint ${folders}` } })];
     const scope: Tree = { "package.json": lint("src"), ".oxlintrc.json": ["{}"], [`${scripts}/ratchets/roots.json`]: [JSON.stringify({ tools: "tools" })] };
     const ten = { start: { "src/a.ts": kept }, before: { "src/a.ts": 10 } };
-    /**
-     * Commits `start` with the scope's files and `before` as its suppressions.json for the base, then makes the change:
-     * each of `moves` with git mv, then `change` and `record` as suppressions.json, committed unless `commit` is false. Holds
-     * the checkout to both checks as the suppressions ratchet runs them, with the real scope and count: what exceeds
-     * its ceiling, and what the record raises above the base's.
-     */
-    const judge = ({ start, before, change, record, moves = [], commit = true }: {
-      start: Tree; before: Record<string, number>; change: Tree; record: Record<string, number>; moves?: [string, string][]; commit?: boolean;
-    }) => {
-      const root = mkdtempSync(join(tmpdir(), "ovis-suppression-moves-"));
-      try {
-        const git = (...args: string[]) => gitIn(root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args);
-        const put = (tree: Tree) => {
-          for (const [file, text] of Object.entries(tree)) if (text === null) rmSync(join(root, file), { recursive: true, force: true });
-          for (const [file, text] of Object.entries(tree)) {
-            if (text === null) continue;
-            mkdirSync(join(root, posix.dirname(file)), { recursive: true });
-            // a file written where a folder was replaces the folder
-            rmSync(join(root, file), { recursive: true, force: true });
-            writeFileSync(join(root, file), `${text.join("\n")}\n`);
-          }
-        };
-        git("init", "-q", "-b", "work");
-        put({ ...scope, ...start, [SUPPRESSIONS]: [JSON.stringify(before)] });
-        git("add", "-A");
-        git("commit", "-q", "-m", "base");
-        const base = git("rev-parse", "HEAD").stdout.trim();
-        for (const [from, to] of moves) {
-          mkdirSync(join(root, posix.dirname(to)), { recursive: true });
-          git("mv", from, to);
-        }
-        put({ ...change, [SUPPRESSIONS]: [JSON.stringify(record)] });
-        if (commit) {
-          git("add", "-A");
-          git("commit", "-q", "-m", "change");
-        }
-        return {
-          grown: overCeiling(suppressionCounts(root), record),
-          raised: raisedAbove(record, before, renamesSince(base, root), (files) => suppressionMoves(base, files, record, before, root)),
-        };
-      } finally {
-        rmSync(root, { recursive: true, force: true });
-      }
-    };
+    const judge = moveJudge({ json: SUPPRESSIONS, counts: suppressionCounts, moved: SUPPRESSION_MOVES }, scope);
 
     it("passes a split: six lines move byte for byte to a new file, the old one drops six and the record moves six", () => {
       expect(judge({ ...ten, change: { "src/a.ts": kept.slice(0, 4), "src/b.ts": kept.slice(4) }, record: { "src/a.ts": 4, "src/b.ts": 6 } }))
@@ -1261,8 +1408,11 @@ describe("import cycles", () => {
     }));
   };
 
+  /** The rows of `record` that no cycle of the code could be: a file in two rows, or a row of fewer than two files. */
+  const badRows = (record: readonly (readonly string[])[]): string[] => [...inTwo(record), ...record.filter((cycle) => cycle.length < 2).map((cycle) => `${JSON.stringify(cycle)}: no cycle`)];
+
   it(`lists each file in one cycle of ${CYCLES} at most, and no row of fewer than two files`, () => {
-    fail([...inTwo(recorded), ...recorded.filter((cycle) => cycle.length < 2).map((cycle) => `${JSON.stringify(cycle)}: no cycle`)],
+    fail(badRows(recorded),
       `The cycles in ${CYCLES} share no file, as the code's own cycles do, and each holds two files or more: these rows break that. Keep each file in the one cycle the code has.`);
   });
 
@@ -1272,9 +1422,16 @@ describe("import cycles", () => {
     const renames = new Map([["x.ts", "a.ts"], ["y.ts", "b.ts"]]);
     expect(inTwo([["a.ts", "b.ts"], ["x.ts", "y.ts"]].map((cycle) => cycle.map((file) => renames.get(file) ?? file))).length).toBe(2);
     expect(inTwo([["a.ts", "b.ts", "c.ts"], ["a.ts", "b.ts"]])).toEqual(['a.ts: in ["a.ts","b.ts","c.ts"] and ["a.ts","b.ts"]', 'b.ts: in ["a.ts","b.ts","c.ts"] and ["a.ts","b.ts"]']);
+    expect(badRows([["a.ts", "b.ts"], ["c.ts"]])).toEqual(['["c.ts"]: no cycle']);
+    expect(badRows([["a.ts", "b.ts"], ["b.ts", "d.ts"]])).toEqual(['b.ts: in ["a.ts","b.ts"] and ["b.ts","d.ts"]']);
   });
 
-  it(`adds no cycle of value imports among ${named(host)}, ${named(web)}, ${named(shared)} and ${named(hc)} that ${CYCLES} does not hold`, () => {
+  it("holds a cycle the record holds, split or smaller, and refuses one it does not", () => {
+    expect(within(["a.ts", "b.ts"], [["a.ts", "b.ts", "c.ts"]])).toBe(true);
+    expect(within(["a.ts", "d.ts"], [["a.ts", "b.ts", "c.ts"], ["d.ts", "e.ts"]])).toBe(false);
+  });
+
+  it(`adds no cycle of value imports among ${named(host)}, ${named(web)}, ${named(shared)}, ${named(hc)} and ${named(relay)} that ${CYCLES} does not hold`, () => {
     const graph = cycleGraph();
     const cycles = importCycles(graph);
     fail(cycles.filter((cycle) => !within(cycle, recorded)).map((cycle) => {
@@ -1338,6 +1495,13 @@ describe("the tools typecheck", () => {
     return Array.isArray(base.exclude) ? added(now, base.exclude as string[], renames) : null;
   };
   const now = excluded(read("tsconfig.tools.json")) ?? [];
+  /** The tracked probes of the checkout at `cwd`, which the tools typecheck leaves out by their name. */
+  const trackedProbes = (cwd: string): string => gitIn(cwd, "ls-files", `${scripts}/*.tmp.ts`).stdout.trim();
+  /** Each .tsx of `sources` beside a .ts of its name, which tsc's folder include leaves unchecked. */
+  const shadowed = (sources: readonly string[]): string[] => sources.filter((file) => file.endsWith(".tsx") && sources.includes(file.replace(/\.tsx$/, ".ts")));
+  const NOCHECK = /^\s*(?:\/\/+|\/\*+)\s*@ts-nocheck\b/m;
+  /** The entries of an exclude list that name no file `exists` finds; a glob names none to check. */
+  const goneEntries = (list: readonly string[], exists: (file: string) => boolean): string[] => list.filter((file) => !file.includes("*") && !exists(file));
 
   it("excludes no more files than at the ratchets' base", () => {
     const base = ratchetBase();
@@ -1369,15 +1533,15 @@ describe("the tools typecheck", () => {
     expect(Array.isArray(config.exclude), "Keep the exclude list in tsconfig.tools.json, empty when every file is fixed: the next change compares with it.").toBe(true);
     const inherited = (JSON.parse(read("tsconfig.json")) as { compilerOptions?: Record<string, unknown> }).compilerOptions ?? {};
     expect([inherited["strict"], inherited["noCheck"]], "tsconfig.json, which both typechecks extend, keeps full checking: strict, and no noCheck.").toEqual([true, undefined]);
-    expect(gitIn(repo, "ls-files", `${scripts}/*.tmp.ts`).stdout.trim(), `A tracked ${scripts}/*.tmp.ts is not typechecked: that name is for untracked probes, so give a script another name.`).toBe("");
+    expect(trackedProbes(repo), `A tracked ${scripts}/*.tmp.ts is not typechecked: that name is for untracked probes, so give a script another name.`).toBe("");
     // one glob per root: Bun.Glob reads no slash inside braces; the untracked probes are not checked
     const sources = [...TOOLS.flatMap((role) => under([role], "**/*.{ts,tsx}")), ...files(`${NATIVE_SCRIPTS}/**/*.{ts,tsx}`)].filter((file) => !(posix.dirname(file) === scripts && /.\.tmp\.ts$/.test(posix.basename(file))));
     expect(sources.length).toBeGreaterThan(400);
     fail(hiddenSources(repo),
       "Rename these: tsc's folder include skips a hidden file or folder, so this file would never be typechecked.");
-    fail(sources.filter((file) => file.endsWith(".tsx") && sources.includes(file.replace(/\.tsx$/, ".ts"))),
+    fail(shadowed(sources),
       "Rename one of each pair: beside a .ts of the same name, tsc's folder include leaves the .tsx unchecked.");
-    fail(sources.filter((file) => /^\s*(?:\/\/+|\/\*+)\s*@ts-nocheck\b/m.test(read(file))),
+    fail(sources.filter((file) => NOCHECK.test(read(file))),
       "Fix the type errors in these files instead of `// @ts-nocheck`: a file under the tools typecheck's roots is checked, or listed in its exclude list until it is fixed.");
   });
 
@@ -1395,8 +1559,25 @@ describe("the tools typecheck", () => {
     }
   });
 
+  it("finds a tracked probe, a .tsx beside its .ts, a @ts-nocheck and an excluded file that is gone", () => {
+    const root = mkdtempSync(join(tmpdir(), "ovis-tracked-probe-"));
+    try {
+      mkdirSync(join(root, scripts), { recursive: true });
+      writeFileSync(join(root, scripts, "probe.tmp.ts"), "");
+      gitIn(root, "init", "-q");
+      expect(trackedProbes(root)).toBe("");
+      gitIn(root, "add", scripts);
+      expect(trackedProbes(root)).toBe(`${scripts}/probe.tmp.ts`);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+    expect(shadowed([`${scripts}/a.ts`, `${scripts}/a.tsx`, `${scripts}/b.tsx`])).toEqual([`${scripts}/a.tsx`]);
+    expect(["// @ts-nocheck\nexport {};", "/* @ts-nocheck */", "const note = \"no @ts-nocheck here\";"].map((code) => NOCHECK.test(code))).toEqual([true, true, false]);
+    expect(goneEntries([`${scripts}/kept.ts`, `${scripts}/gone.ts`, `${scripts}/*.tmp.ts`], (file) => file.endsWith("kept.ts"))).toEqual([`${scripts}/gone.ts`]);
+  });
+
   it("excludes only files that exist", () => {
-    fail(now.filter((file) => !file.includes("*") && !existsSync(join(repo, file))),
+    fail(goneEntries(now, (file) => existsSync(join(repo, file))),
       "Remove these entries from the exclude list of tsconfig.tools.json: the files are gone. A renamed file that still has type errors keeps its entry under the new path.");
   });
 });
@@ -1492,12 +1673,15 @@ describe("the server typecheck", () => {
   // main.ts, whose plugin and TUI entries reach browser code, is left out where it sits in the server's folders; a move may take it elsewhere
   const LEFT_OUT = [...folders(host).flatMap((folder) => [`${folder}/**/*.test.ts`, `${folder}/**/*.fixture.ts`, `${folder}/**/*.fake.ts`, `${folder}/**/*test-helpers.ts`]),
     ...folders(host).map((folder) => `${folder}/main.ts`).filter((file) => existsSync(join(repo, file)))];
+  /** The entries of a "files" list that are the server's own (its include checks them) or name no file `exists` finds. */
+  const strayFiles = (list: readonly string[], exists: (file: string) => boolean): string[] => list.filter((file) => folderOf(file, folders(host)) !== undefined || !exists(file));
+  const DOM_REFERENCE = /^\/\/\/\s*<reference\s+lib=["']dom/im;
 
   it(`checks all of ${named(host)} without the DOM library, leaving out only test code and ${host}/main.ts`, () => {
     expect(sorted(config.include), `tsconfig.server.json checks ${named(host)} whole.`).toEqual(sorted(folders(host)));
-    fail((config.files ?? []).filter((file) => folderOf(file, folders(host)) !== undefined || !existsSync(join(repo, file))),
+    fail(strayFiles(config.files ?? [], (file) => existsSync(join(repo, file))),
       `tsconfig.server.json's "files" names only files outside ${named(host)} that server code imports (a composite project lists every file it checks): take these out.`);
-    expect(sorted(config.exclude), `tsconfig.server.json leaves out only test code (tests, fixtures, fakes, test helpers) and ${host}/main.ts, whose plugin and TUI entries reach browser code (${scripts}/plugin-link.ts imports ${web}/lib/account): fix a server file's type errors instead of excluding it.`)
+    expect(sorted(config.exclude), `tsconfig.server.json leaves out only test code (tests, fixtures, fakes, test helpers) and ${host}/main.ts, whose plugin and TUI entries reach browser code (${scripts}/plugin-link.ts imports packages/account, which is browser code): fix a server file's type errors instead of excluding it.`)
       .toEqual(sorted(LEFT_OUT));
     const options = config.compilerOptions ?? {};
     expect([options["lib"], options["types"], Object.keys(options).filter((name) => !["lib", "types", ...BUILD_OPTIONS].includes(name))], "Server code runs on Bun: tsconfig.server.json names ES2022 and Bun's types alone, so a server file that uses document or window fails. Without a lib of its own it takes tsconfig.json's DOM.")
@@ -1513,9 +1697,14 @@ describe("the server typecheck", () => {
     // the vendor sources are read through their project reference's declarations, never walked into
     const vendor = `${within(shared, "vendor/paseo-e2ee")}/`;
     const { reached } = importClosure(entries, (path) => existsSync(join(repo, path)) ? read(path) : undefined, (path) => !path.startsWith(vendor));
-    fail(reached.filter((file) => /^\/\/\/\s*<reference\s+lib=["']dom/im.test(read(file))),
+    fail(reached.filter((file) => DOM_REFERENCE.test(read(file))),
       "These files load the DOM library into the whole server typecheck, where a server file could then use document or window: drop the `/// <reference lib=\"dom\" />`, or keep the file out of server code's imports.");
   }, 30_000);
+
+  it("finds a server file in the files list, an entry that is gone, and a file that loads the DOM library", () => {
+    expect(strayFiles([`${host}/index.ts`, `${shared}/kept.ts`, `${shared}/gone.ts`], (file) => !file.endsWith("gone.ts"))).toEqual([`${host}/index.ts`, `${shared}/gone.ts`]);
+    expect(["/// <reference lib=\"dom\" />\nexport {};", "/// <reference types=\"bun\" />"].map((code) => DOM_REFERENCE.test(code))).toEqual([true, false]);
+  });
 });
 
 describe("the demo app's file server", () => {
@@ -1542,15 +1731,20 @@ describe("the demo app's file server", () => {
   };
   const servesFiles = (code: string): boolean =>
     /\bBun\.serve\s*\(/.test(code) && /\bdecodeURIComponent\s*\(/.test(code) && /\bBun\.file\s*\(/.test(code);
-  const servers = under([scripts], "**/*.{ts,tsx,mjs,js}").filter((file) => file !== `${scripts}/demo-server.ts` && file !== `${scripts}/conventions.test.ts` && servesFiles(stripComments(read(file))));
+  /** The scripts of `files` that serve files themselves without an OWN_SERVER entry, and the entries that no longer do. */
+  const ownServers = (files: readonly string[], source: (file: string) => string) => {
+    const servers = files.filter((file) => servesFiles(stripComments(source(file))));
+    return { offenders: servers.filter((file) => !(file in OWN_SERVER)), stale: staleEntries(OWN_SERVER, (file) => servers.includes(file)) };
+  };
+  const real = ownServers(under([scripts], "**/*.{ts,tsx,mjs,js}").filter((file) => file !== `${scripts}/demo-server.ts` && file !== `${scripts}/conventions.test.ts`), read);
 
   it(`is serveDemo from ${scripts}/demo-server.ts`, () => {
-    fail(servers.filter((file) => !(file in OWN_SERVER)),
+    fail(real.offenders,
       `Serve the demo app with serveDemo(dir) from ${scripts}/demo-server.ts (serveDemo(dir, { prefix }) for another path) instead of a Bun.serve of your own: a copy is one more to fix when the server changes. If a script needs something serveDemo does not do, add it to serveDemo as an option. OWN_SERVER in ${scripts}/conventions.test.ts only holds the scripts that had their own before it existed.`);
   });
 
   it("lists only scripts that still serve the files themselves", () => {
-    fail(Object.keys(OWN_SERVER).filter((file) => !servers.includes(file)),
+    fail(real.stale,
       `These scripts no longer serve files themselves: take them out of OWN_SERVER in ${scripts}/conventions.test.ts.`);
   });
 
@@ -1558,15 +1752,44 @@ describe("the demo app's file server", () => {
     expect(servesFiles("Bun.serve( { async fetch(req) { const p = new URL(req.url).pathname; const name = decodeURIComponent( p.slice(base.length)); return new Response(Bun.file( join(root, name))); } })")).toBe(true);
     expect(servesFiles("Bun.serve({ fetch: () => Response.json({ turns: [] }) }); const pane = decodeURIComponent(id);")).toBe(false);
   });
+
+  it("refuses a file server of its own outside OWN_SERVER, and takes out an entry that no longer serves", () => {
+    const [listed, other] = Object.keys(OWN_SERVER);
+    const server = "Bun.serve({ fetch(req) { return new Response(Bun.file(join(root, decodeURIComponent(new URL(req.url).pathname)))); } });";
+    const { offenders, stale } = ownServers([listed!, `${scripts}/x-regression.ts`], () => server);
+    expect(offenders).toEqual([`${scripts}/x-regression.ts`]);
+    expect([stale.includes(listed!), stale.includes(other!)]).toEqual([false, true]);
+  });
 });
 
 describe("demo transport", () => {
   // Every push to main redeploys the browser demo, whose server is site/demo/transport.ts: an
   // endpoint or WS frame it does not answer is a 404 or a dropped frame there.
   const demo = stripComments(read(`${site}/demo/transport.ts`));
-  const exact = new Set([...demo.matchAll(/["'](\/api\/[^"'?]*)["']/g)].map((match) => match[1]!));
-  const prefixes = [...demo.matchAll(/\.startsWith\(\s*["'](\/api\/[^"']+)["']\s*\)/g)].map((match) => match[1]!).filter((prefix) => prefix !== "/api/");
-  const answered = (route: string) => exact.has(route) || prefixes.some((prefix) => route.startsWith(prefix));
+  /** Whether the demo transport `code` answers a route: by its exact path, or by a prefix it starts with. */
+  const answeredBy = (code: string): ((route: string) => boolean) => {
+    const exact = new Set([...code.matchAll(/["'](\/api\/[^"'?]*)["']/g)].map((match) => match[1]!));
+    const prefixes = [...code.matchAll(/\.startsWith\(\s*["'](\/api\/[^"']+)["']\s*\)/g)].map((match) => match[1]!).filter((prefix) => prefix !== "/api/");
+    return (route) => exact.has(route) || prefixes.some((prefix) => route.startsWith(prefix));
+  };
+  const answered = answeredBy(demo);
+  /** The ClientMessage frames a protocol.ts declares. */
+  const framesOf = (protocol: string): string[] => {
+    const union = protocol.slice(protocol.indexOf("export type ClientMessage ="), protocol.indexOf("export type ServerFeature"));
+    return [...union.matchAll(/\|\s*\{\s*type:\s*"([\w-]+)"/g)].map((match) => match[1]!);
+  };
+  /** The frames a demo transport's socket switch has a case for. */
+  const casesOf = (code: string): Set<string> => new Set([...code.matchAll(/\bcase\s+"([\w-]+)"\s*:/g)].map((match) => match[1]!));
+  /** The server's routes the demo does not answer and DEMO_404 does not excuse, and the DEMO_404 entries that no longer hold. */
+  const routeProblems = (routes: ReadonlySet<string>, answers: (route: string) => boolean) => ({
+    missing: [...routes].filter((route) => !answers(route) && !(route in DEMO_404)).sort(),
+    stale: staleEntries(DEMO_404, (route) => !answers(route) && routes.has(route)),
+  });
+  /** The client frames the demo does not handle and DEMO_IGNORES does not excuse, and the DEMO_IGNORES entries that no longer hold. */
+  const frameProblems = (frames: readonly string[], cases: ReadonlySet<string>) => ({
+    unhandled: frames.filter((frame) => !cases.has(frame) && !(frame in DEMO_IGNORES)),
+    stale: staleEntries(DEMO_IGNORES, (frame) => !cases.has(frame) && frames.includes(frame)),
+  });
 
   const DEMO_404: Record<string, string> = {
     "/api/worktree/create-checked": "Only the terminal screen sends checkout mutations bound to a herdr-core identity.",
@@ -1625,22 +1848,39 @@ describe("demo transport", () => {
     const routes = new Set(under([host], "**/*.ts").filter((file) => !/\.test\.ts$|\.fake\.ts$/.test(file))
       .flatMap((file) => [...stripComments(read(file)).matchAll(/["'`](\/api\/[\w./-]*[\w.-])["'`]/g)].map((match) => match[1]!)));
     expect(routes.size).toBeGreaterThan(60);
-    fail([...routes].filter((route) => !answered(route) && !(route in DEMO_404)).sort(),
+    const { missing, stale } = routeProblems(routes, answered);
+    fail(missing,
       `Answer these routes in route() in ${site}/demo/transport.ts (with fixtures from ${site}/demo/fixtures.ts), so the demo does not 404. Only a route the browser never asks the demo for (server to server, or behind a state the demo never reaches) goes into DEMO_404 in ${scripts}/conventions.test.ts instead, with its reason.`);
-    fail(Object.keys(DEMO_404).filter((route) => answered(route) || !routes.has(route)),
+    fail(stale,
       `Remove these entries from DEMO_404 in ${scripts}/conventions.test.ts: the demo answers them now, or the server no longer has them.`);
   });
 
   it("handles every WS frame a client sends", () => {
-    const protocol = read(within(shared, "protocol.ts"));
-    const union = protocol.slice(protocol.indexOf("export type ClientMessage ="), protocol.indexOf("export type ServerFeature"));
-    const frames = [...union.matchAll(/\|\s*\{\s*type:\s*"([\w-]+)"/g)].map((match) => match[1]!);
+    const frames = framesOf(read(within(shared, "protocol.ts")));
     expect(frames.length).toBeGreaterThan(10);
-    const cases = new Set([...demo.matchAll(/\bcase\s+"([\w-]+)"\s*:/g)].map((match) => match[1]!));
-    fail(frames.filter((frame) => !cases.has(frame) && !(frame in DEMO_IGNORES)),
+    const { unhandled, stale } = frameProblems(frames, casesOf(demo));
+    fail(unhandled,
       `Handle these ClientMessage frames (${within(shared, "protocol.ts")}) in the demo socket's switch in ${site}/demo/transport.ts, answering the way the server would. A frame that needs no answer goes into DEMO_IGNORES in ${scripts}/conventions.test.ts with its reason.`);
-    fail(Object.keys(DEMO_IGNORES).filter((frame) => cases.has(frame) || !frames.includes(frame)),
+    fail(stale,
       `Remove these entries from DEMO_IGNORES in ${scripts}/conventions.test.ts: the demo handles them now, or the protocol no longer has them.`);
+  });
+
+  it("refuses a route the demo does not answer unless DEMO_404 excuses it, and takes out an entry the demo answers now", () => {
+    const [answeredNow, excused] = Object.keys(DEMO_404);
+    const planted = `if (path === "/api/panes" || path === "${answeredNow}") return panes();\nif (path.startsWith("/api/pane/")) return pane(path);`;
+    const { missing, stale } = routeProblems(new Set(["/api/panes", "/api/pane/read", "/api/health", answeredNow!, excused!]), answeredBy(planted));
+    expect(missing).toEqual(["/api/health"]);
+    expect([stale.includes(answeredNow!), stale.includes(excused!)]).toEqual([true, false]);
+  });
+
+  it("refuses a frame the demo does not handle unless DEMO_IGNORES excuses it, and takes out an entry the demo handles now", () => {
+    const frames = framesOf('export type ClientMessage =\n  | { type: "input"; data: string }\n  | { type: "resize"; cols: number }\n  | { type: "pty-ack" }\n  | { type: "prompt-watch" };\nexport type ServerFeature = "x";');
+    const cases = casesOf('switch (frame.type) { case "input": break; case "prompt-watch": break; }');
+    expect(frameProblems(frames, cases)).toEqual({ unhandled: ["resize"], stale: ["prompt-watch"] });
+  });
+
+  it("takes out an allowance entry that no longer holds", () => {
+    expect(staleEntries({ "/api/a": "kept", "/api/b": "answered now" }, (route) => route === "/api/a")).toEqual(["/api/b"]);
   });
 });
 
@@ -1659,17 +1899,39 @@ describe("names from before Ovis", () => {
   };
   // released notes keep the names they shipped with; telemetry/ is the deployed Worker's source
   const HISTORY = [":!CHANGELOG.md", ":!release-summaries.json", ...[changelog, telemetry].flatMap((role) => folders(role).map((folder) => `:!${folder}`))];
+  /** The files of the checkout at `cwd` that name an old name, the released history left out; null when git grep cannot run. */
+  const oldNameFiles = (cwd: string): string[] | null => {
+    const grep = spawnSync("git", ["grep", "--untracked", "-I", "-l", "-E", "HERDR_WEB_[A-Z0-9_]+|herdr_web_(token|device)|herdr-web-ui[:]|[/\"'`][.]herdr-web-ui([^a-z.-]|$)", "--", ".", ...HISTORY], { cwd, encoding: "utf8" });
+    return grep.status === null || grep.status > 1 ? null : grep.stdout.split("\n").filter((file) => file !== "");
+  };
+
+  // a pattern holds in every folder of the role it is written in
+  const carried = new Set(Object.keys(CARRY_OVER).flatMap((path) => {
+    const folder = folderOf(path);
+    return !path.includes("*") ? [path] : folder === undefined ? files(path) : under([roleOf(folder)!], path.slice(folder.length + 1));
+  }));
+  /** The files of the checkout at `cwd` that name an old name and are not in CARRY_OVER; null when git grep cannot run. */
+  const oldNameOffenders = (cwd: string): string[] | null => oldNameFiles(cwd)?.filter((file) => !carried.has(file)) ?? null;
 
   it("appear only where an older install hands them in", () => {
-    const grep = spawnSync("git", ["grep", "--untracked", "-I", "-l", "-E", "HERDR_WEB_[A-Z0-9_]+|herdr_web_(token|device)|herdr-web-ui[:]|[/\"'`][.]herdr-web-ui([^a-z.-]|$)", "--", ".", ...HISTORY], { cwd: repo, encoding: "utf8" });
-    if (grep.status === null || grep.status > 1) return;
-    // a pattern holds in every folder of the role it is written in
-    const carried = new Set(Object.keys(CARRY_OVER).flatMap((path) => {
-      const folder = folderOf(path);
-      return !path.includes("*") ? [path] : folder === undefined ? files(path) : under([roleOf(folder)!], path.slice(folder.length + 1));
-    }));
-    const offenders = grep.stdout.split("\n").filter((file) => file !== "" && !carried.has(file));
+    const offenders = oldNameOffenders(repo);
+    if (offenders === null) return;
     fail(offenders, `Use the Ovis names: OVIS_* for settings, ovis_token and ovis_device for cookies, ovis:* for browser storage keys, .ovis for pasted files. The old names are read only by the files in CARRY_OVER (${scripts}/conventions.test.ts), which carry an older install over.`);
+  });
+
+  it("refuses an old setting name outside CARRY_OVER, and finds no Ovis name", () => {
+    const root = mkdtempSync(join(tmpdir(), "ovis-old-names-"));
+    try {
+      gitIn(root, "init", "-q");
+      // spelled in pieces so that this file does not hold the old name the scan above looks for
+      const old = `const token = process.env.${["HERDR", "WEB", "TOKEN"].join("_")};\n`;
+      writeFileSync(join(root, "old.ts"), old);
+      writeFileSync(join(root, "install.sh"), old);
+      writeFileSync(join(root, "new.ts"), "const token = process.env.OVIS_TOKEN;\n");
+      expect(oldNameOffenders(root)).toEqual(["old.ts"]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 

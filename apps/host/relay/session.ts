@@ -25,17 +25,16 @@ import type { ListingVerdict } from "../account/mailbox.ts";
 import { PENDING_MS } from "../account/pending.ts";
 import { pullForRefusedSignIn } from "./refused-signin.ts";
 import { accountSignInRefusal } from "../account/account-signin.ts";
-import { handleRequest } from "../routes/dispatch.ts";
 import type { RequestServices, ServerContext } from "../routes/dispatch.ts";
 import { jsonResponse } from "../platform/http.ts";
 import type { EventStreamBudget } from "../routes/machine-api.ts";
 import { VirtualSocket, type RelaySocketHandlers } from "./virtual-socket.ts";
 import { logAccess } from "../platform/connection-diagnostics.ts";
+import { RELAY_ORIGIN, relayClock } from "./clock.ts";
 
 /** The PC a first join waits on, as the phone names it (PAIR_CHALLENGE `approve_on`); any other system is a PC. */
 const APPROVER_OF: Partial<Record<NodeJS.Platform, PairApprover>> = { darwin: "mac", win32: "windows", linux: "linux" };
 
-export const RELAY_ORIGIN = "https://relay.ovis.invalid";
 /** How long a sign-in waits for the account service's word on this PC's listing: with a refused sign-in's pull before it, still inside the device's ADMISSION_MS. */
 export const LISTING_WAIT_MS = 4_000;
 /**
@@ -47,13 +46,6 @@ export const JOIN_ADMISSION_WAIT_MS = 8_000;
 export const REKEY_EVERY = 65_536;
 const SOURCE_LIMIT = 3 * 1024 * 1024;
 const SESSION_LIMIT = 32 * 1024 * 1024;
-export const relayClock: MuxClock = {
-  now: () => performance.now(),
-  setTimeout: (callback, milliseconds) => {
-    const timer = setTimeout(callback, milliseconds);
-    return () => clearTimeout(timer);
-  },
-};
 
 /** Shared by HTTP and the WebSocket adapter; client identity headers never become Request headers. */
 export function relayHeaders(list: HeaderList): Headers {
@@ -107,7 +99,7 @@ export interface RelaySessionOptions {
   readonly routingOverhead: number;
   readonly maxWireMessageBytes: number;
   readonly clock?: MuxClock;
-  readonly dispatch?: typeof handleRequest;
+  readonly dispatch?: RequestServices["dispatch"];
   /** The core's SocketLike handlers. Without either adapter, WS_OPEN is refused. */
   readonly websocket?: RelaySocketHandlers;
   /** Owns the upgrade and socket lifecycle, including stream disposal. Absent adapters refuse WS_OPEN. */
@@ -502,6 +494,10 @@ export class RelaySession implements ResumeHost {
       case FrameType.HELLO:
         if (this.state !== "hello") { this.close("protocol_error"); return; }
         if (!frame.payload.versions.includes(1)) { this.close("unsupported_version"); return; }
+        this.resumeSelected = this.candidates !== undefined && this.options.resumeTable !== undefined && frame.payload.features.includes(E2EE_RESUME);
+        // this HELLO is the device's only offer: without resume, no later AUTH can use the candidates, so they go now,
+        // before the device store (its account policy below) or the pairing service runs. The transport keys stay for the sign-in
+        if (!this.resumeSelected) this.forgetResume();
         // selected only where it can finish: a protected channel to bind the digits to
         if (frame.payload.features.includes(PAIR_SAS_FEATURE) && !this.options.signInOnly && !this.options.noSasPairing) this.sasBinding = channelBinding(this.options.channel);
         this.hinting = this.options.relayHints !== undefined && frame.payload.features.includes(RELAY_HINTS);
@@ -526,11 +522,7 @@ export class RelaySession implements ResumeHost {
         if (this.pcCodeAdd && this.options.services.devices.accountPolicyActive()) selected.push(PC_CODE_ACCOUNT_ONLY);
         const rekeyEvery = frame.payload.features.includes(E2EE_REKEY) ? this.options.rekeyEvery ?? REKEY_EVERY : undefined;
         if (rekeyEvery !== undefined) selected.push(E2EE_REKEY);
-        this.resumeSelected = this.candidates !== undefined && this.options.resumeTable !== undefined && frame.payload.features.includes(E2EE_RESUME);
-        // this HELLO is the device's only offer: without resume, no later AUTH can use the candidates, so they go now,
-        // before the device store or the pairing service runs. The transport keys stay for the sign-in
         if (this.resumeSelected) selected.push(E2EE_RESUME);
-        else this.forgetResume();
         // the strip check is selected whenever it is offered, whatever else this PC selects: a device reads a WELCOME
         // without the digest as a PC from before it. Every channel this PC opens kept its hello's bytes
         const helloSha256 = frame.payload.features.includes(E2EE_SUITE) ? helloDigest(this.options.channel) : undefined;
@@ -980,7 +972,7 @@ export class RelaySession implements ResumeHost {
 
   private async websocket(stream: WsStream, exchange: RelayWebSocketRequest): Promise<void> {
     try {
-      const response = await (this.options.dispatch ?? handleRequest)(exchange.request, exchange.context);
+      const response = await (this.options.dispatch ?? this.options.services.dispatch)(exchange.request, exchange.context);
       if (!stream.live || this.state !== "ready") {
         exchange.upgrade?.data.relay?.close();
         await response?.body?.cancel();
@@ -1063,7 +1055,7 @@ export class RelaySession implements ResumeHost {
       const context = this.context(device, timeout, () => false, budget);
       if (stream.request.body === "stream") stream.accept();
       // a device that waits to link gets its two calls and nothing else: refused here, before any route runs
-      const response = device.provisional && !linkStep(request) ? linkRequired() : await (this.options.dispatch ?? handleRequest)(request, context);
+      const response = device.provisional && !linkStep(request) ? linkRequired() : await (this.options.dispatch ?? this.options.services.dispatch)(request, context);
       if (!stream.live || stream.final) { await response?.body?.cancel(); return; }
       if (!response) { stream.reset("internal_error"); return; }
       reader = response.body?.getReader();
