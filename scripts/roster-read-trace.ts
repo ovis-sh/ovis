@@ -118,22 +118,34 @@ function startRosterReadTrace(): void {
       });
       const response = fetched(input, init);
       if (traced === null) return response;
-      response.then((answer) => observe("read answer", () => {
-        traced["state"] = "answered";
-        traced["doneAt"] = Date.now() - since;
+      // the app's read ends with its body (rosterFeed.ts readRoster), or at the headers of an answer that is not ok,
+      // whose body it never reads: until then the read is pending, whatever its headers said
+      response.then((answer) => observe("read headers", () => {
+        traced["headersAt"] = Date.now() - since;
         traced["status"] = answer.status;
         traced["ok"] = answer.ok;
+        if (!answer.ok) {
+          traced["state"] = "answered";
+          traced["doneAt"] = traced["headersAt"];
+          traced["body"] = "not read by the app: the answer is not ok";
+          return;
+        }
+        traced["body"] = "pending";
         let body: Promise<unknown>;
         try {
           body = answer.clone().json();
         } catch (error) {
-          traced["body"] = `not read: ${String(error)}`;
+          traced["body"] = `not readable here: ${String(error)}`;
           return;
         }
         body.then((parsed) => observe("read body", () => {
+          traced["state"] = "answered";
+          traced["doneAt"] = Date.now() - since;
           traced["body"] = "parsed";
           traced["roster"] = rosterOf(parsed);
         }), (error: unknown) => observe("read body", () => {
+          traced["state"] = "answered";
+          traced["doneAt"] = Date.now() - since;
           traced["body"] = `not parsed: ${String(error)}`;
         }));
       }), (error: unknown) => observe("read failure", () => {
@@ -223,7 +235,10 @@ async function rosterRowState(page: Page, machineId: string, paneId: string): Pr
       }
       if (typeof entry["read"] !== "number") return entry;
       if (entry["socket"] === undefined) return { ...entry, inferred: "unknown: not started with a notice" };
-      if (entry["state"] === "pending") return { ...entry, inferred: "pending: its subscription's follow-up read waits behind it" };
+      if (entry["state"] === "pending") {
+        const stage = entry["headersAt"] === undefined ? "no headers yet" : entry["body"] === "pending" ? "headers in, body pending" : `headers in, body ${String(entry["body"])}`;
+        return { ...entry, inferred: `pending (${stage}): its subscription's follow-up read waits behind it` };
+      }
       if (entry["state"] === "failed") return { ...entry, inferred: "failed: no roster from it" };
       if (endedOn(entry["socket"], num(entry["at"]), num(entry["doneAt"]))) return { ...entry, inferred: "dropped: its subscription ended while it was out" };
       if (entry["ok"] !== true || entry["body"] !== "parsed" || entry["roster"] === "no machines list") return { ...entry, inferred: "not applied: no roster in the answer (retried after 5 s)" };
@@ -236,22 +251,43 @@ async function rosterRowState(page: Page, machineId: string, paneId: string): Pr
     } catch (error) {
       held = { error: `the Agents list's props could not be read: ${String(error)}` };
     }
+    // a DOM node keeps the fiber it was made with, which after an update may be the one not committed: the props are
+    // read on the committed tree, found from the root both trees share
     function heldRoster(): unknown {
       const section = document.querySelector(".agents-sidebar");
       if (!section) return "no Agents list";
       const fiberKey = Object.keys(section).find((name) => name.startsWith("__reactFiber$"));
-      type Fiber = { memoizedProps?: { machines?: unknown }; return?: Fiber | null };
-      let fiber = fiberKey ? (section as unknown as Record<string, Fiber>)[fiberKey] : undefined;
-      while (fiber && !Array.isArray(fiber.memoizedProps?.machines)) fiber = fiber.return ?? undefined;
-      if (!fiber) return "no machines prop above the Agents list";
+      type Fiber = { tag?: number; stateNode?: unknown; memoizedProps?: { machines?: unknown }; return?: Fiber | null; child?: Fiber | null; sibling?: Fiber | null };
+      const own = fiberKey ? (section as unknown as Record<string, Fiber>)[fiberKey] : undefined;
+      if (!own) return { unknown: "no React fiber on the Agents list" };
+      let top = own;
+      while (top.return) top = top.return;
+      const committed = top.tag === 3 ? (top.stateNode as { current?: Fiber } | null)?.current : undefined;
+      if (!committed) return { unknown: "no React root above the Agents list" };
+      const parentOf = new Map<Fiber, Fiber>();
+      const stack: Fiber[] = [committed];
+      let found: Fiber | undefined;
+      while (stack.length > 0 && found === undefined) {
+        const fiber = stack.pop()!;
+        if (fiber.stateNode === section) found = fiber;
+        for (let child = fiber.child; child; child = child.sibling) {
+          parentOf.set(child, fiber);
+          stack.push(child);
+        }
+        if (parentOf.size > 200_000) return { unknown: "the committed tree is too large to search" };
+      }
+      if (found === undefined) return { unknown: "the Agents list is not in the committed tree" };
+      let fiber: Fiber | undefined = found;
+      while (fiber && !Array.isArray(fiber.memoizedProps?.machines)) fiber = parentOf.get(fiber);
+      if (!fiber) return { unknown: "no machines prop above the Agents list in the committed tree" };
       const machines = fiber.memoizedProps!.machines as { id: string; state?: string; snapshot?: { workspaces?: { workspace_id: string }[]; panes?: { pane_id: string; workspace_id?: string; agent?: string | null; agent_status?: string }[] } | null }[];
       const row = machines.find((candidate) => candidate.id === machine);
-      if (!row) return { source: "the Agents list's machines prop", machine: "absent" };
+      if (!row) return { source: "the Agents list's machines prop, committed tree", machine: "absent" };
       const target = row.snapshot?.panes?.find((candidate) => candidate.pane_id === pane);
       const workspace = target?.workspace_id;
       const listed = workspace !== undefined && row.snapshot?.workspaces?.some((candidate) => candidate.workspace_id === workspace) === true;
       return {
-        source: "the Agents list's machines prop",
+        source: "the Agents list's machines prop, committed tree",
         state: row.state,
         pane: target ? `${target.agent ?? "-"}:${target.agent_status ?? "?"}` : "absent",
         workspace: workspace === undefined ? "unknown" : `${workspace} ${listed ? "listed" : "absent"}`,
