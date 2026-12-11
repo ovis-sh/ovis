@@ -40,8 +40,11 @@ function decisionProblems(name: string, text: string, exists: (path: string) => 
     return problems;
   }
   if (excepts) {
+    // its shape only: a decision stays as written, and a tsconfig gone since leaves it granting nothing
+    // (scripts/guards/tsconfig-flags.ts holds the exceptions in force to real projects)
     const project = fields.at(-1)![2]!;
-    if (!TSCONFIG.test(project) || !exists(project)) bad(`the ${FLAG_EXCEPTION} ${JSON.stringify(project)} is not a tsconfig file git tracks here`, "name the one tsconfig the decision lets stay without a flag, as its path from the repository root");
+    const repoPath = /^[\w.-]+(?:\/[\w.-]+)*$/.test(project) && !project.split("/").some((part) => part === "." || part === "..");
+    if (!repoPath || !TSCONFIG.test(project)) bad(`the ${FLAG_EXCEPTION} ${JSON.stringify(project)} is not one tsconfig path from the repository root`, "name the one tsconfig the decision lets stay without a flag, as its path from the repository root");
   }
   const value = (field: (typeof FIELDS)[number]) => fields[FIELDS.indexOf(field)]![2]!;
   const date = value("Date");

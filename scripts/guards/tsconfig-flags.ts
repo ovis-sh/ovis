@@ -204,7 +204,8 @@ const oneLine = (reason: string): boolean => typeof reason === "string" && reaso
  * is exactly `project`: the field grants the exception, and a mention anywhere else in the record grants nothing.
  */
 function decides(root: string, decision: string, project: string): boolean {
-  if (typeof decision !== "string" || !decision.startsWith(DECISIONS) || !decision.endsWith(".md") || decision.split("/").includes("..")) return false;
+  // the canonical repo path alone, the one the record keeps: nothing that reaches the file another way
+  if (typeof decision !== "string" || posix.normalize(decision) !== decision || !decision.startsWith(DECISIONS) || !decision.endsWith(".md") || decision.split("/").includes("..")) return false;
   const path = join(root, decision);
   if (!existsSync(path)) return false;
   const granted = readFileSync(path, "utf8").split("\n").flatMap((line) => /^- FlagException: (\S+)$/.exec(line)?.[1] ?? []);
