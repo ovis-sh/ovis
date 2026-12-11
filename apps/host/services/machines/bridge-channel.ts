@@ -50,7 +50,7 @@ const TEXT = 0, BINARY = 1;
  */
 export const BRIDGE_PROLOGUE = new TextEncoder().encode("ovis-bridge-channel/1");
 /** the longest request head the adapter reads before it decides on a caller */
-const HEAD_BYTES = 32 * 1024;
+export const HEAD_BYTES = 32 * 1024;
 
 /** A bridge's channel key: its public half as its registration names it, the pair only the bridge holds. */
 export function newBridgeKey(): { keyPair: KeyPair; publicKey: string } {
@@ -62,7 +62,7 @@ export function newBridgeKey(): { keyPair: KeyPair; publicKey: string } {
  * Writes in order to a Bun socket, holding what it could not take until it drains: within the process's total, past which
  * `overflow` ends its connection. `onLow` hears when what it holds falls back to LOW_WATER.
  */
-class Writer {
+export class Writer {
   private queue: Uint8Array[] = [];
   private queued = 0;
   private ending = false;
@@ -431,7 +431,7 @@ const ANSWER_START = Buffer.from("HTTP/");
  * the final one read after it; a WebSocket's switch (101) and what does not begin as an HTTP answer are handed on as they
  * are, with all that follows. A head is judged by where it ends, whatever parts it came in.
  */
-function readAnswer(bytes: Buffer): AnswerRead {
+export function readAnswer(bytes: Buffer): AnswerRead {
   const start = bytes.subarray(0, ANSWER_START.length);
   if (!ANSWER_START.subarray(0, start.length).equals(start)) return { kind: "on", out: bytes, rest: null };
   const end = headEnd(bytes);
@@ -461,7 +461,7 @@ interface AdapterSide { pipe?: ChannelPipe; held: Uint8Array[]; heldBytes: numbe
  * Holds `bytes` for a connection until its channel opens, within the connection's `held` limit and the process's total;
  * otherwise, and nothing held, the limit it would pass: the caller closes the connection.
  */
-function hold(side: Held, bytes: Uint8Array): "held" | "total" | null {
+export function hold(side: Held, bytes: Uint8Array): "held" | "total" | null {
   if (side.heldBytes + bytes.byteLength > channelLimits.held) return "held";
   if (!charge(bytes.byteLength)) return "total";
   side.held.push(bytes);
@@ -470,7 +470,7 @@ function hold(side: Held, bytes: Uint8Array): "held" | "total" | null {
 }
 /** the answer to a caller refused at a limit */
 const pastLimit = (limit: "held" | "total"): [number, string] => limit === "held" ? [413, "Content Too Large"] : [503, "Service Unavailable"];
-function release(side: Held): Uint8Array[] {
+export function release(side: Held): Uint8Array[] {
   const held = side.held;
   refund(side.heldBytes);
   side.held = [];
