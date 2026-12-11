@@ -101,6 +101,8 @@ export interface Settings {
   restoreReplacedServer: boolean;
   /** hc 0.1.23's restore_screen: a terminal hc brings back after a loss shows the screen it lost (apps/host/herdr-core/restore-screen.ts) */
   restoreLostScreen: boolean;
+  /** the one suggestion to move this PC from herdr to herdr-core was answered (components/MoveSuggestion.tsx): shared, so every device of the PC stops asking */
+  moveSuggestionDismissed: boolean;
   lockedAgents: string[];
   agentNamedGroups: boolean;
   agentGroupNames: string[];
@@ -277,6 +279,7 @@ export const DEFAULT_SETTINGS: Settings = {
   ompHeldFiles: false,
   restoreReplacedServer: false,
   restoreLostScreen: false,
+  moveSuggestionDismissed: false,
   lockedAgents: [],
   agentNamedGroups: false,
   agentGroupNames: [],

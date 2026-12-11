@@ -25,9 +25,15 @@ let reads = 0;
 let starts: unknown[] = [];
 let installs = 0;
 let fetchSpy: ReturnType<typeof spyOn<typeof globalThis, "fetch">>;
+const domGlobals = ["HTMLElement", "Element", "Node"] as const;
+const saved = new Map<string, PropertyDescriptor | undefined>();
 
 beforeEach(() => {
   page = openPage();
+  for (const key of domGlobals) {
+    saved.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: page.window[key] });
+  }
   answers = [offered];
   reads = 0;
   starts = [];
@@ -38,7 +44,7 @@ beforeEach(() => {
     const url = new URL(input instanceof Request ? input.url : input, "http://localhost");
     const method = init?.method ?? (input instanceof Request ? input.method : "GET");
     if (url.pathname === "/api/runtime/move" && method === "GET") { reads++; return Response.json(answers.length > 1 ? answers.shift() : answers[0]); }
-    if (url.pathname === "/api/runtime/move" && method === "POST") { starts.push(JSON.parse(String(init?.body))); return Response.json({ accepted: true }, { status: 202 }); }
+    if (url.pathname === "/api/runtime/move" && method === "POST") { starts.push(typeof init?.body === "string" ? JSON.parse(init.body) : null); return Response.json({ accepted: true }, { status: 202 }); }
     if (url.pathname === "/api/runtime/move/install" && method === "POST") { installs++; return Response.json({ installed: true }); }
     return new Response(null, { status: 503 });
   }, { preconnect: () => {} }));
@@ -46,6 +52,11 @@ beforeEach(() => {
 afterEach(async () => {
   await page.close();
   fetchSpy.mockRestore();
+  for (const [key, descriptor] of saved) {
+    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+    else Reflect.deleteProperty(globalThis, key);
+  }
+  saved.clear();
 });
 
 /** lets the answers the page asked for arrive, a bounded number of turns, until `shown` holds */
