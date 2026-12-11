@@ -61,16 +61,7 @@ try {
     $pointer = Join-Path $Data 'bin\hc-current'
     if (Test-Path -LiteralPath $pointer -PathType Leaf) {
         $name = [IO.File]::ReadAllText($pointer).TrimEnd("`n")
-        if ($name -cmatch '^hc-[A-Za-z0-9._-]{1,80}
-    $reply = (& $Hc server stop 2>$null | Out-String)
-    if ($LASTEXITCODE -eq 0 -and $reply.Contains('"stopped":true')) { Write-Output "the herdr-core server of session $session is stopped, with the terminals in it; cores on other sessions keep running" }
-    elseif ($LASTEXITCODE -eq 0 -and $reply.Contains('"stopped":false')) { Write-Output "the herdr-core server of session $session had already ended; nothing was stopped" }
-    else { Write-Output "could not stop the herdr-core server of session $session (exit code $LASTEXITCODE); it may still run. $hand" }
-} catch {
-    Write-Output "could not check the herdr-core server of this install: $($_.Exception.Message). $hand"
-}
-exit 0
- -and -not $name.Contains('..')) {
+        if ($name -cmatch '^hc-[A-Za-z0-9._-]{1,80}$' -and -not $name.Contains('..')) {
             $set = Join-Path $Data "bin\$name\herdr-core.exe"
             if (Test-Path -LiteralPath $set -PathType Leaf) { $Hc = $set }
         }

@@ -122,7 +122,7 @@ export async function installCore(bundled: string, dir: string, env: Env, log: W
   if (current !== null && sameBytes(bundled, current)) return current;
   const [have, want] = await Promise.all([current === null ? null : hcVersion(current, env), hcVersion(bundled, env)]);
   if (current !== null && have !== null && want !== null && compareVersions(have, want) >= 0) return current;
-  const name = `hc-${want ?? "unknown"}-${createHash("sha256").update(readFileSync(bundled)).digest("hex").slice(0, 8)}`;
+  const name = `hc-${want?.join(".") ?? "unknown"}-${createHash("sha256").update(readFileSync(bundled)).digest("hex").slice(0, 8)}`;
   const set = join(dir, name);
   try {
     if (!existsSync(set)) placeSet(bundled, set);
