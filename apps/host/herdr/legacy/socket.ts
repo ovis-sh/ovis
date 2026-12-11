@@ -2,9 +2,9 @@ import { makeLineReader } from "../../../../packages/hc/line-reader.ts";
 import { checkedHerdrSocket, type EventFrame, HerdrError, type HerdrSubscription, isRecord, LARGE_REPLY_BYTES, LARGE_REPLY_METHODS, LINE_BYTES, refuseLiveHerdr, type SubscribeHandlers, type Subscription } from "../channel.ts";
 
 /**
- * The client of herdr's own socket: legacy herdr, the runtime herdr-core replaces. Nothing outside this folder imports
- * it but the runtime selector (apps/host/herdr/runtime-select.ts), which dials here an address no runtime of this
- * process serves (apps/host/herdr/legacy.conventions.test.ts holds that), so this folder can go as one piece.
+ * The client of herdr's own socket: legacy herdr, the runtime herdr-core replaces. The runtime selector
+ * (apps/host/herdr/runtime-select.ts) dials here an address no runtime of this process serves. No other non-test code
+ * imports or names a path into this folder (apps/host/legacy-herdr.conventions.test.ts), so it can go as one piece.
  */
 
 /**
