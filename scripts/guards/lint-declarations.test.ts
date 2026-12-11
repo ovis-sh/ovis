@@ -1,10 +1,10 @@
 import { describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { repo } from "../source-scan.ts";
-import { LintSetupError, lint, lintCounts, readReport } from "../ratchets/lint.ts";
+import { LintSetupError, gitAt, lint, lintCounts, readReport, writeMoves } from "../ratchets/lint.ts";
 import { LINT_CORRECTNESS } from "../ratchets/measure.ts";
 
 describe("the declarations a type-aware lint reads", () => {
@@ -14,6 +14,7 @@ describe("the declarations a type-aware lint reads", () => {
    * A checkout as a fresh clone has it, nothing built: src/ imports lib/, a project tsconfig.build.json builds into
    * .tsbuild/, through tsconfig.json's reference with disableSourceOfProjectReferenceRedirect, as the repository's
    * vendor boundary is. src/use.ts is clean once lib's declarations are there, and holds an error type while they are not.
+   * Its scripts/typecheck.ts is the repository's in small: the declaration build, then the sources against it.
    */
   const fresh = (lib: string) => {
     const root = mkdtempSync(join(tmpdir(), "ovis-lint-declarations-"));
@@ -26,6 +27,14 @@ describe("the declarations a type-aware lint reads", () => {
       "lib/tsconfig.json": JSON.stringify({ compilerOptions: { ...options, composite: true, emitDeclarationOnly: true, rootDir: ".", outDir: "../.tsbuild/lib" }, include: ["*.ts"] }),
       "lib/value.ts": lib,
       "src/use.ts": 'import type { Value } from "../lib/value.ts";\nexport type Either = Value | string;\n',
+      "scripts/typecheck.ts": [
+        'for (const args of [["-b", "tsconfig.build.json", "--emitDeclarationOnly"], ["-p", "tsconfig.json", "--noEmit"]]) {',
+        '  const run = Bun.spawnSync([process.execPath, "--bun", "tsc", ...args], { stdout: "inherit", stderr: "inherit" });',
+        "  if (run.exitCode !== 0) process.exit(run.exitCode ?? 1);",
+        "}",
+        "",
+      ].join("\n"),
+      ".gitignore": "node_modules\n.tsbuild\n",
     };
     for (const [file, text] of Object.entries(files)) {
       mkdirSync(dirname(join(root, file)), { recursive: true });
@@ -43,6 +52,19 @@ describe("the declarations a type-aware lint reads", () => {
     }
   };
   const built = (root: string) => existsSync(join(root, ".tsbuild", "lib", "value.d.ts"));
+  /** The message of the LintSetupError `run` throws. */
+  const setupError = (run: () => unknown): string => {
+    let thrown: unknown;
+    try {
+      run();
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(LintSetupError);
+    return (thrown as Error).message;
+  };
+  /** A source the declaration build leaves out that does not typecheck: it imports a module that is not there. */
+  const unresolved = 'import type { Gone } from "./gone.ts";\nexport type Missing = Gone | string;\n';
 
   it("are built before lint judges a checkout that has none, which then passes as it does after typecheck", inFresh((root) => {
     // what oxlint alone reports there: the import is an error type while lib's declarations are missing
@@ -57,14 +79,7 @@ describe("the declarations a type-aware lint reads", () => {
   }), LIMIT);
 
   it("that do not build stop lint as a setup error, in one line naming the build, before any type rule is judged", inFresh((root) => {
-    let thrown: unknown;
-    try {
-      lint(["--type-aware", "src"], root, () => ({}));
-    } catch (error) {
-      thrown = error;
-    }
-    expect(thrown).toBeInstanceOf(LintSetupError);
-    const message = (thrown as Error).message;
+    const message = setupError(() => lint(["--type-aware", "src"], root, () => ({})));
     expect(message.split("\n")).toHaveLength(1);
     expect(message).toContain("tsc -b tsconfig.build.json --emitDeclarationOnly");
     expect(message).toMatch(/value\.ts\(2,14\): error TS2322:/);
@@ -75,4 +90,26 @@ describe("the declarations a type-aware lint reads", () => {
     expect(lintCounts("correctness", root)).toEqual({});
     expect(built(root)).toBe(true);
   }), LIMIT);
+
+  describe("and the typecheck a command that writes a record runs first", () => {
+    it("refuses the tighten measure, in one line, when a file the declaration build leaves out does not typecheck", inFresh((root) => {
+      writeFileSync(join(root, "src", "broken.ts"), unresolved);
+      const message = setupError(() => lintCounts("correctness", root));
+      expect(message.split("\n")).toHaveLength(1);
+      expect(message).toContain("scripts/typecheck.ts");
+      expect(message).toMatch(/broken\.ts\(1,\d+\): error TS2307:/);
+    }), LIMIT);
+
+    it("refuses --moves when the typecheck fails, and writes no record", inFresh((root) => {
+      const git = gitAt(root);
+      git("init", "-q");
+      git("add", "-A");
+      git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "base");
+      const base = git("rev-parse", "HEAD").stdout.trim();
+      writeFileSync(join(root, "src", "broken.ts"), unresolved);
+      const message = setupError(() => writeMoves(root, { RATCHET_BASE: base }));
+      expect(message).toMatch(/broken\.ts\(1,\d+\): error TS2307:/);
+      expect(readFileSync(join(root, LINT_CORRECTNESS), "utf8")).toBe("{}");
+    }), LIMIT);
+  });
 });

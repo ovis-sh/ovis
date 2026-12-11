@@ -543,6 +543,16 @@ function typedDiagnostics(root: string): Diagnostic[] {
 /** The oxlint arguments of the lint script of the checkout at `root`. */
 const scriptArguments = (root: string): string[] => lintArguments(readFileSync(join(root, "package.json"), "utf8"));
 
+/**
+ * Writes into each record of the checkout at `root` the moves since the ratchets' base (ratchetBase, from `env`), as
+ * carryMoves tells them from the lint script's diagnostics (typedDiagnostics), and gives the records it wrote.
+ */
+export function writeMoves(root: string = repo, env: Record<string, string | undefined> = process.env): string[] {
+  const since = ratchetBase(env, gitAt(root));
+  if (since === null) throw new LintSetupError("no base to tell a move from: set RATCHET_BASE or fetch origin/main");
+  return carryMoves(root, since, typedDiagnostics(root), scriptArguments(root));
+}
+
 /** Each file's count in `category` as the lint script reads the checkout at `root` (typedDiagnostics). */
 export function lintCounts(category: string, root: string = repo): Record<string, number> {
   const counts = countCodes(typedDiagnostics(root), ceilingCodes(oxlintRules(), category, configuredRules(root)));
@@ -565,11 +575,7 @@ if (import.meta.main) {
     if (!CEILINGS.some(({ category }) => category === args[1])) throw new Error(`--measure takes a held category: ${CEILINGS.map(({ category }) => category).join(", ")}`);
     console.log(JSON.stringify(judged(() => lintCounts(args[1]!)), null, 2));
   } else if (args[0] === "--moves") {
-    const written = judged(() => {
-      const since = ratchetBase();
-      if (since === null) throw new LintSetupError("no base to tell a move from: set RATCHET_BASE or fetch origin/main");
-      return carryMoves(repo, since, typedDiagnostics(repo), scriptArguments(repo));
-    });
+    const written = judged(() => writeMoves());
     console.log(written.length ? `lint: wrote the moves into ${written.join(", ")}` : "lint: no record changed");
   } else {
     const failures = judged(() => lint(args));
