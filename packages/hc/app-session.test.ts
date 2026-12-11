@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { APP_SESSION, APP_SESSION_FILE, appCore, appOwnsSession, readAppSession, writeAppSession } from "./app-session.ts";
 import { sessionSocket } from "./core-socket.ts";
+import { HC_POINTER, HC_SET_NAME, selectedHc } from "./app-hc.ts";
 
 const DESKTOP = join(import.meta.dir, "..", "..", "apps", "desktop");
 const SCRIPT = join(DESKTOP, "linux", "before-remove.sh");
@@ -83,6 +84,28 @@ describe("the uninstallers, which cannot import this, read the session and work 
     ];
     const pairs = ["ovis", "ost"].flatMap((session) => envs.map((env) => ({ shell: shell("session_socket", [session], env), ts: sessionSocket(session, { env, home }) })));
     expect(pairs.map((pair) => pair.shell)).toEqual(pairs.map((pair) => pair.ts));
+  });
+
+  it.skipIf(process.platform !== "linux")("before-remove.sh's app_hc finds the hc the app's next start runs as selectedHc does", () => {
+    const pointers = ["hc-0.1.23-0a1b2c3d\n", "hc-0.1.23-0a1b2c3d", "hc-missing\n", "../elsewhere\n", "hc-0.1.23-0a1b2c3d/../..\n", "hc-\0x\n", "", null];
+    const found = pointers.flatMap((pointer) => [true, false].map((flat) => {
+      const data = tempDir();
+      const bin = join(data, "bin");
+      mkdirSync(join(bin, "hc-0.1.23-0a1b2c3d"), { recursive: true });
+      writeFileSync(join(bin, "hc-0.1.23-0a1b2c3d", "herdr-core"), "", { mode: 0o755 });
+      if (flat) writeFileSync(join(bin, "herdr-core"), "", { mode: 0o755 });
+      if (pointer !== null) writeFileSync(join(bin, HC_POINTER), pointer);
+      return { shell: shell("app_hc", [data], {}) || null, ts: selectedHc(bin, "herdr-core") };
+    }));
+    expect(found.map((pair) => pair.shell)).toEqual(found.map((pair) => pair.ts));
+  });
+
+  it("stop-ovis-core.ps1 runs the hc hc-current selects, by the name pattern selectedHc takes", () => {
+    const ps1 = readFileSync(join(DESKTOP, "windows", "stop-ovis-core.ps1"), "utf8");
+    expect({
+      pointer: /Join-Path \$Data 'bin\\hc-current'/.test(ps1),
+      pattern: /\$name -cmatch '([^']+)'/.exec(ps1)?.[1] ?? null,
+    }).toEqual({ pointer: true, pattern: HC_SET_NAME.source });
   });
 
   it("before-remove.sh hands hc the session it read, never one of its own", () => {

@@ -493,6 +493,9 @@ export async function rediscoverHc(options: Omit<FindHcOptions, "loginShellPath"
 }
 
 let newerWaiting = false;
+export function runningCoreFacts(): { newer_waiting?: true; login_env_missing?: true } {
+  return newerWaiting ? { newer_waiting: true } : {};
+}
 /** What the server running herdr-core found of the desktop app's next hc (newer-hc.ts), told with herdrCoreFacts. */
 export function setNewerHcWaiting(waiting: boolean): void {
   newerWaiting = waiting;

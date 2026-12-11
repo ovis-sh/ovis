@@ -12,7 +12,7 @@ const VERSION_TIMEOUT_MS = 10_000;
  * (OVIS_HC_BIN). The running core keeps its hc until it stops; Settings says so. Only the desktop app's server
  * (OVIS_HC_BIN_BUNDLED) has such a copy.
  */
-export async function newerHcWaiting(running: string, env: Env): Promise<boolean> {
+export async function newerHcWaiting(running: string, env: Env, _hcEnv: Env = env): Promise<boolean> {
   const own = env["OVIS_HC_BIN_BUNDLED"] === "1" ? env["OVIS_HC_BIN"] : undefined;
   if (!own) return false;
   const staged = join(`${dirname(own)}.next`, basename(own));

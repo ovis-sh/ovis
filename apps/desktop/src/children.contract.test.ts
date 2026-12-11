@@ -3,14 +3,15 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readlinkS
 import { join } from "node:path";
 import { coreFolder, IsolatedCore, stoppedCleanly } from "../../../scripts/test-hc.ts";
 import { APP_SESSION_FILE, writeAppSession } from "../../../packages/hc/app-session.ts";
+import { selectedHc } from "../../../packages/hc/app-hc.ts";
 import { installCore, openLog } from "./children.ts";
 
 /**
  * The app's start beside a running core, on a real hc. The app's copy in its data folder is older than the hc it
  * bundles, so the app would update it; that update (`hc update --from`) restarts the running core onto the app's hc.
  * The app never does that to a running core: while one answers, the app's own session's included, it asks hc nothing,
- * the core keeps its pid, uptime and program, the copy stays as it is, and the bundled hc waits whole in `bin.next` for
- * the next start no core answers at. Linux only: the program a process runs is read from /proc.
+ * the core keeps its pid, uptime and program, the copy it runs from stays where and as it is, and the bundled hc is set
+ * beside it in a folder of its own, selected (`hc-current`) for the core's next start. Linux only: the program a process runs is read from /proc.
  */
 const bin = process.env["OVIS_TEST_HC_BIN"];
 const TEST_MS = 60_000;
@@ -76,7 +77,7 @@ describe.skipIf(!bin || process.platform !== "linux")("the app's start beside a 
       await new Promise<void>((resolve) => log.end(resolve));
     }
     const askedByApp = (existsSync(join(root, "asked")) ? readFileSync(join(root, "asked"), "utf8") : "").slice(startedBy.length).trim();
-    return { before, after: await read(), askedByApp, copy, copyBefore, staged: join(userData, "bin.next", "herdr-core"), bundled };
+    return { before, after: await read(), askedByApp, copy, copyBefore, staged: selectedHc(data, "herdr-core"), bundled };
   }
 
   it.each([
@@ -87,7 +88,7 @@ describe.skipIf(!bin || process.platform !== "linux")("the app's start beside a 
     { kind: "own", session: "ost" },
   ] as const)("leaves a running core as it runs, the app's own included, asks hc nothing, and stages the bundled hc (%o)", async (at) => {
     const { before, after, askedByApp, copy, copyBefore, staged, bundled } = await running(at);
-    expect({ pid: after.pid, program: after.program, askedByApp, copy: readFileSync(copy, "utf8"), staged: readFileSync(staged) })
+    expect({ pid: after.pid, program: after.program, askedByApp, copy: readFileSync(copy, "utf8"), staged: staged === null ? null : readFileSync(staged) })
       .toEqual({ pid: before.pid, program: before.program, askedByApp: "", copy: copyBefore, staged: readFileSync(bundled) });
     expect(after.uptime_ms).toBeGreaterThanOrEqual(before.uptime_ms);
   }, TEST_MS);

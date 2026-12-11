@@ -143,6 +143,9 @@ let coreFix: Promise<CoreEnvironmentFix> = Promise.resolve("unchanged");
 export function coreEnvironmentSettled(): Promise<CoreEnvironmentFix> {
   return coreFix;
 }
+export function coreFactsSettled(): Promise<void> {
+  return coreFix.then(() => {});
+}
 
 let connection: HcConnection | null = null;
 

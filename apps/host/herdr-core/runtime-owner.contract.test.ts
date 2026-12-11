@@ -1,23 +1,21 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { copyFileSync, mkdirSync, readlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { coreFolder, IsolatedCore, pidAlive, settle, stoppedCleanly } from "../../../scripts/test-hc.ts";
+import { coreFolder, IsolatedCore, stoppedCleanly } from "../../../scripts/test-hc.ts";
 import { APP_SESSION_FILE, writeAppSession } from "../../../packages/hc/app-session.ts";
 import { resetPtyHostForTests } from "../pty/host.ts";
 import { hcVersion } from "./discovery.ts";
-import { coreEnvironmentSettled, type RuntimeAgents, startRuntime } from "./runtime.ts";
+import { coreFactsSettled, type RuntimeAgents, startRuntime } from "./runtime.ts";
 
 /** this PC's agents are not read here: herdr-core starts without them */
 const noAgents: RuntimeAgents = { adapter: { opencodeTitled: () => [], opencodeRoots: () => [] }, resumeReports: () => null };
 
 /**
- * A server reaching a real core that runs with a NO_COLOR its login does not set, which the server's one-time
- * environment fix restarts (`server.restart`). Only the desktop app's server (OVIS_DESKTOP_APP, and the app's
- * OVIS_APP_SESSION_FILE) restarts a core, and only one positively the app's: the one listener at the exact address of
- * the recorded session, held by a process whose own environment serves that session there. A core serving another
- * session at that address, one hc reaches through HC_SOCKET or a socket its config names, and every core a plugin's or
- * the CLI's server reaches (an inherited file included) stay as they run. Linux only: listeners and their holders are
- * read from /proc.
+ * A server reaching a real core that runs with a NO_COLOR its login does not set. No process of Ovis starts a core as
+ * its own child (`hc connect` and `hc server start` leave it to a process of its own), so the server restarts none:
+ * the desktop app's own core on its recorded session, one serving another session at that address, one hc reaches
+ * through HC_SOCKET or a socket its config names, and one a plugin's or the CLI's server reaches all keep their pid,
+ * uptime and program, on every hc. Linux only: the program a process runs is read from /proc.
  */
 const bin = process.env["OVIS_TEST_HC_BIN"];
 const TEST_MS = 60_000;
@@ -80,14 +78,11 @@ describe.skipIf(!bin || process.platform !== "linux")("the server's environment 
     if (version === null) throw new Error(`${hc} --version named no hc version`);
     const adapter = await startRuntime(join(root, "ovis-state"), noAgents, async () => ({ bin: hc, version }));
     if (!adapter) throw new Error("runtime did not start");
-    let fix: Awaited<ReturnType<typeof coreEnvironmentSettled>>;
     try {
-      fix = await coreEnvironmentSettled();
+      await coreFactsSettled();
     } finally {
       await adapter.stop();
     }
-    // hc's `server.restart` answers before the next core takes over: a core not left as another's is waited for to end
-    if (fix !== "not-own") await settle(() => !pidAlive(before.pid), 10_000);
     return { before, after: await running() };
   }
 
@@ -96,15 +91,11 @@ describe.skipIf(!bin || process.platform !== "linux")("the server's environment 
     { kind: "HC_SOCKET elsewhere" },
     { kind: "config names a socket" },
     { kind: "own", session: "ovis", desktop: false },
-  ] as const)("leaves a core that is not positively the desktop app's as it runs: the same pid, uptime and program (%o)", async (at) => {
+    { kind: "own", session: "ovis", desktop: true },
+    { kind: "own", session: "ost", desktop: true },
+  ] as const)("leaves the core it reaches as it runs, the desktop app's own included: the same pid, uptime and program (%o)", async (at) => {
     const { before, after } = await serve(at);
     expect({ pid: after.pid, program: after.program }).toEqual({ pid: before.pid, program: before.program });
     expect(after.uptime_ms).toBeGreaterThanOrEqual(before.uptime_ms);
-  }, TEST_MS);
-
-  it.each(["ovis", "ost"])("restarts the core of the app's recorded session %s with the login's environment, whoever started it", async (session) => {
-    const { before, after } = await serve({ kind: "own", session, desktop: true });
-    expect(after.pid).not.toBe(before.pid);
-    expect(after.program).toBe(before.program);
   }, TEST_MS);
 });
