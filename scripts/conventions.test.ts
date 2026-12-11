@@ -681,6 +681,9 @@ describe("browser contexts", () => {
     expect(directContextKeys(call("serviceWorkers: \"allow\","), `${scripts}/b-harness.ts`)).not.toEqual([key!]);
     const long = `const context = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: "dark", deviceScaleFactor: 3, isMobile: true, hasTouch: true, locale: "en-US", serviceWorkers: `;
     expect(directContextKeys(`${long}"block" });`, `${scripts}/a.ts`)).not.toEqual(directContextKeys(`${long}"allow" });`, `${scripts}/a.ts`));
+    // the text of a multi-line literal argument is the argument: its own lines keep their spaces
+    const literal = (inner: string) => `const context = await browser.newContext({ storageState: \`{\n${inner}"a": 1\n}\` });`;
+    expect(directContextKeys(literal("  "), `${scripts}/a.ts`)).not.toEqual(directContextKeys(literal(" "), `${scripts}/a.ts`));
   });
 
   it("reads every folder of the scripts role in the tree it is given, less the shared factory, for a move", () => {

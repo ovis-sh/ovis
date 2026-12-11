@@ -67,6 +67,27 @@ const LAUNCHERS: Readonly<Record<string, readonly string[]>> = {
 };
 
 interface Found { contexts: string[]; launches: string[]; contextKeys: string[] }
+
+/**
+ * A call's text with each line's indentation trimmed outside its string and template literals, whose text stays as
+ * written: a move may indent the call anew, and any other change (inside a literal too) makes it another call.
+ */
+function callKey(call: ts.CallExpression, source: ts.SourceFile): string {
+  const literals: ts.Node[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateExpression(node)) literals.push(node);
+    else ts.forEachChild(node, visit);
+  };
+  visit(call);
+  const trimmed = (text: string): string => text.split("\n").map((line) => line.trim()).join("\n");
+  let key = "";
+  let at = call.getStart(source);
+  for (const literal of literals) {
+    key += trimmed(source.text.slice(at, literal.getStart(source))) + literal.getText(source);
+    at = literal.end;
+  }
+  return key + trimmed(source.text.slice(at, call.end));
+}
 const scanned = new Map<string, { text: string; found: Found }>();
 
 function scan(file: string, text: string): Found {
@@ -118,8 +139,7 @@ function scan(file: string, text: string): Found {
         const { name } = called;
         if (name === "newContext" || name === "launchPersistentContext" || (name === "newPage" && isBrowser(called.on))) {
           found.contexts.push(where(called.at));
-          // the whole call, each line trimmed: a move may indent it anew, any other change makes it another call
-          found.contextKeys.push(node.getText(source).split("\n").map((line) => line.trim()).join("\n"));
+          found.contextKeys.push(callKey(node, source));
         }
         if (name === "launch" || name === "launchPersistentContext") found.launches.push(where(called.at));
       }
