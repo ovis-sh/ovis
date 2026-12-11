@@ -105,7 +105,9 @@ const serveOffRealPorts = ((options: Parameters<typeof Bun.serve>[0]) => offReal
 function launchEnv(extra: Record<string, string | undefined> = {}): Record<string, string | undefined> {
   const bin = join(scratch, "bin");
   const env: Record<string, string | undefined> = { ...process.env, PATH: `${bin}:${process.env["PATH"] ?? ""}`, HOME: scratch, HERDR_PLUGIN_STATE_DIR: join(scratch, "state") };
-  for (const key of ["HERDR_PLUGIN_CONFIG_DIR", "PORT", "HOST", "OVIS_TOKEN", "OVIS_STATE_DIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME"]) delete env[key];
+  // a shell that runs this PC as a machine profile (OVIS_PREVIEW=fleet, OVIS_PROFILE=machine) would send every command
+  // to the profile's door: a test that wants that profile passes both in `extra`
+  for (const key of ["HERDR_PLUGIN_CONFIG_DIR", "PORT", "HOST", "OVIS_TOKEN", "OVIS_STATE_DIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "OVIS_PREVIEW", "OVIS_PROFILE"]) delete env[key];
   if (!("PORT" in extra)) env["PORT"] = String(quietPort());
   env["BUN_OPTIONS"] = `${process.env["BUN_OPTIONS"] ?? ""} --preload ${GUARD}`.trim();
   env["OVIS_TEST_REAL_PORTS_LOG"] = join(scratch, "real-ports.log");
@@ -884,10 +886,13 @@ describe("starts at the same moment", () => {
     const plugins = join(scratch, "plugins");
     const legacy = join(plugins, "devswha.herdr-web-ui");
     const current = join(plugins, "devswha.ovis");
-    const old = spawn("sleep", ["30"], { detached: true, stdio: "ignore" });
-    const ours = spawn("sleep", ["30"], { detached: true, stdio: "ignore" });
-    const holder = await holdLock(false, current);
+    let old: ReturnType<typeof spawn> | undefined;
+    let ours: ReturnType<typeof spawn> | undefined;
+    let holder: Awaited<ReturnType<typeof holdLock>> | undefined;
     try {
+      old = spawn("sleep", ["30"], { detached: true, stdio: "ignore" });
+      ours = spawn("sleep", ["30"], { detached: true, stdio: "ignore" });
+      holder = await holdLock(false, current);
       recordStarted(legacy, old.pid!);
       const child = launch(command, { HERDR_PLUGIN_STATE_DIR: current, ...extra });
       const reader = child.stdout.getReader();
@@ -901,8 +906,8 @@ describe("starts at the same moment", () => {
       ended(ours.pid!);
       return { code, out, err, pid: ours.pid! };
     } finally {
-      holder.kill();
-      for (const server of [old, ours]) try { process.kill(-server.pid!, "SIGKILL"); } catch {}
+      holder?.kill();
+      for (const server of [old, ours]) if (server !== undefined) try { process.kill(-server.pid!, "SIGKILL"); } catch {}
     }
   };
 
@@ -967,7 +972,12 @@ describe("starts at the same moment", () => {
       ? `const { withOwnerGuard } = await import(${module}); withOwnerGuard(${JSON.stringify(lock)}, () => { ${say}; require("node:fs").readSync(0, Buffer.alloc(1), 0, 1, null); });`
       : `const { acquireOwnerDirectory } = await import(${module}); const lease = acquireOwnerDirectory(${JSON.stringify(lock)}, { running: "x", starting: "x" }); ${say}; require("node:fs").readSync(0, Buffer.alloc(1), 0, 1, null); lease.release();`;
     const holder = Bun.spawn([process.execPath, "-e", script], { stdin: "pipe", stdout: "pipe", stderr: "inherit" });
-    await readUntil(holder.stdout.getReader(), "HOLDING", "the lock holder");
+    try {
+      await readUntil(holder.stdout.getReader(), "HOLDING", "the lock holder");
+    } catch (error) {
+      holder.kill("SIGKILL");
+      throw error;
+    }
     return {
       release: async () => { await holder.stdin.write("\n"); await holder.stdin.end(); await holder.exited; },
       kill: () => holder.kill("SIGKILL"),
