@@ -140,10 +140,11 @@ export interface RowsRenderer {
 
 /**
  * Why a terminal asked to draw with WebGL2 draws with DOM: it lies outside the pane grid the backdrop is under, the
- * page's context was lost for good, it asked for the native scroller, or it shows a picture under its text, which the
- * backdrop (under the pane) cannot put between text and backgrounds. Each is that pane's alone, and one way.
+ * page's context was lost for good, it asked for the native scroller, it shows a picture under its text, which the
+ * backdrop (under the pane) cannot put between text and backgrounds, or it is peeked over the chat, whose surfaces cover
+ * the backdrop. Each is that pane's alone, and one way.
  */
-export type RendererFallback = "outside-pane-grid" | "context-lost" | "native-scroll" | "pictures-below-text";
+export type RendererFallback = "outside-pane-grid" | "context-lost" | "native-scroll" | "pictures-below-text" | "chat-peek";
 
 /**
  * `kind` is the text layer asked for: WebGL2 where the page's host can draw, else DOM. `onKind` is told the kind in use
@@ -403,6 +404,8 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
       if (nativeScroller.active) nativeScroller.reset();
     },
     draw(selection, atBottom, announceNew) {
+      // a terminal peeked over the chat lies on the chat's own surfaces, which cover the backdrop under the grid
+      if (dom === null && screen.closest(".terminal-stack.is-peek")) domLayer("chat-peek");
       const { changed, dirty } = textLayer.paint((visit) => vt.frame((y, runs) => {
         ownRuns[y] = runs;
         visit(y, guessed(y, runs));
