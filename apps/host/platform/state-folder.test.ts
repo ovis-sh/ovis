@@ -1,8 +1,9 @@
 import { afterEach, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type RuntimeAgents, setRuntime, startRuntime } from "../herdr-core/runtime.ts";
+import { guardLibrary, pinFolder } from "./owner-guard.ts";
 import { claimStateFolder, holdStateFolder, StateFolderRefusal } from "./state-folder.ts";
 
 let cleanup = () => {};
@@ -111,4 +112,36 @@ it.skipIf(process.platform !== "win32")("on Windows a held state folder cannot b
   }
   renameSync(state, join(dir, "moved"));
   expect(readdirSync(dir).sort()).toEqual(["moved"]);
+});
+
+it.skipIf(process.platform !== "win32")("on Windows the pin alone keeps an empty folder from being moved away, before any file in it is open", () => {
+  const dir = scratch();
+  const state = join(dir, "state");
+  mkdirSync(state);
+  const unpin = pinFolder(state);
+  try { expect(() => renameSync(state, join(dir, "moved"))).toThrow(); }
+  finally { unpin(); }
+  expect(readdirSync(state)).toEqual([]);
+});
+
+it.skipIf(process.platform !== "win32")("on Windows the lock file is made in the pinned folder, though a junction above it is pointed elsewhere right after the pin", () => {
+  const dir = scratch();
+  const [first, second] = [join(dir, "first"), join(dir, "second")];
+  for (const folder of [first, second]) mkdirSync(join(folder, "state"), { recursive: true });
+  const above = join(dir, "above");
+  symlinkSync(first, above, "junction");
+  // the folder's own open (the pin) goes through `above` to first\state; at once `above` names second instead
+  guardLibrary.windows = (calls) => ({ ...calls, CreateFileW: (...args) => {
+    const handle = calls.CreateFileW(...args);
+    delete guardLibrary.windows;
+    rmSync(above);
+    symlinkSync(second, above, "junction");
+    return handle;
+  } });
+  const restore = cleanup;
+  cleanup = () => { delete guardLibrary.windows; restore(); };
+  const release = holdStateFolder(join(above, "state"));
+  try {
+    expect({ pinned: existsSync(join(first, "state", "herdr-core.own")), elsewhere: readdirSync(join(second, "state")) }).toEqual({ pinned: true, elsewhere: [] });
+  } finally { release(); }
 });
