@@ -211,11 +211,22 @@ describe("bun run typecheck's environments", () => {
   for (const plant of CHECKED_PLANTS) {
     it(`fail only ${plant.fails} of the checked projects when ${plant.what}`, onCopy((root) => {
       appendFileSync(join(root, plant.file), `\n${plant.code}\n`);
+      // the build typecheck runs first completes cleanly, so the plant is the only thing that can fail
       const built = buildAll(root);
-      expect(built.outcome.failing, built.output).toEqual([]);
-      const checked = TYPECHECK_PROJECTS.map(([project]) => ({ project, ...run(root, ["--bun", "tsc", "-p", project, "--noEmit", "--pretty", "false"]) }));
-      expect(checked.filter(({ output }) => /\berror TS\d+:/.test(output)).map(({ project }): string => project)).toEqual([plant.fails]);
-      expect(checked.find(({ project }) => project === plant.fails)!.output).toContain(`error ${plant.error}:`);
+      const targets = buildTargets(root);
+      expect(built.outcome, built.output).toEqual({ exit: { error: undefined, signal: null, status: 0 }, started: targets, finished: targets, failing: [], unattributed: [] });
+      // every checked project ran to its end: the planted one exits 2 with the plant's error, every other one exits 0 with none
+      // (a tsc that crashed, or that a signal ended, answers neither)
+      for (const [project] of TYPECHECK_PROJECTS) {
+        const checked = run(root, ["--bun", "tsc", "-p", project, "--noEmit", "--pretty", "false"]);
+        const errors = checked.output.split("\n").filter((line) => /\berror TS\d+:/.test(line));
+        if (project === plant.fails) {
+          expect(checked.exit, checked.output).toEqual({ error: undefined, signal: null, status: 2 });
+          expect(errors.length > 0 && errors.every((line) => line.startsWith(`${plant.file}(`) && line.includes(`error ${plant.error}:`)), checked.output).toBe(true);
+        } else {
+          expect([checked.exit, errors], checked.output).toEqual([{ error: undefined, signal: null, status: 0 }, []]);
+        }
+      }
     }), LIMIT);
   }
 });
