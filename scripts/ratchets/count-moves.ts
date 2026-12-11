@@ -1,7 +1,8 @@
 // How a count ratchet tells a move of what it counts from a new item: the files moved since the ratchets' base, the
 // counted items each changed file had there and has now (each by its move key), and which items a file took in from
-// another file that gave them up in the same change. The conventions ratchets (suppressions, fixed sleeps and waits)
-// and the lint ceilings (lint.ts) judge moves with these same functions.
+// another file that gave them up in the same change. The conventions ratchets (suppressions, fixed sleeps and waits,
+// direct contexts) and the lint ceilings (lint.ts) judge moves with these same functions, and their writers (moves.ts,
+// `lint.ts --moves`) write a record's moves with `carried`.
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, posix } from "node:path";
@@ -68,6 +69,22 @@ export function renamesSince(base: string, cwd: string = repo): Map<string, stri
     for (const [, from, to] of changes("-C", "-l0", "--diff-filter=C", base, "--", ...added, ...changed)) if (loads(cwd, from!, to!)) moves.set(to!, from!);
   }
   return moves;
+}
+
+/**
+ * The ratchets' base: the commit RATCHET_BASE names, which must be in the checkout at `cwd`, or else where HEAD left
+ * origin/main; null with neither.
+ */
+export function ratchetBase(env: Record<string, string | undefined> = process.env, cwd: string = repo): string | null {
+  const named = env["RATCHET_BASE"];
+  if (named) {
+    if (gitIn(cwd, "cat-file", "-e", `${named}^{commit}`).status !== 0) throw new Error(`RATCHET_BASE ${named} is not in this checkout: fetch it first, as ci.yml's Fast checks does.`);
+    return named;
+  }
+  const base = gitIn(cwd, "merge-base", "HEAD", "origin/main");
+  if (base.status === 0) return base.stdout.trim();
+  if (env["CI"]) console.log("No base for the ratchets here (no RATCHET_BASE, no origin/main): they compare with nothing.");
+  return null;
 }
 
 /** The text of `file` at the commit `base`, null when it has none. */
@@ -218,6 +235,71 @@ export function movesInto(into: readonly string[], changes: CountChanges, record
 
 /** The files of those given that a move since the ratchets' base covers, each with how much it took in. */
 export type MovedInto = (files: readonly string[]) => ReadonlyMap<string, number>;
+
+/** What a move since the ratchets' base covers of the files given, against `record`, the count record that holds them now. */
+export type MovesInto = (files: readonly string[], record: Readonly<Record<string, number>>) => ReadonlyMap<string, number>;
+
+/**
+ * How a count ratchet tells a move of what it counts: `keys`, the move key of each item it counts in a file's text, and
+ * `scopeOf`, the files it reads in a tree whose files `text` gives (a checkout, or a commit; null for a file that is
+ * missing), or null when that tree cannot say.
+ */
+export type MoveRule = {
+  keys: (code: string, file: string) => string[];
+  scopeOf: (text: (file: string) => string | null) => ((file: string) => boolean) | null;
+  /** the files it reads in the checkout at `cwd`, checked as the count itself checks them; `scopeOf` the checkout's files when absent */
+  checkout?: (cwd: string) => (file: string) => boolean;
+};
+
+/**
+ * Each file the count `rule` tells reads, at the base or now, that changed from `base` to the checkout at `cwd` (one not
+ * yet committed included), by its path now or, when it is gone, at the base. A file renamed since the base, or moved out
+ * leaving a stub that loads it, comes from its old path: its keys at the base are the old path's, and a stub's own are
+ * none. A path that is no file now (a folder) is gone. A base path may give lines only when the count read it at the
+ * base, under the base's own scope.
+ */
+export function countChanges(base: string, rule: MoveRule, cwd: string = repo): CountChanges {
+  const renames = renamesSince(base, cwd);
+  const renamedFrom = new Set(renames.values());
+  const keys = (code: string | null, file: string): string[] => code === null ? [] : rule.keys(code, file);
+  const now = (file: string): string | null => fileText(join(cwd, file));
+  const readNow = rule.checkout?.(cwd) ?? rule.scopeOf(now) ?? (() => false);
+  const readAtBase = rule.scopeOf((file) => atBase(base, file, cwd)) ?? (() => false);
+  const changed = changedSince(base, cwd, renames);
+  const baseKeys = new Map<string, string[]>();
+  const keysAtBase = (source: string): string[] => baseKeys.get(source) ?? baseKeys.set(source, keys(atBase(base, source, cwd), source)).get(source)!;
+  const files = new Map<string, { before: string[]; after: string[]; source: string }>();
+  const sources = new Map<string, string[]>();
+  for (const file of [...changed].sort()) {
+    const source = renames.get(file) ?? file;
+    const sourceRead = readAtBase(source);
+    if (!sourceRead && !readNow(file)) continue;
+    files.set(file, { before: renamedFrom.has(file) && !renames.has(file) ? [] : keysAtBase(source), after: keys(now(file), file), source });
+    if (sourceRead) sources.set(source, keysAtBase(source));
+  }
+  return { files, sources };
+}
+
+/**
+ * `record`, a count record now, with the moves since the ratchets' base written in, as every writer of moves writes
+ * them: the entry of each `changed` file above its count (`now`) comes down to it, and a file above its entry takes its
+ * entry at the base (`before`; a file renamed or copied since, by `renames`, the one of the path it came from, less
+ * what the other files that take that entry hold) and what `moved` says moved into it, never above its count. So a
+ * second run writes the same record, and a new item gets no room. The entries keep the record's order, a new one last.
+ */
+export function carried(record: Readonly<Record<string, number>>, before: Readonly<Record<string, number>>, now: Readonly<Record<string, number>>,
+  changed: Iterable<string>, moved: MovesInto, renames: ReadonlyMap<string, string> = new Map()): Record<string, number> {
+  const next: Record<string, number> = { ...record };
+  for (const file of changed) if (file in next) next[file] = Math.min(next[file]!, now[file] ?? 0);
+  const over = Object.keys(now).filter((file) => now[file]! > (next[file] ?? 0));
+  const credit = over.length > 0 ? moved(over, next) : new Map<string, number>();
+  const from = (file: string): string => renames.get(file) ?? file;
+  for (const file of over) {
+    const others = Object.keys(next).filter((other) => other !== file && from(other) === from(file)).reduce((sum, other) => sum + next[other]!, 0);
+    next[file] = Math.min(now[file]!, Math.max(0, (before[from(file)] ?? 0) - others) + (credit.get(file) ?? 0));
+  }
+  return Object.fromEntries(Object.entries(next).filter(([, count]) => count > 0));
+}
 
 /**
  * The entries of `record` above the base's `before` (a renamed file's under its old path) by more than `movedInto`
