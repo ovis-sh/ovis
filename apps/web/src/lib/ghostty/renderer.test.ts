@@ -398,6 +398,33 @@ test("toggling native scroll off on mouse-mode entry repaints the primary screen
   }
 });
 
+test("the native scroller drops a guess from its rows once the view leaves the bottom, with no output to draw", async () => {
+  Object.defineProperty(globalThis, "document", { configurable: true, value: { createElement: (tag: string) => makeElement(tag) } });
+  const vt = await GhosttyVt.create(20, 4);
+  try {
+    vt.resize(20, 4, 8, 16);
+    vt.setScrollback(1_000_000);
+    const screen = makeElement("div");
+    const renderer = createRowsRenderer(screen as unknown as HTMLElement, vt, () => ({ fontFamily: "monospace", fontSize: 13, minimumContrastRatio: 4.5 }));
+    renderer.fit(20, 4, 8, 16);
+    renderer.setNativeScroll(true);
+    vt.write("1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n$ l");
+    const textLayer = screen.children[0]!.children[1]!;
+    const mounted = () => textLayer.children.map((row) => row.innerHTML).join("");
+    renderer.setPatch({ rows: new Map([[3, [{ x: 3, text: "Q" }]]]), cursor: { x: 4, y: 3 } }, true);
+    renderer.drawNative(() => null, true, false, { baseY: vt.history().scrollback, fromBottom: 0, subRow: 0, hadOutput: true, syncScrollTop: true });
+    expect(mounted()).toContain("ghostty-predicted");
+
+    vt.scrollFromBottom(1);
+    renderer.syncNativeScroll(false, 0, true);
+    expect(mounted()).not.toContain("ghostty-predicted");
+    expect(mounted().replace(/<[^>]*>/g, "")).not.toContain("lQ");
+    renderer.dispose();
+  } finally {
+    vt.dispose();
+  }
+});
+
 test("resetNative clears previous pane text in native mode when no subsequent output arrives", async () => {
   Object.defineProperty(globalThis, "document", {
     configurable: true,

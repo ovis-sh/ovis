@@ -245,6 +245,9 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         secretUp: () => secretNowRef.current() !== null,
         predictiveEcho: () => predictiveEchoRef.current.mode,
         predictiveEchoUnderline: () => predictiveEchoRef.current.underline,
+        // read at every draw: a pane watched, mirrored, followed, recovering, an agent's or holding a draft draws no guess
+        predictionAllowed: () => !observeRef.current && !followRef.current && mirroredRef.current !== true && deps.agentRef.current === null
+          && m.recoveringPane === null && draftHeldForRef.current !== paneRef.current,
       };
       const term = new GhosttyTerminal(termOptions);
       fitLineHeight(term);
@@ -632,6 +635,8 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
           m.lastActivity = performance.now();
           armIdle();
         }
+        // input no longer taken: what was typed before goes unanswered (no key leaves while it is not taken)
+        if (!ready && m.inputWasReady) term.dropPredictions();
         m.inputWasReady = ready;
         setInputReady(ready);
         if (ready && resuming) flushResume();

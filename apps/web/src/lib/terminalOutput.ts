@@ -206,6 +206,7 @@ export function createTerminalOutput(m: TerminalMount) {
     secretNowRef.current = () => { promptReads.now(); return secretRef.current ?? (watchedPrompt(paneRef.current) ? secretScreen.peek() : null); };
     retireOutputRef.current = retireOutput;
     term.replyGate = () => !parsingReplay && !parsingView && parsingOwner === m.outputOwner;
+    term.liveGate = () => parsingCurrentPtyOutput && !parsingReplay && !parsingView && parsingOwner === m.outputOwner;
     if (typeof __HERDR_TEST_HOOKS__ === "boolean" && __HERDR_TEST_HOOKS__) {
       // browser scripts read the parse state and count the output frames written and in flight (never in a release
       // build): at the terminal's door, so the counts are the same whether xterm or libghostty parses the text

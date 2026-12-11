@@ -795,13 +795,20 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
         rowText[y] = runsPlainText(runs);
       });
       const guessesDrawn = patchDirty.size > 0 || patchMoved;
-      for (const y of new Set([...patchDirty, ...patch.rows.keys()])) {
-        const runs = frameRows.get(y) ?? (typeof vt.rowRuns === "function" ? vt.rowRuns(state.baseY + y) : null);
-        if (runs && y >= 0 && y < rowCount) frameRows.set(y, guessed(y, runs));
+      // the patch is the live screen's: at the bottom its rows are the view's; scrolled back, the rows it covered are
+      // kept lines painted again from the engine
+      const live = state.fromBottom === 0;
+      if (live) {
+        for (const y of new Set([...patchDirty, ...patch.rows.keys()])) {
+          const runs = frameRows.get(y) ?? (typeof vt.rowRuns === "function" ? vt.rowRuns(state.baseY + y) : null);
+          if (runs && y >= 0 && y < rowCount) frameRows.set(y, guessed(y, runs));
+        }
       }
+      const covered = live ? [] : [...patchDirty].map((y) => state.baseY + y);
       patchDirty.clear();
       patchMoved = false;
       nativeScroller.sync({ ...state, rows: rowCount, cellH, selection, frameRows });
+      nativeScroller.redrawLines(covered);
       announceBottom(atBottom, announceNew);
       if (changed || state.syncScrollTop || guessesDrawn) paintCursor(atBottom);
       const images = vt.placedImages();
@@ -809,6 +816,14 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
       return changed || guessesDrawn;
     },
     syncNativeScroll(atBottom, subRow, rowChanged) {
+      // a view that leaves the bottom with no output to draw keeps no guess in the rows it scrolled
+      if (!atBottom && patch.rows.size > 0) {
+        const base = vt.history().scrollback;
+        const covered = [...patch.rows.keys()].map((y) => base + y);
+        patch = NO_PREDICTION;
+        patchDirty.clear();
+        nativeScroller.redrawLines(covered);
+      }
       paintCursor(atBottom);
       const subTransform = subRow > 0 ? `translateY(${subRow}px)` : "";
       for (const part of [below, above, cursor]) {

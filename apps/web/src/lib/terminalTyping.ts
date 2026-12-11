@@ -181,7 +181,7 @@ export function createKeyEntry(m: TerminalMount) {
  */
 export function createTyping(m: TerminalMount) {
   const { host, term, socket, holdPendingTextRef, isMac, promptReads, waitList, followTypedCursor, watchedPrompt, adoptTypeAhead } = m;
-  const { activeRef, agentRef, barKeyRef, cancelTouchRef, chatViewRef, consumeModifiers, composingRef, compositionCommitPendingRef, draftHeldForRef, draftPaneRef, findOpenRef, fixedGridRef, followRef, heldRef, keyboardToggleFocusRef, machineId, mirroredRef, modifiersRef, modifyOtherKeysRef, noteClipboard, observeRef, paneRef, presentedRef, secretRef, setDraft, setInputError, shownRef, stopKeyRef, tRef, uploadFileRef, attachFilesRef, gridPasteRef } = m.deps;
+  const { activeRef, barKeyRef, cancelTouchRef, chatViewRef, consumeModifiers, composingRef, compositionCommitPendingRef, draftHeldForRef, draftPaneRef, findOpenRef, fixedGridRef, followRef, heldRef, keyboardToggleFocusRef, machineId, mirroredRef, modifiersRef, modifyOtherKeysRef, noteClipboard, observeRef, paneRef, presentedRef, secretRef, setDraft, setInputError, shownRef, stopKeyRef, tRef, uploadFileRef, attachFilesRef, gridPasteRef } = m.deps;
   let onModifiedEnter: Disposable | null = null;
   let onAltKey: Disposable | null = null;
   let onCommandBackspace: Disposable | null = null;
@@ -252,26 +252,24 @@ export function createTyping(m: TerminalMount) {
     const rawArrow = typed.arrowModeEpoch !== undefined && typed.arrowModeEpoch !== null
       && typed.arrowModeEpoch === m.arrowModeEpoch && socket.typesArrows();
     if (typed.keys !== null && (typed.chord || !rawArrow)) {
-      if (socket.sendKeys(current, typed.keys, typed.typedAt)) { noteSentTyped(current, typed); predictSent(current, typed, false); return true; }
+      if (socket.sendKeys(current, typed.keys, typed.typedAt)) { noteSentTyped(current, typed); predictSent(typed, false); return true; }
       // A named arrow that could not be sent must never fall through as its possibly stale CSI bytes.
       if (typed.arrowModeEpoch !== undefined) {
         retainTyped(current, typed, false);
         return false;
       }
     }
-    if (!typed.chord && !holdPendingTextRef.current && socket.sendInput(current, typed.input, typed.stop, typed.automatic === true, typed.secret, typed.typedAt)) { noteSentTyped(current, typed); predictSent(current, typed, true); return true; }
+    if (!typed.chord && !holdPendingTextRef.current && socket.sendInput(current, typed.input, typed.stop, typed.automatic === true, typed.secret, typed.typedAt)) { noteSentTyped(current, typed); predictSent(typed, true); return true; }
     retainTyped(current, typed, false);
     return false;
   };
-  // A key that left is drawn ahead of its echo (terminalInput/predict.ts) only as plain typing into a shell this device
-  // drives: never a chord, a named key (hc holds those for its typing pause), a paste, a password, or typing into an
-  // agent's, a mirrored, a followed, a watched or a recovering pane. The terminal's own replies are no typing at all.
-  const predictSent = (current: string, typed: Typed, raw: boolean): void => {
+  // A key that left is drawn ahead of its echo (terminalInput/predict.ts) only as plain typing, judged when it was entered
+  // (Typed.plain), sent as bytes: never a named key (hc holds those for its typing pause) or a password. The mount's gate
+  // (a watched, mirrored, followed, recovering or agent's pane, a held draft) is read again at every draw. The terminal's
+  // own replies are no typing at all.
+  const predictSent = (typed: Typed, raw: boolean): void => {
     if (typed.automatic === true) return;
-    const plain = raw && !typed.chord && !typed.secret && !pasting && pasteMark === null && !composingRef.current
-      && !compositionCommitPendingRef.current && !followRef.current && !observeRef.current && mirroredRef.current !== true
-      && agentRef.current === null && m.recoveringPane === null && draftHeldForRef.current !== current;
-    term.predictTyped(typed.input, plain);
+    term.predictTyped(typed.input, raw && typed.plain === true && !typed.secret);
   };
   // the key bar's History keeps a line typed here once Enter sends it (sentHistory.ts); a mouse report is no typing
   const noteSentTyped = (current: string, typed: Typed): void => {
@@ -419,7 +417,9 @@ export function createTyping(m: TerminalMount) {
       // a Stop's keys are dated to the Stop: its second Escape, sent later, goes only over a link up since then
       // xterm's own reply (automatic) belongs to no typing: it neither takes nor clears the mark
       typedAt: pasteMark ?? stopKey ?? (automatic ? null : m.beganMark) ?? markTyped(),
-      ...(arrow !== null ? { arrowModeEpoch: m.arrowModeWitness === m.arrowModeEpoch ? m.arrowModeEpoch : null } : {}), ...(automatic ? { automatic } : {}) };
+      ...(arrow !== null ? { arrowModeEpoch: m.arrowModeWitness === m.arrowModeEpoch ? m.arrowModeEpoch : null } : {}), ...(automatic ? { automatic } : {}),
+      // judged as it is entered: a paste or a composition waiting in a queue is no plain key when it leaves
+      ...(chord === null && !automatic && !pasting && pasteMark === null && !composingRef.current && !compositionCommitPendingRef.current ? { plain: true as const } : {}) };
     if (!composingRef.current && !automatic) m.beganMark = null;
     adoptTypeAhead(current);
     const genuineTypedInput = !automatic && !mouse && !m.touchWheelDispatching && (pasting || !isNonTypingControlSequence(input));

@@ -42,7 +42,7 @@ export function TerminalPage({ keyBarButtonRef, onEditKeyBar, picturesByDefault,
           {TERMINAL_SCROLLBACK_MB_CHOICES.map((mb) => <option key={mb} value={String(mb)}>{t("{n} MB", { n: mb })}</option>)}
         </SettingsSelect>
       </SettingsRow>}
-      <SettingsRow label={t("Show typing at once")} description={t("Draws the letters you type at a shell prompt before the PC sends them back, so typing over a slow link shows at once. Auto does this only while the link is slow. The first letter of each line still waits for the PC, so a password is never shown; full-screen programs, pastes and Korean typing are left as they are.")} icon={Zap} htmlFor="terminal-predictive-echo" reset={["predictiveEcho"]}>
+      <SettingsRow label={t("Show typing at once")} description={t("Draws the letters you type at a shell prompt before the PC sends them back, so typing over a slow link shows at once. Auto does this only while the link is slow. It works only while the shell's line editor reads a line (bash 5.1 or later, zsh, fish), never at a password prompt outside it. A line editor that reads a secret but still echoes its first key could show the next keys for a moment: choose Off if that matters.")} icon={Zap} htmlFor="terminal-predictive-echo" reset={["predictiveEcho"]}>
         <SettingsSelect id="terminal-predictive-echo" value={settings.predictiveEcho} onChange={(event) => update({ predictiveEcho: PREDICTIVE_ECHO_CHOICES.find((choice) => choice === event.target.value) ?? "auto" })}>
           <option value={"auto" satisfies PredictiveEcho}>{t("Auto, on a slow link")}</option><option value={"always" satisfies PredictiveEcho}>{t("Always")}</option><option value={"off" satisfies PredictiveEcho}>{t("Off")}</option>
         </SettingsSelect>

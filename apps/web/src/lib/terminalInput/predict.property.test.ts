@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { fc } from "../../../../../packages/protocol/property.test-helpers.ts";
-import { patchCells, predictHarness, type Drawn, type PredictHarness } from "./predict.test-support.ts";
+import { patchCells, predictHarness, PROMPT, RUN, type Drawn, type PredictHarness } from "./predict.test-support.ts";
 
 /** What a program on the pty answers each key with, as bytes the test hands the screen when it chooses. */
 interface ServerModel {
@@ -13,7 +13,7 @@ interface ServerModel {
 const LINE_MAX = 26;
 
 /** bash's readline, as far as the keys typed here go: inserts, Backspace, the arrows, Home, End, Enter, Ctrl+C */
-function readline(prompt = "$ "): ServerModel {
+function readline(prompt = PROMPT): ServerModel {
   let line: string[] = [];
   let cur = 0;
   const rest = (): string => line.slice(cur).join("");
@@ -41,8 +41,8 @@ function readline(prompt = "$ "): ServerModel {
         case "\x1b[C": if (cur === line.length) return "\x07"; cur++; return line[cur - 1]!;
         case "\x1b[H": { const back = "\b".repeat(cur); cur = 0; return back; }
         case "\x1b[F": { const ahead = rest(); cur = line.length; return ahead; }
-        case "\r": line = []; cur = 0; return `\r\n${prompt}`;
-        case "\x03": line = []; cur = 0; return `^C\r\n${prompt}`;
+        case "\r": line = []; cur = 0; return `${RUN}${prompt}`;
+        case "\x03": line = []; cur = 0; return `^C${RUN}${prompt}`;
         default: return insert(data);
       }
     },
@@ -50,23 +50,23 @@ function readline(prompt = "$ "): ServerModel {
   };
 }
 
-/** `read -s`, sudo: nothing typed is echoed */
+/** `read -s`, sudo: nothing typed is echoed, and the line editor is not reading (bracketed paste off) */
 function password(): ServerModel {
   const prompt = "Password: ";
   return { prompt, key: (data) => data === "\r" ? `\r\n${prompt}` : data === "\x03" ? `^C\r\n${prompt}` : "", tick: () => "" };
 }
 
-/** echoes the first keys of each line as typed and every later one as another character */
+/** echoes the first keys of each line as typed and every later one as another character or a blank */
 function wrongEcho(good: number): ServerModel {
-  const prompt = "> ";
+  const prompt = "\x1b[?2004h> ";
   let typed = 0;
   return {
     prompt,
     key(data) {
-      if (data === "\r") { typed = 0; return `\r\n${prompt}`; }
+      if (data === "\r") { typed = 0; return `${RUN}${prompt}`; }
       if (typed >= LINE_MAX) return "";
       typed++;
-      return typed <= good ? data : String.fromCharCode(data.charCodeAt(0) + 1);
+      return typed <= good ? data : typed % 2 === 0 ? " " : String.fromCharCode(data.charCodeAt(0) + 1);
     },
     tick: () => "",
   };
@@ -167,9 +167,11 @@ test("no predicted cell of a mismatched epoch survives the frame that shows the 
       drawnAny ||= drawn.patch.rows.size > 0;
       if (before === null) return;
       const screen = current.screen();
+      const cursor = current.vt.screenCursor();
       for (const [y, row] of before.patch.rows) {
         const shown = screen[y] ?? "";
-        const wrong = row.some((cell) => (shown[cell.x] ?? " ") !== " " && shown[cell.x] !== cell.text);
+        // the pane wrote a cell the guess covered: the cursor passed it, and it shows something else (a blank too)
+        const wrong = row.some((cell) => cursor.y === y && cursor.x > cell.x && (shown[cell.x] ?? " ") !== cell.text);
         if (wrong) expect(drawn.patch.rows.get(y) ?? []).toEqual([]);
       }
     });

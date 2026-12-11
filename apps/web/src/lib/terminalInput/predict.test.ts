@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { patchCells, predictHarness, type PredictHarness } from "./predict.test-support.ts";
+import { patchCells, predictHarness, PROMPT, RUN, type Drawn, type PredictHarness } from "./predict.test-support.ts";
 import type { PredictiveEcho } from "./predict.ts";
 
 let opened: PredictHarness[] = [];
@@ -17,7 +17,7 @@ async function harness(options: { cols?: number; mode?: PredictiveEcho } = {}): 
 /** a bash prompt whose first key ("l") came back `echoAfter` ms after it was typed: its epoch is confirmed */
 async function confirmedPrompt(options: { cols?: number; mode?: PredictiveEcho; echoAfter?: number } = {}): Promise<PredictHarness> {
   const h = await harness(options);
-  h.server("$ ");
+  h.server(PROMPT);
   h.frame();
   h.type("l");
   h.frame();
@@ -27,10 +27,18 @@ async function confirmedPrompt(options: { cols?: number; mode?: PredictiveEcho; 
   return h;
 }
 
+/** every frame of a run, so a guess shown for one frame only is caught */
+function recorder(h: PredictHarness): { frame: () => Drawn; seen: Drawn[] } {
+  const seen: Drawn[] = [];
+  return { seen, frame: () => { const drawn = h.frame(); seen.push(drawn); return drawn; } };
+}
+const SENTINEL = "Zq9";
+const shows = (seen: Drawn[], text: string): Drawn[] => seen.filter((drawn) => drawn.rows.some((row) => row.includes(text)) || patchCells(drawn.patch).some((cell) => text.includes(cell.at(-1)!)));
+
 describe("epochs", () => {
   test("the first key of a line is not drawn until the pty echoes it", async () => {
     const h = await harness();
-    h.server("$ ");
+    h.server(PROMPT);
     h.frame();
     h.type("l");
     expect(h.state.frames).toBe(1);
@@ -74,16 +82,167 @@ describe("epochs", () => {
     expect(h.frame().rows[2]).toBe("$");
   });
 
-  test("reset and drop let go of every prediction, and the next key waits for its echo again", async () => {
+  test("reset and drop let go of every prediction, ask for the frame that erases it, and the next key waits for its echo", async () => {
     for (const end of ["reset", "drop"] as const) {
       const h = await confirmedPrompt();
       h.type("s");
       expect(h.frame().rows[0]).toBe("$ ls");
+      const asked = h.state.frames;
       h.predictor[end]();
+      expect(h.state.frames).toBe(asked + 1);
       expect(patchCells(h.frame().patch)).toEqual([]);
       h.type("t");
       expect(h.frame().rows[0]).toBe("$ l");
     }
+  });
+
+  test("a key that ends the epoch (Escape, a paste) asks for the frame that erases its guesses", async () => {
+    for (const [data, predictable] of [["\x1b", true], ["pasted", false]] as const) {
+      const h = await confirmedPrompt();
+      h.type("s");
+      expect(h.frame().rows[0]).toBe("$ ls");
+      const asked = h.state.frames;
+      h.type(data, predictable);
+      expect(h.state.frames).toBe(asked + 1);
+      expect(h.frame().rows[0]).toBe("$ l");
+    }
+  });
+});
+
+describe("the line editor (bracketed paste)", () => {
+  test("nothing is predicted where the program has bracketed paste off, however it echoes", async () => {
+    const h = await harness();
+    h.server("$ ");
+    h.frame();
+    h.type("l");
+    h.frame();
+    h.server("l");
+    h.frame();
+    h.type("s");
+    expect(h.frame().rows[0]).toBe("$ l");
+  });
+
+  test("a command that turns echo off after a confirmed key shows nothing typed for it, in any frame (read -n1; read -s)", async () => {
+    const h = await confirmedPrompt();
+    const { frame, seen } = recorder(h);
+    h.type("s");
+    frame();
+    h.server("s");
+    frame();
+    h.type("\r");
+    h.server(RUN);
+    frame();
+    h.type("q");
+    h.server("q");
+    frame();
+    for (const key of SENTINEL) { h.type(key); frame(); }
+    h.clock.advance(3000);
+    frame();
+    expect(shows(seen, SENTINEL)).toEqual([]);
+    expect(seen.flatMap((drawn) => patchCells(drawn.patch)).filter((cell) => !cell.endsWith(":s"))).toEqual([]);
+  });
+
+  test("bracketed paste going off erases every guess in that same draw", async () => {
+    const h = await confirmedPrompt();
+    h.type("s");
+    h.type("x");
+    expect(h.frame().rows[0]).toBe("$ lsx");
+    h.server("\x1b[?2004l");
+    expect(patchCells(h.frame().patch)).toEqual([]);
+    expect(h.frame().rows[0]).toBe("$ l");
+  });
+
+  test("a masked prompt parsed between the keydown and the key's send is never drawn", async () => {
+    const h = await confirmedPrompt();
+    const { frame, seen } = recorder(h);
+    h.type("\r");
+    h.server(`${RUN}Password: `);
+    for (const key of SENTINEL) { h.type(key); frame(); }
+    expect(shows(seen, SENTINEL)).toEqual([]);
+  });
+
+  test("a prompt still waiting in the write queue while a confirmed line draws: the keys after Enter are never drawn", async () => {
+    const h = await confirmedPrompt();
+    const { frame, seen } = recorder(h);
+    h.type("s");
+    frame();
+    h.type("\r");
+    for (const key of SENTINEL) { h.type(key); frame(); }
+    h.server(`s${RUN}Password: `);
+    frame();
+    h.clock.advance(3000);
+    frame();
+    expect(shows(seen, SENTINEL)).toEqual([]);
+  });
+});
+
+describe("witnesses", () => {
+  test("a cell that already showed the key when it was sent proves nothing", async () => {
+    const h = await harness();
+    const { frame, seen } = recorder(h);
+    h.server(`${PROMPT}${SENTINEL}\x1b[3D`);
+    frame();
+    for (const key of SENTINEL) { h.type(key); frame(); }
+    h.server(SENTINEL);
+    frame();
+    h.type("x");
+    frame();
+    expect(seen.flatMap((drawn) => patchCells(drawn.patch))).toEqual([]);
+  });
+
+  test("output that writes the first key's character without moving the cursor past it is no echo", async () => {
+    const h = await harness();
+    const { frame, seen } = recorder(h);
+    h.server(PROMPT);
+    h.type("a");
+    h.type(SENTINEL[0]!);
+    h.server("\x1b7a\x1b8");
+    frame();
+    h.type("y");
+    frame();
+    expect(seen.flatMap((drawn) => patchCells(drawn.patch))).toEqual([]);
+  });
+
+  test("only the epoch's first guess can confirm it", async () => {
+    const h = await harness();
+    h.server(PROMPT);
+    h.type("a");
+    h.type("b");
+    h.server("\x1b[1Cb");
+    h.frame();
+    h.type("c");
+    expect(patchCells(h.frame().patch)).toEqual([]);
+  });
+
+  test("a masking glyph never confirms, even when it is the key typed", async () => {
+    const h = await harness();
+    h.server(PROMPT);
+    h.type("*");
+    h.server("*");
+    h.frame();
+    h.type("y");
+    expect(patchCells(h.frame().patch)).toEqual([]);
+  });
+
+  test("bracketed paste turned off and on again within one write still ends the epoch", async () => {
+    const h = await confirmedPrompt();
+    h.type("s");
+    expect(h.frame().rows[0]).toBe("$ ls");
+    h.server(`\x1b[?2004l\x1b[?2004h`);
+    expect(patchCells(h.frame().patch)).toEqual([]);
+  });
+
+  test("a replay of old output that restores the first key's cell confirms nothing and ends the epoch", async () => {
+    const h = await harness();
+    const { frame, seen } = recorder(h);
+    h.server(PROMPT);
+    h.type("a");
+    h.type(SENTINEL[0]!);
+    h.replay("a");
+    frame();
+    h.type("y");
+    frame();
+    expect(seen.flatMap((drawn) => patchCells(drawn.patch))).toEqual([]);
   });
 });
 
@@ -104,7 +263,7 @@ describe("mismatch and expiry", () => {
     h.server("y");
     h.frame();
     h.type("\r");
-    h.server("\r\n$ ");
+    h.server(`${RUN}${PROMPT}`);
     h.frame();
     h.type("a");
     expect(h.frame().rows[1]).toBe("$");
@@ -114,25 +273,58 @@ describe("mismatch and expiry", () => {
     expect(h.frame().rows[1]).toBe("$ ab");
   });
 
-  test("keys the pty never echoes (a password) are never drawn and expire in silence", async () => {
+  test("a blank where the cursor passed a guess is a mismatch too", async () => {
+    const h = await confirmedPrompt();
+    h.type("x");
+    expect(h.frame().rows[0]).toBe("$ lx");
+    h.server(" ");
+    expect(patchCells(h.frame().patch)).toEqual([]);
+    h.type("y");
+    expect(patchCells(h.frame().patch)).toEqual([]);
+  });
+
+  test("after a mismatch, Ctrl+U and a cursor that moves on the same line do not lift the stop; a new prompt does", async () => {
+    const h = await confirmedPrompt();
+    h.type("x");
+    h.frame();
+    h.server("Q");
+    h.frame();
+    h.type("\x15");
+    h.server("\b");
+    h.frame();
+    h.type("a");
+    h.server("a");
+    h.frame();
+    h.type("b");
+    expect(patchCells(h.frame().patch)).toEqual([]);
+    h.type("\r");
+    h.server(`${RUN}${PROMPT}`);
+    h.frame();
+    h.type("c");
+    h.frame();
+    h.server("c");
+    h.frame();
+    h.type("d");
+    expect(patchCells(h.frame().patch)).toEqual(["1:3:d"]);
+  });
+
+  test("keys the pty never echoes are never drawn and expire in silence", async () => {
     const h = await harness();
-    h.server("Password: ");
+    h.server(`${PROMPT}`);
     h.frame();
     for (const key of "hunter2") {
       h.type(key);
-      expect(h.frame().rows[0]).toBe("Password:");
+      expect(h.frame().rows[0]).toBe("$");
     }
     h.clock.advance(2500);
     expect(patchCells(h.frame().patch)).toEqual([]);
-    h.type("\r");
-    h.server("\r\n$ ");
-    h.frame();
+    h.type("\x15");
     h.type("l");
     h.frame();
     h.server("l");
     h.frame();
     h.type("s");
-    expect(h.frame().rows[1]).toBe("$ ls");
+    expect(h.frame().rows[0]).toBe("$ ls");
   });
 
   test("a drawn prediction that outlives four round trips is erased by a frame it asks for, and prediction stops until the next prompt", async () => {
@@ -236,6 +428,15 @@ describe("line editing", () => {
       expect(patchCells(h.frame().patch)).toEqual([]);
     }
   });
+
+  test("each decision reads the row once", async () => {
+    const h = await confirmedPrompt({ cols: 200 });
+    h.state.rowReads = 0;
+    h.type("s");
+    expect(h.state.rowReads).toBe(1);
+    h.frame();
+    expect(h.state.rowReads).toBe(2);
+  });
 });
 
 describe("gates", () => {
@@ -253,7 +454,7 @@ describe("gates", () => {
     }
   });
 
-  test("the mount's gate (a masked prompt, a composition) closes prediction", async () => {
+  test("the mount's gate (observe, a held draft, a masked prompt, a composition) closes prediction at the next draw", async () => {
     const h = await confirmedPrompt();
     h.type("s");
     expect(h.frame().rows[0]).toBe("$ ls");

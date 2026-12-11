@@ -235,11 +235,13 @@ describe("useTerminalMount follow-cursor typing re-engagement (#3329)", () => {
     expect(scroller.scrollTop).toBe(scroller.scrollHeight - scroller.clientHeight);
   });
 
-  it("draws a key ahead of its echo only once it was sent, and never one held in the draft", async () => {
-    const { term, ws, host, deps, receivePty } = await mountTerminal({ deps: { predictiveEchoRef: { current: { mode: "always", underline: true } } } });
+  /** a pane whose shell's line editor (bracketed paste on) echoed "l": the next key is drawn ahead of its echo */
+  async function confirmedLine() {
+    const mounted = await mountTerminal({ deps: { predictiveEchoRef: { current: { mode: "always", underline: true } } } });
+    const { term, ws, host, receivePty } = mounted;
     const typed = () => ws.sent.filter((frame) => frame.type === "input").map((frame) => frame.text);
     const shown = () => [(host.querySelector(".ghostty-row")?.textContent ?? "").trimEnd(), [...host.querySelectorAll(".ghostty-predicted")].map((span) => span.textContent)];
-    await receivePty("$ ");
+    await receivePty("\x1b[?2004h$ ");
     term.input("l");
     flushRaf();
     expect(shown()).toEqual(["$", []]);
@@ -247,11 +249,43 @@ describe("useTerminalMount follow-cursor typing re-engagement (#3329)", () => {
     term.input("s");
     flushRaf();
     expect([typed(), shown()]).toEqual([["l", "s"], ["$ ls", ["s"]]]);
+    return { ...mounted, typed, shown };
+  }
 
+  it("draws a key ahead of its echo only once it was sent, never one held in the draft, and lets go of it at the next draw once a draft is held", async () => {
+    const { term, deps, typed, shown } = await confirmedLine();
     deps.draftHeldForRef.current = PANE;
     term.input("t");
+    term.refresh();
     flushRaf();
-    expect([typed(), shown()]).toEqual([["l", "s"], ["$ ls", ["s"]]]);
+    expect([typed(), shown()]).toEqual([["l", "s"], ["$ l", []]]);
+  });
+
+  it("lets go of a guess at the next draw once the pane is only watched", async () => {
+    const { term, deps, shown } = await confirmedLine();
+    deps.observeRef.current = true;
+    term.refresh();
+    flushRaf();
+    expect(shown()).toEqual(["$ l", []]);
+  });
+
+  it("never draws a paste ahead of its echo", async () => {
+    const { term, typed, shown, receivePty } = await confirmedLine();
+    await receivePty("s");
+    term.paste("q");
+    flushRaf();
+    expect([typed().at(-1), shown()]).toEqual(["\x1b[200~q\x1b[201~", ["$ ls", []]]);
+  });
+
+  it("a replay of the pane's output ends the epoch and confirms nothing", async () => {
+    const { term, ws, shown } = await confirmedLine();
+    await act(async () => { ws.receive({ type: "pty-data", pane_id: PANE, data: "s", replay: true }); });
+    await new Promise<void>((resolve) => term.write("", resolve));
+    flushRaf();
+    expect(shown()).toEqual(["$ ls", []]);
+    term.input("t");
+    flushRaf();
+    expect(shown()).toEqual(["$ ls", []]);
   });
 
   it("makes the terminal read-only while the server says observe and once the pane ended, and types nothing then", async () => {

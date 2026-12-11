@@ -52,6 +52,12 @@ export interface TerminalInputHost {
   predictionOpen?(): boolean;
   predictiveEcho?(): PredictiveEcho;
   requestFrame?(): void;
+  // A row of the live screen, every column; bracketed paste (a shell's line editor reading) and how often it went off;
+  // how many writes of the pane's live output were parsed.
+  rowCells?(y: number): readonly { readonly text: string; readonly width: number }[];
+  lineEditor?(): boolean;
+  lineEditorEnds?(): number;
+  liveOutput?(): number;
   hasSelection?(): boolean;
   selectionText?(): string;
   selectAll?(): void;
@@ -146,10 +152,11 @@ export class TerminalInput {
     this._composition = new CompositionHelper(textarea, view, echo, host, this.platform,
       (text, committed) => this.triggerData(text, true, committed), () => this.disableStdin);
     this.predictor = new EchoPredictor({
-      cols: () => host.cols(),
       cursor: () => host.cursor(),
-      cellText: (x, y) => host.cellText?.(x, y) ?? "",
-      cellWidth: (x, y) => host.cellWidth(x, y),
+      row: (y) => host.rowCells?.(y) ?? [],
+      lineEditor: () => host.lineEditor?.() ?? false,
+      lineEditorEnds: () => host.lineEditorEnds?.() ?? 0,
+      output: () => host.liveOutput?.() ?? 0,
       open: () => (host.predictionOpen?.() ?? false) && !(host.secretUp?.() ?? false) && !this._composition.isComposing,
       mode: () => host.predictiveEcho?.() ?? "off",
       requestFrame: () => host.requestFrame?.(),

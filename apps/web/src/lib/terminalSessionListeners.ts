@@ -20,6 +20,8 @@ export function createSessionListeners(m: TerminalMount) {
   const { host, term, fit, fold, session, socket, secretScreen, promptReads, waitList, syncInputViewport, adopted, followCursor, keyboardHolds, fitted, cancelCopy, writeOutput, watchedPrompt, showSecret, syncHistory, invalidateArrowModes, endRecovery, failResume, noteInputReady, refit, resume } = m;
   const { baseFontRef, cancelTouchRef, chatMountedRef, chatOutputRef, chatDeltaRef, chatViewRef, clearModifiers, commitPendingText, draftHeldForRef, draftPaneRef, fixedGridRef, frameGateRef, heldRef, modifyOtherKeysRef, observeRef, onChatSuggestion, onInputRowFrameRef, onRoleAckRef, onServerMessageRef, outputTargetRef, paneRef, pendingEpochRef, pendingScopeRef, presentedRef, reattachRef, redrawGreeting, releasedRef, retireOutputRef, secretRef, setChatInvalidation, setChatRefresh, setChatSent, setConnected, setConversationPushes, setDraft, setEnded, setHeld, setInputError, setInputReady, setObserving, setOutputError, setOutputReady, setParsedTarget, setUnsupported, setWatching, sharedGridRef, sizesPty, stalledRef, t, tRef, watchingRef } = m.deps;
   let rereadHerdrUi = false;
+  /** the stream the pane's output came in last (`flow.stream_id`) */
+  let outputStream: string | undefined;
   let off: (() => void) | null = null;
   let offCarrier: (() => void) | null = null;
   let offDisconnect: (() => void) | null = null;
@@ -86,6 +88,10 @@ export function createSessionListeners(m: TerminalMount) {
         // raw pty bytes: append, never repaint, so xterm keeps the screen and selection
         const acknowledge = socket.outputAcknowledgement(message);
         const owner = message.pane_id;
+        // another stream of the pane's output: what was typed before it is echoed by none of it
+        const stream = message.flow?.stream_id;
+        if (stream !== undefined && outputStream !== undefined && stream !== outputStream) term.dropPredictions();
+        if (stream !== undefined) outputStream = stream;
         if (message.replay === true && m.recoveringPane === owner) {
           if (m.joinReplay) m.joinReplay = false;
           else if (m.rejoin) {

@@ -55,6 +55,8 @@ export interface GhosttyTerminalOptions {
   /** Settings > Terminal: typing drawn ahead of its echo (terminalInput/predict.ts), and whether it is underlined */
   predictiveEcho?: () => PredictiveEcho;
   predictiveEchoUnderline?: () => boolean;
+  /** the mount lets typing be drawn ahead of its echo now: a pane this device types into, no draft held for it */
+  predictionAllowed?: () => boolean;
 }
 
 const DEFAULT_OPTIONS: GhosttyTerminalOptions = {
@@ -95,6 +97,15 @@ export class GhosttyTerminal {
    * when they were new, and an answer now would reach the program as typing.
    */
   replyGate: () => boolean = () => true;
+  /**
+   * Whether the output being parsed now is the pane's live output, written after what was typed before it: the mount
+   * says no for a replay, a hidden view, another pane's or a stale attach's output. Only live output can echo a key
+   * drawn ahead of its echo (terminalInput/predict.ts); any other ends those guesses.
+   */
+  liveGate: () => boolean = () => true;
+  private liveOutput = 0;
+  /** times the program turned bracketed paste off (DECRST 2004): its line editor stopped reading a line */
+  private lineEditorEnds = 0;
 
   private readonly onDataEmitter = new Emitter<string>();
   private readonly onBinaryEmitter = new Emitter<string>();
@@ -184,6 +195,10 @@ export class GhosttyTerminal {
     this.cols = cols;
     this.rows = rows;
     const values: GhosttyTerminalOptions = { ...DEFAULT_OPTIONS, ...rest };
+    this.parser.registerCsiHandler({ prefix: "?", final: "l" }, (params) => {
+      if (params.some((param) => param === 2004)) this.lineEditorEnds++;
+      return false;
+    });
     answerModesAsXterm(this.parser, () => this.textarea ? this.textarea.ownerDocument.activeElement === this.textarea : null, (data) => this.reply(data));
     this.options = new Proxy(values, {
       set: (target, key, value) => {
@@ -354,6 +369,10 @@ export class GhosttyTerminal {
       predictionOpen: () => this.predictionOpen(),
       predictiveEcho: () => this.options.predictiveEcho?.() ?? "off",
       requestFrame: () => this.schedule(),
+      rowCells: (y) => this.vt?.rowCells(this.screenTop() + y) ?? [],
+      lineEditor: () => this.vt?.bracketedPaste() ?? false,
+      lineEditorEnds: () => this.lineEditorEnds,
+      liveOutput: () => this.liveOutput,
       macOptionClickForcesSelection: this.options.macOptionClickForcesSelection,
     });
     this.inputLayer = input;
@@ -539,11 +558,12 @@ export class GhosttyTerminal {
 
   private parseWrite(data: string | Uint8Array, callback: (() => void) | undefined): void {
     if (this.failed !== null) { callback?.(); return; }
-    this.frames.pace.wrote(typeof data === "string" ? data.length : data.byteLength);
+    const bytes = typeof data === "string" ? data.length : data.byteLength;
+    this.frames.pace.wrote(bytes);
     // a picture conversion past its deadline is skipped (itermPictureWriter.ts), so a frame is told parsed only once it is
     this.pictures.write(data, (part, picture) => this.parse(part, picture), () => {
       try {
-        if (this.failed === null) this.afterWrite();
+        if (this.failed === null) this.afterWrite(bytes > 0);
       } catch (error) {
         this.fail(error);
       } finally {
@@ -556,7 +576,10 @@ export class GhosttyTerminal {
    * A view scrolled back stays on its rows while new ones push the history up: libghostty keeps its viewport on the
    * rows it shows, so the offset is read back from it, and a selection follows the rows history let go of.
    */
-  private afterWrite(): void {
+  private afterWrite(wrote: boolean): void {
+    // an empty write (a caller waiting for the queue) is no output, live or not
+    if (wrote && this.liveGate()) this.liveOutput++;
+    else if (wrote) this.inputLayer?.dropPredictions();
     this.frames.afterOutput = true;
     try { this.followWrite(); } finally { this.frames.afterOutput = false; }
   }
@@ -709,7 +732,7 @@ export class GhosttyTerminal {
         if (this.inputLayer) this.inputLayer.disableStdin = this.options.disableStdin || this.broken;
         break;
       case "cursorBlink": case "cursorStyle": case "macOptionClickForcesSelection": case "secretUp":
-      case "predictiveEcho": case "predictiveEchoUnderline":
+      case "predictiveEcho": case "predictiveEchoUnderline": case "predictionAllowed":
       case "wordSeparator": break;
     }
   }
@@ -726,10 +749,10 @@ export class GhosttyTerminal {
     return this.vt?.history().scrollback ?? 0;
   }
 
-  /** the screen lets typing be drawn ahead of its echo: the normal screen, the cursor shown, no synchronized update */
+  /** typing may be drawn ahead of its echo: the normal screen, the cursor shown, no synchronized update, the mount's yes */
   private predictionOpen(): boolean {
     const vt = this.vt;
-    return vt !== null && !vt.alternate() && vt.cursorShown() && !this.syncOutputMode();
+    return vt !== null && !vt.alternate() && vt.cursorShown() && !this.syncOutputMode() && (this.options.predictionAllowed?.() ?? true);
   }
 
   /** a key that left for the pane (terminalTyping.ts); `predictable`: plain typing that may be drawn ahead of its echo */
