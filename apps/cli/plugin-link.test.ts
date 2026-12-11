@@ -11,7 +11,9 @@ import { encodeOffer } from "../../packages/mux/relay-offer.ts";
 import { DEFAULT_ACCOUNT_SERVICE } from "../../packages/protocol/web-policy.ts";
 import { loadRelayIdentity } from "../host/relay/identity.ts";
 import { updateStateDir } from "../host/platform/update-state.ts";
-import { approveJoins, approveWaiting, link, linkSettings, type JoinOutcome, type OwnJoin, type WaitingDevice } from "./plugin-link.ts";
+import { link } from "./plugin-link.ts";
+import { approveJoins, approveWaiting, type JoinOutcome, type OwnJoin, type WaitingDevice } from "./plugin-link-answers.ts";
+import { linkSettings } from "./plugin-link-local.ts";
 import { COMMAND_ALIASES } from "./plugin-runtime.ts";
 
 const ORIGIN = "http://127.0.0.1:7317";
