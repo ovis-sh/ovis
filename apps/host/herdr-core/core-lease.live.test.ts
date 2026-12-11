@@ -83,9 +83,9 @@ describe.skipIf(!bin || process.platform === "win32")("one Ovis server per herdr
 
   /** a server that must refuse: what it said as it exited 1, never listening */
   async function refuses(server: Server): Promise<string> {
-    const origin = await server.listening;
-    const code = await server.exited;
-    expect({ origin, code }).toEqual({ origin: null, code: 1 });
+    // one that listens fails here at once, rather than when the test's time runs out waiting for its exit
+    expect(await server.listening).toBeNull();
+    expect(await server.exited).toBe(1);
     return server.said();
   }
 
