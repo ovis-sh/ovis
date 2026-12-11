@@ -23,9 +23,10 @@ if (pullArg !== undefined) {
   const query = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { title body state number } } }";
   const scale = Number(process.env.PR_TITLE_RETRY_MS ?? 1000) / 1000;
   const pauses = [10, 20, 40];
+  const TRIES = pauses.length + 1;
   const tryMs = Number(process.env.PR_TITLE_TRY_MS ?? 20000);
   let pull, why = "no answer";
-  for (let attempt = 0; ; attempt++) {
+  for (let attempt = 0; attempt < TRIES; attempt++) {
     const response = await fetch(endpoint, {
       method: "POST",
       headers: { "content-type": "application/json", accept: "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
@@ -42,7 +43,7 @@ if (pullArg !== undefined) {
       || errors.some((entry) => entry?.type === "RATE_LIMITED");
     if (response?.ok && answer && errors.length === 0) { pull = answer.data?.repository?.pullRequest; break; }
     why = response?.ok && answer === null ? "no whole answer" : response ? (errors.length ? `GraphQL: ${errors.map((entry) => entry?.type ?? entry?.message).join(", ")}` : `HTTP ${response.status}`) : "no answer";
-    if (!limited || attempt >= pauses.length) break;
+    if (!limited || attempt + 1 >= TRIES) break;
     const after = Number(response?.headers.get("retry-after"));
     const seconds = Number.isFinite(after) && after > 0 ? Math.min(after, 60) : pauses[attempt];
     console.log(`Asking again in ${seconds} s`);
