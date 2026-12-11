@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, expect, it, jest } from "bun:test";
-import { HerdrSocket, type SubmitResult } from "./ws.ts";
+import { HerdrSocket } from "./ws.ts";
 
 // The frames HerdrSocket's submit and send paths put on the socket, what they settle with, and when the caller's
 // onSent runs. ws.test.ts pins the waits and refusals around them; this file pins the frames and outcomes themselves.
@@ -157,22 +157,35 @@ it("refuses an insert into a pane whose input is not ready, sending nothing", as
   } finally { client.close(); }
 });
 
-it("gives a secret 15 seconds for its result, then settles it as timed out and ignores a late result", async () => {
+it("settles a secret with its own result when that comes at 14,999 ms", async () => {
   jest.useFakeTimers();
   const { client, socket } = ready(["submit", "secret-input"]);
   try {
     const sent = socket.next("secret");
     const result = client.sendSecret("w1:p1", "Password:", "hunter2", () => true)!;
-    const seen: { settled: SubmitResult | null } = { settled: null };
-    void result.then((outcome) => { seen.settled = outcome; });
     const frame = await sent;
     jest.advanceTimersByTime(14_999);
-    await Promise.resolve();
-    expect(seen.settled).toBeNull();
-    jest.advanceTimersByTime(1);
-    expect(await result).toEqual({ ok: false, code: "timeout", message: "Check the terminal before trying again." });
     socket.receive({ type: "secret-result", id: frame.id, pane_id: "w1:p1", ok: true });
-    expect(seen.settled).toEqual({ ok: false, code: "timeout", message: "Check the terminal before trying again." });
+    expect(await result).toEqual({ ok: true });
+  } finally { client.close(); }
+});
+
+it("settles a secret as timed out at 15 seconds, and never settles the pane's next secret with the late result", async () => {
+  jest.useFakeTimers();
+  const { client, socket } = ready(["submit", "secret-input"]);
+  try {
+    const firstSent = socket.next("secret");
+    const first = client.sendSecret("w1:p1", "Password:", "hunter2", () => true)!;
+    const firstFrame = await firstSent;
+    jest.advanceTimersByTime(15_000);
+    expect(await first).toEqual({ ok: false, code: "timeout", message: "Check the terminal before trying again." });
+    const secondSent = socket.next("secret");
+    const second = client.sendSecret("w1:p1", "Password:", "hunter3", () => true)!;
+    const secondFrame = await secondSent;
+    expect(secondFrame.id).not.toBe(firstFrame.id);
+    socket.receive({ type: "secret-result", id: firstFrame.id, pane_id: "w1:p1", ok: true });
+    socket.receive({ type: "secret-result", id: secondFrame.id, pane_id: "w1:p1", ok: false, code: "prompt_gone" });
+    expect(await second).toEqual({ ok: false, code: "prompt_gone", message: "Secret was not sent. Check the prompt and enter it again." });
   } finally { client.close(); }
 });
 

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, it } from "bun:test";
+import { afterAll, afterEach, beforeAll, expect, it, mock, spyOn } from "bun:test";
 import { HerdrSocket, type SubmitResult } from "./ws.ts";
 import type { ServerMessage } from "../../../../packages/protocol/protocol.ts";
 
@@ -24,6 +24,7 @@ class FakeSocket {
   open(): void { this.readyState = 1; this.emit("open", {}); }
   receive(message: unknown): void { this.emit("message", { data: JSON.stringify(message) }); }
   receiveRaw(data: string): void { this.emit("message", { data }); }
+  receiveEvent(event: unknown): void { this.emit("message", event); }
   private emit(type: string, event: unknown): void { for (const listener of this.listeners.get(type) ?? []) listener(event); }
 }
 
@@ -31,6 +32,7 @@ const globals = globalThis as unknown as { WebSocket?: unknown; window?: unknown
 const before = { WebSocket: globals.WebSocket, window: globals.window };
 beforeAll(() => { globals.WebSocket = FakeSocket; globals.window = globalThis; });
 afterAll(() => { globals.WebSocket = before.WebSocket; globals.window = before.window; });
+afterEach(() => { mock.restore(); });
 
 const snapshot = (features: string[]) => ({ type: "snapshot", snapshot: { workspaces: [], panes: [], agents: [], layouts: [] }, features });
 const label = (message: ServerMessage): string => message.type === "watch-end" ? `watch-end:${message.pane_id}` : message.type;
@@ -228,5 +230,67 @@ it("settles a pending action, an insert and a secret with what their results say
       { ok: false, code: "prompt_gone", message: "Secret was not sent. Check the prompt and enter it again." },
       { ok: true },
     ]);
+  } finally { client.close(); }
+});
+
+it("hands frames of types no step names to its listeners, leaves the pane's input as it was, and keeps nothing for those types", () => {
+  const { client, socket, heard } = opened();
+  try {
+    client.attach("w1:p1", 80, 24);
+    socket.receive(snapshot(["input-ready"]));
+    socket.receive({ type: "input-ready", pane_id: "w1:p1" });
+    const lease = client.inputLease("w1:p1");
+    const types = Array.from({ length: 50 }, (_, index) => `a-newer-pc-frame-${index}`);
+    const set = spyOn(Map.prototype, "set");
+    const add = spyOn(Set.prototype, "add");
+    for (const type of types) socket.receive({ type, pane_id: "w1:p1" });
+    const kept = [...set.mock.calls.map(([key]) => key), ...add.mock.calls.map(([value]) => value)].filter((key) => types.includes(key as string));
+    expect(heard.slice(-types.length)).toEqual(types);
+    expect([client.canInput("w1:p1"), client.inputLease("w1:p1") === lease]).toEqual([true, true]);
+    expect(kept).toEqual([]);
+  } finally { client.close(); }
+});
+
+it("asks a trustFeatures check on the socket itself, as a method of it", () => {
+  const { client, socket } = opened();
+  try {
+    client.trustFeatures(function (this: HerdrSocket) { return this === client; });
+    socket.receive({ type: "features", features: ["submit"], connection: "c1" });
+    expect(client.featuresListed()).toBe(true);
+  } finally { client.close(); }
+});
+
+it("reads a frame's data only for the socket it serves, and drops a frame whose data cannot be read", () => {
+  const { client, socket: old, heard } = opened();
+  const reads = { count: 0 };
+  const unreadable = { get data(): string { reads.count += 1; throw new Error("no data"); } };
+  try {
+    expect(() => old.receiveEvent(unreadable)).not.toThrow();
+    expect(reads.count).toBe(1);
+    old.receive(snapshot([]));
+    old.disconnect();
+    client.connect();
+    const fresh = FakeSocket.last;
+    fresh.open();
+    expect(() => old.receiveEvent(unreadable)).not.toThrow();
+    expect(reads.count).toBe(1);
+    fresh.receive({ type: "a-frame-from-a-newer-pc" });
+    expect(heard).toEqual(["snapshot", "a-frame-from-a-newer-pc"]);
+  } finally { client.close(); }
+});
+
+it.each<{ name: string; retyped: boolean; reattached: boolean }>([
+  { name: "a fixed Windows geometry frame reclaims the fit after its listeners", retyped: false, reattached: true },
+  { name: "a listener that changes the frame's type leaves the fit unclaimed", retyped: true, reattached: false },
+])("reclaims Windows fit from what the frame is after its listeners: $name", ({ retyped, reattached }) => {
+  const { client, socket } = opened();
+  try {
+    const pane = "w1:p1";
+    client.attach(pane, 40, 15, true, true);
+    client.resize(pane, 51, 18);
+    if (retyped) client.on((message) => { if (message.type === "pane-geometry") (message as { type: string }).type = "pane-geometry-seen"; });
+    const before = socket.sent.length;
+    socket.receive({ type: "pane-geometry", pane_id: pane, cols: 120, rows: 40, fixed: true, windows_fit: true });
+    expect(socket.sent.slice(before)).toEqual(reattached ? [expect.objectContaining({ type: "attach", pane_id: pane, cols: 51, rows: 18, windows_fit: true })] : []);
   } finally { client.close(); }
 });
