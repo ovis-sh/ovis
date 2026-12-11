@@ -80,7 +80,7 @@ export interface AccessInput {
   /** a device cookie was confirmed by DeviceStore.match: the gate is closed to strangers */
   gated: boolean;
   /** Portal's sign-in, when this server's Portal runs one; unset is as if it did not */
-  portal?: undefined | {
+  portal?: {
     /** the request's X-Portal-Proof is the proof of the Portal running with a sign-in (`PortalService.vouches`) */
     proven: boolean;
     /** the request's X-Portal-User, as sent */
