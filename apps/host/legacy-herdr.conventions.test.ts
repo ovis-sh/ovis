@@ -95,6 +95,7 @@ describe("legacy herdr", () => {
     expect(found(`const legacy = await import("${to}");`)).toBe(1);
     expect(found(`const legacy = require("${to.replace(/\.ts$/, ".js")}");`)).toBe(1);
     expect(found(`type Reply = import("${subpath}").Reply;`)).toBe(1);
+    expect(found(`import type Legacy = require("${subpath}");\nexport type Reply = Legacy.Reply;`)).toBe(1);
     expect(found(`export { socketCall } from "${subpath}";`)).toBe(1);
     expect(found(`import { herdrRpc } from "../herdr/client.ts";\n// "${to}" was the dial`)).toBe(0);
     expect(legacyMentions(".github/workflows/x.yml", `run: bun ${SOCKET_CLIENT}`, [LEGACY])).toHaveLength(1);
