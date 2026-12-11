@@ -964,6 +964,8 @@ export interface UseFapThreadResult {
   readonly retry: () => void;
 }
 
+const connectedAlways = (): boolean => true;
+
 /**
  * React hook managing a local FAP agent thread over `linkSupport`:
  * - Probes availability cleanly per `bootId` and surfaces `unavailable` when absent.
@@ -971,8 +973,6 @@ export interface UseFapThreadResult {
  * - Provides optimistic `"interrupting"` state immediately on `interrupt()`.
  * - Exposes instant `setModel`, `setReasoning`, `answerRequest`, and `cancelEntity`.
  */
-const connectedAlways = (): boolean => true;
-
 export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
   const {
     threadId,

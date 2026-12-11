@@ -140,12 +140,12 @@ export function parseFapHarnessList(result: JsonObject): string[] {
   return parseOfferedHarnesses(result);
 }
 
+const connectedAlways = (): boolean => true;
+
 /**
  * React hook for discovering and creating local FAP agent threads via `transportLinkSupport`.
  * Used when `FapThreadView` is opened without a specific `threadId` (e.g., `?fap=1`).
  */
-const connectedAlways = (): boolean => true;
-
 export function useFapThreads(options: UseFapThreadsOptions): UseFapThreadsResult {
   const {
     bootId,
