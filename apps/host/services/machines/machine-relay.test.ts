@@ -7,6 +7,7 @@ import { OUTPUT_STALLED_CLOSE_CODE } from "../../../../packages/protocol/termina
 import { agentRowTokens, snapshotWithoutHiddenTokens } from "../../herdr-host/herdr-sidebar.ts";
 import { RECEIPT_RESUME_ID } from "../../../../packages/protocol/receipt-resume.ts";
 import type { SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
+import { inputLedgerReaches } from "../../../../packages/protocol/input-ledger.ts";
 
 function run(clock: RelayStallClock, buffered: (at: number) => number, from: number, until: number): number {
   for (let at = from; at <= until; at += 100) {
@@ -283,5 +284,59 @@ describe("MachineRelay snapshot frames", () => {
       relay.close();
       await upstream.stop(true);
     }
+  });
+});
+
+/** What a browser one forwarding PC away is told by `forward` of a PC that lists `features`, read by the client's rule. */
+async function readThrough(forward: (raw: string) => Promise<string>, features: string[]): Promise<{ features: boolean; snapshot: boolean }> {
+  const told = await Promise.all([
+    forward(JSON.stringify({ type: "features", features, connection: "c1" })),
+    forward(JSON.stringify({ type: "snapshot", snapshot: { workspaces: [], tabs: [], panes: [], agents: [] }, features, connection: "c1" })),
+  ]);
+  const [first, snapshot] = told.map((raw) => inputLedgerReaches(JSON.parse(raw) as Parameters<typeof inputLedgerReaches>[0], 1));
+  return { features: first!, snapshot: snapshot! };
+}
+
+/** The frame as today's MachineRelay tells it. */
+async function newForwarder(raw: string): Promise<string> {
+  const upstream = Bun.serve({
+    port: 0, hostname: "127.0.0.1",
+    fetch(request, server) { return server.upgrade(request) ? undefined : new Response("no", { status: 400 }); },
+    websocket: { open(socket) { socket.send(raw); }, message() {} },
+  });
+  const manager = { endpoint: () => ({ url: `http://127.0.0.1:${upstream.port}`, token: "test" }), trackTerminal: () => () => {} } as unknown as MachineManager;
+  const relay = new MachineRelay(manager, "pc", false, (read: SessionSnapshot) => read);
+  const told = Promise.withResolvers<string>();
+  const deadline = setTimeout(() => told.reject(new Error("timed out waiting for the relayed frame")), 5_000);
+  try {
+    await relay.ready;
+    relay.bind({ getBufferedAmount: () => 0, send: (sent: string) => { told.resolve(sent); return sent.length; }, close: () => {} });
+    return await told.promise;
+  } finally {
+    clearTimeout(deadline);
+    relay.close();
+    await upstream.stop(true);
+  }
+}
+
+/** A forwarding PC from before the input ledger: it tells these frames as they came. */
+const oldForwarder = (raw: string): Promise<string> => Promise.resolve(raw);
+
+describe("MachineRelay input-ledger hop rule", () => {
+  test("a PC's own browser reads the ledger it lists, with no forwarder between", () => {
+    expect(inputLedgerReaches({ features: ["submit", "input-ledger"] }, 0)).toBe(true);
+    expect(inputLedgerReaches({ features: ["submit"] }, 0)).toBe(false);
+  });
+
+  test("new forwarder, new PC: the ledger reaches the browser", async () => {
+    expect(await readThrough(newForwarder, ["submit", "input-ledger"])).toEqual({ features: true, snapshot: true });
+  });
+
+  test("old forwarder, new PC: the PC's own word is not taken through a hop that never vouched for it", async () => {
+    expect(await readThrough(oldForwarder, ["submit", "input-ledger"])).toEqual({ features: false, snapshot: false });
+  });
+
+  test("new forwarder, old PC: nothing to vouch for", async () => {
+    expect(await readThrough(newForwarder, ["submit"])).toEqual({ features: false, snapshot: false });
   });
 });

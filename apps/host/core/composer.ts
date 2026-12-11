@@ -3,7 +3,8 @@ import { stripVTControlCharacters } from "node:util";
 import type { HerdrPane } from "../../../packages/protocol/protocol.ts";
 import { displayWidth, secretPrompt } from "../../../packages/protocol/secret-prompt.ts";
 import { AGENT_INPUT_DRAFT_MESSAGE, CLAUDE_FOLDED_DRAFT_MESSAGE, FALLBACK_ENTER_WITHHELD_MESSAGE, GROK_SEND_UNCONFIRMED_MESSAGE, NO_AGENT_MESSAGE, submitNotTyped } from "../../../packages/protocol/submit-outcome.ts";
-import { agentPrompt, HerdrError, paneGet, paneProcessInfo, paneRead, paneScrollInfo, paneSendKeys, paneSendText, type ProcessInfo, faultOf, type HerdrFailureView } from "../herdr/client.ts";
+import { HerdrError, paneGet, paneProcessInfo, paneRead, paneScrollInfo, type ProcessInfo, faultOf, type HerdrFailureView } from "../herdr/client.ts";
+import { ovisWriter, promptAgent, sendKeys, sendText } from "../terminal/input-ledger.ts";
 import { mirrorInput } from "../terminal/mirror-input.ts";
 import { resolveAgent, typingRoots } from "../agents/common/pane-context.ts";
 import { paneAgentOf } from "../panes/pane-agent.ts";
@@ -29,6 +30,8 @@ import { userHome } from "../../../packages/protocol/user-home.ts";
 import { claudeForegroundWaiting } from "../agents/claude/claude-store.ts";
 import { type GrokBeforeSend, grokEcho, grokQueue, sendGrokQueuedNow } from "./grok-queue.ts";
 import { drawsColour, inputRowState, POWERLINE_WORKING_RULE, readsTypedDraft, screenFromAnsi, typedDraft } from "../../../packages/protocol/input-row.ts";
+
+const COMPOSER = ovisWriter("composer");
 
 const CLAUDE_INPUT_DRAFT_MESSAGE = "Claude Code's input box is not empty (a draft, bash mode, or a box that could not be read); send or clear it in the terminal, then send this message";
 
@@ -430,11 +433,11 @@ export async function freeClaudeBox(paneId: string, working: boolean, authorize:
   // the read proved the box holds the copy: a lone Esc on an EMPTY box would open Claude's
   // rewind dialog instead
   authorize();
-  await paneSendKeys(paneId, ["esc"], undefined, allowed).catch(refusal);
+  await sendKeys(COMPOSER, paneId, ["esc"], { guard: allowed }).catch(refusal);
   // fixed wait: Claude Code takes the second Esc only after a gap
   await Bun.sleep(RESTORED_CLEAR_GAP_MS);
   authorize();
-  await paneSendKeys(paneId, ["esc"], undefined, allowed).catch(refusal);
+  await sendKeys(COMPOSER, paneId, ["esc"], { guard: allowed }).catch(refusal);
   // fixed wait: the box redraws after the two Esc presses before it reads empty
   await Bun.sleep(RESTORED_CLEAR_SETTLE_MS);
   if (claudeInputDraft(...await claudeBoxReads(paneId))) throw new HerdrError("input_draft", CLAUDE_INPUT_DRAFT_MESSAGE);
@@ -560,7 +563,7 @@ export function createSubmitText({ options, lastTyped, attachments, terminalAtta
         },
         sendEnter: async () => {
           inTime();
-          await paneSendKeys(paneId, ["Enter"], undefined, mayType);
+          await sendKeys(COMPOSER, paneId, ["Enter"], { guard: mayType });
         },
       });
     };
@@ -656,7 +659,7 @@ export function createSubmitText({ options, lastTyped, attachments, terminalAtta
               try { inTime(reserve); clearedDraft = true; return true; } catch { return false; }
             };
             try {
-              await paneSendKeys(paneId, CLAUDE_CLEAR_INPUT_KEYS, undefined, allowed);
+              await sendKeys(COMPOSER, paneId, CLAUDE_CLEAR_INPUT_KEYS, { guard: allowed });
             } catch (error) {
               if (error instanceof HerdrError && error.code === "cancelled") inTime(reserve);
               throw error;
@@ -787,7 +790,7 @@ export function createSubmitText({ options, lastTyped, attachments, terminalAtta
             await revalidate();
             if (!allowed()) throw new HerdrError("cancelled", "The message's sender may no longer type into this pane");
             const sentAt = Date.now();
-            await paneSendKeys(paneId, ["Enter"], undefined, allowed);
+            await sendKeys(COMPOSER, paneId, ["Enter"], { guard: allowed });
             const final = recorded(skillsNotAttached(command, missed));
             noteSubmitted(paneId, text, final, sentAt);
             watch?.commit(final, prompt, attached);
@@ -843,7 +846,7 @@ export function createSubmitText({ options, lastTyped, attachments, terminalAtta
         try {
           inTime();
           const sentAt = Date.now();
-          const delivery = agentPrompt(paneId, closeMention(sent), undefined, mayType).catch(firstWriteFailure);
+          const delivery = promptAgent(COMPOSER, paneId, closeMention(sent), mayType).catch(firstWriteFailure);
           bindCommandProcess(paneId, command, seen, pane);
           await delivery;
           // herdr's prompt already sent the Enter that queues a working Grok's follow-up. A failure
@@ -870,7 +873,7 @@ export function createSubmitText({ options, lastTyped, attachments, terminalAtta
         try {
           inTime();
           const sentAt = Date.now();
-          await agentPrompt(paneId, closeMention(sentText), undefined, mayType).catch(firstWriteFailure);
+          await promptAgent(COMPOSER, paneId, closeMention(sentText), mayType).catch(firstWriteFailure);
           noteSubmitted(paneId, sentText, recorded(command), sentAt);
           return;
         } catch (error) {
@@ -882,7 +885,7 @@ export function createSubmitText({ options, lastTyped, attachments, terminalAtta
       const shaped = await mirrorInput(closeMention(payload), async () => await terminalAttach() ? null : await paneAgentOf(paneId));
       const beforePaste = pickerAgent !== undefined && pickerAgent !== "codex" ? await freeAgentPicker(paneId, pickerAgent) : undefined;
       inTime();
-      await paneSendText(paneId, shaped, undefined, mayType).catch(firstWriteFailure);
+      await sendText(COMPOSER, paneId, shaped, { guard: mayType }).catch(firstWriteFailure);
       // fixed wait: a TUI busy with the paste takes an Enter in the same chunk for a newline (SUBMIT_DELAY_MS)
       await Bun.sleep(options.submitDelayMs ?? SUBMIT_DELAY_MS);
       if (pickerAgent !== undefined) {
@@ -902,7 +905,7 @@ export function createSubmitText({ options, lastTyped, attachments, terminalAtta
       }
       authorize();
       const sentAt = Date.now();
-      await paneSendKeys(paneId, ["Enter"], undefined, mayType).catch(refusal);
+      await sendKeys(COMPOSER, paneId, ["Enter"], { guard: mayType }).catch(refusal);
       if (!fromTerminal) await confirmGrokQueue(closeMention(sentText));
       noteSubmitted(paneId, sentText, recorded(command), sentAt);
     } catch (error) {

@@ -1,4 +1,5 @@
 import type { ACCOUNT_OPENS_ALL_CAPABILITY, BlockReceipt, DeviceNotice, NoticeAnswer, NoticeReplay, NoticeSeen } from "./account-devices-api.ts";
+import type { WriteStamp } from "./input-ledger.ts";
 import type { MachineAction, MachineEvent } from "./machines.ts";
 import type { CoreStatusTime, PaneContext, PlanSummary, SessionSnapshot } from "./protocol.ts";
 import type { AgentStatus } from "./runtime-api.ts";
@@ -244,8 +245,11 @@ export interface ClientConnectionTrace {
  * `account-opens-all/1` (ACCOUNT_OPENS_ALL_CAPABILITY): listed only while OVIS_ACCOUNT_OPENS_ALL is on at the PC (device
  * table P10, P15, T57). Only then may the server send `device-notice` and `device-notice-replay`, and only then does a
  * client send `notice-seen` and `notice-answer`.
+ * `input-ledger`: each `pty-data` frame carries `writes` (input-ledger.ts WriteStamp), whose `foreign` says whether a
+ * write that was not this connection's own typing went into the pane since its previous frame. Through another PC it
+ * holds only when each forwarding PC marked its hop in `input_ledger_hops` (inputLedgerReaches).
  */
-export type ServerFeature = typeof ACCOUNT_OPENS_ALL_CAPABILITY | "submit" | "pending-input" | "pending-hold" | "secret-input" | "input-ready" | "take-over" | "watch" | "conversation-watch" | "ping" | "terminal-insert" | "agent-only" | "machine-events" | "machine-events-notify" | "terminal-history" | "terminal-modes" | "input-receipt" | "conversation-search" | "conversation-watch-detached" | "prompt-watch" | "secret-prompts-2" | "secret-prompts-3";
+export type ServerFeature = typeof ACCOUNT_OPENS_ALL_CAPABILITY | "input-ledger" | "submit" | "pending-input" | "pending-hold" | "secret-input" | "input-ready" | "take-over" | "watch" | "conversation-watch" | "ping" | "terminal-insert" | "agent-only" | "machine-events" | "machine-events-notify" | "terminal-history" | "terminal-modes" | "input-receipt" | "conversation-search" | "conversation-watch-detached" | "prompt-watch" | "secret-prompts-2" | "secret-prompts-3";
 
 /** Where a connection's machine events go on once the PC ends them on its socket (machine-events-ended). */
 export type MachineEventsFallback = "sse" | "poll";
@@ -264,16 +268,16 @@ export type ServerMessage =
    * when that herdr is the one it already knows. Older bridges never send it: their features come with the snapshot.
    * `paste_dir`: the absolute folder `OVIS_PASTE_DIR` sends this PC's uploads to, so the page reads an upload's
    * path whole through it (apps/web/src/lib/pasteFolders.ts, #2771); absent when uploads go to each pane's `<cwd>/.ovis` */
-  | { type: "features"; features: ServerFeature[]; connection: string; herdr_lifetime?: string; paste_dir?: string; /** this PC's clock (ms) as it sent the frame: a page reckons the PC's times on its own clock from it */ server_time?: number }
+  | { type: "features"; features: ServerFeature[]; connection: string; herdr_lifetime?: string; paste_dir?: string; /** this PC's clock (ms) as it sent the frame: a page reckons the PC's times on its own clock from it */ server_time?: number; /** forwarding PCs that vouched for `input-ledger` (inputLedgerReaches) */ input_ledger_hops?: number }
   /** `connection`: this socket's id on the PC, for a create request's `first_message_connection`; older bridges send none */
-  | { type: "snapshot"; snapshot: SessionSnapshot; features?: ServerFeature[]; connection?: string }
+  | { type: "snapshot"; snapshot: SessionSnapshot; features?: ServerFeature[]; connection?: string; input_ledger_hops?: number }
   /** raw PTY bytes: append to the terminal, never repaint over it. A mirrored pane (HerdrIdentity.terminal_mirror) sends whole screens the same way. */
   /**
    * `replay`: these bytes are the screen from before this client attached (the first frame of a new
    * attach), drawn but never asked again for side effects such as a clipboard write. Live output and
    * older bridges omit it.
    */
-  | { type: "pty-data"; pane_id: string; data: string; /** Only to an attach that offered `compress`: this frame's output as the stream's next zstd bytes, base64, with `data` empty. */ zstd?: string; flow?: { stream_id: string; offset: number }; replay?: true }
+  | { type: "pty-data"; pane_id: string; data: string; /** Only to an attach that offered `compress`: this frame's output as the stream's next zstd bytes, base64, with `data` empty. */ zstd?: string; flow?: { stream_id: string; offset: number }; replay?: true; /** `input-ledger`: the writes into the pane this output may reflect */ writes?: WriteStamp }
   | { type: "pty-exit"; pane_id: string; code: number | null }
   /** a pane that waited for another web bridge to let go of its terminal (error `attach_held`) is attached again */
   | { type: "attach-resumed"; pane_id: string }

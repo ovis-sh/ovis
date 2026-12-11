@@ -4,7 +4,8 @@ import { paneAgentOf } from "../panes/pane-agent.ts";
 import type { TerminalSighting } from "./terminals.ts";
 import type { ClientMessage } from "../../../packages/protocol/protocol.ts";
 import { isMouseReport, isTerminalReply, typingGuards } from "../terminal/input-guard.ts";
-import { HerdrError, paneRead, paneSendKeys, paneSendText } from "../herdr/client.ts";
+import { HerdrError, paneRead } from "../herdr/client.ts";
+import { inputLedger, ovisWriter, sendKeys, sendText, typingOf } from "../terminal/input-ledger.ts";
 import { secretPrompt, validSecret } from "../../../packages/protocol/secret-prompt.ts";
 import { insertTextProblem } from "../../../packages/protocol/terminal-insert.ts";
 import { mirrorInput, needsMirrorPaste } from "../terminal/mirror-input.ts";
@@ -112,7 +113,7 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
           // nothing typed outlives its connection
           if (!clients.has(client)) return;
           authorizeSocket(client);
-          await paneSendText(message.pane_id, shaped, undefined, allowed);
+          await sendText(typingOf(client.data.connectionId), message.pane_id, shaped, { guard: allowed });
           personTyped(message.pane_id);
           receipt(true);
           poke(message.pane_id);
@@ -163,14 +164,16 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
           authorizeSocket(client);
           const named = namedKey();
           if (named !== null) {
-            await paneSendKeys(message.pane_id, [named], undefined, allowed);
+            await sendKeys(typingOf(client.data.connectionId), message.pane_id, [named], { guard: allowed });
             personTyped(message.pane_id);
             receipt(true);
             poke(message.pane_id);
             return;
           }
           if (literalAttach !== null) {
-            if (!allowed() || !literalAttach.typeLiterally(text)) { inputFailed(); return; }
+            if (!allowed()) { inputFailed(); return; }
+            inputLedger.record(message.pane_id, typingOf(client.data.connectionId));
+            if (!literalAttach.typeLiterally(text)) { inputFailed(); return; }
             typedIntoPty(message.pane_id, text);
             personTyped(message.pane_id);
             receipt(true);
@@ -183,7 +186,7 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
             receipt(true);
             return;
           }
-          await paneSendText(message.pane_id, text, undefined, allowed);
+          await sendText(typingOf(client.data.connectionId), message.pane_id, text, { guard: allowed });
           personTyped(message.pane_id);
           receipt(true);
           if (stop) typedIntoPty(message.pane_id, text);
@@ -261,17 +264,17 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
         batch.sent = true;
         const bytes = typedKeys();
         if (coreAttach !== null && bytes !== null) {
-          if (!allowed() || !coreAttach.typeLiterally(bytes)) {
-            if (clients.has(client)) send(client, { type: "error", code: "input_failed", message: "Terminal input could not be confirmed. Check the terminal before typing again.", pane_id: message.pane_id });
-            return;
-          }
+          const failed = () => { if (clients.has(client)) send(client, { type: "error", code: "input_failed", message: "Terminal input could not be confirmed. Check the terminal before typing again.", pane_id: message.pane_id }); };
+          if (!allowed()) { failed(); return; }
+          inputLedger.record(message.pane_id, typingOf(client.data.connectionId));
+          if (!coreAttach.typeLiterally(bytes)) { failed(); return; }
           typedIntoPty(message.pane_id, bytes);
           personTyped(message.pane_id);
           poke(message.pane_id);
           return;
         }
         try {
-          await paneSendKeys(message.pane_id, batch.keys, undefined, allowed);
+          await sendKeys(typingOf(client.data.connectionId), message.pane_id, batch.keys, { guard: allowed });
           personTyped(message.pane_id);
         } catch (error) {
           if (!(error instanceof HerdrError && error.code === "cancelled")) throw error;
@@ -326,19 +329,19 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
             const allowed = () => mayType(client) && connectionOf(client).roles === roles && typingGuards.mirrorSecret(sighting.facts());
             try {
               // no passphrase (validSecret): the Enter key alone
-              if (message.secret) await paneSendText(message.pane_id, message.secret, undefined, allowed);
+              if (message.secret) await sendText(typingOf(client.data.connectionId), message.pane_id, message.secret, { guard: allowed });
             } catch (error) {
               if (error instanceof HerdrError && error.code === "cancelled") { result(false, "not_attached"); return; }
               throw error;
             }
             try {
               // Typing finished; recheck authority after the Enter RPC connects (#900).
-              await paneSendKeys(message.pane_id, ["Enter"], undefined, allowed);
+              await sendKeys(typingOf(client.data.connectionId), message.pane_id, ["Enter"], { guard: allowed });
             } catch (error) {
               if (!(error instanceof HerdrError && error.code === "cancelled")) throw error;
               // Cleanup is deliberately unguarded: do not leave the secret for another Enter.
               // Raw-mode readers may receive these bytes without erasing their own buffer.
-              await paneSendKeys(message.pane_id, Array(message.secret.length).fill("Backspace"));
+              await sendKeys(typingOf(client.data.connectionId), message.pane_id, Array(message.secret.length).fill("Backspace"));
               result(false, connectionOf(client).closing || connectionOf(client).roles !== roles
                 ? "read_only" : "not_attached");
               return;
@@ -409,7 +412,7 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
           const allowed = () => mayType(client) && standing() === null && typingGuards.queuedTyping(sighting.facts());
           try {
             // one line, no line break and no escape (insertTextProblem): typed as it came, on an attach or a mirror
-            await paneSendText(message.pane_id, message.text, undefined, allowed);
+            await sendText(ovisWriter("composer", client.data.connectionId), message.pane_id, message.text, { guard: allowed });
             personTyped(message.pane_id);
           } catch (error) {
             if (error instanceof HerdrError && error.code === "cancelled") { refuse(standing() ?? "not_attached"); return; }

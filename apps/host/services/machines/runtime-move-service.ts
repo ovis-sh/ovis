@@ -8,7 +8,8 @@ import type { MoveEndPreviousOffer, MoveEndPreviousResponse, MovePlan, MovePlanR
 import { agentLaunch } from "../../panes/agent-launch.ts";
 import { beginPersonResume, storedSessionOfLaunch } from "../../panes/session-resume.ts";
 import { freeAgentName } from "../../panes/agent-name.ts";
-import { agentPrompt, agentStart, HerdrError, layoutSetSplitRatio, paneGet, paneProcessInfo, paneRename, paneSendKeys, paneSplitForMove, sessionSnapshot, tabCreate, tabRename, workspaceCreate } from "../../herdr/client.ts";
+import { type agentPrompt, agentStart, HerdrError, layoutSetSplitRatio, paneGet, paneProcessInfo, paneRename, paneSplitForMove, sessionSnapshot, tabCreate, tabRename, workspaceCreate } from "../../herdr/client.ts";
+import { ovisWriter, promptAgent, sendKeys } from "../../terminal/input-ledger.ts";
 import { startCoreWire } from "../../herdr-core/core-wire.ts";
 import { HcConnection } from "../../../../packages/hc/connection.ts";
 import { spawnHcConnect } from "../../herdr-core/hc-connect.ts";
@@ -100,7 +101,7 @@ export function herdrSource(
   holdsPending: (paneId: string) => boolean,
   inputEmpty: MoveSource["inputEmpty"],
   lane: InputLane,
-  prompt: typeof agentPrompt = agentPrompt,
+  prompt: typeof agentPrompt = (target, text, _socketPath, guard) => promptAgent(ovisWriter("agent"), target, text, guard),
   read: (paneId: string) => Promise<Pick<PaneInfo, "agent" | "agent_status" | "agent_session">> = paneGet,
 ): MoveSource {
   return {
@@ -254,7 +255,7 @@ async function ownGroup(): Promise<number | null> {
 const herdrStopDeps: PaneStopDeps = {
   snapshot: () => sessionSnapshot(),
   processInfo: async (paneId) => { try { return await paneProcessInfo(paneId); } catch { return undefined; } },
-  sendKeys: (paneId, keys, guard) => paneSendKeys(paneId, keys, undefined, guard),
+  sendKeys: (paneId, keys, guard) => sendKeys(ovisWriter("agent"), paneId, keys, { guard }),
   signalGroup: (group) => {
     try { process.kill(-group, "SIGTERM"); } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;

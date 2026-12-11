@@ -99,6 +99,30 @@ that recovered meanwhile and is the current screen. Queued input still waits for
 write failure; the UI displays it outside the terminal stream. These are not acknowledgements
 that the application consumed individual keystrokes. Failed input is never automatically retried.
 
+## Who wrote into a pane: the input ledger
+
+The PC that owns a pane's attach numbers every write into the pane in one ledger
+(`apps/host/terminal/input-ledger.ts`), right before the bytes go to herdr, hc or the PTY host:
+a connection's own typing and its terminal's replies (`sight().write`, the input lane's
+`typeLiterally` and its RPC sends), and the server's own writes, each named for its source
+(composer, pending, card, http, agent). Server code writes through `sendText`, `sendKeys` and
+`promptAgent`, which take a writer; `apps/host/conventions.test.ts` refuses a raw `paneSendText`,
+`paneSendKeys` or `agentPrompt`, and an attach write outside the places that record one.
+
+A server advertising `input-ledger` stamps each `pty-data` frame with
+`writes: { through, foreign }`. `through` is the ledger's number when the output was read, so
+output read after a write is never stamped before it. `foreign` is true when any write since the
+connection's previous frame was not that connection's own typing. A replay covers the whole
+ledger, so it reads as foreign once anyone else has written. A range older than the writes kept
+(256 per pane) also reads as foreign. A server-side write counts as foreign even for the
+connection that asked for it: the composer types text that connection never saw as keystrokes.
+
+Through another PC, a forwarding PC passes the stamps on unchanged and adds its mark,
+`input_ledger_hops`, to the features and snapshot frames when the PC behind it lists
+`input-ledger`. A forwarder from before the ledger passes the list on unmarked, so the page
+(`HerdrSocket.inputLedger()`) reads the path as unsupported. Writers outside Ovis (herdr's own
+window, `hc attach`, `hc send` from a script) are not in the ledger.
+
 ## Native input methods
 
 Synthetic composition events exercise event handling, not a real Samsung, Gboard or iOS IME.

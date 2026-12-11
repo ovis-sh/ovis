@@ -67,7 +67,7 @@ describe("POST /api/agent-catalog/install and /sign-in", () => {
     expect(response!.status).toBe(200);
     expect(await response!.json()).toEqual({ pane_id: "w1:p9", workspace_id: "w1", command: claude.install.linux!.primary.command, shell: "posix" });
     expect(tab.mock.calls[0]![0]).toMatchObject({ workspaceId: "w1", cwd: "/home/user", label: "Install Claude Code" });
-    expect(typed.mock.calls).toEqual([["w1:p9", `${claude.install.linux!.primary.command}\r`]]);
+    expect(typed.mock.calls).toEqual([["w1:p9", `${claude.install.linux!.primary.command}\r`, undefined, expect.any(Function)]]);
     const brew = await installer.handle(post("/api/agent-catalog/install", { agent: "claude", alternative: 0 }), "/api/agent-catalog/install");
     expect(((await brew!.json()) as { command: string }).command).toBe(claude.install.linux!.alternatives[0]!.command);
   });
@@ -93,7 +93,7 @@ describe("POST /api/agent-catalog/install and /sign-in", () => {
     const response = await new AgentInstaller(nowhere, "windows", undefined, { shellWaitMs: 5_000 }).handle(post("/api/agent-catalog/install", { agent: "claude" }), "/api/agent-catalog/install");
     expect(response!.status).toBe(200);
     expect(info).toHaveBeenCalledTimes(3);
-    expect(typed.mock.calls).toEqual([["w1:p9", claude.install.windows!.primary.command]]);
+    expect(typed.mock.calls).toEqual([["w1:p9", claude.install.windows!.primary.command, undefined, expect.any(Function)]]);
   });
 
   it("on Windows, closes the new tab when reading its shell fails, and lets the next install start", async () => {
@@ -221,8 +221,8 @@ describe("POST /api/agent-catalog/install and /sign-in", () => {
     expect(closed.mock.calls).toEqual([["w1:t9"]]);
     const ok = await windows.handle(post("/api/agent-catalog/install", { agent: "claude" }), "/api/agent-catalog/install");
     expect(ok!.status).toBe(200);
-    expect(typed.mock.calls).toEqual([["w1:p9", claude.install.windows!.primary.command]]);
-    expect(keys.mock.calls).toEqual([["w1:p9", ["Enter"]]]);
+    expect(typed.mock.calls).toEqual([["w1:p9", claude.install.windows!.primary.command, undefined, expect.any(Function)]]);
+    expect(keys.mock.calls).toEqual([["w1:p9", ["Enter"], undefined, expect.any(Function)]]);
   });
 
   it("signs in with the installed agent's own command, and refuses an agent that is not installed", async () => {

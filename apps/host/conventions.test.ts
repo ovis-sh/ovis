@@ -701,6 +701,53 @@ describe("herdr focus", () => {
   });
 });
 
+describe("pane writes", () => {
+  const LEDGER = `${host}/terminal/input-ledger.ts`;
+  const RAW_CALLERS: Record<string, string> = {
+    [`${host}/herdr/client.ts`]: "where the raw sinks are defined",
+    [LEDGER]: "the recorded sinks, which take a Writer and record it at herdr's hand-over",
+    [`${host}/core/terminal-process.ts`]: "a mirrored pane's write, which relays bytes sight().write already recorded for their connection",
+  };
+  const ATTACH_WRITES: Record<string, number> = {
+    [`${host}/core/terminals.ts`]: 3,
+    [`${host}/core/input.ts`]: 2,
+    [`${host}/core/terminal-process.ts`]: 1,
+  };
+  const RAW_SINK = /\b(?:paneSendText|paneSendKeys|agentPrompt)\s*\(/;
+  const ATTACH_WRITE = /\.typeLiterally\s*\(|\b(?:process|session)[!?]*\.write\s*\(/;
+  const RULE = `Every write into a pane records its writer in the input ledger (${LEDGER}) right before the bytes are handed over, so each viewer's output is stamped with whether anyone else wrote. Write through sendText, sendKeys or promptAgent from ${LEDGER} with a Writer (typingOf for a connection's own typing, ovisWriter for the server's), and type into an attach through sight().write, which records the sighting's connection, or record with inputLedger.record right before the write, as the input lane's typeLiterally calls do.`;
+
+  const rawCalls = (files: readonly string[], source: (file: string) => string) => {
+    const { offenders, counts } = scan(files, source, RAW_SINK, (file) => file in RAW_CALLERS);
+    return { offenders, stale: staleEntries(RAW_CALLERS, (file) => counts.has(file)) };
+  };
+  const attachWrites = (files: readonly string[], source: (file: string) => string) => {
+    const { offenders, counts } = scan(files, source, ATTACH_WRITE, (file, count) => count === ATTACH_WRITES[file]);
+    return { offenders, stale: staleEntries(ATTACH_WRITES, (file, pinned) => counts.get(file) === pinned) };
+  };
+
+  it("calls the raw herdr sinks only through the recorded ones", () => {
+    // a *.test-helpers.ts drives a test's own pane, as a script at the PC would: no viewer's output is stamped from it
+    const { offenders, stale } = rawCalls(serverCode().filter((file) => !file.endsWith(".test-helpers.ts")), read);
+    fail(offenders, `${RULE} A raw paneSendText, paneSendKeys or agentPrompt here writes without a writer.`);
+    fail(stale, `These files no longer call a raw sink: remove them from RAW_CALLERS in ${host}/conventions.test.ts.`);
+  });
+
+  it("writes into an attach only where the sighting records its connection", () => {
+    const { offenders, stale } = attachWrites(serverCode(), read);
+    fail(offenders, `${RULE} terminal-process.ts keeps one write of its own: the answers to herdr's attach client's startup questions, which herdr reads and the pane's program never does.`);
+    fail(stale, `These files no longer write into an attach that many times: set their count in ATTACH_WRITES in ${host}/conventions.test.ts.`);
+  });
+
+  it("refuses a raw sink outside its callers and an attach write past a file's count", () => {
+    expect(filesOf(rawCalls([LEDGER, `${host}/routes/x.ts`], () => "await paneSendText(paneId, text);").offenders)).toEqual([`${host}/routes/x.ts`]);
+    expect(filesOf(rawCalls([`${host}/routes/x.ts`], () => "await sendText(ovisWriter(\"http\"), paneId, text);").offenders)).toEqual([]);
+    expect(filesOf(attachWrites([`${host}/routes/x.ts`], () => "coreAttach.typeLiterally(bytes); session.write(data);").offenders)).toEqual([`${host}/routes/x.ts`]);
+    const more = attachWrites([`${host}/core/terminal-process.ts`], () => "session.write(a); process.write(b);");
+    expect([more.offenders.length, more.stale.includes(`${host}/core/terminal-process.ts`)]).toEqual([2, true]);
+  });
+});
+
 describe("herdr update", () => {
   const REAL = `${host}/index.ts`;
   const STAND_IN = /^new HerdrUpdater\(\s*\{(?:[^}]*,)?\s*bin\s*[:,}]/;

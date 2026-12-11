@@ -10,7 +10,8 @@ import { ClaudeDialogRefusal, closeBackslash, closeMention, codexTakesAsData, fr
 import { grokEcho, grokQueue, sendGrokQueuedNow } from "./grok-queue.ts";
 import type { Client } from "./connections.ts";
 import type { AgentStatus, HerdrPane } from "../../../packages/protocol/protocol.ts";
-import { HerdrError, paneRead, paneSendKeys, paneSendText, type ProcessInfo } from "../herdr/client.ts";
+import { HerdrError, paneRead, type ProcessInfo } from "../herdr/client.ts";
+import { ovisWriter, sendKeys, sendText } from "../terminal/input-ledger.ts";
 import { bindCommandProcess, noteSubmitted, piRunsCommand, piListsTemplate, prepareCommandSend } from "../panes/command-sends.ts";
 import { CODEX_OWN_SCREEN_MESSAGE } from "../dialogs/codex.ts";
 import { ANSI_RE } from "../dialogs/shared.ts";
@@ -74,6 +75,7 @@ export function createPendingTextDispatch({ options, lastTyped, queueHeld, cardW
     automatic: boolean, arrivedAt: number, committing: (working: boolean, restarting?: boolean, readMark?: number) => void = () => {}, interruptWorkingCodex = false,
     requestId = 0, agentOnly = false, queued = false,
     row: { withdrawn?: () => boolean; waiting?: (waits: boolean) => void; uncertain?: () => void } = {}, nativeItem?: PendingItem): Promise<SubmitReply> {
+    const writer = ovisWriter("pending", owner.data.connectionId);
     let wrote = false;
     // a message for an agent alone pasted and then refused its Enter (#511): its text may sit in the input line, so it is
     // held for the user and never pasted again automatically
@@ -269,7 +271,7 @@ export function createPendingTextDispatch({ options, lastTyped, queueHeld, cardW
         prompt = result.prompt;
         command = skillsNotAttached(command, result.missed);
       } else {
-        await paneSendText(paneId, `\u001b[200~${closeMention(sent)}\u001b[201~`, undefined, () => allowed() && inTime() && (wrote = true)).catch((error: unknown) => {
+        await sendText(writer, paneId, `\u001b[200~${closeMention(sent)}\u001b[201~`, { guard: () => allowed() && inTime() && (wrote = true) }).catch((error: unknown) => {
           if (refusedFirstWrite(error)) wrote = false;
           if (error instanceof HerdrError && error.code === "cancelled") { wrote = false; notTyped(); }
           throw error;
@@ -326,8 +328,8 @@ export function createPendingTextDispatch({ options, lastTyped, queueHeld, cardW
       let refused = false;
       const steeringClaude = steering && beforeEnter.identity.agent === "claude";
       await (steeringClaude && lease.sighting.windows === true
-        ? paneSendText(paneId, WINDOWS_CTRL_ENTER, undefined, () => allowed() && !(refused = resumed()))
-        : paneSendKeys(paneId, [steeringClaude ? "ctrl+enter" : "Enter"], undefined, () => allowed() && !(refused = resumed())))
+        ? sendText(writer, paneId, WINDOWS_CTRL_ENTER, { guard: () => allowed() && !(refused = resumed()) })
+        : sendKeys(writer, paneId, [steeringClaude ? "ctrl+enter" : "Enter"], { guard: () => allowed() && !(refused = resumed()) }))
         .catch((error: unknown) => { if (refused) refuseResumed(); throw error; });
       // the screen after its Enter says whether Grok queued the message, also from a Grok read at rest: another client
       // can start a turn before the Enter, and in minimal mode herdr does not tell a running turn. Compared with the
@@ -349,7 +351,7 @@ export function createPendingTextDispatch({ options, lastTyped, queueHeld, cardW
           lastScreen: async () => (await paneRead({ paneId, source: "detection", format: "text" })).text,
           sendEnter: async () => {
             authorizePending(owner, paneId, lease);
-            await paneSendKeys(paneId, ["Enter"], undefined, allowed);
+            await sendKeys(writer, paneId, ["Enter"], { guard: allowed });
           },
         });
       }
@@ -372,7 +374,7 @@ export function createPendingTextDispatch({ options, lastTyped, queueHeld, cardW
         restarting: () => committing(true, true),
         // herdr has no compare-and-send: the screen can change between this read and the write, so the
         // write is refused when the lease, the deadline or the pane's status moved meanwhile
-        press: (key, fresh) => paneSendKeys(paneId, [key], undefined, () => allowed() && fresh() && pending.current(paneId) === statusAtRead),
+        press: (key, fresh) => sendKeys(writer, paneId, [key], { guard: () => allowed() && fresh() && pending.current(paneId) === statusAtRead }),
       });
       if (steeringOutcome === "unconfirmed") {
         watch?.cancel();

@@ -10,6 +10,7 @@ import { offersZstd, TERMINAL_ZSTD_MIN_BYTES } from "../../../packages/protocol/
 import { backlog, broadcastMessage, type Client, connectionOf, send } from "./connections.ts";
 import { ATTACH_HELD_MESSAGE, ATTACH_READ_RACE_RE, ATTACH_RETRY_MAX_MS, ATTACH_RETRY_MS, createSpawnAttachment, type MirrorAttachment, type PaneAttachment, type PtyAttachment } from "./terminal-process.ts";
 import { WindowsControl } from "../terminal/windows-control.ts";
+import { inputLedger, typingOf } from "../terminal/input-ledger.ts";
 
 const DETACHED_CONVERSATION_WATCHES = 32;
 
@@ -155,8 +156,15 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
     else { attachment.process.resume(); stream?.resume(); }
   }
 
+  /**
+   * Sent as the output is read, so `through` is the ledger's number at the read, never one before a write the output
+   * came after. A replay covers the whole ledger: the screen it draws may hold any write.
+   */
   function sendOutput(client: Client, paneId: string, data: string, replay = false): void {
     const window = client.data.output.get(paneId);
+    const claim = client.data.attached.get(paneId);
+    const writes = inputLedger.stamp(paneId, replay ? 0 : claim?.writesThrough ?? 0, client.data.connectionId);
+    if (claim) claim.writesThrough = writes.through;
     const bytes = Buffer.byteLength(data);
     if ((window && window.pending + bytes > OUTPUT_HARD_BYTES) || backlog(client) >= OUTPUT_HARD_BYTES) {
       end(client, "stalled");
@@ -167,6 +175,7 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
       type: "pty-data", pane_id: paneId, data: zstd === undefined ? data : "", ...(zstd === undefined ? {} : { zstd }),
       ...(window ? { flow: { stream_id: window.id, offset: window.write(bytes, zstd === undefined ? wireBytes(data) : zstd.length) } } : {}),
       ...(replay ? { replay: true as const } : {}),
+      writes,
     });
   }
 
@@ -588,6 +597,8 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
       },
       write: (data, automatic) => {
         if (fit && (fit.epoch !== epoch || fit.retiring || fit.slot || fit.blocked.has(client))) return false;
+        // the connection's typing and its terminal's replies alike: a mirror relays them to herdr unrecorded
+        inputLedger.record(paneId, typingOf(client.data.connectionId));
         if (lease) return fit?.lease === lease && lease.owner === client && lease.session?.write(data) === true;
         return process instanceof CoreAttachSession ? process.write(data, automatic) : process!.write(data);
       },
