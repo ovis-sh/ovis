@@ -325,7 +325,7 @@ describe("/ws/fap remote FapRelay", () => {
     let boundOwner: Parameters<Parameters<typeof handleFapSocket>[2]>[0] | undefined;
     let upgradedReadOnly: boolean | undefined;
     const relayReply = await handleFapSocket(
-      new Request("http://127.0.0.1/ws/fap?machine_id=remote-ssh", { headers: { authorization: `Device ${watch}` } }),
+      new Request("http://127.0.0.1/ws/fap?machine_id=remote-ssh", { headers: { authorization: `Device ${watch.token}` } }),
       watchAccess,
       (socketOwner, readOnly) => { boundOwner = socketOwner; upgradedReadOnly = readOnly; return true; },
       { machines, remoteEnabled: true },

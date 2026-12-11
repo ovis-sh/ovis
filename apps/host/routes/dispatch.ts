@@ -686,9 +686,13 @@ function pcRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
     if (upgraded) return undefined;
     return new Response("websocket upgrade required", { status: 426 });
   })();
+  const fapDisabled = options.localFiles === false || options.fapDisabled === true;
   const fapRelayHandoffEnabled = experimentalFapRelayHandoffEnabled(options.experimentalFapRelayHandoff);
   if (pathname === FAP_SOCKET_PATH) {
     setRequestRoute(pathname);
+    if (fapDisabled) {
+      return jsonResponse({ error: { code: "unsupported", message: "This machine is an hc-only proxy and does not expose a FAP agent link" } }, 400);
+    }
     const deviceId = access.level === "full" ? access.device?.id : undefined;
     return handleFapSocket(request, access, (owner, socketReadOnly = false) =>
       ctx.upgrade(request, { headers, data: connectionData({ relay: owner, deviceId, readOnly: socketReadOnly, bridge: bridgeAuthorized, ...(untilRefused ? { untilLock: untilRefused } : {}) }) }),
@@ -704,6 +708,9 @@ function pcRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
   }
   if (pathname === FAP_HANDOFF_TERMINAL_PATH) {
     setRequestRoute(pathname);
+    if (fapDisabled) {
+      return jsonResponse({ error: { code: "unsupported", message: "This machine is an hc-only proxy and does not expose a FAP agent link" } }, 400);
+    }
     return handleFapHandoffTerminal(request, access, {
       hub: ctx.services.core.fapHub,
       bridgeAuthorized,
@@ -717,6 +724,9 @@ function pcRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
   }
   if (pathname === FAP_RELEASE_HANDOFF_PATH) {
     setRequestRoute(pathname);
+    if (fapDisabled) {
+      return jsonResponse({ error: { code: "unsupported", message: "This machine is an hc-only proxy and does not expose a FAP agent link" } }, 400);
+    }
     return handleFapReleaseHandoff(request, access, ctx.services.core.fapHub, bridgeAuthorized, {
       featureEnabled: fapRelayHandoffEnabled,
       ...(options.fapDisabled !== undefined ? { fapDisabled: options.fapDisabled } : {}),
