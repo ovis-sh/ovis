@@ -333,6 +333,9 @@ function checkConfig(keys: Record<string, unknown>): void {
 }
 
 describe("the key table over random configs", () => {
+  // seed 587381716 config 182, reduced: the prefix arrives as "?", so help's default prefix+? is the prefix again
+  it("holds for a prefix that arrives as a default's key after the prefix", () => checkConfig({ prefix: "shift+/" }));
+
   it(`shows only what fires, notes every drop and follows the resolver over ${CONFIGS} configs (seed ${SEED})`, () => {
     let bindings = 0;
     let notes = 0;
