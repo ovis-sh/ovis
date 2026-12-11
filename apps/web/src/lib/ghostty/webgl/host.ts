@@ -236,7 +236,7 @@ export class GlHost {
     gl.activeTexture(gl.TEXTURE0);
   }
 
-  /** writes one row's slot of one pass (`slot` 0 is the row over the first, then the grid's rows), padded with zeros */
+  /** writes one row's slot of one pass (slots 0 to rows - 1 hold grid rows, slot `rows` the row over the first), padded with zeros */
   writeRow(pane: PaneBuffers, pass: Pass, slot: number, data: Float32Array): void {
     if (!this.programs || pane.generation !== this.generation) return;
     const { gl } = this;
@@ -349,6 +349,6 @@ export function pageRendererKind(): RendererKind {
   if (typeof location === "undefined" || forcedRenderer(location.search, storedRenderer()) !== "webgl2") return "dom";
   const page = glHost();
   if (!page) return "dom";
-  (globalThis as { ovisRendererTest?: unknown }).ovisRendererTest ??= { lose: () => page.loseForTest(), restore: () => page.restoreForTest(), stats: () => ({ ...page.counts }) };
+  (globalThis as { ovisRendererTest?: unknown }).ovisRendererTest ??= { lose: () => page.loseForTest(), restore: () => page.restoreForTest(), stats: () => ({ ...page.counts }), clearAtlas: () => page.atlas?.clear() };
   return "webgl2";
 }
