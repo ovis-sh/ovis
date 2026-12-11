@@ -10,7 +10,6 @@
  * (type, answer, manage) or only to watch. A durable enrollment is announced (`onPaired`) once
  * its write succeeded, so every other session can hear of a device it did not pair.
  */
-import { randomBytes } from "node:crypto";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import type { RowOrigin } from "../../account/admission-order.ts";
@@ -37,6 +36,7 @@ import { type AdmissionPorts, DeviceAdmission } from "./device-admission.ts";
 import { DeviceLinking, type LinkingPorts } from "./device-linking.ts";
 import { DeviceRegistryLoad, type RegistryLoadPorts } from "./device-registry-load.ts";
 import { type AccountAddsPorts, DeviceAccountAdds } from "./device-account-adds.ts";
+import { DeviceListeners, type ListenerPorts } from "./device-listeners.ts";
 import { type ConfirmProof, type DeviceMatch, type DeviceStoreState, type KeptOut, type KeyRemovedCause, type LinkArrival, MONOTONIC, type PairingCode, type PairingFailurePath, type PairingPath, type ProvisionalRow, readTombstones, tailnetNodesOf, tombstoneApplies, VOUCHED } from "./device-store-parts.ts";
 
 export { markBeforeMove, OWED_STRIPS_FILE, owesStrip, readOwedStrips, withoutMembership, type OwedStrip } from "./device-account-rows.ts";
@@ -73,9 +73,9 @@ export class DeviceStore {
   private readonly loading = new DeviceRegistryLoad(this.state, this.registryLoadPorts());
   /** The account adds group (device-account-adds.ts), made with the state like the nine above. */
   private readonly accountAdding = new DeviceAccountAdds(this.state, this.accountAddsPorts());
+  /** The listener group (device-listeners.ts), made with the state like the ten above: it owns the gate's and the enrollments' listeners. */
+  private readonly listeners = new DeviceListeners(this.state, this.listenerPorts());
   private readonly path: string;
-  private readonly gateListeners = new Set<() => void>();
-  private readonly pairings = new Set<(event: DevicePairedEvent, origin: readonly string[]) => void>();
   private readonly tombstonePath: string;
   private readonly pendingTombstonePath: string;
   /** Keys removed through the account (docs/account.md, rule 5); only a pairing on this PC clears one. */
@@ -324,77 +324,16 @@ export class DeviceStore {
     return this.error !== null || this.state.gateClosedAt !== null || this.state.devices.length > 0;
   }
 
-  /**
-   * Hears of the gate closing to strangers (`gated` turning true): the first device's cookie came back, or the
-   * relay was turned on. Told once, right after the call that closed it (save). Whoever the open LAN let in has
-   * no access from then on, and neither a later device nor a revoke opens the gate again. Never told of a gate
-   * that is closed already: endWithGate.
-   */
-  onGateClosed(listener: () => void): () => void {
-    this.gateListeners.add(listener);
-    return () => { this.gateListeners.delete(listener); };
-  }
-
-  /** The end of what the open LAN alone let in: `close` when the gate closes, at once when it is closed already. */
-  endWithGate(close: () => void): () => void {
-    if (this.rawGated) { close(); return () => {}; }
-    return this.onGateClosed(close);
-  }
-
-  /** Relay opt-in closes open LAN access before any outbound connection is made. */
-  /** Closes the registry's own gate; closing a closed gate does nothing. */
-  closeGate(): void {
-    // a registry that could not be read is closed already (rawGated): nothing to write, and nothing to throw
-    if (this.rawGated) return;
-    this.assertWritable();
-    const gate = new Date().toISOString();
-    this.save(this.state.devices, gate);
-    this.state.gateClosedAt = gate;
-    this.pairing.voidPending();
-    this.state.unconfirmedFirstPairs = [];
-  }
+  /** The listener group's members (device-listeners.ts). */
+  onGateClosed(listener: () => void): () => void { return this.listeners.onGateClosed(listener); }
+  endWithGate(close: () => void): () => void { return this.listeners.endWithGate(close); }
+  closeGate(): void { this.listeners.closeGate(); }
 
   /** The linking group's members (device-linking.ts). */
   onLinked(id: string, listener: (sessionId: string) => void): () => void { return this.linking.onLinked(id, listener); }
 
-  /**
-   * Ends stale authority on revocation or role changes, never a label-only update. Called immediately for an already-revoked identity.
-   * `waiting`: the row that went had paired with a code made for a PC in no account and not linked (dropProvisional).
-   */
-  onRevoke(id: string, close: (waiting?: true) => void): () => void {
-    // a row that waits to link has sessions too: they end when it goes, as a device's do when it is revoked
-    if (!this.state.devices.some((device) => device.id === id) && this.state.pending?.waiting?.rows.has(id) !== true && (this.joinedRows?.row(id) ?? null) === null) { close(); return () => {}; }
-    const listeners = this.state.revocations.get(id) ?? new Set<(waiting?: true) => void>();
-    listeners.add(close);
-    this.state.revocations.set(id, listeners);
-    return () => {
-      listeners.delete(close);
-      if (listeners.size === 0) this.state.revocations.delete(id);
-    };
-  }
-
-  /**
-   * Hears of every durable enrollment: a gated pairing, or a first-pair cookie confirmed. Never an
-   * unconfirmed credential, a last-seen write or a failed one.
-   */
-  onPaired(listener: (event: DevicePairedEvent, origin: readonly string[]) => void): () => void {
-    this.pairings.add(listener);
-    return () => { this.pairings.delete(listener); };
-  }
-
-  /**
-   * After the registry write that made `device` durable, and only then. `enrolledAt` is that write's
-   * moment, not the credential's issue: a first-pair cookie confirmed later is enrolled when it returns.
-   */
-  private announce(device: StoredDevice, enrolledAt: number, origin: readonly string[]): void {
-    const approver = device.added_by === undefined ? undefined : this.state.devices.find((d) => d.id === device.added_by);
-    const event: DevicePairedEvent = {
-      type: "device-paired", event_id: randomBytes(8).toString("hex"), device_id: device.id, label: device.label, enrolled_at: new Date(enrolledAt).toISOString(),
-      ...(approver ? { approved_by: { device_id: approver.id, label: approver.label } } : {}),
-    };
-    // a listener that throws fails the pairing
-    for (const listener of this.pairings) listener(event, origin);
-  }
+  onRevoke(id: string, close: (waiting?: true) => void): () => void { return this.listeners.onRevoke(id, close); }
+  onPaired(listener: (event: DevicePairedEvent, origin: readonly string[]) => void): () => void { return this.listeners.onPaired(listener); }
 
   private assertWritable(): void {
     if (this.error !== null) throw new Error(this.error);
@@ -737,7 +676,7 @@ export class DeviceStore {
       endPairing: (match, why) => this.endPairing(match, why), voidPending: why => this.pairing.voidPending(why),
       save: (devices, gateClosedAt) => this.save(devices, gateClosedAt), announceRemoval: (device, by) => this.removing.announceRemoval(device, by),
       clearAccountBinding: (reason, by) => this.clearAccountBinding(reason, by), endAccountRows: reason => this.accountGroup.endAccountRows(reason),
-      tellGateClosed: () => this.tellGateClosed(), recheckListedSessions: () => this.recheckListedSessions(), joinedAsStored: row => this.joinedAsStored(row),
+      tellGateClosed: () => this.listeners.tellGateClosed(), recheckListedSessions: () => this.recheckListedSessions(), joinedAsStored: row => this.joinedAsStored(row),
     };
   }
 
@@ -778,7 +717,7 @@ export class DeviceStore {
       accountRowStale: row => this.accountGroup.accountRowStale(row), listedAccess: row => this.listedAccess(row), provisional: id => this.provisional(id),
       pruneUnconfirmedFirstPairs: now => this.pairing.pruneUnconfirmedFirstPairs(now), admitsFirstPair: () => this.admits(undefined),
       admitted: (device, now) => this.admitted(device, now), save: (devices, gateClosedAt) => this.save(devices, gateClosedAt),
-      endPairing: () => this.endPairing(), announce: (device, enrolledAt, origin) => this.announce(device, enrolledAt, origin),
+      endPairing: () => this.endPairing(), announce: (device, enrolledAt, origin) => this.listeners.announce(device, enrolledAt, origin),
     };
   }
 
@@ -792,7 +731,7 @@ export class DeviceStore {
       clearTombstone: key => this.clearTombstone(key), listedKey: key => this.listedKey(key), snapshotOnlyMember: row => this.snapshotOnlyMember(row), stale: device => this.stale(device),
       has: id => this.has(id), hasKey: key => this.hasKey(key), canAddAt: (id, key) => this.canAddAt(id, key), keyHeldByOther: (key, id) => this.keyHeldByOther(key, id),
       relayKeyOf: id => this.relayKeyOf(id), knowingRemovals: device => this.knowingRemovals(device), admitted: (device, now, path) => this.admitted(device, now, path),
-      announce: (device, enrolledAt, origin) => this.announce(device, enrolledAt, origin), save: (devices, gateClosedAt) => this.save(devices, gateClosedAt),
+      announce: (device, enrolledAt, origin) => this.listeners.announce(device, enrolledAt, origin), save: (devices, gateClosedAt) => this.save(devices, gateClosedAt),
       closeAccountSessions: id => this.closeAccountSessions(id), pruneUnconfirmedFirstPairs: now => this.pairing.pruneUnconfirmedFirstPairs(now),
       checkPairingCode: (code, now, lan) => this.pairing.checkPairingCode(code, now, lan), codeOver: (pending, now) => this.pairing.codeOver(pending, now),
       voidPending: () => this.pairing.voidPending(), endNoAccountCode: () => this.pairing.endNoAccountCode(),
@@ -821,6 +760,13 @@ export class DeviceStore {
       closeAccountSessions: id => this.closeAccountSessions(id), dropProvisional: (waiting, row, why, account) => this.removing.dropProvisional(waiting, row, why, account),
       checkPairingCode: (code, now) => this.pairing.checkPairingCode(code, now), assertRelayPairing: (path, now) => this.assertRelayPairing(path, now),
       noteRelayFailure: (path, now) => this.noteRelayFailure(path, now),
+    };
+  }
+
+  private listenerPorts(): ListenerPorts {
+    return {
+      rawGated: () => this.rawGated, assertWritable: () => this.assertWritable(), save: (devices, gateClosedAt) => this.save(devices, gateClosedAt),
+      voidPending: () => this.pairing.voidPending(), joinedRows: () => this.joinedRows,
     };
   }
 
@@ -870,15 +816,7 @@ export class DeviceStore {
     // The write that closes the gate: onGateClosed. Told once the caller has set the store's own fields, which each
     // does right after this returns, and before anything else of this process runs (no frame of a connection is
     // read in between). Each on its own: one that throws ends neither the others nor the pairing that closed the gate.
-    if (closes) this.tellGateClosed();
-  }
-
-  private tellGateClosed(): void {
-    queueMicrotask(() => {
-      for (const listener of [...this.gateListeners]) {
-        try { listener(); } catch (error) { console.warn(`[devices] ending what the open LAN let in failed: ${error instanceof Error ? error.message : String(error)}`); }
-      }
-    });
+    if (closes) this.listeners.tellGateClosed();
   }
 
   /** The drive member of `account` whose key is `key`, the only signer whose `add` or `remove` applies. */
