@@ -104,7 +104,8 @@ export function decide(heartbeat: Heartbeat | string, nowMs: number, activity: A
   const need = extra ? MIN_IDLE_PAIR : activity.queueRuns > 0 ? MIN_IDLE_BUSY : MIN_IDLE;
   const left = free - pending;
   if (left < need) return { start: false, why: `${free} CI-only runners free (${heartbeat.idleCi} idle, ${activity.ciQueued} jobs queued for them, ${activity.ciStartedSince} started since${pending > 0 ? `, ${pending} a soak run still to start` : ""}), fewer than ${need}${queue}` };
-  // one half for every soak run together: of the runners free before any soak took one, the others' jobs count first
+  // one half for every soak run the lists show: of the runners free before any soak took one, the others' jobs count
+  // first (a slot 2 run the lists miss while the free count drops is not counted here, #6380)
   const slots = Math.floor((free + held) / 2) - held - pending;
   if (slots < 1) return { start: false, why: `the other soak runs hold ${held + pending} of the ${Math.floor((free + held) / 2)} runners the soak may take` };
   return { start: true, slots, why: `${free} CI-only runners free${held + pending > 0 ? `, ${held + pending} of them the other soak run's` : ""}${queue}` };
