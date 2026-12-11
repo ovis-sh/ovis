@@ -1,7 +1,8 @@
-import { afterEach, describe, expect, it, spyOn } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { FakeAccountService, METHOD_SETTLE_MS, WEB_REDIRECT } from "../../../../../packages/mux/account-service-fake.ts";
 import { setup } from "../relay/accountController.methods.test-helpers.ts";
 import { openPage } from "../page.fixture.ts";
+import { currentLanguage, setCurrentLanguage } from "../i18n.ts";
 import { startDeviceSignIn } from "../../../../../packages/account/deviceSignIn.ts";
 import { nativeSignIn } from "./native.ts";
 import { AccountService } from "../../../../../packages/account/service.ts";
@@ -139,6 +140,11 @@ describe("a service that could not check the email", () => {
 });
 
 describe("the hosted app's sign-in", () => {
+  // the errors it reads are the English text
+  let language = currentLanguage();
+  beforeEach(() => { language = currentLanguage(); setCurrentLanguage("en"); });
+  afterEach(() => { setCurrentLanguage(language); });
+
   it("says the email could not be checked, as a sign-in to try again", async () => {
     const browser = openPage(WEB_REDIRECT);
     const fixture = await setup();
