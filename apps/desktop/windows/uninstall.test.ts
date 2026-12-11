@@ -24,9 +24,9 @@ describe("removing the app on Windows", () => {
   it("addresses only the ovis session's own pipe, and asks hc only for a stop once that pipe is there", () => {
     const hcCalls = script.split("\n").map((line) => line.trim()).filter((line) => /&\s*\$Hc\b/.test(line));
     expect({
-      // the pipe hc names for HC_SESSION=ovis (packages/hc/core-socket.ts), set as HC_SOCKET so neither an inherited
-      // HC_SOCKET nor a socket in hc's config can point the stop elsewhere
-      socket: /^\$env:HC_SOCKET = \$pipe$/m.test(script) && /^\$pipe = "\\\\\.\\pipe\\herdr-core-\$\(\$env:USERNAME -replace '\[\^A-Za-z0-9\]', ''\)-ovis\.sock"$/m.test(script),
+      // the session's own pipe (named as packages/hc/app-session.ts does, app-session.test.ts) set as HC_SOCKET, so
+      // neither an inherited HC_SOCKET nor a socket in hc's config can point the stop elsewhere
+      socket: /^\s*\$env:HC_SOCKET = \$pipe$/m.test(script),
       listedFirst: /\[IO\.Directory\]::GetFiles\('\\\\\.\\pipe\\'\) -notcontains \$pipe/.test(script),
       hcCalls: hcCalls.map((line) => line.replace(/\s+/g, " ")),
     }).toEqual({ socket: true, listedFirst: true, hcCalls: ["& $Hc server stop *> $null"] });
