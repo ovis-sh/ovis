@@ -21,7 +21,10 @@ function baseAccepted(env: Record<string, string | undefined> = process.env): Se
     const found = git("merge-base", "HEAD", "origin/main");
     if (found.status === 0) at = found.stdout.trim();
   }
-  if (at === null || git("cat-file", "-e", `${at}:${RECORD}`).status !== 0) return new Set(INTRODUCED);
+  if (at === null) throw new Error("no base commit to compare with: set RATCHET_BASE or fetch origin/main");
+  const listed = git("ls-tree", "--name-only", at, "--", RECORD);
+  if (listed.status !== 0) throw new Error(`git ls-tree ${at} failed: ${listed.stderr}`);
+  if (listed.stdout.trim() === "") return new Set(INTRODUCED);
   const shown = git("show", `${at}:${RECORD}`);
   if (shown.status !== 0) throw new Error(`git show ${at}:${RECORD} failed: ${shown.stderr}`);
   return new Set(Object.keys(readRecord(shown.stdout).accepted));
@@ -87,8 +90,10 @@ describe(RECORD, () => {
     expect(added, `${RECORD} accepts advisories the base did not: fix them instead (bun update, or an override in package.json)`).toEqual([]);
   });
 
-  it("holds a base without the list to the four it was introduced with", () => {
+  it("holds a base without the list to the four it was introduced with, and fails a base it cannot read", () => {
     const root = git("rev-list", "--max-parents=0", "HEAD").stdout.trim().split("\n")[0]!;
     expect(baseAccepted({ RATCHET_BASE: root })).toEqual(new Set(INTRODUCED));
+    const tree = git("rev-parse", "HEAD^{tree}").stdout.trim();
+    expect(() => baseAccepted({ RATCHET_BASE: tree })).toThrow();
   });
 });
