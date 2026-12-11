@@ -72,7 +72,7 @@ import { PcAccountState } from "./account/pc-binding.ts";
 import { savedServerId } from "./relay/identity.ts";
 import { snapshotPorts } from "./account/snapshot-ports.ts";
 import { mergeLocalRevokes, migrateAccountState } from "./account/legacy-state.ts";
-import { claimStateFolder, realStateDirectory, refuseDotSegments, StateFolderRefusal, stateFolderEntry } from "./platform/state-folder.ts";
+import { claimStateFolder, realStateDirectory, refuseStateSettings, StateFolderRefusal, stateFolderEntry, stateFolderRefusal } from "./platform/state-folder.ts";
 import { deviceStoreRows } from "./account/device-store-rows.ts";
 import { mergeAccountState } from "./account/account-merge.ts";
 import { AccountMove } from "./account/account-move.ts";
@@ -187,7 +187,8 @@ export interface ServerInstance {
 function siblingClear(dir: string): boolean {
   try { claimStateFolder(dir, { heldHere: false })(); return true; }
   catch (error) {
-    if (!(error instanceof StateFolderRefusal)) throw error;
+    // one whose lease cannot even be tried (a folder this process may not read) is not one to write either
+    if (!(error instanceof StateFolderRefusal) && !(error instanceof OwnerGuardUnavailable)) throw error;
     console.warn(`[state] nothing is taken from the other state folder ${dir}: ${error.message}`);
     return false;
   }
@@ -846,14 +847,11 @@ export async function serve(): Promise<void> {
     console.log(machineHerdrBinary());
     if (process.env["OVIS_TOKEN"]) console.log(`OVIS_TOKEN is not used by the machine profile: this account's programs reach it on ${ownership.socket}, and its port tells anyone only that it is alive.`);
   } else {
-    // with no OVIS_STATE_DIR, XDG_CONFIG_HOME names the state folder: its dot segments are refused before defaultStateDir's
-    // join drops them, and an XDG_CONFIG_HOME an OVIS_STATE_DIR leaves unused is not looked at
-    if (!process.env["OVIS_STATE_DIR"]) {
-      try { refuseDotSegments(process.env["XDG_CONFIG_HOME"] ?? "", "XDG_CONFIG_HOME"); }
-      catch (err) {
-        console.error(`Ovis cannot start: ${err instanceof Error ? err.message : String(err)}.`);
-        process.exit(1);
-      }
+    // the settings that name the state folder, checked before defaultStateDir's join drops what they hold
+    try { refuseStateSettings(process.env); }
+    catch (err) {
+      console.error(`Ovis cannot start: ${err instanceof Error ? err.message : String(err)}.`);
+      process.exit(1);
     }
     // a folder a machine profile marked is its own, with or without the preview, before anything reads, moves or writes it
     const refusal = profileFolderRefusal(defaultStateDir());
@@ -873,16 +871,12 @@ export async function serve(): Promise<void> {
     process.exit(1);
   }
   if (!profile && fleetPreview() && process.platform !== "win32") {
-    // the folder's own check first (claimStateFolder, its lease let go of here and taken again below): serve.own is
+    // the folder's own check first (stateFolderRefusal, as the launch plan and the supervisor run it): serve.own is
     // made in no folder this server will refuse
-    try { claimStateFolder(stateDir, { heldHere: false })(); }
-    catch (err) {
-      // a folder of this account's it cannot open to try the lease (one it may not read) is left to the runtime's start,
-      // which repairs its mode before it holds it (startRuntime)
-      if (!(err instanceof OwnerGuardUnavailable)) {
-        console.error(`Ovis cannot start: ${err instanceof Error ? err.message : String(err)}.`);
-        process.exit(1);
-      }
+    const refused = stateFolderRefusal(stateDir, process.env);
+    if (refused !== null) {
+      console.error(refused);
+      process.exit(1);
     }
     try {
       holdForLife(join(stateDir, "serve.own"), "shared");
