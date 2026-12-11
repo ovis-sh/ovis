@@ -184,31 +184,63 @@ function serverEnv(socket: string): { clean: Record<string, string | undefined>;
 }
 
 /**
- * A herdr server of a test file's own, at `dir`/herdr.sock, set up as the shared test session is: for a test that reads
- * a whole session (a runtime move plans every pane), which a pane another run left in the shared one would change.
- * `stop` ends it; the file points HERDR_SOCKET at `socket` itself, and back.
+ * The label prefix of the workspaces a test file opens in the shared test session: its own `name` and this process's pid,
+ * so that a later run can tell the ones a killed run left (its afterEach never ran) from a live run's.
+ */
+export const runLabel = (name: string): string => `${name}-${process.pid}-`;
+
+/** The workspaces labelled `runLabel(name)` by a process that is gone: what a killed run left in the shared session. */
+export function leftByEndedRuns(workspaces: readonly { workspace_id: string; label?: string | null }[], name: string, isAlive: (pid: number) => boolean = alive): string[] {
+  const own = new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}-(\\d+)-`);
+  return workspaces.flatMap(({ workspace_id, label }) => {
+    const pid = Number(own.exec(label ?? "")?.[1] ?? NaN);
+    return Number.isSafeInteger(pid) && pid > 0 && pid !== process.pid && !isAlive(pid) ? [workspace_id] : [];
+  });
+}
+
+/** The longest UNIX socket path every platform takes (macOS's sun_path holds 104 bytes, its NUL included). */
+const MAX_SOCKET_BYTES = 103;
+
+/**
+ * A herdr server of a test file's own, at `dir`/herdr.sock (`dir` new: nothing may answer there), set up as the shared test
+ * session is: for a test that reads a whole session (a runtime move plans every pane), which a pane another run left in
+ * the shared one would change. It is this process's child from its start: a start that fails ends it, and `stop` asks it
+ * to stop, then waits for it to exit (and kills it past 15 s), so its files can go once `stop` returns. The file points
+ * HERDR_SOCKET at `socket` itself, and back.
  */
 export async function privateTestHerdr(dir: string): Promise<{ socket: string; stop: () => Promise<void> }> {
   const herdr = herdrBinary();
   if (!herdr) throw new Error("no herdr to start a session of its own (OVIS_HERDR_BIN, or herdr on PATH)");
-  mkdirSync(dir, { recursive: true });
   const socket = join(dir, "herdr.sock");
-  await serveTestHerdr(herdr, socket);
-  return {
-    socket,
-    stop: async () => {
-      const { clean, own } = serverEnv(socket);
-      Bun.spawnSync([herdr, "server", "stop"], { env: { ...clean, ...own } });
-      for (const deadline = Date.now() + 15_000; await answers(socket);) {
-        if (Date.now() > deadline) throw new Error(`The test herdr at ${socket} did not stop`);
-        await Bun.sleep(100);
-      }
-    },
+  if (Buffer.byteLength(socket) > MAX_SOCKET_BYTES) throw new Error(`${socket} is longer than a UNIX socket path may be (${MAX_SOCKET_BYTES} bytes): use a shorter folder`);
+  mkdirSync(dir, { recursive: true });
+  if (await answers(socket)) throw new Error(`a herdr already answers at ${socket}: a session of its own needs a new folder`);
+  let child: Bun.Subprocess | null = null;
+  const end = async (): Promise<void> => {
+    if (child === null) return;
+    const exited = child.exited;
+    const { clean, own } = serverEnv(socket);
+    const asked = Bun.spawnSync([herdr, "server", "stop"], { env: { ...clean, ...own }, timeout: 15_000 });
+    if (await Promise.race([exited.then(() => true), Bun.sleep(15_000).then(() => false)])) return;
+    child.kill("SIGKILL");
+    await exited;
+    throw new Error(`The test herdr at ${socket} did not stop when asked (${asked.exitCode === null ? "the stop timed out" : `stop exited ${asked.exitCode}: ${asked.stderr.toString().trim()}`}), and was killed`);
   };
+  try {
+    child = await serveTestHerdr(herdr, socket);
+    if (child === null) throw new Error(`a herdr started answering at ${socket} meanwhile`);
+  } catch (error) {
+    await end().catch(() => undefined);
+    throw error;
+  }
+  return { socket, stop: end };
 }
 
-/** Starts the test herdr at `socket` unless a server set up as this one answers there, and gives it a resident workspace. */
-async function serveTestHerdr(herdr: string, socket: string): Promise<void> {
+/**
+ * Starts the test herdr at `socket` unless a server set up as this one answers there, and gives it a resident workspace;
+ * the server it started, or null when one answered already.
+ */
+async function serveTestHerdr(herdr: string, socket: string): Promise<Bun.Subprocess | null> {
   // herdr runs every plugin in its config folder's plugins.json (XDG_CONFIG_HOME/herdr), in each server it starts:
   // the user's installed Ovis would start the user's own Ovis from inside this session. The server reads a
   // config and state folder of its own instead (no plugins, nor the user's config.toml, nor writes to the user's
@@ -238,12 +270,13 @@ async function serveTestHerdr(herdr: string, socket: string): Promise<void> {
   // A pane reads it when its shell starts, so a server already running needs no restart for it.
   mkdirSync(zdotdir, { recursive: true });
   if (!existsSync(join(zdotdir, ".zshrc"))) writeFileSync(join(zdotdir, ".zshrc"), "");
+  let started: Bun.Subprocess | null = null;
   if (!(await answers(socket))) {
     // no network checks for a new herdr version or agent manifests in a test run
     mkdirSync(join(config, "herdr"), { recursive: true });
     if (!existsSync(join(config, "herdr", "config.toml"))) writeFileSync(join(config, "herdr", "config.toml"), "[update]\nversion_check = false\nmanifest_check = false\n");
     const path = standIns === null ? {} : { PATH: [agentStandIns(standIns), process.env["PATH"]].filter(Boolean).join(delimiter) };
-    Bun.spawn([herdr, "server"], {
+    started = Bun.spawn([herdr, "server"], {
       stdin: "ignore",
       stdout: Bun.file(join(dirname(socket), "test-server.log")),
       stderr: Bun.file(join(dirname(socket), "test-server.log")),
@@ -251,7 +284,8 @@ async function serveTestHerdr(herdr: string, socket: string): Promise<void> {
       // an agent, it carries the agent's too (OMO_CODING_AGENT_DIR moves where a pane's omo is
       // read from), and every pane of this server would inherit them
       env: { ...clean, ...testShellEnv(dirname(socket)), ...path, ZDOTDIR: zdotdir, ...own },
-    }).unref();
+    });
+    started.unref();
     const deadline = Date.now() + 15_000;
     while (!(existsSync(socket) && await answers(socket))) {
       if (Date.now() > deadline) throw new Error(`The test herdr at ${socket} did not start; see ${join(dirname(socket), "test-server.log")}`);
@@ -261,6 +295,7 @@ async function serveTestHerdr(herdr: string, socket: string): Promise<void> {
   if ((await sessionSnapshot(socket)).workspaces.length === 0) {
     await workspaceCreate({ cwd: homedir(), label: "ovis-test-resident" }, socket);
   }
+  return started;
 }
 
 await useTestHerdr();

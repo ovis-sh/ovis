@@ -6,6 +6,7 @@ import { basename, join } from "node:path";
 import { createServer, TYPED_SETTLE_MS } from "../index.ts";
 import * as herdrClient from "../herdr/client.ts";
 import { herdrRpc, paneRead, paneScrollInfo, sessionSnapshot } from "../herdr/client.ts";
+import { leftByEndedRuns, runLabel } from "../../../scripts/test-herdr.ts";
 import { noteSubmitted, parseInteractivePrompt } from "./prompt.ts";
 import type { PendingMessage, ServerMessage } from "../../../packages/protocol/protocol.ts";
 import * as processStart from "../platform/process-start.ts";
@@ -156,6 +157,15 @@ beforeAll(() => {
   mkdirSync(join(root, "launcher"));
   writeFileSync(join(root, "launcher", "claude"), `const{spawn}=require("node:child_process");const[agent,recorder,log,screen,screenFile,replacementLog]=process.argv.slice(2);const run=(args,then)=>spawn(agent,[recorder,...args],{stdio:"inherit"}).on("exit",then);const second=()=>run([replacementLog,"SESSION2",screenFile],()=>process.exit(0));let replaced=false;const first=run([log,screen,screenFile],()=>{if(!replaced)second();});process.on("SIGUSR1",()=>{if(replaced)return;replaced=true;second().once("spawn",()=>first.kill("SIGKILL"));});`);
 });
+/** The prefix of this run's workspace labels (scripts/test-herdr.ts runLabel). */
+const RUN = runLabel("ovis-test-pending");
+// a run killed before its afterEach left its workspaces, stand-in agents running in them, in the shared test session:
+// a runtime move there would wait on them for good (runtime-move-service.contract.test.ts)
+beforeAll(async () => {
+  for (const workspace of leftByEndedRuns((await sessionSnapshot()).workspaces, "ovis-test-pending")) {
+    await herdrRpc("workspace.close", { workspace_id: workspace }).catch(() => undefined);
+  }
+});
 afterEach(async () => {
   for (const item of active.splice(0)) { for (const socket of item.sockets) socket.close(); await item.stop(); await herdrRpc("workspace.close", { workspace_id: item.workspace }).catch(() => undefined); }
   fakePiTranscripts.clear();
@@ -167,7 +177,7 @@ afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 async function setup(label: string, agent = "claude", screen = "› Message\n", options: Parameters<typeof createServer>[0] = {}, replaceable: boolean | "launcher" = false, piTranscript?: string, ompStarting = false) {
   const id = ++next;
-  const created = await herdrRpc<{ workspace: { workspace_id: string }; root_pane: { pane_id: string } }>("workspace.create", { label: `ovis-test-pending-${label}`, cwd: root, focus: false });
+  const created = await herdrRpc<{ workspace: { workspace_id: string }; root_pane: { pane_id: string } }>("workspace.create", { label: `${RUN}${label}`, cwd: root, focus: false });
   const entry: (typeof active)[number] = { stop: () => {}, sockets: [], workspace: created.workspace.workspace_id }; active.push(entry);
   const pane = created.root_pane.pane_id;
   let piSeq = 1;
@@ -2233,7 +2243,7 @@ describe("a create request's first message", () => {
   }, 30_000);
 
   const launched = async (label: string, comesUp: string) => {
-    const created = await herdrRpc<{ workspace: { workspace_id: string } }>("workspace.create", { label: `ovis-test-pending-${label}`, cwd: root, focus: false });
+    const created = await herdrRpc<{ workspace: { workspace_id: string } }>("workspace.create", { label: `${RUN}${label}`, cwd: root, focus: false });
     const entry: (typeof active)[number] = { stop: () => {}, sockets: [], workspace: created.workspace.workspace_id }; active.push(entry);
     const server = createServer({ port: 0, stateDir: join(root, `state-${label}`) });
     entry.stop = server.stop;
@@ -2273,7 +2283,7 @@ describe("a create request's first message", () => {
   }, 30_000);
 
   it("asked for with no page connection, the create route's answer says it is held (#2743)", async () => {
-    const created = await herdrRpc<{ workspace: { workspace_id: string } }>("workspace.create", { label: "ovis-test-pending-first-unattended-answer", cwd: root, focus: false });
+    const created = await herdrRpc<{ workspace: { workspace_id: string } }>("workspace.create", { label: `${RUN}first-unattended-answer`, cwd: root, focus: false });
     const entry: (typeof active)[number] = { stop: () => {}, sockets: [], workspace: created.workspace.workspace_id }; active.push(entry);
     const server = createServer({ port: 0, stateDir: join(root, "state-first-unattended-answer") });
     entry.stop = server.stop;
@@ -2293,7 +2303,7 @@ describe("a create request's first message", () => {
   }, 30_000);
 
   it("asked for by a page that switched to watching and back while its agent was launched, the create route's answer says it is held", async () => {
-    const created = await herdrRpc<{ workspace: { workspace_id: string } }>("workspace.create", { label: "ovis-test-pending-first-watched-launch", cwd: root, focus: false });
+    const created = await herdrRpc<{ workspace: { workspace_id: string } }>("workspace.create", { label: `${RUN}first-watched-launch`, cwd: root, focus: false });
     const entry: (typeof active)[number] = { stop: () => {}, sockets: [], workspace: created.workspace.workspace_id }; active.push(entry);
     const server = createServer({ port: 0, stateDir: join(root, "state-first-watched-launch") });
     entry.stop = server.stop;
@@ -2335,7 +2345,7 @@ describe("a create request's first message", () => {
   }, 30_000);
 
   it("queued while the shell was still in front, is bound to the agent the launch brought up: a same-kind replacement before its page attaches gets it held, never typed", async () => {
-    const created = await herdrRpc<{ workspace: { workspace_id: string } }>("workspace.create", { label: "ovis-test-pending-first-launch-replaced", cwd: root, focus: false });
+    const created = await herdrRpc<{ workspace: { workspace_id: string } }>("workspace.create", { label: `${RUN}first-launch-replaced`, cwd: root, focus: false });
     const entry: (typeof active)[number] = { stop: () => {}, sockets: [], workspace: created.workspace.workspace_id }; active.push(entry);
     const server = createServer({ port: 0, stateDir: join(root, "state-first-launch-replaced") });
     entry.stop = server.stop;
@@ -2382,7 +2392,7 @@ describe("a create request's first message", () => {
   }, 30_000);
 
   it("queued for a launched agent that came up and then quit before it went, is held for Send now or Discard, never left waiting and never typed", async () => {
-    const created = await herdrRpc<{ workspace: { workspace_id: string } }>("workspace.create", { label: "ovis-test-pending-first-launch-quit", cwd: root, focus: false });
+    const created = await herdrRpc<{ workspace: { workspace_id: string } }>("workspace.create", { label: `${RUN}first-launch-quit`, cwd: root, focus: false });
     const entry: (typeof active)[number] = { stop: () => {}, sockets: [], workspace: created.workspace.workspace_id }; active.push(entry);
     const server = createServer({ port: 0, stateDir: join(root, "state-first-launch-quit") });
     entry.stop = server.stop;
@@ -2427,7 +2437,7 @@ describe("a create request's first message", () => {
   }, 30_000);
 
   it("held from the start, still learns its launched agent: once that agent came up and quit, Send now answers first_message_launch_ended, not that it is not up yet", async () => {
-    const created = await herdrRpc<{ workspace: { workspace_id: string } }>("workspace.create", { label: "ovis-test-pending-first-held-quit", cwd: root, focus: false });
+    const created = await herdrRpc<{ workspace: { workspace_id: string } }>("workspace.create", { label: `${RUN}first-held-quit`, cwd: root, focus: false });
     const entry: (typeof active)[number] = { stop: () => {}, sockets: [], workspace: created.workspace.workspace_id }; active.push(entry);
     const server = createServer({ port: 0, stateDir: join(root, "state-first-held-quit") });
     entry.stop = server.stop;
@@ -2466,7 +2476,7 @@ describe("a create request's first message", () => {
   }, 30_000);
 
   it("held from the start, says first_message_launch_ended instead of the page being gone once its launched agent quit, and Send now answers the same and keeps that reason", async () => {
-    const created = await herdrRpc<{ workspace: { workspace_id: string } }>("workspace.create", { label: "ovis-test-pending-first-held-reason", cwd: root, focus: false });
+    const created = await herdrRpc<{ workspace: { workspace_id: string } }>("workspace.create", { label: `${RUN}first-held-reason`, cwd: root, focus: false });
     const entry: (typeof active)[number] = { stop: () => {}, sockets: [], workspace: created.workspace.workspace_id }; active.push(entry);
     const server = createServer({ port: 0, stateDir: join(root, "state-first-held-reason") });
     entry.stop = server.stop;
@@ -2512,7 +2522,7 @@ describe("a create request's first message", () => {
   }, 30_000);
 
   it("bound to a launch that runs behind a wrapper in front of the pane, is typed once into that agent, not held", async () => {
-    const created = await herdrRpc<{ workspace: { workspace_id: string } }>("workspace.create", { label: "ovis-test-pending-first-wrapped", cwd: root, focus: false });
+    const created = await herdrRpc<{ workspace: { workspace_id: string } }>("workspace.create", { label: `${RUN}first-wrapped`, cwd: root, focus: false });
     const entry: (typeof active)[number] = { stop: () => {}, sockets: [], workspace: created.workspace.workspace_id }; active.push(entry);
     const server = createServer({ port: 0, stateDir: join(root, "state-first-wrapped") });
     entry.stop = server.stop;
@@ -2578,7 +2588,7 @@ describe("a create request's first message", () => {
   }, 30_000);
 
   it("queued for a launch that died before any event saw it, is held as its launched agent having ended, and never typed into an agent of the same kind the user starts", async () => {
-    const created = await herdrRpc<{ workspace: { workspace_id: string } }>("workspace.create", { label: "ovis-test-pending-first-launch-died", cwd: root, focus: false });
+    const created = await herdrRpc<{ workspace: { workspace_id: string } }>("workspace.create", { label: `${RUN}first-launch-died`, cwd: root, focus: false });
     const entry: (typeof active)[number] = { stop: () => {}, sockets: [], workspace: created.workspace.workspace_id }; active.push(entry);
     const server = createServer({ port: 0, stateDir: join(root, "state-first-launch-died") });
     entry.stop = server.stop;
