@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BridgeDescriptor } from "./bridge.ts";
 import { homeUnsafe, registryUnsafe } from "./machine-setup.ts";
-import { detectHost, posixHost } from "./remote-host.ts";
+import { detectHost, MACOS_ACL, posixHost } from "./remote-host.ts";
 import type { SshConnection } from "./ssh.ts";
 
 const homes: string[] = [];
@@ -128,10 +128,43 @@ describe.skipIf(process.platform === "win32")("reading a PC's bridge registratio
     await Bun.$`chmod +a ${"group:everyone deny delete"} ${denied.home}`;
     await Bun.$`chmod +a ${"group:everyone deny delete"} ${denied.bridges}`;
     expect(await read(denied.home)).toEqual([registration]);
+    // reading alone, or the owner's own rights, change nothing others could use
+    const readable = pc();
+    await Bun.$`chmod +a ${"group:everyone allow read"} ${readable.file}`;
+    await Bun.$`chmod +a ${`user:${(await Bun.$`id -un`.text()).trim()} allow write,append`} ${readable.file}`;
+    expect(await read(readable.home)).toEqual([registration]);
+    // an inheritable allow on the bridges folder is refused there
+    const inheriting = pc();
+    await Bun.$`chmod +a ${"group:everyone allow add_file,file_inherit,directory_inherit"} ${inheriting.bridges}`;
+    expect(await read(inheriting.home)).toBe(registryUnsafe(inheriting.bridges));
     // an @ is extended attributes, not rights
     const tagged = pc();
     await Bun.$`xattr -w sh.ovis.test 1 ${tagged.file}`;
     expect(await read(tagged.home)).toEqual([registration]);
+  });
+});
+
+describe("a macOS ACL, read from ls -led as macOS prints it", () => {
+  // each listing as ls -led printed it on a Mac (macOS 27.0.1), owner ea
+  const listings: [string, string, "safe" | "refused"][] = [
+    ["a home folder, with the deny entry macOS puts on every one", "drwxr-x---+ 83 ea  staff  2656 Dec 11 09:48 /Users/ea\n 0: group:everyone deny delete", "safe"],
+    ["no ACL", "-rw-------  1 ea  staff  0 Dec 11 22:40 a1.json", "safe"],
+    ["extended attributes alone", "-rw-r--r--@ 1 ea  wheel  0 Dec 11 22:40 xattr_only", "safe"],
+    ["a deny entry and an allow of reading alone", "-rw-r--r--+ 1 ea  wheel  0 Dec 11 22:40 multi\n 0: group:everyone deny delete\n 1: group:everyone allow read", "safe"],
+    ["the owner's own allow", "-rw-r--r--+ 1 ea  wheel  0 Dec 11 22:40 owner_write\n 0: user:ea allow write,append", "safe"],
+    ["an allow of writing to everyone", "-rw-r--r--+ 1 ea  wheel  0 Dec 11 22:40 everyone_write\n 0: group:everyone allow write", "refused"],
+    ["an allow of deleting, changing permissions and the owner to a group", "-rw-r--r--+ 1 ea  wheel  0 Dec 11 22:40 staff_delete\n 0: group:staff allow delete,writesecurity,chown", "refused"],
+    ["a folder's inheritable allow of adding and deleting entries", "drwxr-xr-x+ 2 ea  wheel  64 Dec 11 22:40 inherit_dir\n 0: group:everyone allow add_file,delete_child,file_inherit,directory_inherit", "refused"],
+    ["an inherited allow of writing", "-rw-r--r--+ 1 ea  wheel  0 Dec 11 22:40 inherit_dir/child\n 0: group:everyone inherited allow write", "refused"],
+    ["an allow flagged limit_inherit", "drwxr-xr-x+ 2 ea  wheel  64 Dec 11 22:40 limit_dir\n 0: group:everyone allow add_file,file_inherit,limit_inherit", "refused"],
+    ["an allow flagged only_inherit", "drwxr-xr-x+ 2 ea  wheel  64 Dec 11 22:40 only_dir\n 0: group:everyone allow add_file,file_inherit,only_inherit", "refused"],
+    ["a refused entry among safe ones", "-rw-r--r--+ 1 ea  wheel  0 Dec 11 22:40 multi\n 0: group:everyone deny delete\n 1: group:everyone allow read\n 2: group:staff allow append", "refused"],
+    ["a line that is not an entry", "-rw-r--r--+ 1 ea  wheel  0 Dec 11 22:40 odd\n 0: something unexpected here", "refused"],
+    ["no listing at all (ls failed)", "", "refused"],
+  ];
+  for (const [name, listing, verdict] of listings) it(`takes ${name} for ${verdict}`, async () => {
+    const judged = await Bun.$`awk ${MACOS_ACL} < ${new Response(listing ? `${listing}\n` : "")}`.nothrow().quiet();
+    expect(judged.exitCode === 0 ? "safe" : "refused").toBe(verdict);
   });
 });
 

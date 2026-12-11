@@ -145,18 +145,27 @@ export interface RemoteHost {
  * ~/.ovis, the bridges folder and each registration must be no link, owned by the account or root, and writable by no
  * group or other account. On Linux that mode rule is the whole proof, since a POSIX ACL grants named accounts no more than
  * its mask, the group bits; an NFSv4 mount, whose ACLs follow no mode bits, is refused. On macOS, whose ACLs grant rights
- * whatever the mode, ls -led must answer and list no ACL entry that allows anything (a deny entry, which macOS puts on
- * every home folder, grants nothing; an @ is extended attributes, not rights). A missing ~/.ovis or bridges folder is an
+ * whatever the mode, ls -led must answer and its ACL give no one but the owner a right that changes the path (MACOS_ACL;
+ * an @ is extended attributes, not rights). A missing ~/.ovis or bridges folder is an
  * empty registry only where its checked folder can be read (ovis_absent); anything that cannot be checked is refused. Each
  * registration is opened once (fd 3) under the resolved path, its open file's device, inode, mode and owner read the way
  * each platform reads an open file (ovis_fdstat), and read from it only while its path names that same file, its body
  * sent as BODY <base64>, 16 KiB at most. The first path refused is printed as \`UNSAFE <path>\` (\`HOMEUNSAFE <path>\` for
  * the home folder), and nothing after it is read.
  */
+/**
+ * Whether a macOS `ls -led` listing (its first line the file's, then one line per ACL entry) shows no right others may use
+ * to change the path: exit 0 only then. An allow entry, inherited or carrying inheritance flags, that gives anyone but the
+ * file's owner a right that writes, appends, deletes, adds an entry, or changes attributes, permissions or the owner is
+ * refused; a deny entry grants nothing (macOS puts `group:everyone deny delete` on every home folder); a line that is not
+ * a well-formed entry, or no listing at all (ls failed), is refused.
+ */
+export const MACOS_ACL = "NR == 1 { owner = $3; next } { if ($0 !~ /^ *[0-9]+: (user|group):[^ ]+ (inherited )?(allow|deny) [a-z_,]+$/) bad = 1; who = $2; kind = ($3 == \"inherited\") ? $4 : $3; if (kind != \"allow\" || who == \"user:\" owner) next; n = split($NF, rights, \",\"); for (i = 1; i <= n; i++) if (rights[i] ~ /^(write|append|delete|delete_child|writeattr|writeextattr|writesecurity|chown|add_file|add_subdirectory)$/) bad = 1 } END { exit (NR >= 1 && !bad) ? 0 : 1 }";
+
 const POSIX_REGISTRATIONS = `ovis_uid=$(id -u); ovis_os=$(uname -s); ovis_stop=
 ovis_pathstat() { if test "$ovis_os" = Darwin; then stat -f '%d:%i %Lp %u' "$1" 2>/dev/null; else stat -c '%d:%i %a %u' "$1" 2>/dev/null; fi; }
 ovis_fdstat() { if test "$ovis_os" = Darwin; then stat -f '%d:%i %Lp %u' <&3 2>/dev/null; else stat -L -c '%d:%i %a %u' /dev/fd/3 2>/dev/null; fi; }
-ovis_acl() { if test "$ovis_os" = Darwin; then ovis_l=$(ls -led "$1" 2>/dev/null) || return 1; printf '%s\n' "$ovis_l" | sed 1d | grep -q ' allow ' && return 1; return 0; fi; ovis_t=$(awk -v p="$1" '{ for (i = 7; i <= NF; i++) if ($i == "-") { t = $(i + 1); break } m = $5; if ((p == m || index(p, (m == "/" ? "/" : m "/")) == 1) && length(m) >= best) { best = length(m); ty = t } } END { print ty }' /proc/self/mountinfo 2>/dev/null); test -n "$ovis_t" && test "$ovis_t" != nfs4; }
+ovis_acl() { if test "$ovis_os" = Darwin; then ls -led "$1" 2>/dev/null | awk '${MACOS_ACL}'; return $?; fi; ovis_t=$(awk -v p="$1" '{ for (i = 7; i <= NF; i++) if ($i == "-") { t = $(i + 1); break } m = $5; if ((p == m || index(p, (m == "/" ? "/" : m "/")) == 1) && length(m) >= best) { best = length(m); ty = t } } END { print ty }' /proc/self/mountinfo 2>/dev/null); test -n "$ovis_t" && test "$ovis_t" != nfs4; }
 ovis_ok() { set -- $1 "$2"; test $# = 4 || return 1; case "$1" in [0-9]*:[0-9]*) ;; *) return 1;; esac; case "$1$2$3" in *[!0-9:]*) return 1;; esac; test "$3" = "$ovis_uid" || test "$3" = 0 || return 1; case "$2" in *[2367][0-7]|*[2367]) return 1;; esac; ovis_acl "$4"; }
 ovis_absent() { test -r "$1" && test -x "$1"; }
 ovis_unsafe() { printf 'UNSAFE %s\n' "$1"; ovis_stop=1; }
