@@ -189,28 +189,35 @@ describe("ensureBuiltClient", () => {
   }
 
   /**
-   * Starts `code` in a child of its own and reads its output until `line` shows, then on to the end into `output()`;
-   * the child is the caller's to end. One that outlives its bound is killed outright, which no handler can delay.
+   * Starts `code` in a child of its own and reads its output until `line` shows; `until` waits for a later line,
+   * `go` writes the line a child's handler waits for on its stdin. The child is the caller's to end; one that outlives
+   * its bound is killed outright, which no handler can delay.
    */
   async function startedUntil(code: string, root: string, env: Record<string, string | undefined>, line: RegExp) {
-    const child = Bun.spawn([process.execPath, "-e", code], { cwd: root, env, stdout: "pipe", stderr: "pipe", timeout: 20_000, killSignal: "SIGKILL" });
-    const reader = child.stdout.getReader();
+    const child = Bun.spawn([process.execPath, "-e", code], { cwd: root, env, stdin: "pipe", stdout: "pipe", stderr: "pipe", timeout: 20_000, killSignal: "SIGKILL" });
     const decoder = new TextDecoder();
     let out = "";
-    while (!line.test(out)) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      out += decoder.decode(value, { stream: true });
-    }
-    const drained = (async () => {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) return;
-        out += decoder.decode(value, { stream: true });
+    let ended = false;
+    const waiting = new Set<() => void>();
+    void (async () => {
+      for await (const chunk of child.stdout) {
+        out += decoder.decode(chunk, { stream: true });
+        for (const wake of waiting) wake();
       }
+      ended = true;
+      for (const wake of waiting) wake();
     })();
-    return { child, out, output: async (): Promise<string> => { await drained; return out; } };
+    const until = (wanted: RegExp): Promise<string> => new Promise((resolve) => {
+      const check = (): void => { if (wanted.test(out) || ended) { waiting.delete(check); resolve(out); } };
+      waiting.add(check);
+      check();
+    });
+    await until(line);
+    const go = async (): Promise<void> => { await child.stdin.write("go\n"); await child.stdin.flush(); };
+    return { child, until, go };
   }
+  /** A script's own SIGTERM handler, which says so and then shuts down as it chooses: on the test's go, exit 7. */
+  const ownShutdown = `process.once("SIGTERM", () => { console.log("SHUTTING DOWN"); process.stdin.once("data", () => process.exit(7)); });`;
   const helper = JSON.stringify(join(import.meta.dir, "built-client.ts"));
 
   for (const signal of ["SIGTERM", "SIGINT"] as const) {
@@ -259,8 +266,8 @@ describe("ensureBuiltClient", () => {
     const { root } = checkout();
     const tmp = temp("ovis-built-client-tmp-");
     const pidFile = join(temp("ovis-built-client-pid-"), "vite.pid");
-    const code = `import { readdirSync } from "node:fs"; process.once("SIGTERM", () => { setTimeout(() => { console.log("DURING " + readdirSync(${JSON.stringify(tmp)}).length); process.exit(7); }, 300); }); const { ensureBuiltClient } = await import(${helper}); await ensureBuiltClient("mid-build shutdown", { root: ${JSON.stringify(root)}, tmp: ${JSON.stringify(tmp)} });`;
-    const { child, output } = await startedUntil(code, root, fixtureEnv({ FIXTURE_BUILD_HANGS: pidFile }), /building the web client/);
+    const code = `${ownShutdown} const { ensureBuiltClient } = await import(${helper}); await ensureBuiltClient("mid-build shutdown", { root: ${JSON.stringify(root)}, tmp: ${JSON.stringify(tmp)} });`;
+    const { child, until, go } = await startedUntil(code, root, fixtureEnv({ FIXTURE_BUILD_HANGS: pidFile }), /building the web client/);
     const pidDir = join(pidFile, "..");
     await new Promise<void>((resolve) => {
       const watcher = watch(pidDir, () => { if (existsSync(pidFile) && readFileSync(pidFile, "utf8") !== "") { watcher.close(); resolve(); } });
@@ -268,10 +275,14 @@ describe("ensureBuiltClient", () => {
     });
     const vite = Number(readFileSync(pidFile, "utf8"));
     child.kill("SIGTERM");
+    await until(/^SHUTTING DOWN/m);
+    // while the script shuts down, its folder and its build are as they were
+    expect(readdirSync(tmp)).toHaveLength(1);
+    expect(process.kill(vite, 0)).toBe(true);
+    await go();
     await child.exited;
     // its own ending, not a rejected build that ended it first
     expect(child.exitCode).toBe(7);
-    expect(await output()).toContain("DURING 1");
     expect(() => process.kill(vite, 0)).toThrow();
     expect(readdirSync(tmp)).toEqual([]);
   }, 60_000);
@@ -279,12 +290,15 @@ describe("ensureBuiltClient", () => {
   it("leaves the client in place while a script's own handler shuts down, and removes it once the process has ended", async () => {
     const { root } = checkout();
     const tmp = temp("ovis-built-client-tmp-");
-    const code = `import { existsSync } from "node:fs"; let client = ""; process.once("SIGTERM", () => { setTimeout(() => { console.log("DURING " + existsSync(client + "/index.html")); process.exit(7); }, 300); }); const { ensureBuiltClient } = await import(${helper}); client = await ensureBuiltClient("shutting down", { root: ${JSON.stringify(root)}, tmp: ${JSON.stringify(tmp)} }); console.log("READY " + client); setInterval(() => {}, 60_000);`;
-    const { child, output } = await startedUntil(code, root, fixtureEnv(), /^READY /m);
+    const code = `${ownShutdown} const { ensureBuiltClient } = await import(${helper}); console.log("READY " + await ensureBuiltClient("shutting down", { root: ${JSON.stringify(root)}, tmp: ${JSON.stringify(tmp)} })); setInterval(() => {}, 60_000);`;
+    const { child, until, go } = await startedUntil(code, root, fixtureEnv(), /^READY /m);
+    const client = (await until(/^READY /m)).match(/^READY (.+)$/m)![1]!;
     child.kill("SIGTERM");
+    await until(/^SHUTTING DOWN/m);
+    expect(existsSync(join(client, "index.html"))).toBe(true);
+    await go();
     await child.exited;
     expect(child.exitCode).toBe(7);
-    expect(await output()).toContain("DURING true");
     expect(readdirSync(tmp)).toEqual([]);
   }, 60_000);
 
@@ -292,10 +306,12 @@ describe("ensureBuiltClient", () => {
     const { root } = checkout();
     const tmp = temp("ovis-built-client-tmp-");
     // the script's own handler, registered before the helper's and gone from the list once it has run
-    const code = `process.once("SIGTERM", () => { console.log("SCRIPT SHUTDOWN"); setTimeout(() => process.exit(7), 300); }); const { ensureBuiltClient } = await import(${helper}); console.log("READY " + await ensureBuiltClient("handled", { root: ${JSON.stringify(root)}, tmp: ${JSON.stringify(tmp)} })); setInterval(() => {}, 60_000);`;
-    const { child } = await startedUntil(code, root, fixtureEnv(), /^READY /m);
+    const code = `${ownShutdown} const { ensureBuiltClient } = await import(${helper}); console.log("READY " + await ensureBuiltClient("handled", { root: ${JSON.stringify(root)}, tmp: ${JSON.stringify(tmp)} })); setInterval(() => {}, 60_000);`;
+    const { child, until, go } = await startedUntil(code, root, fixtureEnv(), /^READY /m);
     expect(readdirSync(tmp)).toHaveLength(1);
     child.kill("SIGTERM");
+    await until(/^SHUTTING DOWN/m);
+    await go();
     await child.exited;
     expect(child.signalCode).toBeNull();
     expect(child.exitCode).toBe(7);
