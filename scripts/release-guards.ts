@@ -186,6 +186,9 @@ export function gateProblems(read: (path: string) => string | null, gates: reado
   });
 }
 
+// a release candidate must carry its gates: a lost file would turn every gate off without a word
+const missingGates = (): never => { throw new Error(`${GATES_FILE} is missing: a release reads its cross-PR gates from it. Restore it (an empty list is {"gates": []}).`); };
+
 export function readGates(text: string): Gate[] {
   const gates = (JSON.parse(text) as { gates?: unknown }).gates;
   const half = (value: unknown): value is Half => !!value && typeof (value as Half).path === "string" && typeof (value as Half).contains === "string" && (value as Half).contains !== "";
@@ -229,7 +232,7 @@ export function check(cwd: string, publishing: boolean, base?: string): Verdict 
       ...metadataProblems(read, version),
       ...bundleProblems({ version: bundle, published, changed, publishing }),
       ...workerProblems(workerFingerprint(WORKER_SOURCES.map(read)), deployed),
-      ...gateProblems(readOrNull, existsSync(join(cwd, GATES_FILE)) ? readGates(read(GATES_FILE)) : []),
+      ...gateProblems(readOrNull, existsSync(join(cwd, GATES_FILE)) ? readGates(read(GATES_FILE)) : publishing ? missingGates() : []),
     ],
   };
 }
