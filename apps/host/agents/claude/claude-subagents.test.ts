@@ -250,6 +250,20 @@ describe("backgroundAgentDetail", () => {
     const size = statSync(join(path, "..", SESSION, "subagents", "agent-a1.jsonl")).size;
     return { detail, spans, size, total: spans.reduce((sum, [from, to]) => sum + to - from, 0) };
   };
+  it("opens and reads the files through detailIo, called on detailIo itself", () => {
+    const s = session();
+    s.agent("a1");
+    const { openSync, readSync } = detailIo;
+    const receivers = new Set<string>();
+    detailIo.openSync = function (this: unknown, ...args: Parameters<typeof openSync>) { receivers.add(`open:${this === detailIo}`); return openSync(...args); } as typeof openSync;
+    detailIo.readSync = function (this: unknown, ...args: Parameters<typeof readSync>) { receivers.add(`read:${this === detailIo}`); return (readSync as (...all: unknown[]) => number)(...args); } as typeof readSync;
+    try {
+      claudeSubagentState(s.path, true, NOW);
+      detailOf(s.path, "a1");
+    } finally { Object.assign(detailIo, { openSync, readSync }); }
+    expect([...receivers].sort()).toEqual(["open:true", "read:true"]);
+  });
+
   const filled = (head: string, bytes: number): string => {
     let out = head;
     for (let index = 1; Buffer.byteLength(out, "utf8") < bytes; index++) {
@@ -2408,6 +2422,37 @@ describe("ClaudeSubagentStatus upkeep", () => {
     expect(status.sessionOf("p1")?.path).toBe(s.path);
     await status.ensure({ ...pane("codex"), pane_id: "p2" });
     expect(status.sessionOf("p2")).toBeNull();
+  });
+});
+
+describe("ClaudeSubagentStatus deps and sequence", () => {
+  const pane = (paneId: string): HerdrPane => ({ pane_id: paneId, agent: "claude", agent_session: { agent: "claude", kind: "id", source: "hook", value: paneId }, cwd: "/work", agent_status: "idle", focused: false, revision: 1 }) as HerdrPane;
+
+  it("calls resolve and onChange on the deps object it was given", async () => {
+    const s = session();
+    s.agent("a1");
+    const receivers: Array<[string, unknown]> = [];
+    const deps = {
+      resolve: function (this: unknown) { receivers.push(["resolve", this]); return Promise.resolve({ path: s.path, startedAt: null }); },
+      onChange: function (this: unknown) { receivers.push(["onChange", this]); },
+      now: () => NOW,
+    };
+    const status = new ClaudeSubagentStatus(deps);
+    await status.refresh([pane("p1")]);
+    status.stop();
+    expect(receivers.map(([name, self]) => [name, self === deps])).toEqual([["resolve", true], ["onChange", true]]);
+  });
+
+  it("numbers each pane's reads from one sequence shared by every tracker", async () => {
+    const s = session();
+    const tracker = () => new ClaudeSubagentStatus({ resolve: async () => ({ path: s.path, startedAt: null }), onChange: () => undefined, now: () => NOW });
+    const one = tracker();
+    const two = tracker();
+    await one.ensure(pane("p1"));
+    await two.ensure(pane("p1"));
+    await one.ensure(pane("p2"));
+    const reads = [one.sessionOf("p1")?.read, two.sessionOf("p1")?.read, one.sessionOf("p2")?.read] as number[];
+    expect([reads[1]! - reads[0]!, reads[2]! - reads[1]!]).toEqual([1, 1]);
   });
 });
 
