@@ -1,7 +1,9 @@
 import { describe, expect, it } from "bun:test";
 import { existsSync } from "node:fs";
 import { join, posix } from "node:path";
-import { HOME, SOURCE_EXTENSIONS, fail, folders, isTestCode, read, relativeImports, repo, resolveSource } from "../../scripts/source-scan.ts";
+import ts from "typescript-api";
+import { HOME, SOURCE_EXTENSIONS, fail, folders, isTestCode, read, repo, resolveSource } from "../../scripts/source-scan.ts";
+import { workspaceImports } from "../../scripts/workspace-imports.ts";
 
 /**
  * Legacy herdr, the runtime herdr-core replaces, is one module: herdr's socket client in LEGACY, reached only through
@@ -29,38 +31,53 @@ const isCode = (file: string): boolean => SOURCE_EXTENSIONS.some((extension) => 
 const isRunner = (file: string): boolean => /\.(?:ya?ml|sh|ps1|bash|zsh)$|(?:^|\/)package\.json$/.test(file);
 const mayImportLegacy = (file: string): boolean => file.startsWith(LEGACY) || file === SELECTOR;
 
-/** Each import of a file under LEGACY in `code` (static, dynamic, `require`, type-only and re-exports alike), as `file:line: text`. */
-function legacyImports(file: string, code: string, known: ReadonlySet<string>): string[] {
-  return relativeImports(file, code)
-    .filter((use) => (resolveSource(use.target, known) ?? use.target).startsWith(LEGACY))
+/** Each workspace package's folder, by its name (`@ovis/host` -> apps/host), from the manifests among `files`. */
+function packageFolders(files: readonly string[]): Map<string, string> {
+  return new Map(files.filter((file) => file.endsWith("/package.json")).flatMap((file) => {
+    const name: unknown = (JSON.parse(read(file)) as { name?: unknown }).name;
+    return typeof name === "string" && name.startsWith("@ovis/") ? [[name, posix.dirname(file)] as const] : [];
+  }));
+}
+
+/**
+ * Each import of a file under LEGACY in `code`, written relative or as a workspace package's subpath (`@ovis/host/…`):
+ * static, dynamic, `require`, `import.meta.resolve`, type-only, `import("…")` types and re-exports alike, as `file:line: text`.
+ */
+function legacyImports(file: string, code: string, known: ReadonlySet<string>, packages: ReadonlyMap<string, string>): string[] {
+  return workspaceImports(file, ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true), packages)
+    .filter((use) => use.target !== undefined && (resolveSource(use.target, known) ?? use.target).startsWith(LEGACY))
     .map((use) => `${file}:${use.line}: ${code.split("\n")[use.line - 1]!.trim().slice(0, 160)}`);
 }
 
-/** Each line of a runner's text that names a path under LEGACY, as `file:line: text`. */
-function legacyMentions(file: string, text: string): string[] {
-  return text.split("\n").flatMap((line, at) => line.includes(LEGACY) ? [`${file}:${at + 1}: ${line.trim().slice(0, 160)}`] : []);
+/** Each line of a runner's text that names a path under LEGACY, by its folder or its package subpath, as `file:line: text`. */
+function legacyMentions(file: string, text: string, spellings: readonly string[]): string[] {
+  return text.split("\n").flatMap((line, at) => spellings.some((spelling) => line.includes(spelling)) ? [`${file}:${at + 1}: ${line.trim().slice(0, 160)}`] : []);
 }
 
 describe("legacy herdr", () => {
   const all = repositoryFiles();
   const known = new Set(all.filter(isCode));
   const code = all.filter((file) => isCode(file) && !isTestCode(file));
+  const packages = packageFolders(all);
+  const hostPackage = [...packages].find(([, folder]) => folder === host)?.[0];
+  const spellings = [LEGACY, `${hostPackage}/${LEGACY.slice(host.length + 1)}`];
 
   it("reads every root", () => {
     for (const root of [...[host, web, tui, shared, ...folders(scripts), ...folders(hc)].map((folder) => `${folder}/`), ".claude/skills/"]) {
       expect(code.some((file) => file.startsWith(root)), `no code file under ${root}: the check would not read it`).toBe(true);
     }
     expect(all.some((file) => file.startsWith(".github/") && isRunner(file))).toBe(true);
+    expect(hostPackage, `${host}/package.json names the host's package`).toBeDefined();
   });
 
   it(`keeps herdr's socket client in ${LEGACY}, reached through ${SELECTOR}`, () => {
     expect(known.has(SOCKET_CLIENT), `${SOCKET_CLIENT} holds herdr's socket client`).toBe(true);
-    expect(legacyImports(SELECTOR, read(SELECTOR), known).length, `${SELECTOR} is the one way to ${LEGACY}`).toBeGreaterThan(0);
+    expect(legacyImports(SELECTOR, read(SELECTOR), known, packages).length, `${SELECTOR} is the one way to ${LEGACY}`).toBeGreaterThan(0);
   });
 
   it(`imports ${LEGACY} only from ${LEGACY} and ${SELECTOR}`, () => {
-    const imports = code.filter((file) => !mayImportLegacy(file)).flatMap((file) => legacyImports(file, read(file), known));
-    const mentions = all.filter((file) => isRunner(file)).flatMap((file) => legacyMentions(file, read(file)));
+    const imports = code.filter((file) => !mayImportLegacy(file)).flatMap((file) => legacyImports(file, read(file), known, packages));
+    const mentions = all.filter((file) => isRunner(file)).flatMap((file) => legacyMentions(file, read(file), spellings));
     fail([...imports, ...mentions],
       `Legacy herdr is reached only through the runtime selector, ${SELECTOR}, so ${LEGACY} can go with one edit there. Call the runtime through the wrappers in ${CLIENT}, which reach herdr's socket or a runtime served in this process alike; what only herdr's socket can do belongs in ${LEGACY}, exported to the selector.`);
   });
@@ -69,13 +86,18 @@ describe("legacy herdr", () => {
     const from = `${host}/core/x.ts`;
     const known = new Set([SOCKET_CLIENT, CLIENT, from]);
     const to = posix.relative(posix.dirname(from), SOCKET_CLIENT);
-    const found = (text: string) => legacyImports(from, text, known).length;
+    const packages = new Map([["@ovis/host", host]]);
+    const subpath = `@ovis/host/${SOCKET_CLIENT.slice(host.length + 1)}`;
+    const found = (text: string) => legacyImports(from, text, known, packages).length;
     expect(found(`import { socketCall } from "${to}";`)).toBe(1);
     expect(found(`import type { Reply } from "${to}";`)).toBe(1);
     expect(found(`export { socketCall } from "${to}";`)).toBe(1);
     expect(found(`const legacy = await import("${to}");`)).toBe(1);
     expect(found(`const legacy = require("${to.replace(/\.ts$/, ".js")}");`)).toBe(1);
+    expect(found(`type Reply = import("${subpath}").Reply;`)).toBe(1);
+    expect(found(`export { socketCall } from "${subpath}";`)).toBe(1);
     expect(found(`import { herdrRpc } from "../herdr/client.ts";\n// "${to}" was the dial`)).toBe(0);
-    expect(legacyMentions(".github/workflows/x.yml", `run: bun ${SOCKET_CLIENT}`)).toHaveLength(1);
+    expect(legacyMentions(".github/workflows/x.yml", `run: bun ${SOCKET_CLIENT}`, [LEGACY])).toHaveLength(1);
+    expect(legacyMentions("package.json", `"x": "bun -e 'import(\\"${subpath}\\")'"`, [LEGACY, `@ovis/host/${LEGACY.slice(host.length + 1)}`])).toHaveLength(1);
   });
 });
