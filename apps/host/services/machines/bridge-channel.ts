@@ -128,16 +128,21 @@ class FramedTransport implements Transport {
   close(code = 1000, reason = ""): void {
     if (this.closed) return;
     this.closed = true;
+    this.dropPartial();
     this.writer.end();
     this.onclose?.(code, reason);
   }
-  /** the socket's bytes; a frame past the cap or of an unknown kind ends the connection */
+  /**
+   * The socket's bytes; a frame past the cap or of an unknown kind ends the connection. What is left of a frame not yet
+   * whole is held within the process's total (charge), and let go when the frame is taken, refused, or the connection ends.
+   */
   feed(chunk: Uint8Array): void {
     if (this.closed) return;
     if (chunk.byteLength > 0) this.answered = true;
     const joined = new Uint8Array(this.buffered.byteLength + chunk.byteLength);
     joined.set(this.buffered);
     joined.set(chunk, this.buffered.byteLength);
+    this.dropPartial();
     let at = 0;
     while (joined.byteLength - at >= 4) {
       const length = new DataView(joined.buffer, joined.byteOffset + at, 4).getUint32(0);
@@ -151,9 +156,17 @@ class FramedTransport implements Transport {
       else { this.fail(); return; }
       if (this.closed) return;
     }
-    this.buffered = joined.slice(at);
+    const partial = joined.slice(at);
+    if (!charge(partial.byteLength)) { this.fail(); return; }
+    this.buffered = partial;
+  }
+  /** what is held of a frame not yet whole, let go */
+  private dropPartial(): void {
+    refund(this.buffered.byteLength);
+    this.buffered = new Uint8Array(0);
   }
   ended(): void {
+    this.dropPartial();
     this.writer.discard();
     if (this.closed) return;
     this.closed = true;
@@ -162,6 +175,7 @@ class FramedTransport implements Transport {
   private fail(): void {
     if (this.closed) return;
     this.closed = true;
+    this.dropPartial();
     this.writer.discard();
     this.socket.terminate();
     this.onclose?.(1002, "malformed frame");

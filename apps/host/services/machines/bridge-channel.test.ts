@@ -293,6 +293,23 @@ describe("the process-wide byte budget, on every path that holds bytes", () => {
     expect(channelQueuedBytes()).toBe(0);
   });
 
+  it("holds a frame not yet whole within the total, and lets it go when its connection ends", async () => {
+    const key = newBridgeKey();
+    const channel = serveBridgeChannel(key.keyPair, 1);
+    stops.push(() => channel.stop());
+    channelLimits.total = 8 * 1024;
+    const closed = Promise.withResolvers<void>();
+    const client = await Bun.connect({ hostname: "127.0.0.1", port: channel.port, socket: { data() {}, close() { closed.resolve(); } } });
+    stops.push(() => client.terminate());
+    // a frame's header saying 64 KiB are coming, then 16 KiB of them: past the total while the frame is not yet whole
+    const header = new Uint8Array(5);
+    new DataView(header.buffer).setUint32(0, 64 * 1024 + 1);
+    header[4] = 1;
+    client.write(Buffer.concat([header, new Uint8Array(16 * 1024)]));
+    await within(closed.promise, 5_000);
+    expect(channelQueuedBytes()).toBe(0);
+  });
+
   it("counts what waits to be encrypted into an open channel toward the total", async () => {
     const key = newBridgeKey();
     const reached = Promise.withResolvers<void>();
