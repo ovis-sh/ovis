@@ -1,0 +1,13 @@
+Red run and green run (recorded 2026-12-11 via dori heavy; no commit rewritten): registry-permissions.test.ts's macOS ACL listings on this commit's parent remote-host.ts (1f1bd0dcf: no MACOS_ACL; its rule refused any allow entry, the owner's own and read-only ones too), then on this commit (typecheck, lint, 3 runs under Ubuntu's awk). An earlier run of this test failed on its own test code (Bun's shell has no .stdin()), fixed before this commit.
+
+== RED macOS ACL rule on parent (1f1bd0dcf)
+SyntaxError: Export named 'MACOS_ACL' not found in module 'apps/host/services/machines/remote-host.ts'.
+ 0 pass
+ 1 fail
+== GREEN
+TYPECHECK-RC 0
+LINT-RC 0
+$ bun scripts/ratchets/lint.ts --type-aware --deny-warnings apps/cli apps/desktop apps/host apps/mobile apps/push-relay apps/relay apps/telemetry apps/tui apps/web packages server scripts
+lint: clean (each file at or under its ceiling)
+ 0 fail
+ 72 pass
