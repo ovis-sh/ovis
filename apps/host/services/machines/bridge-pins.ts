@@ -10,8 +10,8 @@
  * passed: such a PC is reached as one never seen, by the rule for a first contact (bridge-proof.ts bridgeTransport).
  */
 import { createHash } from "node:crypto";
-import { closeSync, fsyncSync, lstatSync, mkdirSync, openSync } from "node:fs";
-import { join } from "node:path";
+import { closeSync, fsyncSync, ftruncateSync, lstatSync, mkdirSync, openSync, readFileSync, writeSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { syncDirectory } from "../../platform/private-state.ts";
 
 /**
@@ -44,21 +44,36 @@ export class BridgePins {
   }
 
   /**
-   * Adds `pin` before this returns: its file is created exclusively (O_EXCL), flushed, and its folder flushed after it, so
-   * a pin another process added meanwhile is simply there already. Throws when it cannot be created: nothing that needs the
-   * pin goes on.
+   * Adds `pin`, durably, before this returns: its file is created exclusively (O_EXCL) holding the pin, and flushed, then
+   * the folders holding it are flushed (flushFolders). A file another process created first is taken only once it is
+   * complete: one a writer left before writing the pin is completed here, and flushed as if this writer had made it, so
+   * no pin counts as saved before it is on disk. Throws when any of it fails: nothing that needs the pin goes on.
    */
   add(pin: string): void {
     const file = this.file(pin);
     mkdirSync(this.directory, { recursive: true, mode: 0o700 });
     let fd: number;
-    try { fd = openSync(file, "wx", 0o600); }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "EEXIST") return;
-      throw error;
+    try {
+      fd = openSync(file, "wx", 0o600);
+      writeSync(fd, pin);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      fd = openSync(file, "r+");
+      if (readFileSync(fd, "utf8") !== pin) { ftruncateSync(fd, 0); writeSync(fd, pin, 0); }
     }
     try { fsyncSync(fd); } finally { closeSync(fd); }
-    syncDirectory(this.directory, process.platform);
+    this.flushFolders();
+  }
+
+  /**
+   * Flushes the pins' folder (it holds the new file's entry) and the folder above it (it holds the pins' folder's entry,
+   * new on the first pin). A flush that fails throws. Windows cannot flush a folder, and NTFS journals its entries.
+   */
+  private flushFolders(): void {
+    if (process.platform === "win32") return;
+    for (const folder of [this.directory, dirname(this.directory)]) {
+      if (!syncDirectory(folder, process.platform).directorySynced) throw new Error(`Could not save ${folder} durably`);
+    }
   }
 
   private file(pin: string): string {
