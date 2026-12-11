@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { processStart } from "./check.ts";
 import { parseLaneLog } from "./ci-flakes.ts";
 import { givenDemoBuild, buildShell, demoOnlyScripts, programName, processName, failureSite, longestFirst, quarantineNote, quarantineStatus, scriptTimeoutSeconds, serialBrowserScripts, shardScripts, stopReport, stopRun } from "./ci-browser-parallel.ts";
@@ -753,6 +753,8 @@ describe("the demo build a run copies", () => {
       expect(() => givenDemoBuild({ HERDR_DEMO_BUILD: dir })).toThrow("holds no demo-transport.js");
       writeFileSync(join(dir, "demo-transport.js"), "");
       expect(givenDemoBuild({ HERDR_DEMO_BUILD: dir })).toBe(dir);
+      // a relative path is the one from where the run started, made absolute for the scripts, which start in the repository
+      expect(givenDemoBuild({ HERDR_DEMO_BUILD: relative(process.cwd(), dir) })).toBe(dir);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

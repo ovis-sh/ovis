@@ -269,7 +269,8 @@ export async function buildShell(command = [process.execPath, "run", "build:shel
  * here for this run, which it removes when done.
  */
 export function givenDemoBuild(env: Record<string, string | undefined>): string | null {
-  const given = env["HERDR_DEMO_BUILD"];
+  // absolute, as the scripts read it from the repository, not from where this run was started
+  const given = env["HERDR_DEMO_BUILD"] ? resolve(env["HERDR_DEMO_BUILD"]) : null;
   if (!given) return null;
   for (const file of ["index.html", "demo-transport.js"]) {
     if (!existsSync(join(given, file))) throw new Error(`HERDR_DEMO_BUILD=${given} holds no ${file}: build it with \`bun scripts/demo-build.ts ${given}\`, or unset it`);
