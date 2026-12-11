@@ -887,15 +887,18 @@ describe("the relay tab's Sign in in the desktop app", () => {
     pcAccountId = "acct_mine";
     fake.signInAs("google", "acct_new");
     fake.opensAll = true;
-    const account = { service: SERVICE, opensAll: () => true, onOpen: () => undefined, onSignedIn: () => undefined };
+    const signedIn = Promise.withResolvers<void>();
+    const account = { service: SERVICE, opensAll: () => true, onOpen: () => undefined, onSignedIn: () => signedIn.resolve() };
     const tab = (signedIn: boolean) => <SettingsProvider><RelayTab relay={relay} closesGate={false} signedIn={signedIn} accountId={signedIn ? "acct_new" : null} joinBySignIn={false} account={account} phone={false} machines={[{ id: "local", kind: "local", name: "Mac", server_id: "srv_mac" } as never]} pcAddFromAccount onConnectMachine={() => {}} /></SettingsProvider>;
     await page.render(tab(false));
-    await act(async () => { for (let turn = 0; turn < 20; turn++) await Promise.resolve(); });
+    // the tab reads the move journal only once it knows the PC's account: from then on the signed-in draw has its buttons
+    await turnsUntil(() => journalReads() > 0);
+    expect(journalReads()).toBeGreaterThan(0);
     await press("Continue with Google");
     answer.resolve(await returned(await opened.promise));
-    await act(async () => { for (let turn = 0; turn < 20; turn++) await Promise.resolve(); });
+    await act(async () => { await signedIn.promise; });
+    // the focus moves as the signed-in tab is drawn (a layout effect), with no turn after it
     await page.render(tab(true));
-    await act(async () => { for (let turn = 0; turn < 20; turn++) await Promise.resolve(); });
     const focused = page.window.document.activeElement;
     expect(focused?.tagName).toBe("BUTTON");
     expect(focused === null ? null : text(focused).trim()).toBe("Move this PC to this account");
