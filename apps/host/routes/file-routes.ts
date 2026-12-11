@@ -14,7 +14,8 @@ import { fileTask } from "../platform/file-pool.ts";
 import { fileResponse, findFile, crossSiteFileRead, pageMediaSource, PAGE_MEDIA_PATH } from "../services/files/file-view.ts";
 import { pageMediaResponse, watchPageMedia } from "../services/files/file-page.ts";
 import { paneGet } from "../herdr/client.ts";
-import { badRequest, errorResponse, isJsonObject, jsonResponse, setRequestRoute } from "../platform/http.ts";
+import { badRequest, isJsonObject, jsonResponse, setRequestRoute } from "../platform/http.ts";
+import { errorResponse } from "../herdr/worded-errors.ts";
 import { paneContext, resolveAgent } from "../agents/common/pane-context.ts";
 import { findProjectFavicon } from "../services/files/project-favicon.ts";
 
