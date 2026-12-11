@@ -1,11 +1,11 @@
 import { describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { processStart } from "./check.ts";
 import { parseLaneLog } from "./ci-flakes.ts";
-import { givenDemoBuild, prepareClient, buildShell, demoOnlyScripts, programName, processName, failureSite, longestFirst, quarantineNote, quarantineStatus, scriptTimeoutSeconds, serialBrowserScripts, shardScripts, stopReport, stopRun } from "./ci-browser-parallel.ts";
+import { givenDemoBuild, importClosure, prepareClient, buildShell, demoOnlyScripts, programName, processName, failureSite, longestFirst, quarantineNote, quarantineStatus, scriptTimeoutSeconds, serialBrowserScripts, shardScripts, stopReport, stopRun } from "./ci-browser-parallel.ts";
 import { QUARANTINE, QUARANTINE_MAX_DAYS } from "./ci-browser-quarantine.ts";
 import type { StopIo } from "./ci-browser-parallel.ts";
 
@@ -778,12 +778,63 @@ describe("prepareClient", () => {
     const ensure = async (): Promise<string> => { prepared++; return "/tmp/ovis-client-run/dist"; };
     const env = await prepareClient(["scripts/ui-contexts-layout-regression.ts", "scripts/workspace-rows-regression.ts", "scripts/alignment-demo-regression.ts"], ensure);
     expect(prepared).toBe(1);
-    expect(env).toEqual({ OVIS_ASSETS: "/tmp/ovis-client-run" });
+    expect(env).toEqual({ OVIS_TEST_CLIENT_DIR: "/tmp/ovis-client-run/dist" });
+  });
+
+  it("prepares it for a script whose imports include one it cannot follow, by the ones it can", async () => {
+    let prepared = 0;
+    const env = await prepareClient(["scripts/pwa-update-browser-qa.ts"], async () => { prepared++; return "/tmp/ovis-client-run/dist"; });
+    expect(prepared).toBe(1);
+    expect(env).toEqual({ OVIS_TEST_CLIENT_DIR: "/tmp/ovis-client-run/dist" });
   });
 
   it("prepares nothing when no script serves the web client", async () => {
     let prepared = 0;
     expect(await prepareClient(["scripts/alignment-demo-regression.ts"], async () => { prepared++; return "/unused/dist"; })).toEqual({});
     expect(prepared).toBe(0);
+  });
+});
+
+describe("importClosure past an import it cannot follow", () => {
+  it("still follows the file's other imports, and says the set is not whole", () => {
+    const root = mkdtempSync(join(tmpdir(), "import-closure-"));
+    try {
+      mkdirSync(join(root, "scripts"));
+      writeFileSync(join(root, "scripts", "entry.ts"), 'import "./helper.ts";\nconst name = "late";\nawait import(`./${name}.ts`);\n');
+      writeFileSync(join(root, "scripts", "helper.ts"), 'import "./deeper.ts";\n');
+      writeFileSync(join(root, "scripts", "deeper.ts"), "");
+      const { files, unresolved } = importClosure(root, "scripts/entry.ts");
+      expect([...files].sort()).toEqual(["scripts/deeper.ts", "scripts/entry.ts", "scripts/helper.ts"]);
+      expect(unresolved).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("the lane's own folders when the client cannot be prepared", () => {
+  it("removes the demo build it made, and refuses", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "browser-parallel-test-"));
+    const bin = join(dir, "bin");
+    const tmp = join(dir, "tmp");
+    mkdirSync(bin);
+    mkdirSync(tmp);
+    // a folder named as the client that holds none: the lane refuses before any worker starts
+    mkdirSync(join(dir, "assets", "dist"), { recursive: true });
+    writeFileSync(join(bin, "bash"), '#!/bin/sh\nprintf "/stub/chrome\\\\n"\n', { mode: 0o755 });
+    writeFileSync(join(bin, "bun"), '#!/bin/sh\nif [ "$1" = scripts/demo-build.ts ]; then mkdir -p "$2"; touch "$2/index.html"; exit 0; fi\nexit 1\n', { mode: 0o755 });
+    try {
+      const child = Bun.spawn([process.execPath, "scripts/ci-browser-parallel.ts"], {
+        cwd: join(import.meta.dir, ".."),
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, TMPDIR: tmp, BROWSER_SCRIPTS: "scripts/ui-regression.ts", BROWSER_RETRY: "0", CHECK_DIR: dir, OVIS_ASSETS: join(dir, "assets"), OVIS_TEST_CLIENT_DIR: "", HERDR_DEMO_BUILD: "" },
+        stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 15_000,
+      });
+      const [, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+      expect(code).not.toBe(0);
+      expect(stderr).toContain("OVIS_ASSETS");
+      expect(readdirSync(tmp).filter((name) => name.startsWith("herdr-demo-parallel-"))).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

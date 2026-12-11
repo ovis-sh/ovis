@@ -56,7 +56,7 @@ function client(dist: string, revision: string): void {
 
 const fixtureEnv = (extra: Record<string, string> = {}): Record<string, string | undefined> => {
   const env: Record<string, string | undefined> = { ...process.env, ...extra };
-  for (const name of ["OVIS_ASSETS", "OVIS_NO_HEAVY_MARKER", "OVIS_BUILD_CACHE_DIR", "GITHUB_ACTIONS"]) if (!(name in extra)) delete env[name];
+  for (const name of ["OVIS_ASSETS", "OVIS_TEST_CLIENT_DIR", "OVIS_NO_HEAVY_MARKER", "OVIS_BUILD_CACHE_DIR", "GITHUB_ACTIONS"]) if (!(name in extra)) delete env[name];
   return env;
 };
 
@@ -105,6 +105,18 @@ describe("ensureBuiltClient", () => {
     const gone = join(temp("ovis-built-client-gone-"), "no-checkout");
     await expect(ensureBuiltClient("unstartable", { root: gone, env: fixtureEnv(), tmp })).rejects.toThrow();
     expect(readdirSync(tmp)).toEqual([]);
+  }, 60_000);
+
+  it("serves the client a test run names in OVIS_TEST_CLIENT_DIR as it is, and refuses an incomplete one without writing it", async () => {
+    const { root, runs } = checkout();
+    const given = join(temp("ovis-built-client-given-"), "dist");
+    mkdirSync(given);
+    writeFileSync(join(given, "keep.txt"), "the runner's");
+    await expect(ensureBuiltClient("given", { root, env: fixtureEnv({ OVIS_TEST_CLIENT_DIR: given }), tmp: temp("ovis-built-client-tmp-") })).rejects.toThrow("OVIS_TEST_CLIENT_DIR");
+    expect(readdirSync(given)).toEqual(["keep.txt"]);
+    client(given, "0".repeat(40));
+    expect(await ensureBuiltClient("given", { root, env: fixtureEnv({ OVIS_TEST_CLIENT_DIR: given }), tmp: temp("ovis-built-client-tmp-") })).toBe(given);
+    expect(runs()).toBe(0);
   }, 60_000);
 
   it("refuses a folder OVIS_ASSETS names that holds no complete client, and writes nothing there", async () => {
