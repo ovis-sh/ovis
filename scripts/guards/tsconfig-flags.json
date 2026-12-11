@@ -1,6 +1,5 @@
 {
   "withoutExactOptionalPropertyTypes": [
-    "apps/tui/tsconfig.json",
     "apps/web/tsconfig.web.json",
     "packages/crypto/vendor/paseo-e2ee/tsconfig.json",
     "tsconfig.json",

@@ -106,7 +106,7 @@ describe("Manage account's devices and PCs", () => {
     waiting = [];
     own = true;
     devices = [
-      device("me", { current: true, account: "acct", account_key: MY_KEY, connection: { route: "relay", rtt_ms: 9 } as PairedDevice["connection"] }),
+      device("me", { current: true, account: "acct", account_key: MY_KEY, connection: { route: "relay", rtt_ms: 9 } as NonNullable<PairedDevice["connection"]> }),
       device("Lost phone", { account: "acct", account_key: "phone-key" }),
       device("Other account", { account: "other", account_key: "x-key" }),
       device("Cookie browser"),
