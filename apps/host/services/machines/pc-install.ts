@@ -421,7 +421,9 @@ export class PcInstaller {
         // a server found only in the folder older releases used is never stopped from here (a process known from that
         // folder alone may be one planted there): the new Ovis starts beside it, and the PC's row says it is still running
         const owned = live.filter((d) => !d.legacy);
-        leftover = live.find((d) => d.legacy && d.pid === plan.pid);
+        // any live one at this socket, whatever its pid: one restarted since the plan was made is that server still, and
+        // a launcher asked to restart would stop it
+        leftover = live.find((d) => d.legacy);
         if (leftover && request.machine_id) this.options.leftRunning?.(request.machine_id, { pid: leftover.pid, ...(leftover.birth !== undefined ? { birth: leftover.birth } : {}) });
         // only the very process the plan was made for, only a server this app did not start, and only while that pid
         // still runs an Ovis server: a pid reused by another program since is never signalled

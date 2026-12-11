@@ -852,6 +852,15 @@ describe("installing Ovis on a PC over SSH", () => {
     expect(pc.left.map(([machineId]) => machineId)).toEqual(["pc-1"]);
   });
 
+  it("never asks the launcher to restart when the server found only in the old folder runs at another pid than the plan's", async () => {
+    // the plan was made for 4242; that server has been restarted since, and runs as 4300 under its launcher
+    const pc = fixture({ legacy: [descriptor(4300)], launcher: "systemd" });
+    const job = await pc.settled(pc.installer.start({ target, machine_id: "pc-1", plan: { mode: "restart", pid: 4242 } }));
+    expect(pc.commands.filter((command) => /devswha\.ovis\.stop|systemctl --user restart|kickstart -k|kill -TERM/.test(command))).toEqual([]);
+    expect([job.phase, pc.alive.has(4300)]).toEqual(["connected", true]);
+    expect(pc.left.map(([machineId, older]) => [machineId, (older as { pid: number }).pid])).toEqual([["pc-1", 4300]]);
+  });
+
   it("leaves a server found only in the old folder running when its launcher runs it and starts no second one, and says so", async () => {
     const pc = fixture({ legacy: [descriptor(4242)], launcher: "systemd", launcherStartsNone: true });
     const job = await pc.settled(pc.installer.start({ target, machine_id: "pc-1", plan: { mode: "restart", pid: 4242 } }));
