@@ -1,6 +1,8 @@
 import { ENTRIES, type EntryName, ROOT } from "../host/platform/entries.ts";
 
-const RUN: Record<EntryName, () => Promise<unknown>> = {
+type CliEntryName = EntryName | "sdk" | "mcp";
+
+const RUN: Record<CliEntryName, () => Promise<unknown>> = {
   serve: () => import("../host/index.ts").then((entry) => entry.serve()),
   managed: () => import("../host/managed.ts").then((entry) => entry.runManaged()),
   supervisor: () => import("../host/supervisor.ts").then((entry) => entry.runSupervisor(process.env["OVIS_SOURCE_ROOT"] || ROOT)),
@@ -12,15 +14,26 @@ const RUN: Record<EntryName, () => Promise<unknown>> = {
   "windows-launch": () => import("../host/windows-launch.ts"),
   "approval-hook": () => import("../host/approvals/relay.ts").then((entry) => entry.runApprovalRelay()),
   tui: () => import("./tui-entry.ts"),
+  sdk: async () => {
+    const { runSdkCommand } = await import("./sdk-cmd.ts");
+    const code = await runSdkCommand(process.argv.slice(2));
+    if (code !== 0) process.exit(code);
+  },
+  mcp: async () => {
+    const { runMcpCommand } = await import("./mcp-server.ts");
+    const code = await runMcpCommand(process.argv.slice(2));
+    if (code !== 0) process.exit(code);
+  },
+  "core-free": () => import("../host/herdr-core/core-free.ts").then(async (entry) => process.exit(await entry.coreFree())),
 };
 
 const USAGE = `usage: ovis-server <${Object.keys(ENTRIES).join("|")}> [arguments]`;
 // these answer -h and --help themselves, each with its own usage; askpass's argument is the prompt ssh asks, never a flag
-const OWN_HELP: ReadonlySet<string> = new Set<EntryName>(["askpass", "plugin", "remote", "tui"]);
+const OWN_HELP: ReadonlySet<string> = new Set<CliEntryName>(["askpass", "plugin", "remote", "tui", "sdk", "mcp"]);
 const isHelp = (argument: string | undefined) => argument === "-h" || argument === "--help";
 
 const name = process.argv[2];
-if (name === undefined || !Object.hasOwn(ENTRIES, name)) {
+if (name === undefined || !Object.hasOwn(RUN, name)) {
   console.error(USAGE);
   process.exit(2);
 }
@@ -37,4 +50,4 @@ if (name === "serve") {
   }
 }
 process.argv.splice(2, 1);
-await RUN[name as EntryName]();
+await RUN[name as CliEntryName]();

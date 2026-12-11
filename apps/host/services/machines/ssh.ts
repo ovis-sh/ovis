@@ -230,6 +230,8 @@ export class SshConnection {
   private dir = "";
   private get control(): string { return join(this.dir, "control"); }
   private client = sshClient();
+  /** whether this ssh says a direct-mode forward is bound (forwardSaysReady): Windows' own OpenSSH says nothing */
+  private saysReady = forwardSaysReady(this.client);
   private master: Subprocess | null = null;
   private children = new Set<Subprocess>();
   private tunnels = new Set<Subprocess>();
@@ -238,6 +240,8 @@ export class SshConnection {
   private closed = false;
   private started = false;
   private askSockets = new Set<Socket>();
+  /** what ends with this connection: listeners of this process that only lead into it (bridge-channel.ts bridgeAdapter) */
+  private closers = new Set<() => void>();
   private askServer = createServer();
   private askPath = "";
   private askHelper = "";
@@ -505,7 +509,7 @@ export class SshConnection {
         close: async () => { if (this.connected()) await this.exec([...control, "cancel", ...args]); },
       };
     }
-    const told = forwardSaysReady(this.client);
+    const told = this.saysReady;
     if (requireReady && !told) throw new Error("This SSH client cannot confirm the port forward is listening");
     // Our -L needs ClearAllForwardings off, which would also open the forwards the account's
     // SSH config names for this host. Those are refused rather than opened on the user's behalf.
@@ -530,7 +534,8 @@ export class SshConnection {
     });
     if (!told) {
       const stderr = new Response(proc.stderr).text();
-      // ssh opens the local port only once it authenticated and the forward stands
+      // ssh opens the local port only once it authenticated and the forward stands, but another program here may have
+      // taken the port first: what answers proves it holds the bridge's token before it is sent (MachineManager.tunnel)
       const until = Date.now() + 25_000;
       while (!(await listening(port))) {
         if (this.closed) throw new Error("Connection cancelled");
@@ -686,6 +691,11 @@ export class SshConnection {
       return out;
     } finally { clearTimeout(timer); this.children.delete(proc); }
   }
+  /** Runs `stop` once this connection closes, at once if it already has. */
+  whenClosed(stop: () => void): void {
+    if (this.closed) stop();
+    else this.closers.add(stop);
+  }
   /** whether the master connection still stands: false once ssh exited (the PC went away), was killed (Bun then sets only signalCode) or was closed; in direct mode also once a forward ended */
   connected(): boolean { return !this.closed && !this.broken && this.master !== null && this.master.exitCode === null && this.master.signalCode === null; }
   close(): void {
@@ -696,6 +706,8 @@ export class SshConnection {
     for (const tunnel of this.tunnels) tunnel.kill();
     this.tunnels.clear();
     for (const reject of this.pending) reject(new Error("Connection cancelled"));
+    for (const stop of this.closers) stop();
+    this.closers.clear();
     for (const socket of this.askSockets) socket.destroy();
     this.askServer.close();
     this.typed.clear(); this.answers.clear();

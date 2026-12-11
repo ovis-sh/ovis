@@ -476,6 +476,32 @@ it("asks a PC for its roster passively for a watching device, and refuses rather
   expect(oldSessionAsked).toEqual(["/api/session/passive"]);
 });
 
+it("asks a PC passively for a driver's passive roster read too, and refuses rather than reading actively on a PC that cannot", async () => {
+  const before = sessionAsked.length;
+  for (const url of ["http://127.0.0.1/api/machines/pc1/session/passive", "http://127.0.0.1/api/machines/pc1/session?passive=1"]) {
+    const answer = await handleMachineRequest(new Request(url), manager, undefined, undefined, false);
+    expect(answer.status).toBe(200);
+    // the roster still loses the token values this server's rows hide
+    expect(await answer.text()).toContain("\"pane_id\":\"w1:p1\"");
+  }
+  expect(sessionAsked.slice(before)).toEqual(["/api/session/passive", "/api/session/passive"]);
+
+  const oldBefore = oldSessionAsked.length;
+  const oldManager = { endpoint: () => ({ url: `http://127.0.0.1:${oldRemote.port}`, token: "remote-token" }), trackTerminal: () => () => undefined } as unknown as MachineManager;
+  for (const url of ["http://127.0.0.1/api/machines/pc1/session/passive", "http://127.0.0.1/api/machines/pc1/session?passive=1"]) {
+    const refused = await handleMachineRequest(new Request(url), oldManager, undefined, undefined, false);
+    expect(refused.status).toBe(409);
+  }
+  // the older PC was never asked its active session route
+  expect(oldSessionAsked.slice(oldBefore)).toEqual(["/api/session/passive", "/api/session/passive"]);
+
+  // nor does a passive read of a disconnected PC hurry its reconnect, whose refresh reads that PC actively
+  const retried: string[] = [];
+  const offline = { endpoint: () => null, retryNow: (id: string) => { retried.push(id); }, trackTerminal: () => () => undefined } as unknown as MachineManager;
+  expect((await handleMachineRequest(new Request("http://127.0.0.1/api/machines/pc1/session/passive"), offline, undefined, undefined, false)).status).toBe(503);
+  expect(retried).toEqual([]);
+});
+
 it("has no watching device hurry a disconnected PC's reconnect for its roster, nor prove its boot (A3-1)", async () => {
   const retried: string[] = [];
   const verified: string[] = [];

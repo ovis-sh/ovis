@@ -41,7 +41,7 @@ import { agentCatalogFor } from "./routes/agent-catalog-routes.ts";
 import { AGENT_CATALOG, catalogPlatform } from "../../packages/protocol/agent-catalog.ts";
 import { AgentInstaller } from "./panes/agent-catalog-install.ts";
 import { herdrSocketPath, ping } from "./herdr/client.ts";
-import { coreConnection, coreHistoryBudget, coreRestoreScreen, coreSeenMarker, hcBin, hcMachine, heldCoreEndpoint, runtime, type RuntimeAgents, setRuntime, startRuntime, stopServedRuntime } from "./herdr-core/runtime.ts";
+import { coreConnection, coreRestoreScreen, coreSeenMarker, hcBin, hcMachine, heldCoreEndpoint, runtime, type RuntimeAgents, setRuntime, startCoreConfig, startRuntime, stopServedRuntime } from "./herdr-core/runtime.ts";
 import { platformProcesses, ResumeReports } from "./agents/resume-report.ts";
 import { opencodeDatabasePath, opencodeRootSessions, opencodeSessionsTitled, opencodeTabsOn } from "./agents/opencode/opencode.ts";
 import { processEnvironment } from "./agents/letta/letta-store.ts";
@@ -94,6 +94,8 @@ import { PeerUsageSync } from "./services/usage/usage-peer.ts";
 import { VoiceService } from "./services/voice.ts";
 import { hostname as hostName } from "node:os";
 import { bridgeRegistry, loopbackRelay, registerBridge, relayTarget } from "./services/machines/bridge.ts";
+import { cameThroughChannel, newBridgeKey, serveBridgeChannel } from "./services/machines/bridge-channel.ts";
+import { exportPublicKey, type KeyPair } from "../../packages/crypto/vendor/paseo-e2ee/e2ee.ts";
 import { PiSessionReader } from "./agents/pi/pi-session-metadata.ts";
 import { herdrConfigPath } from "../../packages/hc/config-file.ts";
 import { HerdrSidebarConfig, snapshotWithoutHiddenTokens } from "./herdr-host/herdr-sidebar.ts";
@@ -105,6 +107,7 @@ import { handleRequest, type RequestServices, type ServerContext } from "./route
 import type { ServerOptions } from "./routes/server-options.ts";
 import { catalogLocate, startSideQuestions } from "./panes/side-question.ts";
 import { lanHttpsCertificate, lanHttpsConfig, privateLanAddresses, privateLanPeer } from "./services/access/lan-https.ts";
+import { jsonResponse } from "./platform/http.ts";
 
 
 
@@ -169,6 +172,10 @@ export const herdrCoreAgents: RuntimeAgents = {
 };
 
 export interface ServerInstance {
+  /** the protected channel's port on 127.0.0.1, which a bridge's registration names (bridge-channel.ts); none without one */
+  bridgeChannelPort?: number;
+  /** the 127.0.0.1 port the channel carries its requests to (channelListener); none without a channel */
+  bridgeChannelTarget?: number;
   readonly context: ServerContext;
   port: number;
   hostname: string;
@@ -353,21 +360,16 @@ export function createServer(
   const preferences = new PreferenceStore(stateDir);
   readOmpHeldFilesSetting(() => preferences.get().settings.ompHeldFiles === true);
   // hc's settings file is the person's own too: it takes only the choice they made here, and the one amount it names
-  // where they named none, the history hc keeps for each terminal (as much as a browser keeps; coreHistoryBudget)
-  try { coreHistoryBudget(); }
-  catch (error) { console.warn(`herdr-core: history_mb could not be written: ${error instanceof Error ? error.message : String(error)}`); }
+  // where they named none, the history hc keeps for each terminal (as much as a browser keeps). A choice made once is
+  // written again at each start (nothing when it says so already), so a write that failed, or an hc updated to take the
+  // key since, ends up as the switch shows; none of that by itself on a core the desktop app does not own (startCoreConfig)
   let restoreLostScreen = preferences.get().settings.restoreLostScreen;
-  const writeRestoreScreen = (on: unknown): void => {
-    if (typeof on === "boolean") coreRestoreScreen(on).catch((error: unknown) => console.warn(`herdr-core: restore_screen could not be written: ${error instanceof Error ? error.message : String(error)}`));
-  };
-  // a choice made once is kept in hc's file: written again at each start (nothing when it says so already), so a write
-  // that failed, or an hc updated to take the key since, ends up as the switch shows
-  writeRestoreScreen(restoreLostScreen);
+  void startCoreConfig(restoreLostScreen);
   preferences.subscribe((next) => {
     const on = next.settings.restoreLostScreen;
     if (on === restoreLostScreen) return;
     restoreLostScreen = on;
-    writeRestoreScreen(on);
+    if (typeof on === "boolean") coreRestoreScreen(on).catch((error: unknown) => console.warn(`herdr-core: restore_screen could not be written: ${error instanceof Error ? error.message : String(error)}`));
   });
   // a turn a hook tells of goes to the status of its pane, and a command it ran to the chat's send of it: no hook runs
   // before the core below starts an agent
@@ -595,6 +597,11 @@ export function createServer(
   });
 
 
+  // the key of the protected channel this server answers its connection server on (bridge-channel.ts): a bridge this
+  // app starts names one of its own (remote-entry.ts), and this PC's own Ovis makes one for this process alone, as its
+  // registration names it at each start. Never the relay identity: a start makes none, and a reset of it leaves no
+  // channel on its old key. None, no channel
+  const channelKey: KeyPair | undefined = options.bridgeChannel ?? (options.registerBridge ? newBridgeKey().keyPair : undefined);
   const envPort = process.env["PORT"];
   const clientConnectionLog = new ClientConnectionLog();
   const socketContext = (bunServer: Bun.Server<SocketData>): ServerContext => ({
@@ -710,6 +717,7 @@ export function createServer(
     runtimeMove: options.runtimeService ? moveService({
       stateDir, port: server.port ?? DEFAULT_PORT, serving: runtime, facts: () => options.runtimeService?.facts(),
       lock: { path: moveLockPath(herdrSocketPath()) },
+      herdrSocket: herdrSocketPath(),
       stores: { codexHome: options.codexHome, opencodeDb: options.opencodeDb, hermesHome: options.hermesHome, piReader },
       holdsPending: core.holdsPending,
       inputEmpty: core.inputEmpty,
@@ -723,6 +731,7 @@ export function createServer(
     }) : null,
     options, relay: ovisRelay, relayReceiptIds: new RelayReceiptIds(), dispatch: handleRequest, hostname, token, windowSecret, bridgeToken, bootId, devices, joins, accountMailbox, accountHolds, accountRows, preferences, herdrSidebar, identityOf, serveOnly, tailnetNodes, whoisNode: (address: string) => tailnet.node(address), portalGuards, shellAgents, agentDetector, agentOffered, agentInstaller, openCodeState, approvals, cliProxyRoutes, usageLogin, usage, usageAccounts, peerUsageSync, systemSampler, fontsDir: join(stateDir, "fonts"), voice, browserSnapshot, core, seen, piReader, orderSequence, clientConnectionLog, requestLog, portalStartup,
     accountMove,
+    bridgeChannel: channelKey !== undefined,
     get localConfirms() { return devices.accountPolicyActive() ? localConfirms : undefined; },
     get pendingRedemptions() { return devices.accountPolicyActive() ? pendingRedemptions : undefined; },
     get keyProofPairings() { return devices.accountPolicyActive() ? keyProofPairings : undefined; },
@@ -787,7 +796,23 @@ export function createServer(
   // the app's SSH tunnel reaches a bridge on the PC's 127.0.0.1 only (#1960)
   const target = options.registerBridge ? relayTarget(hostname) : null;
   const relay = target ? loopbackRelay(target, server.port ?? 0) : null;
-  const registration = options.registerBridge && bridgeRegistryWritable(stateDir) ? registerBridge(relay?.port ?? server.port ?? 0, bridgeToken, recoverySocket ? { recoverSocket: recoverySocket.path } : {}) : null;
+  // the channel ends at a listener this server binds for it alone, so the address its requests go to can be no other
+  // program's, whatever HOST this server listens on; they are a `channel` peer there, which only a bearer token admits
+  // A request there is the channel's only if it carries the secret the channel's own end puts on what it carries out
+  // (bridge-channel.ts CHANNEL_HEADER): another program here that reaches this listener directly is refused before any route
+  const channelSecret = randomBytes(32).toString("hex");
+  const channelListener = channelKey ? Bun.serve<SocketData>({
+    hostname: "127.0.0.1", port: 0, maxRequestBodySize: BUN_BODY_CEILING,
+    fetch: (request, bunServer) => cameThroughChannel(request, channelSecret)
+      ? handleRequest(request, { ...socketContext(bunServer), get port() { return server.port; }, peer: { kind: "channel" } })
+      : jsonResponse({ error: { code: "unauthorized", message: "Not through this server's channel" } }, 401),
+    websocket: core.websocket,
+  }) : null;
+  const bridgeChannel = channelKey && channelListener ? serveBridgeChannel(channelKey, channelListener.port ?? 0, { secret: channelSecret }) : null;
+  const registration = options.registerBridge && bridgeRegistryWritable(stateDir) ? registerBridge(relay?.port ?? server.port ?? 0, bridgeToken, {
+    ...(recoverySocket ? { recoverSocket: recoverySocket.path } : {}),
+    ...(bridgeChannel && channelKey ? { channel: { port: bridgeChannel.port, key: exportPublicKey(channelKey.publicKey) } } : {}),
+  }) : null;
 
   const releaseOpenCodeNative = holdOpenCodeNative();
   const releaseFilePool = holdFilePool();
@@ -811,6 +836,8 @@ export function createServer(
   return {
     context: socketContext(server),
     port: server.port ?? 0,
+    ...(bridgeChannel ? { bridgeChannelPort: bridgeChannel.port } : {}),
+    ...(channelListener?.port ? { bridgeChannelTarget: channelListener.port } : {}),
     hostname,
     lanHttps,
     statusReady: Promise.all([collector.ready, collector.structureReady]).then(() => undefined),
@@ -835,6 +862,8 @@ export function createServer(
         openCodeState.clear();
         void options.portal?.shutdown();
         registration?.close();
+        bridgeChannel?.stop();
+        void channelListener?.stop(true);
         relay?.stop();
         closeCodexDaemonSources();
         releaseOpenCodeNative();

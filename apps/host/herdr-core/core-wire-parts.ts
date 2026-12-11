@@ -29,6 +29,15 @@ export const envOf = (params: Record<string, unknown>): Record<string, string> |
 export const AGENT_COMMANDS: Readonly<Record<string, string>> = { cursor: "cursor-agent", kiro: "kiro-cli" };
 
 /**
+ * Whether a program's words (its name and first arguments, each split at `/`) name the agent `kind`: its command whole,
+ * or a build or script named for it (`codex-x86_64-…`, `claude.exe`, `node …/claude-code/cli.js`).
+ */
+export const namesAgent = (words: readonly string[], kind: string): boolean => {
+  const command = AGENT_COMMANDS[kind] ?? kind;
+  return words.some((part) => part === command || part.startsWith(`${command}-`) || part.startsWith(`${command}.`));
+};
+
+/**
  * A shell the start line is typed into, as hc reports a terminal started with no program
  * (`/bin/bash`, a login `-zsh`): the POSIX ones, and fish, which reads the same quoting for an
  * agent's name and plain arguments (nu does not).

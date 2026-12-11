@@ -72,6 +72,8 @@ export interface SetupPorts {
   persist(): void;
   watchOwnOffer(runtime: Runtime, generation: number): void;
   retryLater(runtime: Runtime): void;
+  /** the PC an SSH connection reaches, for the bridge tunnel's rule (machines.ts tunnel) */
+  trackSsh(ssh: SshConnection, runtime: Runtime): void;
 }
 
 /**
@@ -231,7 +233,7 @@ export class MachineSetups {
     const ssh = new SshConnection(target, this.ports.sshDir(), accountAdd ? undefined : join(this.ports.sshDir(), machineId));
     ssh.publicKeyOnly = accountAdd;
     job.ssh = ssh;
-    runtime.ssh = ssh;
+    runtime.ssh = ssh; this.ports.trackSsh(ssh, runtime);
     runtime.abort = job.abort;
     const generation = ++runtime.generation;
     this.ports.showUpdate(job);

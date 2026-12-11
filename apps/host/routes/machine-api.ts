@@ -180,7 +180,7 @@ export const slowMachinePath = (path: string): boolean => path === "worktree/cre
 export const nonCanonicalPath = (pathname: string): boolean => pathname.includes("//") || (pathname.length > 1 && pathname.endsWith("/")) || /%2f|%5c/i.test(pathname);
 // account/status: a Disconnect here has that PC read its account now (removeDevice.ts refreshConnectedPcs), as the hosted
 // list does over its own session; read-only, and refused to a watching device below as that PC refuses one (account/routes.ts)
-export const MACHINE_PROXY_PATH = /^(?:session|account\/status|sessions\/(?:history|resume)|agents(?:\/models)?|agent-catalog(?:\/(?:install|sign-in))?|integrations|system|usage\/statusline|pane\/(?:read|scroll|find|selection|conversation(?:\/image|\/tool-output)?|summary|commands|files|docs|omo-tasks|background-agent|plan|artifacts|btw|side-question(?:\/close)?|model|prompt|prompt\/answer|input|keys|close|rename|image|split|zoom|swap|move|resize|clear|focus)|workspace\/(?:create|rename|move|close|directories|diff\/files|diff\/file|diff\/refs|git\/log|git\/branches|git\/show|pr|pr\/log|pr\/merge)|worktree\/(?:create|list|inventory|open|remove)|tab\/(?:create|rename|close|move|move-to-workspace)|layout\/ratio|agent\/(?:rename|commands)|plugins\/actions|plugin\/action|fs\/(?:stat|file|favicon|text))$/;
+export const MACHINE_PROXY_PATH = /^(?:session(?:\/passive)?|account\/status|sessions\/(?:history|resume)|agents(?:\/models)?|agent-catalog(?:\/(?:install|sign-in))?|integrations|system|usage\/statusline|pane\/(?:read|scroll|find|selection|conversation(?:\/image|\/tool-output)?|summary|commands|files|docs|omo-tasks|background-agent|plan|artifacts|btw|side-question(?:\/close)?|model|prompt|prompt\/answer|input|keys|close|rename|image|split|zoom|swap|move|resize|clear|focus)|workspace\/(?:create|rename|move|close|directories|diff\/files|diff\/file|diff\/refs|git\/log|git\/branches|git\/show|pr|pr\/log|pr\/merge)|worktree\/(?:create|list|inventory|open|remove)|tab\/(?:create|rename|close|move|move-to-workspace)|layout\/ratio|agent\/(?:rename|commands)|plugins\/actions|plugin\/action|fs\/(?:stat|file|favicon|text))$/;
 
 
 function transportFailure(id: string, path: string, error: unknown): Response {
@@ -630,13 +630,14 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
       // a connection that may only watch is refused here as well as at the access check, by the same rule
       // (index.ts `mutating`): it writes nothing on another PC
       if (readOnly && !["GET", "HEAD", "OPTIONS"].includes(request.method)) return fail("read_only", "this device can only watch", 403);
-      // A watching device's roster is asked of the PC's passive route, which reads it without delivering queued input
-      // there. A PC without that route (0.5.16) answers it 404 and gives a watcher no roster, never an active read; nor
-      // does any read of a watcher hurry a disconnected PC's reconnect, which reads its session actively.
-      const watchedRoster = readOnly && path === "session";
+      // A passive roster read (a watching device's, the passive route, or `?passive=1`) is asked of the PC's passive
+      // route, which reads it without delivering queued input there. A PC without that route (0.5.16) answers it 404 and
+      // gives no roster, never an active read; nor does a passive read or any read of a watcher hurry a disconnected
+      // PC's reconnect, which reads its session actively.
+      const passiveRoster = path === "session/passive" || (path === "session" && (readOnly || url.searchParams.get("passive") === "1"));
       const endpoint = manager.endpoint(id);
       if (!endpoint) {
-        if (!windowLinks && !readOnly) manager.retryNow(id);
+        if (!windowLinks && !readOnly && !passiveRoster) manager.retryNow(id);
         return fail("machine_offline", "This PC is disconnected", 503);
       }
       // Explicit header allowlist: cookies, browser Authorization, forwarded headers
@@ -693,7 +694,7 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
       // A watching device gets a plan card as the PC's screen shows it, never Claude's plan file:
       // the PC is asked for that (`plan=0`), and a PC that ignores the ask loses the file here.
       const watchedPrompt = readOnly && path === "pane/prompt";
-      const target = new URL(`${endpoint.url}/api/${watchedRoster ? "session/passive" : path}${url.search}`);
+      const target = new URL(`${endpoint.url}/api/${passiveRoster ? "session/passive" : path}${url.search}`);
       if (watchedPrompt) target.searchParams.set("plan", "0");
       // nor has it the PC run its shell profile again: the PC sees this server's full token, not the watch
       if (readOnly && (path === "agent-catalog" || path === "agents")) {
@@ -717,7 +718,7 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
       const moved = path === "workspace/move" && request.method === "POST" ? manager.refreshAfterMove(id) : null;
       try {
         const response = await fetch(target, { method: request.method, headers, body: sent, redirect: "error", signal: AbortSignal.any([request.signal, abort.signal, AbortSignal.timeout(path === "runtime/move/install" ? 200_000 : slowMachinePath(path) ? 165_000 : 75_000)]) });
-        if (watchedRoster && response.status >= 400 && response.status < 500) {
+        if (passiveRoster && response.status >= 400 && response.status < 500) {
           await response.body?.cancel();
           return fail("watch_roster_unsupported", WATCH_ROSTER_UPDATE, 409);
         }
@@ -742,7 +743,7 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
         }
         // a PC's session as the roster tells it, without the token values this server's rows hide (#2160)
         // any method the PC answers with a body (its route takes them all); a HEAD's is empty
-        if (path === "session" && response.ok && body && body.byteLength > 0) {
+        if ((path === "session" || path === "session/passive") && response.ok && body && body.byteLength > 0) {
           const answer = parseJson<{ snapshot?: SessionSnapshot }>(body);
           const shown = answer.snapshot && snapshotWithoutHiddenTokens(herdrSidebar?.get() ?? null, answer.snapshot);
           if (shown && shown !== answer.snapshot) body = new TextEncoder().encode(JSON.stringify({ ...answer, snapshot: shown }));

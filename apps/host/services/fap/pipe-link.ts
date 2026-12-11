@@ -1,4 +1,5 @@
 import type { CallParams, CallerFrame, Delivered, FapError, Hello, Json, JsonObject, Link, LinkRequest, Result, StopSignal, SubscribeParams } from "../../../../packages/fap-link/link.ts";
+import { AGENT_HELLO_MS } from "../../../../packages/protocol/agent-link.ts";
 import { ENV_GIVEN_OPS, RETRY } from "./ops.ts";
 
 /** One line pipe to `link serve`: what is written is one frame per line, `lines` is each line it sends back. */
@@ -117,7 +118,7 @@ export interface PipeLink extends Link {
  * (`prior_effect`) and is never sent again; `link_lost` and `timeout` are a read that got no answer. A line that is no
  * frame, or a call past its deadline on a pipe silent since it went out, ends the pipe.
  */
-export function pipeLink(pipe: LinePipe, { helloMs = 30_000, callMs = 120_000, closeMs = 5_000, onBroken }: PipeLinkOptions = {}): PipeLink {
+export function pipeLink(pipe: LinePipe, { helloMs = AGENT_HELLO_MS, callMs = 120_000, closeMs = 5_000, onBroken }: PipeLinkOptions = {}): PipeLink {
   let nextId = 1;
   let closed = false;
   let ended = false;

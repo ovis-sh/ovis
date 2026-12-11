@@ -92,7 +92,7 @@ function world(shared: ReturnType<typeof fakeCore>, own: string[] = ["m1"], opti
   const service = moveService({
     stateDir, port: 0, serving: () => "herdr", facts: () => facts, stores: {}, holdsPending: () => false,
     lane: (_pane, task) => Promise.resolve(task()), settleAfterTyping: async () => {}, inputEmpty: async () => null,
-    switchRuntime: () => null, accepted: () => true, switching: () => false, lock: { path: options.lock ?? join(root, "runtime-move.sock") },
+    switchRuntime: () => null, accepted: () => true, switching: () => false, lock: { path: options.lock ?? join(root, "runtime-move.sock") }, herdrSocket: join(root, "herdr.sock"),
     ...(options.realCore ? {} : { previousCore: shared.core }),
     destination: async (_state, id) => { built.push(id); throw new Error("this test builds nothing"); },
     stopDeps: {

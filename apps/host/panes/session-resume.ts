@@ -33,6 +33,11 @@ export function resumeSessionId(harness: string, info: AgentSessionInfo | null |
   return info.kind === "path" ? FILE_ID.exec(info.value.split(/[/\\]/).at(-1) ?? "")?.[1] ?? null : null;
 }
 
+/** Whether a live pane of this PC names this session: a launch resuming it is refused then (beginPersonResume). */
+export function sessionInUse(harness: string, session: string, panes: readonly PaneInfo[]): boolean {
+  return panes.some((pane) => !pane.pane_id.includes("/") && resumeSessionId(harness, pane.agent_session) === session);
+}
+
 const launching = new Set<string>();
 export interface ResumeLock extends Disposable {
   matches(harness: string, session: string): boolean;
@@ -58,7 +63,7 @@ export async function beginPersonResume(harness: string, session: string, snapsh
   if (!lock) return { agent_started: false, error: { code: "resume_in_progress", message: "This session is being resumed." } };
   let starting = false;
   try {
-    if ((await snapshot()).panes.some((pane) => !pane.pane_id.includes("/") && resumeSessionId(harness, pane.agent_session) === session)) {
+    if (sessionInUse(harness, session, (await snapshot()).panes)) {
       return { agent_started: false, error: { code: "session_in_use", message: "A live pane already runs this session." } };
     }
     starting = true;

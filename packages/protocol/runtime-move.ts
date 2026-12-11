@@ -68,15 +68,49 @@ export type MoveUnavailable = "not_herdr" | "no_herdr_core" | "runtime_locked" |
  * busy), `moving` (ending agents, then building everything on herdr-core), `done` (the runtime is
  * switching to herdr-core), `rolled_back` (it could not finish: everything Ovis did is undone, `reason`
  * says why; `left` names the agents it could not reopen in herdr and why), `interrupted` (a server
- * stopped mid-move: see `left`). `uncleared`: the rollback could not confirm that what the move started on its
- * destination is gone, so some of it may still run there.
+ * stopped mid-move, or its switch did not complete: see `left`, and MoveReopenOffer). `uncleared`: the rollback could not
+ * confirm that what the move started on its destination is gone, so some of it may still run there.
  */
 export type MoveStatus =
   | { state: "idle" }
   | { state: "waiting"; revision: string; stopping?: MoveStopping[] }
   | { state: "moving"; step: "ending_agents" | "building" | "starting_agents" | "switching"; done: number; total: number }
   | { state: "done" }
-  | { state: "rolled_back" | "interrupted"; reason: string; left: { pane_id: string; agent: string; why: string }[]; uncleared?: true };
+  | { state: "rolled_back"; reason: string; left: MoveLeft[]; uncleared?: true }
+  | { state: "interrupted"; reason: string; left: MoveLeft[]; uncleared?: true; reopen?: MoveReopenOffer };
+
+/**
+ * An agent a move could not leave where it was. An interrupted move's `why` is what the herdr-core it went to lists of
+ * the terminal recorded for it: `running_on_herdr_core` (that agent's own program in front there), `herdr_core_copy_ended`
+ * (no terminal at that address, or it finished), or `herdr_core_unknown` (a shell in front included); `unchecked` where
+ * nothing was looked at; once the person reopened it, `reopened`, `reopen_unconfirmed` (asked, and its start never
+ * confirmed: it may run in herdr) or `start_failed: …`.
+ */
+export interface MoveLeft {
+  pane_id: string;
+  agent: string;
+  why: string;
+}
+
+/**
+ * The agents of the interrupted move `move` (its journal's id) Ovis may reopen in their own herdr panes: each copy on
+ * herdr-core ended, the move made from the herdr socket this server serves, its pane a plain shell, and no herdr pane
+ * naming its conversation (what agentLaunch's live-pane check refuses). POST /api/runtime/move/reopen names the move and the panes shown (MoveReopenRequest); the server reopens
+ * only those still offered when it looks again under the move's lock, each once, and none of another move.
+ */
+export interface MoveReopenOffer {
+  move: string;
+  panes: string[];
+}
+
+export type MoveReopenRequest = MoveReopenOffer;
+
+/** How many of the asked agents started in herdr, how many herdr refused, and how many starts were never answered. */
+export interface MoveReopenResponse {
+  reopened: number;
+  failed: number;
+  unconfirmed: number;
+}
 
 /**
  * Terminals earlier moves built on herdr-core that still run there, the runtime having been switched
