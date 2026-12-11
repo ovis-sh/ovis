@@ -24,7 +24,8 @@ const OLD_TOKEN = "a".repeat(64), NEW_TOKEN = "b".repeat(64);
  */
 async function reachedWith(endpoint: { url: string; token: string } | undefined): Promise<boolean> {
   if (!endpoint || endpoint.token === OLD_TOKEN || endpoint.token === NEW_TOKEN) return false;
-  return (await fetch(`${endpoint.url}/api/bridge`, { headers: { authorization: `Bearer ${endpoint.token}` } })).status !== 401;
+  // the stand-in's own answer, never one the adapter makes before any channel opens (a 503 at its budget, say)
+  return (await fetch(`${endpoint.url}/api/bridge`, { headers: { authorization: `Bearer ${endpoint.token}` } })).status === 200;
 }
 const REGISTERED_PORT = 29431, OWN_PORT = 7317;
 

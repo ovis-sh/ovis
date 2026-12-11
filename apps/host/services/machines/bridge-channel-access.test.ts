@@ -89,8 +89,9 @@ describe("who the bridge's protected channel lets in", () => {
 
   it("carries the channel to a listener of the server's own, never to another program on the server's port number", async () => {
     // the server on IPv6's loopback alone, and another program on IPv4's at the same port number
-    let server: ReturnType<typeof standalone>;
-    try { server = standalone("::1"); } catch { return; }
+    // a host with no IPv6 loopback cannot hold the case; one with it must start the server there
+    try { Bun.listen({ hostname: "::1", port: 0, socket: { data() {} } }).stop(true); } catch { return; }
+    const server = standalone("::1");
     const decoy = Bun.serve({ hostname: "127.0.0.1", port: server.server.port, fetch: () => new Response("decoy") });
     stops.push(() => decoy.stop(true));
     const endpoint = await provenTunnel(ssh, server.descriptor);
