@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assetsFor, ensureBuiltClient, runClientDir } from "./built-client.ts";
@@ -33,6 +33,14 @@ const fs = require("node:fs");
 fs.appendFileSync("node_modules/runs", "x");
 fs.writeFileSync("node_modules/argv", process.argv.slice(2).join(" "));
 if (process.env.FIXTURE_BUILD_FAILS) { console.error("vite: Transform failed in main.tsx"); process.exit(1); }
+if (process.env.FIXTURE_BUILD_HANGS) {
+  const out = process.argv[process.argv.indexOf("--outDir") + 1];
+  fs.mkdirSync(out, { recursive: true });
+  fs.writeFileSync(out + "/partial", "");
+  fs.writeFileSync(process.env.FIXTURE_BUILD_HANGS, String(process.pid));
+  setInterval(() => fs.writeFileSync(out + "/partial", String(Date.now())), 50);
+  return;
+}
 const out = process.argv[process.argv.indexOf("--outDir") + 1];
 fs.mkdirSync(out + "/assets", { recursive: true });
 fs.writeFileSync(out + "/index.html", ${JSON.stringify(SHELL)});
@@ -179,6 +187,71 @@ describe("ensureBuiltClient", () => {
       expect(readdirSync(tmp)).toEqual([]);
     }, 60_000);
   }
+
+  /** Starts `code` in a child of its own and reads its output until `line` shows; the child is the caller's to end. */
+  async function startedUntil(code: string, root: string, env: Record<string, string | undefined>, line: RegExp) {
+    const child = Bun.spawn([process.execPath, "-e", code], { cwd: root, env, stdout: "pipe", stderr: "pipe", timeout: 30_000 });
+    const reader = child.stdout.getReader();
+    const decoder = new TextDecoder();
+    let out = "";
+    while (!line.test(out)) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      out += decoder.decode(value, { stream: true });
+    }
+    void (async () => { while (!(await reader.read()).done); })();
+    return { child, out };
+  }
+  const helper = JSON.stringify(join(import.meta.dir, "built-client.ts"));
+
+  for (const signal of ["SIGTERM", "SIGINT"] as const) {
+    it(`stops its build first when ${signal} ends the run mid-build, then removes the folder, and still ends by it`, async () => {
+      const { root } = checkout();
+      const tmp = temp("ovis-built-client-tmp-");
+      const pidFile = join(temp("ovis-built-client-pid-"), "vite.pid");
+      const code = `import { ensureBuiltClient } from ${helper}; await ensureBuiltClient("mid-build", { root: ${JSON.stringify(root)}, tmp: ${JSON.stringify(tmp)} });`;
+      const { child } = await startedUntil(code, root, fixtureEnv({ FIXTURE_BUILD_HANGS: pidFile }), /building the web client/);
+      // the build has written part of its folder and goes on writing
+      const pidDir = join(pidFile, "..");
+      await new Promise<void>((resolve) => {
+        const watcher = watch(pidDir, () => { if (existsSync(pidFile) && readFileSync(pidFile, "utf8") !== "") { watcher.close(); resolve(); } });
+        if (existsSync(pidFile) && readFileSync(pidFile, "utf8") !== "") { watcher.close(); resolve(); }
+      });
+      const vite = Number(readFileSync(pidFile, "utf8"));
+      child.kill(signal);
+      await child.exited;
+      expect(child.signalCode).toBe(signal);
+      expect(() => process.kill(vite, 0)).toThrow();
+      expect(readdirSync(tmp)).toEqual([]);
+    }, 60_000);
+  }
+
+  it("leaves the ending to a script that handles the signal itself, though its handler ran first, and still removes the folder", async () => {
+    const { root } = checkout();
+    const tmp = temp("ovis-built-client-tmp-");
+    // the script's own handler, registered before the helper's and gone from the list once it has run
+    const code = `process.once("SIGTERM", () => { console.log("SCRIPT SHUTDOWN"); setTimeout(() => process.exit(7), 300); }); const { ensureBuiltClient } = await import(${helper}); console.log("READY " + await ensureBuiltClient("handled", { root: ${JSON.stringify(root)}, tmp: ${JSON.stringify(tmp)} })); setInterval(() => {}, 60_000);`;
+    const { child } = await startedUntil(code, root, fixtureEnv(), /^READY /m);
+    expect(readdirSync(tmp)).toHaveLength(1);
+    child.kill("SIGTERM");
+    await child.exited;
+    expect(child.signalCode).toBeNull();
+    expect(child.exitCode).toBe(7);
+    expect(readdirSync(tmp)).toEqual([]);
+  }, 60_000);
+
+  it("removes the folder linking to a client not called dist when the run ends, and leaves the client itself", () => {
+    const custom = join(temp("ovis-built-client-custom-"), "custom-client");
+    mkdirSync(custom);
+    writeFileSync(join(custom, "index.html"), "this client");
+    const tmp = temp("ovis-built-client-tmp-");
+    const code = `import { assetsFor } from ${helper}; console.log("ROOT " + assetsFor(${JSON.stringify(custom)}, ${JSON.stringify(tmp)}));`;
+    const run = spawnSync(process.execPath, ["-e", code], { encoding: "utf8", env: fixtureEnv() });
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.stdout).toContain(`ROOT ${tmp}`);
+    expect(readdirSync(tmp)).toEqual([]);
+    expect(readFileSync(join(custom, "index.html"), "utf8")).toBe("this client");
+  });
 
   it("refuses on a PC marked no-heavy-here before it builds anything", () => {
     const { root, runs } = checkout();
