@@ -268,7 +268,9 @@ export function serveBridgeChannel(keyPair: KeyPair, target: number | (() => num
               if (socket.data.heldBytes + byteLength(data) > HELD_BYTES) { socket.end(); return; }
               hold(socket.data, typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data));
             },
-            onclose: () => { release(socket.data); socket.data.pipe?.close(); socket.data.target?.end(); socket.end(); },
+            // the transport ends the connection itself, once the frames still queued for a slow reader are out: a raw end here
+            // would cut them off
+            onclose: () => { release(socket.data); socket.data.pipe?.close(); socket.data.target?.end(); },
           },
         }).then((opened) => { channel = opened; reach(); }, () => socket.end());
       },
