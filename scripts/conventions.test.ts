@@ -8,7 +8,7 @@ import { demoLaunchCounts, demoLaunches, directContextKeys, directContexts, dire
 import { fixedSleeps, isTurnWaitFile, markedWaits, turnWaitCounts, turnWaitFiles, turnWaits } from "./fixed-sleeps.ts";
 import { INSTEAD, pendingTable, say, scanImports, serverCode, unplaced, wrongWay } from "./layer-scan.ts";
 import { pcRowOffenders, pcSurfaces } from "./pc-row-convention.ts";
-import { type MovedInto, type MoveRule, atBase, gitIn, raisedAbove, ratchetBase, renamesSince } from "./ratchets/count-moves.ts";
+import { type MovedInto, type MoveRule, atBase, claimedTwice, gitIn, raisedAbove, ratchetBase, renamesSince } from "./ratchets/count-moves.ts";
 import { AGENT_FOLDERS, AGENTS, CYCLES, LONG_FILES, type LongFiles, SUPPRESSIONS, VIOLATIONS, agentFolderCrossings, agentFolderImports, countByFile, cycleGraph, fileLengths, importCycles, specifiersIn, suppressionFiles, suppressions, valueImports } from "./ratchets/measure.ts";
 import { DIRECT_CONTEXTS, FIXED_SLEEPS, FIXED_WAITS, type MovedCount, SUPPRESSION_COUNTS, countMoves } from "./ratchets/moves.ts";
 import { FOLDERS, HOME, fail, files, folderOf, folders, importClosure, isTestCode, lineOf, named, read, repo, roleOf, staleEntries, stripComments, under, within } from "./source-scan.ts";
@@ -300,10 +300,11 @@ describe("the ratchets' base", () => {
  * into it from other files since `base`, as `countMoves` tells it by the rule's keys and scope (and as
  * ratchets/moves.ts writes it); the file's count is still held to the record, so a move takes its entry along.
  */
-function countRatchet({ json, what, counts, list, instead, moved }: {
-  json: string; what: string; counts: (root: string) => Record<string, number>; list: (file: string) => string[]; instead: string; moved?: MoveRule;
+function countRatchet({ json, what, counts, list, instead, moved, oneTaker }: {
+  json: string; what: string; counts: (root: string) => Record<string, number>; list: (file: string) => string[]; instead: string; moved?: MoveRule; oneTaker?: boolean;
 }): void {
   const baseline = JSON.parse(read(json)) as Record<string, number>;
+  if (oneTaker) noCopiedEntries(json);
 
   const movedSince = (base: string, before: Readonly<Record<string, number>>): MovedInto | undefined => {
     if (moved === undefined) return undefined;
@@ -333,16 +334,6 @@ function countRatchet({ json, what, counts, list, instead, moved }: {
 /** The files of `now` above their ceiling in `baseline` (none for a file it leaves out), with their counts. */
 function overCeiling(now: Readonly<Record<string, number>>, baseline: Readonly<Record<string, number>>): [string, number][] {
   return Object.entries(now).filter(([file, count]) => count > (baseline[file] ?? 0));
-}
-
-/** The base entries two entries of `now` both take, a renamed file's under its old path: a rename moves an entry, it never copies one. */
-function claimedTwice(now: Readonly<Record<string, number>>, before: Readonly<Record<string, number>>, renames: ReadonlyMap<string, string>): string[] {
-  const takers = new Map<string, string[]>();
-  for (const file of Object.keys(now)) {
-    const from = renames.get(file) ?? file;
-    if (from in before) takers.set(from, [...takers.get(from) ?? [], file]);
-  }
-  return [...takers].filter(([, files]) => files.length > 1).map(([from, files]) => `${files.join(" and ")}: both take the base's entry for ${from}`);
 }
 
 /** Fails when two entries of `json` both take one entry of the base's: a ceiling no exact check holds may not be copied by a rename. */
@@ -930,7 +921,6 @@ describe("suppression comments", () => {
     list: (file) => suppressions(read(file), file).map(({ line, kind }) => `${file}:${line} ${kind}`),
     instead: `Fix what the comment silences instead of turning the check off: type the value, narrow it, or handle the case the rule names. A suppression that must stay takes the place of one taken out of the same file, or moves byte for byte, with the code on its line, from a file that drops it in the same change: the old file's entry falls and the new file's takes the moved count. ${WRITE_MOVES}`,
   });
-  noCopiedEntries(SUPPRESSIONS);
 
   it("counts the comments that turn a lint or type check off, whatever follows them", () => {
     const kinds = (code: string, file = "example.tsx") => suppressions(code, file).map(({ line, kind }) => `${line} ${kind}`);

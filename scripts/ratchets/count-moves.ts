@@ -301,6 +301,20 @@ export function carried(record: Readonly<Record<string, number>>, before: Readon
   return Object.fromEntries(Object.entries(next).filter(([, count]) => count > 0));
 }
 
+/** The base entries two entries of `now` both take, each with the files that take it, a renamed file's under its old path. */
+function takenTwice(now: Readonly<Record<string, number>>, before: Readonly<Record<string, number>>, renames: ReadonlyMap<string, string>): { from: string; files: string[] }[] {
+  const takers = new Map<string, string[]>();
+  for (const file of Object.keys(now)) {
+    const from = renames.get(file) ?? file;
+    if (from in before) takers.set(from, [...takers.get(from) ?? [], file]);
+  }
+  return [...takers].filter(([, files]) => files.length > 1).map(([from, files]) => ({ from, files }));
+}
+
+/** The base entries two entries of `now` both take, a renamed file's under its old path: a rename moves an entry, it never copies one. */
+export const claimedTwice = (now: Readonly<Record<string, number>>, before: Readonly<Record<string, number>>, renames: ReadonlyMap<string, string>): string[] =>
+  takenTwice(now, before, renames).map(({ from, files }) => `${files.join(" and ")}: both take the base's entry for ${from}`);
+
 /**
  * The entries of `record` above the base's `before` (a renamed file's under its old path) by more than `movedInto`
  * says moved into them, and a total above the base's. Entries that take one base entry (a file and a copy of it git

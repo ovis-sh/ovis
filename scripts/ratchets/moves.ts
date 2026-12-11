@@ -14,8 +14,11 @@ import { SUPPRESSIONS, suppressionCounts, suppressionKeys, suppressionScope, sup
 
 const { scripts } = HOME;
 
-/** A count record whose entries follow a move: its path, each file's count in the checkout at a root, and its rule. */
-export type MovedCount = { json: string; counts: (root: string) => Record<string, number>; moved: MoveRule };
+/**
+ * A count record whose entries follow a move: its path, each file's count in the checkout at a root, and its rule;
+ * `oneTaker` when one base entry may go to one file only, never shared with a copy git finds beside a stub.
+ */
+export type MovedCount = { json: string; counts: (root: string) => Record<string, number>; moved: MoveRule; oneTaker?: boolean };
 
 /** Fixed sleeps and marked waits, each by its wait's line with its marker's line above it. */
 export const FIXED_SLEEPS: MovedCount = { json: `${scripts}/fixed-sleeps.json`, counts: fixedSleepCounts, moved: { keys: fixedSleepKeys, scopeOf: sleepScopeOf } };
@@ -26,7 +29,7 @@ export const DIRECT_CONTEXTS: MovedCount = { json: `${scripts}/direct-contexts.j
 
 /** Suppression comments, each by its comment's whole span, over the files oxlint and the roles read. */
 export const SUPPRESSION_COUNTS: MovedCount = {
-  json: SUPPRESSIONS, counts: suppressionCounts,
+  json: SUPPRESSIONS, counts: suppressionCounts, oneTaker: true,
   moved: { keys: suppressionKeys, scopeOf: (text) => suppressionScopeOf(text)?.reads ?? null, checkout: (cwd) => suppressionScope(cwd).reads },
 };
 
