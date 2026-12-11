@@ -66,7 +66,7 @@ curl -fsSL https://ovis.sh/install.sh | sh
 
 It does, in order, only what is not done yet:
 
-- **herdr.** [herdr](https://github.com/herdrdev/herdr) 0.9.0+, installed when it is missing, for your user only and without sudo, into `~/.local/bin`.
+- **The runtime.** Where herdr is already on the PC (its program, its config or its running server), Ovis runs on [herdr](https://github.com/herdrdev/herdr) 0.9.0+, installed or updated for your user only and without sudo, into `~/.local/bin`. On a PC with no herdr, it runs on herdr-core instead: the one already there, or herdr-core 0.1.23 installed into `~/.local/bin` (checked against a pinned checksum, no sudo), started at login by a user service. **Settings > Runtime** shows which one runs and how to change it.
 - **The app**: the latest release's compiled server, in `~/.local/share/ovis`, taken only once the release's signature and checksums verify. It needs no Bun or Node. The installer links it into herdr, which starts it along with itself, on `127.0.0.1:7317`, following the socket of the current herdr session. Terminals run on the Rust PTY host each release ships; where it cannot run, panes are mirrored, and the server's log says why. `OVIS_REF=<branch>` or `OVIS_FROM_SOURCE=1` installs from source instead, with Bun (into `~/.bun`).
 - **herdr, running.** When herdr is not running, the installer starts its server headless, and the app with it, and sets up what starts herdr again: on a Linux PC used without a desktop, the user service `ovis-herdr` (`systemctl --user`), where lingering is on or can be turned on without a password, so herdr starts at boot and runs after you log out; on a Mac, the `sh.ovis.herdr-server` LaunchAgent, at login. Elsewhere (no lingering, a Linux desktop, no service manager, or `--no-service` / `OVIS_NO_SERVICE=1`), it starts herdr once, sets up nothing, and its last lines say what starts herdr after a restart. The service never stops herdr, and terminals herdr opens get its environment: your PATH as the installer saw it, not what your login profile exports. A herdr that already runs is left as it is. The [Uninstall](#uninstall) steps remove the service.
 - **The phone address.** When Tailscale runs on this PC, it serves the app to your tailnet (`tailscale serve`, see [On your phone](#on-your-phone)), tells you the command that undoes it, and prints the address as a QR code. Without Tailscale, it says what to set up.
@@ -189,7 +189,7 @@ The compiled server stays in `~/.local/share/ovis` (`bin`, `releases` and `plugi
 
 Ovis replaces none of them. The terminals it shows from herdr or the Herdr app are the same live ones, so you use both at once, with nothing to move over. Which terminals you see depends on how Ovis was installed:
 
-- **The one-line install** shows your herdr sessions (herdr 0.9.0 or newer). On Linux or macOS with the Herdr app and no herdr, it shows the Herdr app's terminals instead. On Windows, or with both installed, it starts on herdr, and **Settings → Runtime** switches to the Herdr app's ([Herdr app terminals](#herdr-app-terminals)).
+- **The one-line install** shows your herdr sessions (herdr 0.9.0 or newer). On Linux or macOS with no herdr (with or without the Herdr app), it shows herdr-core's terminals instead. On Windows, or with both installed, it starts on herdr, and **Settings → Runtime** switches to the Herdr app's ([Herdr app terminals](#herdr-app-terminals)).
 - **The desktop app** keeps terminals of its own ([The desktop app](#the-desktop-app)).
 
 ## Supported agents
@@ -818,8 +818,8 @@ herdr itself is never closed. Without herdr-core, it installs herdr-core 0.1.23 
 first (checked against a pinned checksum, no sudo). [Moving herdr's session to
 herdr-core](runtime-move.md) has the details.
 
-On a Linux or macOS PC with herdr-core and no herdr, the one-line installer sets this up by itself:
-no herdr, the release's compiled server on herdr-core, and a user service that starts
+On a Linux or macOS PC with no herdr, the one-line installer sets this up by itself: no herdr,
+herdr-core 0.1.23 where none is installed, the release's compiled server on herdr-core, and a user service that starts
 it at login (`systemctl --user status ovis` on Linux, the `sh.ovis.server` LaunchAgent on macOS).
 See [INSTALL.md](../INSTALL.md#2-choose-the-install-method).
 

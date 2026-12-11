@@ -41,7 +41,7 @@ herdr status server  # whether the herdr server runs
 curl -fsSL https://ovis.sh/install.sh | sh
 ```
 
-It installs herdr for the user only (no sudo) where it is missing, and the release's signed,
+Where herdr is already on the PC, it installs or updates herdr for the user only (no sudo), and the release's signed,
 compiled server into `~/.local/share/ovis`, with no Bun or Node (a source install, below, installs
 Bun). It links that server into herdr (a small plugin folder, `~/.local/share/ovis/plugin`, under the
 id `devswha.ovis`), so Ovis starts with herdr, and starts it now when herdr runs. When Tailscale runs
@@ -61,8 +61,10 @@ On a first install it may ask at a terminal about a GitHub star: do not answer t
 not star the repository for the user. `sh -s -- --help` lists the options; `OVIS_REF`,
 `OVIS_FROM_SOURCE=1` and `OVIS_RELEASES_URL` change what it installs ([one rule](#binary-or-source)).
 
-On a Linux or macOS PC that has herdr-core (`hc`, the core the Herdr desktop app runs on) and no herdr,
-the installer installs no herdr and links nothing into it: Ovis runs on herdr-core, started at login by a
+On a Linux or macOS PC with no trace of herdr (no herdr program, config or running server), the
+installer installs no herdr and links nothing into it. It takes the herdr-core (`hc`, the core the
+Herdr desktop app runs on) already there, or installs herdr-core 0.1.23 into `~/.local/bin` (checked
+against a pinned SHA-256, no sudo) where none is and no Herdr app is: Ovis runs on herdr-core, started at login by a
 user service (`ovis.service` with `systemctl --user` on Linux, the `sh.ovis.server` LaunchAgent on macOS).
 `OVIS_RUNTIME=herdr` or `OVIS_RUNTIME=herdr-core` before `sh` picks the runtime instead. Where herdr
 already runs Ovis, it adds no second one and says how to switch that one to herdr-core.
