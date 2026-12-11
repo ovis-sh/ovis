@@ -9,8 +9,8 @@ import { sameDirectory, storedCwds, withoutVerbatimPrefix } from "../../platform
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import { splitTurn } from "../../../web/src/lib/workBlocks.ts";
 import rolloutHeaders from "../../fixtures/codex-rollout-headers.json";
-import { codexLastTurnEnd, codexTurnEnd } from "./codex-turn-end.ts";
 import { codexCallFailed, parseCodexTranscript } from "./codex-transcript-parser.ts";
+import { codexLastTurnEnd, codexTurnEnd } from "./codex-turn-end.ts";
 
 const ts = "2026-09-22T01:00:00.000Z";
 const item = (payload: unknown, timestamp = ts) => ({ type: "response_item", timestamp, payload });
