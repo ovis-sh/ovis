@@ -13,7 +13,7 @@ import { handOverReturn } from "../lib/account/ownWindow.ts";
 import { fakeIndexedDB } from "../lib/indexedDB.fake.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import type { RelayState } from "../lib/useRelay.ts";
-import { RelayTab } from "./ConnectPhoneDialog.tsx";
+import { RelayTab } from "./ConnectPhoneRelayTab.tsx";
 
 const SERVICE = "https://account.ovis.example";
 const ONLINE: RelayStatus = { phase: "online", relay: "wss://relay.ovis.example", app: "https://app.ovis.example", sessions: 0, blocked: null, error: null };
