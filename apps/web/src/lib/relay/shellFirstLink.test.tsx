@@ -691,6 +691,7 @@ describe("the admission before a first link", () => {
     const run = await pairing({ mark: true, saved: true, listed: true, failAtRestore: true, links: [() => Response.json({ error: { code: "unverified_device" } }, { status: 403 })] });
     run.admissionGate.resolve();
     await until(() => run.current().state.kind === "failed");
+    expect(run.failure()).toBe("unverified-device");
     expect({ apps: run.apps(), opens: run.opens(), record: (await run.store.get(run.offer.server_id))?.device_id }).toEqual({ apps: 0, opens: 2, record: undefined });
   });
 
