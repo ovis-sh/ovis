@@ -92,7 +92,7 @@ async function fixture(run: (f: {
     },
     async answer(prompt: InteractivePrompt, choice: Omit<PromptAnswer, "pane_id" | "prompt_id">, signal?: AbortSignal) {
       const response = await handlePromptRequest(new Request(answerUrl, {
-        method: "POST", signal, body: JSON.stringify({ pane_id: paneId, prompt_id: prompt.id, ...choice }),
+        method: "POST", signal: signal ?? null, body: JSON.stringify({ pane_id: paneId, prompt_id: prompt.id, ...choice }),
       }), answerUrl, options);
       expect(response).not.toBeNull();
       const text = await response!.clone().text();

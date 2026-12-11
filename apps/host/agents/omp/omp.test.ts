@@ -303,7 +303,7 @@ describe("an omp pane's chat", () => {
     const open = held.length === 0 ? "" : `exec ${held.map((file, at) => `${at + 3}>>${quote(file)}`).join(" ")}\n`;
     writeFileSync(script, `${move}${open}echo ready\nread _\n`);
     const argv = [node, script, ...options];
-    const child = Bun.spawn(argv, { cwd, env: { ...process.env, ...env }, stdout: "pipe", stderr: "ignore", stdin: "pipe" });
+    const child = Bun.spawn(argv, { ...(cwd === undefined ? {} : { cwd }), env: { ...process.env, ...env }, stdout: "pipe", stderr: "ignore", stdin: "pipe" });
     reaped.push(async () => { child.kill(); await child.exited; });
     const first = await Promise.race([
       child.stdout.getReader().read(),
