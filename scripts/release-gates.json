@@ -54,10 +54,10 @@
         },
         {
           "path": "apps/host/services/machines/bridge.ts",
-          "contains": "/inheritance:r"
+          "contains": "SetAccessRuleProtection($true, $false)"
         },
         {
-          "path": "apps/host/services/machines/bridge-proof.ts",
+          "path": "apps/host/services/machines/remote-host.ts",
           "contains": "legacyRegistrations("
         },
         {
@@ -94,7 +94,7 @@
         },
         {
           "path": "apps/host/services/machines/bridge-pins.ts",
-          "contains": "openSync(file, \"wx\""
+          "contains": "openSync(file, \"wx+\""
         },
         {
           "path": "apps/host/services/machines/bridge-pins.ts",
