@@ -19,8 +19,8 @@ const GATED: Record<string, { job: string; published: (workflow: Workflow) => st
   "beta.yml": { job: "pick", published: (workflow) => workflow.jobs["pick"]!.outputs?.["sha"] },
   "pages.yml": { job: "build", published: (workflow) => checkoutRef(workflow.jobs["build"]!) },
   "shell-preview.yml": { job: "shell-build", published: (workflow) => checkoutRef(workflow.jobs["shell-build"]!) },
-  // the tag's commit, which every bundle job checks out
-  "remote-bundles.yml": { job: "gates", published: () => "${{ github.sha }}" },
+  // the tag's commit, which every bundle job checks out; ssh, not a job of its own, so no Bun pin is added (bunPins)
+  "remote-bundles.yml": { job: "ssh", published: () => "${{ github.sha }}" },
   "relay-deploy.yml": { job: "gates", published: (workflow) => checkoutRef(workflow.jobs["deploy"]!) },
 };
 /** Publishing workflows that only publish what passed the release check, and why. */

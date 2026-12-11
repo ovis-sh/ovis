@@ -8,7 +8,7 @@ const needsOf = (job: Job): string[] => (job.needs === undefined ? [] : Array.is
 
 type Run = { event: string; ref: string; ran: (id: string) => boolean };
 const SMOKE_WINDOWS = "!cancelled() && (needs.bundle-linux.outputs.windows != '' || needs.bundle-windows.result == 'success')";
-const RELEASE = "!cancelled() && startsWith(github.ref, 'refs/tags/remote-v') && needs.bundle.result == 'success' && needs.smoke-windows.result == 'success' && needs.ssh.result == 'success' && needs.gates.result == 'success'";
+const RELEASE = "!cancelled() && startsWith(github.ref, 'refs/tags/remote-v') && needs.bundle.result == 'success' && needs.smoke-windows.result == 'success' && needs.ssh.result == 'success'";
 const SSH_PASSWORD = "!cancelled() && needs.bundle-linux.outputs.linux != ''";
 const REMOTE_CHECKS = "always() && github.event_name == 'pull_request'";
 // a same-repository pull request's runner: CI_LIGHT_LABELS', else ubuntu-24.04 (scripts/privileged-jobs-workflow.test.ts)
@@ -18,7 +18,7 @@ const CONDITIONS: Record<string, (run: Run) => boolean> = {
   "github.event_name == 'pull_request'": (run) => run.event === "pull_request",
   "github.event_name != 'pull_request'": (run) => run.event !== "pull_request",
   [SMOKE_WINDOWS]: (run) => run.ran("bundle-linux") || run.ran("bundle-windows"),
-  [RELEASE]: (run) => run.ref.startsWith("refs/tags/remote-v") && ["bundle", "smoke-windows", "ssh", "gates"].every(run.ran),
+  [RELEASE]: (run) => run.ref.startsWith("refs/tags/remote-v") && ["bundle", "smoke-windows", "ssh"].every(run.ran),
   [SSH_PASSWORD]: (run) => run.ran("bundle-linux"),
   [REMOTE_CHECKS]: (run) => run.event === "pull_request",
 };
@@ -71,7 +71,7 @@ describe("remote-bundles.yml", () => {
 
   it.each([["workflow_dispatch", "refs/heads/main"], ["push", "refs/tags/remote-v9.9.9"]])("keeps every job of a %s run as it was", (event, ref) => {
     const jobs = ran(event, ref);
-    expect(Object.keys(jobs).sort()).toEqual(["bundle", "bundle-windows", "gates", ...(event === "push" ? ["release"] : []), "smoke-windows", "ssh"]);
+    expect(Object.keys(jobs).sort()).toEqual(["bundle", "bundle-windows", ...(event === "push" ? ["release"] : []), "smoke-windows", "ssh"]);
     expect(checks(jobs)).toEqual(EVERY_CHECK);
   });
 
@@ -153,7 +153,7 @@ describe("remote-bundles.yml", () => {
 
   it("publishes a tag's bundles only when every job it needs passed", () => {
     expect(workflow.jobs["release"]!.if).toBe(RELEASE);
-    expect(needsOf(workflow.jobs["release"]!).sort()).toEqual(["bundle", "gates", "smoke-windows", "ssh"]);
+    expect(needsOf(workflow.jobs["release"]!).sort()).toEqual(["bundle", "smoke-windows", "ssh"]);
   });
 
   // GitHub's paths filter: the last pattern a path matches decides, and a pattern starting with ! leaves the path out.

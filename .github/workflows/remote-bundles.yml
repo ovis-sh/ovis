@@ -254,6 +254,13 @@ jobs:
         with:
           bun-version: 1.4.4
           no-cache: true
+      # read-only, and release waits for this job: the tag's commit holds no pending gate's first half without its rest
+      # (scripts/release-gates-workflow.test.ts). Here rather than in a job of its own, whose Bun pin would count as a
+      # bundle input (release-guards.ts bunPins).
+      - name: Check the release gates on the tag's commit
+        env:
+          SHA: ${{ github.sha }}
+        run: bun scripts/release-guards.ts --gates-at "$SHA"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
@@ -271,30 +278,11 @@ jobs:
         run: bash scripts/ci-ssh-checks.sh integration
       - name: SSH password in a disposable container
         run: bash scripts/ci-ssh-checks.sh password
-  # read-only: the tag's commit holds no pending gate's first half without its rest (scripts/release-gates-workflow.test.ts)
-  gates:
-    if: github.event_name != 'pull_request'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - uses: ./.github/actions/setup-ci
-        with:
-          cache: none
-      - name: Check the release gates on the tag's commit
-        env:
-          SHA: ${{ github.sha }}
-        run: bun scripts/release-guards.ts --gates-at "$SHA"
   release:
     # every job it needs passed, said outright: smoke-windows also waits for bundle-linux, which a tag skips, and the
     # implicit success() would skip this job behind it (scripts/workflow-needs.test.ts)
-    if: "!cancelled() && startsWith(github.ref, 'refs/tags/remote-v') && needs.bundle.result == 'success' && needs.smoke-windows.result == 'success' && needs.ssh.result == 'success' && needs.gates.result == 'success'"
-    needs: [bundle, smoke-windows, ssh, gates]
+    if: "!cancelled() && startsWith(github.ref, 'refs/tags/remote-v') && needs.bundle.result == 'success' && needs.smoke-windows.result == 'success' && needs.ssh.result == 'success'"
+    needs: [bundle, smoke-windows, ssh]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
