@@ -131,9 +131,9 @@ export function ResultView({ t, plan, status, leadId }: { t: Translate; plan: Mo
               );
             })}
           </ul>
-          {interrupted && <p className="runtime-move-note">{t("To reach the agents still running, open the Ovis that serves herdr-core. To go on with an ended conversation, reopen it from herdr yourself.")}</p>}
         </>
       )}
+      {interrupted && <p className="runtime-move-note">{t("To reach the agents still running, open the Ovis that serves herdr-core. To go on with an ended conversation, reopen it from herdr yourself.")}</p>}
     </>
   );
 }
