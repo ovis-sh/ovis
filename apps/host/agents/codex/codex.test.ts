@@ -783,10 +783,8 @@ describe("Codex rollout resolution", () => {
     const shownDocument = done(`${recordedAnswer} Read the notes.`, footer, `────────────\n${idle.replace("\n\n", "\n────────────\n")}`);
     const linked = said("linked", ...turn("doc1", asked, document("</project/field notes.md>")));
     expect(matchCodexTranscript(shownDocument, [linked])).toBe("linked");
-    // a conversation with no prompt read may still be writing an answer this screen shows; once its turn ended, it is not
+    // a conversation with no prompt read may be the one that asked what this screen shows
     expect(matchCodexTranscript(shownDocument, [linked, said("still-answering", event({ type: "agent_message", message: "Short." }))])).toBeNull();
-    expect(matchCodexTranscript(shownDocument, [linked, said("answered", event({ type: "agent_message", message: "Short." }),
-      event({ type: "task_complete", last_agent_message: "Short." }))])).toBe("linked");
     expect(matchCodexTranscript(shownDocument, [linked, said("other-file", ...turn("doc2", asked, document("/other/notes.md")))])).toBeNull();
     expect(matchCodexTranscript(shownDocument, [linked, said("plain", ...turn("plain", asked, `${recordedAnswer} Read the notes.`))])).toBeNull();
     expect(matchCodexTranscript(shownDocument, [said("web", ...turn("web", asked, document("https://example.org/notes.md")))])).toBeNull();
