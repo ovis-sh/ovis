@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { copyFileSync, mkdirSync, readlinkSync } from "node:fs";
 import { join } from "node:path";
 import { openLog, startCore } from "../../desktop/src/children.ts";
-import { coreOwnerFile, recordCoreOwner } from "../../desktop/src/core-owner.ts";
+import { coreOwnerFile, recordCoreOwner } from "../../../packages/hc/core-owner.ts";
 import { coreFolder, IsolatedCore, pidAlive, settle, stoppedCleanly } from "../../../scripts/test-hc.ts";
 import { resetPtyHostForTests } from "../pty/host.ts";
 import { hcVersion } from "./discovery.ts";

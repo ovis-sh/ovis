@@ -12,7 +12,7 @@ import { restoreScreenSupported, writeRestoreScreen } from "./restore-screen.ts"
 import { answeredTerminalEnv, coreEnvironment, coreStartEnv, fixCoreEnvironment, terminalEnvFor, userTerminalEnv } from "./terminal-env.ts";
 import { existsSync } from "node:fs";
 import { coreAnswers, coreSocket } from "../../../packages/hc/core-socket.ts";
-import { ownsCore } from "../../desktop/src/core-owner.ts";
+import { ownsCore } from "../../../packages/hc/core-owner.ts";
 import { herdrSocketPath } from "../herdr/client.ts";
 import { BUNDLED_PROBE_TIMEOUT_MS, findHc, type FoundHc } from "./discovery.ts";
 import { adapterAddress } from "./pipe.ts";

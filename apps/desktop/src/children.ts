@@ -9,7 +9,7 @@ import { WINDOW_SECRET_ENV } from "../../../packages/protocol/machines.ts";
 import { RENAMED } from "../../host/platform/legacy-env.ts";
 import { isFile, processStart, runProcess, windowsProcessQuery, withoutInherited } from "../../../packages/protocol/desktop-process.ts";
 import { coreAnswers, coreSocket } from "../../../packages/hc/core-socket.ts";
-import { coreOwnerFile, ownsCore, recordCoreOwner } from "./core-owner.ts";
+import { coreOwnerFile, ownsCore, recordCoreOwner } from "../../../packages/hc/core-owner.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -114,8 +114,8 @@ export function tail(text: string, lines = 20): string {
  * bundled hc replaces the copy the way hc's installer does (`hc update --from`), so the terminals
  * keep running. On Windows hc runs its terminals on the ConPTY beside it (`conpty\`): a first copy
  * takes that folder too, before the exe, and `hc update --from` brings the bundled one's along.
- * `hc update` restarts the session's running core onto the copy: only the core the app made (its record,
- * core-owner.ts, beside `dir` in the app's data folder) is, and recorded again; one another client
+ * `hc update` restarts the session's running core onto the copy: only the core the app made (its record in the
+ * app's data folder above `dir`, packages/hc/core-owner.ts) is, and recorded again; one another client
  * started there, from this copy too, is left as it runs, and the copy kept as it is.
  */
 export async function installCore(bundled: string, dir: string, env: Env, log: WriteStream, timeoutMs = 120_000): Promise<string> {

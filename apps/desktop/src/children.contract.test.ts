@@ -3,7 +3,7 @@ import { chmodSync, copyFileSync, mkdirSync, readlinkSync, realpathSync, writeFi
 import { join } from "node:path";
 import { coreFolder, IsolatedCore, stoppedCleanly } from "../../../scripts/test-hc.ts";
 import { installCore, openLog, startCore } from "./children.ts";
-import { coreOwnerFile, readCoreOwner, recordCoreOwner } from "./core-owner.ts";
+import { coreOwnerFile, readCoreOwner, recordCoreOwner } from "../../../packages/hc/core-owner.ts";
 
 /**
  * The app's start beside a running core, on a real hc. The app's copy in its data folder is older than the hc it

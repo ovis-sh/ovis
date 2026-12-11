@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { coreSocket } from "../../../packages/hc/core-socket.ts";
-import { processProgram, processStart } from "../../../packages/protocol/desktop-process.ts";
+import { coreSocket } from "./core-socket.ts";
+import { processProgram, processStart } from "../protocol/desktop-process.ts";
 
 type Env = Record<string, string | undefined>;
 
