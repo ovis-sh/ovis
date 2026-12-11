@@ -27,7 +27,7 @@ afterEach(() => {
  * there. `duringBuild` runs as the move builds on the core; `journal` is a move this server's state folder holds as it
  * starts (one whose switch never came up); `source` stands in for this server's herdr.
  */
-function setup({ duringBuild, journal, journalAt, source }: { duringBuild?: () => void; journal?: MoveJournal; journalAt?: (socket: string) => MoveJournal; source?: MoveSource } = {}) {
+function setup({ duringBuild, journal, journalAt, source, taken }: { duringBuild?: () => void; journal?: MoveJournal; journalAt?: (socket: string) => MoveJournal; source?: MoveSource; taken?: boolean } = {}) {
   const root = mkdtempSync("/tmp/ovis-move-core-");
   undo.push(() => rmSync(root, { recursive: true, force: true }));
   const socket = join(root, "hc.sock");
@@ -53,6 +53,12 @@ function setup({ duringBuild, journal, journalAt, source }: { duringBuild?: () =
     return armed;
   };
   const state = join(root, "state");
+  // another Ovis serves the core already as this server comes up
+  if (taken) {
+    const release = takeCoreLock(coreEndpoint(socket));
+    if (release === null) throw new Error("the core's lock was taken already");
+    undo.push(release);
+  }
   const written = journal ?? journalAt?.(socket);
   if (written) {
     mkdirSync(state, { recursive: true, mode: 0o700 });
@@ -167,9 +173,8 @@ it("leaves a move whose switch never came up interrupted, its agents listed, and
 
 it("says another Ovis took the core, and reopens in herdr, once and on request, exactly the listed agents whose conversation runs nowhere", async () => {
   const { source, started } = herdrPanes(["s3"]);
-  const { service, served, socket, did } = setup({ journalAt: (path) => stranded(path), source });
   // the core the move went to: another Ovis serves it now, and s2's conversation still runs there
-  served();
+  const { service, socket, did } = setup({ journalAt: (path) => stranded(path), source, taken: true });
   const core = new FakeHcCore();
   core.spawn({ argv: ["codex", "resume", "s2"], keep: true });
   rmSync(socket, { force: true });

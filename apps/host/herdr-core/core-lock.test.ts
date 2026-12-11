@@ -30,7 +30,8 @@ it.skipIf(!posix)("names one endpoint for every spelling of one socket: through 
   const socket = join(dir, "run", "hc.sock");
   symlinkSync(socket, join(dir, "alias.sock"));
   const spellings = [socket, join(dir, "linked", "hc.sock"), join(dir, "alias.sock")];
-  expect(new Set(spellings.map((spelling) => coreEndpoint(spelling, "linux").key))).toEqual(new Set([socket]));
+  expect(new Set(spellings.map((spelling) => coreEndpoint(spelling, "linux").path))).toEqual(new Set([socket]));
+  expect(new Set(spellings.map((spelling) => coreEndpoint(spelling, "linux").key)).size).toBe(1);
   expect(coreEndpoint(join(dir, "alias.sock"), "linux").path).toBe(socket);
 });
 
