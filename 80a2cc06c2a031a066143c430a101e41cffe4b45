@@ -1,0 +1,41 @@
+Red run and green runs (recorded 2026-12-11 via dori heavy; no commit rewritten). Red: the POSIX #6427 tests on this commit's parent remote-host.ts (19e7d4e3b: the start went ahead). Green: typecheck, lint, the machines and routes suites (1469 pass), the Windows start under cmd.exe's limit. Two green runs in between failed on this change's own fixtures traps (uname in the start command, then ovis_os before ovis_uid=), fixed before this commit. The Windows red and green run on winvm.
+
+--- red
+== RED on parent (19e7d4e3b)
+Expected: "This PC's bridge registration at /tmp/ovis-registry-9Pvpcj/.ovis/bridges is a link, or other users could change it, so Ovis did not trust it. Fix the permissions on /tmp/ovis-registry-9Pvpcj/.ovis/bridges: owned by you, not writable by group or others, and not a link."
+Received: "started"
+(fail) starting a bridge only into a bridges folder of the account's own (#6427) > refuses a bridges folder that is a link, and writes nothing through it [3.36ms]
+Expected: "This PC's bridge registration at /tmp/ovis-registry-gBJbxI/.ovis/bridges is a link, or other users could change it, so Ovis did not trust it. Fix the permissions on /tmp/ovis-registry-gBJbxI/.ovis/bridges: owned by you, not writable by group or others, and not a link."
+Received: "started"
+(fail) starting a bridge only into a bridges folder of the account's own (#6427) > refuses a bridges folder another account could write, and writes nothing in it [1.77ms]
+(pass) starting a bridge only into a bridges folder of the account's own (#6427) > makes a missing ~/.ovis and bridges folder the account's own, and logs there [2.20ms]
+ 1 pass
+ 2 fail
+== GREEN
+TYPECHECK-RC 0
+LINT-RC 0
+$ bun scripts/ratchets/lint.ts --type-aware --deny-warnings apps/cli apps/desktop apps/host apps/mobile apps/push-relay apps/relay apps/telemetry apps/tui apps/web packages server scripts
+lint: clean (each file at or under its ceiling)
+ 0 fail
+ 96 pass
+ 1459 pass
+ 9 fail
+(fail) a PC whose own Ovis is away (#2047) > leaves the PC at its own address when a setup at another one fails after its approval, and tries only its own again [279.06ms]
+(fail) approved bridge replacement > checks the live identity even when the descriptor claims the bridge is current [33.38ms]
+(fail) approved bridge replacement > does not connect if the replacement still speaks another protocol [33.37ms]
+(fail) approved bridge replacement > preserves unrelated live identity errors during an explicit update [32.83ms]
+(fail) approved bridge replacement > reconnects a connected PC using the existing bridge without installing or restarting again [33.06ms]
+(fail) approved bridge replacement > replaces a bridge of this version with no channel by the bundle this build carries, then reaches it over the channel [35.57ms]
+(fail) approved bridge replacement > replaces a bridge too old to prove it holds its token without ever forwarding to it, once the PC says its pid is still that bridge [33.87ms]
+(fail) approved bridge replacement > replaces a different protocol only after approval, then verifies the new bridge normally [33.09ms]
+(fail) approved bridge replacement > reuses the verified current bridge when Update is requested again [34.20ms]
+EXIT 0
+
+--- green
+TYPECHECK-RC 0
+LINT-RC 0
+$ bun scripts/ratchets/lint.ts --type-aware --deny-warnings apps/cli apps/desktop apps/host apps/mobile apps/push-relay apps/relay apps/telemetry apps/tui apps/web packages server scripts
+lint: clean (each file at or under its ceiling)
+ 0 fail
+ 1469 pass
+EXIT 0
