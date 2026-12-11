@@ -366,8 +366,8 @@ export class HcConnection {
     const line = this.current();
     return {
       hello: () => line.hello,
-      call: <M extends HcMethod>(method: M, params: HcMethods[M]["params"], timeoutMs = this.timeoutMs, cancel?: AbortSignal): Promise<HcMethods[M]["result"]> =>
-        line.dead ? Promise.reject(new HcError("closed", "the line to that core ended")) : this.request<HcMethods[M]["result"]>(method, { ...params }, timeoutMs, undefined, line, cancel),
+      call: <M extends HcMethod>(method: M, params: HcMethods[M]["params"], timeoutMs?: number, cancel?: AbortSignal): Promise<HcMethods[M]["result"]> =>
+        line.dead ? Promise.reject(new HcError("closed", "the line to that core ended")) : this.request<HcMethods[M]["result"]>(method, { ...params }, timeoutMs ?? this.timeoutMs, undefined, line, cancel),
     };
   }
 

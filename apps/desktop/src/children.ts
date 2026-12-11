@@ -132,7 +132,11 @@ export async function installCore(bundled: string, dir: string, env: Env, log: W
     return installed;
   }
   const staged = join(next, basename(bundled));
-  if (!(isFile(staged) && sameBytes(bundled, staged))) stageSet(bundled, next);
+  try { if (!(isFile(staged) && sameBytes(bundled, staged))) stageSet(bundled, next); }
+  catch (error) {
+    log.write(`herdr-core: this app's newer hc could not be staged in ${next} (${error instanceof Error ? error.message : String(error)}); the set in ${dir} stays as it was\n`);
+    return installed;
+  }
   if (!(await stagedSetFits(env))) {
     log.write(`herdr-core: this app's newer hc waits in ${next}, for a start no core answers at\n`);
     return installed;
