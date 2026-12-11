@@ -96,12 +96,12 @@ describe.skipIf(process.platform !== "win32")("removing the app on Windows, agai
     expect(removed.out).toContain("is stopped");
   }, 90_000);
 
-  it("says how to stop the app's core by hand when the install records no session", async () => {
+  it("asks nothing of the server on the app's own pipe when the install records no session, and ends cleanly", async () => {
     const place = install(false);
+    await serving(place.asked, { HC_SESSION: session, HC_SOCKET: pipe });
 
     const removed = await uninstall(place);
 
-    expect(removed.exit).toBe(0);
-    expect(removed.out).toContain("nothing was stopped automatically");
+    expect({ exit: removed.exit, asked: askedOf(place.asked) }).toEqual({ exit: 0, asked: [] });
   }, 90_000);
 });
