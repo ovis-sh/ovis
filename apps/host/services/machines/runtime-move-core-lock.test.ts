@@ -2,7 +2,7 @@ import { afterEach, expect, it } from "bun:test";
 import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { HerdrRuntimeFacts } from "../../../../packages/protocol/machines.ts";
-import type { SessionSnapshot } from "../../../../packages/protocol/runtime-api.ts";
+import type { PaneProcessInfo, SessionSnapshot } from "../../../../packages/protocol/runtime-api.ts";
 import type { MovePlanResponse } from "../../../../packages/protocol/runtime-move.ts";
 import { coreEndpoint, takeCoreLock } from "../../herdr-core/core-lock.ts";
 import { moveService, type MoveService } from "./runtime-move-service.ts";
@@ -50,7 +50,8 @@ function setup() {
     stateDir: state, port: 0, serving: () => "herdr", facts: () => facts, stores: {}, holdsPending: () => false,
     lane: (_pane, task) => Promise.resolve(task()), settleAfterTyping: async () => {}, inputEmpty: async () => null,
     switchRuntime: () => { did.push("switchRuntime"); return null; }, accepted: () => true, switching: () => false, lock: { path: moveLockPath(join(root, "herdr.sock")) },
-    stopDeps: { snapshot: async () => snapshot, processInfo: async () => undefined, sendKeys: async () => { did.push("sendKeys"); }, signalGroup: () => { did.push("signalGroup"); }, ownGroup: async () => null, terminalGroup: async () => null },
+    // the shell is in front of its pane: nothing runs there, so the move is ready at once
+    stopDeps: { snapshot: async () => snapshot, processInfo: async () => ({ shell_pid: 10, foreground_process_group_id: 10 }) as PaneProcessInfo, sendKeys: async () => { did.push("sendKeys"); }, signalGroup: () => { did.push("signalGroup"); }, ownGroup: async () => null, terminalGroup: async () => null },
     previousCore: {
       open: async () => {
         const look = armed;
