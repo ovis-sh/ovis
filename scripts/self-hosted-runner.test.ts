@@ -2578,7 +2578,7 @@ describe.skipIf(process.platform !== "linux")("cloud VM runner refresh", () => {
     'case "$1" in',
     '  wait) [ -e "$FAKE_DIR/swap-on-wait" ] && mv -f "$FAKE_DIR/swap-on-wait" "$HOME/vm-runner.sh"; exit 0 ;;',
     '  image) [ "$3" = -f ] && { fmt=$4; shift 4; } || { fmt=; shift 2; }; rc=0',
-    '    for tag; do f=$(img "$tag"); if [ ! -f "$f" ] || grep -qsx "$tag" "$FAKE_DIR/uninspectable"; then rc=1',
+    '    for tag; do f=$(img "$tag"); if [ ! -f "$f" ] || grep -qsx "$tag" "$FAKE_DIR/uninspectable" || { [[ $fmt == *"{{.Id}}"* ]] && [ -e "$FAKE_DIR/no-ids" ]; }; then rc=1',
     '      elif [[ $fmt == *"{{.Id}}"* ]]; then echo "sha256:img-$(sed -n 2p "$f")"; elif [ -n "$fmt" ]; then sed -n 1p "$f"; else echo "[{}]"; fi; done',
     '    exit $rc ;;',
     '  images) if [ "$2" = -q ]; then [ -f "$(img "$3")" ] && echo "img-$(sed -n 2p "$(img "$3")")"',
@@ -2588,7 +2588,7 @@ describe.skipIf(process.platform !== "linux")("cloud VM runner refresh", () => {
     '    [[ $file == *hook-test* && -e $FAKE_DIR/fail-hook ]] && exit 1',
     '    n=$(( $(cat "$FAKE_DIR/builds" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$FAKE_DIR/builds"',
     '    printf "%s\\nbuild%s\\n" "$label" "$n" > "$(img "$tag")" ;;',
-    '  tag) [ -e "$FAKE_DIR/fail-tag" ] && exit 1; cp "$(img "$2")" "$(img "$3")" ;;',
+    '  tag) [ -e "$FAKE_DIR/hang-tag" ] && exec "$REAL_SLEEP" 25; [ -e "$FAKE_DIR/fail-tag" ] && exit 1; cp "$(img "$2")" "$(img "$3")" ;;',
     '  rm) [ -e "$FAKE_DIR/hang-rm" ] && [ "$2" = ovis-vm-job ] && exec "$REAL_SLEEP" 25 ;;',
     '  rmi) shift; for tag; do rm -f "$(img "$tag")"; done ;;',
     '  ps) all="$*"; [[ $all == *ancestor=* ]] && grep -qx "${all##*ancestor=}" "$FAKE_DIR/users" 2>/dev/null && echo c0ffee ;;',
@@ -2597,7 +2597,7 @@ describe.skipIf(process.platform !== "linux")("cloud VM runner refresh", () => {
     '    flock -n "$HOME/.ovis-ci/refresh.lock" true && echo "listener with the lock free" >> "$FAKE_DIR/calls" || echo "listener with the lock held" >> "$FAKE_DIR/calls" ;;',
     '  run) case "$*" in',
     '      *"--entrypoint awk"*) echo 192.0.2.53 ;;',
-    '      *ovis-hook-test*) [ -e "$FAKE_DIR/fail-bun" ] && exit 1',
+    '      *ovis-hook-test*) [ -e "$FAKE_DIR/fail-bun" ] && exit 1; [ -e "$FAKE_DIR/hang-bun" ] && exec "$REAL_SLEEP" 25',
     '        out=; prev=; for a; do [ "$prev" = -v ] && [[ $a == *:/out ]] && out=${a%:/out}; prev=$a; done',
     '        [ -n "$out" ] && ln -sf "$REAL_BUN" "$out/bun" ;;',
     '    esac ;;',
@@ -2630,7 +2630,7 @@ describe.skipIf(process.platform !== "linux")("cloud VM runner refresh", () => {
     String.raw`fi`,
   ]);
   const READLINK = fake(['[ -e "$FAKE_DIR/swap-on-readlink" ] && mv -f "$FAKE_DIR/swap-on-readlink" "$HOME/vm-runner.sh"', 'exec "$REAL_READLINK" "$@"']);
-  const TIMEOUT = fake(['case "$*" in *" docker create "* | *" docker rm "*) shift; set -- 2 "$@" ;; esac', 'exec "$REAL_TIMEOUT" "$@"']);
+  const TIMEOUT = fake(['case "$*" in *" docker create "* | *" docker rm "* | *" docker tag "* | *" docker run "*/out/bun*) shift; set -- 2 "$@" ;; esac', 'exec "$REAL_TIMEOUT" "$@"']);
   const SLEEP = fake([
     'case "$1" in 0.*) exec "$REAL_SLEEP" "$1" ;; esac',
     'flock -n "$HOME/.ovis-ci/refresh.lock" true && echo "slept with the refresh lock free" >> "$FAKE_DIR/calls" || echo "slept with the refresh lock held" >> "$FAKE_DIR/calls"',
@@ -3174,6 +3174,51 @@ describe.skipIf(process.platform !== "linux")("cloud VM runner refresh", () => {
       expect(v.image(`herdr-ci-runner:gen-${byProxy}`)).toBeDefined();
     } finally {
       proxy?.kill();
+      v.cleanup();
+    }
+  });
+
+  it("lets the refresh lock go when naming the new generation herdr-ci-runner:local does not answer", () => {
+    const v = vm({ gen: "old" });
+    try {
+      writeFileSync(join(v.dir, "hang-tag"), "");
+      const run = v.refresh();
+      expect(run.status).toBe(1);
+      expect(treeOf(run.generation)).toBe(v.tree());
+      expect(run.log).toContain("could not be named herdr-ci-runner:local");
+    } finally {
+      v.cleanup();
+    }
+  }, 20_000);
+
+  it("lets the refresh lock go and keeps the previous generation when copying the hook test's bun does not answer", () => {
+    const v = vm({ gen: "old", ciOnly: true });
+    try {
+      writeFileSync(join(v.dir, "hang-bun"), "");
+      const run = v.refresh();
+      expect(run.status).toBe(1);
+      expect(run.generation).toBe(`${OLD}-1`);
+      expect(run.log).toContain("hook test's image, proxy or bun");
+    } finally {
+      v.cleanup();
+    }
+  }, 20_000);
+
+  it("reports, rather than trusts, an alias check whose image ids cannot be read", () => {
+    const v = vm({ gen: "current" });
+    try {
+      rmSync(join(v.dir, "images/herdr-ci-runner_local"));
+      writeFileSync(join(v.dir, "no-ids"), "");
+      const unread = v.refresh();
+      expect(unread.status).toBe(1);
+      expect(unread.log).toContain("could not read the image id of generation");
+      expect(v.image("herdr-ci-runner:local")).toBeUndefined();
+      rmSync(join(v.dir, "no-ids"));
+      const repaired = v.refresh();
+      expect(repaired.status).toBe(0);
+      expect(repaired.calls).toContain(`tag herdr-ci-runner:gen-${v.tree()}-1 herdr-ci-runner:local`);
+      expect(v.idOf("herdr-ci-runner:local")).toBe(v.idOf(`herdr-ci-runner:gen-${v.tree()}-1`));
+    } finally {
       v.cleanup();
     }
   });

@@ -240,7 +240,7 @@ build_from_main() {
   if [ -f "$CI_ONLY" ] && ! { timeout 3600 sudo -n docker build -q -t "$HOOK_REPO:gen-$id" -f "$ctx/hook-test.Dockerfile" "$ctx" >/dev/null \
       && sudo -n mkdir -p "$opt" \
       && sudo -n install -m 0644 -o 0 -g 0 "$ctx/hook-docker-proxy.ts" "$opt/hook-docker-proxy.ts" \
-      && sudo -n docker run --rm --network none --user 0:0 -v "$opt:/out" --entrypoint sh "$HOOK_REPO:gen-$id" \
+      && dk run --rm --network none --user 0:0 -v "$opt:/out" --entrypoint sh "$HOOK_REPO:gen-$id" \
         -c 'install -m 0755 -o 0 -g 0 "$(command -v bun)" /out/bun'; }; then
     note "refresh: the hook test's image, proxy or bun of tree $tree could not be built; the previous generation stays"; rm -rf "$g"; return 1
   fi
@@ -251,7 +251,7 @@ build_from_main() {
     note "refresh: generation $id could not be recorded; the previous one stays"; rm -rf "$g"; return 1
   fi
   # listeners use the generation already; register and setup use this name, which a later refresh gives again
-  if ! sudo -n docker tag "$RUNNER_REPO:gen-$id" "$IMAGE"; then
+  if ! dk tag "$RUNNER_REPO:gen-$id" "$IMAGE"; then
     note "refresh: generation $id is in place but could not be named $IMAGE; a later refresh names it"; rm -rf "$g"; return 1
   fi
   note "built generation $id in $((SECONDS - t)) s from commit ${head:0:9}"
@@ -334,8 +334,14 @@ refresh_locked() {
   if [ "$force" != force ] && [ "${have%-*}" = "$M_TREE" ] \
       && { [ "$(git hash-object "$SELF")" = "$M_BLOB" ] || { [ -n "$pin" ] && [ "$(cat "$PIN_KEPT" 2>/dev/null)" = "$pin" ]; }; } \
       && generation_complete "$have"; then
-    # the usual name follows the generation (a refresh that could not give it gives it now)
-    if [ "$(dk image inspect -f '{{.Id}}' "$IMAGE" 2>/dev/null)" != "$(dk image inspect -f '{{.Id}}' "$RUNNER_REPO:gen-$have" 2>/dev/null)" ]; then
+    # the usual name follows the generation (a refresh that could not give it gives it now): left alone only when both
+    # ids were read and are the same; a generation id that cannot be read is reported and tried again later
+    local gen_id alias_id
+    if ! gen_id=$(dk image inspect -f '{{.Id}}' "$RUNNER_REPO:gen-$have" 2>/dev/null) || [ -z "$gen_id" ]; then
+      note "refresh: could not read the image id of generation $have; $IMAGE not checked"; return 1
+    fi
+    alias_id=$(dk image inspect -f '{{.Id}}' "$IMAGE" 2>/dev/null) || alias_id=
+    if [ "$alias_id" != "$gen_id" ]; then
       if ! dk tag "$RUNNER_REPO:gen-$have" "$IMAGE"; then note "refresh: could not name generation $have $IMAGE"; return 1; fi
       note "refresh: named generation $have $IMAGE"
     fi
