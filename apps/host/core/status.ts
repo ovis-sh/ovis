@@ -12,7 +12,7 @@ import { resolveAgentTasks } from "../panes/agent-task-session.ts";
 import { BackgroundWait } from "../panes/background-wait.ts";
 import { CardWaits, changedHands, type Roster } from "../panes/card-waits.ts";
 import { busyPanes, DESKTOP_ACTIVITY_FILE, trackDesktopActivity } from "../services/desktop-activity.ts";
-import { codexLastTurnEnd, codexOpenRollout, paneCodexHome } from "../agents/codex/codex.ts";
+import { codexOpenRollout, paneCodexHome } from "../agents/codex/codex.ts";
 import { ClaudeTurnEnds } from "../agents/claude/claude-turn-ends.ts";
 import { CodexTurnEnds } from "../agents/codex/codex-turn-ends.ts";
 import { onServedStatus, servedStatus, servedTurnEnd } from "../approvals/codex.ts";
@@ -49,7 +49,9 @@ import { ownStatuses } from "../panes/own-status.ts";
 import type { OrderSequence } from "../platform/order-sequence.ts";
 import type { PendingInputs } from "../panes/pending-input.ts";
 import type { PreferenceStore } from "../services/preferences.ts";
-import { currentPrompt, forgetPromptAsking, type OmpLookups, onChatSubmitted, onPromptAnswering, promptWaitEnded, waitingCard } from "../panes/prompt.ts";
+import { onChatSubmitted } from "../panes/command-sends.ts";
+import { forgetPromptAsking, type OmpLookups, promptWaitEnded } from "../panes/prompt-askings.ts";
+import { currentPrompt, onPromptAnswering, waitingCard } from "../panes/prompt-read.ts";
 import { OpenCodePromptState } from "../agents/opencode/opencode-prompt.ts";
 import { createPushService, defaultStateDir } from "../services/notify/push.ts";
 import type { AlertTiming } from "../services/notify/push-payload.ts";
@@ -66,6 +68,7 @@ import { readRawSnapshot, type RawSnapshotHub } from "./status-raw-snapshot.ts";
 import { statusCollectorArgs } from "./status-collector.ts";
 import { plain } from "../agents/claude/claude-subagent-files.ts";
 import { ClaudeSubagentStatus } from "../agents/claude/claude-subagent-status.ts";
+import { codexLastTurnEnd } from "../agents/codex/codex-turn-end.ts";
 const VISIT_READ_MS = 10 * 60_000;
 /** how long a pane whose session named no version waits before it is read again for the usage counts */
 const VERSION_RETRY_MS = 60 * 60_000;
@@ -549,6 +552,8 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     const rest = (pane: { pane_id: string; agent?: string | null; agent_status: AgentStatus }) => failed(pane) && (pane.agent_status === "done" || pane.agent_status === "unknown");
     return { ...snapshot, panes: snapshot.panes.map((pane) => rest(pane) ? { ...pane, agent_status: "idle" } : pane), agents: snapshot.agents.map((agent) => rest(agent) ? { ...agent, agent_status: "idle" } : agent) };
   };
+  /** the hub stopped: no snapshot refresh or timer starts after stop(), and a read under way drops its follow-up RPCs */
+  let stopped = false;
   const snapshotHub: RawSnapshotHub = {
     options, lifetime, remoteHc, completions, lastPanes, agentRead, paneClosed, agentExited, agentChangedAt, agentLifetime, agentSession, agentNow, lettaTitled, lettaRests, eventAgent, heard, restedOnTranscript, stoppedOnHook, hookPrompts, copilotPrompted, droppedPrompts, lateClaudeFailure, toldClaudePrompts, toldFailures, codexAlertTurn, atRest, codexTurnOver, claudeLate, failedRests, handsChanged, sameLettaApproval, gjcChanged, hearClaude, restingClaude,
     knowRoster: () => { rosterKnown = true; },
@@ -862,8 +867,6 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
   }
   /** never two reads at once: a slow read skips a tick rather than pile up */
   let cardReading: Promise<void> | null = null;
-  /** the hub stopped: no snapshot refresh or timer starts after stop(), and a read under way drops its follow-up RPCs */
-  let stopped = false;
   const codexLookTimers = lifetime.set<ReturnType<typeof setTimeout>>(clearTimeout);
   /** panes whose answer arrived while a card read was already in flight, to be read immediately after it finishes */
   lifetime.onReplace(() => { cardReading = null; });
@@ -917,7 +920,7 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     return run;
   }
   // an answer from a card carries both the wait the pane was in as the answer began and the per-asking identity that it
-  // matched (`apps/host/panes/prompt.ts`). Once delivered to a card the agent waits on on herdr-core:
+  // matched (`apps/host/panes/prompt-askings.ts`). Once delivered to a card the agent waits on on herdr-core:
   // - if that wait (or a wait begun in flight for the same asking) is active, mark it answered and trigger a read right
   //   away (or queue a follow-up behind an in-flight tick) so the first post-delivery read without a card ends it;
   // - if no wait exists yet, record the answered asking for this pane lifetime so a subsequent periodic `cardTick`

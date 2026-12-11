@@ -29,6 +29,18 @@
     },
     {
       "path": "../../packages/ghostty-wasm/tsconfig.web.json"
+    },
+    {
+      "path": "../../packages/fap-link/tsconfig.web.json"
+    },
+    {
+      "path": "../../packages/crypto/tsconfig.web.json"
+    },
+    {
+      "path": "../../packages/protocol/tsconfig.web.json"
+    },
+    {
+      "path": "../../packages/mux/tsconfig.web.json"
     }
   ],
   "include": [
