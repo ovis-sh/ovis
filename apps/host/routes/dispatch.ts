@@ -64,13 +64,13 @@ import { pcLinks } from "../../../packages/protocol/pc-links.ts";
 import { listedDevices } from "../services/access/listed-devices.ts";
 import { machinePairingEvents } from "./machine-pairing-events.ts";
 import { RECEIPT_RESUME_ID } from "../../../packages/protocol/receipt-resume.ts";
-import { visitSurface } from "../services/telemetry.ts";
+import { visitSurface } from "../services/telemetry-records.ts";
 import type { TelemetryIngress } from "../../../packages/protocol/telemetry.ts";
 import { handlePortalRequest } from "../services/access/portal.ts";
 import { handleAccountRequest } from "../account/routes.ts";
 import { handleRelayRequest } from "../relay/routes.ts";
 import { handleAlertWebhookRequest } from "../services/notify/alert-webhook.ts";
-import { handlePushRequest } from "../services/notify/push.ts";
+import { handlePushRequest } from "../services/notify/push-requests.ts";
 
 type PortalStartup = { ok: true } | { ok: false; error: unknown };
 
@@ -381,7 +381,7 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
   const fileRead = /^\/api\/(?:machines\/[^/]+\/)?fs\//.test(pathname);
   const directoryListing = /^\/api\/(?:machines\/[^/]+\/)?workspace\/directories$/.test(pathname);
   // Signing a device's own alerts in is a preference of that device, so `watch` keeps
-  // it. The endpoint it registers is https-only (apps/host/services/notify/push.ts), and that is the
+  // it. The endpoint it registers is https-only (apps/host/services/notify/push-payload.ts), and that is the
   // protection: a watch device's subscription is delivered every status change anyway.
   // /api/push/test stays with a session that can drive only because it is a mutation; /api/push/status
   // is a POST only to keep the subscription out of the address, and answers the device about its own.
