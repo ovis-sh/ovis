@@ -1,4 +1,3 @@
-import { dlopen, FFIType } from "bun:ffi";
 import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { userInfo } from "node:os";
@@ -8,6 +7,7 @@ import { isRecord } from "../../../packages/hc/record.ts";
 import { connectCoreSocket } from "../../../packages/hc/socket-transport.ts";
 import { pipeName } from "../../../packages/hc/test-session.ts";
 import { holdForLife, OwnerGuardBusy } from "../platform/owner-guard.ts";
+import { abstractSocketLock, KernelLockFailed, namedMutexLock } from "../platform/kernel-lock.ts";
 
 /**
  * One Ovis server serves a herdr-core. Two on one core (each on a state folder of its own, which state-folder.ts keeps
@@ -173,9 +173,9 @@ export function takeCoreLock(endpoint: CoreEndpoint, platform: NodeJS.Platform =
   switch (platform) {
     case "linux":
     case "android":
-      return abstractLock(name);
+      return kernelLock(name, abstractSocketLock);
     case "win32":
-      return mutexLock(name);
+      return kernelLock(name, namedMutexLock);
     case "darwin":
     case "aix":
     case "cygwin":
@@ -189,48 +189,13 @@ export function takeCoreLock(endpoint: CoreEndpoint, platform: NodeJS.Platform =
   }
 }
 
-/** A unix socket bound at `\0name`: the kernel takes the name back when the socket closes, with its process at the latest. */
-function abstractLock(name: string): (() => void) | null {
-  let listener: Bun.UnixSocketListener<undefined>;
-  try { listener = Bun.listen({ unix: `\0${name}`, socket: { open: (socket) => { socket.end(); }, data: () => {} } }); }
+/** The kernel's lock at `name` (platform/kernel-lock.ts), refused when it fails for another reason than a holder. */
+function kernelLock(name: string, take: (name: string) => (() => void) | null): (() => void) | null {
+  try { return take(name); }
   catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EADDRINUSE") return null;
-    throw new CoreLockRefusal(`the herdr-core lock @${name} could not be taken (${reason(error)}), and Ovis serves no herdr-core it cannot hold alone`);
+    if (error instanceof KernelLockFailed) throw new CoreLockRefusal(`the herdr-core lock ${error.message}, and Ovis serves no herdr-core it cannot hold alone`);
+    throw error;
   }
-  // the lock is no reason for the process to stay up
-  listener.unref();
-  return () => listener.stop(true);
-}
-
-const WAIT_OBJECT_0 = 0, WAIT_ABANDONED = 0x80, WAIT_TIMEOUT = 0x102;
-/** the mutexes this process holds: a mutex is its owning thread's again at every wait, so a second take here is refused here */
-const heldMutexes = new Set<string>();
-
-/** A named mutex owned by this thread: Windows abandons it, and the next waiter gets it, when its holder ends. */
-function mutexLock(name: string): (() => void) | null {
-  if (heldMutexes.has(name)) return null;
-  const { symbols: kernel } = dlopen("kernel32.dll", {
-    CreateMutexW: { args: [FFIType.ptr, FFIType.i32, FFIType.ptr], returns: FFIType.u64 },
-    WaitForSingleObject: { args: [FFIType.u64, FFIType.u32], returns: FFIType.u32 },
-    ReleaseMutex: { args: [FFIType.u64], returns: FFIType.i32 },
-    CloseHandle: { args: [FFIType.u64], returns: FFIType.i32 },
-    GetLastError: { args: [], returns: FFIType.u32 },
-  });
-  const handle = kernel.CreateMutexW(null, 0, Buffer.from(`${name}\0`, "utf16le"));
-  if (handle === 0n) throw new CoreLockRefusal(`the herdr-core lock ${name} could not be made (error ${kernel.GetLastError()}), and Ovis serves no herdr-core it cannot hold alone`);
-  const waited = kernel.WaitForSingleObject(handle, 0);
-  if (waited === WAIT_OBJECT_0 || waited === WAIT_ABANDONED) {
-    heldMutexes.add(name);
-    return () => {
-      heldMutexes.delete(name);
-      kernel.ReleaseMutex(handle);
-      kernel.CloseHandle(handle);
-    };
-  }
-  const error = kernel.GetLastError();
-  kernel.CloseHandle(handle);
-  if (waited === WAIT_TIMEOUT) return null;
-  throw new CoreLockRefusal(`the herdr-core lock ${name} could not be taken (wait ${waited}, error ${error}), and Ovis serves no herdr-core it cannot hold alone`);
 }
 
 /**
@@ -307,11 +272,15 @@ export class ServerRecord {
   /** the version of this server's last write, null until it wrote one */
   private version: number | null = null;
   private writing: Promise<void> = Promise.resolve();
+  /** its server began to clear it (a start refused, or stopping): nothing is written again, and nothing said of it */
+  private clearing = false;
 
   constructor(private readonly hc: Pick<HcConnection, "call">, private readonly me: Omit<CoreServer, "url">) {}
 
   publish(url: string | null): Promise<void> {
+    if (this.clearing) return this.writing;
     return this.queue(async () => {
+      if (this.clearing) return;
       const value: CoreServer = { ...this.me, url };
       for (let attempt = 0; ; attempt++) {
         // a record another writer left (a killed server, an Ovis without this lock) is replaced at the version read
@@ -329,6 +298,7 @@ export class ServerRecord {
 
   /** Clears the record this server wrote, after every write before it; one a later writer left since stays. */
   clear(): Promise<void> {
+    this.clearing = true;
     return this.queue(async () => {
       if (this.version === null) return;
       try { await this.hc.call("doc.set", { name: SERVER_DOC, value: null, version: this.version }, DOC_MS); }
