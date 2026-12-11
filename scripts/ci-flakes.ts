@@ -158,7 +158,7 @@ interface CheckRunAnswer { readonly databaseId: number; readonly annotations: { 
 
 /** GraphQL's answer to suitePageQuery: by alias `s<i>`, one page of the i-th check suite's check runs (jobs of any attempt) with their first annotations. */
 interface SuitePagesAnswer {
-  readonly data: Readonly<Record<string, { readonly checkRuns?: { readonly pageInfo: { readonly hasNextPage: boolean; readonly endCursor: string | null }; readonly nodes: readonly CheckRunAnswer[] } } | null>>;
+  readonly data: Readonly<Record<string, { readonly checkRuns?: { readonly pageInfo?: { readonly hasNextPage: boolean; readonly endCursor?: string | null } | null; readonly nodes: readonly CheckRunAnswer[] } } | null>>;
 }
 
 /**
@@ -195,12 +195,12 @@ function flaggedJobs(runs: readonly CheckRunAnswer[]): Map<number, boolean> {
 /**
  * The flaky warnings of the jobs of these check suites, read a page of several suites at a time through GraphQL: one
  * REST request per passed job would spend most of the Actions token's 1,000 REST requests an hour on a day's scan. A
- * job missing from the map (one whose page a server error or GraphQL's rate limit kept from us) has its annotations
- * read through REST as before.
+ * job missing from the map (one whose page a server error or GraphQL's rate limit kept from us, or past a page that
+ * gave no new cursor to go on from) has its annotations read through REST as before.
  */
 export async function flaggedBySuite(suites: readonly string[], api: typeof gh = gh): Promise<Map<number, boolean>> {
   const flagged = new Map<number, boolean>();
-  const pages: { readonly suite: string; readonly after: string | null }[] = suites.map((suite) => ({ suite, after: null }));
+  const pages: { readonly suite: string; readonly after: string | null; readonly seen: ReadonlySet<string> }[] = suites.map((suite) => ({ suite, after: null, seen: new Set() }));
   while (pages.length > 0) {
     const batch = pages.splice(0, SUITES_PER_QUERY);
     const variables = batch.flatMap(({ suite, after }, index) => ["-f", `id${index}=${suite}`, ...(after === null ? [] : ["-f", `after${index}=${after}`])]);
@@ -211,11 +211,12 @@ export async function flaggedBySuite(suites: readonly string[], api: typeof gh =
       throw error;
     }
     const answer: SuitePagesAnswer = JSON.parse(text);
-    batch.forEach(({ suite }, index) => {
+    batch.forEach(({ suite, seen }, index) => {
       const runs = answer.data[`s${index}`]?.checkRuns;
       if (runs === undefined) return;
       for (const [job, flaky] of flaggedJobs(runs.nodes)) flagged.set(job, flaky);
-      if (runs.pageInfo.hasNextPage && runs.pageInfo.endCursor !== null) pages.push({ suite, after: runs.pageInfo.endCursor });
+      const next = runs.pageInfo?.hasNextPage === true ? runs.pageInfo.endCursor : null;
+      if (typeof next === "string" && !seen.has(next)) pages.push({ suite, after: next, seen: new Set([...seen, next]) });
     });
   }
   return flagged;

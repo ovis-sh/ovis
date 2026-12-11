@@ -132,7 +132,7 @@ describe("flaggedBySuite", () => {
       maxRequests: 10,
       pageInfo: (suite, info) =>
         suite === "S_stuck" ? { hasNextPage: true, endCursor: "cursor:25" } :
-        suite === "S_cycle" ? { hasNextPage: true, endCursor: info.endCursor === "cursor:50" ? "cursor:0" : info.endCursor } :
+        suite === "S_cycle" ? { hasNextPage: true, endCursor: info.endCursor === "cursor:50" ? "cursor:0" : info.endCursor ?? null } :
         suite === "S_nocursor" ? { hasNextPage: true } :
         info,
     });
