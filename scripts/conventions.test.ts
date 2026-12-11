@@ -1621,7 +1621,8 @@ const packageProjects = (projects: readonly string[]) => {
   }
   return { byFlavor, unnamed };
 };
-const BUILT_PACKAGES = packageProjects(reachedProjects("tsconfig.build.json", (project) => JSON.parse(read(project)) as { references?: unknown }));
+// read as tsc reads a config (JSONC: the vendor's has comments)
+const BUILT_PACKAGES = packageProjects(reachedProjects("tsconfig.build.json", (project) => ts.readConfigFile(join(repo, project), ts.sys.readFile).config as { references?: unknown }));
 const PACKAGE_PROJECTS = BUILT_PACKAGES.byFlavor;
 /** The options a project of the build adds to what it checks: it writes its declarations under .tsbuild/, never beside the sources. */
 const BUILD_OPTIONS = ["composite", "declaration", "emitDeclarationOnly", "noEmit", "outDir", "rootDir", "tsBuildInfoFile"];
