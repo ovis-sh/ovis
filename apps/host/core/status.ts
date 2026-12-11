@@ -550,8 +550,8 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
   /** herdr calls such a pane's rest DONE as it calls any finish it did not see, or `unknown`: it is at rest, and READY */
   const failedRests = (snapshot: SessionSnapshot): SessionSnapshot => {
     if (!codex.anyFailed && claudeFailed.size === 0) return snapshot;
-    const failed = (pane: { pane_id: string; agent?: string | null | undefined }) => (pane.agent === "codex" && codex.failed(pane.pane_id)) || (pane.agent === "claude" && claudeFailed.has(pane.pane_id));
-    const rest = (pane: { pane_id: string; agent?: string | null | undefined; agent_status: AgentStatus }) => failed(pane) && (pane.agent_status === "done" || pane.agent_status === "unknown");
+    const failed = (pane: { pane_id: string; agent?: string | null }) => (pane.agent === "codex" && codex.failed(pane.pane_id)) || (pane.agent === "claude" && claudeFailed.has(pane.pane_id));
+    const rest = (pane: { pane_id: string; agent?: string | null; agent_status: AgentStatus }) => failed(pane) && (pane.agent_status === "done" || pane.agent_status === "unknown");
     return { ...snapshot, panes: snapshot.panes.map((pane) => rest(pane) ? { ...pane, agent_status: "idle" } : pane), agents: snapshot.agents.map((agent) => rest(agent) ? { ...agent, agent_status: "idle" } : agent) };
   };
   /** the hub stopped: no snapshot refresh or timer starts after stop(), and a read under way drops its follow-up RPCs */
@@ -616,7 +616,7 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     if (!current()) return clientSnapshot();
     const snapshot = copilotActivity.apply(raw);
     if (toldFailures.size === 0) return cards.apply(snapshot);
-    const display = <T extends { pane_id: string; agent?: string | null | undefined; agent_status: AgentStatus }>(pane: T): T =>
+    const display = <T extends { pane_id: string; agent?: string | null; agent_status: AgentStatus }>(pane: T): T =>
       toldFailures.get(pane.pane_id)?.agent === pane.agent ? { ...pane, agent_status: displayStatus(pane.pane_id, pane.agent_status) } : pane;
     return cards.apply({ ...snapshot, panes: snapshot.panes.map(display), agents: snapshot.agents.map(display) });
   };
