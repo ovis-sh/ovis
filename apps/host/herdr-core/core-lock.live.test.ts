@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { HcConnection } from "../../../packages/hc/connection.ts";
 import { IsolatedCore, stoppedCleanly } from "../../../scripts/test-hc.ts";
@@ -45,10 +45,10 @@ describe.skipIf(!bin || process.platform === "win32")("one Ovis server per herdr
   }
 
   /** the real server on the test's core, its state folder `state` as OVIS_STATE_DIR names it, run in `cwd` */
-  function serve(state: string, { cwd = core.root, port = "0" }: { cwd?: string; port?: string } = {}): Server {
+  function serve(state: string, { cwd = core.root, port = "0", hc = bin! }: { cwd?: string; port?: string; hc?: string } = {}): Server {
     const child = Bun.spawn([process.execPath, join(import.meta.dir, "..", "index.ts")], {
       cwd,
-      env: { ...core.env, HOST: "127.0.0.1", PORT: port, OVIS_STATE_DIR: state, OVIS_RUNTIME: "herdr-core", OVIS_HC_BIN: bin!, TMPDIR: core.root, HERDR_TEST_MODE: "unit" },
+      env: { ...core.env, HOST: "127.0.0.1", PORT: port, OVIS_STATE_DIR: state, OVIS_RUNTIME: "herdr-core", OVIS_HC_BIN: hc, TMPDIR: core.root, HERDR_TEST_MODE: "unit" },
       stdin: "ignore", stdout: "pipe", stderr: "pipe",
     });
     let text = "";
@@ -107,12 +107,16 @@ describe.skipIf(!bin || process.platform === "win32")("one Ovis server per herdr
     finally { hc.close(); }
   }
 
-  it("(a) refuses a second server on another state folder: it serves nothing of the core, and names the one that does", async () => {
+  it("(a) refuses a second server on another state folder: it never runs `hc connect` (no line, so no adapter, no resume report, no core started), and names the one that serves the core", async () => {
     const first = await listens(serve(folder("first")));
+    // the second server's hc: the real one, each run written down first
+    const runs = join(folder("logged"), "runs");
+    const logged = join(core.root, "logged", "hc");
+    writeFileSync(logged, `#!/bin/sh\nprintf '%s\\n' "$*" >> '${runs}'\nexec '${bin}' "$@"\n`, { mode: 0o700 });
     const second = folder("second");
-    const said = await refuses(serve(second), second);
-    expect(said).toContain(REFUSED);
+    const said = await refuses(serve(second, { hc: logged }), second);
     expect(said).toContain(first);
+    expect(readFileSync(runs, "utf8").split("\n").filter((run) => run !== "" && run !== "--version")).toEqual([]);
   }, TEST_MS);
 
   it("(b) refuses a second server whose state folder is spelled as the first one's but is another folder", async () => {
