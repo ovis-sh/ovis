@@ -26,7 +26,60 @@ export const OFFERED: ReadonlySet<string> = new Set(Object.keys(RETRY).filter((o
  */
 export const READ_OFFERED: ReadonlySet<string> = new Set(["thread_list", "thread_read", "harnesses"]);
 
+/**
+ * Mutating ops targeting a specific thread. Refused with FAP `writes_held` while the thread is locked for exclusive
+ * terminal takeover.
+ */
+export const MUTATING_THREAD_OPS: ReadonlySet<string> = new Set([
+  "thread_send",
+  "thread_interrupt",
+  "thread_retract",
+  "thread_set_model",
+  "thread_set_reasoning",
+  "thread_config_set",
+  "thread_close",
+  "thread_rename",
+  "request_answer",
+  "entity_cancel",
+]);
+
+/** Environment variable that opts into local FAP terminal handoff/takeover (OFF by default). */
+export const OVIS_EXPERIMENTAL_FAP_HANDOFF = "OVIS_EXPERIMENTAL_FAP_HANDOFF";
+
+export const FAP_FEATURE_DISABLED_CODE = "feature_disabled";
+export const FAP_FEATURE_DISABLED_MESSAGE =
+  "FAP terminal handoff is disabled by default; set OVIS_EXPERIMENTAL_FAP_HANDOFF=1 to opt in";
+
+/**
+ * Whether local FAP terminal handoff/release routes and hub lock reconciliation are enabled.
+ * Strictly OFF by default unless explicitly opted in via `ServerOptions.experimentalFapHandoff` or env.
+ */
+export function experimentalFapHandoffEnabled(
+  override?: boolean,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): boolean {
+  if (override !== undefined) return override === true;
+  const raw = env[OVIS_EXPERIMENTAL_FAP_HANDOFF];
+  return raw === "1" || raw === "true";
+}
 export const FAP_SOCKET_PATH = "/ws/fap" satisfies FapSocketPath;
+
+/** Target namespace for FAP thread push and seen notifications (`fap:<threadId>`). */
+export const FAP_TARGET_PREFIX = "fap:";
+
+/** Seen-store epoch for FAP thread finishes (outlives herdr restarts). */
+export const FAP_SEEN_EPOCH = "fap";
+
+/** Persisted handoff lock and explicit-release tombstone filename under `stateDir`. */
+export const FAP_HANDOFF_LOCKS_FILE = "fap-handoff-locks.json";
+
+export function fapTarget(threadId: string): string {
+  return `${FAP_TARGET_PREFIX}${threadId}`;
+}
+
+export function isFapTarget(paneId: string): boolean {
+  return paneId.startsWith(FAP_TARGET_PREFIX);
+}
 
 /** The ops that carry `env_given` (fap/docs/protocol/link.mdx "call request"); no other op does. */
 export const ENV_GIVEN_OPS: ReadonlySet<string> = new Set(["thread_create", "thread_send", "thread_interrupt", "harnesses", "models", "thread_receipt"]);

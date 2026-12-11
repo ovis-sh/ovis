@@ -23,6 +23,9 @@ import type { AlertTiming } from "../services/notify/push-payload.ts";
 import type { BackgroundAgentDeps } from "../panes/background-agent.ts";
 import type { ShellAgentLocator } from "../agents/shell-agents.ts";
 import type { AgentDetector } from "../panes/agent-catalog-detect.ts";
+import type { Link } from "../../../packages/fap-link/link.ts";
+import type { ThreadHub } from "../services/fap/thread-hub.ts";
+import type { HandoffLauncher } from "./fap-routes.ts";
 
 export type ServerOptions = {
   profile?: "machine";
@@ -94,8 +97,13 @@ export type ServerOptions = {
   bridgeOnly?: boolean;
   /** false: the panes' files are on another machine (apps/host/machine-entry.ts), so no route reads or makes files on this disk for them */
   localFiles?: boolean;
-  /** true: this server is an hc-only machine proxy (apps/host/machine-entry.ts) and does not expose `/ws/fap` */
+  /** true: this server is an hc-only machine proxy (apps/host/machine-entry.ts) and does not expose a FAP agent link or terminal handoff. */
   fapDisabled?: boolean;
+  /**
+   * Opts into local FAP terminal handoff/release routes and hub lock reconciliation (OFF by default).
+   * When omitted, falls back to `OVIS_EXPERIMENTAL_FAP_HANDOFF=1` (default `false`).
+   */
+  experimentalFapHandoff?: boolean;
   /** with `localFiles: false`, the core that reads that machine's files there (herdr-core/machine-files.ts); without it they are all refused */
   machineFiles?: () => MachineHc;
   herdrProfiles?: () => Promise<HerdrMachineProfile[]>;
@@ -133,4 +141,7 @@ export type ServerOptions = {
   sidecar?: boolean | (() => boolean);
   shellAgents?: ShellAgentLocator;
   agentDetector?: AgentDetector;
+  fapLink?: Link;
+  fapHub?: ThreadHub;
+  fapHandoffLauncher?: HandoffLauncher;
 };

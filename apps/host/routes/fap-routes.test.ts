@@ -7,7 +7,7 @@ const VIAS: readonly AccessVia[] = ["local", "tailscale", "device", "token", "op
 const ROLES: readonly DeviceRole[] = ["drive", "watch"];
 
 describe("fapRefusal and fapSessionMode", () => {
-  it("lets in owner and paired watch devices, and refuses open installs and Portal even with drive", () => {
+  it("lets in owner drive and paired watch, and refuses an open install and Portal, for every via and role", () => {
     const decided: Record<string, string> = {};
     for (const via of VIAS) for (const role of ROLES) {
       const access: Access = { level: "full", via, role };
@@ -24,31 +24,53 @@ describe("fapRefusal and fapSessionMode", () => {
     });
   });
 
-  it("answers 401 for nobody known, and 403 owner_only for open/portal", () => {
+  it("answers 401 unauthorized for nobody known, 403 owner_only for open/portal, and allows paired watch", () => {
     expect(fapRefusal({ level: "none", reason: "token_required" })).toMatchObject({ status: 401, code: "unauthorized" });
+    expect(fapRefusal({ level: "full", via: "device", role: "watch" })).toBeNull();
     expect(fapRefusal({ level: "full", via: "open", role: "drive" })).toMatchObject({ status: 403, code: "owner_only" });
     expect(fapRefusal({ level: "full", via: "open", role: "watch" })).toMatchObject({ status: 403, code: "owner_only" });
     expect(fapRefusal({ level: "full", via: "portal", role: "drive" })).toMatchObject({ status: 403, code: "owner_only" });
     expect(fapRefusal({ level: "full", via: "portal", role: "watch" })).toMatchObject({ status: 403, code: "owner_only" });
   });
 
-  it("forces read mode for watch devices even when ?mode=operate is requested, and lets owners opt into ?mode=read", () => {
-    const operateUrl = new URL("http://127.0.0.1/ws/fap?mode=operate");
-    const readUrl = new URL("http://127.0.0.1/ws/fap?mode=read");
-    const defaultUrl = new URL("http://127.0.0.1/ws/fap");
-    const owner: Access = { level: "full", via: "device", role: "drive" };
-    const watch: Access = { level: "full", via: "device", role: "watch" };
-    const relayWatch: Access = { level: "full", via: "relay", role: "watch" };
+  it("resolves operate for owner drive, strict read for paired watch, and honors ?mode=read without escalating watch", () => {
+    const modes: Record<string, string | null> = {};
+    for (const via of VIAS) for (const role of ROLES) {
+      const access: Access = { level: "full", via, role };
+      modes[`${via}/${role}`] = fapSessionMode(access);
+    }
+    expect(modes).toEqual({
+      "local/drive": "operate", "local/watch": "read",
+      "tailscale/drive": "operate", "tailscale/watch": "read",
+      "device/drive": "operate", "device/watch": "read",
+      "token/drive": "operate", "token/watch": "read",
+      "open/drive": null, "open/watch": null,
+      "portal/drive": null, "portal/watch": null,
+      "relay/drive": "operate", "relay/watch": "read",
+    });
 
-    expect(fapSessionMode(owner, defaultUrl)).toBe("operate");
-    expect(fapSessionMode(owner, operateUrl)).toBe("operate");
-    expect(fapSessionMode(owner, readUrl)).toBe("read");
-    expect(fapSessionMode(watch, defaultUrl)).toBe("read");
-    expect(fapSessionMode(watch, operateUrl)).toBe("read");
-    expect(fapSessionMode(relayWatch, operateUrl)).toBe("read");
-    expect(fapSessionMode({ level: "full", via: "open", role: "drive" }, defaultUrl)).toBeNull();
-    expect(fapSessionMode({ level: "full", via: "portal", role: "drive" }, defaultUrl)).toBeNull();
-    expect(fapSessionMode({ level: "none", reason: "token_required" }, defaultUrl)).toBeNull();
+    const defaultUrl = new URL("http://127.0.0.1/ws/fap");
+    const readUrl = new URL("http://127.0.0.1/ws/fap?mode=read");
+    const operateUrl = new URL("http://127.0.0.1/ws/fap?mode=operate");
+    expect(fapSessionMode({ level: "full", via: "device", role: "drive" }, defaultUrl)).toBe("operate");
+    expect(fapSessionMode({ level: "full", via: "device", role: "drive" }, operateUrl)).toBe("operate");
+    expect(fapSessionMode({ level: "full", via: "device", role: "drive" }, readUrl)).toBe("read");
+    expect(fapSessionMode({ level: "full", via: "device", role: "watch" }, operateUrl)).toBe("read");
+    expect(fapSessionMode({ level: "full", via: "relay", role: "watch" }, operateUrl)).toBe("read");
+    expect(fapSessionMode({ level: "none", reason: "token_required" })).toBeNull();
+  });
+
+  it("refuses remote ?machine_id != local on /ws/fap with 400 unsupported (local-only B1)", async () => {
+    const owner: Access = { level: "full", via: "token", role: "drive" };
+    let upgraded = false;
+    const response = handleFapSocket(
+      new Request("http://127.0.0.1/ws/fap?machine_id=remote-pc", { headers: { host: "127.0.0.1", origin: "http://127.0.0.1" } }),
+      owner,
+      () => { upgraded = true; return true; },
+    );
+    expect(response?.status).toBe(400);
+    expect(await response?.json()).toMatchObject({ error: { code: "unsupported" } });
+    expect(upgraded).toBe(false);
   });
 
   it("refuses /ws/fap with 400 unsupported when fapDisabled or localFiles is false without calling bridge or upgrade", async () => {

@@ -8,6 +8,7 @@ import { OUTPUT_STALLED_CLOSE_CODE } from "../../../../packages/protocol/termina
 import type { MachineManager } from "./machines.ts";
 import type { ServerMessage, SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 import { LARGE_REPLY_BYTES } from "../../herdr/client.ts";
+import { FAP_OWNER_ONLY_CODE, FAP_OWNER_ONLY_MESSAGE, ownerOnlyPaneIds, PEER_BRIDGE_HEADER } from "../fap/pane-access.ts";
 
 /** What a PC from before the built-in browser's removal says of the agents' browser tabs; no connection is told it. */
 const OLD_BROWSER_FRAMES: ReadonlySet<string> = new Set(["browser-control", "browser-file-chooser", "browser-copied"]);
@@ -72,6 +73,7 @@ export class MachineRelay {
   private untrack: () => void;
   private timer: ReturnType<typeof setInterval>;
   private stall = new RelayStallClock();
+  private readonly hiddenRemotePanes = new Set<string>();
   readonly ready: Promise<void>;
 
   /**
@@ -79,13 +81,13 @@ export class MachineRelay {
    * server's sidebar rows hide (#2160). Other frames pass as they came.
    */
   constructor(manager: MachineManager, id: string, private readonly readOnly: boolean, private readonly browserSnapshot: (snapshot: SessionSnapshot) => SessionSnapshot,
-    private readonly receiptId?: (browser: string) => string | undefined, browser?: string) {
+    private readonly receiptId?: (browser: string) => string | undefined, browser?: string, private readonly restrictedViewer = false) {
     const endpoint = manager.endpoint(id);
     if (!endpoint) throw new Error("This PC is disconnected");
     const target = new URL(endpoint.url.replace("http:", "ws:") + "/ws");
     const scoped = !readOnly && browser ? receiptId?.(browser) : undefined;
     if (scoped) target.searchParams.set("receipt_resume_id", scoped);
-    this.upstream = authenticatedWebSocket(target.href, endpoint.token);
+    this.upstream = authenticatedWebSocket(target.href, endpoint.token, { [PEER_BRIDGE_HEADER]: "1" });
     this.untrack = manager.trackTerminal(id, () => this.close(SERVICE_RESTART_CLOSE_CODE, "PC disconnected"));
     const failed = () => this.close(SERVICE_RESTART_CLOSE_CODE, "Remote connection failed");
     this.ready = new Promise((resolve, reject) => {
@@ -121,11 +123,19 @@ export class MachineRelay {
   private told(raw: string): string | null {
     const pasteDir = this.readOnly && raw.includes('"paste_dir"');
     const tabs = raw.includes('"browser-');
-    if (!raw.includes('"tokens"') && !pasteDir && !tabs) return raw;
+    const maybeFap = raw.includes('"fap_owner_only"') || raw.includes('"fap_thread"') || raw.includes('"fap_handoff_mode"');
+    if (!raw.includes('"tokens"') && !maybeFap && !pasteDir && !tabs && this.hiddenRemotePanes.size === 0) return raw;
     let message: ServerMessage;
     try { message = JSON.parse(raw) as ServerMessage; } catch { return raw; }
     if (typeof message !== "object" || message === null || Array.isArray(message)) return raw;
-    if (message.type === "snapshot" && remoteSnapshot(message.snapshot) === null) return null;
+    let checkedSnapshot: SessionSnapshot | null = null;
+    if (message.type === "snapshot") {
+      if (typeof message.snapshot === "object" && message.snapshot !== null && Array.isArray((message.snapshot as { panes?: unknown }).panes)) {
+        for (const id of ownerOnlyPaneIds(message.snapshot)) this.hiddenRemotePanes.add(id);
+      }
+      checkedSnapshot = remoteSnapshot(message.snapshot);
+      if (checkedSnapshot === null) return null;
+    }
     if (tabs) {
       const { type, features } = message as { type?: unknown; features?: unknown };
       if (typeof type === "string" && OLD_BROWSER_FRAMES.has(type)) return null;
@@ -137,8 +147,15 @@ export class MachineRelay {
     }
     // a watch-only browser is not told the PC's upload folder (server/core/socket.ts), whatever its bridge says
     if (message.type === "features" && pasteDir) { const { paste_dir: _folder, ...features } = message; return JSON.stringify(features); }
-    if (message.type !== "snapshot") return raw;
-    const snapshot = this.browserSnapshot(message.snapshot);
+    if (message.type !== "snapshot") {
+      if (this.hiddenRemotePanes.size > 0) {
+        const record = message as unknown as Record<string, unknown>;
+        if (typeof record["pane_id"] === "string" && this.hiddenRemotePanes.has(record["pane_id"])) return null;
+        if (message.type === "pane-moved" && (this.hiddenRemotePanes.has(message.from) || this.hiddenRemotePanes.has(message.to))) return null;
+      }
+      return raw;
+    }
+    const snapshot = this.browserSnapshot(checkedSnapshot!);
     return snapshot === message.snapshot && !tabs ? raw : JSON.stringify({ ...message, snapshot });
   }
   tick(now = Date.now()): void {
@@ -168,6 +185,16 @@ export class MachineRelay {
     let text = String(raw);
     try {
       const message = JSON.parse(text);
+      if (this.restrictedViewer || this.hiddenRemotePanes.size > 0) {
+        const targetPane = typeof message?.pane_id === "string" ? message.pane_id : undefined;
+        if (targetPane !== undefined && this.hiddenRemotePanes.has(targetPane)) {
+          this.send(JSON.stringify({ type: "error", code: FAP_OWNER_ONLY_CODE, message: FAP_OWNER_ONLY_MESSAGE, pane_id: targetPane }));
+          if ((message?.type === "input" || message?.type === "keys") && Number.isSafeInteger(message?.id)) {
+            this.send(JSON.stringify({ type: "input-result", id: message.id, pane_id: targetPane, ok: false, code: FAP_OWNER_ONLY_CODE }));
+          }
+          return;
+        }
+      }
       if (message?.type === "attach") {
         // The bridge authenticates this server's shared token, not the browser's device.
         // Only controlling clients receive a server-scoped receipt identity.

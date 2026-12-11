@@ -9,6 +9,7 @@ import type { PendingInputs } from "../panes/pending-input.ts";
 import { PaneWatch, type PaneWatchOptions } from "../terminal/watch.ts";
 import type { TelemetryIngress, TelemetrySurface } from "../../../packages/protocol/telemetry.ts";
 import type { MachineEvent } from "../../../packages/protocol/machines.ts";
+import { isRestrictedSocket, projectRestrictedMessage } from "../services/fap/pane-access.ts";
 
 /** Whoever owns a socket in the core's place: it is handed the socket, each message and the close. Another PC's relay is one; an agent link session (services/fap) is another. */
 export interface SocketOwner { bind(client: ReturnType<typeof relayClient>): void; message(raw: string | Buffer): void; close(code?: number, reason?: string): void }
@@ -178,15 +179,17 @@ function excusedBytes(client: Client): number {
 
 export function send(client: Client, message: ServerMessage, overflow?: () => void): number {
   if (stateOf(client).closing) return 0;
+  const projected = projectRestrictedMessage(client.data, message);
+  if (projected === null) return 0;
   let encoded: string;
   try {
-    encoded = JSON.stringify(message.type === "machine-event"
-      ? { ...message, event: wireMachineEvent(message.event, stateOf(client).machineWire ?? UNASKED_ROSTER_WIRE) } : message);
+    encoded = JSON.stringify(projected.type === "machine-event"
+      ? { ...projected, event: wireMachineEvent(projected.event, stateOf(client).machineWire ?? UNASKED_ROSTER_WIRE) } : projected);
   } catch { return 0; }
   return sendEncoded(client, encoded, overflow);
 }
 
-/** Serialize once and send to all open recipients (falls back to per-client send for compact-aware machine-events). */
+/** Serialize once and send to all open recipients (falls back to per-client send for compact-aware machine-events or visitor filtering). */
 export function broadcastMessage(recipients: Iterable<Client>, message: ServerMessage): void {
   if (message.type === "machine-event") {
     for (const client of recipients) send(client, message);
@@ -195,6 +198,10 @@ export function broadcastMessage(recipients: Iterable<Client>, message: ServerMe
   let encoded: string | undefined;
   for (const client of recipients) {
     if (stateOf(client).closing) continue;
+    if (isRestrictedSocket(client.data)) {
+      send(client, message);
+      continue;
+    }
     if (encoded === undefined) {
       try { encoded = JSON.stringify(message); } catch { return; }
     }

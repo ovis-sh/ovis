@@ -249,12 +249,12 @@ export interface WorkspaceCreateResult {
 }
 
 export async function workspaceCreate(
-  options: { cwd?: string; label?: string; env?: Record<string, string>; move?: string },
+  options: { cwd?: string; label?: string; argv?: readonly string[]; env?: Readonly<Record<string, string>>; labels?: Readonly<Record<string, string>>; move?: string },
   socketPath?: string,
 ): Promise<WorkspaceCreateResult> {
   return herdrRpc(
     "workspace.create",
-    { ...(options.cwd === undefined ? {} : { cwd: options.cwd }), ...(options.label === undefined ? {} : { label: options.label }), ...(options.env === undefined ? {} : { env: options.env }), ...moveParam(options.move), focus: false },
+    { ...(options.cwd === undefined ? {} : { cwd: options.cwd }), ...(options.label === undefined ? {} : { label: options.label }), ...(options.argv === undefined ? {} : { argv: [...options.argv] }), ...(options.env === undefined ? {} : { env: { ...options.env } }), ...(options.labels === undefined ? {} : { labels: { ...options.labels } }), ...moveParam(options.move), focus: false },
     socketPath,
   );
 }
@@ -267,12 +267,12 @@ export interface TabCreateResult {
 
 /** Another tab in an existing workspace. Without `cwd` herdr uses the workspace's folder. */
 export async function tabCreate(
-  options: { workspaceId: string; cwd?: string; label?: string; env?: Record<string, string>; move?: string },
+  options: { workspaceId: string; cwd?: string; label?: string; argv?: readonly string[]; env?: Readonly<Record<string, string>>; labels?: Readonly<Record<string, string>>; move?: string },
   socketPath?: string,
 ): Promise<TabCreateResult> {
   return herdrRpc(
     "tab.create",
-    { workspace_id: options.workspaceId, ...(options.cwd === undefined ? {} : { cwd: options.cwd }), ...(options.label === undefined ? {} : { label: options.label }), ...(options.env === undefined ? {} : { env: options.env }), ...moveParam(options.move), focus: false },
+    { workspace_id: options.workspaceId, ...(options.cwd === undefined ? {} : { cwd: options.cwd }), ...(options.label === undefined ? {} : { label: options.label }), ...(options.argv === undefined ? {} : { argv: [...options.argv] }), ...(options.env === undefined ? {} : { env: { ...options.env } }), ...(options.labels === undefined ? {} : { labels: { ...options.labels } }), ...moveParam(options.move), focus: false },
     socketPath,
   );
 }
@@ -612,8 +612,22 @@ export async function paneSplitForMove(paneId: string, direction: SplitPaneDirec
  * A new pane beside `paneId` (herdr's prefix+v / prefix+-), answered as herdr's snapshot lists it.
  * herdr's focus stays where it is unless `focus` asks for the new pane, as its --focus does.
  */
-export async function paneSplit(paneId: string, direction: SplitPaneDirection, focus: boolean, socketPath?: string): Promise<PaneInfo> {
-  const result = await queueHerdrFocus(socketPath, (socket) => herdrRpc<{ pane: PaneInfo }>("pane.split", { target_pane_id: paneId, direction, focus }, socket));
+export async function paneSplit(
+  paneId: string,
+  direction: SplitPaneDirection,
+  focus: boolean,
+  socketPath?: string,
+  options?: { cwd?: string; argv?: readonly string[]; env?: Readonly<Record<string, string>>; labels?: Readonly<Record<string, string>> },
+): Promise<PaneInfo> {
+  const result = await queueHerdrFocus(socketPath, (socket) => herdrRpc<{ pane: PaneInfo }>("pane.split", {
+    target_pane_id: paneId,
+    direction,
+    focus,
+    ...(options?.cwd === undefined ? {} : { cwd: options.cwd }),
+    ...(options?.argv === undefined ? {} : { argv: [...options.argv] }),
+    ...(options?.env === undefined ? {} : { env: { ...options.env } }),
+    ...(options?.labels === undefined ? {} : { labels: { ...options.labels } }),
+  }, socket));
   return result.pane;
 }
 

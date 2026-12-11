@@ -1,5 +1,6 @@
 import { AgentNews } from "./agent-news.ts";
 import { authenticatedWebSocket } from "../../platform/remote-websocket.ts";
+import { PEER_BRIDGE_HEADER } from "../fap/pane-access.ts";
 import { socketHandler } from "../../platform/socket-handler.ts";
 import { remoteFrame, remoteSnapshot } from "./remote-frames.ts";
 import { randomUUID } from "node:crypto";
@@ -708,7 +709,7 @@ export class MachineManager {
   }
   private async readRelayHerdr(runtime: Runtime, endpoint: { url: string; token: string }, generation: number): Promise<void> {
     try {
-      const r = await fetch(endpoint.url + "/api/health", { headers: { authorization: `Bearer ${endpoint.token}` }, signal: AbortSignal.timeout(15_000) });
+      const r = await fetch(endpoint.url + "/api/health", { headers: { authorization: `Bearer ${endpoint.token}`, [PEER_BRIDGE_HEADER]: "1" }, signal: AbortSignal.timeout(15_000) });
       if (!r.ok) { await discard(r); return; }
       const { herdr } = await readCappedJson<{ herdr?: HerdrIdentity }>(r, REMOTE_LIMITS.health);
       if (generation !== runtime.generation || this.stopped) return;
@@ -745,7 +746,7 @@ export class MachineManager {
         runtime.refreshQueued = false;
         const revision = runtime.snapshotRevision;
         try {
-          const r = await fetch(endpoint.url + "/api/session", { headers: { authorization: `Bearer ${endpoint.token}` }, signal: AbortSignal.timeout(timeoutMs) });
+          const r = await fetch(endpoint.url + "/api/session", { headers: { authorization: `Bearer ${endpoint.token}`, [PEER_BRIDGE_HEADER]: "1" }, signal: AbortSignal.timeout(timeoutMs) });
           if (!r.ok) { await discard(r); throw new Error(`Remote herdr unavailable (${r.status})`); }
           const snapshot = remoteSnapshot((await readCappedJson<{ snapshot?: unknown } | null>(r, REMOTE_LIMITS.sessionSnapshot))?.snapshot);
           if (snapshot === null) throw new Error("This PC sent a session this server cannot read");
@@ -819,7 +820,7 @@ export class MachineManager {
     const previous = runtime.observer;
     if (previous) { previous.onclose = null; previous.onerror = null; previous.onmessage = null; previous.close(); }
     const endpoint = runtime.endpoint!;
-    const ws = authenticatedWebSocket(endpoint.url.replace("http:", "ws:") + "/ws", endpoint.token);
+    const ws = authenticatedWebSocket(endpoint.url.replace("http:", "ws:") + "/ws", endpoint.token, { [PEER_BRIDGE_HEADER]: "1" });
     runtime.observer = ws;
     const lost = (error: unknown) => this.lost(runtime, generation, error);
     ws.onopen = socketHandler(() => {
@@ -1073,7 +1074,7 @@ export class MachineManager {
     runtime.verification = call;
     call.promise = (async () => {
       try {
-        const response = await fetch(`${endpoint.url}/api/health`, { headers: { authorization: `Bearer ${endpoint.token}` }, signal: AbortSignal.any([abort.signal, AbortSignal.timeout(15_000)]) });
+        const response = await fetch(`${endpoint.url}/api/health`, { headers: { authorization: `Bearer ${endpoint.token}`, [PEER_BRIDGE_HEADER]: "1" }, signal: AbortSignal.any([abort.signal, AbortSignal.timeout(15_000)]) });
         if (!current() || !response.ok) { await discard(response); return null; }
         const webUi = (await readCappedJson<{ web_ui?: { boot_id?: unknown; server_id?: unknown } } | null>(response, REMOTE_LIMITS.health))?.web_ui;
         const boot = webUi?.boot_id;

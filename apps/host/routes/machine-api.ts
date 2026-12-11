@@ -22,6 +22,7 @@ import { snapshotWithoutHiddenTokens, withoutHiddenTokens } from "../herdr-host/
 import { parseJson, readCapped, REMOTE_LIMITS, RemoteResponseInvalid, RemoteResponseTooLarge } from "../platform/remote-json.ts";
 import { answerCode, moveAll, moveAllPlans, PC_MOVE_PATH, PC_UPDATE_REQUIRED, tooOldToMove } from "../services/machines/remote-move.ts";
 import { ADDRESS_PC_WORDS, AddressPcError } from "../services/machines/address-pc.ts";
+import { type PaneAccess, PEER_BRIDGE_HEADER, redactOwnerOnlyMachines, redactOwnerOnlySnapshot } from "../services/fap/pane-access.ts";
 
 const fail = (code: string, message: string, status: number) => jsonResponse({ error: { code, message } }, status);
 
@@ -212,7 +213,8 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
   owner = false,
   /** OVIS_ACCOUNT_OPENS_ALL is on here: only then does the roster carry a block to another PC's account records */
   accountOpensAll = false, source?: Pick<DeviceStore, "accountPolicyActive" | "accountError">,
-  ovisPort?: number, ownWindow = false): Promise<Response> {
+  ovisPort?: number, ownWindow = false,
+  visitorFilter?: { readonly hideFapOwnerOnly?: boolean; readonly paneAccess?: PaneAccess }): Promise<Response> {
   const url = new URL(request.url);
   const windowPc = WINDOW_PC_PATH.exec(url.pathname)?.[1];
   if (windowPc && !ownWindow) return windowPcOnly();
@@ -259,7 +261,13 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
       // the PCs the own window opened are that window's alone (machine-events.ts `hidden`)
       const listed = () => ownWindow ? shownPairings(manager.list()) : manager.list().filter((machine) => !manager.ownWindowDrives(machine.id));
       const wire = rosterWire(url.searchParams);
-      const shown = () => withoutHiddenTokens(herdrSidebar?.get() ?? null, listed()).map((machine) => wireMachine(machine, { ...wire, compact: false }));
+      const shown = () => {
+        const cleaned = withoutHiddenTokens(herdrSidebar?.get() ?? null, listed());
+        const projected = visitorFilter?.hideFapOwnerOnly === true
+          ? (visitorFilter.paneAccess !== undefined ? visitorFilter.paneAccess.redactMachines(cleaned) : redactOwnerOnlyMachines(cleaned))
+          : cleaned;
+        return projected.map((machine) => wireMachine(machine, { ...wire, compact: false }));
+      };
       if (asked.length === 0) {
         if (!wire.compact) return jsonResponse({ machines: shown() } satisfies MachineRoster);
         return jsonResponse({ machines: shown().map((machine) => wireMachine(machine, wire)) } satisfies { machines: WireMachine[] });
@@ -358,7 +366,11 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
             retell();
           };
           const wire = rosterWire(url.searchParams);
-          stop = subscribeMachineEvents({ manager, preferences, herdrSidebar, seen, pairings, ...(ownWindow ? {} : { hidden: (id: string) => manager.ownWindowDrives(id) }) },
+          stop = subscribeMachineEvents({
+            manager, preferences, herdrSidebar, seen, pairings,
+            ...(ownWindow ? {} : { hidden: (id: string) => manager.ownWindowDrives(id) }),
+            ...(visitorFilter?.hideFapOwnerOnly === true ? { hideFapOwnerOnly: true, ...(visitorFilter.paneAccess !== undefined ? { paneAccess: visitorFilter.paneAccess } : {}) } : {}),
+          },
             (event) => send(`data: ${JSON.stringify(wireMachineEvent(event, wire))}\n\n`));
           if (closed) { cleanup(); return; }
           // Named SSE event so EventSource clients can observe liveness via addEventListener("heartbeat")
@@ -641,7 +653,7 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
       }
       // Explicit header allowlist: cookies, browser Authorization, forwarded headers
       // and remote Set-Cookie never cross this boundary. No arbitrary target URLs.
-      const headers = new Headers({ authorization: `Bearer ${endpoint.token}` });
+      const headers = new Headers({ authorization: `Bearer ${endpoint.token}`, [PEER_BRIDGE_HEADER]: "1" });
       const contentType = request.headers.get("content-type");
       if (contentType) headers.set("content-type", contentType);
       const ifNoneMatch = request.headers.get("if-none-match");
@@ -742,9 +754,14 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
         }
         // a PC's session as the roster tells it, without the token values this server's rows hide (#2160)
         // any method the PC answers with a body (its route takes them all); a HEAD's is empty
-        if (path === "session" && response.ok && body && body.byteLength > 0) {
+        if ((path === "session" || path === "session/passive") && response.ok && body && body.byteLength > 0) {
           const answer = parseJson<{ snapshot?: SessionSnapshot }>(body);
-          const shown = answer.snapshot && snapshotWithoutHiddenTokens(herdrSidebar?.get() ?? null, answer.snapshot);
+          let shown = answer.snapshot && snapshotWithoutHiddenTokens(herdrSidebar?.get() ?? null, answer.snapshot);
+          if (shown) {
+            // Peer bridges withhold fap_owner_only panes at B, and as defense-in-depth A also redacts any fap_owner_only
+            // pane from remote session responses before returning to any viewer (especially restricted visitors).
+            shown = redactOwnerOnlySnapshot(shown, undefined, { stripFapFields: true });
+          }
           if (shown && shown !== answer.snapshot) body = new TextEncoder().encode(JSON.stringify({ ...answer, snapshot: shown }));
         }
         return new Response(body, { status: response.status, headers: {

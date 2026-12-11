@@ -221,9 +221,20 @@ async function readSeenBody(request: Request): Promise<string | null> {
 }
 
 /** /api/seen: GET every record, POST one. A watching device's POST is refused before this (index.ts). */
-export async function handleSeenRequest(request: Request, store: SeenStore): Promise<Response> {
+export async function handleSeenRequest(
+  request: Request,
+  store: SeenStore,
+  accessControl?: {
+    readonly filterList?: (finishes: readonly SeenFinish[]) => Promise<SeenFinish[]>;
+    readonly authorizeFinish?: (finish: SeenFinish) => Promise<Response | null>;
+  },
+): Promise<Response> {
   const reply = (body: unknown, status = 200) => jsonResponse(body, status, { "cache-control": "no-store" });
-  if (request.method === "GET") return reply({ finishes: store.list() });
+  if (request.method === "GET") {
+    const all = store.list();
+    const finishes = accessControl?.filterList !== undefined ? await accessControl.filterList(all) : all;
+    return reply({ finishes });
+  }
   if (request.method !== "POST") return reply({ error: { code: "method_not_allowed", message: "Use GET or POST /api/seen" } }, 405);
   const text = await readSeenBody(request);
   if (text === null) return reply({ error: { code: "too_large", message: "A read finish is at most 8 KB" } }, 413);
@@ -231,6 +242,10 @@ export async function handleSeenRequest(request: Request, store: SeenStore): Pro
   try { raw = JSON.parse(text); } catch { return badRequest("invalid_json", "The body is not JSON"); }
   const finish = seenFinishBody(raw);
   if (finish === null) return badRequest("invalid_body", "Send { pc, epoch, pane: string, id: positive integer, answer?: string }");
+  if (accessControl?.authorizeFinish !== undefined) {
+    const denied = await accessControl.authorizeFinish(finish);
+    if (denied !== null) return denied;
+  }
   try { return reply(await store.record(finish, seenPresentationOf(raw))); }
   catch (error) {
     if (error instanceof SeenBusyError) return reply({ error: { code: "seen_busy", message: error.message } }, 503);

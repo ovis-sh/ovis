@@ -11,14 +11,25 @@ export const HC_METHODS = [
   "doc.get",
   "doc.set",
   "events.subscribe",
+  "file.edit",
+  "file.read",
+  "file.write",
   "hello",
+  "machine.add",
+  "machine.connect",
   "machine.exec",
   "machine.list",
+  "machine.rename",
+  "machine.rm",
+  "rpc.discover",
   "server.restart",
   "server.status",
+  "server.stop",
+  "templates.list",
   "terminal.attach",
   "terminal.get",
   "terminal.interrupt",
+  "terminal.keep",
   "terminal.keys",
   "terminal.kill",
   "terminal.label",
@@ -28,6 +39,7 @@ export const HC_METHODS = [
   "terminal.rm",
   "terminal.run",
   "terminal.send",
+  "terminal.wait",
 ] as const;
 
 const REF_PREFIX = "#/components/schemas/";
@@ -41,6 +53,10 @@ export function methodTypeName(method: string): string {
   return method.split(/[._]/).map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join("");
 }
 
+function isExternalRef(ref: string): boolean {
+  return ref.startsWith("https://") || ref.startsWith("http://");
+}
+
 function walkRefs(node: unknown, onRef: (name: string) => void): void {
   if (Array.isArray(node)) {
     for (const item of node) walkRefs(item, onRef);
@@ -48,8 +64,9 @@ function walkRefs(node: unknown, onRef: (name: string) => void): void {
   }
   if (!node || typeof node !== "object") return;
   for (const [key, value] of Object.entries(node as Json)) {
-    if (key === "$ref" && typeof value === "string") onRef(refName(value));
-    else walkRefs(value, onRef);
+    if (key === "$ref" && typeof value === "string") {
+      if (!isExternalRef(value)) onRef(refName(value));
+    } else walkRefs(value, onRef);
   }
 }
 
@@ -58,6 +75,7 @@ function tsType(def: unknown, indent: string): string {
   if (def === true || !def || typeof def !== "object" || Object.keys(def).length === 0) return "unknown";
   const node = def as Json;
   if (Object.hasOwn(node, "const")) return JSON.stringify(node.const);
+  if (typeof node.$ref === "string" && isExternalRef(node.$ref)) return "Record<string, unknown>";
   if (typeof node.$ref === "string" && node.$ref.startsWith("#/$defs/")) return node.$ref.slice(8);
   if (node.$ref) return refName(node.$ref);
   if (node.enum) {

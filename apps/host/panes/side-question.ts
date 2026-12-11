@@ -831,6 +831,7 @@ export interface SideQuestionSources {
   /** the folder a run's own scratch folders go in */
   scratchRoot?: string;
   agyPollMs?: number;
+  authorizePane?: (paneId: string) => Promise<Response | null>;
 }
 
 let asking = 0;
@@ -859,6 +860,10 @@ export async function handleSideQuestionRequest(request: Request, pathname: stri
   if (payload.thread !== undefined && (typeof payload.thread !== "string" || !payload.thread)) return badRequest("invalid_thread", "thread must be the one an answer named");
   if (asking >= MAX_ASKING) return failure(busy());
   const paneId = payload.pane_id;
+  if (sources.authorizePane !== undefined) {
+    const denied = await sources.authorizePane(paneId);
+    if (denied !== null) return denied;
+  }
   const question = payload.question.trim();
   asking++;
   try {

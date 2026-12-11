@@ -5,7 +5,7 @@ import { claimServerState, machineEngine, machineFailure, machineHerdrBinary, ma
 import { ProfileFolderError, profileFolderRefusal } from "./platform/profile-marker.ts";
 import { holdForLife, OwnerGuardBusy, OwnerGuardUnavailable } from "./platform/owner-guard.ts";
 import { fleetPreview } from "./platform/preview.ts";
-import { createCore, type SocketData } from "./core/index.ts";
+import { createCore, FAP_SEEN_EPOCH, isFapTarget, type SocketData } from "./core/index.ts";
 import { ClientConnectionLog } from "./routes/client-connection-log.ts";
 import { RequestLog } from "./routes/request-log.ts";
 import { RelayReceiptIds } from "./services/machines/machine-relay.ts";
@@ -558,7 +558,10 @@ export function createServer(
     paneVacated: (paneId) => { approvals.forget(paneId); codexServers.forget(paneId); },
   }, devices, preferences, usage, usageLogin, browserSnapshot, TYPED_SETTLE_MS, KEY_SETTLE_MS, SUBMIT_DEADLINE_MS, SUBMIT_DELAY_MS, DRAFT_CLEAR_WAIT_MS, DRAFT_CLEAR_POLL_MS });
   const { machines, collector, queueFirstMessage, push } = core;
-  const seen = new SeenStore(stateDir, (pc, epoch) => machines?.finishEnded(pc, epoch) ?? false);
+  const seen = new SeenStore(stateDir, (pc, epoch) => epoch === FAP_SEEN_EPOCH ? false : (machines?.finishEnded(pc, epoch) ?? false));
+  seen.subscribe((finish) => {
+    if (finish.pc === LOCAL_MACHINE && isFapTarget(finish.pane)) core.fapSeen(finish);
+  });
   machines?.subscribe((event) => {
     if (event.type !== "machine-message" || event.machine_id === LOCAL_MACHINE || event.message.type !== "pane-moved") return;
     void seen.moved(event.machine_id, event.message.from, event.message.to).catch((error) => console.warn("seen: could not carry remote reads:", error));
@@ -568,7 +571,7 @@ export function createServer(
   const seenMarker = capabilities().seen === "label" ? coreSeenMarker() : null;
   // returned to the store, whose close() waits for it: a receipt saved during shutdown still reaches `herdr.seen`
   const markSeen = (finish: SeenFinish, again: boolean): Promise<void> | undefined => {
-    if (!seenMarker || finish.pc !== LOCAL_MACHINE || machines?.finishEnded(finish.pc, finish.epoch) !== false) return;
+    if (!seenMarker || isFapTarget(finish.pane) || finish.pc !== LOCAL_MACHINE || machines?.finishEnded(finish.pc, finish.epoch) !== false) return;
     const pane = machines.list().find((machine) => machine.id === LOCAL_MACHINE)?.snapshot?.panes.find((candidate) => candidate.pane_id === finish.pane);
     if (pane?.agent_status !== "done" || pane.finish_id !== finish.id) return;
     return seenMarker.mark(finish.pane, again).catch((error: unknown) => console.warn(`herdr-core: could not mark ${finish.pane} seen:`, error));

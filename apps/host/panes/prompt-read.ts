@@ -783,6 +783,7 @@ export interface PromptRequestOptions {
   answerDeadlineMs?: number;
   clock?: AnswerClock;
   beforeKey?: ((paneId: string, agent: string, deadline: AbortSignal) => Promise<void>) | undefined;
+  authorizePane?: (paneId: string) => Promise<Response | null>;
 }
 
 /**

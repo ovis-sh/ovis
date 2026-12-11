@@ -13,6 +13,7 @@ import { omoRuns, omoTasks } from "../agents/omo/omo-tasks.ts";
 import type { OpencodeSubagentStatus } from "../agents/opencode/opencode-subagents.ts";
 import type { AgentTaskStatus } from "../panes/agent-tasks.ts";
 import { isTaskAgent } from "../../../packages/protocol/task-agents.ts";
+import type { PaneAccess, PaneAccessCaller } from "../services/fap/pane-access.ts";
 
 export type TaskTrackers = {
   omo: Pick<OmoStatus, "sessionOf"> & Partial<Pick<OmoStatus, "jobsOf">>;
@@ -20,14 +21,20 @@ export type TaskTrackers = {
   opencodeAgents: Pick<OpencodeSubagentStatus, "sessionOf" | "ensure" | "tasksOf" | "beginRead">;
   taskAgents?: Pick<AgentTaskStatus, "track"> & Partial<Pick<AgentTaskStatus, "tasksOf" | "piTasksOf">>;
   gjc?: Pick<OmoStatus, "runs" | "detachedOf">;
+  paneAccess?: PaneAccess;
+  caller?: PaneAccessCaller;
 };
 
-export async function handleTasksRequest(request: Request, url: URL, pathname: string, { omo, claudeAgents, opencodeAgents, taskAgents, gjc }: TaskTrackers): Promise<Response | null> {
+export async function handleTasksRequest(request: Request, url: URL, pathname: string, { omo, claudeAgents, opencodeAgents, taskAgents, gjc, paneAccess, caller }: TaskTrackers): Promise<Response | null> {
   if (pathname === "/api/pane/omo-tasks") {
     setRequestRoute(pathname);
     if (request.method !== "GET") return badRequest("method_not_allowed", "use GET");
     const paneId = url.searchParams.get("pane_id");
     if (!paneId) return badRequest("missing_pane_id", "pane_id query parameter is required");
+    if (paneAccess !== undefined && caller !== undefined) {
+      const denied = await paneAccess.authorizePanes(caller, [paneId]);
+      if (denied !== null) return denied;
+    }
     const server_time = new Date().toISOString();
     // A cached task list can outlive its agent in the pane. Unless a native
     // tracker already knows the live session, ask herdr before consulting it.

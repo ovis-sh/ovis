@@ -123,6 +123,12 @@ export type HerdrPane = PaneInfo & {
    * a change is seen, and from older servers.
    */
   changed_at?: number;
+  /** True when this pane was created via FAP terminal handoff and must be hidden/refused for open LAN and Portal visitors. */
+  fap_owner_only?: true;
+  /** Canonical FAP thread id recorded on a handed-off hc terminal (`ovis.fap_thread`). */
+  fap_thread?: string;
+  /** FAP terminal handoff mode recorded on a handed-off hc terminal (`ovis.handoff_mode`). */
+  fap_handoff_mode?: string;
 };
 /** This PC's core confirmed that programs stop at the last logout. */
 export interface LogoutWarning { linger_user: string | null }

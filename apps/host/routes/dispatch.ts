@@ -42,7 +42,9 @@ import type { PiSessionReader } from "../agents/pi/pi-session-metadata.ts";
 import type { HerdrSidebarConfig } from "../herdr-host/herdr-sidebar.ts";
 import { MachineRelay, type RelayReceiptIds } from "../services/machines/machine-relay.ts";
 import { sameOrigin } from "../services/access/machine-security.ts";
-import { FAP_SOCKET_PATH, handleFapSocket } from "./fap-routes.ts";
+import { FAP_HANDOFF_TERMINAL_PATH, FAP_RELEASE_HANDOFF_PATH, FAP_SOCKET_PATH, handleFapHandoffTerminal, handleFapReleaseHandoff, handleFapSocket } from "./fap-routes.ts";
+import { experimentalFapHandoffEnabled } from "../services/fap/ops.ts";
+import { markRestrictedSocket, type PaneAccessCaller } from "../services/fap/pane-access.ts";
 import type { ServerOptions } from "./server-options.ts";
 import type { CLIProxyRoutes } from "./cliproxy-routes.ts";
 import type { UsageLoginService } from "../services/usage/usage-login.ts";
@@ -553,14 +555,27 @@ const OTHER_MACHINE_FILES = /^\/api\/(?:fs\/|pane\/(?:files|docs|image)$|workspa
 
 /** Another PC's files, this PC as another server's bridge, its PCs and their links, and the sockets: the terminal's and the agent link's. */
 function pcRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
-  const { request, url, headers, ctx, windowPcAction, access, bridgeAuthorized, loopback, requestIngress, ownWindow, windowCredential, joinViewer, untilRefused, profileRoster, engineRefusal, readOnly, portalRecheckMs } = route;
+  const { request, url, headers, ctx, windowPcAction, access, bridgeAuthorized, loopback, requestIngress, ownWindow, windowCredential, joinViewer, untilRefused, profileRoster, engineRefusal, readOnly, portalRecheckMs, vouchedPeerDevice } = route;
   let { pathname } = route;
   const { options, token, bootId, devices, preferences, herdrSidebar, browserSnapshot, seen } = ctx.services;
-  const { sidecar, clientSnapshot, machines } = ctx.services.core;
+  const { sidecar, clientSnapshot, machines, paneAccess } = ctx.services.core;
+  const caller: PaneAccessCaller = { access, bridgeAuthorized, headers: request.headers, vouchedPeerPc: vouchedPeerDevice !== null };
   // the panes' files are on another machine: this disk's would be shown, listed, diffed or written as theirs,
   // so what is read there is read there (herdr-core/machine-files.ts), and the rest is refused
   if (options.localFiles === false && OTHER_MACHINE_FILES.test(pathname)) return (async () => {
     setRequestRoute(pathname);
+    if (paneAccess.isRestricted(caller)) {
+      const paneId = url.searchParams.get("pane_id");
+      if (paneId) {
+        const denied = await paneAccess.authorizePanes(caller, [paneId]);
+        if (denied !== null) return denied;
+      }
+      const pathParam = url.searchParams.get("path") ?? url.searchParams.get("directory") ?? url.searchParams.get("root");
+      if (pathParam && pathParam.trim() !== "") {
+        const deniedPath = await paneAccess.authorizeFilePath(caller, pathParam, { paneId });
+        if (deniedPath !== null) return deniedPath;
+      }
+    }
     const paneCwd = (paneId: string) => paneContext(paneId).then((context) => context.cwd, () => null);
     try {
       const served = options.machineFiles ? await handleMachineFileRequest(request, url, pathname, options.machineFiles(), paneCwd) : null;
@@ -602,7 +617,7 @@ function pcRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
     if (pathname.startsWith("/api/machines/local/")) {
       if (!sameOrigin(request) || (request.method !== "GET" && request.headers.get("x-herdr-machine") !== "1")) return jsonResponse({ error: { code: "invalid_origin", message: "Use PC controls from this app" } }, 403);
       pathname = pathname.replace("/api/machines/local/", "/api/");
-      if (!/^\/api\/(session|agents|agent-catalog$|agent-catalog\/(?:install|sign-in)$|integrations|pane\/|workspace\/|worktree\/|tab\/|layout\/ratio$|agent\/(?:rename|commands)$|plugins\/actions$|plugin\/action$|sessions\/(?:history|resume)$)/.test(pathname)) return badRequest("invalid_route", "Unknown PC endpoint");
+      if (!/^\/api\/(session|agents|agent-catalog$|agent-catalog\/(?:install|sign-in)$|integrations|fap\/(?:handoff-terminal|release-handoff)$|pane\/|workspace\/|worktree\/|tab\/|layout\/ratio$|agent\/(?:rename|commands)$|plugins\/actions$|plugin\/action$|sessions\/(?:history|resume)$)/.test(pathname)) return badRequest("invalid_route", "Unknown PC endpoint");
       url.pathname = pathname;
       route.pathname = pathname;
     } else return (async () => {
@@ -623,7 +638,8 @@ function pcRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
       const endsWith = deviceId ? (close: () => void) => devices.onRevoke(deviceId, close) : openAccess ? (close: () => void) => devices.endWithGate(close) : portalRecheckMs !== undefined ? (close: () => void) => { const timer = setTimeout(close, portalRecheckMs); return () => clearTimeout(timer); } : undefined;
       // and with a lock, when what let it in is a grant the lock refuses, or with a block of the tailnet node it came from
       const ends = untilRefused === undefined ? endsWith : (close: () => void) => { const stops = [untilRefused(close), endsWith?.(close)]; return () => { for (const stop of stops) stop?.(); }; };
-      const response = await handleMachineRequest(request, machines, ends, preferences, readOnly, herdrSidebar, seen, pairings, ctx.relayBodyBudget, ownerAccess(access), devices.opensAll(), devices, ctx.port, windowCredential);
+      const restricted = paneAccess.isRestricted(caller);
+      const response = await handleMachineRequest(request, machines, ends, preferences, readOnly, herdrSidebar, seen, pairings, ctx.relayBodyBudget, ownerAccess(access), devices.opensAll(), devices, ctx.port, windowCredential, restricted ? { hideFapOwnerOnly: true, paneAccess } : undefined);
       response.headers.set("cache-control", "no-store");
       if (issuedKey !== null && response.ok) response.headers.append("set-cookie", streamCookie(issuedKey, isSecureRequest(request)));
       return response;
@@ -649,7 +665,7 @@ function pcRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
       try {
         const watch = readOnly;
         relay = new MachineRelay(machines, machineId, watch, browserSnapshot,
-          (browser) => ctx.services.relayReceiptIds.scope(machineId, principal, browser), commandBrowser);
+          (browser) => ctx.services.relayReceiptIds.scope(machineId, principal, browser), commandBrowser, !ownerAccess(access));
         await relay.ready;
         const upgraded = ctx.upgrade(request, { headers, data: connectionData({ relay, deviceId, readOnly: watch, ...(access.level === "full" && access.via === "open" ? { open: true } : {}), ...recheck, ...(untilRefused ? { untilLock: untilRefused } : {}) }) });
         if (upgraded) return undefined;
@@ -669,29 +685,62 @@ function pcRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
     const keys = issuedKey === null ? presentedKeys : [issuedKey];
     if (issuedKey !== null) headers.append("set-cookie", streamCookie(issuedKey, isSecureRequest(request)));
     const openAccess = access.level === "full" && access.via === "open";
+    const restricted = paneAccess.isRestricted(caller);
     const machineEvents = useMachineEvents ? {
       manager: machines, preferences, herdrSidebar, seen,
       ...(windowCredential ? {} : { hidden: (id: string) => machines.ownWindowDrives(id) }),
+      ...(restricted ? { hideFapOwnerOnly: true, paneAccess } : {}),
       pairings: machinePairingEvents(ctx, access, keys, joinViewer),
     } : undefined;
     const managedReceipts = options.bridgeOnly === true && ctx.peer.kind !== "relay" && bearerMatches(request, token);
-    const upgraded = ctx.upgrade(request, { headers, data: connectionData({ ...(machineEvents === undefined ? {} : { machineEvents }), deviceId, ...(commandBrowser === undefined ? {} : { commandBrowser }), managedReceipts, ...(ctx.peer.kind === "relay" && ctx.peer.device.id === deviceId && ctx.peer.key ? { provedKey: ctx.peer.key } : {}), readOnly, ...(openAccess && !bridgeAuthorized ? { open: true } : {}), bridge: bridgeAuthorized, ...(surface ? { surface } : {}), ...(ingress === undefined ? {} : { ingress }), ...recheck, ...(untilRefused ? { untilLock: untilRefused } : {}) }) });
+    const baseData = connectionData({ ...(machineEvents === undefined ? {} : { machineEvents }), deviceId, ...(commandBrowser === undefined ? {} : { commandBrowser }), managedReceipts, ...(ctx.peer.kind === "relay" && ctx.peer.device.id === deviceId && ctx.peer.key ? { provedKey: ctx.peer.key } : {}), readOnly, ...(openAccess && !bridgeAuthorized ? { open: true } : {}), bridge: bridgeAuthorized, ...(surface ? { surface } : {}), ...(ingress === undefined ? {} : { ingress }), ...recheck, ...(untilRefused ? { untilLock: untilRefused } : {}) });
+    const data = restricted ? markRestrictedSocket(baseData, paneAccess) : baseData;
+    const upgraded = ctx.upgrade(request, { headers, data });
     if (upgraded) return undefined;
     return new Response("websocket upgrade required", { status: 426 });
   })();
+  const fapDisabled = options.localFiles === false || options.fapDisabled === true;
+  const fapHandoffEnabled = experimentalFapHandoffEnabled(options.experimentalFapHandoff);
   if (pathname === FAP_SOCKET_PATH) {
     setRequestRoute(pathname);
+    if (fapDisabled) {
+      return jsonResponse({ error: { code: "unsupported", message: "This machine is an hc-only proxy and does not expose a FAP agent link" } }, 400);
+    }
     const deviceId = access.level === "full" ? access.device?.id : undefined;
-    return handleFapSocket(
-      request,
-      access,
-      (owner, socketReadOnly = false) =>
-        ctx.upgrade(request, { headers, data: connectionData({ relay: owner, deviceId, readOnly: socketReadOnly, ...(untilRefused ? { untilLock: untilRefused } : {}) }) }),
+    return handleFapSocket(request, access, (owner, socketReadOnly = false) =>
+      ctx.upgrade(request, { headers, data: connectionData({ relay: owner, deviceId, readOnly: socketReadOnly, ...(untilRefused ? { untilLock: untilRefused } : {}) }) }),
       {
+        hub: ctx.services.core.fapHub,
+        ...(options.fapLink === undefined ? {} : { bridge: options.fapLink }),
         ...(options.fapDisabled !== undefined ? { fapDisabled: options.fapDisabled } : {}),
         ...(options.localFiles !== undefined ? { localFiles: options.localFiles } : {}),
-      },
-    );
+      });
+  }
+  if (pathname === FAP_HANDOFF_TERMINAL_PATH) {
+    setRequestRoute(pathname);
+    if (fapDisabled) {
+      return jsonResponse({ error: { code: "unsupported", message: "This machine is an hc-only proxy and does not expose a FAP agent link" } }, 400);
+    }
+    return handleFapHandoffTerminal(request, access, {
+      hub: ctx.services.core.fapHub,
+      featureEnabled: fapHandoffEnabled,
+      onPaneLaunched: (paneId, meta) => paneAccess.markPrivatePane(paneId, meta),
+      ...(options.fapDisabled !== undefined ? { fapDisabled: options.fapDisabled } : {}),
+      ...(options.localFiles !== undefined ? { localFiles: options.localFiles } : {}),
+      ...(options.fapHandoffLauncher === undefined ? {} : { launchTerminal: options.fapHandoffLauncher }),
+      ...(options.codexHome === undefined ? {} : { codexHome: options.codexHome }),
+    });
+  }
+  if (pathname === FAP_RELEASE_HANDOFF_PATH) {
+    setRequestRoute(pathname);
+    if (fapDisabled) {
+      return jsonResponse({ error: { code: "unsupported", message: "This machine is an hc-only proxy and does not expose a FAP agent link" } }, 400);
+    }
+    return handleFapReleaseHandoff(request, access, ctx.services.core.fapHub, {
+      featureEnabled: fapHandoffEnabled,
+      ...(options.fapDisabled !== undefined ? { fapDisabled: options.fapDisabled } : {}),
+      ...(options.localFiles !== undefined ? { localFiles: options.localFiles } : {}),
+    });
   }
   return NO_ROUTE;
 }

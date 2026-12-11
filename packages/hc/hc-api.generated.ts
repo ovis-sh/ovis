@@ -13,6 +13,8 @@ export interface AttachResult {
   terminal: Terminal;
 }
 
+export type Children = "all" | "any" | (string & {});
+
 export interface CoreInfo {
   id: string;
   name: string;
@@ -46,6 +48,11 @@ export interface DocSetResult {
   version: number;
 }
 
+export interface Edit {
+  new: string;
+  old: string;
+}
+
 export interface EventsSubscribeParams {
   children_of?: string | null;
   docs?: string[];
@@ -61,6 +68,40 @@ export interface ExecResult {
   stdout: string;
   timed_out: boolean;
   truncated: boolean;
+}
+
+export interface FileEditParams {
+  cwd?: string | null;
+  edits: Edit[];
+  on?: string | null;
+  path: string;
+}
+
+export interface FileReadParams {
+  cwd?: string | null;
+  limit?: number | null;
+  offset?: number | null;
+  on?: string | null;
+  path: string;
+}
+
+export interface FileReadResult {
+  first: number;
+  last: number;
+  lines: number;
+  text: string;
+}
+
+export interface FileResult {
+  bytes: number;
+  path: string;
+}
+
+export interface FileWriteParams {
+  cwd?: string | null;
+  data: string;
+  on?: string | null;
+  path: string;
 }
 
 export interface FirstMessage {
@@ -133,6 +174,31 @@ export interface LoginSession {
   user: number;
 }
 
+export interface Machine {
+  host: string;
+  id: string;
+  keeps_running_after_logout?: boolean | null;
+  logout_linger_user?: string | null;
+  name: string;
+  session?: string | null;
+  target: string;
+  temporary?: boolean;
+  version: string;
+  via?: boolean;
+}
+
+export interface MachineAddParams {
+  name?: string | null;
+  session?: string | null;
+  target?: string | null;
+  temporary?: boolean;
+  via?: string | null;
+}
+
+export interface MachineConnectParams {
+  machine: string;
+}
+
 export interface MachineExecParams {
   argv?: string[];
   cwd?: string | null;
@@ -147,6 +213,15 @@ export type MachineListParams = Record<string, never>;
 
 export interface MachineListResult {
   machines: MachineView[];
+}
+
+export interface MachineRenameParams {
+  machine: string;
+  new_name: string;
+}
+
+export interface MachineRmParams {
+  machine: string;
 }
 
 export interface MachineView {
@@ -180,6 +255,8 @@ export interface ReadResult {
 export interface RemoveResult {
   removed: string;
 }
+
+export type RpcDiscoverParams = Record<string, never>;
 
 export interface RunResult {
   address: string;
@@ -232,6 +309,8 @@ export interface ServerRestartParams {
 
 export type ServerStatusParams = Record<string, never>;
 
+export type ServerStopParams = Record<string, never>;
+
 export interface Status {
   app?: string;
   kind?: string | null;
@@ -263,6 +342,19 @@ export interface SubscribeResult {
   channel?: number | null;
   seq: number;
   terminals: Terminal[];
+}
+
+export interface TemplateInfo {
+  command: string;
+  description: string;
+  error?: string | null;
+  name: string;
+}
+
+export type TemplatesListParams = Record<string, never>;
+
+export interface TemplatesResult {
+  templates: TemplateInfo[];
 }
 
 export interface Terminal {
@@ -321,6 +413,11 @@ export interface TerminalGetParams {
 export interface TerminalInterruptParams {
   terminal: string;
   timeout?: number | null;
+}
+
+export interface TerminalKeepParams {
+  keep: boolean;
+  terminal: string;
 }
 
 export interface TerminalKeysParams {
@@ -393,6 +490,14 @@ export interface TerminalSendParams {
   wait?: boolean;
 }
 
+export interface TerminalWaitParams {
+  caller?: string | null;
+  children?: Children | null;
+  output?: string | null;
+  terminal?: string | null;
+  timeout?: number | null;
+}
+
 export interface WaitResult {
   children: WaitResult[];
   ended: boolean;
@@ -410,14 +515,25 @@ export interface HcMethods {
   "doc.get": { params: DocGetParams; result: DocGetResult };
   "doc.set": { params: DocSetParams; result: DocSetResult };
   "events.subscribe": { params: EventsSubscribeParams; result: SubscribeResult };
+  "file.edit": { params: FileEditParams; result: FileResult };
+  "file.read": { params: FileReadParams; result: FileReadResult };
+  "file.write": { params: FileWriteParams; result: FileResult };
   "hello": { params: HelloParams; result: HelloResult };
+  "machine.add": { params: MachineAddParams; result: Machine };
+  "machine.connect": { params: MachineConnectParams; result: MachineView };
   "machine.exec": { params: MachineExecParams; result: ExecResult };
   "machine.list": { params: MachineListParams; result: MachineListResult };
+  "machine.rename": { params: MachineRenameParams; result: Machine };
+  "machine.rm": { params: MachineRmParams; result: RemoveResult };
+  "rpc.discover": { params: RpcDiscoverParams; result: Record<string, unknown> };
   "server.restart": { params: ServerRestartParams; result: StopResult };
   "server.status": { params: ServerStatusParams; result: StatusResult };
+  "server.stop": { params: ServerStopParams; result: StopResult };
+  "templates.list": { params: TemplatesListParams; result: TemplatesResult };
   "terminal.attach": { params: TerminalAttachParams; result: AttachResult };
   "terminal.get": { params: TerminalGetParams; result: Terminal };
   "terminal.interrupt": { params: TerminalInterruptParams; result: InterruptResult };
+  "terminal.keep": { params: TerminalKeepParams; result: Terminal };
   "terminal.keys": { params: TerminalKeysParams; result: KeysResult };
   "terminal.kill": { params: TerminalKillParams; result: Terminal };
   "terminal.label": { params: TerminalLabelParams; result: Terminal };
@@ -427,6 +543,7 @@ export interface HcMethods {
   "terminal.rm": { params: TerminalRmParams; result: RemoveResult };
   "terminal.run": { params: TerminalRunParams; result: RunResult };
   "terminal.send": { params: TerminalSendParams; result: SendResult };
+  "terminal.wait": { params: TerminalWaitParams; result: WaitResult };
 }
 
 export type HcMethod = keyof HcMethods;

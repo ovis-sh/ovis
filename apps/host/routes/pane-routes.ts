@@ -30,6 +30,7 @@ import { claudeRewindOpen } from "../agents/claude/claude-input.ts";
 import { expandedDirectory } from "../services/files/directories.ts";
 import { ConversationDiagnostics } from "../panes/conversation-diagnostics.ts";
 import type { ApprovalHub } from "../approvals/hub.ts";
+import { findLayoutNeighbor, ownerOnlyRefusalResponse, type PaneAccess, type PaneAccessCaller } from "../services/fap/pane-access.ts";
 
 const conversationDiagnostics = new ConversationDiagnostics();
 
@@ -67,7 +68,7 @@ async function paneReason(paneId: string, reason: ReturnType<typeof unavailableR
   }
 }
 
-export type PaneStores = { codexHome?: string; grokHome?: string; museData?: string; opencodeDb?: string; devinDbPath?: string; hermesHome?: string; openCodeStateDir?: string; approvals?: Pick<ApprovalHub, "contextOf">; serialize?: <T>(paneId: string, task: () => Promise<T>) => Promise<T>; settleAfterTyping?: (paneId: string) => Promise<void>; personTyped?: (paneId: string) => void };
+export type PaneStores = { codexHome?: string; grokHome?: string; museData?: string; opencodeDb?: string; devinDbPath?: string; hermesHome?: string; openCodeStateDir?: string; approvals?: Pick<ApprovalHub, "contextOf">; serialize?: <T>(paneId: string, task: () => Promise<T>) => Promise<T>; settleAfterTyping?: (paneId: string) => Promise<void>; personTyped?: (paneId: string) => void; paneAccess?: PaneAccess; caller?: PaneAccessCaller };
 
 /** the sides herdr's pane.swap and pane.resize take, and a move's side of its target; anything else is refused before the RPC, which would answer invalid_request */
 const isPaneDirection = (value: unknown): value is PaneDirection => value === "left" || value === "right" || value === "up" || value === "down";
@@ -84,6 +85,14 @@ function pagePromptsOf(raw: string | null): number | undefined {
 }
 
 export async function handlePaneRequest(request: Request, url: URL, pathname: string, options: PaneStores): Promise<Response | null> {
+  const authorizePanes = async (paneIds: readonly string[]): Promise<Response | null> =>
+    options.paneAccess !== undefined && options.caller !== undefined ? options.paneAccess.authorizePanes(options.caller, paneIds) : null;
+  const authorizeTab = async (tabId: string): Promise<Response | null> =>
+    options.paneAccess !== undefined && options.caller !== undefined ? options.paneAccess.authorizeTab(options.caller, tabId) : null;
+  const authorizeFilePath = async (targetPath: string, paneId?: string | null): Promise<Response | null> =>
+    options.paneAccess !== undefined && options.caller !== undefined
+      ? options.paneAccess.authorizeFilePath(options.caller, targetPath, paneId === undefined ? undefined : { paneId })
+      : null;
 
   if (pathname === "/api/pane/rename") {
     setRequestRoute(pathname);
@@ -92,6 +101,8 @@ export async function handlePaneRequest(request: Request, url: URL, pathname: st
     if (payload instanceof Response) return payload;
     if (typeof payload.pane_id !== "string" || payload.pane_id.length === 0) return badRequest("missing_pane_id", "pane_id is required");
     if (typeof payload.label !== "string") return badRequest("missing_label", "label is required");
+    const denied = await authorizePanes([payload.pane_id]);
+    if (denied !== null) return denied;
     try {
       await paneRename(payload.pane_id, payload.label.length === 0 ? null : payload.label);
       return jsonResponse({ ok: true });
@@ -107,6 +118,8 @@ export async function handlePaneRequest(request: Request, url: URL, pathname: st
     if (payload instanceof Response) return payload;
     if (typeof payload.pane_id !== "string" || payload.pane_id.length === 0) return badRequest("missing_pane_id", "pane_id is required");
     if (payload.name !== null && typeof payload.name !== "string") return badRequest("invalid_name", "name must be a string, or null to clear it");
+    const denied = await authorizePanes([payload.pane_id]);
+    if (denied !== null) return denied;
     try {
       await agentRename(payload.pane_id, payload.name);
       return jsonResponse({ ok: true });
@@ -126,6 +139,10 @@ export async function handlePaneRequest(request: Request, url: URL, pathname: st
     const directory = (url.searchParams.get("cwd") ?? "").trim();
     const cwd = directory === "" ? null : expandedDirectory(directory);
     if (directory !== "" && cwd === null) return badRequest("invalid_cwd", "cwd must be an existing directory");
+    if (cwd !== null) {
+      const denied = await authorizeFilePath(cwd);
+      if (denied !== null) return denied;
+    }
     try {
       // OpenCode types its skills one way per version: before any pane runs it, its service file says which
       return jsonResponse({ commands: await scanPaneCommands(agent, cwd, undefined, agent === "opencode" ? openCodeInstalledVersion(options.openCodeStateDir) : undefined, request.signal) });
@@ -140,6 +157,8 @@ export async function handlePaneRequest(request: Request, url: URL, pathname: st
     if (request.method !== "GET") return badRequest("method_not_allowed", "use GET");
     const paneId = url.searchParams.get("pane_id");
     if (!paneId) return badRequest("missing_pane_id", "pane_id query parameter is required");
+    const denied = await authorizePanes([paneId]);
+    if (denied !== null) return denied;
     try {
       const context = await paneContext(paneId);
       if (pathname === "/api/pane/commands") {
@@ -175,6 +194,8 @@ export async function handlePaneRequest(request: Request, url: URL, pathname: st
     if (request.method !== "GET") return badRequest("method_not_allowed", "use GET");
     const paneId = url.searchParams.get("pane_id");
     if (!paneId) return badRequest("missing_pane_id", "pane_id query parameter is required");
+    const denied = await authorizePanes([paneId]);
+    if (denied !== null) return denied;
     try {
       return jsonResponse(await paneDocuments((await paneContext(paneId)).cwd, request.signal));
     } catch (error) {
@@ -187,6 +208,8 @@ export async function handlePaneRequest(request: Request, url: URL, pathname: st
     if (request.method !== "GET") return badRequest("method_not_allowed", "use GET");
     const paneId = url.searchParams.get("pane_id");
     if (!paneId) return badRequest("missing_pane_id", "pane_id query parameter is required");
+    const denied = await authorizePanes([paneId]);
+    if (denied !== null) return denied;
     const linesRaw = url.searchParams.get("lines");
     // herdr's pane.read takes a uint32: anything else is refused here instead of reaching the RPC.
     // The raw text is checked, not Number()'s answer: Number() reads "" as 0 and rounds a spelling
@@ -213,6 +236,8 @@ export async function handlePaneRequest(request: Request, url: URL, pathname: st
     const payload = await readJsonObject(request);
     if (payload instanceof Response) return payload;
     if (typeof payload.pane_id !== "string" || payload.pane_id.length === 0) return badRequest("missing_pane_id", "pane_id is required");
+    const denied = await authorizePanes([payload.pane_id]);
+    if (denied !== null) return denied;
     if (typeof payload.query !== "string" || payload.query.length === 0 || payload.query.length > 1024) return badRequest("invalid_query", "query must contain 1 to 1024 characters");
     if (payload.direction !== "forward" && payload.direction !== "backward") return badRequest("invalid_direction", "direction must be forward or backward");
     if (payload.jump !== undefined && typeof payload.jump !== "boolean") return badRequest("invalid_jump", "jump must be a boolean");
@@ -244,6 +269,8 @@ export async function handlePaneRequest(request: Request, url: URL, pathname: st
     if (request.method === "GET") {
       const paneId = url.searchParams.get("pane_id");
       if (!paneId) return badRequest("missing_pane_id", "pane_id query parameter is required");
+      const denied = await authorizePanes([paneId]);
+      if (denied !== null) return denied;
       // hc keeps no viewport to scroll (the browser keeps the history), so its pane has no scroll: a viewer polls
       // this every 250 ms while output flows, and asking would read the whole core for that null each time
       if (capabilities().attach === "hc") return jsonResponse({ scroll: null });
@@ -258,6 +285,8 @@ export async function handlePaneRequest(request: Request, url: URL, pathname: st
     if (payload instanceof Response) return payload;
     if (typeof payload.pane_id !== "string" || payload.pane_id.length === 0) return badRequest("missing_pane_id", "pane_id is required");
     if (!isCount(payload.offset_from_bottom)) return badRequest("invalid_offset", "offset_from_bottom must be a non-negative integer");
+    const denied = await authorizePanes([payload.pane_id]);
+    if (denied !== null) return denied;
     try {
       return jsonResponse({ scroll: await paneScroll(payload.pane_id, payload.offset_from_bottom) });
     } catch (error) {
@@ -269,6 +298,8 @@ export async function handlePaneRequest(request: Request, url: URL, pathname: st
     setRequestRoute(pathname);
     const paneId = url.searchParams.get("pane_id");
     if (!paneId) return badRequest("missing_pane_id", "pane_id query parameter is required");
+    const denied = await authorizePanes([paneId]);
+    if (denied !== null) return denied;
     const [anchorRow, anchorCol, cursorRow, cursorCol] = ["anchor_row", "anchor_col", "cursor_row", "cursor_col"]
       .map((name) => { const raw = url.searchParams.get(name); return raw === null || raw === "" ? NaN : Number(raw); });
     if (![anchorRow, anchorCol, cursorRow, cursorCol].every(isCount)) {
@@ -287,6 +318,8 @@ export async function handlePaneRequest(request: Request, url: URL, pathname: st
     if (request.method !== "GET") return badRequest("method_not_allowed", "use GET");
     const paneId = url.searchParams.get("pane_id");
     if (!paneId) return badRequest("missing_pane_id", "pane_id query parameter is required");
+    const denied = await authorizePanes([paneId]);
+    if (denied !== null) return denied;
     const query = url.searchParams.get("q") ?? "";
     const pattern = query.length > MAX_SEARCH_QUERY ? null : searchPattern(query);
     if (pattern === null) return badRequest("invalid_query", `q must hold a word and at most ${MAX_SEARCH_QUERY} characters`);
@@ -308,6 +341,8 @@ export async function handlePaneRequest(request: Request, url: URL, pathname: st
     const paneId = url.searchParams.get("pane_id");
     const ref = url.searchParams.get("ref");
     if (!paneId || !ref) return badRequest("missing_parameter", "pane_id and ref query parameters are required");
+    const denied = await authorizePanes([paneId]);
+    if (denied !== null) return denied;
     try {
       const output = await toolOutput(paneId, ref, options.codexHome, options.opencodeDb, options.hermesHome, options.grokHome, options.museData);
       if (output === null) return jsonResponse({ error: { code: "output_not_found", message: "no such tool call in this pane's conversation" } }, 404);
@@ -324,6 +359,8 @@ export async function handlePaneRequest(request: Request, url: URL, pathname: st
     const paneId = url.searchParams.get("pane_id");
     const ref = url.searchParams.get("ref");
     if (!paneId || !ref) return badRequest("missing_parameter", "pane_id and ref query parameters are required");
+    const denied = await authorizePanes([paneId]);
+    if (denied !== null) return denied;
     try {
       const image = await conversationImage(paneId, ref, options.codexHome, options.opencodeDb, options.grokHome);
       if (image === null) return jsonResponse({ error: { code: "image_not_found", message: "no such image in this pane's conversation" } }, 404);
@@ -343,6 +380,10 @@ export async function handlePaneRequest(request: Request, url: URL, pathname: st
     const paneIds = [...new Set(url.searchParams.getAll("pane_id").filter((id) => id.trim() !== ""))];
     if (paneIds.length === 0) return badRequest("missing_pane_id", "pane_id query parameter is required");
     if (paneIds.length > PANE_SUMMARY_MAX_IDS) return badRequest("too_many_panes", `at most ${PANE_SUMMARY_MAX_IDS} pane_id values`);
+    if (options.paneAccess !== undefined && options.caller !== undefined && options.paneAccess.isRestricted(options.caller)) {
+      const denied = await options.paneAccess.authorizePanes(options.caller, paneIds);
+      if (denied !== null) return denied;
+    }
     // no prototype: a pane id such as `__proto__` is a key like any other
     const summaries: PaneSummaries["summaries"] = Object.create(null);
     const deadline = Date.now() + PANE_SUMMARY_DEADLINE_MS;
@@ -399,6 +440,8 @@ export async function handlePaneRequest(request: Request, url: URL, pathname: st
     setRequestRoute(pathname);
     const paneId = url.searchParams.get("pane_id");
     if (!paneId) return badRequest("missing_pane_id", "pane_id query parameter is required");
+    const denied = await authorizePanes([paneId]);
+    if (denied !== null) return denied;
     const page = {
       before: url.searchParams.get("before") ?? undefined,
       since: url.searchParams.get("since") ?? undefined,
@@ -452,6 +495,8 @@ export async function handlePaneRequest(request: Request, url: URL, pathname: st
     if (payload instanceof Response) return payload;
     if (typeof payload.pane_id !== "string" || !payload.pane_id.trim()) return badRequest("missing_pane_id", "pane_id is required");
     const paneId = payload.pane_id;
+    const denied = await authorizePanes([paneId]);
+    if (denied !== null) return denied;
     const serialize = options.serialize ?? (<T>(_paneId: string, task: () => Promise<T>) => task());
     const personTyped = options.personTyped;
     if (pathname === "/api/pane/input") {
@@ -501,6 +546,8 @@ export async function handlePaneRequest(request: Request, url: URL, pathname: st
     const payload = await readJsonObject<{ pane_id?: string }>(request);
     if (payload instanceof Response) return payload;
     if (typeof payload.pane_id !== "string" || !payload.pane_id.trim()) return badRequest("missing_pane_id", "pane_id is required");
+    const denied = await authorizePanes([payload.pane_id]);
+    if (denied !== null) return denied;
     try {
       // herdr emits pane.closed -> the collector broadcasts session-changed, so
       // every client refetches and the pane leaves sidebars on its own
@@ -520,6 +567,8 @@ export async function handlePaneRequest(request: Request, url: URL, pathname: st
     if (typeof payload.tab_id !== "string" || !payload.tab_id.trim()) return badRequest("missing_tab_id", "tab_id is required");
     if (!Array.isArray(payload.path) || !payload.path.every((step) => typeof step === "boolean")) return badRequest("invalid_path", "path must be an array of booleans");
     if (typeof payload.ratio !== "number" || !Number.isFinite(payload.ratio) || payload.ratio < 0.1 || payload.ratio > 0.9) return badRequest("invalid_ratio", "ratio must be a number from 0.1 to 0.9");
+    const denied = await authorizeTab(payload.tab_id);
+    if (denied !== null) return denied;
     try {
       await layoutSetSplitRatio(payload.tab_id, payload.path, payload.ratio);
       return jsonResponse({ ok: true });
@@ -536,6 +585,8 @@ export async function handlePaneRequest(request: Request, url: URL, pathname: st
     if (typeof payload.pane_id !== "string" || !payload.pane_id.trim()) return badRequest("missing_pane_id", "pane_id is required");
     if (typeof payload.target_pane_id !== "string" || !payload.target_pane_id.trim()) return badRequest("invalid_target_pane_id", "target_pane_id must be a non-empty string");
     if (!isPaneDirection(payload.side)) return badRequest("invalid_side", "side must be left, right, up or down");
+    const denied = await authorizePanes([payload.pane_id, payload.target_pane_id]);
+    if (denied !== null) return denied;
     try {
       const move = await paneMoveBeside(payload.pane_id, payload.target_pane_id, payload.side);
       return layoutResponse({ ok: true, changed: move.changed, reason: move.reason } satisfies PaneMoved);
@@ -557,6 +608,8 @@ export async function handlePaneRequest(request: Request, url: URL, pathname: st
     if (payload instanceof Response) return payload;
     if (typeof payload.pane_id !== "string" || !payload.pane_id.trim()) return badRequest("missing_pane_id", "pane_id is required");
     const paneId = payload.pane_id;
+    const denied = await authorizePanes([paneId]);
+    if (denied !== null) return denied;
     try {
       if (pathname === "/api/pane/focus") {
         await paneFocus(paneId);
@@ -581,10 +634,29 @@ export async function handlePaneRequest(request: Request, url: URL, pathname: st
         if (payload.target_pane_id !== undefined && payload.direction !== undefined) return badRequest("invalid_pane_swap", "provide exactly one of direction or target_pane_id");
         if (payload.target_pane_id !== undefined) {
           if (typeof payload.target_pane_id !== "string" || !payload.target_pane_id.trim()) return badRequest("invalid_target_pane_id", "target_pane_id must be a non-empty string");
-        } else if (!isPaneDirection(payload.direction)) return badRequest("invalid_direction", "direction must be left, right, up or down");
-        const swap = typeof payload.target_pane_id === "string"
-          ? await paneSwapWith(paneId, payload.target_pane_id)
-          : await paneSwap(paneId, payload.direction as PaneDirection);
+          const targetDenied = await authorizePanes([paneId, payload.target_pane_id]);
+          if (targetDenied !== null) return targetDenied;
+          const swap = await paneSwapWith(paneId, payload.target_pane_id);
+          return layoutResponse({ ok: true, changed: swap.changed, reason: swap.reason, target_pane_id: swap.target_pane_id } satisfies PaneSwapped);
+        }
+        if (!isPaneDirection(payload.direction)) return badRequest("invalid_direction", "direction must be left, right, up or down");
+        if (options.paneAccess !== undefined && options.caller !== undefined && options.paneAccess.isRestricted(options.caller)) {
+          let snapshot;
+          try {
+            snapshot = await options.paneAccess.readAuthoritativeSnapshot();
+          } catch {
+            return ownerOnlyRefusalResponse();
+          }
+          const neighbor = findLayoutNeighbor(snapshot, paneId, payload.direction);
+          if (neighbor === null) {
+            return layoutResponse({ ok: true, changed: false, reason: "no_neighbor", target_pane_id: null } satisfies PaneSwapped);
+          }
+          const pairDenied = await options.paneAccess.authorizePanes(options.caller, [paneId, neighbor]);
+          if (pairDenied !== null) return pairDenied;
+          const swap = await paneSwapWith(paneId, neighbor);
+          return layoutResponse({ ok: true, changed: swap.changed, reason: swap.reason, target_pane_id: swap.target_pane_id } satisfies PaneSwapped);
+        }
+        const swap = await paneSwap(paneId, payload.direction);
         return layoutResponse({ ok: true, changed: swap.changed, reason: swap.reason, target_pane_id: swap.target_pane_id } satisfies PaneSwapped);
       }
       if (!isPaneDirection(payload.direction)) return badRequest("invalid_direction", "direction must be left, right, up or down");
@@ -612,6 +684,8 @@ export async function handlePaneRequest(request: Request, url: URL, pathname: st
     }
     if (!isJsonObject(payload)) return badRequest("invalid_body", "request body must be a JSON object");
     if (typeof payload.pane_id !== "string" || !payload.pane_id.trim()) return badRequest("missing_pane_id", "pane_id is required");
+    const denied = await authorizePanes([payload.pane_id]);
+    if (denied !== null) return denied;
     if ((payload.content_type !== undefined && typeof payload.content_type !== "string")
       || (payload.data_base64 !== undefined && typeof payload.data_base64 !== "string")
       || (payload.name !== undefined && typeof payload.name !== "string")) {

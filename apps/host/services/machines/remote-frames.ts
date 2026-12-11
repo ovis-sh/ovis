@@ -1,4 +1,5 @@
 import type { ServerMessage, SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
+import { redactOwnerOnlySnapshot } from "../fap/pane-access.ts";
 
 /** What a field of a row holds: a JSON kind, `?` when it may also be null. */
 export type FieldKind = "string" | "number" | "boolean" | "object" | "string?" | "number?" | "object?";
@@ -17,6 +18,7 @@ export const ROW_FIELDS = {
     core_status_time: "object", copilot_processing: "boolean", background_tasks: "number", background_wait: "boolean", turn_failed: "boolean",
     plan: "object", context: "object", parent_pane_id: "string", own_tab: "boolean", agent_kind: "string", agent_message: "string",
     agent_progress: "number", grid: "object", finish_id: "number", changed_at: "number",
+    fap_owner_only: "boolean", fap_thread: "string", fap_handoff_mode: "string",
   },
   agent: {
     agent: "string?", agent_session: "object?", agent_status: "string", completion_seq: "number?", cwd: "string?", display_agent: "string?",
@@ -62,7 +64,20 @@ export function remoteSnapshot(value: unknown): SessionSnapshot | null {
   if (value["workspaces"] !== undefined && !rows(ROW_FIELDS.workspace, [], value["workspaces"])) return null;
   if (value["tabs"] !== undefined && !rows(ROW_FIELDS.tab, [], value["tabs"])) return null;
   if (value["finish_epoch"] !== undefined && typeof value["finish_epoch"] !== "string") return null;
-  return value as unknown as SessionSnapshot;
+  const snap = value as unknown as SessionSnapshot;
+  // Peer bridges withhold `fap_owner_only` panes at the source, and as a fail-closed backstop any remote snapshot
+  // carrying `fap_owner_only` panes (or private FAP handoff fields) from an older/misbehaving peer is redacted here.
+  const hasFapFields = snap.panes.some(
+    (pane) => pane.fap_owner_only !== undefined || pane.fap_thread !== undefined || pane.fap_handoff_mode !== undefined,
+  );
+  if (!hasFapFields) return snap;
+  const normalized: SessionSnapshot = {
+    ...snap,
+    workspaces: Array.isArray(snap.workspaces) ? snap.workspaces : [],
+    tabs: Array.isArray(snap.tabs) ? snap.tabs : [],
+    layouts: Array.isArray(snap.layouts) ? snap.layouts : [],
+  };
+  return redactOwnerOnlySnapshot(normalized, undefined, { stripFapFields: true });
 }
 
 /**
@@ -74,7 +89,11 @@ export function remoteFrame(raw: string): ServerMessage | null {
   let value: unknown;
   try { value = JSON.parse(raw); } catch { return null; }
   if (!isRecord(value) || typeof value["type"] !== "string") return null;
-  if (value["type"] === "snapshot" && remoteSnapshot(value["snapshot"]) === null) return null;
+  if (value["type"] === "snapshot") {
+    const snap = remoteSnapshot(value["snapshot"]);
+    if (snap === null) return null;
+    return snap === value["snapshot"] ? value as unknown as ServerMessage : { ...value, snapshot: snap } as unknown as ServerMessage;
+  }
   if (value["type"] === "pane-status" && (typeof value["pane_id"] !== "string" || typeof value["agent_status"] !== "string"
     || !(value["finish_epoch"] === undefined || typeof value["finish_epoch"] === "string")
     || !(value["finish_id"] === undefined || Number.isSafeInteger(value["finish_id"])))) return null;

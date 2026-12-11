@@ -11,15 +11,20 @@ import { sessionSnapshot } from "../herdr/client.ts";
 import { badRequest, jsonResponse, setRequestRoute } from "../platform/http.ts";
 import type { OmoStatus } from "../agents/common/line-status.ts";
 import type { SessionPlans } from "../panes/session-plan.ts";
+import type { PaneAccess, PaneAccessCaller } from "../services/fap/pane-access.ts";
 
-export type PlanTrackers = { omo: Pick<OmoStatus, "apply">; claudeAgents: Pick<ClaudeSubagentStatus, "ensure">; plans: Pick<SessionPlans, "known" | "ensure" | "planOf"> };
+export type PlanTrackers = { omo: Pick<OmoStatus, "apply">; claudeAgents: Pick<ClaudeSubagentStatus, "ensure">; plans: Pick<SessionPlans, "known" | "ensure" | "planOf">; paneAccess?: PaneAccess; caller?: PaneAccessCaller };
 
-export async function handlePlanRequest(request: Request, url: URL, pathname: string, { omo, claudeAgents, plans }: PlanTrackers): Promise<Response | null> {
+export async function handlePlanRequest(request: Request, url: URL, pathname: string, { omo, claudeAgents, plans, paneAccess, caller }: PlanTrackers): Promise<Response | null> {
   if (pathname === "/api/pane/plan") {
     setRequestRoute(pathname);
     if (request.method !== "GET") return badRequest("method_not_allowed", "use GET");
     const paneId = url.searchParams.get("pane_id");
     if (!paneId) return badRequest("missing_pane_id", "pane_id query parameter is required");
+    if (paneAccess !== undefined && caller !== undefined) {
+      const denied = await paneAccess.authorizePanes(caller, [paneId]);
+      if (denied !== null) return denied;
+    }
     // Herdr may name an OmO pane `claude`: use its resolved identity before looking up a plan.
     const seen: { pane?: HerdrPane | undefined } = {};
     await within(1000, (async () => {

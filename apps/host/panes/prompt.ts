@@ -43,6 +43,10 @@ export async function handlePromptRequest(request: Request, url: URL, options: P
       if (request.method !== "GET") return badRequest("method_not_allowed", "GET is required.");
       const paneId = url.searchParams.get("pane_id")?.trim();
       if (!paneId) return badRequest("missing_pane_id", "pane_id is required.");
+      if (options.authorizePane !== undefined) {
+        const denied = await options.authorizePane(paneId);
+        if (denied !== null) return denied;
+      }
       const cmd = cmdPending(options.approvals, paneId);
       if (cmd) return jsonResponse({ prompt: cmdCard(cmd), suggestion: null, restored: null } satisfies PanePromptResponse);
       const readSendId = chatSent.get(paneId)?.commands.at(-1)?.id;
@@ -94,6 +98,10 @@ export async function handlePromptRequest(request: Request, url: URL, options: P
     if (!body || typeof body !== "object") return badRequest("invalid_answer", "The answer body is required.");
     if (typeof body.pane_id !== "string" || !body.pane_id.trim()) return badRequest("missing_pane_id", "pane_id is required.");
     if (typeof body.prompt_id !== "string" || !body.prompt_id) return badRequest("invalid_answer", "prompt_id is required.");
+    if (options.authorizePane !== undefined) {
+      const denied = await options.authorizePane(body.pane_id);
+      if (denied !== null) return denied;
+    }
     return await answerPrompt(request, body, options);
   } catch (error) {
     return errorResponse(error);

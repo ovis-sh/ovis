@@ -24,6 +24,14 @@ export const shellName = (params: Record<string, unknown>): string | undefined =
 export const cwdOf = (params: Record<string, unknown>): string | undefined => typeof params["cwd"] === "string" ? params["cwd"] : undefined;
 /** The environment a call asks a new shell to run in: its string values. */
 export const envOf = (params: Record<string, unknown>): Record<string, string> | undefined => isRecord(params["env"]) ? Object.fromEntries(Object.entries(params["env"]).filter((entry): entry is [string, string] => typeof entry[1] === "string")) : undefined;
+/** Direct program argv for a new hc terminal, when non-empty strings are supplied. */
+export const argvOf = (params: Record<string, unknown>): readonly string[] | undefined => {
+  const raw = params["argv"];
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  return raw.every((part): part is string => typeof part === "string" && part.length > 0) ? raw : undefined;
+};
+/** Extra hc labels supplied for a new terminal: its string values. */
+export const labelsOf = (params: Record<string, unknown>): Record<string, string> => isRecord(params["labels"]) ? Object.fromEntries(Object.entries(params["labels"]).filter((entry): entry is [string, string] => typeof entry[1] === "string")) : {};
 
 /** An agent whose command is not its kind, as the Herdr app runs it (herdr-app defaults/programs.json): the Cursor IDE is `cursor`. */
 export const AGENT_COMMANDS: Readonly<Record<string, string>> = { cursor: "cursor-agent", kiro: "kiro-cli" };

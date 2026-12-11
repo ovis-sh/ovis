@@ -2,6 +2,8 @@ import { jsonResponse, setRequestRoute } from "../platform/http.ts";
 import { handleTelemetryRequest } from "../services/telemetry.ts";
 import { handlePreferencesRequest } from "../services/preferences.ts";
 import { handleSeenRequest } from "../services/notify/seen.ts";
+import { isFapTarget } from "../services/fap/ops.ts";
+import { ownerOnlyRefusalResponse, type PaneAccessCaller } from "../services/fap/pane-access.ts";
 import { handleSystemRequest } from "../services/system-stats.ts";
 import { USER_FONTS_PATH } from "../../../packages/protocol/user-fonts.ts";
 import { handleUserFontsRequest } from "../services/user-fonts.ts";
@@ -18,7 +20,31 @@ export function serviceRoutes(route: RouteRequest): RouteAnswer | Promise<RouteA
   // what every browser of this server shares; a watching device reads it and cannot change it (above)
   if (pathname === "/api/preferences") { setRequestRoute(pathname); return handlePreferencesRequest(request, preferences); }
   // the finishes read in some browser of this server; a watching device reads them and cannot add to them (above)
-  if (pathname === "/api/seen") { setRequestRoute(pathname); return handleSeenRequest(request, seen); }
+  if (pathname === "/api/seen") {
+    setRequestRoute(pathname);
+    const { paneAccess } = ctx.services.core;
+    const caller: PaneAccessCaller = { access: route.access, bridgeAuthorized: route.bridgeAuthorized, headers: request.headers, vouchedPeerPc: route.vouchedPeerDevice !== null };
+    if (paneAccess.isRestricted(caller)) {
+      return handleSeenRequest(request, seen, {
+        filterList: async (finishes) => {
+          const visible = [];
+          for (const finish of finishes) {
+            if (finish.pc === "local" && (isFapTarget(finish.pane) || await paneAccess.isPrivatePane(finish.pane))) continue;
+            visible.push(finish);
+          }
+          return visible;
+        },
+        authorizeFinish: async (finish) => {
+          if (finish.pc === "local") {
+            if (isFapTarget(finish.pane)) return ownerOnlyRefusalResponse();
+            return paneAccess.authorizePanes(caller, [finish.pane]);
+          }
+          return null;
+        },
+      });
+    }
+    return handleSeenRequest(request, seen);
+  }
 
   if (pathname === "/api/system") { setRequestRoute(pathname); return handleSystemRequest(request, ctx.services.systemSampler); }
   if (pathname === USER_FONTS_PATH || pathname.startsWith(`${USER_FONTS_PATH}/`)) return handleUserFontsRequest(request, pathname, ctx.services.fontsDir, url.search);

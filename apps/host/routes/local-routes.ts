@@ -6,6 +6,7 @@ import { openTailscaleApp, remoteAccess, serveTailscale } from "../services/acce
 import { DEFAULT_PORT } from "../../../packages/protocol/protocol.ts";
 import { machineReadError } from "../services/machines/machine-profile.ts";
 import { NO_ROUTE, tailscaleCli, type RouteAnswer, type RouteRequest } from "./route-request.ts";
+import { isRestrictedViewer, redactOwnerOnlySnapshot, type PaneAccessCaller } from "../services/fap/pane-access.ts";
 
 /** The roster read that never delivers: what another Ovis server asks for a watching device. A PC without it (0.5.16)
  * answers 404, so it is never read actively on a watcher's behalf (machine-api.ts). */
@@ -13,7 +14,7 @@ export const SESSION_PASSIVE_PATH = "/api/session/passive";
 
 /** This PC's herdr settings, Tailscale, how it is reached, and its session. */
 export function localRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
-  const { request, pathname, ctx, bridgeAuthorized, requestHost, tailscaleControl, engineRefusal } = route;
+  const { request, pathname, ctx, access, bridgeAuthorized, requestHost, tailscaleControl, engineRefusal } = route;
   const { options, identityOf, browserSnapshot } = ctx.services;
   const { clientSnapshot, passiveSnapshot } = ctx.services.core;
   if (pathname === "/api/herdr-ui") {
@@ -57,7 +58,11 @@ export function localRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAns
       const passive = pathname === SESSION_PASSIVE_PATH || route.url.searchParams.get("passive") === "1" || route.readOnly;
       // another Ovis server reading this PC (its bridge token) applies its own rows; a browser gets this server's
       const snapshot = await (passive ? passiveSnapshot() : clientSnapshot());
-      return jsonResponse({ snapshot: bridgeAuthorized ? snapshot : browserSnapshot(snapshot) }, 200, wordedHeaders());
+      const shown = bridgeAuthorized ? snapshot : browserSnapshot(snapshot);
+      const paneAccess = ctx.services.core.paneAccess;
+      const caller: PaneAccessCaller = { access, bridgeAuthorized, headers: request.headers, vouchedPeerPc: route.vouchedPeerDevice !== null };
+      const restricted = paneAccess !== undefined ? paneAccess.isRestricted(caller) : isRestrictedViewer(caller);
+      return jsonResponse({ snapshot: restricted ? (paneAccess !== undefined ? paneAccess.redactSnapshot(shown) : redactOwnerOnlySnapshot(shown, new Set())) : shown }, 200, wordedHeaders());
     } catch (error) {
       return options.profile === "machine" ? machineReadError(error, options.machineEngine ?? "herdr", engineRefusal) : errorResponse(error);
     }
