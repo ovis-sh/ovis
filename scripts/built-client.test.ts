@@ -115,7 +115,8 @@ describe("ensureBuiltClient", () => {
     const code = `import { ensureBuiltClient } from ${JSON.stringify(join(import.meta.dir, "built-client.ts"))}; console.log(await ensureBuiltClient("run", { root: ${JSON.stringify(root)}, tmp: ${JSON.stringify(tmp)} }));`;
     const run = spawnSync(process.execPath, ["-e", code], { cwd: root, env: fixtureEnv(), encoding: "utf8" });
     expect(run.status, run.stderr).toBe(0);
-    expect(run.stdout.trim().startsWith(tmp)).toBe(true);
+    // its last line: the build's own log comes first
+    expect(run.stdout.trim().split("\n").at(-1)!.startsWith(tmp)).toBe(true);
     expect(readdirSync(tmp)).toEqual([]);
   }, 60_000);
 
