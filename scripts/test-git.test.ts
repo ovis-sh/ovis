@@ -1,32 +1,22 @@
 import { describe, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-describe("git in a test run", () => {
-  it("commits in a fixture whatever the account's git config asks of a commit: a signer that refuses, a hook that refuses, no name", () => {
+describe("a test's git fixture", () => {
+  it("commits through committedRepo, with no env from its caller, where the account signs every commit with a signer that refuses", () => {
     const home = mkdtempSync(join(tmpdir(), "ovis-hostile-home-"));
     try {
-      const hooks = join(home, "hooks");
-      mkdirSync(hooks);
-      writeFileSync(join(hooks, "pre-commit"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
-      // what a shared VM's agent left in the account: SSH signing through a signer that refuses, and hooks
-      const hostile = `[commit]\n\tgpgsign = true\n[gpg]\n\tformat = ssh\n[gpg "ssh"]\n\tprogram = false\n[user]\n\tsigningkey = ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOvisTestKeyThatNoAgentHolds\n[core]\n\thooksPath = ${hooks}\n`;
-      writeFileSync(join(home, ".gitconfig"), hostile);
-      mkdirSync(join(home, ".config", "git"), { recursive: true });
-      writeFileSync(join(home, ".config", "git", "config"), hostile);
-      const repo = join(home, "repo");
-      mkdirSync(repo);
-      // the run's own identity, not one a CI runner exports
-      const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_(AUTHOR|COMMITTER)_/.test(name)));
-      const env = { ...inherited, HOME: home, XDG_CONFIG_HOME: join(home, ".config") };
-      const git = (...args: string[]) => {
-        const ran = Bun.spawnSync(["git", ...args], { cwd: repo, env, stdout: "pipe", stderr: "pipe" });
-        return `${args[0]} exited ${ran.exitCode}: ${ran.stderr.toString().trim()}${ran.stdout.toString().trim()}`;
-      };
-      expect(git("init", "-q", "-b", "main")).toBe("init exited 0: ");
-      expect(git("commit", "-q", "--allow-empty", "-m", "fixture")).toBe("commit exited 0: ");
-      expect(git("log", "--format=%an <%ae>")).toBe("log exited 0: ovis test <test@example.invalid>");
+      const signer = join(home, "refusing-signer");
+      writeFileSync(signer, "#!/bin/sh\necho 'agent refused operation' >&2\nexit 1\n", { mode: 0o755 });
+      // what a shared VM's agent left in the account: an author, and SSH signing through a signer that refuses
+      writeFileSync(join(home, ".gitconfig"), `[user]\n\tname = account\n\temail = account@example.invalid\n\tsigningkey = ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOvisTestKeyThatNoAgentHolds\n[commit]\n\tgpgsign = true\n[gpg]\n\tformat = ssh\n[gpg "ssh"]\n\tprogram = ${signer}\n`);
+      // a process that starts with that account's environment, as a test or a browser script run on that VM does
+      const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
+      const fixture = `import { rmSync } from "node:fs"; import { committedRepo } from ${JSON.stringify(join(import.meta.dir, "test-git.ts"))};
+        const { repo, git } = committedRepo("ovis-signed-"); console.log(git("log", "--format=%an %G?").stdout.toString().trim()); rmSync(repo, { recursive: true, force: true });`;
+      const ran = Bun.spawnSync([process.execPath, "--no-env-file", "-e", fixture], { env: { ...environment, HOME: home, XDG_CONFIG_HOME: join(home, ".config") }, stdout: "pipe", stderr: "pipe" });
+      expect({ exit: ran.exitCode, out: ran.stdout.toString().trim(), err: ran.stderr.toString().trim() }).toEqual({ exit: 0, out: "ovis test N", err: "" });
     } finally {
       rmSync(home, { recursive: true, force: true });
     }

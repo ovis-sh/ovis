@@ -51,6 +51,7 @@ import { setFilePoolOptions } from "./platform/file-pool.ts";
 import { SLEEP } from "../../scripts/fixtures/sleep.ts";
 import { ClaudeSubagentStatus } from "./agents/claude/claude-subagent-status.ts";
 import { closeTestWorkspaces } from "../../scripts/test-herdr.ts";
+import { committedRepo } from "../../scripts/test-git.ts";
 
 /**
  * Contract test for Ovis's HTTP + WS surface.
@@ -1945,24 +1946,6 @@ describe("tab creation", () => {
     }
   }, 30_000);
 });
-
-/**
- * A repository with one commit, and git run in it (as the tests' own author: scripts/test-git.ts). When git refuses
- * the fixture, the repository is gone again and git's own words are thrown, not a bare exit code.
- */
-function committedRepo(prefix: string): { repo: string; git: (...args: string[]) => ReturnType<typeof Bun.spawnSync> } {
-  const repo = mkdtempSync(join(tmpdir(), prefix));
-  const git = (...args: string[]) => Bun.spawnSync(["git", ...args], { cwd: repo, stdout: "pipe", stderr: "pipe" });
-  writeFileSync(join(repo, "README.md"), "fixture\n");
-  for (const args of [["init", "-q", "-b", "main"], ["add", "README.md"], ["commit", "-q", "-m", "fixture"]]) {
-    const ran = git(...args);
-    if (ran.exitCode !== 0) {
-      rmSync(repo, { recursive: true, force: true });
-      throw new Error(`git ${args.join(" ")} exited ${ran.exitCode}: ${ran.stderr.toString().trim()}`);
-    }
-  }
-  return { repo, git };
-}
 
 describe("workspace and discovery endpoints", () => {
   let workspaceId: string | null = null;

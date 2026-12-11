@@ -8,6 +8,7 @@ import { disposableConfig } from "../../scripts/disposable-config.ts";
 import { MACHINE_PROXY_PATH } from "./routes/machine-api.ts";
 import type { ApiError, PluginActionResult, PluginActionsResponse } from "../../packages/protocol/protocol.ts";
 import { closeTestWorkspaces } from "../../scripts/test-herdr.ts";
+import { testGitEnv } from "../../scripts/test-git.ts";
 
 /**
  * herdr keeps linked plugins per user, not per session (`$XDG_CONFIG_HOME/herdr/plugins.json`), so
@@ -159,7 +160,7 @@ platforms = ["linux", "macos"]
     const repo = join(scratch, "repo");
     const checkout = join(scratch, "checkout");
     for (const args of [["init", "-q", repo], ["-C", repo, "-c", "user.email=test@example.invalid", "-c", "user.name=test", "commit", "-q", "--allow-empty", "-m", "init"]]) {
-      expect(Bun.spawnSync(["git", ...args]).exitCode).toBe(0);
+      expect(Bun.spawnSync(["git", ...args], { env: testGitEnv() }).exitCode).toBe(0);
     }
     const source = await workspaceCreate({ cwd: repo, label: "ovis-test-plugin-repo" });
     let elsewhere: WorktreeOpenResult | undefined;
