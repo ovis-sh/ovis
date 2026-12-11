@@ -121,3 +121,30 @@ export interface SubscribeHandlers {
 export interface Subscription {
   close: () => void;
 }
+
+/**
+ * A write into one pane, told where its bytes reach the pane's owner (the input ledger, apps/host/terminal/input-ledger.ts,
+ * numbers them there). `now`: handed over whole at this moment (an hc channel's write, the PTY host's stdin). `begin`:
+ * handed to an owner that may still hold them (hc's `terminal.send` behind a typed draft, a herdr request until it
+ * answers), ended by the function it returns once the owner answered, wrote or not.
+ */
+export interface HandOff {
+  now(): void;
+  begin(): () => void;
+}
+
+/** A write whose caller named no writer (a test, a script at the PC): there is no one to tell. */
+export const UNNAMED: HandOff = { now() {}, begin: () => () => {} };
+
+/** A synchronous write: told right after it took the bytes, which nothing can come between (`false`: it took none). */
+export function handOver<T extends boolean | void>(hand: HandOff, write: () => T): T {
+  const took = write();
+  if (took !== false) hand.now();
+  return took;
+}
+
+/** A write whose owner answers once it is done: told as begun before the bytes go, and ended when it settles. */
+export async function handOverHeld<T>(hand: HandOff, write: () => Promise<T>): Promise<T> {
+  const end = hand.begin();
+  try { return await write(); } finally { end(); }
+}

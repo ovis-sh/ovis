@@ -172,7 +172,7 @@ export function createPendingTextDispatch({ options, lastTyped, queueHeld, cardW
       }
       // a draft typed in the terminal is the user's: the paste would join it and the Enter send both (#609).
       // The box is the live screen's; only the viewport read tells Claude's grey text from a draft.
-      if (context.identity.agent === "claude") await freeClaudeBox(paneId, context.working, () => authorizePending(owner, paneId, lease), arrivedAt + (options.submitDeadlineMs ?? SUBMIT_DEADLINE_MS), automatic || queued)
+      if (context.identity.agent === "claude") await freeClaudeBox(writer, paneId, context.working, () => authorizePending(owner, paneId, lease), arrivedAt + (options.submitDeadlineMs ?? SUBMIT_DEADLINE_MS), automatic || queued)
         .catch((error: unknown) => { throw error instanceof InputDraftError ? new InputDraftError(error.draft, context.identity, error.box, error.message) : error; });
       else if (context.identity.agent === "hermes") context.screen = await freeHermesInput(paneId, context.identity);
       else await freeAgentInput(paneId, context.identity.agent, context.identity);
@@ -244,7 +244,7 @@ export function createPendingTextDispatch({ options, lastTyped, queueHeld, cardW
       if (command && skills.length > 0) {
         const typing = (): boolean => allowed() && (wrote || inTime());
         // typed once a write's guard lets it go, as composer.ts counts it: typeWithSkills also asks `typing` before any write
-        const io = herdrSkillAttachIo(paneId);
+        const io = herdrSkillAttachIo(paneId, writer);
         const writes: SkillAttachIo = {
           ...io,
           sendText: (piece, guard) => io.sendText(piece, () => guard() && (wrote = true)),

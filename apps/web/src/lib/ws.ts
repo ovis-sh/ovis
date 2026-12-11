@@ -5,6 +5,7 @@ import { OUTPUT_STALLED_CLOSE_CODE } from "../../../../packages/protocol/termina
 import { TERMINAL_ZSTD } from "../../../../packages/protocol/terminal-zstd.ts";
 import { MACHINE_ACTIONS } from "../../../../packages/protocol/machines.ts";
 import { inputLedgerReaches, type WriteStamp } from "../../../../packages/protocol/input-ledger.ts";
+import { forwardersTo } from "./relay/otherPcs.ts";
 import { ConnectionTrace } from "./connectionTrace.ts";
 import { abandonNativeReads, getTransport, type Transport, type WebSocketLike } from "./transport.ts";
 import { backoffDelay, type CarrierNotice, type ConnectionState } from "./connectionState.ts";
@@ -785,12 +786,12 @@ export class HerdrSocket {
   }
 
   /**
-   * Whether this PC's output stamps reach this page whole: it lists `input-ledger` and, for another PC through this
-   * one (`machine_id`), the forwarding PC marked its hop. Used by nothing yet; prediction reads it next.
+   * Whether this PC's output stamps reach this page whole: it lists `input-ledger` and each forwarding PC on the route
+   * the socket takes (forwardersTo) marked its hop. Used by nothing yet; prediction reads it next.
    */
   inputLedger(): boolean {
     const machine = new URL(this.url, "http://localhost").searchParams.get("machine_id");
-    return inputLedgerReaches({ features: [...this.conn.features], input_ledger_hops: this.conn.inputLedgerHops }, machine && machine !== "local" ? 1 : 0);
+    return inputLedgerReaches({ features: [...this.conn.features], input_ledger_hops: this.conn.inputLedgerHops }, forwardersTo(machine));
   }
 
   /** The stamp of the pane's last output frame (`input-ledger`), or undefined. */

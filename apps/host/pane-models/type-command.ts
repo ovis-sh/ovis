@@ -7,6 +7,8 @@ import { MAX_FIRST_MESSAGE_CHARS, hasNoControlCharacters } from "../../../packag
 import { HcError } from "../../../packages/hc/connection.ts";
 import type { Terminal } from "../../../packages/hc/hc-api.generated.ts";
 import { coreConnection } from "../herdr-core/runtime.ts";
+import { handOverHeld } from "../herdr/channel.ts";
+import { inputLedger, ovisWriter, type Writer } from "../terminal/input-ledger.ts";
 import type { CommandRefusal, CommandRefusalCode } from "./model-control.ts";
 
 const FREE_INPUT_MS = 5_000;
@@ -53,9 +55,10 @@ async function getTerminal(pane: string): Promise<Terminal | null> {
 /**
  * Types one line of the agent's own (such as Claude's `/model <id>`) into terminal pane `pane`, only when the pane is
  * still running that agent at an empty, unblocked prompt with no approval card open. Returns null once typed, or a
- * refusal explaining why nothing was typed.
+ * refusal explaining why nothing was typed. The line is recorded in the input ledger as `writer`'s, held while hc may
+ * still hold it (it waits for an idle agent).
  */
-export function typeTerminalCommand(pane: string, harness: string, text: string, runs: () => Promise<boolean>): Promise<CommandRefusal | null> {
+export function typeTerminalCommand(pane: string, harness: string, text: string, runs: () => Promise<boolean>, writer: Writer = ovisWriter("composer")): Promise<CommandRefusal | null> {
   if (activeDeps === null) {
     return Promise.resolve(refusal("unavailable", "Safe terminal command typing is not running on this PC."));
   }
@@ -101,11 +104,13 @@ export function typeTerminalCommand(pane: string, harness: string, text: string,
       return refusal("busy", "The agent is not at its prompt.");
     }
     try {
-      await coreConnection().call("terminal.send", {
+      const idle = now.status.state === "idle";
+      const hand = inputLedger.handOff(pane, writer);
+      await handOverHeld(hand, () => coreConnection().call("terminal.send", {
         terminal: pane,
         text,
-        ...(now.status.state === "idle" && { if: "idle" as const }),
-      });
+        ...(idle && { if: "idle" as const }),
+      }));
       return null;
     } catch (error) {
       return error instanceof Error && /is blocked/.test(error.message)

@@ -17,11 +17,8 @@ import { LIMITS_V1 } from "../../../packages/mux/relay-mux.ts";
 import { TERMINAL_ZSTD, TERMINAL_ZSTD_MIN_BYTES, zstdStream } from "../../../packages/protocol/terminal-zstd.ts";
 import { inputLedger, ovisWriter } from "../terminal/input-ledger.ts";
 
-/** A write into pane p by no connection, as the stamp a replay drawn after it must carry. */
-function foreignWrite(): { through: number; foreign: true } {
-  inputLedger.record("p", ovisWriter("http"));
-  return { through: inputLedger.through, foreign: true };
-}
+/** What a replay's stamp says, whatever was written: the screen it draws holds writes no ledger here can name. */
+const REPLAYED = { through: expect.any(Number) as unknown as number, foreign: true as const, unknown: true as const };
 
 let attachment: PaneAttachment;
 beforeEach(() => {
@@ -95,8 +92,6 @@ it("sights a pane whose attachment carries herdr's Windows control as a native W
   }
 });
 
-let joinedWrites: { through: number; foreign: true } | undefined;
-
 async function join({ readOnly = false, ready, recovering, times = 1, receiptResumeId, verifyResume, replayPrefix, retained = "retained screen" }: { readOnly?: boolean; ready: boolean; recovering?: boolean; times?: number; receiptResumeId?: string; verifyResume?: (id: string | undefined) => void; replayPrefix?: string; retained?: string }): Promise<ServerMessage[]> {
   const frames: ServerMessage[] = [];
   const client = {
@@ -115,7 +110,6 @@ async function join({ readOnly = false, ready, recovering, times = 1, receiptRes
     holdFor: 0, heldRetry: 0, retryFor: 0, relookupFor: 0,
     holdPending() {}, holdPendingPane() {}, attached() {}, inputReady() {}, end() {},
   });
-  joinedWrites = foreignWrite();
   for (let attach = 0; attach < times; attach++) await registry.terminalFrames.attach(client, { type: "attach", pane_id: "p", cols: 80, rows: 24, keep_size: true, receipt_resume_id: receiptResumeId });
   verifyResume?.(client.data.attached.get("p")?.receiptResumeId);
   registry.closeAttachment("p");
@@ -380,7 +374,7 @@ for (const readOnly of [false, true]) for (const ready of [false, true]) {
   it(`preserves input readiness ${ready} after replay for an ${readOnly ? "observer" : "owner"} joining a shared attach`, async () => {
     const frames = await join({ readOnly, ready });
     expect(frames.filter((frame) => frame.type === "pty-data")).toEqual([
-      { type: "pty-data", pane_id: "p", data: "retained screen", replay: true, writes: joinedWrites },
+      { type: "pty-data", pane_id: "p", data: "retained screen", replay: true, writes: REPLAYED },
     ]);
     expect(frames.filter((frame) => frame.type === "input-ready")).toEqual(
       ready ? [{ type: "input-ready", pane_id: "p" }] : [],
@@ -407,7 +401,7 @@ for (const [stream, cleared] of [
     tail.append(stream);
     expect(frames.filter((frame) => frame.type === "pty-data")).toEqual([
       { type: "pty-data", pane_id: "p", data: cleared === "ahead" ? coreAttach.CLEAR_JOINER_HISTORY + tail.text()
-        : cleared === "where it leaves" ? tail.text().replace("\x1b[?1049l", coreAttach.CLEAR_JOINER_HISTORY) : tail.text(), replay: true, writes: joinedWrites },
+        : cleared === "where it leaves" ? tail.text().replace("\x1b[?1049l", coreAttach.CLEAR_JOINER_HISTORY) : tail.text(), replay: true, writes: REPLAYED },
     ]);
     expect(coreAttach.CLEAR_JOINER_HISTORY).not.toMatch(/\x1b\[[02]?J|\x1b\[H/);
   });
@@ -801,6 +795,34 @@ function corePane() {
 
 const coreOutput = (frames: readonly ServerMessage[]) => frames.filter((frame) => frame.type === "pty-data");
 
+it("stamps each chunk with the ledger's number at its PTY read, also one the batch held past a hand-over", async () => {
+  using pane = corePane();
+  await pane.join();
+  pane.data("first");
+  jest.advanceTimersByTime(ATTACH_BATCH_MAX_MS);
+  const frames = () => coreOutput(pane.client.frames);
+  const stamps = (from: number) => frames().slice(from).map((frame) => [frame.data, frame.writes]);
+  // "a" goes at once and opens a coalescing spell; "old" is read in it and waits for the spell's end
+  pane.data("a");
+  pane.data("old");
+  const before = frames().length;
+  inputLedger.handOff("p", ovisWriter("http")).now();
+  jest.advanceTimersByTime(ATTACH_STREAM_COALESCE_MS);
+  pane.data("echo");
+  jest.advanceTimersByTime(ATTACH_STREAM_COALESCE_MS);
+  const [old, echo] = frames().slice(before);
+  expect(stamps(before)).toEqual([["old", { through: old!.writes!.through, foreign: false }], ["echo", { through: old!.writes!.through + 1, foreign: true }]]);
+
+  // the viewer's own key in the same gap: output read before it never carries its number
+  pane.data("older");
+  const own = frames().length;
+  pane.registry.sight(pane.client, "p").write("k", false);
+  jest.advanceTimersByTime(ATTACH_STREAM_COALESCE_MS);
+  pane.data("k");
+  jest.advanceTimersByTime(ATTACH_STREAM_COALESCE_MS);
+  expect(stamps(own)).toEqual([["older", { through: echo!.writes!.through, foreign: false }], ["k", { through: echo!.writes!.through + 1, foreign: false }]]);
+});
+
 it("compresses a stream only for a viewer that offered zstd, keeps echo-sized output plain, and counts the payload in its offsets", async () => {
   using pane = corePane();
   await pane.join(pane.client, TERMINAL_ZSTD);
@@ -1175,11 +1197,10 @@ it("marks a newcomer recovering after a ready stream ends and clears it when the
     await ready.promise;
 
     first.onExit(0);
-    const beforeRecovering = foreignWrite();
     await registry.terminalFrames.attach(recovering.client, attach);
     expect(recovering.frames.filter((frame) => ["output-recovering", "pty-data", "input-ready"].includes(frame.type))).toEqual([
       { type: "output-recovering", pane_id: "p" },
-      { type: "pty-data", pane_id: "p", data: "retained screen", replay: true, writes: beforeRecovering },
+      { type: "pty-data", pane_id: "p", data: "retained screen", replay: true, writes: REPLAYED },
     ]);
 
     ready = Promise.withResolvers<void>();
@@ -1188,10 +1209,9 @@ it("marks a newcomer recovering after a ready stream ends and clears it when the
     expect(next.args).toEqual(["terminal", "attach", "new"]);
     next.onData("current screen");
     await ready.promise;
-    const beforeRecovered = foreignWrite();
     await registry.terminalFrames.attach(recovered.client, attach);
     expect(recovered.frames.filter((frame) => ["output-recovering", "pty-data", "input-ready"].includes(frame.type))).toEqual([
-      { type: "pty-data", pane_id: "p", data: "retained screencurrent screen", replay: true, writes: beforeRecovered },
+      { type: "pty-data", pane_id: "p", data: "retained screencurrent screen", replay: true, writes: REPLAYED },
       { type: "input-ready", pane_id: "p" },
     ]);
   } finally {

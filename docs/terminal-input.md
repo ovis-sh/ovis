@@ -101,27 +101,54 @@ that the application consumed individual keystrokes. Failed input is never autom
 
 ## Who wrote into a pane: the input ledger
 
-The PC that owns a pane's attach numbers every write into the pane in one ledger
-(`apps/host/terminal/input-ledger.ts`), right before the bytes go to herdr, hc or the PTY host:
-a connection's own typing and its terminal's replies (`sight().write`, the input lane's
-`typeLiterally` and its RPC sends), and the server's own writes, each named for its source
-(composer, pending, card, http, agent). Server code writes through `sendText`, `sendKeys` and
-`promptAgent`, which take a writer; `apps/host/conventions.test.ts` refuses a raw `paneSendText`,
-`paneSendKeys` or `agentPrompt`, and an attach write outside the places that record one.
+The PC that owns a pane's attach numbers every write into the pane, per pane, in one ledger
+(`apps/host/terminal/input-ledger.ts`), at the moment the bytes reach the pane's owner, never when
+the write was only allowed. Each sink tells the ledger itself through a hand-off
+(`apps/host/herdr/channel.ts`):
 
-A server advertising `input-ledger` stamps each `pty-data` frame with
-`writes: { through, foreign }`. `through` is the ledger's number when the output was read, so
-output read after a write is never stamped before it. `foreign` is true when any write since the
-connection's previous frame was not that connection's own typing. A replay covers the whole
-ledger, so it reads as foreign once anyone else has written. A range older than the writes kept
-(256 per pane) also reads as foreign. A server-side write counts as foreign even for the
-connection that asked for it: the composer types text that connection never saw as keystrokes.
+- herdr-core's adapter, inside the pane's input turn, where hc's attach channel takes typed bytes
+  (once the attach has opened), and around hc's `terminal.send` and `terminal.keys`, which hc may
+  hold (behind a typed draft, until nobody types): while hc holds them, every read of the pane's
+  output counts the write as still coming.
+- legacy herdr's socket, once the request's last byte, its newline, is written, until herdr answers.
+- a browser's own attach: where `CoreAttachSession` writes to hc's channel (a write queued while the
+  attach opens counts when it is written; a reply or focus report the session keeps, and a write
+  after it closed, count as nothing), the PTY host's stdin, Windows control, and a mirror's
+  `pane.send_text`.
+
+Writers are a connection's own typing and its terminal's replies, or the server's, named for its
+source (composer, pending, card, http, agent) and the connection that asked, if any: a composer or
+queued send, its skill pieces and its Claude draft clearing are that send's. Agent launch lines and
+Claude Code's `/model` and `/effort` lines are recorded too. Server code writes through
+`sendText`, `sendKeys`, `promptAgent` and `startAgent`, which take a writer;
+`apps/host/conventions.test.ts` refuses a raw `paneSendText`, `paneSendKeys`, `agentPrompt` or
+`agentStart`, and a sink (an hc channel write, `terminal.send`, `terminal.keys`, an attach write)
+that tells no hand-off.
+
+A server advertising `input-ledger` stamps each `pty-data` frame with `writes: { through, foreign }`.
+`through` is the pane's number at the PTY read the output came from (a chunk held for batching
+keeps the number it was read at), so output is never stamped with a write handed over after it was
+read. `foreign` is true when any write in the range since the connection's previous frame was not
+that connection's own typing. A server-side write counts as foreign even for the connection that
+asked for it: the composer types text that connection never saw as keystrokes.
+
+`writes: { through, foreign: true, unknown: true }` says the PC cannot name every writer of that
+output. Every replay says so: the screen it draws holds writes from before this server ran (a
+restarted bridge under a surviving terminal), under another pane id (a moved pane), or by writers
+the ledger cannot see. So does a range older than the writes kept (256 per pane). A page treats it
+as foreign and as no proof that a write of its own reached the pane.
 
 Through another PC, a forwarding PC passes the stamps on unchanged and adds its mark,
 `input_ledger_hops`, to the features and snapshot frames when the PC behind it lists
-`input-ledger`. A forwarder from before the ledger passes the list on unmarked, so the page
-(`HerdrSocket.inputLedger()`) reads the path as unsupported. Writers outside Ovis (herdr's own
-window, `hc attach`, `hc send` from a script) are not in the ledger.
+`input-ledger`. The page (`HerdrSocket.inputLedger()`) expects one mark per forwarder on the
+route its socket takes: none for a paired PC's row, which opens that PC's own session, one for a
+machine reached through this PC. A forwarder from before the ledger passes the list on unmarked,
+so the path reads as unsupported.
+
+Writers that talk to hc or herdr directly are not in the ledger: herdr's own window, `hc attach`,
+`hc send` from an agent or a script, and the Ovis TUI (`apps/tui`), which writes to its own hc
+channel, its terminal's automatic replies included. hc does not report another client's input, so
+their writes reach a page's stamps as nothing.
 
 ## Native input methods
 

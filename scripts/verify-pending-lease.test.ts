@@ -70,12 +70,12 @@ describe("verify-pending-lease enforcement", () => {
         (code) => code.replace("if (writing || settled || socket === null", "if (settled || socket === null"),
       ],
       "apps/host/herdr/wire.ts": [(code) => code.replace("&& (!guard || guard())", "")],
-      "apps/host/herdr/runtime-select.ts": [(code) => code.replace("socketCall(socketPath, id, method, params, timeoutMs, guard, confirm, connected)", "socketCall(socketPath, id, method, params, timeoutMs, undefined, confirm, connected)")],
-      "apps/host/herdr/client.ts": ["text", "keys"].map((field) => (code: string) => code.replace(`{ pane_id: paneId, ${field} }, socketPath, undefined, guard, confirm)`,
-        `{ pane_id: paneId, ${field} }, socketPath, undefined, undefined, confirm)`)),
+      "apps/host/herdr/runtime-select.ts": [(code) => code.replace("socketCall(socketPath, id, method, params, timeoutMs, guard, confirm, connected, handOff)", "socketCall(socketPath, id, method, params, timeoutMs, undefined, confirm, connected, handOff)")],
+      "apps/host/herdr/client.ts": ["text", "keys"].map((field) => (code: string) => code.replace(`{ pane_id: paneId, ${field} }, socketPath, undefined, guard, confirm, handOff)`,
+        `{ pane_id: paneId, ${field} }, socketPath, undefined, undefined, confirm, handOff)`)),
       "apps/host/terminal/input-ledger.ts": [
-        (code) => code.replace("if (guard && !guard()) return false;", ""),
-        (code) => code.replace("recordingGuard(paneId, writer, options.guard)", "recordingGuard(paneId, writer, undefined)"),
+        (code) => code.replace("paneSendText(paneId, text, undefined, options.guard,", "paneSendText(paneId, text, undefined, undefined,"),
+        (code) => code.replace("agentPrompt(paneId, text, undefined, guard,", "agentPrompt(paneId, text, undefined, undefined,"),
       ],
     };
     expect(Object.keys(writeMutations).sort()).toEqual(Object.keys(HERDR_WRITE_DECLS).sort());
@@ -99,7 +99,7 @@ describe("verify-pending-lease enforcement", () => {
     const composer = read("apps/host/core/composer.ts");
     expect(extractComposerLeaseSlice(composer.replace("TYPED_LINE_MAX = 200", "TYPED_LINE_MAX = 250")))
       .toBe(extractComposerLeaseSlice(composer));
-    expect(extractComposerLeaseSlice(composer.replace("await sendKeys(COMPOSER, paneId, [\"esc\"], { guard: allowed })", "await sendKeys(COMPOSER, paneId, [\"esc\"])")))
+    expect(extractComposerLeaseSlice(composer.replace("await sendKeys(writer, paneId, [\"esc\"], { guard: allowed })", "await sendKeys(writer, paneId, [\"esc\"])")))
       .not.toBe(extractComposerLeaseSlice(composer));
 
     const skillAttach = read("apps/host/agents/opencode/opencode-skill-attach.ts");

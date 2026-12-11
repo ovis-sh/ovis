@@ -16,29 +16,34 @@ export const ATTACH_STREAM_COALESCE_MS = 8;
  * ends (CoreAttachSession sees its mark and calls `end`), and passes it on as one frame. Sent frame by frame, a viewer
  * draws the history between them: the pane is seen scrolling down through it on every switch, instead of opening at
  * its newest rows. Output past the paint goes on as it comes, a burst gathered for ATTACH_STREAM_COALESCE_MS at a
- * time. Long replays and bursts are split into bounded frames.
+ * time. Long replays and bursts are split into bounded frames. Each chunk comes with the input ledger's number at its
+ * PTY read, and each frame goes on with the number of the newest chunk in it: a chunk held past a write keeps the
+ * number it was read at.
  */
 export class AttachBatch {
   private held: string[] = [];
   private bytes = 0;
+  /** the number the newest held chunk was read at */
+  private heldRead = 0;
   private state: "holding" | "streaming" | "closed" = "holding";
   private deadline: ReturnType<typeof setTimeout> | undefined;
   /** runs while live output is gathered: a chunk that comes while it runs waits for it, one that comes after goes at once */
   private gathering: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(private readonly forward: (data: string) => void) {}
+  constructor(private readonly forward: (data: string, read: number) => void) {}
 
-  push(data: string): void {
+  push(data: string, read: number): void {
     if (this.state === "closed") return;
     const size = Buffer.byteLength(data);
     if (this.state === "streaming" && size <= ATTACH_FRAME_BYTES) {
       if (this.gathering === undefined) {
         this.gather();
-        this.forward(data);
+        this.forward(data, read);
         return;
       }
       if (this.bytes + size > ATTACH_FRAME_BYTES) this.flush();
       this.held.push(data);
+      this.heldRead = read;
       this.bytes += size;
       if (this.bytes === ATTACH_FRAME_BYTES) this.flush();
       return;
@@ -46,10 +51,13 @@ export class AttachBatch {
     if (this.state === "streaming") this.flush();
     if (this.bytes + size <= ATTACH_FRAME_BYTES) {
       this.held.push(data);
+      this.heldRead = read;
       this.bytes += size;
     } else {
       const bytes = Buffer.from(data);
       let start = 0;
+      // each frame cut from here holds bytes of this chunk
+      this.heldRead = read;
       while (bytes.length - start > ATTACH_FRAME_BYTES - this.bytes) {
         let end = start + ATTACH_FRAME_BYTES - this.bytes;
         // The next frame must start at a UTF-8 character boundary.
@@ -59,7 +67,7 @@ export class AttachBatch {
         start = end;
       }
       if (this.state !== "holding") {
-        if (this.state === "streaming") this.forward(bytes.toString("utf8", start));
+        if (this.state === "streaming") this.forward(bytes.toString("utf8", start), read);
         return;
       }
       this.held.push(bytes.toString("utf8", start));
@@ -101,6 +109,6 @@ export class AttachBatch {
     const data = this.held.join("");
     this.held = [];
     this.bytes = 0;
-    this.forward(data);
+    this.forward(data, this.heldRead);
   }
 }

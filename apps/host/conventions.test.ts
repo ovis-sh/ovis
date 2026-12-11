@@ -705,46 +705,55 @@ describe("pane writes", () => {
   const LEDGER = `${host}/terminal/input-ledger.ts`;
   const RAW_CALLERS: Record<string, string> = {
     [`${host}/herdr/client.ts`]: "where the raw sinks are defined",
-    [LEDGER]: "the recorded sinks, which take a Writer and record it at herdr's hand-over",
-    [`${host}/core/terminal-process.ts`]: "a mirrored pane's write, which relays bytes sight().write already recorded for their connection",
+    [LEDGER]: "the recorded sinks, which hand herdr's client the pane and Writer its runtime records at the hand-over",
   };
-  const ATTACH_WRITES: Record<string, number> = {
-    [`${host}/core/terminals.ts`]: 3,
-    [`${host}/core/input.ts`]: 2,
+  const RAW_SINK = /\b(?:paneSendText|paneSendKeys|agentPrompt|agentStart)\s*\(/;
+  /** Where bytes reach a pane's owner: hc's channel, hc's own typing calls, an attach's input. */
+  const SINK = /\bchannel!?\.(?:write|writeAutomatic)\s*\(|["']terminal\.(?:send|keys)["']\s*,|\.typeLiterally\s*\(|\b(?:process|session)[!?]*\.write\s*\(/;
+  /** A sink's line that tells the input ledger: it hands over through handOver/handOverHeld, or passes a hand-off or a Writer on. */
+  const TOLD = /\bhand(?:Off|Over|OverHeld)?\b|\bwriter\b/;
+  const UNTOLD: Record<string, number> = {
     [`${host}/core/terminal-process.ts`]: 1,
   };
-  const RAW_SINK = /\b(?:paneSendText|paneSendKeys|agentPrompt)\s*\(/;
-  const ATTACH_WRITE = /\.typeLiterally\s*\(|\b(?:process|session)[!?]*\.write\s*\(/;
-  const RULE = `Every write into a pane records its writer in the input ledger (${LEDGER}) right before the bytes are handed over, so each viewer's output is stamped with whether anyone else wrote. Write through sendText, sendKeys or promptAgent from ${LEDGER} with a Writer (typingOf for a connection's own typing, ovisWriter for the server's), and type into an attach through sight().write, which records the sighting's connection, or record with inputLedger.record right before the write, as the input lane's typeLiterally calls do.`;
+  /** The files whose sinks the self-check below strips of their hand-overs: every production hand-over there. */
+  const SINK_FILES = [`${host}/herdr-core/core-wire-answers.ts`, `${host}/herdr-core/attach-session.ts`, `${host}/pane-models/type-command.ts`, `${host}/core/terminals.ts`, `${host}/core/input.ts`];
+  const RULE = `Every write into a pane is told to the input ledger (${LEDGER}) where its bytes reach the pane's owner, so each viewer's output is stamped with whether anyone else wrote. Write through sendText, sendKeys, promptAgent or startAgent from ${LEDGER} with a Writer (typingOf for a connection's own typing, ovisWriter for the server's): herdr's client carries the hand-off to the runtime, which tells it at the hand-over. A sink of your own goes through handOver (a write that takes the bytes at once) or handOverHeld (one its owner may hold until it answers) from ${host}/herdr/channel.ts, or passes a hand-off to one that does.`;
 
   const rawCalls = (files: readonly string[], source: (file: string) => string) => {
     const { offenders, counts } = scan(files, source, RAW_SINK, (file) => file in RAW_CALLERS);
     return { offenders, stale: staleEntries(RAW_CALLERS, (file) => counts.has(file)) };
   };
-  const attachWrites = (files: readonly string[], source: (file: string) => string) => {
-    const { offenders, counts } = scan(files, source, ATTACH_WRITE, (file, count) => count === ATTACH_WRITES[file]);
-    return { offenders, stale: staleEntries(ATTACH_WRITES, (file, pinned) => counts.get(file) === pinned) };
+  const untoldSinks = (files: readonly string[], source: (file: string) => string) => {
+    const found = files.flatMap((file) => matchesIn(file, source(file), SINK))
+      .filter((use) => !TOLD.test(use.code.split("\n")[lineOf(use.code, use.index) - 1]!));
+    const counts = new Map<string, number>();
+    for (const use of found) counts.set(use.file, (counts.get(use.file) ?? 0) + 1);
+    return { offenders: found.filter((use) => counts.get(use.file) !== UNTOLD[use.file]).map((use) => use.at), stale: staleEntries(UNTOLD, (file, kept) => counts.get(file) === kept) };
   };
 
   it("calls the raw herdr sinks only through the recorded ones", () => {
     // a *.test-helpers.ts drives a test's own pane, as a script at the PC would: no viewer's output is stamped from it
     const { offenders, stale } = rawCalls(serverCode().filter((file) => !file.endsWith(".test-helpers.ts")), read);
-    fail(offenders, `${RULE} A raw paneSendText, paneSendKeys or agentPrompt here writes without a writer.`);
+    fail(offenders, `${RULE} A raw paneSendText, paneSendKeys, agentPrompt or agentStart here writes without a writer.`);
     fail(stale, `These files no longer call a raw sink: remove them from RAW_CALLERS in ${host}/conventions.test.ts.`);
   });
 
-  it("writes into an attach only where the sighting records its connection", () => {
-    const { offenders, stale } = attachWrites(serverCode(), read);
-    fail(offenders, `${RULE} terminal-process.ts keeps one write of its own: the answers to herdr's attach client's startup questions, which herdr reads and the pane's program never does.`);
-    fail(stale, `These files no longer write into an attach that many times: set their count in ATTACH_WRITES in ${host}/conventions.test.ts.`);
+  it("tells the ledger at every sink that hands bytes to a pane's owner", () => {
+    const { offenders, stale } = untoldSinks(serverCode(), read);
+    fail(offenders, `${RULE} terminal-process.ts keeps one untold write: the answers to herdr's attach client's startup questions, which herdr reads and the pane's program never does.`);
+    fail(stale, `These files no longer keep that many untold writes: set their count in UNTOLD in ${host}/conventions.test.ts.`);
   });
 
-  it("refuses a raw sink outside its callers and an attach write past a file's count", () => {
-    expect(filesOf(rawCalls([LEDGER, `${host}/routes/x.ts`], () => "await paneSendText(paneId, text);").offenders)).toEqual([`${host}/routes/x.ts`]);
-    expect(filesOf(rawCalls([`${host}/routes/x.ts`], () => "await sendText(ovisWriter(\"http\"), paneId, text);").offenders)).toEqual([]);
-    expect(filesOf(attachWrites([`${host}/routes/x.ts`], () => "coreAttach.typeLiterally(bytes); session.write(data);").offenders)).toEqual([`${host}/routes/x.ts`]);
-    const more = attachWrites([`${host}/core/terminal-process.ts`], () => "session.write(a); process.write(b);");
-    expect([more.offenders.length, more.stale.includes(`${host}/core/terminal-process.ts`)]).toEqual([2, true]);
+  it("fails once a production sink's hand-over is deleted, or a raw sink or a direct terminal.send is added", () => {
+    const x = `${host}/routes/x.ts`;
+    for (const file of SINK_FILES) {
+      const stripped = read(file).replace(/\bhandOver(?:Held)?\(\s*\w+\s*,\s*\(\)\s*=>\s*/g, "(").replace(/,\s*hand\)/g, ")").replace(/\bhand(?:Off)?\b/g, "nobody");
+      expect([file, untoldSinks([file], () => stripped).offenders.length > (UNTOLD[file] ?? 0)]).toEqual([file, true]);
+    }
+    expect(filesOf(untoldSinks([x], () => 'await hc.call("terminal.send", { terminal, text });').offenders)).toEqual([x]);
+    expect(filesOf(untoldSinks([x], () => 'await handOverHeld(hand, () => hc.call("terminal.send", { terminal, text }));').offenders)).toEqual([]);
+    expect(filesOf(rawCalls([LEDGER, x], () => "await paneSendText(paneId, text);").offenders)).toEqual([x]);
+    expect(filesOf(rawCalls([x], () => "await sendText(ovisWriter(\"http\"), paneId, text);").offenders)).toEqual([]);
   });
 });
 

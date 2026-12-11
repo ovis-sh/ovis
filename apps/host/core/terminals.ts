@@ -11,6 +11,7 @@ import { backlog, broadcastMessage, type Client, connectionOf, send } from "./co
 import { ATTACH_HELD_MESSAGE, ATTACH_READ_RACE_RE, ATTACH_RETRY_MAX_MS, ATTACH_RETRY_MS, createSpawnAttachment, type MirrorAttachment, type PaneAttachment, type PtyAttachment } from "./terminal-process.ts";
 import { WindowsControl } from "../terminal/windows-control.ts";
 import { inputLedger, typingOf } from "../terminal/input-ledger.ts";
+import { handOver } from "../herdr/channel.ts";
 
 const DETACHED_CONVERSATION_WATCHES = 32;
 
@@ -157,14 +158,17 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
   }
 
   /**
-   * Sent as the output is read, so `through` is the ledger's number at the read, never one before a write the output
-   * came after. A replay covers the whole ledger: the screen it draws may hold any write.
+   * `read`: the ledger's number at the PTY read the output came from (terminal-process.ts), so its stamp covers the
+   * writes handed over before that read, never one after. A replay is unknown (InputLedger.replay). A frame never
+   * stamps a number below the connection's last: output read before a replay it follows is already in that range.
    */
-  function sendOutput(client: Client, paneId: string, data: string, replay = false): void {
+  function sendOutput(client: Client, paneId: string, data: string, read: number | "replay"): void {
     const window = client.data.output.get(paneId);
     const claim = client.data.attached.get(paneId);
-    const writes = inputLedger.stamp(paneId, replay ? 0 : claim?.writesThrough ?? 0, client.data.connectionId);
-    if (claim) claim.writesThrough = writes.through;
+    const after = claim?.writesThrough ?? 0;
+    const replay = read === "replay";
+    const writes = replay ? inputLedger.replay(paneId) : inputLedger.stamp(paneId, after, Math.max(read, after), client.data.connectionId);
+    if (claim) claim.writesThrough = Math.max(after, writes.through);
     const bytes = Buffer.byteLength(data);
     if ((window && window.pending + bytes > OUTPUT_HARD_BYTES) || backlog(client) >= OUTPUT_HARD_BYTES) {
       end(client, "stalled");
@@ -343,6 +347,7 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
         lease.session = new WindowsControl({ command: fit.command, socket: checkedHerdrSocket(fit.socket), target: fit.terminal, takeover: takeExternal, ...initial,
           onFrame: (data, grid, full) => {
             if (!valid()) return;
+            const read = inputLedger.mark(pane);
             const first = !lease.granted;
             lease.granted = true;
             delete fit.slot;
@@ -362,7 +367,7 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
             }
             a.replay.append(data);
             for (const member of a.clients) {
-              if (!fit.passiveMirrors.has(member)) sendOutput(member, pane, data, a.unscreened.delete(member));
+              if (!fit.passiveMirrors.has(member)) sendOutput(member, pane, data, a.unscreened.delete(member) ? "replay" : read);
             }
             reconcileOutput(pane);
             if (first && valid()) {
@@ -597,10 +602,14 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
       },
       write: (data, automatic) => {
         if (fit && (fit.epoch !== epoch || fit.retiring || fit.slot || fit.blocked.has(client))) return false;
-        // the connection's typing and its terminal's replies alike: a mirror relays them to herdr unrecorded
-        inputLedger.record(paneId, typingOf(client.data.connectionId));
-        if (lease) return fit?.lease === lease && lease.owner === client && lease.session?.write(data) === true;
-        return process instanceof CoreAttachSession ? process.write(data, automatic) : process!.write(data);
+        // the connection's typing and its terminal's replies alike, told where each sink takes the bytes
+        const writer = typingOf(client.data.connectionId);
+        const hand = inputLedger.handOff(paneId, writer);
+        if (lease) return fit?.lease === lease && lease.owner === client && lease.session !== undefined && handOver(hand, () => lease.session!.write(data));
+        if (process instanceof CoreAttachSession) return process.write(data, automatic, hand);
+        // a mirror relays them to herdr through the recorded sendText (terminal-process.ts)
+        if (attachment?.kind === "mirror") return attachment.process.write(data, writer);
+        return handOver(hand, () => (process as PtyAttachment["process"]).write(data));
       },
     };
   }
@@ -709,7 +718,7 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
         const ahead = backlog(client);
         client.data.output.get(message.pane_id)?.join(replay, ahead, Date.now(), client.getBufferedAmount() - ahead);
         // marked as the screen from before: the client draws it but takes no new clipboard write from it
-        sendOutput(client, message.pane_id, replay, true);
+        sendOutput(client, message.pane_id, replay, "replay");
         if (attachment.kind !== "mirror" && attachment.ready && !attachment.held && attachment.replay.truncated) requestRepaint(message.pane_id);
       }
       if (!alreadyAttached && !replay && attachment.kind === "mirror") attachment.unscreened.add(client);

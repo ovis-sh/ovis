@@ -10,6 +10,7 @@ import * as output from "../../../apps/host/terminal/attach-output.ts";
 import * as core from "../../../apps/host/herdr-core/attach-session.ts";
 import * as receipts from "../../../packages/protocol/receipt-resume.ts";
 import { InputLedger, typingOf } from "../../../apps/host/terminal/input-ledger.ts";
+import * as channel from "../../../apps/host/herdr/channel.ts";
 import type { createTerminalRegistry } from "../../../apps/host/core/terminals.ts";
 
 /** The only clock seen by the three loaded modules. Equal deadlines follow registration order. */
@@ -53,6 +54,7 @@ export function compile(mutation?: Mutation) {
       "apps/host/herdr-core/attach-session.ts": core, "packages/protocol/receipt-resume.ts": receipts,
       // a ledger of its own per schedule: the stamps a schedule's frames carry never depend on the one before
       "apps/host/terminal/input-ledger.ts": { inputLedger: new InputLedger(), typingOf },
+      "apps/host/herdr/channel.ts": channel,
       "apps/host/terminal/input-guard.ts": {}, "apps/host/terminal/mirror.ts": {}, "apps/host/terminal/windows-control.ts": {},
       "apps/host/panes/conversation-monitor.ts": { ConversationMonitor: class { unwatch() {} } },
       ...edges,

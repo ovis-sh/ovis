@@ -156,3 +156,52 @@ it("does not reconnect after the peer closes during a large request", async () =
     expect(fixture.connections()).toBe(1);
   } finally { await fixture.close(); }
 });
+
+/** A hand-off that tells, in order, what herdr's client told it. */
+function recordedHand(events: string[], label: () => string) {
+  return { now: () => { events.push(`now ${label()}`); }, begin: () => { events.push(`begin ${label()}`); return () => { events.push("end"); }; } };
+}
+
+it("hands a request over once its last byte, the newline, is written, and holds the hand-over until herdr answers", async () => {
+  const text = "x".repeat(2 * 1024 * 1024);
+  const events: string[] = [];
+  const chunks: Buffer[] = [];
+  const started = Promise.withResolvers<void>();
+  const lined = Promise.withResolvers<void>();
+  const answer = Promise.withResolvers<void>();
+  const fixture = await peer((socket) => {
+    socket.pause();
+    void started.promise.then(() => socket.resume());
+    socket.on("data", (chunk: Buffer) => {
+      chunks.push(Buffer.from(chunk));
+      if (!chunk.includes(10)) return;
+      const request = JSON.parse(Buffer.concat(chunks).toString()) as { id: string };
+      lined.resolve();
+      void answer.promise.then(() => { events.push("answered"); socket.end(`${JSON.stringify({ id: request.id, result: null })}\n`); });
+    });
+  });
+  try {
+    let writes = 0;
+    const guard = () => { writes++; started.resolve(); return true; };
+    const call = herdrRpc("fixture.write", { text }, fixture.path, 5_000, guard, undefined, recordedHand(events, () => `after write ${writes}`));
+    await lined.promise;
+    // told after the guard's last ask, the one before the write that carried the newline
+    expect(writes).toBeGreaterThan(1);
+    expect(events).toEqual([`begin after write ${writes}`]);
+    answer.resolve();
+    await call;
+    expect(events).toEqual([`begin after write ${writes}`, "answered", "end"]);
+  } finally { await fixture.close(); }
+});
+
+it("hands nothing over for a request whose guard refused it", async () => {
+  const ended = Promise.withResolvers<void>();
+  const fixture = await peer((socket) => { socket.on("end", () => ended.resolve()); });
+  try {
+    const events: string[] = [];
+    const error = await herdrRpc("fixture.write", {}, fixture.path, 2_000, () => false, undefined, recordedHand(events, () => "")).catch((e: unknown) => e);
+    expect((error as HerdrError).code).toBe("cancelled");
+    await ended.promise;
+    expect(events).toEqual([]);
+  } finally { await fixture.close(); }
+});

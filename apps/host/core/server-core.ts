@@ -12,6 +12,7 @@ import { attachableIdentity, sidecarAvailable } from "../herdr/terminal-select.t
 import type { UsageLoginService } from "../services/usage/usage-login.ts";
 import type { UsageService } from "../services/usage/usage.ts";
 import { claudeBoxReads, createSubmitText, freeAgentInput, freeClaudeBox } from "./composer.ts";
+import { ovisWriter } from "../terminal/input-ledger.ts";
 import { claudeInputEmpty } from "../agents/claude/claude-input.ts";
 import { type Client, createConnections, type SocketData } from "./connections.ts";
 import { createInputLane } from "./input.ts";
@@ -132,7 +133,7 @@ export function createCore({ options, devices, preferences, usage, usageLogin, b
      */
     freeAgentInput(paneId: string, kind: string, sent: string | null, deadline: number, mayType: () => boolean): Promise<void> {
       const authorize = () => { if (!mayType()) throw new HerdrError("taken_over", "A person took this session over."); };
-      return kind === "claude" ? freeClaudeBox(paneId, false, authorize, deadline, false, sent) : freeAgentInput(paneId, kind);
+      return kind === "claude" ? freeClaudeBox(ovisWriter("composer"), paneId, false, authorize, deadline, false, sent) : freeAgentInput(paneId, kind);
     },
     hookContextChanged(paneId: string, context: PaneContext | null): void {
       contextChanged(paneId, context);

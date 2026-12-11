@@ -1629,6 +1629,10 @@ it("reads the input ledger only where every forwarding PC on the way vouched for
   // another PC through this one: only a forwarder that kept the feature marks its hop
   expect(read("ws://test/ws?machine_id=pc2", { features: ["submit", "input-ledger"] })).toBe(false);
   expect(read("ws://test/ws?machine_id=pc2", { features: ["submit", "input-ledger"], input_ledger_hops: 1 })).toBe(true);
+  // a paired PC's row is opened on that PC's own session, as its `local`: no forwarder between, so no mark is due
+  const paired = `ws://test/ws?machine_id=shell-pc-${"b".repeat(32)}`;
+  expect(read(paired, { features: ["submit", "input-ledger"] })).toBe(true);
+  expect(read(paired, { features: ["submit", "input-ledger"], input_ledger_hops: 1 })).toBe(false);
 
   const client = new HerdrSocket("ws://test/ws");
   try {

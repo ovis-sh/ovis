@@ -1,105 +1,133 @@
 import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 import * as herdr from "../herdr/client.ts";
-import { InputLedger, inputLedger, ovisWriter, sendKeys, sendText, typingOf, WRITES_KEPT } from "./input-ledger.ts";
+import type { HandOff } from "../herdr/channel.ts";
+import { InputLedger, ovisWriter, PANES_KEPT, promptAgent, sendKeys, sendText, typingOf, type Writer, WRITES_KEPT } from "./input-ledger.ts";
 
 afterEach(() => mock.restore());
+
+/** The stamp of one output chunk read now, for a connection whose previous frame reached `after`. */
+const read = (ledger: InputLedger, pane: string, after: number, connection: string) => ledger.stamp(pane, after, ledger.mark(pane), connection);
 
 describe("InputLedger stamps", () => {
   test("a connection's own typing is not foreign to it, and is to every other connection", () => {
     const ledger = new InputLedger();
     ledger.record("p", typingOf("c"));
-    expect(ledger.stamp("p", 0, "c")).toEqual({ through: 1, foreign: false });
-    expect(ledger.stamp("p", 0, "d")).toEqual({ through: 1, foreign: true });
+    expect(read(ledger, "p", 0, "c")).toEqual({ through: 1, foreign: false });
+    expect(read(ledger, "p", 0, "d")).toEqual({ through: 1, foreign: true });
   });
 
   test("a server-side write is foreign even to the connection it came from", () => {
     const ledger = new InputLedger();
     ledger.record("p", ovisWriter("composer", "c"));
-    expect(ledger.stamp("p", 0, "c").foreign).toBe(true);
+    expect(read(ledger, "p", 0, "c").foreign).toBe(true);
   });
 
-  test("a stamp covers only the writes after the connection's previous one", () => {
+  test("a stamp covers only the writes after the connection's previous frame", () => {
     const ledger = new InputLedger();
     ledger.record("p", typingOf("d"));
-    const first = ledger.stamp("p", 0, "c");
+    const first = read(ledger, "p", 0, "c");
     expect(first).toEqual({ through: 1, foreign: true });
     ledger.record("p", typingOf("c"));
-    expect(ledger.stamp("p", first.through, "c")).toEqual({ through: 2, foreign: false });
+    expect(read(ledger, "p", first.through, "c")).toEqual({ through: 2, foreign: false });
   });
 
-  test("a replay covers the whole ledger", () => {
+  test("numbers each pane's writes on their own: another pane's write moves no watermark here", () => {
     const ledger = new InputLedger();
-    expect(ledger.stamp("p", 0, "c")).toEqual({ through: 0, foreign: false });
-    ledger.record("p", typingOf("d"));
+    ledger.record("q", ovisWriter("http"));
+    ledger.record("q", typingOf("d"));
+    expect(read(ledger, "p", 0, "c")).toEqual({ through: 0, foreign: false });
     ledger.record("p", typingOf("c"));
-    expect(ledger.stamp("p", 0, "c")).toEqual({ through: 2, foreign: true });
+    expect(read(ledger, "p", 0, "c")).toEqual({ through: 1, foreign: false });
   });
 
-  test("writes to another pane neither show nor count as foreign", () => {
+  test("output read before a hand-over keeps its read-time number: the hand-over's mark waits for output read after it", () => {
     const ledger = new InputLedger();
-    ledger.record("other", ovisWriter("http"));
+    const before = ledger.mark("p");
+    ledger.record("p", ovisWriter("http"));
+    expect(ledger.stamp("p", 0, before, "c")).toEqual({ through: 0, foreign: false });
+    expect(read(ledger, "p", before, "c")).toEqual({ through: 1, foreign: true });
+    // nor does an own key make output read before it look like its echo
+    const older = ledger.mark("p");
     ledger.record("p", typingOf("c"));
-    expect(ledger.stamp("p", 0, "c")).toEqual({ through: 2, foreign: false });
+    expect(ledger.stamp("p", 1, older, "c").through).toBe(1);
+    expect(read(ledger, "p", 1, "c")).toEqual({ through: 2, foreign: false });
   });
 
-  test("a range reaching past the writes kept reads as foreign", () => {
+  test("every read while another writer's bytes may still be held is foreign, and the first read after it ends", () => {
+    const ledger = new InputLedger();
+    const end = ledger.begin("p", ovisWriter("composer", "c"));
+    const first = read(ledger, "p", 0, "c");
+    expect(first.foreign).toBe(true);
+    // hc may type the held bytes between two reads: the second read is foreign as well
+    const second = read(ledger, "p", first.through, "c");
+    expect(second.foreign).toBe(true);
+    end();
+    const after = read(ledger, "p", second.through, "c");
+    expect(after.foreign).toBe(true);
+    expect(read(ledger, "p", after.through, "c")).toEqual({ through: after.through, foreign: false });
+  });
+
+  test("a connection's own held write is never foreign to it", () => {
+    const ledger = new InputLedger();
+    const end = ledger.begin("p", typingOf("c"));
+    const first = read(ledger, "p", 0, "c");
+    expect(read(ledger, "p", first.through, "c").foreign).toBe(false);
+    end();
+    expect(read(ledger, "p", first.through, "c").foreign).toBe(false);
+    expect(read(ledger, "p", 0, "d").foreign).toBe(true);
+  });
+
+  test("a replay is unknown, never foreign: false, whatever the ledger holds", () => {
+    const ledger = new InputLedger();
+    // a restarted bridge: the terminal's screen holds writes no ledger here saw
+    expect(ledger.replay("p")).toEqual({ through: 0, foreign: true, unknown: true });
+    ledger.record("p", typingOf("c"));
+    expect(ledger.replay("p")).toEqual({ through: 1, foreign: true, unknown: true });
+  });
+
+  test("a range reaching past the writes kept is unknown", () => {
     const ledger = new InputLedger();
     ledger.record("p", typingOf("d"));
     for (let i = 0; i < WRITES_KEPT; i++) ledger.record("p", typingOf("c"));
-    expect(ledger.stamp("p", 1, "c").foreign).toBe(false);
-    expect(ledger.stamp("p", 0, "c").foreign).toBe(true);
+    expect(read(ledger, "p", 1, "c")).toEqual({ through: WRITES_KEPT + 1, foreign: false });
+    expect(read(ledger, "p", 0, "c")).toEqual({ through: WRITES_KEPT + 1, foreign: true, unknown: true });
+  });
+
+  test("a pane forgotten past PANES_KEPT numbers its next write above every number it had, and a range from before it is unknown", () => {
+    const ledger = new InputLedger();
+    ledger.record("p", typingOf("d"));
+    for (let i = 0; i < 4; i++) ledger.record("p", typingOf("c"));
+    const old = read(ledger, "p", 0, "c").through;
+    for (let i = 0; i < PANES_KEPT; i++) ledger.record(`other-${i}`, typingOf("c"));
+    ledger.record("p", typingOf("c"));
+    // the watermark a viewer kept still counts: nothing after it was lost
+    expect(read(ledger, "p", old, "c")).toEqual({ through: old + 1, foreign: false });
+    // d's write, before it, is no longer kept
+    expect(read(ledger, "p", 0, "c")).toEqual({ through: old + 1, foreign: true, unknown: true });
   });
 });
 
-/** A seeded run of small numbers, so each concurrent call yields a different but repeatable number of turns. */
-function turns(seed: number): () => number {
-  let state = seed;
-  return () => { state = (state * 1103515245 + 12345) % 2147483648; return state % 7; };
-}
-
-async function yieldTurns(count: number): Promise<void> {
-  for (let i = 0; i < count; i++) await Promise.resolve();
-}
-
 describe("the recorded sinks", () => {
-  test("number writes in the order herdr is handed them, under concurrent sinks", async () => {
-    const pane = `order-${crypto.randomUUID()}`;
-    const handed: { label: string; seq: number }[] = [];
-    const next = turns(7);
-    // herdr asks the guard right before it writes the request: that is the hand-over
-    const handOver = async (label: string, guard: (() => boolean) | undefined) => {
-      await yieldTurns(next());
-      if (guard?.()) handed.push({ label, seq: inputLedger.through });
-    };
-    spyOn(herdr, "paneSendText").mockImplementation(async (_pane, text, _socket, guard) => handOver(text, guard));
-    spyOn(herdr, "paneSendKeys").mockImplementation(async (_pane, keys, _socket, guard) => handOver(keys.join("+"), guard));
-    const writes: Promise<void>[] = [];
-    for (let i = 0; i < 40; i++) {
-      if (i % 3 === 0) writes.push(sendText(typingOf("c"), pane, `t${i}`));
-      else if (i % 3 === 1) writes.push(sendKeys(ovisWriter("card"), pane, [`k${i}`]));
-      // an attach write records and hands its bytes over in the same turn
-      else writes.push(yieldTurns(next()).then(() => { inputLedger.record(pane, typingOf("d")); handed.push({ label: `a${i}`, seq: inputLedger.through }); }));
-    }
-    await Promise.all(writes);
-    expect(handed).toHaveLength(40);
-    expect(handed.map((write) => write.seq)).toEqual(handed.map((write) => write.seq).toSorted((a, b) => a - b));
-    expect(new Set(handed.map((write) => write.seq)).size).toBe(40);
-  });
+  /** The hand-off a write passes to herdr's client, and the writer it names. */
+  const handed = (): { writer: () => Writer | undefined; pane: () => string | undefined } => {
+    let hand: (HandOff & { paneId?: string; writer?: Writer }) | undefined;
+    const take = (given: unknown) => { hand = given as typeof hand; };
+    spyOn(herdr, "paneSendText").mockImplementation(async (...args: unknown[]) => take(args[6]));
+    spyOn(herdr, "paneSendKeys").mockImplementation(async (...args: unknown[]) => take(args[6]));
+    spyOn(herdr, "agentPrompt").mockImplementation(async (...args: unknown[]) => take(args[4]));
+    return { writer: () => hand?.writer, pane: () => hand?.paneId };
+  };
 
-  test("record nothing for a write the guard refuses", async () => {
-    const pane = `refused-${crypto.randomUUID()}`;
-    spyOn(herdr, "paneSendText").mockImplementation(async (_pane, _text, _socket, guard) => { guard?.(); });
-    const before = inputLedger.through;
-    await sendText(typingOf("c"), pane, "x", { guard: () => false });
-    expect(inputLedger.through).toBe(before);
-    expect(inputLedger.stamp(pane, 0, "d").foreign).toBe(false);
-  });
-
-  test("record a request herdr writes in parts once, however often it asks the guard", async () => {
-    const pane = `parts-${crypto.randomUUID()}`;
-    spyOn(herdr, "paneSendKeys").mockImplementation(async (_pane, _keys, _socket, guard) => { guard?.(); guard?.(); guard?.(); });
-    const before = inputLedger.through;
-    await sendKeys(ovisWriter("http"), pane, ["Enter"]);
-    expect(inputLedger.through).toBe(before + 1);
+  test("hand herdr's client the pane and writer to record at the hand-over, never recording at the guard", async () => {
+    const hand = handed();
+    const guard = mock(() => true);
+    await sendText(typingOf("c"), "p", "x", { guard });
+    expect([hand.pane(), hand.writer()]).toEqual(["p", typingOf("c")]);
+    // the guard is herdr's to ask once connected: the sink itself never asks it
+    expect(guard).not.toHaveBeenCalled();
+    await sendKeys(ovisWriter("card"), "p", ["Enter"]);
+    expect(hand.writer()).toEqual(ovisWriter("card"));
+    await promptAgent(ovisWriter("composer", "c"), "p", "hello");
+    expect(hand.writer()).toEqual(ovisWriter("composer", "c"));
   });
 });

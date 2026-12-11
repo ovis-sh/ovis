@@ -787,6 +787,15 @@ function routedPath(path: string): { machineId: string; path: string } | null {
   return otherPcServer(machineId) === null ? null : { machineId, path: `/api/${match[2]!}${match[3]!}` };
 }
 
+/**
+ * The forwarding PCs a socket for `machine_id` passes, by where routedTransport sends it: none for this PC's own panes
+ * and for a row of this list (opened on that PC's own session, as its `local`), one for another machine this PC
+ * reaches (MachineRelay).
+ */
+export function forwardersTo(machineId: string | null): number {
+  return machineId === null || machineId === "local" || otherPcServer(machineId) !== null ? 0 : 1;
+}
+
 /** `…/ws?machine_id=<id>` (or an event stream with one) of a row of this list: that PC's own, for its `local`. */
 function routedQuery(url: URL): string | null {
   const machineId = url.searchParams.get("machine_id");

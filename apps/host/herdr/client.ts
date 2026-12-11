@@ -17,7 +17,7 @@ import type { HerdrMethod, HerdrMethods, SingleHerdrMethod, UntypedHerdrMethod }
 import type { HerdrIdentity } from "../../../packages/protocol/machines.ts";
 import { runtimeIdentity } from "../runtime/capabilities.ts";
 import type { WorktreeInfo } from "../../../packages/hc/worktree-info.ts";
-import { HerdrError, herdrSocketPath, type HerdrSubscription, markFailedCall, type SubscribeHandlers, type Subscription } from "./channel.ts";
+import { type HandOff, HerdrError, herdrSocketPath, type HerdrSubscription, markFailedCall, type SubscribeHandlers, type Subscription } from "./channel.ts";
 import { callRuntime, dialAddress, subscribeRuntime } from "./runtime-select.ts";
 
 export { checkedHerdrSocket, checkHerdrSockets, type EventFrame, faultOf, HerdrError, type HerdrFailureView, herdrFault, herdrSocketPath, type HerdrSubscription, LARGE_REPLY_BYTES, LINE_BYTES, type SubscribeHandlers, type Subscription } from "./channel.ts";
@@ -82,7 +82,8 @@ if (herdrRpcCountRequested()) {
  * foreground `confirm`, when needed, is awaited on the connected socket before the synchronous guard.
  * A guard that answers false before the first byte sends nothing and rejects with `cancelled`;
  * one that answers false mid-request ends the connection with the request cut short, which
- * herdr cannot act on, and rejects with `socket_error`.
+ * herdr cannot act on, and rejects with `socket_error`. `handOff`, for a write into a pane, is told where the
+ * runtime hands its bytes to the pane (the input ledger, apps/host/terminal/input-ledger.ts).
  */
 export function herdrRpc<M extends HerdrMethod>(
   method: SingleHerdrMethod<M>,
@@ -91,6 +92,7 @@ export function herdrRpc<M extends HerdrMethod>(
   timeoutMs?: number,
   guard?: () => boolean,
   confirm?: () => Promise<boolean>,
+  handOff?: HandOff,
 ): Promise<HerdrMethods[M]["result"]>;
 /**
  * Untyped fallback for a method `HerdrMethods` does not list yet. Outside apps/host/herdr/ only
@@ -108,6 +110,7 @@ export function herdrRpc<T = unknown, M extends string = string>(
   timeoutMs?: number,
   guard?: () => boolean,
   confirm?: () => Promise<boolean>,
+  handOff?: HandOff,
 ): Promise<T>;
 export async function herdrRpc(
   method: string,
@@ -116,6 +119,7 @@ export async function herdrRpc(
   timeoutMs: number = DEFAULT_TIMEOUT_MS,
   guard?: () => boolean,
   confirm?: () => Promise<boolean>,
+  handOff?: HandOff,
 ): Promise<unknown> {
   if (rpcCounts) rpcCounts.set(method, (rpcCounts.get(method) ?? 0) + 1);
   const id = nextId();
@@ -130,7 +134,7 @@ export async function herdrRpc(
     phase: connectedAt === undefined ? "connect" as const : "response" as const,
   });
   try {
-    const result = await callRuntime(socketPath, id, method, params, timeoutMs, guard, confirm, () => { connectedAt = performance.now(); });
+    const result = await callRuntime(socketPath, id, method, params, timeoutMs, guard, confirm, () => { connectedAt = performance.now(); }, handOff);
     diagnostics.recovered(key, fields());
     return result;
   } catch (error) {
@@ -315,6 +319,7 @@ export async function tabClose(tabId: string, socketPath?: string): Promise<void
 export async function agentStart(
   options: { name: string; kind: string; paneId: string; args?: string[]; timeoutMs?: number; program?: string; agentProgram?: string },
   socketPath?: string,
+  handOff?: HandOff,
 ): Promise<unknown> {
   return herdrRpc(
     "agent.start",
@@ -330,6 +335,9 @@ export async function agentStart(
     } satisfies AgentStartParams,
     socketPath,
     options.timeoutMs,
+    undefined,
+    undefined,
+    handOff,
   );
 }
 
@@ -562,8 +570,8 @@ export async function agentGet(paneId: string, socketPath?: string): Promise<Age
  * person's draft (hc holds a send while a typed line waits for its Enter, and a menu takes a row's number without one,
  * #5518); herdr ignores it.
  */
-export async function paneSendText(paneId: string, text: string, socketPath?: string, guard?: () => boolean, confirm?: () => Promise<boolean>, automatic?: boolean): Promise<void> {
-  await herdrRpc("pane.send_text", automatic ? { pane_id: paneId, text, automatic } : { pane_id: paneId, text }, socketPath, undefined, guard, confirm);
+export async function paneSendText(paneId: string, text: string, socketPath?: string, guard?: () => boolean, confirm?: () => Promise<boolean>, automatic?: boolean, handOff?: HandOff): Promise<void> {
+  await herdrRpc("pane.send_text", automatic ? { pane_id: paneId, text, automatic } : { pane_id: paneId, text }, socketPath, undefined, guard, confirm, handOff);
 }
 
 /**
@@ -572,13 +580,13 @@ export async function paneSendText(paneId: string, text: string, socketPath?: st
  * agent waits for an answer, agent_not_found / agent_not_ready without an agent in front.
  * `guard`, when given, is asked once connected, right before the prompt is written (herdrRpc).
  */
-export async function agentPrompt(target: string, text: string, socketPath?: string, guard?: () => boolean): Promise<void> {
-  await herdrRpc("agent.prompt", { target, text }, socketPath, PROMPT_TIMEOUT_MS, guard);
+export async function agentPrompt(target: string, text: string, socketPath?: string, guard?: () => boolean, handOff?: HandOff): Promise<void> {
+  await herdrRpc("agent.prompt", { target, text }, socketPath, PROMPT_TIMEOUT_MS, guard, undefined, handOff);
 }
 
 /** Presses `keys` in the pane; `automatic` as paneSendText's. */
-export async function paneSendKeys(paneId: string, keys: string[], socketPath?: string, guard?: () => boolean, confirm?: () => Promise<boolean>, automatic?: boolean): Promise<void> {
-  await herdrRpc("pane.send_keys", automatic ? { pane_id: paneId, keys, automatic } : { pane_id: paneId, keys }, socketPath, undefined, guard, confirm);
+export async function paneSendKeys(paneId: string, keys: string[], socketPath?: string, guard?: () => boolean, confirm?: () => Promise<boolean>, automatic?: boolean, handOff?: HandOff): Promise<void> {
+  await herdrRpc("pane.send_keys", automatic ? { pane_id: paneId, keys, automatic } : { pane_id: paneId, keys }, socketPath, undefined, guard, confirm, handOff);
 }
 
 export async function paneClose(paneId: string, socketPath?: string): Promise<void> {

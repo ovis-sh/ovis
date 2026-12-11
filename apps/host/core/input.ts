@@ -171,9 +171,7 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
             return;
           }
           if (literalAttach !== null) {
-            if (!allowed()) { inputFailed(); return; }
-            inputLedger.record(message.pane_id, typingOf(client.data.connectionId));
-            if (!literalAttach.typeLiterally(text)) { inputFailed(); return; }
+            if (!allowed() || !literalAttach.typeLiterally(text, inputLedger.handOff(message.pane_id, typingOf(client.data.connectionId)))) { inputFailed(); return; }
             typedIntoPty(message.pane_id, text);
             personTyped(message.pane_id);
             receipt(true);
@@ -264,10 +262,10 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
         batch.sent = true;
         const bytes = typedKeys();
         if (coreAttach !== null && bytes !== null) {
-          const failed = () => { if (clients.has(client)) send(client, { type: "error", code: "input_failed", message: "Terminal input could not be confirmed. Check the terminal before typing again.", pane_id: message.pane_id }); };
-          if (!allowed()) { failed(); return; }
-          inputLedger.record(message.pane_id, typingOf(client.data.connectionId));
-          if (!coreAttach.typeLiterally(bytes)) { failed(); return; }
+          if (!allowed() || !coreAttach.typeLiterally(bytes, inputLedger.handOff(message.pane_id, typingOf(client.data.connectionId)))) {
+            if (clients.has(client)) send(client, { type: "error", code: "input_failed", message: "Terminal input could not be confirmed. Check the terminal before typing again.", pane_id: message.pane_id });
+            return;
+          }
           typedIntoPty(message.pane_id, bytes);
           personTyped(message.pane_id);
           poke(message.pane_id);

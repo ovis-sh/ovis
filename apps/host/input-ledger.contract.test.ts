@@ -87,13 +87,14 @@ afterAll(async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
-it("stamps each viewer's output with whether anyone else's write went in before it, and its replay with the whole ledger", async () => {
+it("stamps each viewer's output with whether anyone else's write went in before it, and its replay as unknown", async () => {
   const c = await Viewer.attach(pane);
   await c.until(() => c.frames.map((frame) => frame.data).join("").includes("ready>"), "the echo program");
   expect(c.seen.find((message) => message.type === "features")).toMatchObject({ features: expect.arrayContaining(["input-ledger"]) });
   const d = await Viewer.attach(pane);
+  // the retained screen holds the setup line no ledger here saw being typed: unknown, never foreign: false
   const joined = d.frames.find((frame) => frame.replay === true);
-  expect(joined?.writes).toEqual({ through: expect.any(Number), foreign: false });
+  expect(joined?.writes).toEqual({ through: expect.any(Number), foreign: true, unknown: true });
 
   // C's own key: never foreign to C, foreign to D
   let [cMark, dMark] = [c.frames.length, d.frames.length];
@@ -123,5 +124,5 @@ it("stamps each viewer's output with whether anyone else's write went in before 
 
   // a viewer joining now replays a screen others wrote into
   const e = await Viewer.attach(pane);
-  expect(e.frames.find((frame) => frame.replay === true)?.writes?.foreign).toBe(true);
+  expect(e.frames.find((frame) => frame.replay === true)?.writes).toEqual({ through: expect.any(Number), foreign: true, unknown: true });
 }, 60_000);

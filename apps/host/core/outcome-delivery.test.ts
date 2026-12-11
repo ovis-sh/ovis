@@ -82,6 +82,9 @@ for (const scenario of ["unpolled replacement", "wrapper restart", "first turn",
   });
 }
 
+/** The hand-off each send passes herdr's client: the composer's (input-ledger.ts). */
+const HANDED = expect.objectContaining({ writer: { kind: "ovis", source: "composer" } });
+
 it("does not preview an unchanged pi screen after immediate delivery without a screen baseline", async () => {
   const target = { ...pane, pane_id: "delivery-preview-fixture" };
   let now = 20_000;
@@ -127,8 +130,8 @@ it("keeps repeated omp model outcomes under the original command rather than its
   await submitter()(target.pane_id, "/model", "/model", now);
   now++;
   await submitter()(target.pane_id, "/model", "/model", now);
-  expect(deliver).toHaveBeenNthCalledWith(1, target.pane_id, "/switch", undefined, expect.any(Function));
-  expect(deliver).toHaveBeenNthCalledWith(2, target.pane_id, "/switch", undefined, expect.any(Function));
+  expect(deliver).toHaveBeenNthCalledWith(1, target.pane_id, "/switch", undefined, expect.any(Function), HANDED);
+  expect(deliver).toHaveBeenNthCalledWith(2, target.pane_id, "/switch", undefined, expect.any(Function), HANDED);
   const first = prepare.mock.results[0]?.value as ReturnType<typeof prepareCommandSend>;
   expect(first?.text).toBe("/model");
   expect(first?.transcriptClosedAt).toBeUndefined();
@@ -146,7 +149,7 @@ it("does not rewrite /model when the resolved pane agent is OmO", async () => {
   const deliver = spyOn(client, "agentPrompt").mockResolvedValue();
   try {
     await submitter()(target.pane_id, "/model", "/model", Date.now());
-    expect(deliver).toHaveBeenCalledWith(target.pane_id, "/model", undefined, expect.any(Function));
+    expect(deliver).toHaveBeenCalledWith(target.pane_id, "/model", undefined, expect.any(Function), HANDED);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -260,8 +263,8 @@ it("delivers a terminal input-line command without requiring paneGet", async () 
   const text = spyOn(client, "paneSendText").mockResolvedValue();
   const keys = spyOn(client, "paneSendKeys").mockResolvedValue();
   await submitter()(pane.pane_id, "/context", "/context", Date.now(), true);
-  expect(text).toHaveBeenCalledWith(pane.pane_id, "/context", undefined, expect.any(Function));
-  expect(keys).toHaveBeenCalledWith(pane.pane_id, ["Enter"], undefined, expect.any(Function));
+  expect(text).toHaveBeenCalledWith(pane.pane_id, "/context", undefined, expect.any(Function), undefined, undefined, HANDED);
+  expect(keys).toHaveBeenCalledWith(pane.pane_id, ["Enter"], undefined, expect.any(Function), undefined, undefined, HANDED);
   expect(paneGet).not.toHaveBeenCalled();
 });
 
@@ -288,7 +291,7 @@ it("answers an older app's bare /resume as terminal-required without typing it",
   expect(shown.outcomes).toMatchObject([{ text: "/resume", state: "terminal-required" }]);
   // with a session named, it is not the picker: it goes to the agent
   await submitter()(frame.pane_id, "/resume fixture-session", "/resume fixture-session", Date.now());
-  expect(delivered).toHaveBeenCalledWith(target.pane_id, "/resume fixture-session", undefined, expect.any(Function));
+  expect(delivered).toHaveBeenCalledWith(target.pane_id, "/resume fixture-session", undefined, expect.any(Function), HANDED);
 });
 
 it("uses an already discovered inline skill only for the same pane identity", () => {
