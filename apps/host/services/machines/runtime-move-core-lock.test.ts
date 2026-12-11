@@ -7,6 +7,7 @@ import type { MovePlanResponse } from "../../../../packages/protocol/runtime-mov
 import { coreEndpoint, takeCoreLock } from "../../herdr-core/core-lock.ts";
 import { FakeHcCore } from "../../../../packages/hc/core.fake.ts";
 import { coreDestination, moveService, type MoveService, type MoveServiceOptions } from "./runtime-move-service.ts";
+import { hcPreviousMoveCore } from "./runtime-move-previous.ts";
 import { moveLockPath } from "./runtime-move-lock.ts";
 import { journalPath, type MoveDestination, type MoveJournal } from "./runtime-move-run.ts";
 
@@ -41,6 +42,8 @@ function setup({ duringBuild, journal, journalAt, taken, build }: { duringBuild?
   const closed = Promise.withResolvers<void>();
   /** the move asked to switch */
   const switched = Promise.withResolvers<void>();
+  /** the socket each look for an earlier move's terminals was asked of (undefined: the one hc's settings name then) */
+  const looked: (string | undefined)[] = [];
   const destination: MoveDestination & { close: () => void } = {
     appArranged: async () => false,
     createWorkspace: async () => { did.push("createWorkspace"); duringBuild?.(); return { workspaceId: "cw", tabId: "ct", paneId: "cp" }; },
@@ -74,7 +77,8 @@ function setup({ duringBuild, journal, journalAt, taken, build }: { duringBuild?
     // the shell is in front of its pane: nothing runs there, so the move is ready at once
     stopDeps: { snapshot: async () => snapshot, processInfo: async () => ({ shell_pid: 10, foreground_process_group_id: 10 }) as PaneProcessInfo, sendKeys: async () => { did.push("sendKeys"); }, signalGroup: () => { did.push("signalGroup"); }, ownGroup: async () => null, terminalGroup: async () => null },
     previousCore: {
-      open: async () => {
+      open: async (at) => {
+        looked.push(at);
         const look = armed;
         if (look === null) return null;
         if (look.skip > 0) { look.skip--; return null; }
@@ -94,7 +98,7 @@ function setup({ duringBuild, journal, journalAt, taken, build }: { duringBuild?
     undo.push(release);
   };
   const revision = async () => ((await service.read()) as Extract<MovePlanResponse, { available: true }>).plan.revision;
-  return { service, did, served, revision, armLook, state, socket, closed, switched, root };
+  return { service, did, served, revision, armLook, state, socket, closed, switched, root, looked };
 }
 
 it("refuses a move whose core another Ovis serves when it is asked for, and touches neither side", async () => {
@@ -217,3 +221,42 @@ it("builds on the core it reserved, through hc connect's own line, when hc's set
   expect(await Promise.race([reached.promise, failed.promise.then((reason) => `build failed: ${reason}`)])).toBe("reserved");
   expect(other.log.filter((entry) => entry.what === "call")).toEqual([]);
 }, 60_000);
+
+/** an hc in `dir` that answers `--version` as 0.1.23: what discovery runs before a look for an earlier move */
+function standInHc(dir: string): void {
+  const bin = join(dir, "hc");
+  writeFileSync(bin, "#!/bin/sh\necho 'hc 0.1.23'\n", { mode: 0o755 });
+  process.env["OVIS_HC_BIN"] = bin;
+}
+
+it("looks for an earlier move's terminals on the core it is given, whatever core hc's settings name", async () => {
+  const root = mkdtempSync("/tmp/ovis-move-look-");
+  undo.push(() => rmSync(root, { recursive: true, force: true }));
+  standInHc(root);
+  delete process.env["OVIS_HC_ENV"];
+  const given = new FakeHcCore();
+  given.spawn({ argv: ["/bin/bash"], keep: true, labels: { "ovis.move": "earlier" } });
+  const named = new FakeHcCore();
+  const givenSocket = join(root, "given.sock");
+  const namedSocket = join(root, "named.sock");
+  for (const [core, path] of [[given, givenSocket], [named, namedSocket]] as const) {
+    const listening = await core.listen(path);
+    undo.push(() => { void listening.close(); });
+  }
+  process.env["HC_SOCKET"] = namedSocket;
+  const line = await hcPreviousMoveCore().open(givenSocket);
+  if (line === null) throw new Error("no line to the given core");
+  try { expect((await line.moved()).map((terminal) => terminal.labels["ovis.move"])).toEqual(["earlier"]); }
+  finally { line.close(); }
+});
+
+it("makes its last look for an earlier move's terminals on the core it reserved", async () => {
+  const { service, revision, armLook, socket, looked } = setup();
+  const shown = await revision();
+  // the start's own look passes; go()'s, after it reserved the core, waits
+  const look = armLook(1);
+  expect(await service.start(shown)).toBeNull();
+  await look.asked.promise;
+  expect(looked.at(-1)).toBe(coreEndpoint(socket).path);
+  look.held.resolve();
+});

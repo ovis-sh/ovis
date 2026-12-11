@@ -59,6 +59,12 @@ it("gives two spellings that a case-folding volume takes as one name one key: fi
   expect(key("hc.sock")).not.toBe(key("hd.sock"));
 });
 
+it("folds a key until it no longer changes: capital sharp s, sharp s and ss share one key, as a full case fold makes them", () => {
+  const key = (name: string) => coreEndpoint(`/nonexistent-${process.pid}/${name}`, "linux").key;
+  expect(new Set(["ẞ.sock", "ß.sock", "ss.sock", "SS.SOCK"].map(key)).size).toBe(1);
+  expect(new Set(["ς.sock", "σ.sock", "Σ.sock"].map(key)).size).toBe(1);
+});
+
 it("names a Windows pipe's lock in the machine-wide namespace the pipe lives in, one name for every spelling of the pipe", () => {
   const names = ["\\\\.\\pipe\\herdr-core-u-default.sock", "\\\\.\\PIPE\\Herdr-Core-U-Default.sock", "\\\\.\\pipe\\x\\..\\herdr-core-u-default.sock"].map((pipe) => coreLockName(coreEndpoint(pipe, "win32"), "win32"));
   expect(new Set(names).size).toBe(1);
