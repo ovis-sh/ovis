@@ -86,10 +86,11 @@ it.skipIf(process.platform === "win32")("exits, writing nothing, when another Ov
 }, 90_000);
 
 /**
- * A herdr-core found on the PC (no trace of herdr, and an hc that answers the server's first `--version`) that is
+ * A herdr-core found on the PC (the Herdr app's trace, and an hc that answers the server's first `--version`) that is
  * gone by the start; asked again, the stand-in runs `then` before it answers as no hc does.
  */
-function foundThenGone(bin: string, then = ""): void {
+function foundThenGone(home: string, bin: string, then = ""): void {
+  mkdirSync(join(home, ".local", "share", "herdr-app"), { recursive: true });
   const asked = join(bin, "asked");
   writeFileSync(join(bin, "hc"), `#!/bin/sh\nif [ "$1" = --version ] && [ ! -e '${asked}' ]; then : > '${asked}'; echo 'hc 0.1.23'; exit 0; fi\n${then}\nexit 1\n`, { mode: 0o700 });
 }
@@ -97,7 +98,7 @@ function foundThenGone(bin: string, then = ""): void {
 it.skipIf(process.platform === "win32")("exits, writing nothing, when another Ovis holds the state folder and the herdr-core found on the PC is gone by the start", async () => {
   const { bin, env, state } = pc();
   mkdirSync(state, { mode: 0o700 });
-  foundThenGone(bin);
+  foundThenGone(env.HOME, bin);
   await holding(state);
   const run = await serve(env);
   // the server chose the herdr-core it found, and fell back only after its start found it gone
@@ -111,7 +112,7 @@ it.skipIf(process.platform === "win32")("exits, writing nothing through it, when
   const target = join(dir, "target");
   mkdirSync(state, { mode: 0o700 });
   mkdirSync(target, { mode: 0o700 });
-  foundThenGone(bin, `if [ ! -L '${state}' ]; then /bin/mv '${state}' '${state}.real' && /bin/ln -s '${target}' '${state}'; fi`);
+  foundThenGone(env.HOME, bin, `if [ ! -L '${state}' ]; then /bin/mv '${state}' '${state}.real' && /bin/ln -s '${target}' '${state}'; fi`);
   const run = await serve(env);
   // the server chose the herdr-core it found, its start asked the stand-in again, and the swap ran
   expect({ found: run.stderr.includes("The herdr-core found on this PC"), swapped: existsSync(`${state}.real`) }).toEqual({ found: true, swapped: true });

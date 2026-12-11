@@ -111,7 +111,7 @@ it.skipIf(process.platform === "win32")("exits on a linked state folder when the
   const bin = join(dir, "bin");
   const home = join(dir, "home");
   const target = join(dir, "target");
-  for (const folder of [bin, home, join(dir, "run"), target]) mkdirSync(folder, { recursive: true, mode: 0o700 });
+  for (const folder of [bin, join(home, ".local", "share", "herdr-app"), join(dir, "run"), target]) mkdirSync(folder, { recursive: true, mode: 0o700 });
   symlinkSync(target, join(dir, "state"));
   // answers the first --version (the server's choice), then is gone (the start's own look)
   const asked = join(dir, "asked");

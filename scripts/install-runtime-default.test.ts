@@ -6,8 +6,9 @@ import { installerSandbox, ROOT, type Pc } from "./install-sh.test-helpers.ts";
 
 /**
  * Which runtime install.sh and the server pick by themselves on Linux and macOS. They read one set of traces
- * (runtime-choice.ts runtimeTraces): any trace of herdr's TUI, the Herdr app or an Ovis that ran as a herdr plugin
- * keeps herdr; otherwise an answering hc is taken, and only the installer installs the pinned one where none answers.
+ * (runtime-choice.ts runtimeTraces): any trace of herdr's TUI or an Ovis that ran as a herdr plugin keeps herdr;
+ * otherwise an answering hc is taken, the Herdr app's included. Only the installer installs the pinned one where none
+ * answers, and never because of the Herdr app: there it keeps herdr.
  */
 
 const { pc, sh, cleanup } = installerSandbox(
@@ -43,10 +44,19 @@ describe("the runtime a Linux or macOS PC gets by itself", () => {
     }
   });
 
-  it("is herdr where the Herdr app or an Ovis that ran as a herdr plugin is, whether or not hc answers", async () => {
-    const markers: [string, Fixture, "linux" | "darwin"][] = [
+  it("is the Herdr app's herdr-core where its hc answers, and herdr where none does: the installer installs no hc for it", async () => {
+    const apps: [string, Fixture, "linux" | "darwin"][] = [
       ["the Herdr app", ({ home }) => dir(join(home, ".local", "share", "herdr-app")), "linux"],
       ["the Herdr app in the system folder", ({ home }) => dir(join(home, "Applications", "Herdr.app")), "darwin"],
+    ];
+    for (const [name, setup, platform] of apps) {
+      expect({ name, ...(await choices(setup, platform, true)) }).toEqual({ name, installer: "herdr-core", server: "herdr-core" });
+      expect({ name, ...(await choices(setup, platform, false)) }).toEqual({ name, installer: "herdr", server: "herdr" });
+    }
+  });
+
+  it("is herdr where an Ovis ran as a herdr plugin, whether or not hc answers", async () => {
+    const markers: [string, Fixture, "linux" | "darwin"][] = [
       ["the compiled plugin", ({ home }) => dir(join(home, ".local", "share", "ovis", "plugin")), "linux"],
       ["a source plugin's state in herdr", ({ home }) => dir(join(home, ".local", "state", "herdr", "plugins", "devswha.ovis")), "darwin"],
       ["the plugin under its old id", ({ home }) => ({ ...dir(join(home, "st", "herdr", "plugins", "devswha.herdr-web-ui")), XDG_STATE_HOME: join(home, "st") }), "linux"],
