@@ -20,22 +20,37 @@
  *   token and any overrides are read from `env` and `.env` in HERDR_PLUGIN_CONFIG_DIR.
  */
 
+import { sameSocket } from "../../packages/hc/test-session.ts";
+import { parseBirth, readProcessBirth } from "../host/platform/process-owner.ts";
 import { defaultStateDir } from "../host/platform/update-state.ts";
 import { fleetPreview } from "../host/platform/preview.ts";
-import { ROOT as SERVER_ROOT } from "../host/platform/entries.ts";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, statSync } from "node:fs";
-import { homedir, platform } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { COMPILED, entryCommand, ROOT as SERVER_ROOT } from "../host/platform/entries.ts";
+import { launcherPaths, ovisLauncherBin } from "../host/services/updates/launcher-bin.ts";
+import { compareVersions } from "../host/services/updates/release-notes.ts";
+import { builtVersion as releaseBuildVersion } from "../host/platform/build-version.ts";
+import { buildVersion } from "../host/services/updates/app-revision.ts";
+import { version as builtVersion } from "../../package.json";
+import { spawn } from "node:child_process";
+import { appendFileSync, chmodSync, copyFileSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { homedir, hostname, platform } from "node:os";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
+import { DEFAULT_PORT } from "../../packages/protocol/protocol.ts";
 // No application package (node_modules) is loaded with this file: `stop` and `status` must work in a checkout whose
 // install was cut off, so a server that runs from it can be stopped.
-import { originOf, settledPort } from "./plugin-port.ts";
-import { dispatchBareCommand, runTui } from "./plugin-tui.ts";
-import { type CliContext, parseCommand } from "./plugin-cli.ts";
+import { canServe, FALLBACK_PORTS, freePort, savedPort, settledPort } from "./plugin-port.ts";
+import { activePluginScript, releaseCheckout } from "./plugin-runtime.ts";
+import { dispatchBareCommand, isBareTui, runTui } from "./plugin-tui.ts";
+import { parseCommand, shortAccount, unknownCommand, type CliContext } from "./plugin-cli.ts";
 import { desktopCommandRecord, ENV_FILES, fileSettings, LEGACY_PLUGIN_ID, ownDir, PLUGIN_ID, pluginConfigDir, readEnvFile, renameLegacySettings } from "./plugin-settings.ts";
 import { adoptLegacyEnv, logRenamed } from "../host/platform/legacy-env.ts";
+import { accountServiceOrigin, DEFAULT_ACCOUNT_SERVICE } from "../host/routes/static.ts";
 import { herdrStateDir } from "./plugin-state.ts";
-import { GIVEN_STATE_DIR_VARIABLE, pidIn, settleContext } from "./plugin-context.ts";
-import { runPlugin } from "./plugin-commands.ts";
+import { followSavedPort, GIVEN_STATE_DIR_VARIABLE, LOG_FILE, movePort, origin, OWNER_FILE, PID_FILE, pidIn, port, runningStateDir, settleContext, settleStateDir, STATE_DIR, warnShadowed } from "./plugin-context.ts";
+import { forgetServer, liveProcess, provedServer, recordedPid, recordedServer, takeTurn, writeRecord } from "./plugin-record.ts";
+import { type AppHealth, appHealth, bridgeHealth, health, healthError, profileRecord, serverDoor, serverFetch, serverOrigin, type ShownDevice, stateDirWayOut } from "./plugin-server.ts";
+import { stop, stopDependencies, stopSpawned } from "./plugin-stop.ts";
+import { pair, phone } from "./plugin-pair.ts";
+import { handOn, linkCommand, phoneSetup } from "./plugin-commands.ts";
 
 // a setting the shell still holds under its name from before the rename: this run reads it under its name now, and nothing it
 // starts (`ovis tui`'s terminals, the server) is handed the old one; renameLegacySettings below writes it to the settings files
@@ -135,21 +150,736 @@ const PATH_KEY = platform() === "win32" ? Object.keys(env).sort().find(key => ke
 const APP_STATE_DIR = defaultStateDir(env);
 const PORT_FILE = join(APP_STATE_DIR, "plugin-port");
 const portSet = (env["PORT"] ?? "") !== "";
-const port = settledPort(env, PORT_FILE);
 const host = env["HOST"] ?? "127.0.0.1";
 const ipv6Loopback = env["OVIS_IPV6_LOOPBACK"] === "1";
-const origin = originOf(host, port);
 
 const machineProfile = fleetPreview(env) && env["OVIS_PROFILE"] === "machine";
 
 
 settleContext({
   early, desktopPort, desktopListenerIsCurrent, CONFIG_DIR, ROOT, REQUESTED_STATE_DIR, LIFECYCLE_LOCK, CONFIG_FILES, fileVars, shadowed, env,
-  GIVEN_STATE_DIR, configuredSocketValue, configuredSocket, PATH_KEY, APP_STATE_DIR, PORT_FILE, portSet, port, host, ipv6Loopback, origin,
-  machineProfile, pluginFile: import.meta.filename,
+  GIVEN_STATE_DIR, configuredSocketValue, configuredSocket, PATH_KEY, APP_STATE_DIR, PORT_FILE, portSet, port: settledPort(env, PORT_FILE), host,
+  ipv6Loopback, machineProfile, pluginFile: import.meta.filename,
 });
 
-export { runPlugin };
+const READY_TIMEOUT_MS = 20_000;
+
+/**
+ * herdr's PATH plus where the one-line installer (install.sh) puts Bun, Node and herdr: herdr may
+ * have been started from a shell that has none of them, and the server spawns `node` for every
+ * terminal. Appended, so a Node the user chose (nvm, Homebrew) still comes first.
+ */
+function toolPath(): string {
+  const current = (env[PATH_KEY] ?? "").split(delimiter).filter(Boolean);
+  const home = homedir();
+  const extra = [join(home, ".bun", "bin"), join(home, ".local", "bin"), join(home, ".local", "share", "ovis", "node", "bin"), join(home, ".local", "share", "herdr-web-ui", "node", "bin")];
+  return [...current, ...extra.filter((dir) => existsSync(dir) && !current.includes(dir))].join(delimiter);
+}
+
+function isNonHerdrRuntime(runtime: string | null | undefined): boolean {
+  return runtime === "herdr-core";
+}
+
+function defaultHerdrSocket(vars: Readonly<Record<string, string | undefined>>): string | null {
+  if (platform() === "win32") {
+    const appData = vars["APPDATA"] ?? "";
+    return appData === "" ? null : `${appData}\\herdr\\herdr.sock`;
+  }
+  return `${vars["HOME"] ?? homedir()}/.config/herdr/herdr.sock`;
+}
+
+/** Explicit herdr socket from plugin config or this command's environment (null when none was named or a non-herdr runtime is forced). */
+function explicitHerdrSocket(): { readonly socket: string; readonly configured: boolean } | null {
+  if (isNonHerdrRuntime(env["OVIS_RUNTIME"])) return null;
+  if (configuredSocket) return { socket: configuredSocketValue, configured: true };
+  if ((env["HERDR_SOCKET_PATH"] ?? "") !== "") return { socket: env["HERDR_SOCKET_PATH"]!, configured: false };
+  if ((env["HERDR_SOCKET"] ?? "") !== "") return { socket: env["HERDR_SOCKET"]!, configured: false };
+  return null;
+}
+
+/** The herdr socket this command expects Ovis to serve (config, herdr hook, environment, or default socket). */
+function expectedHerdrSocket(): string | null {
+  if (isNonHerdrRuntime(env["OVIS_RUNTIME"])) return null;
+  return explicitHerdrSocket()?.socket ?? defaultHerdrSocket(env);
+}
+
+/** Session label for a herdr socket path: `"session <name>"`, `"default session"`, or null for a custom socket path. */
+function herdrSessionLabel(socket: string): string | null {
+  const normalized = socket.replace(/^\\\\\.\\pipe\\/i, "");
+  const named = /[/\\]herdr[/\\]sessions[/\\]([a-zA-Z0-9_-]{1,64})[/\\]herdr\.sock$/i.exec(normalized);
+  if (named !== null) return `session ${named[1]}`;
+  if (/[/\\]herdr[/\\]herdr\.sock$/i.test(normalized)) return "default session";
+  return null;
+}
+
+function formatHerdrSocket(socket: string, detail?: string): string {
+  const clean = socket.replace(/[\u0000-\u001f\u007f-\u009f]/g, "");
+  const label = herdrSessionLabel(clean);
+  const notes = [label, detail].filter((part): part is string => part !== null && part !== undefined && part !== "");
+  return notes.length === 0 ? clean : `${clean} (${notes.join(", ")})`;
+}
+
+/** Read an explicit HERDR_SOCKET from a verified Linux server process's environment (fallback for older server.owner records). */
+function readProcHerdrSocket(pid: number): string | null {
+  if (platform() !== "linux") return null;
+  try {
+    const raw = readFileSync(`/proc/${pid}/environ`, "utf8");
+    let socket: string | null = null;
+    let runtime: string | null = null;
+    for (const entry of raw.split("\0")) {
+      const eq = entry.indexOf("=");
+      if (eq <= 0) continue;
+      const key = entry.slice(0, eq);
+      const value = entry.slice(eq + 1);
+      if (key === "HERDR_SOCKET" && value !== "") socket = value;
+      else if (key === "OVIS_RUNTIME" && value !== "") runtime = value;
+    }
+    if (isNonHerdrRuntime(runtime)) return null;
+    return socket;
+  } catch {
+    return null;
+  }
+}
+
+function bridgeRegistryDir(): string {
+  const legacy = join(platform() === "win32" ? homedir() : env["HOME"] || homedir(), ".config", "herdr-web-ui");
+  if (platform() !== "win32") return join(legacy, "bridges");
+  try {
+    if (lstatSync(legacy).isSymbolicLink()) return join(resolve(dirname(legacy), readlinkSync(legacy)), "bridges");
+  } catch {}
+  return join(legacy, "bridges");
+}
+
+function descriptorMatchesLiveProcess(pid: number, recordedBirth: unknown): boolean {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ESRCH" || (code === "EPERM" && platform() !== "win32")) return false;
+  }
+  if (liveProcess(pid) === false) return false;
+  if (recordedBirth === undefined) return true;
+  const birth = parseBirth(recordedBirth);
+  if (birth === null || birth.platform !== process.platform) return false;
+  const now = readProcessBirth(pid);
+  return now.state !== "absent" && (now.state !== "identified" || now.birth.value === birth.value);
+}
+
+/** Bound herdr socket from a live bridge descriptor matching `targetPort` (covers standalone / systemd `ovis-server serve`). */
+function bridgeRegistryHerdrSocket(targetPort: number): string | null {
+  const dir = bridgeRegistryDir();
+  let entries: string[];
+  try { entries = readdirSync(dir); } catch { return null; }
+  const matches = new Map<string, string>();
+  for (const name of entries) {
+    if (!name.endsWith(".json")) continue;
+    const record = profileRecord(join(dir, name)) as { port?: unknown; pid?: unknown; birth?: unknown; socket_path?: unknown } | null;
+    if (typeof record !== "object" || record === null) continue;
+    if (record.port !== targetPort || typeof record.socket_path !== "string" || record.socket_path === "" || typeof record.pid !== "number") continue;
+    if (!descriptorMatchesLiveProcess(record.pid, record.birth)) continue;
+    matches.set(sameSocket(record.socket_path), record.socket_path);
+  }
+  return matches.size === 1 ? [...matches.values()][0]! : null;
+}
+
+/** Bound herdr socket from the plugin's verified server.owner record (or its Linux /proc/<pid>/environ). */
+function ownerHerdrSocket(targetPort: number): string | null {
+  const pid = provedServer();
+  if (pid === null) return null;
+  let owner: { pid?: unknown; herdr_socket?: unknown; port?: unknown } | null;
+  try { owner = JSON.parse(readFileSync(OWNER_FILE, "utf8")) as { pid?: unknown; herdr_socket?: unknown; port?: unknown } | null; } catch { return null; }
+  if (owner?.pid !== pid) return null;
+  if (typeof owner.port === "number" && owner.port !== targetPort) return null;
+  if (typeof owner.herdr_socket === "string" && owner.herdr_socket !== "") return owner.herdr_socket;
+  return readProcHerdrSocket(pid);
+}
+
+/** Bound herdr socket of the server currently serving `targetPort`, when locally verifiable. */
+function runningHerdrSocket(targetPort = port): string | null {
+  return ownerHerdrSocket(targetPort) ?? bridgeRegistryHerdrSocket(targetPort);
+}
+
+/** Warning message when the Ovis already on `origin` serves a different herdr socket than this command expects. */
+function socketConflict(runtime: string | null | undefined): string | null {
+  if (isNonHerdrRuntime(runtime)) return null;
+  settleStateDir();
+  const bound = runningHerdrSocket();
+  const expected = expectedHerdrSocket();
+  if (bound === null || expected === null || sameSocket(bound) === sameSocket(expected)) return null;
+  const settings = CONFIG_FILES.at(-1) ?? join(CONFIG_DIR, "env");
+  const cli = env["OVIS_CLI_NAME"] || "ovis";
+  return `Ovis is already running at ${origin}, but it is bound to ${formatHerdrSocket(bound)} instead of ${formatHerdrSocket(expected)}.\n`
+    + `Stop it first (${cli} stop), pin HERDR_SOCKET in ${settings}, or run a separate instance with its own PORT and OVIS_STATE_DIR.`;
+}
+
+function reportAlreadyRunning(running: AppHealth | null): number {
+  const conflict = socketConflict(running?.herdrRuntime);
+  if (conflict !== null) {
+    // in server.log too: on Windows the start runs in a hidden console, and scripts/plugin.ps1 shows that log's tail
+    mkdirSync(STATE_DIR, { recursive: true });
+    return failStart(conflict);
+  }
+  process.stdout.write(`Ovis already running at ${origin}\n`);
+  return 0;
+}
+
+function statusHerdrSocket(answer: AppHealth | null): string | null {
+  if (isNonHerdrRuntime(answer?.herdrRuntime)) return null;
+  const explicit = explicitHerdrSocket();
+  if (answer !== null) {
+    const bound = runningHerdrSocket();
+    if (bound !== null) {
+      if (explicit !== null && sameSocket(bound) !== sameSocket(explicit.socket)) {
+        const clean = bound.replace(/[\u0000-\u001f\u007f-\u009f]/g, "");
+        const label = herdrSessionLabel(clean);
+        const note = label === null ? `expected ${formatHerdrSocket(explicit.socket)}` : `${label}; expected ${formatHerdrSocket(explicit.socket)}`;
+        return `${clean} (${note})`;
+      }
+      return formatHerdrSocket(bound);
+    }
+    if (explicit?.configured) return formatHerdrSocket(explicit.socket, "configured");
+    return null;
+  }
+  if (explicit !== null) return formatHerdrSocket(explicit.socket, explicit.configured ? "configured" : undefined);
+  return null;
+}
+
+/**
+ * A start's failure, in full to herdr's plugin log and in one line to server.log: the Windows
+ * launcher runs this in a hidden console, so the log is all it can show. A start that opened its
+ * server's log passes that handle, so the line stays with its run if the log has moved meanwhile.
+ */
+function failStart(message: string, detail = "", log: number | string = LOG_FILE): number {
+  process.stderr.write(`${message}${detail}\n`);
+  appendFileSync(log, `start: ${message}\n`);
+  return 1;
+}
+
+const LOG_TAIL_BYTES = 64 * 1024;
+
+/** Read through the start's own handle, so a log another start has moved meanwhile is still this run's. */
+function logSince(log: number, offset: number): string {
+  const size = fstatSync(log).size;
+  const from = Math.max(offset, size - LOG_TAIL_BYTES);
+  const bytes = Buffer.alloc(Math.max(0, size - from));
+  let text = bytes.subarray(0, readSync(log, bytes, 0, bytes.length, from)).toString("utf8");
+  if (from > offset) {
+    const rest = text.slice(text.indexOf("\n") + 1);
+    if (rest.trim() !== "") text = rest;
+  }
+  const lines = text.split("\n").filter((line) => line.trim() !== "");
+  return lines.length === 0 ? "(nothing)" : lines.slice(-15).join("\n");
+}
+
+/**
+ * Keeps the run before this one as server.log.1 rather than appending every run to one file. A
+ * recorded server that is still alive may still write the log, so it is appended to then, as is a
+ * log that cannot be moved (Windows refuses while some program holds it open without sharing).
+ */
+function keepPreviousLog(): void {
+  if (recordedPid() !== null) return;
+  try {
+    renameSync(LOG_FILE, `${LOG_FILE}.1`);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    const message = `appending to ${LOG_FILE}: it could not be moved to ${LOG_FILE}.1 (${(error as Error).message})`;
+    process.stdout.write(`${message}\n`);
+    // the Windows launcher's console is hidden: the log is where this can be read
+    appendFileSync(LOG_FILE, `start: ${message}\n`);
+  }
+}
+
+async function settlePort(): Promise<"ready" | "running" | "failed"> {
+  if (await canServe(host, port, ipv6Loopback)) return "ready";
+  // a start still coming up holds the port: wait for it rather than open a second server beside it
+  const deadline = Date.now() + READY_TIMEOUT_MS;
+  while (recordedPid() !== null && Date.now() < deadline) {
+    // that start may have moved to another port itself: follow its choice, or two servers end up side by side
+    const kept = portSet ? port : savedPort(PORT_FILE) ?? DEFAULT_PORT;
+    if (kept !== port) movePort(kept);
+    if (await health()) return "running";
+    if (!machineProfile) {
+      const bridge = await bridgeHealth();
+      if (bridge !== null) {
+        const conflict = socketConflict(bridge.runtime);
+        if (conflict !== null) {
+          failStart(conflict);
+          return "failed";
+        }
+      }
+    }
+    await Bun.sleep(250);
+  }
+  // the app holds the port but cannot reach herdr: another port would put a second server beside it (#428). A machine
+  // profile answers its TCP port with liveness only, so for one the app found there is another server
+  if (!machineProfile) {
+    const bridge = await bridgeHealth();
+    if (bridge !== null) {
+      if (await health()) return "running";
+      const conflict = socketConflict(bridge.runtime);
+      if (conflict !== null) {
+        failStart(conflict);
+        return "failed";
+      }
+      const why = await healthError();
+      if (why === null) return "running";
+      const pid = recordedPid();
+      failStart(`Ovis is running at ${origin}${pid === null ? "" : ` (pid ${pid})`} but cannot reach herdr: ${why}. It keeps this port and answers again once herdr is back.`);
+      return "failed";
+    }
+  }
+  const settings = CONFIG_FILES.at(-1) ?? join(CONFIG_DIR, "env");
+  const blocked = platform() === "win32"
+    ? `port ${port} on ${host} cannot be opened: another program has it, or Windows reserves it for Hyper-V, WSL2 or Docker (netsh interface ipv4 show excludedportrange protocol=tcp lists the reserved ranges).`
+    : `port ${port} on ${host} cannot be opened: another program has it.`;
+  if (portSet) {
+    failStart(`${blocked} Set another PORT in ${settings}`);
+    return "failed";
+  }
+  const free = await freePort(port, DEFAULT_PORT, (candidate) => canServe(host, candidate, ipv6Loopback));
+  if (free === null) {
+    failStart(`${blocked} Neither can ${[DEFAULT_PORT, ...FALLBACK_PORTS].filter((candidate) => candidate !== port).join(", ")}. Put PORT=<a free port> in ${settings}`);
+    return "failed";
+  }
+  process.stdout.write(`${blocked} Using port ${free} instead; to choose one yourself, put PORT=<port> in ${settings}\n`);
+  movePort(free);
+  return "ready";
+}
+
+async function start(): Promise<number> {
+  warnShadowed();
+  const running = await appHealth();
+  if (running !== null) return reportAlreadyRunning(running);
+  if (machineProfile) {
+    process.stderr.write("This plugin does not start a machine profile. Start it with OVIS_PROFILE=machine, OVIS_PREVIEW=fleet and OVIS_STATE_DIR naming a folder of its own, running ovis-server serve.\n");
+    return 1;
+  }
+  mkdirSync(REQUESTED_STATE_DIR, { recursive: true });
+  const turn = await takeTurn();
+  if (typeof turn === "string") return failStart(`could not start Ovis: ${turn}`);
+  try {
+    settleStateDir();
+    return await startInTurn();
+  } finally {
+    turn.release();
+  }
+}
+
+async function startInTurn(): Promise<number> {
+  followSavedPort();
+  const already = await appHealth();
+  if (already !== null) return reportAlreadyRunning(already);
+  const settled = await settlePort();
+  if (settled === "failed") return 1;
+  if (settled === "running") return reportAlreadyRunning(await appHealth());
+  // a server an earlier start left running (it did not answer in time: herdr was away, say) may
+  // have let go of its port for a moment; another server would stop at its supervisor's lock and
+  // take over its record, and `stop` would then miss the one that runs
+  const running = provedServer();
+  if (running !== null) return failStart(`Ovis (pid ${running}) is still running but does not answer ${origin}/api/health. Stop it before starting it again.`);
+  if (!portSet) {
+    if (port === DEFAULT_PORT) rmSync(PORT_FILE, { force: true });
+    else {
+      mkdirSync(APP_STATE_DIR, { recursive: true, mode: 0o700 });
+      writeFileSync(`${PORT_FILE}.tmp`, `${port}\n`, { mode: 0o600 });
+      renameSync(`${PORT_FILE}.tmp`, PORT_FILE);
+    }
+  }
+  keepPreviousLog();
+  const log = openSync(LOG_FILE, "a+");
+  const logged = fstatSync(log).size;
+  const managed = entryCommand("managed", ROOT);
+  // a compiled server keeps its launcher beside itself, a checkout in its own bin/ (scripts/pty-sidecar.ts install)
+  const launcher = ovisLauncherBin(env, launcherPaths(COMPILED ? SERVER_ROOT : ROOT));
+  // the Rust launcher (crates/ovis-launcher) first: one that stops before Ovis answers hands over to the TypeScript one
+  const forms = launcher === null ? [managed] : [[launcher, ...entryCommand("launch-plan", ROOT)], managed];
+  for (const [index, [program, ...args]] of forms.entries()) {
+    const outcome = await startForm(program!, args, log, logged, index < forms.length - 1);
+    if (outcome !== "fall back") return outcome;
+    const message = `the Rust launcher ${launcher} stopped before Ovis answered; starting the TypeScript launcher instead`;
+    process.stdout.write(`${message}\n`);
+    appendFileSync(log, `start: ${message}\n`);
+  }
+  return 1;
+}
+
+/** One form of the server's launcher, started, recorded and waited for: "fall back" when it stopped before it answered and another form follows. */
+async function startForm(program: string, args: string[], log: number, logged: number, fallback: boolean): Promise<number | "fall back"> {
+  const child = spawn(program, args, {
+    cwd: ROOT,
+    detached: true,
+    windowsHide: true,
+    stdio: ["ignore", log, log],
+    env: {
+      ...env,
+      [PATH_KEY]: toolPath(),
+      HOST: host,
+      PORT: String(port),
+      // herdr hands the plugin HERDR_SOCKET_PATH; the server (and the attach it
+      // spawns) reads HERDR_SOCKET.
+      ...((env["HERDR_SOCKET_PATH"] ?? "") !== "" && !configuredSocket ? { HERDR_SOCKET: env["HERDR_SOCKET_PATH"] } : {}),
+    },
+  });
+  child.unref();
+  // a program that cannot be started reports it here as well as by having no pid: the pid is what is read
+  child.once("error", () => {});
+  if (child.pid === undefined) {
+    if (fallback) return "fall back";
+    process.stderr.write("could not spawn the server\n");
+    return 1;
+  }
+  try {
+    const birth = readProcessBirth(child.pid);
+    const boundSocket = expectedHerdrSocket();
+    writeRecord(OWNER_FILE, `${JSON.stringify({
+      pid: child.pid,
+      ...(birth.state === "identified" ? { birth: birth.birth } : { birth_unknown: true }),
+      ...(boundSocket !== null ? { herdr_socket: boundSocket } : {}),
+      port,
+    })}\n`);
+    writeRecord(PID_FILE, `${child.pid}\n`);
+  } catch (error) {
+    // a server nothing records would run on unmanaged: `stop` could not find it
+    const stopped = await stopSpawned(child);
+    forgetServer(child.pid);
+    return failStart(`could not record the server it started (pid ${child.pid}): ${(error as Error).message}; ${stopped ? "it was stopped" : "it may still be running"}`, "", log);
+  }
+
+  const deadline = Date.now() + READY_TIMEOUT_MS;
+  const ended = () => child.exitCode !== null || child.signalCode !== null;
+  while (Date.now() < deadline && !ended()) {
+    if (await health()) {
+      process.stdout.write(`Ovis listening at ${origin}\n`);
+      if ((env["OVIS_TOKEN"] ?? "") === "") {
+        process.stdout.write(`no token set: your own Tailscale devices get in as you; pair any other device in Settings → Devices, or put OVIS_TOKEN=<token> in ${join(CONFIG_DIR, "env")}\n`);
+      }
+      return 0;
+    }
+    await Bun.sleep(250);
+  }
+  if (fallback && ended()) {
+    forgetServer(child.pid);
+    return "fall back";
+  }
+  const why = !ended()
+    ? `server did not answer ${origin}/api/health within ${READY_TIMEOUT_MS / 1000}s`
+    : `the server stopped (exit ${child.exitCode ?? child.signalCode}) before it answered ${origin}/api/health`;
+  return failStart(why, `; ${LOG_FILE} ends with:\n${logSince(log, logged)}`, log);
+}
+
+/**
+ * `launcher-handover <pid>`: run by a release's supervisor (apps/host/supervisor.ts) that the TypeScript launcher of a
+ * plugin checkout from before the Rust launcher started. That checkout's own `start` and `stop` stay its version's until
+ * herdr moves the checkout, so every start of an install updated in Settings comes through its managed.ts. This starts
+ * the release's Rust launcher in its place and, once Ovis answers, records it where the start recorded `pid` (that
+ * managed.ts), by the pid and birth the old `stop` identifies a server by; the old chain then exits. Exit 0 once the
+ * launcher runs and is recorded; any other exit leaves nothing of it running, and the supervisor runs Ovis as before.
+ */
+async function launcherHandover(args: readonly string[]): Promise<number> {
+  const former = Number(args[0]);
+  if (args.length !== 1 || !Number.isInteger(former) || former <= 0) {
+    process.stderr.write("usage: plugin.ts launcher-handover <pid of the launcher it replaces>\n");
+    return 2;
+  }
+  // this release's own launcher: the checkout's (plugin start's launcherPaths) is that version's, which had none
+  const launcher = ovisLauncherBin(env, launcherPaths(SERVER_ROOT));
+  if (launcher === null) return 1;
+  // a Windows stop before 0.5.4 knows the server only as Bun running managed.ts, not by the birth recorded here
+  const checkout = env["OVIS_SOURCE_ROOT"] ?? ROOT;
+  if (process.platform === "win32") {
+    let version = "";
+    try { version = String((JSON.parse(readFileSync(join(checkout, "package.json"), "utf8")) as { version?: unknown }).version); } catch {}
+    if ((compareVersions(version, "0.5.4") ?? -1) < 0) return 1;
+  }
+  // a stop of the old launcher before the new one is recorded ends this process with it: the new one goes too, since
+  // that stop cannot find it. Listened for before the spawn: a signal with no listener would end this process at once
+  let child: ReturnType<typeof spawn> | undefined;
+  let recorded = false;
+  let abandoned = false;
+  const abandon = () => {
+    if (recorded || abandoned) return;
+    abandoned = true;
+    void (child ? stopSpawned(child) : Promise.resolve()).finally(() => process.exit(1));
+  };
+  for (const signal of ["SIGTERM", "SIGHUP", "SIGINT"] as const) process.once(signal, abandon);
+  // OVIS_LAUNCHER_RELEASE: the launcher runs this release only (apps/host/launch-plan.ts), and its updates keep it
+  child = spawn(launcher, entryCommand("launch-plan", SERVER_ROOT), {
+    cwd: checkout, detached: true, windowsHide: true, stdio: ["ignore", "inherit", "inherit"], env: { ...env, OVIS_LAUNCHER_RELEASE: SERVER_ROOT },
+  });
+  child.unref();
+  child.once("error", () => {});
+  if (child.pid === undefined || abandoned) return 1;
+  const launcherPid = child.pid;
+  const ended = () => child.exitCode !== null || child.signalCode !== null;
+  const deadline = Date.now() + READY_TIMEOUT_MS;
+  let answered = false;
+  while (!answered && Date.now() < deadline && !ended()) {
+    answered = await health();
+    if (!answered) await Bun.sleep(250);
+  }
+  const giveUp = async (why: string): Promise<number> => {
+    await stopSpawned(child);
+    process.stderr.write(`The Rust launcher ${launcher} did not take over (${why}); the TypeScript launcher keeps running Ovis.\n`);
+    return 1;
+  };
+  if (!answered || ended()) return await giveUp(ended() ? `it stopped (exit ${child.exitCode ?? child.signalCode})` : `Ovis did not answer ${origin}/api/health within ${READY_TIMEOUT_MS / 1000}s`);
+  // the start that ran the old launcher holds the turn until Ovis answers, and records that launcher before then (on
+  // Windows only after a slow query for its birth): its record is read, and the new one written, once the turn is had
+  const turn = await takeTurn();
+  if (typeof turn === "string") return await giveUp(turn);
+  let owner: string | null = null;
+  try {
+    settleStateDir();
+    // a launcher nothing records could not be stopped: it only ever takes a recorded server's place
+    if (recordedPid() !== former || recordedServer(former) !== "ours") return await giveUp(`pid ${former} is not the Ovis server ${PID_FILE} records`);
+    // a signal's cleanup is stopping it already: never record what it stops
+    if (abandoned) return 1;
+    const birth = readProcessBirth(launcherPid);
+    if (ended() || birth.state === "absent") return await giveUp(`it stopped (exit ${child.exitCode ?? child.signalCode}) while this waited for its turn`);
+    // the old stop signals only a server whose recorded birth it can match
+    if (birth.state !== "identified") return await giveUp("its start time could not be read");
+    owner = readFileSync(OWNER_FILE, "utf8");
+    let previousSocket: string | undefined;
+    let previousPort: number | undefined;
+    try {
+      const parsed = JSON.parse(owner) as { herdr_socket?: unknown; port?: unknown };
+      if (typeof parsed.herdr_socket === "string" && parsed.herdr_socket !== "") previousSocket = parsed.herdr_socket;
+      if (typeof parsed.port === "number" && Number.isInteger(parsed.port)) previousPort = parsed.port;
+    } catch {}
+    const handoverSocket = previousSocket ?? expectedHerdrSocket();
+    writeRecord(OWNER_FILE, `${JSON.stringify({
+      pid: launcherPid,
+      birth: birth.birth,
+      ...(handoverSocket !== null ? { herdr_socket: handoverSocket } : {}),
+      port: previousPort ?? port,
+    })}\n`);
+    writeRecord(PID_FILE, `${launcherPid}\n`);
+    recorded = true;
+  } catch (error) {
+    // the pid file still names the old launcher: its owner record must name it again, or its stop refuses
+    if (owner !== null) try { writeRecord(OWNER_FILE, owner); } catch {}
+    return await giveUp(`it could not be recorded: ${(error as Error).message}`);
+  } finally {
+    turn.release();
+  }
+  process.stdout.write(`The Rust launcher (pid ${launcherPid}) runs Ovis in place of the TypeScript launcher (pid ${former}).\n`);
+  return 0;
+}
+
+/**
+ * herdr's plugin list names only the checkout's, which keeps the version first installed, so Ovis for Windows reads this line to tell an old server from an updated one.
+ */
+function runningVersion(): string | null {
+  // the compiled binary's, as its server tells it
+  if (COMPILED) return buildVersion();
+  // the release's build, as its Settings shows it: a beta tag's package.json still names the release before it
+  return releaseBuildVersion(join(dirname(activePluginScript(ROOT, port, APP_STATE_DIR)), ".."));
+}
+
+/** One group's line: each device by its name and its id, neither with a control character. */
+const deviceLine = (title: string, devices: readonly ShownDevice[]): string => {
+  const plain = (text: string) => text.replace(/[\u0000-\u001f\u007f-\u009f]/g, "");
+  return `${title}: ${devices.length === 0 ? "none" : devices.map((device) => `${plain(device.label)} (${plain(device.id)})`).join(", ")}\n`;
+};
+
+/**
+ * This PC's account as `GET /api/account/status` tells its owner; null where that does not answer. `problem`: the PC
+ * answered that it cannot read its own account state, and said what (a file, a folder): it then tells nothing else.
+ */
+async function accountTold(): Promise<{ readonly account: string | null; readonly members: number; readonly waiting: boolean | null } | { readonly problem: string } | null> {
+  try {
+    const response = await serverFetch("/api/account/status", { signal: AbortSignal.timeout(1500) });
+    if (!response.ok) {
+      const refused = await response.json().catch(() => null) as { error?: { code?: unknown; reason?: unknown } } | null;
+      return refused?.error?.code === "strict" && typeof refused.error.reason === "string" ? { problem: refused.error.reason } : null;
+    }
+    const body = await response.json() as { account?: unknown; members?: unknown; waiting_for_add?: unknown };
+    if (!(typeof body.account === "string" || body.account === null) || !Number.isSafeInteger(body.members)) return null;
+    // null from a server from before the field
+    return { account: body.account, members: body.members as number, waiting: typeof body.waiting_for_add === "boolean" ? body.waiting_for_add : null };
+  } catch { return null; }
+}
+
+/** This PC's account as its owner is told it; null where that does not answer, or the PC cannot read its account state. */
+async function accountOf() {
+  const told = await accountTold();
+  return told !== null && "problem" in told ? null : told;
+}
+
+/**
+ * `ovis status --json`: what an agent reads to know where this PC stands, as one JSON object. No token, key or e-mail
+ * address is in it. The account, and whether something waits for Add, are told only to the app's owner, as `status`
+ * names the account only to it (`account_known`); the server ID only to this PC's own window and CLI.
+ */
+async function statusJson(): Promise<number> {
+  const answer = await appHealth();
+  // a PC that cannot read its account state tells no owner anything, and says what it could not read to its own CLI
+  const told = answer !== null && (answer.devices != null || answer.strict) ? await accountTold() : null;
+  const account = told !== null && "problem" in told ? null : told;
+  let serverId: string | null = null;
+  if (answer !== null) {
+    try {
+      const response = await serverFetch("/api/relay", { signal: AbortSignal.timeout(1500) });
+      const body = response.ok ? await response.json() as { server_id?: unknown } : null;
+      if (typeof body?.server_id === "string" && /^[0-9a-f]{32}$/.test(body.server_id)) serverId = body.server_id;
+    } catch {}
+  }
+  const phase = answer?.relay ?? null;
+  process.stdout.write(`${JSON.stringify({
+    version: runningVersion() ?? builtVersion,
+    running: answer !== null,
+    server_id: serverId,
+    relay: phase === null ? null : { on: phase !== "off", connected: phase === "online", phase },
+    account: account?.account ?? null,
+    account_known: account !== null,
+    waiting_for_add: account?.waiting ?? null,
+    // the PC cannot read its own account state, and lets only itself in: what it cannot read
+    problem: told !== null && "problem" in told ? told.problem : null,
+  })}\n`);
+  return 0;
+}
+
+/** Reporting "down" is not an action failure: herdr logs a nonzero exit as failed. */
+async function status(args: readonly string[] = []): Promise<number> {
+  if (args.includes("--json")) return await statusJson();
+  const pid = recordedPid();
+  const answer = await appHealth();
+  process.stdout.write(`${answer !== null ? "running" : "down"} ${origin}${pid === null ? "" : ` (pid ${pid})`}\n`);
+  // on stderr: install.sh reads status's stdout lines, and a folder's name could begin with "running"
+  if (answer === null) process.stderr.write(stateDirWayOut());
+  if (typeof answer?.engineDown === "string") process.stdout.write(`engine: down${answer.engineDown === "" ? "" : ` (${answer.engineDown})`}\n`);
+  // only to the app's owner, whose answer lists the device groups below: nobody else is told the account
+  const account = answer?.devices == null ? null : await accountOf();
+  if (account !== null) {
+    process.stdout.write(`account: ${account.account === null ? "none (run ovis login)" : `${shortAccount(account.account)} (${account.members} device${account.members === 1 ? "" : "s"})`}\n`);
+  }
+  if (typeof answer?.relay === "string") process.stdout.write(`relay: ${answer.relay}\n`);
+  // the groups of the app's own answer, which carries no token: on a machine profile's owner socket, or over TCP when
+  // the app lets the command in without one. Nothing proves which program holds a TCP port, so no token goes there
+  const devices = answer?.devices ?? null;
+  if (devices !== null) {
+    // relay rows only: a browser paired on the PC's own address is outside the account too, and listed in Settings → Devices
+    process.stdout.write(deviceLine("relay devices outside the account", devices.unlinked));
+    process.stdout.write(deviceLine("devices that joined the account on their own word", devices.own_word));
+  } else if (answer !== null) {
+    // the answer of an app that is not its owner's (a token, a pairing or the owner's login needed, the open LAN), or of a
+    // release from before the groups: only the token is something to name
+    process.stdout.write(answer.tokenRequired
+      ? "account devices: not shown, as Ovis lets this command in only with a token, which status does not send over TCP\n"
+      : "account devices: not shown, as the app's answer to this command does not list them\n");
+  }
+  const version = runningVersion();
+  if (version !== null) process.stdout.write(`version: ${version}\n`);
+  const socketLine = statusHerdrSocket(answer);
+  if (socketLine !== null) process.stdout.write(`herdr socket: ${socketLine}\n`);
+  process.stdout.write(`config: ${CONFIG_FILES.length === 0 ? `none (settings go in ${join(CONFIG_DIR, "env")})` : CONFIG_FILES.join(", ")}\n`);
+  warnShadowed();
+  return 0;
+}
+
+/** `ovis logout` (apps/cli/plugin-logout.ts runLogout): Revoke all over the local socket, after a typed yes. */
+async function logout(): Promise<number> {
+  const { runLogout } = await import("./plugin-logout.ts");
+  return await withLogoutIo((io) => runLogout({ ...io, label: hostname(), account: async () => {
+    const health = await appHealth();
+    if (health === null) return null;
+    if (serverDoor() !== null || !health.tokenRequired) return await accountOf();
+    // Liveness does not prove who holds the TCP port. Ask the same local socket that will revoke the devices.
+    const reply = await io.send({ act: "account_status" }, 2).catch(() => null);
+    if (typeof reply !== "object" || reply === null || !("account" in reply) || !("members" in reply)) return null;
+    const { account, members } = reply;
+    return (typeof account === "string" || account === null) && typeof members === "number" && Number.isSafeInteger(members) ? { account, members } : null;
+  }, leave: leaveListing }));
+}
+
+/**
+ * Takes this PC off `account`'s list at the account service (POST /v1/pcs/{server_id}/leave), by the proof only the PC
+ * itself makes (POST /api/account/pc-proof): no sign-in is needed, and for 30 days only the PC's own `ovis login` lists
+ * it again. False where it did not happen: a service from before that route, the service off or away.
+ */
+async function leaveListing(account: string): Promise<boolean> {
+  const service = accountServiceOrigin(env["OVIS_ACCOUNT_SERVICE_URL"] ?? DEFAULT_ACCOUNT_SERVICE);
+  if (service === null) return false;
+  try {
+    const headers: Record<string, string> = { "content-type": "application/json", "x-herdr-machine": "1", "x-herdr-update": "1", origin: serverOrigin() };
+    if ((env["OVIS_TOKEN"] ?? "") !== "") headers["authorization"] = `Bearer ${env["OVIS_TOKEN"]}`;
+    const proved = await serverFetch("/api/account/pc-proof", { method: "POST", headers, body: "{}", signal: AbortSignal.timeout(15_000) });
+    if (!proved.ok) return false;
+    const proof = await proved.json() as { server_id?: unknown; challenge_id?: unknown; proof?: unknown };
+    if (typeof proof.server_id !== "string" || !/^[0-9a-f]{32}$/.test(proof.server_id) || typeof proof.challenge_id !== "string" || typeof proof.proof !== "string") return false;
+    // never followed: a redirect would carry the proof to another origin
+    const left = await fetch(`${service}/v1/pcs/${proof.server_id}/leave`, {
+      method: "POST", redirect: "error", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(15_000),
+      body: JSON.stringify({ server_id: proof.server_id, account, challenge_id: proof.challenge_id, proof: proof.proof }),
+    });
+    return left.status === 204;
+  } catch { return false; }
+}
+
+async function withLogoutIo(run: (io: Pick<import("./plugin-logout.ts").LogoutIo, "out" | "terminal" | "platform" | "ask" | "send">) => Promise<number>): Promise<number> {
+  const { askRecovery } = await import("../host/account/recovery.ts");
+  const { createInterface } = await import("node:readline/promises");
+  const lines = process.stdin.isTTY === true ? createInterface({ input: process.stdin, output: process.stdout }) : null;
+  try {
+    return await run({
+      out: (text) => process.stdout.write(text),
+      terminal: lines !== null,
+      platform: process.platform,
+      ask: (question) => lines === null ? Promise.resolve("") : lines.question(question),
+      send: (request, timeoutSeconds) => askRecovery(runningStateDir(APP_STATE_DIR), request, timeoutSeconds),
+    });
+  } finally { lines?.close(); }
+}
+
+/** Plain `ovis`: the terminal screen where a person sits at a terminal and a core runs (runBareTui, above). A script, a
+ * pipe or no core gets `status`, as every release gave it. */
+
+// install.sh's launcher greps this file for COMMAND_ALIASES (apps/cli/plugin-runtime.ts), "link" and "tui" to tell a
+// checkout that knows a command from one that predates it: keep each of them named here
+export async function runPlugin(): Promise<void> {
+  const words = process.argv.slice(2);
+  // internal (apps/host/supervisor.ts), so it is no command of the CLI's
+  if (words[0] === "launcher-handover") process.exit(await launcherHandover(words.slice(1)));
+  if (isBareTui(words)) process.exit(await status());
+  const parsed = early;
+  if (parsed.kind === "help") {
+    process.stdout.write(parsed.text);
+    process.exit(0);
+  }
+  if (parsed.kind === "version") {
+    process.stdout.write(`${runningVersion() ?? builtVersion}\n`);
+    process.exit(0);
+  }
+  if (parsed.kind === "bad") {
+    process.stderr.write(parsed.text);
+    process.exit(2);
+  }
+  if (parsed.kind === "unknown") {
+    const active = activePluginScript(ROOT, port, APP_STATE_DIR);
+    if (active !== join(resolve(ROOT), "scripts", "plugin.ts") && resolve(active) !== resolve(import.meta.filename)) process.exit(await handOn(active, words));
+    process.stderr.write(unknownCommand(parsed.word));
+    process.exit(2);
+  }
+  const { command, args } = parsed;
+  // run from the release Settings → Updates installed: its checkout starts and stops it, as herdr's Start does, so the
+  // server runs and updates that checkout rather than taking the release's folder for it
+  const checkout = command === "start" || command === "stop" ? releaseCheckout(ROOT, port, APP_STATE_DIR) : null;
+  // a HERDR_PLUGIN_ROOT naming the release would make the checkout's run take the release for its root again
+  if (checkout !== null) process.exit(await handOn(join(checkout, "scripts", "plugin.ts"), words, process.env["HERDR_PLUGIN_ROOT"] === undefined ? {} : { HERDR_PLUGIN_ROOT: checkout }));
+  switch (command) {
+    case "start": process.exit(await start());
+    case "stop": process.exit(await stop(stopDependencies, { ifDown: args.includes("--if-down") }));
+    case "status": process.exit(await status(args));
+    case "pair": process.exit(await pair(args));
+    case "link": process.exit(await linkCommand(args));
+    case "logout": process.exit(await logout());
+    case "phone": process.exit(await phone());
+    case "phone-setup": process.exit(await phoneSetup());
+    case "tui": process.exit(await runTui(args));
+  }
+}
+
 export { startedByThisPlugin, stop } from "./plugin-stop.ts";
 
 if (import.meta.main) await runPlugin();

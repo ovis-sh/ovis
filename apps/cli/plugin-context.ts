@@ -18,7 +18,7 @@ import { LEGACY_PLUGIN_ID, PLUGIN_ID } from "./plugin-settings.ts";
  */
 export const GIVEN_STATE_DIR_VARIABLE = "OVIS_PLUGIN_GIVEN_STATE_DIR";
 
-/** What plugin.ts settled at import, handed over once; `pluginFile` is plugin.ts itself, the file a command runs as. */
+/** What plugin.ts settled at import, handed over once (the origin follows from host and port); `pluginFile` is plugin.ts itself, the file a command runs as. */
 export interface Settled {
   readonly early: Parsed;
   readonly desktopPort: number | null;
@@ -41,7 +41,6 @@ export interface Settled {
   readonly port: number;
   readonly host: string;
   readonly ipv6Loopback: boolean;
-  readonly origin: string;
   readonly machineProfile: boolean;
   readonly pluginFile: string;
 }
@@ -72,7 +71,8 @@ export let machineProfile: boolean;
 export let pluginFile: string;
 
 export function settleContext(settled: Settled): void {
-  ({ early, desktopPort, desktopListenerIsCurrent, CONFIG_DIR, ROOT, REQUESTED_STATE_DIR, LIFECYCLE_LOCK, CONFIG_FILES, fileVars, shadowed, env, GIVEN_STATE_DIR, configuredSocketValue, configuredSocket, PATH_KEY, APP_STATE_DIR, PORT_FILE, portSet, port, host, ipv6Loopback, origin, machineProfile, pluginFile } = settled);
+  ({ early, desktopPort, desktopListenerIsCurrent, CONFIG_DIR, ROOT, REQUESTED_STATE_DIR, LIFECYCLE_LOCK, CONFIG_FILES, fileVars, shadowed, env, GIVEN_STATE_DIR, configuredSocketValue, configuredSocket, PATH_KEY, APP_STATE_DIR, PORT_FILE, portSet, port, host, ipv6Loopback, machineProfile, pluginFile } = settled);
+  origin = originOf(host, port);
   settleStateDir();
 }
 

@@ -1,22 +1,16 @@
 /**
- * The command line apps/cli/plugin.ts runs (runPlugin), handing a command on to the release Settings installed
- * (handOn), and `link` and `phone-setup`.
+ * The commands that run the release Settings installed in their place when there is one (handOn): `link` and
+ * `phone-setup`, with what `link` needs of this terminal.
  */
-import { version as builtVersion } from "../../package.json";
 import { spawn } from "node:child_process";
 import { join, resolve } from "node:path";
 import type { RemoteAccess } from "../../packages/protocol/protocol.ts";
-import { activePluginScript, releaseCheckout } from "./plugin-runtime.ts";
-import { isBareTui, runTui } from "./plugin-tui.ts";
-import { unknownCommand } from "./plugin-cli.ts";
+import { activePluginScript } from "./plugin-runtime.ts";
 import { discardTyped } from "../../scripts/libc.ts";
 import { accountServiceOrigin, DEFAULT_ACCOUNT_SERVICE } from "../host/routes/static.ts";
-import { APP_STATE_DIR, early, env, GIVEN_STATE_DIR, GIVEN_STATE_DIR_VARIABLE, machineProfile, origin, pluginFile, port, ROOT } from "./plugin-context.ts";
+import { APP_STATE_DIR, env, GIVEN_STATE_DIR, GIVEN_STATE_DIR_VARIABLE, machineProfile, origin, pluginFile, port, ROOT } from "./plugin-context.ts";
 import { health, notRunning, ownerFetch, serverDoor, serverFetch } from "./plugin-server.ts";
-import { stop, stopDependencies } from "./plugin-stop.ts";
-import { launcherHandover, start } from "./plugin-start.ts";
-import { link, pair, pairingParts, phone, profileRelayOnly } from "./plugin-pair.ts";
-import { logout, runningVersion, status } from "./plugin-status.ts";
+import { link, pair, pairingParts, profileRelayOnly } from "./plugin-pair.ts";
 
 /**
  * Runs the release Settings → Updates installed (its apps/cli/plugin.ts, `active`) with `args` in this terminal, and gives
@@ -30,7 +24,7 @@ import { logout, runningVersion, status } from "./plugin-status.ts";
  * release left running: Bun runs the listener from the event loop, after `child` is set. A release that could not be
  * started has nothing to pass one on to, and the listeners go on every way out.
  */
-async function handOn(active: string, args: readonly string[], rebind: Record<string, string> = {}): Promise<number> {
+export async function handOn(active: string, args: readonly string[], rebind: Record<string, string> = {}): Promise<number> {
   let child: Bun.Subprocess | undefined;
   const pass = (signal: NodeJS.Signals) => () => { child?.kill(signal); };
   const handlers = { SIGINT: process.platform === "win32" ? () => undefined : pass("SIGINT"), SIGTERM: pass("SIGTERM"), SIGHUP: pass("SIGHUP") } as const;
@@ -87,7 +81,7 @@ function ownerCalls(): { readonly origin: string; readonly fetch?: (input: strin
   return door === null ? { origin } : { origin: "http://localhost", fetch: (input, init) => ownerFetch(door, input, init) };
 }
 
-async function linkCommand(args: readonly string[]): Promise<number> {
+export async function linkCommand(args: readonly string[]): Promise<number> {
   const active = activePluginScript(ROOT, port, APP_STATE_DIR);
   // Always "link", whichever name it was run by: a release from before `add` and `login` knows only that one
   if (active !== join(resolve(ROOT), "scripts", "plugin.ts") && resolve(active) !== resolve(pluginFile)) return await handOn(active, ["link", ...args]);
@@ -113,7 +107,7 @@ async function linkCommand(args: readonly string[]): Promise<number> {
   });
 }
 
-async function phoneSetup(): Promise<number> {
+export async function phoneSetup(): Promise<number> {
   const active = activePluginScript(ROOT, port, APP_STATE_DIR);
   if (active !== join(resolve(ROOT), "scripts", "plugin.ts") && resolve(active) !== resolve(pluginFile)) return await handOn(active, ["phone-setup"]);
   const parts = machineProfile ? null : await pairingParts();
@@ -146,49 +140,4 @@ async function phoneSetup(): Promise<number> {
     process.stdin.pause();
   }
   return code;
-}
-
-// install.sh's launcher greps this file for COMMAND_ALIASES (apps/cli/plugin-runtime.ts), "link" and "tui" to tell a
-// checkout that knows a command from one that predates it: keep each of them named here
-export async function runPlugin(): Promise<void> {
-  const words = process.argv.slice(2);
-  // internal (apps/host/supervisor.ts), so it is no command of the CLI's
-  if (words[0] === "launcher-handover") process.exit(await launcherHandover(words.slice(1)));
-  if (isBareTui(words)) process.exit(await status());
-  const parsed = early;
-  if (parsed.kind === "help") {
-    process.stdout.write(parsed.text);
-    process.exit(0);
-  }
-  if (parsed.kind === "version") {
-    process.stdout.write(`${runningVersion() ?? builtVersion}\n`);
-    process.exit(0);
-  }
-  if (parsed.kind === "bad") {
-    process.stderr.write(parsed.text);
-    process.exit(2);
-  }
-  if (parsed.kind === "unknown") {
-    const active = activePluginScript(ROOT, port, APP_STATE_DIR);
-    if (active !== join(resolve(ROOT), "scripts", "plugin.ts") && resolve(active) !== resolve(pluginFile)) process.exit(await handOn(active, words));
-    process.stderr.write(unknownCommand(parsed.word));
-    process.exit(2);
-  }
-  const { command, args } = parsed;
-  // run from the release Settings → Updates installed: its checkout starts and stops it, as herdr's Start does, so the
-  // server runs and updates that checkout rather than taking the release's folder for it
-  const checkout = command === "start" || command === "stop" ? releaseCheckout(ROOT, port, APP_STATE_DIR) : null;
-  // a HERDR_PLUGIN_ROOT naming the release would make the checkout's run take the release for its root again
-  if (checkout !== null) process.exit(await handOn(join(checkout, "scripts", "plugin.ts"), words, process.env["HERDR_PLUGIN_ROOT"] === undefined ? {} : { HERDR_PLUGIN_ROOT: checkout }));
-  switch (command) {
-    case "start": process.exit(await start());
-    case "stop": process.exit(await stop(stopDependencies, { ifDown: args.includes("--if-down") }));
-    case "status": process.exit(await status(args));
-    case "pair": process.exit(await pair(args));
-    case "link": process.exit(await linkCommand(args));
-    case "logout": process.exit(await logout());
-    case "phone": process.exit(await phone());
-    case "phone-setup": process.exit(await phoneSetup());
-    case "tui": process.exit(await runTui(args));
-  }
 }
