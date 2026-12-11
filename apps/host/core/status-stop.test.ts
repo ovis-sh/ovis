@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "../index.ts";
 import { bounded, deferred } from "../relay/test-helpers.ts";
+import { LOCAL_MACHINE, type Machine } from "../../../packages/protocol/machines.ts";
 
 const result = { snapshot: { panes: [], agents: [], workspaces: [], tabs: [], layouts: [], protocol: 1, version: "fixture" } };
 
@@ -27,6 +28,35 @@ function fixture(path: string, handle: (method: string, reply: () => void) => vo
     },
   });
 }
+
+// The machine list reads the local snapshot while the hub is still being built: that first read must succeed, not fail
+// until the next poll (MachineManager polls every 5 s, so the bound below sees only the first read).
+it("a host's first local machine refresh reads the snapshot", async () => {
+  const root = mkdtempSync(join(tmpdir(), "ovis-status-start-"));
+  const original = process.env["HERDR_SOCKET"];
+  const path = join(root, "herdr.sock");
+  const herdr = fixture(path, (_method, reply) => reply());
+  let app: ReturnType<typeof createServer> | undefined;
+  let unsubscribe = () => {};
+  try {
+    process.env["HERDR_SOCKET"] = path;
+    app = createServer({ port: 0, hostname: "127.0.0.1", token: "", machines: true, sidecar: false, registerBridge: false, tailscaleOwner: null, stateDir: join(root, "state") });
+    const settled = deferred<Machine>();
+    unsubscribe = app.context.services.core.machines!.subscribe((event) => {
+      const local = event.type === "machines" ? event.machines.find((machine) => machine.id === LOCAL_MACHINE) : undefined;
+      if (local !== undefined && local.state !== "connecting") settled.resolve(local);
+    });
+    const local = await bounded(settled.promise, 2_000, "the first local machine refresh");
+    expect({ state: local.state, error: local.error }).toEqual({ state: "connected", error: null });
+  } finally {
+    unsubscribe();
+    await app?.stop();
+    herdr.stop(true);
+    if (original === undefined) delete process.env["HERDR_SOCKET"];
+    else process.env["HERDR_SOCKET"] = original;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 // A snapshot read still waiting on herdr when the host stops must not read again: the retry would go to whatever
 // socket is configured by then (the next host's, or the next test's), not to the herdr the stopped host served.
