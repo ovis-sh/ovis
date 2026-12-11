@@ -12,6 +12,7 @@ import { MachineManager } from "./machines.ts";
 import type { PushService } from "../notify/push-payload.ts";
 import { birthNow, bornAs, captureServer, type InstallConnect, installerRun, installPlanFor, PcInstaller, processIdentity, registeredAs, restoreServer, runs, SAVED_SERVER } from "./pc-install.ts";
 import { SshConnection } from "./ssh.ts";
+import { registryLine } from "./machine-tunnel.fixture.ts";
 
 const SOCKET = "/home/fx/.config/herdr/herdr.sock";
 interface Descriptor { pid: number; port: number; token: string; socket_path: string; managed_remote: boolean; bridge_protocol: number; bundle_version: string; birth?: { platform: string; value: string } }
@@ -121,7 +122,8 @@ function fixture(pc: Pc) {
       if (answer.exit === 0 && pc.herdrRunning !== false) register();
       return `${answer.output}\novis-install-exit=${answer.exit}\n`;
     }
-    if (script.includes("uname -s") && script.includes("bundle-ready")) return `Linux\nx86_64\n/home/fx\n/home/fx/.config\n/usr/bin/herdr\n${listed.map((d) => JSON.stringify(d)).join("\n")}\n`;
+    if (script.startsWith("ovis_uid=")) return listed.map((d) => registryLine(d)).join("\n") + "\n";
+    if (script.includes("uname -s") && script.includes("bundle-ready")) return `Linux\nx86_64\n/home/fx\n/home/fx/.config\n/usr/bin/herdr\n${listed.map((d) => registryLine(d)).join("\n")}\n`;
     if (script.includes("socket=")) return SOCKET;
     if (script.startsWith("ps -o args=") && pc.otherPrograms?.includes(Number(/-p (\d+)/.exec(script)![1]))) return "/usr/bin/vim notes.txt";
     if (script.startsWith("ps -o args=")) return pc.command ?? "/home/fx/.bun/bin/bun /home/fx/ovis/server/index.ts";
@@ -137,10 +139,11 @@ function fixture(pc: Pc) {
       if (pc.exitAfterChecks) dying.set(pid, pc.exitAfterChecks); else if (!pc.killIgnored) alive.delete(pid);
       return script.includes("echo stopping") ? "stopping\n" : "";
     }
-    if (script.includes("ovis_check()")) return listed.map((d) => JSON.stringify(d)).join("\n") + "\n";
     if (script.includes(" server </dev/null")) { if (pc.headlessFails) throw new Error("herdr: could not start the server"); if (pc.launcher) registerInstalled(); else register(); return ""; }
     if (pc.launcherFails && (script.includes("devswha.ovis.start") || script.includes("ovis.service"))) throw new Error(pc.launcherFails);
     if (script.includes("devswha.ovis.start") || script.includes("ovis.service")) { if (!pc.besideLauncher && (script.includes("devswha.ovis.stop") || script.includes("restart"))) for (const d of listed) alive.delete(d.pid); registerInstalled(); return ""; }
+    // the old folder, read only as the fallback: nothing there unless a test puts it there
+    if (script.includes(".config/herdr-web-ui/bridges/")) return "";
     throw new Error(`Unexpected remote command: ${script}`);
   };
   const connects: Parameters<InstallConnect>[0][] = [];
@@ -1050,7 +1053,7 @@ describe.skipIf(!existsSync("/proc/self/environ") || !Bun.which("setsid"))("star
   it("tells a process that started before its birth-less registration was written from one that started after it", async () => {
     const home = mkdtempSync(join(tmpdir(), "ovis-registry-"));
     cleanups.push(() => rmSync(home, { recursive: true, force: true }));
-    const bridges = join(home, ".config", "herdr-web-ui", "bridges");
+    const bridges = join(home, ".ovis", "bridges");
     mkdirSync(bridges, { recursive: true });
     const server = Bun.spawn([process.execPath, "-e", 'console.log("up"); setInterval(() => {}, 1000);'], { stdout: "pipe", stderr: "ignore" });
     cleanups.push(() => server.kill());

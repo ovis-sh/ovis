@@ -221,6 +221,7 @@ const BASE: Record<string, string> = {
   "Another program on this computer answered on the port Ovis opened for its SSH connection to this PC, so Ovis did not send it this PC's access key. Reconnect to try another port; if this keeps happening, close that program.": "这台电脑上的另一个程序在 Ovis 为连接此 PC 的 SSH 打开的端口上作出了响应，因此 Ovis 没有向它发送此 PC 的访问密钥。请重新连接以换一个端口重试；如果反复出现，请关闭那个程序。",
   "This PC's bridge used a protected connection before and now offers none, so Ovis did not send it its key. Update Ovis on that PC, and check what runs there if you did not change it.": "此 PC 的 bridge 之前使用受保护的连接，现在却不再提供，因此 Ovis 没有向它发送密钥。请更新该 PC 上的 Ovis；如果你没有改动过它，请检查那里正在运行什么。",
   "This PC's bridge registration at {path} is a link, or other users could change it, so Ovis did not trust it. Fix the permissions on {path}: owned by you, not writable by group or others, and not a link.": "此 PC 的 bridge 注册文件 {path} 是一个链接，或者其他用户可以修改它，因此 Ovis 没有信任它。请修正 {path} 的权限：归你所有、组和其他用户不可写，并且不是链接。",
+  "This PC's home folder {path} can be changed by other accounts, so Ovis did not trust it. Run chmod g-w,o-w ~ on that PC, then try again.": "此 PC 的主文件夹 {path} 可以被其他账户修改，因此 Ovis 没有信任它。请在该 PC 上运行 chmod g-w,o-w ~，然后重试。",
   "Ovis cannot stop this PC's older bridge safely from here, because it cannot be sure the program it would stop is that bridge. Stop that bridge on the PC, then reconnect; herdr sessions keep running.": "Ovis 无法从这里安全地停止此 PC 上的旧 bridge，因为无法确定要停止的程序就是那个 bridge。请在该 PC 上停止这个 bridge，然后重新连接；herdr 会话会继续运行。",
   "Browse files": "浏览文件",
   "Copy link": "复制链接",

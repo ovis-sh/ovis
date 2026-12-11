@@ -115,7 +115,10 @@ export function machineErrorText(words: string, translateIn: Translate): string 
   // a registration path Ovis did not trust (the server's registryUnsafe): its words translated, the path kept as it is
   const named = words.replace(/This PC's bridge registration at (.+?) is a link, or other users could change it, so Ovis did not trust it\. Fix the permissions on \1: owned by you, not writable by group or others, and not a link\./g,
     (_sentence, path: string) => t("This PC's bridge registration at {path} is a link, or other users could change it, so Ovis did not trust it. Fix the permissions on {path}: owned by you, not writable by group or others, and not a link.", { path }));
-  return known.reduce((text, [english, local]) => text.replaceAll(english, local), named);
+  // a home folder Ovis did not trust (the server's homeUnsafe): its words translated, the path kept as it is
+  const home = named.replace(/This PC's home folder (.+?) can be changed by other accounts, so Ovis did not trust it\. Run chmod g-w,o-w ~ on that PC, then try again\./g,
+    (_sentence, path: string) => t("This PC's home folder {path} can be changed by other accounts, so Ovis did not trust it. Run chmod g-w,o-w ~ on that PC, then try again.", { path }));
+  return known.reduce((text, [english, local]) => text.replaceAll(english, local), home);
 }
 
 /** a prerelease (-beta, -preview): offered only as a preview, never as a plain update */

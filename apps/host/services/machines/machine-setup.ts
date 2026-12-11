@@ -56,6 +56,14 @@ export function bridgeUnreachable(descriptor: BridgeDescriptor, error: unknown):
  * A path the PC's bridge registrations are read from that is a link, or that another account could write (remote-host.ts):
  * nothing there is trusted, no token goes to the bridge it names and no fallback is taken.
  */
+/**
+ * The home folder above ~/.ovis/bridges that another account could change (group or world write, or not this account's
+ * or root's): nothing under it is trusted, no token goes to a bridge it names and no fallback is taken (remote-host.ts).
+ */
+export const homeUnsafe = (path: string): string => `This PC's home folder ${path} can be changed by other accounts, so Ovis did not trust it. Run chmod g-w,o-w ~ on that PC, then try again.`;
+export class HomeUnsafe extends Error {
+  constructor(path: string) { super(homeUnsafe(path)); }
+}
 export class RegistryUnsafe extends Error {
   constructor(path: string) { super(registryUnsafe(path)); }
 }

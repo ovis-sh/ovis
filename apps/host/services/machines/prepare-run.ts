@@ -12,9 +12,9 @@ import { detectHost, HERDR_INSTALL_CMD, type HostInspection, installLockOwner, t
 import { BRIDGE_UNPINNED, BridgePortTaken, independentBridge, MachineActionRequired, newerBridge, newerBundle, OWN_CHECK_RUNNING, OWN_OVIS_AWAY, OWN_OVIS_GONE, OWN_OVIS_UNANSWERED, UPDATE_BRIDGE } from "./machine-setup.ts";
 import { sameSshSession } from "./herdr-profiles.ts";
 import { shellQuote } from "../access/machine-security.ts";
-import { channelReady, coreSocketConfined, ownedRegistration, registeredBridge, stoppable, stopRegisteredBridge } from "./bridge-proof.ts";
+import { legacyRegistrations, channelReady, coreSocketConfined, ownedRegistration, registeredBridge, stoppable, stopRegisteredBridge } from "./bridge-proof.ts";
 import { carriesChannelBundle } from "./remote-bundle.ts";
-import { remoteIdentity } from "./bridge-pins.ts";
+import { remoteIdentity, remotePin } from "./bridge-pins.ts";
 import { parseFoundHerdrSessions, throwawayPath, validHerdrSocket } from "../../herdr-host/herdr-discovery.ts";
 import { isCoreAdapterSocket } from "../../herdr-core/pipe.ts";
 import { installPlanFor } from "./pc-install.ts";
@@ -41,6 +41,8 @@ export interface PrepareManager {
   mayManageBridge(runtime: Runtime): boolean;
   cancelJob(id: string, timedOut?: boolean, asked?: boolean): void;
   pause(signal?: AbortSignal): Promise<void>;
+  /** whether this bridge slot of a PC (bridge-pins.ts remotePin) has advertised the protected channel before */
+  bridgePinned(pin: string): boolean;
 }
 
 export const ACCOUNT_ADD_BRIDGE_ONLY = "That PC runs only a bridge this app started, not Ovis of its own. Install Ovis on it, then add it to your account.";
@@ -201,6 +203,8 @@ async function detect(c: PrepareContext): Promise<void> {
     ({ host: c.host, inspection: c.inspection } = await detectHost(c.ssh, c.session, c.target.herdr_socket));
     // who the PC is, for the pins of its bridges (bridge-pins.ts): read before anything is asked of a bridge
     c.runtime.remoteIdentity = remoteIdentity(c.inspection.hostKeys ?? [], c.inspection.login ?? "", `${c.target.destination}:${c.target.port ?? ""}`);
+    // the old folder, only as the fallback for a PC whose slot never advertised the channel (bridge-proof.ts legacyRegistrations)
+    c.inspection.descriptors.push(...await legacyRegistrations(c.ssh, c.host, c.inspection.descriptors, c.manager.bridgePinned(remotePin(c.runtime.remoteIdentity, c.inspection.expectedSocket))));
     // the owner's socket an account add needs is POSIX only (apps/host/account/recovery.ts); a Windows PC adds itself by its number
     if (c.job?.accountAdd && c.host.kind !== "posix") throw new MachineActionRequired(ACCOUNT_ADD_WINDOWS, "setup");
     if (c.job) c.job.defaultSocket = !c.session && !!c.target.herdr_socket && c.inspection.expectedSocket === c.inspection.defaultSocket;

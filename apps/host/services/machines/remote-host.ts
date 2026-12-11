@@ -22,8 +22,7 @@ import { bundleFile, type InstallStage } from "./remote-bundle.ts";
 import type { SshConnection } from "./ssh.ts";
 import { psQuote } from "../../platform/powershell.ts";
 import { WAITING_FOR_WINDOWS_LOGIN } from "../../herdr-host/windows-herdr-start.ts";
-import { RegistryUnsafe } from "./machine-setup.ts";
-import { privateGroup } from "../../platform/harmless-groups.ts";
+import { HomeUnsafe, RegistryUnsafe } from "./machine-setup.ts";
 
 export const REMOTE_PATH = 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; ';
 export const BUNDLE_DIR = `.local/share/herdr-web-ui/remote-v${REMOTE_BUNDLE_VERSION}`;
@@ -133,24 +132,44 @@ export interface RemoteHost {
   chosenSocketStatus?(ssh: SshConnection, inspection: HostInspection, socket: string): Promise<"usable" | "gone" | "refused" | null>;
   discoverSessions?(ssh: SshConnection, inspection: HostInspection): Promise<FoundHerdrSession[]>;
   descriptors(ssh: SshConnection): Promise<BridgeDescriptor[]>;
+  /**
+   * The registrations in the folder older releases used (bridge.ts legacyRegistry), with no more checks than they had (a
+   * file, not a link): read only as the fallback (bridge-proof.ts legacyRegistrations), each marked `legacy`.
+   */
+  legacyDescriptors(ssh: SshConnection): Promise<BridgeDescriptor[]>;
 }
 
 /**
- * The PC's bridge registrations, each read only once the paths to it are the SSH account's own (or root's) and writable by
- * no other account, in the same command that reads them. Every folder that could redirect the path is checked: from the
- * real path of $HOME, ~/.config and ~/.config/herdr-web-ui (links to such a folder allowed, as dotfiles keep them) and the
- * bridges folder (no link), each folder up to the home folder, or up to / for a link's target outside it, as OpenSSH's own
- * path check stops at the home folder. Each registration (no link) is opened once (fd 3), checked through that open file
- * (/dev/fd/3), and read from it only while its path still names the same file (device and inode): what is read is what
- * was checked, and with every folder above it the account's own, no other account can swap it in between. Write for others is never allowed, nor an extended ACL
- * \`ls\` marks (\`+\`, as macOS and GNU ls do: a macOS ACL grants rights whatever the mode). Write for the group is printed as
- * \`GROUPWRITE <path>\` when the group is the account's primary group and the path is proven to have no POSIX ACL (getfacl,
- * else python3's listxattr; no tool, or an answer that is not a clear none, is taken as one: on Linux an ACL grants others
- * write only through its mask, which is this group bit), and allowed only once the account files sent with it prove that
- * group the account's own (parseDescriptors, harmless-groups.ts privateGroup): the user private groups of a umask 002, as
- * OpenSSH's own path checks allow them on Debian and Ubuntu. The first path that is not allowed is printed as \`UNSAFE <path>\`, and nothing after it is read.
+ * The PC's bridge registrations in ~/.ovis/bridges (bridge.ts bridgeRegistry), read under one strict rule, in the same
+ * command that reads them. The home folder (its real path; above it is trusted, as OpenSSH's own path check stops there),
+ * ~/.ovis, the bridges folder and each registration must be no link, owned by the account or root, and writable by no
+ * group or other account. On Linux that mode rule is the whole proof, since a POSIX ACL grants named accounts no more than
+ * its mask, the group bits; an NFSv4 mount, whose ACLs follow no mode bits, is refused. On macOS, whose ACLs grant rights
+ * whatever the mode, ls -led must answer and list no ACL entry that allows anything (a deny entry, which macOS puts on
+ * every home folder, grants nothing; an @ is extended attributes, not rights). A missing ~/.ovis or bridges folder is an
+ * empty registry only where its checked folder can be read (ovis_absent); anything that cannot be checked is refused. Each
+ * registration is opened once (fd 3) under the resolved path, its open file's device, inode, mode and owner read the way
+ * each platform reads an open file (ovis_fdstat), and read from it only while its path names that same file, its body
+ * sent as BODY <base64>, 16 KiB at most. The first path refused is printed as \`UNSAFE <path>\` (\`HOMEUNSAFE <path>\` for
+ * the home folder), and nothing after it is read.
  */
-const POSIX_REGISTRATIONS = `ovis_uid=$(id -u); ovis_gid=$(id -g); ovis_stop=; ovis_grp=; ovis_acl() { if command -v getfacl >/dev/null 2>&1; then o=$(getfacl -p -- "$1" 2>/dev/null) || return 0; printf '%s\\n' "$o" | grep -Eq '^(user|group):[^:]+:|^mask::'; return $?; fi; if command -v python3 >/dev/null 2>&1; then o=$(python3 -c 'import os,sys; a=os.listxattr(sys.argv[1]) if hasattr(os,"listxattr") else None; print("unknown" if a is None else ("acl" if any(x.startswith("system.posix_acl") for x in a) else "none"))' "$1" 2>/dev/null); test "$o" != none; return $?; fi; return 0; }; ovis_check() { if test -z "$(find -L "$1" -maxdepth 0 \\( -user "$ovis_uid" -o -user 0 \\) -print 2>/dev/null)" || test -n "$(find -L "$1" -maxdepth 0 -perm -002 -print 2>/dev/null)" || ls -ldL "$1" 2>/dev/null | cut -c11 | grep -q '+'; then printf 'UNSAFE %s\\n' "$2"; ovis_stop=1; return 1; fi; if test -n "$(find -L "$1" -maxdepth 0 -perm -020 -print 2>/dev/null)"; then if test "$(stat -L -c %g "$1" 2>/dev/null || stat -L -f %g "$1")" = "$ovis_gid" && ! ovis_acl "$1"; then printf 'GROUPWRITE %s\\n' "$2"; ovis_grp=1; else printf 'UNSAFE %s\\n' "$2"; ovis_stop=1; return 1; fi; fi; }; ovis_home=$(cd -P "$HOME" 2>/dev/null && pwd -P); ovis_chain() { p=$1; while :; do ovis_check "$p" "$p" || return 1; test "$p" = "$ovis_home" && return 0; test "$p" = / && return 0; p=$(dirname "$p"); done; }; ovis_read() { ovis_check /dev/fd/3 "$1" || return 1; if test "$(stat -L -c %d:%i /dev/fd/3 2>/dev/null || stat -L -f %d:%i /dev/fd/3)" != "$(stat -c %d:%i "$1" 2>/dev/null || stat -f %d:%i "$1")"; then printf 'UNSAFE %s\\n' "$1"; ovis_stop=1; return 1; fi; cat <&3; printf '\\n'; }; r="$HOME/.config/herdr-web-ui/bridges"; if test -d "$r" && test -n "$ovis_home"; then if test -L "$r"; then printf 'UNSAFE %s\\n' "$r"; ovis_stop=1; else for d in "$HOME" "$HOME/.config" "$HOME/.config/herdr-web-ui" "$r"; do ovis_chain "$(cd -P "$d" && pwd -P)" || break; done; fi; if test -z "$ovis_stop"; then for f in "$r/"*.json; do test -e "$f" || test -L "$f" || continue; if test -L "$f" || ! test -f "$f"; then printf 'UNSAFE %s\\n' "$f"; ovis_stop=1; break; fi; ovis_read "$f" 3<"$f" || { test -n "$ovis_stop" || { printf 'UNSAFE %s\\n' "$f"; ovis_stop=1; }; break; }; done; fi; if test -n "$ovis_grp" && test -z "$ovis_stop"; then printf 'GROUPOWNER %s %s\\n' "$(id -un)" "$ovis_gid"; for e in group passwd nsswitch.conf; do printf 'ACCOUNTS %s %s\\n' "$e" "$(head -c 1048577 "/etc/$e" 2>/dev/null | base64 | tr -d '\\n')"; done; fi; fi`;
+const POSIX_REGISTRATIONS = `ovis_uid=$(id -u); ovis_os=$(uname -s); ovis_stop=
+ovis_pathstat() { if test "$ovis_os" = Darwin; then stat -f '%d:%i %Lp %u' "$1" 2>/dev/null; else stat -c '%d:%i %a %u' "$1" 2>/dev/null; fi; }
+ovis_fdstat() { if test "$ovis_os" = Darwin; then stat -f '%d:%i %Lp %u' <&3 2>/dev/null; else stat -L -c '%d:%i %a %u' /dev/fd/3 2>/dev/null; fi; }
+ovis_acl() { if test "$ovis_os" = Darwin; then ovis_l=$(ls -led "$1" 2>/dev/null) || return 1; printf '%s\n' "$ovis_l" | sed 1d | grep -q ' allow ' && return 1; return 0; fi; ovis_t=$(awk -v p="$1" '{ for (i = 7; i <= NF; i++) if ($i == "-") { t = $(i + 1); break } m = $5; if ((p == m || index(p, (m == "/" ? "/" : m "/")) == 1) && length(m) >= best) { best = length(m); ty = t } } END { print ty }' /proc/self/mountinfo 2>/dev/null); test -n "$ovis_t" && test "$ovis_t" != nfs4; }
+ovis_ok() { set -- $1 "$2"; test $# = 4 || return 1; case "$1" in [0-9]*:[0-9]*) ;; *) return 1;; esac; case "$1$2$3" in *[!0-9:]*) return 1;; esac; test "$3" = "$ovis_uid" || test "$3" = 0 || return 1; case "$2" in *[2367][0-7]|*[2367]) return 1;; esac; ovis_acl "$4"; }
+ovis_absent() { test -r "$1" && test -x "$1"; }
+ovis_unsafe() { printf 'UNSAFE %s\n' "$1"; ovis_stop=1; }
+ovis_read() { ovis_b=$(ovis_fdstat); ovis_a=$(ovis_pathstat "$1"); test -n "$ovis_a" && test "$(printf '%s' "$ovis_a" | cut -d ' ' -f 1)" = "$(printf '%s' "$ovis_b" | cut -d ' ' -f 1)" || return 1; ovis_ok "$ovis_b" "$1" || return 1; printf 'BODY %s\n' "$(head -c 16385 <&3 | base64 | tr -d '\n')"; }
+ovis_home=$(cd -P "$HOME" 2>/dev/null && pwd -P)
+if test -z "$ovis_home"; then ovis_unsafe "$HOME"
+elif ! ovis_ok "$(ovis_pathstat "$ovis_home")" "$ovis_home"; then printf 'HOMEUNSAFE %s\n' "$ovis_home"; ovis_stop=1
+else ovis_p=$ovis_home; for ovis_c in .ovis bridges; do ovis_q="$ovis_p/$ovis_c"; if test -L "$ovis_q"; then ovis_unsafe "$ovis_q"; break; fi; if ! test -e "$ovis_q"; then ovis_absent "$ovis_p" || ovis_unsafe "$ovis_q"; ovis_stop=1; break; fi; if ! test -d "$ovis_q" || ! ovis_ok "$(ovis_pathstat "$ovis_q")" "$ovis_q"; then ovis_unsafe "$ovis_q"; break; fi; ovis_p=$ovis_q; done
+  if test -z "$ovis_stop"; then for ovis_f in "$ovis_p/"*.json; do test -e "$ovis_f" || test -L "$ovis_f" || continue; if test -L "$ovis_f" || ! test -f "$ovis_f"; then ovis_unsafe "$ovis_f"; break; fi; ovis_read "$ovis_f" 3<"$ovis_f" || { ovis_unsafe "$ovis_f"; break; }; done; fi
+fi`;
+
+/** the old folder's registrations with today's checks (a file, not a link), for the fallback alone */
+const POSIX_LEGACY = String.raw`for f in "$HOME/.config/herdr-web-ui/bridges/"*.json; do test -f "$f" && test ! -L "$f" || continue; printf 'BODY %s\n' "$(head -c 16385 "$f" | base64 | tr -d '\n')"; done`;
 
 const DISCOVERY_OUTPUT_BYTES = 256 * 1024;
 
@@ -160,37 +179,36 @@ function identityLines(lines: string[]): Pick<HostInspection, "hostKeys" | "logi
   return { hostKeys: lines.filter((line) => line.startsWith("hostkey ")).map((line) => line.slice(8).trim()), ...(login ? { login } : {}) };
 }
 
-/** the most of an account file (/etc/group, /etc/passwd, /etc/nsswitch.conf) read to prove a group private: past it, not proven */
-const ACCOUNT_FILE_BYTES = 1024 * 1024;
-
-function parseDescriptors(lines: string[]): BridgeDescriptor[] {
-  // a path the registrations may not be trusted from: none of them is read, and the PC is refused
-  const unsafe = lines.find((line) => line.startsWith("UNSAFE "))?.slice(7).trim();
-  if (unsafe) throw new RegistryUnsafe(unsafe);
-  // a path the account's primary group may write: allowed only where the account files prove that group its own alone
-  const groupWrite = lines.find((line) => line.startsWith("GROUPWRITE "))?.slice(11).trim();
-  if (groupWrite && !privateGroupProven(lines)) throw new RegistryUnsafe(groupWrite);
-  return lines.flatMap((line) => { try { return [JSON.parse(line) as BridgeDescriptor]; } catch { return []; } });
-}
+/** the most a registration's body may be (its JSON); one past it is dropped, never parsed */
+const REGISTRATION_BYTES = 16 * 1024;
 
 /**
- * Whether the account files the PC sent (`ACCOUNTS <file> <base64>`) prove its primary group (`GROUPOWNER <login> <gid>`)
- * the account's own, by the rule this app holds its own files to (harmless-groups.ts privateGroup): named after it, no
- * other member, no other account's primary group, and accounts from local files alone. A file missing or past
- * ACCOUNT_FILE_BYTES proves nothing.
+ * The registrations a registry read sent (BODY <base64>), or the refusal it printed: a home folder others may change
+ * (HomeUnsafe), or a path that is a link, another account's or writable by one (RegistryUnsafe). Bodies only ever come
+ * base64-encoded, so no line of one can pass for a status line.
  */
-function privateGroupProven(lines: string[]): boolean {
-  const [login, gid] = lines.find((line) => line.startsWith("GROUPOWNER "))?.slice(11).trim().split(" ") ?? [];
-  if (!login || !gid || !/^\d+$/.test(gid)) return false;
-  const file = (name: string): string | null => {
-    const text = lines.find((line) => line.startsWith(`ACCOUNTS ${name} `))?.slice(10 + name.length).trim();
-    if (text === undefined) return null;
-    const bytes = Buffer.from(text, "base64");
-    return bytes.byteLength > ACCOUNT_FILE_BYTES ? null : bytes.toString("utf8");
-  };
-  const [groups, passwd, nsswitch] = [file("group"), file("passwd"), file("nsswitch.conf")];
-  if (groups === null || passwd === null || nsswitch === null) return false;
-  return privateGroup(login, Number(gid), groups, passwd, nsswitch) === Number(gid);
+function parseDescriptors(lines: string[]): BridgeDescriptor[] {
+  const home = lines.find((line) => line.startsWith("HOMEUNSAFE "))?.slice(11).trim();
+  if (home) throw new HomeUnsafe(home);
+  const unsafe = lines.find((line) => line.startsWith("UNSAFE "))?.slice(7).trim();
+  if (unsafe) throw new RegistryUnsafe(unsafe);
+  // a registration in the strict folder never passes for one of the old folder's
+  return bodies(lines).map((descriptor) => { delete descriptor.legacy; return descriptor; });
+}
+/** The registrations of the old folder (legacyDescriptors), each marked as read from there. */
+function parseLegacy(lines: string[]): BridgeDescriptor[] {
+  return bodies(lines).map((descriptor) => ({ ...descriptor, legacy: true as const }));
+}
+function bodies(lines: string[]): BridgeDescriptor[] {
+  return lines.flatMap((line) => {
+    if (!line.startsWith("BODY ")) return [];
+    const bytes = Buffer.from(line.slice(5).trim(), "base64");
+    if (bytes.byteLength > REGISTRATION_BYTES) return [];
+    try {
+      const descriptor: unknown = JSON.parse(bytes.toString("utf8"));
+      return descriptor && typeof descriptor === "object" ? [descriptor as BridgeDescriptor] : [];
+    } catch { return []; }
+  });
 }
 
 /** sha256 asset upload, both-sides verification, extraction, atomic activation: shared by both hosts. */
@@ -268,6 +286,9 @@ export const posixHost: RemoteHost = {
   async descriptors(ssh) {
     return parseDescriptors((await ssh.run(POSIX_REGISTRATIONS)).split("\n"));
   },
+  async legacyDescriptors(ssh) {
+    return parseLegacy((await ssh.run(POSIX_LEGACY)).split("\n"));
+  },
 };
 
 export { psQuote };
@@ -314,8 +335,11 @@ function Test-OvisAcl($acl) { if ($ovisOwners -notcontains $acl.GetOwner([Securi
 function Test-OvisUnsafe($path) { try { $item = Get-Item -LiteralPath $path -Force -ErrorAction Stop; if ($item.LinkType) { return $true }; return (Test-OvisAcl (Get-Acl -LiteralPath $path -ErrorAction Stop)) } catch { return $true } }
 function Get-OvisUnsafeChain($start) { $ovisProfile = [IO.Path]::GetFullPath($env:USERPROFILE).TrimEnd('\\'); $p = [IO.Path]::GetFullPath($start); while ($p -and [IO.Path]::GetDirectoryName($p)) { if (Test-OvisUnsafe $p) { return $p }; if ($p.TrimEnd('\\') -ieq $ovisProfile) { return $null }; $p = [IO.Path]::GetDirectoryName($p) }; return $null }
 function Read-OvisRegistration($path) { $fs = $null; try { if ((Get-Item -LiteralPath $path -Force -ErrorAction Stop).Attributes -band [IO.FileAttributes]::ReparsePoint) { return $null }; $fs = [IO.File]::Open($path, 'Open', 'Read', 'Read'); if (Test-OvisAcl $fs.GetAccessControl()) { return $null }; if ((Get-Item -LiteralPath $path -Force -ErrorAction Stop).Attributes -band [IO.FileAttributes]::ReparsePoint) { return $null }; return (New-Object IO.StreamReader($fs, (New-Object Text.UTF8Encoding($false)))).ReadToEnd() } catch { return $null } finally { if ($fs) { $fs.Dispose() } } }
-$ovisDir = "${WINDOWS_REGISTRY}"
-if (Test-Path -LiteralPath $ovisDir) { $ovisBad = Get-OvisUnsafeChain $ovisDir; if (-not $ovisBad) { $ovisBad = Get-OvisUnsafeChain (Join-Path $env:USERPROFILE '.config') }; if ($ovisBad) { Write-Output "UNSAFE $ovisBad" } else { $ovisFiles = $null; try { $ovisFiles = @(Get-ChildItem -LiteralPath $ovisDir -Filter *.json -Force -ErrorAction Stop) } catch { Write-Output "UNSAFE $ovisDir" }; foreach ($f in @($ovisFiles)) { if ($null -eq $f) { continue }; $text = Read-OvisRegistration $f.FullName; if ($null -eq $text) { Write-Output "UNSAFE $($f.FullName)"; break }; Write-Output $text } } }; Write-Output ''`;
+$ovisDir = "${WINDOWS_BRIDGES}"
+if (Test-Path -LiteralPath $ovisDir) { $ovisBad = Get-OvisUnsafeChain $ovisDir; if ($ovisBad) { Write-Output "UNSAFE $ovisBad" } else { $ovisFiles = $null; try { $ovisFiles = @(Get-ChildItem -LiteralPath $ovisDir -Filter *.json -Force -ErrorAction Stop) } catch { Write-Output "UNSAFE $ovisDir" }; foreach ($f in @($ovisFiles)) { if ($null -eq $f) { continue }; $text = Read-OvisRegistration $f.FullName; if ($null -eq $text) { Write-Output "UNSAFE $($f.FullName)"; break }; Write-Output ('BODY ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($text))) } } }; Write-Output ''`;
+
+/** the old folder's registrations with today's checks (a file), for the fallback alone */
+const WINDOWS_LEGACY = `if (Test-Path -LiteralPath "${WINDOWS_REGISTRY}") { Get-ChildItem -LiteralPath "${WINDOWS_REGISTRY}" -Filter *.json | ForEach-Object { Write-Output ('BODY ' + [Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName))) } }; Write-Output ''`;
 
 export const windowsHost: RemoteHost = {
   kind: "windows",
@@ -481,6 +505,9 @@ export const windowsHost: RemoteHost = {
   },
   async descriptors(ssh) {
     return parseDescriptors((await ssh.runPowerShell(WINDOWS_DESCRIPTORS)).split("\n"));
+  },
+  async legacyDescriptors(ssh) {
+    return parseLegacy((await ssh.runPowerShell(WINDOWS_LEGACY)).split("\n"));
   },
 };
 

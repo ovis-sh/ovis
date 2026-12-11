@@ -8,7 +8,7 @@ import type { PushService } from "../notify/push-payload.ts";
 import type { BridgeDescriptor } from "./bridge.ts";
 import { channelReady } from "./bridge-proof.ts";
 import { BRIDGE_CHANNEL_GONE, registryUnsafe } from "./machine-setup.ts";
-import { channelInFront, fixtureChannel, tcpForward } from "./machine-tunnel.fixture.ts";
+import { registryLine, channelInFront, fixtureChannel, tcpForward } from "./machine-tunnel.fixture.ts";
 import { MachineManager } from "./machines.ts";
 import { posixHost } from "./remote-host.ts";
 import { SshConnection } from "./ssh.ts";
@@ -32,6 +32,9 @@ function pcs() {
   const junk = new Set<string>();
   /** destinations whose registry path the PC says is not safe to read (remote-host.ts POSIX_REGISTRATIONS) */
   const unsafe = new Map<string, string>();
+  /** what each PC's folder older releases used holds (remote-host.ts legacyDescriptors), and which PCs were asked for it */
+  const legacy = new Map<string, BridgeDescriptor>();
+  const legacyAsked: string[] = [];
   /** how many pins the store held when each PC's bridge was first asked something */
   const pinsAtFirstAsk = new Map<string, number>();
   let pinsFile = "";
@@ -44,17 +47,22 @@ function pcs() {
   mocks.push(spyOn(SshConnection.prototype, "run").mockImplementation(async function (this: SshConnection, script: string) {
     const descriptor = bridges.get(this.target.destination)!;
     const key = hostKeys.get(this.target.destination) ?? `ssh-ed25519 AAAA${this.target.destination}`;
-    const registrations = unsafe.has(this.target.destination) ? `UNSAFE ${unsafe.get(this.target.destination)}` : JSON.stringify(descriptor);
+    const registrations = unsafe.has(this.target.destination) ? `UNSAFE ${unsafe.get(this.target.destination)}` : descriptor ? registryLine(descriptor) : "";
+    if (script.includes(".config/herdr-web-ui/bridges/")) {
+      legacyAsked.push(this.target.destination);
+      const old = legacy.get(this.target.destination);
+      return old ? registryLine(old) : "";
+    }
+    if (script.startsWith("ovis_uid=")) return descriptor ? registryLine(descriptor) : "";
     if (script.includes("uname")) return `Linux\nx86_64\n/home/fixture\n/home/fixture/.config\n/usr/bin/herdr\nbundle-ready\nhostkey ${key}\nlogin fixture\n${registrations}\n`;
     if (script.includes("socket=")) return SOCKET;
     if (script.includes("--version")) return "herdr 0.9.3";
     if (script.includes("kill -0")) return "live";
-    if (script.includes("ovis_check()")) return JSON.stringify(descriptor);
     throw new Error(`Unexpected remote command: ${script}`);
   }));
   mocks.push(spyOn(SshConnection.prototype, "forward").mockImplementation(async function (this: SshConnection, local: number) {
     const at = this.target.destination;
-    const descriptor = bridges.get(at)!;
+    const descriptor = bridges.get(at) ?? legacy.get(at)!;
     forwards.push(`${at} ${channelReady(descriptor) ? "channel" : "plain"}`);
     if (junk.has(at)) {
       const squatter = Bun.listen({ hostname: "127.0.0.1", port: local, socket: { data(socket) { socket.write("\x00\x00\x00\x05\x09junk"); } } });
@@ -76,7 +84,7 @@ function pcs() {
     cleanups.push(() => http.stop(true), () => front.stop());
     return { listening: () => true, close: async () => { front.stop(); } };
   }));
-  return { bridges, heard, forwards, hostKeys, junk, unsafe, pinsAtFirstAsk, watchPins: (dir: string) => { pinsFile = join(dir, "bridge-pins"); } };
+  return { bridges, heard, forwards, hostKeys, junk, unsafe, legacy, legacyAsked, pinsAtFirstAsk, watchPins: (dir: string) => { pinsFile = join(dir, "bridge-pins"); } };
 }
 
 /** a bridge this app started, of this app's version, with or without a protected channel */
@@ -301,5 +309,48 @@ describe("the protected channel's fallback for bridges too old for it", () => {
     expect(made.job(job.id)).toMatchObject({ phase: "failed", error: registryUnsafe(path) });
     expect(made.fallbackPcs()).toEqual([]);
     expect([fixture.forwards, [...fixture.heard.values()].flat()]).toEqual([[], []]);
+  });
+
+  it("reaches an older bridge registered only in the old folder, on a PC that never advertised the channel, as before", async () => {
+    const dir = temporary("legacy-only");
+    const fixture = pcs();
+    const token = "7".repeat(64);
+    fixture.legacy.set("older-pc", bridge(31015, token, false));
+    const made = manager(dir);
+    const { machine_id: id } = made.setup({ destination: "older-pc" });
+    await until(made, (all) => pc(all, id)?.state === "connected");
+    expect(fixture.legacyAsked).toContain("older-pc");
+    expect(made.fallbackPcs()).toEqual([id]);
+    expect(fixture.heard.get("older-pc")).toContain(`Bearer ${token}`);
+  });
+
+  it("never reads the old folder on a PC whose bridge advertised the channel, and sends nothing to what is there", async () => {
+    const dir = temporary("legacy-pinned");
+    const fixture = pcs();
+    await pinnedOnce(dir, fixture, "pinned-legacy-pc", "8".repeat(64));
+    fixture.bridges.delete("pinned-legacy-pc");
+    // the old folder's entry has a token of its own, so nothing the pinning connection sent can pass for it
+    const oldToken = "5".repeat(64);
+    fixture.legacy.set("pinned-legacy-pc", bridge(31010, oldToken, false));
+    fixture.legacyAsked.length = 0;
+    const made = manager(dir);
+    const job = made.setup({ destination: "pinned-legacy-pc" });
+    // with nothing in this app's folder it goes on to start a bridge of its own, which waits for the person's approval
+    await until(made, () => ["approval", "failed", "connected"].includes(made.job(job.id)?.phase ?? ""));
+    expect(made.job(job.id)?.phase).not.toBe("connected");
+    expect([fixture.legacyAsked, [...fixture.heard.values()].flat().filter((sent) => sent === `Bearer ${oldToken}`)]).toEqual([[], []]);
+  });
+
+  it("takes this app's own folder over the old folder's entry for the same socket, whose token is never sent", async () => {
+    const dir = temporary("legacy-shadowed");
+    const fixture = pcs();
+    const strictToken = "9".repeat(64), oldToken = "6".repeat(64);
+    fixture.bridges.set("both-pc", bridge(31016, strictToken, true));
+    fixture.legacy.set("both-pc", bridge(31017, oldToken, false));
+    const made = manager(dir);
+    const { machine_id: id } = made.setup({ destination: "both-pc" });
+    await until(made, (all) => pc(all, id)?.state === "connected");
+    expect(made.fallbackPcs()).toEqual([]);
+    expect([...fixture.heard.values()].flat().filter((sent) => sent === `Bearer ${oldToken}`)).toEqual([]);
   });
 });

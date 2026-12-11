@@ -13,8 +13,8 @@ import { bridgeAdapter, BridgeChannelRefused, openBridgeChannel } from "./bridge
 import { BRIDGE_ANSWER_MS, BRIDGE_CHANNEL_GONE, BridgePortTaken, bridgeUnreachable, MachineActionRequired, UPDATE_BRIDGE } from "./machine-setup.ts";
 import { freePort } from "./port-forward.ts";
 import { parseBirth, type ProcessBirth } from "../../platform/process-owner.ts";
-import { registeredAs, registeredIn, runs } from "./pc-install.ts";
-import { BUNDLE_DIR, type RemoteHost, WINDOWS_REGISTRY } from "./remote-host.ts";
+import { posixRegistry, registeredAs, registeredIn, runs } from "./pc-install.ts";
+import { BUNDLE_DIR, type RemoteHost, WINDOWS_BRIDGES, WINDOWS_REGISTRY } from "./remote-host.ts";
 import type { SshConnection } from "./ssh.ts";
 import type { Machine } from "../../../../packages/protocol/machines.ts";
 import { type BridgePins, remotePin } from "./bridge-pins.ts";
@@ -24,6 +24,19 @@ export function channelReady(descriptor: Pick<BridgeDescriptor, "bridge_key" | "
   const { bridge_key: key, channel_port: port } = descriptor;
   if (typeof key !== "string" || !Number.isInteger(port) || port! < 1 || port! > 65535) return false;
   try { importPublicKey(key); return true; } catch { return false; }
+}
+
+/**
+ * The registrations read from the folder older releases used, for this PC: the fallback path, which promises no more and no
+ * less than before this app's own folder. Read only when the PC's slot for `socket` has never advertised the protected
+ * channel (`pinned` false), and kept only for sockets the strict folder (`strict`) has no entry for: a pinned PC never
+ * reads the old folder. Each comes marked `legacy`, so every later check on the PC looks for it in that folder, and its
+ * token goes only where bridgeTransport sends a fallback.
+ */
+export async function legacyRegistrations(ssh: SshConnection, host: RemoteHost, strict: readonly BridgeDescriptor[], pinned: boolean): Promise<BridgeDescriptor[]> {
+  if (pinned) return [];
+  const known = new Set(strict.map((descriptor) => descriptor.socket_path));
+  return (await host.legacyDescriptors(ssh)).filter((descriptor) => !known.has(descriptor.socket_path));
 }
 
 /** What the app knows of a PC when it reaches its bridge (MachineManager.tunnel). */
@@ -143,9 +156,9 @@ export async function registeredBridge(ssh: SshConnection, kind: RemoteHost["kin
   const { pid } = descriptor;
   const birth = pinnedBirth(descriptor, kind);
   if (!Number.isSafeInteger(pid) || pid <= 0 || typeof descriptor.socket_path !== "string" || !birth) return false;
-  if (kind === "posix") return (await ssh.run(`${registeredAs(pid, { socket_path: descriptor.socket_path, birth })} && ${runs(pid)} && printf registered || true`)) === "registered";
+  if (kind === "posix") return (await ssh.run(`${registeredAs(pid, { socket_path: descriptor.socket_path, birth, ...(descriptor.legacy ? { legacy: true as const } : {}) })} && ${runs(pid)} && printf registered || true`)) === "registered";
   const answer = await ssh.runPowerShell([
-    `$f = Join-Path "${WINDOWS_REGISTRY}" '${createHash("sha256").update(descriptor.socket_path).digest("hex")}.json'`,
+    `$f = Join-Path "${descriptor.legacy ? WINDOWS_REGISTRY : WINDOWS_BRIDGES}" '${createHash("sha256").update(descriptor.socket_path).digest("hex")}.json'`,
     `$p = Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}' -ErrorAction SilentlyContinue`,
     "if ($p -and $p.CreationDate -and (Test-Path -LiteralPath $f -PathType Leaf)) {",
     "  $item = Get-Item -LiteralPath $f -Force",
@@ -205,7 +218,7 @@ export async function stopRegisteredBridge(ssh: SshConnection, kind: RemoteHost[
     "}",
     "'@",
     `$said = [OvisPinnedStop]::Stop(${pid}, ${birth.value})`,
-    `if ($said -ne 'another' -and (Test-Path -LiteralPath "${WINDOWS_REGISTRY}")) { Get-ChildItem -LiteralPath "${WINDOWS_REGISTRY}" -Filter *.json | ForEach-Object { try { if ((Get-Content -LiteralPath $_.FullName -Raw -Encoding UTF8 | ConvertFrom-Json).pid -eq ${pid}) { Remove-Item -LiteralPath $_.FullName -Force } } catch {} } }`,
+    `if ($said -ne 'another' -and (Test-Path -LiteralPath "${descriptor.legacy ? WINDOWS_REGISTRY : WINDOWS_BRIDGES}")) { Get-ChildItem -LiteralPath "${descriptor.legacy ? WINDOWS_REGISTRY : WINDOWS_BRIDGES}" -Filter *.json | ForEach-Object { try { if ((Get-Content -LiteralPath $_.FullName -Raw -Encoding UTF8 | ConvertFrom-Json).pid -eq ${pid}) { Remove-Item -LiteralPath $_.FullName -Force } } catch {} } }`,
     "Write-Output $said",
   ].join("\n"));
   return said.trim() === "gone" || said.trim() === "stopped";
@@ -221,7 +234,7 @@ export async function ownedRegistration(ssh: SshConnection, descriptor: BridgeDe
   if (!Number.isSafeInteger(descriptor.pid) || descriptor.pid <= 0 || typeof descriptor.socket_path !== "string" || !descriptor.socket_path.startsWith("/") || descriptor.socket_path.length > 4096
     || !Number.isInteger(descriptor.port) || descriptor.port < 1 || descriptor.port > 65535 || typeof descriptor.token !== "string" || !/^[a-f0-9]{64}$/.test(descriptor.token)) return false;
   const name = createHash("sha256").update(descriptor.socket_path).digest("hex") + ".json";
-  const text = await ssh.run(`f="$HOME/.config/herdr-web-ui/bridges/${name}"; uid=$(id -u); test ! -L "$f" && test -f "$f" && test "$(stat -c %u "$f" 2>/dev/null || stat -f %u "$f")" = "$uid" && test "$(ps -o uid= -p ${descriptor.pid} | tr -d ' ')" = "$uid" && kill -0 ${descriptor.pid} 2>/dev/null && ${registeredIn(descriptor.pid, descriptor.birth)} && head -c 16384 "$f" || true`);
+  const text = await ssh.run(`f="${posixRegistry(descriptor)}/${name}"; uid=$(id -u); test ! -L "$f" && test -f "$f" && test "$(stat -c %u "$f" 2>/dev/null || stat -f %u "$f")" = "$uid" && test "$(ps -o uid= -p ${descriptor.pid} | tr -d ' ')" = "$uid" && kill -0 ${descriptor.pid} 2>/dev/null && ${registeredIn(descriptor.pid, descriptor.birth)} && head -c 16384 "$f" || true`);
   try {
     const current: unknown = JSON.parse(text);
     return !!current && typeof current === "object" && "pid" in current && current.pid === descriptor.pid && "token" in current && current.token === descriptor.token

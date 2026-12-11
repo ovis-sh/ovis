@@ -26,7 +26,9 @@ import { attachableIdentity, sidecarAvailable } from "../../herdr/terminal-selec
  * the public half of its key, base64. A bridge registered before it names neither and is never sent its token
  * (MachineManager.tunnel).
  */
-export interface BridgeDescriptor { managed_remote?: boolean; port: number; token: string; pid: number; generation?: string; birth?: ProcessBirth; socket_path: string; bridge_protocol: number; bundle_version: string; recover_socket?: string; bridge_key?: string; channel_port?: number }
+export interface BridgeDescriptor { managed_remote?: boolean; port: number; token: string; pid: number; generation?: string; birth?: ProcessBirth; socket_path: string; bridge_protocol: number; bundle_version: string; recover_socket?: string; bridge_key?: string; channel_port?: number;
+  /** set by the app, never by a bridge: read from the folder older releases used (remote-host.ts legacyDescriptors) */
+  legacy?: true }
 /**
  * The bridges' folder, ~/.ovis/bridges: this app's own, which the bridge creates for its account alone
  * (ensureBridgeRegistry), so the app holds it and every folder above it up to the home folder to one strict rule

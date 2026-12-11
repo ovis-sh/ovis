@@ -58,7 +58,8 @@ describe.skipIf(process.platform !== "linux")("telling a bridge too old to prove
     stops.push(() => { child.kill(); rmSync(home, { recursive: true, force: true }); });
     const reading = readProcessBirth(child.pid);
     if (reading.state !== "identified") throw new Error(`no birth read for ${child.pid}`);
-    const descriptor: BridgeDescriptor = { managed_remote: true, port: 18472, token: TOKEN, pid: child.pid, birth: reading.birth, socket_path: "/home/fixture/.config/herdr/herdr.sock", bridge_protocol: 1, bundle_version: "59" };
+    // an older bridge: its registration is in the folder older releases used, read as the fallback
+    const descriptor: BridgeDescriptor = { managed_remote: true, port: 18472, token: TOKEN, pid: child.pid, birth: reading.birth, socket_path: "/home/fixture/.config/herdr/herdr.sock", bridge_protocol: 1, bundle_version: "59", legacy: true };
     const registry = join(home, ".config", "herdr-web-ui", "bridges");
     mkdirSync(registry, { recursive: true });
     writeFileSync(join(registry, createHash("sha256").update(descriptor.socket_path).digest("hex") + ".json"), JSON.stringify(descriptor));

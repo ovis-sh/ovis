@@ -635,6 +635,7 @@ export class MachineManager {
       watchOwnOffer: (...args) => this.watchOwnOffer(...args),
       retryLater: (...args) => this.retryLater(...args),
       trackSsh: (ssh, runtime) => { this.sshRuntimes.set(ssh, runtime); },
+      bridgePinned: (pin) => this.pins.has(pin),
     };
   }
   /**
