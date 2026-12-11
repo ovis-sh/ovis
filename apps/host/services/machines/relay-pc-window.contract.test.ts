@@ -194,17 +194,19 @@ function busyLocalSession(source: ReturnType<typeof relayFixture>) {
  * The desktop window's own socket, subscribed as the window subscribes (apps/web/src/lib/ws.ts): told the roster's
  * revision, it reads the roster itself, so a roster of any size reaches it. `after` waits for the first notice past a
  * revision, or gives null once the server ended the subscription (a queue past the socket's budget): the window then
- * reads the roster again (apps/web/src/lib/machineEventStream.ts). `latest` is the last revision told so far.
+ * reads the roster again (apps/web/src/lib/machineEventStream.ts). `latest` is the last revision told so far; `fence`
+ * pings the socket and waits for its pong, so everything the server sent it before has arrived.
  */
 async function ownWindowNotices(source: ReturnType<typeof relayFixture>, base: string) {
   const own = new WebSocket(`ws://127.0.0.1:${source.app.port}/ws`, { headers: { origin: base, [WINDOW_SECRET_HEADER]: SECRET } } as unknown as string[]);
   cleanup.push(() => own.close());
-  let revision = 0, ended = false;
+  let revision = 0, ended = false, pinged = 0, ponged = 0;
   let wake = deferred<void>();
   own.addEventListener("message", (event) => {
     const message = JSON.parse(String(event.data)) as ServerMessage;
     if (message.type === "machines-changed") revision = message.revision;
     else if (message.type === "machine-events-ended") ended = true;
+    else if (message.type === "pong") ponged = message.id;
     else return;
     wake.resolve();
   });
@@ -212,6 +214,11 @@ async function ownWindowNotices(source: ReturnType<typeof relayFixture>, base: s
   own.send(JSON.stringify({ type: "machine-events", enabled: true, compact_agents: true, notify: true }));
   return {
     latest: () => revision,
+    fence: async (): Promise<void> => {
+      const id = ++pinged;
+      own.send(JSON.stringify({ type: "ping", id }));
+      while (ponged < id) { wake = deferred<void>(); await bounded(wake.promise); }
+    },
     after: async (after = 0): Promise<number | null> => {
       for (;;) {
         if (revision > after) return revision;
@@ -623,10 +630,11 @@ test("only the own window may close a temporary PC; closing an open one drops it
   const notices = await ownWindowNotices(source, base);
   expect(await notices.after()).toBeGreaterThan(0);
   expect(await roster()).toContain(machine.id);
-  // the PC settles once its source proved its boot (MachineManager.proved), the last roster change of its open: from
-  // there the close is the next one, unless a busy PC's snapshot ended the window's events first
+  // the PC settles once its source proved its boot (MachineManager.proved), the last roster change of its open; the
+  // fence then makes sure the socket already has that notice, so the next one is the close's
   const proved = async () => ((await (await request("/api/machines")).json()) as { machines: Machine[] }).machines.find(row => row.id === machine.id)?.source_boot_id !== undefined;
   for (let told: number | null = notices.latest(); told !== null && !await proved();) told = await notices.after(told);
+  await notices.fence();
 
   const gone = spyOn(source.app.context.services.core.push, "gone");
   cleanup.push(() => gone.mockRestore());
@@ -636,9 +644,8 @@ test("only the own window may close a temporary PC; closing an open one drops it
   expect(closing.status).toBe(200);
   expect(await closing.json()).toEqual({ ok: true });
   await bounded(closed.promise);
-  // the window is told of the drop before it reads the roster: a notice past the last one before the close, or the end
-  // of its events (a busy PC's snapshot past the socket's budget), after which it reads the roster again
-  await notices.after(beforeClose);
+  // the window is told of the drop by a new notice before it reads the roster (the end of its events has its own test)
+  expect(await notices.after(beforeClose)).toBeGreaterThan(beforeClose);
   expect(await roster()).not.toContain(machine.id);
   expect(gone.mock.calls.some(([panes, , id]) => id === machine.id && panes.length === 0)).toBe(true);
 
