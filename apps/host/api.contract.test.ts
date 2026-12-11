@@ -2261,7 +2261,9 @@ describe("workspace and discovery endpoints", () => {
       const response = await fetch(`${base()}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
       const answered = performance.now();
       expect(response.status).toBe(200);
-      owned.push(((await response.json()) as WorkspaceCreated).workspace_id);
+      const created = (await response.json()) as WorkspaceCreated;
+      owned.push(created.workspace_id);
+      ownPanes.push(created.pane_id);
       const pushed = await changed - answered;
       await quiet();
       return pushed;
@@ -2269,6 +2271,7 @@ describe("workspace and discovery endpoints", () => {
     try {
       const parent = await workspaceCreate({ cwd: repo, label: "ovis-test-create-push" });
       owned.push(parent.workspace.workspace_id);
+      ownPanes.push(parent.root_pane.pane_id);
       await socket.waitFor((frame) => frame.type === "session-changed", "session-changed after setup", 5_000);
       await quiet();
       expect(await pushedOnAnswer("/api/tab/create", { workspace_id: parent.workspace.workspace_id })).toBeLessThan(250);
@@ -2277,11 +2280,9 @@ describe("workspace and discovery endpoints", () => {
       expect(await pushedOnAnswer("/api/worktree/create", { workspace_id: parent.workspace.workspace_id, branch: "ovis-test-create-push", path: checkout })).toBeLessThan(250);
       expect(await pushedOnAnswer("/api/worktree/open", { workspace_id: parent.workspace.workspace_id, path: checkout })).toBeLessThan(250);
     } finally {
-      socket.close();
-      const opened = new Set(owned);
-      ownPanes.push(...(await sessionSnapshot()).panes.filter((pane) => opened.has(pane.workspace_id)).map((pane) => pane.pane_id));
       try { await closeTestWorkspaces(owned); }
       finally {
+        socket.close();
         rmSync(`${repo}-checkouts`, { recursive: true, force: true });
         rmSync(repo, { recursive: true, force: true });
       }
