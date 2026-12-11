@@ -558,8 +558,8 @@ it.skipIf(platform !== "linux")("restarts nothing when the core it checked is re
     `const options = { pid: process.pid, features: [...FEATURES_0_1_18, "restart_environment"], exec: () => ({ code: 0, ms: 1, stderr: "", stdout, timed_out: false, truncated: false }) };`,
     `const first = new FakeHcCore(options);`,
     `const next = new FakeHcCore(options);`,
-    `await first.listen(process.env.HC_SOCKET!);`,
-    `process.on("SIGUSR1", () => { void first.close().then(() => next.listen(process.env.HC_SOCKET!)).then(() => console.log("replaced")); });`,
+    `const serving = await first.listen(process.env.HC_SOCKET!);`,
+    `process.on("SIGUSR1", () => { void serving.close().then(() => next.listen(process.env.HC_SOCKET!)).then(() => console.log("replaced")); });`,
     `process.on("SIGTERM", () => process.stdout.write(JSON.stringify([...first.calls(), ...next.calls()].map((call) => call.method)) + "\\n", () => process.exit(0)));`,
     `console.log("up");`,
   ].join("\n"));
