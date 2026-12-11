@@ -1,6 +1,5 @@
 import { existsSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { atLeast } from "../services/access/portal.ts";
 import { hcVersion } from "./discovery.ts";
 
 type Env = Record<string, string | undefined>;
@@ -18,5 +17,13 @@ export async function newerHcWaiting(running: string, env: Env): Promise<boolean
   if (!own) return false;
   const staged = join(`${dirname(own)}.next`, basename(own));
   const next = await hcVersion(existsSync(staged) ? staged : own, env, VERSION_TIMEOUT_MS);
-  return next !== null && next !== running && atLeast(next, running);
+  return next !== null && newer(next, running);
+}
+
+/** whether hc version `a` (as `hc --version` names it: 0.1.23) is later than `b` */
+function newer(a: string, b: string): boolean {
+  const parts = (version: string) => version.split(/[^0-9]/).slice(0, 3).map(Number);
+  const [x, y] = [parts(a), parts(b)];
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return (x[i] ?? 0) > (y[i] ?? 0);
+  return false;
 }
