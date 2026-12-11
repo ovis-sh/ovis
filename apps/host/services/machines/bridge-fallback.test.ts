@@ -253,8 +253,11 @@ describe("the protected channel's fallback for bridges too old for it", () => {
     made.remove(savedId);
     fixture.heard.clear();
     made.watchHerdrProfiles(async () => [{ id: "herdr-profile-1", label: "From herdr", enabled: true, target: { destination: "profile-pc" } }], 60_000);
-    const refused = await until(made, (all) => all.some((machine) => machine.herdr_profile_id === "herdr-profile-1" && machine.error === BRIDGE_CHANNEL_GONE));
-    expect(refused.find((machine) => machine.herdr_profile_id === "herdr-profile-1")?.state).not.toBe("connected");
+    // herdr's PC waits for the person's first connect, which is what connects it here
+    const listed = (await until(made, (all) => all.some((machine) => machine.herdr_profile_id === "herdr-profile-1"))).find((machine) => machine.herdr_profile_id === "herdr-profile-1")!;
+    const job = made.setup({ destination: "profile-pc", machine_id: listed.id });
+    await until(made, () => ["failed", "connected"].includes(made.job(job.id)?.phase ?? ""));
+    expect(made.job(job.id)).toMatchObject({ phase: "failed", error: BRIDGE_CHANNEL_GONE });
     expect([...fixture.heard.values()].flat()).toEqual([]);
   });
 
