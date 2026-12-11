@@ -180,12 +180,12 @@ export function flaggedJobs(answer: SuiteAnswer): Map<number, boolean> {
  * check runs, or a query a server error or GraphQL's rate limit kept from us) has its annotations read through REST as
  * before.
  */
-async function flaggedBySuite(runs: readonly Run[]): Promise<Map<number, boolean>> {
+export async function flaggedBySuite(suites: readonly string[], api: typeof gh = gh): Promise<Map<number, boolean>> {
   const flagged = new Map<number, boolean>();
-  for (let start = 0; start < runs.length; start += 20) {
-    const ids = runs.slice(start, start + 20).flatMap((run) => ["-f", `ids[]=${run.check_suite_node_id}`]);
+  for (let start = 0; start < suites.length; start += 20) {
+    const ids = suites.slice(start, start + 20).flatMap((suite) => ["-f", `ids[]=${suite}`]);
     let text: string;
-    try { text = await gh(["api", "graphql", "-f", `query=${SUITE_QUERY}`, ...ids]); }
+    try { text = await api(["api", "graphql", "-f", `query=${SUITE_QUERY}`, ...ids]); }
     catch (error) {
       if (error instanceof GhError && /HTTP 5\d\d\b|rate limit/i.test(error.message)) continue;
       throw error;
@@ -256,7 +256,7 @@ export async function scan(hours: number, repoName?: string): Promise<Scan> {
     return jobs;
   });
   const passed = groups.flat().filter(({ job }) => job.conclusion === "success");
-  const suites = await flaggedBySuite([...new Set(passed.map(({ run }) => run))]);
+  const suites = await flaggedBySuite([...new Set(passed.map(({ run }) => run.check_suite_node_id))]);
   let allowEscapes = true;
   const overloaded: OverloadedJob[] = [];
   const observations = await pooled(groups.flat(), async ({ run, job }) => {
