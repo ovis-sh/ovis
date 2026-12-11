@@ -934,7 +934,7 @@ export class RelaySession implements ResumeHost {
     try {
       const request = new Request(RELAY_ORIGIN + stream.request.target, {
         method: stream.request.method, headers: relayHeaders(stream.request.headers),
-        body: stream.request.body === "stream" ? stream.body : undefined, signal: abort.signal,
+        body: stream.request.body === "stream" ? stream.body : null, signal: abort.signal,
       });
       const context = this.context(device, timeout, () => false, budget);
       if (stream.request.body === "stream") stream.accept();
