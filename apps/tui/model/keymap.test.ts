@@ -232,7 +232,7 @@ describe("the keymap table", () => {
     ]);
     expect(helpRows(spread).find((row) => row.action === "switch_tab")!.keys).toEqual([]);
     // herdr refuses digit 1 (it is the prefix) and the rest lose to help: help is named for those eight only
-    const mixed = buildKeymap({ prefix: "shift+1", help: [..."@#$%^&*("].map((char) => `prefix+${char}`), switch_tab: "prefix+shift+1..9" });
+    const mixed = buildKeymap({ prefix: "shift+1", help: ["@", "#", "$", "%", "^", "&", "*", "("].map((char) => `prefix+${char}`), switch_tab: "prefix+shift+1..9" });
     expect(mixed.notes.filter((note) => "action" in note && note.action === "switch_tab")).toEqual(
       [2, 3, 4, 5, 6, 7, 8, 9].map((digit) => ({ code: "taken" as const, action: "switch_tab", binding: `prefix+shift+${digit}`, holder: "help" })),
     );

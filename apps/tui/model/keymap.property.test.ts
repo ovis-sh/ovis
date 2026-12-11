@@ -401,7 +401,7 @@ describe("the key table over random configs", () => {
   it("holds for two bindings that would arrive as one key no input event can send", () => checkConfig({ help: "prefix+shift+hyper+/", split_horizontal: "prefix+hyper+?" }));
   // herdr refuses digit 1 of the range (the prefix is shift+1) and the other eight lose to help
   it("holds for a range herdr refuses in part and the rest loses to one holder", () => checkConfig({
-    prefix: "shift+1", help: [..."@#$%^&*("].map((char) => `prefix+${char}`), switch_tab: "prefix+shift+1..9",
+    prefix: "shift+1", help: ["@", "#", "$", "%", "^", "&", "*", "("].map((char) => `prefix+${char}`), switch_tab: "prefix+shift+1..9",
   }));
   // every digit of a range arrives as a key another holds: the prefix holds 1 ("!"), eight actions the others
   it("holds for a range whose digits are lost to different holders", () => checkConfig({
