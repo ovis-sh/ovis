@@ -13,7 +13,7 @@ import { AGENT_COMMANDS, MOVE_LABEL } from "../../herdr-core/core-wire-parts.ts"
 import { HerdrError } from "../../herdr/client.ts";
 import { sessionInUse } from "../../panes/session-resume.ts";
 import type { MovedTerminal } from "./runtime-move-previous.ts";
-import { readJournal, touched, writeHeldJournal, type MoveJournal } from "./runtime-move-journal.ts";
+import { readJournal, touched, writeHeldJournal, type JournalKey, type MoveJournal } from "./runtime-move-journal.ts";
 import type { MoveSource } from "./runtime-move-run.ts";
 
 /** The terminals of the core at a socket, or null when they could not be listed (none answers, a refusal, a failure). */
@@ -120,7 +120,7 @@ const ownedHere = (journal: MoveJournal, facts: ReopenFacts): boolean => journal
  * The interrupted move `expected` (the journal a result was shown from) as it is now, or null when the journal at its name
  * is not that move, before the core was asked or after: the caller settles again rather than show another move's rows.
  */
-export async function interruptedStatus(stateDir: string, port: number, facts: ReopenFacts, expected: string): Promise<Extract<MoveStatus, { state: "interrupted" }> | null> {
+export async function interruptedStatus(stateDir: string, port: JournalKey, facts: ReopenFacts, expected: string): Promise<Extract<MoveStatus, { state: "interrupted" }> | null> {
   const journal = readJournal(stateDir, port);
   if (journal === null || journal.id !== expected || journal.state !== "interrupted") return null;
   const { left, reopen } = await interruptedView(journal, facts);
@@ -142,7 +142,7 @@ const REFUSED = new Set(["session_in_use", "resume_in_progress", "other_machine"
  * `claimed`, shown as unconfirmed. `changed` when the move is no longer that one or none shown is offered any more, and
  * then nothing is written; `not_owner` when the move came from another herdr socket, or this server does not serve herdr.
  */
-export async function reopenAgents(stateDir: string, port: number, move: string, shown: readonly string[], facts: ReopenFacts): Promise<"changed" | "not_owner" | MoveReopenResponse> {
+export async function reopenAgents(stateDir: string, port: JournalKey, move: string, shown: readonly string[], facts: ReopenFacts): Promise<"changed" | "not_owner" | MoveReopenResponse> {
   const journal = readJournal(stateDir, port);
   if (journal === null || journal.id !== move || journal.state !== "interrupted") return "changed";
   if (!ownedHere(journal, facts)) return "not_owner";

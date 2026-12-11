@@ -7,7 +7,7 @@ import { createDomRows, isKittyPlaceholder, type DomRows } from "./domRows.ts";
 import { createNativeScroller, type NativeScrollSync } from "./nativeScroller.ts";
 import type { RendererKind } from "./rendererPick.ts";
 import type { RowSelection, TextLayer } from "./textLayer.ts";
-import { glHost } from "./webgl/host.ts";
+import { glHost, hostDropped, type GlHost } from "./webgl/host.ts";
 import { createGlRows } from "./webgl/rows.ts";
 import type { GhosttyColors, GhosttyImage, GhosttyRun, GhosttyVt } from "./vt.ts";
 import { NO_PREDICTION, type PredictedCell, type PredictionPatch } from "../terminalInput/predict.ts";
@@ -139,11 +139,20 @@ export interface RowsRenderer {
 }
 
 /**
+ * Why a terminal asked to draw with WebGL2 draws with DOM: it lies outside the pane grid the backdrop is under, the
+ * page's context was lost for good, the browser cannot draw WebGL2 this way, it asked for the native scroller, it shows
+ * a picture under its text, which the backdrop (under the pane) cannot put between text and backgrounds, it is peeked
+ * over the chat, whose surfaces cover the backdrop, or its glyphs overflow even an empty atlas. Each is that pane's
+ * alone, and one way.
+ */
+export type RendererFallback = "outside-pane-grid" | "context-lost" | "unsupported" | "native-scroll" | "pictures-below-text" | "chat-peek" | "atlas-full";
+
+/**
  * `kind` is the text layer asked for: WebGL2 where the page's host can draw, else DOM. `onKind` is told the kind in use
- * when the layer is made and when it drops to DOM (the context lost for good, or the native scroller asked for), one way:
+ * when the layer is made and when it drops to DOM, with the reason (`fallback`) when WebGL2 was asked for, one way:
  * nothing switches back.
  */
-export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: () => RendererStyle, kind: RendererKind = "dom", onKind: (kind: RendererKind) => void = () => {}): RowsRenderer {
+export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: () => RendererStyle, kind: RendererKind = "dom", onKind: (kind: RendererKind, fallback?: RendererFallback) => void = () => {}): RowsRenderer {
   const layer = document.createElement("div");
   layer.className = "ghostty-layer";
   const below = document.createElement("div");
@@ -222,11 +231,19 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
     Object.assign(layer.style, { fontFamily, fontSize: `${fontSize}px` });
   };
 
-  const host = kind === "webgl2" ? glHost() : null;
+  // the backdrop lies under one pane grid: a terminal outside it (or in another grid) draws with DOM
+  const backdropHost = (): GlHost | null => {
+    const page = glHost();
+    const grid = page ? screen.closest(".pane-canvas") : null;
+    return page && grid instanceof HTMLElement && page.mount(grid) ? page : null;
+  };
+  const host = kind === "webgl2" ? backdropHost() : null;
   let dom: DomRows | null = host ? null : createDomRows(text, edge, currentStyle, () => cachedPalette);
-  let textLayer: TextLayer = dom ?? createGlRows(text, host!, currentStyle, () => cachedPalette);
+  // the WebGL2 layer drops this pane to DOM itself when it meets what it cannot draw (a peek over the chat, glyphs
+  // that overflow even an empty atlas), after the call that found it returns
+  let textLayer: TextLayer = dom ?? createGlRows(text, host!, currentStyle, () => cachedPalette, (reason) => domLayer(reason));
   /** the DOM layer, swapped in for good where WebGL2 was drawing: its rows are filled by the next draw's full paint */
-  const domLayer = (): DomRows => {
+  const domLayer = (fallback: RendererFallback): DomRows => {
     if (dom) return dom;
     textLayer.dispose();
     text.textContent = "";
@@ -234,10 +251,10 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
     textLayer = dom;
     if (cols > 0) dom.fit({ cols, rows: rowCount, cellW, cellH }, false);
     needsFullPaint = true;
-    onKind("dom");
+    onKind("dom", fallback);
     return dom;
   };
-  const stopDrop = host?.onDrop(() => domLayer());
+  const stopDrop = host?.onDrop(() => domLayer("context-lost"));
 
   const picture = (image: GhosttyImage): HTMLCanvasElement | null => {
     const key = `${image.id}:${image.generation}`;
@@ -256,6 +273,8 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
   };
 
   const drawImages = (images: GhosttyImage[]): void => {
+    // a picture under the text cannot go between the backdrop's text and the pane: this pane draws with DOM from now on
+    if (dom === null && images.some((image) => image.layer < 2)) domLayer("pictures-below-text");
     below.textContent = "";
     above.textContent = "";
     const live = new Set(images.map((image) => `${image.id}:${image.generation}`));
@@ -329,7 +348,7 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
   const nativeScroller = createNativeScroller({
     container: textLayer.element,
     readRow: (screenY) => vt.rowRuns(screenY),
-    buildRowHtml: (runs, selected) => domLayer().buildRowHtml(runs, selected),
+    buildRowHtml: (runs, selected) => domLayer("native-scroll").buildRowHtml(runs, selected),
     onUserScroll: (fromBottom, subRow) => userScrollHandler?.(fromBottom, subRow),
   });
 
@@ -343,7 +362,7 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
     layer.remove();
     throw error;
   }
-  onKind(textLayer.kind);
+  onKind(textLayer.kind, kind === "webgl2" && !host ? (glHost() ? "outside-pane-grid" : hostDropped() ? "context-lost" : "unsupported") : undefined);
   return {
     layer,
     get nativeScrollActive() { return nativeScroller.active; },
@@ -352,14 +371,14 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
       if (enabled) {
         if (nativeScroller.active) return;
         // the native scroller scrolls DOM rows: a terminal that asks for it draws with DOM for the rest of its life
-        domLayer().setNativeScroll(true);
+        domLayer("native-scroll").setNativeScroll(true);
         needsFullPaint = false;
         nativeScroller.activate();
       } else {
         if (!nativeScroller.active) return;
         nativeScroller.deactivate();
         needsFullPaint = true;
-        domLayer().setNativeScroll(false);
+        domLayer("native-scroll").setNativeScroll(false);
       }
     },
     resetNative() {
@@ -503,7 +522,7 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
       for (const part of [below, edge, textLayer.element, above, cursor]) part.style.transform = transform;
     },
     useDom() {
-      domLayer();
+      domLayer("native-scroll");
     },
     dispose() {
       stopDrop?.();

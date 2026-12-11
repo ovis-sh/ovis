@@ -273,7 +273,7 @@ function surface(kind: "desktop" | "desktop-pc-page" | "relay-shell" | "phone"):
   }
 }
 
-test.each([["desktop"], ["desktop-pc-page"], ["relay-shell"]] as const)("never suggests it, nor asks, on the %s surface, though the app enables it", async (kind) => {
+test.each([["desktop-pc-page"], ["relay-shell"]] as const)("never suggests it, nor asks, on the %s surface, though the app enables it", async (kind) => {
   surface(kind);
   await render();
   expect(phase()).toBe("off");
@@ -286,6 +286,53 @@ test("a phone's browser on the PC's own page gets the suggestion", async () => {
   surface("phone");
   await render();
   await until(() => phase() === "shown");
+});
+
+/** the desktop app's own server: herdr's session on this PC, to bring into the app's own core */
+const importPlan: MovePlan = { ...plan, workspaces: [{ workspace_id: "w1", name: "web", tabs: [{ tab_id: "t1", name: "1", root: { pane: "p1" } }] }] };
+const importOffered: MovePlanResponse = { available: true, mode: "import", plan: importPlan, status: { state: "idle" } };
+
+test("the desktop app's own window suggests bringing herdr's work in once, with Bring in… and Not now", async () => {
+  surface("desktop");
+  answers = [importOffered];
+  await render();
+  await until(() => phase() === "shown");
+  expect(line()?.textContent).toContain("Bring its workspaces, terminals and agents into the app?");
+  expect(button(line(), "Bring in…")).not.toBeNull();
+  await click(button(line(), "Not now"));
+  expect(line()).toBeNull();
+  await until(() => server.answered);
+  expect(answerPosts).toBe(1);
+});
+
+test.each([
+  ["a move to herdr-core in the desktop app", "desktop", offered],
+  ["an import in a browser", "phone", importOffered],
+  ["an import of a herdr with no workspace", "desktop", { ...importOffered, plan: { ...importPlan, workspaces: [], panes: [] } } satisfies MovePlanResponse],
+  ["a herdr that is not running", "desktop", { available: false, reason: "no_herdr_tui", mode: "import", status: { state: "idle" } } satisfies MovePlanResponse],
+  ["an import already done", "desktop", { ...importOffered, status: { state: "done" } } satisfies MovePlanResponse],
+] as const)("never suggests %s", async (_case, kind, given) => {
+  surface(kind);
+  answers = [given];
+  await render();
+  await until(() => phase() === "none");
+  expect(line()).toBeNull();
+});
+
+test("Bring in… says once what comes along and that herdr stays, then starts the import with one request", async () => {
+  surface("desktop");
+  answers = [importOffered];
+  await render();
+  await until(() => phase() === "shown");
+  await click(button(line(), "Bring in…"));
+  expect(confirm()?.querySelector("h2")?.textContent).toBe("Bring herdr's work into the app?");
+  expect(confirm()?.textContent).toContain("Claude Code");
+  expect(confirm()?.textContent).toContain("herdr keeps running as it is");
+  expect(confirm()?.textContent).not.toContain("Settings → Runtime. That changes which engine");
+  await click(button(confirm(), "Bring it in"));
+  await until(() => started === 1);
+  expect(starts).toEqual([{ revision: "rev-1" }]);
+  await until(() => server.answered);
 });
 
 test("Move… asks once what moves and what does not, then starts the existing move with one request", async () => {

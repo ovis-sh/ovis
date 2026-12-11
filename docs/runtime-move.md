@@ -89,6 +89,30 @@ To go back after a move, switch the runtime to herdr in Settings: herdr's worksp
 shells are where they were, but the agents the move ended there stay ended (their conversations
 run on herdr-core); end those on herdr-core first, then reopen them in herdr from Earlier sessions.
 
+## Bringing herdr's work into the desktop app
+
+The desktop app's server always serves its own herdr-core and never switches. When herdr's own socket is
+on the PC (`herdr.sock` in herdr's config folder or `~/.config/herdr`; never `HERDR_SOCKET`, which there
+names the app's adapter), the same move runs as an import: the plan is read from that herdr, everything
+is built on the app's core, and there is no switch at the end. Settings > Runtime offers it on the herdr
+TUI row as "Bring in…", and the app's own window suggests it once, as the move is suggested elsewhere.
+Not on Windows.
+
+The import only reads herdr. It types nothing there and ends nothing there: every agent waits for the
+person to close it in herdr, then reopens on its conversation in the app, and a running command waits
+for the person to end it in herdr (End, Force end and End all are not offered, and the server refuses
+them). A start pins the herdr its plan was read from (its socket's real path, behind any linked folder) together
+with that herdr's move lock, so an Ovis serving that herdr does not move it meanwhile; if discovery later
+resolves to another herdr, the wait is dropped and nothing is built. A herdr whose socket is still there
+but answers nothing offers no import, ends a waiting one (nothing is built yet, and its lock is let go of),
+and an interrupted one is still shown. A socket file that is itself a link is refused: an Ovis serving herdr
+by that name locks the link's folder, so the two locks would not exclude each other. The import builds only on the core the app's server has held since it
+started, never on one hc's settings name later, and none is started without one. Its journal is kept as
+`runtime-move-import.json`, so an import a crash interrupted is shown after the app comes back on another
+port, and while herdr is closed. A rollback that cannot confirm the app's copies are gone says so. The
+import's terminals on the app's core are the person's work from then on: they are never offered for
+ending, and a second import is refused while any of them runs.
+
 ## One move at a time
 
 Two Ovis servers can serve one herdr session: the PC's own and a connection server's bridge, say. Only one

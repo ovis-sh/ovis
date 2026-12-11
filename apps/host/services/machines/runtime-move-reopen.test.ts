@@ -15,7 +15,7 @@ import { copyOnCore, type CoreListing } from "./runtime-move-reopen.ts";
 import type { MovedTerminal } from "./runtime-move-previous.ts";
 
 const MOVE = "m1";
-const live = (address: string, front: MovedTerminal["foreground"], labels: Record<string, string> = { "ovis.move": MOVE }): MovedTerminal =>
+const live = (address: string, front: NonNullable<MovedTerminal["foreground"]> | null, labels: Record<string, string> = { "ovis.move": MOVE }): MovedTerminal =>
   ({ address, argv: ["/bin/bash"], created_ms: 1, cwd: "/w", pid: 10, foreground: front, labels, state: "live" });
 const shellFront = { pid: 10, name: "bash", argv: ["/bin/bash"], cwd: "/w" };
 const claudeFront = { pid: 20, name: "claude", argv: ["claude", "--resume", "sess-0001"], cwd: "/w" };

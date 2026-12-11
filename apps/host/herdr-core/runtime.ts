@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { chmodSync, lstatSync, mkdirSync, realpathSync } from "node:fs";
+import { accessSync, constants, lstatSync, mkdirSync, realpathSync } from "node:fs";
 import { type AdapterOptions, coreWire } from "./core-wire.ts";
 import { serveWire } from "../herdr/wire.ts";
 import { holdPresence, type Presence } from "../platform/presence.ts";
@@ -17,7 +17,7 @@ import { BUNDLED_PROBE_TIMEOUT_MS, findHc, runningCoreFacts, setRunningCoreFacts
 import { newerHcWaiting } from "./newer-hc.ts";
 import { adapterAddress } from "./pipe.ts";
 import { HERDR_CORE, serveRuntime } from "../runtime/capabilities.ts";
-import { holdStateFolder, refuseStateFolderEntry, StateFolderRefusal, stateFolderEntry } from "../platform/state-folder.ts";
+import { holdStateFolder, refuseStateFolderEntry, repairForHold, type StateFolderHold, StateFolderRefusal, stateFolderEntry } from "../platform/state-folder.ts";
 import type { RuntimeName } from "../../../packages/protocol/machines.ts";
 import { type CoreEndpoint, coreEndpoint, CoreLockRefusal, readServer, refusalText, ServerRecord, takeCoreLock } from "./core-lock.ts";
 
@@ -109,6 +109,11 @@ let heldEndpoint: string | null = null;
 
 export function coreSocketPath(): string {
   return heldEndpoint ?? coreSocket({ env: hcEnv() ?? process.env }).path;
+}
+
+/** The core this process's server holds, or null while it holds none: never hc's settings read again. */
+export function heldCoreEndpoint(): string | null {
+  return heldEndpoint;
 }
 
 /**
@@ -215,6 +220,8 @@ export function coreHistoryBudget(): void {
 export interface ServedRuntime {
   socketPath: string;
   /** ends it in order (startRuntime's finish): settled once the core's lock is let go of; asked again, the same stop */
+  /** this server's hold on its state folder, which claimStateFolder checks the folder at the path against */
+  held: StateFolderHold;
   stop: (options?: { drain?: boolean }) => Promise<void>;
   /** where this server opens, named in the core's record for a second server it refuses (core-lock.ts); never fails */
   listening: (url: string) => Promise<void>;
@@ -229,6 +236,11 @@ export interface RuntimeAgents {
   adapter: Required<Omit<AdapterOptions, "otherMachine" | "platform" | "processTable" | "terminalEnv">>;
   resumeReports: (hc: HcConnection, platform: NodeJS.Platform) => { start(): void; stop(): Promise<void> } | null;
 }
+
+/** whether this process may read the folder `dir`, as its hold must open it to lock it */
+const readable = (dir: string): boolean => {
+  try { accessSync(dir, constants.R_OK); return true; } catch { return false; }
+};
 
 export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents, find: (onRefused?: (bin: string, reason: string) => void) => Promise<FoundHc | null> = (onRefused) => findHc(onRefused ? { onRefused } : {}),
   terminalEnv: () => Promise<Record<string, string>> = () => userTerminalEnv(hcEnv() ?? process.env)): Promise<ServedRuntime | null> {
@@ -248,6 +260,8 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
   const stateDir = stateFolderEntry(stateDirGiven, platform);
   // this start's hold on the state folder, let go of by its own failure or stop only
   let release: () => void = () => {};
+  // the folder hold itself, which claimStateFolder checks the folder at the path against (ServedRuntime.held)
+  let folderHeld: StateFolderHold = () => {};
   let address: string;
   /** the core this start holds the lock of and pins its line to: null for another machine's core, which takes none */
   let endpoint: CoreEndpoint | null = null;
@@ -279,18 +293,22 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
     }
     // the app's own hc did not answer: say which one runs instead, once, as the server starts
     if (core.insteadOf) console.warn(`[herdr-core] the app's own hc (${core.insteadOf}) did not answer \`--version\` within ${BUNDLED_PROBE_TIMEOUT_MS / 1000}s; using ${core.bin} (hc ${core.version}) instead`);
-    // the folder this start makes or keeps is checked again, then made the owner's alone before it is opened to be
-    // held: an owner's folder it may not read is repaired, not refused
+    // the folder this start makes or keeps is checked again
     mkdirSync(stateDir, { recursive: true, mode: 0o700 });
     // a link, a junction or another account's folder is refused before anything is changed (its lock never follows one
     // either), so that refusal changes nothing
     refuseStateFolderEntry(stateDir, platform);
-    // made the owner's alone before it is opened to be held: an owner's folder it may not read is repaired, not refused
-    if (unix) chmodSync(stateDir, 0o700);
+    // an owner's folder it may not read cannot be opened to be held: that one alone is made readable first, on that very
+    // folder on Linux (repairForHold); a readable folder's mode is changed only once held
+    if (unix && !readable(stateDir)) repairForHold(stateDir, platform);
     // one server serves herdr-core from a state folder: a second one's labels, resumes and moves would race the first's.
     // Taken before this server touches the core; the adapter's socket still refuses a server of the previous version,
     // which takes no such lock
-    release = holdStateFolder(stateDir, platform);
+    const folderHold = holdStateFolder(stateDir, platform);
+    folderHeld = folderHold;
+    release = folderHold;
+    // made the owner's alone once held, on the very folder held: a start another Ovis's hold refuses changes no mode
+    folderHold.chmod?.(0o700);
     address = await refuseServedAddress();
     // one Ovis serves a core (core-lock.ts): its lock is taken before this server reaches the core at all, and held
     // until it ends. Another machine's core is that machine's own server's to hold
@@ -446,6 +464,7 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
   const publishing = record;
   mine = {
     socketPath: served,
+    held: folderHeld,
     listening: (url) => publishing?.publish(url) ?? Promise.resolve(),
     // once: a stop asked again (a failed start's boundary after a branch that stopped already) is the same stop
     stop: (options) => stopping ??= (async () => {

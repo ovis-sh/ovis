@@ -34,14 +34,22 @@ export interface MoveJournal {
   core?: string;
   /** the herdr socket it ended agents in, resolved (its real path): only a server of that very socket reopens them */
   source?: string;
+  /** a rollback could not confirm the move's terminals on the destination are gone: some may still run there */
+  uncleared?: true;
 }
 
-export const journalPath = (stateDir: string, port: number): string => join(stateDir, `runtime-move-${port}.json`);
+/**
+ * What a server's journal is kept under: its port, or `import` for the desktop app's import, whose app may come back on
+ * another port while its core and state folder stay
+ */
+export type JournalKey = number | "import";
+
+export const journalPath = (stateDir: string, port: JournalKey): string => join(stateDir, `runtime-move-${port}.json`);
 
 /** What is at the journal's name: nothing, a file that is no journal (kept, never taken for none), or a move's journal. */
 export type JournalFile = { kind: "none" } | { kind: "unreadable" } | { kind: "move"; journal: MoveJournal };
 
-export function inspectJournal(stateDir: string, port: number): JournalFile {
+export function inspectJournal(stateDir: string, port: JournalKey): JournalFile {
   const path = journalPath(stateDir, port);
   if (!existsSync(path)) return { kind: "none" };
   try {
@@ -54,12 +62,12 @@ export function inspectJournal(stateDir: string, port: number): JournalFile {
   }
 }
 
-export function readJournal(stateDir: string, port: number): MoveJournal | null {
+export function readJournal(stateDir: string, port: JournalKey): MoveJournal | null {
   const file = inspectJournal(stateDir, port);
   return file.kind === "move" ? file.journal : null;
 }
 
-export function switchedMove(stateDir: string, port: number): boolean {
+export function switchedMove(stateDir: string, port: JournalKey): boolean {
   const state = readJournal(stateDir, port)?.state;
   return state === "switching" || state === "committed";
 }
@@ -68,7 +76,7 @@ export function switchedMove(stateDir: string, port: number): boolean {
  * The ids of the moves this server ran from its herdr session: its journal and the ones set aside, which name every
  * move id it labeled terminals on herdr-core with. A journal that cannot be read names none.
  */
-export function ownMoveIds(stateDir: string, port: number): Set<string> {
+export function ownMoveIds(stateDir: string, port: JournalKey): Set<string> {
   const ids = new Set<string>();
   let names: string[];
   try { names = readdirSync(stateDir); } catch { return ids; }
@@ -89,7 +97,7 @@ export interface JournalLock { release: () => void }
  * abstract socket on Linux, a named mutex on Windows, an flock beside it elsewhere. One that cannot be taken at all is
  * treated as held: nothing is changed without it.
  */
-export function takeJournalLock(stateDir: string, port: number): JournalLock | null {
+export function takeJournalLock(stateDir: string, port: JournalKey): JournalLock | null {
   const path = resolve(journalPath(stateDir, port));
   let key = path;
   try { key = join(realpathSync(dirname(path)), basename(path)); } catch { /* a folder not made yet: its plain path */ }
@@ -128,7 +136,7 @@ export function takeJournalLock(stateDir: string, port: number): JournalLock | n
  * Writes `journal` with its lock held by the caller, only over the same move (`create`: only where none is), so no writer
  * puts back a move set aside or overwrites another one. False when it wrote nothing.
  */
-export function writeHeldJournal(stateDir: string, port: number, journal: MoveJournal, create = false): boolean {
+export function writeHeldJournal(stateDir: string, port: JournalKey, journal: MoveJournal, create = false): boolean {
   const path = journalPath(stateDir, port);
   if (create ? existsSync(path) : readJournal(stateDir, port)?.id !== journal.id) return false;
   writePrivateState(path, journal);
@@ -138,13 +146,13 @@ export function writeHeldJournal(stateDir: string, port: number, journal: MoveJo
 /** The journal a result was shown from: its move id (null for one that cannot be read) and its state then. */
 export interface ShownJournal { id: string | null; state: string }
 
-const asideName = (port: number, id: string): string => `runtime-move-${port}.${id}.json`;
+const asideName = (port: JournalKey, id: string): string => `runtime-move-${port}.${id}.json`;
 
 /**
  * Sets aside, never deleted, the journal shown (`expected`), under its lock: `busy` while a live writer holds it,
  * `changed` when what is there now is not that move in that state (nothing is touched), `archived` once it is aside.
  */
-export function archiveJournal(stateDir: string, port: number, expected: ShownJournal): "archived" | "changed" | "busy" {
+export function archiveJournal(stateDir: string, port: JournalKey, expected: ShownJournal): "archived" | "changed" | "busy" {
   const lock = takeJournalLock(stateDir, port);
   if (lock === null) return "busy";
   try {
@@ -166,8 +174,9 @@ const UNCHECKED = "unchecked";
 export function journalStatus(journal: MoveJournal | null): MoveStatus | null {
   if (!journal) return null;
   if (journal.state === "done" || journal.state === "committed") return { state: "done" };
-  if (journal.state === "rolled_back") return { state: journal.state, reason: journal.reason ?? "", left: journal.left };
-  if (journal.state === "interrupted") return { state: journal.state, reason: journal.reason ?? "", left: journal.left.map((entry) => ({ ...entry, why: UNCHECKED })) };
+  const uncleared = journal.uncleared ? { uncleared: true as const } : {};
+  if (journal.state === "rolled_back") return { state: journal.state, reason: journal.reason ?? "", left: journal.left, ...uncleared };
+  if (journal.state === "interrupted") return { state: journal.state, reason: journal.reason ?? "", left: journal.left.map((entry) => ({ ...entry, why: UNCHECKED })), ...uncleared };
   return null;
 }
 
@@ -198,7 +207,7 @@ export type Settled =
  * `coreTaken`: whether another Ovis serves the core a move went to now (its lock is held), which is why a switch to it
  * did not complete.
  */
-export function settleJournal(stateDir: string, port: number, serving: RuntimeName, coreTaken: (core: string) => boolean = () => false): Settled {
+export function settleJournal(stateDir: string, port: JournalKey, serving: RuntimeName, coreTaken: (core: string) => boolean = () => false): Settled {
   const first = inspectJournal(stateDir, port);
   if (first.kind === "none") return first;
   const lock = takeJournalLock(stateDir, port);
@@ -216,7 +225,7 @@ export function settleJournal(stateDir: string, port: number, serving: RuntimeNa
   } finally { lock.release(); }
 }
 
-function settleHeld(stateDir: string, port: number, journal: MoveJournal, serving: RuntimeName, coreTaken: (core: string) => boolean): MoveJournal | null {
+function settleHeld(stateDir: string, port: JournalKey, journal: MoveJournal, serving: RuntimeName, coreTaken: (core: string) => boolean): MoveJournal | null {
   if (journal.state === "done" && serving === "herdr") {
     renameSync(journalPath(stateDir, port), join(stateDir, asideName(port, journal.id)));
     return null;
