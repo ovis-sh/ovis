@@ -179,6 +179,11 @@ export interface ServerInstance {
   stop: () => Promise<void>;
 }
 
+/** whether this process may look up names inside `dir` (search permission), as reading its identity file needs */
+const searchable = (dir: string): boolean => {
+  try { accessSync(dir, constants.X_OK); return true; } catch { return false; }
+};
+
 /**
  * What this server may do with the install's other state folder `dir`, a real folder: merge from it and write to it
  * (`use`) when it passes a server's own check (checkStateFolder, which repairs one of the owner's it may not read as the
@@ -205,7 +210,9 @@ function bridgeRegistryWritable(stateDir: string): boolean {
   const folder = dirname(bridgeRegistry());
   if (lstatSync(folder, { throwIfNoEntry: false }) === undefined) return true;
   // the legacy name may be a link the state migration left to this server's own folder: that is this server's to write
-  const [seen, own] = [statSync(folder, { throwIfNoEntry: false }), statSync(stateDir, { throwIfNoEntry: false })];
+  // a link that cannot be followed (one that loops) is not known to be this server's folder: the check below refuses it
+  const follow = (path: string) => { try { return statSync(path, { throwIfNoEntry: false }); } catch { return undefined; } };
+  const [seen, own] = [follow(folder), follow(stateDir)];
   if (seen !== undefined && own !== undefined && own.dev === seen.dev && own.ino === seen.ino) return true;
   try { claimStateFolder(folder, { heldHere: false })(); return true; }
   catch (error) {
@@ -259,8 +266,12 @@ export function createServer(
   const candidate = options.siblingStateDir;
   // the install's other folder is merged from and written to only once it passes the same check as this server's own;
   // one of this install's it may not write keeps paired devices and tailnet sign-ins out instead (siblingStatus)
-  // another install's folder (its relay identity names another PC) is not looked at further, its mode included
-  const siblingSeen = candidate && realStateDirectory(candidate) && sameIdentity(candidate) ? siblingStatus(candidate) : null;
+  // another install's folder (its relay identity names another PC) is not looked at further, its mode included; one
+  // whose identity this account may not even look up (no search permission) is neither repaired nor merged from, and,
+  // as it may be this install's, keeps paired devices and tailnet sign-ins out as a held one does
+  const siblingSeen = !candidate || !realStateDirectory(candidate) ? null
+    : !searchable(candidate) ? { use: false, refused: `its identity cannot be read (no permission to look inside it). Give your account access to it (chmod u+rwx ${candidate}), or remove it if it is not this install's` }
+    : sameIdentity(candidate) ? siblingStatus(candidate) : null;
   const sibling = candidate && siblingSeen?.use === true ? candidate : null;
   const siblingBlocked = candidate && siblingSeen?.refused
     ? `Paired devices and Tailscale sign-ins are kept out while the install's other state folder ${candidate} cannot be read, as a device's removal may be recorded there alone: ${siblingSeen.refused}; then start Ovis again`
