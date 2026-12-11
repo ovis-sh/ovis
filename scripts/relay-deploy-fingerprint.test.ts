@@ -82,8 +82,13 @@ describe("the deploy decision against the newest receipt", () => {
 
   it("asks for approval when the comparison cannot finish", async () => {
     expect(await decideSafely(async () => { throw new Error("GitHub did not answer"); })).toEqual({ deploy: true, reason: "could not compare, so asking for approval: GitHub did not answer" });
-    for (const key of ["assets", "site", "build", "alias", "rules", "tsconfig", "find_additional_modules", "base_dir", "no_bundle"]) {
+    for (const key of ["assets", "site", "build", "alias", "rules", "tsconfig", "find_additional_modules", "base_dir", "no_bundle", "containers"]) {
       await expect(fingerprint({ ...base, toml: `${key} = "x"\n${base.toml}` })).rejects.toThrow(`sets ${key}`);
+    }
+    for (const other of ["wrangler.json", "wrangler.jsonc"]) {
+      const copy = relayCopy();
+      writeFileSync(join(copy.relay, other), "{}\n");
+      await expect(fingerprint(copy)).rejects.toThrow(`${other} beside wrangler.toml`);
     }
     expect(() => deployCommand(base.workflow.replaceAll(/wrangler@\d+\.\d+\.\d+/g, "wrangler"))).toThrow("pinned wrangler");
     expect(productionSettings(base.toml)["env"]).toBeUndefined();
@@ -133,7 +138,7 @@ describe("reading the deploy history", () => {
   const fresh = "b".repeat(64);
   const job = (id: number, attempt: number, startedAt: string, conclusion = "success") => ({ id, name: DEPLOY_JOB, run_attempt: attempt, steps: [{ name: DEPLOY_STEP, conclusion, started_at: startedAt }] });
   const github = (annotations: Record<number, { message: string }[][]>): Pages => <T>(path: string): T[] => {
-    if (path.includes("/workflows/relay-deploy.yml/runs?")) return [{ workflow_runs: [{ id: 1 }] }, { workflow_runs: [{ id: 2 }] }] as T[];
+    if (path.includes("/workflows/relay-deploy.yml/runs?")) return [{ total_count: 2, workflow_runs: [{ id: 1 }] }, { total_count: 2, workflow_runs: [{ id: 2 }] }] as T[];
     if (path.includes("/runs/1/jobs?filter=all")) return [{ jobs: [job(11, 1, "2026-12-01T00:00:00Z")] }] as T[];
     if (path.includes("/runs/2/jobs?filter=all")) return [{ jobs: [job(21, 1, "2026-12-02T00:00:00Z")] }, { jobs: [job(22, 2, "2026-12-03T00:00:00Z")] }] as T[];
     const id = Number(/check-runs\/(\d+)\/annotations/.exec(path)?.[1]);
@@ -145,6 +150,17 @@ describe("reading the deploy history", () => {
     const pages = github({ 11: [[receipt(stale)]], 21: [[receipt(stale)]], 22: [[], [receipt(fresh)]] });
     expect(await compareWith(stale, pages, "ovis-sh/ovis")).toMatchObject({ deploy: true });
     expect(await compareWith(fresh, pages, "ovis-sh/ovis")).toMatchObject({ deploy: false });
+  });
+
+  it("asks when GitHub's run list is capped or shorter than its total", async () => {
+    const capped = (count: number, total: number): Pages => <T>(path: string): T[] => {
+      if (path.includes("/workflows/relay-deploy.yml/runs?")) return [{ total_count: total, workflow_runs: Array.from({ length: count }, (_, at) => ({ id: at + 1 })) }] as T[];
+      if (path.includes("/jobs?filter=all")) return [{ jobs: [job(Number(/runs\/(\d+)\//.exec(path)![1]) * 10, 1, "2026-12-01T00:00:00Z")] }] as T[];
+      return [[receipt(stale)]] as T[];
+    };
+    expect(await compareWith(stale, capped(1000, 1000), "ovis-sh/ovis")).toMatchObject({ deploy: true });
+    expect(await compareWith(stale, capped(3, 5), "ovis-sh/ovis")).toMatchObject({ deploy: true });
+    expect(await compareWith(stale, capped(1, 1), "ovis-sh/ovis")).toMatchObject({ deploy: false });
   });
 
   it("treats two receipts on one job, across pages, as unknown", async () => {

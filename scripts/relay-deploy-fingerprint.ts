@@ -27,7 +27,11 @@ export const RECEIPT = "relay-deploy-receipt";
 const WRAPPER = "scripts/with-relay-build-layout.ts";
 const WRAPPER_IMPORTS = ["scripts/source-scan.ts"];
 // wrangler.toml settings that change what wrangler packages beyond what the Bun build here reads: their effect is unknown
-export const UNCOVERED = ["assets", "site", "build", "alias", "rules", "tsconfig", "find_additional_modules", "base_dir", "no_bundle"];
+export const UNCOVERED = ["assets", "site", "build", "alias", "rules", "tsconfig", "find_additional_modules", "base_dir", "no_bundle", "containers"];
+// wrangler prefers these over wrangler.toml when it finds them beside it (its config resolver), so their presence is unknown
+export const OTHER_CONFIGS = ["wrangler.json", "wrangler.jsonc"];
+// GitHub returns at most this many runs for a workflow filtered by branch: a list that long may hide an older run's rerun
+export const RUN_CAP = 1000;
 
 const sha256 = (text: string | Uint8Array) => createHash("sha256").update(text).digest("hex");
 
@@ -57,6 +61,8 @@ export async function fingerprint(inputs: Inputs): Promise<string> {
   const uncovered = UNCOVERED.filter((key) => key in settings);
   if (uncovered.length) throw new Error(`wrangler.toml sets ${uncovered.join(", ")}, whose effect on the upload this fingerprint does not read`);
   if (typeof settings["main"] !== "string") throw new Error("wrangler.toml names no `main` module");
+  const others = OTHER_CONFIGS.filter((name) => existsSync(join(inputs.relay, name)));
+  if (others.length) throw new Error(`${others.join(" and ")} beside wrangler.toml would be what wrangler reads; this fingerprint reads wrangler.toml only`);
   const built = await Bun.build({ entrypoints: [join(inputs.relay, settings["main"])], target: "browser", format: "esm", minify: true, external: ["cloudflare:*"] });
   if (!built.success) throw new Error(`the relay Worker did not build: ${built.logs.map(String).join("; ")}`);
   const bundle = sha256((await Promise.all(built.outputs.map((output) => output.text()))).join("\n"));
@@ -120,7 +126,10 @@ const ghPages: Pages = <T>(path: string): T[] => {
 export async function compareWith(now: string, pages: Pages, slug: string): Promise<{ deploy: boolean; reason: string }> {
   type Run = { id: number };
   type Job = { id: number; name: string; run_attempt: number; steps?: { name: string; conclusion: string | null; started_at: string | null }[] };
-  const runs = pages<{ workflow_runs: Run[] }>(`repos/${slug}/actions/workflows/relay-deploy.yml/runs?branch=main&per_page=100`).flatMap((page) => page.workflow_runs);
+  const runPages = pages<{ total_count: number; workflow_runs: Run[] }>(`repos/${slug}/actions/workflows/relay-deploy.yml/runs?branch=main&per_page=100`);
+  const runs = runPages.flatMap((page) => page.workflow_runs);
+  const total = runPages[0]?.total_count ?? 0;
+  if (runs.length >= RUN_CAP || total > runs.length) return decide(now, { known: false, reason: `GitHub listed ${runs.length} of ${total} runs (it lists at most ${RUN_CAP}), so an older run's later deploy could be unread` });
   const steps: DeployStep[] = runs.flatMap((run) =>
     pages<{ jobs: Job[] }>(`repos/${slug}/actions/runs/${run.id}/jobs?filter=all&per_page=100`).flatMap((page) => page.jobs)
       .filter((job) => job.name === DEPLOY_JOB)
