@@ -233,13 +233,84 @@ process.exit(0);`;
   expect(err).toContain("entry for older apps is not written");
 }, 90_000);
 
-it.skipIf(posixOnly)("registers its bridge where the legacy folder is a link to this server's own state folder", async () => {
+it.skipIf(posixOnly)("holds the legacy state folder while its entry for older apps is there, though it is the server's own, when no lease of it is handed over", async () => {
+  const home = join(folder(), "home");
+  // an install whose state folder is still the legacy one, served by createServer alone (a bridge, a test): its check let
+  // go of the folder, so naming the same folder proves no hold
+  const own = join(home, ".config", "herdr-web-ui");
+  mkdirSync(own, { recursive: true, mode: 0o700 });
+  const script = `const { createServer } = await import(${JSON.stringify(join(import.meta.dir, "index.ts"))});
+const server = createServer({ port: 0, stateDir: process.argv[1], hostname: "127.0.0.1", tailscaleOwner: null, machines: false, registerBridge: true });
+console.log(server.port > 0 ? "listening" : "not listening");
+for await (const _ of Bun.stdin.stream()) {}
+process.exit(0);`;
+  const run = Bun.spawn([process.execPath, "-e", script, own], { env: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", HOME: home, XDG_CONFIG_HOME: join(home, "xdg") }, stdin: "pipe", stdout: "pipe", stderr: "pipe", timeout: 60_000 });
+  cleanup.push(async () => { run.kill(); await run.exited; });
+  const reader = run.stdout.getReader();
+  // its own line, after any of the server's event lines: createServer has returned, its registration made
+  let said = "";
+  while (!/^(not )?listening$/m.test(said)) { const { value, done } = await reader.read(); if (done) break; said += new TextDecoder().decode(value); }
+  const copy = existsSync(join(own, "bridges")) && readdirSync(join(own, "bridges")).some((name) => name.endsWith(".json"));
+  // another Ovis serving herdr-core takes the folder while that entry is there: kept out
+  let between: string;
+  try { cleanup.push(holdFolderForLife(own)); between = "taken"; } catch { between = "kept out"; }
+  expect({ said: /^listening$/m.test(said), copy, between }).toEqual({ said: true, copy: true, between: "kept out" });
+}, 90_000);
+
+it.skipIf(process.platform !== "linux")("keeps an entry for older apps it published, and removes it, when its guard is not let go of cleanly", async () => {
+  const home = join(folder(), "home");
+  const legacy = join(home, ".config", "herdr-web-ui");
+  mkdirSync(legacy, { recursive: true, mode: 0o700 });
+  const script = `const { readdirSync, readlinkSync } = await import("node:fs");
+const { registerBridge } = await import(${JSON.stringify(join(import.meta.dir, "services", "machines", "bridge.ts"))});
+const owner = await import(${JSON.stringify(join(import.meta.dir, "platform", "owner-guard.ts"))});
+const entries = () => { try { return readdirSync(${JSON.stringify(join(legacy, "bridges"))}).filter((name) => name.endsWith(".json")).length; } catch { return 0; } };
+// once the registry is checked, the unlock of the entry for older apps' guard fails (closing it still lets go of the lock)
+const sampled = () => { owner.guardLibrary.posix = (calls) => ({ ...calls, flock: (fd, operation) => {
+  let at = ""; try { at = readlinkSync("/proc/self/fd/" + fd); } catch {}
+  return operation === 8 && at.includes("/herdr-web-ui/bridges/") && at.endsWith(".json.guard") ? -1 : calls.flock(fd, operation);
+} }); };
+const registration = registerBridge(1, "a".repeat(64), { sampled });
+delete owner.guardLibrary.posix;
+const published = entries();
+let keptOut; try { owner.holdFolderForLife(${JSON.stringify(legacy)})(); keptOut = false; } catch { keptOut = true; }
+registration.close();
+console.log(JSON.stringify({ registered: registration.registered, published, keptOut, after: entries() }));
+process.exit(0);`;
+  const run = Bun.spawn([process.execPath, "-e", script], { env: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", HOME: home, XDG_CONFIG_HOME: join(home, "xdg") }, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 60_000 });
+  cleanup.push(async () => { run.kill(); await run.exited; });
+  const [out, err] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text(), run.exited]);
+  expect(JSON.parse(out.trim().split("\n").at(-1) ?? "null")).toEqual({ registered: true, published: 1, keptOut: true, after: 0 });
+  expect(err).toContain("but its guard was not let go of cleanly");
+}, 90_000);
+
+it.skipIf(posixOnly)("lets go of the legacy state folder when its registration fails after the hold was taken", async () => {
+  const home = join(folder(), "home");
+  const legacy = join(home, ".config", "herdr-web-ui");
+  mkdirSync(legacy, { recursive: true, mode: 0o700 });
+  const script = `const { registerBridge } = await import(${JSON.stringify(join(import.meta.dir, "services", "machines", "bridge.ts"))});
+const owner = await import(${JSON.stringify(join(import.meta.dir, "platform", "owner-guard.ts"))});
+let threw = false;
+try { registerBridge(1, "a".repeat(64), { sampled() { throw new Error("sampling failed"); } }); } catch { threw = true; }
+let taken; try { owner.holdFolderForLife(${JSON.stringify(legacy)})(); taken = true; } catch { taken = false; }
+console.log(JSON.stringify({ threw, taken }));
+process.exit(0);`;
+  const run = Bun.spawn([process.execPath, "-e", script], { env: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", HOME: home, XDG_CONFIG_HOME: join(home, "xdg") }, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 60_000 });
+  cleanup.push(async () => { run.kill(); await run.exited; });
+  const [out] = await Promise.all([new Response(run.stdout).text(), run.exited]);
+  expect(JSON.parse(out.trim().split("\n").at(-1) ?? "null")).toEqual({ threw: true, taken: true });
+}, 90_000);
+
+it.skipIf(posixOnly)("registers its bridge where the legacy folder is a link to this server's own state folder, which it holds", async () => {
   const root = folder();
   const own = join(root, "home", ".config", "ovis");
   mkdirSync(own, { recursive: true, mode: 0o700 });
   symlinkSync(own, join(root, "home", ".config", "herdr-web-ui"));
+  // as serve() starts it: its state folder claimed and leased for its life, the lease handed over
   const script = `const { createServer } = await import(${JSON.stringify(join(import.meta.dir, "index.ts"))});
-const server = createServer({ port: 0, stateDir: process.argv[1], hostname: "127.0.0.1", tailscaleOwner: null, machines: false, registerBridge: true });
+const { claimStateFolder } = await import(${JSON.stringify(join(import.meta.dir, "platform", "state-folder.ts"))});
+const stateFolderHold = claimStateFolder(process.argv[1], { heldHere: false });
+const server = createServer({ port: 0, stateDir: process.argv[1], stateFolderClaimed: true, stateFolderHold, hostname: "127.0.0.1", tailscaleOwner: null, machines: false, registerBridge: true });
 console.log(server.port > 0 ? "listening" : "not listening");
 process.exit(0);`;
   const run = Bun.spawn([process.execPath, "-e", script, own], { env: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", HOME: join(root, "home"), XDG_CONFIG_HOME: join(root, "home", ".config") }, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 60_000 });

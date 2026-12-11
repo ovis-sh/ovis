@@ -6,7 +6,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { BRIDGE_PROTOCOL, REMOTE_BUNDLE_VERSION, type BridgeIdentity } from "../../../../packages/protocol/machines.ts";
 import { HerdrError, herdrSocketPath, ping } from "../../herdr/client.ts";
 import { OwnerGuardUnavailable, withOwnerGuard } from "../../platform/owner-guard.ts";
-import { claimStateFolder, StateFolderRefusal } from "../../platform/state-folder.ts";
+import { claimStateFolder, type StateFolderHold, StateFolderRefusal } from "../../platform/state-folder.ts";
 import { writePrivateBytes } from "../../platform/private-state.ts";
 import { HomeUnsafe, RegistryUnsafe } from "./machine-setup.ts";
 import { posixBridgesChecked, refuseUnsafe, windowsBridgesChecked } from "./remote-host.ts";
@@ -187,50 +187,58 @@ function migrateLegacyRegistrations(legacyPath: string): "live" | "replaceable" 
 
 /**
  * The hold the entry for older apps is written and removed under (registerBridge, for the local server and the SSH bridge
- * alike): the lease every server takes on a state folder (claimStateFolder, #6423) on the install's legacy state folder,
- * kept until close() has removed that entry, so no Ovis serving herdr-core takes the folder while it is there. None is
- * taken on the caller's own state folder, which the caller holds already. Null when the hold cannot be confirmed (another
- * Ovis holds the folder, it is a link or not this account's, or it cannot be looked at): the entry for older apps is then
- * skipped, said once, and nothing else changes; the registration in ~/.ovis/bridges is made as always.
+ * alike), with that entry's path: the lease every server takes on a state folder (claimStateFolder, #6423) on the install's
+ * legacy state folder, kept until close() has removed that entry, so no Ovis serving herdr-core takes the folder while it
+ * is there. None is taken when the caller gives a lease it holds for its life on that very folder (ownHold: serve()'s own,
+ * or herdr-core's hold), which already keeps such an Ovis out; a path naming the same folder proves no hold. Null when
+ * the path or the hold cannot be had (the folder's lookup failed, another Ovis holds it, it is a link or another account's,
+ * or any file system error): the entry for older apps is then skipped, said once, and nothing else changes; the
+ * registration in ~/.ovis/bridges is made as always.
  */
-function holdLegacyFolder(legacyPath: string, ownStateDir: string | undefined): (() => void) | null {
-  const folder = dirname(dirname(legacyPath));
+function holdLegacyFolder(locate: () => string, ownHold: StateFolderHold | undefined): { path: string; release(): void } | null {
+  let folder = "the folder older releases used";
   try {
-    if (ownStateDir !== undefined) {
-      // a link the state migration left to the caller's own folder is that folder (one that loops is not known to be it)
-      const follow = (path: string) => { try { return statSync(path, { throwIfNoEntry: false }); } catch { return undefined; } };
-      const [seen, own] = [follow(folder), follow(ownStateDir)];
-      if (seen !== undefined && own !== undefined && seen.dev === own.dev && seen.ino === own.ino) return () => {};
-    }
-    return claimStateFolder(folder, { heldHere: false });
+    const path = locate();
+    folder = dirname(dirname(path));
+    if (ownHold !== undefined && holdsFolder(ownHold, folder)) return { path, release() {} };
+    return { path, release: claimStateFolder(folder, { heldHere: false }) };
   } catch (error) {
     if (!(error instanceof StateFolderRefusal || error instanceof OwnerGuardUnavailable || (error instanceof Error && "code" in error))) throw error;
     console.warn(`[bridges] this server's entry for older apps is not written in ${folder}: ${error.message}`);
     return null;
   }
 }
+/** whether a held lease is on `folder`: on Windows the pinned folder it names (heldAt), on POSIX the folder it opened, followed to */
+function holdsFolder(hold: StateFolderHold, folder: string): boolean {
+  if (process.platform === "win32") return hold.heldAt?.(folder) === true;
+  if (hold.dev === undefined || hold.ino === undefined) return false;
+  const seen = statSync(folder, { throwIfNoEntry: false });
+  return seen !== undefined && seen.dev === hold.dev && seen.ino === hold.ino;
+}
 
 /**
  * The same registration in the folder older releases read, in full and as they wrote it (0600), so an older app keeps
  * reaching this bridge; this app reads it only as its fallback (remote-host.ts). Its removal is #6362. A live bridge's
  * entry there is never overwritten; a failure is logged and leaves the bridge registered where this app reads it.
- * Whether it was written.
+ * Whether it was published: one written stays so (and is removed with the registration), whatever its guard's release did.
  */
 function writeLegacyRegistration(legacyPath: string, body: string): boolean {
+  let published = false;
   try {
     // the folders above it are as older releases left them (a dotfiles link among them); the bridges folder itself must
     // be a real one of this account's own
     mkdirSync(dirname(dirname(legacyPath)), { recursive: true, mode: 0o700 });
     ownFolder(dirname(legacyPath), true);
-    return withOwnerGuard(legacyPath, () => {
-      if (liveIn(readDescriptor(legacyPath))) return false;
+    withOwnerGuard(legacyPath, () => {
+      if (liveIn(readDescriptor(legacyPath))) return;
       writeRegistration(legacyPath, body);
-      return true;
+      published = true;
     });
   } catch (error) {
-    console.error(`This bridge's entry for older apps was not written (${legacyPath}): ${error instanceof Error ? error.message : String(error)}`);
-    return false;
+    const said = error instanceof Error ? error.message : String(error);
+    console.error(published ? `This bridge's entry for older apps was written (${legacyPath}), but its guard was not let go of cleanly: ${said}` : `This bridge's entry for older apps was not written (${legacyPath}): ${said}`);
   }
+  return published;
 }
 export async function bridgeIdentity(sidecar = sidecarAvailable()): Promise<BridgeIdentity> {
   const socket = socketPath();
@@ -283,10 +291,11 @@ function writeRegistration(path: string, body: string): void {
   writePrivateBytes(path, Buffer.from(body, "utf8"));
 }
 
-export function registerBridge(port: number, token = randomBytes(32).toString("hex"), options: { path?: string; registry?: string; legacyPath?: string; stateDir?: string; sampled?(): void; recoverSocket?: string; channel?: { port: number; key: string } } = {}): { token: string; registered: boolean; close(): void } {
+export function registerBridge(port: number, token = randomBytes(32).toString("hex"), options: { path?: string; registry?: string; legacyPath?: string; stateHold?: StateFolderHold; sampled?(): void; recoverSocket?: string; channel?: { port: number; key: string } } = {}): { token: string; registered: boolean; close(): void } {
   const path = options.path ?? join(options.registry ?? bridgeRegistry(), basename(descriptorPath()));
-  // the entry older apps read, beside this app's: by default where this app registers, never for a path a caller chose alone
-  const legacyPath = options.legacyPath ?? (options.path || options.registry ? undefined : legacyDescriptorPath());
+  // the entry older apps read, beside this app's: by default where this app registers, never for a path a caller chose alone;
+  // its path is looked up under its hold (holdLegacyFolder), where a failed lookup skips that entry alone
+  const legacyFrom = options.legacyPath !== undefined ? () => options.legacyPath! : options.path || options.registry ? undefined : () => legacyDescriptorPath();
   const unregistered = { token, registered: false, close() {} };
   // a bridges folder the app would refuse is never written: this server runs unregistered, and says why
   const refused = (error: unknown): typeof unregistered => {
@@ -300,14 +309,18 @@ export function registerBridge(port: number, token = randomBytes(32).toString("h
   // Registration never overwrites a live bridge. Its credential remains reusable.
   const seen = readDescriptor(path);
   if (liveIn(seen)) return unregistered;
-  // the legacy state folder held from here until close() removed the entry for older apps (holdLegacyFolder)
-  const legacyHold = legacyPath === undefined ? null : holdLegacyFolder(legacyPath, options.stateDir);
-  let legacyKept: (() => void) | null = null;
-  const besideOlder = legacyHold !== null && migrateLegacyRegistrations(legacyPath!) === "live";
-  options.sampled?.();
-  const record = newOwnerRecord();
+  // the legacy state folder held from here until close() removed the entry for older apps (holdLegacyFolder); every
+  // step after it is inside the try, whose finally lets go of a hold no entry is kept under. A process killed outright
+  // leaves that entry behind (the kernel drops the hold): the next bridge of its socket replaces it, as a stale one
+  let legacy: { path: string; release(): void } | null = null;
+  let legacyKept: { path: string; release(): void } | null = null;
+  let record!: ReturnType<typeof newOwnerRecord>;
   let body = "";
   try {
+    legacy = legacyFrom ? holdLegacyFolder(legacyFrom, options.stateHold) : null;
+    const besideOlder = legacy !== null && migrateLegacyRegistrations(legacy.path) === "live";
+    options.sampled?.();
+    record = newOwnerRecord();
     // every write into the folder (the guard's, the registration's) goes into the very folders checked, still unchanged.
     // Bound by that check, not by a handle: the guard's lock (withOwnerGuard), the registration's temporary file and its
     // rename (writePrivateBytes), and close()'s removal of the registration and its lock each open their path by name
@@ -331,7 +344,7 @@ export function registerBridge(port: number, token = randomBytes(32).toString("h
       return true;
     });
     if (!registered) return unregistered;
-    if (legacyHold && !besideOlder && writeLegacyRegistration(legacyPath!, body)) legacyKept = legacyHold;
+    if (legacy && !besideOlder && writeLegacyRegistration(legacy.path, body)) legacyKept = legacy;
   } catch (error) {
     if (error instanceof RegistryUnsafe) return refused(error);
     // a guard that could not be released (OwnerGuardReleaseFailed) fails the start: this process
@@ -342,13 +355,13 @@ export function registerBridge(port: number, token = randomBytes(32).toString("h
     return unregistered;
   } finally {
     // a hold no entry for older apps needs is let go of at once
-    if (!legacyKept) legacyHold?.();
+    if (!legacyKept) legacy?.release();
   }
   return {
     token,
     registered: true,
     close() {
-      for (const own of legacyKept ? [path, legacyPath!] : [path]) {
+      for (const own of legacyKept ? [path, legacyKept.path] : [path]) {
         try {
           withOwnerGuard(own, () => {
             let current: Partial<BridgeDescriptor> | null;
@@ -360,7 +373,7 @@ export function registerBridge(port: number, token = randomBytes(32).toString("h
           console.error(`The bridge descriptor ${own} may have been left in place: ${error instanceof Error ? error.message : error}`);
         }
       }
-      legacyKept?.();
+      legacyKept?.release();
       legacyKept = null;
     },
   };
