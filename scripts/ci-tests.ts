@@ -19,6 +19,7 @@ import { retryAlone, type FileRun } from "./queue-flakes.ts";
 import { refuseHeavyHere } from "./no-heavy-here.ts";
 import { reportResources, resourceClock, type Resources } from "./runner-resources.ts";
 import { collectOutput, endLeftovers, fileExit, leftoverReport, RUN_TOKEN } from "./test-leftovers.ts";
+import { DEFAULT_TEST_SESSION } from "../packages/hc/test-session.ts";
 
 const suite = process.argv[2];
 if (suite !== "unit" && suite !== "integration") throw new Error("Usage: bun scripts/ci-tests.ts unit|integration");
@@ -181,7 +182,7 @@ if (suite === "unit") {
 
 const requested = Number(process.env["HERDR_TEST_SHARDS"]);
 const shards = Math.min(selected.length, requested >= 1 ? Math.floor(requested) : Math.min(4, availableParallelism()));
-const baseSession = process.env["HERDR_TEST_SESSION"] || "ovis-test";
+const baseSession = process.env["HERDR_TEST_SESSION"] || DEFAULT_TEST_SESSION;
 // Always `<session>-<n>`, also for one worker: the plain session belongs to the browser scripts,
 // which run beside this suite in CI (scripts/ci-lanes.ts) and must never share a herdr with it.
 const sessions = Array.from({ length: shards }, (_, index) => `${baseSession}-${index + 1}`);

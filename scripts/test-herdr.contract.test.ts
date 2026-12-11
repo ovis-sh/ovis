@@ -1,7 +1,9 @@
 import { describe, expect, it, onTestFinished } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { herdrRpc, ping } from "../apps/host/herdr/client.ts";
+import { herdrRpc, ping, sessionSnapshot, workspaceCreate, worktreeCreate } from "../apps/host/herdr/client.ts";
+import { DEFAULT_TEST_SESSION } from "../packages/hc/test-session.ts";
+import { committedRepo } from "./test-git.ts";
 
 const answers = (socket: string): Promise<boolean> => ping(socket).then(() => true, () => false);
 const pluginIds = async (socket: string): Promise<string[]> =>
@@ -12,18 +14,19 @@ const pluginIds = async (socket: string): Promise<string[]> =>
  * with it as XDG_CONFIG_HOME. The session's herdr is stopped and the folder removed after the test; a herdr that
  * does not stop keeps its folder, and the test fails naming it.
  */
-function userWithPlugin(installed = true) {
+function userWithPlugin(installed = true, named: string | null = "plugins") {
   // a short root: the session socket lives under it (104 bytes on macOS, 108 on Linux)
   const root = mkdtempSync(join("/tmp", "herdr-test-plugins-"));
   const user = join(root, "config");
   const plugin = join(root, "plugin");
   const ran = join(root, "startup-ran");
-  const session = "plugins";
+  // null: the session a run uses when it names none
+  const session = named ?? DEFAULT_TEST_SESSION;
   const socket = join(user, "herdr", "sessions", session, "herdr.sock");
   const herdr = Bun.which(process.env["OVIS_HERDR_BIN"] || "herdr")!;
   const env: Record<string, string> = {
     ...Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined && !/^(HERDR_|OVIS_TEST_USER_)/.test(entry[0]))),
-    XDG_CONFIG_HOME: user, XDG_STATE_HOME: join(root, "state"), HERDR_TEST_SESSION: session, OVIS_HERDR_BIN: herdr,
+    XDG_CONFIG_HOME: user, XDG_STATE_HOME: join(root, "state"), OVIS_HERDR_BIN: herdr, ...(named === null ? {} : { HERDR_TEST_SESSION: named }),
   };
   const stop = () => Bun.spawnSync([herdr, "--session", session, "server", "stop"], { env, stdout: "pipe", stderr: "pipe" });
   onTestFinished(async () => {
@@ -51,7 +54,7 @@ function userWithPlugin(installed = true) {
       await Bun.sleep(50);
     }
   };
-  return { herdr, env, session, socket, ran, stopped, preload };
+  return { root, herdr, env, session, socket, ran, stopped, preload };
 }
 
 // herdr runs every plugin the user installed (its plugins.json) in each server it starts: an installed Ovis's
@@ -83,22 +86,40 @@ describe.skipIf(process.platform === "win32" || process.env["HERDR_TEST_MODE"] =
     expect(await older.exited).toBe(0);
   }, 30_000);
 
-  it("replaces a session herdr that an older checkout started without the tests' git config, whose git reads the account's", async () => {
-    const { herdr, env, socket, stopped, preload } = userWithPlugin(false);
-    preload();
-    await stopped();
-    // the session's own folders, as a checkout from before the tests' git config set them up, and none of that config
-    const folder = dirname(socket);
-    const account = Object.fromEntries(Object.entries(env).filter(([name]) => !name.startsWith("GIT_")));
-    const older = Bun.spawn([herdr, "server"], { env: { ...account, XDG_CONFIG_HOME: join(folder, "config"), XDG_STATE_HOME: join(folder, "state"), HERDR_SOCKET_PATH: socket, ZDOTDIR: join(folder, "zdotdir") }, stdout: "ignore", stderr: "ignore" });
+  it("leaves a server at the session path older checkouts use alone, and starts its own at the versioned one", async () => {
+    const { herdr, env, socket, preload } = userWithPlugin(false, null);
+    // an older checkout's test herdr, still in use by that checkout's runs: its ownership cannot be told from here
+    const old = join(dirname(dirname(socket)), "ovis-test", "herdr.sock");
+    const older = Bun.spawn([herdr, "--session", "ovis-test", "server"], { env, stdout: "ignore", stderr: "ignore" });
     onTestFinished(() => older.kill());
-    for (const deadline = Date.now() + 10_000; !(await answers(socket));) {
-      if (Date.now() > deadline) throw new Error(`the older checkout's herdr at ${socket} did not start`);
+    for (const deadline = Date.now() + 10_000; !(await answers(old));) {
+      if (Date.now() > deadline) throw new Error(`the older checkout's herdr at ${old} did not start`);
       await Bun.sleep(50);
     }
 
+    // what a stop and a start in its place would lose: a workspace the older checkout's run has open there
+    const open = (await workspaceCreate({ cwd: dirname(socket), label: "ovis-test-older-run" }, old)).workspace.workspace_id;
+
     preload();
-    expect(await Promise.race([older.exited.then(() => "replaced"), Bun.sleep(10_000).then(() => "reused")])).toBe("replaced");
-    expect(await answers(socket)).toBe(true);
+    const left = (await sessionSnapshot(old)).workspaces.map((workspace) => workspace.workspace_id);
+    expect({ kept: left.includes(open), ours: await answers(socket) }).toEqual({ kept: true, ours: true });
+  }, 30_000);
+
+  it("starts the versioned session's herdr with the tests' git config, so its git runs none of the account's hooks", async () => {
+    const { root, env, socket, preload } = userWithPlugin(false, null);
+    // the account's git config: a post-checkout hook that leaves a file, which `git worktree add` runs
+    const home = join(root, "home"), hooks = join(home, "hooks"), hooked = join(root, "hook-ran");
+    mkdirSync(hooks, { recursive: true });
+    writeFileSync(join(hooks, "post-checkout"), `#!/bin/sh\n: > '${hooked}'\n`, { mode: 0o755 });
+    writeFileSync(join(home, ".gitconfig"), `[core]\n\thooksPath = ${hooks}\n`);
+    env["HOME"] = home;
+    preload();
+
+    const { repo } = committedRepo("ovis-session-git-");
+    onTestFinished(() => rmSync(repo, { recursive: true, force: true }));
+    const workspace = await workspaceCreate({ cwd: repo, label: "ovis-test-session-git" }, socket);
+    const checkout = join(root, "checkout");
+    await worktreeCreate({ workspaceId: workspace.workspace.workspace_id, branch: "ovis-test-session-git", path: checkout }, socket);
+    expect({ checkout: existsSync(join(checkout, "README.md")), hook: existsSync(hooked) }).toEqual({ checkout: true, hook: false });
   }, 30_000);
 });

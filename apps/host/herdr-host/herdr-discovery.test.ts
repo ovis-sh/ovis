@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { chosenHerdrSocketStatus, discoverHerdrSessions, parseFoundHerdrSessions, profileGroups, throwawayPath } from "./herdr-discovery.ts";
 import { harmlessGroups } from "../platform/harmless-groups.ts";
+import { DEFAULT_TEST_SESSION } from "../../../packages/hc/test-session.ts";
 
 const roots: string[] = [];
 const listeners: ReturnType<typeof Bun.listen>[] = [];
@@ -101,7 +102,7 @@ describe("running herdr discovery", () => {
   it("never lists this app's test sessions or a session under a throwaway config root", async () => {
     const f = fixture();
     const work = { socket_path: join(f.home, ".config/herdr/sessions/work/herdr.sock"), session: "work", label: "work" };
-    for (const session of ["work", "ovis-test", "ovis-test-gate", "ovis-demo", "check-873df7", "check-873df7-2"]) listening(join(f.home, `.config/herdr/sessions/${session}/herdr.sock`));
+    for (const session of ["work", "ovis-test", DEFAULT_TEST_SESSION, `${DEFAULT_TEST_SESSION}-1`, "ovis-test-gate", "ovis-demo", "check-873df7", "check-873df7-2"]) listening(join(f.home, `.config/herdr/sessions/${session}/herdr.sock`));
     const scratch = tempRoot("hd-tmp-");
     const roots = [["trial", join(f.home, ".cache/ovis-tmp/trial/config"), ""], ["scratch", join(scratch, "config"), scratch]] as const;
     for (const [i, [session, xdg, tmp]] of roots.entries()) {

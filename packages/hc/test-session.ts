@@ -8,6 +8,13 @@ import { realpathSync } from "node:fs";
 import { basename, dirname, join, resolve, win32 } from "node:path";
 
 /**
+ * The herdr session a test run uses when HERDR_TEST_SESSION names none. Versioned: every server at its path was started
+ * by code that hands it the tests' own git config (scripts/test-git.ts). The servers older checkouts started and still use
+ * stay at the earlier name, `ovis-test`, and are never stopped from here: whose they are cannot be told.
+ */
+export const DEFAULT_TEST_SESSION = "ovis-test-v2";
+
+/**
  * Whether this process asked for an isolated herdr (HERDR_TEST_SESSION) and did not say the user's own
  * session is meant (OVIS_ALLOW_LIVE_HERDR=1, or the tests' HERDR_TEST_LIVE=1): its herdr and herdr-core
  * connections then never reach the user's own sessions.
