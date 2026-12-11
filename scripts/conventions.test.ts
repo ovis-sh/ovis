@@ -1745,7 +1745,7 @@ describe("demo transport", () => {
   it("refuses a route the demo does not answer unless DEMO_404 excuses it, and takes out an entry the demo answers now", () => {
     const [answeredNow, excused] = Object.keys(DEMO_404);
     const planted = `if (path === "/api/panes" || path === "${answeredNow}") return panes();\nif (path.startsWith("/api/pane/")) return pane(path);`;
-    const { missing, stale } = routeProblems(new Set(["/api/panes", "/api/pane/read", "/api/health", excused!]), answeredBy(planted));
+    const { missing, stale } = routeProblems(new Set(["/api/panes", "/api/pane/read", "/api/health", answeredNow!, excused!]), answeredBy(planted));
     expect(missing).toEqual(["/api/health"]);
     expect([stale.includes(answeredNow!), stale.includes(excused!)]).toEqual([true, false]);
   });
