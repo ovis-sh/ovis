@@ -1,0 +1,28 @@
+Red run and green run (recorded 2026-12-11 via dori heavy, umask 0002; no commit rewritten): registry-permissions.test.ts on this commit's parent remote-host.ts (47aa4d289: no parent chain, path read twice), then on this commit (3 runs, plus the six suites that read registries through this command). The other-account test fails on the parent because it now expects the home folder, the first path this commit checks.
+
+umask 0002; /tmp 1777
+== RED #2: new tests on parent's remote-host.ts (47aa4d289)
+(pass) reading a PC's bridge registrations only from paths no other account can change > reads a registration whose paths are the account's own and writable by it alone [18.62ms]
+(pass) reading a PC's bridge registrations only from paths no other account can change > refuses a registration another account could write: writable by a shared group, or by anyone [29.76ms]
+(pass) reading a PC's bridge registrations only from paths no other account can change > allows group write only where the account files prove the group the account's own (a umask 002's user private group) [43.67ms]
+(pass) reading a PC's bridge registrations only from paths no other account can change > refuses group write where the group is not proven the account's own: another member, another account's primary group, or accounts from a directory service [92.91ms]
+(pass) reading a PC's bridge registrations only from paths no other account can change > refuses a registration another account may write through a POSIX ACL, its group bits being the ACL's mask [16.10ms]
+(pass) reading a PC's bridge registrations only from paths no other account can change > refuses group write where no tool can prove the path has no POSIX ACL [19.05ms]
+(pass) reading a PC's bridge registrations only from paths no other account can change > refuses a registration that is a link, or in a bridges folder that is one [21.26ms]
+(fail) reading a PC's bridge registrations only from paths no other account can change > refuses a registration owned by another account [3.96ms]
+(fail) reading a PC's bridge registrations only from paths no other account can change > refuses a registration whose home folder another account could change [15.89ms]
+(fail) reading a PC's bridge registrations only from paths no other account can change > refuses a ~/.config that links to a folder another account could swap out from under it [16.22ms]
+(fail) reading a PC's bridge registrations only from paths no other account can change > checks the folders above a link's target outside the home folder, up to / [15.80ms]
+(fail) reading a PC's bridge registrations only from paths no other account can change > reads a registration only from the file it opened and checked, never another one its path names by then [14.80ms]
+(pass) reading a PC's bridge registrations only from paths no other account can change > follows a ~/.config that is a link to a folder of the account's own [15.09ms]
+ 8 pass
+ 5 fail
+== GREEN #2
+TYPECHECK-RC 0
+LINT-RC 0
+$ bun scripts/ratchets/lint.ts --type-aware --deny-warnings apps/cli apps/desktop apps/host apps/mobile apps/push-relay apps/relay apps/telemetry apps/tui apps/web packages server scripts
+lint: clean (each file at or under its ceiling)
+ 0 fail
+ 39 pass
+ 0 fail
+ 247 pass
