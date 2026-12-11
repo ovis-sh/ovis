@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Socket } from "bun";
-import { bridgeRegistry, descriptorLive, ensureBridgeRegistry, legacyRegistry, loopbackRelay, registerBridge, RELAY_CLIENT_AHEAD_BYTES, relayTarget, type BridgeDescriptor } from "./bridge.ts";
+import { bridgeRegistry, descriptorLive, ensureBridgeRegistry, legacyRegistry, loopbackRelay, registerBridge, RELAY_CLIENT_AHEAD_BYTES, relayTarget, stillChecked, type BridgeDescriptor } from "./bridge.ts";
+import { homeUnsafe, registryUnsafe } from "./machine-setup.ts";
 import { guardLibrary, guardPath, OwnerGuardReleaseFailed } from "../../platform/owner-guard.ts";
 import { readProcessBirth } from "../../platform/process-owner.ts";
 
@@ -198,6 +199,7 @@ describe("the bridges' folders", () => {
   it.skipIf(process.platform === "win32")("makes the folder and ~/.ovis the account's own, a wider ~/.ovis that was there before too", () => {
     const ovis = join(root, "home", ".ovis");
     mkdirSync(ovis, { recursive: true, mode: 0o755 });
+    chmodSync(join(root, "home"), 0o700);
     chmodSync(ovis, 0o755);
     ensureBridgeRegistry(join(ovis, "bridges"));
     expect([mode(ovis), mode(join(ovis, "bridges"))]).toEqual([0o700, 0o700]);
@@ -217,15 +219,45 @@ describe("the bridges' folders", () => {
 
   it.skipIf(process.platform === "win32")("refuses a ~/.ovis or bridges folder that is a link, creating nothing where it points", () => {
     const home = join(root, "home"), elsewhere = join(root, "elsewhere");
-    mkdirSync(home, { recursive: true });
+    mkdirSync(home, { recursive: true, mode: 0o700 });
     mkdirSync(elsewhere);
     symlinkSync(elsewhere, join(home, ".ovis"));
-    expect(() => ensureBridgeRegistry(join(home, ".ovis", "bridges"))).toThrow("is a link or not a folder");
+    expect(() => ensureBridgeRegistry(join(home, ".ovis", "bridges"))).toThrow(registryUnsafe(join(home, ".ovis")));
     expect(readdirSync(elsewhere)).toEqual([]);
     const other = join(root, "home2");
-    mkdirSync(join(other, ".ovis"), { recursive: true });
+    mkdirSync(join(other, ".ovis"), { recursive: true, mode: 0o700 });
+    chmodSync(other, 0o700);
     symlinkSync(elsewhere, join(other, ".ovis", "bridges"));
-    expect(() => ensureBridgeRegistry(join(other, ".ovis", "bridges"))).toThrow("is a link or not a folder");
+    expect(() => ensureBridgeRegistry(join(other, ".ovis", "bridges"))).toThrow(registryUnsafe(join(other, ".ovis", "bridges")));
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("holds the home folder and ~/.ovis to the rule the app reads them with, creating nothing below one that fails", () => {
+    const home = join(root, "home");
+    mkdirSync(home, { recursive: true });
+    chmodSync(home, 0o775);
+    expect(() => ensureBridgeRegistry(join(home, ".ovis", "bridges"))).toThrow(homeUnsafe(realpathSync(home)));
+    expect(existsSync(join(home, ".ovis"))).toBe(false);
+    chmodSync(home, 0o755);
+    mkdirSync(join(home, ".ovis"));
+    chmodSync(join(home, ".ovis"), 0o770);
+    expect(() => ensureBridgeRegistry(join(home, ".ovis", "bridges"))).toThrow(registryUnsafe(join(realpathSync(home), ".ovis")));
+    expect(existsSync(join(home, ".ovis", "bridges"))).toBe(false);
+  });
+
+  it.skipIf(process.platform === "win32")("writes nothing into a bridges folder swapped after its check, the registration's guard included", () => {
+    const home = join(root, "home"), bridges = join(home, ".ovis", "bridges");
+    mkdirSync(home, { recursive: true, mode: 0o700 });
+    const checked = ensureBridgeRegistry(bridges);
+    expect(checked.folders.map(({ path: folder }) => folder)).toEqual([home, join(home, ".ovis"), bridges]);
+    const swap = () => { renameSync(bridges, `${bridges}-checked`); mkdirSync(bridges, { mode: 0o700 }); };
+    swap();
+    expect(() => stillChecked(checked)).toThrow(registryUnsafe(bridges));
+    rmSync(bridges, { recursive: true });
+    renameSync(`${bridges}-checked`, bridges);
+    // the same swap between the check and the write, as registerBridge meets it
+    const registration = registerBridge(4242, "new-token", { registry: bridges, legacyPath: join(root, "old", "socket.json"), sampled: swap });
+    expect(registration.registered).toBe(false);
+    expect([readdirSync(bridges), readdirSync(`${bridges}-checked`)]).toEqual([[], []]);
   });
 
   it.skipIf(process.platform === "win32")("writes each registration through a file of its own, never through a link planted at a temporary name", () => {

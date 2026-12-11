@@ -3,11 +3,13 @@ import { createHash, randomBytes } from "node:crypto";
 import { closeSync, constants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readlinkSync, realpathSync, statSync, unlinkSync } from "node:fs";
 import { isIP } from "node:net";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { BRIDGE_PROTOCOL, REMOTE_BUNDLE_VERSION, type BridgeIdentity } from "../../../../packages/protocol/machines.ts";
 import { HerdrError, herdrSocketPath, ping } from "../../herdr/client.ts";
 import { OwnerGuardUnavailable, withOwnerGuard } from "../../platform/owner-guard.ts";
 import { writePrivateBytes } from "../../platform/private-state.ts";
+import { HomeUnsafe, RegistryUnsafe } from "./machine-setup.ts";
+import { posixBridgesChecked, refuseUnsafe, windowsBridgesChecked } from "./remote-host.ts";
 import { newOwnerRecord, ownerGone, probeProcess, type ProcessBirth } from "../../platform/process-owner.ts";
 import type { Socket } from "bun";
 import { MAX_IMAGE_BODY_BYTES } from "../files/paste.ts";
@@ -56,21 +58,70 @@ export function socketPath(): string {
 export function descriptorPath(socket = socketPath()): string { return join(bridgeRegistry(), createHash("sha256").update(socket).digest("hex") + ".json"); }
 export function legacyDescriptorPath(socket = socketPath()): string { return join(legacyRegistry(), createHash("sha256").update(socket).digest("hex") + ".json"); }
 
+/** The folders a bridges folder was checked through, home folder first, each with the device and inode it was checked as. */
+export interface CheckedRegistry { readonly folders: readonly { readonly path: string; readonly id: string }[] }
+
 /**
- * Creates the bridges' folder for this account alone, and makes it so if it was there before: ~/.ovis and the folder
- * each made one level at a time and checked to be real folders of this account's own (never a link: on POSIX opened with
- * O_NOFOLLOW, then 0700 set and read back through that descriptor); on Windows, neither may be a link, and the folder
- * gets a DACL of this account, SYSTEM and Administrators alone, inheritance removed, which what is put in it inherits.
- * Throws otherwise, before anything is written there. The app refuses the folder unless it holds that (remote-host.ts).
+ * Makes the bridges' folder (`<home>/.ovis/bridges`) this account's alone by the very check the app reads it with, run on
+ * this PC before anything is created or written there (remote-host.ts posixBridgesChecked, windowsBridgesChecked): the
+ * home folder, ~/.ovis and the bridges folder each this account's (or root's), no link, nothing another account may
+ * change them through (mode, ACL, an NFSv4 mount); only a missing folder made (0700; on Windows the bridges folder gets
+ * exactly the owner-only DACL, replacing any other entry). Throws the app's own refusal (HomeUnsafe, RegistryUnsafe)
+ * otherwise. Returns what it checked, so every write is bound to it (stillChecked): on POSIX the device and inode the
+ * check itself read; on Windows those read right after it (the check leaves no other account a right to change them).
  */
-export function ensureBridgeRegistry(dir = bridgeRegistry()): void {
-  for (const folder of [dirname(dir), dir]) ownFolder(folder, true);
-  if (process.platform !== "win32") return;
-  // The whole DACL is replaced, not edited (removing inheritance and replacing grants with icacls keeps other SIDs' explicit entries), and
-  // read back: exactly the three, protected. Windows PowerShell's .NET only, no module, so nothing of the caller's
-  // PSModulePath can stand in the way; the path goes in the environment, never in the script.
-  const answer = execFileSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_OWNER_ONLY], { encoding: "utf8", windowsHide: true, env: { ...process.env, OVIS_BRIDGES: dir } }).trim();
-  if (answer !== "owner-only") throw new Error(`${dir} could not be made this account's alone (${answer.slice(0, 200)})`);
+export function ensureBridgeRegistry(dir = bridgeRegistry()): CheckedRegistry {
+  if (basename(dir) !== "bridges" || basename(dirname(dir)) !== ".ovis") throw new Error(`${dir} is not a bridges folder this app registers in`);
+  const home = dirname(dirname(dir));
+  const folders = [home, dirname(dir), dir];
+  const windows = process.platform === "win32";
+  // a PowerShell 7 parent's module path would keep Windows PowerShell from loading Get-Acl's module
+  const { PSModulePath: _, ...env } = process.env;
+  let said: string;
+  try {
+    said = windows
+      ? execFileSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", windowsBridgesChecked(WINDOWS_OWNER_ONLY)], { encoding: "utf8", windowsHide: true, env: { ...env, USERPROFILE: home } })
+      : execFileSync("sh", ["-c", posixBridgesChecked(process.platform)], { encoding: "utf8", env: { ...env, HOME: home } });
+  } catch (error) {
+    // a refusal exits non-zero: what it printed is the answer
+    const stdout = (error as { stdout?: unknown }).stdout;
+    said = typeof stdout === "string" ? stdout : "";
+  }
+  const lines = said.split(/\r?\n/);
+  refuseUnsafe(lines);
+  const ready = lines.find((line) => line.startsWith("READY"));
+  if (ready === undefined) throw new RegistryUnsafe(dir);
+  const ids = windows ? folders.map(identity) : ready.slice(5).trim().split(/\s+/);
+  if (ids.length !== folders.length) throw new RegistryUnsafe(dir);
+  const checked = { folders: folders.map((path, at) => ({ path, id: ids[at]! })) };
+  stillChecked(checked);
+  // ~/.ovis and the bridges folder made 0700 through a handle to the very folder checked (no link followed, its device and
+  // inode the ones checked): a wider mode that passed (no one else may write it) is narrowed, nothing else is changed
+  if (!windows) for (const { path, id } of checked.folders.slice(1)) {
+    const fd = openSync(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+    try {
+      const stats = fstatSync(fd, { bigint: true });
+      if (`${stats.dev.toString()}:${stats.ino.toString()}` !== id) throw new RegistryUnsafe(path);
+      fchmodSync(fd, 0o700);
+    } finally { closeSync(fd); }
+  }
+  return checked;
+}
+
+/** A folder's device and inode, as the check prints them; a link is refused. */
+function identity(path: string): string {
+  const stats = lstatSync(path, { bigint: true });
+  if (stats.isSymbolicLink()) throw new RegistryUnsafe(path);
+  return `${stats.dev.toString()}:${stats.ino.toString()}`;
+}
+
+/** Throws (RegistryUnsafe, naming it) when a folder checked by ensureBridgeRegistry is no longer the one it checked. */
+export function stillChecked(checked: CheckedRegistry): void {
+  for (const { path, id } of checked.folders) {
+    let now: string;
+    try { now = identity(path); } catch (error) { if (error instanceof RegistryUnsafe) throw error; throw new RegistryUnsafe(path); }
+    if (now !== id) throw new RegistryUnsafe(path);
+  }
 }
 
 /**
@@ -91,7 +142,8 @@ const WINDOWS_OWNER_ONLY = [
 ].join("\n");
 
 /**
- * Makes `folder` (one level, when `create`) and checks it is a real folder of this account's own, never a link. On
+ * The old folder's bridges folder alone (writeLegacyRegistration), whose folders above stay as older releases left them:
+ * makes `folder` (one level, when `create`) and checks it is a real folder of this account's own, never a link. On
  * POSIX it is opened with O_NOFOLLOW and O_DIRECTORY, its owner read and 0700 set and read back through that descriptor,
  * so nothing is changed through a path another account could swap; on Windows a link (a junction too) is refused.
  */
@@ -201,12 +253,20 @@ function writeRegistration(path: string, body: string): void {
   writePrivateBytes(path, Buffer.from(body, "utf8"));
 }
 
-export function registerBridge(port: number, token = randomBytes(32).toString("hex"), options: { path?: string; legacyPath?: string; sampled?(): void; recoverSocket?: string; channel?: { port: number; key: string } } = {}): { token: string; registered: boolean; close(): void } {
-  const path = options.path ?? descriptorPath();
-  if (options.path) mkdirSync(dirname(path), { recursive: true, mode: 0o700 }); else ensureBridgeRegistry();
+export function registerBridge(port: number, token = randomBytes(32).toString("hex"), options: { path?: string; registry?: string; legacyPath?: string; sampled?(): void; recoverSocket?: string; channel?: { port: number; key: string } } = {}): { token: string; registered: boolean; close(): void } {
+  const path = options.path ?? join(options.registry ?? bridgeRegistry(), basename(descriptorPath()));
   // the entry older apps read, beside this app's: by default where this app registers, never for a path a caller chose alone
-  const legacyPath = options.legacyPath ?? (options.path ? undefined : legacyDescriptorPath());
+  const legacyPath = options.legacyPath ?? (options.path || options.registry ? undefined : legacyDescriptorPath());
   const unregistered = { token, registered: false, close() {} };
+  // a bridges folder the app would refuse is never written: this server runs unregistered, and says why
+  const refused = (error: unknown): typeof unregistered => {
+    if (!(error instanceof RegistryUnsafe || error instanceof HomeUnsafe)) throw error;
+    console.error(`This bridge was not registered: ${error.message}`);
+    return unregistered;
+  };
+  let checked: CheckedRegistry | undefined;
+  if (options.path) mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  else try { checked = ensureBridgeRegistry(dirname(path)); } catch (error) { return refused(error); }
   // Registration never overwrites a live bridge. Its credential remains reusable.
   const seen = readDescriptor(path);
   if (liveIn(seen)) return unregistered;
@@ -215,17 +275,21 @@ export function registerBridge(port: number, token = randomBytes(32).toString("h
   const record = newOwnerRecord();
   let body = "";
   try {
+    // every write into the folder (the guard's, the registration's) goes into the very folders checked, still unchanged
+    if (checked) stillChecked(checked);
     const registered = withOwnerGuard(path, () => {
       const now = readDescriptor(path);
       if (now?.id !== seen?.id || now?.text !== seen?.text || liveIn(now)) return false;
       const managed = process.env["OVIS_REMOTE"] === "1";
       body = JSON.stringify({ managed_remote: managed, port, token, pid: process.pid, generation: record.generation, ...(record.birth ? { birth: record.birth } : {}), socket_path: socketPath(), bridge_protocol: BRIDGE_PROTOCOL, bundle_version: REMOTE_BUNDLE_VERSION, ...(!managed && options.recoverSocket ? { recover_socket: options.recoverSocket } : {}), ...(options.channel ? { bridge_key: options.channel.key, channel_port: options.channel.port } : {}) } satisfies BridgeDescriptor);
+      if (checked) stillChecked(checked);
       writeRegistration(path, body);
       return true;
     });
     if (!registered) return unregistered;
     if (legacyPath && !besideOlder) writeLegacyRegistration(legacyPath, body);
   } catch (error) {
+    if (error instanceof RegistryUnsafe) return refused(error);
     // a guard that could not be released (OwnerGuardReleaseFailed) fails the start: this process
     // must not keep serving on a guard it may still hold
     if (!(error instanceof OwnerGuardUnavailable)) throw error;

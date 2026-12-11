@@ -22,6 +22,7 @@ import { descendantArgv, windowsProcessTable } from "../../platform/windows-proc
 import { windowsBridgeFiles, windowsHost } from "./remote-host.ts";
 import { bridgeRegistry, ensureBridgeRegistry, legacyRegistry } from "./bridge.ts";
 import { stopRegisteredBridge } from "./bridge-proof.ts";
+import { registryUnsafe } from "./machine-setup.ts";
 import type { SshConnection } from "./ssh.ts";
 import { psQuote } from "../../platform/powershell.ts";
 import { powershellNativeArgs, shellCommandLine } from "../../platform/shell-quote.ts";
@@ -385,13 +386,30 @@ it.skipIf(!onWindows)("starts a bridge only into a bridges folder of the account
   }
 }, 30_000);
 
+it.skipIf(!onWindows)("holds the profile folder and ~\\.ovis to the rule the app reads them with, creating nothing below one another account may change", async () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "ovis-bridge-parents-")));
+  const guest = (await Bun.$`powershell -NoProfile -NonInteractive -Command ${"(Get-LocalUser | Where-Object { $_.SID.Value -like '*-501' }).SID.Value"}`.env(asSshSession(home)).text()).trim();
+  try {
+    await Bun.$`icacls ${home} /grant ${`*${guest}:(W)`}`.quiet();
+    expect(() => ensureBridgeRegistry(join(home, ".ovis", "bridges"))).toThrow(registryUnsafe(home));
+    expect(existsSync(join(home, ".ovis"))).toBe(false);
+    await Bun.$`icacls ${home} /remove:g ${`*${guest}`}`.quiet();
+    mkdirSync(join(home, ".ovis"));
+    await Bun.$`icacls ${join(home, ".ovis")} /grant ${`*${guest}:(W)`}`.quiet();
+    expect(() => ensureBridgeRegistry(join(home, ".ovis", "bridges"))).toThrow(registryUnsafe(join(home, ".ovis")));
+    expect(existsSync(join(home, ".ovis", "bridges"))).toBe(false);
+  } finally {
+    await rm(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  }
+}, 30_000);
+
 it.skipIf(!onWindows)("refuses a ~\\.ovis that is a junction, creating nothing where it points", async () => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "ovis-bridge-junction-")));
   try {
     const elsewhere = join(home, "elsewhere");
     mkdirSync(elsewhere);
     symlinkSync(elsewhere, join(home, ".ovis"), "junction");
-    expect(() => ensureBridgeRegistry(join(home, ".ovis", "bridges"))).toThrow("is a link or not a folder");
+    expect(() => ensureBridgeRegistry(join(home, ".ovis", "bridges"))).toThrow(registryUnsafe(join(home, ".ovis")));
     expect(readdirSync(elsewhere)).toEqual([]);
   } finally {
     await rm(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });

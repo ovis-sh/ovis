@@ -187,7 +187,7 @@ ovis_acl() { if test "$ovis_os" = Darwin; then ovis_l=$(ls -led "$1" 2>/dev/null
 ovis_ok() { set -- $1 "$2"; test $# = 4 || return 1; case "$1" in [0-9]*:[0-9]*) ;; *) return 1;; esac; case "$1$2$3" in *[!0-9:]*) return 1;; esac; test "$3" = "$ovis_uid" || test "$3" = 0 || return 1; case "$2" in *[2367][0-7]|*[2367]) return 1;; esac; ovis_acl "$4"; }
 ovis_absent() { ovis_l=$(ls -A "$1" 2>/dev/null) || return 1; ! printf '%s\n' "$ovis_l" | grep -qxF "$2"; }
 ovis_unsafe() { printf 'UNSAFE %s\n' "$1"; ovis_stop=1; }
-ovis_home_ok() { ovis_home=$(cd -P "$HOME" 2>/dev/null && pwd -P); if test -L "\${HOME%/}" || test -z "$ovis_home"; then ovis_unsafe "$HOME"; return 1; fi; ovis_ok "$(ovis_pathstat "$ovis_home")" "$ovis_home" && return 0; printf 'HOMEUNSAFE %s\n' "$ovis_home"; ovis_stop=1; return 1; }`;
+ovis_home_ok() { ovis_home=$(cd -P "$HOME" 2>/dev/null && pwd -P); if test -L "\${HOME%/}" || test -z "$ovis_home"; then ovis_unsafe "$HOME"; return 1; fi; ovis_s=$(ovis_pathstat "$ovis_home"); ovis_ids=\${ovis_s%% *}; ovis_ok "$ovis_s" "$ovis_home" && return 0; printf 'HOMEUNSAFE %s\n' "$ovis_home"; ovis_stop=1; return 1; }`;
 
 const POSIX_REGISTRATIONS = `${POSIX_CHECKS}
 ovis_os=$(uname -s)
@@ -204,8 +204,27 @@ fi`;
  */
 const POSIX_BRIDGES_READY = (platform: string): string => `${POSIX_CHECKS}
 ovis_os=${platform.startsWith("darwin") ? "Darwin" : "Linux"}
-if ovis_home_ok; then ovis_p=$ovis_home; for ovis_c in .ovis bridges; do ovis_q="$ovis_p/$ovis_c"; if test -L "$ovis_q"; then ovis_unsafe "$ovis_q"; break; fi; test -e "$ovis_q" || mkdir "$ovis_q" 2>/dev/null; if test -L "$ovis_q" || ! test -d "$ovis_q" || ! ovis_ok "$(ovis_pathstat "$ovis_q")" "$ovis_q"; then ovis_unsafe "$ovis_q"; break; fi; ovis_p=$ovis_q; done; fi
+if ovis_home_ok; then ovis_p=$ovis_home; for ovis_c in .ovis bridges; do ovis_q="$ovis_p/$ovis_c"; if test -L "$ovis_q"; then ovis_unsafe "$ovis_q"; break; fi; test -e "$ovis_q" || mkdir "$ovis_q" 2>/dev/null; ovis_s=$(ovis_pathstat "$ovis_q"); if test -L "$ovis_q" || ! test -d "$ovis_q" || ! ovis_ok "$ovis_s" "$ovis_q"; then ovis_unsafe "$ovis_q"; break; fi; ovis_ids="$ovis_ids \${ovis_s%% *}"; ovis_p=$ovis_q; done; fi
 test -z "$ovis_stop"`;
+
+/**
+ * The same walk for the bridge's own writer (bridge.ts ensureBridgeRegistry), run on that PC before it creates or writes
+ * anything in ~/.ovis/bridges: POSIX_BRIDGES_READY under a umask of 077, then, once every folder passed, the device and
+ * inode it checked of each, home folder first, as `READY <home> <.ovis> <bridges>`, so each write can be bound to them.
+ */
+export const posixBridgesChecked = (platform: string): string => `umask 077
+${POSIX_BRIDGES_READY(platform)} && printf 'READY %s\\n' "$ovis_ids"`;
+
+/**
+ * The writer's walk on Windows (bridge.ts ensureBridgeRegistry), by the read's own checks (WINDOWS_CHECKS): the profile
+ * folder, then ~\\.ovis (made where missing) held to the rule for them, no other SID's right that changes them; then the
+ * bridges folder, made where missing, refused when it is a link or not owned by this account, SYSTEM or Administrators,
+ * given exactly the owner-only DACL (`ownerOnly`, bridge.ts) and held to the exact rule. READY once all passed.
+ */
+export const windowsBridgesChecked = (ownerOnly: string): string => `${WINDOWS_CHECKS}
+$ovisP=$env:USERPROFILE
+foreach($c in @('','.ovis','bridges')){if($c){$ovisP=Join-Path $ovisP $c;if(-not(Test-Path -LiteralPath $ovisP)){New-Item -ItemType Directory -Path $ovisP | Out-Null}};if($c -eq 'bridges'){$i=Get-Item -LiteralPath $ovisP -Force;if(($i.Attributes -band [IO.FileAttributes]::ReparsePoint) -or ($ovisO -notcontains (Get-Acl -LiteralPath $ovisP).GetOwner($ovisT).Value)){Write-Output "UNSAFE $ovisP";return};$env:OVIS_BRIDGES=$ovisP;if((& ([ScriptBlock]::Create(${psQuote(ownerOnly)}))) -ne 'owner-only'){Write-Output "UNSAFE $ovisP";return}};if((Get-OvisState $ovisP ($c -eq 'bridges')) -ne 'ok'){Write-Output "UNSAFE $ovisP";return}}
+Write-Output 'READY'`;
 
 /** The file a socket's registration has in the folder older releases used, as bridge.ts legacyDescriptorPath names it. */
 const legacyName = (socket: string): string => `${createHash("sha256").update(socket).digest("hex")}.json`;
@@ -223,7 +242,7 @@ function identityLines(lines: string[]): Pick<HostInspection, "hostKeys" | "logi
 }
 
 /** Throws the refusal a check printed (POSIX_CHECKS, or the Windows ones): a home folder others may change, or another path. */
-function refuseUnsafe(lines: string[]): void {
+export function refuseUnsafe(lines: string[]): void {
   const home = lines.find((line) => line.startsWith("HOMEUNSAFE "))?.slice(11).trim();
   if (home) throw new HomeUnsafe(home);
   const unsafe = lines.find((line) => line.startsWith("UNSAFE "))?.slice(7).trim();
