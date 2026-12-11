@@ -6,16 +6,22 @@
 import assert from "node:assert/strict";
 import type { Browser, Page } from "playwright-core";
 import panes from "../apps/web/site/demo/fixtures/panes.json";
+import { join } from "node:path";
 import { appContext } from "./app-context.ts";
 import { withDemoBrowser } from "./demo-browser.ts";
 import { installGhosttyFixture } from "./ghostty-demo-fixture.ts";
+import { squarePng } from "./terminal-demo-pictures.ts";
 
 declare global { interface Window { ovisRendererTest?: { lose(): Promise<void>; restore(): Promise<void>; stats(): { encoded: number; mirrorWrites: number }; clearAtlas(): void } } }
 
 const PANE = ".pane-frame.is-current .pane-terminal[data-renderer='ghostty']";
 
-async function open(browser: Browser, server: number, prefix: string, renderer: string | null): Promise<Page> {
-  const context = await appContext(browser, { viewport: { width: 1000, height: 700 }, deviceScaleFactor: 1 });
+/** a desktop window, or a phone-wide one (a fine pointer still, so the pane keeps its own scroller and the backdrop) */
+const DESKTOP = { width: 1000, height: 700, deviceScaleFactor: 1 };
+const PHONE = { width: 390, height: 844, deviceScaleFactor: 2 };
+
+async function open(browser: Browser, server: number, prefix: string, renderer: string | null, screen = DESKTOP): Promise<Page> {
+  const context = await appContext(browser, { viewport: { width: screen.width, height: screen.height }, deviceScaleFactor: screen.deviceScaleFactor });
   await context.addInitScript(() => {
     localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", defaultView: "terminal", terminalInputMode: "direct", alertsOn: false }));
   });
@@ -38,6 +44,11 @@ async function print(page: Page, data: string, marker: string): Promise<void> {
 
 /** the screen's pixels over one cell (column, row) as the compositor drew them, read from a screenshot of the pane */
 async function cellPixels(page: Page, column: number, row: number): Promise<number[][]> {
+  return (await cellImage(page, column, row)).pixels;
+}
+
+/** the same, with the crop's width in device pixels, so a column or a row of it can be read */
+async function cellImage(page: Page, column: number, row: number): Promise<{ width: number; pixels: number[][] }> {
   const box = await page.evaluate((pane) => {
     const layer = document.querySelector(`${pane} .ghostty-layer`)!;
     const style = getComputedStyle(layer);
@@ -54,7 +65,7 @@ async function cellPixels(page: Page, column: number, row: number): Promise<numb
     const { data: rgba } = ctx.getImageData(0, 0, bitmap.width, bitmap.height);
     const out: number[][] = [];
     for (let i = 0; i < rgba.length; i += 4) out.push([rgba[i]!, rgba[i + 1]!, rgba[i + 2]!]);
-    return out;
+    return { width: bitmap.width, pixels: out };
   }, png);
 }
 
@@ -81,7 +92,7 @@ await withDemoBrowser({
   tempPrefix: "terminal-webgl2-frame-demo-",
   afterTransport: `\n<script>(${installGhosttyFixture.toString()})()</script>`,
   args: ["--no-sandbox", "--enable-unsafe-swiftshader"],
-}, async ({ browser, port }) => {
+}, async ({ browser, port, evidence }) => {
   const prefix = "/herdr-web-ui/demo/app/";
   {
     const page = await open(browser, port, prefix, "webgl2");
@@ -293,6 +304,77 @@ await withDemoBrowser({
     assert.equal(await page.locator("canvas.ghostty-backdrop").count(), 1, "fallback: the backdrop stays for the panes that still draw on it");
     console.log("PASS WebGL2 per-pane fallback: a picture under the text drops this pane to DOM with data-renderer-fallback=pictures-below-text");
     await page.context().close();
+  }
+  {
+    // R-04's visual cases drawn by WebGL2 and by DOM side by side, at a desktop and a phone width: a CJK syllable fills its
+    // two cells, low-contrast text gets the same readable ink, a Powerline separator spans the row, Kitty, iTerm2 and
+    // sixel pictures show their colour over the text, and an IME composition sits above the text and takes the pointer.
+    // Each look is saved beside the other in the evidence folder
+    const png = (rgb: [number, number, number]) => squarePng(rgb).toString("base64");
+    const sixel = `\x1bP0;1q"1;1;24;48#1;2;100;0;100${Array(8).fill("!24~").join("-")}\x1b\\`;
+    const cases = [
+      "\x1b[2J\x1b[H\uD55C\uAD6D \u6F22\u5B57",
+      "\x1b[2;1H\x1b[38;2;120;120;120;48;2;100;100;100mLOWCONTRAST\x1b[0m",
+      "\x1b[3;1H\x1b[38;2;0;128;255;48;2;40;40;40mA\x1b[38;2;40;40;40;48;2;0;128;255m\ue0b0\x1b[0m \uf07c",
+      `\x1b[5;1H\x1b_Gf=100,a=T,i=41,c=4,r=2,z=0;${png([0, 200, 0])}\x1b\\`,
+      `\x1b[5;11H\x1b]1337;File=inline=1;width=4;height=2;preserveAspectRatio=0:${png([0, 0, 220])}\x07`,
+      `\x1b[5;21H${sixel}`,
+      "\x1b[12;1H",
+    ].join("");
+    type Look = { cjk: number[]; ink: number[]; powerline: { height: number; amount: number }; icon: number[]; pictures: number[][]; ime: boolean };
+    const look = async (renderer: string, screen: typeof DESKTOP, name: string): Promise<Look> => {
+      const page = await open(browser, port, prefix, renderer, screen);
+      assert.equal(await kind(page), renderer, `R-04 ${name}: the pane draws with ${renderer}`);
+      await print(page, cases, "R04-CASES");
+      const blank = await cellPixels(page, 30, 0);
+      const inked = (pixels: number[][]): number => pixels.filter((pixel, i) => differs(pixel, blank[i] ?? blank[0]!)).length;
+      const cjk = [inked(await cellPixels(page, 0, 0)), inked(await cellPixels(page, 1, 0))];
+      const letter = await cellPixels(page, 0, 1);
+      const distance = (pixel: number[]): number => pixel.reduce((sum, value) => sum + Math.abs(value - 100), 0);
+      const ink = letter.reduce((best, pixel) => (distance(pixel) > distance(best) ? pixel : best), letter[0]!);
+      // the separator's ink (its colour, 40,40,40, on the blue background): the share of the row's height it reaches,
+      // and how much of the cell it fills
+      const separator = await cellImage(page, 1, 2);
+      const isInk = (pixel: number[]): boolean => !differs(pixel, [40, 40, 40]);
+      const lines = separator.pixels.length / separator.width;
+      let reached = 0;
+      for (let y = 0; y < lines; y++) if (separator.pixels.slice(y * separator.width, (y + 1) * separator.width).some(isInk)) reached++;
+      const powerline = { height: reached / lines, amount: separator.pixels.filter(isInk).length / separator.pixels.length };
+      // a Nerd icon (1em wide) fitted to its cell: ink in it, none spilt into the next one
+      const icon = [inked(await cellPixels(page, 3, 2)), inked(await cellPixels(page, 4, 2))];
+      const pictures = [centre(await cellPixels(page, 1, 4)), centre(await cellPixels(page, 11, 4)), centre(await cellPixels(page, 20, 4))];
+      await page.screenshot({ path: evidence ? join(evidence, `webgl2-r04-${name}-${renderer}.png`) : undefined });
+      // an IME composition at the cursor: drawn above the text and the hit target there
+      await page.locator(`${PANE} .xterm-helper-textarea`).focus();
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Input.imeSetComposition", { text: "\uD55C", selectionStart: 1, selectionEnd: 1 });
+      const view = page.locator(`${PANE} .composition-view.active`);
+      await view.waitFor();
+      const ime = await view.evaluate((element) => {
+        const box = element.getBoundingClientRect();
+        return box.width > 0 && element.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+      });
+      if (evidence) await page.screenshot({ path: join(evidence, `webgl2-r04-${name}-${renderer}-ime.png`) });
+      await cdp.send("Input.imeSetComposition", { text: "", selectionStart: 0, selectionEnd: 0 });
+      await page.context().close();
+      return { cjk, ink, powerline, icon, pictures, ime };
+    };
+    for (const [name, screen] of [["desktop", DESKTOP], ["phone", PHONE]] as const) {
+      const dom = await look("dom", screen, name), gl = await look("webgl2", screen, name);
+      const at = `R-04 ${name}`;
+      for (const column of [0, 1]) {
+        assert.ok(gl.cjk[column]! >= 3 && gl.cjk[column]! >= dom.cjk[column]! / 2, `${at}: the Hangul syllable holds ink in column ${column} as DOM's does (${gl.cjk[column]} vs ${dom.cjk[column]})`);
+      }
+      assert.ok(gl.ink.every((value, i) => Math.abs(value - dom.ink[i]!) <= 48), `${at}: low-contrast text gets DOM's readable ink (${gl.ink.join(",")} vs ${dom.ink.join(",")})`);
+      assert.ok(gl.powerline.height >= dom.powerline.height - 0.1, `${at}: the Powerline separator reaches as much of the row's height as DOM's (${JSON.stringify({ gl: gl.powerline, dom: dom.powerline })})`);
+      assert.ok(Math.abs(gl.powerline.amount - dom.powerline.amount) <= 0.2, `${at}: the Powerline separator fills its cell as DOM's does (${JSON.stringify({ gl: gl.powerline, dom: dom.powerline })})`);
+      assert.ok(gl.icon[0]! >= 3 && gl.icon[0]! >= dom.icon[0]! / 2 && gl.icon[0]! <= dom.icon[0]! * 2 && gl.icon[1]! <= dom.icon[1]! + 3, `${at}: a Nerd icon is fitted to its cell as DOM's is (${gl.icon.join("/")} vs ${dom.icon.join("/")})`);
+      for (const [i, expected] of [[0, 200, 0], [0, 0, 220], [255, 0, 255]].entries()) {
+        assert.ok(gl.pictures[i]!.every((value, j) => Math.abs(value - expected[j]!) <= 8) && gl.pictures[i]!.every((value, j) => Math.abs(value - dom.pictures[i]![j]!) <= 8), `${at}: picture ${i} (Kitty, iTerm2, sixel) shows its colour (${gl.pictures[i]!.join(",")} vs DOM ${dom.pictures[i]!.join(",")})`);
+      }
+      assert.ok(gl.ime && dom.ime, `${at}: the IME composition is above the text and takes the pointer (webgl2 ${gl.ime}, dom ${dom.ime})`);
+      console.log(`PASS WebGL2 R-04 ${name}: CJK ink ${gl.cjk.join("/")} vs ${dom.cjk.join("/")}, contrast ink ${gl.ink.join(",")} vs ${dom.ink.join(",")}, Powerline height ${gl.powerline.height.toFixed(2)} vs ${dom.powerline.height.toFixed(2)} and fill ${gl.powerline.amount.toFixed(2)} vs ${dom.powerline.amount.toFixed(2)}, pictures and IME as DOM`);
+    }
   }
   {
     const page = await open(browser, port, prefix, null);
