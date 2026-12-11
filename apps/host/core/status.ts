@@ -61,7 +61,7 @@ import type { UsageLoginService } from "../services/usage/usage-login.ts";
 import type { UsageService } from "../services/usage/usage.ts";
 import { broadcastMessage, type Client } from "./connections.ts";
 import type { TelemetryIngress, TelemetrySurface } from "../../../packages/protocol/telemetry.ts";
-import { createRawSnapshot } from "./status-raw-snapshot.ts";
+import { readRawSnapshot, type RawSnapshotHub } from "./status-raw-snapshot.ts";
 const VISIT_READ_MS = 10 * 60_000;
 /** how long a pane whose session named no version waits before it is read again for the usage counts */
 const VERSION_RETRY_MS = 60 * 60_000;
@@ -183,6 +183,8 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     // A peer can make the transcript temporarily ambiguous without ending the title's approval.
     return lettaTitleName(lastPanes.get(paneId)) === saved.title && (path === null || path === saved.path);
   };
+  let titleReads = 0;
+  let titleApplied = 0;
   let letta: OmoStatus = lifetime.store(current => createLettaStatus({
     discover: (panes) => !remoteHc && capabilities().agents === "reported" ? lettaPanes(panes) : Promise.resolve(new Map()),
     snapshot: omoSnapshot,
@@ -545,11 +547,14 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     const rest = (pane: { pane_id: string; agent?: string | null; agent_status: AgentStatus }) => failed(pane) && (pane.agent_status === "done" || pane.agent_status === "unknown");
     return { ...snapshot, panes: snapshot.panes.map((pane) => rest(pane) ? { ...pane, agent_status: "idle" } : pane), agents: snapshot.agents.map((agent) => rest(agent) ? { ...agent, agent_status: "idle" } : agent) };
   };
-  const rawSnapshot = createRawSnapshot({
+  const snapshotHub: RawSnapshotHub = {
     options, lifetime, remoteHc, completions, lastPanes, agentRead, paneClosed, agentExited, agentChangedAt, agentLifetime, agentSession, agentNow, lettaTitled, lettaRests, eventAgent, heard, restedOnTranscript, stoppedOnHook, hookPrompts, copilotPrompted, droppedPrompts, lateClaudeFailure, toldClaudePrompts, toldFailures, codexAlertTurn, atRest, codexTurnOver, claudeLate, failedRests, handsChanged, sameLettaApproval, gjcChanged, hearClaude, restingClaude,
     knowRoster: () => { rosterKnown = true; },
+    nextTitleRead: () => ++titleReads,
+    get titleApplied() { return titleApplied; }, set titleApplied(next) { titleApplied = next; },
     get stopped() { return stopped; }, get codex() { return codex; }, get opencodeAgents() { return opencodeAgents; }, get omo() { return omo; }, get gjc() { return gjc; }, get letta() { return letta; }, get ownStatus() { return ownStatus; }, get claudeEnds() { return claudeEnds; }, get claudeAgents() { return claudeAgents; }, get plans() { return plans; }, get taskAgents() { return taskAgents; },
-  });
+  };
+  const rawSnapshot = (current?: () => boolean): Promise<SessionSnapshot> => readRawSnapshot(snapshotHub, current);
   const backgroundOf = (paneId: string): number => {
     const wrapper = ownStatus.wrapper(paneId);
     if (wrapper !== null) return wrapper.status.backgroundOf(paneId);
