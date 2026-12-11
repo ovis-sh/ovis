@@ -31,6 +31,16 @@ const isCode = (file: string): boolean => SOURCE_EXTENSIONS.some((extension) => 
 const isRunner = (file: string): boolean => /\.(?:ya?ml|sh|ps1|bash|zsh)$|(?:^|\/)package\.json$/.test(file);
 const mayImportLegacy = (file: string): boolean => file.startsWith(LEGACY) || file === SELECTOR;
 
+const parsed = new Map<string, ts.SourceFile>();
+/** `code` of `file` parsed once: each rule below reads the same files. */
+function sourceOf(file: string, code: string): ts.SourceFile {
+  const cached = parsed.get(file);
+  if (cached?.text === code) return cached;
+  const source = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true);
+  parsed.set(file, source);
+  return source;
+}
+
 /** Each workspace package's folder, by its name (`@ovis/host` -> apps/host), from the manifests among `files`. */
 function packageFolders(files: readonly string[]): Map<string, string> {
   return new Map(files.filter((file) => file.endsWith("/package.json")).flatMap((file) => {
@@ -44,7 +54,7 @@ function packageFolders(files: readonly string[]): Map<string, string> {
  * static, dynamic, `require`, `import.meta.resolve`, type-only, `import("…")` types and re-exports alike, as `file:line: text`.
  */
 function legacyImports(file: string, code: string, known: ReadonlySet<string>, packages: ReadonlyMap<string, string>): string[] {
-  return workspaceImports(file, ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true), packages)
+  return workspaceImports(file, sourceOf(file, code), packages)
     .filter((use) => use.target !== undefined && (resolveSource(use.target, known) ?? use.target).startsWith(LEGACY))
     .map((use) => `${file}:${use.line}: ${code.split("\n")[use.line - 1]!.trim().slice(0, 160)}`);
 }
@@ -75,7 +85,7 @@ function legacyMentions(file: string, text: string, stems: readonly string[]): s
  * apps/host/herdr). Comments are not strings, so prose may name the folder.
  */
 function legacyStrings(file: string, code: string, stems: readonly string[], known: ReadonlySet<string>): string[] {
-  const source = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true);
+  const source = sourceOf(file, code);
   const found = new Set<number>();
   const intoLegacy = (text: string): boolean => {
     if (namesLegacy(text, stems)) return true;
