@@ -23,6 +23,8 @@ export const RECORD = "scripts/guards/tsconfig-flags.json";
 export const WRITE = "bun scripts/guards/tsconfig-flags.ts --write";
 export const EXCEPT = "bun scripts/guards/tsconfig-flags.ts --except <project> --decision <docs/decisions/file.md> <reason>";
 const DECISIONS = "docs/decisions/";
+/** A decision's path as the record keeps it: docs/decisions/NNNN-name.md (docs/decisions/README.md), forward slashes only. */
+const DECISION_PATH = /^docs\/decisions\/\d{4}-[a-z0-9-]+\.md$/;
 
 /** A lasting exception: the one-line reason, and the docs/decisions/ record that decided it, which names the project. */
 export type Exception = { reason: string; decision: string };
@@ -205,7 +207,7 @@ const oneLine = (reason: string): boolean => typeof reason === "string" && reaso
  */
 function decides(root: string, decision: string, project: string): boolean {
   // the canonical repo path alone, the one the record keeps: nothing that reaches the file another way
-  if (typeof decision !== "string" || posix.normalize(decision) !== decision || !decision.startsWith(DECISIONS) || !decision.endsWith(".md") || decision.split("/").includes("..")) return false;
+  if (typeof decision !== "string" || !DECISION_PATH.test(decision) || posix.normalize(decision) !== decision) return false;
   const path = join(root, decision);
   if (!existsSync(path)) return false;
   const granted = readFileSync(path, "utf8").split("\n").flatMap((line) => /^- FlagException: (\S+)$/.exec(line)?.[1] ?? []);
