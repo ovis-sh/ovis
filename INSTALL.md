@@ -70,11 +70,13 @@ plugin, the installer installs no herdr and links nothing into it. It takes the 
 core the Herdr desktop app runs on) already there, or, with no Herdr app, installs herdr-core 0.1.23 into
 `~/.local/bin` (checked against a pinned SHA-256, no sudo): Ovis runs on herdr-core, started at login by
 a user service (`ovis.service` with `systemctl --user` on Linux, the `sh.ovis.server` LaunchAgent on
-macOS), or started once and no service with `--no-service`. It saves herdr-core as **Settings →
-Runtime**'s choice (`runtime-<port>.json` in Ovis's state folder), which every Ovis version reads and
-Settings changes; it writes no `OVIS_RUNTIME` and leaves one an earlier install wrote as it is (that one
-decides, and Settings cannot change it while it is there). A PC an earlier install set up on herdr-core
-stays on it when herdr shows up later; only a fresh PC goes by the traces. `OVIS_RUNTIME=herdr` or
+macOS), or started once and no service with `--no-service`. The installer starts Ovis once itself before
+it sets up that service; on supported releases (0.5.17 and later) that start has the server save
+herdr-core as **Settings → Runtime**'s choice (`runtime-<port>.json` in its own state folder, for the port
+it serves on), which Settings changes. It writes no `OVIS_RUNTIME` there and leaves one an earlier install
+wrote as it is (that one decides, and Settings cannot change it while it is there). With an earlier
+release it writes `OVIS_RUNTIME=herdr-core`, as before. The traces are the fresh-install rule: a PC an
+earlier install set up on herdr-core stays on it when herdr shows up later. `OVIS_RUNTIME=herdr` or
 `OVIS_RUNTIME=herdr-core` before `sh` picks the runtime for this install instead.
 Where herdr already runs Ovis, it adds no second one and says how to switch that one to herdr-core.
 
