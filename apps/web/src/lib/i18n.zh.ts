@@ -749,6 +749,8 @@ const BASE: Record<string, string> = {
   "Last checked {when}": "上次检查：{when}",
   "Security downgraded. Update Ovis on {name}.": "安全级别已降低。请更新 {name} 上的 Ovis。",
   "Update Ovis on {name} for a safer connection.": "为了更安全的连接，请更新 {name} 上的 Ovis。",
+  "An older Ovis helper is still running on {name}. It stops when that PC restarts, or run {command} there.": "{name} 上较旧的 Ovis 助手仍在运行。重启该 PC 后它会停止，也可以在该 PC 上运行 {command}。",
+  "An older Ovis helper is still running on {name}. It stops when that PC restarts.": "{name} 上较旧的 Ovis 助手仍在运行。重启该 PC 后它会停止。",
   "Security downgraded: {name} turned its stronger encryption off.": "安全级别已降低：{name} 关闭了更强的加密。",
   "{name} turned off stronger encryption.": "{name} 关闭了增强加密。",
 };

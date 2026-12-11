@@ -744,6 +744,8 @@ const BASE: Record<string, string> = {
   "Last checked {when}": "最終確認: {when}",
   "Security downgraded. Update Ovis on {name}.": "セキュリティが低下しています。{name} の Ovis を更新してください。",
   "Update Ovis on {name} for a safer connection.": "より安全な接続のため、{name} の Ovis を更新してください。",
+  "An older Ovis helper is still running on {name}. It stops when that PC restarts, or run {command} there.": "{name} で古い Ovis ヘルパーがまだ動いています。その PC を再起動すると止まります。その PC で {command} を実行しても止められます。",
+  "An older Ovis helper is still running on {name}. It stops when that PC restarts.": "{name} で古い Ovis ヘルパーがまだ動いています。その PC を再起動すると止まります。",
   "Security downgraded: {name} turned its stronger encryption off.": "セキュリティが低下しました: {name} でより強力な暗号化がオフにされました。",
   "{name} turned off stronger encryption.": "{name} が強化暗号化をオフにしました。",
 };

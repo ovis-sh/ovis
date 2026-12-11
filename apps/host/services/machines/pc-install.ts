@@ -6,10 +6,11 @@ import type { BridgeDescriptor } from "./bridge.ts";
 import { DEFAULT_PORT } from "../../../../packages/protocol/protocol.ts";
 import { shellQuote } from "../access/machine-security.ts";
 import { parseBirth, type ProcessBirth } from "../../platform/process-owner.ts";
-import { posixHost, REMOTE_PATH } from "./remote-host.ts";
+import { legacyRegistrations, posixHost, REMOTE_PATH } from "./remote-host.ts";
 import { SshConnection } from "./ssh.ts";
 import { samePc } from "./ssh-address.ts";
 import { isCoreAdapterSocket } from "../../herdr-core/pipe.ts";
+import { remoteIdentity, remotePin } from "./bridge-pins.ts";
 
 /**
  * SSH uses keys only (BatchMode): nothing asks for a password. herdr, its sessions and the user's settings files are
@@ -221,10 +222,23 @@ export class PcInstaller {
     installer?: string;
     /** Settings -> Experimental -> PCs: start a replaced server again. Off (or absent), a server started by hand that an install
      * stopped is never copied or started again: a failed or cancelled replacement leaves it stopped */
-    restore?: () => boolean }) {
+    restore?: () => boolean;
+    /** whether a bridge slot of a PC has advertised the protected channel (bridge-pins.ts); absent, every slot counts as pinned */
+    bridgePinned?: (pin: string) => boolean }) {
     this.pollMs = options.pollMs ?? 1000;
     this.startMs = options.startMs ?? 180_000;
     this.stopMs = options.stopMs ?? STOP_WAIT_MS;
+  }
+  /**
+   * The servers registered on that PC for `sockets`, as setup reads them (prepare-run.ts): this app's folder, then the
+   * folder older releases used for each socket its slot never advertised the channel for and this app's folder has no
+   * entry for (bridge-proof.ts legacyRegistrations), so an Ovis that registers only there is still found.
+   */
+  private async registrations(ssh: SshConnection, target: SshTarget, sockets: readonly string[], inspection?: { hostKeys?: string[]; login?: string }): Promise<BridgeDescriptor[]> {
+    const strict = await posixHost.descriptors(ssh);
+    const identity = remoteIdentity(inspection?.hostKeys ?? [], inspection?.login ?? "", `${target.destination}:${target.port ?? ""}`);
+    const pinned = this.options.bridgePinned;
+    return [...strict, ...await legacyRegistrations(ssh, posixHost, strict, sockets, (socket) => pinned?.(remotePin(identity, socket)) ?? true)];
   }
   start(request: { target: SshTarget; name?: string; machine_id?: string; plan?: InstallPlan; revision?: string }): PcInstallJob {
     const id = randomUUID();
@@ -295,7 +309,7 @@ export class PcInstaller {
       // identity cannot be told (no birth, or one out of its shape) counts as there: fail closed, never a second server (#3385)
       const serving = async (listed?: Awaited<ReturnType<typeof posixHost.descriptors>>): Promise<{ pid: number; birth: unknown; token: string }[]> => {
         const live: { pid: number; birth: unknown; token: string }[] = [];
-        for (const d of listed ?? await posixHost.descriptors(at)) {
+        for (const d of listed ?? await this.registrations(at, request.target, [socket], restoreInspection)) {
           if (d.socket_path !== socket || !Number.isSafeInteger(d.pid) || d.pid <= 0) continue;
           const birth = parseBirth(d.birth);
           // its birth now: unread (or of a platform this PC is not) is no proof it is gone, only a birth read and different is
@@ -306,7 +320,8 @@ export class PcInstaller {
         }
         return live;
       };
-      const snapshot = await posixHost.descriptors(at);
+      const restoreInspection = await posixHost.inspect(at);
+      const snapshot = await this.registrations(at, request.target, [socket], restoreInspection);
       if ((await serving(snapshot)).length > 0) return await forgotten("replaced");
       const listedBefore = new Set(snapshot.filter((d) => d.socket_path === socket).map((d) => d.token));
       if (this.stopping) return await forgotten("forgotten");
@@ -379,11 +394,12 @@ export class PcInstaller {
       // the planned server is looked for, and checked again up to its stop, on the socket of the registration the plan was
       // made for (a herdr-core server's adapter): on herdr's default one, a live core server would seem gone
       socket = plan?.socket ?? inspection.expectedSocket;
-      const listed = inspection.descriptors.filter((d) => d.socket_path === socket);
+      const registered = await this.registrations(ssh, target, [socket, inspection.expectedSocket], inspection);
+      const listed = registered.filter((d) => d.socket_path === socket);
       const live: BridgeDescriptor[] = [];
       for (const descriptor of listed) if (Number.isSafeInteger(descriptor.pid) && descriptor.pid > 0 && await posixHost.alive(ssh, descriptor.pid)) live.push(descriptor);
       // a new Ovis registers anew, with a token of its own: a pid alone could be an old one's, reused
-      before = new Set(inspection.descriptors.filter((d) => d.socket_path === socket || d.socket_path === inspection.expectedSocket).map((d) => d.token));
+      before = new Set(registered.filter((d) => d.socket_path === socket || d.socket_path === inspection.expectedSocket).map((d) => d.token));
       // an Ovis already installed there (a plugin, or its service) is started through that, and updated once it answers:
       // the installer would keep it as it is and only start it, whatever release it was asked for
       const installed = facts.launcher !== "none";
@@ -403,7 +419,7 @@ export class PcInstaller {
         // still runs an Ovis server: a pid reused by another program since is never signalled
         const shown = live.find((d) => d.pid === plan.pid && !d.managed_remote && (plan.token === undefined || d.token === plan.token));
         let besideDefault = false;
-        if (core) for (const d of inspection.descriptors) if (d.socket_path === inspection.expectedSocket && Number.isSafeInteger(d.pid) && d.pid > 0 && await posixHost.alive(ssh, d.pid)) besideDefault = true;
+        if (core) for (const d of registered) if (d.socket_path === inspection.expectedSocket && Number.isSafeInteger(d.pid) && d.pid > 0 && await posixHost.alive(ssh, d.pid)) besideDefault = true;
         gone = !shown && live.length === 0 && !besideDefault;
         // which process it is (when it started, whose it is), read on both sides of its command line: the copy and the stop
         // below go ahead only while it is still this one, never a process that took its pid since
@@ -456,7 +472,7 @@ export class PcInstaller {
             if (Date.now() >= until) {
               // the launcher started an Ovis of its own beside the planned one: only that new one (a token not seen
               // before, an Ovis server's command line) is stopped again, so one Ovis serves the socket, as before.
-              for (const extra of (await posixHost.descriptors(ssh)).filter((d) => (d.socket_path === socket || d.socket_path === inspection.expectedSocket) && !d.managed_remote && !before.has(d.token) && Number.isSafeInteger(d.pid) && d.pid > 0 && d.pid !== plan.pid)) {
+              for (const extra of (await this.registrations(ssh, target, [socket, inspection.expectedSocket], inspection)).filter((d) => (d.socket_path === socket || d.socket_path === inspection.expectedSocket) && !d.managed_remote && !before.has(d.token) && Number.isSafeInteger(d.pid) && d.pid > 0 && d.pid !== plan.pid)) {
                 if (OVIS_COMMAND.test(await ssh.run(`ps -o args= -p ${extra.pid} 2>/dev/null || true`))) await ssh.run(`kill -TERM ${extra.pid} 2>/dev/null || true`);
               }
               throw new InstallFailed("not_stopped", `That PC's Ovis (process ${plan.pid}) was not started by its launcher, so restarting the launcher did not restart it; the one the launcher started beside it was stopped again. Stop it on that PC, then update it.`);
@@ -486,7 +502,7 @@ export class PcInstaller {
       }
       step("starting", "Waiting for Ovis to answer on that PC…");
       for (const until = Date.now() + this.startMs; ;) {
-        const answering = (await posixHost.descriptors(ssh)).find((d) => d.socket_path === socket && !d.managed_remote && !before.has(d.token) && Number.isSafeInteger(d.pid) && d.pid > 0);
+        const answering = (await this.registrations(ssh, target, [socket, inspection.expectedSocket], inspection)).find((d) => d.socket_path === socket && !d.managed_remote && !before.has(d.token) && Number.isSafeInteger(d.pid) && d.pid > 0);
         if (answering && await posixHost.alive(ssh, answering.pid)) { await forget(); break; }
         if (Date.now() >= until) throw new InstallFailed("not_started", `Ovis is ${job.mode === "restart" ? "restarted" : "installed"} on that PC but did not start within ${Math.round(this.startMs / 1000)} seconds. Check herdr's plugin log there (herdr plugin log list).`);
         await pause();

@@ -400,6 +400,21 @@ if($ovisDir){try{$fl=@(Get-ChildItem -LiteralPath $ovisDir -Filter *.json -Force
  */
 const WINDOWS_LEGACY = `if (Test-Path -LiteralPath "${WINDOWS_REGISTRY}") { Get-ChildItem -LiteralPath "${WINDOWS_REGISTRY}" -Filter *.json -File -Force | Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } | ForEach-Object { $fs = $null; try { $fs = [IO.File]::OpenRead($_.FullName); $n = [Math]::Min($fs.Length, 16385); $b = New-Object byte[] $n; [void]$fs.Read($b, 0, $n); Write-Output ('BODY ' + $_.FullName + ' ' + [Convert]::ToBase64String($b)) } catch {} finally { if ($fs) { $fs.Dispose() } } } }; Write-Output ''`;
 
+/**
+ * The registrations read from the folder older releases used, for the herdr sockets this connect is for (`targets`): the
+ * fallback path, which promises no more and no less than before this app's own folder. Decided per target socket: one whose
+ * bridge slot has advertised the protected channel (`pinned`), or that the strict folder (`strict`) already has an entry
+ * for, takes nothing from the old folder, and the old folder is not read at all when no target is left. Only entries for
+ * the targets left are kept, each marked `legacy`, so every later check looks for it in that folder and bridgeTransport
+ * knows where it came from.
+ */
+export async function legacyRegistrations(ssh: SshConnection, host: Pick<RemoteHost, "legacyDescriptors">, strict: readonly BridgeDescriptor[], targets: readonly string[], pinned: (socket: string) => boolean): Promise<BridgeDescriptor[]> {
+  const known = new Set(strict.map((descriptor) => descriptor.socket_path));
+  const open = new Set(targets.filter((socket) => !known.has(socket) && !pinned(socket)));
+  if (open.size === 0) return [];
+  return (await host.legacyDescriptors(ssh)).filter((descriptor) => open.has(descriptor.socket_path));
+}
+
 export const windowsHost: RemoteHost & Required<Pick<RemoteHost, "startupNotice">> = {
   kind: "windows",
   bundleDescription: "Private web bridge bundle (the Ovis server only: herdr owns every terminal on Windows)",

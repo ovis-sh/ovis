@@ -13,11 +13,16 @@ import type { PushService } from "../notify/push-payload.ts";
 import { birthNow, bornAs, captureServer, type InstallConnect, installerRun, installPlanFor, PcInstaller, processIdentity, registeredAs, restoreServer, runs, SAVED_SERVER } from "./pc-install.ts";
 import { SshConnection } from "./ssh.ts";
 import { registryLine } from "./machine-tunnel.fixture.ts";
+import { remoteIdentity, remotePin } from "./bridge-pins.ts";
 
 const SOCKET = "/home/fx/.config/herdr/herdr.sock";
 interface Descriptor { pid: number; port: number; token: string; socket_path: string; managed_remote: boolean; bridge_protocol: number; bundle_version: string; birth?: { platform: string; value: string } }
 const descriptor = (pid: number, managed = false, token = "a".repeat(64)): Descriptor => ({ pid, port: 7317, token, socket_path: SOCKET, managed_remote: managed, bridge_protocol: BRIDGE_PROTOCOL, bundle_version: REMOTE_BUNDLE_VERSION });
 interface Pc {
+  /** what the folder older releases used holds on that PC (read only for a slot that never advertised the channel) */
+  legacy?: Descriptor[];
+  /** the bridge slots of that PC that advertised the channel, by herdr socket */
+  pinnedSockets?: string[];
   refused?: string;
   os?: string;
   tools?: string[];
@@ -70,7 +75,7 @@ function fixture(pc: Pc) {
   const real = { start: SshConnection.prototype.start, run: SshConnection.prototype.run, close: SshConnection.prototype.close };
   cleanups.push(() => { Object.assign(SshConnection.prototype, real); rmSync(dir, { recursive: true, force: true }); });
   const listed: Descriptor[] = [...(pc.descriptors ?? [])];
-  const alive = new Set(listed.map((d) => d.pid));
+  const alive = new Set([...listed, ...(pc.legacy ?? [])].map((d) => d.pid));
   let identityReads = 0;
   const identity = (pid: number) => pid === 4242 && pc.reusedAfterReads !== undefined && identityReads > pc.reusedAfterReads ? "Mon Nov  9 09:00:00 2026 1000" : `Sun Nov  8 08:00:00 2026 1000 ${pid}`;
   const bornAsShown = (script: string) => [...script.matchAll(/born_of=(\d+);[\s\S]*?\)" = '([^']*)' \]/g)].every((m) => (pc.births?.[Number(m[1])] ?? m[2]) === m[2])
@@ -143,7 +148,7 @@ function fixture(pc: Pc) {
     if (pc.launcherFails && (script.includes("devswha.ovis.start") || script.includes("ovis.service"))) throw new Error(pc.launcherFails);
     if (script.includes("devswha.ovis.start") || script.includes("ovis.service")) { if (!pc.besideLauncher && (script.includes("devswha.ovis.stop") || script.includes("restart"))) for (const d of listed) alive.delete(d.pid); registerInstalled(); return ""; }
     // the old folder, read only as the fallback: nothing there unless a test puts it there
-    if (script.includes(".config/herdr-web-ui/bridges/")) return "";
+    if (script.includes(".config/herdr-web-ui/bridges/")) return (pc.legacy ?? []).map((d) => registryLine(d, `/home/fx/.config/herdr-web-ui/bridges/${d.pid}.json`)).join("\n") + "\n";
     throw new Error(`Unexpected remote command: ${script}`);
   };
   const connects: Parameters<InstallConnect>[0][] = [];
@@ -155,7 +160,8 @@ function fixture(pc: Pc) {
   const waiters: { phase: string; resolve(): void }[] = [];
   const onChange = (job: PcInstallJob) => { for (const waiter of waiters.splice(0)) if (waiter.phase === job.phase) waiter.resolve(); else waiters.push(waiter); };
   const reached = (phase: string) => new Promise<void>((resolve) => { waiters.push({ phase, resolve }); });
-  const installer = new PcInstaller({ sshDir: join(dir, "ssh"), connect, release: "v9.9.9", pollMs: 1, startMs: 200, stopMs: 100, onChange, restore: () => !pc.restoreOff });
+  const installer = new PcInstaller({ sshDir: join(dir, "ssh"), connect, release: "v9.9.9", pollMs: 1, startMs: 200, stopMs: 100, onChange, restore: () => !pc.restoreOff,
+    bridgePinned: (pin) => (pc.pinnedSockets ?? []).some((socket) => remotePin(remoteIdentity([], "", `${target.destination}:`), socket) === pin) });
   cleanups.push(() => installer.stop());
   const settled = async (job: PcInstallJob) => { await installer.finished(job.id); return installer.job(job.id)!; };
   return { installer, commands, challenges, connects, settled, alive, registerNew: register, failConnect: (words: string) => { answer = words; }, holdConnect: (gate: Promise<void>) => { held = gate; }, cancelled: () => cancelled, reached, followUps, installerAnswer: (answer: { exit: number; output: string }) => { pc.installer = answer; } };
@@ -206,6 +212,8 @@ describe("installing Ovis on a PC over SSH", () => {
     ["its home is not writable", { writable: false }, "permission", /cannot write to its own home folder/],
     ["this app's bridge serves it", { descriptors: [descriptor(4242, true)] }, "bridge_there", /runs this app's bridge/],
     ["Ovis already runs there", { descriptors: [descriptor(4242)] }, "ovis_there", /Ovis already runs on that PC/],
+    // an older Ovis that registers only in the folder older releases used is found there, on a slot never pinned
+    ["an older Ovis registered only in the old folder runs there", { legacy: [descriptor(4242)] }, "ovis_there", /Ovis already runs on that PC/],
   ];
   for (const [when, pcState, code, words] of refusals) it(`says in plain words why it cannot install when ${when}, and installs nothing`, async () => {
     const pc = fixture(pcState);
@@ -215,6 +223,12 @@ describe("installing Ovis on a PC over SSH", () => {
     expect(job.error).toMatch(words);
     expect(installs(pc.commands)).toEqual([]);
     expect(pc.connects).toEqual([]);
+  });
+
+  it("never takes the old folder's entry for a slot that advertised the channel", async () => {
+    const pc = fixture({ legacy: [descriptor(4242)], pinnedSockets: [SOCKET] });
+    const job = await pc.settled(pc.installer.start({ target }));
+    expect(job.error_code).not.toBe("ovis_there");
   });
 
   it("refuses a named herdr session, which the installer does not serve", async () => {

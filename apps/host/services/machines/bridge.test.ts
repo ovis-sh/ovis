@@ -244,16 +244,21 @@ describe("the bridges' folders", () => {
     registration.close();
   });
 
-  it("never registers over an older bridge still serving this socket from the old folder, and leaves its entry", () => {
+  it("registers in its own folder beside an older bridge still serving this socket from the old folder, leaving that one's entry and process", () => {
     const { path: strict, legacyPath } = paths();
+    mkdirSync(dirname(strict), { recursive: true });
     const older = other();
     const reading = readProcessBirth(older.pid);
     if (reading.state !== "identified") throw new Error(`no birth for ${older.pid}`);
     mkdirSync(dirname(legacyPath), { recursive: true });
     const entry = descriptor({ pid: older.pid, birth: reading.birth });
     writeFileSync(legacyPath, entry, { mode: 0o600 });
-    expect(registerBridge(4242, "new-token", { path: strict, legacyPath }).registered).toBe(false);
-    expect([existsSync(strict), readFileSync(legacyPath, "utf8")]).toEqual([false, entry]);
+    const registration = registerBridge(4242, "new-token", { path: strict, legacyPath });
+    expect(registration.registered).toBe(true);
+    expect(JSON.parse(readFileSync(strict, "utf8"))).toMatchObject({ port: 4242, token: "new-token", pid: process.pid });
+    expect([readFileSync(legacyPath, "utf8"), alive(older.pid)]).toEqual([entry, true]);
+    registration.close();
+    expect(readFileSync(legacyPath, "utf8")).toBe(entry);
   });
 
   it("replaces this socket's stale entry in the old folder with its own", () => {

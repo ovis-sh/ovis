@@ -27,7 +27,7 @@ const dismissedRows = new Set<string>();
  * hides it for this carrier alone. The page's own session speaks for this page's PC only, never for another PC selected.
  * One line in the page's flow, above the panes: it covers no terminal or composer.
  */
-export function SecurityNotice({ machineId, pc, row }: { readonly machineId: string; readonly pc: string | undefined; readonly row?: Pick<Machine, "id" | "security_notice" | "security_carrier" | "bridge_fallback"> | undefined }) {
+export function SecurityNotice({ machineId, pc, row }: { readonly machineId: string; readonly pc: string | undefined; readonly row?: Pick<Machine, "id" | "security_notice" | "security_carrier" | "bridge_fallback" | "leftover_bridge"> | undefined }) {
   const t = useT();
   const other = otherPcServer(machineId) !== null;
   const own = useTransportSecurity();
@@ -39,14 +39,20 @@ export function SecurityNotice({ machineId, pc, row }: { readonly machineId: str
     : session !== undefined && dismissedNotices.has(session) ? undefined : session?.notice;
   // an SSH PC reached without the protected channel (Machine.bridge_fallback): one quiet line until its bridge is updated
   const fallbackKey = row?.bridge_fallback === true ? `${row.id} fallback` : undefined;
+  // an older bridge left running beside the new one (Machine.leftover_bridge): one quiet line, with the command that stops it
+  const leftoverKey = row?.leftover_bridge !== undefined ? `${row.id} leftover` : undefined;
   if (notice === undefined) {
-    if (fallbackKey === undefined || dismissedRows.has(fallbackKey)) return null;
-    const words = t("Update Ovis on {name} for a safer connection.", { name: pc ?? t("this PC") });
+    const quiet = fallbackKey !== undefined && !dismissedRows.has(fallbackKey) ? { key: fallbackKey, kind: "bridge_fallback", words: t("Update Ovis on {name} for a safer connection.", { name: pc ?? t("this PC") }) }
+      : leftoverKey !== undefined && !dismissedRows.has(leftoverKey) ? { key: leftoverKey, kind: "leftover_bridge", words: row!.leftover_bridge!.command === null
+        ? t("An older Ovis helper is still running on {name}. It stops when that PC restarts.", { name: pc ?? t("this PC") })
+        : t("An older Ovis helper is still running on {name}. It stops when that PC restarts, or run {command} there.", { name: pc ?? t("this PC"), command: row!.leftover_bridge!.command }) }
+      : undefined;
+    if (quiet === undefined) return null;
     return (
-      <div className="update-notice" role="status" data-testid="security-notice" data-security-notice="bridge_fallback">
-        <span className="security-notice-text" title={words}>{words}</span>
+      <div className="update-notice" role="status" data-testid="security-notice" data-security-notice={quiet.kind}>
+        <span className="security-notice-text" title={quiet.words}>{quiet.words}</span>
         <div className="lan-exposure-actions">
-          <button type="button" className="btn" onClick={() => { dismissedRows.add(fallbackKey); dismissedNow((count) => count + 1); }}>{t("OK")}</button>
+          <button type="button" className="btn" onClick={() => { dismissedRows.add(quiet.key); dismissedNow((count) => count + 1); }}>{t("OK")}</button>
         </div>
       </div>
     );

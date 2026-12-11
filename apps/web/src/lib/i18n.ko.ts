@@ -742,6 +742,8 @@ const BASE: Record<string, string> = {
   "Last checked {when}": "마지막 확인: {when}",
   "Security downgraded. Update Ovis on {name}.": "보안 수준이 낮아졌어요. {name} PC의 Ovis를 업데이트하세요.",
   "Update Ovis on {name} for a safer connection.": "더 안전한 연결을 위해 {name} PC의 Ovis를 업데이트하세요.",
+  "An older Ovis helper is still running on {name}. It stops when that PC restarts, or run {command} there.": "{name}에서 이전 Ovis 도우미가 아직 실행 중입니다. 그 PC를 다시 시작하면 멈추며, 그 PC에서 {command} 를 실행해도 됩니다.",
+  "An older Ovis helper is still running on {name}. It stops when that PC restarts.": "{name}에서 이전 Ovis 도우미가 아직 실행 중입니다. 그 PC를 다시 시작하면 멈춥니다.",
   "Security downgraded: {name} turned its stronger encryption off.": "보안 수준이 낮아졌어요. {name} PC에서 더 강한 암호화를 껐어요.",
   "{name} turned off stronger encryption.": "{name}에서 강화 암호화를 껐습니다.",
 };

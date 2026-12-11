@@ -53,7 +53,7 @@
           "contains": "SetAccessRuleProtection($true, $false)"
         },
         {
-          "path": "apps/host/services/machines/bridge-proof.ts",
+          "path": "apps/host/services/machines/remote-host.ts",
           "contains": "legacyRegistrations("
         },
         {

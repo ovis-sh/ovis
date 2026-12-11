@@ -8,11 +8,11 @@ import type { JobState, Runtime } from "./machines.ts";
 import { sshClient, SshConnection } from "./ssh.ts";
 import type { BridgeDescriptor } from "./bridge.ts";
 import type { ownUpdateOffer } from "./own-update.ts";
-import { detectHost, HERDR_INSTALL_CMD, type HostInspection, installLockOwner, type RemoteHost } from "./remote-host.ts";
+import { legacyRegistrations, detectHost, HERDR_INSTALL_CMD, type HostInspection, installLockOwner, type RemoteHost } from "./remote-host.ts";
 import { BRIDGE_UNPINNED, BridgePortTaken, independentBridge, MachineActionRequired, newerBridge, newerBundle, OWN_CHECK_RUNNING, OWN_OVIS_AWAY, OWN_OVIS_GONE, OWN_OVIS_UNANSWERED, UPDATE_BRIDGE } from "./machine-setup.ts";
 import { sameSshSession } from "./herdr-profiles.ts";
 import { shellQuote } from "../access/machine-security.ts";
-import { legacyRegistrations, channelReady, coreSocketConfined, ownedRegistration, registeredBridge, stoppable, stopRegisteredBridge } from "./bridge-proof.ts";
+import { leftoverStopCommand, channelReady, coreSocketConfined, ownedRegistration, registeredBridge, stoppable, stopRegisteredBridge } from "./bridge-proof.ts";
 import { carriesChannelBundle } from "./remote-bundle.ts";
 import { remoteIdentity, remotePin } from "./bridge-pins.ts";
 import { parseFoundHerdrSessions, throwawayPath, validHerdrSocket } from "../../herdr-host/herdr-discovery.ts";
@@ -203,8 +203,10 @@ async function detect(c: PrepareContext): Promise<void> {
     ({ host: c.host, inspection: c.inspection } = await detectHost(c.ssh, c.session, c.target.herdr_socket));
     // who the PC is, for the pins of its bridges (bridge-pins.ts): read before anything is asked of a bridge
     c.runtime.remoteIdentity = remoteIdentity(c.inspection.hostKeys ?? [], c.inspection.login ?? "", `${c.target.destination}:${c.target.port ?? ""}`);
-    // the old folder, only as the fallback for a PC whose slot never advertised the channel (bridge-proof.ts legacyRegistrations)
-    c.inspection.descriptors.push(...await legacyRegistrations(c.ssh, c.host, c.inspection.descriptors, c.manager.bridgePinned(remotePin(c.runtime.remoteIdentity, c.inspection.expectedSocket))));
+    // the old folder, only as the fallback, for the sockets this connect is for, each by its own slot's pin
+    // (bridge-proof.ts legacyRegistrations)
+    const identity = c.runtime.remoteIdentity;
+    c.inspection.descriptors.push(...await legacyRegistrations(c.ssh, c.host, c.inspection.descriptors, [c.inspection.expectedSocket, ...(c.target.own_ovis ? [c.target.own_ovis] : [])], (socket) => c.manager.bridgePinned(remotePin(identity, socket))));
     // the owner's socket an account add needs is POSIX only (apps/host/account/recovery.ts); a Windows PC adds itself by its number
     if (c.job?.accountAdd && c.host.kind !== "posix") throw new MachineActionRequired(ACCOUNT_ADD_WINDOWS, "setup");
     if (c.job) c.job.defaultSocket = !c.session && !!c.target.herdr_socket && c.inspection.expectedSocket === c.inspection.defaultSocket;
@@ -398,7 +400,7 @@ async function decideUpdate(c: PrepareContext): Promise<void> {
     // a bridge of this app's that this update would stop, but that cannot be told from a process that took its pid, or
     // stopped through a handle bound to it (a Mac): never stopped from here, and nothing is installed for it first. A person
     // stops it there (no update repeats on its own for this)
-    if (c.update && c.descriptor?.managed_remote && !stoppable(c.descriptor, c.host.kind, c.platform)) {
+    if (c.update && c.descriptor?.managed_remote && !c.descriptor.legacy && !stoppable(c.descriptor, c.host.kind, c.platform)) {
       throw new MachineActionRequired(BRIDGE_UNPINNED, "setup");
     }
     if (c.descriptor && (c.update || !current(c, c.descriptor))) {
@@ -429,7 +431,9 @@ async function approveInstalls(c: PrepareContext): Promise<void> {
     if (!c.descriptor && !c.hasBundle && c.inspection.bundleOlder && !c.job) throw new MachineActionRequired("This PC has the bridge runtime of a different version. Update the bridge to reconnect; herdr sessions keep running.", "update_bridge");
     c.installs = [];
     if (c.ownUpdate) c.installs.push(`Ask this PC's own Ovis to install its update${c.ownUpdate.latest_version ? ` v${c.ownUpdate.latest_version}` : ""} through its own updater, then reconnect (herdr sessions keep running)`);
-    if (c.update) c.installs.push("Download and verify the bridge runtime, then restart this bridge (herdr sessions keep running)");
+    if (c.update) c.installs.push(c.descriptor?.legacy
+      ? "Download and verify the bridge runtime, then start a new bridge beside the older one, which is left running (herdr sessions keep running)"
+      : "Download and verify the bridge runtime, then restart this bridge (herdr sessions keep running)");
     if (!c.descriptor && !c.hasBundle) c.installs.push(c.host.bundleDescription);
     if (!c.descriptor && !c.herdrPath) c.installs.push(c.host.installHerdr ? `herdr 0.9.3 through its own installer (${HERDR_INSTALL_CMD})` : "Bundled herdr 0.9.3 (existing installations are preserved)");
     if (!c.descriptor && c.job) c.installs.push("Start the loopback bridge and, only if absent, the herdr daemon");
@@ -487,6 +491,18 @@ async function runUpdates(c: PrepareContext): Promise<void> {
         throw error;
       }
     }
+    // an older bridge found only in the old folder is never stopped from here: a process known from that folder alone may
+    // be one planted there. A new bridge starts beside it (its own folder, its own ports), and the PC's row says the older
+    // one is still running, once, with the one command that stops only it
+    if (c.update && c.job && c.descriptor?.legacy && c.descriptor.managed_remote) {
+      if (!c.runtime.machine.leftover_bridge) {
+        c.runtime.machine.leftover_bridge = { command: leftoverStopCommand(c.descriptor, c.host.kind) };
+        console.warn(`ssh_bridge_left_running reason=old_folder_only machine=${c.runtime.machine.id}`);
+      }
+      // the older one is still registered there: never taken for the bridge started below
+      c.stalePid = c.descriptor.pid;
+      c.descriptor = undefined;
+    }
     if (c.update && c.job && c.descriptor) {
       if (!c.descriptor.managed_remote) throw new Error("This socket uses an independently managed web server. Update it through its own Settings; it was left running.");
       const running = await replaceable(c, c.descriptor);
@@ -532,7 +548,10 @@ async function startBridge(c: PrepareContext): Promise<void> {
         const pollLimit = c.host.kind === "windows" ? 280 : 40;
         for (let i = 0; i < pollLimit; i++) {
           if (c.job?.abort.signal.aborted || c.runtime.generation !== c.generation || c.manager.stopped) throw new Error("Setup cancelled");
-          c.descriptor = (await c.host.descriptors(c.ssh)).find((d) => d.socket_path === c.expectedSocket && d.pid !== c.stalePid);
+          const strict = await c.host.descriptors(c.ssh);
+          const identity = c.runtime.remoteIdentity;
+          c.descriptor = [...strict, ...await legacyRegistrations(c.ssh, c.host, strict, [c.expectedSocket], (socket) => identity === undefined || c.manager.bridgePinned(remotePin(identity, socket)))]
+            .find((d) => d.socket_path === c.expectedSocket && d.pid !== c.stalePid);
           // a PC's own Ovis that registered there meanwhile is not the bridge started here: a preview leaves it alone
           if (c.descriptor && c.manager.previewProfile && !c.descriptor.managed_remote) throw new MachineActionRequired(PREVIEW_LEAVES_OWN_OVIS, "setup");
           if (c.descriptor) break;

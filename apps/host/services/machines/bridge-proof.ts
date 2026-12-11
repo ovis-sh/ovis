@@ -13,7 +13,7 @@ import { bridgeAdapter, BridgeChannelRefused, openBridgeChannel } from "./bridge
 import { BRIDGE_ANSWER_MS, BRIDGE_CHANNEL_GONE, BridgePortTaken, bridgeUnreachable, MachineActionRequired, UPDATE_BRIDGE } from "./machine-setup.ts";
 import { freePort } from "./port-forward.ts";
 import { parseBirth, type ProcessBirth } from "../../platform/process-owner.ts";
-import { posixRegistry, registeredAs, registeredIn, runs } from "./pc-install.ts";
+import { bornAs, posixRegistry, registeredAs, registeredIn, runs } from "./pc-install.ts";
 import { BUNDLE_DIR, type RemoteHost, WINDOWS_BRIDGES, WINDOWS_REGISTRY } from "./remote-host.ts";
 import type { SshConnection } from "./ssh.ts";
 import type { Machine } from "../../../../packages/protocol/machines.ts";
@@ -24,19 +24,6 @@ export function channelReady(descriptor: Pick<BridgeDescriptor, "bridge_key" | "
   const { bridge_key: key, channel_port: port } = descriptor;
   if (typeof key !== "string" || !Number.isInteger(port) || port! < 1 || port! > 65535) return false;
   try { importPublicKey(key); return true; } catch { return false; }
-}
-
-/**
- * The registrations read from the folder older releases used, for this PC: the fallback path, which promises no more and no
- * less than before this app's own folder. Read only when the PC's slot for `socket` has never advertised the protected
- * channel (`pinned` false), and kept only for sockets the strict folder (`strict`) has no entry for: a pinned PC never
- * reads the old folder. Each comes marked `legacy`, so every later check on the PC looks for it in that folder, and its
- * token goes only where bridgeTransport sends a fallback.
- */
-export async function legacyRegistrations(ssh: SshConnection, host: RemoteHost, strict: readonly BridgeDescriptor[], pinned: boolean): Promise<BridgeDescriptor[]> {
-  if (pinned) return [];
-  const known = new Set(strict.map((descriptor) => descriptor.socket_path));
-  return (await host.legacyDescriptors(ssh)).filter((descriptor) => !known.has(descriptor.socket_path));
 }
 
 /** What the app knows of a PC when it reaches its bridge (MachineManager.tunnel). */
@@ -60,17 +47,27 @@ const NO_PC: PcChannelState = { channelPinned: true, channelBundle: false };
  *   a rolled-back bridge alike (no downgrade);
  * - a bridge this app started, which this build can update with a bundle that answers the channel, is updated first, never
  *   reached without it (prepare-run.ts routes it there; here it is refused);
+ * - a registration from the folder older releases used (legacy) is refused for a slot that has advertised the channel, and
+ *   is otherwise reached as before the channel, never through a channel it names and never pinning anything;
  * - anything else, a bridge too old for the channel that this build cannot update, is reached as before the channel
  *   (plainTunnel): the fallback, which the caller records and the PC's row names, until remote-v61 replaces it.
+ *
+ * So no token goes to an unproven peer on a pinned PC or with a channel-capable bridge. An older bridge on a PC that has
+ * never advertised the channel is reached exactly as before it, its token on the forward, as on main.
  *
  * The registration is trusted: it is read only from paths the SSH account (or root) alone can change, checked in the same
  * command (remote-host.ts POSIX_REGISTRATIONS, WINDOWS_DESCRIPTORS). So its say steers the first contact (no channel named,
  * or unmanaged or unstoppable: the fallback), the pin is a flag while the key comes from the registration each time, and a
  * stop trusts its pid and start time: whoever can write that file is that account already, and owns the bridge and its
  * token, so none of these is worse than before the channel for any PC. What the channel closes is another account on this
- * computer squatting on the forwarded port.
+ * computer squatting on the forwarded port. A registration found only in the old folder steers nothing past that: it is
+ * never stopped (prepare-run.ts starts a new bridge beside it) and never pins.
  */
 export function bridgeTransport(descriptor: BridgeDescriptor, pc: PcChannelState): "channel" | "plain" {
+  if (descriptor.legacy) {
+    if (pc.channelPinned) throw new Error(BRIDGE_CHANNEL_GONE);
+    return "plain";
+  }
   if (channelReady(descriptor)) return "channel";
   if (pc.channelPinned) throw new Error(BRIDGE_CHANNEL_GONE);
   if (descriptor.managed_remote !== false && pc.channelBundle) throw new MachineActionRequired(UPDATE_BRIDGE, "update_bridge");
@@ -117,7 +114,8 @@ export async function reachBridge(ssh: SshConnection, descriptor: BridgeDescript
   pins: BridgePins, changed: () => void): Promise<{ url: string; token: string }> {
   const machine = pc?.machine;
   const pin = pc?.remoteIdentity && typeof descriptor.socket_path === "string" ? remotePin(pc.remoteIdentity, descriptor.socket_path) : undefined;
-  if (pin && channelReady(descriptor)) pins.add(pin);
+  // only a registration from this app's own folder pins: one from the old folder never does
+  if (pin && channelReady(descriptor) && !descriptor.legacy) pins.add(pin);
   const { transport, ...endpoint } = await provenTunnel(ssh, descriptor, machine && pin ? { channelPinned: pins.has(pin), channelBundle: pc!.channelUpdate?.(descriptor) === true } : undefined);
   if (!machine) return endpoint;
   if (transport === "channel" && machine.bridge_fallback) {
@@ -168,6 +166,20 @@ export async function registeredBridge(ssh: SshConnection, kind: RemoteHost["kin
     "}",
   ].join("\n"));
   return answer.trim() === "registered";
+}
+
+/**
+ * The one command a person can run on that PC to stop an older bridge left running beside the new one (prepare-run.ts):
+ * it stops only the process at that registration's pid, and only while it is still that bridge, by the start time it
+ * recorded and an ovis-server remote command line. Never by name. Null when it recorded no start time this PC can read
+ * back: then only a restart of that PC is offered.
+ */
+export function leftoverStopCommand(descriptor: Pick<BridgeDescriptor, "pid" | "birth">, kind: RemoteHost["kind"]): string | null {
+  const birth = pinnedBirth(descriptor, kind);
+  if (!birth || !Number.isSafeInteger(descriptor.pid) || descriptor.pid <= 0) return null;
+  const pid = descriptor.pid;
+  if (kind === "windows") return `$p = Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}'; if ($p -and ([DateTimeOffset]$p.CreationDate).ToUnixTimeMilliseconds() -eq ${birth.value} -and $p.CommandLine -like '*ovis-server*remote*') { Stop-Process -Id ${pid} }`;
+  return `${bornAs(pid, birth)} && case "$(ps -o args= -p ${pid})" in *ovis-server*remote*) kill ${pid};; esac`;
 }
 
 /**

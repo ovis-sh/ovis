@@ -121,9 +121,11 @@ function ownFolder(folder: string, create: boolean): void {
 
 /**
  * This socket's entry in the folder older releases used, as this bridge registers: a live one is an older bridge still
- * serving this socket, which this bridge does not register over (it is reached as before, by the app's fallback); a
- * stale one is replaced by this bridge's own (writeLegacyRegistration). Other sockets' entries there belong to other
- * bridges and stay where they are: one moved into the strict folder would pass checks it was never written under.
+ * serving this socket, which this bridge runs beside (it registers in its own folder, on a port of its own) and leaves
+ * alone, entry and process: the app never stops a process it knows only from that folder, which anyone the account trusts
+ * less than itself could have planted. A stale one is replaced by this bridge's own (writeLegacyRegistration). Other
+ * sockets' entries there belong to other bridges and stay where they are: one moved into the strict folder would pass
+ * checks it was never written under.
  */
 function migrateLegacyRegistrations(legacyPath: string): "live" | "replaceable" {
   return liveIn(readDescriptor(legacyPath)) ? "live" : "replaceable";
@@ -208,7 +210,7 @@ export function registerBridge(port: number, token = randomBytes(32).toString("h
   // Registration never overwrites a live bridge. Its credential remains reusable.
   const seen = readDescriptor(path);
   if (liveIn(seen)) return unregistered;
-  if (legacyPath && migrateLegacyRegistrations(legacyPath) === "live") return unregistered;
+  const besideOlder = legacyPath !== undefined && migrateLegacyRegistrations(legacyPath) === "live";
   options.sampled?.();
   const record = newOwnerRecord();
   let body = "";
@@ -222,7 +224,7 @@ export function registerBridge(port: number, token = randomBytes(32).toString("h
       return true;
     });
     if (!registered) return unregistered;
-    if (legacyPath) writeLegacyRegistration(legacyPath, body);
+    if (legacyPath && !besideOlder) writeLegacyRegistration(legacyPath, body);
   } catch (error) {
     // a guard that could not be released (OwnerGuardReleaseFailed) fails the start: this process
     // must not keep serving on a guard it may still hold
