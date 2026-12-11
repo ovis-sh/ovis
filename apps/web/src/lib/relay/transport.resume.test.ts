@@ -732,6 +732,33 @@ describe("E-02 through the web's RelayTransport", () => {
       expect([h.pane.received, h.opened("e2ee_hello")]).toEqual([["keys:ctrl+c"], 1]);
     });
 
+    for (const gap of [1_000, 3_000]) {
+      it(`a named key the PC took, its receipt lost with the carrier, then a gap of ${gap / 1000} s: ${gap > LATE_INPUT_MS ? "a fresh handshake" : "a resume that brings the receipt"}, the PC received it once, and no draft holds it`, async () => {
+        const h = await setup();
+        const pane = paneOf(h);
+        const receipts: number[] = [];
+        h.socket.on((message) => { if (message.type === "input-result") receipts.push(message.id); });
+        // only what the PC sends back is held: the key goes, its receipt does not come
+        h.live.rule = (direction, data) => direction === "toPhone" && typeof data !== "string" ? "hold" : "pass";
+        expect(h.socket.sendKeys(PANE, ["ctrl+c"])).toBe(true);
+        await until(() => h.pane.received.length === 1 && h.live.kept.toPhone.length > 0, "the key at the PC and its receipt held");
+        h.plans.relay.push({}, {});
+        const next = await gapThenBack(h, gap);
+        if (gap > LATE_INPUT_MS) {
+          expect(next).toBe("hello");
+          h.clock.advance(0);
+          await until(() => h.opened("e2ee_hello") === 2 && h.socket.canInput(PANE), "the fresh channel and its pane");
+        } else {
+          expect(next).toBe("resume");
+          await h.resumed();
+          await until(() => receipts.length === 1, "the key's receipt after the resume");
+          expect(h.opened("e2ee_hello")).toBe(1);
+        }
+        expect(h.pane.received).toEqual(["keys:ctrl+c"]);
+        expect(pane.draft.text).toBe("");
+      });
+    }
+
     it("a submit pressed while the terminal's probe waits for its pong, then a cut and a gap of 3 s: a fresh handshake, and the PC never receives it", async () => {
       const h = await setup();
       jest.useFakeTimers();

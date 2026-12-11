@@ -173,6 +173,9 @@ export class CoreAttachSession {
   private paused = false;
   private owed = 0;
   private typed: { data: string; automatic: boolean }[] = [];
+  /** the hand-over of the last bytes typed (handedOver); while they wait for the channel, settled once it opens or the attach ends */
+  private handover: Promise<boolean> = Promise.resolve(true);
+  private waitingChannel: { readonly promise: Promise<boolean>; readonly resolve: (handed: boolean | Promise<boolean>) => void } | null = null;
   private display: Display = {};
   private sentDisplay = "{}";
   /**
@@ -214,6 +217,8 @@ export class CoreAttachSession {
       if (ended) return;
       ended = true;
       this.closed = true;
+      this.waitingChannel?.resolve(false);
+      this.waitingChannel = null;
       const tail = decoder.decode();
       if (tail) options.onData(tail);
       options.onExit(code);
@@ -253,6 +258,8 @@ export class CoreAttachSession {
       if (this.cols !== options.cols || this.rows !== options.rows) channel.resize(this.cols, this.rows);
       for (const { data, automatic } of this.typed) this.send(data, automatic);
       this.typed = [];
+      this.waitingChannel?.resolve(this.handover);
+      this.waitingChannel = null;
       this.settle();
       this.report();
       // the viewer's terminal answers through write(), as it answered `hc attach`
@@ -282,9 +289,16 @@ export class CoreAttachSession {
     // a lone cursor key goes in the form the program reads now, whichever the viewer's terminal still believed in
     const key = automatic ? null : CURSOR_KEY.exec(rest);
     const typed = key ? `${this.keyModes.applicationCursor ? "\x1bO" : "\x1b["}${key[1]}` : rest;
-    if (this.channel) this.send(typed, automatic);
-    else this.typed.push({ data: typed, automatic });
+    this.type(typed, automatic);
     return true;
+  }
+
+  /**
+   * Settles once hc's pipe took everything typed here so far (write, typeLiterally): true, or false when it could not, or
+   * the attach ended before its channel opened. hc connect reads its pipe in order, so the last bytes' hand-over is all of them.
+   */
+  handedOver(): Promise<boolean> {
+    return this.handover;
   }
 
   /**
@@ -313,9 +327,19 @@ export class CoreAttachSession {
    */
   typeLiterally(bytes: string): boolean {
     if (this.closed) return false;
-    if (this.channel) this.send(bytes, false);
-    else this.typed.push({ data: bytes, automatic: false });
+    this.type(bytes, false);
     return true;
+  }
+
+  private type(data: string, automatic: boolean): void {
+    if (this.channel) {
+      this.send(data, automatic);
+      return;
+    }
+    this.typed.push({ data, automatic });
+    const waiting = this.waitingChannel ?? Promise.withResolvers<boolean>();
+    this.waitingChannel = waiting;
+    this.handover = waiting.promise;
   }
 
   /** Follows the program's keyboard modes in hc's stream (KeyModeTracker). */
@@ -326,6 +350,7 @@ export class CoreAttachSession {
   private send(data: string, automatic: boolean): void {
     if (automatic) this.channel!.writeAutomatic(data);
     else this.channel!.write(data);
+    this.handover = this.channel!.handedOver();
   }
 
   resize(cols: number, rows: number): void {

@@ -310,7 +310,7 @@ export type ServerMessage =
    * may or may not have arrived. Older bridges never send it. */
   | { type: "insert-result"; id: number; pane_id: string; ok: boolean; code?: string; message?: string }
   /** the answer to an `input` with an `id` (feature "input-receipt") or `keys` with one (feature "keys-receipt"): ok
-   * once its bytes were written to the pty or herdr took them, never that the program read them; a refusal names why (an error frame says it to the user too).
+   * once its bytes were written to the pty, herdr-core's attach pipe or herdr took them, matched by id and not ordered, never that the program read them; a refusal names why (an error frame says it to the user too).
    * Input whose connection ended before its turn is never typed, and nothing answers it. */
   | { type: "input-result"; id: number; pane_id: string; ok: boolean; code?: string }
   /** Owner-only receipt and state; only an explicit removed outcome permits deleting a retained client message.

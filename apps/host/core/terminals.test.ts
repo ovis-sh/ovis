@@ -728,7 +728,7 @@ function corePane() {
     result: { channel: 1, automatic_input: false, resize_notifications: false, terminal: {
       address: "term_0", argv: [], cols: 80, created_ms: 0, cwd: pane.cwd, labels: {}, rows: 24, screen: "", state: "running",
     } },
-    channel: { id: 1, automaticInput: false, close, credit() {}, resize() {}, write() {}, writeAutomatic() {}, focus() {}, facts() {} },
+    channel: { id: 1, automaticInput: false, close, credit() {}, resize() {}, write() {}, writeAutomatic() {}, handedOver: async () => true, focus() {}, facts() {} },
   });
   let opening = Promise.withResolvers<void>();
   spyOn(coreRuntime, "coreConnection").mockImplementation(() => {

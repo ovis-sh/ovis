@@ -265,6 +265,29 @@ it("numbers a named key sent before the bridge said what it takes, and fences it
   } finally { current.client.close(); }
 });
 
+it("keeps a named key numbered before a bridge without ping said it gives keys receipts until its receipt, and trusts the typing nothing will confirm", () => {
+  const checks: (() => boolean)[] = [];
+  setTransport({ ...nativeTransport, onResumeCheck: (check) => { checks.push(check); return () => {}; } });
+  const client = new HerdrSocket("ws://test/ws");
+  client.trustFeatures(() => false);
+  client.attach("w1:p1", 80, 24);
+  client.connect();
+  const socket = FakeSocket.last;
+  try {
+    socket.open();
+    socket.receive({ type: "features", features: ["input-ready"], connection: "c1", herdr_lifetime: "replaced" });
+    socket.receive({ type: "input-ready", pane_id: "w1:p1" });
+    expect(client.sendInput("w1:p1", "x")).toBe(true);
+    expect(client.sendKeys("w1:p1", ["Enter"])).toBe(true);
+    expect(socket.sent.filter((frame) => frame.type === "keys")).toEqual([{ type: "keys", pane_id: "w1:p1", keys: ["Enter"], id: 2 }]);
+    // no ping and no input-receipt: the typing has nothing to confirm it and is trusted; the key has its receipt to come
+    socket.receive(snapshot(["input-ready", "keys-receipt"]));
+    expect(checks[0]!()).toBe(false);
+    socket.receive({ type: "input-result", id: 2, pane_id: "w1:p1", ok: true });
+    expect(checks[0]!()).toBe(true);
+  } finally { client.close(); setTransport(nativeTransport); }
+});
+
 it("numbers typing for a bridge that gives input receipts, never xterm's own replies, and marks only a Stop as one", () => {
   const receipts = ready(["input-receipt"]);
   const older = ready(["ping"]);

@@ -7,6 +7,15 @@ import { confirmInput, fenceInput } from "./wsInput.ts";
 import type { AttachState, SocketPorts, SocketState } from "./wsState.ts";
 import { matchesRequest, resolveRequest } from "./wsSubmit.ts";
 
+/** Drops from `held` what waits for a pong (no `id`), keeping what waits for its receipt. */
+function keepNumbered<T extends { id?: number }>(held: Map<string, T[]>): void {
+  for (const [paneId, entries] of held) {
+    const numbered = entries.filter((entry) => entry.id !== undefined);
+    if (numbered.length > 0) held.set(paneId, numbered);
+    else held.delete(paneId);
+  }
+}
+
 /** What one socket's frames share from its connect on; each connect starts its own. */
 export interface Link {
   readonly socket: WebSocketLike;
@@ -137,7 +146,12 @@ const STEPS: readonly Step[] = [
     for (const entry of [...conn.unconfirmed.values()].flat()) unanswered(entry, entry.text === undefined ? "keys-receipt" : "input-receipt");
     for (const entry of [...conn.unconfirmedSecrets.values()].flat()) unanswered(entry, "input-receipt");
     if (conn.features.has("ping")) fenceInput(conn, ports);
-    else { conn.unconfirmed.clear(); conn.unconfirmedSecrets.clear(); conn.inputFence = null; }
+    else {
+      // no pong will come: what waits for one is trusted, what waits for its receipt still waits
+      keepNumbered(conn.unconfirmed);
+      keepNumbered(conn.unconfirmedSecrets);
+      conn.inputFence = null;
+    }
     if (!conn.features.has("input-ready")) for (const pane of conn.outputSeen) if (conn.attached.has(pane)) conn.inputReady.add(pane);
     // Capabilities arrive after open's role/attach replay. Restore only current interest,
     // never send an unknown frame to an older bridge or replay a hidden/detached chat.
