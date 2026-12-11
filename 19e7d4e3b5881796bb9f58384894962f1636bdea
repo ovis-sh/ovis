@@ -1,0 +1,19 @@
+Red run and green run (recorded 2026-12-11 via dori heavy; no commit rewritten): the new registry-permissions cases on this commit's parent remote-host.ts (271164736), then on this commit (typecheck, lint, registry tests 3 runs, the machines and routes suites). Two earlier green runs failed on this change's own mistakes (a ${HOME%/} the template literal took for itself; an empty body's path lost to a trim), fixed before this commit.
+
+2026-12-11T15:56:42Z run=devswha-ThinkStation-P620-20261212005633-2624911 session=ovis-test removed=0 ids= failed=0
+== RED on parent (271164736)
+(fail) reading a PC's bridge registrations from ~/.ovis/bridges under one strict rule > refuses a home folder that is itself a link, naming it [16.03ms]
+(fail) reading a PC's bridge registrations from ~/.ovis/bridges under one strict rule > refuses a bridges folder whose listing cannot be read, never taking it for empty [7.85ms]
+(fail) reading a PC's bridge registrations from ~/.ovis/bridges under one strict rule > refuses a registration too big or not a registration, naming it, so no older one stands in for it [13.31ms]
+(pass) reading a PC's bridge registrations from ~/.ovis/bridges under one strict rule > takes a readable, empty bridges folder for an empty registry [7.56ms]
+ 1 pass
+ 3 fail
+== GREEN
+TYPECHECK-RC 0
+LINT-RC 0
+$ bun scripts/ratchets/lint.ts --type-aware --deny-warnings apps/cli apps/desktop apps/host apps/mobile apps/push-relay apps/relay apps/telemetry apps/tui apps/web packages server scripts
+lint: clean (each file at or under its ceiling)
+ 0 fail
+ 87 pass
+ 0 fail
+ 1465 pass
