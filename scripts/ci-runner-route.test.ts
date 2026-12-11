@@ -505,10 +505,14 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
     it("reads every run's jobs while the CI-only runners may take a batch, though the pool and the shared VMs wait long", () => {
       const ci = { ...queueFirst, VM_CI_LABELS: JSON.stringify(ciLabels) };
       // run 1: a pool job and a shared VM job have waited 300 s (past both limits, where the scan used to stop); run 2: a CI-only job started after the heartbeat counted
-      // six idle there. Five are left: the browser jobs go hosted, the live contract's three to the CI-only label
+      // seven idle there. Six are left: the browser jobs go hosted, the live contract's three to the CI-only label. Run 2
+      // missed, the seven would take the browser jobs.
       const late = actions({ in_progress: { 1: running(2, vmLabels), 2: running(1, ciLabels, 10) }, queued: { 1: [...waiting(1, 300), ...waiting(1, 300, vmLabels)] } });
-      const [linux, , , hc] = moved({ ...ci, VM_RUNNERS: `${runners(10, 8)} 6`, FAKE_GH: late });
+      const lateEnv = { ...ci, VM_RUNNERS: `${runners(10, 9)} 7`, FAKE_GH: late };
+      const [linux, , , hc] = moved(lateEnv);
       expect([linux, hc]).toEqual([hosted, ciLabels]);
+      // the six counted, less the live contract's three
+      expect(route(lateEnv).stderr).toContain("herdr-core live contract: self-hosted [\"self-hosted\",\"ovis-vm-ci\"] (CI_VM_FIRST, 8 VM runners free after this run's browser jobs, 3 CI-only and 0 shared, for its 3 jobs)");
     });
 
     it("sends what the preferred runners cannot take to CI_LINUX_COMMON_LABELS, never GitHub-hosted", () => {
@@ -644,13 +648,17 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
 
     it("counts the jobs queued for the CI-only label as VM jobs", () => {
       const queued = actions({ queued: { 2: waiting(2, 30, ciLabels) } });
-      // seven free less two queued: five; the CI-only six less two are four, too few for the seven browser jobs, and the
-      // one shared is the reserve
-      expect(moved({ ...queueFirst, VM_CI_LABELS: JSON.stringify(ciLabels), VM_RUNNERS: `${runners(10, 7)} 6`, FAKE_GH: queued })).toEqual([hosted, ovis, ovis, ciLabels]);
-      expect(route({ ...queueFirst, VM_CI_LABELS: JSON.stringify(ciLabels), VM_RUNNERS: `${runners(10, 7)} 6`, FAKE_GH: queued }).stderr).toContain("2 queued");
-      // with CI_VM_CI_LABELS unset since and no fourth count, the jobs still queued there count too: eight free less two
-      // leave six, too few for the seven browser jobs with two kept, enough for the live contract's three
-      expect(moved({ ...first, VM_RUNNERS: runners(10, 8), FAKE_GH: queued })).toEqual([hosted, ovis, ovis, vmLabels]);
+      // eight free less two queued: six; the CI-only seven less two are five, too few for the seven browser jobs (the
+      // seven alone would take them), and the one shared is the reserve
+      const ciQueued = { ...queueFirst, VM_CI_LABELS: JSON.stringify(ciLabels), VM_RUNNERS: `${runners(10, 8)} 7`, FAKE_GH: queued };
+      expect(moved(ciQueued)).toEqual([hosted, ovis, ovis, ciLabels]);
+      expect(route(ciQueued).stderr).toContain("CI_VM_FIRST: 6 VM runners free for 7 jobs and 2 kept free; CI_VM_RUNNERS ");
+      expect(route(ciQueued).stderr).toContain("0 VM jobs running, 2 queued");
+      // with CI_VM_CI_LABELS unset since and no fourth count, the jobs still queued there count too: nine free less two
+      // leave seven, too few for the seven browser jobs with two kept (the nine alone would take them), enough for the
+      // live contract's three
+      expect(moved({ ...first, VM_RUNNERS: runners(10, 9), FAKE_GH: queued })).toEqual([hosted, ovis, ovis, vmLabels]);
+      expect(route({ ...first, VM_RUNNERS: runners(10, 9), FAKE_GH: queued }).stderr).toContain("CI_VM_FIRST: 7 VM runners free for 7 jobs and 2 kept free; CI_VM_RUNNERS ");
       expect(moved({ ...first, VM_RUNNERS: runners(10, 9), FAKE_GH: actions({}) })).toEqual([vmLabels, ovis, ovis, hosted]);
     });
 
