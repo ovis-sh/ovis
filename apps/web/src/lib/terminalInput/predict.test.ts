@@ -578,6 +578,24 @@ describe("fresh prompts", () => {
     expect(seen.slice(1).map((drawn) => patchCells(drawn.patch))).toEqual([[], [], []]);
   });
 
+  test("a line of keys that start no epoch (Up to recall, then Enter) still needs a fresh prompt before the next line", async () => {
+    const h = await harness();
+    const { frame, seen } = recorder(h);
+    h.server(PROMPT);
+    frame();
+    h.type("\x1b[A");
+    frame();
+    h.type("\r");
+    h.type("x");
+    frame();
+    // the recalled line's redraw lands only now, its first cell the key typed at the read, the cursor past it
+    h.server("xfoo");
+    frame();
+    h.type("y");
+    frame();
+    expect(seen.map((drawn) => patchCells(drawn.patch))).toEqual([[], [], [], [], []]);
+  });
+
   test("the first line after an attach waits for a prompt drawn live: a replayed prompt starts nothing", async () => {
     const h = await harness();
     h.replay(PROMPT);

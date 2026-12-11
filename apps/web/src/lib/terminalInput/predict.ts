@@ -185,8 +185,10 @@ export class EchoPredictor {
   pending(): boolean { return this.state.kind === "epoch"; }
 
   /** a new attach, a replay, a resize, a composition: every guess goes in a frame asked for now, and the next key waits;
-   *  a stop after a wrong guess stays (only the line editor stopping and starting lifts it) */
+   *  a stop after a wrong guess stays (only the line editor stopping and starting lifts it). Whether or not a line was
+   *  being guessed (Up to recall one starts none), the next line starts only at a prompt drawn after this */
   drop(): void {
+    this.promptAfter = this.screen.received();
     if (this.state.kind !== "epoch") return;
     this.end();
     this.screen.requestFrame();
