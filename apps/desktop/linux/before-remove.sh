@@ -96,9 +96,10 @@ config_names_socket() {
 # the inodes of the listening sockets bound at exactly $1, from /proc/net/unix: Num: RefCount Protocol Flags Type St
 # Inode Path, the path being the rest of the line, spaces and all; Flags 00010000 is a listening socket
 listening_inodes() {
-  awk -v path="$1" 'NR > 1 && match($0, /^ *[0-9A-Fa-f]+: [0-9A-Fa-f]+ [0-9A-Fa-f]+ [0-9A-Fa-f]+ [0-9A-Fa-f]+ [0-9A-Fa-f]+ +[0-9]+ /) {
+  # the path through the environment: awk reads escapes such as \t in a -v value, never in ENVIRON
+  LISTENING_PATH="$1" awk 'NR > 1 && match($0, /^ *[0-9A-Fa-f]+: [0-9A-Fa-f]+ [0-9A-Fa-f]+ [0-9A-Fa-f]+ [0-9A-Fa-f]+ [0-9A-Fa-f]+ +[0-9]+ /) {
     split(substr($0, 1, RLENGTH), field, " ")
-    if (field[4] == "00010000" && substr($0, RLENGTH + 1) == path) print field[7]
+    if (field[4] == "00010000" && substr($0, RLENGTH + 1) == ENVIRON["LISTENING_PATH"]) print field[7]
   }' /proc/net/unix
 }
 
