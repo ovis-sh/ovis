@@ -117,5 +117,23 @@ final class RegistryCheckTests: XCTestCase {
         let linked = try read("mv \"$r/a1.json\" \"$HOME/elsewhere.json\"; ln -s \"$HOME/elsewhere.json\" \"$r/a1.json\"", RegistryCheck.reading("true"))
         XCTAssertEqual(SshCommands.parseDiscovery("Darwin\narm64\n" + linked).port, 0, linked)
     }
+
+    /// A Mac account's login shell is zsh, where a glob that matches nothing ends the whole command: an old registry
+    /// folder with no registration must still let the rest of the discovery (the launcher test) run.
+    func testAnEmptyOldRegistryLetsAZshLoginShellGoOn() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("ovis-registry-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: home.appendingPathComponent(".config/herdr-web-ui/bridges"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        process.arguments = ["-f", "-c", RegistryCheck.reading("true") + "echo launcher=launchd"]
+        process.environment = ["HOME": home.path, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
+        let out = Pipe()
+        process.standardOutput = out
+        try process.run()
+        let answer = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        process.waitUntilExit()
+        XCTAssertEqual(SshCommands.parseDiscovery("Darwin\narm64\n" + answer).launcher, "launchd", answer)
+    }
     #endif
 }
