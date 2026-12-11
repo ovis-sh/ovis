@@ -1,16 +1,15 @@
 /**
  * The journal of this server's move (`runtime-move-<port>.json` in the state folder) and the one lock every writer of it
- * holds: a kernel lock named for the journal's path (platform/kernel-lock.ts), which the live writer of a move holds from
- * its first save to its outcome and the kernel frees when that process dies. So a journal whose lock is held belongs to a
+ * holds: flock(2) on one file beside it (takeJournalLock), which the live writer of a move holds from its first save to its
+ * outcome and the kernel frees when that process dies. So a journal whose lock is held belongs to a
  * live writer, and one whose lock is free and still mid-move belongs to a server that stopped. Settling, setting aside
  * and reopening take the same lock first, and change nothing while it is held.
  */
-import { existsSync, readdirSync, readFileSync, realpathSync, renameSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { existsSync, readdirSync, readFileSync, renameSync } from "node:fs";
+import { join } from "node:path";
 import type { RuntimeName } from "../../../../packages/protocol/machines.ts";
 import type { MoveStatus } from "../../../../packages/protocol/runtime-move.ts";
 import { writePrivateState } from "../../platform/private-state.ts";
-import { abstractSocketLock, KernelLockFailed, namedMutexLock } from "../../platform/kernel-lock.ts";
 import { MoveLockUnsafe, takeClaimLock } from "./runtime-move-lock.ts";
 
 type Phase = "ending" | "building" | "starting" | "switching" | "rolling_back";
@@ -49,14 +48,28 @@ export const journalPath = (stateDir: string, port: JournalKey): string => join(
 /** What is at the journal's name: nothing, a file that is no journal (kept, never taken for none), or a move's journal. */
 export type JournalFile = { kind: "none" } | { kind: "unreadable" } | { kind: "move"; journal: MoveJournal };
 
+const STATES = new Set<string>(["ending", "building", "starting", "switching", "rolling_back", "committed", "done", "rolled_back", "interrupted"]);
+const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
+const isText = (value: unknown): value is string => typeof value === "string";
+const optional = (value: unknown, is: (value: unknown) => boolean): boolean => value === undefined || is(value);
+const listOf = (value: unknown, is: (entry: Record<string, unknown>) => boolean): boolean => Array.isArray(value) && value.every((entry) => isRecord(entry) && is(entry));
+
+/** Every field the move's state reads, of the type it reads it as: anything else is no journal of this version's. */
+function isJournal(value: unknown): value is MoveJournal {
+  return isRecord(value) && isText(value["id"]) && value["id"] !== "" && isText(value["state"]) && STATES.has(value["state"])
+    && optional(value["reason"], isText) && optional(value["core"], isText) && optional(value["source"], isText) && optional(value["uncleared"], (flag) => flag === true)
+    && listOf(value["ended"], (entry) => isText(entry["pane_id"]) && isText(entry["agent"]) && Array.isArray(entry["argv"]) && entry["argv"].every(isText)
+      && (entry["session"] === null || isText(entry["session"])) && optional(entry["reopen"], isText))
+    && listOf(value["left"], (entry) => isText(entry["pane_id"]) && isText(entry["agent"]) && isText(entry["why"]))
+    && optional(value["moved"], (moved) => listOf(moved, (entry) => isText(entry["pane_id"]) && isText(entry["agent"]) && optional(entry["terminal"], isText)));
+}
+
 export function inspectJournal(stateDir: string, port: JournalKey): JournalFile {
   const path = journalPath(stateDir, port);
   if (!existsSync(path)) return { kind: "none" };
   try {
     const value: unknown = JSON.parse(readFileSync(path, "utf8"));
-    return value !== null && typeof value === "object" && typeof (value as MoveJournal).id === "string" && Array.isArray((value as MoveJournal).ended)
-      ? { kind: "move", journal: value as MoveJournal }
-      : { kind: "unreadable" };
+    return isJournal(value) ? { kind: "move", journal: value } : { kind: "unreadable" };
   } catch {
     return { kind: "unreadable" };
   }
@@ -93,38 +106,16 @@ export function ownMoveIds(stateDir: string, port: JournalKey): Set<string> {
 export interface JournalLock { release: () => void }
 
 /**
- * The journal's lock, named for its real path, or null while another holder has it (this process included): an
- * abstract socket on Linux, a named mutex on Windows, an flock beside it elsewhere. One that cannot be taken at all is
- * treated as held: nothing is changed without it.
+ * The journal's lock, or null while another holder has it (this process included): flock(2) on one file beside the
+ * journal (`runtime-move-<key>.journal.lock`), as the move lock takes its own (runtime-move-lock.ts), so every server that
+ * opens that file contends, whatever path, mount or network namespace it reaches the folder by. Moves run on Linux and
+ * macOS only; one that cannot be taken at all is treated as held: nothing is changed without it.
  */
 export function takeJournalLock(stateDir: string, port: JournalKey): JournalLock | null {
-  const path = resolve(journalPath(stateDir, port));
-  let key = path;
-  try { key = join(realpathSync(dirname(path)), basename(path)); } catch { /* a folder not made yet: its plain path */ }
-  const name = `ovis-move-journal-${Bun.hash(key).toString(36)}`;
   try {
-    switch (process.platform) {
-      case "linux":
-      case "android": {
-        const release = abstractSocketLock(`${name}-${process.getuid!()}`);
-        return release === null ? null : { release };
-      }
-      case "win32": {
-        const release = namedMutexLock(`Local\\${name}`);
-        return release === null ? null : { release };
-      }
-      case "darwin":
-      case "aix":
-      case "cygwin":
-      case "freebsd":
-      case "haiku":
-      case "netbsd":
-      case "openbsd":
-      case "sunos":
-        return takeClaimLock(`${path}.lock`);
-    }
+    return takeClaimLock(join(stateDir, `runtime-move-${port}.journal.lock`));
   } catch (error) {
-    if (error instanceof KernelLockFailed || error instanceof MoveLockUnsafe) {
+    if (error instanceof MoveLockUnsafe) {
       console.warn(`Ovis: the move journal's lock could not be taken, so the journal is left as it is: ${error.message}`);
       return null;
     }

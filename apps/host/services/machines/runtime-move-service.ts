@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { HerdrRuntimeFacts, RuntimeName } from "../../../../packages/protocol/machines.ts";
@@ -20,9 +20,9 @@ import { coreSocket } from "../../../../packages/hc/core-socket.ts";
 import { LAYOUT_DOC } from "../../../../packages/hc/snapshot.ts";
 import { importUnavailable, moveUnavailable, planMove, storeResume, type MoveFacts } from "./runtime-move.ts";
 import { MoveLockUnsafe, moveLockPath, takeMoveLock, type MoveLockHandle } from "./runtime-move-lock.ts";
-import { interruptedStatus, listCore, reopenAgents, type CoreListing, type ReopenFacts } from "./runtime-move-reopen.ts";
+import { interruptedStatus, listCore, reopenAgents, type CoreListing, type HerdrAt, type ReopenFacts } from "./runtime-move-reopen.ts";
 import { runMove, type MoveDestination, type MoveSource } from "./runtime-move-run.ts";
-import { archiveJournal, journalStatus, ownMoveIds, settleJournal, switchedMove, takeJournalLock, type JournalKey, type JournalLock, type ShownJournal } from "./runtime-move-journal.ts";
+import { archiveJournal, journalPath, journalStatus, ownMoveIds, settleJournal, switchedMove, takeJournalLock, type JournalKey, type JournalLock, type ShownJournal } from "./runtime-move-journal.ts";
 import { endableShells, endShells, hcPreviousMoveCore, lookAtCore, previousMove, type CoreLook, type PreviousMoveCore, type ShellTarget } from "./runtime-move-previous.ts";
 import type { SessionHistoryOptions } from "../../panes/session-history.ts";
 import { MOVE_LABEL } from "../../herdr-core/core-wire-parts.ts";
@@ -53,6 +53,8 @@ export interface MoveServiceOptions {
   destination?: (stateDir: string, id: string, core: string) => Promise<MoveDestination & { close: () => void }>;
   /** this server's herdr, as a move ends and starts its agents (herdrSource) unless a test gives another */
   source?: MoveSource;
+  /** herdr at a socket a reopen checked: herdrAtSocket unless a test gives another */
+  reopenAt?: (endpoint: string) => HerdrAt;
   /** how an interrupted move's core is listed: straight over its socket (listCore) unless a test gives another */
   coreListing?: CoreListing;
   importFrom?: ImportFrom;
@@ -106,7 +108,8 @@ export interface MoveService {
    * move is interrupted.
    */
   reopen: (move: string, panes: readonly string[]) => Promise<"no_offer" | "already_moving" | "locked" | { lock_unsafe: string } | "changed" | "not_owner" | MoveReopenResponse>;
-  cancel: () => void;
+  /** ends a wait, or sets aside the interrupted result whose journal id is `move` (any other id changes nothing) */
+  cancel: (move?: string) => void;
   /**
    * Ends the command a shell pane runs while the move waits, as the person would: Ctrl+C in the pane's
    * input lane, or with `force`, only after that Ctrl+C left the same command running FORCE_AFTER_MS,
@@ -126,6 +129,30 @@ export interface MoveService {
 
 export type InputLane = <T>(paneId: string, task: () => T | Promise<T>) => Promise<T>;
 
+/** A pane as a move reads it: its agent and whether its shell is in front, at `socket` (none: the herdr this server serves). */
+async function paneNow(read: (paneId: string) => Promise<Pick<PaneInfo, "agent" | "agent_status" | "agent_session">>, paneId: string, socket?: string): ReturnType<MoveSource["pane"]> {
+  try {
+    const pane = await read(paneId);
+    const info = await paneProcessInfo(paneId, socket).catch(() => undefined);
+    const shellInFront = info?.shell_pid == null || info.foreground_process_group_id == null ? null : info.foreground_process_group_id === info.shell_pid;
+    return { agent: pane.agent ?? null, status: pane.agent_status, session: pane.agent_session?.value ?? null, shellInFront };
+  } catch { return null; }
+}
+
+/** herdr at `socket`, every read and start of a reopen naming it (runtime-move-reopen.ts herdrOf). */
+export function herdrAtSocket(socket: string): HerdrAt {
+  return {
+    panes: async () => (await sessionSnapshot(socket)).panes,
+    source: {
+      pane: (paneId) => paneNow((id) => paneGet(id, socket), paneId, socket),
+      start: async (paneId, argv) => {
+        const started = await agentLaunch(paneId, { kind: argv[0]!, args: argv.slice(1) }, undefined, undefined, { socket });
+        if (!started.agent_started) throw new HerdrError(started.error.code, started.error.message);
+      },
+    },
+  };
+}
+
 export function herdrSource(
   holdsPending: (paneId: string) => boolean,
   inputEmpty: MoveSource["inputEmpty"],
@@ -134,14 +161,7 @@ export function herdrSource(
   read: (paneId: string) => Promise<Pick<PaneInfo, "agent" | "agent_status" | "agent_session">> = paneGet,
 ): MoveSource {
   return {
-    pane: async (paneId) => {
-      try {
-        const pane = await read(paneId);
-        const info = await paneProcessInfo(paneId).catch(() => undefined);
-        const shellInFront = info?.shell_pid == null || info.foreground_process_group_id == null ? null : info.foreground_process_group_id === info.shell_pid;
-        return { agent: pane.agent ?? null, status: pane.agent_status, session: pane.agent_session?.value ?? null, shellInFront };
-      } catch { return null; }
-    },
+    pane: (paneId) => paneNow(read, paneId),
     holdsPending,
     inputEmpty,
     // in the pane's input lane, behind anything typed or sent through Ovis before it and ahead of anything
@@ -399,10 +419,13 @@ export function moveService(given: MoveServiceOptions): MoveService {
   };
   /** the journal the status was shown from, which setting it aside must still find there; null where none */
   let shown: ShownJournal | null = null;
-  /** a journal a live writer held when last looked at: settled again on the next read */
-  let pending = false;
+  /**
+   * the result shown from a journal another writer held, or one no longer on disk, which the next read settles again: only
+   * while that very result is the state, never over a wait or move this server started since
+   */
+  let pendingFor: MoveStatus | null = null;
   const settle = (): MoveStatus => {
-    pending = false;
+    pendingFor = null;
     shown = null;
     if (options.serving() === "herdr-core" && !options.accepted() && switchedMove(options.stateDir, key)) return { state: "moving", step: "switching", done: 0, total: 1 };
     const settled = settleJournal(options.stateDir, key, options.serving(), coreServedByAnother);
@@ -410,7 +433,7 @@ export function moveService(given: MoveServiceOptions): MoveService {
       case "none": return { state: "idle" };
       // kept as it is and shown as a result: a new move sets it aside, never deleted
       case "unreadable": shown = { id: null, state: "unreadable" }; return { state: "interrupted", reason: "journal_unreadable", left: [] };
-      case "pending": pending = true; shown = settled.shown; return settled.status;
+      case "pending": pendingFor = settled.status; shown = settled.shown; return settled.status;
       case "move": {
         const { journal } = settled;
         if (journal) shown = { id: journal.id, state: journal.state };
@@ -447,7 +470,7 @@ export function moveService(given: MoveServiceOptions): MoveService {
     return at === undefined ? current : { ...current, revision: Bun.hash(`${current.revision}\0${at}`).toString(36) };
   };
   const source = options.source ?? herdrSource(options.holdsPending, options.inputEmpty, options.lane);
-  const reopenFacts: ReopenFacts = { owner: () => options.serving() === "herdr" ? sourceEndpoint() : null, listing: options.coreListing ?? listCore, panes: async () => (await deps.snapshot()).panes, source };
+  const reopenFacts: ReopenFacts = { owner: () => options.serving() === "herdr" ? sourceEndpoint() : null, listing: options.coreListing ?? listCore, at: options.reopenAt ?? herdrAtSocket };
   const earlier = options.previousCore ?? hcPreviousMoveCore();
   const build = options.destination ?? coreDestination;
   let unasked: string | null = null;
@@ -511,7 +534,10 @@ export function moveService(given: MoveServiceOptions): MoveService {
       status = journalStatus(journal) ?? { state: "idle" };
       shown = { id: journal.id, state: journal.state };
     } catch (error) {
-      if (!abandoned()) status = { state: "rolled_back", reason: `failed: ${error instanceof Error ? error.message : String(error)}`, left: [] };
+      // another move's journal at its name, or another writer holding it: that one is read and settled, never a result
+      // with nothing shown
+      const taken = error instanceof Error && (error.message === "journal_taken" || error.message === "journal_busy");
+      if (!abandoned()) status = taken ? settle() : { state: "rolled_back", reason: `failed: ${error instanceof Error ? error.message : String(error)}`, left: [] };
     } finally {
       reserved?.();
       destination?.close();
@@ -666,7 +692,9 @@ export function moveService(given: MoveServiceOptions): MoveService {
   return {
     read: async () => {
       // a journal another live writer held, or a switch that has had its time: settled again now
-      if (!running && (pending || (status.state === "moving" && status.step === "switching"))) status = settle();
+      // or a journal an idle server finds there now (a writer that came and died since): read and settled
+      const found = status.state === "idle" && existsSync(journalPath(options.stateDir, key));
+      if (!running && (status === pendingFor || found || (status.state === "moving" && status.step === "switching"))) status = settle();
       // a wait dropped for a moved herdr, here or by the wait's own timer, is told with the plan it waited on
       dropMovedSource();
       if (droppedPlan !== null && status.state === "rolled_back") return { available: true, plan: droppedPlan, status, mode: "import" };
@@ -678,7 +706,7 @@ export function moveService(given: MoveServiceOptions): MoveService {
       let view: MoveStatus = status;
       if (status.state === "interrupted" && !running && shown?.id) {
         const fresh = await interruptedStatus(options.stateDir, key, reopenFacts, shown.id);
-        if (fresh === null && status === asked) pending = true;
+        if (fresh === null && status === asked) pendingFor = status;
         view = fresh ?? status;
       }
       const answer = (): MoveStatus => status === asked ? view : status;
@@ -733,17 +761,6 @@ export function moveService(given: MoveServiceOptions): MoveService {
         // a second copy beside what an earlier move left running there: the person ends that first. Looked at again under the lock (go)
         const refused = refusalOf(await lookAtEarlier(importing ? probe.core : undefined));
         if (refused !== null) return refused;
-        // a new start after a move a stopped server left: the person has seen it; it is set aside, never deleted
-        if (status.state === "interrupted" || status.state === "rolled_back") {
-          // only the journal shown, under its lock: one a live writer holds is a move in progress, another one there now is
-          // looked at again
-          const aside = shown === null ? "archived" : archiveJournal(options.stateDir, key, shown);
-          if (aside === "busy") return "already_moving";
-          if (aside === "changed") { pending = true; return "plan_changed"; }
-          status = { state: "idle" };
-          shown = null;
-          droppedPlan = null;
-        }
         // the herdr the plan is read from now is the one the wait and the run keep, with its lock
         if (importFrom !== undefined) {
           const found = importFrom.source();
@@ -752,6 +769,17 @@ export function moveService(given: MoveServiceOptions): MoveService {
         }
         const current = await plan();
         if (current.revision !== revision) return "plan_changed";
+        // a new start after a move that ended or stopped (a finished import's included, its terminals all gone, as the look
+        // above found): only once the start is good, set aside, never deleted. Only the journal shown, under its lock: one
+        // a live writer holds is a move in progress, another one there now is looked at again
+        if (status.state === "interrupted" || status.state === "rolled_back" || status.state === "done") {
+          const aside = shown === null ? "archived" : archiveJournal(options.stateDir, key, shown);
+          if (aside === "busy") return "already_moving";
+          if (aside === "changed") { pendingFor = status; return "plan_changed"; }
+          status = { state: "idle" };
+          shown = null;
+          droppedPlan = null;
+        }
         if (stopped) return "unavailable";
         try {
           held = await takeMoveLock(lockPath());
@@ -841,12 +869,14 @@ export function moveService(given: MoveServiceOptions): MoveService {
       try { await options.installer.install(); } finally { installing = false; }
       return null;
     },
-    cancel: () => {
+    cancel: (move) => {
       if (status.state === "interrupted") {
-        // set aside, never deleted: it names the agents and terminals the person may still want back. Only the journal
-        // shown, under its lock: one a live writer holds stays, and another one there now is looked at again
-        const aside = shown === null ? "archived" : archiveJournal(options.stateDir, key, shown);
-        if (aside === "changed") pending = true;
+        // set aside, never deleted: it names the agents and terminals the person may still want back. Only the result the
+        // device showed (its journal id), and that journal under its lock: one a live writer holds stays, and another one
+        // there now is looked at again
+        if (move === undefined || shown?.id !== move) return;
+        const aside = archiveJournal(options.stateDir, key, shown);
+        if (aside === "changed") pendingFor = status;
         if (aside !== "archived") return;
         status = { state: "idle" };
         shown = null;

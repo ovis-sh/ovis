@@ -175,7 +175,13 @@ export function runtimeRoutes(route: RouteRequest): RouteAnswer | Promise<RouteA
     }
     if (request.method !== "POST" && request.method !== "DELETE") return badRequest("method_not_allowed", "use GET, POST or DELETE");
     if (!updateRequestAllowed(request)) return jsonResponse({ error: { code: "forbidden", message: "a runtime move must come from this app's own page" } }, 403);
-    if (request.method === "DELETE") { move.cancel(); return jsonResponse({ ok: true }); }
+    if (request.method === "DELETE") {
+      // a wait ends with no body; an interrupted result is set aside only when `move` names the journal the device showed
+      const body: unknown = await request.json().catch(() => null);
+      const shown = body !== null && typeof body === "object" ? (body as Record<string, unknown>)["move"] : undefined;
+      move.cancel(typeof shown === "string" ? shown : undefined);
+      return jsonResponse({ ok: true });
+    }
     let body: unknown;
     try { body = await request.json(); } catch { return badRequest("invalid_json", "send { \"revision\": \"...\" }"); }
     const revision = body !== null && typeof body === "object" ? (body as Record<string, unknown>)["revision"] : undefined;

@@ -36,24 +36,24 @@ function ownProgram(program: string, command: string): boolean {
   return program === command || program === `${command}.exe` || (program.startsWith(`${command}-`) && /^(?:x86_64|aarch64|arm64)-/.test(program.slice(command.length + 1)));
 }
 
-/** A script inside the agent's own package: `node_modules/<command>`, or `-code`, `-cli`, `-ai` after it, scoped or not. */
-function packageEntry(script: string, command: string): boolean {
-  const parts = script.split("/");
-  const at = parts.lastIndexOf("node_modules");
-  const name = at < 0 ? undefined : parts[at + 1]?.startsWith("@") ? parts[at + 2] : parts[at + 1];
-  return name !== undefined && [command, `${command}-code`, `${command}-cli`, `${command}-ai`].includes(name);
-}
+/** The packages agents ship as a script, each by the entry its command runs: nothing else in a package is the agent. */
+const PACKAGE_ENTRIES: Readonly<Record<string, readonly string[]>> = {
+  claude: ["node_modules/@anthropic-ai/claude-code/cli.js"],
+  codex: ["node_modules/@openai/codex/bin/codex.js"],
+};
+
+const packageEntry = (script: string, agent: string): boolean => (PACKAGE_ENTRIES[agent] ?? []).some((entry) => script.endsWith(`/${entry}`));
 
 /**
- * The agent itself in front: its own program (ownProgram), or an interpreter running a script of its package
- * (packageEntry). Any other name is not it: a file a program has open, a folder a script is in, a helper named like it.
+ * The agent itself in front: its own program (ownProgram), or an interpreter running its package's entry
+ * (PACKAGE_ENTRIES). Any other name is not it: a file a program has open, a folder a script is in, another package's script.
  */
 function agentInFront(front: NonNullable<MovedTerminal["foreground"]>, agent: string): boolean {
   const command = AGENT_COMMANDS[agent] ?? agent;
   const program = basename(front.argv[0] ?? front.name);
   if (ownProgram(front.name, command) || ownProgram(program, command)) return true;
   const script = front.argv[1];
-  return INTERPRETERS.has(program) && script !== undefined && packageEntry(script, command);
+  return INTERPRETERS.has(program) && script !== undefined && packageEntry(script, agent);
 }
 
 /**
@@ -74,14 +74,27 @@ export function copyOnCore(move: string, recorded: string | undefined, agent: st
   return agentInFront(front, agent) ? "running_on_herdr_core" : "herdr_core_unknown";
 }
 
-/** What reopening reads of this server: whose herdr session it serves, the core's listing, its herdr panes, and the start. */
+/** herdr at one socket: its panes, and a pane's read and an agent's start there, every call naming that socket. */
+export interface HerdrAt {
+  panes: () => Promise<readonly PaneInfo[]>;
+  source: Pick<MoveSource, "pane" | "start">;
+}
+
+/** What reopening reads of this server: whose herdr socket it serves, the core's listing, and herdr at a socket. */
 export interface ReopenFacts {
-  /** the herdr socket this server serves, the whole path as runMove records it; null while it does not serve herdr */
+  /** the herdr socket this server serves, resolved to its real path as runMove records it; null while it does not serve herdr */
   owner: () => string | null;
   listing: CoreListing;
-  /** herdr's panes, or null when they could not be read */
-  panes: () => Promise<readonly PaneInfo[] | null>;
-  source: Pick<MoveSource, "pane" | "start">;
+  at: (endpoint: string) => HerdrAt;
+}
+
+/**
+ * herdr at the socket the move came from, when this server serves that very socket now, else null: resolved once, so
+ * every read and start of one look or one reopen goes to it, whatever the configured path leads to by then.
+ */
+function herdrOf(journal: MoveJournal, facts: ReopenFacts): HerdrAt | null {
+  const endpoint = facts.owner();
+  return journal.source !== undefined && endpoint !== null && journal.source === endpoint ? facts.at(endpoint) : null;
 }
 
 type Reopened = NonNullable<MoveJournal["ended"][number]["reopen"]>;
@@ -91,11 +104,12 @@ const outcomeWhy = (reopen: Reopened): string => reopen === "started" ? "reopene
  * An interrupted move's agents each as it is now (copyOnCore, or what the person's reopen did), and the ones Ovis may
  * reopen in herdr: a copy ended, ended in herdr by this move, not asked for yet, from the herdr socket this server
  * serves, its pane a plain shell, and no herdr pane naming its conversation, which agentLaunch's live-pane check refuses
- * (sessionInUse). A resume of it already under way in this process can still refuse the start.
+ * (sessionInUse), all read from `herdr` (herdrOf; null offers none). A resume of it already under way in this process
+ * can still refuse the start.
  */
-export async function interruptedView(journal: MoveJournal, facts: ReopenFacts): Promise<{ left: MoveLeft[]; reopen: string[] }> {
-  const listing = journal.core === undefined ? null : await facts.listing(journal.core);
-  const panes = ownedHere(journal, facts) ? await facts.panes().catch(() => null) : null;
+export async function interruptedView(journal: MoveJournal, listing: CoreListing, herdr: HerdrAt | null): Promise<{ left: MoveLeft[]; reopen: string[] }> {
+  const listed = journal.core === undefined ? null : await listing(journal.core);
+  const panes = herdr === null ? null : await herdr.panes().catch(() => null);
   const left: MoveLeft[] = [];
   const reopen: string[] = [];
   for (const row of touched(journal)) {
@@ -104,17 +118,15 @@ export async function interruptedView(journal: MoveJournal, facts: ReopenFacts):
       left.push({ ...row, why: outcomeWhy(ended.reopen) });
       continue;
     }
-    const why = copyOnCore(journal.id, journal.moved?.find((entry) => entry.pane_id === row.pane_id)?.terminal, row.agent, listing);
+    const why = copyOnCore(journal.id, journal.moved?.find((entry) => entry.pane_id === row.pane_id)?.terminal, row.agent, listed);
     left.push({ ...row, why });
-    if (why !== "herdr_core_copy_ended" || ended === undefined || panes === null) continue;
+    if (why !== "herdr_core_copy_ended" || ended === undefined || herdr === null || panes === null) continue;
     if (ended.session !== null && sessionInUse(ended.agent, ended.session, panes)) continue;
-    const now = await facts.source.pane(ended.pane_id);
+    const now = await herdr.source.pane(ended.pane_id);
     if (now?.agent === null && now.shellInFront === true) reopen.push(ended.pane_id);
   }
   return { left, reopen };
 }
-
-const ownedHere = (journal: MoveJournal, facts: ReopenFacts): boolean => journal.source !== undefined && journal.source === facts.owner();
 
 /**
  * The interrupted move `expected` (the journal a result was shown from) as it is now, or null when the journal at its name
@@ -123,9 +135,9 @@ const ownedHere = (journal: MoveJournal, facts: ReopenFacts): boolean => journal
 export async function interruptedStatus(stateDir: string, port: JournalKey, facts: ReopenFacts, expected: string): Promise<Extract<MoveStatus, { state: "interrupted" }> | null> {
   const journal = readJournal(stateDir, port);
   if (journal === null || journal.id !== expected || journal.state !== "interrupted") return null;
-  const { left, reopen } = await interruptedView(journal, facts);
+  const { left, reopen } = await interruptedView(journal, facts.listing, herdrOf(journal, facts));
   if (readJournal(stateDir, port)?.id !== expected) return null;
-  return { state: "interrupted", reason: journal.reason ?? "", left, ...(reopen.length > 0 ? { reopen: { move: journal.id, panes: reopen } } : {}) };
+  return { state: "interrupted", reason: journal.reason ?? "", left, ...(journal.uncleared ? { uncleared: true as const } : {}), ...(reopen.length > 0 ? { reopen: { move: journal.id, panes: reopen } } : {}) };
 }
 
 /**
@@ -145,8 +157,10 @@ const REFUSED = new Set(["session_in_use", "resume_in_progress", "other_machine"
 export async function reopenAgents(stateDir: string, port: JournalKey, move: string, shown: readonly string[], facts: ReopenFacts): Promise<"changed" | "not_owner" | MoveReopenResponse> {
   const journal = readJournal(stateDir, port);
   if (journal === null || journal.id !== move || journal.state !== "interrupted") return "changed";
-  if (!ownedHere(journal, facts)) return "not_owner";
-  const offered = new Set((await interruptedView(journal, facts)).reopen);
+  // the socket checked is the one every read and the start go to, for the whole of this reopen
+  const herdr = herdrOf(journal, facts);
+  if (herdr === null) return "not_owner";
+  const offered = new Set((await interruptedView(journal, facts.listing, herdr)).reopen);
   const chosen = journal.ended.filter((entry) => shown.includes(entry.pane_id) && offered.has(entry.pane_id));
   if (chosen.length === 0) return "changed";
   const save = (): boolean => writeHeldJournal(stateDir, port, journal);
@@ -155,7 +169,7 @@ export async function reopenAgents(stateDir: string, port: JournalKey, move: str
     entry.reopen = "claimed";
     if (!save()) return done.reopened + done.failed + done.unconfirmed === 0 ? "changed" : done;
     try {
-      await facts.source.start(entry.pane_id, entry.argv);
+      await herdr.source.start(entry.pane_id, entry.argv);
       entry.reopen = "started";
       done.reopened++;
     } catch (error) {
