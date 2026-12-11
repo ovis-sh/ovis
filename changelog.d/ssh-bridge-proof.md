@@ -5,5 +5,5 @@
   tells you when another program answered instead. A bridge Ovis can update is updated before it
   connects; Ovis never stops a program on that PC unless it is sure it is the old bridge. A PC whose
   bridge is too old for this, and that Ovis can't update, still connects as before and shows a short
-  note asking you to update Ovis there. Once a PC has used the encrypted connection, Ovis won't
-  connect to it any other way.
+  note asking you to update Ovis there. Once a bridge on a PC has used the encrypted connection, Ovis
+  won't connect to that bridge any other way.
