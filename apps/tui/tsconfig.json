@@ -18,6 +18,7 @@
     }
   ],
   "compilerOptions": {
+    "exactOptionalPropertyTypes": true,
     "lib": [
       "ES2022"
     ],
