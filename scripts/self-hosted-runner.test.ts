@@ -1095,12 +1095,51 @@ describe.skipIf(process.platform === "win32")("self-hosted runner launcher", () 
     }
   });
 
+  /**
+   * The docker stop, kill and rm calls in a launcher source with a target that call may not name: one line each. Every
+   * target is checked, up to a comment, a redirection or the next command, whatever else the line mentions.
+   */
+  function forbiddenDockerCalls(source: string): string[] {
+    // the launcher's helpers (cache build, check slots' keeper, network), and for an unforced rm the container the slot
+    // saw exited, by its id; no kill at all
+    const allowed: Record<string, string[]> = {
+      stop: ['"$CACHE_CONTAINER"', '"$SLOTS"', '"${PREFIX}net"'],
+      "rm -f": ['"$CACHE_CONTAINER"', '"$SLOTS"'],
+      rm: ['"$SLOTS"', '"${held%% *}"'],
+      kill: [],
+    };
+    const forbidden: string[] = [];
+    for (const line of source.split("\n").map((raw) => raw.trim())) {
+      if (line.startsWith("#")) continue;
+      for (const match of line.matchAll(/\bdocker +(stop|kill|rm)\b(.*)/g)) {
+        let call = match[1]!;
+        const targets: string[] = [];
+        const tokens = match[2]!.match(/"[^"]*"|'[^']*'|\S+/g) ?? [];
+        for (let index = 0; index < tokens.length; index++) {
+          const token = tokens[index]!;
+          if (/^(#|\d?>|&|\||;)/.test(token)) break;
+          if (["-t", "--time", "-s", "--signal"].includes(token)) index++;
+          else if (token === "-f" || token === "--force") call = `${call} -f`;
+          else if (!token.startsWith("-")) targets.push(token);
+        }
+        if (targets.length === 0 || targets.some((target) => !allowed[call]!.includes(target))) forbidden.push(line);
+      }
+    }
+    return forbidden;
+  }
+
   it("stops, kills and force-removes no runner container anywhere: only its helpers (cache build, check slots' keeper, network)", () => {
-    const helpers = ['"$CACHE_CONTAINER"', '"$SLOTS"', '"${PREFIX}net"'];
-    const calls = readFileSync(script, "utf8").split("\n").filter((line) => /^[^#]*\bdocker +(stop|kill|rm)\b/.test(line));
-    const runnerCalls = calls.filter((line) => !helpers.some((helper) => line.includes(helper)));
-    // the one runner container it removes: one docker reported exited, by its id and without force
-    expect(runnerCalls.map((line) => line.trim())).toEqual(['docker rm "${held%% *}" >/dev/null 2>&1 || sleep 5 ;;']);
+    expect(forbiddenDockerCalls(readFileSync(script, "utf8"))).toEqual([]);
+  });
+
+  it("refuses a docker stop, kill or rm of a runner even on a line that names a helper", () => {
+    for (const line of [
+      'docker stop "$runner" # check-slots',
+      'docker stop -t 30 "$runner" >/dev/null 2>&1 || true # never "$SLOTS"',
+      'docker rm -f "$SLOTS" "$runner" >/dev/null 2>&1 || true',
+      'docker kill "$CACHE_CONTAINER"',
+      'docker rm -f "${held%% *}"',
+    ]) expect(forbiddenDockerCalls(`  ${line}\n`)).toEqual([line]);
   });
 
   it("removes only the stopped container it looked at, never a new one that took the slot's name in between", async () => {
