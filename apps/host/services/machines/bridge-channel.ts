@@ -413,6 +413,19 @@ function admitted(head: Uint8Array, secret: string, token: string): Uint8Array |
   return Buffer.from(`${kept.join("\r\n")}\r\n\r\n`, "latin1");
 }
 
+/**
+ * The bridge's answer head to an admitted request, as the adapter hands it to its caller: one that ends the connection
+ * (`connection: close`), as the connection carries that one request alone (admitted), so the caller sends no next request
+ * on it that the adapter's close would reset. A WebSocket's switch (101) is handed on as it is.
+ */
+const ANSWER_START = Buffer.from("HTTP/");
+function closingAnswer(head: Uint8Array): Uint8Array {
+  const lines = Buffer.from(head).toString("latin1").split("\r\n");
+  if (/^HTTP\/1\.[01] 101 /.test(lines[0]!)) return Buffer.concat([head, Buffer.from("\r\n\r\n")]);
+  const kept = lines.filter((line, at) => at === 0 || !/^\s*(connection|keep-alive)\s*:/i.test(line));
+  return Buffer.from(`${[...kept, "connection: close"].join("\r\n")}\r\n\r\n`, "latin1");
+}
+
 /** where `\r\n\r\n` starts in `bytes`, or -1 */
 function headEnd(bytes: Uint8Array): number {
   for (let at = 0; at + 3 < bytes.length; at++) if (bytes[at] === 13 && bytes[at + 1] === 10 && bytes[at + 2] === 13 && bytes[at + 3] === 10) return at;
@@ -482,9 +495,27 @@ export function bridgeAdapter(forwardPort: number, bridgeKey: string, token: str
         if (over) { refuse(pastLimit(over)); return; }
         local.pause();
         let pipe: ChannelPipe | undefined;
+        // the answer's head is read whole, within the limits like any held bytes, then handed on as one that ends the
+        // connection (closingAnswer); the rest as it comes
+        let answerHead: Held | null = { held: [], heldBytes: 0 };
+        const answered = (data: string | ArrayBuffer | Uint8Array) => {
+          const head = answerHead;
+          if (!head) { pipe?.fromChannel(data); return; }
+          if (hold(head, typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data))) { release(head); answerHead = null; pipe?.close(); return; }
+          const joined = Buffer.concat(head.held);
+          // what is no HTTP answer is handed on as it is: only an answer head is rewritten
+          if (joined.byteLength >= ANSWER_START.length ? !joined.subarray(0, ANSWER_START.length).equals(ANSWER_START) : !ANSWER_START.subarray(0, joined.byteLength).equals(joined)) {
+            release(head); answerHead = null; pipe?.fromChannel(joined); return;
+          }
+          const end = headEnd(joined);
+          if (end < 0) { if (head.heldBytes > HEAD_BYTES) { release(head); answerHead = null; pipe?.close(); } return; }
+          release(head);
+          answerHead = null;
+          pipe?.fromChannel(Buffer.concat([closingAnswer(joined.subarray(0, end)), joined.subarray(end + 4)]));
+        };
         void openBridgeChannel(forwardPort, bridgeKey, AbortSignal.timeout(openMs), {
-          onMessage: (data) => pipe?.fromChannel(data),
-          onClose: () => pipe?.close(),
+          onMessage: answered,
+          onClose: () => { if (answerHead) { release(answerHead); answerHead = null; } pipe?.close(); },
         }).then((channel) => {
           if (side.closed) { channel.close(); return; }
           pipe = new ChannelPipe(channel, local as Socket<unknown>, transports.get(channel)!);
