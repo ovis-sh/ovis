@@ -389,6 +389,8 @@ promote_loop() {
 }
 
 STATE_DIR=""
+# The containers whose registration a refresh removed (swap_idle_runners), kept across launchers: never stopped.
+RETIRING_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/ovis-ci-runner/retiring"
 # Git over a saturated or stalled link: give up on a transfer slower than 1 KB/s for a minute, and on
 # any command after its deadline, rather than hold every refresh (and, at start, every runner).
 # timeout without --foreground runs git in a process group of its own and signals all of it at the
@@ -975,13 +977,16 @@ runner_idle() {
 # a job, and a runner without a registration is given none and ends its listener, and its container with it. The
 # launcher never stops or kills such a container, not even at its own stop (cleanup): a job GitHub had handed it just
 # before may start its Runner.Worker at any moment after any look from outside, and runs to its end (--ephemeral). The
-# container is only recorded as retiring (retiring.<id>, when); its slot starts the next runner on the image
-# image_ready chose once it has ended, and retiring_note warns once it has run RETIRE_WARN_SECONDS past the removal. A
-# runner GitHub keeps, or one that could not be looked at, keeps its registration and its labels and goes on taking
-# jobs: the next refresh looks again.
+# container is only recorded as retiring, in RETIRING_DIR/<container id> (when GitHub removed it), which outlives the
+# launcher: every launcher after it, its refresh and its cleanup leave that container alone too, and the record goes
+# only once docker says the container has ended (prune_retiring). Its slot starts the next runner on the image
+# image_ready chose once it has ended, and retiring_note warns once it has run RETIRE_WARN_SECONDS past the removal,
+# whichever launcher is running then. A runner GitHub keeps, or one that could not be looked at, keeps its registration
+# and its labels and goes on taking jobs: the next refresh looks again.
 RETIRE_WARN_SECONDS=1800
 swap_idle_runners() {
   local slot name id have
+  prune_retiring
   image_ready || return 0
   for slot in $(seq 1 "$COUNT"); do
     name="${PREFIX}${slot}"
@@ -989,38 +994,60 @@ swap_idle_runners() {
     id="" have=""
     # no container in the slot: nothing to read, and read's failure ends no refresh
     read -r id have < <(docker container inspect -f '{{.Id}} {{.Image}}' "$name" 2>/dev/null) || true
-    [ -n "$id" ] && [ -n "$have" ] && [ "$have" != "$IMAGE_ID" ] || continue
+    [ -n "$id" ] && [ -n "$have" ] && [ "$have" != "$IMAGE_ID" ] && [ ! -e "$RETIRING_DIR/$id" ] || continue
     runner_idle "$name" "$id" || continue
+    # the record first: a container whose registration is gone is never without one (none written, no removal asked)
+    if ! { mkdir -p "$RETIRING_DIR" && date +%s > "$RETIRING_DIR/$id"; }; then
+      echo "[image] $name: could not record it as retiring in $RETIRING_DIR: its registration stays" >&2
+      continue
+    fi
     if ! timeout 120 gh api -X DELETE "repos/$REPO/actions/runners/$RUNNER_ID" >/dev/null 2>&1; then
+      rm -f "$RETIRING_DIR/$id"
       echo "[image] $name: GitHub kept its registration (a job of its, or no answer): it keeps running, and the next refresh looks again" >&2
       continue
     fi
-    date +%s > "$STATE_DIR/retiring.$id"
+    date +%s > "$RETIRING_DIR/$id" || true
     echo "[image] $name is idle on another image ($have): GitHub removed its registration, so it takes no job; the slot waits for it to end on its own" >&2
   done
 }
 
-# The id of the slot's container $1 when it is one whose registration swap_idle_runners removed, in RETIRING_ID.
+# Drops the record of each retiring container docker says has ended: gone (with --rm), or exited. A look docker does
+# not answer keeps the record.
+prune_retiring() {
+  local file id status
+  for file in "$RETIRING_DIR"/*; do
+    [ -f "$file" ] || continue
+    id="${file##*/}"
+    case "$id" in *.warned) continue ;; esac
+    if status="$(docker container inspect -f '{{.State.Status}}' "$id" 2>&1)"; then
+      case "$status" in exited|dead) ;; *) continue ;; esac
+    else
+      case "$status" in *"No such"*) ;; *) continue ;; esac
+    fi
+    rm -f "$file" "$file.warned"
+  done
+}
+
+# The id of the slot's container $1 when it is one recorded as retiring, in RETIRING_ID.
 retiring() {
   local have
   RETIRING_ID=""
-  [ -n "$STATE_DIR" ] || return 1
   # no container retiring at all: nothing to ask docker
-  compgen -G "$STATE_DIR/retiring.*" >/dev/null || return 1
+  compgen -G "$RETIRING_DIR/*" >/dev/null || return 1
   read -r RETIRING_ID have < <(docker container inspect -f '{{.Id}} {{.Image}}' "$1" 2>/dev/null) || return 1
-  [ -n "$RETIRING_ID" ] && [ -e "$STATE_DIR/retiring.$RETIRING_ID" ]
+  [ -n "$RETIRING_ID" ] && [ -e "$RETIRING_DIR/$RETIRING_ID" ]
 }
 
-# Says once that the slot's retiring container $1 still runs RETIRE_WARN_SECONDS after its registration was removed;
-# never stops it.
+# Says once that the slot's retiring container $1 still runs RETIRE_WARN_SECONDS after its registration was removed,
+# by its record, so also when an earlier launcher removed it; never stops it.
 retiring_note() {
   local since
   retiring "$1" || return 0
-  [ ! -e "$STATE_DIR/retiring.$RETIRING_ID.warned" ] || return 0
-  since="$(cat "$STATE_DIR/retiring.$RETIRING_ID" 2>/dev/null)" || return 0
+  [ ! -e "$RETIRING_DIR/$RETIRING_ID.warned" ] || return 0
+  since="$(cat "$RETIRING_DIR/$RETIRING_ID" 2>/dev/null)" || return 0
   case "$since" in ''|*[!0-9]*) return 0 ;; esac
   [ "$(( $(date +%s) - since ))" -ge "$RETIRE_WARN_SECONDS" ] || return 0
-  : > "$STATE_DIR/retiring.$RETIRING_ID.warned" || true
+  : > "$RETIRING_DIR/$RETIRING_ID.warned" || true
   echo "[image] $1 still runs $(( ($(date +%s) - since) / 60 )) minutes after GitHub removed its registration: a job runs in it, or its listener did not end. It is left to end on its own." >&2
 }
 
@@ -1132,10 +1159,18 @@ cleanup() {
     [ -n "$pid" ] && kill "$pid" 2>/dev/null || true
   done
   for slot in $(seq 1 "$COUNT"); do
-    # a retiring container (swap_idle_runners) is left to end on its own: a job may run in it, and the next launcher's
-    # slot waits for it as for any container an earlier launcher left
-    if retiring "${PREFIX}${slot}"; then continue; fi
-    docker stop -t 30 "${PREFIX}${slot}" >/dev/null 2>&1 || true
+    # only a container identified now, and not recorded as retiring, is stopped, by that id: a retiring one
+    # (swap_idle_runners) is left to end on its own, as is one docker cannot name, and the next launcher's slot waits
+    # for it as for any container an earlier launcher left
+    if ! slot_container="$(docker container inspect -f '{{.Id}}' "${PREFIX}${slot}" 2>&1)"; then
+      case "$slot_container" in
+        *"No such"*) ;;
+        *) echo "[${PREFIX}${slot}] could not tell which container holds this slot (${slot_container:-no answer}): leaving it as it is" >&2 ;;
+      esac
+      continue
+    fi
+    [ -n "$slot_container" ] && [ ! -e "$RETIRING_DIR/$slot_container" ] || continue
+    docker stop -t 30 "$slot_container" >/dev/null 2>&1 || true
   done
   wait 2>/dev/null || true
   # a build client killed while its container still ran left the container behind
