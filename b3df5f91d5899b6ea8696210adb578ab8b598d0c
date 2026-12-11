@@ -1,0 +1,8 @@
+Red on a VM before the fix, at this commit, as the unit runner runs it (dori heavy uictx14-red3 -- HERDR_TEST_MODE=unit bun test scripts/ui-contexts-run.test.ts):
+
+ 1 fail
+ 2 pass
+dori heavy: load 21 >= 0, running uictx14-red3 on pen-cc-11
+(fail) runIsolatedUiContextChecks > refuses a unit or live run before it builds the web client [0.47ms]
+(pass) runIsolatedUiContextChecks > refuses with the build's error, and starts no herdr, server or browser, when the web client fails to build [0.08ms]
+(pass) runIsolatedUiContextChecks > starts the checks only once the web client's build has finished [0.14ms]
