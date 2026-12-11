@@ -314,6 +314,19 @@ await withDemoBrowser({
     await page.context().close();
   }
   {
+    // a terminal peeked over the chat sits on the chat's own surfaces, above the backdrop: it draws with DOM, alone.
+    // The stack is marked as the app marks a peek (PaneTerminal.tsx)
+    const page = await open(browser, port, prefix, "webgl2");
+    assert.equal(await kind(page), "webgl2", "chat peek: WebGL2 before the peek");
+    await page.evaluate((pane) => document.querySelector(pane)!.closest(".terminal-stack")!.classList.add("is-chat", "is-peek"), PANE);
+    await print(page, "PEEKED-OUTPUT\r\n", "PEEK-DRAWN");
+    await page.waitForFunction((pane) => document.querySelector(pane)?.getAttribute("data-renderer-kind") === "dom", PANE, { timeout: 5000 });
+    assert.equal(await page.evaluate((pane) => document.querySelector(pane)?.getAttribute("data-renderer-fallback"), PANE), "chat-peek", "chat peek: the pane names why it draws with DOM");
+    await page.locator(`${PANE} .ghostty-row`, { hasText: "PEEKED-OUTPUT" }).first().waitFor();
+    console.log("PASS WebGL2 per-pane fallback: a terminal peeked over the chat draws with DOM, data-renderer-fallback=chat-peek");
+    await page.context().close();
+  }
+  {
     // R-04's visual cases drawn by WebGL2 and by DOM side by side, at a desktop and a phone width: a CJK syllable fills its
     // two cells, low-contrast text gets the same readable ink, a Powerline separator spans the row, Kitty, iTerm2 and
     // sixel pictures show their colour over the text, and an IME composition sits above the text and takes the pointer.
