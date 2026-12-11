@@ -128,8 +128,9 @@ it("reports what earlier moves left on herdr-core, and starts no move beside it"
   );
   const { service, read } = world(shared);
   const answer = await read();
-  expect(answer.previous).toEqual({ checked: true, shells: 1, running: [{ command: "sleep", cwd: "/w/sleeping" }, { command: "?", cwd: "/w/unread" }], others: 1 });
   expect(await service.start(answer.plan.revision)).toBe("previous_move_running");
+  expect((answer.previous as { shells?: number }).shells).toBe(1);
+  expect(answer.previous).toEqual({ checked: true, shells: 1, running: [{ command: "sleep", cwd: "/w/sleeping" }, { command: "?", cwd: "/w/unread" }], others: 1 });
   expect((await read()).status).toEqual({ state: "idle" });
 });
 
@@ -145,9 +146,10 @@ it("never ends a terminal unless both its start and its foreground are a plain s
     terminal("launched", "m1", SHELL, ["claude", "--resume", "s1"]),
   );
   const { read, end } = world(shared);
-  expect((await read()).previous).toMatchObject({ checked: true, shells: 1 });
-  expect(await end()).toMatchObject({ ended: 1, skipped: 0 });
+  const ended = await end();
   expect(shared.killed()).toEqual(["idle"]);
+  expect(ended).toMatchObject({ ended: 1, skipped: 0 });
+  expect((await read()).previous).toMatchObject({ checked: true, shells: 0 });
 });
 
 // one line to the core, and each terminal read again on it right before its own kill
@@ -158,8 +160,9 @@ it("reads each shell again right before its own kill, on the one line it listed 
   shared.hooks.before = (address) => { if (address === "b") shared.terminals[1]!.foreground = { pid: 100, name: "vim", argv: ["vim"], cwd: "/w/b" }; };
   const { end } = world(shared);
   const opened = shared.state.opened;
-  expect(await end()).toMatchObject({ ended: 2, skipped: 1 });
+  const ended = await end();
   expect(shared.trace).toEqual(["get a", "kill a", "get b", "get c", "kill c"]);
+  expect(ended).toMatchObject({ ended: 2, skipped: 1 });
   // the offer's look and the confirm's line
   expect(shared.state.opened - opened).toBe(2);
 });
@@ -169,7 +172,9 @@ it("ends exactly the shells it showed: a confirm without that offer, or for a se
   const shared = fakeCore();
   shared.terminals.push(terminal("idle", "m1"));
   const { service, offer } = world(shared, ["m1", "m2"]);
-  expect(await service.endPrevious("not-an-offer")).toBe("no_offer");
+  const forged = await service.endPrevious("not-an-offer");
+  expect(shared.killed()).toEqual([]);
+  expect(forged).toBe("no_offer");
   const first = await offer();
   shared.terminals.push(terminal("late", "m1"));
   expect(await service.endPrevious(first.token)).toBe("changed");
@@ -192,8 +197,9 @@ it("ends only the shells of moves this server's journals name, never another ser
   const shared = fakeCore();
   shared.terminals.push(terminal("mine", "m1"), terminal("theirs", "m9"));
   const here = world(shared, ["m1"]);
-  expect(await here.end()).toMatchObject({ ended: 1, skipped: 0 });
+  const ended = await here.end();
   expect(shared.killed()).toEqual(["mine"]);
+  expect(ended).toMatchObject({ ended: 1, skipped: 0 });
   expect((await here.read()).previous).toEqual({ checked: true, shells: 0, running: [], others: 1 });
   const there = world(shared, ["m9"]);
   expect((await there.offer()).shells).toEqual([{ cwd: "/w/theirs" }]);
@@ -224,8 +230,8 @@ it("refuses a move while herdr-core cannot be asked, says so, and moves once it 
   shared.state.unreachable = true;
   const { service, read } = world(shared, ["m1"], { busy: true });
   const answer = await read();
-  expect(answer.previous).toEqual({ checked: false });
   expect(await service.start(answer.plan.revision)).toBe("previous_move_unknown");
+  expect(answer.previous).toEqual({ checked: false });
   shared.state.unreachable = false;
   expect((await read()).previous).toBeUndefined();
   expect(await service.start(answer.plan.revision)).toBeNull();
