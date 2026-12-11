@@ -163,6 +163,13 @@ export interface RemoteHost {
  * refused; a deny entry grants nothing (macOS puts `group:everyone deny delete` on every home folder); a line that is not
  * a well-formed entry, or no listing at all (ls failed), is refused.
  */
+/**
+ * The type of the file system `p` is on, read from /proc/self/mountinfo: the mount point that is the longest prefix of
+ * `p` (the kernel writes a space, tab, newline or backslash in it as \\040, \\011, \\012, \\134, decoded here before
+ * comparing), its type the field after the "-". Prints nothing when no mount point matches: the caller refuses then.
+ */
+export const LINUX_MOUNT_TYPE = "function oct(t) { return substr(t, 1, 1) * 64 + substr(t, 2, 1) * 8 + substr(t, 3, 1) } function dec(s, out) { out = \"\"; while (match(s, /\\\\[0-7][0-7][0-7]/)) { out = out substr(s, 1, RSTART - 1) sprintf(\"%c\", oct(substr(s, RSTART + 1, 3))); s = substr(s, RSTART + 4) } return out s } { t = \"\"; for (i = 7; i <= NF; i++) if ($i == \"-\") { t = $(i + 1); break } m = dec($5); if ((p == m || index(p, (m == \"/\" ? \"/\" : m \"/\")) == 1) && length(m) >= best) { best = length(m); ty = t } } END { print ty }";
+
 export const MACOS_ACL = "NR == 1 { if ($0 !~ /^[-bcdlps][-rwxsStT]{9}[+@]* +[0-9]+ +[^ ]+ /) bad = 1; owner = $3; next } { if ($0 !~ /^ *[0-9]+: (user|group):[^ ]+ (inherited )?(allow|deny) [a-z_,]+$/) { bad = 1; next } who = $2; kind = ($3 == \"inherited\") ? $4 : $3; n = split($NF, rights, \",\"); for (i = 1; i <= n; i++) { r = rights[i]; harmless = r ~ /^(read|readattr|readextattr|readsecurity|list|search|execute|file_inherit|directory_inherit|limit_inherit|only_inherit)$/; known = harmless || r ~ /^(write|append|delete|delete_child|writeattr|writeextattr|writesecurity|chown|add_file|add_subdirectory)$/; if (!known || (kind == \"allow\" && who != \"user:\" owner && !harmless)) bad = 1 } } END { exit (NR >= 1 && !bad) ? 0 : 1 }";
 
 /**
@@ -175,7 +182,7 @@ export const MACOS_ACL = "NR == 1 { if ($0 !~ /^[-bcdlps][-rwxsStT]{9}[+@]* +[0-
 const POSIX_CHECKS = `ovis_uid=$(id -u); ovis_stop=
 ovis_pathstat() { if test "$ovis_os" = Darwin; then stat -f '%d:%i %Lp %u' "$1" 2>/dev/null; else stat -c '%d:%i %a %u' "$1" 2>/dev/null; fi; }
 ovis_fdstat() { if test "$ovis_os" = Darwin; then stat -f '%d:%i %Lp %u' <&3 2>/dev/null; else stat -L -c '%d:%i %a %u' /dev/fd/3 2>/dev/null; fi; }
-ovis_acl() { if test "$ovis_os" = Darwin; then ovis_l=$(ls -led "$1" 2>/dev/null) || return 1; printf '%s\n' "$ovis_l" | awk '${MACOS_ACL}'; return $?; fi; ovis_t=$(awk -v p="$1" '{ for (i = 7; i <= NF; i++) if ($i == "-") { t = $(i + 1); break } m = $5; if ((p == m || index(p, (m == "/" ? "/" : m "/")) == 1) && length(m) >= best) { best = length(m); ty = t } } END { print ty }' /proc/self/mountinfo 2>/dev/null); test -n "$ovis_t" && test "$ovis_t" != nfs4; }
+ovis_acl() { if test "$ovis_os" = Darwin; then ovis_l=$(ls -led "$1" 2>/dev/null) || return 1; printf '%s\n' "$ovis_l" | awk '${MACOS_ACL}'; return $?; fi; ovis_t=$(awk -v p="$1" '${LINUX_MOUNT_TYPE}' /proc/self/mountinfo 2>/dev/null); test -n "$ovis_t" && test "$ovis_t" != nfs4; }
 ovis_ok() { set -- $1 "$2"; test $# = 4 || return 1; case "$1" in [0-9]*:[0-9]*) ;; *) return 1;; esac; case "$1$2$3" in *[!0-9:]*) return 1;; esac; test "$3" = "$ovis_uid" || test "$3" = 0 || return 1; case "$2" in *[2367][0-7]|*[2367]) return 1;; esac; ovis_acl "$4"; }
 ovis_absent() { ovis_l=$(ls -A "$1" 2>/dev/null) || return 1; ! printf '%s\n' "$ovis_l" | grep -qxF "$2"; }
 ovis_unsafe() { printf 'UNSAFE %s\n' "$1"; ovis_stop=1; }

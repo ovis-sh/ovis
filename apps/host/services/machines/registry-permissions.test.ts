@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BridgeDescriptor } from "./bridge.ts";
 import { homeUnsafe, registryUnsafe } from "./machine-setup.ts";
-import { detectHost, MACOS_ACL, posixHost, windowsHost } from "./remote-host.ts";
+import { detectHost, LINUX_MOUNT_TYPE, MACOS_ACL, posixHost, windowsHost } from "./remote-host.ts";
 import { SshConnection } from "./ssh.ts";
 
 const homes: string[] = [];
@@ -219,6 +219,24 @@ describe.skipIf(process.platform === "win32")("starting a bridge only into a bri
     const log = join(ovis, "bridges", "bridge.log");
     // the bridge's start runs in the background: its log is opened by the shell before that returns
     expect([statSync(ovis).mode & 0o777, statSync(join(ovis, "bridges")).mode & 0o777, existsSync(log)]).toEqual([0o700, 0o700, true]);
+  });
+});
+
+describe("the file system a Linux path is on, read from /proc/self/mountinfo", () => {
+  const mountinfo = [
+    "22 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw",
+    "36 22 0:45 / /home rw,relatime shared:2 - xfs /dev/sdb1 rw",
+    "37 36 0:46 / /home/a\\040b rw,relatime shared:3 - nfs4 server:/export rw,vers=4.2",
+  ].join("\n");
+  const type = async (path: string, lines = mountinfo) => (await Bun.$`awk -v p=${path} ${LINUX_MOUNT_TYPE} < ${new Response(`${lines}\n`)}`.nothrow().text()).trim();
+  it("finds a path under a mount point the kernel wrote with an escaped space", async () => {
+    expect(await type("/home/a b/.ovis")).toBe("nfs4");
+  });
+  it("takes the longest mount point that holds the path", async () => {
+    expect([await type("/home/ab/.ovis"), await type("/srv/x")]).toEqual(["xfs", "ext4"]);
+  });
+  it("tells nothing when no mount point holds the path, which refuses it", async () => {
+    expect(await type("/home/x", "36 22 0:45 / /srv rw - xfs /dev/sdb1 rw")).toBe("");
   });
 });
 
