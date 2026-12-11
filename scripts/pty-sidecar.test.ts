@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it, spyOn } from "bun:test";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { architectures, assetFile, crateTree, expectedArchitectures, install, OVIS_LAUNCHER, TREE_RELEASE, type Manifest } from "./pty-sidecar.ts";
 
+import { parseWorkflow, runScript } from "./shell-workflow-rules.ts";
 import { generateKeyPair, PTY_ASSETS, SERVER_PLATFORMS, releaseFile, DIST_ARCHIVE, signManifest, writeManifest, RELEASE_PUBLIC_KEY } from "./server-manifest.ts";
 
 const version = (JSON.parse(readFileSync(join(import.meta.dir, "..", "package.json"), "utf8")) as { version: string }).version;
@@ -227,29 +228,34 @@ describe.skipIf(!("tree" in crateTree()) || !("tree" in crateTree(undefined, OVI
   });
 });
 
-describe("pty-sidecar-attach.sh", () => {
-  const ATTACH = join(import.meta.dir, "pty-sidecar-attach.sh");
+describe("pty-sidecar-attach.yml", () => {
   const LAUNCHERS = ["ovis-launcher-linux-x64", "ovis-launcher-linux-arm64", "ovis-launcher-darwin-universal", "ovis-launcher-windows-x64.exe"];
-  function attach(view: string | null, signed?: "good" | "changed" | "host-changed"): { code: number; uploads: string[]; stderr: string } {
+  const workflow = parseWorkflow(join(import.meta.dir, "..", ".github/workflows/pty-sidecar-attach.yml"));
+  const script = (job: string, name: string): string => workflow.jobs[job]!.steps!.find((step) => step.name === name)!.run!;
+  const STAGE = script("prepare", "Stage the Rust PTY host for the release");
+  const ATTACH = script("attach", "Attach the Rust PTY host to the release");
+  type Tamper = (staged: string) => void;
+  /** prepare's stage step in a checkout of the tag's scripts, then, when it passes, attach's step on what it staged (as the artifact would carry it). */
+  async function attach(view: string | null, signed?: "good" | "changed" | "host-changed", tamper?: Tamper): Promise<{ code: number; uploads: string[]; stderr: string; staged: boolean }> {
     const dir = mkdtempSync(join(tmpdir(), "ovis-pty-attach-"));
     try {
-      const set = join(dir, "set");
+      const checkout = join(dir, "checkout");
+      const set = join(checkout, "pty-sidecar");
+      mkdirSync(join(checkout, "scripts"), { recursive: true });
       mkdirSync(set);
       writeFileSync(join(set, "ovis-pty-sidecar.json"), JSON.stringify({ version }));
       for (const build of PTY_ASSETS) writeFileSync(join(set, "ovis-pty-sidecar-" + build), "ovis-pty-sidecar" + build);
       for (const name of ["ovis-launcher.json", "SHA256SUMS"]) writeFileSync(join(set, name), "metadata");
       for (const file of LAUNCHERS) writeFileSync(join(set, file), file);
+      for (const f of ["verify-repair.ts", "release-assets.ts", "server-release-files.ts", "server-manifest.ts"]) copyFileSync(join(import.meta.dir, f), join(checkout, "scripts", f));
       const docs = join(dir, "docs"); mkdirSync(docs);
-      let script = ATTACH;
       if (signed) {
         const key = generateKeyPair();
         for (const build of PTY_ASSETS) copyFileSync(join(set, "ovis-pty-sidecar-" + build), join(docs, "ovis-pty-sidecar-" + build));
         for (const file of LAUNCHERS) copyFileSync(join(set, file), join(docs, file));
         for (const file of [...SERVER_PLATFORMS.map(releaseFile), DIST_ARCHIVE]) writeFileSync(join(docs, file), file);
         writeManifest(docs, { version, sources: { server: "a".repeat(40), shared: "b".repeat(40) } }); signManifest(docs, key.privateKeyPem);
-        script = join(dir, "pty-sidecar-attach.sh");
-        for (const f of ["pty-sidecar-attach.sh", "verify-repair.ts", "release-assets.ts", "server-release-files.ts", "server-manifest.ts"]) copyFileSync(join(import.meta.dir, f), join(dir, f));
-        const verifier = join(dir, "server-manifest.ts"); writeFileSync(verifier, readFileSync(verifier, "utf8").replace(RELEASE_PUBLIC_KEY, key.publicKey));
+        const verifier = join(checkout, "scripts", "server-manifest.ts"); writeFileSync(verifier, readFileSync(verifier, "utf8").replace(RELEASE_PUBLIC_KEY, key.publicKey));
         if (signed === "changed") writeFileSync(join(set, "ovis-launcher-linux-arm64"), "different build");
         if (signed === "host-changed") writeFileSync(join(set, "ovis-pty-sidecar-" + PTY_ASSETS[0]), "different build");
       }
@@ -260,71 +266,97 @@ describe("pty-sidecar-attach.sh", () => {
       if (view !== null) writeFileSync(assets, `${view}\n`);
       const answer = view === null ? `echo "HTTP 502: Bad Gateway" >&2; exit 1` : `cat "${assets}"`;
       writeFileSync(join(bin, "gh"), `#!/bin/sh\necho "$*" >> "${log}"\ncase "$2" in view) ${answer} ;; download) cp "${docs}/$5" "$7" ;; upload) exit 0 ;; esac\n`, { mode: 0o755 });
-      const run = Bun.spawnSync(["bash", script, `v${version}`, set], { env: { ...process.env, PATH: `${bin}:${process.env["PATH"]}` }, stdout: "pipe", stderr: "pipe" });
-      const calls = existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : [];
-      return { code: run.exitCode, uploads: calls.filter((call) => call.startsWith("release upload")), stderr: run.stderr.toString() };
+      const output = join(dir, "output");
+      writeFileSync(output, "");
+      const env = { PATH: `${bin}:${dirname(process.execPath)}:${process.env["PATH"]}`, RELEASE_TAG: `v${version}`, GH_REPO: "o/r", GH_TOKEN: "t" };
+      const prepare = await runScript(STAGE, checkout, { ...env, GITHUB_OUTPUT: output });
+      if (prepare.code !== 0) return { code: prepare.code, uploads: uploads(log), stderr: prepare.output, staged: false };
+      const sums = /^sums<<EOF_SUMS\n([\s\S]*)\nEOF_SUMS$/m.exec(readFileSync(output, "utf8"))![1]!;
+      const runner = join(dir, "runner");
+      mkdirSync(runner);
+      cpSync(join(checkout, "pty-sidecar-attach"), join(runner, "pty-sidecar-attach"), { recursive: true });
+      tamper?.(join(runner, "pty-sidecar-attach"));
+      const run = await runScript(ATTACH, runner, { ...env, SUMS: sums });
+      return { code: run.code, uploads: uploads(log), stderr: run.output, staged: true };
     } finally { rmSync(dir, { recursive: true, force: true }); }
   }
+  const uploads = (log: string): string[] => (existsSync(log) ? readFileSync(log, "utf8").split("\n").filter((call) => call.startsWith("release upload")) : []);
 
-  it("never uploads when the published launcher companion cannot be authenticated", () => {
-    const result = attach("ovis-server.json\novis-launcher-server.json\novis-launcher-server.json.sig");
+  it("never uploads when the published launcher companion cannot be authenticated", async () => {
+    const result = await attach("ovis-server.json\novis-launcher-server.json\novis-launcher-server.json.sig");
     expect(result.code).not.toBe(0);
     expect(result.uploads).toEqual([]);
   });
 
-  it("refuses a rebuilt launcher that differs from the authenticated published bytes", () => {
-    const result = attach("ovis-server.json\novis-launcher-server.json", "changed");
+  it("refuses a rebuilt launcher that differs from the authenticated published bytes", async () => {
+    const result = await attach("ovis-server.json\novis-launcher-server.json", "changed");
     expect(result.code).not.toBe(0);
+    expect(result.staged).toBe(false);
     expect(result.uploads).toEqual([]);
   });
 
-  it("repairs only the host on releases that never signed launchers", () => {
-    const result = attach("Ovis.dmg");
-    expect(result.code).toBe(0);
-    expect(result.uploads).toHaveLength(2);
-    expect(result.uploads.join(" ")).not.toContain("ovis-launcher");
-  });
-
-  it("checks the hosts against the signed server manifest on a release without launchers, and attaches no launcher", () => {
-    const result = attach("ovis-server.json", "good");
+  it("repairs only the host on releases that never signed launchers", async () => {
+    const result = await attach("Ovis.dmg");
     expect(result.code, result.stderr).toBe(0);
     expect(result.uploads).toHaveLength(2);
     expect(result.uploads.join(" ")).not.toContain("ovis-launcher");
   });
 
-  it("refuses a rebuilt host that differs from the signed server manifest on a release without launchers", () => {
-    const result = attach("ovis-server.json", "host-changed");
+  it("checks the hosts against the signed server manifest on a release without launchers, and attaches no launcher", async () => {
+    const result = await attach("ovis-server.json", "good");
+    expect(result.code, result.stderr).toBe(0);
+    expect(result.uploads).toHaveLength(2);
+    expect(result.uploads.join(" ")).not.toContain("ovis-launcher");
+  });
+
+  it("refuses a rebuilt host that differs from the signed server manifest on a release without launchers", async () => {
+    const result = await attach("ovis-server.json", "host-changed");
     expect(result.code).not.toBe(0);
+    expect(result.staged).toBe(false);
     expect(result.uploads).toEqual([]);
   });
 
-  it("uploads nothing when the release lookup fails, so a complete set is never half replaced", () => {
-    const result = attach(null);
+  it("uploads nothing when the release lookup fails, so a complete set is never half replaced", async () => {
+    const result = await attach(null);
     expect(result.code).toBe(1);
     expect(result.uploads).toEqual([]);
     expect(result.stderr).toContain("nothing was uploaded");
   });
 
-  it("uploads nothing to a release that already has the host", () => {
-    const result = attach("ovis-pty-sidecar-linux-x64\novis-pty-sidecar.json");
+  it("uploads nothing to a release that already has the host", async () => {
+    const result = await attach("ovis-pty-sidecar-linux-x64\novis-pty-sidecar.json");
     expect(result.code).toBe(1);
     expect(result.uploads).toEqual([]);
   });
 
-  it("attaches the launchers, Windows' included, only to a release with their own signed companion", () => {
-    const result = attach("ovis-server.json\novis-launcher-server.json", "good");
+  it("attaches the launchers, Windows' included, only to a release with their own signed companion", async () => {
+    const result = await attach("ovis-server.json\novis-launcher-server.json", "good");
     expect(result.code, result.stderr).toBe(0);
     expect(result.uploads).toHaveLength(3);
-    expect(result.uploads[0]).toContain("--clobber");
     expect(result.uploads[0]).toMatch(/ovis-pty-sidecar-linux-x64 .*ovis-launcher-windows-x64\.exe .*SHA256SUMS --clobber$/);
     expect(result.uploads[0]).not.toContain(".json");
     expect(result.uploads[1]).toMatch(/ovis-launcher\.json --clobber$/);
     expect(result.uploads[2]).toMatch(/ovis-pty-sidecar\.json$/);
   });
 
-  it("never repairs a launcher whose companion is missing from the release", () => {
-    const result = attach("ovis-server.json\novis-launcher-linux-x64", "good");
+  it("never repairs a launcher whose companion is missing from the release", async () => {
+    const result = await attach("ovis-server.json\novis-launcher-linux-x64", "good");
     expect(result.code).not.toBe(0);
+    expect(result.uploads).toEqual([]);
+  });
+
+  it("attach uploads nothing when a staged file changed after prepare hashed it", async () => {
+    const result = await attach("ovis-server.json\novis-launcher-server.json", "good", (staged) => writeFileSync(join(staged, "ovis-launcher-linux-x64"), "swapped"));
+    expect(result.staged).toBe(true);
+    expect(result.code).not.toBe(0);
+    expect(result.uploads).toEqual([]);
+  });
+
+  it("attach uploads nothing when the download holds a file prepare did not stage", async () => {
+    const result = await attach("Ovis.dmg", undefined, (staged) => writeFileSync(join(staged, "install.sh"), "echo"));
+    expect(result.staged).toBe(true);
+    expect(result.code).not.toBe(0);
+    expect(result.stderr).toContain("not the ones prepare staged");
     expect(result.uploads).toEqual([]);
   });
 });
