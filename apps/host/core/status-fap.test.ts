@@ -746,12 +746,15 @@ describe("core/status-fap ThreadHub wiring", () => {
       agents: [], layouts: [], panes: currentPanes, protocol: 22, tabs: [], version: "test", workspaces: [],
     } as never));
 
-    const receivedWebhook: unknown[] = [];
+    const receivedWebhook: Record<string, unknown>[] = [];
+    const firstWebhook = Promise.withResolvers<Record<string, unknown>>();
     const srv = Bun.serve({
       port: 0,
       hostname: "127.0.0.1",
       async fetch(req) {
-        receivedWebhook.push(await req.json());
+        const body = await req.json() as Record<string, unknown>;
+        receivedWebhook.push(body);
+        firstWebhook.resolve(body);
         return new Response("ok", { status: 200 });
       },
     });
@@ -788,6 +791,7 @@ describe("core/status-fap ThreadHub wiring", () => {
       // Close the private pane AND drop it from subsequent snapshots BEFORE push/webhook drains.
       currentPanes = [publicPane];
       collectorHandlers?.onPaneEnded("pane-surviving-priv");
+      await status.push.onEnded("pane-surviving-priv");
       await status.push.settled();
       await status.alertWebhook.settled();
 
@@ -799,9 +803,11 @@ describe("core/status-fap ThreadHub wiring", () => {
       // Closing the ordinary public pane still fires the exit webhook as expected.
       currentPanes = [];
       collectorHandlers?.onPaneEnded("pane-pub");
+      const delivered = await firstWebhook.promise;
       await status.push.settled();
       await status.alertWebhook.settled();
-      expect(receivedWebhook.length).toBe(1);
+      expect(receivedWebhook).toHaveLength(1);
+      expect(delivered["kind"]).toBe("ended");
     } finally {
       clearInterval(status.waitTimer);
       status.collector.stop();
