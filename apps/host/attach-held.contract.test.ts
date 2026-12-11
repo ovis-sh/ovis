@@ -204,7 +204,7 @@ describe("a terminal another web bridge holds", () => {
 
       a.send({ type: "take-over", pane_id: paneId });
       await until(() => a.state.resumed === 1, "first bridge took it back");
-      await until(() => b.state.errors.filter((code) => code === "attach_held").length === 2, "second bridge waits again");
+      await until(() => b.state.errors.filter((code, at) => code === "attach_held" && b.state.errorPanes[at] === paneId).length === 2, "second bridge waits again");
       expect(b.state.exits).toBe(0);
       expect(a.state.exits).toBe(0);
     } finally {
