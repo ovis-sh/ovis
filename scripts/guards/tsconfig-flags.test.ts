@@ -406,6 +406,9 @@ describe("the typecheck projects' compiler flags", () => {
           ["b/tsconfig.b.json", "", DECISION, "b/tsconfig.b.json needs a one-line reason"],
           ["b/tsconfig.b.json", "first line\nsecond line", DECISION, "b/tsconfig.b.json needs a one-line reason"],
           ["b/tsconfig.b.json", REASON, "docs/decisions/0002-missing.md", undecided("docs/decisions/0002-missing.md")],
+          // a path that is not the canonical one the record would keep, though it reaches the same file
+          ["b/tsconfig.b.json", REASON, "docs/decisions/./0001-b-exception.md", undecided("docs/decisions/./0001-b-exception.md")],
+          ["b/tsconfig.b.json", REASON, "docs//decisions/0001-b-exception.md", undecided("docs//decisions/0001-b-exception.md")],
         ] as const) {
           inCheckout(DECIDED, CLEAN, (root) => {
             expect(() => exceptProject(root, project, reason, decision)).toThrow(thrown);
@@ -418,6 +421,14 @@ describe("the typecheck projects' compiler flags", () => {
         const gained = { ...FILES, "b/tsconfig.b.json": '{ "extends": "../tsconfig", "compilerOptions": { "exactOptionalPropertyTypes": true }, "include": ["."] }\n' };
         expect(planted({ ...gained, [DECISION]: DECIDED[DECISION]! }, EXCEPTED)).toEqual([MISMATCH]);
         expect(afterWrite({ ...gained, [DECISION]: DECIDED[DECISION]! }, EXCEPTED)).toEqual({ changed: true, record: { ...EXCEPTED, exceptions: {} }, problems: [] });
+        // deleted: the exception goes, and its decision, which stays as it was, grants nothing any more
+        const deleted = { ...Object.fromEntries(Object.entries(DECIDED).filter(([file]) => file !== "b/tsconfig.b.json")), "tsconfig.build.json": '{ "files": [], "references": [{ "path": "./a" }] }\n' };
+        expect(afterWrite(deleted, EXCEPTED)).toEqual({ changed: true, record: { ...EXCEPTED, exceptions: {} }, problems: [] });
+      });
+
+      it("fails an exception whose decision path is not the canonical one", () => {
+        const dotted = "docs/decisions/./0001-b-exception.md";
+        expect(planted(DECIDED, { ...EXCEPTED, exceptions: { "b/tsconfig.b.json": { reason: REASON, decision: dotted } } })).toEqual([undecided(dotted)]);
       });
 
       it("fails a reason that is empty or not one line, and a project left without the flag that neither list names", () => {
