@@ -1,0 +1,19 @@
+Red run and green run (recorded 2026-12-11 via dori heavy; no commit rewritten): the inspect length test on this commit's parent remote-host.ts (4319e873e: 10142 characters), then on this commit (7846; typecheck, lint, machines, windows-native and registry suites).
+
+== RED inspect length on parent (4319e873e)
+Expected: < 8191
+Received: 10142
+(fail) a Windows PC's inspect, as SshConnection sends it > fits on cmd.exe's command line (8191 characters), the account's shell on many Windows PCs [1.06ms]
+ 0 pass
+ 1 fail
+== GREEN
+TYPECHECK-RC 0
+LINT-RC 0
+$ bun scripts/ratchets/lint.ts --type-aware --deny-warnings apps/cli apps/desktop apps/host apps/mobile apps/push-relay apps/relay apps/telemetry apps/tui apps/web packages server scripts
+lint: clean (each file at or under its ceiling)
+(pass) a Windows PC's inspect, as SshConnection sends it > fits on cmd.exe's command line (8191 characters), the account's shell on many Windows PCs [0.93ms]
+ 1 pass
+ 0 fail
+script chars 2822 command line 7846
+ 0 fail
+ 120 pass
