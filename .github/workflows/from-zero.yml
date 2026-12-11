@@ -12,6 +12,7 @@ on:
       - 'CONTRIBUTING.md'
       - '.github/workflows/from-zero.yml'
       - 'scripts/from-zero.ts'
+      - 'scripts/from-zero.test.ts'
 permissions:
   contents: read
 concurrency:

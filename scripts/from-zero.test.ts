@@ -68,6 +68,25 @@ describe("from-zero", () => {
     }
   });
 
+  test("fails a block that ends the shell early with exit 0, naming it, whether blocks or only commands come after", async () => {
+    const early = await run([
+      "```bash from-zero", "touch first", "exit 0", "```",
+      "```bash from-zero", "touch second", "```",
+    ].join("\n"));
+    expect(early.code).toBe(1);
+    expect(early.err).toContain("from-zero: block 1 (GUIDE.md:1) ended the shell before its end, with exit 0, so the blocks after it never ran");
+    expect(early.out).not.toContain("passed");
+    expect(existsSync(join(early.dir, "second"))).toBe(false);
+
+    const last = await run([
+      "```bash from-zero", "touch first", "```",
+      "```bash from-zero", "exit 0", "touch never", "```",
+    ].join("\n"));
+    expect(last.code).toBe(1);
+    expect(last.err).toContain("from-zero: block 2 (GUIDE.md:4) ended the shell before its end");
+    expect(existsSync(join(last.dir, "never"))).toBe(false);
+  });
+
   test("fails a guide with no tagged block", async () => {
     const result = await run("```bash\necho untagged\n```\n");
     expect(result.code).toBe(1);

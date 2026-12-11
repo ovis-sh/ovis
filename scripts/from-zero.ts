@@ -9,12 +9,15 @@
  *
  * Every tagged block runs in one `bash -euo pipefail` session, in the guide's order, so a `cd` or an `export` in one
  * block holds in the blocks after it, as in the terminal the guide is followed in. Each block is printed before it
- * runs. The first command that fails ends the run: the exit is non-zero and names the block by its number and line.
- * A guide with no tagged block fails too, so dropping every tag does not pass by running nothing.
+ * runs. A failure is what `bash -e` stops at: a command whose non-zero status is not tested (so not the left side of
+ * `&&` or `||`, nor an `if` or `while` condition), a pipeline any part of which fails (pipefail), or an unset variable
+ * (-u). It ends the run with a non-zero exit naming the block by its number and line. A run passes only when every block
+ * reached its end: a block that ends the shell early, even with `exit 0`, fails the run and is named the same way. A
+ * guide with no tagged block fails too, so dropping every tag does not pass by running nothing.
  *
  *   bun scripts/from-zero.ts [guide.md]    (default CONTRIBUTING.md; run from the directory the blocks expect)
  */
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -50,15 +53,16 @@ export function taggedBlocks(markdown: string): Block[] {
 
 const quote = (text: string): string => `'${text.replaceAll("'", `'\\''`)}'`;
 
-/** One bash script that runs `blocks` in order, writing each block's number to `state` before it starts. */
+/** One bash script that runs `blocks` in order, adding `start <n>` to `state` before each block and `done <n>` after it. */
 export function sessionScript(blocks: Block[], guide: string, state: string): string {
   return blocks.map((block) => {
     if (block.code.split("\n").includes(END)) throw new Error(`Block ${block.index} (${guide}:${block.line}) holds the line ${END}`);
     return [
-      `printf '%s\\n' ${block.index} > ${quote(state)}`,
+      `printf 'start %s\\n' ${block.index} >> ${quote(state)}`,
       `printf '\\n== from-zero: block %s (%s)\\n' ${block.index} ${quote(`${guide}:${block.line}`)}`,
       `cat <<'${END}'`, block.code, END,
       block.code,
+      `printf 'done %s\\n' ${block.index} >> ${quote(state)}`,
     ].join("\n");
   }).join("\n");
 }
@@ -75,12 +79,19 @@ export async function runGuide(guide: string, cwd = process.cwd()): Promise<numb
     const script = join(dir, "session.sh");
     writeFileSync(script, sessionScript(blocks, guide, state));
     const code = await Bun.spawn(["bash", "-euo", "pipefail", script], { cwd, stdio: ["inherit", "inherit", "inherit"] }).exited;
-    if (code === 0) {
+    const marks = existsSync(state) ? readFileSync(state, "utf8").split("\n") : [];
+    const finished = marks.filter((mark) => mark.startsWith("done ")).length === blocks.length;
+    if (code === 0 && finished) {
       console.log(`\nfrom-zero: ${blocks.length} blocks of ${guide} passed`);
       return 0;
     }
-    const failed = blocks[Number(readFileSync(state, "utf8").trim()) - 1]!;
-    console.error(`\nfrom-zero: block ${failed.index} (${guide}:${failed.line}) failed with exit ${code}`);
+    const failed = blocks[Math.max(marks.filter((mark) => mark.startsWith("start ")).length, 1) - 1]!;
+    const where = `block ${failed.index} (${guide}:${failed.line})`;
+    if (code === 0) {
+      console.error(`\nfrom-zero: ${where} ended the shell before its end, with exit 0, so the blocks after it never ran`);
+      return 1;
+    }
+    console.error(`\nfrom-zero: ${where} failed with exit ${code}`);
     return code;
   } finally {
     rmSync(dir, { recursive: true, force: true });
