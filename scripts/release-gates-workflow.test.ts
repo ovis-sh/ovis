@@ -37,7 +37,8 @@ const canPublish = (permissions: unknown): boolean =>
   permissions === undefined || (typeof permissions === "object" && permissions !== null
     ? Object.entries(permissions).some(([scope, access]) => PUBLISH_SCOPES.includes(scope) && access !== "read" && access !== "none")
     : permissions !== "read-all");
-const writeJobs = (workflow: Workflow): string[] => Object.keys(workflow.jobs).filter((id) => workflow.jobs[id]!.permissions !== undefined && canPublish(workflow.jobs[id]!.permissions));
+// a job's effective permissions: its own, else its workflow's, else the repository default (canPublish's undefined)
+const writeJobs = (workflow: Workflow): string[] => Object.keys(workflow.jobs).filter((id) => canPublish(workflow.jobs[id]!.permissions ?? workflow.permissions));
 const publishes = (file: string): boolean => {
   const workflow = parseWorkflow(join(dir, file));
   return DEPLOYS.test(readFileSync(join(dir, file), "utf8")) || canPublish(workflow.permissions) || writeJobs(workflow).length > 0;
