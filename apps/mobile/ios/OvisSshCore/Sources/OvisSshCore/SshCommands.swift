@@ -16,13 +16,12 @@ public enum SshCommands {
         public var bridgeOnly = false
     }
 
-    /// The live bridge descriptors (their PID answers kill -0), whether herdr runs, and the launcher test.
+    /// The live bridge descriptors, read only from paths no other account can change (RegistryCheck), whether herdr runs,
+    /// and the launcher test.
     public static let discover =
         remotePath +
         "uname -s; uname -m; " +
-        "for f in \"$HOME/.config/herdr-web-ui/bridges/\"*.json; do test -f \"$f\" && test ! -L \"$f\" || continue; " +
-        "c=$(head -c 16384 \"$f\" | tr -d '\\n'); pid=$(printf '%s' \"$c\" | sed -n 's/.*\"pid\":\\([0-9][0-9]*\\).*/\\1/p'); " +
-        "test -n \"$pid\" && kill -0 \"$pid\" 2>/dev/null && printf 'D %s\\n' \"$c\"; done; " +
+        RegistryCheck.read +
         "herdr status server --json 2>/dev/null </dev/null | grep -q '\"running\":true' && echo herdr_running=1; " +
         "plugins=$(herdr plugin list 2>/dev/null </dev/null); " +
         "if printf '%s\\n' \"$plugins\" | grep -q 'devswha.ovis '; then echo launcher=plugin; " +

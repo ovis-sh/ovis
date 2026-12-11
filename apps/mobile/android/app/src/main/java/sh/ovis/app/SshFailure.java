@@ -12,7 +12,8 @@ package sh.ovis.app;
  *   <li>a pasted key that cannot be used: `key-missing`, `key-public`, `key-format`, `key-not-a-key`,
  *       `key-needs-passphrase`, `key-wrong-passphrase`, `key-unsupported`;</li>
  *   <li>the machine: `unreachable`, `timeout`, `unsupported` (not Linux or macOS), `no-ovis`,
- *       `bridge-only`, `not-started`, `not-ovis`;</li>
+ *       `bridge-only`, `not-started`, `not-ovis`, `registry-unsafe` (a bridge registration path another
+ *       account could change: the message and `command` are that path);</li>
  *   <li>a first install from the phone: `install-unsupported`, `install-missing-tool`,
  *       `install-permission`, `install-disk`, `install-failed`;</li>
  *   <li>`tailscale-check`: Tailscale SSH asks to approve this phone again (`command` is its link);</li>

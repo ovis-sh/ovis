@@ -9,7 +9,7 @@ public enum SshLink {
     /// The port of the PC's own Ovis: a running one, else an installed one started through its launcher, waited for
     /// up to `waitSeconds`. None fails with `no-ovis` (or `bridge-only`); one that does not come up with `not-started`.
     public static func ovisPort(_ connection: SshConnection, waitSeconds: Int = 30) async throws -> Int {
-        var found = SshCommands.parseDiscovery(try await connection.run(SshCommands.discover, timeout: 20))
+        var found = try await discover(connection)
         guard found.system == "Linux" || found.system == "Darwin" else {
             throw SshFailure("unsupported", "Only Linux and macOS machines can be opened from the phone for now (this one says \(found.system.isEmpty ? "nothing" : found.system))")
         }
@@ -23,10 +23,17 @@ public enum SshLink {
         let end = Date().addingTimeInterval(TimeInterval(waitSeconds))
         while Date() < end {
             try await Task.sleep(nanoseconds: 1_000_000_000)
-            found = SshCommands.parseDiscovery(try await connection.run(SshCommands.discover, timeout: 20))
+            found = try await discover(connection)
             if found.port > 0 { return found.port }
         }
         throw SshFailure("not-started", "Ovis did not start there within \(waitSeconds) seconds", command: command)
+    }
+
+    /// The PC's answer to SshCommands.discover, refused (`registry-unsafe`) when it names a path another account could change.
+    private static func discover(_ connection: SshConnection) async throws -> SshCommands.Found {
+        let answer = try await connection.run(SshCommands.discover, timeout: 20)
+        try RegistryCheck.require(answer)
+        return SshCommands.parseDiscovery(answer)
     }
 
     public static func authorizeKey(_ connection: SshConnection, keyLine: String) async throws {
