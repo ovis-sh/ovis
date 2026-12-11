@@ -9,23 +9,27 @@
 #              docker network, tmpfs /w and /tmp, all 4 CPUs, the per-host check caps of a 4-vCPU machine
 #   ensure     starts the supervisor in the background unless it runs (these VMs have no systemd: the maintainer PC
 #              calls it every few minutes, README "Cloud VM runners")
-#   refresh    the check the supervisor makes at idle every minute, now: when main's scripts/self-hosted-runner is not
-#              the tree the image was built from, or main's vm-runner.sh is not this one, the idle listener goes and
-#              both are updated from main (refresh_runner); `refresh force` rebuilds even an image of main's tree
+#   refresh    the check the supervisor makes between listeners and every minute while one waits, now: when main's
+#              scripts/self-hosted-runner is not the tree of the last complete update, or main's vm-runner.sh is not
+#              this one, both are updated from main for the next listener (refresh_runner); a listener already waiting
+#              keeps its image; `refresh force` rebuilds even an image of main's tree
 #   stop       stops the supervisor and the running job container
 # Sharing the VM with `dori heavy` (ovis-remote-run, one run at a time under the flock ~/ovis-remote/locks/slot.1): no
 # runner is offered while that run holds the slot, and while a job runs ~/.ovis-ci/busy exists, which the heavy pool
 # reads as "busy" (its probe fails and its run waits), so a job and a heavy run do not share the 4 vCPUs.
 set -euo pipefail
-# this copy and how it was started: a refresh that replaces it runs the new copy the same way
-SELF=$(readlink -f "$0") ARGS=("$@")
+# this copy, and its checksum when it started: a supervisor whose file a refresh replaced runs the new copy between jobs
+SELF=$(readlink -f "$0")
+SELF_SUM=$(cksum < "$SELF")
 IMAGE=herdr-ci-runner:local VOL=ovis-vm-cred NET=bridge LOG=$HOME/.ovis-ci/runner.log
 BUSY=$HOME/.ovis-ci/busy HEAVY_SLOT=$HOME/ovis-remote/locks/slot.1 JOB_OUT=$HOME/.ovis-ci/job.out
-# the public repository the image and this script come from, read without credentials
-SOURCE=${OVIS_RUNNER_SOURCE:-https://github.com/ovis-sh/ovis.git}
+# the public repository whose main the image and this script come from, read without credentials
+SOURCE=https://github.com/ovis-sh/ovis.git
 # held while a refresh or setup builds; main-seen caches "commit tree blob" of the last main read; refresh-failed names a
-# tree whose build failed (retried after 30 minutes)
+# tree whose update failed (retried after 30 minutes); generation names the tree whose every part is in place, written
+# last
 REFRESH_LOCK=$HOME/.ovis-ci/refresh.lock MAIN_SEEN=$HOME/.ovis-ci/main-seen REFRESH_FAILED=$HOME/.ovis-ci/refresh-failed
+GENERATION=$HOME/.ovis-ci/generation
 # held by the supervisor for its whole life: one supervisor per VM, and how `ensure` knows one runs
 SUPERVISOR_LOCK=$HOME/.ovis-ci/supervise.lock
 mkdir -p "$HOME/.ovis-ci"
@@ -81,79 +85,105 @@ hook_up() {
   [ -S "$HOOK_SOCKET_DIR/docker.sock" ] && hook_proxy_pid >/dev/null && sudo -n chmod 0666 "$HOOK_SOCKET_DIR/docker.sock"
 }
 note() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" | tee -a "$LOG" >&2; }
-# No job holds the VM: no busy mark, no job named in the listener's output, no heavy run on its slot
-vm_idle() {
-  [ ! -e "$BUSY" ] && ! grep -qs 'Running job:' "$JOB_OUT" && { [ ! -e "$HEAVY_SLOT" ] || flock -n "$HEAVY_SLOT" true; }
+# No job holds the VM: no busy mark and no job named in the listener's output
+job_idle() { [ ! -e "$BUSY" ] && ! grep -qs 'Running job:' "$JOB_OUT"; }
+# Fetches exactly commit $2 into a new bare repository $1 (depth 1; $3 may add --filter=blob:none) and fails unless that
+# commit is what arrived: whatever main is by then, every part of a refresh comes from the commit ls-remote named
+fetch_commit() {
+  git init -q --bare "$1" && timeout 600 git -C "$1" fetch -q --depth 1 ${3:+"$3"} "$SOURCE" "$2" \
+    && [ "$(git -C "$1" rev-parse --verify -q 'FETCH_HEAD^{commit}')" = "$2" ]
 }
-# Builds the image, labelled org.ovis.runner-tree with the tree it came from (as run.sh's), and on a CI-only VM the hook
-# test's image and proxy, from a fresh clone of public main. When main's vm-runner.sh is not this one it first swaps it
-# in (whole, by rename) and runs it with this run's arguments instead.
-build_from_main() {
-  local src tree t
-  src=$(mktemp -d)
-  if ! git clone -q --depth 1 "$SOURCE" "$src"; then note "could not clone $SOURCE; the image is not rebuilt"; rm -rf "$src"; return 1; fi
-  if ! cmp -s "$src/scripts/self-hosted-runner/vm-runner.sh" "$SELF"; then
-    if ! { install -m 0755 "$src/scripts/self-hosted-runner/vm-runner.sh" "$SELF.new" && mv -f "$SELF.new" "$SELF"; }; then
-      note "could not replace $SELF with main's vm-runner.sh"; rm -rf "$src" "$SELF.new"; return 1
-    fi
-    note "replaced $SELF with main $(git -C "$src" rev-parse --short HEAD)'s vm-runner.sh; running it"
-    rm -rf "$src"; exec "$SELF" "${ARGS[@]}"
+# Sets M_HEAD, M_TREE and M_BLOB to main's commit (ls-remote), its scripts/self-hosted-runner tree and its vm-runner.sh
+# blob, read from a tree-only fetch of exactly that commit, once per commit (cached in main-seen). git's HTTP protocol,
+# not the API and its rate limit.
+read_main() {
+  local seen="" g
+  M_HEAD=$(timeout 120 git ls-remote "$SOURCE" refs/heads/main | cut -f1)
+  [[ $M_HEAD =~ ^[0-9a-f]{40}$ ]] || { note "refresh: could not read main from $SOURCE; no rebuild"; return 1; }
+  read -r seen M_TREE M_BLOB 2>/dev/null < "$MAIN_SEEN" || true
+  [ "$seen" = "$M_HEAD" ] && [ -n "${M_BLOB:-}" ] && return 0
+  g=$(mktemp -d)
+  if ! { fetch_commit "$g" "$M_HEAD" --filter=blob:none && M_TREE=$(git -C "$g" rev-parse "$M_HEAD:scripts/self-hosted-runner") \
+      && M_BLOB=$(git -C "$g" rev-parse "$M_HEAD:scripts/self-hosted-runner/vm-runner.sh"); }; then
+    rm -rf "$g"; note "refresh: could not fetch main ${M_HEAD:0:9}'s scripts/self-hosted-runner; no rebuild"; return 1
   fi
-  tree=$(git -C "$src" rev-parse HEAD:scripts/self-hosted-runner) t=$SECONDS
-  if ! sudo -n docker build -q --label "org.ovis.runner-tree=$tree" -t "$IMAGE" "$src/scripts/self-hosted-runner" >/dev/null; then
-    note "building $IMAGE from main's tree $tree failed"; rm -rf "$src"; return 1
+  rm -rf "$g"; printf '%s %s %s\n' "$M_HEAD" "$M_TREE" "$M_BLOB" > "$MAIN_SEEN"
+}
+# Puts commit $1 of main, whose scripts/self-hosted-runner is tree $2, in place, all from that one commit. First this
+# script: when main's differs it is swapped in whole (by rename) and 2 returned, for the caller to run the new copy,
+# which builds. Then, under :...-next tags so the live ones change only once all of it is built, the runner image
+# labelled org.ovis.runner-tree=$2 (as run.sh's) and on a CI-only VM the hook test's image, proxy and bun. The
+# generation file names $2 only after every part is live; until then the previous complete one keeps serving.
+build_from_main() {
+  local head=$1 tree=$2 g ctx t rc=0
+  g=$(mktemp -d) ctx=$g/ctx
+  if ! fetch_commit "$g/git" "$head"; then note "refresh: could not fetch main ${head:0:9}; nothing built"; rm -rf "$g"; return 1; fi
+  if [ "$(git -C "$g/git" rev-parse "$head:scripts/self-hosted-runner")" != "$tree" ] \
+      || ! { mkdir "$ctx" && git -C "$g/git" archive "$head:scripts/self-hosted-runner" | tar -x -C "$ctx"; }; then
+    note "refresh: main ${head:0:9} did not give tree $tree; nothing built"; rm -rf "$g"; return 1
+  fi
+  if ! cmp -s "$ctx/vm-runner.sh" "$SELF"; then
+    if install -m 0755 "$ctx/vm-runner.sh" "$SELF.new" && mv -f "$SELF.new" "$SELF"; then
+      note "replaced $SELF with the vm-runner.sh of main ${head:0:9}"; rc=2
+    else
+      note "refresh: could not replace $SELF with main's vm-runner.sh"; rm -f "$SELF.new"; rc=1
+    fi
+    rm -rf "$g"; return "$rc"
+  fi
+  t=$SECONDS
+  if ! timeout 3600 sudo -n docker build -q --label "org.ovis.runner-tree=$tree" -t "$IMAGE-next" "$ctx" >/dev/null; then
+    note "refresh: building $IMAGE from tree $tree failed; the previous image stays"; rm -rf "$g"; return 1
   fi
   # the hook test's Docker API (CI-only VMs only start it): the hook test's image, built here from main's Dockerfile
   # (a job builds nothing), and root's copies of the proxy and of the bun that image pins, which jobs cannot change
-  if [ -f "$CI_ONLY" ]; then
-    sudo -n docker build -q -t "$HOOK_IMAGE" -f "$src/scripts/self-hosted-runner/hook-test.Dockerfile" "$src/scripts/self-hosted-runner" >/dev/null \
+  if [ -f "$CI_ONLY" ] && ! { timeout 3600 sudo -n docker build -q -t "$HOOK_IMAGE-next" -f "$ctx/hook-test.Dockerfile" "$ctx" >/dev/null \
       && sudo -n mkdir -p /opt/ovis-hook-proxy \
-      && sudo -n install -m 0644 -o 0 -g 0 "$src/scripts/self-hosted-runner/hook-docker-proxy.ts" "$HOOK_PROXY" \
-      && sudo -n docker run --rm --network none --user 0:0 -v /opt/ovis-hook-proxy:/out --entrypoint sh "$HOOK_IMAGE" \
-        -c 'install -m 0755 -o 0 -g 0 "$(command -v bun)" /out/bun' \
-      || { note "the hook test's proxy or image could not be installed"; rm -rf "$src"; return 1; }
+      && sudo -n install -m 0644 -o 0 -g 0 "$ctx/hook-docker-proxy.ts" "$HOOK_PROXY.new" \
+      && sudo -n docker run --rm --network none --user 0:0 -v /opt/ovis-hook-proxy:/out --entrypoint sh "$HOOK_IMAGE-next" \
+        -c 'install -m 0755 -o 0 -g 0 "$(command -v bun)" /out/bun.new'; }; then
+    note "refresh: the hook test's image, proxy or bun of tree $tree could not be built; the previous ones stay"; rm -rf "$g"; return 1
   fi
-  note "built $IMAGE in $((SECONDS - t)) s from main $(git -C "$src" rev-parse --short HEAD) (scripts/self-hosted-runner $tree)"
-  rm -rf "$src"
+  if ! { sudo -n docker tag "$IMAGE-next" "$IMAGE" \
+      && { [ ! -f "$CI_ONLY" ] || { sudo -n docker tag "$HOOK_IMAGE-next" "$HOOK_IMAGE" && sudo -n mv -f "$HOOK_PROXY.new" "$HOOK_PROXY" \
+        && sudo -n mv -f /opt/ovis-hook-proxy/bun.new /opt/ovis-hook-proxy/bun; }; } \
+      && printf '%s\n' "$tree" > "$GENERATION.new" && mv -f "$GENERATION.new" "$GENERATION"; }; then
+    note "refresh: tree $tree could not be put in place"; rm -rf "$g"; return 1
+  fi
+  note "built $IMAGE in $((SECONDS - t)) s from main ${head:0:9} (scripts/self-hosted-runner $tree)"
+  rm -rf "$g"
 }
-# Keeps this VM's runner on public main's scripts/self-hosted-runner, at idle only (vm_idle, checked again just before
-# the listener goes). main is read without credentials: git ls-remote every time (git's HTTP protocol, not the API's
-# rate limit), and only when main moved a depth-1 fetch of its trees, no blobs, which names the folder's tree and this
-# script's blob. When the image's label or this script differs, the idle listener goes (a job handed to it in that
-# moment fails and needs a re-run) and build_from_main runs before the supervisor starts the next one. Returns 1,
-# logged, when main could not be read or the build failed; a failed build of a tree is tried again after 30 minutes.
+# Keeps this VM's runner on public main's scripts/self-hosted-runner, between jobs only: never while a job holds the VM
+# (job_idle) or a heavy run its slot, which the build holds meanwhile, and never by stopping a listener: one already
+# waiting keeps its image, the next one starts on the new image. Up to date when the generation and the image's label
+# name main's tree and this script is main's. Returns 1, logged, when main could not be read or the update failed (that
+# tree is tried again after 30 minutes), 2 when it replaced this script (the caller runs the new copy).
 refresh_runner() {
   local rc=0
-  exec 8>"$REFRESH_LOCK"; flock 8
+  { exec 8>"$REFRESH_LOCK" && flock 8; } || { note "refresh: could not take $REFRESH_LOCK; no rebuild"; return 1; }
   refresh_locked "${1:-}" || rc=$?
   exec 8>&-
   return "$rc"
 }
 refresh_locked() {
-  local force=$1 head seen="" tree="" blob="" have g
-  vm_idle || return 0
-  head=$(git ls-remote "$SOURCE" refs/heads/main | cut -f1)
-  [ -n "$head" ] || { note "refresh: could not read main from $SOURCE; no rebuild"; return 1; }
-  read -r seen tree blob 2>/dev/null < "$MAIN_SEEN" || true
-  if [ "$head" != "$seen" ]; then
-    g=$(mktemp -d)
-    if ! { git init -q --bare "$g" && git -C "$g" fetch -q --depth 1 --filter=blob:none "$SOURCE" refs/heads/main \
-        && head=$(git -C "$g" rev-parse FETCH_HEAD) && tree=$(git -C "$g" rev-parse "$head:scripts/self-hosted-runner") \
-        && blob=$(git -C "$g" rev-parse "$head:scripts/self-hosted-runner/vm-runner.sh"); }; then
-      rm -rf "$g"; note "refresh: could not fetch main's scripts/self-hosted-runner from $SOURCE; no rebuild"; return 1
-    fi
-    rm -rf "$g"; printf '%s %s %s\n' "$head" "$tree" "$blob" > "$MAIN_SEEN"
-  fi
+  local force=$1 have rc=0
+  job_idle || return 0
+  read_main || return 1
   have=$(sudo -n docker image inspect -f '{{index .Config.Labels "org.ovis.runner-tree"}}' "$IMAGE" 2>/dev/null || true)
-  [ "$force" != force ] && [ "$have" = "$tree" ] && [ "$(git hash-object "$SELF")" = "$blob" ] && return 0
-  if [ "$force" != force ] && [ "$(cat "$REFRESH_FAILED" 2>/dev/null)" = "$tree" ] && [ -n "$(find "$REFRESH_FAILED" -mmin -30)" ]; then
+  if [ "$force" != force ] && [ "$(cat "$GENERATION" 2>/dev/null)" = "$M_TREE" ] && [ "$have" = "$M_TREE" ] \
+      && [ "$(git hash-object "$SELF")" = "$M_BLOB" ]; then return 0; fi
+  if [ "$force" != force ] && [ "$(cat "$REFRESH_FAILED" 2>/dev/null)" = "$M_TREE" ] && [ -n "$(find "$REFRESH_FAILED" -mmin -30)" ]; then
     return 1
   fi
-  vm_idle || return 0
-  note "refresh: main's scripts/self-hosted-runner is $tree, the image's ${have:-unlabelled}; replacing the idle listener"
-  sudo -n docker rm -f ovis-vm-job >/dev/null 2>&1
-  build_from_main || { echo "$tree" > "$REFRESH_FAILED"; return 1; }
-  rm -f "$REFRESH_FAILED"
+  if [ -e "$HEAVY_SLOT" ]; then
+    { exec 7<"$HEAVY_SLOT" && flock -n 7; } || { exec 7<&-; return 0; }
+  fi
+  if job_idle; then
+    note "refresh: main ${M_HEAD:0:9}'s scripts/self-hosted-runner is $M_TREE, the image's ${have:-unlabelled}; updating for the next listener"
+    build_from_main "$M_HEAD" "$M_TREE" || rc=$?
+    case $rc in 0) rm -f "$REFRESH_FAILED" ;; 1) echo "$M_TREE" > "$REFRESH_FAILED" ;; esac
+  fi
+  [ ! -e "$HEAVY_SLOT" ] || exec 7<&-
+  return "$rc"
 }
 dockerd_up() {
   sudo -n docker info >/dev/null 2>&1 && return 0
@@ -189,8 +219,12 @@ case "${1:?setup|register|supervise|ensure|refresh|stop}" in
     command -v docker >/dev/null || sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq docker.io >/dev/null
     dockerd_up
     exec 8>"$REFRESH_LOCK"; flock 8
-    build_from_main
+    read_main
+    rc=0; build_from_main "$M_HEAD" "$M_TREE" || rc=$?
     exec 8>&-
+    # main's copy of this script replaced this one: it does the setup
+    [ "$rc" != 2 ] || exec "$SELF" setup
+    [ "$rc" = 0 ]
     firewall
     sudo -n docker volume create "$VOL" >/dev/null
     sudo -n docker run --rm --network none --user 0:0 -v "$VOL:/cred" --entrypoint sh "$IMAGE" -c 'chown 1001:1001 /cred && chmod 700 /cred' ;;
@@ -215,9 +249,10 @@ case "${1:?setup|register|supervise|ensure|refresh|stop}" in
       dockerd_up || { sleep 30; continue; }
       # a heavy run holds the VM: offer no runner until it ends
       if [ -e "$HEAVY_SLOT" ] && ! flock -n "$HEAVY_SLOT" true; then sleep 15; continue; fi
-      # every listener starts on main's image (waiting for a refresh or setup that builds it); this may run main's copy
-      # of this script instead
+      # every listener starts on main's image when it could be built (waiting for a refresh or setup that builds it;
+      # otherwise on the previous complete one), and under main's copy of this script, whoever replaced this file
       refresh_runner; checked=$SECONDS
+      if [ "$(cksum < "$SELF")" != "$SELF_SUM" ]; then note "supervisor: $SELF changed; running the new copy"; exec "$SELF" supervise; fi
       # never a job without the firewall
       firewall || { echo "$(date -u +%FT%TZ) firewall could not be applied; no job taken" >> "$LOG"; sleep 30; continue; }
       hook=()
@@ -244,8 +279,12 @@ case "${1:?setup|register|supervise|ensure|refresh|stop}" in
       # the runner prints this line when GitHub hands it a job; from then until the container ends the VM is busy
       while kill -0 "$job" 2>/dev/null; do
         [ -e "$BUSY" ] || ! grep -qs 'Running job:' "$out" || touch "$BUSY"
-        # once a minute while the listener idles: when main moved on, it goes and the image is rebuilt
-        (( SECONDS - checked < 60 )) || { refresh_runner; checked=$SECONDS; }
+        # once a minute, in the background so the busy mark above keeps up: the next listener's image, built while this
+        # one waits (it is never stopped); a refresh that replaced this script hands on to the new copy
+        if (( SECONDS - checked >= 60 )) && { [ -z "${bg:-}" ] || ! kill -0 "$bg" 2>/dev/null; }; then
+          ( refresh_runner; [ $? != 2 ] || exec "$SELF" refresh ) </dev/null 9>&- & bg=$!
+          checked=$SECONDS
+        fi
         sleep 2
       done
       wait "$job"; rc=$?
@@ -267,7 +306,10 @@ case "${1:?setup|register|supervise|ensure|refresh|stop}" in
     echo started ;;
   refresh)
     dockerd_up
-    refresh_runner "${2:-}" ;;
+    rc=0; refresh_runner "${2:-}" || rc=$?
+    # main's copy of this script replaced this one: it does the refresh (a running supervisor changes over between jobs)
+    [ "$rc" != 2 ] || exec "$SELF" refresh "${2:-}"
+    exit "$rc" ;;
   stop)
     [ -f "$HOME/.ovis-ci/runner.pid" ] && kill "$(cat "$HOME/.ovis-ci/runner.pid")" 2>/dev/null || true
     sudo -n docker rm -f ovis-vm-job >/dev/null 2>&1 || true; rm -f "$HOME/.ovis-ci/runner.pid" "$BUSY"
