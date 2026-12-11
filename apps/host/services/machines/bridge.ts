@@ -253,10 +253,11 @@ function writeRegistration(path: string, body: string): void {
   writePrivateBytes(path, Buffer.from(body, "utf8"));
 }
 
-export function registerBridge(port: number, token = randomBytes(32).toString("hex"), options: { path?: string; registry?: string; legacyPath?: string; sampled?(): void; recoverSocket?: string; channel?: { port: number; key: string } } = {}): { token: string; registered: boolean; close(): void } {
+export function registerBridge(port: number, token = randomBytes(32).toString("hex"), options: { path?: string; registry?: string; legacyPath?: string; legacy?: false; sampled?(): void; recoverSocket?: string; channel?: { port: number; key: string } } = {}): { token: string; registered: boolean; close(): void } {
   const path = options.path ?? join(options.registry ?? bridgeRegistry(), basename(descriptorPath()));
   // the entry older apps read, beside this app's: by default where this app registers, never for a path a caller chose alone
-  const legacyPath = options.legacyPath ?? (options.path || options.registry ? undefined : legacyDescriptorPath());
+  // (none when the caller may not write in that folder: legacy false)
+  const legacyPath = options.legacy === false ? undefined : options.legacyPath ?? (options.path || options.registry ? undefined : legacyDescriptorPath());
   const unregistered = { token, registered: false, close() {} };
   // a bridges folder the app would refuse is never written: this server runs unregistered, and says why
   const refused = (error: unknown): typeof unregistered => {

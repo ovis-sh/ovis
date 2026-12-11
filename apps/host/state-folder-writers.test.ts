@@ -117,9 +117,10 @@ it.skipIf(posixOnly)("an SSH bridge writes nothing through a bridges folder that
   const root = folder();
   const home = join(root, "home");
   const target = join(root, "target");
-  mkdirSync(join(home, ".config", "herdr-web-ui"), { recursive: true, mode: 0o700 });
+  // the bridges folder a bridge writes its lock, log and results in: ~/.ovis/bridges
+  mkdirSync(join(home, ".ovis"), { recursive: true, mode: 0o700 });
   mkdirSync(target, { mode: 0o700 });
-  symlinkSync(target, join(home, ".config", "herdr-web-ui", "bridges"));
+  symlinkSync(target, join(home, ".ovis", "bridges"));
   const bridge = Bun.spawn([process.execPath, join(import.meta.dir, "remote-entry.ts")], {
     env: { PATH: "/usr/bin:/bin", HOME: home, XDG_CONFIG_HOME: join(home, ".config"), HERDR_REMOTE_SESSION: "t1", OVIS_HERDR_BIN: join(root, "no-herdr") },
     stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 60_000,
@@ -171,7 +172,7 @@ process.exit(0);`;
   cleanup.push(async () => { run.kill(); await run.exited; });
   const [out, err] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text(), run.exited]);
   expect({ out: out.trim().split("\n").at(-1), written: readdirSync(legacy) }).toEqual({ out: "listening", written: [] });
-  expect(err).toContain("not registered as a bridge");
+  expect(err).toContain("entry for older apps is not written");
 }, 90_000);
 
 it.skipIf(posixOnly)("registers its bridge where the legacy folder is a link to this server's own state folder", async () => {
@@ -232,7 +233,7 @@ process.exit(0);`;
   cleanup.push(async () => { run.kill(); await run.exited; });
   const [out, err] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text(), run.exited]);
   expect(out.trim().split("\n").at(-1)).toBe("listening");
-  expect(err).toContain("not registered as a bridge");
+  expect(err).toContain("entry for older apps is not written");
 }, 90_000);
 
 it.skipIf(process.platform !== "linux" || process.getuid?.() === 0)("serves paired devices beside a sibling another account owns, though it may not look inside it", async () => {

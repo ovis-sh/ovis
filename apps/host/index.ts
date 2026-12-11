@@ -93,7 +93,7 @@ import { UsageAccountList } from "./services/usage/usage-account-list.ts";
 import { PeerUsageSync } from "./services/usage/usage-peer.ts";
 import { VoiceService } from "./services/voice.ts";
 import { hostname as hostName } from "node:os";
-import { bridgeRegistry, loopbackRelay, registerBridge, relayTarget } from "./services/machines/bridge.ts";
+import { legacyRegistry, loopbackRelay, registerBridge, relayTarget } from "./services/machines/bridge.ts";
 import { cameThroughChannel, newBridgeKey, serveBridgeChannel } from "./services/machines/bridge-channel.ts";
 import { exportPublicKey, type KeyPair } from "../../packages/crypto/vendor/paseo-e2ee/e2ee.ts";
 import { PiSessionReader } from "./agents/pi/pi-session-metadata.ts";
@@ -210,12 +210,13 @@ function siblingStatus(dir: string): { use: boolean; refused: string | null } {
 }
 
 /**
- * Whether this server may write its bridge registration (bridge.ts registerBridge) where the bridges' registry lives:
- * the install's legacy state folder (bridgeRegistry). Not while another Ovis serving herdr-core holds that folder, or its
- * hold cannot be checked; a folder that is not there yet, or this server's own state folder, is this server's to write.
+ * Whether this server may write its bridge registration's copy for older apps (bridge.ts writeLegacyRegistration) in the
+ * folder older releases read, which is the install's legacy state folder (legacyRegistry). Not while another Ovis serving
+ * herdr-core holds that folder, or its hold cannot be checked; a folder that is not there yet, or this server's own state
+ * folder, is this server's to write. Its registration itself is in ~/.ovis/bridges (bridgeRegistry), no state folder.
  */
-function bridgeRegistryWritable(stateDir: string): boolean {
-  const folder = dirname(bridgeRegistry());
+function legacyRegistryWritable(stateDir: string): boolean {
+  const folder = dirname(legacyRegistry());
   if (lstatSync(folder, { throwIfNoEntry: false }) === undefined) return true;
   // the legacy name may be a link the state migration left to this server's own folder: that is this server's to write
   // a link that cannot be followed (one that loops) is not known to be this server's folder: the check below refuses it
@@ -225,7 +226,7 @@ function bridgeRegistryWritable(stateDir: string): boolean {
   try { claimStateFolder(folder, { heldHere: false })(); return true; }
   catch (error) {
     if (!(error instanceof StateFolderRefusal) && !(error instanceof OwnerGuardUnavailable)) throw error;
-    console.warn(`[bridges] this server is not registered as a bridge in ${folder}: ${error.message}`);
+    console.warn(`[bridges] this server's entry for older apps is not written in ${folder}: ${error.message}`);
     return false;
   }
 }
@@ -813,7 +814,8 @@ export function createServer(
     websocket: core.websocket,
   }) : null;
   const bridgeChannel = channelKey && channelListener ? serveBridgeChannel(channelKey, channelListener.port ?? 0, { secret: channelSecret }) : null;
-  const registration = options.registerBridge && bridgeRegistryWritable(stateDir) ? registerBridge(relay?.port ?? server.port ?? 0, bridgeToken, {
+  const registration = options.registerBridge ? registerBridge(relay?.port ?? server.port ?? 0, bridgeToken, {
+    ...(legacyRegistryWritable(stateDir) ? {} : { legacy: false as const }),
     ...(recoverySocket ? { recoverSocket: recoverySocket.path } : {}),
     ...(bridgeChannel && channelKey ? { channel: { port: bridgeChannel.port, key: exportPublicKey(channelKey.publicKey) } } : {}),
   }) : null;
