@@ -1,11 +1,11 @@
 /**
- * Which dispatcher a relay session hands its requests to (session.ts): with no `dispatch` option the server's own
- * route table answers, on a relay link and on a direct carrier, an HTTP request and a WebSocket upgrade alike; a
+ * Which dispatcher a relay session hands its requests to (session.ts): with no `dispatch` option the services'
+ * dispatcher, the server's own route table, answers, on a relay link and on a direct carrier, an HTTP request and a WebSocket upgrade alike; a
  * `dispatch` option answers in its place. A device that waits to link is refused before either runs: that is
  * apps/host/account/no-account-code.contract.test.ts ("a waiting device makes two calls and nothing else").
  * Every wait is for the event it names, bounded.
  */
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { memoryDeviceStore } from "../../../packages/mux/relay-carrier.test-helpers.ts";
 import { openRelayChannel } from "../../../packages/mux/relay-channel.ts";
 import type { MuxEngine } from "../../../packages/mux/relay-mux-engine.ts";
@@ -21,6 +21,21 @@ function fixture() {
   const value = relayFixture();
   cleanup.push(() => value.close());
   return value;
+}
+
+/** A device signed in on a direct carrier of `f`'s server, with a code of its own: its channel. */
+async function directChannel(f: ReturnType<typeof fixture>) {
+  const identity = loadRelayIdentity(f.stateDir);
+  const direct = new DirectCarrier({ identity, services: f.app.context.services, port: f.app.port,
+    addresses: () => ["127.0.0.1"], preferredPort: 0, peerAllowed: () => true });
+  await direct.start();
+  cleanup.push(() => direct.stop());
+  const offer: RelayOffer = { v: 1, server_id: identity.server_id, server_public_key: identity.public_key, relay: "wss://relay.ovis.example" };
+  const code = f.app.context.services.devices.startPairing().code;
+  const channel = await bounded(openRelayChannel({ ...offer, code }, { store: memoryDeviceStore(), socket: () => new WebSocket(`ws://127.0.0.1:${direct.port}/v1/ws?v=1`) }),
+    10_000, "the direct sign-in");
+  cleanup.push(() => channel.close());
+  return channel;
 }
 
 /** A GET on the client's mux: its status and JSON body. */
@@ -67,21 +82,34 @@ describe("a relay link with no dispatch option", () => {
 
 describe("a direct carrier, which sets no dispatch option", () => {
   it("answers an HTTP request and a WebSocket upgrade from the server's own routes", async () => {
-    const f = fixture();
-    const identity = loadRelayIdentity(f.stateDir);
-    const direct = new DirectCarrier({ identity, services: f.app.context.services, port: f.app.port,
-      addresses: () => ["127.0.0.1"], preferredPort: 0, peerAllowed: () => true });
-    await direct.start();
-    cleanup.push(() => direct.stop());
-    const offer: RelayOffer = { v: 1, server_id: identity.server_id, server_public_key: identity.public_key, relay: "wss://relay.ovis.example" };
-    const code = f.app.context.services.devices.startPairing().code;
-    const channel = await bounded(openRelayChannel({ ...offer, code }, { store: memoryDeviceStore(), socket: () => new WebSocket(`ws://127.0.0.1:${direct.port}/v1/ws?v=1`) }),
-      10_000, "the direct sign-in");
-    cleanup.push(() => channel.close());
+    const channel = await directChannel(fixture());
     const health = await get(channel.mux, "/api/health");
     expect(health.status).toBe(200);
     expect(health.body).toMatchObject({ auth: { authenticated: true, via: "relay", role: "drive" } });
     expect(await upgrade(channel.mux)).toBe("pong");
+  });
+});
+
+describe("the server's own routes, as a session reaches them", () => {
+  it("are the dispatcher of the server's services, on a relay link and on a direct carrier", async () => {
+    const f = fixture();
+    const reached: string[] = [];
+    const services = f.app.context.services;
+    const dispatch = services.dispatch;
+    const spy = spyOn(services, "dispatch").mockImplementation((request, context) => {
+      reached.push(new URL(request.url).pathname);
+      return dispatch(request, context);
+    });
+    cleanup.push(() => spy.mockRestore());
+    const device = await relayDevice(f);
+    const link = await relayConnection(f, { websocket: services.core.socketHandlers });
+    await link.auth(device);
+    const channel = await directChannel(f);
+    for (const mux of [link.mux, channel.mux]) {
+      expect((await get(mux, "/api/health")).status).toBe(200);
+      expect(await upgrade(mux)).toBe("pong");
+    }
+    expect(reached).toEqual(["/api/health", "/ws", "/api/health", "/ws"]);
   });
 });
 
