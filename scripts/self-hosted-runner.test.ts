@@ -2530,29 +2530,52 @@ PATH="\${PATH#*:}" exec stat "$@"
 
 describe.skipIf(process.platform === "win32")("cloud VM runner refresh", () => {
   const vmRunner = fileURLToPath(new URL("./self-hosted-runner/vm-runner.sh", import.meta.url));
-  const realGit = spawnSync("bash", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim();
+  const which = (name: string) => spawnSync("bash", ["-c", `command -v ${name}`], { encoding: "utf8" }).stdout.trim();
+  const realGit = which("git"), realReadlink = which("readlink");
+  const OLD = "a".repeat(40);
   const git = (cwd: string, ...args: string[]) => {
     const result = spawnSync(realGit, ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd, encoding: "utf8", env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" } });
     expect(result.status).toBe(0);
     return result.stdout.trim();
   };
   const fake = (lines: string[]) => ["#!/bin/bash", ...lines, ""].join("\n");
-  // sudo runs docker and only records the rest (the root-owned hook proxy files); docker records its calls and keeps
-  // each tag's org.ovis.runner-tree label in a file; git is the real one, which can move main once ls-remote answered;
-  // sleep ends the supervisor that called it (a supervisor still on its old copy reaches its first sleep)
-  const SUDO = fake(['[ "$1" = -n ] && shift', '[ "$1" = docker ] && exec "$@"', 'echo "sudo $*" >> "$FAKE_DIR/calls"']);
+  // sudo runs docker and only records the rest (the root-owned hook files; iptables, where a refresh may try to replace
+  // the script through the refresh lock, as one does); docker records its calls, keeps each tag's org.ovis.runner-tree
+  // label in a file and gives an image's id from its tag, and its job container records whether the refresh lock was
+  // free when it was created; git is the real one, which can move main once ls-remote answered; readlink can replace the
+  // script just after bash opened it; sleep ends the supervisor that called it, so a supervisor run ends at its first
+  // wait
+  const SUDO = fake([
+    '[ "$1" = -n ] && shift',
+    '[ "$1" = docker ] && exec "$@"',
+    'echo "sudo $*" >> "$FAKE_DIR/calls"',
+    'if [ "$1" = iptables ] && [ -e "$FAKE_DIR/swap-on-firewall" ]; then',
+    '  if flock -n "$HOME/.ovis-ci/refresh.lock" mv -f "$FAKE_DIR/swap-on-firewall" "$HOME/vm-runner.sh"; then echo "refresh replaced the script" >> "$FAKE_DIR/calls"',
+    '  else rm "$FAKE_DIR/swap-on-firewall"; echo "refresh waited" >> "$FAKE_DIR/calls"; fi',
+    'fi',
+    // no firewall rule is there yet: a check (-C) finds none, so each is added once
+    '[ "$1 $2" = "iptables -C" ] && exit 1',
+    'exit 0',
+  ]);
   const DOCKER = fake([
     'echo "$*" >> "$FAKE_DIR/calls"',
     'img() { echo "$FAKE_DIR/images/${1//[:\\/]/_}"; }',
     'case "$1" in',
     '  wait) [ -e "$FAKE_DIR/swap-on-wait" ] && mv -f "$FAKE_DIR/swap-on-wait" "$HOME/vm-runner.sh"; exit 0 ;;',
-    '  image) cat "$(img "${@: -1}")" 2>/dev/null || exit 1 ;;',
+    '  image) f=$(img "${@: -1}"); [ -f "$f" ] || exit 1',
+    '    if [[ $* == *"{{.Id}}"* ]]; then echo "sha256:${f##*/}"; else cat "$f"; fi ;;',
     '  build) shift; label=; tag=; file=',
     '    while [ $# -gt 0 ]; do case "$1" in --label) label=${2#org.ovis.runner-tree=}; shift ;; -t) tag=$2; shift ;; -f) file=$2; shift ;; esac; shift; done',
     '    [[ $file == *hook-test* && -e $FAKE_DIR/fail-hook ]] && exit 1',
     '    echo "$label" > "$(img "$tag")" ;;',
     '  tag) cp "$(img "$2")" "$(img "$3")" ;;',
+    '  create) flock -n "$HOME/.ovis-ci/refresh.lock" true && echo "listener with the lock free" >> "$FAKE_DIR/calls" || echo "listener with the lock held" >> "$FAKE_DIR/calls" ;;',
+    '  run) case "$*" in',
+    '      *"--entrypoint awk"*) echo 192.0.2.53 ;;',
+    '      *ovis-hook-test*) [ -e "$FAKE_DIR/fail-bun" ] && exit 1 ;;',
+    '    esac ;;',
     'esac',
+    'exit 0',
   ]);
   const GIT = fake([
     '"$REAL_GIT" "$@"; rc=$?',
@@ -2561,11 +2584,12 @@ describe.skipIf(process.platform === "win32")("cloud VM runner refresh", () => {
     'fi',
     'exit $rc',
   ]);
+  const READLINK = fake(['[ -e "$FAKE_DIR/swap-on-readlink" ] && mv -f "$FAKE_DIR/swap-on-readlink" "$HOME/vm-runner.sh"', 'exec "$REAL_READLINK" "$@"']);
   const SLEEP = fake(["kill -TERM $PPID"]);
 
   // A VM in a temp dir: ~/vm-runner.sh is this vm-runner.sh, and github's ovis repository is, through git's insteadOf, a
-  // local bare repository whose main holds the same copy
-  function vm(options: { imageTree?: (tree: string) => string; generation?: boolean; ciOnly?: boolean } = {}) {
+  // local bare repository whose main holds the same copy. gen: a complete generation of an older tree, or of main's.
+  function vm(options: { gen?: "old" | "current"; ciOnly?: boolean } = {}) {
     const dir = mkdtempSync(join(tmpdir(), "ovis-vm-runner-refresh-"));
     const home = join(dir, "home"), bin = join(dir, "bin"), work = join(dir, "work"), folder = join(work, "scripts/self-hosted-runner");
     for (const path of [join(home, ".ovis-ci"), bin, folder, join(dir, "images"), join(home, "ovis-remote")]) mkdirSync(path, { recursive: true });
@@ -2585,14 +2609,19 @@ describe.skipIf(process.platform === "win32")("cloud VM runner refresh", () => {
       git(work, "checkout", "-q", "-B", branch, "main");
       writeFileSync(join(folder, file), text);
       git(work, "commit", "-qam", branch);
-      if (branch === "main") git(work, "push", "-q", join(dir, "main.git"), "main:main");
-      else git(work, "push", "-q", join(dir, "main.git"), `${branch}:${branch}`);
+      git(work, "push", "-q", join(dir, "main.git"), `${branch}:${branch}`);
       git(work, "checkout", "-q", "main");
     };
-    const imageTree = options.imageTree?.(tree());
-    if (imageTree !== undefined) writeFileSync(join(dir, "images/herdr-ci-runner_local"), imageTree + "\n");
-    if (options.generation) writeFileSync(join(home, ".ovis-ci/generation"), tree() + "\n");
-    for (const [name, text] of Object.entries({ sudo: SUDO, docker: DOCKER, git: GIT, sleep: SLEEP })) {
+    const imageFile = (tag: string) => join(dir, "images", tag.replace(/[:/]/g, "_"));
+    // a complete generation of tree t, as a refresh (or an earlier version's setup, herdr-ci-runner:local) leaves it
+    const publish = (t: string) => {
+      writeFileSync(imageFile(`herdr-ci-runner:gen-${t}`), t + "\n");
+      writeFileSync(imageFile("herdr-ci-runner:local"), t + "\n");
+      if (options.ciOnly) writeFileSync(imageFile(`ovis-hook-test:gen-${t}`), "\n");
+      writeFileSync(join(home, ".ovis-ci/generation"), t + "\n");
+    };
+    if (options.gen) publish(options.gen === "old" ? OLD : tree());
+    for (const [name, text] of Object.entries({ sudo: SUDO, docker: DOCKER, git: GIT, readlink: READLINK, sleep: SLEEP })) {
       writeFileSync(join(bin, name), text);
       chmodSync(join(bin, name), 0o755);
     }
@@ -2602,42 +2631,48 @@ describe.skipIf(process.platform === "win32")("cloud VM runner refresh", () => {
         encoding: "utf8",
         timeout: 30_000,
         env: {
-          PATH: [bin, process.env.PATH].join(delimiter), HOME: home, TMPDIR: dir, FAKE_DIR: dir, REAL_GIT: realGit,
+          PATH: [bin, process.env.PATH].join(delimiter), HOME: home, TMPDIR: dir, FAKE_DIR: dir, REAL_GIT: realGit, REAL_READLINK: realReadlink,
           GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
           GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: `url.file://${source}.insteadOf`, GIT_CONFIG_VALUE_0: "https://github.com/ovis-sh/ovis.git",
         },
       });
-      const all = existsSync(calls) ? readFileSync(calls, "utf8").split("\n") : [];
+      const all = (existsSync(calls) ? readFileSync(calls, "utf8").split("\n") : []).filter(Boolean);
       writeFileSync(calls, "");
       const text = (path: string) => (existsSync(path) ? readFileSync(path, "utf8").trim() : "");
       return {
         status: result.status,
-        calls: all.filter((line) => line && !/^(info|wait|image inspect)\b/.test(line)),
+        all,
+        calls: all.filter((line) => !/^(info|wait|image inspect)\b/.test(line)),
         log: text(join(home, ".ovis-ci/runner.log")),
-        label: text(join(dir, "images/herdr-ci-runner_local")),
         generation: text(join(home, ".ovis-ci/generation")),
       };
     };
     const refresh = (source?: string) => run(["refresh"], source);
-    return { dir, home, tree, commit, run, refresh, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+    const image = (tag: string) => (existsSync(imageFile(tag)) ? readFileSync(imageFile(tag), "utf8").trim() : undefined);
+    // main's vm-runner.sh with a first line that, as supervise, records that it runs and ends
+    const marked = () => {
+      const [shebang, ...rest] = readFileSync(vmRunner, "utf8").split("\n");
+      return [shebang, '[ "${1:-}" = supervise ] && { echo "$$" > "$HOME/new-copy-supervises"; exit 0; }', ...rest].join("\n");
+    };
+    return { dir, home, tree, commit, publish, run, refresh, image, marked, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
   }
   const builds = (calls: string[]) => calls.filter((call) => call.startsWith("build "));
 
   it("builds nothing while a job holds the VM", () => {
-    const v = vm({ imageTree: () => "an-older-tree" });
+    const v = vm({ gen: "old" });
     try {
       writeFileSync(join(v.home, ".ovis-ci/busy"), "");
       const run = v.refresh();
       expect(run.status).toBe(0);
       expect(run.calls).toEqual([]);
-      expect(run.label).toBe("an-older-tree");
+      expect(run.generation).toBe(OLD);
     } finally {
       v.cleanup();
     }
   });
 
-  it("does nothing when main's tree is the last complete update", () => {
-    const v = vm({ imageTree: (tree) => tree, generation: true });
+  it("does nothing when main's tree is the complete generation", () => {
+    const v = vm({ gen: "current" });
     try {
       const run = v.refresh();
       expect(run.status).toBe(0);
@@ -2648,15 +2683,15 @@ describe.skipIf(process.platform === "win32")("cloud VM runner refresh", () => {
     }
   });
 
-  it("builds main's new tree for the next listener without stopping the one that waits", () => {
-    const v = vm({ imageTree: () => "an-older-tree" });
+  it("builds main's new tree as the next listener's generation without stopping the one that waits", () => {
+    const v = vm({ gen: "old" });
     try {
       writeFileSync(join(v.home, ".ovis-ci/job.out"), "Listening for Jobs\n");
       const run = v.refresh();
       expect(run.status).toBe(0);
       expect(run.calls.filter((call) => /\b(rm|stop|kill)\b/.test(call))).toEqual([]);
-      expect(builds(run.calls)).toEqual([expect.stringContaining(`--label org.ovis.runner-tree=${v.tree()} `)]);
-      expect(run.label).toBe(v.tree());
+      expect(builds(run.calls)).toEqual([expect.stringContaining(`--label org.ovis.runner-tree=${v.tree()} -t herdr-ci-runner:gen-${v.tree()} `)]);
+      expect(v.image(`herdr-ci-runner:gen-${v.tree()}`)).toBe(v.tree());
       expect(run.generation).toBe(v.tree());
       expect(v.refresh().calls).toEqual([]);
     } finally {
@@ -2665,7 +2700,7 @@ describe.skipIf(process.platform === "win32")("cloud VM runner refresh", () => {
   });
 
   it("builds the commit ls-remote named, though main moved since and the default branch is another", () => {
-    const v = vm({ imageTree: () => "an-older-tree" });
+    const v = vm({ gen: "old" });
     try {
       v.commit("vm-runner.sh", "#!/bin/bash\necho other branch\n", "other");
       git(join(v.dir, "main.git"), "symbolic-ref", "HEAD", "refs/heads/other");
@@ -2675,8 +2710,8 @@ describe.skipIf(process.platform === "win32")("cloud VM runner refresh", () => {
       const run = v.refresh();
       expect(run.status).toBe(0);
       expect(v.tree()).not.toBe(named);
-      expect(run.label).toBe(named);
       expect(run.generation).toBe(named);
+      expect(v.image(`herdr-ci-runner:gen-${named}`)).toBe(named);
       expect(readFileSync(join(v.home, "vm-runner.sh"), "utf8")).toBe(readFileSync(vmRunner, "utf8"));
     } finally {
       v.cleanup();
@@ -2684,27 +2719,25 @@ describe.skipIf(process.platform === "win32")("cloud VM runner refresh", () => {
   });
 
   it("logs a failed read of main and builds nothing", () => {
-    const v = vm({ imageTree: () => "an-older-tree" });
+    const v = vm({ gen: "old" });
     try {
       const run = v.refresh(join(v.dir, "gone"));
       expect(run.status).toBe(1);
       expect(run.calls).toEqual([]);
-      expect(run.label).toBe("an-older-tree");
+      expect(run.generation).toBe(OLD);
       expect(run.log).toContain("refresh: could not read main");
     } finally {
       v.cleanup();
     }
   });
 
-  it("keeps the previous update live when a CI-only VM's hook step fails, and finishes it on a later check", () => {
-    const v = vm({ imageTree: () => "an-older-tree", ciOnly: true });
+  it("keeps the previous generation when a CI-only VM's hook step fails, and finishes it on a later check", () => {
+    const v = vm({ gen: "old", ciOnly: true });
     try {
-      writeFileSync(join(v.home, ".ovis-ci/generation"), "an-older-tree\n");
       writeFileSync(join(v.dir, "fail-hook"), "");
       const failed = v.refresh();
       expect(failed.status).toBe(1);
-      expect(failed.label).toBe("an-older-tree");
-      expect(failed.generation).toBe("an-older-tree");
+      expect(failed.generation).toBe(OLD);
       // tried again once the 30 minutes have passed, then complete
       rmSync(join(v.dir, "fail-hook"));
       const past = new Date(Date.now() - 31 * 60_000);
@@ -2712,16 +2745,36 @@ describe.skipIf(process.platform === "win32")("cloud VM runner refresh", () => {
       const retried = v.refresh();
       expect(retried.status).toBe(0);
       expect(builds(retried.calls)).toHaveLength(2);
-      expect(retried.calls).toContain("tag ovis-hook-test:vm-next ovis-hook-test:vm");
-      expect(retried.label).toBe(v.tree());
+      expect(v.image(`ovis-hook-test:gen-${v.tree()}`)).toBeDefined();
       expect(retried.generation).toBe(v.tree());
     } finally {
       v.cleanup();
     }
   });
 
+  it("starts a listener on one generation for every part when the update failed after its runner part", () => {
+    const v = vm({ gen: "old", ciOnly: true });
+    try {
+      writeFileSync(join(v.dir, "fail-bun"), "");
+      const run = v.run(["supervise"]);
+      const fresh = v.tree();
+      // the runner part of main's tree was built, the rest failed: the generation is still the old one
+      expect(v.image(`herdr-ci-runner:gen-${fresh}`)).toBe(fresh);
+      expect(run.generation).toBe(OLD);
+      // and the listener takes both its parts from it, by id
+      expect(run.all).toContain(`image inspect -f {{.Id}} herdr-ci-runner:gen-${OLD}`);
+      expect(run.all).toContain(`image inspect -f {{.Id}} ovis-hook-test:gen-${OLD}`);
+      expect(run.all.filter((call) => call.includes("{{.Id}}") && call.includes(fresh))).toEqual([]);
+      const proxy = run.all.find((call) => call.startsWith("sudo setsid "));
+      expect(proxy).toContain(`/opt/ovis-hook-proxy/gen-${OLD}/bun`);
+      expect(proxy).toContain(`sha256:ovis-hook-test_gen-${OLD}`);
+    } finally {
+      v.cleanup();
+    }
+  });
+
   it("swaps in main's vm-runner.sh and runs it to build", () => {
-    const v = vm({ imageTree: (tree) => tree, generation: true });
+    const v = vm({ gen: "current" });
     try {
       const newer = readFileSync(vmRunner, "utf8") + "# a newer copy\n";
       v.commit("vm-runner.sh", newer);
@@ -2730,7 +2783,7 @@ describe.skipIf(process.platform === "win32")("cloud VM runner refresh", () => {
       expect(readFileSync(join(v.home, "vm-runner.sh"), "utf8")).toBe(newer);
       expect(existsSync(join(v.home, "vm-runner.sh.new"))).toBe(false);
       expect(builds(run.calls)).toHaveLength(1);
-      expect(run.label).toBe(v.tree());
+      expect(run.generation).toBe(v.tree());
     } finally {
       v.cleanup();
     }
@@ -2739,18 +2792,43 @@ describe.skipIf(process.platform === "win32")("cloud VM runner refresh", () => {
   it("has a supervisor whose file a manual refresh replaced run the new copy before its next listener", () => {
     const v = vm();
     try {
-      // main's copy, already built (as a manual refresh leaves it), records that it supervises and stops there
-      const [shebang, ...rest] = readFileSync(vmRunner, "utf8").split("\n");
-      const newer = [shebang, '[ "${1:-}" = supervise ] && { echo "$$" > "$HOME/new-copy-supervises"; exit 0; }', ...rest].join("\n");
-      v.commit("vm-runner.sh", newer);
-      writeFileSync(join(v.home, ".ovis-ci/generation"), v.tree() + "\n");
-      writeFileSync(join(v.dir, "images/herdr-ci-runner_local"), v.tree() + "\n");
+      v.commit("vm-runner.sh", v.marked());
+      v.publish(v.tree());
       // the refresh replaces the file while this supervisor waits out a container
-      writeFileSync(join(v.dir, "swap-on-wait"), newer, { mode: 0o755 });
+      writeFileSync(join(v.dir, "swap-on-wait"), v.marked(), { mode: 0o755 });
       const run = v.run(["supervise"]);
       expect(existsSync(join(v.home, "new-copy-supervises"))).toBe(true);
       expect(run.status).toBe(0);
       expect(builds(run.calls)).toEqual([]);
+    } finally {
+      v.cleanup();
+    }
+  });
+
+  it("has a refresh that comes while the supervisor starts a listener wait until that listener started", () => {
+    const v = vm({ gen: "current" });
+    try {
+      writeFileSync(join(v.dir, "swap-on-firewall"), v.marked(), { mode: 0o755 });
+      const run = v.run(["supervise"]);
+      expect(run.all).toContain("refresh waited");
+      expect(run.all).not.toContain("refresh replaced the script");
+      expect(run.all).toContain("listener with the lock held");
+      expect(run.all).toContainEqual(expect.stringContaining(` sha256:herdr-ci-runner_gen-${v.tree()} -c `));
+    } finally {
+      v.cleanup();
+    }
+  });
+
+  it("has a supervisor whose file was replaced while it started run the new copy", () => {
+    const v = vm();
+    try {
+      v.commit("vm-runner.sh", v.marked());
+      v.publish(v.tree());
+      // replaced after bash opened this copy and before the script read its own path
+      writeFileSync(join(v.dir, "swap-on-readlink"), v.marked(), { mode: 0o755 });
+      const run = v.run(["supervise"]);
+      expect(existsSync(join(v.home, "new-copy-supervises"))).toBe(true);
+      expect(run.status).toBe(0);
     } finally {
       v.cleanup();
     }
