@@ -1,0 +1,12 @@
+Red on a VM before the fix, with e82f24500e (dori heavy uictx3-red2 -- bun test scripts/built-client.test.ts scripts/build-cache.test.ts scripts/ui-contexts-run.test.ts scripts/live-browser-harness.test.ts):
+
+dori heavy: load 27 >= 0, running uictx3-red2 on pen-cc-16
+(fail) runIsolatedUiContextChecks > refuses with the build's error before it starts herdr, a server or a browser when the web client fails to build [0.43ms]
+(fail) runIsolatedUiContextChecks > starts the checks only once the web client's build has finished [0.13ms]
+(fail) withLiveBrowser > refuses with the build's error, and starts no server, browser or run, when the web client fails to build [231.39ms]
+SyntaxError: Export named 'readBuildStamp' not found in module 'scripts/build-cache.ts'.
+SyntaxError: Export named 'buildStamp' not found in module 'scripts/build-cache.ts'.
+ 0 pass
+ 5 fail
+Ran 5 tests across 4 files. [768.00ms]
+[ovis-remote] exit 1 after 9s
