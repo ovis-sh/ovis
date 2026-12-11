@@ -2,7 +2,7 @@ import { dlopen, FFIType } from "bun:ffi";
 import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { userInfo } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { HcConnection, HcError } from "../../../packages/hc/connection.ts";
 import { isRecord } from "../../../packages/hc/record.ts";
 import { connectCoreSocket } from "../../../packages/hc/socket-transport.ts";
@@ -20,9 +20,11 @@ import { holdForLife, OwnerGuardBusy } from "../platform/owner-guard.ts";
  * lets go of the lock when the server ends, however it ends: no clock and no heartbeat are read. Where the OS has a
  * namespace for such a name, the lock lives there and nothing on disk can be replaced under it:
  * - Linux: a unix socket bound in the abstract namespace, its name the user's uid and a hash of the endpoint.
- * - Windows: a mutex in the session's `Local\` namespace under a hash of the pipe's name, abandoned when its holder ends.
- * - macOS (no abstract sockets) and any other: an flock (owner-guard.ts) on a file in a folder of the user's own home,
- *   refused unless every folder up to `/` is the user's or root's and no other account may write it.
+ * - Windows: a mutex in the machine's `Global\` namespace under a hash of the pipe's name, as a pipe is reached from
+ *   every session of the machine; Windows abandons it when its holder ends.
+ * - macOS (no abstract sockets) and any other: an flock (owner-guard.ts) on a file in the app's support folder in the
+ *   user's own home, refused unless every folder up to `/` is the user's or root's and no other account's mode bits
+ *   let it write there.
  *
  * The core's `ovis-server` document only says which Ovis holds the lock and where to open it, for the message a second
  * server shows. It decides nothing: a record a killed server left behind only names that server until the next holder
@@ -59,62 +61,87 @@ export class CoreLockRefusal extends Error {
 
 const reason = (error: unknown): string => (error as NodeJS.ErrnoException)?.code ?? (error instanceof Error ? error.message : String(error));
 
-/** `path` through every link of its folders, the folders not made yet as they are named. */
-function realFolder(path: string): string {
-  try { return realpathSync.native(path); }
-  catch (error) {
-    const parent = dirname(path);
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT" || parent === path) throw error;
-    return join(realFolder(parent), basename(path));
+/** what a socket path is looked up through: the filesystem, or a stand-in in a test */
+export interface PathLookup {
+  /** the entry itself, a link not followed; undefined where there is none */
+  lstat: (path: string) => { isSymbolicLink(): boolean } | undefined;
+  readlink: (path: string) => string;
+  /** an entry that is there, as the filesystem names it (on a case-insensitive volume, in the case it was made in) */
+  realpath: (path: string) => string;
+}
+
+const filesystem: PathLookup = {
+  lstat: (path) => lstatSync(path, { throwIfNoEntry: false }),
+  readlink: (path) => readlinkSync(path),
+  realpath: (path) => realpathSync.native(path),
+};
+
+/** as many links as a lookup follows before it gives up (Linux's MAXSYMLINKS) */
+const LINKS_FOLLOWED = 40;
+
+/**
+ * `socket` looked up as the kernel looks up a path, one name at a time: a link is replaced by its target where it
+ * stands, so a `..` after a folder link is the parent of where that link points; every entry that is there is named as
+ * the filesystem names it, so two case spellings of one socket on a case-insensitive volume are one (and stay two on a
+ * case-sensitive one). Names past the last entry that is there (a core not started yet) stay as given, and a `..`
+ * after one of those, which no lookup can follow, is refused. Nothing is made.
+ */
+export function canonicalSocket(socket: string, fs: PathLookup = filesystem, cwd: () => string = () => process.cwd()): string {
+  let at = socket.startsWith("/") ? "/" : fs.realpath(cwd());
+  const names = socket.split("/").filter((name) => name !== "");
+  let missing = false;
+  let links = 0;
+  for (let name = names.shift(); name !== undefined; name = names.shift()) {
+    if (name === ".") continue;
+    if (name === "..") {
+      if (missing) throw new Error(`a ".." after ${at}, which is not there, names nothing a lookup can reach`);
+      at = dirname(at);
+      continue;
+    }
+    const next = join(at, name);
+    if (missing) { at = next; continue; }
+    const entry = fs.lstat(next);
+    if (entry === undefined) { missing = true; at = next; continue; }
+    if (!entry.isSymbolicLink()) { at = fs.realpath(next); continue; }
+    if (++links > LINKS_FOLLOWED) throw new Error(`more than ${LINKS_FOLLOWED} links`);
+    const target = fs.readlink(next);
+    names.unshift(...target.split("/").filter((part) => part !== ""));
+    if (target.startsWith("/")) at = "/";
   }
+  return at;
 }
 
 /**
  * The core at `socket` (as hc names it: HC_SOCKET, its settings, or its session's default) under the one name every
- * spelling of it resolves to. On POSIX a `.` or `..` is refused (a lookup through a folder link and a join read it
- * apart), a socket that is itself a link is what it points to, and otherwise the socket sits in its folder resolved
- * through its links; nothing is made. A Windows pipe is its name as Windows opens it, compared in one case.
+ * spelling of it resolves to (canonicalSocket on POSIX). A Windows pipe is its name as Windows opens it, compared in
+ * one case.
  */
 export function coreEndpoint(socket: string, platform: NodeJS.Platform = process.platform): CoreEndpoint {
   if (platform === "win32") {
     const name = pipeName(socket);
     return { path: `\\\\.\\pipe\\${name}`, key: name.toLowerCase() };
   }
-  if (socket.split("/").some((segment) => segment === "." || segment === "..")) {
-    throw new CoreLockRefusal(`the herdr-core socket ${socket} has a "." or ".." in it, which names one socket to hc and another to its folder: name it without them`);
-  }
   let path: string;
-  try { path = realSocket(resolve(socket), 0); }
+  try { path = canonicalSocket(socket); }
   catch (error) { throw new CoreLockRefusal(`the herdr-core socket ${socket} could not be resolved (${reason(error)})`); }
   return { path, key: path };
-}
-
-/** as many links as a lookup follows before it gives up (Linux's MAXSYMLINKS) */
-const LINKS_FOLLOWED = 40;
-
-/** An absolute socket path in its folder resolved through its links, a socket that is a link as the path it points to, a socket not made yet included. */
-function realSocket(absolute: string, links: number): string {
-  const folder = realFolder(dirname(absolute));
-  const at = join(folder, basename(absolute));
-  if (!lstatSync(at, { throwIfNoEntry: false })?.isSymbolicLink()) return at;
-  if (links >= LINKS_FOLLOWED) throw new Error(`more than ${LINKS_FOLLOWED} links`);
-  return realSocket(resolve(folder, readlinkSync(at)), links + 1);
 }
 
 /** a lock's name for an endpoint: the same for every process of the user, and none other's */
 const lockName = (key: string): string => `ovis-core-${createHash("sha256").update(key).digest("hex").slice(0, 32)}`;
 
 /**
- * Holds the core's lock for the rest of this process: its release, or null where another process holds it. A lock
- * that cannot be taken at all is a refusal too: Ovis does not serve a core it cannot hold alone.
+ * The name of the core's lock where this OS keeps it: Linux's abstract socket names (the uid in it), Windows' `Global\`
+ * kernel namespace (a pipe is reached from every session of the machine, so its lock is seen from all of them), a file
+ * name elsewhere.
  */
-export function takeCoreLock(endpoint: CoreEndpoint, platform: NodeJS.Platform = process.platform): (() => void) | null {
+export function coreLockName(endpoint: CoreEndpoint, platform: NodeJS.Platform = process.platform): string {
   switch (platform) {
     case "linux":
     case "android":
-      return abstractLock(`${lockName(endpoint.key)}-${process.getuid!()}`);
+      return `${lockName(endpoint.key)}-${process.getuid!()}`;
     case "win32":
-      return mutexLock(`Local\\${lockName(endpoint.key)}`);
+      return `Global\\${lockName(endpoint.key)}`;
     case "darwin":
     case "aix":
     case "cygwin":
@@ -123,7 +150,32 @@ export function takeCoreLock(endpoint: CoreEndpoint, platform: NodeJS.Platform =
     case "netbsd":
     case "openbsd":
     case "sunos":
-      return userFileLock(join(userInfo().homedir, "Library", "Caches", "Ovis", "core-locks"), endpoint.key);
+      return `${lockName(endpoint.key)}.lock`;
+  }
+}
+
+/**
+ * Holds the core's lock for the rest of this process: its release, or null where another process holds it. A lock
+ * that cannot be taken at all is a refusal too: Ovis does not serve a core it cannot hold alone.
+ */
+export function takeCoreLock(endpoint: CoreEndpoint, platform: NodeJS.Platform = process.platform): (() => void) | null {
+  const name = coreLockName(endpoint, platform);
+  switch (platform) {
+    case "linux":
+    case "android":
+      return abstractLock(name);
+    case "win32":
+      return mutexLock(name);
+    case "darwin":
+    case "aix":
+    case "cygwin":
+    case "freebsd":
+    case "haiku":
+    case "netbsd":
+    case "openbsd":
+    case "sunos":
+      // the app's own support folder, which nothing clears as it clears caches
+      return userFileLock(join(userInfo().homedir, "Library", "Application Support", "Ovis", "core-locks"), name);
   }
 }
 
@@ -172,11 +224,12 @@ function mutexLock(name: string): (() => void) | null {
 }
 
 /**
- * An flock on the endpoint's file in `folder`, made 0700 where missing. Refused unless the folder and every one above
- * it are this user's or root's and writable by no other account: a lock file that someone else could replace would
- * leave its holder locking a file nobody else opens. No folder's mode is changed.
+ * An flock on the lock `file` in `folder`, made 0700 where missing. Refused unless the folder and every one above it
+ * are this user's or root's and writable by no other account by their mode bits: a lock file that someone else could
+ * replace would leave its holder locking a file nobody else opens. No folder's mode is changed. ACLs and a link
+ * replaced between two starts are not looked at (a follow-up names them).
  */
-export function userFileLock(folder: string, key: string): (() => void) | null {
+export function userFileLock(folder: string, file: string): (() => void) | null {
   const uid = process.getuid!();
   let real: string;
   try {
@@ -188,7 +241,7 @@ export function userFileLock(folder: string, key: string): (() => void) | null {
     if ((owner !== uid && owner !== 0) || (mode & 0o022) !== 0) throw new CoreLockRefusal(`the herdr-core lock's folder ${real} is not safe: ${at} may be changed by another account, so Ovis does not hold the core's lock there`);
     if (dirname(at) === at) break;
   }
-  try { return holdForLife(join(real, `${lockName(key)}.lock`), "exclusive"); }
+  try { return holdForLife(join(real, file), "exclusive"); }
   catch (error) {
     if (error instanceof OwnerGuardBusy) return null;
     throw new CoreLockRefusal(`the herdr-core lock in ${real} could not be taken (${reason(error)}), and Ovis serves no herdr-core it cannot hold alone`);
