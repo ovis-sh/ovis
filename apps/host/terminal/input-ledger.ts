@@ -201,7 +201,7 @@ export interface LedgerHandOff extends HandOff {
   readonly writer: Writer;
 }
 
-export interface SendOptions { guard?: () => boolean; confirm?: () => Promise<boolean>; automatic?: boolean }
+export interface SendOptions { guard?: (() => boolean) | undefined; confirm?: (() => Promise<boolean>) | undefined; automatic?: boolean | undefined }
 
 export function sendText(writer: Writer, paneId: string, text: string, options: SendOptions = {}): Promise<void> {
   return paneSendText(paneId, text, undefined, options.guard, options.confirm, options.automatic, inputLedger.handOff(paneId, writer));
