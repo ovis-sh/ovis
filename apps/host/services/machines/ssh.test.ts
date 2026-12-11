@@ -403,7 +403,8 @@ describe.skipIf(process.platform === "win32")("SSH without connection sharing", 
       ssh["saysReady"] = false;
       const token = "e".repeat(64);
       const stateDir = join(root, "bridge");
-      const bridge = createServer({ port: 0, hostname: "127.0.0.1", stateDir, token: "owner-token", bridgeToken: token, machines: false, sidecar: false, tailscaleOwner: null });
+      // as remote-entry.ts starts it: reached with its own token, which its registration names
+      const bridge = createServer({ port: 0, hostname: "127.0.0.1", stateDir, token, registeredToken: token, machines: false, sidecar: false, tailscaleOwner: null });
       cleanups.push(() => bridge.stop());
       const manager = new MachineManager(join(root, "manager"), {} as PushService, {} as CompletionTracker);
       cleanups.push(() => manager.stop());

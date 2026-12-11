@@ -2,51 +2,87 @@ import { describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
+import type { CompletionTracker } from "./panes/completion.ts";
+import type { PushService } from "./services/notify/push.ts";
+import type { BridgeDescriptor } from "./services/machines/bridge.ts";
+import { MachineManager } from "./services/machines/machines.ts";
+import type { SshConnection } from "./services/machines/ssh.ts";
+
+/** a bridge as `ovis-server remote` starts it on a PC over SSH, in a fresh home, and the descriptor it registers */
+async function remoteBridge(root: string, session: string, env: Record<string, string>, use: (descriptor: BridgeDescriptor) => Promise<void>): Promise<void> {
+  const herdr = Bun.which("herdr");
+  expect(herdr).not.toBeNull();
+  const home = join(root, "home");
+  const xdg = join(root, "xdg");
+  const bridges = join(home, ".config/herdr-web-ui/bridges");
+  mkdirSync(bridges, { recursive: true, mode: 0o700 });
+  const full = { PATH: "/usr/bin:/bin", HOME: home, XDG_CONFIG_HOME: xdg, XDG_STATE_HOME: join(root, "state"), HERDR_REMOTE_SESSION: session, HERDR_REMOTE_START_NEW: "1", OVIS_HERDR_BIN: herdr!, ...env };
+  const socket = join(xdg, "herdr/sessions", session, "herdr.sock");
+  const path = join(bridges, createHash("sha256").update(socket).digest("hex") + ".json");
+  const watcher = watch(bridges);
+  let child: ReturnType<typeof Bun.spawn> | undefined;
+  try {
+    const registered = new Promise<BridgeDescriptor>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("the bridge did not register within 60 s")), 60_000);
+      const check = () => {
+        if (!existsSync(path)) return;
+        clearTimeout(timer);
+        resolve(JSON.parse(readFileSync(path, "utf8")) as BridgeDescriptor);
+      };
+      watcher.on("change", check);
+      child = Bun.spawn([process.execPath, join(import.meta.dir, "remote-entry.ts")], { env: full, stdin: "ignore", stdout: "inherit", stderr: "inherit" });
+      void child.exited.then((code) => { clearTimeout(timer); reject(new Error(`the bridge exited with ${code} before it registered`)); });
+      check();
+    });
+    await use(await registered);
+  } finally {
+    watcher.close();
+    if (child) { child.kill(); await child.exited; }
+    Bun.spawnSync([herdr!, "--session", session, "server", "stop"], { env: full });
+  }
+}
 
 describe("remote entry shell agents", () => {
   it.skipIf(process.platform === "win32")("offers an agent installed only on the login shell's PATH", async () => {
-    const herdr = Bun.which("herdr");
-    expect(herdr).not.toBeNull();
     const root = mkdtempSync("/tmp/hre-");
-    const home = join(root, "home");
-    const xdg = join(root, "xdg");
     const login = join(root, "login bin");
-    const bridges = join(home, ".config/herdr-web-ui/bridges");
     mkdirSync(login);
-    mkdirSync(bridges, { recursive: true, mode: 0o700 });
     writeFileSync(join(login, "gjc"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
     const shell = join(root, "login-shell");
     writeFileSync(shell, `#!/bin/sh\nif [ "$1" = "-l" ] && [ "$2" = "-c" ]; then PATH='${login}:/usr/bin:/bin'; export PATH; exec /bin/sh -c "$3"; fi\nexec /bin/sh "$@"\n`, { mode: 0o755 });
-    const servicePath = "/usr/bin:/bin";
-    expect(Bun.which("gjc", { PATH: servicePath })).toBeNull();
-    const session = "t51";
-    const env = { PATH: servicePath, HOME: home, SHELL: shell, XDG_CONFIG_HOME: xdg, XDG_STATE_HOME: join(root, "state"), HERDR_REMOTE_SESSION: session, HERDR_REMOTE_START_NEW: "1", OVIS_HERDR_BIN: herdr! };
-    const socket = join(xdg, "herdr/sessions", session, "herdr.sock");
-    const descriptor = join(bridges, createHash("sha256").update(socket).digest("hex") + ".json");
-    const watcher = watch(bridges);
-    let child: ReturnType<typeof Bun.spawn> | undefined;
+    expect(Bun.which("gjc", { PATH: "/usr/bin:/bin" })).toBeNull();
     try {
-      const registered = new Promise<{ port: number; token: string }>((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error("the bridge did not register within 60 s")), 60_000);
-        const check = () => {
-          if (!existsSync(descriptor)) return;
-          clearTimeout(timer);
-          resolve(JSON.parse(readFileSync(descriptor, "utf8")));
-        };
-        watcher.on("change", check);
-        child = Bun.spawn([process.execPath, join(import.meta.dir, "remote-entry.ts")], { env, stdin: "ignore", stdout: "inherit", stderr: "inherit" });
-        void child.exited.then((code) => { clearTimeout(timer); reject(new Error(`the bridge exited with ${code} before it registered`)); });
-        check();
+      await remoteBridge(root, "t51", { SHELL: shell }, async ({ port, token }) => {
+        const response = await fetch(`http://127.0.0.1:${port}/api/agents`, { headers: { authorization: `Bearer ${token}` } });
+        expect(response.status).toBe(200);
+        const { agents } = await response.json() as { agents: { kind: string; label: string; installed: boolean }[] };
+        expect(agents).toContainEqual({ kind: "gjc", label: "Gajae Code", installed: true });
       });
-      const { port, token } = await registered;
-      const response = await fetch(`http://127.0.0.1:${port}/api/agents`, { headers: { authorization: `Bearer ${token}` } });
-      expect(response.status).toBe(200);
-      const { agents } = await response.json() as { agents: { kind: string; label: string; installed: boolean }[] };
-      expect(agents).toContainEqual({ kind: "gjc", label: "Gajae Code", installed: true });
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  }, 90_000);
+});
+
+describe("remote entry bridge proof", () => {
+  // the app's tunnel, given nothing but the descriptor that bridge wrote, through a stand-in for ssh's forward
+  it.skipIf(process.platform === "win32")("proves it holds the token its own registration names, so the app's tunnel opens", async () => {
+    const root = mkdtempSync("/tmp/hrp-");
+    const manager = new MachineManager(join(root, "manager"), {} as PushService, {} as CompletionTracker);
+    const forwards: ReturnType<typeof Bun.serve>[] = [];
+    const ssh = { forward: async (local: number, remote: number) => {
+      const forward = Bun.serve({ port: local, hostname: "127.0.0.1", fetch: (request) => fetch(`http://127.0.0.1:${remote}${new URL(request.url).pathname}${new URL(request.url).search}`, { headers: request.headers }) });
+      forwards.push(forward);
+      return { listening: () => true, close: async () => { await forward.stop(true); } };
+    } } as unknown as SshConnection;
+    const tunnel = (manager as unknown as { tunnel(ssh: SshConnection, descriptor: BridgeDescriptor): Promise<{ url: string; token: string }> }).tunnel.bind(manager);
+    try {
+      await remoteBridge(root, "t52", {}, async (descriptor) => {
+        const endpoint = await tunnel(ssh, descriptor);
+        expect(endpoint.token).toBe(descriptor.token);
+        expect((await fetch(`${endpoint.url}/api/agents`, { headers: { authorization: `Bearer ${endpoint.token}` } })).status).toBe(200);
+      });
     } finally {
-      watcher.close();
-      if (child) { child.kill(); await child.exited; }
-      Bun.spawnSync([herdr!, "--session", session, "server", "stop"], { env });
+      for (const forward of forwards) await forward.stop(true);
+      await manager.stop();
       rmSync(root, { recursive: true, force: true });
     }
   }, 90_000);
