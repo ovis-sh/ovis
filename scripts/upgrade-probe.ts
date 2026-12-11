@@ -14,8 +14,13 @@
  * url.<base>.insteadOf, set in that server's environment alone, points both at a local repository whose one tag names
  * this checkout's commit.
  *
- * Linux only: a macOS binary's code signature would not survive the key swap. `--plant` breaks the candidate on purpose
- * (signed by another key, or a server that exits at once): the probe must then fail.
+ * It covers the forward server upgrade: the candidate's server and client, started by the old launcher. The candidate's
+ * Rust PTY host and launcher are not built, so it says nothing of terminals or of the new launcher's next cold start.
+ *
+ * Exit 0: the candidate answers and the install's link names its release. Exit 1: the old updater refused or rolled back
+ * the candidate, and the old release answers again with the link back on it. Exit 2: anything else. Linux only: a macOS
+ * binary's code signature would not survive the key swap. `--plant` breaks the candidate on purpose (signed by another
+ * key, or a server that exits at once): the probe must then exit 1.
  */
 import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -94,15 +99,41 @@ export function mirrorDocuments(original: { server: Uint8Array; launcher: Uint8A
   return { server, launcher: canonical(launcher) };
 }
 
-/** Whether the build.json a server serves is the candidate's: its version and its commit. */
-export function upgraded(build: unknown, candidate: { version: string; revision: string }): boolean {
+/** Whether the build.json a server serves is `release`'s: its version and its commit. */
+export function upgraded(build: unknown, release: { version: string; revision: string }): boolean {
   const answer = build as { version?: unknown; revision?: unknown } | null;
-  return answer?.version === candidate.version && answer.revision === candidate.revision;
+  return answer?.version === release.version && answer.revision === release.revision;
 }
 
+/**
+ * Whether `release` is what the install runs: it answers, and the install's link names a release folder stamped with its
+ * commit. The launcher points the link only after the new server answered, so the two are waited for together.
+ */
+export const installedAs = (build: unknown, linked: string | null, release: { version: string; revision: string }): boolean =>
+  upgraded(build, release) && linked === release.revision;
+
+const TRIES = 3;
+
+/** `fetchFile`, tried again after a transport failure or a 5xx answer; what it brings is checked by its caller as before. */
+export function retried(fetchFile: typeof fetch = fetch, pauseMs = 1000): typeof fetch {
+  return (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    for (let attempt = 1; attempt <= TRIES; attempt++) {
+      try {
+        const response = await fetchFile(input, init);
+        if (response.status < 500 || attempt === TRIES) return response;
+      } catch (error) {
+        if (attempt === TRIES || init?.signal?.aborted) throw error;
+      }
+      await Bun.sleep(pauseMs * attempt);
+    }
+    throw new Error("unreachable");
+  }) as typeof fetch;
+}
+const patient = retried();
+
 async function signedDocument(at: string, name: string): Promise<{ bytes: Buffer; signature: string } | null> {
-  const bytes = await download(`${at}/${name}`, 65_536, name);
-  const signature = bytes && await download(`${at}/${name}.sig`, 1024, `${name}.sig`);
+  const bytes = await download(`${at}/${name}`, 65_536, name, patient);
+  const signature = bytes && await download(`${at}/${name}.sig`, 1024, `${name}.sig`, patient);
   return bytes && signature ? { bytes: Buffer.from(bytes), signature: Buffer.from(signature).toString("utf8") } : null;
 }
 
@@ -119,9 +150,9 @@ async function mirrorOld(version: string, platform: ServerPlatform, key: { priva
   if (typeof launchers === "string") throw new Error(`v${version}: ${launchers}`);
   const native = ptyAssetFor(platform)!;
   mkdirSync(into, { recursive: true });
-  const swapped = swapKey(await checked(at, manifest.assets[platform]), RELEASE_PUBLIC_KEY, key.publicKey);
+  const swapped = swapKey(await checked(at, manifest.assets[platform], patient), RELEASE_PUBLIC_KEY, key.publicKey);
   writeFileSync(join(into, releaseFile(platform)), swapped.bytes);
-  for (const asset of [manifest.dist, manifest.pty[native], launchers[native]]) writeFileSync(join(into, asset.file), await checked(at, asset));
+  for (const asset of [manifest.dist, manifest.pty[native], launchers[native]]) writeFileSync(join(into, asset.file), await checked(at, asset, patient));
   const documents = mirrorDocuments({ server: server.bytes, launcher: launcher.bytes }, platform, swapped.bytes);
   writeFileSync(join(into, MANIFEST), documents.server);
   writeFileSync(join(into, LAUNCHER_MANIFEST), documents.launcher!);
@@ -149,7 +180,8 @@ async function mirrorCandidate(from: string, platform: ServerPlatform, key: { pr
   if (plant === "dead-server") writeFileSync(binary, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
   else await buildBinary(platform, binary);
   await run(["tar", "-czf", join(into, "ovis-dist.tar.gz"), "-C", join(root, "dist"), "."]);
-  // the other platforms' servers and the Rust PTY hosts: the manifest names each, and the old updater downloads none
+  // the other platforms' servers and the Rust PTY hosts, which the manifest must name: the old updater fetches this
+  // platform's PTY host too, finds it does not run and goes on without it (terminals are mirrored)
   for (const file of [...SERVER_PLATFORMS.filter((other) => other !== platform).map(releaseFile), ...PTY_ASSETS.map(ptyFile)]) writeFileSync(join(into, file), "not built by the upgrade probe\n");
   const sources = sourceTrees(root);
   if ("error" in sources) throw new Error(sources.error);
@@ -193,10 +225,10 @@ async function served(port: number): Promise<{ version?: unknown; revision?: unk
 }
 
 /** Polls `check` until it answers, `failed` names why it never will, or `seconds` pass. */
-async function waitFor<T>(what: string, seconds: number, check: () => Promise<T | null>, failed: () => string | null, seen: () => unknown): Promise<T> {
+export async function waitFor<T>(what: string, seconds: number, check: () => Promise<T | null>, failed: () => string | null, seen: () => unknown, pauseMs = 500): Promise<T> {
   const deadline = Date.now() + seconds * 1000;
   let found: T | null = null, why: string | null = null;
-  while ((found = await check()) === null && (why = failed()) === null && Date.now() < deadline) await Bun.sleep(500);
+  while ((found = await check()) === null && (why = failed()) === null && Date.now() < deadline) await Bun.sleep(pauseMs);
   if (found !== null) return found;
   const build = seen() as { version?: unknown; revision?: unknown } | null;
   throw new Error(`${why ?? `${what} within ${seconds} s`} (last build.json served: version ${String(build?.version)}, revision ${String(build?.revision)})`);
@@ -253,24 +285,28 @@ async function main(argv: string[]): Promise<number> {
       return readFileSync(log, "utf8").split("\n").find((line) => line.includes("Update failed:")) ?? null;
     };
     let last: unknown = null;
-    const answer = async () => (last = await served(port));
-    const oldRevision = stampedRevision(old);
-    const before = await waitFor(`v${from} did not answer`, 60, async () => {
-      const now = await answer();
-      return now?.revision === oldRevision ? now : null;
-    }, failed, () => last);
-    say(`v${from} answers on port ${port}: /api/health?scope=bridge 200, build.json version ${String(before.version)}, revision ${String(before.revision).slice(0, 12)}, from ${basename(old)}`);
-    await waitFor(`v${from}'s updater did not switch to v${candidate.version}`, 300, async () => (upgraded(await answer(), candidate) ? true : null), failed, () => last);
+    const linked = (): string | null => { try { return stampedRevision(realpathSync(join(home, "bin"))); } catch { return null; } };
+    const runs = (release: { version: string; revision: string }) => async () => (installedAs(last = await served(port), linked(), release) ? true : null);
+    const before = { version: from, revision: stampedRevision(old) ?? "" };
+    await waitFor(`v${from} did not answer`, 60, runs(before), failed, () => last);
+    say(`v${from} answers on port ${port}: /api/health?scope=bridge 200, build.json version ${from}, revision ${before.revision.slice(0, 12)}, bin -> ${basename(old)}`);
+    try {
+      await waitFor(`v${from}'s updater did not switch to v${candidate.version}`, 300, runs(candidate), failed, () => last);
+    } catch (error) {
+      console.error(`upgrade-probe: FAIL: ${error instanceof Error ? error.message : String(error)}`);
+      // a refused or rolled-back candidate leaves the old release running: its answer and the link back on it prove it
+      await waitFor(`v${from} did not answer again`, 120, runs(before), () => (running.exitCode !== null || running.signalCode !== null ? "the launcher exited" : null), () => last);
+      say(`ROLLED BACK: v${from} answers again (build.json version ${from}, revision ${before.revision.slice(0, 12)}) and bin -> ${basename(realpathSync(join(home, "bin")))}`);
+      return 1;
+    }
     const page = await get(port, "/");
     if (page?.status !== 200 || !/<html/i.test(page.body)) throw new Error(`v${candidate.version} answers its health check but / gives ${page?.status ?? "no answer"}`);
-    const now = realpathSync(join(home, "bin"));
-    if (now === old || stampedRevision(now) !== candidate.revision) throw new Error(`the install's bin names ${now}, not the candidate's release`);
-    say(`PASS: v${from} -> v${candidate.version} (${candidate.revision.slice(0, 12)}) through v${from}'s own updater and launcher; /api/health?scope=bridge, /build.json and / answer 200 from ${basename(now)}`);
+    say(`PASS: v${from} -> v${candidate.version} (${candidate.revision.slice(0, 12)}) through v${from}'s own updater and launcher; /api/health?scope=bridge, /build.json and / answer 200, bin -> ${basename(realpathSync(join(home, "bin")))}`);
     return 0;
   } catch (error) {
     console.error(`upgrade-probe: FAIL: ${error instanceof Error ? error.message : String(error)}`);
     if (existsSync(log)) console.error(readFileSync(log, "utf8").split("\n").slice(-60).join("\n"));
-    return 1;
+    return 2;
   } finally {
     if (launcher) await stop(launcher);
     rmSync(work, { recursive: true, force: true });

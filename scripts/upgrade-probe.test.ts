@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { LAUNCHER, LAUNCHER_MANIFEST as LAUNCHER_MANIFEST_NAME, sha256 } from "./release-assets.ts";
 import { release } from "./server-release.test-helpers.ts";
 import { checkLauncherManifest, checkManifest, generateKeyPair, MANIFEST, signManifest, SIGNATURE } from "./server-manifest.ts";
-import { candidateVersion, mirrorDocuments, OLDEST_SUPPORTED, probeFrom, swapKey, upgraded } from "./upgrade-probe.ts";
+import { candidateVersion, installedAs, mirrorDocuments, OLDEST_SUPPORTED, probeFrom, retried, swapKey, upgraded, waitFor } from "./upgrade-probe.ts";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -105,5 +105,62 @@ describe("the build the server serves", () => {
     expect(upgraded({ revision: "b".repeat(40), version: "0.5.16" }, { version: "0.5.16", revision })).toBe(false);
     expect(upgraded({ version: "0.5.16" }, { version: "0.5.16", revision })).toBe(false);
     expect(upgraded(null, { version: "0.5.16", revision })).toBe(false);
+  });
+});
+
+describe("the release the install runs", () => {
+  const candidate = { version: "0.5.16", revision: "a".repeat(40) };
+  const old = { version: "0.5.15", revision: "c".repeat(40) };
+  const build = { revision: candidate.revision, version: candidate.version };
+
+  it("is the one that answers once the link names its release too", () => {
+    expect(installedAs(build, candidate.revision, candidate)).toBe(true);
+    expect(installedAs(build, old.revision, candidate)).toBe(false);
+    expect(installedAs(build, null, candidate)).toBe(false);
+    expect(installedAs({ revision: old.revision, version: old.version }, old.revision, old)).toBe(true);
+  });
+
+  // the launcher points the link only after the new server answered: HTTP comes first
+  const switching = (pollsBeforeLink: number) => {
+    let polls = 0;
+    return async () => (installedAs(build, ++polls > pollsBeforeLink ? candidate.revision : old.revision, candidate) ? true : null);
+  };
+
+  it("waits through a candidate that answers before the link moves, and passes once it does", async () => {
+    expect(await waitFor("switch", 5, switching(3), () => null, () => null, 1)).toBe(true);
+  });
+
+  it("fails at the deadline when the link never moves", async () => {
+    await expect(waitFor("the updater did not switch", 0.05, switching(Number.POSITIVE_INFINITY), () => null, () => build, 1)).rejects.toThrow("the updater did not switch within 0.05 s");
+  });
+});
+
+describe("a download", () => {
+  const answering = (...steps: (number | Error)[]) => {
+    const calls: number[] = [];
+    const fetchFile = (async () => {
+      const step = steps[calls.length] ?? 200;
+      calls.push(calls.length);
+      if (step instanceof Error) throw step;
+      return new Response(null, { status: step });
+    }) as unknown as typeof fetch;
+    return { calls, fetchFile };
+  };
+
+  it("is tried again after a transport failure or a server error, three times at most", async () => {
+    const flaky = answering(new Error("reset"), 503, 200);
+    expect((await retried(flaky.fetchFile, 0)("https://x")).status).toBe(200);
+    expect(flaky.calls).toHaveLength(3);
+    const down = answering(503, 502, 500, 200);
+    expect((await retried(down.fetchFile, 0)("https://x")).status).toBe(500);
+    expect(down.calls).toHaveLength(3);
+    const gone = answering(new Error("a"), new Error("b"), new Error("c"));
+    await expect(retried(gone.fetchFile, 0)("https://x")).rejects.toThrow("c");
+  });
+
+  it("is not tried again for an answer that is the server's word", async () => {
+    const missing = answering(404);
+    expect((await retried(missing.fetchFile, 0)("https://x")).status).toBe(404);
+    expect(missing.calls).toHaveLength(1);
   });
 });

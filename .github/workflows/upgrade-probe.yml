@@ -8,6 +8,7 @@ on:
     paths:
       - 'apps/host/services/updates/**'
       - 'apps/host/launch-plan.ts'
+      - 'apps/host/platform/launcher-channel.ts'
       - 'crates/ovis-launcher/**'
       - 'scripts/build-server.ts'
       - 'scripts/release-assets.ts'
