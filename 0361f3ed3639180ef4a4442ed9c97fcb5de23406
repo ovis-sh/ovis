@@ -1,0 +1,45 @@
+Red and green (recorded 2026-12-11 via dori heavy; no commit rewritten): the new test on f7922e86d2's bridge.ts, index.ts and server-options.ts, then on this change; the suites, i18n and conventions, gates, the new test 30 times. Typecheck failed there on an unused readlinkSync import, removed before this commit; typecheck and lint then clean:
+== RED on f7922e86d2's product files (f7922e86d)
+-   "after": [],
+-   "during": [],
+-   "exists": false,
++   "after": [
++     "bridges",
++     "bridges/138db2f3cca6ad73a1526970cb94408ad997ead367744349f6e18987a0a0d794.json.guard",
++   ],
++   "during": [
++     "bridges",
++     "bridges/138db2f3cca6ad73a1526970cb94408ad997ead367744349f6e18987a0a0d794.json",
++     "bridges/138db2f3cca6ad73a1526970cb94408ad997ead367744349f6e18987a0a0d794.json.guard",
++   ],
++   "exists": true,
+- Expected  - 3
++ Received  + 10
+(fail) registers in ~/.ovis/bridges alone, creating, writing and locking nothing in the folder older releases used [60.47ms]
+ 0 pass
+ 1 fail
+== GREEN
+TYPECHECK-RC 2
+apps/host/services/machines/bridge.ts(2,101): error TS6133: 'readlinkSync' is declared but its value is never read.
+LINT-RC 2
+lint: the declarations the type-aware rules read did not build (tsc -b tsconfig.build.json --emitDeclarationOnly) (exit 2): apps/host/services/machines/bridge.ts(2,101): error TS6133: 'readlinkSync' is declared but its value is never read.
+== machines, routes, #6423 files
+TESTS-EXIT 0
+ 1589 pass
+ 42 skip
+ 0 fail
+== i18n, conventions, notice, changelog
+ 0 fail
+ 332 pass
+== gates
+ 0 fail
+ 60 pass
+== new test 30x
+ 0 fail
+ 30 pass
+EXIT 0
+
+TYPECHECK-RC 0
+LINT-RC 0
+lint: clean (each file at or under its ceiling)
+EXIT 0
