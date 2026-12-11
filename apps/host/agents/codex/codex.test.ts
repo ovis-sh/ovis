@@ -782,6 +782,10 @@ describe("Codex rollout resolution", () => {
     const shownDocument = done(`${recordedAnswer} Read the notes.`, footer, `────────────\n${idle.replace("\n\n", "\n────────────\n")}`);
     const linked = said("linked", ...turn("doc1", asked, document("</project/field notes.md>")));
     expect(matchCodexTranscript(shownDocument, [linked])).toBe("linked");
+    // a conversation with no prompt read may still be writing an answer this screen shows; once its turn ended, it is not
+    expect(matchCodexTranscript(shownDocument, [linked, said("still-answering", event({ type: "agent_message", message: "Short." }))])).toBeNull();
+    expect(matchCodexTranscript(shownDocument, [linked, said("answered", event({ type: "agent_message", message: "Short." }),
+      event({ type: "task_complete", last_agent_message: "Short." }))])).toBe("linked");
     expect(matchCodexTranscript(shownDocument, [linked, said("other-file", ...turn("doc2", asked, document("/other/notes.md")))])).toBeNull();
     expect(matchCodexTranscript(shownDocument, [linked, said("plain", ...turn("plain", asked, `${recordedAnswer} Read the notes.`))])).toBeNull();
     expect(matchCodexTranscript(shownDocument, [said("web", ...turn("web", asked, document("https://example.org/notes.md")))])).toBeNull();
@@ -1643,6 +1647,31 @@ describe("a Codex pane whose last answer the screen never shows whole (#3262 cas
     expect(matchCodexTranscript(screen, [{ path, text: finishedOn(said) }])).toBeNull();
     expect(footedTailTranscript(screen, [{ path, text: shortTurn("t1", asked, said) }], owners)).toBeNull();
     expect(footedTailTranscript(screen.replace("• Ran the full", "• We ran the full"), [{ path, text: shortTurn("t1", asked, `We r${said.slice(1)}`) }], owners)).toBe(path);
+  });
+
+  describe("another candidate that said the answer shown", () => {
+    const said = "We ran the full test suite and verified that all checks pass successfully across the migrated legacy records and reports.";
+    const elsewhereAsked = (answer: string) => shortTurn("t2", "Something else entirely?", answer);
+    const bound = (shown: string, otherText: string) => footedTailTranscript(codexTurnScreen(asked, [`• ${shown}`]),
+      [{ path, text: shortTurn("t1", asked, shown) }, { path: other, text: otherText }], both);
+
+    it("counts it in a log line once the line's escapes are read", () => {
+      expect(bound(said, elsewhereAsked("Unrelated answer."))).toBe(path);
+      const escaped = said.replaceAll(" ", "\\n").replaceAll("a", "\\u0061");
+      expect(bound(said, `${elsewhereAsked("Unrelated answer.")}\nlog ${escaped}`)).toBeNull();
+    });
+
+    it("counts it when it said only a stretch from the middle of the answer", () => {
+      const letters = [...said.matchAll(/[\p{L}\p{N}]/gu)].map((found) => found.index);
+      expect(bound(said, elsewhereAsked(said.slice(letters[10], letters[70])))).toBeNull();
+    });
+
+    it("counts it when it differs from the answer shown only in its figures", () => {
+      const words = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "juliet"];
+      const figured = (from: number) => `${words.map((word, at) => `${word} ${from + at}`).join(" ")}.`;
+      expect(bound(figured(11), elsewhereAsked("Unrelated answer."))).toBe(path);
+      expect(bound(figured(11), elsewhereAsked(figured(31)))).toBeNull();
+    });
   });
 
   it("leaves the terminal standing when the screen shows another answer", () => {
