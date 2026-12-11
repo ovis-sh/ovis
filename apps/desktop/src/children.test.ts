@@ -286,6 +286,8 @@ describe("installCore", () => {
     const bundled = fakeHc(join(root, "bundle"), "0.1.18");
     const installed = fakeHc(join(root, "data", "bin"), "0.1.17");
     const socket = join(root, "hc.sock");
+    // the app recorded `default` too: the shared session is never the app's
+    writeFileSync(join(root, "data", "hc-session"), "default\n");
     const core = Bun.listen({ unix: socket, socket: { data() {} } });
     const log = openLog(join(root, "ovis.log"));
     try {

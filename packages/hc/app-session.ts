@@ -7,7 +7,8 @@
  * same way (app-session.test.ts holds them to it).
  */
 import { readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { plainSession } from "./core-socket.ts";
+import { coreSocket, plainSession, sessionSocket } from "./core-socket.ts";
+import { sameSocket } from "./test-session.ts";
 
 /** the session the app starts its core on when HC_SESSION names none */
 export const APP_SESSION = "ovis";
@@ -38,3 +39,14 @@ export function readAppSession(file: string): string | null {
 /** whether a core on hc session `session` is the app's, given the session it recorded (`readAppSession`) */
 export const appOwnsSession = (session: string, recorded: string | null): boolean =>
   recorded !== null && plainSession(recorded) !== null && recorded !== "default" && session === recorded;
+
+/**
+ * Whether hc in `env` reaches the app's own core, the one the app may update (`hc update --from`) or restart: the
+ * session hc names is the one the app recorded in `file` (appOwnsSession), at that session's own socket, not one
+ * HC_SOCKET or hc's config points elsewhere. No `file` (a server the app did not start): no core is the app's.
+ */
+export function reachesAppSession(env: Record<string, string | undefined>, file: string | undefined, platform: NodeJS.Platform = process.platform): boolean {
+  if (file === undefined) return false;
+  const target = coreSocket({ env, platform });
+  return appOwnsSession(target.session, readAppSession(file)) && sameSocket(target.path) === sameSocket(sessionSocket(target.session, { env, platform }));
+}
