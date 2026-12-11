@@ -34,8 +34,11 @@ function readConfig(root: string, file: string): Config {
   const config: unknown = parse(readFileSync(join(root, file), "utf8"), errors, { allowTrailingComma: true, disallowComments: false });
   if (errors.length > 0) throw new SyntaxError(`${file}: ${errors.map(({ error, offset }) => `${printParseErrorCode(error)} at ${offset}`).join(", ")}`);
   if (typeof config !== "object" || config === null || Array.isArray(config)) throw new SyntaxError(`${file}: not a JSON object`);
-  const { extends: parents, compilerOptions, references } = config as Record<string, unknown>;
+  const { extends: parents, compilerOptions, references, ...lists } = config as Record<string, unknown>;
   const isPath = (value: unknown): boolean => typeof value === "string";
+  for (const name of ["files", "include", "exclude"]) {
+    if (lists[name] !== undefined && !(Array.isArray(lists[name]) && lists[name].every(isPath))) throw new SyntaxError(`${file}: ${name} is not a list of paths`);
+  }
   if (parents !== undefined && !isPath(parents) && !(Array.isArray(parents) && parents.every(isPath))) throw new SyntaxError(`${file}: extends is not a path or a list of paths`);
   if (compilerOptions !== undefined && (typeof compilerOptions !== "object" || compilerOptions === null || Array.isArray(compilerOptions))) throw new SyntaxError(`${file}: compilerOptions is not an object`);
   if (references !== undefined && !(Array.isArray(references) && references.every((reference) => isPath((reference as { path?: unknown } | null)?.path)))) throw new SyntaxError(`${file}: references is not a list of { path }`);

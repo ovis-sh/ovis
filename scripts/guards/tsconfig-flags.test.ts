@@ -226,20 +226,27 @@ describe("the typecheck projects' compiler flags", () => {
       expect(planted(FILES, listed)).toEqual([unchecked]);
       inCheckout(FILES, listed, (root) => {
         expect(() => writeRecord(root)).toThrow(unchecked);
-        expect(readRecord(root)).toEqual(listed);
+        expect(readFileSync(join(root, RECORD), "utf8")).toBe(recordText(listed));
       });
     });
 
-    it("refuses to write when a config typecheck runs is missing or is not a tsconfig, and leaves the record", () => {
+    it("refuses to write when a config typecheck runs is missing or is not a tsconfig, and leaves a record it would prune", () => {
+      // a/tsconfig.json has the flag on: a writer that read on would drop this entry
+      const prunable = { ...CLEAN, withoutExactOptionalPropertyTypes: ["a/tsconfig.json", ...CLEAN.withoutExactOptionalPropertyTypes] };
+      const reshaped = (lists: string): Record<string, string> => ({ ...FILES, "a/tsconfig.json": `{ "extends": "../tsconfig.json", "compilerOptions": { "exactOptionalPropertyTypes": true }, ${lists} }\n` });
       const named = (project: string): Record<string, string> => ({ ...FILES, "scripts/declarations.ts": `export const DECLARATION_BUILD = ["-b", "tsconfig.build.json"];\nexport const TYPECHECK_PROJECTS = [["tsconfig.json", "base"], ["${project}", "more"]];\n` });
       for (const [files, thrown] of [
         [named("missing/tsconfig.json"), "ENOENT"],
         [{ ...named("odd/tsconfig.json"), "odd/tsconfig.json": '{ "references": ["./a"] }\n' }, "odd/tsconfig.json: references is not a list of { path }"],
         [{ ...FILES, "scripts/declarations.ts": 'export const DECLARATION_BUILD = ["-b", "tsconfig.build.json"];\n' }, "exports no DECLARATION_BUILD and TYPECHECK_PROJECTS"],
+        // the round 2 review's case: an include that is not a list made a/tsconfig.json a checked project, and its entry went
+        [reshaped('"include": 42'), "a/tsconfig.json: include is not a list of paths"],
+        [reshaped('"files": ["x.ts", 1]'), "a/tsconfig.json: files is not a list of paths"],
+        [reshaped('"include": ["."], "exclude": "dist"'), "a/tsconfig.json: exclude is not a list of paths"],
       ] as const) {
-        inCheckout(files, CLEAN, (root) => {
+        inCheckout(files, prunable, (root) => {
           expect(() => writeRecord(root)).toThrow(thrown);
-          expect(readRecord(root)).toEqual(CLEAN);
+          expect(readFileSync(join(root, RECORD), "utf8")).toBe(recordText(prunable));
         });
       }
     });
