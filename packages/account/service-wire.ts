@@ -354,7 +354,7 @@ export async function requestToken(service: string, grant: Record<string, string
 
 export interface AccountServiceOptions {
   readonly store: AccountStore;
-  readonly fetch?: Fetch;
+  readonly fetch?: Fetch | undefined;
   readonly now?: () => number;
   readonly lock?: AccountLock;
   readonly signIn?: AccountSession;
