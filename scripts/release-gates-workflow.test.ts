@@ -13,15 +13,21 @@ const dir = join(root, ".github/workflows");
 const GATE_RUN = 'bun scripts/release-guards.ts --gates-at "$SHA"';
 const checkoutRef = (job: Job): string | undefined => job.steps?.find((step) => step.uses?.startsWith("actions/checkout@"))?.with?.["ref"];
 
-/** Each gated workflow: the read-only job that runs the check, and the commit the workflow publishes. */
-const GATED: Record<string, { job: string; published: (workflow: Workflow) => string | undefined }> = {
-  // every publishing job of the beta builds needs.pick.outputs.sha
-  "beta.yml": { job: "pick", published: (workflow) => workflow.jobs["pick"]!.outputs?.["sha"] },
-  "pages.yml": { job: "build", published: (workflow) => checkoutRef(workflow.jobs["build"]!) },
-  "shell-preview.yml": { job: "shell-build", published: (workflow) => checkoutRef(workflow.jobs["shell-build"]!) },
-  // the tag's commit, which every bundle job checks out; ssh, not a job of its own, so no Bun pin is added (bunPins)
-  "remote-bundles.yml": { job: "ssh", published: () => "${{ github.sha }}" },
-  "relay-deploy.yml": { job: "gates", published: (workflow) => checkoutRef(workflow.jobs["deploy"]!) },
+/**
+ * Each gated workflow: the read-only job that runs the check, the commit the workflow publishes, and the artifact kinds
+ * it ships (scripts/release-gates.ts), so a gate on one kind holds only the workflows that ship it.
+ */
+const GATED: Record<string, { job: string; published: (workflow: Workflow) => string | undefined; kinds: string }> = {
+  // every publishing job of the beta builds needs.pick.outputs.sha: the beta tag installs take the host from, the PTY
+  // host and launcher, the desktop beta (which bundles the server) and the Android nightly
+  "beta.yml": { job: "pick", published: (workflow) => workflow.jobs["pick"]!.outputs?.["sha"], kinds: "host,desktop,mobile" },
+  // the site and its demo, built from apps/web like the hosted client
+  "pages.yml": { job: "build", published: (workflow) => checkoutRef(workflow.jobs["build"]!), kinds: "site" },
+  "shell-preview.yml": { job: "shell-build", published: (workflow) => checkoutRef(workflow.jobs["shell-build"]!), kinds: "site" },
+  // the tag's commit, which every bundle job checks out; ssh, not a job of its own, so no Bun pin is added (bunPins).
+  // A remote bundle carries the host server (BUNDLE_PATHSPECS) besides the bridge.
+  "remote-bundles.yml": { job: "ssh", published: () => "${{ github.sha }}", kinds: "host,bridge" },
+  "relay-deploy.yml": { job: "gates", published: (workflow) => checkoutRef(workflow.jobs["deploy"]!), kinds: "relay" },
 };
 /** Publishing workflows that only publish what passed the release check, and why. */
 const COVERED: Record<string, string> = {
@@ -65,12 +71,12 @@ describe("publishing workflows check the release gates on the commit they publis
 
   describe.each(Object.keys(GATED))("%s", (file) => {
     const workflow = parseWorkflow(join(dir, file));
-    const { job: gateId, published } = GATED[file]!;
+    const { job: gateId, published, kinds } = GATED[file]!;
     const gate = workflow.jobs[gateId]!;
 
-    it("runs --gates-at on the commit it publishes, unconditionally, in a read-only job", () => {
+    it("runs --gates-at on the commit it publishes, for the kinds it ships, unconditionally, in a read-only job", () => {
       const steps = (gate.steps ?? []).filter((step) => step.run?.includes("--gates-at"));
-      expect(steps.map((step) => [step.run, step.env?.["SHA"], step.if, step["continue-on-error"]])).toEqual([[GATE_RUN, published(workflow), undefined, undefined]]);
+      expect(steps.map((step) => [step.run, step.env?.["SHA"], step.if, step["continue-on-error"]])).toEqual([[`${GATE_RUN} --artifact ${kinds}`, published(workflow), undefined, undefined]]);
       expect(published(workflow)).toMatch(/^\$\{\{ .+ \}\}$/);
       expect(gate["continue-on-error"]).toBeUndefined();
       expect(readOnly(workflow, gate)).toBe(true);
