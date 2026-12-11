@@ -37,6 +37,8 @@ describe("privateTestHerdr", () => {
       const pid = Number(readFileSync(join(root, "pid"), "utf8"));
       expect(() => process.kill(pid, 0)).toThrow();
     } finally {
+      // were the start not to end it, this test's own fake is still ended here, by the pid it wrote
+      try { process.kill(Number(readFileSync(join(root, "pid"), "utf8")), "SIGKILL"); } catch {}
       if (binary === undefined) delete process.env["OVIS_HERDR_BIN"]; else process.env["OVIS_HERDR_BIN"] = binary;
       rmSync(root, { recursive: true, force: true });
     }
