@@ -1018,8 +1018,9 @@ swap_idle_runners() {
   done
 }
 
-# Drops the record of each retiring container docker says has ended: gone (with --rm), or exited. A look docker does
-# not answer keeps the record.
+# Drops the record of each retiring container docker says has ended: exited, or gone (with --rm), which only docker's
+# own word for that exact id proves ("No such container: <id>", "No such object: <id>"). Any other failed look, a
+# "No such" about a network or image included, keeps the record.
 prune_retiring() {
   local file id status
   for file in "$RETIRING_DIR"/*; do
@@ -1029,7 +1030,7 @@ prune_retiring() {
     if status="$(docker container inspect -f '{{.State.Status}}' "$id" 2>&1)"; then
       case "$status" in exited|dead) ;; *) continue ;; esac
     else
-      case "$status" in *"No such"*) ;; *) continue ;; esac
+      case "$status" in *"No such container: $id"|*"No such object: $id") ;; *) continue ;; esac
     fi
     rm -f "$file" "$file.warned"
   done
