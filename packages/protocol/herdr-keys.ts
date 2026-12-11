@@ -336,9 +336,9 @@ function resolveKeys(keys: unknown, arrival: (chord: HerdrChord) => string = cho
       if (field === "command") continue;
       if (chords.length > 0) kept.get(field)!.push({ text: raw.trim(), prefixed: binding.prefixed, range: binding.range, chords });
       if (!written) continue;
-      // a range that keeps other digits names each it lost
+      // a binding that lost all to one holder is named whole; else each digit it lost is named with its own holder
       const { prefixed } = binding;
-      if (chords.length === 0 && lost.length > 0) arrivalTaken.push({ action: field, binding: raw.trim(), prefixed, holder: lost[0]!.holder });
+      if (chords.length === 0 && lost.length > 0 && lost.every(({ holder }) => holder === lost[0]!.holder)) arrivalTaken.push({ action: field, binding: raw.trim(), prefixed, holder: lost[0]!.holder });
       else for (const { key, holder } of lost) arrivalTaken.push({ action: field, binding: raw.trim().replace("1..9", key), prefixed, holder });
     }
   };
