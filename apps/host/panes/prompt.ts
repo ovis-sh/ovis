@@ -23,7 +23,8 @@ import { ompCallPrompt, ompFormPrompt, ompMarkdownPrompt, ompOpenCall, ompStepPr
 import { ompFormOnScreen, ompFormTextareaFocus } from "../dialogs/omp-form.ts";
 import { gjcCallStillOpen, gjcCallStillOpenInFile, withGjcFallback } from "./gjc-ask.ts";
 import { answerPiAskUser, bindPiAsk, piAskActivity, piAskUserPrompt } from "../agents/pi/pi-ask-bridge.ts";
-import { badRequest, errorResponse, jsonResponse, setRequestRoute } from "../platform/http.ts";
+import { badRequest, jsonResponse, setRequestRoute } from "../platform/http.ts";
+import { errorResponse } from "../herdr/worded-errors.ts";
 import { claudePlanFile } from "../agents/claude/claude-plan.ts";
 import { heldQuestionAnswer, showsHeldQuestion } from "../agents/claude/claude-question.ts";
 import { heldBody, type ApprovalDialog, type ApprovalHub, type CommandEvent } from "../approvals/hub.ts";
@@ -1788,7 +1789,7 @@ async function withPlanFile(prompt: InteractivePrompt | null, transcript: string
 
 /**
  * The prompt the pane shows now, as GET /api/pane/prompt reads it (without a plan's file), and the screen
- * it was read from: what a question's alert offers as buttons (apps/host/services/notify/push.ts promptActions, which checks
+ * it was read from: what a question's alert offers as buttons (apps/host/services/notify/push-payload.ts promptActions, which checks
  * the one against the other). Null when none stands, or the read is not one an answer could be checked against.
  */
 export async function currentPrompt(paneId: string, options: { codexHome?: string; openCodeStateDir?: string; openCodeState?: OpenCodePromptState; signal?: AbortSignal }): Promise<{ prompt: InteractivePrompt; screen?: string } | null> {
