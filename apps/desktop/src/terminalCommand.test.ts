@@ -181,7 +181,7 @@ describe("the launcher on Windows", () => {
     desktopJson: "C:\\Users\\Ann\\AppData\\Roaming\\Ovis\\desktop.json",
     stateDir: "C:\\Users\\Ann\\AppData\\Roaming\\Ovis 100%\\server",
     configDir: "C:\\Users\\Ann\\AppData\\Roaming\\Ovis\\cli-settings",
-    coreSession: "ovis",
+    coreSession: "default",
     accountService: "https://account-staging.example/?a=1&b=2",
   };
 
@@ -191,7 +191,7 @@ describe("the launcher on Windows", () => {
     const lines = text.split("\r\n");
     expect(lines).toContain(`if exist "${at.desktopJson}" for /f "usebackq tokens=2 delims=:,}" %%p in ("${at.desktopJson}") do if not defined PORT set "PORT=%%p"`);
     expect(lines).toContain('set "OVIS_STATE_DIR=C:\\Users\\Ann\\AppData\\Roaming\\Ovis 100%%\\server"');
-    expect(lines).toContain('set "HC_SESSION=ovis"');
+    expect(lines).toContain('set "HC_SESSION=default"');
     expect(lines).toContain('set "OVIS_DESKTOP_COMMAND=1"');
     expect(lines).toContain(`set "OVIS_DESKTOP_COMMAND_RECORD=${at.desktopJson}"`);
     expect(lines).toContain(`set "HERDR_PLUGIN_CONFIG_DIR=${at.configDir}"`);
