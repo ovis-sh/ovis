@@ -180,6 +180,16 @@ test("a pending answer of PC A never hides the suggestion on PC B, which is not 
   expect(answerPosts).toBe(1);
 });
 
+test.each([["not suggested", false], ["answered", true]] as const)("a suggestion %s puts no element in the column it sits in, whose first child the glass header reads", async (_case, answer) => {
+  answers = [answer ? offered : refused("not_herdr")];
+  await render();
+  if (answer) {
+    await until(() => phase() === "shown");
+    await click(button(line(), "Not now"));
+  } else await until(() => phase() === "none");
+  expect(page.container.firstElementChild?.textContent).toBe("Next control");
+});
+
 test("on a PC with no relay identity a refused answer is not kept for the next page under that origin, which may serve another PC", async () => {
   server.refuses = true;
   await render("a", "");
