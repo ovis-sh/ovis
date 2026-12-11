@@ -21,8 +21,10 @@ beforeAll(async () => {
 
 afterAll(async () => {
   server?.stop();
-  await closeTestWorkspaces([workspaceId]);
-  rmSync(stateDir, { recursive: true, force: true });
+  try { await closeTestWorkspaces([workspaceId]); }
+  finally {
+    rmSync(stateDir, { recursive: true, force: true });
+  }
 });
 
 const base = () => `http://localhost:${server.port}`;

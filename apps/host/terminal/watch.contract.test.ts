@@ -96,8 +96,10 @@ describe("WebSocket read-only live watch", () => {
       await Promise.all([...sockets].map((socket) => socket.close()));
     } finally {
       await bridge?.stop();
-      await closeTestWorkspaces([workspaceId]);
-      rmSync(stateDir, { recursive: true, force: true });
+      try { await closeTestWorkspaces([workspaceId]); }
+      finally {
+        rmSync(stateDir, { recursive: true, force: true });
+      }
     }
   });
 

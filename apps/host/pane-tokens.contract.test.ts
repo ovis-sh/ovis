@@ -66,8 +66,10 @@ it("carries a plugin's pane tokens and agent line to the browsers' roster, live,
   } finally {
     abort.abort();
     await server.stop();
-    await closeTestWorkspaces([workspace.workspace.workspace_id]);
-    rmSync(stateDir, { recursive: true, force: true });
+    try { await closeTestWorkspaces([workspace.workspace.workspace_id]); }
+    finally {
+      rmSync(stateDir, { recursive: true, force: true });
+    }
   }
 }, 60_000);
 
@@ -95,8 +97,10 @@ describe("a browser's own snapshots", () => {
   }, 60_000);
   afterAll(async () => {
     await server?.stop();
-    await closeTestWorkspaces([workspaceId]);
-    rmSync(stateDir, { recursive: true, force: true });
+    try { await closeTestWorkspaces([workspaceId]); }
+    finally {
+      rmSync(stateDir, { recursive: true, force: true });
+    }
   });
 
   it("leaves them out of a browser's session read and its local alias, not a bridge's", async () => {

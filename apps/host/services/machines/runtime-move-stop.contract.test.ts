@@ -72,8 +72,10 @@ beforeAll(async () => {
 afterAll(async () => {
   await fetch(`http://127.0.0.1:${server.port}/api/runtime/move`, { method: "DELETE", headers }).catch(() => undefined);
   await server.stop();
-  await closeTestWorkspaces(workspaces);
-  rmSync(root, { recursive: true, force: true });
+  try { await closeTestWorkspaces(workspaces); }
+  finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 describe("ending a busy pane from the move's wait", () => {

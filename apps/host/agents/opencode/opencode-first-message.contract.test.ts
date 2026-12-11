@@ -61,8 +61,10 @@ afterAll(async () => {
   await fake?.stop(true);
   delete openCodeServiceOptions.stateDir;
   forgetOpenCodeService();
-  await closeTestWorkspaces(workspaces);
-  rmSync(root, { recursive: true, force: true });
+  try { await closeTestWorkspaces(workspaces); }
+  finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 async function paneProcesses(pane: string, cwd: string): Promise<string> {

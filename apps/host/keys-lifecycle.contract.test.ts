@@ -117,8 +117,10 @@ async function queuedKeys(leave: "none" | "detach" | "replace" | "reattach" | "r
     spy.mockRestore();
     textSpy.mockRestore();
     writeSpy.mockRestore();
-    await closeTestWorkspaces([workspace]);
-    rmSync(root, { recursive: true, force: true });
+    try { await closeTestWorkspaces([workspace]); }
+    finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   }
 }
 
@@ -186,8 +188,10 @@ it("cancels a pending attach continuation when detach and reattach installs a ne
     socket?.close();
     await server.stop();
     spy.mockRestore();
-    await closeTestWorkspaces([workspace]);
-    rmSync(root, { recursive: true, force: true });
+    try { await closeTestWorkspaces([workspace]); }
+    finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   }
 }, 20_000);
 
@@ -246,7 +250,9 @@ it("refuses a chord sent while its attach is still being looked up, instead of s
     await server.stop();
     snapshotSpy.mockRestore();
     keysSpy.mockRestore();
-    await closeTestWorkspaces([workspace]);
-    rmSync(root, { recursive: true, force: true });
+    try { await closeTestWorkspaces([workspace]); }
+    finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   }
 }, 20_000);

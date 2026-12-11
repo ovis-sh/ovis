@@ -92,8 +92,10 @@ beforeAll(async () => {
 afterAll(async () => {
   await mockService?.stop(true);
   await server?.stop();
-  await closeTestWorkspaces(workspaces);
-  rmSync(root, { recursive: true, force: true });
+  try { await closeTestWorkspaces(workspaces); }
+  finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 async function setupOpencodePane(sessionID: string, label: string): Promise<string> {

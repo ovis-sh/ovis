@@ -96,8 +96,10 @@ beforeAll(() => {
 afterAll(async () => {
   for (const ws of sockets) ws.close();
   server?.stop();
-  await closeTestWorkspaces(workspaces);
-  rmSync(root, { recursive: true, force: true });
+  try { await closeTestWorkspaces(workspaces); }
+  finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 describe("prompt watches", () => {

@@ -106,8 +106,10 @@ beforeAll(async () => {
 
 afterAll(async () => {
   server?.stop();
-  await closeTestWorkspaces([workspace]);
-  rmSync(root, { recursive: true, force: true });
+  try { await closeTestWorkspaces([workspace]); }
+  finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 describe("answers to omo's form of several questions", () => {

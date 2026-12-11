@@ -48,8 +48,10 @@ describe("pane canvas: focus, explicit swap and dragged split ratio", () => {
   });
   afterAll(async () => {
     await server?.stop();
-    await closeTestWorkspaces([workspaceId]);
-    rmSync(state, { recursive: true, force: true });
+    try { await closeTestWorkspaces([workspaceId]); }
+    finally {
+      rmSync(state, { recursive: true, force: true });
+    }
   });
 
   it("focuses exactly the requested pane, workspace and tab and follows it while zoomed", async () => {
@@ -183,8 +185,10 @@ describe("pane canvas: a pane moved beside another, of its tab (#1819) or anothe
   });
   afterAll(async () => {
     await server?.stop();
-    await closeTestWorkspaces(owned);
-    rmSync(state, { recursive: true, force: true });
+    try { await closeTestWorkspaces(owned); }
+    finally {
+      rmSync(state, { recursive: true, force: true });
+    }
   });
 
   it("puts the pane on each side of its target, its ID, terminal and herdr's focus kept, no tab left behind", async () => {

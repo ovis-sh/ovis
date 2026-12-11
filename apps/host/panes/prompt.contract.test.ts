@@ -181,8 +181,10 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await server?.stop();
-  await closeTestWorkspaces(workspaces);
-  rmSync(root, { recursive: true, force: true });
+  try { await closeTestWorkspaces(workspaces); }
+  finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 describe("answers to Claude's unnumbered menus", () => {

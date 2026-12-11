@@ -166,16 +166,21 @@ beforeAll(async () => {
   // only in the isolated test session: never in a live one a run opted into (HERDR_TEST_LIVE=1)
   const shared = testSocketPath();
   if (process.env["HERDR_SOCKET"] !== shared) return;
-  for (const workspace of leftByEndedRuns((await sessionSnapshot(shared)).workspaces, "ovis-test-pending")) {
-    await closeTestWorkspaces([workspace], shared);
-  }
+  await closeTestWorkspaces(leftByEndedRuns((await sessionSnapshot(shared)).workspaces, "ovis-test-pending"), shared);
 });
 afterEach(async () => {
-  for (const item of active.splice(0)) { for (const socket of item.sockets) socket.close(); await item.stop(); await closeTestWorkspaces([item.workspace]); }
-  fakePiTranscripts.clear();
-  fakeCodexTranscripts.clear();
-  unavailablePiTranscripts.clear();
-  failedPiIdentityLookups.clear();
+  const items = active.splice(0);
+  try {
+    for (const item of items) { for (const socket of item.sockets) socket.close(); await item.stop(); }
+  } finally {
+    try { await closeTestWorkspaces(items.map(item => item.workspace)); }
+    finally {
+      fakePiTranscripts.clear();
+      fakeCodexTranscripts.clear();
+      unavailablePiTranscripts.clear();
+      failedPiIdentityLookups.clear();
+    }
+  }
 });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 

@@ -104,11 +104,13 @@ platforms = ["linux", "macos"]
   afterAll(async () => {
     server?.stop();
     impatient?.stop();
-    if (created) await closeTestWorkspaces([created.workspace.workspace_id]);
-    await herdrRpc("plugin.unlink", { plugin_id: PLUGIN }).catch(() => undefined);
-    rmSync(root, { recursive: true, force: true });
-    rmSync(stateDir, { recursive: true, force: true });
-    rmSync(impatientStateDir, { recursive: true, force: true });
+    try { if (created) await closeTestWorkspaces([created.workspace.workspace_id]); }
+    finally {
+      await herdrRpc("plugin.unlink", { plugin_id: PLUGIN }).catch(() => undefined);
+      rmSync(root, { recursive: true, force: true });
+      rmSync(stateDir, { recursive: true, force: true });
+      rmSync(impatientStateDir, { recursive: true, force: true });
+    }
   });
 
   it("lists each plugin with its enabled state and the actions this platform can run, without their command lines", async () => {
@@ -190,8 +192,10 @@ platforms = ["linux", "macos"]
       expect(JSON.stringify(context)).not.toContain(scratch);
     } finally {
       if (elsewhere) await herdrRpc("worktree.remove", { workspace_id: elsewhere.workspace.workspace_id, force: true }, undefined, 60_000).catch(() => undefined);
-      await closeTestWorkspaces([source.workspace.workspace_id]);
-      rmSync(scratch, { recursive: true, force: true });
+      try { await closeTestWorkspaces([source.workspace.workspace_id]); }
+      finally {
+        rmSync(scratch, { recursive: true, force: true });
+      }
     }
   });
 

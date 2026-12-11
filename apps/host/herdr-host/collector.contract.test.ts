@@ -224,8 +224,10 @@ describe("a pane moved to another workspace outside this server (#1503)", () => 
     } finally {
       for (const ws of sockets) ws.close();
       await app?.stop();
-      await closeTestWorkspaces([target?.workspace.workspace_id, source?.workspace.workspace_id]);
-      rmSync(stateDir, { recursive: true, force: true });
+      try { await closeTestWorkspaces([target?.workspace.workspace_id, source?.workspace.workspace_id]); }
+      finally {
+        rmSync(stateDir, { recursive: true, force: true });
+      }
     }
   }, 20000);
 });

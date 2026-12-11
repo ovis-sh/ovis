@@ -218,8 +218,10 @@ describe("workspace order evidence across a real bridge", () => {
       await manager.stop();
       await bridge.stop();
       if (managedBoot === undefined) delete process.env["OVIS_BOOT_ID"]; else process.env["OVIS_BOOT_ID"] = managedBoot;
-      await closeTestWorkspaces([first.workspace.workspace_id, second.workspace.workspace_id]);
-      rmSync(root, { recursive: true, force: true });
+      try { await closeTestWorkspaces([first.workspace.workspace_id, second.workspace.workspace_id]); }
+      finally {
+        rmSync(root, { recursive: true, force: true });
+      }
     }
   }, 60_000);
 });

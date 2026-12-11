@@ -1190,13 +1190,15 @@ process.stdin.on("data", (chunk) => {
       await within(closed.promise, "the stream closing after the replacement collector saw the pane close");
       expect(openCodeNativeState()).toEqual({ stream: false, panes: [] });
     } finally {
-      await closeTestWorkspaces(started);
-      leaving?.kill();
-      rmSync(leave, { force: true });
-      closeOpenCodeNative();
-      await second.stop(true);
-      openCodeServiceOptions.stateDir = nativeRoot;
-      forgetOpenCodeService();
+      try { await closeTestWorkspaces(started); }
+      finally {
+        leaving?.kill();
+        rmSync(leave, { force: true });
+        closeOpenCodeNative();
+        await second.stop(true);
+        openCodeServiceOptions.stateDir = nativeRoot;
+        forgetOpenCodeService();
+      }
     }
   }, 60_000);
 });
