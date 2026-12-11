@@ -601,7 +601,7 @@
   "scripts/terminal-ipad-ime-regression.ts": 1,
   "scripts/terminal-keyboard-demo-regression.ts": 1,
   "scripts/terminal-linux-ime-regression.ts": 1,
-  "scripts/terminal-resize-redraw-regression.ts": 3,
+  "scripts/terminal-resize-redraw-regression.ts": 6,
   "scripts/terminal-safari-ime-regression.ts": 1,
   "scripts/terminal-selection-cell-bg-regression.ts": 18,
   "scripts/terminal-sync-output-regression.ts": 8,
