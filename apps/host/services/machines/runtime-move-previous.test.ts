@@ -224,6 +224,24 @@ it("ends nothing while a move waits, whatever was offered before it", async () =
   expect(shared.killed()).toEqual([]);
 });
 
+it("refuses a confirm the person was shown before a move started waiting", async () => {
+  const shared = fakeCore();
+  const shell = terminal("idle", "m1");
+  shared.terminals.push(shell);
+  const { service, read, offer } = world(shared, ["m1"], { busy: true });
+  const shown = await offer();
+  expect(shown.shells).toEqual([{ cwd: "/w/idle" }]);
+  // gone for the moment, so a move can start beside nothing and wait for the busy pane
+  shared.terminals.splice(0);
+  const answer = await read();
+  expect(await service.start(answer.plan.revision)).toBeNull();
+  expect((await read()).status.state).toBe("waiting");
+  // the same shell is back: the confirm it was shown is still refused while the move waits
+  shared.terminals.push(shell);
+  expect(await service.endPrevious(shown.token)).toBe("already_moving");
+  expect(shared.killed()).toEqual([]);
+});
+
 // a herdr-core that could not be asked is not one with nothing left
 it("refuses a move while herdr-core cannot be asked, says so, and moves once it answers again", async () => {
   const shared = fakeCore();
