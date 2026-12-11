@@ -56,7 +56,8 @@ import { type AlertTiming, createPushService, defaultStateDir } from "../service
 import { SessionPlans } from "../panes/session-plan.ts";
 import { readStatuslineContext } from "../agents/claude/statusline.ts";
 import { userHome } from "../../../packages/protocol/user-home.ts";
-import type { Telemetry, VisitPane } from "../services/telemetry.ts";
+import type { Telemetry } from "../services/telemetry.ts";
+import type { VisitPane } from "../services/telemetry-records.ts";
 import type { UsageLoginService } from "../services/usage/usage-login.ts";
 import type { UsageService } from "../services/usage/usage.ts";
 import { broadcastMessage, type Client } from "./connections.ts";
