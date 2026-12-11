@@ -274,7 +274,7 @@ function channelHead(head: Uint8Array, secret: string): Uint8Array {
 }
 
 interface Held { held: Uint8Array[]; heldBytes: number }
-interface BridgeSide extends Held { transport?: FramedTransport; pipe?: ChannelPipe; target?: Socket<unknown>; head?: Held }
+interface BridgeSide extends Held { transport?: FramedTransport; pipe?: ChannelPipe; target?: Socket<unknown>; head?: Held | undefined }
 
 /**
  * The bridge's end: a listener on the PC's 127.0.0.1 that takes the app's handshake with `keyPair` on each connection, then

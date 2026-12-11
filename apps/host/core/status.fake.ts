@@ -68,11 +68,12 @@ export function useStatusFixtures() {
   type Lifecycle = Pick<Parameters<typeof createStatusHub>[0]["options"], "paneVacated" | "hookContextOf" | "observeHookAgent">;
   function hub<Owner = unknown, Lease = unknown>(path = transcript, queued?: PendingInputs<Owner, Lease>, drain?: (paneId: string) => void, herdrIdentity?: () => string | null, alertTiming?: Partial<AlertTiming>, lifecycle?: Lifecycle) {
     let panes: unknown[] = [];
+    let agents: unknown[] = [];
     let gate: Promise<void> | null = null;
     let reading: (() => void) | undefined;
     const lookups: Promise<unknown>[] = [];
     const polls: Promise<void>[] = [];
-    const answer = () => ({ agents: [], layouts: [], panes: structuredClone(panes), protocol: 1, tabs: [], version: "test", workspaces: [] });
+    const answer = () => ({ agents: structuredClone(agents), layouts: [], panes: structuredClone(panes), protocol: 1, tabs: [], version: "test", workspaces: [] });
     stubs.push(
       spyOn(herdr, "sessionSnapshot").mockImplementation(async () => { const read = answer(); reading?.(); if (gate) await gate; return read as never; }),
       spyOn(herdr, "paneGet").mockImplementation(() => { const read = Promise.resolve(structuredClone(panes[0]) as never); lookups.push(read); return read; }),
@@ -115,6 +116,8 @@ export function useStatusFixtures() {
       ended: () => ({ push: [...ended], frames: frames.filter((seen) => seen.type === "pane-exited").length }),
       terminalsLost: () => frames.filter((seen) => seen.type === "terminals-lost").length,
       herdrSays: (...shown: unknown[]) => { panes = shown; },
+      /** the agent rows herdr reports beside its panes (none unless a case names them) */
+      herdrAgents: (...shown: unknown[]) => { agents = shown; },
       snapshot: async () => { const snapshot = await status.clientSnapshot(); await status.claudeAgents.refresh(panes as HerdrPane[]); return snapshot; },
       heldSnapshot: async () => {
         const opened = Promise.withResolvers<void>();
