@@ -264,6 +264,45 @@ describe("backgroundAgentDetail", () => {
     expect([...receivers].sort()).toEqual(["open:true", "read:true"]);
   });
 
+  it("answers the dispatch prompt as it was written, its spaces and line ends kept", () => {
+    const s = session();
+    const file = s.agent("a1", { steps: [] });
+    writeFileSync(file, own({ type: "user", timestamp: at(1), message: { role: "user", content: "  the dispatch\n" } }));
+    expect(detailOf(s.path, "a1").prompt).toBe("  the dispatch\n");
+  });
+
+  it.skipIf(process.platform !== "linux")("leaves no descriptor open after a scan or a detail read", () => {
+    const s = session();
+    s.agent("a1");
+    const open = (): number => fs.readdirSync("/proc/self/fd").length;
+    const before = open();
+    claudeSubagentState(s.path, true, NOW);
+    subagentDetails(s.path, ["a1"]);
+    detailOf(s.path, "a1");
+    expect(open()).toBe(before);
+  });
+
+  it.skipIf(process.platform !== "linux")("refuses a subagents folder reached through a link at its open, though the link is gone before its files are opened", () => {
+    const s = session();
+    s.agent("a1");
+    const sessionDir = join(s.path, "..", SESSION);
+    const { openSync } = detailIo;
+    let swapped = false;
+    let restored = false;
+    detailIo.openSync = ((path: string, flags: number, mode?: number) => {
+      if (!swapped && String(path).endsWith("/subagents")) { swapped = true; renameSync(sessionDir, `${sessionDir}.moved`); symlinkSync(`${sessionDir}.moved`, sessionDir); }
+      else if (swapped && !restored) { restored = true; rmSync(sessionDir); renameSync(`${sessionDir}.moved`, sessionDir); }
+      return openSync(path, flags, mode);
+    }) as typeof openSync;
+    let read: ReturnType<typeof backgroundAgentDetail>;
+    try { read = backgroundAgentDetail(s.path, "a1"); } finally {
+      detailIo.openSync = openSync;
+      if (swapped && !restored) { rmSync(sessionDir); renameSync(`${sessionDir}.moved`, sessionDir); }
+    }
+    expect([swapped, read]).toEqual([true, { refusal: "unavailable" }]);
+    expect("detail" in backgroundAgentDetail(s.path, "a1")).toBe(true);
+  });
+
   const filled = (head: string, bytes: number): string => {
     let out = head;
     for (let index = 1; Buffer.byteLength(out, "utf8") < bytes; index++) {
@@ -2453,6 +2492,20 @@ describe("ClaudeSubagentStatus deps and sequence", () => {
     await one.ensure(pane("p2"));
     const reads = [one.sessionOf("p1")?.read, two.sessionOf("p1")?.read, one.sessionOf("p2")?.read] as number[];
     expect([reads[1]! - reads[0]!, reads[2]! - reads[1]!]).toEqual([1, 1]);
+  });
+});
+
+describe("readLines", () => {
+  it("keeps skipping a line that runs past the window it was read in", () => {
+    const root = mkdtempSync(join(tmpdir(), "herdr-subagents-lines-"));
+    roots.push(root);
+    const file = join(root, "t.jsonl");
+    writeFileSync(file, "a-long-line-with-no-end-in-view\nnext\n");
+    const lines: string[] = [];
+    const first = readLines(file, 0, plain(file)!, 8, (line) => lines.push(line), true);
+    const second = readLines(file, first.offset, plain(file)!, 64, (line) => lines.push(line), first.skipping);
+    expect([first, lines]).toEqual([{ offset: 8, skipping: true, more: true }, ["next"]]);
+    expect(second.skipping).toBe(false);
   });
 });
 
