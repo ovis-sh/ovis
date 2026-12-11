@@ -1,0 +1,12 @@
+Red run and green run (recorded 2026-12-11 via dori heavy, umask 0002; no commit rewritten): this commit's tests and the two that 8bacbf084 broke under a umask of 002, on this commit's parent remote-host.ts (10af8ec24), then on this commit (3 runs).
+
+HEAD a393070fb fix(machines): allow group write on the registry p umask 0002
+== RED: this commit's tests on the parent's remote-host.ts (10af8ec24)
+ 3 fail
+ 59 pass
+(fail) Ovis is installed on that PC from a local artifact, then the PC is added to the account over the same SSH and completes its add [727.40ms]
+(fail) reading a PC's bridge registrations only from paths no other account can change > allows group write only where the group is the account's own, with no other member (a umask 002's user private group) [9.73ms]
+(fail) spells the session's own socket beside the one chosen [7.76ms]
+== GREEN
+ 0 fail
+ 324 pass
