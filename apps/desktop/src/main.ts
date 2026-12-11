@@ -8,7 +8,6 @@ import { randomBytes } from "node:crypto";
 import { readSaved } from "../../../packages/protocol/desktop-command-listener.ts";
 import { isFile, processStartSync } from "../../../packages/protocol/desktop-process.ts";
 import { choosePort, coreEnv, coreSession, endLeftover, installCore, layout, openLog, processCommand, serverEnv, startCore, startServer, stopServer, writeSaved, type RunningServer } from "./children.ts";
-import { coreOwnerFile, recordCoreOwner } from "../../../packages/hc/core-owner.ts";
 import { accountServiceOf, startLoopbackSignIn, type LoopbackSignIn } from "./accountSignIn.ts";
 import { awakeLabel, DESKTOP_ACTIVITY_FILE, holdAwake, readAwakeSettings, readWorking, writeAwakeSettings, type AwakeSettings } from "./awake.ts";
 import { readUpdateChannel, type UpdateChannel } from "../../../packages/protocol/update.ts";
@@ -57,7 +56,6 @@ const versions = (() => {
 })();
 const logs = join(app.getPath("userData"), "logs");
 const savedPath = join(app.getPath("userData"), "desktop.json");
-const coreOwner = coreOwnerFile(app.getPath("userData"));
 const stateDir = process.env["OVIS_STATE_DIR"] || join(app.getPath("userData"), "server");
 // from the app's root (this folder, or app.asar): the bundler fixes __dirname to where it was built
 const connectPage = join(app.getAppPath(), "renderer", "connect.html");
@@ -260,8 +258,7 @@ async function launch(): Promise<void> {
     try {
       log = openLog(join(logs, "ovis.log"));
       hc = await installCore(programs.hc, join(app.getPath("userData"), "bin"), coreEnv(process.env), log);
-      const made = await startCore(hc, coreEnv(process.env), log);
-      if (made !== null && !(await recordCoreOwner(coreOwner, made, coreEnv(process.env)))) log.write(`herdr-core: the core this app started (pid ${made}) could not be read, so it is not recorded as the app's\n`);
+      await startCore(hc, coreEnv(process.env), log);
       setStatus({ core: "ok" });
     } catch (error) {
       setStatus({ core: "failed", detail: message(error) });
@@ -272,7 +269,7 @@ async function launch(): Promise<void> {
     const path = await startupPath;
     const port = await choosePort(saved.port);
     try {
-      const env = await serverEnv(process.env, { hc, coreOwner, stateDir, port, terminalPath: async () => path, windowSecret, ...(commandLauncher === null ? {} : { commandDir }) });
+      const env = await serverEnv(process.env, { hc, stateDir, port, terminalPath: async () => path, windowSecret, ...(commandLauncher === null ? {} : { commandDir }) });
       if (quitting) return;
       // recorded as soon as it runs, so a crash of the app before it listens still leaves its pid behind
       const running = await startServer(programs, { ...env, OVIS_DESKTOP_COMMAND_RECORD: savedPath }, log, 60_000, (child) => {
