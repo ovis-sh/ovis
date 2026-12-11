@@ -11,7 +11,7 @@
       "path": "./packages/tsconfig.bun.json"
     },
     {
-      "path": "./packages/fap-link"
+      "path": "./packages/fap-link/tsconfig.bun.json"
     },
     {
       "path": "./packages/ghostty-wasm/tsconfig.web.json"
