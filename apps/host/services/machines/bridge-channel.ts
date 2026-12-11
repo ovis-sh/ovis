@@ -20,8 +20,20 @@ import { exportPublicKey, generateKeyPair, type KeyPair, type SecureChannel, typ
 const RECORD_BYTES = 16_000;
 /** the largest frame the transport takes: a record, or a handshake message (suite 2's hello is under 4 KiB in base64) */
 const MAX_FRAME_BYTES = 64 * 1024;
-/** bytes sent into the channel and not yet on the wire, past which the side feeding it is paused */
+/** bytes queued on one side of a pipe, its socket's backlog and what is on its way into it, past which its feeder is paused */
 const HIGH_WATER = 1024 * 1024;
+/** where a paused feeder is let go again */
+const LOW_WATER = HIGH_WATER / 4;
+/**
+ * What one connection may hold before its channel opens (adapter) or its bridge is reached (bridge). Neither reads on
+ * meanwhile, so this is only ever a chunk or so; a connection past it is closed.
+ */
+const HELD_BYTES = 1024 * 1024;
+/** every byte this process's channels hold queued, all connections together: a connection that would go past it is closed */
+const TOTAL_BYTES = 64 * 1024 * 1024;
+let queuedTotal = 0;
+/** what this process's channels hold queued right now, all connections together */
+export function channelQueuedBytes(): number { return queuedTotal; }
 const TEXT = 0, BINARY = 1;
 /**
  * The bridge channel's own Noise prologue: a PC's own Ovis keys its channel with the same static key its relay answers
@@ -37,12 +49,16 @@ export function newBridgeKey(): { keyPair: KeyPair; publicKey: string } {
   return { keyPair, publicKey: exportPublicKey(keyPair.publicKey) };
 }
 
-/** Writes in order to a Bun socket, holding what it could not take until it drains. */
+/**
+ * Writes in order to a Bun socket, holding what it could not take until it drains: within the process's total, past which
+ * `overflow` ends its connection. `onLow` hears when what it holds falls back to LOW_WATER.
+ */
 class Writer {
   private queue: Uint8Array[] = [];
   private queued = 0;
   private ending = false;
-  constructor(private readonly socket: Socket<unknown>, private readonly drained: () => void = () => {}) {}
+  onLow: (() => void) | undefined;
+  constructor(private readonly socket: Socket<unknown>, private readonly overflow: () => void) {}
   get backlog(): number { return this.queued; }
   write(bytes: Uint8Array): void {
     if (this.queue.length === 0) {
@@ -50,23 +66,32 @@ class Writer {
       if (written === bytes.byteLength) return;
       bytes = bytes.subarray(written);
     }
+    if (queuedTotal + bytes.byteLength > TOTAL_BYTES) { this.overflow(); return; }
     this.queue.push(bytes);
     this.queued += bytes.byteLength;
+    queuedTotal += bytes.byteLength;
   }
   drain(): void {
     while (this.queue.length) {
       const head = this.queue[0]!;
       const written = Math.max(this.socket.write(head), 0);
       this.queued -= written;
+      queuedTotal -= written;
       if (written < head.byteLength) { this.queue[0] = head.subarray(written); return; }
       this.queue.shift();
     }
     if (this.ending) this.socket.end();
-    this.drained();
+    if (this.queued <= LOW_WATER) this.onLow?.();
   }
   end(): void {
     this.ending = true;
     if (this.queue.length === 0) this.socket.end();
+  }
+  /** its connection ended: what it held is let go */
+  discard(): void {
+    queuedTotal -= this.queued;
+    this.queued = 0;
+    this.queue = [];
   }
 }
 
@@ -80,7 +105,9 @@ class FramedTransport implements Transport {
   /** whether the other end sent anything at all */
   answered = false;
   readonly writer: Writer;
-  constructor(private readonly socket: Socket<unknown>, drained?: () => void) { this.writer = new Writer(socket, drained); }
+  constructor(private readonly socket: Socket<unknown>) { this.writer = new Writer(socket, () => this.fail()); }
+  pauseReading(): void { this.socket.pause(); }
+  resumeReading(): void { this.socket.resume(); }
   send(data: string | ArrayBuffer): void {
     if (this.closed) return;
     const payload = typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data);
@@ -119,33 +146,42 @@ class FramedTransport implements Transport {
     this.buffered = joined.slice(at);
   }
   ended(): void {
+    this.writer.discard();
     if (this.closed) return;
     this.closed = true;
     this.onclose?.(1006, "connection closed");
   }
   private fail(): void {
+    if (this.closed) return;
     this.closed = true;
+    this.writer.discard();
     this.socket.terminate();
     this.onclose?.(1002, "malformed frame");
   }
 }
 
 /**
- * Carries one connection's bytes both ways through an open channel: the channel's messages to `peer`, the peer's bytes into
- * the channel in records, with the peer paused while too much is on its way. Either end's close ends the other.
+ * Carries one connection's bytes both ways through an open channel over `transport`: the channel's messages to `peer`, the
+ * peer's bytes into the channel in records. Each side is held to HIGH_WATER by its socket's real backlog: a peer that reads
+ * slowly pauses the reading of the channel's connection, a channel that cannot send fast enough pauses the peer. Either
+ * end's close ends the other.
  */
 class ChannelPipe {
   private pending = 0;
-  private paused = false;
+  private peerPaused = false;
+  private readingPaused = false;
   private ended = false;
   private closing = false;
   readonly toPeer: Writer;
-  constructor(private readonly channel: SecureChannel, private readonly peer: Socket<unknown>) {
-    this.toPeer = new Writer(peer);
+  constructor(private readonly channel: SecureChannel, private readonly peer: Socket<unknown>, private readonly transport: FramedTransport) {
+    this.toPeer = new Writer(peer, () => this.close());
+    this.toPeer.onLow = () => { if (this.readingPaused) { this.readingPaused = false; transport.resumeReading(); } };
+    transport.writer.onLow = () => this.letPeerGo();
   }
   fromChannel(data: string | ArrayBuffer): void {
     if (this.ended) return;
     this.toPeer.write(typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data));
+    if (this.toPeer.backlog > HIGH_WATER && !this.readingPaused) { this.readingPaused = true; this.transport.pauseReading(); }
   }
   fromPeer(chunk: Uint8Array): void {
     if (this.ended) return;
@@ -155,15 +191,19 @@ class ChannelPipe {
       this.pending += record.byteLength;
       void this.channel.send(record.buffer).then(() => this.settle(record.byteLength), () => this.close());
     }
-    if (this.pending > HIGH_WATER && !this.paused) { this.paused = true; this.peer.pause(); }
+    if (this.transport.writer.backlog + this.pending > HIGH_WATER && !this.peerPaused) { this.peerPaused = true; this.peer.pause(); }
+  }
+  private letPeerGo(): void {
+    if (this.peerPaused && this.transport.writer.backlog + this.pending <= LOW_WATER) { this.peerPaused = false; this.peer.resume(); }
   }
   private settle(bytes: number): void {
     this.pending -= bytes;
-    if (this.paused && this.pending <= HIGH_WATER / 2) { this.paused = false; this.peer.resume(); }
+    this.letPeerGo();
     if (this.closing && this.pending === 0) this.channel.close(1000, "done");
   }
   /** the peer left: the channel goes once every record it sent is on the wire */
   peerEnded(): void {
+    this.toPeer.discard();
     if (this.ended) return;
     this.ended = true;
     this.closing = true;
@@ -177,7 +217,11 @@ class ChannelPipe {
   }
 }
 
-interface BridgeSide { transport?: FramedTransport; pipe?: ChannelPipe; target?: Socket<unknown>; early: Uint8Array[] }
+/** the transport each channel this process opened runs on, for the pipe that carries it */
+const transports = new WeakMap<SecureChannel, FramedTransport>();
+const byteLength = (data: string | ArrayBuffer): number => typeof data === "string" ? new TextEncoder().encode(data).byteLength : data.byteLength;
+
+interface BridgeSide { transport?: FramedTransport; pipe?: ChannelPipe; target?: Socket<unknown>; held: Uint8Array[]; heldBytes: number }
 
 /**
  * The bridge's end: a listener on the PC's 127.0.0.1 that takes the app's handshake with `keyPair` on each connection, then
@@ -188,7 +232,7 @@ export function serveBridgeChannel(keyPair: KeyPair, target: number | (() => num
     hostname: "127.0.0.1", port: options.port ?? 0,
     socket: {
       open(socket) {
-        socket.data = { early: [] };
+        socket.data = { held: [], heldBytes: 0 };
         const transport = new FramedTransport(socket as Socket<unknown>);
         socket.data.transport = transport;
         // the handshake may finish before its opener hands the channel over: the bridge is reached once both are there
@@ -200,29 +244,31 @@ export function serveBridgeChannel(keyPair: KeyPair, target: number | (() => num
           const opened = channel;
           void Bun.connect<{ pipe?: ChannelPipe }>({ hostname: "127.0.0.1", port: typeof target === "number" ? target : target(), socket: {
                 open(inner) {
-                  const pipe = new ChannelPipe(opened, inner as Socket<unknown>);
+                  const pipe = new ChannelPipe(opened, inner as Socket<unknown>, transport);
                   inner.data = { pipe };
                   socket.data.pipe = pipe;
                   socket.data.target = inner as Socket<unknown>;
-                  for (const early of socket.data.early) pipe.fromChannel(early.slice().buffer);
-                  socket.data.early = [];
+                  for (const held of release(socket.data)) pipe.fromChannel(held.slice().buffer);
+                  transport.resumeReading();
                 },
                 data(inner, chunk) { inner.data.pipe?.fromPeer(chunk); },
                 drain(inner) { inner.data.pipe?.toPeer.drain(); },
                 close(inner) { inner.data.pipe?.peerEnded(); },
                 error(inner) { inner.data.pipe?.peerEnded(); },
-              } }).catch(() => opened.close(1011, "bridge unreachable"));
+              } }).catch(() => { release(socket.data); opened.close(1011, "bridge unreachable"); });
         };
         void openDaemonSecureChannel(transport, {
           daemonKeyPair: keyPair, prologue: BRIDGE_PROLOGUE,
           events: {
-            onopen: () => { handshaken = true; reach(); },
+            // reading stops until the bridge is reached: only what was already on its way is held
+            onopen: () => { handshaken = true; transport.pauseReading(); reach(); },
             onmessage: (data) => {
               const pipe = socket.data.pipe;
-              if (pipe) pipe.fromChannel(data);
-              else socket.data.early.push(typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data));
+              if (pipe) { pipe.fromChannel(data); return; }
+              if (socket.data.heldBytes + byteLength(data) > HELD_BYTES) { socket.end(); return; }
+              hold(socket.data, typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data));
             },
-            onclose: () => { socket.data.pipe?.close(); socket.data.target?.end(); socket.end(); },
+            onclose: () => { release(socket.data); socket.data.pipe?.close(); socket.data.target?.end(); socket.end(); },
           },
         }).then((opened) => { channel = opened; reach(); }, () => socket.end());
       },
@@ -284,7 +330,7 @@ export function openBridgeChannel(port: number, bridgeKey: string, signal: Abort
             else handlers.onClose?.();
           },
         },
-      }).then((made) => { channel = made; ready(); }, () => refuse(new BridgeChannelRefused(answered(), "What answered the forward gave no handshake with the bridge's key")));
+      }).then((made) => { channel = made; transports.set(made, transport); ready(); }, () => refuse(new BridgeChannelRefused(answered(), "What answered the forward gave no handshake with the bridge's key")));
     },
     data(socket, chunk) { socket.data.transport?.feed(chunk); },
     drain(socket) { socket.data.transport?.writer.drain(); },
@@ -331,7 +377,21 @@ function headEnd(bytes: Uint8Array): number {
 
 const refusal = (status: number, words: string) => Buffer.from(`HTTP/1.1 ${status} ${words}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n`, "latin1");
 
-interface AdapterSide { head: Uint8Array; pipe?: ChannelPipe; held: Uint8Array[]; admitted: boolean; closed: boolean }
+interface AdapterSide { head: Uint8Array; pipe?: ChannelPipe; held: Uint8Array[]; heldBytes: number; admitted: boolean; closed: boolean }
+
+/** what a connection holds until its channel opens, counted in the process's total */
+function hold(side: { held: Uint8Array[]; heldBytes: number }, bytes: Uint8Array): void {
+  side.held.push(bytes);
+  side.heldBytes += bytes.byteLength;
+  queuedTotal += bytes.byteLength;
+}
+function release(side: { held: Uint8Array[]; heldBytes: number }): Uint8Array[] {
+  const held = side.held;
+  queuedTotal -= side.heldBytes;
+  side.held = [];
+  side.heldBytes = 0;
+  return held;
+}
 
 /**
  * The app's own way into the channel: a listener on 127.0.0.1 this process binds itself (so no other program can have taken
@@ -344,11 +404,16 @@ export function bridgeAdapter(forwardPort: number, bridgeKey: string, token: str
   const listener = Bun.listen<AdapterSide>({
     hostname: "127.0.0.1", port: 0,
     socket: {
-      open(local) { local.data = { head: new Uint8Array(0), held: [], admitted: false, closed: false }; },
+      open(local) { local.data = { head: new Uint8Array(0), held: [], heldBytes: 0, admitted: false, closed: false }; },
       data(local, chunk) {
         const side = local.data;
         if (side.pipe) { side.pipe.fromPeer(chunk); return; }
-        if (side.admitted) { side.held.push(new Uint8Array(chunk)); return; }
+        if (side.admitted) {
+          // reading stops until the channel opens: only what was already on its way is held, to HELD_BYTES
+          if (side.heldBytes + chunk.byteLength > HELD_BYTES) { side.closed = true; local.end(); return; }
+          hold(side, new Uint8Array(chunk));
+          return;
+        }
         const head = new Uint8Array(side.head.length + chunk.length);
         head.set(side.head);
         head.set(chunk, side.head.length);
@@ -361,23 +426,26 @@ export function bridgeAdapter(forwardPort: number, bridgeKey: string, token: str
         const rewritten = admitted(head.subarray(0, end), secret, token);
         if (!rewritten) { local.end(refusal(401, "Unauthorized")); side.closed = true; return; }
         side.admitted = true;
-        side.held.push(rewritten, head.slice(end + 4));
+        hold(side, rewritten);
+        hold(side, head.slice(end + 4));
         side.head = new Uint8Array(0);
+        local.pause();
         let pipe: ChannelPipe | undefined;
         void openBridgeChannel(forwardPort, bridgeKey, AbortSignal.timeout(openMs), {
           onMessage: (data) => pipe?.fromChannel(data),
           onClose: () => pipe?.close(),
         }).then((channel) => {
           if (side.closed) { channel.close(); return; }
-          pipe = new ChannelPipe(channel, local as Socket<unknown>);
+          pipe = new ChannelPipe(channel, local as Socket<unknown>, transports.get(channel)!);
           side.pipe = pipe;
-          for (const held of side.held) if (held.length) pipe.fromPeer(held);
-          side.held = [];
-        }, () => local.end());
+          const held = release(side);
+          for (const bytes of held) if (bytes.length) pipe.fromPeer(bytes);
+          local.resume();
+        }, () => { release(side); local.end(); });
       },
       drain(local) { local.data.pipe?.toPeer.drain(); },
-      close(local) { local.data.closed = true; local.data.pipe?.peerEnded(); },
-      error(local) { local.data.closed = true; local.data.pipe?.peerEnded(); },
+      close(local) { local.data.closed = true; release(local.data); local.data.pipe?.peerEnded(); },
+      error(local) { local.data.closed = true; release(local.data); local.data.pipe?.peerEnded(); },
     },
   });
   return { port: listener.port, secret, stop: () => listener.stop(true) };

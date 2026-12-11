@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { authenticatedWebSocket } from "../../platform/remote-websocket.ts";
 import type { BridgeDescriptor } from "./bridge.ts";
-import { BRIDGE_PROLOGUE, BridgeChannelRefused, newBridgeKey, openBridgeChannel, serveBridgeChannel } from "./bridge-channel.ts";
+import { BRIDGE_PROLOGUE, bridgeAdapter, BridgeChannelRefused, channelQueuedBytes, newBridgeKey, openBridgeChannel, serveBridgeChannel } from "./bridge-channel.ts";
 import { provenTunnel } from "./bridge-proof.ts";
 import { BRIDGE_PORT_TAKEN } from "./machine-setup.ts";
 import { tcpForward } from "./machine-tunnel.fixture.ts";
@@ -159,4 +159,79 @@ describe("the bridge channel's own prologue", () => {
     expect(await handshake(bridge, undefined)).toBe("refused");
     expect(await handshake(undefined, bridge)).toBe("refused");
   });
+});
+
+describe("the bridge channel's byte limits", () => {
+  it("reads no more of a caller while its channel opens than what was already on its way, and ends it at the deadline", async () => {
+    // the forward's far end takes the connection and never answers the handshake; the adapter gives up after its deadline,
+    // which is what this test waits for: half a second here
+    const silent = kept(Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }));
+    const key = newBridgeKey();
+    const adapter = bridgeAdapter(silent.port, key.publicKey, TOKEN, 500);
+    stops.push(() => adapter.stop());
+    const closed = Promise.withResolvers<void>();
+    const body = new Uint8Array(32 * 1024 * 1024);
+    let left = body, peak = 0;
+    const send = (socket: { write(bytes: Uint8Array): number }) => {
+      while (left.length) {
+        const written = Math.max(socket.write(left), 0);
+        left = left.subarray(written);
+        peak = Math.max(peak, channelQueuedBytes());
+        if (written === 0) return;
+      }
+    };
+    const client = await Bun.connect({ hostname: "127.0.0.1", port: adapter.port, socket: {
+      open(socket) {
+        socket.write(`POST /upload HTTP/1.1\r\nhost: 127.0.0.1\r\nauthorization: Bearer ${adapter.secret}\r\ncontent-length: ${body.length}\r\n\r\n`);
+        send(socket);
+      },
+      drain(socket) { send(socket); },
+      data() {},
+      close() { closed.resolve(); },
+    } });
+    stops.push(() => client.terminate());
+    await closed.promise;
+    peak = Math.max(peak, channelQueuedBytes());
+    expect(peak).toBeLessThanOrEqual(1024 * 1024);
+    expect(body.length - left.length).toBeLessThan(16 * 1024 * 1024);
+  });
+
+  it("holds a bounded number of bytes for a caller that reads slower than the bridge sends", async () => {
+    const total = 64 * 1024 * 1024;
+    const chunk = new Uint8Array(64 * 1024);
+    let sent = 0;
+    // the bridge's side: writes as fast as its socket takes it
+    const pump = (socket: { write(bytes: Uint8Array): number; end(): void }) => {
+      while (sent < total) {
+        const part = chunk.subarray(0, Math.min(chunk.length, total - sent));
+        const written = Math.max(socket.write(part), 0);
+        sent += written;
+        if (written < part.length) return;
+      }
+      socket.end();
+    };
+    const source = kept(Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { open: pump, drain: pump, data() {} } }));
+    const key = newBridgeKey();
+    const channel = serveBridgeChannel(key.keyPair, source.port);
+    stops.push(() => channel.stop());
+    const adapter = bridgeAdapter(channel.port, key.publicKey, TOKEN, 5_000);
+    stops.push(() => adapter.stop());
+    let received = 0, peak = 0;
+    const done = Promise.withResolvers<void>();
+    // the caller takes one chunk a turn of the event loop: slower than the bridge sends
+    const client = await Bun.connect({ hostname: "127.0.0.1", port: adapter.port, socket: {
+      open(socket) { socket.write(`GET /stream HTTP/1.1\r\nhost: 127.0.0.1\r\nauthorization: Bearer ${adapter.secret}\r\n\r\n`); },
+      data(socket, data) {
+        received += data.byteLength;
+        peak = Math.max(peak, channelQueuedBytes());
+        socket.pause();
+        setImmediate(() => socket.resume());
+      },
+      close() { done.resolve(); },
+    } });
+    stops.push(() => client.terminate());
+    await done.promise;
+    expect(received).toBe(total);
+    expect(peak).toBeLessThan(8 * 1024 * 1024);
+  }, 30_000);
 });
