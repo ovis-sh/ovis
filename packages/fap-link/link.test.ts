@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { CallerFrame, Delivered, HostFrame } from "./link.ts";
+import type { FapSocketPath, SocketHello } from "./socket.ts";
 
 const dir = new URL("./", import.meta.url);
 const transpiler = new Bun.Transpiler({ loader: "ts" });
@@ -64,6 +65,22 @@ const refusedHost: HostFrame[] = [
 // @ts-expect-error a cursor without its seq
 const noSeq: Delivered = { kind: "cursor" };
 
+const socketPaths: readonly FapSocketPath[] = [
+  "/ws/fap",
+  "/ws/fap?machine_id=lab",
+];
+const refusedSocketPaths: readonly FapSocketPath[] = [
+  // @ts-expect-error wrong websocket path
+  "/ws/other",
+  // @ts-expect-error unsupported query parameter
+  "/ws/fap?foo=bar",
+];
+const socketHellos: readonly SocketHello[] = [
+  { link: 1, wire: 1, ops: ["thread_list"], access: "read", preset_ceiling: "read-only" },
+  { link: 1, wire: 1, ops: ["thread_send"], access: "operate", preset_ceiling: "accept-edits", secrets: true },
+  { link: 1, wire: 1, ops: ["thread_send"], access: "operate", preset_ceiling: "accept-edits", secrets: false },
+];
+
 describe("packages/fap-link", () => {
   it("depends on nothing", () => {
     const manifest = JSON.parse(readFileSync(new URL("package.json", dir), "utf8")) as Record<string, unknown>;
@@ -83,5 +100,8 @@ describe("packages/fap-link", () => {
   it("reads the spec's example frames as frames", () => {
     expect([...callerFrames, ...hostFrames].every((frame) => frame.jsonrpc === "2.0")).toBe(true);
     expect([...refused, ...refusedHost, noSeq]).toHaveLength(11);
+    expect(socketPaths).toHaveLength(2);
+    expect(refusedSocketPaths).toHaveLength(2);
+    expect(socketHellos).toHaveLength(3);
   });
 });

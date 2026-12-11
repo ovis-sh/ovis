@@ -5,7 +5,7 @@
  */
 import type { CancelNotification, CreditNotification, EndNotification, EventNotification, Hello, JsonObject, Result, SubscribeParams } from "./link.ts";
 
-export type FapSocketPath = "/ws/fap";
+export type FapSocketPath = "/ws/fap" | `/ws/fap?machine_id=${string}`;
 /** This subset's version: a change a client cannot ignore raises it. */
 export type FapWire = 1;
 
@@ -19,8 +19,11 @@ export type Unavailable = "bad_command" | "not_installed" | "runtime_missing" | 
  */
 export type SocketErrorCode = 3 | 101 | 102 | 103 | 104;
 
-/** The child's hello as this socket offers it: `ops` cut to the offered ones, `access` at most "operate". */
-export interface SocketHello extends Hello { readonly wire: FapWire }
+/** The child's hello as this socket offers it: `ops` cut to the offered ones, `access` at most "operate" ("read" or "operate"). */
+export interface SocketHello extends Hello {
+  readonly wire: FapWire;
+  readonly secrets?: boolean;
+}
 
 export interface SocketHelloRequest { readonly jsonrpc: "2.0"; readonly id: number; readonly method: "hello"; readonly params: { readonly versions: readonly [number, ...number[]] } }
 export interface SocketCallRequest { readonly jsonrpc: "2.0"; readonly id: number; readonly method: "call"; readonly params: { readonly op: string; readonly params: JsonObject } }

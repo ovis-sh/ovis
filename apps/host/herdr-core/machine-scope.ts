@@ -16,6 +16,16 @@ import { EVENT_LINE_BYTES } from "../../../packages/hc/event-stream.ts";
  * lists and reports terminals by name: each call first checks the name still names this id.
  */
 
+const SCOPED_ON_METHODS: ReadonlySet<string> = new Set([
+  "terminal.run",
+  "doc.get",
+  "doc.set",
+  "machine.exec",
+  "file.read",
+  "file.write",
+  "file.edit",
+]);
+
 export class MachineScopedConnection extends HcConnection {
   private readonly prefix: string;
   /** the check under way, which calls made meanwhile share: none is kept past its answer, so a rename is heard at the next call */
@@ -69,8 +79,8 @@ export class MachineScopedConnection extends HcConnection {
     for (const key of ["terminal", "parent", "children_of"]) {
       if (typeof out[key] === "string") out[key] = this.address(out[key]);
     }
-    // what is made or read without a terminal is this machine's: its terminals, its documents, the programs it runs
-    if (method === "terminal.run" || method === "doc.get" || method === "doc.set" || method === "machine.exec") out["on"] = this.id;
+    // what is made or read without a terminal is this machine's: its terminals, its documents, its files, the programs it runs
+    if (SCOPED_ON_METHODS.has(method)) out["on"] = this.id;
     return out as P;
   }
 
