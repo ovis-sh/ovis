@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { changedImages, isImage, LEAK_FIXTURE, scanImages, textHits } from "./image-text-scan.ts";
@@ -46,6 +46,7 @@ test("the images a branch adds, changes or renames since it left the base, and n
     for (const name of ["kept.png", "changed.webp", "gone.gif"]) writeFileSync(join(dir, name), name);
     writeFileSync(join(dir, "old.png"), body);
     writeFileSync(join(dir, "notes.txt"), body);
+    writeFileSync(join(dir, "linked.png"), "a picture");
     git("add", ".");
     git("commit", "-qm", "base");
     git("checkout", "-qb", "topic");
@@ -57,6 +58,9 @@ test("the images a branch adds, changes or renames since it left the base, and n
     git("mv", "old.png", "moved.png");
     writeFileSync(join(dir, "moved.png"), `${body}\nedited`);
     git("mv", "notes.txt", "photo.png");
+    // an image replaced by a symlink: git reports a type change, T
+    rmSync(join(dir, "linked.png"));
+    symlinkSync("kept.png", join(dir, "linked.png"));
     git("add", "-A");
     git("commit", "-qm", "topic");
     git("checkout", "-q", "main");
@@ -64,7 +68,22 @@ test("the images a branch adds, changes or renames since it left the base, and n
     git("commit", "-qam", "main moves on");
     git("checkout", "-q", "topic");
     expect(git("diff", "-M", "--name-status", "main...topic")).toMatch(/^R\d+\told\.png\tmoved\.png$/m);
-    expect(changedImages("main", dir)).toEqual(["added.jpg", "changed.webp", "moved.png", "photo.png"]);
+    expect(git("diff", "--name-status", "main...topic")).toMatch(/^T\tlinked\.png$/m);
+    expect(changedImages("main", dir)).toEqual(["added.jpg", "changed.webp", "linked.png", "moved.png", "photo.png"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("an image path that is a symlink or no file is a hit for a person to check, and is never followed", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ovis-image-scan-"));
+  try {
+    symlinkSync(join(root, LEAK_FIXTURE), join(dir, "link.png"));
+    mkdirSync(join(dir, "folder.png"));
+    expect(scanImages(["link.png", "folder.png"], dir)).toEqual([
+      { path: "link.png", rule: "not a regular file", line: 0 },
+      { path: "folder.png", rule: "not a regular file", line: 0 },
+    ]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -12,6 +12,8 @@
  * picture attached to a pull request is not.
  */
 import { execFileSync } from "node:child_process";
+import { lstatSync } from "node:fs";
+import { join } from "node:path";
 
 export const LEAK_FIXTURE = "scripts/fixtures/image-text-scan/leak.png";
 
@@ -36,10 +38,11 @@ export function textHits(text: string): Hit[] {
 
 const git = (cwd: string, ...args: string[]): string => execFileSync("git", args, { cwd, encoding: "utf8" });
 
-// --no-renames makes a renamed image an added one, so a rename, with an edit or into an image's extension, is read too
+// --no-renames makes a renamed image an added one, so a rename, with an edit or into an image's extension, is read too;
+// T keeps an image replaced by a symlink, which scanImages then reports
 export function changedImages(base: string, cwd: string): string[] {
   const from = git(cwd, "merge-base", base, "HEAD").trim();
-  return git(cwd, "diff", "--name-only", "--no-renames", "--diff-filter=AM", "-z", from, "HEAD").split("\0").filter(isImage);
+  return git(cwd, "diff", "--name-only", "--no-renames", "--diff-filter=AMT", "-z", from, "HEAD").split("\0").filter(isImage);
 }
 
 function ocr(path: string, cwd: string): string | null {
@@ -47,9 +50,13 @@ function ocr(path: string, cwd: string): string | null {
   return result.exitCode === 0 ? result.stdout.toString() : null;
 }
 
-/** The hits in each image, by its path under `cwd`; an image tesseract cannot read is a hit too, to be looked at by hand. */
+/**
+ * The hits in each image, by its path under `cwd`. An image tesseract cannot read is a hit too, to be looked at by hand,
+ * and so is a path that is a symlink or no regular file: a link is never followed, since it can lead out of the checkout.
+ */
 export function scanImages(paths: string[], cwd: string): (Hit & { path: string })[] {
   return paths.flatMap((path) => {
+    if (!lstatSync(join(cwd, path), { throwIfNoEntry: false })?.isFile()) return [{ path, rule: "not a regular file", line: 0 }];
     const text = ocr(path, cwd);
     return text === null ? [{ path, rule: "unreadable", line: 0 }] : textHits(text).map((hit) => ({ path, ...hit }));
   });
