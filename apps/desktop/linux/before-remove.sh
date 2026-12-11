@@ -2,32 +2,131 @@
 
 [ "$1" = remove ] || exit 0
 
-# Run as the user: stops the core on the app's own hc session, `ovis` (only the app uses it, src/children.ts
-# HC_SESSION), with the terminals in it, and never a core on any other session (README.md "Removing the app"). The
-# session's socket is worked out here as hc does for HC_SESSION=ovis (packages/hc/core-socket.ts) and handed to hc as
-# HC_SOCKET, so neither an inherited HC_SOCKET nor a socket in hc's config can point the stop elsewhere. hc is asked
-# only while a process listens on that socket (a stale socket file is nothing to stop), since hc may start a core for
-# a command when none runs; anything it cannot read or that fails stops nothing. The session and its socket are
-# packages/hc/app-session.ts's, which this cannot import: app-session.test.ts runs ovis_socket against it.
-ovis_socket() {
-  local run="${XDG_RUNTIME_DIR:-}"
-  [ -n "$run" ] || [ ! -d "/run/user/$(id -u)" ] || run="/run/user/$(id -u)"
-  if [ -n "$run" ]; then echo "$run/herdr-core/ovis.sock"; else echo "${XDG_STATE_HOME:-$HOME/.local/state}/herdr-core/ovis/ovis.sock"; fi
+# Run as the user. Stops the core of the hc session the app recorded as its own (<userData>/hc-session, written at
+# each launch; packages/hc/app-session.ts), with the terminals in it, and nothing else (README.md "Removing the app").
+# No record, an unusable one, or the shared `default` session: nothing. A socket named in hc's config: nothing, as the
+# address then no longer tells the session. Otherwise hc is asked only while a process listens on exactly that
+# session's socket and every process holding that listener serves the session by its own environment (HC_SESSION,
+# and HC_SOCKET or the socket hc derives from it); a stale socket file, or anything unreadable, is nothing to stop.
+# hc gets that socket as HC_SOCKET, so no inherited HC_SOCKET or config can point the stop elsewhere, and only a
+# reply that says it stopped counts. The session's socket is worked out as core-socket.ts sessionSocket does
+# (app-session.test.ts runs app_session and session_socket against the TypeScript).
+HAND="To stop it yourself: check which core listens on that session's socket, then run hc server stop with HC_SOCKET set to it."
+
+app_session() {
+  local name
+  [ -f "$1" ] || return 0
+  name="$(cat -- "$1" 2>/dev/null)" || return 0
+  case "$name" in '' | . | .. | *[!A-Za-z0-9_.-]*) return 0 ;; esac
+  [ "${#name}" -gt 64 ] || printf '%s\n' "$name"
 }
 
-stop_ovis_core() {
-  local hc="$1" user="$2" socket
-  socket="$(ovis_socket)"
-  # /proc/net/unix: Num RefCount Protocol Flags Type St Inode Path; Flags 00010000 is a listening socket
-  if ! awk -v path="$socket" '$4 == "00010000" && substr($0, length($0) - length(path)) == " " path { found = 1 } END { exit !found }' /proc/net/unix 2>/dev/null; then
-    echo "Ovis: no herdr-core server runs on its session (ovis) for $user, so none is stopped. Cores on other sessions keep running."
+# a folder with its trailing slashes dropped, as path.join leaves it
+trimmed() {
+  local path="$1"
+  while [ "$path" != "${path%/}" ] && [ "$path" != / ]; do path="${path%/}"; done
+  printf '%s' "$path"
+}
+
+session_socket() {
+  local session="$1" run="${XDG_RUNTIME_DIR:-}"
+  [ -n "$run" ] || [ ! -d "/run/user/$(id -u)" ] || run="/run/user/$(id -u)"
+  if [ -n "$run" ]; then
+    printf '%s\n' "$(trimmed "$run")/herdr-core/$session.sock"
+  else
+    printf '%s\n' "$(trimmed "${XDG_STATE_HOME:-$HOME/.local/state}")/herdr-core/$session/$session.sock"
+  fi
+}
+
+# whether hc's config at $1 may name a socket: a `socket` key anywhere, or a file that cannot be read as one
+config_names_socket() {
+  [ -e "$1" ] || return 1
+  [ -f "$1" ] && [ -r "$1" ] || return 0
+  grep -qE '^[[:space:]]*"?socket"?[[:space:]]*=' "$1" 2>/dev/null
+  [ $? != 1 ]
+}
+
+# the inodes of the listening sockets bound at exactly $1, from /proc/net/unix: Num: RefCount Protocol Flags Type St
+# Inode Path, the path being the rest of the line, spaces and all; Flags 00010000 is a listening socket
+listening_inodes() {
+  awk -v path="$1" 'NR > 1 && match($0, /^ *[0-9A-Fa-f]+: [0-9A-Fa-f]+ [0-9A-Fa-f]+ [0-9A-Fa-f]+ [0-9A-Fa-f]+ [0-9A-Fa-f]+ +[0-9]+ /) {
+    split(substr($0, 1, RLENGTH), field, " ")
+    if (field[4] == "00010000" && substr($0, RLENGTH + 1) == path) print field[7]
+  }' /proc/net/unix
+}
+
+# the processes holding socket inode $1 open
+socket_holders() {
+  find /proc/[0-9]*/fd -lname "socket:\[$1\]" 2>/dev/null | cut -d/ -f3 | sort -u
+}
+
+# whether process $1 serves session $2 at socket $3 by its own environment, as hc works it out: HC_SESSION names the
+# session, and HC_SOCKET is $3, or, without one, its hc config names no socket and its session's own socket is $3
+peer_serves() {
+  local pid="$1" session="$2" socket="$3" environ line peer_session="" peer_socket="" run="" state="" config="" home=""
+  environ="$(tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null)" && [ -n "$environ" ] || return 1
+  while IFS= read -r line; do
+    case "${line%%=*}" in
+      HC_SESSION) peer_session="$(printf '%s' "${line#*=}" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')" ;;
+      HC_SOCKET) peer_socket="${line#*=}" ;;
+      XDG_RUNTIME_DIR) run="${line#*=}" ;;
+      XDG_STATE_HOME) state="${line#*=}" ;;
+      XDG_CONFIG_HOME) config="${line#*=}" ;;
+      HOME) home="${line#*=}" ;;
+    esac
+  done <<< "$environ"
+  [ "$peer_session" = "$session" ] || return 1
+  if [ -n "$peer_socket" ]; then
+    [ "$peer_socket" = "$socket" ]
+    return
+  fi
+  [ -n "$home" ] || return 1
+  ! config_names_socket "${config:-$home/.config}/herdr-core/config.toml" || return 1
+  [ "$(XDG_RUNTIME_DIR="$run" XDG_STATE_HOME="$state" HOME="$home" session_socket "$session")" = "$socket" ]
+}
+
+stop_app_core() {
+  local hc="$1" user="$2" data="$3" session socket inodes holders pid out code
+  session="$(app_session "$data/hc-session")"
+  if [ -z "$session" ]; then
+    echo "Ovis: this install records no hc session of its own ($data/hc-session), so no herdr-core server is stopped for $user."
     return 0
   fi
-  if HC_SOCKET="$socket" "$hc" server stop >/dev/null 2>&1; then
-    echo "Ovis: the herdr-core server of its session (ovis) for $user is stopped, with the terminals in it. Cores on other sessions keep running."
-  else
-    echo "Ovis: could not stop the herdr-core server of its session (ovis) for $user; it may still run."
+  if [ "$session" = default ]; then
+    echo "Ovis: this install runs on the shared default hc session, which is not the app's to stop, so no herdr-core server is stopped for $user."
+    return 0
   fi
+  if config_names_socket "$HOME/.config/herdr-core/config.toml"; then
+    echo "Ovis: hc's config names a socket of its own, so the address no longer tells the session: the herdr-core server of session $session for $user is not stopped. $HAND"
+    return 0
+  fi
+  socket="$(session_socket "$session")"
+  if ! inodes="$(listening_inodes "$socket" 2>/dev/null)"; then
+    echo "Ovis: could not read the list of listening sockets, so the herdr-core server of session $session for $user is not stopped. $HAND"
+    return 0
+  fi
+  if [ -z "$inodes" ]; then
+    echo "Ovis: no herdr-core server listens on session $session for $user, so none is stopped. Cores on other sessions keep running."
+    return 0
+  fi
+  holders="$(for inode in $inodes; do socket_holders "$inode"; done | sort -u)"
+  if [ -z "$holders" ]; then
+    echo "Ovis: could not tell which process listens on session $session for $user, so nothing is stopped. $HAND"
+    return 0
+  fi
+  for pid in $holders; do
+    if ! peer_serves "$pid" "$session" "$socket"; then
+      echo "Ovis: the server listening at $socket does not serve session $session by its own settings, so nothing is stopped for $user."
+      return 0
+    fi
+  done
+  out="$(HC_SOCKET="$socket" HC_SESSION="$session" "$hc" server stop 2>/dev/null)"
+  code=$?
+  case "$code:$out" in
+    0:*'"stopped":true'*) echo "Ovis: the herdr-core server of session $session for $user is stopped, with the terminals in it. Cores on other sessions keep running." ;;
+    0:*'"stopped":false'*) echo "Ovis: the herdr-core server of session $session for $user had already ended; nothing was stopped." ;;
+    *) echo "Ovis: could not stop the herdr-core server of session $session for $user (exit code $code); it may still run. $HAND" ;;
+  esac
 }
 
 wanted="${PKEXEC_UID:-${SUDO_UID:-}}"
@@ -38,13 +137,15 @@ user="$(printf '%s' "$entry" | cut -d: -f1)"
 uid="$(printf '%s' "$entry" | cut -d: -f3)"
 home="$(printf '%s' "$entry" | cut -d: -f6)"
 [ "$uid" != 0 ] || exit 0
-hc="$home/.config/Ovis/bin/herdr-core"
+data="$home/.config/Ovis"
+hc="$data/bin/herdr-core"
 [ -n "$user" ] && [ -x "$hc" ] || exit 0
 
 runtime="/run/user/$uid"
 [ -d "$runtime" ] || runtime=""
 command -v runuser >/dev/null 2>&1 || exit 0
 timeout 20 runuser -u "$user" -- env -i HOME="$home" USER="$user" LOGNAME="$user" PATH=/usr/local/bin:/usr/bin:/bin \
-  ${runtime:+XDG_RUNTIME_DIR="$runtime"} HC_SESSION=ovis /bin/bash -c "$(declare -f ovis_socket stop_ovis_core); stop_ovis_core \"\$@\"" stop_ovis_core "$hc" "$user" \
-  || echo "Ovis: could not check the herdr-core server of its session (ovis) for $user; it may still run."
+  ${runtime:+XDG_RUNTIME_DIR="$runtime"} HAND="$HAND" /bin/bash -c "$(declare -f app_session trimmed session_socket config_names_socket listening_inodes socket_holders peer_serves stop_app_core); stop_app_core \"\$@\"" \
+  stop_app_core "$hc" "$user" "$data" \
+  || echo "Ovis: could not check the herdr-core server of this install for $user; it may still run. $HAND"
 exit 0

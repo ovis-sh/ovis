@@ -1,6 +1,10 @@
 ### Fixed
-- Removing the desktop app (the .deb, or the Windows uninstaller) stops the herdr-core server of the
-  app's own session, `ovis`, and only that one. Before, the stop also reached a core that a `socket`
-  in hc's config pointed at, whichever session it served, and it asked hc even when no core ran on
-  the session, which could start one. Now a core on any other session keeps running, and with no
-  process listening on the `ovis` session's socket (a stale socket file included) hc is not asked.
+- Removing the desktop app (the .deb, or the Windows uninstaller) stops only the herdr-core server
+  of the hc session the app recorded as its own at its last launch (`hc-session` in its data
+  folder), and only when it can tell that server serves that session. It stops nothing for an
+  install on the shared `default` session or with no record, while hc's config names a socket, when
+  nothing (or only a stale socket file) is on the session, or, on Linux, when the listening process
+  serves another session by its own settings. Before, it ran `hc server stop` for session `ovis`
+  whatever the install used, which also reached a core a `socket` in hc's config named and could
+  start a core when none ran. The removal now says why it stopped nothing, and how to stop a core by
+  hand.

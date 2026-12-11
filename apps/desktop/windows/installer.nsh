@@ -40,8 +40,8 @@ Var pid
 !macroend
 
 ; Removing the app (not the old version's uninstall an update runs) stops the herdr-core server of
-; the app's own session, `ovis`, with the terminals in it, and never a core on another session
-; (stop-ovis-core.ps1, README.md "Removing the app"): quitting the app leaves it running on purpose,
+; the hc session the app recorded as its own, with the terminals in it, and never a core on another
+; session (stop-ovis-core.ps1 says when it stops nothing, README.md "Removing the app"): quitting the app leaves it running on purpose,
 ; but with the app gone nothing could stop or update it. Best effort, at most 15 seconds, and the
 ; removal goes on whatever it answers. Then the folder electron-builder
 ; keeps the installer's copy in for later updates (about 170 MB) goes, with any update downloaded
@@ -51,9 +51,9 @@ Var pid
     ${if} ${FileExists} "$APPDATA\${PRODUCT_NAME}\bin\herdr-core.exe"
       InitPluginsDir
       File "/oname=$PLUGINSDIR\stop-ovis-core.ps1" "${PROJECT_DIR}\windows\stop-ovis-core.ps1"
-      nsExec::ExecToLog /TIMEOUT=15000 '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\stop-ovis-core.ps1" -Hc "$APPDATA\${PRODUCT_NAME}\bin\herdr-core.exe"'
+      nsExec::ExecToLog /TIMEOUT=15000 '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\stop-ovis-core.ps1" -Hc "$APPDATA\${PRODUCT_NAME}\bin\herdr-core.exe" -Data "$APPDATA\${PRODUCT_NAME}"'
       Pop $0
-      DetailPrint "Stopping the herdr-core server of its session (ovis): $0"
+      DetailPrint "Stopping the herdr-core server of the app's session: $0"
     ${endIf}
     RMDir /r "$LOCALAPPDATA\${APP_PACKAGE_NAME}-updater"
     ; the ovis:// links the app registered for itself as it started (src/main.ts setAsDefaultProtocolClient),
