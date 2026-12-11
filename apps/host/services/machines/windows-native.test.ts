@@ -309,6 +309,25 @@ it.skipIf(!onWindows)("recognizes Windows Agy executable names and full paths re
   expect(isAgyProcessName("C:\\Programs\\agyx.exe")).toBe(false);
 }, 30_000);
 
+it.skipIf(!onWindows)("reads this account's own profile folder as Windows sets it, read-only entries included, and refuses a write right for another SID", async () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "ovis-bridge-profile-")));
+  const run = (script: string) => Bun.$`powershell -NoProfile -NonInteractive -EncodedCommand ${Buffer.from(script, "utf16le").toString("base64")}`.env({ ...process.env, USERPROFILE: home }).nothrow().text();
+  const read = () => windowsHost.descriptors({ runPowerShell: run } as unknown as SshConnection).then((found) => found.length, (error: Error) => error.message);
+  // a read-only entry for an AppContainer capability, as on every real profile folder
+  const capability = "S-1-15-3-65536-599108337-2355189375-1353122160-3480128286-3345335107-485756383-4087318168-230526575";
+  try {
+    const bridges = join(home, ".ovis", "bridges");
+    ensureBridgeRegistry(bridges);
+    writeFileSync(join(bridges, "a1.json"), JSON.stringify({ port: 1, token: "a".repeat(64) }));
+    await Bun.$`icacls ${home} /grant ${`*${capability}:(RX)`}`.quiet();
+    expect(await read()).toBe(1);
+    await Bun.$`icacls ${home} /grant ${`*${capability}:(W)`}`.quiet();
+    expect(await read()).toContain(`at ${home} `);
+  } finally {
+    await rm(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  }
+}, 30_000);
+
 it.skipIf(!onWindows)("creates the bridges' folder with a DACL of this account, SYSTEM and Administrators alone, inheritance removed", async () => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "ovis-bridge-dacl-")));
   try {

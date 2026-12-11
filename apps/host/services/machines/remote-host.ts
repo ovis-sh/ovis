@@ -331,13 +331,15 @@ export const WINDOWS_REGISTRY = `$(
 // the registrations in ~/.ovis/bridges on Windows (bridge.ts creates it with a DACL of this account, SYSTEM and
 // Administrators alone), under one strict rule. The profile folder, ~\.ovis, the bridges folder and each registration
 // must be no link (reparse point) and pass Test-OvisOwnerOnly: owned by this account, SYSTEM or Administrators, and no
-// allow entry for any other SID (SIDs, so any system language). A missing ~\.ovis or bridges folder is an empty registry
+// allow entry giving any other SID a right that changes it (0x500D0156: write data, append, extended attributes, delete
+// child, attributes, delete, permissions, owner, generic all and write). SIDs, so any system language. Read-only entries
+// pass: Windows gives every profile folder one, to an AppContainer capability, with traverse and synchronize alone. A missing ~\.ovis or bridges folder is an empty registry
 // only when Get-Item says so (ItemNotFoundException) below a folder that passed; any other error reading an item, its ACL
 // or the folder's list refuses that path. Each registration is opened once, without delete sharing so it cannot be
 // swapped while open, its ACL checked and its bytes read through that handle, 16 KiB at most, sent as BODY <base64>. The
 // script stays short: it goes on cmd.exe's command line (8191 characters) when that is the account's shell.
 const WINDOWS_DESCRIPTORS = `$ovisMe=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;$ovisO=@($ovisMe,'S-1-5-18','S-1-5-32-544')
-function Test-OvisOwnerOnly($a){if($ovisO -notcontains $a.GetOwner([Security.Principal.SecurityIdentifier]).Value){return $false};foreach($r in $a.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($r.AccessControlType -eq 'Allow' -and $ovisO -notcontains $r.IdentityReference.Value){return $false}};$true}
+function Test-OvisOwnerOnly($a){if($ovisO -notcontains $a.GetOwner([Security.Principal.SecurityIdentifier]).Value){return $false};foreach($r in $a.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($r.AccessControlType -eq 'Allow' -and $ovisO -notcontains $r.IdentityReference.Value -and ([int64]$r.FileSystemRights -band 0x500D0156)){return $false}};$true}
 function Get-OvisState($p){try{$i=Get-Item -LiteralPath $p -Force -ErrorAction Stop}catch [Management.Automation.ItemNotFoundException]{return 'absent'}catch{return 'unsafe'};try{if($i.Attributes -band [IO.FileAttributes]::ReparsePoint){return 'unsafe'};if(Test-OvisOwnerOnly (Get-Acl -LiteralPath $p -ErrorAction Stop)){'ok'}else{'unsafe'}}catch{'unsafe'}}
 $ovisP=$env:USERPROFILE;$ovisDir=$null
 foreach($c in @('','.ovis','bridges')){if($c){$ovisP=Join-Path $ovisP $c};$s=Get-OvisState $ovisP;if($s -eq 'absent' -and $c){break};if($s -ne 'ok'){Write-Output "UNSAFE $ovisP";break};if($c -eq 'bridges'){$ovisDir=$ovisP}}
