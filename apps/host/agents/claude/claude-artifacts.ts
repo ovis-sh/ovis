@@ -86,14 +86,18 @@ function artifactLine(read: Read, line: string): void {
   if (read.calls.size > MAX_ARTIFACTS) read.calls.clear();
 }
 
-export type ArtifactTrackers = { claudeAgents: Pick<ClaudeSubagentStatus, "sessionOf" | "ensure"> };
+export type ArtifactTrackers = { claudeAgents: Pick<ClaudeSubagentStatus, "sessionOf" | "ensure">; authorizePane?: (paneId: string) => Promise<Response | null> };
 
-export async function handleArtifactsRequest(request: Request, url: URL, pathname: string, { claudeAgents }: ArtifactTrackers): Promise<Response | null> {
+export async function handleArtifactsRequest(request: Request, url: URL, pathname: string, { claudeAgents, authorizePane }: ArtifactTrackers): Promise<Response | null> {
   if (pathname !== "/api/pane/artifacts") return null;
   setRequestRoute(pathname);
   if (request.method !== "GET") return badRequest("method_not_allowed", "use GET");
   const paneId = url.searchParams.get("pane_id");
   if (!paneId) return badRequest("missing_pane_id", "pane_id query parameter is required");
+  if (authorizePane !== undefined) {
+    const denied = await authorizePane(paneId);
+    if (denied !== null) return denied;
+  }
   const seen: { pane?: Awaited<ReturnType<typeof paneGet>> } = {};
   await within(1000, (async () => {
     const pane = seen.pane = await paneGet(paneId);

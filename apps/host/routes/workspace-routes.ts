@@ -4,7 +4,8 @@
  * and the disk; the dispatcher in index.ts runs the access gate first.
  */
 import type { ServerContext } from "./dispatch.ts";
-import { isAbsolute, resolve } from "node:path";
+import { homedir } from "node:os";
+import { isAbsolute, join, resolve } from "node:path";
 import { MAX_LABEL_CHARS } from "../../../packages/protocol/labels.ts";
 import { MAX_INVENTORY_WORKSPACES, type WorktreeInventoryEntry } from "../../../packages/protocol/workspace-lifecycle.ts";
 import { hasNoControlCharacters, firstMessageFault } from "../../../packages/protocol/launch-rules.ts";
@@ -12,7 +13,7 @@ import type { DirectoryCreated, PendingMessage, ServerMessage, TabMoved, TabMove
 import type { FirstMessageAsk } from "../panes/pending-input.ts";
 import type { MoveReceipt } from "../platform/order-sequence.ts";
 import { agentFault, agentLaunch, type AgentPayload } from "../panes/agent-launch.ts";
-import { createDirectory, expandedDirectory, listDirectories } from "../services/files/directories.ts";
+import { createDirectory, expandedDirectory, listDirectories, resolveFolder } from "../services/files/directories.ts";
 import { HerdrError, paneMoveToNewTab, sessionSnapshot, tabClose, tabCreate, tabMove, tabRename, workspaceClose, workspaceCreate, workspaceMove, workspaceRename, worktreeCreate, worktreeList, worktreeOpen, worktreeRemove } from "../herdr/client.ts";
 import { badRequest, conflictResponse, isJsonObject, jsonResponse, readJsonObject, setRequestRoute } from "../platform/http.ts";
 import { errorResponse, requestFault, wordedHeaders } from "../herdr/worded-errors.ts";
@@ -21,6 +22,7 @@ import { PullRequestError, mergeInputOf, mergePullRequest, pullRequestLog, pullR
 import { repoDiffResponse } from "../services/files/repo-diff.ts";
 import { repoLogResponse } from "../services/files/repo-log.ts";
 import type { ShellAgentLocator } from "../agents/shell-agents.ts";
+import { expandWorkspaceCloseGroup, ownerOnlyRefusalResponse, type PaneAccess, type PaneAccessCaller } from "../services/fap/pane-access.ts";
 
 async function routeFolder(paneId: string | null, directory: string): Promise<string | Response> {
   if (!paneId && directory === "") return badRequest("missing_directory", "pane_id or directory query parameter is required");
@@ -84,12 +86,43 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
   firstMessages: FirstMessages,
   workspaceMoved: () => MoveReceipt, shellAgents?: ShellAgentLocator,
   /** false: the folders are another machine's, which hc checks as it starts the shell there */
-  localFolders = true): Promise<Response | null> {
+  localFolders = true,
+  accessControl?: { readonly paneAccess?: PaneAccess; readonly caller?: PaneAccessCaller }): Promise<Response | null> {
+  const paneAccess = accessControl?.paneAccess;
+  const caller = accessControl?.caller;
+  const isRestricted = paneAccess !== undefined && caller !== undefined && paneAccess.isRestricted(caller);
+  const authorizePanes = async (paneIds: readonly string[]): Promise<Response | null> =>
+    isRestricted ? paneAccess!.authorizePanes(caller!, paneIds) : null;
+  const authorizeTab = async (tabId: string): Promise<Response | null> =>
+    isRestricted ? paneAccess!.authorizeTab(caller!, tabId) : null;
+  const authorizeWorkspaces = async (
+    workspaceIds: readonly string[],
+    wsOptions?: { readonly destructive?: boolean; readonly checkFolder?: boolean },
+  ): Promise<Response | null> =>
+    isRestricted ? paneAccess!.authorizeWorkspaces(caller!, workspaceIds, wsOptions) : null;
+  const authorizeFilePath = async (
+    targetPath: string,
+    context?: { readonly paneId?: string | null; readonly workspaceId?: string | null },
+  ): Promise<Response | null> =>
+    isRestricted ? paneAccess!.authorizeFilePath(caller!, targetPath, context) : null;
+
   if (pathname === "/api/workspace/directories" && request.method === "POST") {
     setRequestRoute(pathname);
     let payload: unknown;
     try { payload = await request.json(); } catch { return badRequest("invalid_json", "request body must be JSON"); }
     if (!isJsonObject(payload) || typeof payload["path"] !== "string" || typeof payload["name"] !== "string") return badRequest("invalid_body", "path and name must be strings");
+    if (isRestricted) {
+      const parent = resolveFolder(payload["path"], homedir());
+      if (parent !== null) {
+        const deniedParent = await authorizeFilePath(parent);
+        if (deniedParent !== null) return deniedParent;
+        const folderName = payload["name"].trim();
+        if (folderName !== "" && folderName !== "." && folderName !== ".." && !/[/\\\0]/.test(folderName)) {
+          const deniedTarget = await authorizeFilePath(join(parent, folderName));
+          if (deniedTarget !== null) return deniedTarget;
+        }
+      }
+    }
     let made;
     try { made = createDirectory(payload["path"], payload["name"]); } catch (error) { return errorResponse(error); }
     if ("path" in made) return jsonResponse({ path: made.path } satisfies DirectoryCreated, 201);
@@ -104,6 +137,10 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
     setRequestRoute(pathname);
     if (request.method !== "GET") return badRequest("method_not_allowed", "use GET or POST");
     const paneId = url.searchParams.get("pane_id");
+    if (paneId) {
+      const deniedPane = await authorizePanes([paneId]);
+      if (deniedPane !== null) return deniedPane;
+    }
     let base: string | undefined;
     if (paneId) {
       try { base = (await paneContext(paneId)).cwd; } catch {}
@@ -111,7 +148,15 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
       const path = (url.searchParams.get("path") ?? "").trim();
       if (base === undefined && path !== "" && path !== "~" && !path.startsWith("~/") && !isAbsolute(path)) return badRequest("invalid_cwd", "the pane a relative path belongs to is gone");
     }
-    const listing = listDirectories(url.searchParams.get("path") ?? "", url.searchParams.get("hidden") === "1", url.searchParams.get("files") === "1", base);
+    const rawPath = url.searchParams.get("path") ?? "";
+    if (isRestricted) {
+      const target = resolveFolder(rawPath, homedir(), base);
+      if (target !== null) {
+        const deniedPath = await authorizeFilePath(target, { paneId });
+        if (deniedPath !== null) return deniedPath;
+      }
+    }
+    const listing = listDirectories(rawPath, url.searchParams.get("hidden") === "1", url.searchParams.get("files") === "1", base);
     return listing === null ? badRequest("invalid_cwd", "path must be a directory this user can read") : jsonResponse(listing);
   }
 
@@ -120,8 +165,15 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
     if (request.method !== "GET") return badRequest("method_not_allowed", "use GET");
     // file contents, like /api/fs/file: this app reads them, another site's page does not
     if (request.headers.get("sec-fetch-site") === "cross-site") return jsonResponse({ error: { code: "cross_site", message: "A repository's changes are read from this app" } }, 403);
-    const cwd = await routeFolder(url.searchParams.get("pane_id"), (url.searchParams.get("directory") ?? "").trim());
+    const diffPaneId = url.searchParams.get("pane_id");
+    if (diffPaneId) {
+      const deniedPane = await authorizePanes([diffPaneId]);
+      if (deniedPane !== null) return deniedPane;
+    }
+    const cwd = await routeFolder(diffPaneId, (url.searchParams.get("directory") ?? "").trim());
     if (cwd instanceof Response) return cwd;
+    const deniedPath = await authorizeFilePath(cwd, { paneId: diffPaneId });
+    if (deniedPath !== null) return deniedPath;
     return repoDiffResponse(pathname.endsWith("/files") ? "files" : pathname.endsWith("/refs") ? "refs" : "file", cwd, url.searchParams);
   }
 
@@ -130,8 +182,15 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
     if (request.method !== "GET") return badRequest("method_not_allowed", "use GET");
     // commit messages and branch names are the repository's contents, read like its changes
     if (request.headers.get("sec-fetch-site") === "cross-site") return jsonResponse({ error: { code: "cross_site", message: "A repository's history is read from this app" } }, 403);
-    const cwd = await routeFolder(url.searchParams.get("pane_id"), (url.searchParams.get("directory") ?? "").trim());
+    const gitPaneId = url.searchParams.get("pane_id");
+    if (gitPaneId) {
+      const deniedPane = await authorizePanes([gitPaneId]);
+      if (deniedPane !== null) return deniedPane;
+    }
+    const cwd = await routeFolder(gitPaneId, (url.searchParams.get("directory") ?? "").trim());
     if (cwd instanceof Response) return cwd;
+    const deniedPath = await authorizeFilePath(cwd, { paneId: gitPaneId });
+    if (deniedPath !== null) return deniedPath;
     return repoLogResponse(pathname.endsWith("/log") ? "log" : pathname.endsWith("/branches") ? "branches" : "show", cwd, url.searchParams);
   }
 
@@ -153,8 +212,14 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
       paneId = typeof payload["pane_id"] === "string" ? payload["pane_id"] : null;
       directory = typeof payload["directory"] === "string" ? payload["directory"].trim() : "";
     }
+    if (paneId) {
+      const deniedPane = await authorizePanes([paneId]);
+      if (deniedPane !== null) return deniedPane;
+    }
     const cwd = await routeFolder(paneId, directory);
     if (cwd instanceof Response) return cwd;
+    const deniedPath = await authorizeFilePath(cwd, { paneId });
+    if (deniedPath !== null) return deniedPath;
     try {
       if (merge !== null) {
         await mergePullRequest(cwd, merge);
@@ -188,6 +253,14 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
     // the folder of a create request is one the user picked and sees: a share too
     const cwd = payload.cwd === undefined ? undefined : localFolders ? expandedDirectory(payload.cwd, "chosen") : payload.cwd;
     if (payload.cwd !== undefined && cwd === null) return badRequest("invalid_cwd", "cwd must be an existing directory");
+    if (inWorkspace) {
+      const deniedWs = await authorizeWorkspaces([payload.workspace_id as string], { destructive: false });
+      if (deniedWs !== null) return deniedWs;
+    }
+    if (cwd !== undefined && cwd !== null) {
+      const deniedCwd = await authorizeFilePath(cwd);
+      if (deniedCwd !== null) return deniedCwd;
+    }
     if (payload.label !== undefined && typeof payload.label !== "string") return badRequest("missing_label", "label must be a string");
     if (typeof payload.label === "string") {
       // a blank name is no name: herdr names the workspace after its folder, the tab by its number
@@ -258,6 +331,8 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
     if (request.method !== "GET") return badRequest("method_not_allowed", "use GET");
     const workspaceId = url.searchParams.get("workspace_id") ?? "";
     if (workspaceId === "") return badRequest("missing_workspace_id", "workspace_id is required");
+    const deniedWs = await authorizeWorkspaces([workspaceId], { destructive: false, checkFolder: true });
+    if (deniedWs !== null) return deniedWs;
     try {
       const listing = await worktreeList(workspaceId);
       return jsonResponse({ source: listing.source, worktrees: listing.worktrees });
@@ -276,6 +351,8 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
     if (asked.length === 0 || asked.includes("")) return badRequest("missing_workspace_id", "workspace_id is required");
     const workspaceIds = [...new Set(asked)];
     if (workspaceIds.length > MAX_INVENTORY_WORKSPACES) return badRequest("too_many_workspaces", `at most ${MAX_INVENTORY_WORKSPACES} workspaces per read`);
+    const deniedWs = await authorizeWorkspaces(workspaceIds, { destructive: false, checkFolder: true });
+    if (deniedWs !== null) return deniedWs;
     const entries: WorktreeInventoryEntry[] = [];
     const deadline = Date.now() + INVENTORY_BUDGET_MS;
     for (const workspaceId of workspaceIds) {
@@ -304,6 +381,12 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
       return badRequest("missing_workspace_id", "workspace_id is required");
     }
     if (payload.force !== undefined && typeof payload.force !== "boolean") return badRequest("invalid_force", "force must be a boolean");
+    const deniedWs = await authorizeWorkspaces([payload.workspace_id], { destructive: true });
+    if (deniedWs !== null) return deniedWs;
+    if (typeof payload.expected_checkout === "string" && isAbsolute(payload.expected_checkout)) {
+      const deniedCheckout = await authorizeFilePath(payload.expected_checkout);
+      if (deniedCheckout !== null) return deniedCheckout;
+    }
     // git can take a while to delete a large checkout; Bun's default idle timeout is shorter.
     bunServer.timeout(request, 75);
     try {
@@ -370,6 +453,12 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
     if (fault !== null) return badRequest("invalid_agent", fault);
     if (creating && branch === undefined) return badRequest("missing_branch", "branch is required");
     if (!creating && branch === undefined && path === undefined) return badRequest("missing_target", "path or branch is required");
+    const deniedWs = await authorizeWorkspaces([payload.workspace_id], { destructive: false, checkFolder: true });
+    if (deniedWs !== null) return deniedWs;
+    if (path !== undefined) {
+      const deniedPath = await authorizeFilePath(path);
+      if (deniedPath !== null) return deniedPath;
+    }
     // a checkout of a large repository can take a while; Bun's default idle timeout is shorter.
     // and agent.start after it can take a minute more.
     if (creating) bunServer.timeout(request, agent ? 150 : 75);
@@ -385,6 +474,8 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
         if (!(error instanceof HerdrError) || error.code !== "linked_worktree_source") throw error;
         const parent = await worktreeList(asked).then((listing) => listing.source.source_workspace_id, () => null);
         if (!parent || parent === asked) throw error;
+        const deniedParent = await authorizeWorkspaces([parent], { destructive: false, checkFolder: true });
+        if (deniedParent !== null) throw new HerdrError("owner_only", "Only this PC's owner can access a FAP handed-off terminal pane");
         return from(parent);
       });
       const launched = agent ? await agentLaunch(opened.root_pane.pane_id, agent, undefined, shellAgents) : {};
@@ -428,6 +519,22 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
     if (pathname === "/api/workspace/move" && (typeof payload.insert_index !== "number" || !Number.isInteger(payload.insert_index) || payload.insert_index < 0)) {
       return badRequest("invalid_index", "insert_index must be a non-negative integer");
     }
+    if (isRestricted) {
+      if (pathname === "/api/workspace/close") {
+        let snapshot;
+        try {
+          snapshot = await paneAccess!.readAuthoritativeSnapshot();
+        } catch {
+          return ownerOnlyRefusalResponse();
+        }
+        const expandedWorkspaceIds = expandWorkspaceCloseGroup(snapshot, payload.workspace_id, payload.close_group === true);
+        const deniedGroup = await authorizeWorkspaces(expandedWorkspaceIds, { destructive: true });
+        if (deniedGroup !== null) return deniedGroup;
+      } else {
+        const deniedWs = await authorizeWorkspaces([payload.workspace_id], { destructive: false });
+        if (deniedWs !== null) return deniedWs;
+      }
+    }
     try {
       if (pathname === "/api/workspace/rename") await workspaceRename(payload.workspace_id, payload.label as string);
       else if (pathname === "/api/workspace/move") {
@@ -452,12 +559,19 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
     if (typeof payload.tab_id !== "string" || payload.tab_id.length === 0) return badRequest("missing_tab_id", "tab_id is required");
     if (typeof payload.workspace_id !== "string" || payload.workspace_id.length === 0) return badRequest("missing_workspace_id", "workspace_id is required");
     try {
-      const snapshot = await sessionSnapshot();
+      const snapshot = isRestricted ? await paneAccess!.readAuthoritativeSnapshot().catch(() => null) : await sessionSnapshot();
+      if (snapshot === null) return ownerOnlyRefusalResponse();
+      const deniedTab = await authorizeTab(payload.tab_id);
+      if (deniedTab !== null) return deniedTab;
+      const deniedDest = await authorizeWorkspaces([payload.workspace_id], { destructive: false });
+      if (deniedDest !== null) return deniedDest;
       const tab = snapshot.tabs.find((candidate) => candidate.tab_id === payload.tab_id);
       if (!tab) return jsonResponse({ error: { code: "tab_not_found", message: "no tab has that ID" } }, 404);
       if (tab.workspace_id === payload.workspace_id) return conflictResponse("same_workspace", "the tab is already in that workspace");
       const panes = snapshot.panes.filter((pane) => pane.tab_id === tab.tab_id);
       if (panes.length !== 1 || !panes[0]) return conflictResponse("multi_pane_tab", "only a tab with one pane can move to another workspace");
+      const deniedPane = await authorizePanes([panes[0].pane_id]);
+      if (deniedPane !== null) return deniedPane;
       // herdr names an unnamed tab by its place in the row, which it moves up when a tab before it
       // closes while the tab keeps its number (apps/web/src/lib/tabName.ts): that name is not carried over
       const place = snapshot.tabs.filter((candidate) => candidate.workspace_id === tab.workspace_id).indexOf(tab) + 1;
@@ -481,6 +595,8 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
     if (pathname === "/api/tab/move" && (typeof payload.insert_index !== "number" || !Number.isSafeInteger(payload.insert_index) || payload.insert_index < 0)) {
       return badRequest("invalid_index", "insert_index must be a non-negative safe integer");
     }
+    const deniedTab = await authorizeTab(payload.tab_id);
+    if (deniedTab !== null) return deniedTab;
     try {
       if (pathname === "/api/tab/move") {
         const moved = await tabMove(payload.tab_id, payload.insert_index as number);

@@ -7,9 +7,9 @@ import { LAYOUT_DOC } from "../../../packages/hc/snapshot.ts";
 import { HC_OTHER_WORKSPACE_ID } from "../../../packages/protocol/machines.ts";
 import type { SplitPaneDirection } from "../../../packages/protocol/protocol.ts";
 import { userHome } from "../../../packages/protocol/user-home.ts";
-import type { OwnerOnlyPaneMeta, SocketOwner } from "../core/index.ts";
+import type { PrivatePaneMeta, SocketOwner } from "../core/index.ts";
 import { coreConnection } from "../herdr-core/runtime.ts";
-import { HerdrError, paneSplit, sessionSnapshot, tabCreate, workspaceCreate } from "../herdr/client.ts";
+import { HerdrError, paneClose, paneSplit, sessionSnapshot, tabCreate, workspaceCreate } from "../herdr/client.ts";
 import { errorResponse } from "../herdr/worded-errors.ts";
 import { badRequest, conflictResponse, jsonResponse } from "../platform/http.ts";
 import { capabilities } from "../runtime/capabilities.ts";
@@ -19,7 +19,7 @@ import { hostBridge } from "../services/fap/bridge.ts";
 import { buildTerminalHandoff, type HandoffMode, type HandoffOptions, type HandoffPlan, type HandoffThreadInfo, validateTrustedLocalEndpoint } from "../services/fap/handoff.ts";
 import { FAP_FEATURE_DISABLED_CODE, FAP_FEATURE_DISABLED_MESSAGE, FAP_SOCKET_PATH } from "../services/fap/ops.ts";
 import { createSession, type SessionMode } from "../services/fap/session.ts";
-import { extractCanonicalThreadId, type ThreadHub } from "../services/fap/thread-hub.ts";
+import { extractCanonicalThreadId, type ThreadHub, type ThreadReadScope } from "../services/fap/thread-hub.ts";
 
 export { FAP_FEATURE_DISABLED_CODE, FAP_FEATURE_DISABLED_MESSAGE, FAP_SOCKET_PATH };
 
@@ -32,7 +32,16 @@ let open = 0;
 
 const VALID_HANDOFF_MODES: ReadonlySet<string> = new Set<HandoffMode>(["auto", "co-attach", "fork", "takeover"]);
 const VALID_PLACEMENTS: ReadonlySet<string> = new Set<HandoffPlacement>(["new-workspace", "new-tab", "split"]);
-const ACTIVE_THREAD_STATUSES: ReadonlySet<string> = new Set(["running", "working", "active", "blocked"]);
+/** Strict allowlist of explicit terminal/stopped FAP thread states. Missing, empty, or unrecognized states count as NOT stopped. */
+const STOPPED_THREAD_STATUSES: ReadonlySet<string> = new Set([
+  "idle",
+  "stopped",
+  "completed",
+  "interrupted",
+  "cancelled",
+  "failed",
+  "error",
+]);
 const DEFAULT_INTERRUPT_STOP_TIMEOUT_MS = 5_000;
 
 export interface FapSocketOptions {
@@ -73,7 +82,7 @@ export interface FapHandoffOptions {
   /** Optional placement preflight hook run BEFORE `thread_interrupt` or launch. */
   readonly verifyPlacement?: (target: { readonly placement: HandoffPlacement; readonly workspaceId?: string; readonly tabId?: string; readonly paneId?: string }) => Promise<void> | void;
   /** Called immediately after a pane is launched so owner-only ACL is active before the next snapshot sweep. */
-  readonly onPaneLaunched?: (paneId: string, meta?: OwnerOnlyPaneMeta) => void;
+  readonly onPaneLaunched?: (paneId: string, meta?: PrivatePaneMeta) => void;
   readonly codexHome?: string;
   readonly resolveEndpoints?: (info: HandoffThreadInfo) => HandoffOptions | Promise<HandoffOptions>;
   /** Failure-deadline bound for event-driven stop confirmation after `thread_interrupt` (defaults to 5000 ms). */
@@ -184,9 +193,19 @@ function extractStatusFromRead(result: JsonObject): string | undefined {
   return fromNested ?? nonEmptyString(result["status"]);
 }
 
-function isActiveReadStatus(result: JsonObject): boolean {
-  const status = extractStatusFromRead(result);
-  return status !== undefined && ACTIVE_THREAD_STATUSES.has(status);
+function isStoppedStatus(status: string | undefined): boolean {
+  return status !== undefined && STOPPED_THREAD_STATUSES.has(status.trim().toLowerCase());
+}
+
+function extractCallerScope(raw: Record<string, unknown>): ThreadReadScope {
+  const cwd = nonEmptyString(raw["cwd"]);
+  const harness = nonEmptyString(raw["harness"]);
+  const allScope = typeof raw["all_scope"] === "boolean" ? raw["all_scope"] : undefined;
+  return {
+    ...(cwd === undefined ? {} : { cwd }),
+    ...(harness === undefined ? {} : { harness }),
+    ...(allScope === undefined ? {} : { all_scope: allScope }),
+  };
 }
 
 function extractThreadMetadata(
@@ -361,13 +380,20 @@ function isPostLaunchError(error: unknown): boolean {
 
 /**
  * Confirms via fresh `thread_read` and (if still stopping asynchronously) an event-driven wait on `hub`
- * that an interrupted thread has actually reached a non-active/stopped state (zero fixed sleeps / zero polling).
+ * that an interrupted thread has actually reached an explicit stopped state (zero fixed sleeps / zero polling).
+ * Missing, empty, or unrecognized status counts as NOT stopped.
  */
-async function confirmThreadStopped(hub: ThreadHub, canonicalId: string, timeoutMs: number): Promise<boolean> {
+async function confirmThreadStopped(hub: ThreadHub, canonicalId: string, scope: ThreadReadScope, timeoutMs: number): Promise<boolean> {
   const checkRead = async (): Promise<boolean> => {
-    const fresh = await hub.call("thread_read", { thread: canonicalId });
+    const readParams: JsonObject = {
+      thread: canonicalId,
+      ...(scope.cwd === undefined ? {} : { cwd: scope.cwd }),
+      ...(scope.harness === undefined ? {} : { harness: scope.harness }),
+      ...(scope.all_scope === undefined ? {} : { all_scope: scope.all_scope }),
+    };
+    const fresh = await hub.call("thread_read", readParams);
     if (fresh.kind === "error") return false;
-    return !isActiveReadStatus(fresh) && hub.threadActivity(canonicalId)?.active !== true;
+    return isStoppedStatus(extractStatusFromRead(fresh)) && hub.threadActivity(canonicalId)?.active !== true;
   };
 
   if (await checkRead()) return true;
@@ -521,12 +547,24 @@ export async function handleFapHandoffTerminal(request: Request, access: Access,
     return errorResponse(error);
   }
 
-  const read = await hub.call("thread_read", { thread: submittedThread });
+  const callerScope = extractCallerScope(raw);
+  const read = await hub.call("thread_read", {
+    thread: submittedThread,
+    ...(callerScope.cwd === undefined ? {} : { cwd: callerScope.cwd }),
+    ...(callerScope.harness === undefined ? {} : { harness: callerScope.harness }),
+    ...(callerScope.all_scope === undefined ? {} : { all_scope: callerScope.all_scope }),
+  });
   if (read.kind === "error") {
     return jsonResponse({ error: { code: read.error.code, message: read.error.message } }, fapErrorStatus(read.error.code));
   }
 
-  const canonicalId = extractCanonicalThreadId(read, submittedThread) ?? submittedThread;
+  const canonicalId = extractCanonicalThreadId(read);
+  if (canonicalId === undefined) {
+    return jsonResponse(
+      { error: { code: "invalid_response", message: "thread_read did not return an authoritative canonical thread id" } },
+      502,
+    );
+  }
   const trustedDirs = options.codexHome !== undefined ? [options.codexHome] : undefined;
   const { info, endpoints } = extractThreadMetadata(canonicalId, read, trustedDirs);
   const extraEndpoints = options.resolveEndpoints === undefined ? {} : await options.resolveEndpoints(info);
@@ -570,6 +608,9 @@ export async function handleFapHandoffTerminal(request: Request, access: Access,
       if (reserved.reason === "baseline_not_ready") {
         return jsonResponse({ error: { code: "baseline_not_ready", message: "FAP handoff lock baseline is not ready yet" } }, 503);
       }
+      if (reserved.reason === "core_identity_unavailable") {
+        return jsonResponse({ error: { code: "core_identity_unavailable", message: "herdr core identity is unavailable; handoffs are refused" } }, 503);
+      }
       const msg = reserved.paneId !== undefined
         ? `Thread ${canonicalId} is already handed off to terminal pane ${reserved.paneId}`
         : `Thread ${canonicalId} already has a terminal handoff in progress`;
@@ -578,8 +619,9 @@ export async function handleFapHandoffTerminal(request: Request, access: Access,
     reservationGeneration = reserved.generation;
 
     if (plan.mode === "takeover") {
-      const isActive = hub.threadActivity(canonicalId)?.active === true || (info.status !== undefined && ACTIVE_THREAD_STATUSES.has(info.status));
-      if (isActive) {
+      // Strict allowlist: missing, empty, or unrecognized status counts as NOT stopped and requires confirmed stop.
+      const confirmedStopped = hub.threadActivity(canonicalId)?.active !== true && isStoppedStatus(info.status);
+      if (!confirmedStopped) {
         let interrupted: Result;
         try {
           interrupted = await hub.interruptReservedTakeover(canonicalId, reservationGeneration);
@@ -596,7 +638,7 @@ export async function handleFapHandoffTerminal(request: Request, access: Access,
           );
         }
         const stopTimeoutMs = options.interruptStopTimeoutMs ?? DEFAULT_INTERRUPT_STOP_TIMEOUT_MS;
-        const stopped = await confirmThreadStopped(hub, canonicalId, stopTimeoutMs);
+        const stopped = await confirmThreadStopped(hub, canonicalId, callerScope, stopTimeoutMs);
         if (!stopped) {
           hub.cancelHandoffReservation(canonicalId, reservationGeneration);
           return jsonResponse(
@@ -622,10 +664,14 @@ export async function handleFapHandoffTerminal(request: Request, access: Access,
   } catch (error) {
     const postLaunchPane = extractLaunchedPaneId(error);
     if (postLaunchPane !== undefined) {
-      if (reservationGeneration !== undefined) {
-        hub.bindHandoffPane(canonicalId, reservationGeneration, postLaunchPane);
-      }
       options.onPaneLaunched?.(postLaunchPane, { cwd: plan.cwd });
+      if (reservationGeneration !== undefined) {
+        try {
+          hub.bindHandoffPane(canonicalId, reservationGeneration, postLaunchPane);
+        } catch {
+          // Keep reservation/lock fail-closed in memory; do not cancel after confirmed launch.
+        }
+      }
     } else if (reservationGeneration !== undefined && !isPostLaunchError(error)) {
       hub.cancelHandoffReservation(canonicalId, reservationGeneration);
     }
@@ -634,7 +680,26 @@ export async function handleFapHandoffTerminal(request: Request, access: Access,
 
   options.onPaneLaunched?.(launched.paneId, { cwd: plan.cwd, tabId: launched.tabId, workspaceId: launched.workspaceId });
   if (reservationGeneration !== undefined) {
-    hub.bindHandoffPane(canonicalId, reservationGeneration, launched.paneId);
+    let bound = false;
+    try {
+      bound = hub.bindHandoffPane(canonicalId, reservationGeneration, launched.paneId);
+    } catch {
+      bound = false;
+    }
+    if (!bound) {
+      // Pane is already live and marked owner-only; keep lock/reservation active fail-closed and return explicit error.
+      return jsonResponse(
+        {
+          error: {
+            code: "handoff_bind_failed",
+            message: `Terminal pane ${launched.paneId} was launched, but binding/persisting the handoff lock failed; writes remain locked.`,
+            paneId: launched.paneId,
+            thread: canonicalId,
+          },
+        },
+        500,
+      );
+    }
   }
 
   // Never echo endpoint URLs or raw command argv in the HTTP response.
@@ -650,15 +715,32 @@ export async function handleFapHandoffTerminal(request: Request, access: Access,
   });
 }
 
+export interface FapReleaseOptions {
+  readonly fapDisabled?: boolean;
+  readonly localFiles?: boolean;
+  readonly featureEnabled?: boolean;
+  /** Checks live `hc` state: returns `true` if `paneId` is still alive, `false` if confirmed exited/absent; throws on hc failure. */
+  readonly checkPaneLive?: (paneId: string) => Promise<boolean>;
+  /** Closes `paneId` via live `hc` when caller explicitly requests `closePane: true`. */
+  readonly closePane?: (paneId: string) => Promise<void>;
+}
+
+async function defaultCheckPaneLive(paneId: string): Promise<boolean> {
+  const snap = await sessionSnapshot();
+  return snap.panes.some((pane) => pane.pane_id === paneId);
+}
+
 /**
- * `POST /api/fap/release-handoff`: unlocks a FAP thread handoff lock ONLY when BOTH non-empty `thread` (or `threadId`)
- * AND non-empty `paneId` match the active lock, persisting a scoped tombstone.
+ * `POST /api/fap/release-handoff`: unlocks a FAP thread handoff lock ONLY when:
+ * 1. BOTH non-empty `thread` (or `threadId`) AND non-empty `paneId` match the active lock; AND
+ * 2. Live `hc` proves the terminal pane is detached/exited (if still alive, refuses `409 pane_still_active`,
+ *    or closes + re-verifies gone when `closePane: true` is passed; fails closed `503` if live `hc` fails).
  */
 export async function handleFapReleaseHandoff(
   request: Request,
   access: Access,
   hub: ThreadHub | undefined,
-  options?: { readonly fapDisabled?: boolean; readonly localFiles?: boolean; readonly featureEnabled?: boolean },
+  options?: FapReleaseOptions,
 ): Promise<Response> {
   const denied = ownerMutationRefusal(request, access);
   if (denied !== null) return denied;
@@ -708,18 +790,82 @@ export async function handleFapReleaseHandoff(
   }
   const paneId = paneFromPaneId ?? paneFromSnake;
 
+  const closePaneRaw = raw["closePane"];
+  if (closePaneRaw !== undefined && typeof closePaneRaw !== "boolean") {
+    return badRequest("invalid_request", "closePane must be a boolean");
+  }
+  const closePaneRequested = closePaneRaw === true;
+
   // Require BOTH threadId and paneId — reject thread-only or pane-only payloads.
   if (submittedThread === undefined || paneId === undefined) {
     return badRequest("invalid_request", "Both threadId (or thread) and paneId are required to release a handoff lock");
   }
 
-  let canonicalThread = submittedThread;
-  const resolved = await hub.resolveCanonicalThreadId(submittedThread).catch(() => ({ id: submittedThread, error: undefined }));
-  if (resolved.error !== undefined && (resolved.error.code === "ambiguous_target" || resolved.error.code === "device_unavailable")) {
-    return jsonResponse({ error: { code: resolved.error.code, message: resolved.error.message } }, fapErrorStatus(resolved.error.code));
+  const callerScope = extractCallerScope(raw);
+  const resolved = await hub.resolveCanonicalThreadId(submittedThread, callerScope);
+  if (resolved.error !== undefined || resolved.id === undefined) {
+    const code = resolved.error?.code ?? "invalid_response";
+    const message = resolved.error?.message ?? "thread_read did not return an authoritative canonical thread id";
+    return jsonResponse({ error: { code, message } }, fapErrorStatus(code));
   }
-  if (resolved.error === undefined) {
-    canonicalThread = resolved.id;
+  const canonicalThread = resolved.id;
+
+  // Verify the lock matches (canonicalThread, paneId) BEFORE checking/closing any live hc pane.
+  const match = hub.checkMatchingLock(canonicalThread, paneId);
+  if (match === "lock_store_corrupt") {
+    return jsonResponse({ error: { code: "lock_store_corrupt", message: "FAP handoff lock store is corrupt" } }, 503);
+  }
+  if (match === "baseline_not_ready") {
+    return jsonResponse({ error: { code: "baseline_not_ready", message: "FAP handoff lock baseline is not ready yet" } }, 503);
+  }
+  if (match === "core_identity_unavailable") {
+    return jsonResponse({ error: { code: "core_identity_unavailable", message: "herdr core identity is unavailable" } }, 503);
+  }
+  if (match === "mismatch") {
+    return conflictResponse("conflict", `Handoff lock for thread ${canonicalThread} does not match pane ${paneId}`);
+  }
+  if (match === "not_found") {
+    return jsonResponse({ ok: true, released: false });
+  }
+
+  // Prove the terminal pane is actually detached/absent via live hc BEFORE dropping ownership.
+  const checkPaneLive = options?.checkPaneLive ?? defaultCheckPaneLive;
+  const closePaneFn = options?.closePane ?? ((id: string) => paneClose(id).then(() => undefined));
+  let isLive: boolean;
+  try {
+    isLive = await checkPaneLive(paneId);
+  } catch {
+    return jsonResponse(
+      { error: { code: "detach_verification_failed", message: `Could not verify detach of terminal pane ${paneId} via herdr-core; handoff lock kept.` } },
+      503,
+    );
+  }
+  if (isLive) {
+    if (!closePaneRequested) {
+      return conflictResponse(
+        "pane_still_active",
+        `Terminal pane ${paneId} is still active; close the pane or pass closePane: true to release handoff ownership.`,
+      );
+    }
+    try {
+      await closePaneFn(paneId);
+    } catch (error) {
+      return errorResponse(error);
+    }
+    try {
+      isLive = await checkPaneLive(paneId);
+    } catch {
+      return jsonResponse(
+        { error: { code: "detach_verification_failed", message: `Could not verify pane ${paneId} closed via herdr-core; handoff lock kept.` } },
+        503,
+      );
+    }
+    if (isLive) {
+      return conflictResponse(
+        "pane_still_active",
+        `Terminal pane ${paneId} is still active after close request; handoff lock kept.`,
+      );
+    }
   }
 
   const outcome = hub.unlockMatching(canonicalThread, paneId);
@@ -728,6 +874,9 @@ export async function handleFapReleaseHandoff(
   }
   if (outcome === "baseline_not_ready") {
     return jsonResponse({ error: { code: "baseline_not_ready", message: "FAP handoff lock baseline is not ready yet" } }, 503);
+  }
+  if (outcome === "core_identity_unavailable") {
+    return jsonResponse({ error: { code: "core_identity_unavailable", message: "herdr core identity is unavailable" } }, 503);
   }
   if (outcome === "persist_failed") {
     return jsonResponse({ error: { code: "persist_failed", message: "Failed to persist handoff release state" } }, 500);

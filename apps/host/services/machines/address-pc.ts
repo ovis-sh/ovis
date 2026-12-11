@@ -22,6 +22,7 @@ import { OUTPUT_HARD_BYTES } from "../../terminal/output-window.ts";
 import { writePrivateState } from "../../platform/private-state.ts";
 import { socketHandler } from "../../platform/socket-handler.ts";
 import { readCappedJson, REMOTE_LIMITS } from "../../platform/remote-json.ts";
+import { PEER_BRIDGE_HEADER } from "../fap/pane-access.ts";
 
 /** Why no PC was added by its address (POST /api/machines/address answers `address_pc_<failure>`, the app words each one). */
 export class AddressPcError extends Error {
@@ -182,6 +183,7 @@ export function openAddressPcForward(origin: string, deviceToken: string, onLost
       if (value !== null && name !== "content-length") headers.set(name, value);
     }
     headers.set("authorization", `Device ${deviceToken}`);
+    headers.set(PEER_BRIDGE_HEADER, "1");
     return headers;
   };
   let closed = false;
@@ -200,7 +202,7 @@ export function openAddressPcForward(origin: string, deviceToken: string, onLost
   const checkRefused = async (): Promise<void> => {
     if (closed) return;
     try {
-      const response = await fetch(`${origin}/api/session/passive`, { headers: { authorization: `Device ${deviceToken}` }, redirect: "error", signal: AbortSignal.timeout(PAIR_MS) });
+      const response = await fetch(`${origin}/api/session/passive`, { headers: { authorization: `Device ${deviceToken}`, [PEER_BRIDGE_HEADER]: "1" }, redirect: "error", signal: AbortSignal.timeout(PAIR_MS) });
       void response.body?.cancel();
       if (response.status === 401) refused();
     } catch { }
@@ -238,7 +240,7 @@ export function openAddressPcForward(origin: string, deviceToken: string, onLost
       open(local) {
         sockets.add(local);
         const RuntimeSocket = WebSocket as unknown as new (url: string, options: { headers: Record<string, string> }) => WebSocket;
-        const upstream = new RuntimeSocket(origin.replace(/^http/, "ws") + local.data.target, { headers: { authorization: `Device ${deviceToken}` } });
+        const upstream = new RuntimeSocket(origin.replace(/^http/, "ws") + local.data.target, { headers: { authorization: `Device ${deviceToken}`, [PEER_BRIDGE_HEADER]: "1" } });
         upstream.binaryType = "arraybuffer";
         local.data.upstream = upstream;
         const failed = () => { local.close(1011, "Connection to that PC failed"); upstream.close(); };

@@ -216,14 +216,18 @@ export function ompBtwTopics(transcript: string): OmpBtwHistory {
   return { topics: answered, more };
 }
 
-export type BtwSources = { transcript: (paneId: string) => Promise<string | null> };
+export type BtwSources = { transcript: (paneId: string) => Promise<string | null>; authorizePane?: (paneId: string) => Promise<Response | null> };
 
-export async function handleBtwRequest(request: Request, url: URL, pathname: string, { transcript }: BtwSources): Promise<Response | null> {
+export async function handleBtwRequest(request: Request, url: URL, pathname: string, { transcript, authorizePane }: BtwSources): Promise<Response | null> {
   if (pathname !== "/api/pane/btw") return null;
   setRequestRoute(pathname);
   if (request.method !== "GET") return badRequest("method_not_allowed", "use GET");
   const paneId = url.searchParams.get("pane_id");
   if (!paneId) return badRequest("missing_pane_id", "pane_id query parameter is required");
+  if (authorizePane !== undefined) {
+    const denied = await authorizePane(paneId);
+    if (denied !== null) return denied;
+  }
   try {
     const path = await transcript(paneId);
     const history: OmpBtwHistory = path === null ? { topics: [], more: false } : ompBtwTopics(path);

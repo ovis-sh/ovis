@@ -10,7 +10,7 @@ import { type Client, connectionOf, presenceOf, relayClient, send, drainMachineE
 import { type AttachmentView, validGeometry } from "./terminals.ts";
 import type { TelemetryIngress, TelemetrySurface } from "../../../packages/protocol/telemetry.ts";
 import { knownMachineActions } from "../../../packages/protocol/machines.ts";
-import { FAP_OWNER_ONLY_CODE, FAP_OWNER_ONLY_MESSAGE, filterFapOwnerOnlySnapshot, isFapVisitorSocket } from "../services/fap/owner-only-panes.ts";
+import { FAP_OWNER_ONLY_CODE, FAP_OWNER_ONLY_MESSAGE, isRestrictedSocket, type PaneAccess, redactOwnerOnlySnapshot, restrictedSocketAccess } from "../services/fap/pane-access.ts";
 
 const SERVER_FEATURES: ServerFeature[] = ["submit", "pending-input", "pending-hold", "secret-input", "input-ready", "take-over", "watch", "conversation-watch", "ping", "terminal-insert", "agent-only", "input-receipt", "keys-receipt", "conversation-search", "conversation-watch-detached", "prompt-watch", "secret-prompts-2", "secret-prompts-3"];
 
@@ -46,7 +46,7 @@ function watchablePane(paneId: unknown): paneId is string {
   return typeof paneId === "string" && paneId.length <= 256 && paneId.trim() !== "" && !paneId.trim().startsWith("-") && !/[\u0000-\u001f\u007f]/.test(paneId);
 }
 
-export function createSocket({ clients, present, stopped, admit, setRole, watchable, terminalHistory, terminalModes, watchPane, unwatchPane, end, holdPending, attachments, clientSnapshot, herdrLifetime, browserSnapshot, countVisit, drainOutput, frames, herdrFailure, chatLeft, accountEnabled = accountOpensAll(process.env[OVIS_ACCOUNT_OPENS_ALL]), rosterNotify = () => process.env["OVIS_MACHINE_EVENTS_NOTIFY"] !== "0", isOwnerOnlyPane }: {
+export function createSocket({ clients, present, stopped, admit, setRole, watchable, terminalHistory, terminalModes, watchPane, unwatchPane, end, holdPending, attachments, clientSnapshot, herdrLifetime, browserSnapshot, countVisit, drainOutput, frames, herdrFailure, chatLeft, accountEnabled = accountOpensAll(process.env[OVIS_ACCOUNT_OPENS_ALL]), rosterNotify = () => process.env["OVIS_MACHINE_EVENTS_NOTIFY"] !== "0", paneAccess }: {
   chatLeft?: (() => void) | undefined;
   herdrFailure?: HerdrFailureView | undefined;
   clients: Set<Client>;
@@ -77,8 +77,8 @@ export function createSocket({ clients, present, stopped, admit, setRole, watcha
   accountEnabled?: boolean | undefined;
   /** whether a subscription may ask for the roster's revision in its place (machine-events-notify); OVIS_MACHINE_EVENTS_NOTIFY=0 turns it off */
   rosterNotify?: () => boolean;
-  /** Checks whether `paneId` is a FAP handed-off pane restricted from `open`/`portal` visitors. */
-  isOwnerOnlyPane?: (paneId: string) => Promise<boolean>;
+  /** Single pane-access authority for restricted viewers (fail-closed on unknown classification). */
+  paneAccess?: PaneAccess;
 }): SocketHandler {
   const websocketDiagnostics = new ConnectionDiagnostics("websocket");
   const connectionFrames = {
@@ -183,7 +183,11 @@ export function createSocket({ clients, present, stopped, admit, setRole, watcha
       try {
         const read = await snapshot;
         const shown = client.data.bridge ? read : browserSnapshot(read);
-        send(client, { type: "snapshot", snapshot: isFapVisitorSocket(client.data) ? filterFapOwnerOnlySnapshot(shown) : shown, features: featuresOf(client), connection: client.data.connectionId });
+        const socketAccess = restrictedSocketAccess(client.data) ?? paneAccess;
+        const snapshotToSend = isRestrictedSocket(client.data)
+          ? (socketAccess !== undefined ? socketAccess.redactSnapshot(shown) : redactOwnerOnlySnapshot(shown))
+          : shown;
+        send(client, { type: "snapshot", snapshot: snapshotToSend, features: featuresOf(client), connection: client.data.connectionId });
       } catch (error) {
         const fault = faultOf(error, "snapshot_failed", herdrFailure);
         send(client, { type: "error", operation: "session.snapshot", code: fault.code, message: fault.message });
@@ -220,14 +224,18 @@ export function createSocket({ clients, present, stopped, admit, setRole, watcha
           return;
         }
         try {
-          if (isFapVisitorSocket(client.data) && isOwnerOnlyPane !== undefined) {
+          if (isRestrictedSocket(client.data)) {
             const targetPane = (message as unknown as Record<string, unknown>)["pane_id"];
-            if (typeof targetPane === "string" && targetPane !== "" && await isOwnerOnlyPane(targetPane)) {
-              send(client, { type: "error", code: FAP_OWNER_ONLY_CODE, message: FAP_OWNER_ONLY_MESSAGE, pane_id: targetPane });
-              if ((message.type === "input" || message.type === "keys") && Number.isSafeInteger(message.id)) {
-                send(client, { type: "input-result", id: message.id!, pane_id: targetPane, ok: false, code: FAP_OWNER_ONLY_CODE });
+            if (typeof targetPane === "string" && targetPane !== "") {
+              const socketAccess = restrictedSocketAccess(client.data) ?? paneAccess;
+              const allowed = socketAccess !== undefined && await socketAccess.authorizePaneId(targetPane);
+              if (!allowed) {
+                send(client, { type: "error", code: FAP_OWNER_ONLY_CODE, message: FAP_OWNER_ONLY_MESSAGE, pane_id: targetPane });
+                if ((message.type === "input" || message.type === "keys") && Number.isSafeInteger(message.id)) {
+                  send(client, { type: "input-result", id: message.id!, pane_id: targetPane, ok: false, code: FAP_OWNER_ONLY_CODE });
+                }
+                return;
               }
-              return;
             }
           }
           const frame = typeof message.type === "string" && Object.hasOwn(handlers, message.type)

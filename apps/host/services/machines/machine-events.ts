@@ -7,7 +7,7 @@ import type { MachineManager } from "./machines.ts";
 import { decidedRowTokens, reportedTokenValues, snapshotWithoutHiddenTokens, withoutHiddenTokens } from "../../herdr-host/herdr-sidebar.ts";
 import { windowPcId } from "../../../../packages/protocol/machines.ts";
 import { isFapTarget } from "../fap/ops.ts";
-import { filterFapOwnerOnlyMachines, filterFapOwnerOnlySnapshot, ownerOnlyPaneIds } from "../fap/owner-only-panes.ts";
+import { ownerOnlyPaneIds, type PaneAccess, redactOwnerOnlyMachines, redactOwnerOnlySnapshot } from "../fap/pane-access.ts";
 
 /** Apply after access filtering: only a viewer who can see the open window tunnel sees it instead of the refusal. */
 export function shownPairings(machines: Machine[]): Machine[] {
@@ -28,16 +28,14 @@ export interface MachineEventDocument {
    * (MachineManager.ownWindowDrives). Its rows and their messages are left out.
    */
   hidden?: (machineId: string) => boolean;
-  /** True for `open` / `portal` visitors who must not see `fap_owner_only` panes in rosters, snapshots, or seen records. */
+  /** True for restricted viewers who must not see `fap_owner_only` panes in rosters, snapshots, or seen records. */
   hideFapOwnerOnly?: boolean;
-  /** Optional live check for local owner-only panes (covers freshly launched panes before the next snapshot sweep). */
-  isKnownOwnerOnlyPane?: (paneId: string) => boolean;
-  /** Optional live set of local owner-only panes for immediate snapshot redaction. */
-  ownerOnlyPaneSet?: () => ReadonlySet<string>;
+  /** Single pane-access authority for live + closed-retained local private pane redaction. */
+  paneAccess?: PaneAccess;
 }
 
 /** Initial documents and subsequent invalidations use exactly the same redaction on either transport. */
-export function subscribeMachineEvents({ manager, preferences, herdrSidebar, seen, pairings, hidden, hideFapOwnerOnly = false, isKnownOwnerOnlyPane, ownerOnlyPaneSet }: MachineEventDocument, send: (event: MachineEvent) => void): () => void {
+export function subscribeMachineEvents({ manager, preferences, herdrSidebar, seen, pairings, hidden, hideFapOwnerOnly = false, paneAccess }: MachineEventDocument, send: (event: MachineEvent) => void): () => void {
   const stops: Array<() => void> = [];
   let active = true;
   let lastRoster: string | null = null;
@@ -59,7 +57,7 @@ export function subscribeMachineEvents({ manager, preferences, herdrSidebar, see
     const hiddenPanesByMachine = new Map<string, Set<string>>();
     const isHiddenPane = (machineId: string, paneId: string): boolean => {
       if (hiddenPanesByMachine.get(machineId)?.has(paneId) === true) return true;
-      return machineId === "local" && isKnownOwnerOnlyPane?.(paneId) === true;
+      return machineId === "local" && paneAccess?.isKnownPrivatePane(paneId) === true;
     };
     const sendRoster = (all: Machine[]) => {
       const machines = shownPairings(hidden ? all.filter((machine) => !hidden(machine.id)) : all);
@@ -70,7 +68,10 @@ export function subscribeMachineEvents({ manager, preferences, herdrSidebar, see
         }
       }
       roster = machines;
-      const shown = hideFapOwnerOnly ? filterFapOwnerOnlyMachines(withoutHiddenTokens(rows, machines), ownerOnlyPaneSet?.()) : withoutHiddenTokens(rows, machines);
+      const cleaned = withoutHiddenTokens(rows, machines);
+      const shown = hideFapOwnerOnly
+        ? (paneAccess !== undefined ? paneAccess.redactMachines(cleaned) : redactOwnerOnlyMachines(cleaned))
+        : cleaned;
       const incoming = reportedTokenValues(shown);
       sendSidebar(reported, incoming);
       reported = incoming;
@@ -85,8 +86,11 @@ export function subscribeMachineEvents({ manager, preferences, herdrSidebar, see
       if (hideFapOwnerOnly && event.type === "machine-message") {
         if (event.message.type === "snapshot") {
           hiddenPanesByMachine.set(event.machine_id, ownerOnlyPaneIds(event.message.snapshot));
-          const extra = event.machine_id === "local" ? ownerOnlyPaneSet?.() : undefined;
-          tell({ ...event, message: { ...event.message, snapshot: filterFapOwnerOnlySnapshot(snapshotWithoutHiddenTokens(rows, event.message.snapshot), extra) } });
+          const withoutTokens = snapshotWithoutHiddenTokens(rows, event.message.snapshot);
+          const redacted = event.machine_id === "local" && paneAccess !== undefined
+            ? paneAccess.redactSnapshot(withoutTokens)
+            : redactOwnerOnlySnapshot(withoutTokens);
+          tell({ ...event, message: { ...event.message, snapshot: redacted } });
           return;
         }
         const msg = event.message as unknown as Record<string, unknown>;

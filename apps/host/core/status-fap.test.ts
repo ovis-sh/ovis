@@ -47,6 +47,7 @@ function controlledLink(): { link: Link; streamOf: (thread: string) => Controlle
     },
     async call(op, params): Promise<Result> {
       const record = params as Record<string, unknown>;
+      if (op === "thread_read") return { kind: "ok", id: typeof record["thread"] === "string" ? record["thread"] : "t1" };
       if (op === "thread_send") return { kind: "ok", thread: typeof record["thread"] === "string" ? record["thread"] : "t1", turn_id: "turn-1" };
       if (op === "thread_create") return { kind: "ok", thread: "t-new", turn_id: "turn-1" };
       return { kind: "ok" };
@@ -230,12 +231,13 @@ describe("core/status-fap ThreadHub wiring", () => {
     const dir = tempDir();
     const lockStatePath = join(dir, FAP_HANDOFF_LOCKS_FILE);
     const { link } = controlledLink();
-    const hub = createThreadHub(link, { lockStatePath });
+    const hub = createThreadHub(link, { lockStatePath, herdrIdentity: () => "core-test" });
     const bridge = createFapStatusBridge({
       hub,
       push: { assume: () => {}, onStatus: async () => {}, onFailed: async () => {} },
       onActivityChanged: () => {},
       logPushError: () => {},
+      herdrIdentity: () => "core-test",
     });
 
     try {
@@ -245,8 +247,12 @@ describe("core/status-fap ThreadHub wiring", () => {
 
       const pane = (pane_id: string, extra?: Partial<ReconcilableFapPane>): ReconcilableFapPane => ({ pane_id, ...extra });
 
-      // First baseline sees pane-1, pane-2, pane-3.
-      expect(bridge.reconcilePanes([pane("pane-1"), pane("pane-2"), pane("pane-3")], new Set())).toEqual([]);
+      // First baseline sees pane-1, pane-2, pane-3 with matching thread + mode labels.
+      expect(bridge.reconcilePanes([
+        pane("pane-1", { fap_thread: "t-1", fap_handoff_mode: "takeover" }),
+        pane("pane-2", { fap_thread: "t-2", fap_handoff_mode: "takeover" }),
+        pane("pane-3", { fap_thread: "t-3", fap_handoff_mode: "takeover" }),
+      ], new Set())).toEqual([]);
       expect(hub.isWriteLocked("t-1")).toBe(true);
       expect(hub.isWriteLocked("t-2")).toBe(true);
 
@@ -255,7 +261,7 @@ describe("core/status-fap ThreadHub wiring", () => {
       expect(hub.isWriteLocked("t-1")).toBe(false);
 
       // Next sweep drops pane-2 (workspace/tab closed without pane-ended event).
-      expect(bridge.reconcilePanes([pane("pane-3")], new Set())).toEqual(["t-2"]);
+      expect(bridge.reconcilePanes([pane("pane-3", { fap_thread: "t-3", fap_handoff_mode: "takeover" })], new Set())).toEqual(["t-2"]);
       expect(hub.isWriteLocked("t-2")).toBe(false);
       expect(hub.isWriteLocked("t-3")).toBe(true);
 
@@ -517,11 +523,16 @@ describe("core/status-fap ThreadHub wiring", () => {
       // Lock two threads on panes and verify status sweep + onPaneEnded auto-unlock them.
       hub.lockThreadForPane("t-lock-a", "p-a");
       hub.lockThreadForPane("t-lock-b", "p-b");
-      const basePane = (pane_id: string): HerdrPane => ({
+      const basePane = (pane_id: string, fap_thread?: string, fap_handoff_mode?: string): HerdrPane => ({
         pane_id, workspace_id: "w1", tab_id: "t1", terminal_id: pane_id,
         cwd: "/tmp", terminal_title: pane_id, agent: null, agent_status: "idle",
+        ...(fap_thread === undefined ? {} : { fap_thread }),
+        ...(fap_handoff_mode === undefined ? {} : { fap_handoff_mode }),
       } as unknown as HerdrPane);
-      collectorHandlers?.onBaseline([basePane("p-a"), basePane("p-b")], new Set(), Date.now(), new Map(), []);
+      collectorHandlers?.onBaseline([
+        basePane("p-a", "t-lock-a", "takeover"),
+        basePane("p-b", "t-lock-b", "takeover"),
+      ], new Set(), Date.now(), new Map(), []);
       expect(hub.isWriteLocked("t-lock-a")).toBe(true);
       expect(hub.isWriteLocked("t-lock-b")).toBe(true);
 
@@ -535,9 +546,12 @@ describe("core/status-fap ThreadHub wiring", () => {
       // onResync reconciles disappeared panes; transient onHolderLost preserves takeover locks until next baseline.
       hub.lockThreadForPane("t-lock-c", "p-c");
       hub.lockThreadForPane("t-lock-d", "p-d");
-      collectorHandlers?.onResync?.([basePane("p-c"), basePane("p-d")], new Set(), Date.now());
+      collectorHandlers?.onResync?.([
+        basePane("p-c", "t-lock-c", "takeover"),
+        basePane("p-d", "t-lock-d", "takeover"),
+      ], new Set(), Date.now());
       expect(hub.isWriteLocked("t-lock-c")).toBe(true);
-      collectorHandlers?.onResync?.([basePane("p-d")], new Set(), Date.now());
+      collectorHandlers?.onResync?.([basePane("p-d", "t-lock-d", "takeover")], new Set(), Date.now());
       expect(hub.isWriteLocked("t-lock-c")).toBe(false);
       expect(hub.isWriteLocked("t-lock-d")).toBe(true);
       collectorHandlers?.onHolderLost?.();
@@ -545,7 +559,7 @@ describe("core/status-fap ThreadHub wiring", () => {
 
       // Herdr replacement releases pane locks without closing the shared fapHub.
       hub.lockThreadForPane("t-lock-e", "p-e");
-      collectorHandlers?.onBaseline([basePane("p-e")], new Set(), Date.now(), new Map(), []);
+      collectorHandlers?.onBaseline([basePane("p-e", "t-lock-e", "takeover")], new Set(), Date.now(), new Map(), []);
       expect(hub.isWriteLocked("t-lock-e")).toBe(true);
       identity = "herdr-2";
       status.captureLifetime();
@@ -695,6 +709,111 @@ describe("core/status-fap ThreadHub wiring", () => {
       expect(receivedPush).toContain("/push-open");
       expect(receivedWebhook.length).toBe(1);
     } finally {
+      await srv.stop(true);
+    }
+  });
+
+  it("retains owner-only privacy across onPaneEnded even when experimentalFapHandoff is OFF (Items 1 & 4)", async () => {
+    const dir = tempDir();
+    let collectorHandlers: collector.StatusCollectorHandlers | undefined;
+    const collectSpy = spyOn(collector, "startStatusCollector").mockImplementation((h) => {
+      collectorHandlers = h;
+      return { ready: Promise.resolve(), structureReady: Promise.resolve(), focusReady: Promise.resolve(), trackPane() {}, refresh() {}, stop() {} };
+    });
+    const privatePane = {
+      pane_id: "pane-surviving-priv",
+      workspace_id: "w1",
+      tab_id: "t1",
+      terminal_id: "pane-surviving-priv",
+      cwd: "/tmp/priv-dir",
+      terminal_title: "priv",
+      agent: "claude",
+      agent_status: "working",
+      fap_owner_only: true as const,
+    } as unknown as HerdrPane;
+    const publicPane = {
+      pane_id: "pane-pub",
+      workspace_id: "w1",
+      tab_id: "t1",
+      terminal_id: "pane-pub",
+      cwd: "/tmp/pub-dir",
+      terminal_title: "pub",
+      agent: "claude",
+      agent_status: "idle",
+    } as unknown as HerdrPane;
+    let currentPanes: HerdrPane[] = [privatePane, publicPane];
+    const snapSpy = spyOn(herdr, "sessionSnapshot").mockImplementation(async () => ({
+      agents: [], layouts: [], panes: currentPanes, protocol: 22, tabs: [], version: "test", workspaces: [],
+    } as never));
+
+    const receivedWebhook: unknown[] = [];
+    const srv = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      async fetch(req) {
+        receivedWebhook.push(await req.json());
+        return new Response("ok", { status: 200 });
+      },
+    });
+
+    const status = createStatusHub({
+      options: {
+        stateDir: dir,
+        machines: false,
+        pushLoopbackHttp: true,
+        herdrIdentity: () => "herdr-off-item4",
+        cardTimer: () => () => {},
+      },
+      devices: new DeviceStore(dir),
+      preferences: new PreferenceStore(dir),
+      clients: new Set(),
+      present: new Set(),
+      pending: new PendingInputs(() => {}),
+      drainPending: () => {},
+      holdPendingPane: () => {},
+      usage: { invalidate() {} } as unknown as UsageService,
+      usageLogin: { ended: () => null, forgetPanes() {} } as unknown as UsageLoginService,
+    });
+
+    try {
+      expect(status.fapHub).toBeUndefined();
+      // Open-LAN webhook (owner === undefined) with ended alerts enabled.
+      status.alertWebhook.save({ preset: "json", url: `http://127.0.0.1:${srv.port}/hook`, alerts: { ...DEFAULT_ALERTS, done: "always" } }, undefined, undefined);
+
+      // Observe live baseline with both panes (experimentalFapHandoff is OFF).
+      collectorHandlers?.onBaseline(currentPanes, new Set(), Date.now(), new Map(), []);
+      expect(await status.paneAccess.isPrivatePane("pane-surviving-priv")).toBe(true);
+      expect(await status.paneAccess.isPrivatePane("pane-pub")).toBe(false);
+
+      // Close the private pane AND drop it from subsequent snapshots BEFORE push/webhook drains.
+      currentPanes = [publicPane];
+      collectorHandlers?.onPaneEnded("pane-surviving-priv");
+      await status.push.settled();
+      await status.alertWebhook.settled();
+
+      // Private classification outlived close: open-LAN webhook received NOTHING for the exited private pane!
+      expect(status.paneAccess.isKnownPrivatePane("pane-surviving-priv")).toBe(true);
+      expect(await status.paneAccess.isPrivatePane("pane-surviving-priv")).toBe(true);
+      expect(receivedWebhook).toEqual([]);
+
+      // Closing the ordinary public pane still fires the exit webhook as expected.
+      currentPanes = [];
+      collectorHandlers?.onPaneEnded("pane-pub");
+      await status.push.settled();
+      await status.alertWebhook.settled();
+      expect(receivedWebhook.length).toBe(1);
+    } finally {
+      clearInterval(status.waitTimer);
+      status.collector.stop();
+      status.omo.stop();
+      status.gjc.stop();
+      status.letta.stop();
+      status.claudeAgents.stop();
+      status.opencodeAgents.stop();
+      status.taskAgents.stop();
+      status.plans.stop();
+      collectSpy.mockRestore();
+      snapSpy.mockRestore();
       await srv.stop(true);
     }
   });

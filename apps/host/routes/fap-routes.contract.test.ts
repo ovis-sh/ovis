@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, spyOn } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -345,6 +345,10 @@ describe("POST /api/fap/handoff-terminal and /api/fap/release-handoff (local B1)
     const hub = createThreadHub(link);
     const launched: HandoffLaunchRequest[] = [];
     let paneCounter = 0;
+    const snapSpy = spyOn(herdrClient, "sessionSnapshot").mockResolvedValue({
+      version: "0.1.23", protocol: 22, workspaces: [], tabs: [], layouts: [], agents: [], panes: [],
+      focused_workspace_id: null, focused_tab_id: null, focused_pane_id: null,
+    } as never);
 
     const handoffApp = createServer({
       port: 0,
@@ -483,6 +487,7 @@ describe("POST /api/fap/handoff-terminal and /api/fap/release-handoff (local B1)
         .toMatchObject({ id: 3, result: { kind: "ok", thread: "t-claude", turn_id: "turn-99" } });
       ws!.close();
     } finally {
+      snapSpy.mockRestore();
       await handoffApp.stop();
       rmSync(tmp, { recursive: true, force: true });
     }
@@ -938,11 +943,15 @@ describe("POST /api/fap/handoff-terminal and /api/fap/release-handoff (local B1)
       expect(textPlainInput.status).toBe(403);
       expect(await textPlainInput.json()).toMatchObject({ error: { code: "owner_only" } });
 
-      const noCtInput = await fetch(`${portalOrigin}/api/pane/input`, {
+      const noCtBytes = new TextEncoder().encode(JSON.stringify({ pane_id: "pane-handoff", text: "sneak" }));
+      const noCtReq = new Request(`${portalOrigin}/api/pane/input`, {
         method: "POST",
         headers: portalHeaders,
-        body: JSON.stringify({ pane_id: "pane-handoff", text: "sneak" }),
+        body: noCtBytes,
       });
+      // Small #7: Uint8Array body ensures Request does NOT synthesize Content-Type: text/plain;charset=UTF-8.
+      expect(noCtReq.headers.get("content-type")).toBeNull();
+      const noCtInput = await fetch(noCtReq);
       expect(noCtInput.status).toBe(403);
       expect(await noCtInput.json()).toMatchObject({ error: { code: "owner_only" } });
 
@@ -1180,7 +1189,7 @@ describe("POST /api/fap/handoff-terminal and /api/fap/release-handoff (local B1)
             }),
             owner,
             hub1,
-            { featureEnabled: true },
+            { featureEnabled: true, checkPaneLive: async () => false },
           );
           expect(failRel.status).toBe(500);
           expect(await failRel.json()).toMatchObject({ error: { code: "persist_failed" } });
@@ -1190,7 +1199,7 @@ describe("POST /api/fap/handoff-terminal and /api/fap/release-handoff (local B1)
         }
       }
 
-      // Release succeeds once writable again.
+      // Release succeeds once writable again (with live hc confirming pane detached).
       const okRel = await handleFapReleaseHandoff(
         new Request(`${origin}${FAP_RELEASE_HANDOFF_PATH}`, {
           method: "POST",
@@ -1199,7 +1208,7 @@ describe("POST /api/fap/handoff-terminal and /api/fap/release-handoff (local B1)
         }),
         owner,
         hub1,
-        { featureEnabled: true },
+        { featureEnabled: true, checkPaneLive: async () => false },
       );
       expect(okRel.status).toBe(200);
       expect(await okRel.json()).toEqual({ ok: true, released: true });
@@ -1276,5 +1285,545 @@ describe("POST /api/fap/handoff-terminal and /api/fap/release-handoff (local B1)
       chmodSync(lockDir, 0o700);
       rmSync(tmp, { recursive: true, force: true });
     }
+  });
+
+  it("enforces always-on privacy with feature OFF, peer-bridge withholding, resolved resource auth (swap/group-close/symlink/history), parent_pane_id stripping, and route body limits (Items 1, 2, 3, Small #4 & #5)", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "ovis-fap-r3-acl-"));
+    const visibleDir = join(tmp, "visible");
+    const secretDir = join(tmp, "secret");
+    mkdirSync(visibleDir, { recursive: true });
+    mkdirSync(secretDir, { recursive: true });
+    writeFileSync(join(visibleDir, "ok.txt"), "ok", "utf8");
+    const secretFile = join(secretDir, "creds.txt");
+    writeFileSync(secretFile, "secret", "utf8");
+    const symlinkInVisible = join(visibleDir, "link-to-secret.txt");
+    symlinkSync(secretFile, symlinkInVisible);
+
+    const fixtureSnapshot = {
+      version: "0.1.23",
+      protocol: 22,
+      workspaces: [
+        {
+          workspace_id: "ws-main",
+          label: "Main",
+          number: 1,
+          active_tab_id: "tab-main",
+          agent_status: "blocked",
+          focused: false,
+          pane_count: 3,
+          tab_count: 1,
+          worktree: { repo_key: "repo-1", is_linked_worktree: false, checkout_path: secretDir, branch: "main", label: "main" },
+        },
+        {
+          workspace_id: "ws-wt-secret",
+          label: "Worktree",
+          number: 2,
+          active_tab_id: "tab-wt",
+          agent_status: "working",
+          focused: false,
+          pane_count: 1,
+          tab_count: 1,
+          worktree: { repo_key: "repo-1", is_linked_worktree: true, checkout_path: secretDir, branch: "feat", label: "feat" },
+        },
+      ],
+      tabs: [
+        { tab_id: "tab-main", workspace_id: "ws-main", label: "MainTab", number: 1, agent_status: "blocked", focused: false, pane_count: 3 },
+        { tab_id: "tab-wt", workspace_id: "ws-wt-secret", label: "WtTab", number: 1, agent_status: "working", focused: false, pane_count: 1 },
+      ],
+      panes: [
+        {
+          pane_id: "pane-v1",
+          terminal_id: "pane-v1",
+          workspace_id: "ws-main",
+          tab_id: "tab-main",
+          agent: "claude",
+          agent_status: "idle",
+          cwd: visibleDir,
+          foreground_cwd: visibleDir,
+          title: "v1",
+          terminal_title: "v1",
+          label: null,
+          focused: false,
+          revision: 1,
+          parent_pane_id: "pane-secret",
+        },
+        {
+          pane_id: "pane-v2",
+          terminal_id: "pane-v2",
+          workspace_id: "ws-main",
+          tab_id: "tab-main",
+          agent: "claude",
+          agent_status: "idle",
+          cwd: visibleDir,
+          foreground_cwd: visibleDir,
+          title: "v2",
+          terminal_title: "v2",
+          label: null,
+          focused: false,
+          revision: 1,
+        },
+        {
+          pane_id: "pane-secret",
+          terminal_id: "pane-secret",
+          workspace_id: "ws-main",
+          tab_id: "tab-main",
+          agent: "claude",
+          agent_status: "blocked",
+          cwd: secretDir,
+          foreground_cwd: secretDir,
+          title: "secret",
+          terminal_title: "secret",
+          label: null,
+          focused: true,
+          revision: 1,
+          fap_owner_only: true as const,
+          fap_thread: "thr-surviving",
+          fap_handoff_mode: "takeover",
+        },
+        {
+          pane_id: "pane-wt-secret",
+          terminal_id: "pane-wt-secret",
+          workspace_id: "ws-wt-secret",
+          tab_id: "tab-wt",
+          agent: "claude",
+          agent_status: "working",
+          cwd: secretDir,
+          foreground_cwd: secretDir,
+          title: "wt-secret",
+          terminal_title: "wt-secret",
+          label: null,
+          focused: false,
+          revision: 1,
+          fap_owner_only: true as const,
+          fap_thread: "thr-wt",
+          fap_handoff_mode: "takeover",
+        },
+      ],
+      layouts: [
+        {
+          workspace_id: "ws-main",
+          tab_id: "tab-main",
+          area: { x: 0, y: 0, width: 150, height: 100 },
+          focused_pane_id: "pane-secret",
+          panes: [
+            { pane_id: "pane-v1", focused: false, rect: { x: 0, y: 0, width: 50, height: 100 } },
+            { pane_id: "pane-v2", focused: false, rect: { x: 50, y: 0, width: 50, height: 100 } },
+            { pane_id: "pane-secret", focused: true, rect: { x: 100, y: 0, width: 50, height: 100 } },
+          ],
+          splits: [],
+          zoomed: false,
+        },
+        {
+          workspace_id: "ws-wt-secret",
+          tab_id: "tab-wt",
+          area: { x: 0, y: 0, width: 100, height: 100 },
+          focused_pane_id: "pane-wt-secret",
+          panes: [{ pane_id: "pane-wt-secret", focused: true, rect: { x: 0, y: 0, width: 100, height: 100 } }],
+          splits: [],
+          zoomed: false,
+        },
+      ],
+      agents: [],
+      focused_workspace_id: "ws-main",
+      focused_tab_id: "tab-main",
+      focused_pane_id: "pane-secret",
+    };
+
+    let failSnapshot = false;
+    const snapSpy = spyOn(herdrClient, "sessionSnapshot").mockImplementation(async () => {
+      if (failSnapshot) throw new Error("herdr unreachable");
+      return fixtureSnapshot as never;
+    });
+    const paneGetSpy = spyOn(herdrClient, "paneGet").mockImplementation(async (id: string) => {
+      if (failSnapshot) throw new Error("herdr unreachable");
+      const found = fixtureSnapshot.panes.find((p) => p.pane_id === id);
+      if (!found) throw new Error(`pane not found: ${id}`);
+      return found as never;
+    });
+    const readSpy = spyOn(herdrClient, "paneRead").mockResolvedValue({ format: "text", lines: ["ok"], source: "recent", total_lines: 1 } as never);
+    const swapDirSpy = spyOn(herdrClient, "paneSwap").mockResolvedValue({ changed: true, reason: null, target_pane_id: "pane-secret" } as never);
+    const swapWithSpy = spyOn(herdrClient, "paneSwapWith").mockResolvedValue({ changed: true, reason: null, target_pane_id: "pane-v2" } as never);
+    const wsCloseSpy = spyOn(herdrClient, "workspaceClose").mockResolvedValue(undefined as never);
+    const subSpy = spyOn(herdrClient, "subscribeEvents").mockImplementation((_subs, handlers) => {
+      queueMicrotask(() => handlers.onStarted?.());
+      return { close() {} };
+    });
+
+    // Notice experimentalFapHandoff is OFF (default)!
+    const srv = createServer({
+      port: 0,
+      hostname: "127.0.0.1",
+      stateDir: join(tmp, "state"),
+      token: "owner-token",
+      bridgeToken: "bridge-peer-secret",
+      tailscaleOwner: null,
+      machines: false,
+      sidecar: false,
+      herdrIdentity: () => "herdr-r3",
+      portal: {
+        authorize: () => {},
+        resume: async () => {},
+        shutdown: async () => {},
+        vouches: (proof: string | null) => proof === "portal-ok",
+        serves: () => true,
+        roleFor: () => "drive",
+      } as never,
+    });
+    const origin = `http://127.0.0.1:${srv.port}`;
+    const portalHeaders = {
+      origin,
+      "x-portal-proof": "portal-ok",
+      "x-portal-user": "guest",
+      "x-portal-auth": "credential",
+    };
+    const bridgeHeaders = {
+      origin,
+      authorization: "Bearer bridge-peer-secret",
+    };
+    const peerHeaderHeaders = {
+      origin,
+      authorization: "Bearer owner-token",
+      "x-ovis-peer-bridge": "1",
+    };
+
+    try {
+      // Item 1: Feature is OFF -> zero fapHub, yet surviving fap_owner_only panes are STILL hidden & refused!
+      expect(srv.context.services.core.fapHub).toBeUndefined();
+
+      const portalSess = await fetch(`${origin}/api/session`, { headers: portalHeaders });
+      expect(portalSess.status).toBe(200);
+      const portalSnap = (await portalSess.json() as { snapshot: { panes: Array<{ pane_id: string; parent_pane_id?: string }> } }).snapshot;
+      expect(portalSnap.panes.map((p) => p.pane_id)).toEqual(["pane-v1", "pane-v2"]);
+      // Small #4: hidden parent_pane_id stripped!
+      expect("parent_pane_id" in portalSnap.panes[0]!).toBe(false);
+
+      // Item 1: Surviving private pane reads & input are refused 403 even with feature OFF!
+      expect((await fetch(`${origin}/api/pane/read?pane_id=pane-secret`, { headers: portalHeaders })).status).toBe(403);
+      expect((await fetch(`${origin}/api/pane/input`, {
+        method: "POST",
+        headers: { ...portalHeaders, "content-type": "application/json" },
+        body: JSON.stringify({ pane_id: "pane-secret", text: "hi" }),
+      })).status).toBe(403);
+
+      // Item 3: Peer bridges (bridgeAuthorized like old 0.5.16 PC A, AND x-ovis-peer-bridge: 1) withhold private panes too!
+      for (const peerHdrs of [bridgeHeaders, peerHeaderHeaders]) {
+        const peerSess = await fetch(`${origin}/api/session`, { headers: peerHdrs });
+        expect(peerSess.status).toBe(200);
+        const peerSnap = (await peerSess.json() as { snapshot: { panes: Array<{ pane_id: string }> } }).snapshot;
+        expect(peerSnap.panes.map((p) => p.pane_id)).toEqual(["pane-v1", "pane-v2"]);
+        expect((await fetch(`${origin}/api/pane/read?pane_id=pane-secret`, { headers: peerHdrs })).status).toBe(403);
+      }
+
+      // Item 2 (directional swap): pane-v2 swapping RIGHT hits hidden pane-secret -> 403 owner_only (0 paneSwap calls!).
+      const swapHidden = await fetch(`${origin}/api/pane/swap`, {
+        method: "POST",
+        headers: { ...portalHeaders, "content-type": "application/json" },
+        body: JSON.stringify({ pane_id: "pane-v2", direction: "right" }),
+      });
+      expect(swapHidden.status).toBe(403);
+      expect(swapDirSpy).not.toHaveBeenCalled();
+
+      // Directional swap LEFT from pane-v2 hits visible pane-v1 -> executes paneSwapWith("pane-v2", "pane-v1")!
+      const swapVisible = await fetch(`${origin}/api/pane/swap`, {
+        method: "POST",
+        headers: { ...portalHeaders, "content-type": "application/json" },
+        body: JSON.stringify({ pane_id: "pane-v2", direction: "left" }),
+      });
+      expect(swapVisible.status).toBe(200);
+      expect(swapWithSpy).toHaveBeenCalledWith("pane-v2", "pane-v1");
+      expect(swapDirSpy).not.toHaveBeenCalled();
+
+      // Item 2 (group close): closing ws-main with close_group: true expands to ws-wt-secret (which holds pane-wt-secret) -> 403!
+      const groupClose = await fetch(`${origin}/api/workspace/close`, {
+        method: "POST",
+        headers: { ...portalHeaders, "content-type": "application/json" },
+        body: JSON.stringify({ workspace_id: "ws-main", close_group: true }),
+      });
+      expect(groupClose.status).toBe(403);
+      expect(wsCloseSpy).not.toHaveBeenCalled();
+
+      // Item 2 (symlink file resolution): symlink in visibleDir pointing into secretDir resolves realpath -> 403!
+      const symlinkFile = await fetch(`${origin}/api/fs/file?pane_id=pane-v1&path=link-to-secret.txt`, { headers: portalHeaders });
+      expect(symlinkFile.status).toBe(403);
+
+      // Item 2 (session history retained checkout): ws-main has visible pane-v1, but its worktree.checkout_path is secretDir -> 403!
+      const historyRes = await fetch(`${origin}/api/sessions/history?workspace_id=ws-main&agent=claude`, { headers: portalHeaders });
+      expect(historyRes.status).toBe(403);
+
+      // Small #5: Route body size limit runs BEFORE auth on /api/seen (> 8 KB returns 413 too_large!).
+      const hugeSeen = await fetch(`${origin}/api/seen`, {
+        method: "POST",
+        headers: { ...portalHeaders, "content-type": "application/json" },
+        body: JSON.stringify({ pc: "local", epoch: "e1", pane: "pane-secret", id: 1, answer: "x".repeat(10_000) }),
+      });
+      expect(hugeSeen.status).toBe(413);
+
+      // Item 1 (fail-closed on snapshot failure): when snapshot lookup fails, unknown pane is refused 403 owner_only!
+      failSnapshot = true;
+      const failClosedRead = await fetch(`${origin}/api/pane/read?pane_id=pane-never-seen`, { headers: portalHeaders });
+      expect(failClosedRead.status).toBe(403);
+      expect(await failClosedRead.json()).toMatchObject({ error: { code: "owner_only" } });
+    } finally {
+      await srv.stop();
+      subSpy.mockRestore();
+      wsCloseSpy.mockRestore();
+      swapWithSpy.mockRestore();
+      swapDirSpy.mockRestore();
+      readSpy.mockRestore();
+      paneGetSpy.mockRestore();
+      snapSpy.mockRestore();
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("enforces strict stopped-status allowlist, release detach proof, bind failure handling, no mutable fallback, and genuine overlapping co-attach-first (Items 5, 6, 7, Small #6)", async () => {
+    const origin = "http://127.0.0.1:7317";
+    const owner: Access = { level: "full", via: "token", role: "drive" };
+
+    // 1. Item 6: Missing or unrecognized thread status counts as NOT stopped (interrupts and aborts if status stays unknown).
+    for (const statusValue of [undefined, "", "pausing-unknown"]) {
+      let launches = 0;
+      let interrupted = 0;
+      const unknownStatusLink: Link = {
+        async hello() { return { link: 1, ops: ["thread_read", "thread_interrupt"], access: "operate", preset_ceiling: "auto" }; },
+        async call(op): Promise<Result> {
+          if (op === "thread_read") {
+            return {
+              kind: "ok",
+              thread: {
+                thread: "t-unknown-status",
+                harness: "claude",
+                session_id: "sess-u",
+                cwd: "/tmp",
+                ...(statusValue === undefined ? {} : { status: statusValue }),
+              },
+            };
+          }
+          if (op === "thread_interrupt") {
+            interrupted += 1;
+            return { kind: "ok" };
+          }
+          return { kind: "ok" };
+        },
+        subscribe({ signal }): AsyncIterable<Delivered> {
+          return {
+            [Symbol.asyncIterator]() {
+              return {
+                async next() {
+                  await new Promise<void>((resolve) => {
+                    if (signal?.aborted) resolve();
+                    else signal?.addEventListener("abort", () => resolve(), { once: true });
+                  });
+                  return { done: true, value: undefined };
+                },
+                async return() { return { done: true, value: undefined }; },
+              };
+            },
+          };
+        },
+        async close() {},
+      };
+      const unknownHub = createThreadHub(unknownStatusLink);
+      const res = await handleFapHandoffTerminal(
+        new Request(`${origin}${FAP_HANDOFF_TERMINAL_PATH}`, {
+          method: "POST",
+          headers: { origin, "content-type": "application/json" },
+          body: JSON.stringify({ thread: "t-unknown-status", mode: "takeover" }),
+        }),
+        owner,
+        {
+          hub: unknownHub,
+          featureEnabled: true,
+          interruptStopTimeoutMs: 40,
+          launchTerminal: async () => { launches += 1; return { workspaceId: "w", tabId: "t", paneId: "p" }; },
+        },
+      );
+      expect(res.status).toBe(504);
+      expect(await res.json()).toMatchObject({ error: { code: "interrupt_not_stopped" } });
+      expect(interrupted).toBe(1);
+      expect(launches).toBe(0);
+      expect(unknownHub.isWriteLocked("t-unknown-status")).toBe(false);
+      await unknownHub.close();
+    }
+
+    // 2. Item 7: thread_read without authoritative canonical id refuses 502 invalid_response (never falls back to selector) & forwards caller scope.
+    const seenReadParams: Array<Record<string, unknown>> = [];
+    const noIdLink: Link = {
+      async hello() { return { link: 1, ops: ["thread_read"], access: "operate", preset_ceiling: "auto" }; },
+      async call(op, params): Promise<Result> {
+        if (op === "thread_read") {
+          seenReadParams.push(params as Record<string, unknown>);
+          return { kind: "ok", harness: "claude", session_id: "s1", cwd: "/tmp", status: "idle" };
+        }
+        return { kind: "ok" };
+      },
+      subscribe(): AsyncIterable<Delivered> { return { async *[Symbol.asyncIterator]() {} }; },
+      async close() {},
+    };
+    const noIdHub = createThreadHub(noIdLink);
+    const noIdRes = await handleFapHandoffTerminal(
+      new Request(`${origin}${FAP_HANDOFF_TERMINAL_PATH}`, {
+        method: "POST",
+        headers: { origin, "content-type": "application/json" },
+        body: JSON.stringify({ thread: "mutable-alias", cwd: "/proj", harness: "claude", all_scope: true, mode: "takeover" }),
+      }),
+      owner,
+      { hub: noIdHub, featureEnabled: true, launchTerminal: async () => ({ workspaceId: "w", tabId: "t", paneId: "p" }) },
+    );
+    expect(noIdRes.status).toBe(502);
+    expect(await noIdRes.json()).toMatchObject({ error: { code: "invalid_response" } });
+    expect(seenReadParams[0]).toEqual({ thread: "mutable-alias", cwd: "/proj", harness: "claude", all_scope: true });
+    await noIdHub.close();
+
+    // 3. Item 5: bindHandoffPane returning false reports explicit 500 handoff_bind_failed and keeps pane protected fail-closed!
+    const { link: bindFailLink } = fakeLink({
+      "t-bind-fail": { thread: "t-bind-fail", harness: "claude", session_id: "s-bf", cwd: "/tmp", status: "idle" },
+    });
+    const bindFailHub = createThreadHub(bindFailLink);
+    const wrappedFailHub = {
+      ...bindFailHub,
+      bindHandoffPane: () => false,
+    };
+    const markedPrivate: string[] = [];
+    const bindFailRes = await handleFapHandoffTerminal(
+      new Request(`${origin}${FAP_HANDOFF_TERMINAL_PATH}`, {
+        method: "POST",
+        headers: { origin, "content-type": "application/json" },
+        body: JSON.stringify({ thread: "t-bind-fail", mode: "takeover" }),
+      }),
+      owner,
+      {
+        hub: wrappedFailHub,
+        featureEnabled: true,
+        onPaneLaunched: (id) => markedPrivate.push(id),
+        launchTerminal: async () => ({ workspaceId: "w", tabId: "t", paneId: "pane-bf" }),
+      },
+    );
+    expect(bindFailRes.status).toBe(500);
+    expect(await bindFailRes.json()).toMatchObject({ error: { code: "handoff_bind_failed", paneId: "pane-bf" } });
+    expect(markedPrivate).toEqual(["pane-bf"]);
+    // Reservation was NOT cancelled after launch -> writes remain locked fail-closed!
+    expect(bindFailHub.isWriteLocked("t-bind-fail")).toBe(true);
+    await bindFailHub.close();
+
+    // 4. Small #6 (genuine overlapping co-attach-first) + Item 6 (release requires live hc detach proof).
+    const { link: coLink } = fakeLink({
+      "t-co": {
+        thread: "t-co",
+        harness: "codex",
+        surface: "app-server",
+        socket_url: "unix:///tmp/codex.sock",
+        session_id: "s-co",
+        cwd: "/tmp",
+        status: "idle",
+      },
+    });
+    const coHub = createThreadHub(coLink);
+    const launchEntered = Promise.withResolvers<void>();
+    const releaseCoLaunch = Promise.withResolvers<void>();
+    let coLaunches = 0;
+
+    // Start co-attach first and pause inside launcher so reservation overlaps concurrent takeover!
+    const coPromise = handleFapHandoffTerminal(
+      new Request(`${origin}${FAP_HANDOFF_TERMINAL_PATH}`, {
+        method: "POST",
+        headers: { origin, "content-type": "application/json" },
+        body: JSON.stringify({ thread: "t-co", mode: "co-attach" }),
+      }),
+      owner,
+      {
+        hub: coHub,
+        featureEnabled: true,
+        launchTerminal: async () => {
+          coLaunches += 1;
+          launchEntered.resolve();
+          await releaseCoLaunch.promise;
+          return { workspaceId: "w", tabId: "t", paneId: "pane-co-live" };
+        },
+      },
+    );
+    await launchEntered.promise;
+
+    // Concurrent takeover while co-attach launch is IN FLIGHT -> 409 writes_held!
+    const takeoverDuringCo = await handleFapHandoffTerminal(
+      new Request(`${origin}${FAP_HANDOFF_TERMINAL_PATH}`, {
+        method: "POST",
+        headers: { origin, "content-type": "application/json" },
+        body: JSON.stringify({ thread: "t-co", mode: "takeover" }),
+      }),
+      owner,
+      { hub: coHub, featureEnabled: true, launchTerminal: async () => ({ workspaceId: "w", tabId: "t", paneId: "pane-bad" }) },
+    );
+    expect(takeoverDuringCo.status).toBe(409);
+    expect(await takeoverDuringCo.json()).toMatchObject({ error: { code: "writes_held" } });
+
+    releaseCoLaunch.resolve();
+    expect((await coPromise).status).toBe(200);
+    expect(coLaunches).toBe(1);
+
+    // Concurrent takeover while co-attach pane is ACTIVE -> STILL 409 writes_held!
+    const takeoverAfterCo = await handleFapHandoffTerminal(
+      new Request(`${origin}${FAP_HANDOFF_TERMINAL_PATH}`, {
+        method: "POST",
+        headers: { origin, "content-type": "application/json" },
+        body: JSON.stringify({ thread: "t-co", mode: "takeover" }),
+      }),
+      owner,
+      { hub: coHub, featureEnabled: true, launchTerminal: async () => ({ workspaceId: "w", tabId: "t", paneId: "pane-bad" }) },
+    );
+    expect(takeoverAfterCo.status).toBe(409);
+
+    // Item 6: Release refuses 409 pane_still_active when live hc reports pane still alive!
+    let paneAlive = true;
+    const stillAliveRes = await handleFapReleaseHandoff(
+      new Request(`${origin}${FAP_RELEASE_HANDOFF_PATH}`, {
+        method: "POST",
+        headers: { origin, "content-type": "application/json" },
+        body: JSON.stringify({ thread: "t-co", paneId: "pane-co-live" }),
+      }),
+      owner,
+      coHub,
+      { featureEnabled: true, checkPaneLive: async () => paneAlive },
+    );
+    expect(stillAliveRes.status).toBe(409);
+    expect(await stillAliveRes.json()).toMatchObject({ error: { code: "pane_still_active" } });
+    expect(coHub.handoffHoldOf("t-co")).toEqual({ paneId: "pane-co-live", mode: "co-attach" });
+
+    // Item 6: Release fails closed 503 when live hc verification throws!
+    const verifyFailRes = await handleFapReleaseHandoff(
+      new Request(`${origin}${FAP_RELEASE_HANDOFF_PATH}`, {
+        method: "POST",
+        headers: { origin, "content-type": "application/json" },
+        body: JSON.stringify({ thread: "t-co", paneId: "pane-co-live" }),
+      }),
+      owner,
+      coHub,
+      { featureEnabled: true, checkPaneLive: async () => { throw new Error("hc down"); } },
+    );
+    expect(verifyFailRes.status).toBe(503);
+    expect(await verifyFailRes.json()).toMatchObject({ error: { code: "detach_verification_failed" } });
+    expect(coHub.handoffHoldOf("t-co")).toEqual({ paneId: "pane-co-live", mode: "co-attach" });
+
+    // Item 6: Release with closePane: true closes pane via hc, re-verifies absent, and unlocks!
+    const closedPanes: string[] = [];
+    const closeAndRelease = await handleFapReleaseHandoff(
+      new Request(`${origin}${FAP_RELEASE_HANDOFF_PATH}`, {
+        method: "POST",
+        headers: { origin, "content-type": "application/json" },
+        body: JSON.stringify({ thread: "t-co", paneId: "pane-co-live", closePane: true }),
+      }),
+      owner,
+      coHub,
+      {
+        featureEnabled: true,
+        checkPaneLive: async () => paneAlive,
+        closePane: async (id) => { closedPanes.push(id); paneAlive = false; },
+      },
+    );
+    expect(closeAndRelease.status).toBe(200);
+    expect(await closeAndRelease.json()).toEqual({ ok: true, released: true });
+    expect(closedPanes).toEqual(["pane-co-live"]);
+    expect(coHub.handoffHoldOf("t-co")).toBeUndefined();
+    await coHub.close();
   });
 });

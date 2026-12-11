@@ -29,6 +29,7 @@ import type { ProcessRow } from "../platform/windows-processes.ts";
 import { userHome } from "../../../packages/protocol/user-home.ts";
 import { PiMetadataBusy } from "../agents/pi/pi-session-metadata.ts";
 import { lockSessionResume, resumeSessionId } from "../panes/session-resume.ts";
+import { ownerOnlyRefusalResponse, type PaneAccess, type PaneAccessCaller } from "../services/fap/pane-access.ts";
 
 export const SESSION_HISTORY_PATH = "/api/sessions/history";
 export const SESSION_RESUME_PATH = "/api/sessions/resume";
@@ -46,6 +47,8 @@ interface StoreOptions {
   tabs?: { create: typeof tabCreate; start: typeof agentLaunch; close: typeof tabClose };
   launchCheckMs?: number;
   agentResume?: { active(harness: string, session: string): Promise<boolean>; take(harness: string, session: string): void };
+  paneAccess?: PaneAccess;
+  caller?: PaneAccessCaller;
 }
 
 const CLAUDE_SESSION = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -161,8 +164,22 @@ export async function handleSessionHistoryRequest(request: Request, url: URL, op
   if (!isSessionHistoryAgent(agent)) return badRequest("invalid_agent", "agent must name an agent whose sessions are listed");
   const paneId = url.searchParams.get("pane_id");
   if (paneId === "") return badRequest("invalid_pane_id", "pane_id must name a pane");
+  const isRestricted = options.paneAccess !== undefined && options.caller !== undefined && options.paneAccess.isRestricted(options.caller);
   let snapshot;
-  try { snapshot = await (options.snapshot ?? sessionSnapshot)(); } catch (error) { return errorResponse(error); }
+  try {
+    snapshot = await (options.snapshot ?? (isRestricted ? () => options.paneAccess!.readAuthoritativeSnapshot() : sessionSnapshot))();
+    if (options.paneAccess !== undefined && options.snapshot !== undefined) options.paneAccess.observeSnapshot(snapshot);
+  } catch (error) {
+    return isRestricted ? ownerOnlyRefusalResponse() : errorResponse(error);
+  }
+  if (isRestricted) {
+    const deniedWs = await options.paneAccess!.authorizeWorkspaces(options.caller!, [workspaceId], { destructive: false, checkFolder: true });
+    if (deniedWs !== null) return deniedWs;
+    if (paneId !== null) {
+      const deniedPane = await options.paneAccess!.authorizePanes(options.caller!, [paneId]);
+      if (deniedPane !== null) return deniedPane;
+    }
+  }
   if (!snapshot.workspaces.some((entry) => entry.workspace_id === workspaceId)) {
     return jsonResponse({ error: { code: "workspace_not_found", message: "no such workspace" } }, 404);
   }
@@ -175,6 +192,11 @@ export async function handleSessionHistoryRequest(request: Request, url: URL, op
   }
   const cwd = workspaceFolder(snapshot, workspaceId);
   if (cwd === null) return jsonResponse({ error: { code: "no_folder", message: "the workspace has no folder to list sessions for" } }, 409);
+  // Authorize the EXACT resolved checkout/folder (including retained worktree.checkout_path) before listing sessions!
+  if (isRestricted) {
+    const deniedFolder = await options.paneAccess!.authorizeFilePath(options.caller!, cwd, { paneId, workspaceId });
+    if (deniedFolder !== null) return deniedFolder;
+  }
   let sessions;
   if (agent === "claude" && paneId !== null) {
     const found = await paneStore(paneId, options, { reportedClaude: pane?.agent === "claude" });
@@ -260,14 +282,31 @@ async function resumeIn(
 ): Promise<Response> {
   using lock = lockSessionResume("claude", sessionId);
   if (!lock) return inProgress();
+  const isRestricted = options.paneAccess !== undefined && options.caller !== undefined && options.paneAccess.isRestricted(options.caller);
   let snapshot;
-  try { snapshot = await (options.snapshot ?? sessionSnapshot)(); } catch (error) { return errorResponse(error); }
+  try {
+    snapshot = await (options.snapshot ?? (isRestricted ? () => options.paneAccess!.readAuthoritativeSnapshot() : sessionSnapshot))();
+    if (options.paneAccess !== undefined && options.snapshot !== undefined) options.paneAccess.observeSnapshot(snapshot);
+  } catch (error) {
+    return isRestricted ? ownerOnlyRefusalResponse() : errorResponse(error);
+  }
+  if (isRestricted) {
+    const deniedWs = await options.paneAccess!.authorizeWorkspaces(options.caller!, [workspaceId], { destructive: false, checkFolder: true });
+    if (deniedWs !== null) return deniedWs;
+    const deniedPane = await options.paneAccess!.authorizePanes(options.caller!, [paneId]);
+    if (deniedPane !== null) return deniedPane;
+  }
   if (!snapshot.workspaces.some((entry) => entry.workspace_id === workspaceId)) return refuse(404, "workspace_not_found", "no such workspace");
   const source = snapshot.panes.find((pane) => pane.pane_id === paneId);
   if (source === undefined) return refuse(409, "stale_source", "the pane the list came from is gone: list the sessions again");
   if (source.workspace_id !== workspaceId) return badRequest("pane_not_in_workspace", "pane_id must name a pane of the workspace");
   const cwd = workspaceFolder(snapshot, workspaceId);
   if (cwd === null) return refuse(409, "no_folder", "the workspace has no folder to list sessions for");
+  // Authorize the EXACT resolved checkout/folder (including retained worktree.checkout_path) before resuming!
+  if (isRestricted) {
+    const deniedFolder = await options.paneAccess!.authorizeFilePath(options.caller!, cwd, { paneId, workspaceId });
+    if (deniedFolder !== null) return deniedFolder;
+  }
   const found = await paneStore(paneId, options, { reportedClaude: source.agent === "claude" });
   if (found === null) return storeUnknown();
   const { store } = found;
@@ -277,6 +316,7 @@ async function resumeIn(
   }
   if (await options.agentResume?.active("claude", sessionId)) return refuse(409, "session_in_use", "an agent's child is running this session");
   for (const pane of snapshot.panes) {
+    if (isRestricted && (pane.fap_owner_only === true || options.paneAccess!.isKnownPrivatePane(pane.pane_id))) continue;
     if (pane.pane_id.includes("/") || resumeSessionId("claude", pane.agent_session) !== sessionId) continue;
     const showing = pane.pane_id === paneId ? found : await paneStore(pane.pane_id, options, { reportedClaude: pane.agent === "claude" });
     if (showing?.store.place === store.place) {

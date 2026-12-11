@@ -6,19 +6,24 @@
   RPC protocol types.
 
 ### Fixed
-- Feature-OFF startup isolation: when `experimentalFapHandoff` is off (default), the host creates
-  no `ThreadHub` or status collector hook and performs zero lock-file I/O, ignoring any leftover or
-  corrupt lock file without blocking local `/ws/fap` writes.
-- Handed-off `hc` terminals are labeled `ovis.fap_owner_only="1"` and hidden or refused (`403
-  owner_only`) for open LAN and Portal visitors across snapshots (with recomputed mixed-tab sidebar
-  status), `/api/pane/*` (including repeated query params and media-type-agnostic JSON bodies),
-  file/directory/diff/git/PR/session-history routes, `/api/seen`, push/webhook deliveries, and `/ws`.
-- Terminal handoff now enforces ownership for both `takeover` and `co-attach`, resolves canonical
-  thread UUIDs fresh and rewrites outbound mutating params to the checked UUID, preserves confirmed
-  `launchedPaneId` on post-launch failures, validates split eligibility and confirms thread stop on
-  interrupt, and validates local trusted endpoints without echoing URLs or `argv` in responses.
-- Lock recovery fails closed until initial baseline completes and on corrupt lock files, scopes
-  locks and tombstones by `(herdrIdentity, threadId, paneId)` without a drop cap, requires both
-  `threadId` and `paneId` on release, and returns `500` if persisting a release fails.
-- Replayed events before `replay_complete` (including resumed `from_seq`/`from_turn` subscriptions)
-  are always marked `replayed: true` so push and webhook alerts never re-fire on historical failures.
+- Feature-OFF startup isolation and always-on privacy authority: when `experimentalFapHandoff` is off
+  (default), the host creates no `ThreadHub` and performs zero lock-file I/O, ignoring any leftover or
+  corrupt lock file without blocking local `/ws/fap` writes, while a single always-on `PaneAccess`
+  authority still classifies live and closed-retained `fap_owner_only` panes fail-closed.
+- Handed-off `hc` terminals labeled `ovis.fap_owner_only="1"` are hidden or refused (`403 owner_only`)
+  for open LAN visitors, Portal visitors, and peer bridges (`bridgeAuthorized`, `x-ovis-peer-bridge: 1`,
+  and vouched peer PCs) across snapshots (stripping hidden `parent_pane_id` and recomputing tab/workspace
+  roll-up status), remote frames, `/ws`, `/api/pane/*` (including directional swap neighbor resolution),
+  `/api/workspace/*` (including `close_group` sibling expansion), `/api/fs/*` (final realpath
+  authorization after route body-size checks), `/api/sessions/*` (retained checkout paths), `/api/seen`,
+  and push/webhook alerts (with privacy retained across pane close).
+- Terminal handoff preserves confirmed `launchedPaneId` even when post-split snapshots fail, checks
+  `bindHandoffPane` persistence results, enforces a strict stopped-status allowlist on takeover,
+  requires live `hc` detach proof before unlocking on `/api/fap/release-handoff`, refuses mutable
+  selector fallbacks while forwarding caller scope, and validates local trusted endpoints without
+  query/fragment/userinfo/arbitrary paths.
+- Lock recovery requires a real non-empty core identity (never `"default"`), verifies live
+  `ovis.fap_thread` and `ovis.handoff_mode` labels with a snapshot-vs-bind epoch guard, gates
+  `thread_create` and all write ops behind baseline readiness, propagates real POSIX parent-directory
+  fsync errors, opens dedicated upstream replay streams when late subscribers request earlier history,
+  and marks replayed events before `replay_complete` with `replayed: true`.

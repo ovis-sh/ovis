@@ -10,7 +10,7 @@ import { handlePluginRequest } from "./plugin-routes.ts";
 import { handlePaneRequest } from "./pane-routes.ts";
 import { handleTasksRequest } from "./tasks-routes.ts";
 import { BACKGROUND_AGENT_PATH, handleBackgroundAgentRequest } from "../panes/background-agent.ts";
-import { agentPrompt, paneGet, sessionSnapshot } from "../herdr/client.ts";
+import { agentPrompt, paneGet } from "../herdr/client.ts";
 import { handlePlanRequest } from "./plan-routes.ts";
 import { handleArtifactsRequest } from "../agents/claude/claude-artifacts.ts";
 import { handleBtwRequest } from "../agents/omp/omp-btw.ts";
@@ -19,8 +19,8 @@ import { ConversationNotStarted, ConversationUnavailable } from "../agents/commo
 import { catalogLocate, handleSideQuestionRequest } from "../panes/side-question.ts";
 import { paneContext } from "../agents/common/pane-context.ts";
 import { handleSessionHistoryRequest, handleSessionResumeRequest, SESSION_HISTORY_PATH, SESSION_RESUME_PATH } from "./session-history-routes.ts";
-import { jsonResponse, setRequestRoute } from "../platform/http.ts";
-import { extractRequestTargets, FAP_OWNER_ONLY_CODE, FAP_OWNER_ONLY_MESSAGE, filterFapOwnerOnlySnapshot, isFapVisitor } from "../services/fap/owner-only-panes.ts";
+import { setRequestRoute } from "../platform/http.ts";
+import type { PaneAccessCaller } from "../services/fap/pane-access.ts";
 import { errorResponse } from "../herdr/worded-errors.ts";
 import type { PromptRequestOptions } from "../panes/prompt-read.ts";
 import { confirmClaudeModelSwitch, handlePromptRequest } from "../panes/prompt.ts";
@@ -43,38 +43,8 @@ function agentModelsHandler(detector: AgentDetector): ReturnType<typeof createAg
 export async function askedRoutes(route: RouteRequest): Promise<RouteAnswer> {
   const { request, url, pathname, ctx, access, bridgeAuthorized, forwarded, requestHost, client, readOnly } = route;
   const { options, shellAgents, agentDetector, agentOffered, agentInstaller, openCodeState, approvals, piReader, orderSequence } = ctx.services;
-  const { serialize, settleAfterTyping, personTyped, machines, broadcastAll, queueFirstMessage, askFirstMessage, isOwnerOnlyPane, isOwnerOnlyTab, isOwnerOnlyWorkspace, isOwnerOnlyPath, ownerOnlyPaneSet } = ctx.services.core;
-  const fapVisitor = isFapVisitor(access, bridgeAuthorized);
-  if (fapVisitor) {
-    const ownerOnlyRefusal = () => {
-      setRequestRoute("owner-refusal");
-      return jsonResponse({ error: { code: FAP_OWNER_ONLY_CODE, message: FAP_OWNER_ONLY_MESSAGE } }, 403);
-    };
-    const targets = await extractRequestTargets(request, url);
-    for (const paneId of targets.paneIds) {
-      if (await isOwnerOnlyPane(paneId)) return ownerOnlyRefusal();
-    }
-    for (const tabId of targets.tabIds) {
-      if (await isOwnerOnlyTab(tabId)) return ownerOnlyRefusal();
-    }
-    const destructiveWorkspace =
-      pathname === "/api/workspace/close"
-      || pathname === "/api/worktree/remove"
-      || pathname === "/api/worktree/remove-checked";
-    const checkWorkspaceFolder =
-      pathname === SESSION_HISTORY_PATH
-      || pathname === SESSION_RESUME_PATH
-      || pathname.startsWith("/api/worktree/");
-    for (const workspaceId of targets.workspaceIds) {
-      if (await isOwnerOnlyWorkspace(workspaceId, { destructive: destructiveWorkspace, checkFolder: checkWorkspaceFolder })) {
-        return ownerOnlyRefusal();
-      }
-    }
-    const basePaneId = targets.paneIds[0];
-    for (const path of targets.paths) {
-      if (await isOwnerOnlyPath(path, basePaneId)) return ownerOnlyRefusal();
-    }
-  }
+  const { serialize, settleAfterTyping, personTyped, machines, broadcastAll, queueFirstMessage, askFirstMessage, paneAccess } = ctx.services.core;
+  const caller: PaneAccessCaller = { access, bridgeAuthorized, headers: request.headers, vouchedPeerPc: route.vouchedPeerDevice !== null };
   // A PC proxy sends its full token for watchers too, with an opt-out from profile refresh.
   const checkAgentProfile = !readOnly && url.searchParams.get("profile-recheck") !== "0";
   const agentsResponse = await handleAgentsRequest(request, pathname, shellAgents, (kind) => agentOffered(kind, checkAgentProfile));
@@ -88,36 +58,38 @@ export async function askedRoutes(route: RouteRequest): Promise<RouteAnswer> {
   const integrationsResponse = await handleIntegrationsRequest(request, pathname);
   if (integrationsResponse) return integrationsResponse;
 
-  const filesResponse = await handleFileRequest(request, url, pathname, { bridgeAuthorized, requestHost, forwarded, client, access });
+  const filesResponse = await handleFileRequest(request, url, pathname, { bridgeAuthorized, requestHost, forwarded, client, access, paneAccess, caller });
   if (filesResponse) return filesResponse;
 
   const workspaceResponse = await handleWorkspaceRequest(request, url, pathname, ctx, broadcastAll, { ask: askFirstMessage, queue: queueFirstMessage }, () => {
     const receipt = orderSequence.moved();
     void machines?.refreshLocal();
     return receipt;
-  }, shellAgents, options.localFiles !== false);
+  }, shellAgents, options.localFiles !== false, { paneAccess, caller });
   if (workspaceResponse) return workspaceResponse;
 
-  const pluginResponse = await handlePluginRequest(request, url, pathname, options);
+  const pluginResponse = await handlePluginRequest(request, url, pathname, { ...options, paneAccess, caller });
   if (pluginResponse) return pluginResponse;
 
-  const paneResponse = await handlePaneRequest(request, url, pathname, { ...options, approvals, serialize, settleAfterTyping, personTyped });
+  const paneResponse = await handlePaneRequest(request, url, pathname, { ...options, approvals, serialize, settleAfterTyping, personTyped, paneAccess, caller });
   if (paneResponse) return paneResponse;
 
+  const authorizePane = (paneId: string): Promise<Response | null> => paneAccess.authorizePanes(caller, [paneId]);
+
   const { omo, gjc, claudeAgents, opencodeAgents, taskAgents, plans } = ctx.services.core.readPaneServices();
-  const tasksResponse = await handleTasksRequest(request, url, pathname, { omo, claudeAgents, opencodeAgents, taskAgents, gjc });
+  const tasksResponse = await handleTasksRequest(request, url, pathname, { omo, claudeAgents, opencodeAgents, taskAgents, gjc, paneAccess, caller });
   if (tasksResponse) return tasksResponse;
 
   // a GET a watching device may make on purpose: a subagent's prose and tool-call arguments (which can carry file
   // contents) are what the live conversation already shows it of the agents of this pane
   if (pathname === BACKGROUND_AGENT_PATH) {
-    return handleBackgroundAgentRequest(request, url, { paneGet, omoPane: (paneId) => omo.sessionOf(paneId) !== null, claudeAgents, opencodeAgents, read: options.backgroundAgentRead });
+    return handleBackgroundAgentRequest(request, url, { paneGet, omoPane: (paneId) => omo.sessionOf(paneId) !== null, claudeAgents, opencodeAgents, read: options.backgroundAgentRead, authorizePane });
   }
 
-  const planResponse = await handlePlanRequest(request, url, pathname, { omo, claudeAgents, plans });
+  const planResponse = await handlePlanRequest(request, url, pathname, { omo, claudeAgents, plans, paneAccess, caller });
   if (planResponse) return planResponse;
 
-  const artifactsResponse = await handleArtifactsRequest(request, url, pathname, { claudeAgents });
+  const artifactsResponse = await handleArtifactsRequest(request, url, pathname, { claudeAgents, authorizePane });
   if (artifactsResponse) return artifactsResponse;
 
   const btwResponse = await handleBtwRequest(request, url, pathname, {
@@ -125,6 +97,7 @@ export async function askedRoutes(route: RouteRequest): Promise<RouteAnswer> {
       (found) => found.source === "omp-transcript" ? found.path : null,
       (error: unknown) => { if (error instanceof ConversationUnavailable) return null; throw error; },
     ),
+    authorizePane,
   });
   if (btwResponse) return btwResponse;
 
@@ -144,6 +117,7 @@ export async function askedRoutes(route: RouteRequest): Promise<RouteAnswer> {
     },
     holdOpen: (seconds) => ctx.timeout(request, seconds),
     locate: catalogLocate(agentDetector),
+    authorizePane,
   });
   if (sideQuestionResponse) return sideQuestionResponse;
 
@@ -152,7 +126,8 @@ export async function askedRoutes(route: RouteRequest): Promise<RouteAnswer> {
     return handleSessionHistoryRequest(request, url, {
       readOnly,
       stores: { codexHome: options.codexHome, opencodeDb: options.opencodeDb, hermesHome: options.hermesHome, piReader },
-      ...(fapVisitor ? { snapshot: async () => filterFapOwnerOnlySnapshot(await sessionSnapshot(), ownerOnlyPaneSet()) } : {}),
+      paneAccess,
+      caller,
     });
   }
 
@@ -163,14 +138,15 @@ export async function askedRoutes(route: RouteRequest): Promise<RouteAnswer> {
       readOnly,
       stores: { codexHome: options.codexHome, opencodeDb: options.opencodeDb, hermesHome: options.hermesHome },
       holdOpen: (seconds) => ctx.timeout(request, seconds),
-      ...(fapVisitor ? { snapshot: async () => filterFapOwnerOnlySnapshot(await sessionSnapshot(), ownerOnlyPaneSet()) } : {}),
+      paneAccess,
+      caller,
     });
   }
 
-  const promptOptions = (): PromptRequestOptions => ({ serialize, codexHome: options.codexHome, claudeTranscript: (paneId) => claudeAgents.sessionOf(paneId)?.path ?? null, readOnly, openCodeStateDir: options.openCodeStateDir, openCodeState, approvals, ...(options.telemetry ? { onAnswering: (paneId: string) => options.telemetry!.answering(paneId) } : {}) });
+  const promptOptions = (): PromptRequestOptions => ({ serialize, codexHome: options.codexHome, claudeTranscript: (paneId) => claudeAgents.sessionOf(paneId)?.path ?? null, readOnly, openCodeStateDir: options.openCodeStateDir, openCodeState, approvals, authorizePane, ...(options.telemetry ? { onAnswering: (paneId: string) => options.telemetry!.answering(paneId) } : {}) });
   const modelResponse = await handlePaneModelRequest(request, url, pathname, { control: (paneId) => paneModelControl(paneId,
     (id, label, card) => confirmClaudeModelSwitch({ paneId: id, label, card, signal: request.signal }, promptOptions())), readOnly,
-    inTerminal: (paneId) => terminalModelReason(paneId) });
+    inTerminal: (paneId) => terminalModelReason(paneId), authorizePane });
   if (modelResponse) return modelResponse;
 
   if (pathname === AGENT_MODELS_PATH) {

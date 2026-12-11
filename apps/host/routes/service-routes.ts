@@ -3,7 +3,7 @@ import { handleTelemetryRequest } from "../services/telemetry.ts";
 import { handlePreferencesRequest } from "../services/preferences.ts";
 import { handleSeenRequest } from "../services/notify/seen.ts";
 import { isFapTarget } from "../services/fap/ops.ts";
-import { FAP_OWNER_ONLY_CODE, FAP_OWNER_ONLY_MESSAGE, isFapVisitor } from "../services/fap/owner-only-panes.ts";
+import { ownerOnlyRefusalResponse, type PaneAccessCaller } from "../services/fap/pane-access.ts";
 import { handleSystemRequest } from "../services/system-stats.ts";
 import { USER_FONTS_PATH } from "../../../packages/protocol/user-fonts.ts";
 import { handleUserFontsRequest } from "../services/user-fonts.ts";
@@ -22,34 +22,26 @@ export function serviceRoutes(route: RouteRequest): RouteAnswer | Promise<RouteA
   // the finishes read in some browser of this server; a watching device reads them and cannot add to them (above)
   if (pathname === "/api/seen") {
     setRequestRoute(pathname);
-    if (isFapVisitor(route.access, route.bridgeAuthorized)) {
-      const { isOwnerOnlyPane } = ctx.services.core;
-      return (async () => {
-        if (request.method === "GET") {
-          const all = seen.list();
+    const { paneAccess } = ctx.services.core;
+    const caller: PaneAccessCaller = { access: route.access, bridgeAuthorized: route.bridgeAuthorized, headers: request.headers, vouchedPeerPc: route.vouchedPeerDevice !== null };
+    if (paneAccess.isRestricted(caller)) {
+      return handleSeenRequest(request, seen, {
+        filterList: async (finishes) => {
           const visible = [];
-          for (const finish of all) {
-            if (finish.pc === "local" && (isFapTarget(finish.pane) || await isOwnerOnlyPane(finish.pane))) continue;
+          for (const finish of finishes) {
+            if (finish.pc === "local" && (isFapTarget(finish.pane) || await paneAccess.isPrivatePane(finish.pane))) continue;
             visible.push(finish);
           }
-          return jsonResponse({ finishes: visible }, 200, { "cache-control": "no-store" });
-        }
-        try {
-          const raw = JSON.parse(await request.clone().text()) as unknown;
-          if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) {
-            const obj = raw as Record<string, unknown>;
-            const pc = typeof obj["pc"] === "string" ? obj["pc"] : "local";
-            const pane = typeof obj["pane"] === "string" ? obj["pane"] : (typeof obj["pane_id"] === "string" ? obj["pane_id"] : undefined);
-            if (pc === "local" && pane !== undefined && (isFapTarget(pane) || await isOwnerOnlyPane(pane))) {
-              setRequestRoute("owner-refusal");
-              return jsonResponse({ error: { code: FAP_OWNER_ONLY_CODE, message: FAP_OWNER_ONLY_MESSAGE } }, 403);
-            }
+          return visible;
+        },
+        authorizeFinish: async (finish) => {
+          if (finish.pc === "local") {
+            if (isFapTarget(finish.pane)) return ownerOnlyRefusalResponse();
+            return paneAccess.authorizePanes(caller, [finish.pane]);
           }
-        } catch {
-          // Non-JSON or empty body: handleSeenRequest will validate and return 400/405.
-        }
-        return handleSeenRequest(request, seen);
-      })();
+          return null;
+        },
+      });
     }
     return handleSeenRequest(request, seen);
   }

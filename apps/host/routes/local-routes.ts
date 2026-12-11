@@ -6,7 +6,7 @@ import { openTailscaleApp, remoteAccess, serveTailscale } from "../services/acce
 import { DEFAULT_PORT } from "../../../packages/protocol/protocol.ts";
 import { machineReadError } from "../services/machines/machine-profile.ts";
 import { NO_ROUTE, tailscaleCli, type RouteAnswer, type RouteRequest } from "./route-request.ts";
-import { filterFapOwnerOnlySnapshot, isFapVisitor } from "../services/fap/owner-only-panes.ts";
+import { isRestrictedViewer, redactOwnerOnlySnapshot, type PaneAccessCaller } from "../services/fap/pane-access.ts";
 
 /** The roster read that never delivers: what another Ovis server asks for a watching device. A PC without it (0.5.16)
  * answers 404, so it is never read actively on a watcher's behalf (machine-api.ts). */
@@ -59,7 +59,10 @@ export function localRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAns
       // another Ovis server reading this PC (its bridge token) applies its own rows; a browser gets this server's
       const snapshot = await (passive ? passiveSnapshot() : clientSnapshot());
       const shown = bridgeAuthorized ? snapshot : browserSnapshot(snapshot);
-      return jsonResponse({ snapshot: isFapVisitor(access, bridgeAuthorized) ? filterFapOwnerOnlySnapshot(shown, ctx.services.core.ownerOnlyPaneSet()) : shown }, 200, wordedHeaders());
+      const paneAccess = ctx.services.core.paneAccess;
+      const caller: PaneAccessCaller = { access, bridgeAuthorized, headers: request.headers, vouchedPeerPc: route.vouchedPeerDevice !== null };
+      const restricted = paneAccess !== undefined ? paneAccess.isRestricted(caller) : isRestrictedViewer(caller);
+      return jsonResponse({ snapshot: restricted ? (paneAccess !== undefined ? paneAccess.redactSnapshot(shown) : redactOwnerOnlySnapshot(shown, new Set())) : shown }, 200, wordedHeaders());
     } catch (error) {
       return options.profile === "machine" ? machineReadError(error, options.machineEngine ?? "herdr", engineRefusal) : errorResponse(error);
     }

@@ -632,7 +632,13 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
       const cwd = typeof params["cwd"] === "string" && params["cwd"] !== "" ? params["cwd"] : undefined;
       const argv = argvOf(params);
       const made = await layouts.split(paneId, direction, { ...(argv === undefined ? {} : { argv }), cwd, env: envOf(params), labels: { ...moveLabel(params), ...labelsOf(params) } });
-      return { pane: (await snapshot()).panes.find((candidate) => candidate.pane_id === made.pane_id) ?? made };
+      let enriched: PaneInfo | undefined;
+      try {
+        enriched = (await snapshot()).panes.find((candidate) => candidate.pane_id === made.pane_id);
+      } catch {
+        // Split already succeeded; never drop `made.pane_id` when a follow-up enrichment snapshot fails.
+      }
+      return { pane: enriched ?? made };
     },
     async "layout.set_split_ratio"(params) {
       const tabId = paneIdOf(params, "tab_id");

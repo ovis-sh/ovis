@@ -68,8 +68,9 @@ import { broadcastMessage, type Client } from "./connections.ts";
 import type { TelemetryIngress, TelemetrySurface } from "../../../packages/protocol/telemetry.ts";
 import { readRawSnapshot, type RawSnapshotHub } from "./status-raw-snapshot.ts";
 import { statusCollectorArgs } from "./status-collector.ts";
-import { attachFapCollectorHooks, createDefaultFapHub, createFapStatusBridge, type FapStatusBridge, isFapTarget, type OwnerOnlyPaneMeta } from "./status-fap.ts";
+import { attachFapCollectorHooks, createDefaultFapHub, createFapStatusBridge, type FapStatusBridge, isFapTarget } from "./status-fap.ts";
 import { experimentalFapHandoffEnabled } from "../services/fap/ops.ts";
+import { createPaneAccess, type PaneAccess } from "../services/fap/pane-access.ts";
 import type { ThreadHub } from "../services/fap/thread-hub.ts";
 import { plain } from "../agents/claude/claude-subagent-files.ts";
 import { ClaudeSubagentStatus } from "../agents/claude/claude-subagent-status.ts";
@@ -153,9 +154,13 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
   );
   const ownedFapHub = fapHub !== undefined && options.fapHub === undefined;
   const canDeliver = (id: string | null | undefined): boolean => id === null || (id === undefined ? !devices.gated : devices.has(id));
+  const paneAccess: PaneAccess = lifetime.register(
+    createPaneAccess({ readSnapshot: sessionSnapshot }),
+    access => { access.resetForHerdrReplace(); },
+  );
   let fapBridge: FapStatusBridge | undefined;
-  const checkOwnerOnlyPane = (paneId: string): boolean | Promise<boolean> => fapBridge?.isOwnerOnlyPane(paneId) ?? false;
-  const alertWebhook = createAlertWebhook({ stateDir: options.stateDir ?? defaultStateDir(), canDeliver, isOwnerOnlyPane: checkOwnerOnlyPane });
+  const checkOwnerOnlyPane = (paneId: string): boolean | Promise<boolean> => paneAccess.isPrivatePane(paneId);
+  const alertWebhook = createAlertWebhook({ stateDir: options.stateDir ?? defaultStateDir(), canDeliver, loopbackHttp: options.pushLoopbackHttp === true, isOwnerOnlyPane: checkOwnerOnlyPane });
   const push = lifetime.register(createPushService({
     stateDir: options.stateDir ?? defaultStateDir(),
     webhook: alertWebhook,
@@ -585,7 +590,11 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     get titleApplied() { return titleApplied; }, set titleApplied(next) { titleApplied = next; },
     get stopped() { return stopped; }, get codex() { return codex; }, get opencodeAgents() { return opencodeAgents; }, get omo() { return omo; }, get gjc() { return gjc; }, get letta() { return letta; }, get ownStatus() { return ownStatus; }, get claudeEnds() { return claudeEnds; }, get claudeAgents() { return claudeAgents; }, get plans() { return plans; }, get taskAgents() { return taskAgents; },
   };
-  const rawSnapshot = (current?: () => boolean): Promise<SessionSnapshot> => readRawSnapshot(snapshotHub, current);
+  const rawSnapshot = async (current?: () => boolean): Promise<SessionSnapshot> => {
+    const snap = await readRawSnapshot(snapshotHub, current);
+    paneAccess.observeSnapshot(snap);
+    return snap;
+  };
   const backgroundOf = (paneId: string): number => {
     const wrapper = ownStatus.wrapper(paneId);
     if (wrapper !== null) return wrapper.status.backgroundOf(paneId);
@@ -656,9 +665,14 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
       const now = sample();
       return now.identity === lifetime.known && now.identity === before.identity && now.epoch === before.epoch;
     };
-    if (!settled()) return sessionSnapshot();
+    if (!settled()) {
+      const snap = await sessionSnapshot();
+      paneAccess.observeSnapshot(snap);
+      return snap;
+    }
     const order = options.orderSequence?.read();
     const raw = await sessionSnapshot();
+    paneAccess.observeSnapshot(raw);
     if (stopped) throw new HerdrError("connect_failed", "The status hub stopped");
     if (!settled()) return raw;
     const identity = before.identity;
@@ -1306,6 +1320,7 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     eventAgent.delete(paneId);
     forgetPaneTranscriptState(paneId);
     bridgeAgents.forget(paneId);
+    paneAccess.markPaneClosed(paneId);
     fapBridge?.paneGone(paneId);
   }
   let holderLostAt = -Infinity;
@@ -1320,7 +1335,7 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     get waits() { return waits; }, get cards() { return cards; }, get ownStatus() { return ownStatus; }, get verification() { return verification; }, get bridgeAgents() { return bridgeAgents; }, get codex() { return codex; }, get claudeEnds() { return claudeEnds; }, get stopped() { return stopped; },
     get liveHerdr() { return liveHerdr; }, set liveHerdr(next) { liveHerdr = next; },
     get holderLostAt() { return holderLostAt; }, set holderLostAt(next) { holderLostAt = next; },
-  }), fapBridge));
+  }), fapBridge, paneAccess));
   if (!remoteHc) {
     ownStatus.start();
     claudeAgents.start();
@@ -1385,13 +1400,7 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     get cards() { return cards; },
     cardTick, clientSnapshot, passiveSnapshot, deliverySnapshot, currentHerdrLifetime, queueHeld, countVisit, machines, broadcastAll, logPushError, collector: tracked, waitTimer, hookTurn, contextChanged, codexLooks: () => codex.looks(),
     fapHub,
+    paneAccess,
     fapSeen: (finish: Parameters<FapStatusBridge["seen"]>[0]) => fapBridge?.seen(finish),
-    markOwnerOnlyPane: (paneId: string, meta?: OwnerOnlyPaneMeta) => fapBridge?.markOwnerOnlyPane(paneId, meta),
-    ownerOnlyPaneSet: (): ReadonlySet<string> => fapBridge?.ownerOnlyPaneSet() ?? new Set(),
-    isKnownOwnerOnlyPane: (paneId: string): boolean => fapBridge?.isKnownOwnerOnlyPane(paneId) ?? false,
-    isOwnerOnlyPane: (paneId: string): Promise<boolean> => fapBridge?.isOwnerOnlyPane(paneId) ?? Promise.resolve(false),
-    isOwnerOnlyTab: (tabId: string): Promise<boolean> => fapBridge?.isOwnerOnlyTab(tabId) ?? Promise.resolve(false),
-    isOwnerOnlyWorkspace: (workspaceId: string, wsOptions?: { readonly destructive?: boolean; readonly checkFolder?: boolean }): Promise<boolean> => fapBridge?.isOwnerOnlyWorkspace(workspaceId, wsOptions) ?? Promise.resolve(false),
-    isOwnerOnlyPath: (targetPath: string, basePaneId?: string): Promise<boolean> => fapBridge?.isOwnerOnlyPath(targetPath, basePaneId) ?? Promise.resolve(false),
   };
 }

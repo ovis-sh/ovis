@@ -9,7 +9,7 @@ import { CompletionTracker } from "../../panes/completion.ts";
 import { HerdrProfileState } from "./herdr-profile-state.ts";
 import type { PushService } from "../notify/push-payload.ts";
 import { MachineManager } from "./machines.ts";
-import { type FieldKind, ROW_FIELDS, remoteSnapshot } from "./remote-frames.ts";
+import { type FieldKind, ROW_FIELDS, remoteFrame, remoteSnapshot } from "./remote-frames.ts";
 
 const protocol = join(import.meta.dir, "../../../../packages/protocol");
 /** What a named type of the wire types holds, as remote-frames.ts reads it. */
@@ -75,6 +75,38 @@ it("refuses a snapshot with any row field of another kind, wherever the row is",
   expect(remoteSnapshot(snapshot([], { agents: [{ pane_id: "p1", name: 3 }] }))).toBeNull();
   expect(remoteSnapshot(snapshot([], { workspaces: [{ workspace_id: "w", label: null }] }))).toBeNull();
   expect(remoteSnapshot(snapshot([], { tabs: [{ tab_id: "t", number: "1" }] }))).toBeNull();
+});
+
+it("drops fap_owner_only panes fail-closed and strips private FAP fields from remote snapshots and frames", () => {
+  const mixed = {
+    protocol: 22,
+    version: "0.1.23",
+    workspaces: [{ workspace_id: "w", label: "W", number: 1, active_tab_id: "t1", agent_status: "blocked", focused: false, pane_count: 2, tab_count: 1 }],
+    tabs: [{ tab_id: "t1", workspace_id: "w", label: "T", number: 1, agent_status: "blocked", focused: false, pane_count: 2 }],
+    layouts: [{ workspace_id: "w", tab_id: "t1", area: { x: 0, y: 0, width: 100, height: 100 }, focused_pane_id: "p-secret", panes: [{ pane_id: "p1", focused: false, rect: { x: 0, y: 0, width: 50, height: 100 } }, { pane_id: "p-secret", focused: true, rect: { x: 50, y: 0, width: 50, height: 100 } }], splits: [], zoomed: false }],
+    agents: [
+      { pane_id: "p1", agent_status: "idle" },
+      { pane_id: "p-secret", agent_status: "blocked" },
+    ],
+    panes: [
+      { ...pane, pane_id: "p1", agent_status: "idle", parent_pane_id: "p-secret", fap_thread: "stale-meta" },
+      { ...pane, pane_id: "p-secret", agent_status: "blocked", fap_owner_only: true, fap_thread: "thr-secret", fap_handoff_mode: "takeover" },
+    ],
+  };
+
+  const sanitized = remoteSnapshot(mixed);
+  expect(sanitized).not.toBeNull();
+  expect(sanitized!.panes.map((row) => row.pane_id)).toEqual(["p1"]);
+  expect("parent_pane_id" in sanitized!.panes[0]!).toBe(false);
+  expect("fap_thread" in sanitized!.panes[0]!).toBe(false);
+  expect(sanitized!.tabs[0]).toMatchObject({ pane_count: 1, agent_status: "idle" });
+  expect(sanitized!.workspaces[0]).toMatchObject({ pane_count: 1, agent_status: "idle" });
+
+  const frame = remoteFrame(JSON.stringify({ type: "snapshot", snapshot: mixed }));
+  expect(frame?.type).toBe("snapshot");
+  if (frame?.type === "snapshot") {
+    expect(frame.snapshot.panes.map((row) => row.pane_id)).toEqual(["p1"]);
+  }
 });
 
 const dirs: string[] = [];

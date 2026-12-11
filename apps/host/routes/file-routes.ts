@@ -2,7 +2,7 @@
  * The dispatcher in index.ts runs the access gate first and hands over who asks: a page's media
  * plays only for the client and device that rendered it (file-page.ts).
  */
-import { isAbsolute, sep } from "node:path";
+import { isAbsolute, resolve, sep } from "node:path";
 
 import type { ProjectFavicon } from "../../../packages/protocol/files.ts";
 import type { Access } from "../services/access/access.ts";
@@ -18,9 +18,10 @@ import { badRequest, isJsonObject, jsonResponse, setRequestRoute } from "../plat
 import { errorResponse } from "../herdr/worded-errors.ts";
 import { paneContext, resolveAgent } from "../agents/common/pane-context.ts";
 import { findProjectFavicon } from "../services/files/project-favicon.ts";
+import type { PaneAccess, PaneAccessCaller } from "../services/fap/pane-access.ts";
 
 /** Who asks, as the dispatcher's access gate worked it out. */
-export interface FileRequester { bridgeAuthorized: boolean; requestHost: string | null; forwarded: boolean; client: string | null; access: Access }
+export interface FileRequester { bridgeAuthorized: boolean; requestHost: string | null; forwarded: boolean; client: string | null; access: Access; paneAccess?: PaneAccess; caller?: PaneAccessCaller }
 
 const mayBeClaudeTemp = (path: string): boolean => claudeTempBases().some((base) => path.startsWith(base + sep));
 
@@ -33,7 +34,8 @@ async function claudeTempFolder(paneId: string): Promise<string | null> {
   } catch { return null; }
 }
 
-export async function handleFileRequest(request: Request, url: URL, pathname: string, { bridgeAuthorized, requestHost, forwarded, client, access }: FileRequester): Promise<Response | null> {
+export async function handleFileRequest(request: Request, url: URL, pathname: string, requester: FileRequester): Promise<Response | null> {
+  const { client } = requester;
   if (pathname === "/api/fs/stat" || pathname === "/api/fs/file" || pathname === "/api/fs/favicon") {
     setRequestRoute(pathname);
     if (request.method !== "GET" && request.method !== "HEAD") return badRequest("method_not_allowed", "use GET");
@@ -41,7 +43,7 @@ export async function handleFileRequest(request: Request, url: URL, pathname: st
     // a device revoked, or a client signed out, while this request finds and draws a page gets none
     // of its media addresses (file-page.ts)
     const watch = watchPageMedia();
-    try { return await fileRoute(request, url, pathname, { bridgeAuthorized, requestHost, forwarded, client, access }, watch); } catch (error) { return errorResponse(error); } finally { watch.done(); }
+    try { return await fileRoute(request, url, pathname, requester, watch); } catch (error) { return errorResponse(error); } finally { watch.done(); }
   }
 
   // a text file read to edit and saved (file-edit.ts); who may is checked by the dispatcher (textEditAllowed)
@@ -49,7 +51,7 @@ export async function handleFileRequest(request: Request, url: URL, pathname: st
     setRequestRoute(pathname);
     if (request.method !== "GET" && request.method !== "PUT") return badRequest("method_not_allowed", "use GET or PUT");
     if (crossSiteFileRead(request)) return jsonResponse({ error: { code: "cross_site", message: "A file is edited from this app only" } }, 403);
-    try { return await textRoute(request, url); } catch (error) {
+    try { return await textRoute(request, url, requester); } catch (error) {
       if (error instanceof TextEditRefused) return jsonResponse({ error: { code: error.code, message: error.message, ...(error.revision ? { revision: error.revision } : {}) } }, error.status);
       return errorResponse(error);
     }
@@ -67,11 +69,22 @@ export async function handleFileRequest(request: Request, url: URL, pathname: st
 }
 
 /** GET and PUT /api/fs/text (packages/protocol/files.ts): the pane's folder is the one a file may be edited in. */
-async function textRoute(request: Request, url: URL): Promise<Response> {
+async function textRoute(request: Request, url: URL, { paneAccess, caller }: Pick<FileRequester, "paneAccess" | "caller">): Promise<Response> {
   if (request.method === "GET") {
     const paneId = url.searchParams.get("pane_id") ?? "";
     if (paneId === "") return badRequest("missing_pane", "pane_id is required");
-    return textAnswer(await fileTask({ op: "text-read", path: url.searchParams.get("path") ?? "", cwd: (await paneContext(paneId)).cwd }));
+    if (paneAccess !== undefined && caller !== undefined) {
+      const deniedPane = await paneAccess.authorizePanes(caller, [paneId]);
+      if (deniedPane !== null) return deniedPane;
+    }
+    const cwd = (await paneContext(paneId)).cwd;
+    const rawPath = url.searchParams.get("path") ?? "";
+    if (paneAccess !== undefined && caller !== undefined && rawPath.trim() !== "") {
+      const finalTarget = isAbsolute(rawPath) ? resolve(rawPath) : resolve(cwd, rawPath);
+      const deniedPath = await paneAccess.authorizeFilePath(caller, finalTarget, { paneId });
+      if (deniedPath !== null) return deniedPath;
+    }
+    return textAnswer(await fileTask({ op: "text-read", path: rawPath, cwd }));
   }
   // JSON only: a form or a text/plain body from another page is refused before it is read
   if (request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/json") return jsonResponse({ error: { code: "invalid_content_type", message: "send application/json" } }, 415);
@@ -84,7 +97,16 @@ async function textRoute(request: Request, url: URL): Promise<Response> {
   const { pane_id: paneId, path, revision, text } = body;
   if (typeof paneId !== "string" || paneId === "") return badRequest("missing_pane", "pane_id is required");
   if (typeof path !== "string" || typeof revision !== "string" || typeof text !== "string") return badRequest("invalid_body", "path, revision and text are strings");
+  if (paneAccess !== undefined && caller !== undefined) {
+    const deniedPane = await paneAccess.authorizePanes(caller, [paneId]);
+    if (deniedPane !== null) return deniedPane;
+  }
   const cwd = (await paneContext(paneId)).cwd;
+  if (paneAccess !== undefined && caller !== undefined && path.trim() !== "") {
+    const finalTarget = isAbsolute(path) ? resolve(path) : resolve(cwd, path);
+    const deniedPath = await paneAccess.authorizeFilePath(caller, finalTarget, { paneId });
+    if (deniedPath !== null) return deniedPath;
+  }
   return jsonResponse(saveEditableText(path, cwd, revision, text));
 }
 
@@ -95,13 +117,21 @@ function textAnswer(result: TextTaskResult): Response {
 }
 
 /** GET/HEAD /api/fs/stat, /api/fs/file and /api/fs/favicon, past the method and site checks. */
-async function fileRoute(request: Request, url: URL, pathname: string, { bridgeAuthorized, requestHost, forwarded, client, access }: FileRequester, watch: ReturnType<typeof watchPageMedia>): Promise<Response> {
+async function fileRoute(request: Request, url: URL, pathname: string, { bridgeAuthorized, requestHost, forwarded, client, access, paneAccess, caller }: FileRequester, watch: ReturnType<typeof watchPageMedia>): Promise<Response> {
   if (pathname === "/api/fs/favicon") {
     const root = url.searchParams.get("root") ?? "";
     if (root.trim() === "") return badRequest("missing_root", "root is required");
+    if (paneAccess !== undefined && caller !== undefined) {
+      const deniedRoot = await paneAccess.authorizeFilePath(caller, root);
+      if (deniedRoot !== null) return deniedRoot;
+    }
     return jsonResponse({ icon: await findProjectFavicon(root) } satisfies ProjectFavicon);
   }
   const paneId = url.searchParams.get("pane_id");
+  if (paneId && paneAccess !== undefined && caller !== undefined) {
+    const deniedPane = await paneAccess.authorizePanes(caller, [paneId]);
+    if (deniedPane !== null) return deniedPane;
+  }
   let cwd: string | null = null;
   let paneUnread = false;
   if (paneId) {
@@ -109,9 +139,31 @@ async function fileRoute(request: Request, url: URL, pathname: string, { bridgeA
   }
   const path = url.searchParams.get("path") ?? "";
   const found = await findFile(path, cwd, () => paneId ? claudeTempFolder(paneId) : Promise.resolve(null), paneId ? mayBeClaudeTemp : undefined);
-  if (found === null && paneUnread && !isAbsolute(path)) return jsonResponse({ error: { code: "pane_unknown", message: "the pane a relative path belongs to could not be read" } }, 404);
-  if (found === null) return jsonResponse({ error: { code: "not_found", message: "no readable file at that path" } }, 404);
-  if ("candidates" in found) return jsonResponse({ error: { code: "ambiguous_path", message: "several files have that name", candidates: found.candidates } }, 409);
+  if (found === null) {
+    if (paneAccess !== undefined && caller !== undefined && path.trim() !== "") {
+      const candidatePath = isAbsolute(path) || path === "~" || path.startsWith("~/") ? path : (cwd !== null ? resolve(cwd, path) : null);
+      if (candidatePath !== null) {
+        const deniedMissing = await paneAccess.authorizeFilePath(caller, candidatePath, { paneId });
+        if (deniedMissing !== null) return deniedMissing;
+      }
+    }
+    if (paneUnread && !isAbsolute(path)) return jsonResponse({ error: { code: "pane_unknown", message: "the pane a relative path belongs to could not be read" } }, 404);
+    return jsonResponse({ error: { code: "not_found", message: "no readable file at that path" } }, 404);
+  }
+  if ("candidates" in found) {
+    if (paneAccess !== undefined && caller !== undefined) {
+      for (const candidate of found.candidates) {
+        const deniedCandidate = await paneAccess.authorizeFilePath(caller, candidate, { paneId });
+        if (deniedCandidate !== null) return deniedCandidate;
+      }
+    }
+    return jsonResponse({ error: { code: "ambiguous_path", message: "several files have that name", candidates: found.candidates } }, 409);
+  }
+  // Authorize the EXACT final resolved realpath that will actually be stat'd or opened.
+  if (paneAccess !== undefined && caller !== undefined) {
+    const deniedReal = await paneAccess.authorizeFilePath(caller, found.info.path, { paneId });
+    if (deniedReal !== null) return deniedReal;
+  }
   const mediaSource = bridgeAuthorized || (access.level === "full" && access.via === "relay") ? null : pageMediaSource(requestHost, isSecureRequest(request), forwarded ? request.headers.get("x-forwarded-host") : null);
   // its media plays only for the client address that rendered it, and ends with that device (file-page.ts)
   const media = mediaSource === null ? null : { source: mediaSource, client, device: access.level === "full" ? access.device?.id ?? null : null };

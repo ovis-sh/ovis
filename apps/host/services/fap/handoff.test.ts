@@ -245,11 +245,32 @@ describe("buildTerminalHandoff 3-tier FAP-to-hc policy", () => {
       )).toMatchObject({ ok: true, plan: { mode: "fork", argv: ["omo", "--fork", "sess-123"] } });
     }
 
-    // Non-loopback or userinfo URL rejected for opencode.
-    for (const badUrl of ["https://evil.example:4096", "http://10.0.0.5:4096", "http://user:pass@127.0.0.1:4096", "--flag"]) {
+    // Non-loopback, userinfo, query, fragment, or arbitrary path URLs are rejected for opencode and codex (Small #1).
+    for (const badUrl of [
+      "https://evil.example:4096",
+      "http://10.0.0.5:4096",
+      "http://user:pass@127.0.0.1:4096",
+      "http://127.0.0.1:4096/?token=secret",
+      "http://127.0.0.1:4096/secret-token",
+      "http://127.0.0.1:4096/#frag",
+      "http://127.0.0.1:4096?",
+      "--flag",
+    ]) {
       expect(buildTerminalHandoff(
         base({ harness: "opencode" }),
         { mode: "co-attach", serverUrl: badUrl },
+      )).toMatchObject({ ok: false, error: { code: "invalid_shared_endpoint" } });
+      expect(buildTerminalHandoff(
+        base({ harness: "codex", surface: "app-server" }),
+        { mode: "co-attach", socketUrl: badUrl },
+      )).toMatchObject({ ok: false, error: { code: "invalid_shared_endpoint" } });
+    }
+
+    // Unix socket paths with query or fragment characters are also rejected.
+    for (const badUnix of ["unix:///tmp/codex.sock?token=abc", "unix:///tmp/codex.sock#frag", "/tmp/omo.sock?secret=1"]) {
+      expect(buildTerminalHandoff(
+        base({ harness: "omo" }),
+        { mode: "co-attach", rpcSocket: badUnix },
       )).toMatchObject({ ok: false, error: { code: "invalid_shared_endpoint" } });
     }
   });

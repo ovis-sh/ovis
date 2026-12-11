@@ -30,9 +30,9 @@ function parseChange(body: Record<string, unknown>): PaneModelChange | Response 
   return badRequest("invalid_model_change", "Name either a model or an effort.");
 }
 
-export type PaneModelSources = { control: (paneId: string) => Promise<ModelControl | null>; readOnly: boolean; inTerminal?: (paneId: string) => Promise<string | null> };
+export type PaneModelSources = { control: (paneId: string) => Promise<ModelControl | null>; readOnly: boolean; inTerminal?: (paneId: string) => Promise<string | null>; authorizePane?: (paneId: string) => Promise<Response | null> };
 
-export async function handlePaneModelRequest(request: Request, url: URL, pathname: string, { control, readOnly, inTerminal }: PaneModelSources): Promise<Response | null> {
+export async function handlePaneModelRequest(request: Request, url: URL, pathname: string, { control, readOnly, inTerminal, authorizePane }: PaneModelSources): Promise<Response | null> {
   const refused = async (paneId: string) => noControl(await inTerminal?.(paneId).catch(() => null) ?? null);
   if (pathname !== "/api/pane/model") return null;
   setRequestRoute(pathname);
@@ -40,6 +40,10 @@ export async function handlePaneModelRequest(request: Request, url: URL, pathnam
     if (request.method === "GET") {
       const paneId = url.searchParams.get("pane_id");
       if (!paneId) return badRequest("missing_pane_id", "pane_id query parameter is required");
+      if (authorizePane !== undefined) {
+        const denied = await authorizePane(paneId);
+        if (denied !== null) return denied;
+      }
       const found = await control(paneId);
       const state = await found?.read();
       return state ? jsonResponse(state) : await refused(paneId);
@@ -51,6 +55,10 @@ export async function handlePaneModelRequest(request: Request, url: URL, pathnam
     const parsed = parseChange(body);
     if (parsed instanceof Response) return parsed;
     const { pane_id: paneId, ...change } = parsed;
+    if (authorizePane !== undefined) {
+      const denied = await authorizePane(paneId);
+      if (denied !== null) return denied;
+    }
     const found = await control(paneId);
     const before = await found?.read();
     if (!found || !before) return await refused(paneId);

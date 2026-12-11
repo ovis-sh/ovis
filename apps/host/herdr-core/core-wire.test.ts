@@ -3153,4 +3153,30 @@ describe("a pane's screen read", () => {
     await detection("t1", socket);
     expect(cores[0]!.calls.filter((call) => call.method === "terminal.list").length - before).toBe(2);
   });
+
+  it("returns made pane from pane.split even if the post-split enrichment snapshot fails (Item 5)", async () => {
+    const { paneSplit } = await import("../herdr/client.ts");
+    const t1 = terminal("t1", { labels: { "herdr.space": "ws-1", "herdr.tab": "tab-1" } });
+    const terminals = [t1];
+    let listCalls = 0;
+    let docSetDone = false;
+    const { socket } = await setup(terminals, {
+      "doc.get": () => ({ value: null, version: 1 }),
+      "doc.set": () => { docSetDone = true; return { version: 2 }; },
+      "terminal.run": (params) => {
+        const made = terminal("t-split", { labels: (params["labels"] as Record<string, string>) ?? {} });
+        terminals.push(made);
+        return { address: "t-split", argv: [] };
+      },
+      "terminal.list": () => {
+        listCalls += 1;
+        // Fail the outer enrichment snapshot that runs AFTER doc.set completes.
+        if (docSetDone) throw new Error("transient snapshot error after split");
+        return { terminals };
+      },
+    });
+    const pane = await paneSplit("t1", "right", false, socket);
+    expect(pane.pane_id).toBe("t-split");
+    expect(listCalls).toBeGreaterThanOrEqual(2);
+  });
 });

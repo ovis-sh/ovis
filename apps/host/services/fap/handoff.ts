@@ -116,6 +116,7 @@ function trustedRuntimeRoots(extra: readonly string[] = []): string[] {
 
 function isSafeLocalSocketPath(rawPath: string, extraTrustedDirs?: readonly string[]): boolean {
   if (rawPath === "" || rawPath.startsWith("-") || hasControlOrSpace(rawPath)) return false;
+  if (rawPath.includes("?") || rawPath.includes("#")) return false;
   if (!isAbsolute(rawPath)) return false;
   const segments = rawPath.split(/[\\/]/);
   if (segments.includes("..")) return false;
@@ -129,6 +130,7 @@ function isSafeLocalSocketPath(rawPath: string, extraTrustedDirs?: readonly stri
 
 function isTrustedLoopbackUrl(raw: string, allowedProtocols: ReadonlySet<string>): boolean {
   if (raw === "" || raw.startsWith("-") || hasControlOrSpace(raw)) return false;
+  if (raw.includes("?") || raw.includes("#")) return false;
   let parsed: URL;
   try {
     parsed = new URL(raw);
@@ -137,6 +139,8 @@ function isTrustedLoopbackUrl(raw: string, allowedProtocols: ReadonlySet<string>
   }
   if (!allowedProtocols.has(parsed.protocol)) return false;
   if (parsed.username !== "" || parsed.password !== "") return false;
+  if (parsed.search !== "" || parsed.hash !== "") return false;
+  if (parsed.pathname !== "" && parsed.pathname !== "/") return false;
   return LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase());
 }
 

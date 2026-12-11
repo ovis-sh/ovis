@@ -17,6 +17,7 @@ export interface BackgroundAgentDeps {
   opencodeAgents?: Pick<OpencodeSubagentStatus, "ensure" | "sessionOf" | "beginRead">;
   read?: ((parentPath: string, agentId: string) => ReturnType<typeof backgroundAgentDetail> | Promise<ReturnType<typeof backgroundAgentDetail>>) | undefined;
   now?: () => number;
+  authorizePane?: (paneId: string) => Promise<Response | null>;
 }
 
 type Session = "omo" | "other" | { path: string; live: boolean; startedAt: number | null } | { store: string; session: string } | null;
@@ -49,6 +50,10 @@ export async function handleBackgroundAgentRequest(request: Request, url: URL, d
   if (!paneId) return badRequest("missing_pane_id", "pane_id query parameter is required");
   if (!agentId) return badRequest("missing_agent_id", "agent_id query parameter is required");
   if (!validDetailId(agentId)) return badRequest("invalid_agent_id", "agent_id must be a word of letters, digits, - and _, at most 128 characters");
+  if (deps.authorizePane !== undefined) {
+    const denied = await deps.authorizePane(paneId);
+    if (denied !== null) return denied;
+  }
   const session = async (): Promise<Session> => {
     if (deps.omoPane(paneId)) return "omo";
     const begun = deps.opencodeAgents?.beginRead();

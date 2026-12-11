@@ -8,13 +8,14 @@ import { HerdrError, pluginActionInvoke, pluginActionList, pluginList, pluginLog
 import { badRequest, jsonResponse, readJsonObject, setRequestRoute } from "../platform/http.ts";
 import { errorResponse } from "../herdr/worded-errors.ts";
 import { PLUGIN_LOG_LIMIT, pluginActionResult, pluginLogEntry, pluginPaneContext, waitForPluginAction } from "../services/plugin-actions.ts";
+import type { PaneAccess, PaneAccessCaller } from "../services/fap/pane-access.ts";
 
 /** How herdr's plugin manifests name the platform this server (and so its herdr) runs on. */
 const PLUGIN_PLATFORM = process.platform === "win32" ? "windows" : process.platform === "darwin" ? "macos" : "linux";
 const PLUGIN_ACTION_WAIT_MS = 5_000;
 const livePaneIds = async (timeoutMs?: number): Promise<string[]> => (await sessionSnapshot(undefined, timeoutMs)).panes.map((pane) => pane.pane_id);
 
-export async function handlePluginRequest(request: Request, url: URL, pathname: string, options: { pluginActionWaitMs?: number }): Promise<Response | null> {
+export async function handlePluginRequest(request: Request, url: URL, pathname: string, options: { pluginActionWaitMs?: number; paneAccess?: PaneAccess; caller?: PaneAccessCaller }): Promise<Response | null> {
   if (pathname === "/api/plugins/actions") {
     setRequestRoute(pathname);
     if (request.method !== "GET") return badRequest("method_not_allowed", "use GET");
@@ -61,6 +62,10 @@ export async function handlePluginRequest(request: Request, url: URL, pathname: 
     if (typeof payload.plugin_id !== "string" || payload.plugin_id.length === 0) return badRequest("missing_plugin_id", "plugin_id is required");
     if (typeof payload.action_id !== "string" || payload.action_id.length === 0) return badRequest("missing_action_id", "action_id is required");
     if (payload.pane_id !== undefined && (typeof payload.pane_id !== "string" || payload.pane_id.length === 0)) return badRequest("invalid_pane_id", "pane_id must be a pane's ID");
+    if (payload.pane_id !== undefined && options.paneAccess !== undefined && options.caller !== undefined) {
+      const denied = await options.paneAccess.authorizePanes(options.caller, [payload.pane_id]);
+      if (denied !== null) return denied;
+    }
     try {
       let context: PluginInvocationContext | undefined;
       if (payload.pane_id !== undefined) {

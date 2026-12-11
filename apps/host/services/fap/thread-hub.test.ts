@@ -43,6 +43,11 @@ function fakeLink() {
     async call(op, params) {
       calls.push({ op, params });
       if (nextCallResult !== undefined) return nextCallResult(op, params);
+      if (op === "thread_read") {
+        const obj = typeof params === "object" && params !== null && !Array.isArray(params) ? (params as JsonObject) : undefined;
+        const thread = obj !== undefined && typeof obj["thread"] === "string" ? obj["thread"] : "t-1";
+        return { kind: "ok", id: thread };
+      }
       if (op === "thread_create") return { kind: "ok", thread: "t-created", prompt: { turn_id: "turn-1" } };
       if (op === "thread_send") {
         const obj = typeof params === "object" && params !== null && !Array.isArray(params) ? (params as JsonObject) : undefined;
@@ -890,5 +895,234 @@ describe("ThreadHub lazy active-only multiplexer", () => {
     ]);
     await subTurn.return?.();
     await hub.close();
+  });
+
+  it("refuses mutable-selector fallback when thread_read omits id and forwards caller scope (Item 7)", async () => {
+    const readParamsSeen: Array<Record<string, unknown>> = [];
+    let returnId = false;
+    const link: Link = {
+      async hello() {
+        return { link: 1, ops: ["thread_read", "thread_send"], access: "operate", preset_ceiling: "auto" };
+      },
+      async call(op, params): Promise<Result> {
+        const obj = params as Record<string, unknown>;
+        if (op === "thread_read") {
+          readParamsSeen.push(obj);
+          if (!returnId) return { kind: "ok", status: "idle" };
+          return { kind: "ok", thread: { id: "uuid-canonical-7", status: "idle" } };
+        }
+        return { kind: "ok", thread: obj["thread"] as string, turn_id: "turn-1" };
+      },
+      subscribe(): AsyncIterable<Delivered> {
+        return { async *[Symbol.asyncIterator]() { yield { kind: "cursor", seq: 0 }; yield { kind: "idle" }; } };
+      },
+      async close() {},
+    };
+
+    const hub = createThreadHub(link);
+    try {
+      // Missing authoritative id -> refuses fail-closed instead of falling back to mutable selector "my-alias"!
+      const refused = await hub.call("thread_send", {
+        thread: "my-alias",
+        cwd: "/repo/a",
+        harness: "codex",
+        all_scope: true,
+        prompt: "hi",
+      });
+      expect(refused).toMatchObject({ kind: "error", error: { code: "device_unavailable", details: { reason: "canonical_id_missing" } } });
+      expect(readParamsSeen[0]).toEqual({ thread: "my-alias", cwd: "/repo/a", harness: "codex", all_scope: true });
+
+      // Once thread_read returns an authoritative id, scope is forwarded and canonical id is used.
+      returnId = true;
+      const ok = await hub.call("thread_send", {
+        thread: "my-alias",
+        cwd: "/repo/a",
+        harness: "codex",
+        all_scope: true,
+        prompt: "hi",
+      });
+      expect(ok).toMatchObject({ kind: "ok", thread: "uuid-canonical-7" });
+    } finally {
+      await hub.close();
+    }
+  });
+
+  it("enforces strict thread+mode recovery, real core identity (no 'default'), snapshot-vs-bind epoch guard, and thread_create behind baseline (Item 8)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ovis-hub-item8-"));
+    const lockStatePath = join(dir, "fap-handoff-locks.json");
+    try {
+      // 1. Missing/empty herdrIdentity fails closed (never maps to "default") and gates thread_create behind baseline.
+      let coreId: string | null = null;
+      const upstream1 = fakeLink();
+      const hub1 = createThreadHub(upstream1.link, { lockStatePath, herdrIdentity: () => coreId });
+      expect(hub1.isBaselineReady()).toBe(false);
+      expect(await hub1.call("thread_create", { harness: "claude", prompt: "hi" })).toMatchObject({
+        kind: "error",
+        error: { code: "device_unavailable", details: { reason: "baseline_not_ready" } },
+      });
+      // Reconcile with null identity does NOT mark baseline ready or map to "default".
+      hub1.reconcileLivePanes([], new Set(), null);
+      expect(hub1.isBaselineReady()).toBe(false);
+      expect(hub1.reserveHandoff("thr-1", "takeover")).toMatchObject({ ok: false, reason: "baseline_not_ready" });
+
+      // Once a real core identity is available, baseline succeeds and thread_create is allowed.
+      coreId = "core-real-1";
+      hub1.reconcileLivePanes([], new Set(), coreId);
+      expect(hub1.isBaselineReady()).toBe(true);
+      expect(await hub1.call("thread_create", { harness: "claude", prompt: "hi" })).toMatchObject({ kind: "ok" });
+
+      // If core identity later drops to null, writes/handoffs fail closed with core_identity_unavailable.
+      coreId = null;
+      expect(await hub1.call("thread_create", { harness: "claude", prompt: "hi" })).toMatchObject({
+        kind: "error",
+        error: { code: "device_unavailable", details: { reason: "core_identity_unavailable" } },
+      });
+      expect(hub1.reserveHandoff("thr-1", "takeover")).toMatchObject({ ok: false, reason: "core_identity_unavailable" });
+
+      // 2. Snapshot-vs-bind epoch guard: a snapshot started BEFORE bindHandoffPane must NEVER drop the newer lock.
+      coreId = "core-real-1";
+      const snapshotStartEpoch = hub1.currentBindEpoch();
+      const res = hub1.reserveHandoff("thr-epoch", "takeover");
+      expect(res.ok).toBe(true);
+      if (!res.ok) throw new Error("expected reserve ok");
+      expect(hub1.bindHandoffPane("thr-epoch", res.generation, "pane-fresh")).toBe(true);
+      expect(hub1.currentBindEpoch()).toBeGreaterThan(snapshotStartEpoch);
+
+      // Reconcile with an empty snapshot captured at snapshotStartEpoch -> MUST KEEP thr-epoch!
+      const staleReconcile = hub1.reconcileLivePanes([], new Set(), coreId, snapshotStartEpoch);
+      expect(staleReconcile.unlocked).toEqual([]);
+      expect(hub1.lockedPaneOf("thr-epoch")).toBe("pane-fresh");
+
+      // Reconcile with a snapshot captured AFTER bind where pane-fresh now has mismatched thread OR mode -> DROPS lock!
+      const afterBindEpoch = hub1.currentBindEpoch();
+      const mismatchedThread = hub1.reconcileLivePanes(
+        [{ pane_id: "pane-fresh", fap_thread: "thr-OTHER", fap_handoff_mode: "takeover" }],
+        new Set(),
+        coreId,
+        afterBindEpoch,
+      );
+      expect(mismatchedThread.unlocked).toEqual(["thr-epoch"]);
+      expect(hub1.isWriteLocked("thr-epoch")).toBe(false);
+      // And thr-OTHER was recovered from the live pane's actual labels.
+      expect(hub1.lockedPaneOf("thr-OTHER")).toBe("pane-fresh");
+
+      // Mismatched mode on the same paneId & threadId also drops the persisted lock (and recovers the live mode).
+      const mismatchedMode = hub1.reconcileLivePanes(
+        [{ pane_id: "pane-fresh", fap_thread: "thr-OTHER", fap_handoff_mode: "co-attach" }],
+        new Set(),
+        coreId,
+        hub1.currentBindEpoch(),
+      );
+      expect(mismatchedMode.unlocked).toEqual(["thr-OTHER"]);
+      expect(hub1.isWriteLocked("thr-OTHER")).toBe(false);
+      expect(hub1.handoffHoldOf("thr-OTHER")).toEqual({ paneId: "pane-fresh", mode: "co-attach" });
+      await hub1.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("propagates real POSIX directory fsync I/O errors and tolerates unsupported fsync codes (Small #2)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ovis-hub-fsync-"));
+    const lockStatePath = join(dir, "fap-handoff-locks.json");
+    const { privateStateFs } = await import("../../platform/private-state.ts");
+    const origFsync = privateStateFs.fsyncSync;
+    const origOpen = privateStateFs.openSync;
+    const origClose = privateStateFs.closeSync;
+    try {
+      // Force writePrivateState's internal syncDirectory to fail (directorySynced: false) so verifyDirectorySync runs.
+      const dirFds = new Set<number>();
+      privateStateFs.openSync = ((path: Parameters<typeof origOpen>[0], flags: Parameters<typeof origOpen>[1], mode?: Parameters<typeof origOpen>[2]) => {
+        const fd = origOpen(path, flags, mode);
+        if (String(path) === dir) dirFds.add(fd);
+        return fd;
+      }) as typeof origOpen;
+      privateStateFs.closeSync = ((fd: number) => {
+        dirFds.delete(fd);
+        return origClose(fd);
+      }) as typeof origClose;
+      privateStateFs.fsyncSync = ((fd: number) => {
+        if (dirFds.has(fd)) {
+          const err = Object.assign(new Error("simulated EIO"), { code: "EIO" });
+          throw err;
+        }
+        return origFsync(fd);
+      }) as typeof origFsync;
+
+      // Real I/O error (EIO) on directory fsync -> bindHandoffPane returns false (does NOT claim durable success!)
+      // while STILL keeping the in-memory lock active fail-closed!
+      const upstream1 = fakeLink();
+      const hubIoFail = createThreadHub(upstream1.link, {
+        lockStatePath,
+        herdrIdentity: () => "core-fsync",
+        platform: "linux",
+        verifyDirectorySync: () => { throw Object.assign(new Error("EIO"), { code: "EIO" }); },
+      });
+      hubIoFail.reconcileLivePanes([], new Set(), "core-fsync");
+      const res1 = hubIoFail.reserveHandoff("thr-io", "takeover");
+      expect(res1.ok).toBe(true);
+      if (!res1.ok) throw new Error("expected reserve ok");
+      expect(hubIoFail.bindHandoffPane("thr-io", res1.generation, "pane-io")).toBe(false);
+      expect(hubIoFail.lockedPaneOf("thr-io")).toBe("pane-io");
+      await hubIoFail.close();
+
+      // Unsupported filesystem error (EINVAL) on directory fsync -> tolerated cleanly.
+      const upstream2 = fakeLink();
+      const hubUnsupported = createThreadHub(upstream2.link, {
+        lockStatePath,
+        herdrIdentity: () => "core-fsync",
+        platform: "linux",
+        verifyDirectorySync: () => { throw Object.assign(new Error("EINVAL"), { code: "EINVAL" }); },
+      });
+      hubUnsupported.reconcileLivePanes([], new Set(), "core-fsync");
+      const res2 = hubUnsupported.reserveHandoff("thr-einval", "takeover");
+      expect(res2.ok).toBe(true);
+      if (!res2.ok) throw new Error("expected reserve ok");
+      expect(hubUnsupported.bindHandoffPane("thr-einval", res2.generation, "pane-einval")).toBe(true);
+      await hubUnsupported.close();
+    } finally {
+      privateStateFs.fsyncSync = origFsync;
+      privateStateFs.openSync = origOpen;
+      privateStateFs.closeSync = origClose;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("opens a dedicated upstream replay when a late subscriber requests from_seq or from_turn earlier than the shared buffer (Small #3)", async () => {
+    const upstream = fakeLink();
+    const hub = createThreadHub(upstream.link, { maxBufferEvents: 2 });
+    try {
+      // First subscriber opens live stream (starts at cursor 5) and pushes 3 events so seq 6 is evicted (buffer holds 7, 8).
+      const sub1 = hub.subscribe({ thread: "thr-gap", until_idle: false })[Symbol.asyncIterator]();
+      await upstream.waitForStreams(1);
+      const shared = upstream.streams[0]!;
+      shared.push({ kind: "cursor", seq: 5 });
+      shared.push({ kind: "turn_started", seq: 6, turn_id: "t1", at: "2026-12-11T00:00:00Z", model: "claude" });
+      shared.push({ kind: "turn_ended", seq: 7, turn_id: "t1", at: "2026-12-11T00:00:01Z", status: "success", response: "a" });
+      shared.push({ kind: "turn_started", seq: 8, turn_id: "t2", at: "2026-12-11T00:00:02Z", model: "claude" });
+      for (let i = 0; i < 4; i++) await sub1.next();
+
+      // Late subscriber requesting from_seq: 1 (earlier than evicted seq 6) gets a DEDICATED upstream replay stream!
+      const subLateSeq = hub.subscribe({ thread: "thr-gap", from_seq: 1, until_idle: false })[Symbol.asyncIterator]();
+      await upstream.waitForStreams(2);
+      expect(upstream.streams[1]!.params).toMatchObject({ thread: "thr-gap", from_seq: 1 });
+      upstream.streams[1]!.push({ kind: "turn_started", seq: 1, turn_id: "t0", at: "2026-12-10T00:00:00Z", model: "claude" });
+      const firstSeqEvent = await subLateSeq.next();
+      expect(firstSeqEvent.value).toMatchObject({ kind: "turn_started", seq: 1, turn_id: "t0" });
+
+      // Late subscriber requesting from_turn gets a DEDICATED upstream replay stream!
+      const subLateTurn = hub.subscribe({ thread: "thr-gap", from_turn: "t0", until_idle: false })[Symbol.asyncIterator]();
+      await upstream.waitForStreams(3);
+      expect(upstream.streams[2]!.params).toMatchObject({ thread: "thr-gap", from_turn: "t0" });
+      upstream.streams[2]!.push({ kind: "turn_ended", seq: 2, turn_id: "t0", at: "2026-12-10T00:00:01Z", status: "success", response: "old" });
+      const firstTurnEvent = await subLateTurn.next();
+      expect(firstTurnEvent.value).toMatchObject({ kind: "turn_ended", seq: 2, turn_id: "t0" });
+
+      await subLateTurn.return?.();
+      await subLateSeq.return?.();
+      await sub1.return?.();
+    } finally {
+      await hub.close();
+    }
   });
 });

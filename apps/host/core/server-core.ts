@@ -94,7 +94,7 @@ export function createCore({ options, devices, preferences, usage, usageLogin, b
     chatLeft: options.chatLeft,
     herdrFailure: options.herdrFailure,
     accountEnabled: options.accountOpensAll,
-    isOwnerOnlyPane: status.isOwnerOnlyPane,
+    paneAccess: status.paneAccess,
     clients, present, stopped: () => stopped, admit, setRole: (client, mode) => { setRole(client, mode); if (mode === "observe") releaseFit(client); }, watchable: () => capabilities().attach === "pty-cli", terminalHistory: () => capabilities().attach !== "pty-cli", terminalModes: () => capabilities().attach === "hc", watchPane, unwatchPane, end, holdPending, attachments, clientSnapshot, herdrLifetime: currentHerdrLifetime, browserSnapshot, countVisit, drainOutput,
     // each frame type by name, with the handler of the module that owns it: anything else on a frame object never
     // becomes a frame a client can send, and a type named twice fails the build instead of replacing a handler
@@ -126,7 +126,7 @@ export function createCore({ options, devices, preferences, usage, usageLogin, b
 
   return {
     readPaneServices: () => { status.captureLifetime(); return status; },
-    sidecar, serialize, settleAfterTyping, personTyped, push, alertWebhook, logPushError, clientSnapshot, passiveSnapshot, machines, broadcastAll, collector, websocket, queueFirstMessage, askFirstMessage, hookTurn, fapHub: status.fapHub, fapSeen: status.fapSeen, markOwnerOnlyPane: status.markOwnerOnlyPane, ownerOnlyPaneSet: status.ownerOnlyPaneSet, isKnownOwnerOnlyPane: status.isKnownOwnerOnlyPane, isOwnerOnlyPane: status.isOwnerOnlyPane, isOwnerOnlyTab: status.isOwnerOnlyTab, isOwnerOnlyWorkspace: status.isOwnerOnlyWorkspace, isOwnerOnlyPath: status.isOwnerOnlyPath,
+    sidecar, serialize, settleAfterTyping, personTyped, push, alertWebhook, logPushError, clientSnapshot, passiveSnapshot, machines, broadcastAll, collector, websocket, queueFirstMessage, askFirstMessage, hookTurn, fapHub: status.fapHub, fapSeen: status.fapSeen, paneAccess: status.paneAccess,
     chatConnected,
     /**
      * Readies an agent's input box before typing a command (such as Claude Code's `/model` switch).
