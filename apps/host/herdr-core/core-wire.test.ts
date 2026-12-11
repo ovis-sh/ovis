@@ -922,7 +922,11 @@ it("asks for a fresh snapshot when a report's kind, message or progress changes,
       const bound = (await sessionSnapshot(socket)).panes[0]!.agent_session;
       return bound ? `${bound.value} ${bound.source}` : null;
     };
-    const show = (state: HcTerminal) => { Object.assign(t1, { title: state.title, status: state.status }); t1.records = state.records ?? {}; };
+    const show = (state: HcTerminal) => {
+      if (state.title === undefined) delete t1.title; else t1.title = state.title;
+      if (state.status === undefined) delete t1.status; else t1.status = state.status;
+      t1.records = state.records ?? {};
+    };
     const busy = { app: "opencode", state: "working" };
     // nothing proves an untitled session is the one on screen (a record names the family shown; at rest there is none):
     // it is only the session last seen there, through work, rest, a permission ask and its answer. Chat reads the home
