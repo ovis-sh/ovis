@@ -63,12 +63,13 @@ describe.skipIf(!bin || process.platform !== "linux")("the app's start beside a 
     const core = new IsolatedCore(copy, { root, env: coreEnv });
     cores.push(core);
     await core.start();
-    const startedBy = existsSync(join(root, "asked")) ? readFileSync(join(root, "asked"), "utf8") : "";
     const read = async () => {
       const { pid, uptime_ms } = JSON.parse((await core.hc(["server", "status", "--json"])).out) as { pid: number; uptime_ms: number };
       return { pid, uptime_ms, program: readlinkSync(`/proc/${pid}/exe`) };
     };
     const before = await read();
+    // what the test itself asked the copy so far (its start, its status read): the app's asks come after
+    const startedBy = existsSync(join(root, "asked")) ? readFileSync(join(root, "asked"), "utf8") : "";
     const log = openLog(join(root, "logs", "ovis.log"));
     try {
       await installCore(bundled, data, appEnv, log);
