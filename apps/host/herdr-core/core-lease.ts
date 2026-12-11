@@ -73,7 +73,7 @@ export function refusalText(holder: CoreHolder, socket: string): string {
 export interface CoreLease {
   /** where this server opens, named in its record from now on: written at once, and never fails (a failure is logged) */
   listening: (url: string) => Promise<void>;
-  /** told why once another server took the core over (after this one could not renew its hold for a lease) */
+  /** told why once another Ovis serves the core: it took the core after this one's hold ran out, or held it when this server first reached a core that did not answer at its start */
   lost: Promise<string>;
   /** lets go of the core: the next server starts at once. Never fails */
   release: () => Promise<void>;
@@ -83,31 +83,29 @@ const message = (error: unknown): string => error instanceof Error ? error.messa
 
 /**
  * Takes the core for this server, or throws CoreLeaseRefusal naming the server that holds it. A core whose hello names
- * no `doc.set` keeps no documents: there is no hold to take, and the server serves it as before (null). Any other
- * failure is the core's (a call that failed or timed out).
+ * no `doc.set` keeps no documents: there is no hold to take, and the server serves it as before (null). A core that
+ * does not answer yet does not stop the start, as no call of a starting server does: the hold is taken at a later beat,
+ * and a server that then finds the core served by another is told so (`lost`).
  */
 export async function takeCoreLease(hc: Pick<HcConnection, "call" | "hello">, me: Pick<CoreHolder, "pid" | "state" | "desktop">, socket: string, clock: () => number = Date.now): Promise<CoreLease | null> {
-  if (!layoutCalls(await hc.hello())) {
-    console.warn(`[herdr-core] this herdr-core keeps no documents, so nothing stops a second Ovis from serving it beside this one`);
-    return null;
-  }
   const id = crypto.randomUUID();
   let url: string | null = null;
-  /** the version of this server's last write */
-  let version = 0;
+  /** the version of this server's last write, null until it wrote one */
+  let version: number | null = null;
   const record = (): CoreHolder => ({ id, ...me, url, beat: clock(), lease_ms: LEASE_MS });
   const write = async (at: number): Promise<void> => {
     version = (await hc.call("doc.set", { name: SERVER_DOC, value: record(), version: at }, BEAT_MS)).version;
   };
   const conflict = (error: unknown) => error instanceof HcError && error.kind === "conflict";
   /**
-   * Writes this server's record: at the version it wrote last (`known`), else read afresh, when the core is free for
-   * it. Answers the server that holds the core instead, or null once written. Another writer coming first between the
-   * read and the write is read again, once.
+   * Writes this server's record: at the version it wrote last, else read afresh, when the core is free for it. Answers
+   * the server that holds the core instead, `no_documents` for a core that keeps none, or null once written. Another
+   * writer coming first between the read and the write is read again, once.
    */
-  const claim = async (known: number | null): Promise<CoreHolder | null> => {
-    if (known !== null) {
-      try { await write(known); return null; }
+  const claim = async (): Promise<CoreHolder | "no_documents" | null> => {
+    if (!layoutCalls(await hc.hello())) return "no_documents";
+    if (version !== null) {
+      try { await write(version); return null; }
       catch (error) { if (!conflict(error)) throw error; }
     }
     for (let attempt = 0; ; attempt++) {
@@ -118,25 +116,34 @@ export async function takeCoreLease(hc: Pick<HcConnection, "call" | "hello">, me
       catch (error) { if (!conflict(error) || attempt > 0) throw error; }
     }
   };
+  const noDocuments = () => console.warn("[herdr-core] this herdr-core keeps no documents, so nothing stops a second Ovis from serving it beside this one");
 
-  const other = await claim(null);
-  if (other !== null) throw new CoreLeaseRefusal(refusalText(other, socket));
+  let failing = false;
+  try {
+    const first = await claim();
+    if (first === "no_documents") { noDocuments(); return null; }
+    if (first !== null) throw new CoreLeaseRefusal(refusalText(first, socket));
+  } catch (error) {
+    if (error instanceof CoreLeaseRefusal) throw error;
+    console.warn(`[herdr-core] the core did not answer, so this server takes its hold on it once it does: ${message(error)}`);
+    failing = true;
+  }
 
   const lost = Promise.withResolvers<string>();
   let held = true;
-  let failing = false;
   /** the write under way: one at a time, and each one ends without throwing */
   let writing: Promise<void> = Promise.resolve();
   const renew = (): Promise<void> => {
     writing = writing.then(async () => {
       if (!held) return;
       try {
-        const taken = await claim(version);
+        const taken = await claim();
         failing = false;
         if (taken === null) return;
         held = false;
         clearInterval(timer);
-        lost.resolve(`another Ovis took this herdr-core over, as this server had not renewed its hold for ${LEASE_MS / 1000} s: ${named(taken)}`);
+        if (taken === "no_documents") noDocuments();
+        else lost.resolve(`another Ovis serves this herdr-core: ${named(taken)}`);
       } catch (error) {
         // the core is away (restarting, gone): the next beat writes again, and this is said once until one goes through
         if (!failing) console.warn(`[herdr-core] this server's hold on the core was not renewed: ${message(error)}`);
@@ -158,7 +165,7 @@ export async function takeCoreLease(hc: Pick<HcConnection, "call" | "hello">, me
       const wasHeld = held;
       held = false;
       await writing;
-      if (!wasHeld) return;
+      if (!wasHeld || version === null) return;
       try { await hc.call("doc.set", { name: SERVER_DOC, value: null, version }, BEAT_MS); }
       catch (error) {
         // a conflict: another server holds the core by now, and its record stays

@@ -19,7 +19,7 @@ import { adapterAddress } from "./pipe.ts";
 import { HERDR_CORE, serveRuntime } from "../runtime/capabilities.ts";
 import { holdStateFolder, refuseStateFolderEntry, StateFolderRefusal, stateFolderEntry } from "../platform/state-folder.ts";
 import type { RuntimeName } from "../../../packages/protocol/machines.ts";
-import { type CoreLease, CoreLeaseRefusal, takeCoreLease } from "./core-lease.ts";
+import { type CoreLease, takeCoreLease } from "./core-lease.ts";
 
 export type Runtime = RuntimeName;
 
@@ -313,13 +313,7 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
     }
     // one Ovis serves a core (core-lease.ts): taken before this server answers for it or changes it (its environment's
     // restart, resume reports). Another machine's core is that machine's own server's to hold
-    if (hcMachine() === null) {
-      try { lease = await takeCoreLease(hc!, { pid: process.pid, state: stateDir, desktop: process.env["OVIS_DESKTOP_APP"] === "1" }, coreSocketPath()); }
-      catch (error) {
-        if (error instanceof CoreLeaseRefusal) throw error;
-        throw new CoreStartFailed(`herdr-core could not be reached: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
-      }
-    }
+    if (hcMachine() === null) lease = await takeCoreLease(hc!, { pid: process.pid, state: stateDir, desktop: process.env["OVIS_DESKTOP_APP"] === "1" }, coreSocketPath());
     // A presence at the address (platform/presence.ts), which speaks nothing, is what an SSH peer checks and what keeps a
     // server of the previous version, which takes no folder lock, out: its probe (POSIX) or its bind (a Windows pipe)
     // finds it held

@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "bun:test";
-import { HcConnection } from "../../../packages/hc/connection.ts";
+import { HcConnection, HcError } from "../../../packages/hc/connection.ts";
 import { FakeHcCore } from "../../../packages/hc/core.fake.ts";
 import { type CoreLease, CoreLeaseRefusal, LEASE_MS, parseHolder, SERVER_DOC, takeCoreLease } from "./core-lease.ts";
 
@@ -84,9 +84,27 @@ it("tells a holder whose lease ran out that another server took the core, and it
   now += LEASE_MS;
   await take(core, "/state/b", () => now);
   await first.listening("http://127.0.0.1:7420");
-  expect(await first.lost).toContain("another Ovis took this herdr-core over");
+  expect(await first.lost).toContain("another Ovis serves this herdr-core: an Ovis server (pid 100, state folder /state/b)");
   await first.release();
   expect(parseHolder(core.docs.get(SERVER_DOC)?.value)?.state).toBe("/state/b");
+});
+
+it("starts on a core that does not answer yet, and is told at its first beat that reaches it that another server holds it", async () => {
+  const core = new FakeHcCore();
+  await take(core, "/state/a");
+  let up = false;
+  const hc = new HcConnection(() => {
+    if (!up) throw new HcError("closed", "no core yet");
+    return core.transport();
+  });
+  opened.push(hc);
+  const late = await takeCoreLease(hc, { pid: 200, state: "/state/b", desktop: false }, SOCKET);
+  if (late === null) throw new Error("no lease on a core that keeps documents");
+  held.push(late);
+  up = true;
+  await late.listening("http://127.0.0.1:7421");
+  expect(await late.lost).toContain("another Ovis serves this herdr-core: an Ovis server (pid 100, state folder /state/a)");
+  expect(parseHolder(core.docs.get(SERVER_DOC)?.value)?.state).toBe("/state/a");
 });
 
 it("takes no lease on a core that keeps no documents", async () => {
