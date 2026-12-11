@@ -326,11 +326,13 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
   // NO_COLOR or short PATH to the terminals hc starts by itself: restarted once with the login's, its programs running
   // on, where the login shell was read. A core on any other session (a plugin's or the CLI's `default` above all), or
   // one HC_SOCKET or hc's config points elsewhere, is used as it runs: a restart would move it, and its programs
-  if (coreRuns && unix && hcMachine() === null && !coreEnvironmentFixed) {
+  // what this start's fix comes to, never an earlier start's
+  coreFix = Promise.resolve("unchanged");
+  if (coreRuns && unix && hcMachine() === null) {
     if (!reachesAppSession(hcEnv() ?? process.env)) {
       console.log("[herdr-core] left the running core's environment as it is: it is not on the desktop app's own session");
       coreFix = Promise.resolve("not-own");
-    } else {
+    } else if (!coreEnvironmentFixed) {
       coreEnvironmentFixed = true;
       coreFix = reading.then(async (): Promise<CoreEnvironmentFix> => {
         const source = hcEnv() ?? process.env;
