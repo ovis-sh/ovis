@@ -838,6 +838,36 @@ it("sends the bridge's own display query unstamped, so it spends no hand-over's 
     .toEqual([["query", undefined, false], ["echo", true, true]]);
 });
 
+// a recovering attach asks its display query as the new channel opens, before any paint: alone in the batch the
+// first-paint deadline flushes, it is no read, so the viewer's next read still sees the write before it
+it("sends a first batch holding only the bridge's display query unstamped, so the viewer's next read still sees a write before it", async () => {
+  using pane = corePane();
+  await pane.join();
+  const frames = streaming(pane);
+  const before = frames().length;
+  inputLedger.handOff("p", ovisWriter("http")).now();
+  await pane.replace();
+  jest.advanceTimersByTime(ATTACH_BATCH_MAX_MS);
+  pane.data("x");
+  jest.advanceTimersByTime(ATTACH_STREAM_COALESCE_MS * 2);
+  expect(frames().slice(before).map((frame) => [frame.data.includes("\x1b]10;?") ? "query" : frame.data.slice(-1), "writes" in frame, frame.writes?.unknown ?? false]))
+    .toEqual([["query", false, false], ["x", true, false]]);
+});
+
+// 32 KiB held, then a 16 KiB chunk ending in the paint's end: the 40 KiB frame flushes mid-hold, the rest after the mark
+it("stamps every piece of the first paint unknown, also the rest a mid-hold flush left behind", async () => {
+  using pane = corePane();
+  await pane.join();
+  pane.data("h".repeat(16 * 1024));
+  pane.data("h".repeat(16 * 1024));
+  pane.data("t".repeat(16 * 1024 - coreAttach.PAINT_END.length - 1) + coreAttach.PAINT_END + "l");
+  // the join's replay of the retained screen (the bridge's query) is a replay; what follows is the paint, flushed twice
+  const frames = coreOutput(pane.client.frames).filter((frame) => frame.replay !== true);
+  expect(frames.map((frame) => frame.data).join("")).toEndWith("t".repeat(1024) + coreAttach.PAINT_END + "l");
+  expect(frames.length).toBe(2);
+  expect(frames.map((frame) => frame.writes)).toEqual(frames.map(() => UNKNOWN));
+});
+
 it("stamps each chunk with the ledger's number at its PTY read, also one the batch held past a hand-over, and calls only another's write foreign", async () => {
   using pane = corePane();
   await pane.join();

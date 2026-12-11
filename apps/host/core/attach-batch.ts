@@ -20,14 +20,16 @@ export const ATTACH_STREAM_COALESCE_MS = 8;
  * its newest rows. Output past the paint goes on as it comes, a burst gathered for ATTACH_STREAM_COALESCE_MS at a
  * time. Long replays and bursts are split into bounded frames. Each chunk comes with the input ledger's number at its
  * PTY read (null: output the bridge made itself), and each frame goes on with the number of the newest chunk in it: a
- * chunk held past a write keeps the number it was read at. What the first paint held goes on as `paint`.
+ * chunk held past a write keeps the number it was read at. A frame holding any piece of the first paint's PTY output
+ * goes on as `paint`, a piece a mid-hold flush left behind too; one holding only the bridge's own output goes on with
+ * null.
  */
 export class AttachBatch {
   private held: string[] = [];
   private bytes = 0;
   /** the number the newest held chunk was read at; null: none of them came from a PTY read */
   private heldRead: number | null = null;
-  /** what is held came while the first paint lasted */
+  /** some of what is held is PTY output read while the first paint lasted */
   private heldPaint = false;
   private state: "holding" | "streaming" | "closed" = "holding";
   private deadline: ReturnType<typeof setTimeout> | undefined;
@@ -38,7 +40,6 @@ export class AttachBatch {
 
   push(data: string, read: number | null): void {
     if (this.state === "closed") return;
-    if (this.state === "holding") this.heldPaint = true;
     const size = Buffer.byteLength(data);
     if (this.state === "streaming" && size <= ATTACH_FRAME_BYTES) {
       if (this.gathering === undefined) {
@@ -47,27 +48,23 @@ export class AttachBatch {
         return;
       }
       if (this.bytes + size > ATTACH_FRAME_BYTES) this.flush();
-      this.held.push(data);
-      if (read !== null) this.heldRead = read;
+      this.hold(data, read);
       this.bytes += size;
       if (this.bytes === ATTACH_FRAME_BYTES) this.flush();
       return;
     }
     if (this.state === "streaming") this.flush();
     if (this.bytes + size <= ATTACH_FRAME_BYTES) {
-      this.held.push(data);
-      if (read !== null) this.heldRead = read;
+      this.hold(data, read);
       this.bytes += size;
     } else {
       const bytes = Buffer.from(data);
       let start = 0;
-      // each frame cut from here holds bytes of this chunk
-      if (read !== null) this.heldRead = read;
       while (bytes.length - start > ATTACH_FRAME_BYTES - this.bytes) {
         let end = start + ATTACH_FRAME_BYTES - this.bytes;
         // The next frame must start at a UTF-8 character boundary.
         while ((bytes.readUInt8(end) & 0xc0) === 0x80) end--;
-        if (end > start) this.held.push(bytes.toString("utf8", start, end));
+        if (end > start) this.hold(bytes.toString("utf8", start, end), read);
         this.flush();
         start = end;
       }
@@ -75,11 +72,19 @@ export class AttachBatch {
         if (this.state === "streaming") this.forward(bytes.toString("utf8", start), read);
         return;
       }
-      this.held.push(bytes.toString("utf8", start));
+      this.hold(bytes.toString("utf8", start), read);
       this.bytes += bytes.length - start;
     }
     if (this.bytes === ATTACH_FRAME_BYTES) this.flush();
     if (this.state === "holding") this.deadline ??= setTimeout(() => this.end(), ATTACH_BATCH_MAX_MS);
+  }
+
+  /** keeps `data` for the next frame, with where it came from: each piece keeps its own, whatever was flushed before it */
+  private hold(data: string, read: number | null): void {
+    this.held.push(data);
+    if (read === null) return;
+    this.heldRead = read;
+    if (this.state === "holding") this.heldPaint = true;
   }
 
   /** passes on what is held, and everything after it as it comes (hc's first paint ended, or the attach did) */
