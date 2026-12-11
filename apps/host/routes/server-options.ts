@@ -23,6 +23,8 @@ import type { AlertTiming } from "../services/notify/push-payload.ts";
 import type { BackgroundAgentDeps } from "../panes/background-agent.ts";
 import type { ShellAgentLocator } from "../agents/shell-agents.ts";
 import type { AgentDetector } from "../panes/agent-catalog-detect.ts";
+import type { ThreadHub } from "../services/fap/thread-hub.ts";
+import type { HandoffLauncher } from "./fap-routes.ts";
 
 export type ServerOptions = {
   profile?: "machine";
@@ -124,4 +126,6 @@ export type ServerOptions = {
   sidecar?: boolean | (() => boolean);
   shellAgents?: ShellAgentLocator;
   agentDetector?: AgentDetector;
+  fapHub?: ThreadHub;
+  fapHandoffLauncher?: HandoffLauncher;
 };

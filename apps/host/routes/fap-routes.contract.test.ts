@@ -1,11 +1,26 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { Delivered, Json, Link, Result, SubscribeParams } from "../../../packages/fap-link/link.ts";
 import { createServer, type ServerInstance } from "../index.ts";
+import type { Access } from "../services/access/access.ts";
 import { hostBridge } from "../services/fap/bridge.ts";
-import { MAX_SESSIONS } from "./fap-routes.ts";
+import { createThreadHub } from "../services/fap/thread-hub.ts";
+import { dispatchMutationRegistered } from "./dispatch-routes.ts";
+import {
+  FAP_HANDOFF_TERMINAL_PATH,
+  FAP_RELEASE_HANDOFF_PATH,
+  type FapMachineLookup,
+  fapRefusal,
+  fapSessionMode,
+  handleFapHandoffTerminal,
+  handleFapReleaseHandoff,
+  handleFapSocket,
+  type HandoffLaunchRequest,
+  MAX_SESSIONS,
+} from "./fap-routes.ts";
 
 const fake = fileURLToPath(new URL("../services/fap/link-serve.fake.ts", import.meta.url));
 const stateDir = mkdtempSync(join(tmpdir(), "ovis-fap-route-"));
@@ -43,8 +58,8 @@ afterAll(async () => {
 });
 
 /** The answer to a websocket upgrade request read as plain HTTP: what a refused upgrade gets. */
-async function upgradeAnswer(path: string, caller: Caller, extra: Record<string, string> = {}): Promise<{ status: number; code?: string }> {
-  const response = await fetch(`http://127.0.0.1:${app.port}${path}`, { headers: {
+async function upgradeAnswer(path: string, caller: Caller, extra: Record<string, string> = {}, port = app.port): Promise<{ status: number; code?: string }> {
+  const response = await fetch(`http://127.0.0.1:${port}${path}`, { headers: {
     ...authorization(caller), upgrade: "websocket", connection: "Upgrade", "sec-websocket-version": "13", "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==", ...extra,
   } });
   const text = await response.text();
@@ -54,9 +69,9 @@ async function upgradeAnswer(path: string, caller: Caller, extra: Record<string,
 }
 
 /** A websocket that opened, or null when the upgrade was refused; bounded at 5 s. */
-async function connect(path: string, caller: Caller, extra: Record<string, string> = {}): Promise<WebSocket | null> {
+async function connect(path: string, caller: Caller, extra: Record<string, string> = {}, port = app.port): Promise<WebSocket | null> {
   const Socket = WebSocket as unknown as new (url: string, options: { headers: Record<string, string> }) => WebSocket;
-  const ws = new Socket(`ws://127.0.0.1:${app.port}${path}`, { headers: { ...authorization(caller), ...extra } });
+  const ws = new Socket(`ws://127.0.0.1:${port}${path}`, { headers: { ...authorization(caller), ...extra } });
   return await new Promise<WebSocket | null>((resolve, reject) => {
     const deadline = setTimeout(() => reject(new Error("upgrade did not settle within 5 seconds")), 5_000);
     ws.addEventListener("open", () => { clearTimeout(deadline); resolve(ws); }, { once: true });
@@ -104,9 +119,36 @@ describe("the /ws routes keep today's answers", () => {
 });
 
 describe("/ws/fap", () => {
-  it("refuses signed out 401 and watch 403 read_only; drive and owner reach the link and its hello", async () => {
+  it("refuses signed out 401 and open/portal 403 owner_only; watch gets read mode; drive and owner get operate (or read with ?mode=read)", async () => {
     expect(await upgradeAnswer("/ws/fap", "signed out")).toEqual({ status: 401, code: "unauthorized" });
-    expect(await upgradeAnswer("/ws/fap", "watch")).toEqual({ status: 403, code: "read_only" });
+    expect(fapRefusal({ level: "full", via: "open", role: "drive" })).toMatchObject({ status: 403, code: "owner_only" });
+    expect(fapRefusal({ level: "full", via: "portal", role: "drive" })).toMatchObject({ status: 403, code: "owner_only" });
+    expect(fapRefusal({ level: "full", via: "portal", role: "watch" })).toMatchObject({ status: 403, code: "owner_only" });
+    expect(fapSessionMode({ level: "full", via: "device", role: "watch" })).toBe("read");
+    expect(fapSessionMode({ level: "full", via: "token", role: "drive" }, new URL("http://127.0.0.1/ws/fap?mode=read"))).toBe("read");
+
+    const watchWs = await connect("/ws/fap", "watch");
+    expect(watchWs).not.toBeNull();
+    if (watchWs !== null) {
+      expect(await ask(watchWs, { jsonrpc: "2.0", id: 1, method: "hello", params: { versions: [1] } }))
+        .toMatchObject({ jsonrpc: "2.0", id: 1, result: { link: 1, wire: 1, access: "read", ops: ["thread_list"] } });
+      expect(await ask(watchWs, { jsonrpc: "2.0", id: 2, method: "call", params: { op: "thread_list", params: {} } }))
+        .toMatchObject({ id: 2, result: { kind: "ok", threads: [{ name: "codex-c1" }] } });
+      expect(await ask(watchWs, { jsonrpc: "2.0", id: 3, method: "call", params: { op: "thread_send", params: { thread: "t1", prompt: "hi" } } }))
+        .toMatchObject({ id: 3, error: { code: 102, data: { op: "thread_send" } } });
+      watchWs.close();
+    }
+
+    const ownerReadWs = await connect("/ws/fap?mode=read", "owner");
+    expect(ownerReadWs).not.toBeNull();
+    if (ownerReadWs !== null) {
+      expect(await ask(ownerReadWs, { jsonrpc: "2.0", id: 1, method: "hello", params: { versions: [1] } }))
+        .toMatchObject({ jsonrpc: "2.0", id: 1, result: { access: "read", ops: ["thread_list"] } });
+      expect(await ask(ownerReadWs, { jsonrpc: "2.0", id: 2, method: "call", params: { op: "thread_send", params: { thread: "t1", prompt: "hi" } } }))
+        .toMatchObject({ id: 2, error: { code: 102, data: { op: "thread_send" } } });
+      ownerReadWs.close();
+    }
+
     for (const caller of ["drive", "owner"] as const) {
       const ws = await connect("/ws/fap", caller);
       expect(ws).not.toBeNull();
@@ -119,7 +161,7 @@ describe("/ws/fap", () => {
     }
   });
 
-  it("refuses another origin 403 and another PC 400, before any socket", async () => {
+  it("refuses another origin 403 and another PC 400 when machines are disabled", async () => {
     expect(await upgradeAnswer("/ws/fap", "owner", { origin: "https://elsewhere.example" })).toEqual({ status: 403 });
     expect(await upgradeAnswer("/ws/fap?machine_id=other-pc", "owner")).toEqual({ status: 400, code: "unsupported" });
   });
@@ -168,5 +210,272 @@ describe("/ws/fap", () => {
     app.context.services.devices.update(drive.id, { role: "watch" });
     expect(await closed).toBe(1008);
     app.context.services.devices.update(drive.id, { role: "drive" });
+  });
+});
+
+describe("/ws/fap remote FapRelay", () => {
+  it("refuses hc-only, disconnected, and own-window-only machines, and relays valid remote machines", async () => {
+    const owner: Access = { level: "full", via: "token", role: "drive" };
+    const watchAccess: Access = { level: "full", via: "device", role: "watch" };
+    let trackedCloses: (() => void)[] = [];
+    let untracked = 0;
+
+    const machines: FapMachineLookup = {
+      endpoint: (id) => {
+        if (id === "remote-ssh") return { url: `http://127.0.0.1:${app.port}`, token: "owner-token" };
+        if (id === "hc-proxy") return { url: `http://127.0.0.1:${app.port}`, token: "owner-token" };
+        return undefined;
+      },
+      ownWindowDrives: (id) => id === "window-only",
+      trackTerminal: (_id, close) => {
+        trackedCloses.push(close);
+        return () => { untracked += 1; };
+      },
+      list: () => [
+        { id: "remote-ssh", kind: "ssh" },
+        { id: "hc-proxy", kind: "hc" },
+        { id: "offline-ssh", kind: "ssh" },
+        { id: "window-only", kind: "relay" },
+      ],
+    };
+
+    const hcReply = await handleFapSocket(new Request("http://127.0.0.1/ws/fap?machine_id=hc-proxy"), owner, () => true, { machines });
+    expect(hcReply?.status).toBe(400);
+    expect(await hcReply?.json()).toMatchObject({ error: { code: "unsupported" } });
+
+    const offlineReply = await handleFapSocket(new Request("http://127.0.0.1/ws/fap?machine_id=offline-ssh"), owner, () => true, { machines });
+    expect(offlineReply?.status).toBe(502);
+    expect(await offlineReply?.json()).toMatchObject({ error: { code: "disconnected" } });
+
+    const windowReply = await handleFapSocket(new Request("http://127.0.0.1/ws/fap?machine_id=window-only"), owner, () => true, { machines, windowCredential: false });
+    expect(windowReply?.status).toBe(403);
+
+    // Real end-to-end relay against the running local server in readOnly (watch) mode.
+    let boundOwner: Parameters<Parameters<typeof handleFapSocket>[2]>[0] | undefined;
+    let upgradedReadOnly: boolean | undefined;
+    const relayReply = await handleFapSocket(
+      new Request("http://127.0.0.1/ws/fap?machine_id=remote-ssh"),
+      watchAccess,
+      (socketOwner, readOnly) => { boundOwner = socketOwner; upgradedReadOnly = readOnly; return true; },
+      { machines },
+    );
+    expect(relayReply).toBeUndefined();
+    expect(upgradedReadOnly).toBe(true);
+    expect(boundOwner).toBeDefined();
+    expect(trackedCloses.length).toBe(1);
+
+    const received: Record<string, unknown>[] = [];
+    const waiters: Array<(msg: Record<string, unknown>) => void> = [];
+    const nextMsg = () => new Promise<Record<string, unknown>>((resolve) => {
+      const queued = received.shift();
+      if (queued !== undefined) resolve(queued);
+      else waiters.push(resolve);
+    });
+    let clientClosed: number | undefined;
+    boundOwner!.bind({
+      send(raw) {
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
+        const waiter = waiters.shift();
+        if (waiter !== undefined) waiter(parsed);
+        else received.push(parsed);
+        return raw.length;
+      },
+      getBufferedAmount: () => 0,
+      large: () => 0,
+      close(code) { clientClosed = code; },
+    });
+
+    boundOwner!.message(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "hello", params: { versions: [1] } }));
+    expect(await nextMsg()).toMatchObject({ id: 1, result: { access: "read", ops: ["thread_list"] } });
+
+    boundOwner!.message(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "call", params: { op: "thread_send", params: { thread: "t1" } } }));
+    expect(await nextMsg()).toMatchObject({ id: 2, error: { code: 102, data: { op: "thread_send" } } });
+
+    boundOwner!.message(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "call", params: { op: "thread_list", params: {} } }));
+    expect(await nextMsg()).toMatchObject({ id: 3, result: { kind: "ok", threads: [{ name: "codex-c1" }] } });
+
+    // Disconnect trigger tears down the relay and untracks cleanly.
+    trackedCloses[0]!();
+    expect(clientClosed).toBe(1012);
+    expect(untracked).toBe(1);
+    trackedCloses = [];
+  });
+});
+
+describe("POST /api/fap/handoff-terminal and /api/fap/release-handoff", () => {
+  function fakeLink(threads: Record<string, Record<string, unknown>>): { link: Link; calls: Array<{ op: string; params: Json }> } {
+    const calls: Array<{ op: string; params: Json }> = [];
+    const link: Link = {
+      async hello() {
+        return {
+          link: 1,
+          ops: ["thread_list", "thread_read", "thread_send", "thread_interrupt"],
+          access: "operate",
+          preset_ceiling: "auto",
+          host_id: "00000000-0000-4000-8000-00000000fa99",
+          skill_head: "test",
+        };
+      },
+      async call(op, params): Promise<Result> {
+        calls.push({ op, params });
+        const thread = (params as Record<string, unknown>)["thread"] as string | undefined;
+        if (op === "thread_read") {
+          const found = thread === undefined ? undefined : threads[thread];
+          if (found === undefined) return { kind: "error", error: { code: "not_found", message: `thread ${thread} not found` } };
+          return { kind: "ok", thread: found } as Result;
+        }
+        if (op === "thread_interrupt") return { kind: "ok", interrupted: true };
+        if (op === "thread_send") return { kind: "ok", thread: thread ?? "t1", turn_id: "turn-99" };
+        return { kind: "ok" };
+      },
+      subscribe(_params: SubscribeParams): AsyncIterable<Delivered> {
+        return {
+          async *[Symbol.asyncIterator]() {
+            yield { kind: "cursor", seq: 0 };
+            yield { kind: "idle", seq: 1 };
+          },
+        };
+      },
+      async close() {},
+    };
+    return { link, calls };
+  }
+
+  it("registers both POST routes in DISPATCH_MUTATIONS / LOCAL_DRIVE_POSTS", () => {
+    expect(dispatchMutationRegistered("POST", FAP_HANDOFF_TERMINAL_PATH)).toBe(true);
+    expect(dispatchMutationRegistered("POST", FAP_RELEASE_HANDOFF_PATH)).toBe(true);
+  });
+
+  it("supports auto (co-attach), fork, takeover (interrupt + write-lock), and release-handoff end to end", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "ovis-fap-handoff-"));
+    const codexHome = join(tmp, "codex");
+    mkdirSync(join(codexHome, "app-server"), { recursive: true });
+    const sockPath = join(codexHome, "app-server", "app-server.sock");
+    writeFileSync(sockPath, "");
+
+    const { link, calls } = fakeLink({
+      "t-codex": { thread: "t-codex", harness: "codex", surface: "app-server", session_id: "codex-s1", cwd: "/tmp/proj", status: "idle" },
+      "t-claude": { thread: "t-claude", harness: "claude", session_id: "claude-s1", cwd: "/tmp/proj", status: "running" },
+    });
+    const hub = createThreadHub(link);
+    const launched: HandoffLaunchRequest[] = [];
+    let paneCounter = 0;
+
+    const handoffApp = createServer({
+      port: 0,
+      hostname: "127.0.0.1",
+      stateDir: join(tmp, "state"),
+      token: "owner-token",
+      tailscaleOwner: null,
+      machines: false,
+      sidecar: false,
+      codexHome,
+      fapHub: hub,
+      fapHandoffLauncher: async (req) => {
+        launched.push(req);
+        paneCounter += 1;
+        return { workspaceId: req.workspaceId ?? `ws-${paneCounter}`, tabId: req.tabId ?? `tab-${paneCounter}`, paneId: `pane-${paneCounter}` };
+      },
+    });
+    const origin = `http://127.0.0.1:${handoffApp.port}`;
+
+    try {
+      const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
+        fetch(`${origin}${path}`, {
+          method: "POST",
+          headers: { origin, "content-type": "application/json", authorization: "Bearer owner-token", ...headers },
+          body: JSON.stringify(body),
+        });
+
+      // Open/portal refusal check directly on handler.
+      const openRefused = await handleFapHandoffTerminal(
+        new Request(`${origin}${FAP_HANDOFF_TERMINAL_PATH}`, { method: "POST", headers: { origin }, body: JSON.stringify({ thread: "t-claude" }) }),
+        { level: "full", via: "open", role: "drive" },
+        { hub },
+      );
+      expect(openRefused.status).toBe(403);
+      expect(await openRefused.json()).toMatchObject({ error: { code: "owner_only" } });
+
+      const portalRelease = await handleFapReleaseHandoff(
+        new Request(`${origin}${FAP_RELEASE_HANDOFF_PATH}`, { method: "POST", headers: { origin }, body: JSON.stringify({ thread: "t-claude" }) }),
+        { level: "full", via: "portal", role: "drive" },
+        hub,
+      );
+      expect(portalRelease.status).toBe(403);
+
+      // 1. auto on codex app-server resolves co-attach using detected shared socket, no lock.
+      const resAuto = await post(FAP_HANDOFF_TERMINAL_PATH, { thread: "t-codex", mode: "auto" });
+      expect(resAuto.status).toBe(200);
+      expect(await resAuto.json()).toEqual({
+        ok: true,
+        workspaceId: "ws-1",
+        tabId: "tab-1",
+        paneId: "pane-1",
+        mode: "co-attach",
+        argv: ["codex", "resume", "--remote", `unix://${sockPath}`, "codex-s1"],
+        requiresLock: false,
+      });
+      expect(hub.isWriteLocked("t-codex")).toBe(false);
+      expect(launched[0]?.plan.labels).toMatchObject({
+        "ovis.fap_thread": "t-codex",
+        "ovis.fap_harness": "codex",
+        "ovis.handoff_mode": "co-attach",
+      });
+
+      // 2. fork on claude creates forked pane without locking.
+      const resFork = await post(FAP_HANDOFF_TERMINAL_PATH, { thread: "t-claude", mode: "fork", placement: "new-tab", workspaceId: "ws-existing" });
+      expect(resFork.status).toBe(200);
+      expect(await resFork.json()).toMatchObject({
+        ok: true,
+        workspaceId: "ws-existing",
+        paneId: "pane-2",
+        mode: "fork",
+        argv: ["claude", "--resume", "claude-s1", "--fork-session"],
+        requiresLock: false,
+      });
+      expect(hub.isWriteLocked("t-claude")).toBe(false);
+
+      // 3. takeover on active claude thread interrupts first, launches, and locks writes on /ws/fap.
+      const resTakeover = await post(FAP_HANDOFF_TERMINAL_PATH, { thread: "t-claude", mode: "takeover" });
+      expect(resTakeover.status).toBe(200);
+      expect(await resTakeover.json()).toMatchObject({
+        ok: true,
+        paneId: "pane-3",
+        mode: "takeover",
+        argv: ["claude", "--resume", "claude-s1"],
+        requiresLock: true,
+      });
+      expect(calls.some((c) => c.op === "thread_interrupt" && (c.params as Record<string, unknown>)["thread"] === "t-claude")).toBe(true);
+      expect(hub.lockedPaneOf("t-claude")).toBe("pane-3");
+
+      // Duplicate takeover while locked is refused 409 writes_held.
+      const dupTakeover = await post(FAP_HANDOFF_TERMINAL_PATH, { thread: "t-claude", mode: "takeover" });
+      expect(dupTakeover.status).toBe(409);
+      expect(await dupTakeover.json()).toMatchObject({ error: { code: "writes_held" } });
+
+      // /ws/fap refuses thread_send with FAP writes_held while locked.
+      const ws = await connect("/ws/fap", "owner", {}, handoffApp.port);
+      expect(ws).not.toBeNull();
+      expect(await ask(ws!, { jsonrpc: "2.0", id: 1, method: "hello", params: { versions: [1] } })).toMatchObject({ id: 1, result: { access: "operate" } });
+      expect(await ask(ws!, { jsonrpc: "2.0", id: 2, method: "call", params: { op: "thread_send", params: { thread: "t-claude", prompt: "blocked" } } }))
+        .toMatchObject({ id: 2, result: { kind: "error", error: { code: "writes_held", details: { reason: "handed_off_to_pane", pane_id: "pane-3" } } } });
+
+      // 4. release-handoff by paneId unlocks writes and /ws/fap succeeds again.
+      const resRelease = await post(FAP_RELEASE_HANDOFF_PATH, { paneId: "pane-3" });
+      expect(resRelease.status).toBe(200);
+      expect(await resRelease.json()).toEqual({ ok: true, released: true });
+      expect(hub.isWriteLocked("t-claude")).toBe(false);
+
+      const resReleaseAgain = await post(FAP_RELEASE_HANDOFF_PATH, { thread: "t-claude" });
+      expect(resReleaseAgain.status).toBe(200);
+      expect(await resReleaseAgain.json()).toEqual({ ok: true, released: false });
+
+      expect(await ask(ws!, { jsonrpc: "2.0", id: 3, method: "call", params: { op: "thread_send", params: { thread: "t-claude", prompt: "ok now" } } }))
+        .toMatchObject({ id: 3, result: { kind: "ok", thread: "t-claude", turn_id: "turn-99" } });
+      ws!.close();
+    } finally {
+      await handoffApp.stop();
+      rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });

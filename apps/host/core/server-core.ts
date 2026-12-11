@@ -125,7 +125,7 @@ export function createCore({ options, devices, preferences, usage, usageLogin, b
 
   return {
     readPaneServices: () => { status.captureLifetime(); return status; },
-    sidecar, serialize, settleAfterTyping, personTyped, push, alertWebhook, logPushError, clientSnapshot, machines, broadcastAll, collector, websocket, queueFirstMessage, askFirstMessage, hookTurn,
+    sidecar, serialize, settleAfterTyping, personTyped, push, alertWebhook, logPushError, clientSnapshot, machines, broadcastAll, collector, websocket, queueFirstMessage, askFirstMessage, hookTurn, fapHub: status.fapHub, fapSeen: status.fapSeen,
     chatConnected,
     /**
      * Readies an agent's input box before typing a command (such as Claude Code's `/model` switch).

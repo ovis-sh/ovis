@@ -42,7 +42,7 @@ import type { PiSessionReader } from "../agents/pi/pi-session-metadata.ts";
 import type { HerdrSidebarConfig } from "../herdr-host/herdr-sidebar.ts";
 import { MachineRelay, type RelayReceiptIds } from "../services/machines/machine-relay.ts";
 import { sameOrigin } from "../services/access/machine-security.ts";
-import { FAP_SOCKET_PATH, handleFapSocket } from "./fap-routes.ts";
+import { FAP_HANDOFF_TERMINAL_PATH, FAP_RELEASE_HANDOFF_PATH, FAP_SOCKET_PATH, handleFapHandoffTerminal, handleFapReleaseHandoff, handleFapSocket } from "./fap-routes.ts";
 import type { ServerOptions } from "./server-options.ts";
 import type { CLIProxyRoutes } from "./cliproxy-routes.ts";
 import type { UsageLoginService } from "../services/usage/usage-login.ts";
@@ -681,8 +681,21 @@ function pcRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
   if (pathname === FAP_SOCKET_PATH) {
     setRequestRoute(pathname);
     const deviceId = access.level === "full" ? access.device?.id : undefined;
-    return handleFapSocket(request, access, (owner) =>
-      ctx.upgrade(request, { headers, data: connectionData({ relay: owner, deviceId, readOnly: false, ...(untilRefused ? { untilLock: untilRefused } : {}) }) }));
+    return handleFapSocket(request, access, (owner, socketReadOnly = false) =>
+      ctx.upgrade(request, { headers, data: connectionData({ relay: owner, deviceId, readOnly: socketReadOnly, ...(untilRefused ? { untilLock: untilRefused } : {}) }) }),
+      { hub: ctx.services.core.fapHub, machines, windowCredential });
+  }
+  if (pathname === FAP_HANDOFF_TERMINAL_PATH) {
+    setRequestRoute(pathname);
+    return handleFapHandoffTerminal(request, access, {
+      hub: ctx.services.core.fapHub,
+      ...(options.fapHandoffLauncher === undefined ? {} : { launchTerminal: options.fapHandoffLauncher }),
+      ...(options.codexHome === undefined ? {} : { codexHome: options.codexHome }),
+    });
+  }
+  if (pathname === FAP_RELEASE_HANDOFF_PATH) {
+    setRequestRoute(pathname);
+    return handleFapReleaseHandoff(request, access, ctx.services.core.fapHub);
   }
   return NO_ROUTE;
 }

@@ -46,6 +46,8 @@ export type StatusCollectorHub = {
   readonly machines: MachineManager | null;
   readonly finishes: Finishes;
   readonly paneGone: (paneId: string) => void;
+  readonly fapReconcilePanes: (panes: readonly HerdrPane[], newer: ReadonlySet<string>) => void;
+  readonly fapClearPanes: () => void;
   readonly codexAlertTurn: Map<string, { prompt: string | null; thread: string | undefined; failed: boolean; afterFailure: boolean; }>;
   readonly toldFailures: Map<string, { agent: "claude" | "codex"; thread?: string; rested: boolean; notified: boolean; }>;
   readonly toldClaudePrompts: Map<string, Set<string>>;
@@ -118,6 +120,7 @@ export function statusCollectorArgs(hub: StatusCollectorHub): Parameters<typeof 
       push.seed(alerted, undefined, undefined, undefined, { tabs, reported: reportedByPane });
       // a tab, workspace or worktree that closed names none of its panes: the snapshot without them says they went
       push.gone(projected, newer);
+      hub.fapReconcilePanes(projected, newer);
       for (const pane of projected) {
         // herdr told the pane's status after this snapshot was read: the queue has the newer reading
         if (newer.has(pane.pane_id)) continue;
@@ -153,6 +156,7 @@ export function statusCollectorArgs(hub: StatusCollectorHub): Parameters<typeof 
       for (const pane of panes) if (!newer.has(pane.pane_id) && (pane.agent === "claude" || pane.agent === "opencode" || holdsTaskTurn(pane.agent))) hub.waits.status(pane.pane_id, settled(pane));
       const reportedByPane = new Map(panes.map((pane) => [pane.pane_id, alertStatus(settled(pane), waitingOn(pane.pane_id))]));
       push.resync(panes.map((pane) => ({ ...pane, agent_status: hub.cards.status(pane.pane_id, reportedByPane.get(pane.pane_id)!) })), newer, "local", reportedByPane);
+      hub.fapReconcilePanes(panes, newer);
     },
     onPaneEnded: (paneId) => {
       paneGone(paneId);
@@ -166,6 +170,7 @@ export function statusCollectorArgs(hub: StatusCollectorHub): Parameters<typeof 
       push.closed(paneId);
     },
     onHolderLost: () => {
+      hub.fapClearPanes();
       // one lost holder is told once per terminal it held, in one burst: the PC hears of it once
       const at = Date.now();
       if (at - hub.holderLostAt < HOLDER_LOST_QUIET_MS) return;
