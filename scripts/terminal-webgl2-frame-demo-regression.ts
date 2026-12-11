@@ -12,7 +12,7 @@ import { withDemoBrowser } from "./demo-browser.ts";
 import { installGhosttyFixture } from "./ghostty-demo-fixture.ts";
 import { squarePng } from "./terminal-demo-pictures.ts";
 
-declare global { interface Window { ovisRendererTest?: { lose(): Promise<void>; restore(): Promise<void>; stats(): { encoded: number; mirrorWrites: number }; clearAtlas(): void } } }
+declare global { interface Window { ovisRendererTest?: { lose(): Promise<void>; restore(): Promise<void>; stats(): { encoded: number; mirrorWrites: number }; clearAtlas(): void; refuseGlyphs(count: number): void } } }
 
 const PANE = ".pane-frame.is-current .pane-terminal[data-renderer='ghostty']";
 
@@ -209,6 +209,12 @@ await withDemoBrowser({
     await print(page, "AFTER-DROP\r\n", "DROP-DONE");
     assert.equal(await kind(page), "dom", "lost for good: it stays DOM");
     console.log(`PASS WebGL2 context lost for good: the pane drops to DOM with ${rows.rows} rows and draws on`);
+    // a pane opened after that names the same reason: the page asked for WebGL2 and cannot draw it any more
+    const splitStatus = await page.evaluate(async (pane) => (await fetch("/api/pane/split", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pane_id: pane, direction: "right", focus: true }) })).status, panes.shell);
+    assert.equal(splitStatus, 200, "lost for good: the demo splits the pane");
+    await page.waitForFunction(() => document.querySelectorAll("[data-layout-pane] .pane-terminal[data-renderer-kind]").length === 2);
+    const reasons = await page.evaluate(() => [...document.querySelectorAll("[data-layout-pane] .pane-terminal[data-renderer-kind]")].map((pane) => `${pane.getAttribute("data-renderer-kind")}/${pane.getAttribute("data-renderer-fallback")}`));
+    assert.deepEqual(reasons, ["dom/context-lost", "dom/context-lost"], "lost for good: a pane opened later says why it draws with DOM too");
     await page.context().close();
   }
   {
@@ -297,34 +303,46 @@ await withDemoBrowser({
     console.log(`PASS WebGL2 selection parity with DOM: blank ${gl.blankCell.join(",")}, red ${gl.redCell.join(",")}, outside ${gl.outside.join(",")}, ink ${gl.ink.join(",")} vs DOM ${dom.ink.join(",")}`);
   }
   {
-    // a pane that needs what the backdrop does not draw yet drops to DOM alone, and says why: a Kitty picture placed
-    // above the text (z 0) keeps WebGL2, one placed under the text (z -1) cannot sit under backdrop text
-    const page = await open(browser, port, prefix, "webgl2");
+    // a pane that needs what the backdrop cannot draw drops to DOM alone and says why, while its neighbour keeps WebGL2
+    // and keeps drawing: a picture under its text (z -1), its glyphs overflowing even an empty atlas, a peek over the
+    // chat (the stack marked as the app marks a peek, PaneTerminal.tsx, with no output after it)
     const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";
-    const fallback = () => page.evaluate((pane) => document.querySelector(pane)?.getAttribute("data-renderer-fallback") ?? null, PANE);
-    await print(page, `\x1b[2J\x1b[HABOVE \x1b_Gf=100,a=T,i=31,c=2,r=1,z=0;${png}\x1b\\\r\n`, "PICTURE-ABOVE");
-    assert.equal(await kind(page), "webgl2", "fallback: a picture above the text keeps WebGL2");
-    assert.equal(await fallback(), null, "fallback: no reason while the pane draws with WebGL2");
-    await print(page, `BELOW \x1b_Gf=100,a=T,i=32,c=2,r=1,z=-1;${png}\x1b\\\r\n`, "PICTURE-BELOW");
-    await page.waitForFunction((pane) => document.querySelector(pane)?.getAttribute("data-renderer-kind") === "dom", PANE, { timeout: 5000 });
-    assert.equal(await fallback(), "pictures-below-text", "fallback: the pane names why it draws with DOM");
-    await page.locator(`${PANE} .ghostty-row`, { hasText: "PICTURE-BELOW" }).first().waitFor();
-    assert.equal(await page.locator("canvas.ghostty-backdrop").count(), 1, "fallback: the backdrop stays for the panes that still draw on it");
-    console.log("PASS WebGL2 per-pane fallback: a picture under the text drops this pane to DOM with data-renderer-fallback=pictures-below-text");
-    await page.context().close();
-  }
-  {
-    // a terminal peeked over the chat sits on the chat's own surfaces, above the backdrop: it draws with DOM, alone.
-    // The stack is marked as the app marks a peek (PaneTerminal.tsx)
-    const page = await open(browser, port, prefix, "webgl2");
-    assert.equal(await kind(page), "webgl2", "chat peek: WebGL2 before the peek");
-    await page.evaluate((pane) => document.querySelector(pane)!.closest(".terminal-stack")!.classList.add("is-chat", "is-peek"), PANE);
-    await print(page, "PEEKED-OUTPUT\r\n", "PEEK-DRAWN");
-    await page.waitForFunction((pane) => document.querySelector(pane)?.getAttribute("data-renderer-kind") === "dom", PANE, { timeout: 5000 });
-    assert.equal(await page.evaluate((pane) => document.querySelector(pane)?.getAttribute("data-renderer-fallback"), PANE), "chat-peek", "chat peek: the pane names why it draws with DOM");
-    await page.locator(`${PANE} .ghostty-row`, { hasText: "PEEKED-OUTPUT" }).first().waitFor();
-    console.log("PASS WebGL2 per-pane fallback: a terminal peeked over the chat draws with DOM, data-renderer-fallback=chat-peek");
-    await page.context().close();
+    const fallbackCase = async (label: string, reason: string, trigger: (page: Page, right: string) => Promise<void>): Promise<void> => {
+      const page = await open(browser, port, prefix, "webgl2");
+      const left = panes.shell;
+      await print(page, "\x1b[2J\x1b[H\x1b[48;2;255;0;0m   \x1b[0m LEFT\r\n", "LEFT-DRAWN");
+      const status = await page.evaluate(async (pane) => (await fetch("/api/pane/split", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pane_id: pane, direction: "right", focus: true }) })).status, left);
+      assert.equal(status, 200, `${label}: the demo splits the pane`);
+      await page.waitForFunction(() => document.querySelectorAll("[data-layout-pane] .pane-terminal[data-renderer-kind='webgl2']").length === 2);
+      const right = await page.evaluate((id) => [...document.querySelectorAll("[data-layout-pane]")].map((frame) => frame.getAttribute("data-layout-pane")!).find((pane) => pane !== id)!, left);
+      const leftPane = `[data-layout-pane="${left}"] .pane-terminal[data-renderer='ghostty']`, rightPane = `[data-layout-pane="${right}"] .pane-terminal[data-renderer='ghostty']`;
+      // the fixture prints to the pane attached last: the new one
+      await page.evaluate((text) => window.ghosttyFixture.print(text), "RIGHT-READY\r\n");
+      await page.locator(`${rightPane} .ghostty-row`, { hasText: "RIGHT-READY" }).first().waitFor();
+      await trigger(page, rightPane);
+      await page.waitForFunction((pane) => document.querySelector(pane)?.getAttribute("data-renderer-kind") === "dom", rightPane, { timeout: 5000 });
+      const state = await page.evaluate(([l, r]) => ({ reason: document.querySelector(r)?.getAttribute("data-renderer-fallback"), left: document.querySelector(l)?.getAttribute("data-renderer-kind"), leftReason: document.querySelector(l)?.getAttribute("data-renderer-fallback") ?? null }), [leftPane, rightPane] as const);
+      assert.deepEqual(state, { reason, left: "webgl2", leftReason: null }, `${label}: that pane alone draws with DOM and names why`);
+      await twoFrames(page);
+      const red = centre(await cellPixels(page, 1, 0, leftPane));
+      assert.ok(red.every((value, i) => Math.abs(value - [255, 0, 0][i]!) <= 2), `${label}: the neighbour still draws on the backdrop (${red.join(",")})`);
+      console.log(`PASS WebGL2 per-pane fallback: ${label} drops that pane to DOM with data-renderer-fallback=${reason}, its neighbour stays WebGL2 and drawn`);
+      await page.context().close();
+    };
+    await fallbackCase("a picture under the text", "pictures-below-text", async (page, right) => {
+      await page.evaluate((text) => window.ghosttyFixture.print(text), `ABOVE \x1b_Gf=100,a=T,i=31,c=2,r=1,z=0;${png}\x1b\\\r\nABOVE-DRAWN\r\n`);
+      await page.locator(`${right} .ghostty-row`, { hasText: "ABOVE-DRAWN" }).first().waitFor();
+      assert.equal(await page.evaluate((pane) => document.querySelector(pane)?.getAttribute("data-renderer-kind"), right), "webgl2", "a picture above the text keeps WebGL2");
+      await page.evaluate((text) => window.ghosttyFixture.print(text), `BELOW \x1b_Gf=100,a=T,i=32,c=2,r=1,z=-1;${png}\x1b\\\r\n`);
+    });
+    await fallbackCase("glyphs that overflow an empty atlas", "atlas-full", async (page) => {
+      // the atlas refuses the next two places: the frame's first try and its retry from an empty atlas
+      await page.evaluate(() => window.ovisRendererTest!.refuseGlyphs(2));
+      await page.evaluate((text) => window.ghosttyFixture.print(text), "OVERFLOW-\u4E00\r\n");
+    });
+    await fallbackCase("a terminal peeked over the chat, with no output", "chat-peek", async (page, right) => {
+      await page.evaluate((pane) => document.querySelector(pane)!.closest(".terminal-stack")!.classList.add("is-chat", "is-peek"), right);
+    });
   }
   {
     // R-04's visual cases drawn by WebGL2 and by DOM side by side, at a desktop and a phone width: a CJK syllable fills its
@@ -347,9 +365,13 @@ await withDemoBrowser({
       const page = await open(browser, port, prefix, renderer, screen);
       assert.equal(await kind(page), renderer, `R-04 ${name}: the pane draws with ${renderer}`);
       await print(page, cases, "R04-CASES");
+      // the cases are drawn by the renderer asked for, not by a DOM fallback they set off
+      const drawnBy = () => page.evaluate((pane) => `${document.querySelector(pane)?.getAttribute("data-renderer-kind")}/${document.querySelector(pane)?.getAttribute("data-renderer-fallback") ?? ""}`, PANE);
+      assert.equal(await drawnBy(), `${renderer}/`, `R-04 ${name}: the cases are drawn with ${renderer}`);
       const blank = await cellPixels(page, 30, 0);
       const inked = (pixels: number[][]): number => pixels.filter((pixel, i) => differs(pixel, blank[i] ?? blank[0]!)).length;
-      const cjk = [inked(await cellPixels(page, 0, 0)), inked(await cellPixels(page, 1, 0))];
+      const cjk = [];
+      for (const column of [0, 1, 2, 3]) cjk.push(inked(await cellPixels(page, column, 0)));
       const letter = await cellPixels(page, 0, 1);
       const distance = (pixel: number[]): number => pixel.reduce((sum, value) => sum + Math.abs(value - 100), 0);
       const ink = letter.reduce((best, pixel) => (distance(pixel) > distance(best) ? pixel : best), letter[0]!);
@@ -377,16 +399,17 @@ await withDemoBrowser({
       });
       if (evidence) await page.screenshot({ path: join(evidence, `webgl2-r04-${name}-${renderer}-ime.png`) });
       await cdp.send("Input.imeSetComposition", { text: "", selectionStart: 0, selectionEnd: 0 });
+      assert.equal(await drawnBy(), `${renderer}/`, `R-04 ${name}: still drawn with ${renderer} after the composition`);
       await page.context().close();
       return { cjk, ink, powerline, icon, pictures, ime };
     };
     for (const [name, screen] of [["desktop", DESKTOP], ["phone", PHONE]] as const) {
       const dom = await look("dom", screen, name), gl = await look("webgl2", screen, name);
       const at = `R-04 ${name}`;
-      for (const column of [0, 1]) {
-        assert.ok(gl.cjk[column]! >= 3 && gl.cjk[column]! >= dom.cjk[column]! / 2, `${at}: the Hangul syllable holds ink in column ${column} as DOM's does (${gl.cjk[column]} vs ${dom.cjk[column]})`);
+      for (const column of [0, 1, 2, 3]) {
+        assert.ok(gl.cjk[column]! >= 3 && gl.cjk[column]! >= dom.cjk[column]! / 2, `${at}: each Hangul syllable holds ink in column ${column} as DOM's does (${gl.cjk[column]} vs ${dom.cjk[column]})`);
       }
-      assert.ok(gl.ink.every((value, i) => Math.abs(value - dom.ink[i]!) <= 48), `${at}: low-contrast text gets DOM's readable ink (${gl.ink.join(",")} vs ${dom.ink.join(",")})`);
+      assert.ok(gl.ink.every((value, i) => Math.abs(value - dom.ink[i]!) <= 12), `${at}: low-contrast text gets DOM's readable ink (${gl.ink.join(",")} vs ${dom.ink.join(",")})`);
       assert.ok(gl.powerline.height >= dom.powerline.height - 0.1, `${at}: the Powerline separator reaches as much of the row's height as DOM's (${JSON.stringify({ gl: gl.powerline, dom: dom.powerline })})`);
       assert.ok(Math.abs(gl.powerline.amount - dom.powerline.amount) <= 0.2, `${at}: the Powerline separator fills its cell as DOM's does (${JSON.stringify({ gl: gl.powerline, dom: dom.powerline })})`);
       assert.ok(gl.icon[0]! >= 3 && gl.icon[0]! >= dom.icon[0]! / 2 && gl.icon[0]! <= dom.icon[0]! * 2 && gl.icon[1]! <= dom.icon[1]! + 3, `${at}: a Nerd icon is fitted to its cell as DOM's is (${gl.icon.join("/")} vs ${dom.icon.join("/")})`);
