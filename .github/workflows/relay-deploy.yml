@@ -62,11 +62,31 @@ jobs:
             false) echo "deploy=false" >> "$GITHUB_OUTPUT" ;;
             *) echo "deploy=true" >> "$GITHUB_OUTPUT" ;;
           esac
+  # read-only, and its own job: deploy goes ahead when the comparison fails, never when this does. Main's tree check
+  # lets a pending gate's first half stand alone (scripts/release-gates-workflow.test.ts)
+  gates:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ci
+        with:
+          cache: none
+      - name: Check the release gates on this commit
+        env:
+          SHA: ${{ github.sha }}
+        run: bun scripts/release-guards.ts --gates-at "$SHA"
   deploy:
-    needs: [validate, changes]
+    needs: [validate, gates, changes]
     # a push skips the production environment only when the comparison finished and said deploy=false; a run started
     # by hand, a comparison that failed or gave no answer, and any change ask for approval (scripts/relay-deploy-fingerprint.ts)
-    if: always() && github.ref == 'refs/heads/main' && needs.validate.result == 'success' && (github.event_name == 'workflow_dispatch' || needs.changes.result != 'success' || needs.changes.outputs.deploy != 'false')
+    if: always() && github.ref == 'refs/heads/main' && needs.validate.result == 'success' && needs.gates.result == 'success' && (github.event_name == 'workflow_dispatch' || needs.changes.result != 'success' || needs.changes.outputs.deploy != 'false')
     # GitHub-hosted only: the Cloudflare token never reaches the shared self-hosted runners
     runs-on: ubuntu-24.04
     timeout-minutes: 15

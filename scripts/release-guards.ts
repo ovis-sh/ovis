@@ -3,6 +3,9 @@
  *   bun scripts/release-guards.ts --release X.Y.Z   release.yml preflight: remote-vN must be published from this tree,
  *                                                   its manifest and archives downloadable, not only tagged
  *   bun scripts/release-guards.ts --worker-deployed after `wrangler deploy`: records the Worker in apps/telemetry/deployed.json
+ *   bun scripts/release-guards.ts --gates-at <sha>  a workflow that publishes a commit the release check never saw (beta,
+ *                                                   the site, previews, remote bundles, the relay): every release gate,
+ *                                                   pending ones included, on that commit
  *
  * Reads tags, so a shallow checkout fetches them first (ci.yml does).
  */
@@ -217,6 +220,17 @@ export function readGates(text: string): Gate[] {
   return gates as Gate[];
 }
 
+/** gateProblems over every gate, pending ones included, with each file read from commit `sha`: a release's check for a commit published outside a release. */
+export function gatesAt(cwd: string, sha: string): string[] {
+  if (!git(cwd, "rev-parse", "-q", "--verify", `${sha}^{commit}`).ok) throw new Error(`No commit ${sha} in this checkout: fetch it first.`);
+  const read = (path: string): string | null => {
+    const shown = git(cwd, "show", `${sha}:${path}`);
+    return shown.ok ? shown.out : null;
+  };
+  const gates = read(GATES_FILE);
+  return gateProblems(read, gates === null ? missingGates() : readGates(gates));
+}
+
 export function check(cwd: string, publishing: boolean, base?: string): Verdict {
   const read = (path: string) => readFileSync(join(cwd, path), "utf8");
   const readOrNull = (path: string) => (existsSync(join(cwd, path)) ? read(path) : null);
@@ -272,6 +286,18 @@ if (import.meta.main) {
       about: `sha256 of ${WORKER_SOURCES.join(" + ")} as last deployed; written by bun scripts/release-guards.ts --worker-deployed after bunx wrangler deploy`,
     }, null, 2) + "\n");
     console.log(`${DEPLOYED_FILE}: ${sha256}`);
+  } else if (args[0] === "--gates-at") {
+    const sha = args[1] ?? "";
+    let problems: string[];
+    try {
+      if (sha === "") throw new Error("--gates-at needs the commit to check.");
+      problems = gatesAt(root, sha);
+    } catch (error) {
+      problems = [(error as Error).message];
+    }
+    for (const problem of problems) console.error(`::error::${problem}`);
+    if (problems.length > 0) process.exit(1);
+    console.log(`Release gates hold at ${sha}.`);
   } else {
     const publishing = args[0] === "--release";
     const base = args[0] === "--base" ? args[1] : undefined;
