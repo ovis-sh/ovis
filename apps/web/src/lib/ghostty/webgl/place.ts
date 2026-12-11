@@ -29,7 +29,8 @@ export class PanePlace {
     this.sizes?.observe(layer);
     if (this.terminal) this.sizes?.observe(this.terminal);
     this.changes = typeof MutationObserver === "function" ? new MutationObserver(this.moved) : null;
-    for (const element of [this.frame, this.terminal]) {
+    // the terminal's stack too: a peek over the chat (its class) lays the chat's surfaces over the backdrop (rows.ts)
+    for (const element of [this.frame, this.terminal, layer.closest(".terminal-stack")]) {
       if (element) this.changes?.observe(element, { attributes: true, attributeFilter: ATTRIBUTES });
     }
     // a scroll does not bubble: caught on its way down, whichever element inside the frame scrolled

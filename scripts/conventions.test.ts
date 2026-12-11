@@ -1465,6 +1465,8 @@ const BUILT_PACKAGES = packageProjects(reachedProjects("tsconfig.build.json", (p
 const PACKAGE_PROJECTS = BUILT_PACKAGES.byFlavor;
 /** The options a project of the build adds to what it checks: it writes its declarations under .tsbuild/, never beside the sources. */
 const BUILD_OPTIONS = ["composite", "declaration", "emitDeclarationOnly", "noEmit", "outDir", "rootDir", "tsBuildInfoFile"];
+/** The type-checking flags the tsconfig-flags guard requires and records per project (its FLAGS): not this file's to refuse. */
+const CHECK_FLAGS = ["strict", "noUncheckedIndexedAccess", "verbatimModuleSyntax", "exactOptionalPropertyTypes"];
 const builds = (project: string, options: Record<string, unknown> = {}): void => {
   expect(referencesOf("tsconfig.build.json", build), `tsconfig.build.json lists ${project}: bun run typecheck builds it.`).toContain(project);
   expect([options["composite"], options["noEmit"], options["emitDeclarationOnly"], String(options["outDir"]).split("/").includes(".tsbuild")], `${project} is a composite project that writes only declarations, under .tsbuild/.`).toEqual([true, false, true, true]);
@@ -1588,7 +1590,7 @@ describe("the server typecheck", () => {
     expect(sorted(config.exclude), `tsconfig.server.json leaves out only test code (tests, fixtures, fakes, test helpers) and ${host}/main.ts, whose plugin and TUI entries reach browser code (${scripts}/plugin-link.ts imports packages/account, which is browser code): fix a server file's type errors instead of excluding it.`)
       .toEqual(sorted(LEFT_OUT));
     const options = config.compilerOptions ?? {};
-    expect([options["lib"], options["types"], Object.keys(options).filter((name) => !["lib", "types", ...BUILD_OPTIONS].includes(name))], "Server code runs on Bun: tsconfig.server.json names ES2022 and Bun's types alone, so a server file that uses document or window fails. Without a lib of its own it takes tsconfig.json's DOM.")
+    expect([options["lib"], options["types"], Object.keys(options).filter((name) => !["lib", "types", ...BUILD_OPTIONS, ...CHECK_FLAGS].includes(name))], "Server code runs on Bun: tsconfig.server.json names ES2022 and Bun's types alone, so a server file that uses document or window fails. Without a lib of its own it takes tsconfig.json's DOM.")
       .toEqual([["ES2022"], ["bun"], []]);
     builds("tsconfig.server.json", options);
     const references = referencesOf("tsconfig.server.json", config);
@@ -1700,6 +1702,7 @@ describe("demo transport", () => {
   const DEMO_404: Record<string, string> = {
     "/api/worktree/create-checked": "Only the terminal screen sends checkout mutations bound to a herdr-core identity.",
     "/api/worktree/remove-checked": "Only the terminal screen sends checkout mutations bound to a herdr-core identity.",
+    "/api/session/passive": "another Ovis server's roster read for a device that only watches (machine-api.ts); a browser never asks it",
     "/api/account/confirm": "a PC-local screen confirmation (the PC's own confirm page); a browser over the demo never answers one",
     "/api/account/confirm-page": "opens the PC's own confirm page for a key that waits: only with the release flag on, which the demo never is",
     "/api/account/forget": "a PC-local recovery act (ovis recover / the PC's screen); the demo's browser never asks for it",

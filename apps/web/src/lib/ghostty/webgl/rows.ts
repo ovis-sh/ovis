@@ -1,10 +1,11 @@
 import { cellPaint, keepsGlyphColor } from "../cellPaint.ts";
 import { isKittyPlaceholder } from "../domRows.ts";
-import type { DrawnRun, RendererStyle } from "../renderer.ts";
+import { glyphBox, mayBePrivateUse } from "../glyphBox.ts";
+import type { DrawnRun, RendererFallback, RendererStyle } from "../renderer.ts";
 import type { Grid, RowSelection, TextLayer } from "../textLayer.ts";
 import { STYLE_BOLD, STYLE_ITALIC, type GhosttyColors, type GhosttyRun } from "../vt.ts";
 import { isColourGlyph, type GlyphAtlas } from "./atlas.ts";
-import { shownCells } from "./cells.ts";
+import { selectionSpans, shownCells } from "./cells.ts";
 import { cellLines } from "./lines.ts";
 import { orderMoves, RowSlots } from "./slots.ts";
 import { PASSES, PER_CELL, type BackdropPane, type GlHost, type Pass, type PaneBuffers } from "./host.ts";
@@ -99,7 +100,11 @@ class RowScratch {
  * shaders.ts), and only new content is encoded. The mirror keeps one row element a text the same way and moves the
  * elements into order, so a scroll of k lines writes k rows of text, not the screen.
  */
-export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () => RendererStyle, palette: () => GhosttyColors): TextLayer {
+export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () => RendererStyle, palette: () => GhosttyColors, fallback: (reason: RendererFallback) => void): TextLayer {
+  /** asks for this pane alone to draw with DOM, after the call that found it returns (this layer is then disposed) */
+  // nothing is asked once the layer is gone: its terminal may have been closed, or swapped to DOM, in between
+  let gone = false;
+  const leave = (reason: RendererFallback): void => queueMicrotask(() => { if (!gone) fallback(reason); });
   text.classList.add("is-mirror");
   /** how far the view sits down into the row over the first, in CSS pixels (shift) */
   let shift = 0;
@@ -110,7 +115,12 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
   frame?.setAttribute("data-backdrop-pane", "");
   const backdropPane: BackdropPane = {
     drawn: null,
-    place: () => place.read(dprNow()),
+    place: () => {
+      // a peek over the chat lies on the chat's own surfaces, which cover the backdrop: seen whenever the pane is placed,
+      // output or not (the stack's class is watched, place.ts)
+      if (text.closest(".terminal-stack.is-peek")) { leave("chat-peek"); return null; }
+      return place.read(dprNow());
+    },
     forgetPlace: () => place.invalidate(),
     drawAt(at) {
       // an idle pane drawn again because another moved: its rows may point at glyphs the shared atlas has since replaced
@@ -130,7 +140,7 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
   let gpuSlots = new RowSlots(0);
   /** the runs and selection each row was last given a slot for: a row that still has both is not looked at again */
   const seen: ({ readonly runs: readonly GhosttyRun[] | null; readonly sel: string } | undefined)[] = [];
-  let edgeWritten: { readonly runs: readonly GhosttyRun[] | null; readonly epoch: number; readonly pane: PaneBuffers } | null = null;
+  let edgeWritten: { readonly runs: readonly GhosttyRun[] | null; readonly sel: string; readonly epoch: number; readonly pane: PaneBuffers } | null = null;
   let places = new Float32Array(0);
   /** grid row to mirror row element, by the row's text */
   let textSlots = new RowSlots(0);
@@ -188,7 +198,8 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
    * encodes `runs` into the scratch of each pass and writes them to `slot`, from the top of the row: where the row is
    * drawn is the slot's place. A background is as tall as the row it is drawn in (height -1, shaders.ts)
    */
-  const writeRow = (target: PaneBuffers, slot: number, runs: readonly GhosttyRun[] | null, selected: readonly [number, number] | null, height: number, atlas: GlyphAtlas, dpr: number, baseline: number): void => {
+  const writeRow = (target: PaneBuffers, slot: number, runs: readonly GhosttyRun[] | null, spans: ReturnType<typeof selectionSpans>, height: number, atlas: GlyphAtlas, dpr: number, baseline: number): void => {
+    const { rect, cells: selected } = spans;
     const cols = target.cols;
     scratch.under.reset(cols * PER_CELL.under * RECT_FLOATS);
     scratch.glyphs.reset(cols * PER_CELL.glyphs * GLYPH_FLOATS);
@@ -198,6 +209,13 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
     const colors = palette();
     const left = (x: number): number => Math.round(x * grid.cellW * dpr);
     const line = Math.max(1, Math.round(dpr));
+    // the selection under the row's text, one rectangle over its columns in the selection's colour, as the DOM selection
+    // layer draws it (layers.ts paintSelection); a selected cell leaves its own background out (cellPaint)
+    if (rect !== null && rect[1] > rect[0]) {
+      const [r, g, b, a] = rgba(style.theme?.selectionBackground ?? colors.foreground);
+      const x0 = left(rect[0]), x1 = left(Math.min(rect[1], cols));
+      if (x1 > x0) { under.push4(x0, 0, x1 - x0, -1); under.push4(r, g, b, a); }
+    }
     for (const run of runs ?? []) {
       let x = run.x;
       for (const cell of run.cells) {
@@ -219,9 +237,17 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
           // the slot is the font's own box: drawn at the cell's left edge on the row's baseline, never stretched
           // and clipped to its cells, as the DOM rows clip it: ink past the cell's rounded edge would cross into the next
           if (glyph) {
-            const w = Math.min(glyph.w, x1 - x0);
-            glyphs.push4(x0, baseline - atlas.baselinePx, w, glyph.h);
-            glyphs.push4(glyph.x, glyph.y, w, glyph.h);
+            // a symbol wider than its cell is fitted to it as the DOM rows fit it (glyphBox): a Powerline separator is
+            // narrowed to the cell, an icon drawn smaller on the baseline; anything else is clipped to its cells
+            const fit = !cell.wide && mayBePrivateUse(cell.text) ? glyphBox(cell, glyph.natural / dpr, style.fontSize, grid.cellW) : null;
+            const scale = fit?.kind === "icon" ? fit.fontSize / style.fontSize : 1;
+            const clipped = Math.min(glyph.w, x1 - x0);
+            const width = fit?.kind === "powerline" ? x1 - x0 : fit?.kind === "icon" ? Math.min(Math.round(glyph.w * scale), x1 - x0) : clipped;
+            // the glyph's own advance, never past its slot (the packer's gutter is not cleared when it starts over)
+            const inked = Math.min(glyph.w, Math.ceil(glyph.natural));
+            const source = fit ? Math.min(inked, fit.kind === "icon" ? Math.round(width / scale) : inked) : clipped;
+            glyphs.push4(x0, baseline - Math.round(atlas.baselinePx * scale), width, Math.round(glyph.h * scale));
+            glyphs.push4(glyph.x, glyph.y, source, glyph.h);
             glyphs.push4(r, g, b, a);
             glyphs.push1(isColourGlyph(cell.text) ? 1 : 0);
           }
@@ -282,7 +308,8 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
       forgetGpu();
       atlas.clear();
     }
-    host.giveUp();
+    // its glyphs do not fit even an empty atlas: this pane draws with DOM, the others keep the backdrop
+    leave("atlas-full");
     return false;
   };
 
@@ -308,9 +335,11 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
     const height = Math.round(grid.cellH * dpr);
     // the row's baseline as its line box puts it: the font's line box centred in the cell's height
     const baseline = Math.round((grid.cellH * dpr - atlas.glyphHeight) / 2) + atlas.baselinePx;
-    if (!edgeWritten || edgeWritten.runs !== edgeRuns || edgeWritten.epoch !== atlas.epoch || edgeWritten.pane !== target) {
-      writeRow(target, grid.rows, edgeRuns, null, height, atlas, dpr, baseline);
-      edgeWritten = { runs: edgeRuns, epoch: atlas.epoch, pane: target };
+    // the row over the first shows its strip of the selection too while the view sits between rows (paintSelection)
+    const edgeSel = showEdge ? selKey(-1) : "";
+    if (!edgeWritten || edgeWritten.runs !== edgeRuns || edgeWritten.sel !== edgeSel || edgeWritten.epoch !== atlas.epoch || edgeWritten.pane !== target) {
+      writeRow(target, grid.rows, edgeRuns, selectionSpans(-1, showEdge ? lastSelection(-1) : null), height, atlas, dpr, baseline);
+      edgeWritten = { runs: edgeRuns, sel: edgeSel, epoch: atlas.epoch, pane: target };
     }
     const changed = new Map<number, string>();
     for (let y = 0; y < grid.rows; y++) {
@@ -319,7 +348,7 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
       changed.set(y, `${rowKey(runs)}\u0000${sel}`);
       seen[y] = { runs, sel };
     }
-    for (const [y, slot] of gpuSlots.assign(changed)) writeRow(target, slot, rowRuns[y] ?? null, lastSelection(y), height, atlas, dpr, baseline);
+    for (const [y, slot] of gpuSlots.assign(changed)) writeRow(target, slot, rowRuns[y] ?? null, selectionSpans(y, lastSelection(y)), height, atlas, dpr, baseline);
   };
 
   const stopRepaint = host.onRepaint(() => { forgetGpu(); render(); });
@@ -399,6 +428,7 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
       }
     },
     dispose() {
+      gone = true;
       stopRepaint();
       // the backdrop composes the panes left: nothing of this one stays on it
       forgetPane();
