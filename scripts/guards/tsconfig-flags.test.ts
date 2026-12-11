@@ -409,6 +409,10 @@ describe("the typecheck projects' compiler flags", () => {
           // a path that is not the canonical one the record would keep, though it reaches the same file
           ["b/tsconfig.b.json", REASON, "docs/decisions/./0001-b-exception.md", undecided("docs/decisions/./0001-b-exception.md")],
           ["b/tsconfig.b.json", REASON, "docs//decisions/0001-b-exception.md", undecided("docs//decisions/0001-b-exception.md")],
+          // a Windows path, which posix normalize leaves as it is, and a name docs/decisions/README.md does not allow
+          ["b/tsconfig.b.json", REASON, "docs\\decisions\\0001-b-exception.md", undecided("docs\\decisions\\0001-b-exception.md")],
+          ["b/tsconfig.b.json", REASON, "docs/decisions/sub\\0001-b-exception.md", undecided("docs/decisions/sub\\0001-b-exception.md")],
+          ["b/tsconfig.b.json", REASON, "docs/decisions/B-exception.md", undecided("docs/decisions/B-exception.md")],
         ] as const) {
           inCheckout(DECIDED, CLEAN, (root) => {
             expect(() => exceptProject(root, project, reason, decision)).toThrow(thrown);
