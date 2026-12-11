@@ -3,7 +3,7 @@ import { LAUNCHED_BY_RUST } from "./platform/launcher-channel.ts";
 import { launcherUpdates } from "./services/updates/launcher-updates.ts";
 import { claimServerState, machineEngine, machineFailure, machineHerdrBinary, machineSnapshot, machineSocket, machineSocketRefusal, machineUnauthorized, MACHINE_DIRECT_CARRIER_ENABLED, ownerSocketPath } from "./services/machines/machine-profile.ts";
 import { ProfileFolderError, profileFolderRefusal } from "./platform/profile-marker.ts";
-import { holdForLife, OwnerGuardBusy } from "./platform/owner-guard.ts";
+import { holdForLife, OwnerGuardBusy, OwnerGuardUnavailable } from "./platform/owner-guard.ts";
 import { fleetPreview } from "./platform/preview.ts";
 import { createCore, type SocketData } from "./core/index.ts";
 import { ClientConnectionLog } from "./routes/client-connection-log.ts";
@@ -12,8 +12,9 @@ import { RelayReceiptIds } from "./services/machines/machine-relay.ts";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { OrderSequence } from "./platform/order-sequence.ts";
 import { readHerdrProfiles } from "./services/machines/herdr-profiles.ts";
-import { accessSync, chmodSync, constants, existsSync, mkdirSync, rmSync, statSync } from "node:fs";
+import { accessSync, chmodSync, constants, existsSync, lstatSync, rmSync, statSync } from "node:fs";
 import { recordDesktopListener } from "./services/desktop-listener.ts";
+import { serverUrl } from "./herdr-core/core-lock.ts";
 import { appBuild } from "./services/updates/app-revision.ts";
 import { dirname, join } from "node:path";
 import type { PendingMessage, SessionSnapshot } from "../../packages/protocol/protocol.ts";
@@ -40,7 +41,7 @@ import { agentCatalogFor } from "./routes/agent-catalog-routes.ts";
 import { AGENT_CATALOG, catalogPlatform } from "../../packages/protocol/agent-catalog.ts";
 import { AgentInstaller } from "./panes/agent-catalog-install.ts";
 import { herdrSocketPath, ping } from "./herdr/client.ts";
-import { coreConnection, coreHistoryBudget, coreRestoreScreen, coreSeenMarker, hcBin, hcMachine, runtime, type RuntimeAgents, setRuntime, startRuntime } from "./herdr-core/runtime.ts";
+import { coreConnection, coreHistoryBudget, coreRestoreScreen, coreSeenMarker, hcBin, hcMachine, runtime, type RuntimeAgents, setRuntime, startRuntime, stopServedRuntime } from "./herdr-core/runtime.ts";
 import { platformProcesses, ResumeReports } from "./agents/resume-report.ts";
 import { opencodeDatabasePath, opencodeRootSessions, opencodeSessionsTitled, opencodeTabsOn } from "./agents/opencode/opencode.ts";
 import { processEnvironment } from "./agents/letta/letta-store.ts";
@@ -72,7 +73,7 @@ import { PcAccountState } from "./account/pc-binding.ts";
 import { savedServerId } from "./relay/identity.ts";
 import { snapshotPorts } from "./account/snapshot-ports.ts";
 import { mergeLocalRevokes, migrateAccountState } from "./account/legacy-state.ts";
-import { claimStateFolder, realStateDirectory, refuseStateSettings, stateFolderEntry } from "./platform/state-folder.ts";
+import { checkStateFolder, claimStateFolder, realStateDirectory, refuseStateSettings, StateFolderRefusal, stateFolderEntry, stateFolderRefusal } from "./platform/state-folder.ts";
 import { deviceStoreRows } from "./account/device-store-rows.ts";
 import { mergeAccountState } from "./account/account-merge.ts";
 import { AccountMove } from "./account/account-move.ts";
@@ -91,7 +92,7 @@ import { UsageAccountList } from "./services/usage/usage-account-list.ts";
 import { PeerUsageSync } from "./services/usage/usage-peer.ts";
 import { VoiceService } from "./services/voice.ts";
 import { hostname as hostName } from "node:os";
-import { loopbackRelay, registerBridge, relayTarget } from "./services/machines/bridge.ts";
+import { bridgeRegistry, loopbackRelay, registerBridge, relayTarget } from "./services/machines/bridge.ts";
 import { PiSessionReader } from "./agents/pi/pi-session-metadata.ts";
 import { herdrConfigPath } from "../../packages/hc/config-file.ts";
 import { HerdrSidebarConfig, snapshotWithoutHiddenTokens } from "./herdr-host/herdr-sidebar.ts";
@@ -179,6 +180,48 @@ export interface ServerInstance {
   stop: () => Promise<void>;
 }
 
+/** whether this process may look up names inside `dir` (search permission), as reading its identity file needs */
+const searchable = (dir: string): boolean => {
+  try { accessSync(dir, constants.X_OK); return true; } catch { return false; }
+};
+
+/**
+ * What this server may do with the install's other state folder `dir`, a real folder of this account's (another
+ * account's is no folder of this install, and the caller leaves it alone first): merge from it and write to it (`use`)
+ * when it passes a server's own check (checkStateFolder, which repairs one of the owner's it may not read as the server's
+ * own folder is repaired). One that another Ovis serving herdr-core holds, or whose hold cannot be checked, is left alone, but a
+ * removal of a device recorded there alone cannot be read: `refused` says why and what to do, and the caller keeps
+ * paired devices and tailnet sign-ins out where the folder is this install's own.
+ */
+function siblingStatus(dir: string): { use: boolean; refused: string | null } {
+  try { checkStateFolder(dir); return { use: true, refused: null }; }
+  catch (error) {
+    if (!(error instanceof StateFolderRefusal)) throw error;
+    return { use: false, refused: error.message };
+  }
+}
+
+/**
+ * Whether this server may write its bridge registration (bridge.ts registerBridge) where the bridges' registry lives:
+ * the install's legacy state folder (bridgeRegistry). Not while another Ovis serving herdr-core holds that folder, or its
+ * hold cannot be checked; a folder that is not there yet, or this server's own state folder, is this server's to write.
+ */
+function bridgeRegistryWritable(stateDir: string): boolean {
+  const folder = dirname(bridgeRegistry());
+  if (lstatSync(folder, { throwIfNoEntry: false }) === undefined) return true;
+  // the legacy name may be a link the state migration left to this server's own folder: that is this server's to write
+  // a link that cannot be followed (one that loops) is not known to be this server's folder: the check below refuses it
+  const follow = (path: string) => { try { return statSync(path, { throwIfNoEntry: false }); } catch { return undefined; } };
+  const [seen, own] = [follow(folder), follow(stateDir)];
+  if (seen !== undefined && own !== undefined && own.dev === seen.dev && own.ino === seen.ino) return true;
+  try { claimStateFolder(folder, { heldHere: false })(); return true; }
+  catch (error) {
+    if (!(error instanceof StateFolderRefusal) && !(error instanceof OwnerGuardUnavailable)) throw error;
+    console.warn(`[bridges] this server is not registered as a bridge in ${folder}: ${error.message}`);
+    return false;
+  }
+}
+
 export function createServer(
   provided: ServerOptions = {},
 ): ServerInstance {
@@ -214,12 +257,27 @@ export function createServer(
   // A folder of another relay identity is another PC, not a source of rows, account state or pairings, Step 2 on or
   // off (P12, T48): asked before its pin counts for anything, so another PC's folder changes nothing for a PC that
   // follows no list
-  // The local pairing registry and owner socket both need the private folder even on a first, accountless run.
-  mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+  // The local pairing registry and owner socket both need the private folder even on a first, accountless run: made 0700
+  // where absent, and checked as serve() checks it (claimStateFolder: a real folder of this account's that no other Ovis
+  // serving herdr-core holds, its lease let go of at once) before anything here writes to it, unless serve() claimed
+  // it already. A bridge starts here (remote-entry.ts, machine-entry.ts)
+  if (options.stateFolderClaimed !== true) checkStateFolder(stateDir);
   const sameIdentity = (other: string) => { const [mine, theirs] = [savedServerId(stateDir), savedServerId(other)]; return mine === undefined || theirs === undefined || mine === theirs; };
   const candidate = options.siblingStateDir;
-  if (!realStateDirectory(stateDir)) throw new Error(`Not a real state directory: ${stateDir}`);
-  const sibling = candidate && realStateDirectory(candidate) && sameIdentity(candidate) ? candidate : null;
+  // the install's other folder is merged from and written to only once it passes the same check as this server's own;
+  // one of this install's it may not write keeps paired devices and tailnet sign-ins out instead (siblingStatus)
+  // another install's folder (its relay identity names another PC) is not looked at further, its mode included; one
+  // whose identity this account may not even look up (no search permission) is neither repaired nor merged from, and,
+  // as it may be this install's, keeps paired devices and tailnet sign-ins out as a held one does
+  const siblingSeen = !candidate || !realStateDirectory(candidate) ? null
+    : process.platform !== "win32" && lstatSync(candidate, { throwIfNoEntry: false })?.uid !== process.geteuid?.() ? null
+    : !searchable(candidate) ? { use: false, refused: `its identity cannot be read (no permission to look inside it). Give your account access to it (chmod u+rwx ${candidate}), or remove it if it is not this install's` }
+    : sameIdentity(candidate) ? siblingStatus(candidate) : null;
+  const sibling = candidate && siblingSeen?.use === true ? candidate : null;
+  const siblingBlocked = candidate && siblingSeen?.refused
+    ? `Paired devices and Tailscale sign-ins are kept out while the install's other state folder ${candidate} cannot be read, as a device's removal may be recorded there alone: ${siblingSeen.refused}; then start Ovis again`
+    : null;
+  if (siblingBlocked !== null) console.warn(`[state] ${siblingBlocked}`);
   const opensAll = true;
   /** paired devices (apps/host/services/access/devices.ts) and the PC's Tailscale login: the two ways in besides the token and this PC itself */
   const ovisRelay = (typeof options.relay === "function" ? options.relay() : options.relay)
@@ -260,20 +318,20 @@ export function createServer(
     dropConflictingKeys: true, sharedLegacyIdentity,
     ...(moved.length ? { moved: (row: StoredDevice) => moved.reduce(markBeforeMove, row) } : {}) } : {}) : null;
   const siblingLegacyCredential = merge ? merge.legacyCredential : !untouched ? recordedLegacyCredential(stateDir) : undefined;
-  const accountBlocked = migrationError ?? accountMerge;
+  const accountBlocked = siblingBlocked ?? migrationError ?? accountMerge;
   // the tailnet nodes the owner removed stay removed in both folders, as their tombstones do (tailnet-nodes.ts)
   let tailnetMerge: string | null = null;
   if (sibling && !untouched) {
     try { tailnetMerge = mergeTailnetNodes(stateDir, sibling); }
     catch (error) { tailnetMerge = `cannot merge the tailnet nodes of ${sibling}: ${error instanceof Error ? error.message : String(error)}`; }
   }
-  const tailnetNodes = new TailnetNodes(stateDir, tailnetMerge, Date.now, sibling && !untouched ? sibling : null);
+  const tailnetNodes = new TailnetNodes(stateDir, siblingBlocked ?? tailnetMerge, Date.now, sibling && !untouched ? sibling : null);
   const opened: { rows: ReturnType<typeof deviceStoreRows> | null } = { rows: null };
   const rowsForDevices = (devices: DeviceStore) => opened.rows = deviceStoreRows({ stateDir, serverId: serverIdNow, pc: pcAccount }, devices,
     key => accountMailbox.listHeld(key));
   const devices: DeviceStore = new DeviceStore(stateDir, merge?.devicesBlocked ?? pcAccount.strict, accountBlocked, {
     pc: pcAccount, joinedRows: rowsForDevices, siblingLegacyCredential,
-    foreignSibling: !!candidate && realStateDirectory(candidate) && !sibling,
+    foreignSibling: !!candidate && realStateDirectory(candidate) && !sameIdentity(candidate),
   });
   devices.attachTailnetNodes(tailnetNodes);
   // a join is told to every window of this PC that opens until one of them sees it (apps/host/services/access/join-notices.ts)
@@ -727,7 +785,7 @@ export function createServer(
   // the app's SSH tunnel reaches a bridge on the PC's 127.0.0.1 only (#1960)
   const target = options.registerBridge ? relayTarget(hostname) : null;
   const relay = target ? loopbackRelay(target, server.port ?? 0) : null;
-  const registration = options.registerBridge ? registerBridge(relay?.port ?? server.port ?? 0, bridgeToken, recoverySocket ? { recoverSocket: recoverySocket.path } : {}) : null;
+  const registration = options.registerBridge && bridgeRegistryWritable(stateDir) ? registerBridge(relay?.port ?? server.port ?? 0, bridgeToken, recoverySocket ? { recoverSocket: recoverySocket.path } : {}) : null;
 
   const releaseOpenCodeNative = holdOpenCodeNative();
   const releaseFilePool = holdFilePool();
@@ -805,7 +863,20 @@ export function createServer(
   };
 }
 
+/**
+ * The server, from any entry (this file run, or the compiled CLI's `serve`). Whatever fails once its herdr-core runtime
+ * started, the runtime is ended in order first (its record cleared, the core's lock let go of last), and the start's own
+ * failure is still what the caller is told.
+ */
 export async function serve(): Promise<void> {
+  try { await startServing(); }
+  catch (error) {
+    await stopServedRuntime().catch((stopError: unknown) => console.error("The herdr-core runtime did not stop cleanly after a failed start:", stopError));
+    throw error;
+  }
+}
+
+async function startServing(): Promise<void> {
   // before anything is spawned, so no child holds the desktop app's channel
   const desktopOwnerFd = takeDesktopOwnerFd(process.argv);
   const profile = process.env["OVIS_PROFILE"] === "machine";
@@ -853,8 +924,14 @@ export async function serve(): Promise<void> {
     process.exit(1);
   }
   if (!profile && fleetPreview() && process.platform !== "win32") {
+    // the folder's own check first (stateFolderRefusal, as the launch plan and the supervisor run it): serve.own is
+    // made in no folder this server will refuse
+    const refused = stateFolderRefusal(stateDir, process.env);
+    if (refused !== null) {
+      console.error(refused);
+      process.exit(1);
+    }
     try {
-      mkdirSync(stateDir, { recursive: true, mode: 0o700 });
       holdForLife(join(stateDir, "serve.own"), "shared");
     } catch (err) {
       if (err instanceof OwnerGuardBusy) {
@@ -901,17 +978,17 @@ export async function serve(): Promise<void> {
   const markedSince = profile ? null : profileFolderRefusal(stateDir);
   if (markedSince !== null) {
     console.error(markedSince);
-    void herdrCore?.stop();
+    await herdrCore?.stop().catch((stopError: unknown) => console.error("The herdr-core runtime did not stop cleanly:", stopError));
     process.exit(1);
   }
   // the folder this server writes to from here on (telemetry.json first), checked as it is now, whichever runtime it
   // serves and after any fallback, and leased for this server's life (let go of as the process ends): a machine
   // profile's own folder was claimed above (claimServerState)
   if (!profile) {
-    try { claimStateFolder(stateDir, { heldHere: herdrCore !== null }); }
+    try { claimStateFolder(stateDir, { heldHere: herdrCore?.held ?? false }); }
     catch (err) {
       console.error(`Ovis cannot start: ${err instanceof Error ? err.message : String(err)}.`);
-      void herdrCore?.stop();
+      await herdrCore?.stop().catch((stopError: unknown) => console.error("The herdr-core runtime did not stop cleanly:", stopError));
       process.exit(1);
     }
   }
@@ -932,7 +1009,7 @@ export async function serve(): Promise<void> {
     instance = createServer({ updates, ...(profile ? { profile: "machine", machineRefusal, port: Number(startEnv["PORT"] ?? 0) } : { herdrUpdate: new HerdrUpdater(), herdrCoreFacts, herdrCoreInstaller: herdrCoreInstaller(),
       launchAccepted: () => launchAccepted,
       ...(serverRuntime ? { runtimeService: serverRuntime } : {}) }),
-      portal, relay: createRelay, tailnet, telemetry, registerBridge: true, herdrProfiles: readHerdrProfiles, shellAgents: new ShellAgentLocator(), agentDetector: new AgentDetector({ locate: catalogLocator({ probe: defaultLoginProbe() }) }), stateDir, siblingStateDir: siblingStateDir(stateDir),
+      portal, relay: createRelay, tailnet, telemetry, registerBridge: true, herdrProfiles: readHerdrProfiles, shellAgents: new ShellAgentLocator(), agentDetector: new AgentDetector({ locate: catalogLocator({ probe: defaultLoginProbe() }) }), stateDir, stateFolderClaimed: true, siblingStateDir: siblingStateDir(stateDir),
       desktopActivity: process.env["OVIS_DESKTOP_APP"] === "1",
       ...(desktopOwnerFd !== null ? { desktopOwner: desktopOwnerFdChannel(desktopOwnerFd) } : {}),
       ...(lanConfig !== null && !("error" in lanConfig) ? { lanHttps: lanConfig } : {}) });
@@ -946,7 +1023,7 @@ export async function serve(): Promise<void> {
   } catch (err) {
     if (err instanceof ProfileFolderError) {
       console.error(err.message);
-      void herdrCore?.stop();
+      await herdrCore?.stop().catch((stopError: unknown) => console.error("The herdr-core runtime did not stop cleanly:", stopError));
       process.exit(1);
     }
     const { code, syscall } = err as { code?: string; syscall?: string };
@@ -965,7 +1042,7 @@ export async function serve(): Promise<void> {
         ? "this PC has no such address; try HOST=127.0.0.1"
         : "the port needs permission; try a PORT above 1024";
     console.error(`Ovis cannot listen on ${host}:${port}: ${reason}.`);
-    void herdrCore?.stop();
+    await herdrCore?.stop().catch((stopError: unknown) => console.error("The herdr-core runtime did not stop cleanly:", stopError));
     process.exit(1);
   }
   let clearDesktopListener: (() => void) | undefined;
@@ -1000,6 +1077,8 @@ export async function serve(): Promise<void> {
   process.on("SIGTERM", shutdown);
   process.on("SIGINT", shutdown);
   if (process.env["OVIS_MANAGED"] === "1") process.on("disconnect", shutdown);
+  // where to open this server, named before it says it listens: a second server this core refuses names it
+  await herdrCore?.listening(serverUrl(instance.hostname, instance.port));
   console.log(`Ovis listening on http://${instance.hostname}:${instance.port}`);
   if (instance.lanHttps) {
     const { port, addresses, sha256 } = instance.lanHttps;

@@ -12,7 +12,7 @@
  */
 import { dlopen, FFIType, read } from "bun:ffi";
 import { randomBytes } from "node:crypto";
-import { closeSync, constants, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fchmodSync, fstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { openUnderWindowsDirectory } from "./held-open.ts";
 import { legacyOwnerReplaced, newOwnerRecord, ownerGone, parseOwnerRecord, type OwnerRecord } from "./process-owner.ts";
@@ -112,7 +112,7 @@ function lockWindowsHandle(calls: WindowsGuardCalls, handle: bigint, path: strin
   };
 }
 
-function lockGuard(path: string, wait = true, shared = false, folder = false): () => void {
+function lockGuard(path: string, wait = true, shared = false, folder = false, held?: (fd: number) => void): () => void {
   if (process.platform === "win32") {
     const calls = windowsCalls();
     const handle = calls.CreateFileW(Buffer.from(`${path}\0`, "utf16le"), GENERIC_READ_WRITE, FILE_SHARE_READ_WRITE, null, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, null);
@@ -135,6 +135,7 @@ function lockGuard(path: string, wait = true, shared = false, folder = false): (
     if (!wait && code === EWOULDBLOCK) throw new OwnerGuardBusy(`${path} is held by another process${closed}`);
     throw new OwnerGuardUnavailable(`${path} could not be locked (errno ${code})${closed}`);
   }
+  held?.(fd);
   return () => {
     const failures: string[] = [];
     if (calls.flock(fd, LOCK_UN) !== 0) failures.push(`unlocking failed (errno ${calls.errno()})`);
@@ -276,9 +277,27 @@ export function holdForLife(path: string, kind: "shared" | "exclusive"): () => v
  * link): `exclusive` alone, `shared` beside other shared holders. Nothing is written in it, so a holder that has to
  * leave the folder as it found it can. The kernel drops the hold when the process ends, however it ends.
  */
-export function holdFolderForLife(dir: string, kind: "shared" | "exclusive" = "exclusive"): () => void {
+export function holdFolderForLife(dir: string, kind: "shared" | "exclusive" = "exclusive"): HeldFolder {
   if (process.platform === "win32") throw new OwnerGuardUnavailable("a folder cannot be locked on Windows: hold a file in it");
-  return lockGuard(dir, false, kind === "shared", true);
+  let fd = -1;
+  const release = lockGuard(dir, false, kind === "shared", true, (opened) => { fd = opened; });
+  let seen: ReturnType<typeof fstatSync>;
+  try { seen = fstatSync(fd); }
+  catch (error) { release(); throw new OwnerGuardUnavailable(`${dir} could not be read once held: ${describeError(error)}`); }
+  return Object.assign(release, { dev: seen.dev, ino: seen.ino, uid: seen.uid, chmod: (mode: number) => fchmodSync(fd, mode) });
+}
+
+/**
+ * A folder holdFolderForLife holds, called to let go of it, and the folder as the lock's own open of it saw it: what a
+ * check compares the path with, so a folder put in its place after a look by name is told apart, and the mode set on
+ * the very folder held.
+ */
+export interface HeldFolder {
+  (): void;
+  readonly dev: number;
+  readonly ino: number;
+  readonly uid: number;
+  chmod(mode: number): void;
 }
 
 export function withOwnerGuard<T>(lockPath: string, fn: () => T, { wait = true }: { wait?: boolean } = {}): T {
