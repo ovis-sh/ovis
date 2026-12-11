@@ -133,6 +133,14 @@ describe("when a soak run starts", () => {
     expect(decide(beat(60, 30, 40, 60), NOW, { ...quiet, soakRuns: 1, soakHeld: 16 }, "2")).toMatchObject({ start: true, slots: 7 });
   });
 
+  it("starts slot 2 only on a quiet queue with 30 free after slot 1's parts, even when the lists miss the slot 1 run", () => {
+    // a merge queue run is active and no soak run is listed: slot 1 may start on 8, slot 2 never
+    expect(decide(beat(60, 50, 50, 60), NOW, { ...quiet, queueRuns: 1 }, "1")).toMatchObject({ start: true });
+    expect(decide(beat(60, 50, 50, 60), NOW, { ...quiet, queueRuns: 1 }, "2")).toMatchObject({ start: false, why: expect.stringContaining("slot 2 is the extra soak run") });
+    // 34 free less slot 1's 16 leaves 18: enough for one run while the queue is busy (8), not for the extra one (30)
+    expect(decide(beat(60, 34, 40, 60), NOW, quiet, "2")).toMatchObject({ start: false, why: expect.stringContaining("fewer than 30") });
+  });
+
   it("reads the slot a soak run holds from its run-name, the input's default for one that names none", () => {
     const run = (title?: string) => ({ id: 1, path: ".github/workflows/soak.yml", event: "workflow_dispatch", status: "in_progress", updated_at: "", display_title: title });
     expect([slotOf(run("Soak (slot 2)")), slotOf(run("Soak (slot 1)")), slotOf(run("Soak")), slotOf(run())]).toEqual(["2", "1", "1", "1"]);

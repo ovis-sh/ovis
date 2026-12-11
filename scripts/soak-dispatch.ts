@@ -93,13 +93,15 @@ export function decide(heartbeat: Heartbeat | string, nowMs: number, activity: A
   if ((activity.queueWaiting ?? 0) > 0) return { start: false, why: `${activity.queueWaiting} merge queue jobs waited ${QUEUE_WAIT_S}s for a runner` };
   const free = heartbeat.idleCi - activity.ciQueued - activity.ciStartedSince;
   const queue = activity.queueRuns > 0 ? `, with ${activity.queueRuns} merge queue runs of CI queued or running` : "";
-  // another soak run going: a second only while no merge queue run is active and many runners sit free
-  if (activity.soakRuns > 0 && activity.queueRuns > 0) return { start: false, why: `another soak run is queued or running${queue}` };
+  // another soak run going, or slot 2, which is always the extra run whether the lists show slot 1's or not: a second
+  // only while no merge queue run is active and many runners sit free
+  const extra = activity.soakRuns > 0 || slot === "2";
+  if (extra && activity.queueRuns > 0) return { start: false, why: `${activity.soakRuns > 0 ? "another soak run is queued or running" : "slot 2 is the extra soak run"}${queue}` };
   const held = activity.soakHeld ?? 0;
   // slot 2 is the extra run's: it keeps all of slot 1's parts aside, seen or not, so a slot 1 run the lists miss for a
   // moment cannot have its runners given out twice
   const pending = slot === "2" ? Math.max(activity.soakPending ?? 0, SOAK_PARTS - held) : activity.soakPending ?? 0;
-  const need = activity.soakRuns > 0 ? MIN_IDLE_PAIR : activity.queueRuns > 0 ? MIN_IDLE_BUSY : MIN_IDLE;
+  const need = extra ? MIN_IDLE_PAIR : activity.queueRuns > 0 ? MIN_IDLE_BUSY : MIN_IDLE;
   const left = free - pending;
   if (left < need) return { start: false, why: `${free} CI-only runners free (${heartbeat.idleCi} idle, ${activity.ciQueued} jobs queued for them, ${activity.ciStartedSince} started since${pending > 0 ? `, ${pending} a soak run still to start` : ""}), fewer than ${need}${queue}` };
   // one half for every soak run together: of the runners free before any soak took one, the others' jobs count first
