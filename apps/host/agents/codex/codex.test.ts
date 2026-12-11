@@ -4,7 +4,7 @@ import { appendFileSync, chmodSync, readFileSync, mkdirSync, mkdtempSync, readdi
 import { homedir, tmpdir } from "node:os";
 import { join, posix, win32 } from "node:path";
 import { Database } from "bun:sqlite";
-import { codexHistoryTail, forgetHistoryChains, matchCodexFirstExchange, matchCodexTranscript, matchShortCodexAnswers, resumedThread, unansweredCodexQuestions, footedShortTranscript, footedTailTranscript, rolloutThread, readRange, defaultCodexHome } from "./codex.ts";
+import { codexHistoryTail, forgetHistoryChains, matchCodexFirstExchange, matchCodexTranscript, matchShortCodexAnswers, resumedThread, unansweredCodexQuestions, rolloutThread, readRange, defaultCodexHome } from "./codex.ts";
 import { sameDirectory, storedCwds, withoutVerbatimPrefix } from "../../platform/directory-key.ts";
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import { splitTurn } from "../../../web/src/lib/workBlocks.ts";
@@ -13,6 +13,7 @@ import { codexCallFailed, parseCodexTranscript } from "./codex-transcript-parser
 import { codexLastTurnEnd, codexTurnEnd } from "./codex-turn-end.ts";
 import { CodexStoreChanged, openCodexStore, codexHomeInPsLine, processCodexHome, storeUnchanged } from "./codex-home.ts";
 import { codexRolloutPath, interactiveCodexRollout, codexPeersIn, rolloutInsideStore, storedCwdCondition } from "./codex-rollout-paths.ts";
+import { footedShortTranscript, footedTailTranscript } from "./codex-footed.ts";
 
 const ts = "2026-09-22T01:00:00.000Z";
 const item = (payload: unknown, timestamp = ts) => ({ type: "response_item", timestamp, payload });

@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import { appendFileSync, closeSync, mkdirSync, mkdtempSync, openSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { asCodexTitle, codexOpenRollout, codexTranscriptPath } from "./codex.ts";
+import { codexOpenRollout, codexTranscriptPath } from "./codex.ts";
 import type { ProcessRow } from "../../platform/windows-processes.ts";
 import * as codexModule from "./codex.ts";
 import * as conversationModule from "../../panes/conversation.ts";
@@ -17,6 +17,7 @@ import * as herdr from "../../herdr/client.ts";
 import { paneTranscript } from "../../panes/conversation.ts";
 import { limitCodexHistoryForTests } from "./codex-held-threads.ts";
 import { codexProcessesOf, windowsShellCodex } from "./codex-processes.ts";
+import { asCodexTitle } from "./codex-titles.ts";
 import type { SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 
 const thread = "01a0c7a1-56d9-7e20-9f08-f7a2d973bc01";
