@@ -1,34 +1,44 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { HerdrRuntimeFacts } from "../../../../packages/protocol/machines.ts";
+import type { HerdrRuntimeFacts, RuntimeName } from "../../../../packages/protocol/machines.ts";
 import type { PaneInfo, PaneProcessInfo, SessionSnapshot } from "../../../../packages/protocol/runtime-api.ts";
-import type { MoveStatus } from "../../../../packages/protocol/runtime-move.ts";
+import type { MovePlanResponse, MoveStatus } from "../../../../packages/protocol/runtime-move.ts";
 import { FakeHcCore } from "../../../../packages/hc/core.fake.ts";
 import { beginPersonResume } from "../../panes/session-resume.ts";
 import { moveService, type MoveService } from "./runtime-move-service.ts";
-import { moveLockPath } from "./runtime-move-lock.ts";
+import { moveLockPath, takeMoveLock } from "./runtime-move-lock.ts";
 import { journalPath, readJournal, runMove, type MoveDestination, type MoveJournal, type MoveSource } from "./runtime-move-run.ts";
-import { copyOnCore } from "./runtime-move-reopen.ts";
+import { copyOnCore, type CoreListing } from "./runtime-move-reopen.ts";
 import type { MovedTerminal } from "./runtime-move-previous.ts";
 
 const MOVE = "m1";
 const live = (address: string, front: MovedTerminal["foreground"], labels: Record<string, string> = { "ovis.move": MOVE }): MovedTerminal =>
   ({ address, argv: ["/bin/bash"], created_ms: 1, cwd: "/w", pid: 10, foreground: front, labels, state: "live" });
 const shellFront = { pid: 10, name: "bash", argv: ["/bin/bash"], cwd: "/w" };
+const claudeFront = { pid: 20, name: "claude", argv: ["claude", "--resume", "sess-0001"], cwd: "/w" };
 
 describe("copyOnCore", () => {
-  it("is running only with the agent itself in front of the terminal the move recorded for it", () => {
-    expect(copyOnCore(MOVE, "t1", "claude", [live("t1", { pid: 20, name: "claude", argv: ["claude", "--resume", "sess-0001"], cwd: "/w" })])).toBe("running_on_herdr_core");
-    // started through its interpreter, as agent.start counts a start
+  it("is running only with the agent's own program, or an interpreter running its script, in front of the recorded terminal", () => {
+    expect(copyOnCore(MOVE, "t1", "claude", [live("t1", claudeFront)])).toBe("running_on_herdr_core");
     expect(copyOnCore(MOVE, "t1", "claude", [live("t1", { pid: 20, name: "node", argv: ["node", "/usr/lib/node_modules/@anthropic-ai/claude-code/cli.js"], cwd: "/w" })])).toBe("running_on_herdr_core");
+    expect(copyOnCore(MOVE, "t1", "codex", [live("t1", { pid: 20, name: "codex-x86_64-unknown-linux-musl", argv: ["/opt/codex/codex-x86_64-unknown-linux-musl"], cwd: "/w" })])).toBe("running_on_herdr_core");
   });
 
-  it("is ended only where a listing shows that terminal gone, finished, taken by another move's terminal, or with its shell back in front", () => {
+  it("is ended only where a listing has no terminal at the recorded address, or shows it finished", () => {
     expect(copyOnCore(MOVE, "t1", "claude", [])).toBe("herdr_core_copy_ended");
-    expect(copyOnCore(MOVE, "t1", "claude", [{ ...live("t1", null), state: "exited" }])).toBe("herdr_core_copy_ended");
-    expect(copyOnCore(MOVE, "t1", "claude", [live("t1", { pid: 20, name: "claude", argv: ["claude"], cwd: "/w" }, { "ovis.move": "m2" })])).toBe("herdr_core_copy_ended");
-    expect(copyOnCore(MOVE, "t1", "claude", [live("t1", shellFront)])).toBe("herdr_core_copy_ended");
+    expect(copyOnCore(MOVE, "t1", "claude", [live("t2", claudeFront)])).toBe("herdr_core_copy_ended");
+    expect(copyOnCore(MOVE, "t1", "claude", [{ ...live("t1", null), state: "finished" }])).toBe("herdr_core_copy_ended");
+  });
+
+  it("is unknown with its shell in front, for a suspended agent or a start line not read yet looks the same", () => {
+    expect(copyOnCore(MOVE, "t1", "claude", [live("t1", shellFront)])).toBe("herdr_core_unknown");
+  });
+
+  it("is unknown for the recorded address under another move's label, or in a state it does not know", () => {
+    expect(copyOnCore(MOVE, "t1", "claude", [live("t1", claudeFront, { "ovis.move": "m2" })])).toBe("herdr_core_unknown");
+    expect(copyOnCore(MOVE, "t1", "claude", [live("t1", claudeFront, {})])).toBe("herdr_core_unknown");
+    expect(copyOnCore(MOVE, "t1", "claude", [{ ...live("t1", null), state: "restarting" }])).toBe("herdr_core_unknown");
   });
 
   it("is unknown without a listing, without a recorded terminal, or with anything else in front", () => {
@@ -38,15 +48,16 @@ describe("copyOnCore", () => {
     expect(copyOnCore(MOVE, "t1", "claude", [live("t1", { pid: 20, name: "less", argv: ["less", "sess-0001"], cwd: "/w" })])).toBe("herdr_core_unknown");
   });
 
-  it("takes no other terminal naming the conversation as evidence of the agent", () => {
-    const viewer = live("t9", { pid: 30, name: "claude", argv: ["claude", "--resume", "sess-0001"], cwd: "/w" }, {});
-    expect(copyOnCore(MOVE, "t1", "claude", [viewer])).toBe("herdr_core_copy_ended");
+  it("takes no file a program has open, nor another terminal naming the conversation, for the agent", () => {
+    expect(copyOnCore(MOVE, "t1", "claude", [live("t1", { pid: 20, name: "less", argv: ["less", "/work/claude-notes/readme"], cwd: "/w" })])).toBe("herdr_core_unknown");
+    expect(copyOnCore(MOVE, "t1", "claude", [live("t1", { pid: 20, name: "vim", argv: ["vim", "claude.md"], cwd: "/w" })])).toBe("herdr_core_unknown");
+    const viewer = live("t9", claudeFront, {});
     expect(copyOnCore(MOVE, "t1", "claude", [viewer, live("t1", { pid: 20, name: "vim", argv: ["vim"], cwd: "/w" })])).toBe("herdr_core_unknown");
   });
 });
 
 describe("runMove", () => {
-  it("records each agent's destination terminal before it launches there", async () => {
+  it("records each agent's destination terminal before it launches there, and the herdr socket it came from", async () => {
     const dir = mkdtempSync("/tmp/ovis-move-record-");
     try {
       const seen: (MoveJournal["moved"] | undefined)[] = [];
@@ -57,27 +68,46 @@ describe("runMove", () => {
         start: async () => { seen.push(readJournal(dir, 1)?.moved); }, confirmResumed: async () => true, endMove: async () => {},
       };
       const source = { pane: async () => null, holdsPending: () => false, inputEmpty: async () => true, sendExit: async () => "sent" as const, runsConversation: async () => false, start: async () => {} };
-      expect((await runMove(dir, 1, MOVE, plan, source, destination, { switchRuntime: () => null, source: "/run/herdr/runtime-move.sock" })).state).toBe("committed");
+      expect((await runMove(dir, 1, MOVE, plan, source, destination, { switchRuntime: () => null, source: "/run/herdr/a.sock" })).state).toBe("committed");
       expect(seen).toEqual([[{ pane_id: "a", agent: "claude", terminal: "P7" }]]);
-      expect(readJournal(dir, 1)?.source).toBe("/run/herdr/runtime-move.sock");
+      expect(readJournal(dir, 1)?.source).toBe("/run/herdr/a.sock");
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it("writes over no journal another move left at its name", async () => {
+    const dir = mkdtempSync("/tmp/ovis-move-taken-");
+    try {
+      writeFileSync(journalPath(dir, 1), JSON.stringify({ id: "m0", state: "interrupted", reason: "core_taken", ended: [], left: [] }));
+      const plan = { ready: true, revision: "r", workspaces: [], panes: [] };
+      const destination = { appArranged: async () => false } as unknown as MoveDestination;
+      const source = {} as MoveSource;
+      await expect(runMove(dir, 1, MOVE, plan, source, destination, { switchRuntime: () => null })).rejects.toThrow("journal_taken");
+      expect(readJournal(dir, 1)?.id).toBe("m0");
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });
 
 const facts: HerdrRuntimeFacts = { serving: "herdr", source: "detected", tui: { installed: true, running: true }, app_installed: false, switch_to: "herdr-core", locked: null };
+const savedSocket = process.env["HC_SOCKET"];
 const undo: (() => void | Promise<void>)[] = [];
-afterEach(async () => { for (const step of undo.splice(0).reverse()) await step(); });
+afterEach(async () => {
+  for (const step of undo.splice(0).reverse()) await step();
+  if (savedSocket === undefined) delete process.env["HC_SOCKET"]; else process.env["HC_SOCKET"] = savedSocket;
+});
 
 const pane = (pane_id: string, session?: PaneInfo["agent_session"]): PaneInfo => ({ pane_id, tab_id: "t1", workspace_id: "w1", terminal_id: pane_id, focused: false, revision: 0, agent: null, agent_status: "unknown", ...(session ? { agent_session: session } : {}) });
+const codex = (pane_id: string) => ({ pane_id, agent: "codex", argv: ["codex"], session: null });
 
 /**
- * A move interrupted by another Ovis taking the core, with its journal as this version writes it: claude in `a` still runs
- * on the core, codex in `b` has its shell back there, claude in `c` has its terminal gone but a herdr pane still names its
- * conversation, and pi in `d` has no recorded terminal (as an older Ovis wrote it).
+ * A move interrupted by another Ovis taking the core, its journal as this version writes it. On the core: claude in `a`
+ * runs in front of its terminal; `b`'s and `c`'s terminals are gone and `e`'s finished; `f` has its shell in front
+ * (a suspended agent looks the same); `g`'s address carries another move's label. pi in `d` has no recorded terminal (as
+ * an older Ovis wrote it). In herdr every pane is a shell again, and pane `x` still names `c`'s conversation.
  */
 async function interrupted({ reason = "core_taken", listening = true }: { reason?: string; listening?: boolean } = {}) {
   const root = mkdtempSync("/tmp/ovis-move-reopen-");
   undo.push(() => rmSync(root, { recursive: true, force: true }));
+  process.env["HC_SOCKET"] = join(root, "hc.sock");
   const core = new FakeHcCore();
   const socket = join(root, "hc.sock");
   if (listening) {
@@ -87,128 +117,201 @@ async function interrupted({ reason = "core_taken", listening = true }: { reason
   const labels = { "ovis.move": MOVE };
   const a = core.spawn({ argv: ["/bin/bash"], keep: true, labels });
   core.setForeground(a.address, { pid: 501, name: "claude", argv: ["claude", "--resume", "sess-aaaa01"], cwd: "/w" });
-  const b = core.spawn({ argv: ["/bin/bash"], keep: true, labels });
-  core.setForeground(b.address, { pid: b.pid!, name: "bash", argv: ["/bin/bash"], cwd: "/w" });
-  const c = core.spawn({ argv: ["/bin/bash"], keep: true, labels });
-  core.remove(c.address);
+  const gone = (): string => { const made = core.spawn({ argv: ["/bin/bash"], keep: true, labels }); core.remove(made.address); return made.address; };
+  const b = gone();
+  const c = gone();
+  const e = core.spawn({ argv: ["/bin/bash"], labels });
+  core.program(e.address).exit(0);
+  const f = core.spawn({ argv: ["/bin/bash"], keep: true, labels });
+  core.setForeground(f.address, { pid: f.pid!, name: "bash", argv: ["/bin/bash"], cwd: "/w" });
+  const g = core.spawn({ argv: ["/bin/bash"], keep: true, labels: { "ovis.move": "m2" } });
+  core.setForeground(g.address, { pid: 502, name: "claude", argv: ["claude"], cwd: "/w" });
   const state = join(root, "state");
-  const own = moveLockPath(join(root, "herdr", "herdr.sock"));
+  const herdrSocket = join(root, "herdr", "a.sock");
   const journal: MoveJournal = {
-    id: MOVE, state: "interrupted", reason, core: socket, source: own,
+    id: MOVE, state: "interrupted", reason, core: socket, source: herdrSocket,
     ended: [
       { pane_id: "a", agent: "claude", argv: ["claude", "--resume", "sess-aaaa01"], session: "sess-aaaa01" },
-      { pane_id: "b", agent: "codex", argv: ["codex"], session: null },
+      codex("b"),
       { pane_id: "c", agent: "claude", argv: ["claude", "--resume", "sess-cccc01"], session: "sess-cccc01" },
+      codex("e"), codex("f"), codex("g"),
     ],
     moved: [
-      { pane_id: "a", agent: "claude", terminal: a.address }, { pane_id: "b", agent: "codex", terminal: b.address },
-      { pane_id: "c", agent: "claude", terminal: c.address }, { pane_id: "d", agent: "pi" },
+      { pane_id: "a", agent: "claude", terminal: a.address }, { pane_id: "b", agent: "codex", terminal: b },
+      { pane_id: "c", agent: "claude", terminal: c }, { pane_id: "d", agent: "pi" }, { pane_id: "e", agent: "codex", terminal: e.address },
+      { pane_id: "f", agent: "codex", terminal: f.address }, { pane_id: "g", agent: "codex", terminal: g.address },
     ],
     left: [],
   };
   mkdirSync(state, { recursive: true });
-  writeFileSync(journalPath(state, 0), JSON.stringify(journal));
-  // herdr: every listed pane a shell again; another pane still names c's conversation
-  const herdrPanes = [pane("a"), pane("b"), pane("c"), pane("d"), pane("x", { agent: "claude", kind: "id", source: "herdr", value: "sess-cccc01" })];
+  const write = (written: MoveJournal) => writeFileSync(journalPath(state, 0), JSON.stringify(written));
+  write(journal);
+  const herdrPanes = [..."abcdefg"].map((id) => pane(id)).concat(pane("x", { agent: "claude", kind: "id", source: "herdr", value: "sess-cccc01" }));
   const snapshot = { workspaces: [{ workspace_id: "w1", label: "w" }], tabs: [{ tab_id: "t1", workspace_id: "w1", label: "1", number: 1 }], layouts: [], agents: [], panes: herdrPanes } as unknown as SessionSnapshot;
   const started: string[] = [];
-  const serve = (lock: string, onStart?: (paneId: string) => void | Promise<void>): MoveService => {
+  interface Serve { socket?: string; lock?: string; serving?: RuntimeName; onStart?: (paneId: string) => void | Promise<void>; listing?: CoreListing; busy?: boolean }
+  const serve = ({ socket: own = herdrSocket, lock = moveLockPath(own), serving = "herdr", onStart, listing, busy = false }: Serve = {}): MoveService => {
     const source: MoveSource = {
       pane: async (id) => herdrPanes.some((entry) => entry.pane_id === id) ? { agent: null, status: "unknown", session: null, shellInFront: true } : null,
       holdsPending: () => false, inputEmpty: async () => null, sendExit: async () => "agent_busy", runsConversation: async () => false,
       start: async (id, argv) => { await onStart?.(id); started.push(`${id} ${argv.join(" ")}`); },
     };
+    // a busy pane runs a command, so a move asked for waits for it
+    const info = (busy ? { shell_pid: 10, foreground_process_group_id: 20, foreground_processes: [{ pid: 20, name: "vim" }] } : { shell_pid: 10, foreground_process_group_id: 10 }) as PaneProcessInfo;
     const service = moveService({
-      stateDir: state, port: 0, serving: () => "herdr", facts: () => facts, stores: {}, holdsPending: () => false,
+      stateDir: state, port: 0, serving: () => serving, facts: () => ({ ...facts, serving }), stores: {}, holdsPending: () => false,
       lane: (_pane, task) => Promise.resolve(task()), settleAfterTyping: async () => {}, inputEmpty: async () => null,
-      switchRuntime: () => null, accepted: () => true, switching: () => false, lock: { path: lock },
-      stopDeps: { snapshot: async () => snapshot, processInfo: async () => ({ shell_pid: 10, foreground_process_group_id: 10 }) as PaneProcessInfo, sendKeys: async () => {}, signalGroup: () => {}, ownGroup: async () => null, terminalGroup: async () => null },
+      switchRuntime: () => null, accepted: () => true, switching: () => false, lock: { path: lock }, herdrSocket: own,
+      stopDeps: { snapshot: async () => snapshot, processInfo: async () => info, sendKeys: async () => {}, signalGroup: () => {}, ownGroup: async () => null, terminalGroup: async () => null },
       previousCore: { open: async () => null },
       source,
+      ...(listing ? { coreListing: listing } : {}),
     });
-    undo.push(() => { service.stop(); });
+    undo.push(() => { service.cancel(); service.stop(); });
     return service;
   };
-  return { serve, own, root, state, started, snapshot };
+  return { serve, root, state, started, snapshot, herdrSocket, journal, write };
 }
 
 type Interrupted = Extract<MoveStatus, { state: "interrupted" }>;
 const statusOf = async (service: MoveService): Promise<Interrupted> => (await service.read()).status as Interrupted;
 const byPane = (status: Interrupted) => Object.fromEntries(status.left.map((row) => [row.pane_id, row.why]));
+const archived = (state: string) => readdirSync(state).filter((name) => /^runtime-move-0\..+\.json$/.test(name));
+const CLASSIFIED = { a: "running_on_herdr_core", b: "herdr_core_copy_ended", c: "herdr_core_copy_ended", d: "herdr_core_unknown", e: "herdr_core_copy_ended", f: "herdr_core_unknown", g: "herdr_core_unknown" };
 
 describe("an interrupted move's agents", () => {
   it("are each running, ended or unknown as the reserved core lists their recorded terminal, and only an ended one the launch would take is offered", async () => {
-    const { serve, own } = await interrupted();
-    const status = await statusOf(serve(own));
-    expect(byPane(status)).toEqual({ a: "running_on_herdr_core", b: "herdr_core_copy_ended", c: "herdr_core_copy_ended", d: "herdr_core_unknown" });
-    expect(status.reopen).toEqual({ move: MOVE, panes: ["b"] });
+    const { serve } = await interrupted();
+    const status = await statusOf(serve());
+    expect(byPane(status)).toEqual(CLASSIFIED);
+    expect(status.reopen).toEqual({ move: MOVE, panes: ["b", "e"] });
   });
 
   it("are classified the same whatever stopped the move", async () => {
-    const { serve, own } = await interrupted({ reason: "server_stopped" });
-    expect(byPane(await statusOf(serve(own)))).toEqual({ a: "running_on_herdr_core", b: "herdr_core_copy_ended", c: "herdr_core_copy_ended", d: "herdr_core_unknown" });
+    const { serve } = await interrupted({ reason: "server_stopped" });
+    expect(byPane(await statusOf(serve()))).toEqual(CLASSIFIED);
   });
 
   it("are all unknown, and none offered, when the core cannot be listed", async () => {
-    const { serve, own } = await interrupted({ listening: false });
-    const status = await statusOf(serve(own));
+    const { serve } = await interrupted({ listening: false });
+    const status = await statusOf(serve());
     expect(new Set(Object.values(byPane(status)))).toEqual(new Set(["herdr_core_unknown"]));
     expect(status.reopen).toBeUndefined();
   });
 
-  it("offers none the session guard of agentLaunch would refuse", async () => {
-    const { serve, own, snapshot } = await interrupted();
-    expect((await statusOf(serve(own))).reopen?.panes).not.toContain("c");
-    // the very check a launch of c's conversation makes, on the same herdr panes
+  it("offers none whose conversation a herdr pane names, as agentLaunch's live-pane check would refuse it", async () => {
+    const { serve, snapshot } = await interrupted();
+    expect((await statusOf(serve())).reopen?.panes).not.toContain("c");
     expect(await beginPersonResume("claude", "sess-cccc01", async () => snapshot)).toMatchObject({ agent_started: false, error: { code: "session_in_use" } });
   });
 
-  it("offers nothing to a server of another herdr session that shares the state folder, and refuses its click", async () => {
+  it("offers nothing to a server of another herdr socket in the same folder, which shares the move lock, and refuses its click", async () => {
     const { serve, root, started } = await interrupted();
-    const other = serve(moveLockPath(join(root, "other-herdr", "herdr.sock")));
+    const other = serve({ socket: join(root, "herdr", "b.sock") });
+    expect(moveLockPath(join(root, "herdr", "b.sock"))).toBe(moveLockPath(join(root, "herdr", "a.sock")));
     expect((await statusOf(other)).reopen).toBeUndefined();
     expect(await other.reopen(MOVE, ["b"])).toBe("not_owner");
+    expect(started).toEqual([]);
+  });
+
+  it("offers nothing, and starts nothing, while the server does not serve herdr", async () => {
+    const { serve, started, state, journal } = await interrupted();
+    const service = serve({ serving: "herdr-core" });
+    expect(await service.reopen(MOVE, ["b"])).not.toEqual(expect.objectContaining({ reopened: expect.any(Number) }));
+    expect(started).toEqual([]);
+    expect(readJournal(state, 0)?.ended).toEqual(journal.ended);
+  });
+
+  it("show a claim a stopped server left as unconfirmed to a fresh server, never offered again", async () => {
+    const { serve, write, journal, started } = await interrupted();
+    write({ ...journal, ended: journal.ended.map((entry) => entry.pane_id === "b" ? { ...entry, reopen: "claimed" as const } : entry) });
+    const status = await statusOf(serve());
+    expect(byPane(status)["b"]).toBe("reopen_unconfirmed");
+    expect(status.reopen?.panes).toEqual(["e"]);
+    expect(await serve().reopen(MOVE, ["b"])).toBe("changed");
     expect(started).toEqual([]);
   });
 });
 
 describe("reopening an interrupted move's agents", () => {
   it("starts only the shown entries that are still offered, writes the claim before the start, and never starts one twice", async () => {
-    const { serve, own, state, started } = await interrupted();
+    const { serve, state, started } = await interrupted();
     const claims: (string | undefined)[] = [];
-    const service = serve(own, (id) => { claims.push(readJournal(state, 0)?.ended.find((entry) => entry.pane_id === id)?.reopen); });
+    const service = serve({ onStart: (id) => { claims.push(readJournal(state, 0)?.ended.find((entry) => entry.pane_id === id)?.reopen); } });
     await statusOf(service);
-    // a running one and an unknown one sent along are not added
+    // a running one and an unknown one sent along are not added, and e, offered but not shown, is not started
     expect(await service.reopen(MOVE, ["a", "b", "d"])).toEqual({ reopened: 1, failed: 0 });
     expect(started).toEqual(["b codex"]);
     expect(claims).toEqual(["claimed"]);
     expect(readJournal(state, 0)?.ended.find((entry) => entry.pane_id === "b")?.reopen).toBe("started");
     const after = await statusOf(service);
     expect(byPane(after)["b"]).toBe("reopened");
-    expect(after.reopen).toBeUndefined();
+    expect(after.reopen).toEqual({ move: MOVE, panes: ["e"] });
     expect(await service.reopen(MOVE, ["b"])).toBe("changed");
     expect(started).toEqual(["b codex"]);
   });
 
   it("refuses a click for another move than the one shown, and one naming none still offered, writing nothing", async () => {
-    const { serve, own, state, started } = await interrupted();
-    const service = serve(own);
+    const { serve, state, started } = await interrupted();
+    const service = serve();
     await statusOf(service);
     const before = readJournal(state, 0);
     expect(await service.reopen("m0", ["b"])).toBe("changed");
-    expect(await service.reopen(MOVE, ["a", "c"])).toBe("changed");
+    expect(await service.reopen(MOVE, ["a", "c", "f"])).toBe("changed");
     expect(await service.reopen(MOVE, [])).toBe("changed");
     expect(started).toEqual([]);
     expect(readJournal(state, 0)).toEqual(before);
   });
 
-  it("starts an agent once when two servers of the same herdr session are clicked at the same time", async () => {
-    const { serve, own, started } = await interrupted();
-    const first = serve(own);
-    const second = serve(own);
+  it("starts an agent once when two servers of one herdr socket, under different move locks, are clicked at the same time", async () => {
+    const { serve, root, started } = await interrupted();
+    const first = serve({ lock: moveLockPath(join(root, "lock-1", "herdr.sock")) });
+    const second = serve({ lock: moveLockPath(join(root, "lock-2", "herdr.sock")) });
     await Promise.all([statusOf(first), statusOf(second)]);
     const answers = await Promise.all([first.reopen(MOVE, ["b"]), second.reopen(MOVE, ["b"])]);
     expect(started).toEqual(["b codex"]);
     expect(answers.filter((answer) => typeof answer === "object" && "reopened" in answer)).toEqual([{ reopened: 1, failed: 0 }]);
+  });
+
+  it("keeps its journal while it starts an agent: another server can neither set it aside nor start a move over it", async () => {
+    const { serve, root, state, started } = await interrupted();
+    const launching = Promise.withResolvers<void>();
+    const go = Promise.withResolvers<void>();
+    const clicked = serve({ onStart: async () => { launching.resolve(); await go.promise; } });
+    const other = serve({ lock: moveLockPath(join(root, "lock-other", "herdr.sock")) });
+    const plan = ((await other.read()) as Extract<MovePlanResponse, { available: true }>).plan;
+    const reopening = clicked.reopen(MOVE, ["b"]);
+    await launching.promise;
+    other.cancel();
+    expect(await other.start(plan.revision)).toBe("locked");
+    expect(archived(state)).toEqual([]);
+    go.resolve();
+    expect(await reopening).toEqual({ reopened: 1, failed: 0 });
+    expect(started).toEqual(["b codex"]);
+    expect(readJournal(state, 0)?.ended.find((entry) => entry.pane_id === "b")?.reopen).toBe("started");
+    other.cancel();
+    expect(archived(state)).toEqual([`runtime-move-0.${MOVE}.json`]);
+    expect(existsSync(journalPath(state, 0))).toBe(false);
+  });
+
+  it("leaves a move that started while an old status read waited for the core with its own state and lock", async () => {
+    const asked = Promise.withResolvers<void>();
+    const answered = Promise.withResolvers<MovedTerminal[] | null>();
+    let deferred = true;
+    const { serve, root } = await interrupted();
+    const lock = moveLockPath(join(root, "lock-read", "herdr.sock"));
+    const service = serve({ lock, busy: true, listing: async () => { if (!deferred) return []; deferred = false; asked.resolve(); return answered.promise; } });
+    const old = service.read();
+    await asked.promise;
+    service.cancel();
+    const plan = ((await service.read()) as Extract<MovePlanResponse, { available: true }>).plan;
+    expect(await service.start(plan.revision)).toBeNull();
+    answered.resolve([]);
+    expect((await old).status.state).not.toBe("interrupted");
+    expect((await service.read()).status.state).toBe("waiting");
+    service.cancel();
+    const taken = await takeMoveLock(lock);
+    expect(taken).not.toBeNull();
+    taken?.release();
   });
 });

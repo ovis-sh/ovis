@@ -17,6 +17,7 @@ const left = [
   { pane_id: "d", agent: "pi", why: "herdr_core_unknown" },
   { pane_id: "e", agent: "omp", why: "unchecked" },
   { pane_id: "f", agent: "gjc", why: "reopened" },
+  { pane_id: "g", agent: "hermes", why: "reopen_unconfirmed" },
 ];
 const interrupted: MovePlanResponse = { available: true, plan, status: { state: "interrupted", reason: "core_taken", left, reopen: { move: "m1", panes: ["b"] } } };
 const withEarlier: MovePlanResponse = { ...interrupted, previous: { checked: true, shells: 0, running: [{ command: "codex", cwd: "/w/one" }], others: 0 } };
@@ -82,6 +83,13 @@ test("lists an interrupted move's agents by what the server found, the unchecked
   expect({ reopenable: group("reopenable"), ended: group("ended"), running: group("running"), unknown: group("unknown"), reopened: group("reopened") })
     .toEqual({ reopenable: ["Claude Code"], ended: ["OpenCode"], running: ["Codex"], unknown: ["pi", "Oh My Pi"], reopened: ["Gajae Code"] });
   expect(button("Reopen 1 agent in herdr")).not.toBeNull();
+});
+
+test("lists a reopen whose start was never confirmed apart, telling the person to look at its herdr pane first", async () => {
+  answer = interrupted;
+  await openResult("Move…");
+  expect(group("unconfirmed")).toEqual(["Hermes"]);
+  expect(group("other")).toEqual([]);
 });
 
 test("sends the move and the agents it shows with the click", async () => {
