@@ -1,8 +1,8 @@
 import { dlopen, FFIType } from "bun:ffi";
 import { createHash } from "node:crypto";
-import { lstatSync, mkdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { userInfo } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { HcConnection, HcError } from "../../../packages/hc/connection.ts";
 import { isRecord } from "../../../packages/hc/record.ts";
 import { connectCoreSocket } from "../../../packages/hc/socket-transport.ts";
@@ -61,37 +61,19 @@ export class CoreLockRefusal extends Error {
 
 const reason = (error: unknown): string => (error as NodeJS.ErrnoException)?.code ?? (error instanceof Error ? error.message : String(error));
 
-/** what a socket path is looked up through: the filesystem, or a stand-in in a test */
-export interface PathLookup {
-  /** the entry itself, a link not followed; undefined where there is none */
-  lstat: (path: string) => { isSymbolicLink(): boolean; isDirectory(): boolean } | undefined;
-  readlink: (path: string) => string;
-  /** an entry that is there, as the filesystem names it (on a case-insensitive volume, in the case it was made in) */
-  realpath: (path: string) => string;
-}
-
-const filesystem: PathLookup = {
-  lstat: (path) => lstatSync(path, { throwIfNoEntry: false }),
-  readlink: (path) => readlinkSync(path),
-  realpath: (path) => realpathSync.native(path),
-};
-
-/** as many links as a lookup follows before it gives up (Linux's MAXSYMLINKS) */
+/** as many links to the socket as are followed before it is refused (Linux's MAXSYMLINKS) */
 const LINKS_FOLLOWED = 40;
 
-/**
- * A key in one case: ASCII letters lower-cased, nothing else touched. ext4's casefold, APFS, HFS+ and NTFS all fold ASCII
- * exactly so, and ASCII has nothing a volume ignores; past ASCII their folds differ, so a name there is refused
- * (asciiName) rather than guessed.
- */
-const asciiLower = (path: string): string => path.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+/** A socket name in one case: ASCII letters lower-cased (asciiName lets no other letter through). */
+const asciiLower = (name: string): string => name.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
 
 /**
- * A name the lock can key without guessing a volume's fold: printable ASCII only. Another character could be taken by
- * a case-folding volume as a different spelling (ß and ss, a soft hyphen, combining marks), so it is refused.
+ * A socket name the lock can key without guessing a volume's fold: printable ASCII only. ext4's casefold, APFS, HFS+ and
+ * NTFS all fold ASCII the same way; another character could be taken as a different spelling (ß and ss, a soft hyphen,
+ * combining marks), so it is refused.
  */
 function asciiName(name: string, at: string): void {
-  if (!/^[\x20-\x7e]+$/.test(name)) throw new Error(`"${name}" in ${at} is not plain ASCII, so Ovis cannot tell which other spellings a case-folding volume takes for it; name the socket and its new folders in ASCII`);
+  if (!/^[\x20-\x7e]+$/.test(name)) throw new Error(`"${name}" in ${at} is not plain ASCII, so Ovis cannot tell which other spellings a case-folding volume takes for it; name the socket in ASCII`);
 }
 
 /** a path's last name, as a socket's must be: not empty (a trailing slash), not "." or ".." */
@@ -100,67 +82,58 @@ const namesAFile = (path: string): boolean => !/(?:^|\/)(?:\.\.?)?$/.test(path);
 const notAFile = (path: string): Error => Object.assign(new Error(`${path} names a folder (it ends with "/", "." or ".."), not a socket`), { code: "ENOTDIR" });
 
 /**
- * `socket` looked up as the kernel looks up a path, one name at a time: a link is replaced by its target where it
- * stands, so a `..` after a folder link is the parent of where that link points; a name after anything but a folder
- * (`file/..`, `file/x`) is refused, as a lookup fails there (ENOTDIR), and so is a socket named as a folder (a trailing
- * `/`, `.` or `..`), in the path given or in a link's target; every entry that is there is named as the filesystem
- * names it. Names past the last entry that is there (a core not started yet) stay as given in `path`, and a `..` after
- * one of those, which no lookup can follow, is refused. Nothing is made.
- *
- * `key`: what the core's lock is named after, `path` with its ASCII letters lower-cased (asciiLower). The socket's
- * name and every folder not made yet must be printable ASCII (asciiName); folders already there are named as the
- * filesystem names them, whatever their letters. Making the socket or a missing folder on its way changes no key, and
- * two spellings of one socket that differ in case share one key on any volume. On a case-sensitive volume two sockets
- * that differ only in case share it too: a second server there is refused, never let in.
+ * The folder at `path`, made where it is missing as hc makes its socket's folder, readable by the user alone: one name
+ * at a time, so a link or a `..` on the way is followed by the filesystem as a lookup follows it. Throws where a
+ * name cannot be made (no permission, a file in the way).
  */
-function lookUpSocket(socket: string, fs: PathLookup, cwd: string): { path: string; key: string } {
-  if (!namesAFile(socket)) throw notAFile(socket);
-  let at = socket.startsWith("/") ? "/" : fs.realpath(cwd);
-  let folder = true;
-  const names = socket.split("/").filter((name) => name !== "");
-  let missing = false;
-  let links = 0;
-  for (let name = names.shift(); name !== undefined; name = names.shift()) {
-    if (!missing && !folder) throw Object.assign(new Error(`${at} is not a folder, so nothing can be looked up past it`), { code: "ENOTDIR" });
-    if (name === ".") continue;
-    if (name === "..") {
-      if (missing) throw new Error(`a ".." after ${at}, which is not there, names nothing a lookup can reach`);
-      at = dirname(at);
-      continue;
-    }
-    const next = join(at, name);
-    if (missing) { asciiName(name, at); at = next; continue; }
-    const entry = fs.lstat(next);
-    if (entry === undefined) { asciiName(name, at); missing = true; at = next; continue; }
-    if (!entry.isSymbolicLink()) { at = fs.realpath(next); folder = entry.isDirectory(); continue; }
-    if (++links > LINKS_FOLLOWED) throw new Error(`more than ${LINKS_FOLLOWED} links`);
-    const target = fs.readlink(next);
-    // the link is the socket's own name: its target must name a file too
-    if (names.length === 0 && !namesAFile(target)) throw notAFile(`${next} -> ${target}`);
-    names.unshift(...target.split("/").filter((part) => part !== ""));
-    if (target.startsWith("/")) at = "/";
+function makeFolder(path: string): void {
+  const names = path.split("/");
+  for (let end = 1; end <= names.length; end++) {
+    const prefix = names.slice(0, end).join("/");
+    if (prefix === "") continue;
+    try { mkdirSync(prefix, { mode: 0o700 }); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
   }
-  // the socket's own name, as the filesystem has it when it is there already
-  asciiName(basename(at), dirname(at));
-  return { path: at, key: asciiLower(at) };
-}
-
-/** The socket path every spelling of `socket` names (lookUpSocket). */
-export function canonicalSocket(socket: string, fs: PathLookup = filesystem, cwd: () => string = () => process.cwd()): string {
-  return lookUpSocket(socket, fs, cwd()).path;
 }
 
 /**
- * The core at `socket` (as hc names it: HC_SOCKET, its settings, or its session's default) under the one name every
- * spelling of it resolves to (lookUpSocket on POSIX, looked up through `fs`). A Windows pipe is its name as Windows
- * opens it, compared in one case.
+ * `socket` as one endpoint whatever it is spelled: its folder is made if missing (makeFolder), then opened, and the key
+ * is that folder's identity (device and inode) with the socket's name in ASCII lower case. Folder names, links, case
+ * and Unicode on the way do not change the key, and a link that is the socket itself is followed first. On a
+ * case-sensitive volume two sockets that differ only in case share it too: a second server there is refused, never let
+ * in. A socket named as a folder (a trailing `/`, `.` or `..`, given or as a link's target), or not in printable
+ * ASCII, is refused.
  */
-export function coreEndpoint(socket: string, platform: NodeJS.Platform = process.platform, fs: PathLookup = filesystem): CoreEndpoint {
+function lookUpSocket(socket: string, links = 0): CoreEndpoint {
+  if (!namesAFile(socket)) throw notAFile(socket);
+  const cut = socket.lastIndexOf("/");
+  const parent = cut < 0 ? "." : cut === 0 ? "/" : socket.slice(0, cut);
+  const name = socket.slice(cut + 1);
+  makeFolder(parent);
+  if (lstatSync(socket, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    if (links >= LINKS_FOLLOWED) throw new Error(`more than ${LINKS_FOLLOWED} links`);
+    const target = readlinkSync(socket);
+    if (!namesAFile(target)) throw notAFile(`${socket} -> ${target}`);
+    return lookUpSocket(target.startsWith("/") ? target : `${parent}/${target}`, links + 1);
+  }
+  asciiName(name, parent);
+  const folder = openSync(parent, constants.O_RDONLY | constants.O_DIRECTORY);
+  try {
+    const { dev, ino } = fstatSync(folder, { bigint: true });
+    return { path: join(realpathSync.native(parent), name), key: `${dev}:${ino}/${asciiLower(name)}` };
+  } finally { closeSync(folder); }
+}
+
+/**
+ * The core at `socket` (as hc names it: HC_SOCKET, its settings, or its session's default) as one endpoint, keyed by
+ * its folder's identity on POSIX (lookUpSocket, which makes that folder). A Windows pipe is its name as Windows opens
+ * it, compared in one case.
+ */
+export function coreEndpoint(socket: string, platform: NodeJS.Platform = process.platform): CoreEndpoint {
   if (platform === "win32") {
     const name = pipeName(socket);
     return { path: `\\\\.\\pipe\\${name}`, key: name.toLowerCase() };
   }
-  try { return lookUpSocket(socket, fs, process.cwd()); }
+  try { return lookUpSocket(socket); }
   catch (error) { throw new CoreLockRefusal(`the herdr-core socket ${socket} could not be resolved (${reason(error)})`); }
 }
 
