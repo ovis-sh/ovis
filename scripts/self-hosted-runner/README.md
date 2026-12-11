@@ -31,7 +31,7 @@ The image `herdr-ci-runner:local` is built when missing or with `--build`. Ctrl+
 
 ## Prepared tools and caches
 
-Self-hosted jobs use the image's tools instead of downloading them. Rebuild with `--build` after changing a tool pin or Playwright in `bun.lock`. The image's pins must match CI: `BUN_VERSION` the default in `.github/actions/setup-ci/action.yml`, `RUST_VERSION` `EXPECTED_RUST_VERSION` in `scripts/ci-preinstalled-tools.sh`, and `PLAYWRIGHT_VERSION` the lockfile.
+Self-hosted jobs use the image's tools instead of downloading them. Rebuild with `--build` after changing a tool pin or Playwright in `bun.lock`. The image's pins must match CI: `BUN_VERSION` the default in `.github/actions/setup-ci/action.yml`, `RUST_VERSION` `EXPECTED_RUST_VERSION` in `scripts/ci-preinstalled-tools.sh`, and `PLAYWRIGHT_VERSIONS` must include the lockfile's playwright-core. To bump playwright-core, first add the new version to `PLAYWRIGHT_VERSIONS` and merge that, so the runners rebuild with both Chromiums while main still pins the old one; then bump the lockfile; then drop the old version.
 
 ### Runner version
 
