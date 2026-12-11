@@ -220,9 +220,31 @@ describe(LINT_CORRECTNESS, () => {
     expect(Object.entries(now).filter(([file, count]) => count > (before[file] ?? 0)).map(([file, count]) => `${file}: ${count}, the base has ${before[file] ?? 0}`)).toEqual([]);
   });
 
-  it("takes a base without the record as its introduction, has none with no base, and fails a base it cannot read", () => {
-    const root = gitAt(repo)("rev-list", "--max-parents=0", "HEAD").stdout.trim().split("\n")[0]!;
-    expect(baseRecord(LINT_CORRECTNESS, { RATCHET_BASE: root })).toBe("introduced");
+  it("reads a real base commit without the record as its introduction, and one with it as its counts", () => {
+    // built in a repository of its own: CI's checkout is one commit deep, so no commit of this one is sure to predate the record
+    const root = mkdtempSync(join(tmpdir(), "ovis-lint-base-"));
+    try {
+      const git = gitAt(root);
+      const commit = (files: Record<string, string>): string => {
+        for (const [file, text] of Object.entries(files)) {
+          mkdirSync(dirname(join(root, file)), { recursive: true });
+          writeFileSync(join(root, file), text);
+        }
+        git("add", "-A");
+        git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "c");
+        return git("rev-parse", "HEAD").stdout.trim();
+      };
+      git("init", "-q");
+      const before = commit({ "src/a.ts": "export const a = 1;\n" });
+      const after = commit({ [LINT_CORRECTNESS]: '{"src/a.ts": 2}' });
+      expect(baseRecord(LINT_CORRECTNESS, { RATCHET_BASE: before }, git)).toBe("introduced");
+      expect(baseRecord(LINT_CORRECTNESS, { RATCHET_BASE: after }, git)).toEqual({ "src/a.ts": 2 });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("has none with no base, and fails a base it cannot read", () => {
     const answer = (over: Record<string, { status: number; stdout?: string }>): Git => (...args) => ({ stdout: "", stderr: "failed", ...over[args[0]!] ?? { status: 0 } });
     const base = { RATCHET_BASE: "abc" };
     expect(baseRecord(LINT_CORRECTNESS, base, answer({ "ls-tree": { status: 0, stdout: "" } }))).toBe("introduced");
