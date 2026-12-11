@@ -1,0 +1,13 @@
+Red run and green run (recorded 2026-12-11 via dori heavy; no commit rewritten): bridge-channel.test.ts's partial-frame test on this commit's parent product code 4f7e7405d (the connection stayed open until the test's five-second bound), then on this commit (channel and access tests, 5 runs each).
+
+== RED frames: new test on parent's product code (4f7e7405d)
+(fail) the process-wide byte budget, on every path that holds bytes > holds a frame not yet whole within the total, and lets it go when its connection ends [5001.10ms]
+ 0 pass
+ 1 fail
+== GREEN frames
+TYPECHECK-RC 0
+LINT-RC 0
+$ bun scripts/ratchets/lint.ts --type-aware --deny-warnings apps/cli apps/desktop apps/host apps/mobile apps/push-relay apps/relay apps/telemetry apps/tui apps/web packages server scripts
+lint: clean (each file at or under its ceiling)
+ 0 fail
+ 105 pass
