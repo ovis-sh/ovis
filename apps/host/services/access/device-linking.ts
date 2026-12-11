@@ -329,7 +329,12 @@ export class DeviceLinking {
         this.replaceDevice(device, linked);
         return true;
       }
-    })) return null;
+    })) {
+      // enroll refuses a moved key only after the row's write, so the row holds the new key by then: every session of
+      // the row ends, and no link is told
+      this.ports.closeAccountSessions(deviceId);
+      return null;
+    }
     this.ports.endNoAccountCode();
     for (const listener of [...this.relinks.get(deviceId) ?? []]) listener(sessionId);
     return this.ports.listed(deviceId);
@@ -371,8 +376,12 @@ export class DeviceLinking {
     const updated: StoredDevice = { ...pairing, relay_public_key: confirm.key, account: waiting.account, linked_at: new Date(now).toISOString(), link_moved_key: true, ...(ownWord ? { joined_by: vouched ? "service" as const : "word" as const } : {}), origin: this.ports.pc()!.admit("pc", "link", null, now) };
     delete updated.imported;
     delete updated.invalid_origin;
-    // a refused enrollment links nothing: no link is told and no session relinks (the moved-key link above does the same)
-    if (!this.bindingWith(waiting.account, confirm.key, () => this.ports.enroll(updated, now, [], false, { replaces: device, confirm: proof }))) return null;
+    // a refused enrollment links nothing: no link is told and no session relinks (the moved-key link above does the same).
+    // enroll refuses only after the row's write, so the row holds the new key by then: every session of the row ends
+    if (!this.bindingWith(waiting.account, confirm.key, () => this.ports.enroll(updated, now, [], false, { replaces: device, confirm: proof }))) {
+      this.ports.closeAccountSessions(updated.id);
+      return null;
+    }
     this.ports.endNoAccountCode();
     for (const listener of [...this.relinks.get(confirm.row) ?? []]) listener(sessionId);
     return { id: updated.id, label: updated.label, role: updated.role };
