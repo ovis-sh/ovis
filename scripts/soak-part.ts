@@ -132,13 +132,25 @@ export async function zoomLanes(rounds: readonly number[], base: string, run: (c
     }
     return failed;
   };
-  return (await Promise.all(Array.from({ length: ZOOM_COPIES }, (_, copy) => lane(copy + 1)))).reduce((sum, value) => sum + value, 0);
+  return (await settleAll(Array.from({ length: ZOOM_COPIES }, (_, copy) => lane(copy + 1)))).reduce((sum, value) => sum + value, 0);
+}
+
+/** Every promise's value once all have settled; the first rejection only after the rest have settled too (the build they share outlives them all). */
+export async function settleAll<T>(promises: readonly Promise<T>[]): Promise<T[]> {
+  const settled = await Promise.allSettled(promises);
+  const rejected = settled.find((one): one is PromiseRejectedResult => one.status === "rejected");
+  if (rejected) throw rejected.reason;
+  return settled.map((one) => (one as PromiseFulfilledResult<T>).value);
 }
 
 async function zoom(): Promise<number> {
   const { k, n } = shard();
   // this shard's rounds of ZOOM_ROUNDS, numbered as in the whole, so that each part's folders and lines name their round
   const rounds = shardOf(Array.from({ length: count(process.env["ZOOM_ROUNDS"], 10) }, (_, index) => index + 1), k, n);
+  if (rounds.length === 0) {
+    console.log("zoom card: this shard has no rounds");
+    return 0;
+  }
   // one demo build for every copy and round: four copies building it at once meet in Vite's build lock
   // ("Found another Vite build process"), and each copy then fails before the card runs
   const demo = mkdtempSync(join(tmpdir(), "ovis-soak-demo-"));
