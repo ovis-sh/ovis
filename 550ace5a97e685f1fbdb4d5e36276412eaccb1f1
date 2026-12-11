@@ -1,0 +1,1 @@
+Red before the fix (probe: reading(strict) = the previous wrapper, no fallback): Android pen-cc-63 dori heavy, RegistryCheckTest 12 tests, 1 failed (withNoNewRegistrationTheOldPathIsReadWithTodaysChecks). iOS eamac swift test --filter RegistryCheckTests: 12 tests, 4 failures (the fallback test, and the safe read hit by the host script macOS /dev/fd bug).
