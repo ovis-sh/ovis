@@ -15,10 +15,10 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import type { Browser, Page } from "playwright-core";
 import { ensureEvidenceDir, launchBrowser, saveEvidence, withBrowserPage } from "./browser-page.ts";
-import { ensureBuiltClient } from "./built-client.ts";
+import { assetsFor, ensureBuiltClient } from "./built-client.ts";
 import { IsolatedCore, coreFolder, corePids, stoppedCleanly } from "./test-hc.ts";
 
 const PROMPT = "PE> ";
@@ -304,7 +304,7 @@ async function flow(page: Page, label: string, desktop: boolean): Promise<void> 
 
 type Child = Bun.Subprocess<"ignore", "pipe", "pipe">;
 async function main(): Promise<void> {
-  // the host it starts serves the run's client: OVIS_ASSETS names the folder that holds it
+  // the host it starts serves the run's client: an OVIS_ASSETS root whose dist/ is exactly that client
   const clientDist = await ensureBuiltClient("predict-echo-regression");
   const bin = hcBin();
   const scratch = mkdtempSync(join(process.env["TMPDIR"] || tmpdir(), "ovis-predict-echo-"));
@@ -317,7 +317,7 @@ async function main(): Promise<void> {
     const env = {
       ...core.env, USER: process.env["USER"] ?? "ovis", SHELL: "/bin/bash", TMPDIR: scratch,
       XDG_CACHE_HOME: join(core.root, "cache"), OVIS_STATE_DIR: join(core.env["HOME"] ?? core.root, "ovis"), OVIS_HC_BIN: bin,
-      OVIS_ASSETS: dirname(clientDist), OVIS_RUNTIME: "herdr-core", OVIS_ACCOUNT_SERVICE_URL: "off", OVIS_TELEMETRY: "0", HERDR_TEST_SESSION: `predict-echo-${process.pid}`,
+      OVIS_ASSETS: assetsFor(clientDist), OVIS_RUNTIME: "herdr-core", OVIS_ACCOUNT_SERVICE_URL: "off", OVIS_TELEMETRY: "0", HERDR_TEST_SESSION: `predict-echo-${process.pid}`,
       HOST: "127.0.0.1", PORT: "0",
     };
     const child: Child = Bun.spawn([process.execPath, "apps/host/index.ts"], { env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });

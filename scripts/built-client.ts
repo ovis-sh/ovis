@@ -1,6 +1,6 @@
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { assetsRoot } from "../apps/host/platform/entries.ts";
 import { refuseHeavyHere } from "./no-heavy-here.ts";
 
@@ -30,10 +30,48 @@ async function tee(stream: ReadableStream<Uint8Array>, to: NodeJS.WriteStream): 
   return text + decoder.decode();
 }
 
+const owned = new Set<string>();
+const removeOwned = (): void => {
+  for (const folder of owned) rmSync(folder, { recursive: true, force: true });
+  owned.clear();
+};
+const disown = (folder: string): void => {
+  owned.delete(folder);
+  rmSync(folder, { recursive: true, force: true });
+};
+
+/**
+ * A folder this process made goes when the process ends: at its exit, and on SIGINT or SIGTERM, which then still end
+ * it as the signal does (128 + its number) unless the script handles that signal itself.
+ */
+function own(folder: string): void {
+  if (!process.listeners("exit").includes(removeOwned)) {
+    process.on("exit", removeOwned);
+    for (const signal of ["SIGINT", "SIGTERM"] as const) {
+      process.once(signal, () => {
+        removeOwned();
+        if (process.listenerCount(signal) === 0) process.kill(process.pid, signal);
+      });
+    }
+  }
+  owned.add(folder);
+}
+
+/**
+ * An OVIS_ASSETS root whose dist/ is exactly `dist`, for a host started as a process of its own, which serves
+ * <OVIS_ASSETS>/dist: the folder that holds it when it is called dist, else a folder of this run's linking dist to it.
+ */
+export function assetsFor(dist: string, tmp: string = tmpdir()): string {
+  if (basename(dist) === "dist") return dirname(resolve(dist));
+  const root = mkdtempSync(join(tmp, "ovis-client-root-"));
+  own(root);
+  symlinkSync(resolve(dist), join(root, "dist"), "junction");
+  return root;
+}
+
 async function buildForRun(what: string, root: string, env: Record<string, string | undefined>, tmp: string): Promise<string> {
   const folder = mkdtempSync(join(tmp, "ovis-client-"));
-  const remove = (): void => rmSync(folder, { recursive: true, force: true });
-  process.once("exit", remove);
+  own(folder);
   const dist = join(folder, "dist");
   // any way the build fails, from a process that will not start to an output that will not read, removes the folder
   try {
@@ -46,8 +84,7 @@ async function buildForRun(what: string, root: string, env: Record<string, strin
     if (!completeClient(dist)) throw new Error(`${what}: the web client's build exited 0 but left no complete client in ${dist}`);
     return dist;
   } catch (error) {
-    remove();
-    process.off("exit", remove);
+    disown(folder);
     throw error;
   }
 }
