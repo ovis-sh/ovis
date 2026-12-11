@@ -257,30 +257,40 @@ let sessionRefusal: string | null = null;
 async function switchSessions(): Promise<SwitchResult> {
   const userData = app.getPath("userData");
   const { offer } = sessionState(process.env, userData);
-  if (offer === null) return { switched: false, refusal: "there is no session to switch to" };
+  if (offer === null) return { switched: false, refusal: "there is no session to switch to", restored: true };
   const from = chosenSession(userData);
   const to = offer === "shared" ? SHARED_SESSION : APP_SESSION;
-  let result: SwitchResult = { switched: false, refusal: "Ovis was busy starting or stopping" };
+  const served = async (session: Choice): Promise<string | null> => {
+    await launch(session);
+    return server !== null ? null : status.detail || "the Ovis server did not start";
+  };
+  // the switch's own answer; a lifecycle already under way runs none, and says so
+  let answer: (result: SwitchResult) => void = () => {};
+  const switching = new Promise<SwitchResult>((resolve) => { answer = resolve; });
   await lifecycle(async () => {
-    result = await switchSession(userData, from, to, {
+    answer(await switchSession(userData, from, to, {
       probe: (session) => probeCore([programs.serverBinary, "core-free"], coreEnv(process.env, session)),
       stopServer: async () => {
         const running = server;
         server = null;
         if (running) await stopServer(running);
       },
-      launch: async (session) => {
-        await launch(session);
-        return server !== null ? null : status.detail || "the Ovis server did not start";
-      },
-      // said before the page loads again, so Settings shows why it stayed
+      launch: served,
+      // said before the page loads again, so Settings shows why it stayed; restored only where its server serves again
       restore: async (session, refusal) => {
         sessionRefusal = refusal;
-        await launch(session);
+        return served(session);
       },
-    });
+    }));
   });
+  answer({ switched: false, refusal: "Ovis was busy starting or stopping", restored: true });
+  const result = await switching;
   sessionRefusal = result.switched ? null : result.refusal;
+  // neither session served: the connection screen says both reasons, and its Try again starts Ovis on the session it had
+  if (!result.switched && !result.restored) {
+    setStatus({ server: "failed", detail: `Ovis could not switch to hc session ${to} (${result.refusal}), nor start again on ${from} (${result.restoreFailure}). Try again starts it on ${from}.` });
+    showConnect();
+  }
   writeCommand();
   return result;
 }

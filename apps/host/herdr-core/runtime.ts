@@ -7,7 +7,8 @@ import { HcConnection, HcError, HcReplyError } from "../../../packages/hc/connec
 import { spawnHcConnect } from "./hc-connect.ts";
 import { MachineScopedConnection } from "./machine-scope.ts";
 import { SeenMarker } from "../../../packages/hc/seen-label.ts";
-import { SHARED_SESSION, appOwnsSession, readAppSession } from "../../../packages/hc/app-session.ts";
+import { appOwnsSession, readAppRecord } from "../../../packages/hc/app-session.ts";
+import { sameSocket } from "../../../packages/hc/test-session.ts";
 import { editHcConfig, hcConfigPath, withHistoryMb } from "./hc-config.ts";
 import { restoreScreenSupported, writeRestoreScreen } from "./restore-screen.ts";
 import { answeredTerminalEnv, coreEnvironment, coreStartEnv, lacksLoginEnv, terminalEnvFor, userTerminalEnv } from "./terminal-env.ts";
@@ -214,14 +215,18 @@ export function coreHistoryBudget(): void {
 
 /**
  * What a start writes into hc's settings file by itself: `history_mb` where it names none (coreHistoryBudget), and the
- * person's saved `restore_screen` again (coreRestoreScreen). The desktop app's server writes neither on a core of a
- * session the app does not own (app-session.ts appOwnsSession: the shared session is never the app's): that file is
- * the person's own hc's, changed only when they change the setting here. A write that fails is logged.
+ * person's saved `restore_screen` again (coreRestoreScreen). The desktop app's server writes neither unless the core it
+ * serves is positively the app's: its session one the app owns (app-session.ts appOwnsSession: the shared session never
+ * is) and the endpoint the app recorded for it the very one served, not one hc's config or environment sends elsewhere.
+ * Otherwise that file is the person's own hc's, changed only when they change the setting here. A write that fails is logged.
  */
 export async function startCoreConfig(restoreLostScreen: unknown, env: Record<string, string | undefined> = process.env): Promise<void> {
   const file = env["OVIS_DESKTOP_APP"] === "1" ? env["OVIS_APP_SESSION_FILE"] : undefined;
-  const session = (hcEnv() ?? env)["HC_SESSION"]?.trim() || SHARED_SESSION;
-  if (file !== undefined && !appOwnsSession(session, readAppSession(file))) return;
+  if (file !== undefined) {
+    const served = coreSocket({ env: hcEnv() ?? env });
+    const record = readAppRecord(file);
+    if (record === null || !appOwnsSession(served.session, record.session) || record.endpoint === null || sameSocket(record.endpoint) !== sameSocket(served.path)) return;
+  }
   try { coreHistoryBudget(); }
   catch (error) { console.warn(`herdr-core: history_mb could not be written: ${error instanceof Error ? error.message : String(error)}`); }
   if (typeof restoreLostScreen === "boolean") await coreRestoreScreen(restoreLostScreen).catch((error: unknown) => console.warn(`herdr-core: restore_screen could not be written: ${error instanceof Error ? error.message : String(error)}`));

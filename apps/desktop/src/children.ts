@@ -82,7 +82,7 @@ export async function serverEnv(base: Env, options: { hc: string; stateDir: stri
     ...(options.windowSecret ? { [WINDOW_SECRET_ENV]: options.windowSecret } : {}),
   };
   // an endpoint the app did not name (none on Windows) is not taken from the environment it was started in
-  const dropped = new Set(["HERDR_PLUGIN_ROOT", "HERDR_SOCKET", "OVIS_MANAGED", "OVIS_BOOT_ID", "OVIS_TOKEN", ...(options.windowSecret ? [] : [WINDOW_SECRET_ENV])]);
+  const dropped = new Set(["HERDR_PLUGIN_ROOT", "HERDR_SOCKET", "OVIS_MANAGED", "OVIS_BOOT_ID", "OVIS_TOKEN", "OVIS_HC_ENV", "OVIS_HC_MACHINE", "OVIS_HC_MACHINE_ID", ...(options.windowSecret ? [] : [WINDOW_SECRET_ENV])]);
   // the server would take a dropped setting back from its name before the rename (apps/host/platform/legacy-env.ts)
   for (const name of Object.keys(env)) if (dropped.has(name) || dropped.has(RENAMED[name] ?? "")) delete env[name];
   if (platform === "darwin" && options.terminalPath) {

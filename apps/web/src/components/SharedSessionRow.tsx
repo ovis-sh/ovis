@@ -32,7 +32,7 @@ function parseState(value: unknown): SessionState | null {
 /**
  * Settings → Runtime in the desktop app: the switch between the app's own hc session and herdr-core's shared one.
  * Neither direction stops a terminal: the session left keeps its terminals running, and while the app's own session
- * still has a core, the shared session's row says so and switches back. Going to the shared session asks first; a
+ * still has a core positively the app's, the shared session's row says so and switches back. Going to the shared session asks first; a
  * refusal (another Ovis already serves the shared session) says why the app stayed.
  */
 export function SharedSessionRow() {
@@ -65,7 +65,7 @@ export function SharedSessionRow() {
     return (
       <SettingsRow icon={History} label={t("Ovis's own session")}
         description={t("The terminals Ovis ran before you switched to the shared session.")}
-        condition={status ?? <span className="settings-condition" data-own-session-note>{t("The terminals from before the switch are still running in Ovis's own session. Switch back to see them. Ending them is up to you: close them there, or run HC_SESSION=ovis hc server stop in a terminal.")}</span>}>
+        condition={status ?? <span className="settings-condition" data-own-session-note>{t("The terminals from before the switch keep running in Ovis's own session. Switch back to see them, and close the ones you recognise there.")}</span>}>
         <button type="button" className="btn" data-own-session disabled={switching} onClick={() => void switchNow()}>{t("Switch back")}</button>
       </SettingsRow>
     );

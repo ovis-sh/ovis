@@ -56,6 +56,6 @@ export const SETTINGS_LAYOUT_JA: Record<string, string> = {
   "Ovis stayed where it was: {reason}": "Ovis はそのままです: {reason}",
   "Ovis's own session": "Ovis 専用セッション",
   "The terminals Ovis ran before you switched to the shared session.": "共有セッションに切り替える前に Ovis が動かしていたターミナルです。",
-  "The terminals from before the switch are still running in Ovis's own session. Switch back to see them. Ending them is up to you: close them there, or run HC_SESSION=ovis hc server stop in a terminal.": "切り替える前のターミナルは Ovis 専用セッションで動き続けています。表示するには戻してください。終了するかどうかはあなたが決めます: そのセッションで閉じるか、ターミナルで HC_SESSION=ovis hc server stop を実行してください。",
+  "The terminals from before the switch keep running in Ovis's own session. Switch back to see them, and close the ones you recognise there.": "切り替える前のターミナルは Ovis 専用セッションで動き続けています。戻すと表示され、見覚えのあるものはそこで閉じてください。",
   "Switch back": "戻す",
 };

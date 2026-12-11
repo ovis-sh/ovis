@@ -56,6 +56,6 @@ export const SETTINGS_LAYOUT_ZH: Record<string, string> = {
   "Ovis stayed where it was: {reason}": "Ovis 保持不变：{reason}",
   "Ovis's own session": "Ovis 自己的会话",
   "The terminals Ovis ran before you switched to the shared session.": "切换到共享会话之前 Ovis 运行的终端。",
-  "The terminals from before the switch are still running in Ovis's own session. Switch back to see them. Ending them is up to you: close them there, or run HC_SESSION=ovis hc server stop in a terminal.": "切换之前的终端仍在 Ovis 自己的会话中运行。切换回去即可看到它们。是否结束它们由你决定：在那里关闭它们，或在终端中运行 HC_SESSION=ovis hc server stop。",
+  "The terminals from before the switch keep running in Ovis's own session. Switch back to see them, and close the ones you recognise there.": "切换之前的终端仍在 Ovis 自己的会话中运行。切换回去即可看到它们，并在那里关闭你认得的终端。",
   "Switch back": "切换回去",
 };

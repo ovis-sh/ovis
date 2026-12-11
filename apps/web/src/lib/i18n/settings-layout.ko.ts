@@ -56,6 +56,6 @@ export const SETTINGS_LAYOUT_KO: Record<string, string> = {
   "Ovis stayed where it was: {reason}": "Ovis가 그대로 있습니다: {reason}",
   "Ovis's own session": "Ovis 자기 세션",
   "The terminals Ovis ran before you switched to the shared session.": "공유 세션으로 바꾸기 전에 Ovis가 돌리던 터미널입니다.",
-  "The terminals from before the switch are still running in Ovis's own session. Switch back to see them. Ending them is up to you: close them there, or run HC_SESSION=ovis hc server stop in a terminal.": "바꾸기 전의 터미널은 Ovis 자기 세션에서 계속 돌아가고 있습니다. 보려면 다시 돌아가세요. 끝낼지는 직접 정하세요: 그 세션에서 닫거나, 터미널에서 HC_SESSION=ovis hc server stop 을 실행하세요.",
+  "The terminals from before the switch keep running in Ovis's own session. Switch back to see them, and close the ones you recognise there.": "바꾸기 전의 터미널은 Ovis 자기 세션에서 계속 돌아갑니다. 다시 돌아가면 볼 수 있고, 알아보는 터미널은 그곳에서 닫으세요.",
   "Switch back": "다시 돌아가기",
 };
