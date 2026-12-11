@@ -605,7 +605,7 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
         // the connection's typing and its terminal's replies alike, told where each sink takes the bytes
         const writer = typingOf(client.data.connectionId);
         const hand = inputLedger.handOff(paneId, writer);
-        if (lease) return fit?.lease === lease && lease.owner === client && lease.session !== undefined && handOver(hand, () => lease.session!.write(data));
+        if (lease) return fit?.lease === lease && lease.owner === client && lease.session?.write(data, hand) === true;
         if (process instanceof CoreAttachSession) return process.write(data, automatic, hand);
         // a mirror relays them to herdr through the recorded sendText (terminal-process.ts)
         if (attachment?.kind === "mirror") return attachment.process.write(data, writer);
