@@ -34,7 +34,11 @@ await run(DECLARATION_BUILD);
 
 // The tests, fixtures, fakes and test helpers of every root run on Bun beside the DOM, and reach into the code under
 // test, so tsconfig.json checks them with the sources (a built declaration drops a private member's type).
-// tsconfig.tools.json checks the scripts and the command line's tests (its sources are apps/cli/tsconfig.json's). Each keeps
+// tsconfig.tools.json checks the scripts and the command line's tests, and reads the command line's and the terminal
+// screen's sources through their built declarations (apps/cli/tsconfig.json and apps/tui/tsconfig.json check them).
+// tsconfig.json cannot read them so: a declaration-only reference would turn the server's sources its tests read into
+// declarations too. So apps/cli/plugin-port.ts, which a server test reaches through scripts/quiet-port.ts, is checked
+// there as well as in the terminal screen's project. Each keeps
 // what it learned in .tsbuild/, so a run after a small change rechecks only what the change can reach. One at a time:
 // in a check run typecheck shares the machine with the build and the unit tests.
 for (const [project, name] of TYPECHECK_PROJECTS) {
