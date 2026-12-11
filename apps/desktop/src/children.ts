@@ -7,9 +7,8 @@ import { basename, dirname, join, posix } from "node:path";
 import type { Saved } from "../../../packages/protocol/desktop-command-listener.ts";
 import { WINDOW_SECRET_ENV } from "../../../packages/protocol/machines.ts";
 import { RENAMED } from "../../host/platform/legacy-env.ts";
-import { APP_SESSION, APP_SESSION_FILE, reachesAppSession, writeAppSession } from "../../../packages/hc/app-session.ts";
+import { APP_SESSION, APP_SESSION_FILE, appCore, writeAppSession } from "../../../packages/hc/app-session.ts";
 import { isFile, processStart, runProcess, windowsProcessQuery, withoutInherited } from "../../../packages/protocol/desktop-process.ts";
-import { coreAnswers, coreSocket } from "../../../packages/hc/core-socket.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -114,32 +113,48 @@ export function tail(text: string, lines = 20): string {
  * bundled hc replaces the copy the way hc's installer does (`hc update --from`), so the terminals
  * keep running. On Windows hc runs its terminals on the ConPTY beside it (`conpty\`): a first copy
  * takes that folder too, before the exe, and `hc update --from` brings the bundled one's along.
- * `hc update` restarts the running core onto the copy: only the core of the session the app recorded
- * (`hc-session` in the data folder above `dir`, reachesAppSession) is; a core on any other session,
- * or one HC_SOCKET or hc's config points elsewhere, is left as it runs, and the copy kept as it is.
+ * `hc update` restarts the running core onto the copy, so it runs only where that core is positively the
+ * app's (app-session.ts appCore, with this launch's session as the app's: its record is published once
+ * its core runs, startAppCore). Anywhere else hc is not asked at all: the copy is replaced as a file,
+ * which a running core keeps running from the one it started with, and a core there runs on as it is.
  */
 export async function installCore(bundled: string, dir: string, env: Env, log: WriteStream, timeoutMs = 120_000): Promise<string> {
   const installed = join(dir, basename(bundled));
   if (isFile(installed) && sameBytes(bundled, installed)) return installed;
   if (!isFile(installed)) {
-    mkdirSync(dir, { recursive: true });
-    const conpty = join(dirname(bundled), "conpty");
-    if (existsSync(conpty)) cpSync(conpty, join(dir, "conpty"), { recursive: true });
-    copyFileSync(bundled, `${installed}.new`);
-    chmodSync(`${installed}.new`, 0o755);
-    renameSync(`${installed}.new`, installed);
+    placeCopy(bundled, dir, installed);
     return installed;
   }
   // an hc newer than this app's (left by a newer app, before a rollback) is kept: hc refuses to go back
   const [have, want] = await Promise.all([hcVersion(installed, env), hcVersion(bundled, env)]);
   if (have !== null && want !== null && compareVersions(have, want) >= 0) return installed;
-  if (!reachesAppSession(env, join(dirname(dir), APP_SESSION_FILE)) && await coreAnswers(coreSocket({ env }).path)) {
-    log.write("herdr-core: the running core is not on this app's own session: left as it runs, with no update to this app's hc\n");
-    return installed;
+  const core = appCore(env, coreSession(env));
+  switch (core.kind) {
+    case "none":
+    case "unknown": {
+      if (core.kind === "unknown") log.write(`herdr-core: the running core is not known to be this app's (${core.reason}): left as it runs, and this app's hc is replaced as a file, asking hc nothing\n`);
+      try { placeCopy(bundled, dir, installed); }
+      catch (error) { log.write(`herdr-core: this app's hc in ${dir} could not be replaced (${error instanceof Error ? error.message : String(error)}); the older one stays\n`); }
+      return installed;
+    }
+    case "app":
+      break;
+    default: { const unreachable: never = core; throw new Error(`unknown app core ${JSON.stringify(unreachable)}`); }
   }
-  const { code, output } = await runProcess(installed, ["update", "--from", bundled], env, log, timeoutMs);
+  // the update reaches the core identified as the app's, at its socket, whatever else the environment names
+  const { code, output } = await runProcess(installed, ["update", "--from", bundled], { ...env, HC_SESSION: coreSession(env), HC_SOCKET: core.socket }, log, timeoutMs);
   if (code !== 0) throw new Error(`herdr-core in ${dir} could not be updated to this app's (${code === null ? "timed out" : `exit code ${code}`})\n${tail(output)}`);
   return installed;
+}
+
+/** The bundled hc (and on Windows its ConPTY folder) put in `dir` as `installed`: written aside, then renamed into place. */
+function placeCopy(bundled: string, dir: string, installed: string): void {
+  mkdirSync(dir, { recursive: true });
+  const conpty = join(dirname(bundled), "conpty");
+  if (existsSync(conpty)) cpSync(conpty, join(dir, "conpty"), { recursive: true });
+  copyFileSync(bundled, `${installed}.new`);
+  chmodSync(`${installed}.new`, 0o755);
+  renameSync(`${installed}.new`, installed);
 }
 
 export async function hcVersion(hc: string, env: Env): Promise<number[] | null> {
@@ -174,11 +189,16 @@ export async function startCore(hc: string, env: Env, log: WriteStream, timeoutM
   if (code !== 0) throw new Error(`herdr-core did not start (${code === null ? "timed out" : `exit code ${code}`})\n${tail(output)}`);
 }
 
-/** The app's core for this launch, its session recorded as the app's (app-session.ts); gives the app's hc. */
+/**
+ * The app's core for this launch: its copy installed (installCore, this launch's session the app's for now), its core
+ * started or found running there (startCore), and only then that session recorded as the app's in
+ * `<userData>/hc-session` (app-session.ts), which its uninstall and its server read. A launch that fails keeps the
+ * record it had. Gives the app's hc.
+ */
 export async function startAppCore(bundled: string, userData: string, env: Env, log: WriteStream): Promise<string> {
-  writeAppSession(join(userData, APP_SESSION_FILE), coreSession(env));
   const hc = await installCore(bundled, join(userData, "bin"), env, log);
   await startCore(hc, env, log);
+  writeAppSession(join(userData, APP_SESSION_FILE), coreSession(env));
   return hc;
 }
 

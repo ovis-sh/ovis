@@ -12,7 +12,7 @@ import { restoreScreenSupported, writeRestoreScreen } from "./restore-screen.ts"
 import { answeredTerminalEnv, coreEnvironment, coreStartEnv, fixCoreEnvironment, terminalEnvFor, userTerminalEnv } from "./terminal-env.ts";
 import { existsSync } from "node:fs";
 import { coreAnswers, coreSocket } from "../../../packages/hc/core-socket.ts";
-import { reachesAppSession } from "../../../packages/hc/app-session.ts";
+import { appCore, readAppSession } from "../../../packages/hc/app-session.ts";
 import { herdrSocketPath } from "../herdr/client.ts";
 import { BUNDLED_PROBE_TIMEOUT_MS, findHc, type FoundHc } from "./discovery.ts";
 import { adapterAddress } from "./pipe.ts";
@@ -134,9 +134,9 @@ let adapterSocket: string | null = null;
 let reached: { socket: string; pid: number } | null = null;
 
 let terminalEnvironment: Record<string, string> = {};
-/** the cores (by socket) whose environment this server fixed (fixCoreEnvironment): each once, never again after its restart */
+/** the cores (by one spelling of their socket, appCore's identity) whose environment this server fixed (fixCoreEnvironment): each once, never again after its restart */
 const coresFixed = new Set<string>();
-/** what the server's fix of a running core's environment came to: `not-own` where the core is not on the desktop app's own session */
+/** what the server's fix of a running core's environment came to: `not-own` where the core is not positively the desktop app's (appCore) */
 export type CoreEnvironmentFix = "restarted" | "not-own" | "unchanged";
 let coreFix: Promise<CoreEnvironmentFix> = Promise.resolve("unchanged");
 export function coreEnvironmentSettled(): Promise<CoreEnvironmentFix> {
@@ -322,18 +322,20 @@ export async function startRuntime(stateDirGiven: string, agents: RuntimeAgents,
   }
   const won = hc!;
   // only a start that won the folder and its address reaches the core to fix its environment
-  // the core of the desktop app's own session (reachesAppSession), started with the app's environment, hands its own
-  // NO_COLOR or short PATH to the terminals hc starts by itself: restarted once with the login's, its programs running
-  // on, where the login shell was read. A core on any other session (a plugin's or the CLI's `default` above all), or
-  // one HC_SOCKET or hc's config points elsewhere, is used as it runs: a restart would move it, and its programs
-  // what this start's fix comes to, never an earlier start's
+  // the desktop app's server (OVIS_DESKTOP_APP, given the app's OVIS_APP_SESSION_FILE) restarts once, with the login's
+  // environment, the core positively the app's (app-session.ts appCore) that hands the terminals hc starts by itself its
+  // own NO_COLOR or short PATH; its programs run on, where the login shell was read. Every other core, all a plugin's or
+  // the CLI's server reaches, and one not known to be the app's, is used as it runs: a restart would move it and its
+  // programs. What this start's fix comes to, never an earlier start's
   coreFix = Promise.resolve("unchanged");
   if (coreRuns && unix && hcMachine() === null) {
-    if (!reachesAppSession(hcEnv() ?? process.env, process.env["OVIS_APP_SESSION_FILE"] || undefined)) {
-      console.log("[herdr-core] left the running core's environment as it is: it is not on the desktop app's own session");
+    const file = process.env["OVIS_DESKTOP_APP"] === "1" ? process.env["OVIS_APP_SESSION_FILE"] : undefined;
+    const core = appCore(hcEnv() ?? process.env, file ? readAppSession(file) : null);
+    if (core.kind !== "app") {
+      console.log(`[herdr-core] left the running core's environment as it is: ${core.kind === "none" ? "no listener at the desktop app's session" : core.reason}`);
       coreFix = Promise.resolve("not-own");
-    } else if (!coresFixed.has(coreSocketPath())) {
-      coresFixed.add(coreSocketPath());
+    } else if (!coresFixed.has(core.identity)) {
+      coresFixed.add(core.identity);
       coreFix = reading.then(async (): Promise<CoreEnvironmentFix> => {
         const source = hcEnv() ?? process.env;
         const read = answeredTerminalEnv(source);
