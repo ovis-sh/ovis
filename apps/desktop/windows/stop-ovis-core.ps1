@@ -56,8 +56,10 @@ public static class OvisPipePeer {
             string text = Encoding.Unicode.GetString(Read(process, block, (int)size));
             Dictionary<string, string> environment = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (string entry in text.Split('\0')) {
+                // a name may start with '=' (the per-drive folders): the '=' that ends it comes after its first character
+                if (entry.Length < 2) continue;
                 int equals = entry.IndexOf('=', 1);
-                if (entry.Length == 0 || equals < 0) continue;
+                if (equals < 0) continue;
                 environment[entry.Substring(0, equals)] = entry.Substring(equals + 1);
             }
             return environment;
