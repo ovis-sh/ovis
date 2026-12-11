@@ -158,6 +158,7 @@ beforeAll(() => {
   ] as const) answering(service as unknown as Module, name, answer, `${label}.${name}`);
   passing(services.agentInstaller as unknown as Module, "handle", "agentInstaller.handle");
   failing(services.core as unknown as Module, "clientSnapshot", "core.clientSnapshot");
+  failing(services.core as unknown as Module, "passiveSnapshot", "core.passiveSnapshot");
 });
 
 afterAll(async () => {
@@ -285,6 +286,7 @@ const REQUESTS: readonly (readonly [Caller, string, string])[] = [
   ["owner", "POST", "/api/herdr-ui"],
   ["owner", "GET", "/api/access"],
   ["owner", "GET", "/api/session"],
+  ["owner", "GET", "/api/session?passive=1"],
   // the handlers asked in turn, then the last word
   ["owner", "GET", "/api/agents"],
   ["owner", "POST", "/api/pane/prompt"],
@@ -425,6 +427,7 @@ const EXPECTED: readonly string[] = [
   "owner POST /api/herdr-ui => 400 unmatched timeout(60)",
   "owner GET /api/access => 200 /api/access timeout(60) remoteAccess",
   "owner GET /api/session => 500 /api/session timeout(60) core.clientSnapshot",
+  "owner GET /api/session?passive=1 => 500 /api/session timeout(60) core.passiveSnapshot",
   "owner GET /api/agents => 299 unmatched timeout(60) handleAgentsRequest",
   `owner POST /api/pane/prompt => 404 unmatched timeout(60) ${ASKED} ${ASKED_AFTER_TASKS} handlePaneModelRequest handlePromptRequest`,
   `owner GET /api/pane/background-agent => 299 unmatched timeout(60) ${ASKED} handleBackgroundAgentRequest`,

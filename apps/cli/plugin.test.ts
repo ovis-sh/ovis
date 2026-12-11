@@ -18,6 +18,7 @@ import { profileGroups } from "../host/herdr-host/herdr-discovery.ts";
 import { decodeOffer, encodeOffer } from "../../packages/mux/relay-offer.ts";
 import { writeSaved } from "../desktop/src/children.ts";
 import { processStartSync } from "../../packages/protocol/desktop-process.ts";
+import { testGitEnv } from "../../scripts/test-git.ts";
 import { recordDesktopListener } from "../host/services/desktop-listener.ts";
 
 const ROOT = join(import.meta.dir, "../..");
@@ -72,7 +73,7 @@ function portFor(env: Record<string, string | undefined>): string | null {
  * (37317 and 47317), and launchEnv refuses to hand those to a command. A server that lands on one is held while the
  * next is taken, so the next cannot land there again; then it is let go.
  */
-function offRealPorts<T extends { port?: number; stop(closeActiveConnections?: boolean): unknown }>(start: () => T): T {
+function offRealPorts<T extends { port?: number | undefined; stop(closeActiveConnections?: boolean): unknown }>(start: () => T): T {
   const held: T[] = [];
   let server = start();
   while (REAL_PORTS.includes(Number(server.port))) {
@@ -225,8 +226,8 @@ describe("the version status names", () => {
     const root = join(scratch, "checkout");
     mkdirSync(root);
     writeFileSync(join(root, "package.json"), JSON.stringify({ version }));
-    Bun.spawnSync(["git", "init", "-q", root]);
-    Bun.spawnSync(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-q", "--allow-empty", "-m", "fixture"], { cwd: root });
+    Bun.spawnSync(["git", "init", "-q", root], { env: testGitEnv() });
+    Bun.spawnSync(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-q", "--allow-empty", "-m", "fixture"], { cwd: root, env: testGitEnv() });
     return root;
   }
 

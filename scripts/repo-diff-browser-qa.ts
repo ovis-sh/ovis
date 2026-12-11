@@ -9,15 +9,15 @@ import { join } from "node:path";
 import { chromium, type BrowserContext, type Page } from "playwright-core";
 import { build as viteBuild } from "vite";
 import { repoDiffResponse } from "../apps/host/services/files/repo-diff.ts";
-import { serveStatic } from "../apps/host/routes/static.ts";
+import { contentSecurityPolicy } from "../apps/host/routes/static.ts";
 import { appContext, installClock } from "./app-context.ts";
 import { buildDemoApp } from "./demo-build.ts";
 import { startRendererTiming } from "./repo-diff-task-timing.ts";
 import { sheetEntryLeft } from "./sheets-settled.ts";
 import { KO as KO_TEXT } from "../apps/web/src/lib/i18n.ko.ts";
+import { isolateGit, testGitEnv } from "./test-git.ts";
 
-process.env["GIT_CONFIG_GLOBAL"] = "/dev/null";
-process.env["GIT_CONFIG_NOSYSTEM"] = "1";
+isolateGit();
 
 const BIG_LINES = 10_000;
 const SMALL_LINES = 400;
@@ -27,7 +27,7 @@ const evidence = process.env.UI_EVIDENCE_DIR;
 if (evidence) mkdirSync(evidence, { recursive: true });
 
 function git(cwd: string, ...args: string[]): string {
-  const result = Bun.spawnSync(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", "-C", cwd, ...args], { stdout: "pipe", stderr: "pipe" });
+  const result = Bun.spawnSync(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", "-C", cwd, ...args], { env: testGitEnv(), stdout: "pipe", stderr: "pipe" });
   if (result.exitCode !== 0) throw new Error(`git ${args.join(" ")} failed: ${result.stderr.toString()}`);
   return result.stdout.toString();
 }
@@ -702,8 +702,8 @@ try {
   symlinkSync(join(repo, "scripts/repo-diff-fixture.tsx"), join(root, "fixture.tsx"));
   writeFileSync(join(root, "index.html"), '<html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/fixture.tsx"></script></body></html>');
   await viteBuild({ configFile: join(repo, "apps", "web", "vite.config.ts"), root, publicDir: false, logLevel: "warn", build: { outDir: output, emptyOutDir: true } });
-  const policy = (await serveStatic("/")).headers.get("content-security-policy");
-  assert.ok(policy, "build the app before its enforcing CSP regression");
+  // the shell's own policy, as the server sends it with index.html, with no build to serve
+  const policy = contentSecurityPolicy();
   server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) {
     const url = new URL(request.url);
     const answer = await api(request, url);

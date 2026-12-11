@@ -10,6 +10,7 @@ import { join } from "node:path";
 import type { Browser, Page, Route, WebSocketRoute } from "playwright-core";
 import { paneRead, sessionSnapshot, workspaceClose, workspaceCreate } from "../apps/host/herdr/client.ts";
 import { chromePath } from "./chrome-path.ts";
+import { ensureBuiltClient, runClientDir } from "./built-client.ts";
 
 type Way = "plus" | "sheet" | "dialog";
 type Sent = { type: string; pane_id: string; text?: string; keys?: string[] };
@@ -382,12 +383,13 @@ export async function checkNewTabTypeAhead(browser: Browser, origin: string): Pr
 }
 
 if (import.meta.main) {
+  await ensureBuiltClient("newtab-typeahead-regression");
   await import("./test-herdr.ts");
   const { chromium } = await import("playwright-core");
   const { createServer } = await import("../apps/host/index.ts");
   const { UsageService } = await import("../apps/host/services/usage/usage.ts");
   const state = mkdtempSync(join(tmpdir(), "ovis-newtab-typeahead-state-"));
-  const server = createServer({ port: 0, hostname: "127.0.0.1", token: "", stateDir: state, usage: new UsageService(undefined, []) });
+  const server = createServer({ distDir: runClientDir(), port: 0, hostname: "127.0.0.1", token: "", stateDir: state, usage: new UsageService(undefined, []) });
   const browser = await chromium.launch({ executablePath: chromePath(), headless: true, args: ["--no-sandbox"] });
   try { await checkNewTabTypeAhead(browser, `http://127.0.0.1:${server.port}`); }
   finally { await browser.close(); await server.stop(); rmSync(state, { recursive: true, force: true }); }

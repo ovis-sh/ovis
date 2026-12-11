@@ -21,6 +21,7 @@ import { hermesLauncherArgv } from "../fixtures/hermes-installed-launcher.ts";
 import { opencodeRootSessions, opencodeSessionsTitled } from "../agents/opencode/opencode.ts";
 import { OPENCODE_LAST_SEEN_SOURCE } from "../../../packages/protocol/opencode-session.ts";
 import { DRAFT_HOLD_MS, paintedScreen } from "./core-wire-parts.ts";
+import { testGitEnv } from "../../../scripts/test-git.ts";
 
 type Handler = (params: Record<string, unknown>) => unknown;
 
@@ -1212,7 +1213,7 @@ describe("herdr-core adapter, new and closed terminals", () => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "ovis-hc-worktree-")));
     cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
     const repo = join(dir, "app");
-    const git = (...args: string[]) => Bun.spawnSync(["git", "-c", "user.name=ovis test", "-c", "user.email=test@example.invalid", ...args], { cwd: dir, stdout: "pipe", stderr: "pipe" });
+    const git = (...args: string[]) => Bun.spawnSync(["git", "-c", "user.name=ovis test", "-c", "user.email=test@example.invalid", ...args], { cwd: dir, env: testGitEnv(), stdout: "pipe", stderr: "pipe" });
     expect(git("init", "-q", "-b", "main", repo).exitCode).toBe(0);
     writeFileSync(join(repo, "README.md"), "worktree fixture\n");
     expect(git("-C", repo, "add", "README.md").exitCode).toBe(0);
