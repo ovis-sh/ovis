@@ -144,8 +144,11 @@ export async function switchRuntime(runtime: RuntimeName): Promise<void> {
   if (!response.ok) throw await errorFrom(url, response);
 }
 
-export function fetchMovePlan(): Promise<MovePlanResponse> {
-  return getJson<MovePlanResponse>("/api/runtime/move", { cache: "no-store" });
+// the move's answer, body included, within this or not at all: Settings > Runtime holds the herdr-core row's step on it
+const MOVE_PLAN_DEADLINE_MS = 15_000;
+
+export function fetchMovePlan(signal?: AbortSignal): Promise<MovePlanResponse> {
+  return withChatReadDeadline((bounded) => getJson<MovePlanResponse>("/api/runtime/move", { cache: "no-store", signal: bounded }), MOVE_PLAN_DEADLINE_MS, signal);
 }
 
 export async function startMove(revision: string): Promise<void> {

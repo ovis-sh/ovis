@@ -54,20 +54,25 @@ export function useRuntimeMove({ bootId, onServerRestarted, onOpenPane, onSwitch
   const [open, setOpen] = useState(false);
   const [installing, setInstalling] = useState(false);
   const [installError, setInstallError] = useState<string | null>(null);
-  const [unread, setUnread] = useState(false);
+  // the boot whose lookup last settled, answered or not: until this boot's does, the answer held is another boot's
+  const [settledFor, setSettledFor] = useState<string | null | undefined>(undefined);
   const from = useRef<string | null>(bootId);
   const followed = useRef(false);
 
   useEffect(() => {
-    let live = true;
-    void fetchMovePlan().then((next) => { if (live) { setAnswer(next); setUnread(false); } }, () => { if (live) { setAnswer(null); setUnread(true); } });
-    return () => { live = false; };
+    const asked = new AbortController();
+    const settle = (next: MovePlanResponse | null): void => {
+      if (asked.signal.aborted) return;
+      setAnswer(next);
+      setSettledFor(bootId);
+    };
+    void fetchMovePlan(asked.signal).then(settle, () => settle(null));
+    return () => asked.abort();
   }, [bootId]);
 
-  if (answer === null) {
-    return unread ? { pending: false, offered: false, action: null, condition: null, dialog: null }
-      : { pending: true, offered: false, action: <button type="button" className="btn" disabled aria-busy="true">{t("Move…")}</button>, condition: null, dialog: null };
-  }
+  const pending = settledFor !== bootId;
+  const waiting = <button type="button" className="btn" disabled aria-busy="true">{t("Move…")}</button>;
+  if (answer === null) return { pending, offered: false, action: pending ? waiting : null, condition: null, dialog: null };
   const offered = answer.available || answer.install !== undefined;
   const { state } = answer.status;
   const openDialog = (): void => {
@@ -86,6 +91,7 @@ export function useRuntimeMove({ bootId, onServerRestarted, onOpenPane, onSwitch
       });
     }} onStarted={() => { followed.current = false; }} />
   );
+  if (pending) return { pending, offered: false, action: waiting, condition: null, dialog };
   if (!answer.available && answer.install && !open) {
     const install = async (): Promise<void> => {
       setInstalling(true);
