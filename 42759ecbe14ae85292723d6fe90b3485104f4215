@@ -1,0 +1,19 @@
+Red runs and green run (recorded 2026-12-11 via dori heavy; no commit rewritten): the mountinfo tests on this commit's parent (2315b76de, no LINUX_MOUNT_TYPE), and the parent's own awk on the same lines, which read the escaped NFSv4 mount's path as the xfs above it; then this commit (typecheck, lint, registry tests 3 runs).
+
+--- red (parent's awk)
+parent's awk for /home/a b/.ovis: xfs (the NFSv4 mount missed)
+EXIT 0
+
+--- tests
+== RED on parent (2315b76de)
+SyntaxError: Export named 'LINUX_MOUNT_TYPE' not found in module 'apps/host/services/machines/remote-host.ts'.
+ 0 pass
+ 1 fail
+== GREEN
+TYPECHECK-RC 0
+LINT-RC 0
+$ bun scripts/ratchets/lint.ts --type-aware --deny-warnings apps/cli apps/desktop apps/host apps/mobile apps/push-relay apps/relay apps/telemetry apps/tui apps/web packages server scripts
+lint: clean (each file at or under its ceiling)
+ 0 fail
+ 120 pass
+EXIT 0
