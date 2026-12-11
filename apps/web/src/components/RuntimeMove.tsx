@@ -54,23 +54,23 @@ export function useRuntimeMove({ bootId, onServerRestarted, onOpenPane, onSwitch
   const [open, setOpen] = useState(false);
   const [installing, setInstalling] = useState(false);
   const [installError, setInstallError] = useState<string | null>(null);
-  // the boot whose lookup last settled, answered or not: until this boot's does, the answer held is another boot's
-  const [settledFor, setSettledFor] = useState<string | null | undefined>(undefined);
+  // the row's lookup: the boot it last settled for, and whether it read an answer. `answer` is the dialog's last view,
+  // which a failed lookup leaves as it is, so an open dialog stays; the row goes by the lookup alone
+  const [lookup, setLookup] = useState<{ boot: string | null; read: boolean } | null>(null);
   const from = useRef<string | null>(bootId);
   const followed = useRef(false);
 
   useEffect(() => {
     const asked = new AbortController();
-    const settle = (next: MovePlanResponse | null): void => {
+    void fetchMovePlan(asked.signal).then((next) => {
       if (asked.signal.aborted) return;
       setAnswer(next);
-      setSettledFor(bootId);
-    };
-    void fetchMovePlan(asked.signal).then(settle, () => settle(null));
+      setLookup({ boot: bootId, read: true });
+    }, () => { if (!asked.signal.aborted) setLookup({ boot: bootId, read: false }); });
     return () => asked.abort();
   }, [bootId]);
 
-  const pending = settledFor !== bootId;
+  const pending = lookup?.boot !== bootId;
   const waiting = <button type="button" className="btn" disabled aria-busy="true">{t("Move…")}</button>;
   if (answer === null) return { pending, offered: false, action: pending ? waiting : null, condition: null, dialog: null };
   const offered = answer.available || answer.install !== undefined;
@@ -92,6 +92,7 @@ export function useRuntimeMove({ bootId, onServerRestarted, onOpenPane, onSwitch
     }} onStarted={() => { followed.current = false; }} />
   );
   if (pending) return { pending, offered: false, action: waiting, condition: null, dialog };
+  if (lookup?.read === false) return { pending, offered: false, action: null, condition: null, dialog };
   if (!answer.available && answer.install && !open) {
     const install = async (): Promise<void> => {
       setInstalling(true);
