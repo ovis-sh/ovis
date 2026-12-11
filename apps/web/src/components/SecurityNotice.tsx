@@ -44,8 +44,8 @@ export function SecurityNotice({ machineId, pc, row }: { readonly machineId: str
   if (notice === undefined) {
     const quiet = fallbackKey !== undefined && !dismissedRows.has(fallbackKey) ? { key: fallbackKey, kind: "bridge_fallback", words: t("Update Ovis on {name} for a safer connection.", { name: pc ?? t("this PC") }) }
       : leftoverKey !== undefined && !dismissedRows.has(leftoverKey) ? { key: leftoverKey, kind: "leftover_bridge", words: row!.leftover_bridge!.command === null
-        ? t("An older Ovis helper is still running on {name}. It stops when that PC restarts.", { name: pc ?? t("this PC") })
-        : t("An older Ovis helper is still running on {name}. It stops when that PC restarts, or run {command} there.", { name: pc ?? t("this PC"), command: row!.leftover_bridge!.command }) }
+        ? t("An older Ovis helper is still running on {name}. It stops when that PC restarts. An Ovis on another computer may be out of date; update it.", { name: pc ?? t("this PC") })
+        : t("An older Ovis helper is still running on {name}. It stops when that PC restarts, or run {command} there. An Ovis on another computer may be out of date; update it.", { name: pc ?? t("this PC"), command: row!.leftover_bridge!.command }) }
       : undefined;
     if (quiet === undefined) return null;
     return (
