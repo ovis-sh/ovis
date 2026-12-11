@@ -1,0 +1,11 @@
+Red on a VM before the fix (dori heavy uictx6-red -- bun test scripts/build-cache.test.ts scripts/built-client.test.ts, in a detached worktree at this commit):
+
+dori heavy: load 24 >= 0, running uictx6-red on pen-cc-07
+SyntaxError: Export named 'completeClient' not found in module 'scripts/build-cache.ts'.
+SyntaxError: Export named 'completeClient' not found in module 'scripts/build-cache.ts'.
+ 0 pass
+ 2 fail
+ 2 errors
+[ovis-remote] exit 1 after 9s
+
+Both files stop on the exports the fix adds (completeClient and distAside in build-cache.ts), so none of their tests passes before it.
