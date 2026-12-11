@@ -9,8 +9,6 @@
  * - less (the alternate screen) and vim, where installed, never get a guess;
  * - a paste is never guessed;
  * - on the desktop, a view scrolled back hides a guess still waiting for its echo.
- * Typing is drawn only on a pane the PC says one device views: until the PC under test sends that count
- * (PE_VIEWER_COUNT=1 says it does), the run checks instead that no frame of it draws a guess at all.
  * Screenshots of each state go to UI_EVIDENCE_DIR. Needs `bun run build` first, and hc (OVIS_HC_BIN, else `hc` or
  * `herdr-core` on PATH, else ~/ovis-remote/bin/herdr-core).
  */
@@ -26,8 +24,6 @@ const PROMPT = "PE> ";
 const ROWS = ".pane-terminal[data-renderer='ghostty'] .ghostty-row";
 const WAIT = { timeout: 15_000 } as const;
 const evidence = ensureEvidenceDir();
-/** the PC under test tells the page how many devices view a pane (ws.ts paneViewers): only then is any guess drawn */
-const VIEWER_COUNT = process.env["PE_VIEWER_COUNT"] === "1";
 
 function hcBin(): string {
   const found = process.env["OVIS_HC_BIN"] || Bun.which("hc") || Bun.which("herdr-core") || join(homedir(), "ovis-remote", "bin", "herdr-core");
@@ -112,18 +108,22 @@ const noGuess = (seen: Frame[], label: string): void => {
 };
 
 /**
- * A fresh prompt line whose epoch is confirmed by `first`'s echo. A throwaway key, echoed, comes first and Ctrl+U takes it
- * back: readline turns bracketed paste on only once its prompt is out, so a line's first key typed sooner is no line
- * editor's (and readline turns it off and on again for Ctrl+L, which this never sends).
+ * A fresh prompt line whose epoch is confirmed by `first`'s echo. A line starts only at a prompt drawn after the last
+ * Enter, Ctrl+U or other key that ends one (terminalInput/predict.ts), so `first` must wait for the new prompt, not the
+ * old line Ctrl+U emptied, which reads the same: a no-op command of its own (`: peN`) marks the row above it. Readline
+ * turns bracketed paste on before it draws its prompt; Ctrl+L, which turns it off and on again, is never sent.
  */
+let lineMarks = 0;
 async function freshLine(page: Page, first: string): Promise<void> {
+  const mark = `: pe${++lineMarks}`;
   await page.keyboard.press("Control+U");
+  await page.keyboard.type(mark);
+  await settled(page, PROMPT + mark);
   await page.keyboard.press("Enter");
-  await settled(page, PROMPT);
-  await page.keyboard.type("z");
-  await settled(page, PROMPT + "z");
-  await page.keyboard.press("Control+U");
-  await settled(page, PROMPT);
+  await page.waitForFunction(([selector, prompt, marked]) => {
+    const rows = [...document.querySelectorAll(selector)].map((row) => row.textContent?.trimEnd() ?? "").filter((row) => row !== "");
+    return rows.at(-1) === prompt && rows.at(-2) === marked;
+  }, [ROWS, PROMPT.trimEnd(), (PROMPT + mark).trimEnd()] as const, WAIT);
   await page.keyboard.type(first);
   await settled(page, PROMPT + first);
 }
@@ -133,38 +133,28 @@ async function flow(page: Page, label: string, desktop: boolean): Promise<void> 
   await showing(page, PROMPT);
   await page.locator(".xterm-helper-textarea").focus();
 
-  const runStart = await frames(page);
-  if (VIEWER_COUNT) {
-    // a confirmed line: every key after the first is drawn in the first frame after its keydown, before its echo
-    await freshLine(page, "e");
-    let line = PROMPT + "e";
-    for (const key of "cho") {
-      await page.evaluate(() => window.__pe.hold());
-      const mark = await frames(page);
-      await page.keyboard.press(key);
-      const first = await nextFrame(page, mark);
-      await page.evaluate(() => window.__pe.release());
-      line += key;
-      assert.ok(currentLine(first.rows) === line && first.predicted.join("").includes(key),
-        `${label}: "${key}" is drawn in the first frame after its keydown (${JSON.stringify(first)})`);
-      await settled(page, line);
-    }
+  // a confirmed line: every key after the first is drawn in the first frame after its keydown, before its echo
+  await freshLine(page, "e");
+  let line = PROMPT + "e";
+  for (const key of "cho") {
     await page.evaluate(() => window.__pe.hold());
-    const held = await frames(page);
-    await page.keyboard.press("x");
-    assert.ok((await nextFrame(page, held)).predicted.includes("x"), `${label}: a key waiting for its echo is drawn underlined`);
-    await shot("guess-underlined");
+    const mark = await frames(page);
+    await page.keyboard.press(key);
+    const first = await nextFrame(page, mark);
     await page.evaluate(() => window.__pe.release());
-    await settled(page, line + "x");
-    console.log("ok", label, "keys after the line's first are drawn before their echo");
-  } else {
-    // no viewer count from the PC: a confirmed line draws nothing ahead of its echo
-    await freshLine(page, "e");
-    await page.keyboard.type("cho");
-    await settled(page, PROMPT + "echo");
-    await shot("no-viewer-count");
-    console.log("ok", label, "with no viewer count from the PC, nothing is drawn ahead of its echo");
+    line += key;
+    assert.ok(currentLine(first.rows) === line && first.predicted.join("").includes(key),
+      `${label}: "${key}" is drawn in the first frame after its keydown (${JSON.stringify(first)})`);
+    await settled(page, line);
   }
+  await page.evaluate(() => window.__pe.hold());
+  const held = await frames(page);
+  await page.keyboard.press("x");
+  assert.ok((await nextFrame(page, held)).predicted.includes("x"), `${label}: a key waiting for its echo is drawn underlined`);
+  await shot("guess-underlined");
+  await page.evaluate(() => window.__pe.release());
+  await settled(page, line + "x");
+  console.log("ok", label, "keys after the line's first are drawn before their echo");
 
   // echo off: nothing typed is drawn, in any frame, until Enter. Each read has a secret and a result marker of its own, so
   // an earlier read's result on the screen cannot end the frames looked at, and at least one frame must show the read waiting
@@ -278,11 +268,6 @@ async function flow(page: Page, label: string, desktop: boolean): Promise<void> 
   noGuess(await framesSince(page, mark), `${label} paste`);
   console.log("ok", label, "a paste is never guessed");
 
-  if (!VIEWER_COUNT) {
-    noGuess(await framesSince(page, runStart), `${label} the whole run, with no viewer count`);
-    console.log("ok", label, "no frame of the run drew a guess");
-    return;
-  }
   if (!desktop) return;
   // a view scrolled back hides a guess still waiting for its echo
   await freshLine(page, "e");
@@ -363,9 +348,7 @@ async function main(): Promise<void> {
         }
       });
     }
-    console.log(VIEWER_COUNT
-      ? "PASS typing is drawn before its echo on a confirmed line, never at an echo-off read, in the alternate screen or for a paste, and is hidden in a view scrolled back"
-      : "PASS with no viewer count from the PC, no frame draws a guess, and nothing typed at an echo-off read is shown");
+    console.log("PASS typing is drawn before its echo on a confirmed line, never at an echo-off read, in the alternate screen or for a paste, and is hidden in a view scrolled back");
   } finally {
     await browser?.close();
     if (host !== null && host.exitCode === null) host.kill("SIGTERM");
