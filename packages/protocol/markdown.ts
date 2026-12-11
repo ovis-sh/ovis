@@ -25,7 +25,7 @@ export interface ListItem {
    * to let the numbers count), so a `2.` arriving in a streamed reply changes no number already on
    * screen; and from one holding a number past `LIST_NUMBER_LIMIT`, which the browser cannot draw.
    */
-  number?: number;
+  number?: number | undefined;
 }
 
 /** The largest list number a browser draws: past a 32-bit integer it ignores `start` and `value`. */
