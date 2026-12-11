@@ -90,7 +90,8 @@ const targetsKey = (targets: readonly ShellTarget[]): string => targets.map(({ a
  * Ends the shells the person confirmed, on one line to the core: refused (`changed`) unless the shells it would offer
  * now are exactly those; then each is read again on that line right before its kill and skipped unless it is still
  * that terminal, of one of this server's moves, with a plain shell in front. Not atomic: hc's kill has no condition,
- * so a command started in that shell between its last read and the kill ends with it.
+ * so a command started in that shell between its last read and the kill ends with it; and the foreground hc reports is
+ * itself sampled (about twice a second, core-wire.ts), so one started shortly before that read may not show in front yet.
  */
 export async function endShells(core: PreviousMoveCore, targets: readonly ShellTarget[], own: ReadonlySet<string>): Promise<"changed" | { ended: number; skipped: number; previous: MoveLeftOnCore | null }> {
   const line = await core.open();
