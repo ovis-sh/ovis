@@ -195,6 +195,23 @@ describe("runMove, before anything is ended", () => {
   });
 });
 
+describe("runMove, the desktop app's import", () => {
+  it("builds everything and starts the agents on the core it is given, asks no switch, and commits", async () => {
+    const dir = stateDir();
+    const { world, source, destination, options } = fakes();
+    const { switchRuntime: _switch, ...imports } = options;
+    const steps: string[] = [];
+    const journal = await runMove(dir, PORT, "i1", plan, source, destination, { ...imports, onStep: (status) => { if (status.state === "moving") steps.push(status.step); } });
+    expect([journal.state, journal.reason]).toEqual(["committed", undefined]);
+    expect(world.calls).not.toContain("switch");
+    expect(world.calls.at(-1)).toBe("core start P3 codex");
+    expect(steps).not.toContain("switching");
+    expect(readJournal(dir, PORT)?.state).toBe("committed");
+    // the server serves that core already: the import is done there, never interrupted
+    expect(journalStatus(settleJournal(dir, PORT, "herdr-core"))).toEqual({ state: "done" });
+  });
+});
+
 describe("settleJournal", () => {
   it("sets a finished move aside once the PC serves herdr again, so another can go", async () => {
     const dir = stateDir();
