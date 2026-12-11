@@ -1296,6 +1296,77 @@ describe("E-02 attempts through the web's RelayTransport, a relay lane and a dir
     expect([h.taps.filter((tap) => tap.route === "relay" && tap.opening === "e2ee_hello").length, h.disconnects, h.pane.attaches]).toEqual([1, 0, attaches]);
   });
 
+  const hostOf = (tap: Tap): string => tap.url.replace(/^ws:\/\/([^:]+):.*$/, "$1");
+
+  /**
+   * Direct addresses where only those `serves` names serve the PC: any other closes on a probe's hello at once, and takes
+   * a resume's socket without ever answering it. Each socket is decided when it opens.
+   */
+  function servedBy(h: Harness, serves: (host: string) => boolean): void {
+    const silent = (tap: Tap): void => {
+      if (serves(hostOf(tap))) return;
+      tap.rule = (direction, data) => {
+        if (direction === "toPc" && typeof data === "string" && (JSON.parse(data) as { type?: string }).type === "e2ee_hello") queueMicrotask(() => tap.cut());
+        return "swallow";
+      };
+    };
+    for (let count = 0; count < 16; count++) h.plans.direct.push({ setup: silent });
+  }
+
+  /** Counts the quiet gates a proof starts (closeWhenIdle), each as it is entered. */
+  function gates(h: Harness): { readonly entered: number } {
+    const view = h.transport as unknown as { closeWhenIdle: (...args: never[]) => Promise<void> };
+    const gate = view.closeWhenIdle.bind(h.transport);
+    const seen = { entered: 0 };
+    view.closeWhenIdle = (...args: never[]) => { const checks = gate(...args); seen.entered++; signal(); return checks; };
+    return seen;
+  }
+
+  const directResumesSince = (h: Harness, from: number): Tap[] => h.taps.slice(from).filter((tap) => tap.route === "direct" && tap.opening === "e2ee_resume");
+
+  it("Q5 (Astra round 4, a): the preference a planned switch earned ends with its resume: the next loss, .21 serving, races the saved order and stays attached", async () => {
+    const lan = ["192.168.1.20", "192.168.1.21", "192.168.1.22"];
+    const h = await setup({ direct: true, carriers: lan.map((host) => `ws://${host}:7444`) });
+    let pc = lan[2]!;
+    servedBy(h, (host) => host === pc);
+    const attaches = h.pane.attaches;
+    for (let count = 0; count < 8; count++) h.plans.relay.push({ refuse: true });
+    h.clock.advance(2_000);
+    await until(() => h.taps.some((tap) => tap.route === "direct" && hostOf(tap) === lan[2] && !tap.open), "the probe that proved .22");
+    h.clock.advance(5_000);
+    await until(() => h.transport.route === "direct", "the planned switch's direct resume on .22");
+    // the PC moves to .21, and the carrier on .22 goes with the network
+    pc = lan[1]!;
+    const from = h.taps.length;
+    h.taps.find((tap) => tap.route === "direct" && tap.open && tap.opening === "e2ee_resume")!.cut();
+    await until(() => directResumesSince(h, from).length >= 2 || h.transport.route === "direct", "the next resume's direct requests");
+    expect(directResumesSince(h, from).slice(0, 2).map(hostOf)).toEqual([lan[0]!, lan[1]!]);
+    await until(() => h.transport.route === "direct", "the direct resume on .21");
+    expect([h.disconnects, h.pane.attaches]).toEqual([0, attaches]);
+  });
+
+  it("Q5 (Astra round 4, b): two proofs in their gates, the Tailscale one silent at the release: the planned resume tries each kind's proven address, and resumes on LAN .22", async () => {
+    const lan = ["192.168.1.20", "192.168.1.22"];
+    const tailscale = "100.64.1.22";
+    const h = await setup({ direct: true, carriers: [...lan, tailscale].map((host) => `ws://${host}:7444`) });
+    // both .22 addresses serve the PC until the release; then the Tailscale one goes silent
+    let serving = [lan[1]!, tailscale];
+    servedBy(h, (host) => serving.includes(host));
+    const seen = gates(h);
+    for (let count = 0; count < 8; count++) h.plans.relay.push({ refuse: true });
+    const attaches = h.pane.attaches;
+    h.clock.advance(2_000);
+    await until(() => seen.entered >= 2, "both proofs' quiet gates");
+    expect(h.transport.route).toBe("relay");
+    serving = [lan[1]!];
+    const from = h.taps.length;
+    h.clock.advance(5_000);
+    await until(() => h.transport.route === "direct" || directResumesSince(h, from).length >= 2, "the planned resume's direct requests");
+    expect(directResumesSince(h, from).map(hostOf)).toContain(lan[1]!);
+    await until(() => h.transport.route === "direct", "the direct resume on LAN .22");
+    expect([h.disconnects, h.pane.attaches]).toEqual([0, attaches]);
+  });
+
   /** The blackholed first attempt: the relay keeps its answer and the direct lane reads 4010, so the recovery attempt is next. */
   async function blackholed(h: Harness): Promise<void> {
     let direct: Tap | undefined;

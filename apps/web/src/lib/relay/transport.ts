@@ -298,6 +298,10 @@ export class RelayTransport implements Transport {
   private readonly places = new Set<Promise<void>>();
   /** the attempt whose answer was taken: its carrier is provisional until its proof, or until it is over */
   private provisional: ClientResumeAttempt | undefined;
+  /** the direct address a probe proved the PC on while this carrier is live, per kind (Tailscale or not) */
+  private readonly provenDirect = new Map<boolean, string>();
+  /** what the suspension a planned switch started tries first, in its own attempts alone (Q5) */
+  private plannedDirect: { readonly suspension: number; readonly first: readonly string[] } | undefined;
   readonly reconnectNow = (): void => {
     // The click may arrive after an automatic reconnect has already put the carrier back up.
     if (!this.channel?.carrierOpen) this.sleptWake();
@@ -474,6 +478,7 @@ export class RelayTransport implements Transport {
         if (this.resuming) this.cancelRetry?.();
         this.resuming = undefined;
         this.endUpgrade();
+        this.provenDirect.clear();
         this.stopCarrierProbe();
         this.channel = undefined;
         this.routeChanged();
@@ -698,6 +703,9 @@ export class RelayTransport implements Transport {
     }
     // an address that refused for a changed offer is not tried again by itself (pcRefusals)
     carriers = carriers.filter((carrier) => !routeRefused(offer.server_id, carrier));
+    // the suspension a planned switch started tries what its probes proved first, in both its attempts; any other race the saved order
+    const first = options.resume && this.plannedDirect?.suspension === this.suspensions ? this.plannedDirect.first.filter((carrier) => carriers.includes(carrier)) : [];
+    carriers = [...first, ...carriers.filter((carrier) => !first.includes(carrier))];
     if (ended.aborted || carriers.length === 0) return undefined;
     onCandidates?.();
     // at most DIRECT_SOCKETS at once (the apps' plugins open no more), in two lanes: the PC's Tailscale carriers and
@@ -812,19 +820,19 @@ export class RelayTransport implements Transport {
         if (opened) await this.released(freed.promise, ending.signal);
         if (!proven) continue;
         if (!current()) return;
-        const promote = (): void => { this.directCarriers = [direct, ...(this.directCarriers ?? []).filter((other) => other !== direct)]; };
         // a resumable session switches by resume (Q5), with the same quiet gates: the relay's carrier is let go and the
-        // resume races again, the proven carrier first. Only that resume: a loss of the relay before the gate let it go
-        // is no switch, and its resume races the saved order
+        // suspension that starts (its own: suspend() opens it) tries every address a probe proved first, one per kind. A
+        // loss before the gate let the relay go is no switch, and nothing here changes the saved order
         if (channel.resumable) {
+          this.provenDirect.set(lane.tailnet, direct);
           this.relayWinners.delete(this.offer.server_id);
-          await this.closeWhenIdle(channel, current, ending.signal, promote);
+          await this.closeWhenIdle(channel, current, ending.signal, () => { this.plannedDirect = { suspension: this.suspensions + 1, first: [...this.provenDirect.values()] }; });
           return;
         }
         // make before break: a probe only proves the PC's key, and stops before the protected hello. A carrier fully
         // admitted beside the relay (hello, strip check, admission) replaces it; one refused for a changed offer is that
         // address's alone (openDirect records it), and the relay stays as it is. One waits at a time: a later one goes
-        promote();
+        this.directCarriers = [direct, ...(this.directCarriers ?? []).filter((other) => other !== direct)];
         let next: AdmittedBeside | undefined;
         // its close before the switch, or a socket no longer open when the relay would go, calls the switch off: the relay stays
         const cancelSwitch = (): void => { if (next !== undefined && this.adopted === next) { this.adopted = undefined; this.routeChanged(); } };
@@ -958,6 +966,7 @@ export class RelayTransport implements Transport {
     if (!channel) return;
     // the carrier a proof just made live, lost before the loop took that proof up, is a suspension of its own
     const suspension = ++this.suspensions;
+    this.provenDirect.clear();
     this.resuming = channel;
     this.switching = undefined;
     this.switchingRelay = false;
@@ -1048,6 +1057,7 @@ export class RelayTransport implements Transport {
   private resumed(channel: RelayChannel, attempt: ClientResumeAttempt): void {
     const timers = this.options.clock ?? clock;
     this.resuming = undefined;
+    this.plannedDirect = undefined;
     this.slept = false;
     this.via = this.provisionalVia;
     this.delay = RETRY_FIRST_MS;
@@ -1063,6 +1073,7 @@ export class RelayTransport implements Transport {
   private resumeEnded(channel: RelayChannel): void {
     this.ending = channel;
     this.resuming = undefined;
+    this.plannedDirect = undefined;
     this.slept = false;
     this.wakeReconnect = true;
     channel.close();
