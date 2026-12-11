@@ -1,4 +1,4 @@
-import { accessSync, chmodSync, closeSync, constants, fstatSync, lchmodSync, lstatSync, mkdirSync, openSync } from "node:fs";
+import { accessSync, chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { join } from "node:path";
 import { holdFolderForLife, holdForLife, OwnerGuardBusy, OwnerGuardUnavailable } from "./owner-guard.ts";
 
@@ -124,15 +124,12 @@ const readable = (dir: string): boolean => {
 const O_PATH = 0o10000000;
 
 /**
- * Makes the folder at `stateDir` its owner's alone (0700) on that folder itself, never through a link put in its place
+ * Makes the folder at `stateDir` its owner's alone (0700) on that folder itself, never on anything put in its place
  * after it was checked: on Linux through a handle that names the folder without reading it (O_PATH, never following a
- * link), checked to be a folder of this account's, and changed by its /proc entry; on macOS by lchmod, which changes a
- * link itself rather than what it points to. Elsewhere, or when it cannot, nothing is changed. Returns whether it was.
+ * link), checked to be a folder of this account's, and changed by its /proc entry. Elsewhere (macOS has no such handle
+ * on a folder it may not read), or when it cannot, nothing is changed and the start is refused. Returns whether it was.
  */
 function repairOwnMode(stateDir: string, platform: NodeJS.Platform): boolean {
-  if (platform === "darwin") {
-    try { lchmodSync(stateDir, 0o700); return true; } catch { return false; }
-  }
   if (platform !== "linux") return false;
   let fd: number;
   try { fd = openSync(stateDir, O_PATH | constants.O_DIRECTORY | constants.O_NOFOLLOW); } catch { return false; }

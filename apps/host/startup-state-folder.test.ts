@@ -257,7 +257,7 @@ for (const [parent, argv] of PARENTS) {
   }, 90_000);
 }
 
-it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("the launch plan leaves a state folder of the owner's it may not read to the server's start, which repairs it", async () => {
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("the launch plan repairs a state folder of the owner's it may not read where it can do so on that folder alone, and else says what to check", async () => {
   const { env, state } = pc();
   mkdirSync(state, { mode: 0o700 });
   chmodSync(state, 0o300);
@@ -265,10 +265,16 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("the launch 
   const plan = Bun.spawn([process.execPath, join(import.meta.dir, "launch-plan.ts")], { env: { ...env, PATH: `${env.PATH}:/usr/bin:/bin` }, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 60_000 });
   started.push({ kill: async () => { plan.kill(); await plan.exited; } });
   const [code, stdout, stderr] = await Promise.all([plan.exited, new Response(plan.stdout).text(), new Response(plan.stderr).text()]);
-  expect({ code, stderr }).toEqual({ code: 0, stderr: "" });
-  expect(JSON.parse(stdout.trim().split("\n").at(-1)!)).toMatchObject({ env: { OVIS_STATE_DIR: state } });
-  // repaired so its lease could be tried, as the server's start repairs it
-  expect(statSync(state).mode & 0o777).toBe(0o700);
+  if (process.platform === "linux") {
+    expect({ code, stderr }).toEqual({ code: 0, stderr: "" });
+    expect(JSON.parse(stdout.trim().split("\n").at(-1)!)).toMatchObject({ env: { OVIS_STATE_DIR: state } });
+    // repaired through a handle on that very folder, so its lease could be tried, as the server's start repairs it
+    expect(statSync(state).mode & 0o777).toBe(0o700);
+  } else {
+    // no such handle on a folder it may not read: nothing is changed, and the start says what to check
+    expect({ code, mode: statSync(state).mode & 0o777 }).toEqual({ code: 1, mode: 0o300 });
+    expect(stderr).toContain("could not be checked");
+  }
 }, 90_000);
 
 it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("the launch plan exits, writing nothing, when another Ovis serving herdr-core holds a state folder of the owner's it may not read", async () => {
