@@ -89,8 +89,8 @@ describe("Settings → Runtime on a PC serving herdr TUI", () => {
   it("opens the move from the herdr-core row when the move is offered, and draws no second row for it", async () => {
     await mount(servingHerdr("herdr-core"), CORE, MOVE_OFFERED);
     await act(async () => { coreRowButton().click(); });
-    expect(switchConfirm()).toBeNull();
     expect(moveDialog()).not.toBeNull();
+    expect(switchConfirm()).toBeNull();
     expect(page.container.querySelectorAll(".settings-row")).toHaveLength(2);
   });
 
