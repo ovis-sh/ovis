@@ -6,6 +6,9 @@
  * internal names. Nothing here reads a file or the network.
  */
 
+import { mcpHelp } from "./mcp-server.ts";
+import { sdkHelp } from "./sdk-cmd.ts";
+
 export type Command = "start" | "stop" | "status" | "pair" | "link" | "logout" | "phone" | "phone-setup" | "tui" | "sdk" | "mcp";
 
 export type Parsed =
@@ -142,6 +145,8 @@ export function mainHelp(context: CliContext): string {
 }
 
 function commandHelp(name: string, spec: Spec): string {
+  if (spec.command === "sdk") return sdkHelp();
+  if (spec.command === "mcp") return mcpHelp();
   const lines = [`Usage: ${spec.usage.replace(/^ovis \S+/, `ovis ${name}`)}`];
   if (spec.summary !== "") lines.push("", spec.summary);
   if (spec.more !== undefined) lines.push("", spec.more);

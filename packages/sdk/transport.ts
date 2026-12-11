@@ -82,7 +82,7 @@ function resolveBaseUrl(rawUrl: string): URL {
       kind: "usage",
       code: "invalid_url",
       message: `Invalid Ovis host URL: ${rawUrl}`,
-      hint: "Provide an http:// or https:// URL such as http://127.0.0.1:4190.",
+      hint: "Provide an http:// or https:// URL such as http://127.0.0.1:7317.",
       cause,
     });
   }

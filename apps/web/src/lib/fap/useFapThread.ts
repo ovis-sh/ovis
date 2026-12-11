@@ -26,6 +26,7 @@ import {
   createAgentsApi,
   createWebOvisTransport,
   isOvisError,
+  type AgentsApi,
   type FapLink,
   type HandoffMode,
   type HandoffPlacement,
@@ -802,7 +803,13 @@ type ReducerAction =
   | { readonly type: "set_reasoning"; readonly reasoning: string }
   | { readonly type: "merge_models"; readonly models: readonly string[] }
   | { readonly type: "resolve_request_optimistic"; readonly requestId: string }
-  | { readonly type: "mark_subagent_cancelling"; readonly entityId: string };
+  | { readonly type: "mark_subagent_cancelling"; readonly entityId: string }
+  | {
+      readonly type: "rollback_subagent_cancelling";
+      readonly entityId: string;
+      readonly state: string;
+      readonly cancellable: boolean;
+    };
 
 function threadReducer(state: FapThreadState, action: ReducerAction): FapThreadState {
   switch (action.type) {
@@ -848,6 +855,15 @@ function threadReducer(state: FapThreadState, action: ReducerAction): FapThreadS
         ...state,
         subagents: state.subagents.map((item) =>
           item.id === action.entityId ? { ...item, state: "cancelling", cancellable: false } : item,
+        ),
+      };
+    case "rollback_subagent_cancelling":
+      return {
+        ...state,
+        subagents: state.subagents.map((item) =>
+          item.id === action.entityId && item.state === "cancelling"
+            ? { ...item, state: action.state, cancellable: action.cancellable }
+            : item,
         ),
       };
   }
@@ -1004,6 +1020,7 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
 
     void (async () => {
       let threadHandle: ThreadHandle;
+      let agentsApi: AgentsApi;
       let offeredOps: readonly string[] = [];
 
       if (client !== undefined) {
@@ -1020,11 +1037,11 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
           setActionError(error instanceof Error ? error.message : "Failed to connect.");
           return;
         }
-        const agents =
+        agentsApi =
           machineId !== undefined && machineId !== "" && machineId !== "local"
             ? client.machine(machineId).agents
             : client.agents;
-        threadHandle = agents.get(threadId);
+        threadHandle = agentsApi.get(threadId);
       } else {
         const result = await activeSupport.connect(bootId, machineId);
         if (cancelled) {
@@ -1057,22 +1074,23 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
         }
 
         const sdkTransport = createWebOvisTransport(activeTransport);
-        const agents = createAgentsApi(sdkTransport, () => result.link, machineId);
-        threadHandle = agents.get(threadId);
-
-        if (offeredOps.includes("models")) {
-          void agents
-            .models(harness !== undefined ? { harness } : undefined)
-            .then((modelsResult) => {
-              if (cancelled) return;
-              const parsed = parseModelListResponse(modelsResult);
-              if (parsed.length > 0) dispatch({ type: "merge_models", models: parsed });
-            })
-            .catch(() => undefined);
-        }
+        agentsApi = createAgentsApi(sdkTransport, () => result.link, machineId);
+        threadHandle = agentsApi.get(threadId);
       }
 
       if (cancelled) return;
+
+      if (offeredOps.includes("models")) {
+        void agentsApi
+          .models(harness !== undefined ? { harness } : undefined)
+          .then((modelsResult) => {
+            if (cancelled) return;
+            const parsed = parseModelListResponse(modelsResult);
+            if (parsed.length > 0) dispatch({ type: "merge_models", models: parsed });
+          })
+          .catch(() => undefined);
+      }
+
       threadRef.current = threadHandle;
       setConnectionStatus("connected");
 
@@ -1187,6 +1205,7 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
     async (entityId: string, entityKind?: string): Promise<void> => {
       const handle = threadRef.current;
       if (handle === undefined) return;
+      const previousSubagent = stateRef.current.subagents.find((item) => item.id === entityId);
       setActionError(undefined);
       dispatch({ type: "mark_subagent_cancelling", entityId });
       try {
@@ -1195,6 +1214,14 @@ export function useFapThread(options: UseFapThreadOptions): UseFapThreadResult {
           entityKind !== undefined ? { entity_kind: entityKind } : undefined,
         );
       } catch (error) {
+        if (previousSubagent !== undefined) {
+          dispatch({
+            type: "rollback_subagent_cancelling",
+            entityId,
+            state: previousSubagent.state,
+            cancellable: previousSubagent.cancellable,
+          });
+        }
         handleActionFailure(error, "Failed to cancel entity.");
       }
     },

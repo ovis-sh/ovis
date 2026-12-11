@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import type { WebSocketLike } from "../transport.ts";
-import { LinkUnavailableError, socketLink, StreamEndedError } from "./link.ts";
+import type { Transport, WebSocketLike } from "../transport.ts";
+import { createWebOvisTransport, LinkUnavailableError, socketLink, StreamEndedError } from "./link.ts";
 import { linkSupport } from "./support.ts";
 
 /** A socket held in memory: the test opens or refuses it, reads what the link sent, and answers. */
@@ -358,6 +358,40 @@ describe("the web's agent link", () => {
 
     expect(openedPaths).toEqual(["/ws/fap?machine_id=pc-a", "/ws/fap?machine_id=pc-b"]);
     expect(probedPaths).toEqual(["/ws/fap?machine_id=pc-a"]);
+  });
+
+  it("createWebOvisTransport attaches x-herdr-machine: 1 on /api/machines requests only", async () => {
+    const seen: { path: string; headers: Headers }[] = [];
+    const baseTransport: Transport = {
+      kind: "native",
+      async fetch(input, init) {
+        const path = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        seen.push({ path, headers: new Headers(init?.headers) });
+        return Response.json({ ok: true });
+      },
+      openSocket: () => fakeSocket().socket,
+      openEventSource: () => ({ readyState: 0, onopen: null, onmessage: null, onerror: null, addEventListener() {}, close() {} }),
+      resourceUrl: (path) => path,
+    };
+
+    const webTransport = createWebOvisTransport(baseTransport);
+    await webTransport.fetch("/api/fap/handoff-terminal", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    });
+    await webTransport.fetch("/api/machines?compact=1");
+    await webTransport.fetch("/api/machines/pc-2/fap/handoff-terminal", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ thread: "t1" }),
+    });
+
+    expect(seen[0]?.headers.get("x-herdr-machine")).toBeNull();
+    expect(seen[0]?.headers.get("content-type")).toBe("application/json");
+    expect(seen[1]?.headers.get("x-herdr-machine")).toBe("1");
+    expect(seen[2]?.headers.get("x-herdr-machine")).toBe("1");
+    expect(seen[2]?.headers.get("content-type")).toBe("application/json");
   });
 
 });

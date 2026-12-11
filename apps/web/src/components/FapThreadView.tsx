@@ -330,7 +330,7 @@ export function FapThreadView({ className, onSwitchToTerminal, ...options }: Fap
             <button
               type="button"
               className="fap-handoff-primary"
-              disabled={thread.connectionStatus !== "connected" || thread.handoffPending}
+              disabled={thread.connectionStatus !== "connected" || thread.handoffPending || thread.readOnly}
               onClick={() => void handleHandoff("auto")}
             >
               <Terminal size={13} aria-hidden="true" />
@@ -341,12 +341,12 @@ export function FapThreadView({ className, onSwitchToTerminal, ...options }: Fap
               className="fap-handoff-toggle"
               aria-label="Terminal handoff options"
               aria-expanded={handoffOpen}
-              disabled={thread.connectionStatus !== "connected" || thread.handoffPending}
+              disabled={thread.connectionStatus !== "connected" || thread.handoffPending || thread.readOnly}
               onClick={() => setHandoffOpen((open) => !open)}
             >
               <ChevronDown size={13} aria-hidden="true" />
             </button>
-            {handoffOpen && (
+            {handoffOpen && !thread.readOnly && (
               <div className="fap-handoff-popover" data-handoff-options="true">
                 <button
                   type="button"

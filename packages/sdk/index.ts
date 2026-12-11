@@ -211,6 +211,7 @@ export {
   type AgentsApi,
   type CreateThreadOptions,
   type FapCallOptions,
+  type HandoffDirection,
   type HandoffMode,
   type HandoffPlacement,
   type HandoffTerminalResult,

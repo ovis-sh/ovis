@@ -3,7 +3,7 @@ import type { PaneDirection, SplitPaneDirection } from "../protocol/pane-layout.
 import type { RepoBranchComparison, RepoDiffScope } from "../protocol/repo-diff.ts";
 import type { ReadFormat, ReadSource } from "../protocol/runtime-api.ts";
 import type { UsageProviderId } from "../protocol/usage.ts";
-import type { AgentsApi, HandoffMode, HandoffPlacement } from "./agents.ts";
+import type { AgentsApi, HandoffDirection, HandoffMode, HandoffPlacement } from "./agents.ts";
 import { OvisError, assertKnownKeys } from "./errors.ts";
 import { type FilesApi, encodeBase64 } from "./files.ts";
 import type { MachineClient, MachinesApi } from "./machine-client.ts";
@@ -378,6 +378,7 @@ export const OVIS_SDK_SURFACE: readonly OvisSurfaceEntry[] = [
         threadId: { type: "string" },
         mode: { type: "string", enum: ["auto", "co-attach", "fork", "takeover"] },
         placement: { type: "string", enum: ["new-workspace", "new-tab", "split"] },
+        direction: { type: "string", enum: ["right", "down"] },
         workspaceId: { type: "string" },
         tabId: { type: "string" },
         paneId: { type: "string" },
@@ -1122,6 +1123,7 @@ export async function invokeSurface(
       return target.agents.get(readString(args, "threadId", toolName, true)).openInTerminal({
         mode: readString(args, "mode", toolName) as HandoffMode | undefined,
         placement: readString(args, "placement", toolName) as HandoffPlacement | undefined,
+        direction: readString(args, "direction", toolName) as HandoffDirection | undefined,
         workspaceId: readString(args, "workspaceId", toolName),
         tabId: readString(args, "tabId", toolName),
         paneId: readString(args, "paneId", toolName),

@@ -109,6 +109,13 @@ describe("createHttpTransport", () => {
 
   it("rejects conflicting auth or invalid URL with usage OvisError", () => {
     expect(() => createHttpTransport({ url: "ftp://bad" })).toThrow(OvisError);
+    expect(() => createHttpTransport({ url: "not-a-url" })).toThrow(OvisError);
+    try {
+      createHttpTransport({ url: "not-a-url" });
+    } catch (error) {
+      expect(error).toBeInstanceOf(OvisError);
+      expect((error as OvisError).hint).toContain("http://127.0.0.1:7317");
+    }
     expect(() => createHttpTransport({ url: "http://127.0.0.1:4190", token: "a", deviceToken: "b" })).toThrow(OvisError);
   });
 });
@@ -371,6 +378,122 @@ describe("createOvisClient domain APIs", () => {
     expect(requests.some((r) => r.path === "/api/machines/east-1/session")).toBe(true);
     expect(socketPaths).toContain("/ws/fap?machine_id=east-1");
     expect(fapOps.length).toBeGreaterThanOrEqual(15);
+  });
+
+  it("sendAndStream ignores pre-send idle emitted before thread_send settles", async () => {
+    const transport: OvisTransport = {
+      fetch: async () => jsonResp({ ok: true }),
+      openSocket() {
+        let subId = 0;
+        const ws = new MockSocket((frame, s) => {
+          if (frame["method"] === "hello") {
+            s.receive({
+              jsonrpc: "2.0",
+              id: frame["id"],
+              result: {
+                link: 1,
+                wire: 1,
+                vocabularies: [1, 2],
+                ops: ["thread_send"],
+                access: "operate",
+                preset_ceiling: "auto",
+              },
+            });
+          } else if (frame["method"] === "subscribe") {
+            subId = frame["id"] as number;
+            s.receive({ jsonrpc: "2.0", id: subId, result: { sub: subId } });
+            // Simulate an idle thread emitting cursor + initial idle before thread_send completes.
+            s.receive({ jsonrpc: "2.0", method: "event", params: { sub: subId, event: { kind: "cursor", seq: 0 } } });
+            s.receive({ jsonrpc: "2.0", method: "event", params: { sub: subId, event: { kind: "idle" } } });
+          } else if (frame["method"] === "call") {
+            const params = frame["params"] as { op: string };
+            if (params.op === "thread_send") {
+              s.receive({ jsonrpc: "2.0", id: frame["id"], result: { kind: "ok", turn_id: "turn-2" } });
+              s.receive({
+                jsonrpc: "2.0",
+                method: "event",
+                params: { sub: subId, event: { kind: "assistant", seq: 1, turn_id: "turn-2", at: "2026-12-11T00:00:00Z", text: "after idle" } },
+              });
+              s.receive({
+                jsonrpc: "2.0",
+                method: "event",
+                params: { sub: subId, event: { kind: "turn_ended", seq: 2, turn_id: "turn-2", at: "2026-12-11T00:00:01Z", status: "success", response: "after idle" } },
+              });
+            }
+          }
+        });
+        queueMicrotask(() => ws.open());
+        return ws;
+      },
+    };
+
+    await using client = createOvisClient({ transport });
+    const events: string[] = [];
+    for await (const ev of client.agents.get("th-idle").sendAndStream("wake up")) {
+      events.push(ev.kind);
+    }
+    expect(events).toEqual(["cursor", "assistant", "turn_ended"]);
+  });
+
+  it("openInTerminal and releaseHandoff route via options.machineId and forward split direction", async () => {
+    const requests: { method: string; path: string; body?: unknown }[] = [];
+    const transport: OvisTransport = {
+      async fetch(path, init) {
+        const method = init?.method ?? "GET";
+        const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+        requests.push({ method, path, body });
+        if (path.endsWith("/fap/handoff-terminal")) {
+          return jsonResp({ ok: true, workspaceId: "w1", tabId: "t1", paneId: "p9", mode: "auto" });
+        }
+        if (path.endsWith("/fap/release-handoff")) {
+          return jsonResp({ ok: true, released: true });
+        }
+        return jsonResp({ error: "not_found" }, 404);
+      },
+      openSocket: () => new MockSocket(),
+    };
+
+    await using client = createOvisClient({ transport });
+    const handoff = await client.agents.get("th-remote").openInTerminal({
+      machineId: "pc-2",
+      placement: "split",
+      direction: "down",
+      paneId: "p1",
+    });
+    expect(handoff.ok).toBe(true);
+    expect(requests[0]).toEqual({
+      method: "POST",
+      path: "/api/machines/pc-2/fap/handoff-terminal",
+      body: {
+        thread: "th-remote",
+        placement: "split",
+        direction: "down",
+        paneId: "p1",
+        machineId: "pc-2",
+      },
+    });
+
+    const release = await client.agents.get("th-remote").releaseHandoff({
+      machineId: "pc-2",
+      paneId: "p9",
+    });
+    expect(release.released).toBe(true);
+    expect(requests[1]).toEqual({
+      method: "POST",
+      path: "/api/machines/pc-2/fap/release-handoff",
+      body: {
+        thread: "th-remote",
+        paneId: "p9",
+        machineId: "pc-2",
+      },
+    });
+
+    expect(() =>
+      client.agents.get("th-remote").openInTerminal({
+        placement: "split",
+        direction: "left" as never,
+      }),
+    ).toThrow(OvisError);
   });
 
   it("machines.fanout bounds concurrency, enforces per-item timeouts, and skips items after abort", async () => {

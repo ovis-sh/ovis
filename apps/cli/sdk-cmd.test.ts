@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { DEFAULT_PORT } from "../../packages/protocol/protocol.ts";
 import {
   OVIS_SDK_SURFACE,
   createOvisClient,
@@ -7,7 +8,9 @@ import {
   type OvisClient,
   type OvisWebSocketLike,
 } from "../../packages/sdk/index.ts";
-import { DEFAULT_OVIS_URL, resolveOvisConnection, runSdkCommand } from "./sdk-cmd.ts";
+import { mcpHelp } from "./mcp-server.ts";
+import { parseCommand } from "./plugin-cli.ts";
+import { DEFAULT_OVIS_URL, resolveOvisConnection, runSdkCommand, sdkHelp } from "./sdk-cmd.ts";
 
 interface CapturedRun {
   readonly code: number;
@@ -73,6 +76,8 @@ function makeFakeFetchClient(
 
 describe("resolveOvisConnection", () => {
   it("falls back to loopback default URL and no auth when env and flags are empty", () => {
+    expect(DEFAULT_OVIS_URL).toBe(`http://127.0.0.1:${DEFAULT_PORT}`);
+    expect(DEFAULT_OVIS_URL).toBe("http://127.0.0.1:7317");
     expect(resolveOvisConnection({}, {})).toEqual({ url: DEFAULT_OVIS_URL });
   });
 
@@ -300,5 +305,18 @@ describe("ovis sdk CLI", () => {
     expect(mcpExit).toBe(0);
     expect(mcpOut).toContain("Usage: ovis mcp");
     expect(mcpOut).toContain("--token-env");
+  });
+
+  it("delegates ovis sdk --help and ovis mcp --help in plugin-cli to full sdkHelp() and mcpHelp()", () => {
+    const ctx = { tui: true };
+    expect(parseCommand(["sdk", "--help"], ctx)).toEqual({ kind: "help", text: sdkHelp() });
+    expect(parseCommand(["sdk", "-h"], ctx)).toEqual({ kind: "help", text: sdkHelp() });
+    expect(parseCommand(["help", "sdk"], ctx)).toEqual({ kind: "help", text: sdkHelp() });
+    expect(parseCommand(["mcp", "--help"], ctx)).toEqual({ kind: "help", text: mcpHelp() });
+    expect(parseCommand(["mcp", "-h"], ctx)).toEqual({ kind: "help", text: mcpHelp() });
+    expect(parseCommand(["help", "mcp"], ctx)).toEqual({ kind: "help", text: mcpHelp() });
+    expect(sdkHelp()).toContain(DEFAULT_OVIS_URL);
+    expect(sdkHelp("call")).toContain(DEFAULT_OVIS_URL);
+    expect(mcpHelp()).toContain(DEFAULT_OVIS_URL);
   });
 });

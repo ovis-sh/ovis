@@ -146,4 +146,46 @@ describe("OVIS_SDK_SURFACE and invokeSurface", () => {
     const usageAccounts = await invokeSurface(client, "usage.accounts", {});
     expect(usageAccounts).toEqual({ accounts: [], removed: [] });
   });
+
+  it("includes direction in agents.open_in_terminal schema and forwards remote handoff options", async () => {
+    const entry = getSurfaceEntry("agents.open_in_terminal");
+    expect(entry?.inputSchema.properties["direction"]).toEqual({ type: "string", enum: ["right", "down"] });
+
+    const requests: { path: string; body: unknown }[] = [];
+    const transport: OvisTransport = {
+      async fetch(path, init) {
+        const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+        requests.push({ path, body });
+        return new Response(
+          JSON.stringify({ ok: true, workspaceId: "w1", tabId: "t1", paneId: "p2", mode: "auto" }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      },
+      openSocket() {
+        const ws = new StubFapSocket();
+        queueMicrotask(() => ws.open());
+        return ws;
+      },
+    };
+
+    await using client = createOvisClient({ transport });
+    const res = await invokeSurface(client, "agents.open_in_terminal", {
+      threadId: "th-1",
+      machineId: "pc-2",
+      placement: "split",
+      direction: "down",
+    });
+    expect(res).toMatchObject({ ok: true, paneId: "p2" });
+    expect(requests).toEqual([
+      {
+        path: "/api/machines/pc-2/fap/handoff-terminal",
+        body: {
+          thread: "th-1",
+          placement: "split",
+          direction: "down",
+          machineId: "pc-2",
+        },
+      },
+    ]);
+  });
 });

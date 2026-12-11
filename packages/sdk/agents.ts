@@ -71,10 +71,12 @@ export interface SessionsOptions extends FapCallOptions {
 
 export type HandoffMode = "auto" | "co-attach" | "fork" | "takeover";
 export type HandoffPlacement = "new-workspace" | "new-tab" | "split";
+export type HandoffDirection = "right" | "down";
 
 export interface OpenInTerminalOptions {
   readonly mode?: HandoffMode | undefined;
   readonly placement?: HandoffPlacement | undefined;
+  readonly direction?: HandoffDirection | undefined;
   readonly workspaceId?: string | undefined;
   readonly tabId?: string | undefined;
   readonly paneId?: string | undefined;
@@ -144,10 +146,11 @@ const READ_KEYS = ["from_seq", "limit", "tail", "turns", "signal"] as const;
 const SEND_KEYS = ["message", "model", "reasoning", "steer", "idempotency_key", "expected_turn", "signal"] as const;
 const SUBSCRIBE_KEYS = ["from_seq", "from_turn", "replay", "until_idle", "vocabulary", "signal"] as const;
 const SESSIONS_KEYS = ["cwd", "harness", "limit", "cursor", "signal"] as const;
-const HANDOFF_KEYS = ["mode", "placement", "workspaceId", "tabId", "paneId", "machineId", "signal"] as const;
+const HANDOFF_KEYS = ["mode", "placement", "direction", "workspaceId", "tabId", "paneId", "machineId", "signal"] as const;
 const RELEASE_KEYS = ["paneId", "machineId", "signal"] as const;
 const HANDOFF_MODES = new Set<HandoffMode>(["auto", "co-attach", "fork", "takeover"]);
 const HANDOFF_PLACEMENTS = new Set<HandoffPlacement>(["new-workspace", "new-tab", "split"]);
+const HANDOFF_DIRECTIONS = new Set<HandoffDirection>(["right", "down"]);
 
 function compactJson(entries: Record<string, Json | undefined>): JsonObject {
   const out: Record<string, Json> = {};
@@ -281,13 +284,16 @@ export function createAgentsApi(
           const iterator = stream[Symbol.asyncIterator]();
           let targetTurnId: string | undefined;
           let sent = false;
+          let sawPostSendActivity = false;
           try {
             const first = await iterator.next();
             if (first.done) {
               await send(input);
               return;
             }
-            yield first.value;
+            if (first.value.kind !== "idle") {
+              yield first.value;
+            }
             const sendResult = await send(input);
             sent = true;
             targetTurnId = extractTurnId(sendResult);
@@ -296,9 +302,21 @@ export function createAgentsApi(
               const step = await iterator.next();
               if (step.done) break;
               const event = step.value;
+              if (event.kind === "idle") {
+                if (!sent || !sawPostSendActivity) continue;
+                yield event;
+                break;
+              }
+              if (
+                sent &&
+                event.kind !== "cursor" &&
+                event.kind !== "replay_complete" &&
+                (targetTurnId === undefined || ("turn_id" in event && event.turn_id === targetTurnId))
+              ) {
+                sawPostSendActivity = true;
+              }
               yield event;
-              if (event.kind === "idle") break;
-              if (event.kind === "turn_ended" && (targetTurnId === undefined || event.turn_id === targetTurnId)) {
+              if (sent && event.kind === "turn_ended" && (targetTurnId === undefined || event.turn_id === targetTurnId)) {
                 break;
               }
             }
@@ -395,12 +413,20 @@ export function createAgentsApi(
               message: `Invalid handoff placement "${String(options.placement)}": expected new-workspace, new-tab, or split.`,
             });
           }
+          if (options.direction !== undefined && !HANDOFF_DIRECTIONS.has(options.direction)) {
+            throw new OvisError({
+              kind: "usage",
+              code: "invalid_direction",
+              message: `Invalid handoff direction "${String(options.direction)}": expected right or down.`,
+            });
+          }
         }
         const effectiveMachineId = options?.machineId ?? machineId;
         const body: Record<string, unknown> = {
           thread: id,
           ...(options?.mode !== undefined ? { mode: options.mode } : {}),
           ...(options?.placement !== undefined ? { placement: options.placement } : {}),
+          ...(options?.direction !== undefined ? { direction: options.direction } : {}),
           ...(options?.workspaceId !== undefined ? { workspaceId: options.workspaceId } : {}),
           ...(options?.tabId !== undefined ? { tabId: options.tabId } : {}),
           ...(options?.paneId !== undefined ? { paneId: options.paneId } : {}),
@@ -409,7 +435,7 @@ export function createAgentsApi(
         return sendJson<HandoffTerminalResult>(
           transport,
           "POST",
-          machinePath("/api/fap/handoff-terminal", machineId),
+          machinePath("/api/fap/handoff-terminal", effectiveMachineId),
           body,
           options?.signal,
         );
@@ -427,7 +453,7 @@ export function createAgentsApi(
         return sendJson<ReleaseHandoffResult>(
           transport,
           "POST",
-          machinePath("/api/fap/release-handoff", machineId),
+          machinePath("/api/fap/release-handoff", effectiveMachineId),
           body,
           options?.signal,
         );

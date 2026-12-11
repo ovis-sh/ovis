@@ -2,6 +2,7 @@
  * `ovis sdk` CLI: declarative command-line interface over `@ovis/sdk`'s `OVIS_SDK_SURFACE`.
  * Connects strictly to an existing Ovis host URL (never spawns host processes).
  */
+import { DEFAULT_PORT } from "../../packages/protocol/protocol.ts";
 import {
   OVIS_SDK_SURFACE,
   OvisError,
@@ -15,7 +16,7 @@ import {
   type OvisSurfaceEntry,
 } from "../../packages/sdk/index.ts";
 
-export const DEFAULT_OVIS_URL = "http://127.0.0.1:17421";
+export const DEFAULT_OVIS_URL = `http://127.0.0.1:${DEFAULT_PORT}`;
 
 export type CliEnv = Readonly<Record<string, string | undefined>>;
 
@@ -65,7 +66,7 @@ function readRequiredEnvVar(env: CliEnv, name: string, flagName: string): string
 
 /**
  * Resolves Ovis host connection settings from explicit flags -> environment (`OVIS_URL`, `OVIS_TOKEN`, `OVIS_DEVICE_TOKEN`)
- * -> loopback default (`http://127.0.0.1:17421`). Never spawns host processes.
+ * -> loopback default (`http://127.0.0.1:7317`). Never spawns host processes.
  */
 export function resolveOvisConnection(
   flags: ConnectionFlagInput,
@@ -177,7 +178,7 @@ export function sdkHelp(subcommand?: string): string {
         "",
         "Flags:",
         "  --input <json>           JSON object of tool arguments",
-        "  --url <url>              Ovis host URL (default: $OVIS_URL or http://127.0.0.1:17421)",
+        `  --url <url>              Ovis host URL (default: $OVIS_URL or ${DEFAULT_OVIS_URL})`,
         "  --token <tok>            Bearer token (default: $OVIS_TOKEN)",
         "  --token-env <ENV>        Read bearer token from environment variable ENV",
         "  --device-token <tok>     Device token (default: $OVIS_DEVICE_TOKEN)",

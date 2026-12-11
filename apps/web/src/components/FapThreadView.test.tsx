@@ -481,5 +481,11 @@ describe("FapThreadView", () => {
     );
     const textarea = page.container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')!;
     expect(textarea.disabled).toBe(true);
+    const openInTerminalBtn = findButton("Open in Terminal");
+    expect(openInTerminalBtn).toBeDefined();
+    expect(openInTerminalBtn!.disabled).toBe(true);
+    const handoffToggleBtn = findButton("Terminal handoff options");
+    expect(handoffToggleBtn).toBeDefined();
+    expect(handoffToggleBtn!.disabled).toBe(true);
   });
 });

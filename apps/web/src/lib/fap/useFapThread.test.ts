@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import type { Delivered } from "../../../../../packages/fap-link/link.ts";
 import { openPage, type Page } from "../page.fixture.ts";
 import type { Transport, WebSocketLike } from "../transport.ts";
+import { createWebOvisClient } from "./link.ts";
 import { linkSupport } from "./support.ts";
 import {
   createInitialFapThreadState,
@@ -513,5 +514,138 @@ describe("useFapThread hook", () => {
       paneId: "pane-42",
       message: "Handed off to terminal pane",
     });
+  });
+
+  it("prefetches agents.models() even when an explicit client prop is supplied", async () => {
+    const fake = fakeSocket();
+    const customTransport: Transport = {
+      kind: "native",
+      fetch: async () => Response.json({ ok: true }),
+      openSocket: () => {
+        queueMicrotask(() => fake.open());
+        return fake.socket;
+      },
+      openEventSource: () => ({ readyState: 0, onopen: null, onmessage: null, onerror: null, addEventListener() {}, close() {} }),
+      resourceUrl: (path) => path,
+    };
+    const client = createWebOvisClient(customTransport);
+
+    try {
+      const { latest } = await mountHook({
+        threadId: "thr-models",
+        bootId: "boot-1",
+        harness: "codex",
+        client,
+      });
+
+      const helloFrame = await fake.next();
+      expect(helloFrame["method"]).toBe("hello");
+      await act(async () => {
+        fake.answer({
+          jsonrpc: "2.0",
+          id: helloFrame["id"],
+          result: { ...FULL_HELLO, ops: [...FULL_HELLO.ops, "models"] },
+        });
+      });
+
+      // Next frames are models call + subscribe (+ credit); order between them may interleave so inspect both.
+      const seenFrames = [await fake.next(), await fake.next(), await fake.next()];
+      const modelsFrame = seenFrames.find(
+        (frame) => frame["method"] === "call" && (frame["params"] as { op?: string } | undefined)?.op === "models",
+      );
+      const subFrame = seenFrames.find((frame) => frame["method"] === "subscribe");
+      expect(modelsFrame).toMatchObject({
+        method: "call",
+        params: { op: "models", params: { harness: "codex" } },
+      });
+      expect(subFrame).toBeDefined();
+
+      await act(async () => {
+        fake.answer({ jsonrpc: "2.0", id: subFrame!["id"], result: { sub: subFrame!["id"] } });
+        fake.answer({
+          jsonrpc: "2.0",
+          id: modelsFrame!["id"],
+          result: { kind: "ok", models: ["gpt-5.4", "gpt-5.4-mini"] },
+        });
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(latest().state.config.availableModels).toEqual(["gpt-5.4", "gpt-5.4-mini"]);
+    } finally {
+      await act(async () => {
+        await client.close();
+      });
+    }
+  });
+
+  it("rolls back optimistic cancelling state and surfaces error when cancelEntity fails", async () => {
+    const fake = fakeSocket();
+    const support = linkSupport(
+      () => {
+        queueMicrotask(() => fake.open());
+        return fake.socket;
+      },
+      async () => 426,
+      () => true,
+    );
+
+    const { latest } = await mountHook({ threadId: "thr-cancel", bootId: "boot-1", support });
+    const helloFrame = await fake.next();
+    await act(async () => {
+      fake.answer({ jsonrpc: "2.0", id: helloFrame["id"], result: FULL_HELLO });
+    });
+    const subFrame = await fake.next();
+    const subId = subFrame["id"] as number;
+    await fake.next(); // credit
+    await act(async () => {
+      fake.answer({ jsonrpc: "2.0", id: subId, result: { sub: subId } });
+      fake.answer({
+        jsonrpc: "2.0",
+        method: "event",
+        params: {
+          sub: subId,
+          event: {
+            kind: "subagent",
+            v: 2,
+            seq: 1,
+            turn_id: "t1",
+            at: "2026-12-11T00:00:00Z",
+            thread: "sub-1",
+            title: "Worker",
+            state: "running",
+          },
+        },
+      });
+    });
+
+    expect(latest().state.subagents[0]).toMatchObject({ id: "sub-1", state: "running", cancellable: true });
+
+    let cancelPromise!: Promise<void>;
+    await act(async () => {
+      cancelPromise = latest().cancelEntity("sub-1", "subagent");
+    });
+    expect(latest().state.subagents[0]).toMatchObject({ id: "sub-1", state: "cancelling", cancellable: false });
+
+    const cancelFrame = await fake.next();
+    expect(cancelFrame).toMatchObject({
+      method: "call",
+      params: { op: "entity_cancel", params: { thread: "thr-cancel", entity_id: "sub-1", entity_kind: "subagent" } },
+    });
+
+    await act(async () => {
+      fake.answer({
+        jsonrpc: "2.0",
+        id: cancelFrame["id"],
+        result: {
+          kind: "error",
+          error: { code: "device_unavailable", message: "Cancel rejected by host" },
+        },
+      });
+      await cancelPromise;
+    });
+
+    expect(latest().state.subagents[0]).toMatchObject({ id: "sub-1", state: "running", cancellable: true });
+    expect(latest().actionError).toContain("Cancel rejected by host");
   });
 });
