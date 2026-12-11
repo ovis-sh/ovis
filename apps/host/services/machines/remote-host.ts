@@ -22,7 +22,7 @@ import { bundleFile, type InstallStage } from "./remote-bundle.ts";
 import type { SshConnection } from "./ssh.ts";
 import { psQuote } from "../../platform/powershell.ts";
 import { WAITING_FOR_WINDOWS_LOGIN } from "../../herdr-host/windows-herdr-start.ts";
-import { registryUnsafe } from "./machine-setup.ts";
+import { RegistryUnsafe } from "./machine-setup.ts";
 import { privateGroup } from "../../platform/harmless-groups.ts";
 
 export const REMOTE_PATH = 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; ';
@@ -166,10 +166,10 @@ const ACCOUNT_FILE_BYTES = 1024 * 1024;
 function parseDescriptors(lines: string[]): BridgeDescriptor[] {
   // a path the registrations may not be trusted from: none of them is read, and the PC is refused
   const unsafe = lines.find((line) => line.startsWith("UNSAFE "))?.slice(7).trim();
-  if (unsafe) throw new Error(registryUnsafe(unsafe));
+  if (unsafe) throw new RegistryUnsafe(unsafe);
   // a path the account's primary group may write: allowed only where the account files prove that group its own alone
   const groupWrite = lines.find((line) => line.startsWith("GROUPWRITE "))?.slice(11).trim();
-  if (groupWrite && !privateGroupProven(lines)) throw new Error(registryUnsafe(groupWrite));
+  if (groupWrite && !privateGroupProven(lines)) throw new RegistryUnsafe(groupWrite);
   return lines.flatMap((line) => { try { return [JSON.parse(line) as BridgeDescriptor]; } catch { return []; } });
 }
 
@@ -299,13 +299,20 @@ export const WINDOWS_REGISTRY = `$(
 // not count as a failure, so the directory is checked first
 // -Encoding UTF8: the bridge writes these files as UTF-8 without a BOM, which Windows PowerShell 5.1
 // reads in the ANSI code page, so a profile such as C:\Users\홍길동 broke its socket_path (#3852)
-// the same rule on Windows: the bridges folder and each registration owned by this account, SYSTEM or Administrators,
-// neither a link, and no Allow entry giving Everyone, Users or Authenticated Users a right that writes (file or folder
-// data, attributes, deletion, permissions, ownership, or the generic write and all rights); SIDs, so any system language
+// the same rule on Windows. Every folder that could redirect the path is checked: from the registry (the migration
+// junction's target, when there is one) up to the profile folder, or up to below the drive's root for a target outside it, and
+// the folder holding the junction up to the profile folder. Each must be owned by this account, SYSTEM or Administrators,
+// be no link, and have no Allow entry giving Everyone, Users or Authenticated Users a right that writes (file or folder
+// data, attributes, deletion, permissions, ownership, or the generic write and all rights); SIDs, so any system language.
+// Each registration is opened once, without delete sharing so it cannot be swapped while open, and checked and read through
+// that handle. Any error reading an item, an ACL or the folder's list refuses that path: it is never taken for safe.
 const WINDOWS_DESCRIPTORS = `$ovisMe = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value; $ovisOwners = @($ovisMe, 'S-1-5-18', 'S-1-5-32-544'); $ovisBroad = @('S-1-1-0', 'S-1-5-32-545', 'S-1-5-11'); $ovisWrites = 0x2 -bor 0x4 -bor 0x10 -bor 0x40 -bor 0x100 -bor 0x10000 -bor 0x40000 -bor 0x80000 -bor 0x10000000 -bor 0x40000000
-function Test-OvisUnsafe($path) { $item = Get-Item -LiteralPath $path -Force; if ($item.LinkType) { return $true }; $acl = Get-Acl -LiteralPath $path; if ($ovisOwners -notcontains $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value) { return $true }; foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) { if ($rule.AccessControlType -eq 'Allow' -and $ovisBroad -contains $rule.IdentityReference.Value -and ([int64]$rule.FileSystemRights -band $ovisWrites)) { return $true } }; return $false }
+function Test-OvisAcl($acl) { if ($ovisOwners -notcontains $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value) { return $true }; foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) { if ($rule.AccessControlType -eq 'Allow' -and $ovisBroad -contains $rule.IdentityReference.Value -and ([int64]$rule.FileSystemRights -band $ovisWrites)) { return $true } }; return $false }
+function Test-OvisUnsafe($path) { try { $item = Get-Item -LiteralPath $path -Force -ErrorAction Stop; if ($item.LinkType) { return $true }; return (Test-OvisAcl (Get-Acl -LiteralPath $path -ErrorAction Stop)) } catch { return $true } }
+function Get-OvisUnsafeChain($start) { $ovisProfile = [IO.Path]::GetFullPath($env:USERPROFILE).TrimEnd('\\'); $p = [IO.Path]::GetFullPath($start); while ($p -and [IO.Path]::GetDirectoryName($p)) { if (Test-OvisUnsafe $p) { return $p }; if ($p.TrimEnd('\\') -ieq $ovisProfile) { return $null }; $p = [IO.Path]::GetDirectoryName($p) }; return $null }
+function Read-OvisRegistration($path) { $fs = $null; try { if ((Get-Item -LiteralPath $path -Force -ErrorAction Stop).Attributes -band [IO.FileAttributes]::ReparsePoint) { return $null }; $fs = [IO.File]::Open($path, 'Open', 'Read', 'Read'); if (Test-OvisAcl $fs.GetAccessControl()) { return $null }; if ((Get-Item -LiteralPath $path -Force -ErrorAction Stop).Attributes -band [IO.FileAttributes]::ReparsePoint) { return $null }; return (New-Object IO.StreamReader($fs, (New-Object Text.UTF8Encoding($false)))).ReadToEnd() } catch { return $null } finally { if ($fs) { $fs.Dispose() } } }
 $ovisDir = "${WINDOWS_REGISTRY}"
-if (Test-Path -LiteralPath $ovisDir) { if (Test-OvisUnsafe $ovisDir) { Write-Output "UNSAFE $ovisDir" } else { $ovisBad = $null; foreach ($f in @(Get-ChildItem -LiteralPath $ovisDir -Filter *.json -Force)) { if (Test-OvisUnsafe $f.FullName) { $ovisBad = $f.FullName; break } }; if ($ovisBad) { Write-Output "UNSAFE $ovisBad" } else { Get-ChildItem -LiteralPath $ovisDir -Filter *.json -Force | ForEach-Object { Write-Output (Get-Content -LiteralPath $_.FullName -Raw -Encoding UTF8) } } } }; Write-Output ''`;
+if (Test-Path -LiteralPath $ovisDir) { $ovisBad = Get-OvisUnsafeChain $ovisDir; if (-not $ovisBad) { $ovisBad = Get-OvisUnsafeChain (Join-Path $env:USERPROFILE '.config') }; if ($ovisBad) { Write-Output "UNSAFE $ovisBad" } else { $ovisFiles = $null; try { $ovisFiles = @(Get-ChildItem -LiteralPath $ovisDir -Filter *.json -Force -ErrorAction Stop) } catch { Write-Output "UNSAFE $ovisDir" }; foreach ($f in @($ovisFiles)) { if ($null -eq $f) { continue }; $text = Read-OvisRegistration $f.FullName; if ($null -eq $text) { Write-Output "UNSAFE $($f.FullName)"; break }; Write-Output $text } } }; Write-Output ''`;
 
 export const windowsHost: RemoteHost = {
   kind: "windows",
@@ -481,10 +488,15 @@ export const windowsHost: RemoteHost = {
  */
 export async function detectHost(ssh: SshConnection, session?: string, socket?: string): Promise<{ host: RemoteHost; inspection: HostInspection }> {
   let posixError: unknown;
+  // a registry refused on either kind of PC is that PC's answer, its path the one to fix: never hidden behind the other's error
   try { return { host: posixHost, inspection: await posixHost.inspect(ssh, session, socket) }; }
-  catch (error) { posixError = error; }
+  catch (error) {
+    if (error instanceof RegistryUnsafe) throw error;
+    posixError = error;
+  }
   try { return { host: windowsHost, inspection: await windowsHost.inspect(ssh, session) }; }
   catch (error) {
+    if (error instanceof RegistryUnsafe) throw error;
     if (error instanceof Error && error.message === UNSUPPORTED_HOST) throw error;
     throw posixError instanceof Error ? posixError : new Error(String(posixError));
   }

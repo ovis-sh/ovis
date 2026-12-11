@@ -56,6 +56,9 @@ export function bridgeUnreachable(descriptor: BridgeDescriptor, error: unknown):
  * A path the PC's bridge registrations are read from that is a link, or that another account could write (remote-host.ts):
  * nothing there is trusted, no token goes to the bridge it names and no fallback is taken.
  */
+export class RegistryUnsafe extends Error {
+  constructor(path: string) { super(registryUnsafe(path)); }
+}
 export const registryUnsafe = (path: string): string => `This PC's bridge registration at ${path} is a link, or other users could change it, so Ovis did not trust it. Fix the permissions on ${path}: owned by you, not writable by group or others, and not a link.`;
 
 export const BRIDGE_PORT_TAKEN = "Another program on this computer answered on the port Ovis opened for its SSH connection to this PC, so Ovis did not send it this PC's access key. Reconnect to try another port; if this keeps happening, close that program.";

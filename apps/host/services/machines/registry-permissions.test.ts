@@ -5,7 +5,7 @@ import { dlopen, FFIType, ptr } from "bun:ffi";
 import { join } from "node:path";
 import type { BridgeDescriptor } from "./bridge.ts";
 import { registryUnsafe } from "./machine-setup.ts";
-import { posixHost } from "./remote-host.ts";
+import { detectHost, posixHost } from "./remote-host.ts";
 import type { SshConnection } from "./ssh.ts";
 
 const homes: string[] = [];
@@ -194,5 +194,16 @@ describe.skipIf(process.platform === "win32")("reading a PC's bridge registratio
     rmSync(join(home, ".config"), { recursive: true });
     symlinkSync(dotfiles, join(home, ".config"));
     expect(await read(home)).toEqual([registration]);
+  });
+});
+
+describe("a PC's registry refusal past host detection", () => {
+  it("keeps a Windows PC's refusal with its path, never the error of the POSIX shell tried before it", async () => {
+    const path = "C:\\Users\\u\\.config\\herdr-web-ui\\bridges\\a1.json";
+    const ssh = {
+      run: async () => { throw new Error("'uname' is not recognized as an internal or external command, operable program or batch file."); },
+      runPowerShell: async () => ["Windows", "AMD64", "C:\\Users\\u", "C:\\Users\\u\\AppData\\Roaming", "", "C:\\Users\\u\\AppData\\Local", "", `UNSAFE ${path}`, ""].join("\n"),
+    } as unknown as SshConnection;
+    expect(await detectHost(ssh).then(() => "detected", (error: Error) => error.message)).toBe(registryUnsafe(path));
   });
 });
