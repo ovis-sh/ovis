@@ -46,7 +46,9 @@ export interface Page {
   type(field: HTMLInputElement | HTMLTextAreaElement, value: string): Promise<void>;
   /**
    * Unmounts the root and puts back the globals the page replaced and the UI language its settings chose as they
-   * rendered (settings.ts), even when unmounting throws.
+   * rendered (settings.ts), even when unmounting throws. What it puts back is what was there when the page opened, so
+   * pages that are open together must close last opened first; and a language a test sets after `openPage()` is undone
+   * here, so one meant to hold across pages is set before the first of them opens.
    */
   close(): Promise<void>;
 }
