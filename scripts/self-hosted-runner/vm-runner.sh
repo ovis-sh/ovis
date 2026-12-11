@@ -12,7 +12,9 @@
 #   refresh    the check the supervisor makes between listeners and every minute while one waits, now: when main's
 #              scripts/self-hosted-runner is not the tree of the last complete update, or main's vm-runner.sh is not
 #              this one, both are updated from main for the next listener (refresh_runner); a listener already waiting
-#              keeps its image; `refresh force` rebuilds even an image of main's tree
+#              keeps its image; `refresh force` rebuilds even an image of main's tree. Only a main commit whose CI verdict
+#              passed is applied (ci_verdict); ~/.ovis-runner-pin naming a commit applies that one instead, main ignored,
+#              and one that names none pauses every refresh. Each applied generation is a line of ~/.ovis-ci/applied.tsv
 #   stop       stops the supervisor and the running job container
 # Sharing the VM with `dori heavy` (ovis-remote-run, one run at a time under the flock ~/ovis-remote/locks/slot.1): no
 # runner is offered while that run holds the slot, and while a job runs ~/.ovis-ci/busy exists, which the heavy pool
@@ -37,6 +39,13 @@ SOURCE=https://github.com/ovis-sh/ovis.git
 # what a listener starts from
 REFRESH_LOCK=$HOME/.ovis-ci/refresh.lock MAIN_SEEN=$HOME/.ovis-ci/main-seen REFRESH_FAILED=$HOME/.ovis-ci/refresh-failed
 GENERATION=$HOME/.ovis-ci/generation
+# main-verdict caches "commit verdict" of the last CI verdict read (ci_verdict); applied.tsv gets "time commit tree
+# generation" for every generation built; refresh-held is the last reason a refresh applied nothing, logged once
+MAIN_VERDICT=$HOME/.ovis-ci/main-verdict APPLIED=$HOME/.ovis-ci/applied.tsv REFRESH_HELD=$HOME/.ovis-ci/refresh-held
+# the public check-runs API of SOURCE's repository, read without credentials
+CHECKS_API=https://api.github.com/repos/ovis-sh/ovis/commits
+# the owner's pin: a commit sha, which every refresh applies instead of main; a file naming none pauses them all
+PIN=$HOME/.ovis-runner-pin
 # held by the supervisor for its whole life: one supervisor per VM, and how `ensure` knows one runs
 SUPERVISOR_LOCK=$HOME/.ovis-ci/supervise.lock
 mkdir -p "$HOME/.ovis-ci"
@@ -105,44 +114,78 @@ fetch_commit() {
   git init -q --bare "$1" && timeout 600 git -C "$1" fetch -q --depth 1 ${3:+"$3"} "$SOURCE" "$2" \
     && [ "$(git -C "$1" rev-parse --verify -q 'FETCH_HEAD^{commit}')" = "$2" ]
 }
-# Sets M_HEAD, M_TREE and M_BLOB to main's commit (ls-remote), its scripts/self-hosted-runner tree and its vm-runner.sh
-# blob, read from a tree-only fetch of exactly that commit, once per commit (cached in main-seen). git's HTTP protocol,
-# not the API and its rate limit.
+# Sets M_HEAD to main's commit (ls-remote), then M_TREE and M_BLOB from it (read_commit)
 read_main() {
-  local seen="" g
   M_HEAD=$(timeout 120 git ls-remote "$SOURCE" refs/heads/main | cut -f1)
   [[ $M_HEAD =~ ^[0-9a-f]{40}$ ]] || { note "refresh: could not read main from $SOURCE; no rebuild"; return 1; }
-  read -r seen M_TREE M_BLOB 2>/dev/null < "$MAIN_SEEN" || true
-  [ "$seen" = "$M_HEAD" ] && [ -n "${M_BLOB:-}" ] && return 0
-  g=$(mktemp -d)
-  if ! { fetch_commit "$g" "$M_HEAD" --filter=blob:none && M_TREE=$(git -C "$g" rev-parse "$M_HEAD:scripts/self-hosted-runner") \
-      && M_BLOB=$(git -C "$g" rev-parse "$M_HEAD:scripts/self-hosted-runner/vm-runner.sh"); }; then
-    rm -rf "$g"; note "refresh: could not fetch main ${M_HEAD:0:9}'s scripts/self-hosted-runner; no rebuild"; return 1
-  fi
-  rm -rf "$g"; printf '%s %s %s\n' "$M_HEAD" "$M_TREE" "$M_BLOB" > "$MAIN_SEEN"
+  read_commit "$M_HEAD"
 }
-# Puts commit $1 of main, whose scripts/self-hosted-runner is tree $2, in place, all from that one commit. First this
+# Sets M_TREE and M_BLOB to commit $1's scripts/self-hosted-runner tree and vm-runner.sh blob, read from a tree-only
+# fetch of exactly that commit, once per commit (cached in main-seen). git's HTTP protocol, not the API and its rate limit.
+read_commit() {
+  local seen="" g
+  read -r seen M_TREE M_BLOB 2>/dev/null < "$MAIN_SEEN" || true
+  [ "$seen" = "$1" ] && [ -n "${M_BLOB:-}" ] && return 0
+  g=$(mktemp -d)
+  if ! { fetch_commit "$g" "$1" --filter=blob:none && M_TREE=$(git -C "$g" rev-parse "$1:scripts/self-hosted-runner") \
+      && M_BLOB=$(git -C "$g" rev-parse "$1:scripts/self-hosted-runner/vm-runner.sh"); }; then
+    rm -rf "$g"; note "refresh: could not fetch ${1:0:9}'s scripts/self-hosted-runner; no rebuild"; return 1
+  fi
+  rm -rf "$g"; printf '%s %s %s\n' "$1" "$M_TREE" "$M_BLOB" > "$MAIN_SEEN"
+}
+# Sets VERDICT to what the latest `CI verdict` check runs (ci.yml's verdict job) of commit $1 concluded, read without
+# credentials from the public check-runs API: success when there is one and every one completed with success, failed
+# when one concluded anything else, pending when one has not completed or none exists yet, unreadable when the call
+# failed (a rate limit's 403 among them). Cached in main-verdict, a success for good and any other answer for 5
+# minutes: one call per main commit, and at most 12 an hour while one waits, of the 60 an address gets unauthenticated.
+ci_verdict() {
+  local seen="" body states s
+  read -r seen VERDICT 2>/dev/null < "$MAIN_VERDICT" || true
+  if [ "$seen" = "$1" ] && { [ "$VERDICT" = success ] || [ -n "$(find "$MAIN_VERDICT" -mmin -5)" ]; }; then return 0; fi
+  if ! body=$(timeout 60 curl -fsS -H 'Accept: application/vnd.github+json' "$CHECKS_API/$1/check-runs?check_name=CI%20verdict&filter=latest" 2>/dev/null) \
+      || ! grep -q '"total_count"' <<<"$body"; then
+    VERDICT=unreadable
+  else
+    # status and conclusion are fixed words: a quoted key in a run's own text is escaped there, so it is not read
+    states=$(grep -oE '"(status|conclusion)": *("[a-z_]+"|null)' <<<"$body" | tr -d ' "') || states=""
+    VERDICT=success
+    [ -n "$states" ] || VERDICT=pending
+    for s in $states; do
+      case $s in
+        status:completed | conclusion:success) ;;
+        status:* | conclusion:null) [ "$VERDICT" = failed ] || VERDICT=pending ;;
+        *) VERDICT=failed ;;
+      esac
+    done
+  fi
+  printf '%s %s\n' "$1" "$VERDICT" > "$MAIN_VERDICT"
+}
+# Logs why a refresh applies nothing, once while that reason stays the same (a refresh runs every minute)
+hold() {
+  [ "$(cat "$REFRESH_HELD" 2>/dev/null)" = "$1" ] || { note "refresh: $1"; printf '%s\n' "$1" > "$REFRESH_HELD"; }
+}
+# Puts commit $1 (main's, or the pin's), whose scripts/self-hosted-runner is tree $2, in place, all from that one commit. First this
 # script: when main's differs it is swapped in whole (by rename) and 2 returned, for the caller to run the new copy,
 # which builds. Then the parts of a new generation, id <tree>-<now> (a rebuild of the same tree, forced or by setup,
 # gets its own, so it never writes into names a listener may use), each under its own name: the runner image
 # herdr-ci-runner:gen-<id> labelled org.ovis.runner-tree=$2 (as run.sh's), and on a CI-only VM the hook test's image
 # ovis-hook-test:gen-<id> and the proxy and bun in HOOK_OPT/gen-<id>. Nothing a listener uses changes until the
 # generation file, renamed into place once every part is built, names the new id; until then the previous complete
-# generation keeps serving.
+# generation keeps serving. A generation put in place gets its line in applied.tsv.
 build_from_main() {
   local head=$1 tree=$2 g ctx t rc=0 id opt
   id=$tree-$(date +%s%N) opt=$HOOK_OPT/gen-$id
   g=$(mktemp -d) ctx=$g/ctx
-  if ! fetch_commit "$g/git" "$head"; then note "refresh: could not fetch main ${head:0:9}; nothing built"; rm -rf "$g"; return 1; fi
+  if ! fetch_commit "$g/git" "$head"; then note "refresh: could not fetch commit ${head:0:9}; nothing built"; rm -rf "$g"; return 1; fi
   if [ "$(git -C "$g/git" rev-parse "$head:scripts/self-hosted-runner")" != "$tree" ] \
       || ! { mkdir "$ctx" && git -C "$g/git" archive "$head:scripts/self-hosted-runner" | tar -x -C "$ctx"; }; then
-    note "refresh: main ${head:0:9} did not give tree $tree; nothing built"; rm -rf "$g"; return 1
+    note "refresh: commit ${head:0:9} did not give tree $tree; nothing built"; rm -rf "$g"; return 1
   fi
   if ! cmp -s "$ctx/vm-runner.sh" "$SELF"; then
     if install -m 0755 "$ctx/vm-runner.sh" "$SELF.new" && mv -f "$SELF.new" "$SELF"; then
-      note "replaced $SELF with the vm-runner.sh of main ${head:0:9}"; rc=2
+      note "replaced $SELF with the vm-runner.sh of commit ${head:0:9}"; rc=2
     else
-      note "refresh: could not replace $SELF with main's vm-runner.sh"; rm -f "$SELF.new"; rc=1
+      note "refresh: could not replace $SELF with commit ${head:0:9}'s vm-runner.sh"; rm -f "$SELF.new"; rc=1
     fi
     rm -rf "$g"; return "$rc"
   fi
@@ -162,8 +205,9 @@ build_from_main() {
   if ! { printf '%s\n' "$id" > "$GENERATION.new" && mv -f "$GENERATION.new" "$GENERATION"; }; then
     note "refresh: generation $id could not be recorded; the previous one stays"; rm -rf "$g"; return 1
   fi
+  printf '%s\t%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "$head" "$tree" "$id" >> "$APPLIED" || note "refresh: could not add generation $id to $APPLIED"
   sudo -n docker tag "$RUNNER_REPO:gen-$id" "$IMAGE" || note "refresh: could not name generation $id $IMAGE (no listener uses that name)"
-  note "built generation $id in $((SECONDS - t)) s from main ${head:0:9}"
+  note "built generation $id in $((SECONDS - t)) s from commit ${head:0:9}"
   rm -rf "$g"
 }
 # The one generation the next listener starts from (the caller holds the refresh lock, so none is published meanwhile):
@@ -198,8 +242,11 @@ prune_generations() {
 # Keeps this VM's runner on public main's scripts/self-hosted-runner, between jobs only: never while a job holds the VM
 # (job_idle) or a heavy run its slot, which the build holds meanwhile, and never by stopping a listener: one already
 # waiting keeps its image, the next one starts on the new generation. Up to date when the generation and its runner
-# image's label name main's tree and this script is main's. Returns 1, logged, when main could not be read or the update failed (that
-# tree is tried again after 30 minutes), 2 when it replaced this script (the caller runs the new copy).
+# image's label name main's tree and this script is main's. Main's commit is applied only once its CI verdict passed
+# (ci_verdict); until then, or while the pin file pauses refreshes, the generation stays and the reason is logged once.
+# With a pin, its commit takes main's place and no verdict is asked. Returns 1, logged, when main could not be read or
+# the update failed (that tree is tried again after 30 minutes), 2 when it replaced this script (the caller runs the
+# new copy).
 refresh_runner() {
   local rc=0
   { exec 8>"$REFRESH_LOCK" && flock 8; } || { note "refresh: could not take $REFRESH_LOCK; no rebuild"; return 1; }
@@ -208,22 +255,40 @@ refresh_runner() {
   return "$rc"
 }
 refresh_locked() {
-  local force=$1 have rc=0
+  local force=$1 have rc=0 pin="" src=main
   job_idle || return 0
-  read_main || return 1
+  if [ -e "$PIN" ] || [ -L "$PIN" ]; then
+    pin=$(tr -d ' \t\r\n' < "$PIN" 2>/dev/null) || pin=""
+    if [[ ! $pin =~ ^[0-9a-f]{40}$ ]]; then
+      hold "$PIN holds no commit sha (empty, unreadable or not 40 hex digits): every refresh is paused until it names one or is removed"
+      return 0
+    fi
+    M_HEAD=$pin src="pinned commit"
+    read_commit "$pin" || return 1
+  else
+    read_main || return 1
+  fi
   have=$(cat "$GENERATION" 2>/dev/null)
   if [ "$force" != force ] && [ "${have%-*}" = "$M_TREE" ] && [ "$(git hash-object "$SELF")" = "$M_BLOB" ] \
       && [ "$(sudo -n docker image inspect -f '{{index .Config.Labels "org.ovis.runner-tree"}}' "$RUNNER_REPO:gen-$have" 2>/dev/null)" = "$M_TREE" ]; then
-    return 0
+    rm -f "$REFRESH_HELD"; return 0
   fi
   if [ "$force" != force ] && [ "$(cat "$REFRESH_FAILED" 2>/dev/null)" = "$M_TREE" ] && [ -n "$(find "$REFRESH_FAILED" -mmin -30)" ]; then
     return 1
   fi
+  if [ -z "$pin" ]; then
+    ci_verdict "$M_HEAD"
+    if [ "$VERDICT" != success ]; then
+      hold "main ${M_HEAD:0:9}'s CI verdict is $VERDICT; generation ${have:-none} stays, asked again on a later check"
+      return 0
+    fi
+  fi
+  rm -f "$REFRESH_HELD"
   if [ -e "$HEAVY_SLOT" ]; then
     { exec 7<"$HEAVY_SLOT" && flock -n 7; } || { exec 7<&-; return 0; }
   fi
   if job_idle; then
-    note "refresh: main ${M_HEAD:0:9}'s scripts/self-hosted-runner is $M_TREE, the generation ${have:-none}; updating for the next listener"
+    note "refresh: $src ${M_HEAD:0:9}'s scripts/self-hosted-runner is $M_TREE, the generation ${have:-none}; updating for the next listener"
     build_from_main "$M_HEAD" "$M_TREE" || rc=$?
     case $rc in 0) rm -f "$REFRESH_FAILED" ;; 1) echo "$M_TREE" > "$REFRESH_FAILED" ;; esac
   fi

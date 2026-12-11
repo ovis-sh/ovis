@@ -2593,6 +2593,19 @@ describe.skipIf(process.platform === "win32")("cloud VM runner refresh", () => {
     'fi',
     'exit $rc',
   ]);
+  // curl answers the public check-runs API's call for a commit's latest `CI verdict` runs, recording the URL: a passed
+  // verdict unless the file verdict says failure, pending, none (no such run yet) or anything else (an error answer)
+  const CURL = fake([
+    'echo "curl ${@: -1}" >> "$FAKE_DIR/calls"',
+    'run() { printf \'{"total_count":%s,"check_runs":[%s]}\\n\' "$@"; }',
+    'case $(cat "$FAKE_DIR/verdict" 2>/dev/null || echo success) in',
+    '  success) run 1 \'{"name":"CI verdict","status":"completed","conclusion":"success","output":{"summary":"\\"conclusion\\":\\"failure\\""}}\' ;;',
+    '  failure) run 1 \'{"name":"CI verdict","status":"completed","conclusion":"failure"}\' ;;',
+    '  pending) run 1 \'{"name":"CI verdict","status":"in_progress","conclusion":null}\' ;;',
+    '  none) run 0 "" ;;',
+    '  *) echo "curl: (22) The requested URL returned error: 403" >&2; exit 22 ;;',
+    'esac',
+  ]);
   const READLINK = fake(['[ -e "$FAKE_DIR/swap-on-readlink" ] && mv -f "$FAKE_DIR/swap-on-readlink" "$HOME/vm-runner.sh"', 'exec "$REAL_READLINK" "$@"']);
   const TIMEOUT = fake(['case "$*" in *" docker create "*) shift; set -- 2 "$@" ;; esac', 'exec "$REAL_TIMEOUT" "$@"']);
   const SLEEP = fake([
@@ -2616,7 +2629,8 @@ describe.skipIf(process.platform === "win32")("cloud VM runner refresh", () => {
     git(dir, "clone", "-q", "--bare", work, join(dir, "main.git"));
     git(join(dir, "main.git"), "config", "uploadpack.allowFilter", "true");
     git(join(dir, "main.git"), "config", "uploadpack.allowAnySHA1InWant", "true");
-    const tree = () => git(join(dir, "main.git"), "rev-parse", "main:scripts/self-hosted-runner");
+    const tree = (commit = "main") => git(join(dir, "main.git"), "rev-parse", `${commit}:scripts/self-hosted-runner`);
+    const head = () => git(join(dir, "main.git"), "rev-parse", "main");
     // a commit on branch, pushed to the bare repository under the same name
     const commit = (file: string, text: string, branch = "main") => {
       git(work, "checkout", "-q", "-B", branch, "main");
@@ -2635,7 +2649,7 @@ describe.skipIf(process.platform === "win32")("cloud VM runner refresh", () => {
       writeFileSync(join(home, ".ovis-ci/generation"), `${t}-1\n`);
     };
     if (options.gen) publish(options.gen === "old" ? OLD : tree());
-    for (const [name, text] of Object.entries({ sudo: SUDO, docker: DOCKER, git: GIT, readlink: READLINK, timeout: TIMEOUT, sleep: SLEEP })) {
+    for (const [name, text] of Object.entries({ sudo: SUDO, docker: DOCKER, git: GIT, curl: CURL, readlink: READLINK, timeout: TIMEOUT, sleep: SLEEP })) {
       writeFileSync(join(bin, name), text);
       chmodSync(join(bin, name), 0o755);
     }
@@ -2676,9 +2690,15 @@ describe.skipIf(process.platform === "win32")("cloud VM runner refresh", () => {
       const [shebang, ...rest] = readFileSync(vmRunner, "utf8").split("\n");
       return [shebang, '[ "${1:-}" = supervise ] && { echo "$$" > "$HOME/new-copy-supervises"; exit 0; }', ...rest].join("\n");
     };
-    return { dir, home, tree, commit, publish, run, refresh, generation, image, label, idOf, marked, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+    // ~/.ovis-ci/applied.tsv, one row of fields per applied generation
+    const applied = () => text(join(home, ".ovis-ci/applied.tsv")).split("\n").filter(Boolean).map((row) => row.split("\t"));
+    const pin = (content: string) => writeFileSync(join(home, ".ovis-runner-pin"), content);
+    const verdict = (state: string) => writeFileSync(join(dir, "verdict"), state);
+    return { dir, home, tree, head, commit, publish, run, refresh, generation, image, label, idOf, marked, applied, pin, verdict, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
   }
   const builds = (calls: string[]) => calls.filter((call) => call.startsWith("build "));
+  const verdictCalls = (calls: string[]) => calls.filter((call) => call.startsWith("curl "));
+  const checkRuns = (sha: string) => `curl https://api.github.com/repos/ovis-sh/ovis/commits/${sha}/check-runs?check_name=CI%20verdict&filter=latest`;
   const treeOf = (generation: string) => generation.replace(/-\d+$/, "");
 
   it("builds nothing while a job holds the VM", () => {
@@ -2736,6 +2756,118 @@ describe.skipIf(process.platform === "win32")("cloud VM runner refresh", () => {
       expect(treeOf(run.generation)).toBe(named);
       expect(v.label(`herdr-ci-runner:gen-${run.generation}`)).toBe(named);
       expect(readFileSync(join(v.home, "vm-runner.sh"), "utf8")).toBe(readFileSync(vmRunner, "utf8"));
+    } finally {
+      v.cleanup();
+    }
+  });
+
+  it("applies main's commit only when its CI verdict passed, and logs it in applied.tsv", () => {
+    const v = vm({ gen: "old" });
+    try {
+      const run = v.refresh();
+      expect(run.status).toBe(0);
+      expect(verdictCalls(run.calls)).toEqual([checkRuns(v.head())]);
+      expect(treeOf(run.generation)).toBe(v.tree());
+      expect(v.applied()).toEqual([[expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/), v.head(), v.tree(), run.generation]]);
+      // up to date: no second call
+      expect(verdictCalls(v.refresh().calls)).toEqual([]);
+    } finally {
+      v.cleanup();
+    }
+  });
+
+  it("does not apply main's commit whose CI verdict failed", () => {
+    const v = vm({ gen: "old" });
+    try {
+      v.verdict("failure");
+      const run = v.refresh();
+      expect(run.status).toBe(0);
+      expect(verdictCalls(run.calls)).toEqual([checkRuns(v.head())]);
+      expect(builds(run.calls)).toEqual([]);
+      expect(run.generation).toBe(`${OLD}-1`);
+      expect(run.log).toContain(`main ${v.head().slice(0, 9)}'s CI verdict is failed`);
+      expect(v.applied()).toEqual([]);
+    } finally {
+      v.cleanup();
+    }
+  });
+
+  it("waits for a pending or unreadable CI verdict, asking again only after five minutes, then applies it once green", () => {
+    const v = vm({ gen: "old" });
+    try {
+      for (const [state, said] of [["pending", "pending"], ["none", "pending"], ["rate-limited", "unreadable"]]) {
+        rmSync(join(v.home, ".ovis-ci/main-verdict"), { force: true });
+        v.verdict(state);
+        const run = v.refresh();
+        expect(run.status).toBe(0);
+        expect(builds(run.calls)).toEqual([]);
+        expect(run.generation).toBe(`${OLD}-1`);
+        expect(run.log).toContain(`CI verdict is ${said}`);
+      }
+      // the same answer within five minutes: no call, and nothing logged again
+      const before = readFileSync(join(v.home, ".ovis-ci/runner.log"), "utf8");
+      v.verdict("success");
+      const quiet = v.refresh();
+      expect(verdictCalls(quiet.calls)).toEqual([]);
+      expect(quiet.log).toBe(before.trim());
+      expect(quiet.generation).toBe(`${OLD}-1`);
+      const past = new Date(Date.now() - 6 * 60_000);
+      utimesSync(join(v.home, ".ovis-ci/main-verdict"), past, past);
+      const green = v.refresh();
+      expect(verdictCalls(green.calls)).toEqual([checkRuns(v.head())]);
+      expect(treeOf(green.generation)).toBe(v.tree());
+      expect(v.applied().map((row) => row[1])).toEqual([v.head()]);
+    } finally {
+      v.cleanup();
+    }
+  });
+
+  it("builds the pinned commit even when main moved, without asking for main's verdict", () => {
+    const v = vm({ gen: "old" });
+    try {
+      v.commit("Dockerfile", "pinned\n");
+      const pinned = v.head(), pinnedTree = v.tree();
+      v.commit("Dockerfile", "moved\n");
+      v.verdict("failure");
+      v.pin(`${pinned}\n`);
+      const run = v.refresh();
+      expect(run.status).toBe(0);
+      expect(verdictCalls(run.calls)).toEqual([]);
+      expect(v.tree()).not.toBe(pinnedTree);
+      expect(treeOf(run.generation)).toBe(pinnedTree);
+      expect(v.tree(pinned)).toBe(pinnedTree);
+      expect(v.applied().map((row) => row.slice(1))).toEqual([[pinned, pinnedTree, run.generation]]);
+      expect(builds(v.refresh().calls)).toEqual([]);
+    } finally {
+      v.cleanup();
+    }
+  });
+
+  it("pauses every refresh while the pin file holds no commit, logging why once", () => {
+    const v = vm({ gen: "old" });
+    try {
+      v.pin("");
+      const run = v.refresh();
+      expect(run.status).toBe(0);
+      expect(run.calls).toEqual([]);
+      expect(run.generation).toBe(`${OLD}-1`);
+      expect(run.log).toContain(".ovis-runner-pin holds no commit");
+      expect(v.refresh().log).toBe(run.log);
+    } finally {
+      v.cleanup();
+    }
+  });
+
+  it("resumes following main's green commits once the pin file is removed", () => {
+    const v = vm({ gen: "old" });
+    try {
+      v.pin("");
+      expect(builds(v.refresh().calls)).toEqual([]);
+      rmSync(join(v.home, ".ovis-runner-pin"));
+      const run = v.refresh();
+      expect(run.status).toBe(0);
+      expect(verdictCalls(run.calls)).toEqual([checkRuns(v.head())]);
+      expect(treeOf(run.generation)).toBe(v.tree());
     } finally {
       v.cleanup();
     }
