@@ -1,10 +1,12 @@
 import { describe, expect, it } from "bun:test";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { recordOf } from "./flake-runs.ts";
 import { sightingsOf } from "./flake-ledger.ts";
 import { activeRuns, activity, ciJobs, decide, dispatchTick, toCancel, HEARTBEAT_AHEAD_S, HEARTBEAT_MAX_AGE_S, MIN_IDLE, MIN_IDLE_BUSY, parseHeartbeat, preempted, QUEUE_WAIT_S, queueWaiting, type Activity } from "./soak-dispatch.ts";
-import { PARTS, seedRecord, shardFrom, shardOf, stepOf, TUI_SEEDED, uiSuites, ZOOM_COPIES, zoomDir, zoomLanes, ZOOM_SCRIPT } from "./soak-part.ts";
+import { PARTS, seedRecord, settleAll, shardFrom, shardOf, stepOf, TUI_SEEDED, uiSuites, ZOOM_COPIES, zoomDir, zoomLanes, ZOOM_SCRIPT } from "./soak-part.ts";
 import { recordLines } from "./queue-flakes.ts";
 
 const repo = join(import.meta.dir, "..");
@@ -223,14 +225,15 @@ describe("the merge queue comes first", () => {
 describe("the soak's parts", () => {
   const ui = uiSuites(ciYaml);
 
-  it("are exactly unit, the three integration shards, the UI suites and the five other browser shards, the seeds and the zoom card", () => {
+  it("are exactly unit, the three integration shards, the UI suites and the six other browser shards, the seeds and the zoom card", () => {
     const yaml = Bun.YAML.parse(readFileSync(join(repo, ".github/workflows/soak.yml"), "utf8")) as { jobs: { soak: { strategy: { matrix: { part: string[] } } } } };
     expect(yaml.jobs.soak.strategy.matrix.part).toEqual([...PARTS]);
     expect(new Set(PARTS).size).toBe(PARTS.length);
     for (const part of PARTS) expect(() => stepOf(part, ui)).not.toThrow();
-    expect(() => stepOf("browser 6/5", ui)).toThrow();
+    expect(() => stepOf("browser 7/6", ui)).toThrow();
+    expect(() => stepOf("browser 5/5", ui)).toThrow();
     expect(PARTS.filter((part) => part.startsWith("integration ")).map((part) => stepOf(part, ui).env["INTEGRATION_SHARD"])).toEqual(["1/3", "2/3", "3/3"]);
-    expect(PARTS.filter((part) => /^browser \d/.test(part)).map((part) => stepOf(part, ui).env["BROWSER_SHARD"])).toEqual(["1/5", "2/5", "3/5", "4/5", "5/5"]);
+    expect(PARTS.filter((part) => /^browser \d/.test(part)).map((part) => stepOf(part, ui).env["BROWSER_SHARD"])).toEqual(["1/6", "2/6", "3/6", "4/6", "5/6", "6/6"]);
     expect(PARTS.filter((part) => part.startsWith("tui seeds ")).map((part) => stepOf(part, ui).env["SOAK_SHARD"])).toEqual(["1/2", "2/2"]);
     expect(PARTS.filter((part) => part.startsWith("zoom card ")).map((part) => stepOf(part, ui).env["SOAK_SHARD"])).toEqual(["1/3", "2/3", "3/3"]);
     for (const whole of ["tui seeds", "zoom card", "tui seeds 3/2", "zoom card 4/3"]) expect(() => stepOf(whole, ui)).toThrow();
@@ -246,6 +249,24 @@ describe("the soak's parts", () => {
     expect(thirds).toEqual([[1, 4, 7, 10], [2, 5, 8], [3, 6, 9]]);
   });
 
+  it("settle the zoom card's lanes all before a rejection, so that none outlives the build they share", async () => {
+    const order: string[] = [];
+    // lane 2 ends on a real file read, which settles only after every promise reaction already queued has run: a
+    // settleAll that rejected with lane 1 would settle before it
+    const dir = mkdtempSync(join(tmpdir(), "soak-settle-"));
+    try {
+      writeFileSync(join(dir, "lane-2"), "0");
+      const lane2 = readFile(join(dir, "lane-2"), "utf8").then((text) => { order.push("lane 2 finishes"); return Number(text); });
+      const lane1 = Promise.reject(new Error("lane 1 could not start"));
+      const outcome = settleAll([lane1, lane2]).then(() => "resolved", (error: Error) => { order.push("settled"); return error.message; });
+      expect(await outcome).toBe("lane 1 could not start");
+      expect(order).toEqual(["lane 2 finishes", "settled"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    expect(await settleAll([Promise.resolve(1), Promise.resolve(2)])).toEqual([1, 2]);
+  });
+
   it("read the shard from SOAK_SHARD: the whole when it is unset, an error for one that names no shard", () => {
     expect(shardFrom(undefined)).toEqual({ k: 1, n: 1 });
     expect(shardFrom("")).toEqual({ k: 1, n: 1 });
@@ -256,7 +277,7 @@ describe("the soak's parts", () => {
   it("take ci.yml's UI suites as its browser-main job lists them, and leave them out of the other browser shards", () => {
     expect(ui.split(",")).toContain("scripts/ui-regression.ts");
     expect(stepOf("browser ui", ui).env).toEqual({ BROWSER_SCRIPTS: ui, BROWSER_WORKERS: "2" });
-    expect(stepOf("browser 3/5", ui).env).toMatchObject({ BROWSER_EXCLUDE: ui, BROWSER_SHARD: "3/5" });
+    expect(stepOf("browser 3/6", ui).env).toMatchObject({ BROWSER_EXCLUDE: ui, BROWSER_SHARD: "3/6" });
   });
 
   it("seed each TUI property test through the variable the file reads, and record a failing seed with the file as its key", () => {
