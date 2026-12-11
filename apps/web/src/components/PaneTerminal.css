@@ -502,10 +502,10 @@
 /* the WebGL2 text layer: a see-through canvas one row taller than the grid (the row over the first on top), over its rows
    kept as plain text for screen readers and scripts, which take no ink */
 /* The WebGL2 text layer draws on one backdrop under the pane grid (webgl/host.ts): every pane element stays above it and
-   takes the pointer. The grid's own background is the terminal's, so the frames over it let the backdrop show through. */
+   takes the pointer. The grid's own background is the terminal's, so the frames over it let the backdrop show through
+   (the viewport of a pane drawn this way is see-through too, terminal.ts paintViewport). */
 .pane-canvas > .ghostty-backdrop { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-.pane-canvas.has-backdrop .pane-frame,
-.pane-canvas.has-backdrop .pane-terminal .xterm-viewport { background: transparent; }
+.pane-canvas.has-backdrop .pane-frame { background: transparent; }
 .pane-terminal .ghostty-text.is-mirror .ghostty-row { color: transparent; }
 /* Browser-native compositor scrolling for touch local history (nativeScroller.ts). Its rows take touches, so the
    terminal is a stacking context of its own there: Jump to bottom, drawn after it, stays over them. */
