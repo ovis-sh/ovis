@@ -16,7 +16,7 @@ import { badRequest, errorResponse, jsonResponse, setRequestRoute, wordHerdrFail
 import { requestOrigin, serveStatic } from "./static.ts";
 import { compressResponse } from "./compress.ts";
 import { AGENT_MODELS_PATH } from "../../../packages/protocol/agent-models.ts";
-import type { ShellAgentLocator } from "../agents/common/shell-agent.ts";
+import type { ShellAgentLocator } from "../agents/shell-agents.ts";
 import type { AgentDetector } from "../panes/agent-catalog-detect.ts";
 import { type AgentInstaller, INSTALL_PATH, SIGN_IN_PATH } from "../panes/agent-catalog-install.ts";
 import { textEditAllowed } from "../services/files/file-edit.ts";
@@ -42,7 +42,7 @@ import type { HerdrSidebarConfig } from "../herdr-host/herdr-sidebar.ts";
 import { MachineRelay, type RelayReceiptIds } from "../services/machines/machine-relay.ts";
 import { sameOrigin } from "../services/access/machine-security.ts";
 import { FAP_SOCKET_PATH, handleFapSocket } from "./fap-routes.ts";
-import type { createServer } from "../index.ts";
+import type { ServerOptions } from "./server-options.ts";
 import type { CLIProxyRoutes } from "./cliproxy-routes.ts";
 import type { UsageLoginService } from "../services/usage/usage-login.ts";
 import type { UsageService } from "../services/usage/usage.ts";
@@ -77,7 +77,7 @@ export interface RequestServices {
   readonly runtimeMove: MoveService | null;
   readonly relay: RelayService;
   readonly relayReceiptIds: RelayReceiptIds;
-  readonly options: NonNullable<Parameters<typeof createServer>[0]>;
+  readonly options: ServerOptions;
   readonly hostname: string;
   readonly token: string;
   readonly bridgeToken: string;

@@ -37,7 +37,7 @@ import { NO_AGENT_MESSAGE, PASTED_NOT_SENT_MESSAGE, submitNotTyped } from "../..
 import { processStartedAtAsync } from "../platform/process-start.ts";
 import { agentProcessInFront } from "../panes/agent-process.ts";
 import { agentProcesses } from "../panes/conversation.ts";
-import { isShellAgentKind, SHELL_AGENTS } from "../agents/common/shell-agent.ts";
+import { isShellAgentKind, SHELL_AGENTS } from "../agents/shell-agents.ts";
 import { capturePiDeliveryAnchorRetrying, matchPiDeliveries, PiReceiptCapacity, piRecordText, type PiDeliveryAnchor, type PiReceiptReservation } from "../agents/pi/pi-delivery.ts";
 import { isPiProcess, piTranscriptPath, piUnwrittenHeaderId } from "../agents/pi/pi.ts";
 import { PendingRequestBook } from "../panes/pending-requests.ts";
@@ -47,7 +47,7 @@ import { codexOpenRollout, paneCodexHomePlaced } from "../agents/codex/codex.ts"
 import { RECEIPT_RESUME_ID } from "../../../packages/protocol/receipt-resume.ts";
 import { WINDOWS_CTRL_ENTER } from "../../../packages/protocol/herdr-input.ts";
 import { interruptCodexSteering } from "../agents/codex/codex-steering.ts";
-import type { OmoStatus } from "../agents/omo/omo-status.ts";
+import type { OmoStatus } from "../agents/common/line-status.ts";
 import { heldOmoProcess } from "../agents/omo/omo.ts";
 import { startOpenCodeWatch, openCodeSkillsToType, type OpenCodeWatch, skillsNotAttached } from "../panes/opencode-native.ts";
 import { herdrSkillAttachIo, type PromptPiece, type SkillAttachIo, typeWithSkills } from "../agents/opencode/opencode-skill-attach.ts";

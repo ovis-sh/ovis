@@ -19,7 +19,7 @@ import { CodexTurnEnds } from "../agents/codex/codex-turn-ends.ts";
 import { onServedStatus, servedStatus, servedTurnEnd } from "../approvals/codex.ts";
 import { firstCollectorRead, startStatusCollector } from "../herdr-host/collector.ts";
 import type { TurnEvent } from "../approvals/hub.ts";
-import { CompletionTracker, type OmoRest } from "../panes/completion.ts";
+import { CompletionTracker } from "../panes/completion.ts";
 import { CopilotActivity } from "../panes/copilot-activity.ts";
 import { listHcMachines, startMachineBridge } from "../herdr-core/machine-bridge.ts";
 import { coreConnection, hcMachine } from "../herdr-core/runtime.ts";
@@ -35,7 +35,7 @@ import { OpencodeSubagentStatus } from "../agents/opencode/opencode-subagents.ts
 import { openCodeServiceOptions, readOpenCodeService } from "../agents/opencode/opencode-service.ts";
 import { processStartUpperBoundAsync } from "../platform/process-start.ts";
 import type { DeviceStore } from "../services/access/devices.ts";
-import { createGjcStatus, gjcPanes, readOmoSnapshot, reconcileProviderStatus } from "../agents/gjc/gjc-status.ts";
+import { createGjcStatus, gjcPanes, gjcTurnAfter, readOmoSnapshot, reconcileProviderStatus } from "../agents/gjc/gjc-status.ts";
 import { createLettaStatus, lettaPanes, lettaTitleName, lettaTitleStatus } from "../agents/letta/letta-status.ts";
 import type { HerdrMachineProfile } from "../services/machines/herdr-profiles.ts";
 import { HerdrError, paneGet, sessionSnapshot } from "../herdr/client.ts";
@@ -45,7 +45,7 @@ import { storeAgentVersion } from "../agents/common/agent-version.ts";
 import { launchedAgents } from "../panes/launched-agents.ts";
 import { AgentNews, MachineManager } from "../services/machines/machines.ts";
 import { omoPanes } from "../agents/omo/omo.ts";
-import { OMO_ALIASES, OmoStatus } from "../agents/omo/omo-status.ts";
+import { createOmoStatus, OMO_ALIASES, type OmoRest, type OmoStatus } from "../agents/omo/omo-status.ts";
 import { ownStatuses } from "../panes/own-status.ts";
 import type { OrderSequence } from "../platform/order-sequence.ts";
 import type { PendingInputs } from "../panes/pending-input.ts";
@@ -161,7 +161,7 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
   lifetime.register(usageLogin, login => login.forgetPanes());
   const remoteHc = hcMachine() !== null;
   let liveHerdr: string | null = null;
-  let omo: OmoStatus = lifetime.store(current => new OmoStatus({
+  let omo: OmoStatus = lifetime.store(current => createOmoStatus({
     discover: (panes) => remoteHc ? Promise.resolve(new Map()) : omoPanes(panes),
     snapshot: sessionSnapshot,
     onChange: (paneId, derived, background, turn, rest) => { if (current()) omoChanged(paneId, derived, background, turn, rest); },
@@ -200,7 +200,7 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
       }
     },
     onFound: (paneId) => { if (current()) completions.adopt(paneId, "letta", []); },
-  }), next => { letta = next; if (!remoteHc) next.start(); }, old => old.stop());
+  }, gjcTurnAfter), next => { letta = next; if (!remoteHc) next.start(); }, old => old.stop());
   let ownStatus: ReturnType<typeof ownStatuses> = lifetime.store(() => ownStatuses([{ agent: "omo", status: omo, wraps: true }, { agent: "gjc", status: gjc, wraps: true }, { agent: "letta", status: letta, wraps: false }]), next => { ownStatus = next; });
   let waits: BackgroundWait = lifetime.store(() => new BackgroundWait(options.statusNow ?? Date.now, options.backgroundWait), next => { waits = next; });
   /**
@@ -1115,7 +1115,7 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
    * newer prompt is open. UserPromptSubmit ends the hook's rest, and herdr's reading stands again.
    *
    * OmO's extension tells its runs instead (apps/host/approvals/omo.ts): its session file stays the status's source, which
-   * holds the rest it reads while a run told began has not ended (omo-status.ts), and is read again at once when one does.
+   * holds the rest it reads while a run told began has not ended (line-status.ts), and is read again at once when one does.
    */
   function hookTurn(paneId: string, kind: string, event: TurnEvent): void {
     lifetime.observe();
