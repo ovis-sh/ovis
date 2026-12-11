@@ -19,6 +19,12 @@
   "references": [
     {
       "path": "./crypto/vendor/paseo-e2ee"
+    },
+    {
+      "path": "./crypto/tsconfig.web.json"
+    },
+    {
+      "path": "./protocol/tsconfig.web.json"
     }
   ],
   "include": [
@@ -32,15 +38,11 @@
     "**/*.test.d.ts",
     "**/*test-helpers.ts",
     "**/*.fixture.ts",
-    "crypto/vendor/**",
-    "crypto/fixtures/**",
+    "crypto/**",
     "**/package.json",
     "fap-link/**",
     "ghostty-wasm/**",
     "hc/**",
-    "protocol/desktop-command-listener.ts",
-    "protocol/desktop-process.ts",
-    "protocol/gjc-native.ts",
-    "protocol/user-home.ts"
+    "protocol/**"
   ]
 }

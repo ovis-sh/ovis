@@ -32,6 +32,12 @@
     },
     {
       "path": "../../packages/fap-link/tsconfig.web.json"
+    },
+    {
+      "path": "../../packages/crypto/tsconfig.web.json"
+    },
+    {
+      "path": "../../packages/protocol/tsconfig.web.json"
     }
   ],
   "include": [

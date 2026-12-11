@@ -5,6 +5,18 @@
       "path": "./packages/crypto/vendor/paseo-e2ee"
     },
     {
+      "path": "./packages/crypto/tsconfig.web.json"
+    },
+    {
+      "path": "./packages/crypto/tsconfig.bun.json"
+    },
+    {
+      "path": "./packages/protocol/tsconfig.web.json"
+    },
+    {
+      "path": "./packages/protocol/tsconfig.bun.json"
+    },
+    {
       "path": "./packages/tsconfig.web.json"
     },
     {
