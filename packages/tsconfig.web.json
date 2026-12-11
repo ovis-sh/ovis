@@ -22,6 +22,12 @@
     },
     {
       "path": "./crypto/tsconfig.web.json"
+    },
+    {
+      "path": "./protocol/tsconfig.web.json"
+    },
+    {
+      "path": "./mux/tsconfig.web.json"
     }
   ],
   "include": [
@@ -40,9 +46,7 @@
     "fap-link/**",
     "ghostty-wasm/**",
     "hc/**",
-    "protocol/desktop-command-listener.ts",
-    "protocol/desktop-process.ts",
-    "protocol/gjc-native.ts",
-    "protocol/user-home.ts"
+    "mux/**",
+    "protocol/**"
   ]
 }
