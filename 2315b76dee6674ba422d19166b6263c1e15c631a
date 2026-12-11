@@ -1,0 +1,16 @@
+Red run and green run (recorded 2026-12-11 via dori heavy; no commit rewritten): the new MACOS_ACL listings on this commit's parent remote-host.ts (80a2cc06c), then on this commit (typecheck, lint, registry tests 3 runs). The macOS-only ls-failure case runs red and green on eamac.
+
+2026-12-11T16:28:57Z run=devswha-ThinkStation-P620-20261212012849-98934 session=ovis-test removed=0 ids= failed=0
+== RED on parent (80a2cc06c)
+(fail) a macOS ACL, read from ls -led as macOS prints it > takes an allow of a right macOS does not name for refused [0.62ms]
+(fail) a macOS ACL, read from ls -led as macOS prints it > takes a deny of a right macOS does not name for refused [0.64ms]
+(fail) a macOS ACL, read from ls -led as macOS prints it > takes a first line that is not one ls -l prints for refused [0.70ms]
+ 15 pass
+ 3 fail
+== GREEN
+TYPECHECK-RC 0
+LINT-RC 0
+$ bun scripts/ratchets/lint.ts --type-aware --deny-warnings apps/cli apps/desktop apps/host apps/mobile apps/push-relay apps/relay apps/telemetry apps/tui apps/web packages server scripts
+lint: clean (each file at or under its ceiling)
+ 0 fail
+ 111 pass
