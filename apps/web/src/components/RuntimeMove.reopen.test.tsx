@@ -41,7 +41,7 @@ beforeEach(() => {
     if (url.pathname === "/api/health") return Response.json({ herdr_runtime: facts, web_ui: { boot_id: "boot-1" } });
     if (url.pathname === "/api/runtime/move") return Response.json(answer);
     if (url.pathname === "/api/runtime/move/reopen" && init?.method === "POST") {
-      posted.push(JSON.parse(String(init.body)));
+      posted.push(typeof init.body === "string" ? JSON.parse(init.body) : init.body);
       return Response.json({ reopened: 1, failed: 0 });
     }
     return new Response(null, { status: 503 });

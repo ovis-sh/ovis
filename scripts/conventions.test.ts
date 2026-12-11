@@ -1711,6 +1711,7 @@ describe("demo transport", () => {
     "/api/runtime/move/stop": "the demo reports runtime move unavailable (not_herdr), so the app never offers a stop",
     "/api/runtime/move/stop-all": "the demo reports runtime move unavailable (not_herdr), so the app never offers a stop",
     "/api/runtime/move/end-previous": "the demo reports runtime move unavailable (not_herdr), so the app never offers to end an earlier move's terminals",
+    "/api/runtime/move/reopen": "the demo reports runtime move unavailable (not_herdr), so the app never shows an interrupted move to reopen",
     "/api/account/enroll": "account linking: no screen of the app asks for it yet (the account screens come with their own demo answers)",
     "/api/updates/cancel": "a connection server asks a PC's own Ovis to stop its update; the demo's browser never does",
     "/api/account/introduce": "account linking: no screen of the app asks for it yet (the account screens come with their own demo answers)",
