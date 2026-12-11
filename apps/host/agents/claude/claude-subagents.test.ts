@@ -8,10 +8,13 @@ import type { HerdrPane, OmoTask } from "../../../../packages/protocol/protocol.
 import { BackgroundWait, WAIT_LIMIT_MS } from "../../panes/background-wait.ts";
 import { taskNotification } from "./claude-command-ends.ts";
 import { DETAIL_LIMITS } from "../common/subagent-detail.ts";
-import { ClaudeSubagentStatus, LOOP_HOLD_MS, backgroundAgentDetail, backgroundCommand, claudeSubagentState, detailIo, forgetSubagents, lineNotifications, plain, readLines, remember, subagentDetails, validDetailId, wholeClaudeSubagents, within } from "./claude-subagents.ts";
+import { backgroundCommand, claudeSubagentState, forgetSubagents, lineNotifications, subagentDetails, wholeClaudeSubagents, within } from "./claude-subagents.ts";
 import { scanClaudeTasks } from "./claude-task-scan.ts";
 import { commandHistory, commandHistorySize, holdCommandHistory, waitCommandHistory, watchCommandHistory } from "./claude-command-history.ts";
 import { runFileTask } from "../../services/files/file-tasks.ts";
+import { backgroundAgentDetail, validDetailId } from "./claude-subagent-detail.ts";
+import { detailIo, plain, readLines, remember } from "./claude-subagent-files.ts";
+import { ClaudeSubagentStatus, LOOP_HOLD_MS } from "./claude-subagent-status.ts";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -599,13 +602,14 @@ describe("backgroundAgentDetail", () => {
         return open(path, ...rest);
       };
       fs.openSync = hooked;
-      const { claudeSubagentState, detailIo } = await import(process.env.SCAN_MODULE);
+      const { claudeSubagentState } = await import(process.env.SCAN_MODULE);
+      const { detailIo } = await import(process.env.SCAN_IO);
       detailIo.openSync = hooked;
       const { tasks } = claudeSubagentState(process.env.SCAN_PARENT, true, Number(process.env.SCAN_NOW));
       console.log(JSON.stringify({ swapped, tasks }));
     `;
     const child = Bun.spawnSync([process.execPath, "-e", script], {
-      env: { ...process.env, SCAN_MODULE: join(import.meta.dir, "claude-subagents.ts"), SCAN_PARENT: s.path, SCAN_FILE: file, SCAN_NOW: String(NOW) },
+      env: { ...process.env, SCAN_MODULE: join(import.meta.dir, "claude-subagents.ts"), SCAN_IO: join(import.meta.dir, "claude-subagent-files.ts"), SCAN_PARENT: s.path, SCAN_FILE: file, SCAN_NOW: String(NOW) },
       timeout: 4_000,
     });
     expect([child.exitCode, child.stdout.toString().trim()]).toEqual([0, JSON.stringify({ swapped: true, tasks: [] })]);
