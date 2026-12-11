@@ -93,10 +93,10 @@ describe("legacy herdr", () => {
     file.startsWith(PTY) || file.startsWith(LEGACY) || file in PTY_USERS || file.startsWith(`${folders(scripts)[0]}/`);
 
   it(`runs the PTY host (${PTY}) only for legacy herdr, the private sign-in and test tooling`, () => {
-    expect(code.filter((file) => file.startsWith(LEGACY)).flatMap((file) => legacyImports(file, read(file), known, packages, PTY)).length).toBeGreaterThan(0);
-    for (const file of Object.keys(PTY_USERS)) expect(known.has(file), `${file} is gone: drop its entry`).toBe(true);
     fail(code.filter((file) => !mayRunPty(file)).flatMap((file) => legacyImports(file, read(file), known, packages, PTY)),
       `Only legacy herdr's terminal attach (${LEGACY}, through ${SELECTOR}), the private sign-in and test tooling (${folders(scripts)[0]}/, test code) run on the PTY host: herdr-core streams its own terminals. A helper any child process needs goes in ${host}/platform/; a new use of a PTY of Ovis's own gets an entry in PTY_USERS with its reason.`);
+    expect(code.filter((file) => file.startsWith(LEGACY)).flatMap((file) => legacyImports(file, read(file), known, packages, PTY)).length).toBeGreaterThan(0);
+    for (const file of Object.keys(PTY_USERS)) expect(known.has(file), `${file} is gone: drop its entry`).toBe(true);
   });
 
   it("finds an import of the folder however it is written", () => {
