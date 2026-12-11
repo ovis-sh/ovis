@@ -10,15 +10,17 @@ import { RuntimeFacts } from "./SettingsAboutPage.tsx";
 const facts: HerdrRuntimeFacts = { serving: "herdr", source: "detected", tui: { installed: true, running: true }, app_installed: false, switch_to: "herdr-core", locked: null };
 const CORE: HerdrCoreFacts = { version: "0.1.23", session: "default", running: false };
 const plan = { workspaces: [], panes: [], ready: true, revision: "r" };
-const reopenable = { pane_id: "p1", agent: "claude", why: "reopenable" };
-const running = { pane_id: "p2", agent: "codex", why: "running_on_herdr_core" };
-const mixed: MovePlanResponse = { available: true, plan, status: { state: "interrupted", reason: "core_taken", left: [reopenable, running], reopen: true } };
-const allRunning: MovePlanResponse = { available: true, plan, status: { state: "interrupted", reason: "core_taken", left: [running, { ...running, pane_id: "p3" }] } };
-const reopened: MovePlanResponse = { available: true, plan, status: { state: "interrupted", reason: "reopened", left: [running] } };
+const left = [
+  { pane_id: "p1", agent: "codex", why: "running_on_herdr_core" },
+  { pane_id: "p2", agent: "claude", why: "herdr_core_copy_ended" },
+  { pane_id: "p3", agent: "pi", why: "herdr_core_unknown" },
+];
+const interrupted: MovePlanResponse = { available: true, plan, status: { state: "interrupted", reason: "core_taken", left } };
+// an earlier move's terminal still runs on herdr-core: a new move waits for it, the result does not
+const withEarlier: MovePlanResponse = { ...interrupted, previous: { checked: true, shells: 0, running: [{ command: "sleep", cwd: "/w/one" }], others: 0 } };
 
 let page: Page;
 let answer: MovePlanResponse;
-let reopens = 0;
 let fetchSpy: ReturnType<typeof spyOn<typeof globalThis, "fetch">>;
 let intervalSpy: ReturnType<typeof spyOn<typeof globalThis, "setInterval">>;
 const globals = new Map<string, PropertyDescriptor | undefined>();
@@ -31,15 +33,13 @@ beforeEach(() => {
     Object.defineProperty(globalThis, key, { configurable: true, value });
   }
   Object.defineProperty(page.window.HTMLElement.prototype, "getAnimations", { configurable: true, value: () => [] });
-  reopens = 0;
-  fetchSpy = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: string | URL | Request, init?: RequestInit) => {
+  fetchSpy = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: string | URL | Request) => {
     const url = new URL(input instanceof Request ? input.url : input, "http://localhost");
     if (url.pathname === "/api/health") return Response.json({ herdr_runtime: facts, web_ui: { boot_id: "boot-1" } });
-    if (url.pathname === "/api/runtime/move/reopen" && init?.method === "POST") { reopens++; answer = reopened; return Response.json({ ok: true }); }
     if (url.pathname === "/api/runtime/move") return Response.json(answer);
     return new Response(null, { status: 503 });
   }, { preconnect: () => {} }));
-  // the dialog's two-second reads are the test's to run: none here
+  // the row's and the dialog's two-second reads are the test's to run: none here
   intervalSpy = spyOn(globalThis, "setInterval").mockImplementation((() => 1) as unknown as typeof setInterval);
 });
 afterEach(async () => {
@@ -59,32 +59,31 @@ async function until(shown: () => boolean): Promise<void> {
 }
 const buttons = (): string[] => [...document.body.querySelectorAll<HTMLButtonElement>("button")].map((element) => element.textContent ?? "");
 const button = (label: string) => [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((element) => element.textContent === label) ?? null;
-/** the names each group of the result lists, by its class */
+/** the names each group of the result lists */
 const group = (name: string): string[] => [...document.body.querySelectorAll(`.runtime-move-group[data-group="${name}"] .runtime-move-pane-name`)].map((element) => element.textContent ?? "");
+const result = () => document.body.querySelector('.runtime-move[data-view="result"]');
 
-async function openResult(): Promise<void> {
+async function render(): Promise<void> {
   await page.render(<SettingsProvider>
     <RuntimeFacts version="0.48.0" runtime="herdr" core={CORE} facts={facts} bootId="boot-1" onOpenPane={() => {}} />
   </SettingsProvider>);
-  await until(() => button("Move…") !== null);
-  await act(async () => { button("Move…")!.click(); });
-  await until(() => document.body.querySelector('.runtime-move[data-view="result"]') !== null);
 }
 
-test("lists each agent by what is true of it, and offers to reopen only those that can be, by count, once", async () => {
-  answer = mixed;
-  await openResult();
-  expect({ reopenable: group("reopenable"), running: group("running") }).toEqual({ reopenable: ["Claude Code"], running: ["Codex"] });
-  // pressed twice before the answer comes: one request
-  await act(async () => { button("Reopen 1 agent")!.click(); button("Reopen 1 agent")!.click(); });
-  await until(() => !buttons().some((label) => label.startsWith("Reopen")));
-  expect(reopens).toBe(1);
-  expect(group("running")).toEqual(["Codex"]);
+test("lists each agent of an interrupted move by what the core showed of it, unknown as unknown, and offers nothing to reopen", async () => {
+  answer = interrupted;
+  await render();
+  await until(() => button("Move…") !== null);
+  await act(async () => { button("Move…")!.click(); });
+  await until(() => result() !== null);
+  expect({ running: group("running"), ended: group("ended"), unknown: group("unknown") }).toEqual({ running: ["Codex"], ended: ["Claude Code"], unknown: ["Pi"] });
+  expect(buttons().filter((label) => label.startsWith("Reopen"))).toEqual([]);
 });
 
-test("offers no reopen while every listed agent still runs on herdr-core", async () => {
-  answer = allRunning;
-  await openResult();
-  expect(group("running")).toEqual(["Codex", "Codex"]);
-  expect(buttons().filter((label) => label.startsWith("Reopen"))).toEqual([]);
+test("opens an interrupted move's result from the herdr-core row while an earlier move's terminals still hold a new move back", async () => {
+  answer = withEarlier;
+  await render();
+  await until(() => button("See the last move…") !== null);
+  await act(async () => { button("See the last move…")!.click(); });
+  await until(() => result() !== null);
+  expect(group("running")).toEqual(["Codex"]);
 });

@@ -438,6 +438,11 @@ export class FakeHcCore {
     return structuredClone(this.run(params));
   }
 
+  /** What the terminal runs in front now, as `terminal.get` and `terminal.list` answer it (`foreground`), null when the core cannot tell. */
+  setForeground(terminal: string, foreground: Terminal["foreground"]): void {
+    this.held(terminal).terminal.foreground = foreground;
+  }
+
   setPaint(terminal: string, paint: Partial<FakePaint>): void {
     const held = this.held(terminal);
     held.paint = { ...held.paint, ...paint };

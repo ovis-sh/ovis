@@ -51,6 +51,14 @@ it.skipIf(process.platform === "win32")("keeps a socket's lock key the same befo
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+it("gives two spellings that a case-folding volume takes as one name one key: final sigma and sigma, ASCII case", () => {
+  const key = (name: string) => coreEndpoint(`/nonexistent-${process.pid}/${name}`, "linux").key;
+  expect(key("ς.sock")).toBe(key("σ.sock"));
+  expect(key("Σ.SOCK")).toBe(key("σ.sock"));
+  expect(key("HC.SOCK")).toBe(key("hc.sock"));
+  expect(key("hc.sock")).not.toBe(key("hd.sock"));
+});
+
 it("names a Windows pipe's lock in the machine-wide namespace the pipe lives in, one name for every spelling of the pipe", () => {
   const names = ["\\\\.\\pipe\\herdr-core-u-default.sock", "\\\\.\\PIPE\\Herdr-Core-U-Default.sock", "\\\\.\\pipe\\x\\..\\herdr-core-u-default.sock"].map((pipe) => coreLockName(coreEndpoint(pipe, "win32"), "win32"));
   expect(new Set(names).size).toBe(1);

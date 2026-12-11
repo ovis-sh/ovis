@@ -8,14 +8,14 @@ import { coreEndpoint, takeCoreLock } from "../../herdr-core/core-lock.ts";
 import { FakeHcCore } from "../../../../packages/hc/core.fake.ts";
 import { moveService, type MoveService } from "./runtime-move-service.ts";
 import { moveLockPath } from "./runtime-move-lock.ts";
-import { journalPath, type MoveDestination, type MoveJournal, type MoveSource } from "./runtime-move-run.ts";
+import { journalPath, type MoveDestination, type MoveJournal } from "./runtime-move-run.ts";
 
 /**
  * A move to herdr-core whose core another Ovis already serves: refused before this server's herdr is touched (no agent
  * ended, nothing built on the core, no switch asked), when the move is asked for and again under the move's lock.
  */
 const facts: HerdrRuntimeFacts = { serving: "herdr", source: "detected", tui: { installed: true, running: true }, app_installed: false, switch_to: "herdr-core", locked: null };
-const saved = { HC_SOCKET: process.env["HC_SOCKET"], OVIS_HC_ENV: process.env["OVIS_HC_ENV"] };
+const saved = { HC_SOCKET: process.env["HC_SOCKET"], OVIS_HC_ENV: process.env["OVIS_HC_ENV"], OVIS_HC_BIN: process.env["OVIS_HC_BIN"] };
 const undo: (() => void)[] = [];
 afterEach(() => {
   for (const step of undo.splice(0).reverse()) step();
@@ -27,7 +27,7 @@ afterEach(() => {
  * there. `duringBuild` runs as the move builds on the core; `journal` is a move this server's state folder holds as it
  * starts (one whose switch never came up); `source` stands in for this server's herdr.
  */
-function setup({ duringBuild, journal, journalAt, source, taken }: { duringBuild?: () => void; journal?: MoveJournal; journalAt?: (socket: string) => MoveJournal; source?: MoveSource; taken?: boolean } = {}) {
+function setup({ duringBuild, journal, journalAt, taken, realBuild }: { duringBuild?: () => void; journal?: MoveJournal; journalAt?: (socket: string) => MoveJournal; taken?: boolean; realBuild?: boolean } = {}) {
   const root = mkdtempSync("/tmp/ovis-move-core-");
   undo.push(() => rmSync(root, { recursive: true, force: true }));
   const socket = join(root, "hc.sock");
@@ -37,8 +37,10 @@ function setup({ duringBuild, journal, journalAt, source, taken }: { duringBuild
     panes: [{ pane_id: "p1", tab_id: "t1", workspace_id: "w1", cwd: root, agent: null, agent_status: "unknown" }] } as unknown as SessionSnapshot;
   const did: string[] = [];
   const record = (what: string) => async () => { did.push(what); };
-  /** the move let go of what it built with (go()'s end, or a restore's) */
+  /** the move let go of what it built with (go()'s end) */
   const closed = Promise.withResolvers<void>();
+  /** the move asked to switch */
+  const switched = Promise.withResolvers<void>();
   const destination: MoveDestination & { close: () => void } = {
     appArranged: async () => false,
     createWorkspace: async () => { did.push("createWorkspace"); duringBuild?.(); return { workspaceId: "cw", tabId: "ct", paneId: "cp" }; },
@@ -67,7 +69,7 @@ function setup({ duringBuild, journal, journalAt, source, taken }: { duringBuild
   const service: MoveService = moveService({
     stateDir: state, port: 0, serving: () => "herdr", facts: () => facts, stores: {}, holdsPending: () => false,
     lane: (_pane, task) => Promise.resolve(task()), settleAfterTyping: async () => {}, inputEmpty: async () => null,
-    switchRuntime: () => { did.push("switchRuntime"); return null; }, accepted: () => true, switching: () => false, lock: { path: moveLockPath(join(root, "herdr.sock")) },
+    switchRuntime: () => { did.push("switchRuntime"); switched.resolve(); return null; }, accepted: () => true, switching: () => false, lock: { path: moveLockPath(join(root, "herdr.sock")) },
     // the shell is in front of its pane: nothing runs there, so the move is ready at once
     stopDeps: { snapshot: async () => snapshot, processInfo: async () => ({ shell_pid: 10, foreground_process_group_id: 10 }) as PaneProcessInfo, sendKeys: async () => { did.push("sendKeys"); }, signalGroup: () => { did.push("signalGroup"); }, ownGroup: async () => null, terminalGroup: async () => null },
     previousCore: {
@@ -78,8 +80,7 @@ function setup({ duringBuild, journal, journalAt, source, taken }: { duringBuild
         return null;
       },
     },
-    destination: async () => { did.push("build"); return destination; },
-    ...(source ? { source } : {}),
+    ...(realBuild ? {} : { destination: async () => { did.push("build"); return destination; } }),
   });
   undo.push(() => { service.cancel(); service.stop(); });
   /** another Ovis takes the core this server would move to */
@@ -89,7 +90,7 @@ function setup({ duringBuild, journal, journalAt, source, taken }: { duringBuild
     undo.push(release);
   };
   const revision = async () => ((await service.read()) as Extract<MovePlanResponse, { available: true }>).plan.revision;
-  return { service, did, served, revision, armLook, state, socket, closed };
+  return { service, did, served, revision, armLook, state, socket, closed, switched, root };
 }
 
 it("refuses a move whose core another Ovis serves when it is asked for, and touches neither side", async () => {
@@ -137,78 +138,73 @@ it("keeps the core reserved from go() through the switch: another server that tr
   expect(takeCoreLock(coreEndpoint(socket))).toBeNull();
 });
 
-/** this server's herdr as the move found it: every pane a plain shell in front, and `open` the conversations it runs */
-function herdrPanes(open: readonly string[] = []) {
-  const started: string[] = [];
-  const source: MoveSource = {
-    pane: async () => ({ agent: null, status: "unknown", session: null, shellInFront: true }),
-    holdsPending: () => false,
-    inputEmpty: async () => true,
-    sendExit: async () => "sent",
-    runsConversation: async (_agent, session) => open.includes(session),
-    start: async (paneId, argv) => { started.push(`${paneId} ${argv.join(" ")}`); },
-  };
-  return { source, started };
-}
-
-/** a move that ended agents in herdr and asked to switch to the core at `socket`, whose server never came up there */
-const stranded = (socket: string): MoveJournal => ({
+/**
+ * A move that ended three agents here and started each in a terminal of its own on the core at `socket`, then asked to
+ * switch: that server never came up there.
+ */
+const stranded = (socket: string, terminals: readonly string[]): MoveJournal => ({
   id: "m1", state: "switching", core: socket, left: [],
   ended: [
-    { pane_id: "p1", agent: "claude", argv: ["claude", "--resume", "s1"], session: "s1" },
-    { pane_id: "p2", agent: "codex", argv: ["codex", "resume", "s2"], session: "s2" },
-    { pane_id: "p3", agent: "claude", argv: ["claude", "--resume", "s3"], session: "s3" },
+    { pane_id: "p1", agent: "claude", argv: ["claude", "--resume", "s1"], session: "s1", terminal: terminals[0]! },
+    { pane_id: "p2", agent: "codex", argv: ["codex", "resume", "s2"], session: "s2", terminal: terminals[1]! },
+    { pane_id: "p3", agent: "claude", argv: ["claude", "--resume", "s3"], session: "s3", terminal: terminals[2]! },
   ],
 });
 
-it("leaves a move whose switch never came up interrupted, its agents listed as they are, and starts nothing on its own", async () => {
-  const { source, started } = herdrPanes();
-  const root = mkdtempSync("/tmp/ovis-move-core-");
-  undo.push(() => rmSync(root, { recursive: true, force: true }));
-  const { service, did } = setup({ journal: stranded(join(root, "hc.sock")), source });
-  // no core runs where the move went: no copy of theirs runs there, so each may be reopened, on request only
-  const { status } = await service.read();
-  expect(status).toMatchObject({ state: "interrupted", reopen: true, left: [{ pane_id: "p1", why: "reopenable" }, { pane_id: "p2", why: "reopenable" }, { pane_id: "p3", why: "reopenable" }] });
-  expect({ did, started }).toEqual({ did: [], started: [] });
-});
-
-it("says another Ovis took the core, and reopens in herdr, once and on request, exactly the listed agents whose conversation runs nowhere", async () => {
-  const { source, started } = herdrPanes(["s3"]);
-  // the core the move went to: another Ovis serves it now, and s2's conversation still runs there
-  const { service, socket, did } = setup({ journalAt: (path) => stranded(path), source, taken: true });
+it("shows each agent of an interrupted move as running, ended or unknown by what the core's listing shows of its own terminal, and guesses nothing", async () => {
   const core = new FakeHcCore();
-  core.spawn({ argv: ["codex", "resume", "s2"], keep: true });
+  const shell = ["/bin/bash"];
+  // p1: its terminal runs its conversation in front. p3: its terminal is there, but the core cannot tell what runs in front
+  const one = core.spawn({ argv: shell, keep: true });
+  core.setForeground(one.address, { argv: ["claude", "--resume", "s1"], cwd: "/", name: "claude", pid: (one.pid ?? 0) + 1 });
+  const three = core.spawn({ argv: shell, keep: true });
+  core.setForeground(three.address, null);
+  // p2: its terminal is gone from the core
+  const { service, socket, did } = setup({ journalAt: (path) => stranded(path, [one.address, "t-gone", three.address]), taken: true });
   rmSync(socket, { force: true });
   const listening = await core.listen(socket);
   undo.push(() => { void listening.close(); });
-  // each listed as it is: s1 runs nowhere, s2 on the core, s3 in another herdr pane
-  expect((await service.read()).status).toMatchObject({ state: "interrupted", reason: "core_taken", reopen: true,
-    left: [{ pane_id: "p1", why: "reopenable" }, { pane_id: "p2", why: "running_on_herdr_core" }, { pane_id: "p3", why: "conversation_open_elsewhere" }] });
-  expect(await service.reopen()).toBeNull();
-  // s1 runs nowhere: reopened in its herdr pane. s2 runs on the core, s3 in another herdr pane: neither is
-  expect(started).toEqual(["p1 claude --resume s1"]);
-  const after = (await service.read()).status;
-  expect(after).toMatchObject({ state: "interrupted", reason: "reopened", left: [{ pane_id: "p2", why: "running_on_herdr_core" }, { pane_id: "p3", why: "conversation_open_elsewhere" }] });
-  expect(after.state === "interrupted" && after.reopen).toBeFalsy();
-  // asked again, it reopens nothing more
-  expect(await service.reopen()).toBe("no_offer");
-  expect(started).toEqual(["p1 claude --resume s1"]);
+  const { status } = await service.read();
+  expect(status).toMatchObject({ state: "interrupted", reason: "core_taken",
+    left: [{ pane_id: "p1", why: "running_on_herdr_core" }, { pane_id: "p2", why: "herdr_core_copy_ended" }, { pane_id: "p3", why: "herdr_core_unknown" }] });
+  expect(status).not.toHaveProperty("reopen");
   expect(did).toEqual([]);
 });
 
-it("offers no reopen while every listed agent still runs on the core another Ovis took, and reopens nothing when asked", async () => {
-  const { source, started } = herdrPanes();
-  const both = (path: string): MoveJournal => ({ ...stranded(path), ended: stranded(path).ended.slice(0, 2) });
-  const { service, socket, did } = setup({ journalAt: both, source, taken: true });
-  const core = new FakeHcCore();
-  core.spawn({ argv: ["claude", "--resume", "s1"], keep: true });
-  core.spawn({ argv: ["codex", "resume", "s2"], keep: true });
-  rmSync(socket, { force: true });
-  const listening = await core.listen(socket);
-  undo.push(() => { void listening.close(); });
-  const { status } = await service.read();
-  expect(status).toMatchObject({ state: "interrupted", reason: "core_taken", left: [{ pane_id: "p1", why: "running_on_herdr_core" }, { pane_id: "p2", why: "running_on_herdr_core" }] });
-  expect(status.state === "interrupted" && status.reopen).toBeFalsy();
-  expect(await service.reopen()).toBe("no_offer");
-  expect({ did, started }).toEqual({ did: [], started: [] });
+it("says it cannot tell for every agent when the core the move went to cannot be listed", async () => {
+  const root = mkdtempSync("/tmp/ovis-move-core-");
+  undo.push(() => rmSync(root, { recursive: true, force: true }));
+  const { service } = setup({ journal: stranded(join(root, "hc.sock"), ["t1", "t2", "t3"]) });
+  expect((await service.read()).status).toMatchObject({ state: "interrupted",
+    left: [{ pane_id: "p1", why: "herdr_core_unknown" }, { pane_id: "p2", why: "herdr_core_unknown" }, { pane_id: "p3", why: "herdr_core_unknown" }] });
 });
+
+it("builds on the core it reserved, through hc connect's own line, when hc's settings name another core by then", async () => {
+  const { service, revision, armLook, socket, switched, root } = setup({ realBuild: true });
+  // an hc whose `connect` is a line to the socket HC_SOCKET names, as hc's own does
+  const bridge = join(root, "bridge.ts");
+  writeFileSync(bridge, "const socket = await Bun.connect({ unix: process.env.HC_SOCKET!, socket: { data(_, bytes) { process.stdout.write(bytes); }, close() { process.exit(0); } } });\nfor await (const chunk of Bun.stdin.stream()) socket.write(chunk);\nsocket.end();\n");
+  const bin = join(root, "hc");
+  writeFileSync(bin, `#!/bin/sh\nif [ "$1" = --version ]; then echo 'hc 0.1.23'; exit 0; fi\nexec '${process.execPath}' '${bridge}'\n`, { mode: 0o755 });
+  process.env["OVIS_HC_BIN"] = bin;
+  const reserved = new FakeHcCore();
+  const other = new FakeHcCore();
+  const otherSocket = join(root, "other.sock");
+  for (const [core, path] of [[reserved, socket], [other, otherSocket]] as const) {
+    const listening = await core.listen(path);
+    undo.push(() => { void listening.close(); });
+  }
+  const built = Promise.withResolvers<"reserved" | "other">();
+  reserved.heard = (method) => { if (method === "terminal.run") built.resolve("reserved"); };
+  other.heard = (method) => { if (method === "terminal.run") built.resolve("other"); };
+  const shown = await revision();
+  const look = armLook();
+  expect(await service.start(shown)).toBeNull();
+  // the move holds its core: now the settings name another one, before the move opens its line
+  await look.asked.promise;
+  process.env["HC_SOCKET"] = otherSocket;
+  look.held.resolve();
+  expect(await built.promise).toBe("reserved");
+  await switched.promise;
+  expect(other.log.filter((entry) => entry.what === "call")).toEqual([]);
+}, 60_000);
