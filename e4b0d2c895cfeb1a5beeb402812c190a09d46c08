@@ -1,0 +1,22 @@
+Red run and green run (recorded 2026-12-11 via dori heavy; no commit rewritten): the two new bridge.test.ts cases on this commit's parent product code (0f4246eb7), then on this commit (typecheck, lint, bridge tests 3 runs, platform, remote-entry and fallback suites). The Windows half (a planted junction) runs on winvm.
+
+2026-12-11T15:43:46Z run=devswha-ThinkStation-P620-20261212004337-1825193 session=ovis-test removed=1 ids=wAWD failed=0
+== RED on parent (0f4246eb7)
+Expected substring: "is a link or not a folder"
+Received function did not throw
+Received value: undefined
+(fail) the bridges' folders > refuses a ~/.ovis or bridges folder that is a link, creating nothing where it points [0.82ms]
+Expected: "untouched"
+Received: "{"managed_remote":false,"port":4242,"token":"new-token","pid":4164104,"generation":"5e4e2bfb-4d63-46f7-8697-33f2d4973693","birth":{"platform":"linux","value":"47a039d3-9609-4f19-931e-eea053136f7f:85959944"},"socket_path":"/home/ubuntu/.config/herdr/sessions/ovis-test/herdr.sock","bridge_protocol":1,"bundle_version":"60"}"
+(fail) the bridges' folders > writes each registration through a file of its own, never through a link planted at a temporary name [1.66ms]
+ 0 pass
+ 2 fail
+== GREEN
+TYPECHECK-RC 0
+LINT-RC 0
+$ bun scripts/ratchets/lint.ts --type-aware --deny-warnings apps/cli apps/desktop apps/host apps/mobile apps/push-relay apps/relay apps/telemetry apps/tui apps/web packages server scripts
+lint: clean (each file at or under its ceiling)
+ 0 fail
+ 72 pass
+ 0 fail
+ 202 pass
