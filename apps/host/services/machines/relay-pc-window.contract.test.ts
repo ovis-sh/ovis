@@ -192,9 +192,9 @@ function busyLocalSession(source: ReturnType<typeof relayFixture>) {
 
 /**
  * The desktop window's own socket, subscribed as the window subscribes (apps/web/src/lib/ws.ts): told the roster's
- * revision, it reads the roster itself, so a roster of any size reaches it. Returns a wait for the first notice past
- * a revision, or null once the server ended the subscription (a queue past the socket's budget): the window then reads
- * the roster again (apps/web/src/lib/machineEventStream.ts).
+ * revision, it reads the roster itself, so a roster of any size reaches it. `after` waits for the first notice past a
+ * revision, or gives null once the server ended the subscription (a queue past the socket's budget): the window then
+ * reads the roster again (apps/web/src/lib/machineEventStream.ts). `latest` is the last revision told so far.
  */
 async function ownWindowNotices(source: ReturnType<typeof relayFixture>, base: string) {
   const own = new WebSocket(`ws://127.0.0.1:${source.app.port}/ws`, { headers: { origin: base, [WINDOW_SECRET_HEADER]: SECRET } } as unknown as string[]);
@@ -210,13 +210,16 @@ async function ownWindowNotices(source: ReturnType<typeof relayFixture>, base: s
   });
   await bounded(new Promise(resolve => own.addEventListener("open", resolve, { once: true })));
   own.send(JSON.stringify({ type: "machine-events", enabled: true, compact_agents: true, notify: true }));
-  return async (after = 0): Promise<number | null> => {
-    for (;;) {
-      if (revision > after) return revision;
-      if (ended) return null;
-      wake = deferred<void>();
-      await bounded(wake.promise);
-    }
+  return {
+    latest: () => revision,
+    after: async (after = 0): Promise<number | null> => {
+      for (;;) {
+        if (revision > after) return revision;
+        if (ended) return null;
+        wake = deferred<void>();
+        await bounded(wake.promise);
+      }
+    },
   };
 }
 
@@ -488,8 +491,8 @@ test("a paired device and another local program are never told of the window's P
   expect(read).toContain("local");
   expect(read).not.toContain(machine.id);
 
-  const notice = await ownWindowNotices(source, base);
-  expect(await notice()).toBeGreaterThan(0);
+  const notices = await ownWindowNotices(source, base);
+  expect(await notices.after()).toBeGreaterThan(0);
   expect(await roster()).toContain(machine.id);
 });
 
@@ -573,24 +576,21 @@ test("only the own window may close a temporary PC; closing an open one drops it
   const { machine } = await opened();
   expect(await roster()).toContain(machine.id);
 
-  const notice = await ownWindowNotices(source, base);
-  const told = await notice();
-  expect(told).toBeGreaterThan(0);
+  const notices = await ownWindowNotices(source, base);
+  expect(await notices.after()).toBeGreaterThan(0);
   expect(await roster()).toContain(machine.id);
 
   const gone = spyOn(source.app.context.services.core.push, "gone");
   cleanup.push(() => gone.mockRestore());
-  // a busy PC's own snapshot is above the socket's budget too: it reaches the window's socket before the close does
-  const manager = source.app.context.services.core.machines!;
-  manager.localMessage({ type: "snapshot", snapshot: manager.list().find(row => row.id === "local")!.snapshot! });
 
+  const beforeClose = notices.latest();
   const closing = await request(`${routes}/close`, "POST", closeBody);
   expect(closing.status).toBe(200);
   expect(await closing.json()).toEqual({ ok: true });
   await bounded(closed.promise);
-  // the window is told of the drop: by a later notice whose roster read no longer names the PC, or by the end of its
-  // events, after which it reads the roster again
-  for (let after = told; after !== null && (await roster()).includes(machine.id);) after = await notice(after);
+  // the window is told of the drop before it reads the roster: a notice past the last one before the close, or the end
+  // of its events (a busy PC's snapshot past the socket's budget), after which it reads the roster again
+  await notices.after(beforeClose);
   expect(await roster()).not.toContain(machine.id);
   expect(gone.mock.calls.some(([panes, , id]) => id === machine.id && panes.length === 0)).toBe(true);
 
@@ -600,6 +600,19 @@ test("only the own window may close a temporary PC; closing an open one drops it
     expect(again.status).toBe(200);
     expect(await again.json()).toEqual({ ok: true });
   }
+});
+
+test("a window whose events the server ends, on a PC snapshot past the socket's budget, is told so and reads the roster again", async () => {
+  const { source, base, opened, roster } = await sourceWindow();
+  busyLocalSession(source);
+  const { machine } = await opened();
+  const notices = await ownWindowNotices(source, base);
+  const first = await notices.after();
+  expect(first).toBeGreaterThan(0);
+  const manager = source.app.context.services.core.machines!;
+  manager.localMessage({ type: "snapshot", snapshot: manager.list().find(row => row.id === "local")!.snapshot! });
+  expect(await notices.after(first!)).toBeNull();
+  expect(await roster()).toContain(machine.id);
 });
 
 test("closing a temporary PC while its open is in flight aborts the open and its pending challenge", async () => {
