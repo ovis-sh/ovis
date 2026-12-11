@@ -1,0 +1,25 @@
+Red run and green run (recorded 2026-12-11 via dori heavy; no commit rewritten): the new tests on 8aa80b731's bridge-proof.ts and remote-host.ts, then on this round's code (typecheck, lint, fallback, registry, userError and i18n tests 3 runs). The log covers H1 and H3, run together.
+
+2026-12-11T17:56:59Z run=devswha-ThinkStation-P620-20261212025650-148272 session=ovis-test removed=1 ids=wBQK failed=0
+== RED on parent (8aa80b731)
+Expected substring: "This PC's bridge registration in the folder older releases used offers a protected connection, which only Ovis's own folder may do, so Ovis did not send it its key. Update Ovis on that PC, and check what runs there if you did not change it."
+Received function did not throw
+Received value: "plain"
+(fail) the protected channel's fallback for bridges too old for it > holds both halves of the rule: no token to an unproven peer on a pinned PC or with a channel-capable bridge [0.78ms]
+- Expected  - 2
++ Received  + 16
+(fail) the protected channel's fallback for bridges too old for it > refuses an old-folder entry that names a channel on an unpinned PC: no forward, no token, no pin [31.29ms]
+ 0 pass
+ 2 fail
+Expected: "This PC's home folder /tmp/ovis-registry-lO3WJT can be changed by other accounts, so Ovis did not trust it. Run chmod g-w,o-w ~ on that PC, then try again."
+Received: "detected"
+(fail) a PC's registry refusal past host detection > keeps a POSIX PC's refused home folder, never trying the Windows shell of a PC that answers both [11.34ms]
+ 0 pass
+ 1 fail
+== GREEN
+TYPECHECK-RC 0
+LINT-RC 0
+$ bun scripts/ratchets/lint.ts --type-aware --deny-warnings apps/cli apps/desktop apps/host apps/mobile apps/push-relay apps/relay apps/telemetry apps/tui apps/web packages server scripts
+lint: clean (each file at or under its ceiling)
+ 0 fail
+ 432 pass
