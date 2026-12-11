@@ -403,8 +403,8 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
         return fail(`typed_code_${error.failure}`, message, status);
       }
     }
-    // Add a connection → Ovis relay: another PC of the account, vouched for by this window's admission (docs/account.md,
-    // "Adding a PC of your account"). Only a device that drives this PC, directly or over the relay, gets here (dispatch.ts)
+    // Add a connection → Ovis relay: another PC of the account, vouched for by this window's admission (docs/remote-pcs.md,
+    // "Through the relay"). Only a device that drives this PC, directly or over the relay, gets here (dispatch.ts)
     if (parts[0] === "relay" && parts[1] === "account" && parts.length === 3) {
       setRequestRoute(`/api/machines/relay/account/${parts[2]}`);
       if (readOnly) return fail("read_only", "this device can only watch", 403);
@@ -695,7 +695,7 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
       // a read of that PC's account now only for a Disconnect, which waits for that PC's gap between reads; any other
       // fresh read would have it ask the account service at once, as often as asked (account/mailbox.ts freshen)
       if (path === "account/status" && target.searchParams.get("reason") !== "disconnect") target.searchParams.delete("fresh");
-      let sent: ReadableStream | string | null | undefined = ["GET", "HEAD"].includes(request.method) ? undefined : request.body;
+      let sent: ReadableStream | string | null = ["GET", "HEAD"].includes(request.method) ? null : request.body;
       // an older PC (0.5.16) still raises `fap-on.` cards (an agent's start on another PC) and takes this PC's own
       // credential as its owner's: only this PC's owner answers one through here, never a visitor who may drive its panes
       if (path === "pane/prompt/answer" && request.method === "POST" && !owner) {

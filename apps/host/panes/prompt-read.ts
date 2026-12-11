@@ -82,7 +82,7 @@ function claudeInputBoxEndsScreen(screen: string): boolean {
   return /^[❯!]/.test(content) && !/^❯\s*\d+\./.test(content);
 }
 
-export async function readPrompt(paneId: string, codexHome?: string, openCodeStateDir?: string, openCodeState = defaultOpenCodeState, signal?: AbortSignal, settling?: (prompt: InteractivePrompt | null) => boolean): Promise<{ agent: string; status: string; prompt: InteractivePrompt | null; pane: HerdrPane; panes: HerdrPane[]; snapshot: SessionSnapshot; screen?: string; stale?: boolean; inputUnverified?: true }> {
+export async function readPrompt(paneId: string, codexHome?: string, openCodeStateDir?: string, openCodeState = defaultOpenCodeState, signal?: AbortSignal, settling?: (prompt: InteractivePrompt | null) => boolean): Promise<{ agent: string; status: string; prompt: InteractivePrompt | null; pane: HerdrPane; panes: HerdrPane[]; snapshot: SessionSnapshot; screen?: string | undefined; stale?: boolean; inputUnverified?: true | undefined }> {
   const epoch = promptEpoch, before = openCodeState.checkpoint();
   const snapshot = await openCodeState.snapshot();
   if (epoch !== promptEpoch) throw new HerdrError("pane_not_found", "The terminal server was replaced");
@@ -161,7 +161,7 @@ function agyAwaitsDraw(paneId: string, screen: string): boolean {
   return Date.now() - since < AGY_DRAW_MS;
 }
 
-async function fallbackCard(paneId: string, agent: string, status: string | undefined, known: { prompt: InteractivePrompt | null; screen?: string; suppressFallback?: true }): Promise<{ prompt: InteractivePrompt | null; screen: string } | null> {
+async function fallbackCard(paneId: string, agent: string, status: string | undefined, known: { prompt: InteractivePrompt | null; screen?: string | undefined; suppressFallback?: true }): Promise<{ prompt: InteractivePrompt | null; screen: string } | null> {
   if (known.prompt !== null || status !== "blocked") agyAskSeen.delete(paneId);
   // A custom form just answered can close before Herdr stops reporting blocked. Its hint may
   // outlive the widget, but that is no input to offer as fallback keys. Known next steps still
@@ -195,7 +195,7 @@ async function fallbackCard(paneId: string, agent: string, status: string | unde
 
 const OMP_LOOKUP_FAILURES = 3;
 
-async function withOmpMarkdown(paneId: string, cwd: string, prompt: InteractivePrompt, markdown: boolean, lookups: OmpLookups): Promise<{ prompt: InteractivePrompt | null; unverified?: true; rebind: (prompt: InteractivePrompt) => InteractivePrompt | null }> {
+async function withOmpMarkdown(paneId: string, cwd: string, prompt: InteractivePrompt, markdown: boolean, lookups: OmpLookups): Promise<{ prompt: InteractivePrompt | null; unverified?: true | undefined; rebind: (prompt: InteractivePrompt) => InteractivePrompt | null }> {
   const parsed = parsedByPublicPrompt.get(prompt);
   if (parsed?.responder !== "omp-question" && parsed?.responder !== "omp-submit" && parsed?.responder !== "omp-form" && !parsed?.nativeSteps) return { prompt, rebind: (card) => card };
   let path = "";
@@ -232,7 +232,7 @@ async function withOmpMarkdown(paneId: string, cwd: string, prompt: InteractiveP
 
 export async function readKnownPrompt(
   paneId: string,
-  pane: { cwd?: string | null; agent_status?: string; agent_session?: HerdrPane["agent_session"] },
+  pane: { cwd?: string | null; agent_status?: string } & Pick<HerdrPane, "agent_session">,
   agent: string,
   codexHome?: string,
   panes: HerdrPane[] = [],
@@ -246,7 +246,7 @@ export async function readKnownPrompt(
    */
   settle: boolean | "editor" | "omp-form-draft" = false,
   ompBindings = ompLookups,
-): Promise<{ prompt: InteractivePrompt | null; screen?: string; stale?: boolean; inputUnverified?: true; suppressFallback?: true;
+): Promise<{ prompt: InteractivePrompt | null; screen?: string | undefined; stale?: boolean; inputUnverified?: true | undefined; suppressFallback?: true;
   settled?: InteractivePrompt }> {
   if (agent === "cmd" && cmdPending(approvalHub, paneId)) return { prompt: null, suppressFallback: true };
   // no native card (no session herdr reports, no verified v2 service, no pending permission or form): OpenCode
@@ -772,18 +772,18 @@ export function promptChanged(): Response {
 
 export interface PromptRequestOptions {
   serialize?: <T>(paneId: string, task: () => Promise<T>) => Promise<T>;
-  codexHome?: string;
-  claudeTranscript?: (paneId: string) => string | null;
+  codexHome?: string | undefined;
+  claudeTranscript?: ((paneId: string) => string | null) | undefined;
   /** the requester can only watch: it gets the screen's card, never the plan file's text or path */
-  readOnly?: boolean;
-  openCodeStateDir?: string;
+  readOnly?: boolean | undefined;
+  openCodeStateDir?: string | undefined;
   openCodeState?: OpenCodePromptState;
   onAnswering?: (paneId: string) => (way: AnswerWay | null) => void;
   /** the approvals an agent this server started holds through its hook */
   approvals?: ApprovalHub;
   answerDeadlineMs?: number;
   clock?: AnswerClock;
-  beforeKey?: (paneId: string, agent: string, deadline: AbortSignal) => Promise<void>;
+  beforeKey?: ((paneId: string, agent: string, deadline: AbortSignal) => Promise<void>) | undefined;
 }
 
 /**
@@ -841,7 +841,7 @@ export async function withPlanFile(prompt: InteractivePrompt | null, transcript:
  * it was read from: what a question's alert offers as buttons (apps/host/services/notify/push-payload.ts promptActions, which checks
  * the one against the other). Null when none stands, or the read is not one an answer could be checked against.
  */
-export async function currentPrompt(paneId: string, options: { codexHome?: string; openCodeStateDir?: string; openCodeState?: OpenCodePromptState; signal?: AbortSignal }): Promise<{ prompt: InteractivePrompt; screen?: string } | null> {
+export async function currentPrompt(paneId: string, options: { codexHome?: string | undefined; openCodeStateDir?: string | undefined; openCodeState?: OpenCodePromptState | undefined; signal?: AbortSignal | undefined }): Promise<{ prompt: InteractivePrompt; screen?: string } | null> {
   const read = await readPrompt(paneId, options.codexHome, options.openCodeStateDir, options.openCodeState ?? defaultOpenCodeState, options.signal);
   if (read.stale || read.inputUnverified || !read.prompt || heldOnly(read.prompt)) return null;
   return { prompt: read.prompt, ...(read.screen === undefined ? {} : { screen: read.screen }) };
@@ -854,7 +854,7 @@ export async function currentPrompt(paneId: string, options: { codexHome?: strin
  * replace. omp's session lookups are the watch's own too (`ompLookups`), so failing watch reads never use up the ones
  * an answer stands on.
  */
-export async function shownPromptText(pane: HerdrPane, panes: HerdrPane[], options: { codexHome?: string; openCodeStateDir?: string; openCodeState: OpenCodePromptState; ompLookups: OmpLookups; answers?: OpenCodePromptState }): Promise<string | null | undefined> {
+export async function shownPromptText(pane: HerdrPane, panes: HerdrPane[], options: { codexHome?: string | undefined; openCodeStateDir?: string | undefined; openCodeState: OpenCodePromptState; ompLookups: OmpLookups; answers?: OpenCodePromptState | undefined }): Promise<string | null | undefined> {
   const cmd = cmdPending(approvalHub, pane.pane_id);
   if (cmd) return cmd.id;
   const agent = labelledAgent(pane.agent) ?? "";
@@ -893,7 +893,7 @@ export function waitingKindOf(prompt: InteractivePrompt): "permission" | "questi
  * caller's own OpenCode and omp state so it never overwrites the route's drafts, while sharing per-asking identity with
  * `askings` (never clearing an active page asking on a null or non-waiting read).
  */
-export async function waitingCard(pane: HerdrPane, panes: HerdrPane[], options: { codexHome?: string; openCodeStateDir?: string; openCodeState: OpenCodePromptState; ompLookups: OmpLookups }): Promise<{ kind: "permission" | "question" | null; id: string; asking?: string } | null | undefined> {
+export async function waitingCard(pane: HerdrPane, panes: HerdrPane[], options: { codexHome?: string | undefined; openCodeStateDir?: string | undefined; openCodeState: OpenCodePromptState; ompLookups: OmpLookups }): Promise<{ kind: "permission" | "question" | null; id: string; asking?: string } | null | undefined> {
   const cmd = cmdPending(approvalHub, pane.pane_id);
   if (cmd) return { kind: cmd.question ? "question" : "permission", id: cmd.id, asking: cmd.id };
   const agent = pane.agent;
