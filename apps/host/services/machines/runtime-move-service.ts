@@ -8,7 +8,7 @@ import type { MoveEndPreviousOffer, MoveEndPreviousResponse, MovePlan, MovePlanR
 import { agentLaunch } from "../../panes/agent-launch.ts";
 import { beginPersonResume, storedSessionOfLaunch } from "../../panes/session-resume.ts";
 import { freeAgentName } from "../../panes/agent-name.ts";
-import { type agentPrompt, HerdrError, layoutSetSplitRatio, paneGet, paneProcessInfo, paneRename, paneSendKeys, paneSplitForMove, sessionSnapshot, tabCreate, tabRename, workspaceCreate } from "../../herdr/client.ts";
+import { type agentPrompt, HerdrError, layoutSetSplitRatio, paneGet, paneProcessInfo, paneRename, paneSplitForMove, sessionSnapshot, tabCreate, tabRename, workspaceCreate } from "../../herdr/client.ts";
 import { ovisWriter, promptAgent, sendKeys, startAgent } from "../../terminal/input-ledger.ts";
 import { startCoreWire } from "../../herdr-core/core-wire.ts";
 import { HcConnection } from "../../../../packages/hc/connection.ts";
@@ -302,17 +302,14 @@ async function ownGroup(): Promise<number | null> {
 }
 
 /**
- * `socket`: herdr's, for the desktop app's import; undefined, the runtime this server serves. A stop key into this
- * server's runtime is the server's own write, told to its ledger; herdr's panes an import stops are not this server's
- * (another pane id space), so its ledger keeps no record of them.
+ * `socket`: herdr's, for the desktop app's import, which reads its panes from there; undefined, the runtime this server
+ * serves. Stop keys go only to this server's runtime (an import is read-only: its stops answer `read_only` before any
+ * key), as the server's own write, told to its ledger.
  */
 const herdrStopDeps = (socket: () => string | undefined): PaneStopDeps => ({
   snapshot: () => sessionSnapshot(socket()),
   processInfo: async (paneId) => { try { return await paneProcessInfo(paneId, socket()); } catch { return undefined; } },
-  sendKeys: (paneId, keys, guard) => {
-    const at = socket();
-    return at === undefined ? sendKeys(ovisWriter("agent"), paneId, keys, { guard }) : paneSendKeys(paneId, keys, at, guard);
-  },
+  sendKeys: (paneId, keys, guard) => sendKeys(ovisWriter("agent"), paneId, keys, { guard }),
   signalGroup: (group) => {
     try { process.kill(-group, "SIGTERM"); } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;

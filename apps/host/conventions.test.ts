@@ -706,7 +706,6 @@ describe("pane writes", () => {
   const RAW_CALLERS: Record<string, string> = {
     [`${host}/herdr/client.ts`]: "where the raw sinks are defined",
     [LEDGER]: "the recorded sinks, which hand herdr's client the pane and Writer its runtime records at the hand-over",
-    [`${host}/services/machines/runtime-move-service.ts`]: "the stop key into another herdr's pane, which a desktop import stops: not this server's pane, so not its ledger's",
   };
   const RAW_SINK = /\b(?:paneSendText|paneSendKeys|agentPrompt|agentStart)\s*\(/;
   /** Where bytes reach a pane's owner: hc's channel, hc's own typing calls, an attach's input. */
@@ -774,6 +773,9 @@ describe("pane writes", () => {
     expect(filesOf(untoldSinks([x], () => '(process as PtyAttachment["process"]).write(data);').offenders)).toEqual([x]);
     expect(filesOf(rawCalls([LEDGER, x], () => "await paneSendText(paneId, text);").offenders)).toEqual([x]);
     expect(filesOf(rawCalls([x], () => "await sendText(ovisWriter(\"http\"), paneId, text);").offenders)).toEqual([]);
+    // the move service's stop key is the server's own write like any: a raw one there is caught
+    const move = `${host}/services/machines/runtime-move-service.ts`;
+    expect(filesOf(rawCalls([move], () => "sendKeys: (paneId, keys, guard) => paneSendKeys(paneId, keys, undefined, guard),").offenders)).toEqual([move]);
   });
 });
 
