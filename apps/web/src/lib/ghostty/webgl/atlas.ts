@@ -14,6 +14,9 @@ const COLOUR_GLYPH = /\p{Emoji_Presentation}|\ufe0f|\p{Regional_Indicator}|\u20e
 
 export const isColourGlyph = (text: string): boolean => COLOUR_GLYPH.test(text);
 
+/** a glyph's place in the atlas, drawn at its own width (`natural`, device pixels) where that is wider than its cells */
+export interface GlyphSlot extends Slot { readonly natural: number }
+
 /**
  * One page of glyphs for the page's one context, shared by every pane. A glyph is drawn white on transparent (a colour
  * glyph in its own colours) by a small 2D canvas and uploaded as it is: no pixel is ever read back, so a browser that
@@ -24,7 +27,7 @@ export const isColourGlyph = (text: string): boolean => COLOUR_GLYPH.test(text);
 export class GlyphAtlas {
   epoch = 0;
   private readonly packer = new ShelfPacker(ATLAS_SIZE, 1);
-  private readonly slots = new Map<string, Slot | null>();
+  private readonly slots = new Map<string, GlyphSlot | null>();
   private readonly scratch = new OffscreenCanvas(1, 1);
   private readonly ctx = this.scratch.getContext("2d", { willReadFrequently: false })!;
   private font: AtlasFont | null = null;
@@ -72,23 +75,34 @@ export class GlyphAtlas {
    * the slot of `text` drawn over `cells` columns, drawing it now if it is new; null when it draws nothing. When no room
    * is left the atlas starts over (the epoch moves) and this answers null: the caller encodes its frame again.
    */
-  glyph(text: string, bold: boolean, italic: boolean, cells: number): Slot | null {
+  glyph(text: string, bold: boolean, italic: boolean, cells: number): GlyphSlot | null {
     const key = `${bold ? 1 : 0}${italic ? 1 : 0}${cells}${text}`;
     const known = this.slots.get(key);
     if (known !== undefined) return known;
     const font = this.font;
     if (!font) return null;
-    const w = Math.max(1, Math.ceil(this.advance * cells)), h = Math.max(1, this.lineBox);
-    const slot = this.packer.place(w, h);
-    if (!slot) {
+    const ctx = this.ctx;
+    const css = `${italic ? "italic " : ""}${bold ? "bold " : ""}${font.size}px ${font.family}`;
+    // a canvas draws only faces already loaded, and starts no load: a face kept for a range (the Nerd symbols, Hangul)
+    // is asked for here, and its arrival (loadingdone, host.ts) draws every glyph again
+    const fonts = typeof document === "undefined" ? undefined : document.fonts;
+    if (fonts && !fonts.check(css, text)) {
+      fonts.load(css, text).catch((error: unknown) => console.warn(`WebGL2 text layer: a font for ${JSON.stringify(text)} did not load; the browser's fallback draws it`, error));
+    }
+    ctx.font = css;
+    // the glyph is kept whole, wider than its cells where it is (a Nerd icon is 1em): the rows narrow it as DOM does
+    const natural = ctx.measureText(text).width;
+    const w = Math.max(1, Math.ceil(Math.max(this.advance * cells, natural))), h = Math.max(1, this.lineBox);
+    const placed = this.packer.place(w, h);
+    if (!placed) {
       this.clear();
       return null;
     }
+    const slot: GlyphSlot = { ...placed, natural };
     this.scratch.width = w;
     this.scratch.height = h;
-    const ctx = this.ctx;
     ctx.clearRect(0, 0, w, h);
-    ctx.font = `${italic ? "italic " : ""}${bold ? "bold " : ""}${font.size}px ${font.family}`;
+    ctx.font = css;
     ctx.textBaseline = "alphabetic";
     ctx.fillStyle = "#ffffff";
     ctx.fillText(text, 0, this.ascent);

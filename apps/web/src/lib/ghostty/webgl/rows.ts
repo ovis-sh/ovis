@@ -1,5 +1,6 @@
 import { cellPaint, keepsGlyphColor } from "../cellPaint.ts";
 import { isKittyPlaceholder } from "../domRows.ts";
+import { glyphBox, mayBePrivateUse } from "../glyphBox.ts";
 import type { DrawnRun, RendererStyle } from "../renderer.ts";
 import type { Grid, RowSelection, TextLayer } from "../textLayer.ts";
 import { STYLE_BOLD, STYLE_ITALIC, type GhosttyColors, type GhosttyRun } from "../vt.ts";
@@ -215,9 +216,15 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
           // the slot is the font's own box: drawn at the cell's left edge on the row's baseline, never stretched
           // and clipped to its cells, as the DOM rows clip it: ink past the cell's rounded edge would cross into the next
           if (glyph) {
-            const w = Math.min(glyph.w, x1 - x0);
-            glyphs.push4(x0, baseline - atlas.baselinePx, w, glyph.h);
-            glyphs.push4(glyph.x, glyph.y, w, glyph.h);
+            // a symbol wider than its cell is fitted to it as the DOM rows fit it (glyphBox): a Powerline separator is
+            // narrowed to the cell, an icon drawn smaller on the baseline; anything else is clipped to its cells
+            const fit = !cell.wide && mayBePrivateUse(cell.text) ? glyphBox(cell, glyph.natural / dpr, style.fontSize, grid.cellW) : null;
+            const scale = fit?.kind === "icon" ? fit.fontSize / style.fontSize : 1;
+            const clipped = Math.min(glyph.w, x1 - x0);
+            const width = fit?.kind === "powerline" ? x1 - x0 : fit?.kind === "icon" ? Math.min(Math.round(glyph.w * scale), x1 - x0) : clipped;
+            const source = fit ? (fit.kind === "icon" ? Math.round(width / scale) : glyph.w) : clipped;
+            glyphs.push4(x0, baseline - Math.round(atlas.baselinePx * scale), width, Math.round(glyph.h * scale));
+            glyphs.push4(glyph.x, glyph.y, source, glyph.h);
             glyphs.push4(r, g, b, a);
             glyphs.push1(isColourGlyph(cell.text) ? 1 : 0);
           }
