@@ -94,6 +94,18 @@ describe("the decision checks catch what they name", () => {
     expect(check(good.replace("https://github.com/ovis-sh/ovis/pull/1", "CONTRIBUTING.md"))).toEqual([]);
   });
 
+  it("takes one FlagException after Link, naming a committed tsconfig, and refuses it anywhere else or naming anything else", () => {
+    const excepted = `${good}- FlagException: a/tsconfig.json\n`;
+    const decide = (text: string) => decisionProblems("0001-a-title.md", text, (path) => path === "a/tsconfig.json" || path === "CONTRIBUTING.md", "2026-12-11");
+    expect(decide(excepted)).toEqual([]);
+    for (const [text, words] of [
+      [excepted.replace("a/tsconfig.json", "b/tsconfig.json"), "FlagException"],
+      [excepted.replace("a/tsconfig.json", "CONTRIBUTING.md"), "FlagException"],
+      [`${excepted}- FlagException: a/tsconfig.json\n`, "the fields are"],
+      [good.replace("- Link:", "- FlagException: a/tsconfig.json\n- Link:"), "the fields are"],
+    ] as const) expect(decide(text).join("\n")).toContain(words);
+  });
+
   it.each([
     ["a bad file name", good, "0001_A.md", "file name"],
     ["a title number that differs from the file", good.replace("D-0001", "D-0002"), undefined, "the title says D-0002"],

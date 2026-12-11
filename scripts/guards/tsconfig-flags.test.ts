@@ -369,10 +369,10 @@ describe("the typecheck projects' compiler flags", () => {
     describe("a lasting exception", () => {
       const REASON = "Planted: a fork kept as its upstream writes it; not ours to change.";
       const DECISION = "docs/decisions/0001-b-exception.md";
-      const DECIDED = { ...FILES, [DECISION]: "# D-0001: b/tsconfig.b.json stays without exactOptionalPropertyTypes\n" };
+      const DECIDED = { ...FILES, [DECISION]: "# D-0001: b stays without exactOptionalPropertyTypes\n\n- Link: tsconfig.json\n- FlagException: b/tsconfig.b.json\n" };
       const EXCEPTED: FlagRecord = { ...CLEAN, withoutExactOptionalPropertyTypes: ["tsconfig.json"], exceptions: { "b/tsconfig.b.json": { reason: REASON, decision: DECISION } } };
       const undecided = (decision: string): string =>
-        `b/tsconfig.b.json's exception in ${RECORD} names ${decision}, which is not a decision file under docs/decisions/ that names b/tsconfig.b.json: record the decision there (docs/decisions/README.md).`;
+        `b/tsconfig.b.json's exception in ${RECORD} names ${decision}, which is not a decision file under docs/decisions/ whose FlagException field is b/tsconfig.b.json: record the decision there with that field (docs/decisions/README.md).`;
 
       it("lets its project stay without the flag and keeps its reason and decision as written", () => {
         expect(planted(DECIDED, EXCEPTED)).toEqual([]);
@@ -383,7 +383,14 @@ describe("the typecheck projects' compiler flags", () => {
         expect(planted(FILES, EXCEPTED)).toEqual([undecided(DECISION)]);
         expect(planted({ ...FILES, [DECISION]: "# D-0001: another project\n" }, EXCEPTED)).toEqual([undecided(DECISION)]);
         // named only inside a longer path, as a decision about vendor/x/tsconfig.json names tsconfig.json
-        expect(planted({ ...FILES, [DECISION]: "# D-0001: vendor/b/tsconfig.b.json stays as it is\n" }, EXCEPTED)).toEqual([undecided(DECISION)]);
+        expect(planted({ ...FILES, [DECISION]: "# D-0001: b\n\n- FlagException: vendor/b/tsconfig.b.json\n" }, EXCEPTED)).toEqual([undecided(DECISION)]);
+        // the round 2 hole: a decision that only mentions the project, outside its FlagException field, grants nothing
+        const mentioned = { ...FILES, [DECISION]: "# D-0001: b/tsconfig.b.json stays without exactOptionalPropertyTypes\n\n- Reason: b/tsconfig.b.json is a fork\n" };
+        expect(planted(mentioned, EXCEPTED)).toEqual([undecided(DECISION)]);
+        inCheckout(mentioned, CLEAN, (root) => {
+          expect(() => exceptProject(root, "b/tsconfig.b.json", REASON, DECISION)).toThrow(undecided(DECISION));
+          expect(readFileSync(join(root, RECORD), "utf8")).toBe(recordText(CLEAN));
+        });
         const elsewhere = { ...EXCEPTED, exceptions: { "b/tsconfig.b.json": { reason: REASON, decision: "tsconfig.json" } } };
         expect(planted(DECIDED, elsewhere)).toEqual([undecided("tsconfig.json")]);
       });
