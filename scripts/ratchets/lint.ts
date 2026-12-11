@@ -5,7 +5,7 @@
 //
 //   bun scripts/ratchets/lint.ts <oxlint flags> <folders>   what package.json's lint script runs
 //   bun scripts/ratchets/lint.ts --measure <category>       prints each file's count in that category, as a record is written
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import { repo } from "../source-scan.ts";
 import { LINT_CORRECTNESS, codeIn, lintArguments, lintFolderList } from "./measure.ts";
@@ -46,23 +46,24 @@ export type Over = { file: string; count: number; ceiling: number; record: strin
  * in that category's record (no entry is a ceiling of none).
  */
 export type Seed = { file: string; count: number; ceiling: number; record: string };
-export type Held = { record: string; codes: ReadonlySet<string>; counts: Readonly<Record<string, number>>; introduced?: boolean };
+export type Held = { record: string; codes: ReadonlySet<string>; counts: Readonly<Record<string, number>>; introduced?: boolean; exists?: (file: string) => boolean };
 
 /**
  * What fails: the diagnostics no ceiling holds, each file whose diagnostics of a held category outnumber its entry in
  * that category's record (no entry is a ceiling of none), and, for a record this change introduces (`introduced`: the
  * base has none), each entry not equal to its file's count, or given to a file with none: the first record is the
- * measure itself, so no ceiling starts with room for a new violation. Later, an entry above its file's count is the
- * tighten job's to lower.
+ * measure itself, so no ceiling starts with room for a new violation. An entry for a file the tree no longer has
+ * (`exists`), which main took out since the record was measured, holds no violation and is left to tighten. Later, an
+ * entry above its file's count is the tighten job's to lower.
  */
 export function judge(diagnostics: readonly Diagnostic[], ceilings: readonly Held[]): { others: Diagnostic[]; over: Over[]; seed: Seed[] } {
   const others = diagnostics.filter(({ code }) => !ceilings.some(({ codes }) => codes.has(code)));
   const over = ceilings.flatMap(({ record, codes, counts }) => Object.entries(countCodes(diagnostics, codes))
     .filter(([file, count]) => count > (counts[file] ?? 0))
     .map(([file, count]) => ({ file, count, ceiling: counts[file] ?? 0, record, diagnostics: diagnostics.filter((found) => found.filename === file && codes.has(found.code)) })));
-  const seed = ceilings.filter(({ introduced }) => introduced).flatMap(({ record, codes, counts }) => {
+  const seed = ceilings.filter(({ introduced }) => introduced).flatMap(({ record, codes, counts, exists }) => {
     const found = countCodes(diagnostics, codes);
-    return Object.entries(counts).filter(([file, ceiling]) => ceiling > (found[file] ?? 0) || !found[file])
+    return Object.entries(counts).filter(([file, ceiling]) => (exists?.(file) ?? true) && (ceiling > (found[file] ?? 0) || !found[file]))
       .map(([file, ceiling]) => ({ file, count: found[file] ?? 0, ceiling, record }));
   });
   return { others, over, seed };
@@ -206,7 +207,7 @@ export function baseRecord(path: string, env: Record<string, string | undefined>
 export function ceilingsAt(root: string, rules: readonly Rule[] = oxlintRules(), base: (record: string) => BaseRecord = (record) => baseRecord(record, process.env, gitAt(root))): Held[] {
   const configured = configuredRules(root);
   const reads = codeIn(lintFolderList(text(root, "package.json")), text(root, ".oxlintrc.json"));
-  return CEILINGS.map(({ record, category }) => ({ record, codes: ceilingCodes(rules, category, configured), counts: readCeilingRecord(text(root, record), record, reads), introduced: base(record) === "introduced" }));
+  return CEILINGS.map(({ record, category }) => ({ record, codes: ceilingCodes(rules, category, configured), counts: readCeilingRecord(text(root, record), record, reads), introduced: base(record) === "introduced", exists: (file) => existsSync(join(root, file)) }));
 }
 
 /** The failure report of a lint run, one line per diagnostic; empty when the run passes. */

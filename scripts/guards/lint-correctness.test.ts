@@ -205,6 +205,11 @@ describe("lint against the record at the base", () => {
     expect(run({ "src/a.ts": 1, "src/b.ts": 1 }, "introduced")[0]).toStartWith(`src/b.ts: ${LINT_CORRECTNESS}, which this change introduces, gives it 1 where it has 0.`);
   });
 
+  it("leaves an introduced entry for a file main took out since the measure to tighten, and still fails a new violation main added", () => {
+    expect(run({ "src/a.ts": 1, "src/gone.ts": 2 }, "introduced")).toEqual([]);
+    expect(run({}, "introduced")[0]).toStartWith("src/a.ts: 1 diagnostics its ceiling");
+  });
+
   it("allows an entry above the count once the base has the record, or with no base to compare with, until tighten lowers it", () => {
     expect(run({ "src/a.ts": 2, "src/b.ts": 1 }, { "src/a.ts": 2, "src/b.ts": 1 })).toEqual([]);
     expect(run({ "src/a.ts": 2 }, null)).toEqual([]);
