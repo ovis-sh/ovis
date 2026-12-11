@@ -311,7 +311,7 @@ async function mountVirtualChat(paneId: string, pageScroll?: ComponentProps<type
   fetchSpy.mockImplementation(Object.assign(async () => Response.json({ source: "grok-transcript", turns: [{ role: "assistant", parts: [{ kind: "text", text: "A transcript to read" }] }] }),
     { preconnect: globalThis.fetch.preconnect }));
   await page.render(createElement(SettingsProvider, null, createElement(ChatView, {
-    paneId, pageScroll, refreshKey: 0, connected: true, ended: false, agent: null, agentStatus: "idle",
+    paneId, ...(pageScroll === undefined ? {} : { pageScroll }), refreshKey: 0, connected: true, ended: false, agent: null, agentStatus: "idle",
   })));
   box().style.lineHeight = "20px";
   // the list's first layout settles in the frames after mount, before any input can come

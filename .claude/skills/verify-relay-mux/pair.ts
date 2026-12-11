@@ -33,10 +33,10 @@ class Port {
   /** What this end's engine submitted, as the peer's engine must be handed it. */
   readonly delivery = new Delivery();
   readonly inbox: Uint8Array[] = [];
-  adapter?: ResumeAdapter;
+  adapter?: ResumeAdapter | undefined;
   /** This end noticed the cut and suspended. */
   lost = false;
-  awaiting?: Awaiting;
+  awaiting?: Awaiting | undefined;
 }
 
 export class Pair {

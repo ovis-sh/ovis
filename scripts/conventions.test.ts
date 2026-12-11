@@ -56,13 +56,12 @@ it("reports direct and computed MyPc.accountOpen reads but not a chosen Attempt 
 }, 30_000);
 
 it("rejects a component wording a picked machine state while allowing an unrelated state", () => {
-  const dir = mkdtempSync(join(repo, ".pc-word-"));
+  const dir = mkdtempSync(join(tmpdir(), "ovis-pc-word-"));
   const file = `${web}/components/Screen.tsx`;
-  const parent = join(dir, `${web}/components`);
   try {
-    mkdirSync(parent, { recursive: true });
-    const machines = relative(parent, join(repo, within(shared, "machines.ts"))).replaceAll("\\", "/");
-    writeFileSync(join(dir, file), `import type { Machine } from "./${machines}";
+    mkdirSync(join(dir, `${web}/components`), { recursive: true });
+    const machines = JSON.stringify(join(repo, within(shared, "machines.ts")).replaceAll("\\", "/"));
+    writeFileSync(join(dir, file), `import type { Machine } from ${machines};
 export const text = (pc: Pick<Machine, "state">) => pc.state === "connected" ? "Online" : "Offline";
 export const other = (job: {state: string}) => job.state;`);
     expect(pcRowOffenders([file], dir)).toEqual([`${file}:2: pc.state`]);
@@ -79,15 +78,14 @@ const stateWordFixtures: [string, string, string][] = [
   ["rendered comparison", 'const badge = m.state === "connected" ? <b>On</b> : <i>Off</i>;', "m.state"],
 ];
 it.each(stateWordFixtures)("rejects a %s wording fixture even in a behaviour reader", (_, body, read) => {
-  const dir = mkdtempSync(join(repo, ".pc-rule-"));
+  const dir = mkdtempSync(join(tmpdir(), "ovis-pc-rule-"));
   const file = `${web}/components/MachineSidebar.tsx`;
-  const parent = join(dir, `${web}/components`);
   try {
-    mkdirSync(parent, { recursive: true });
-    const from = (name: string) => relative(parent, join(repo, name)).replaceAll("\\", "/");
+    mkdirSync(join(dir, `${web}/components`), { recursive: true });
+    const from = (name: string) => JSON.stringify(join(repo, name).replaceAll("\\", "/"));
     const preamble = [
-      `import type { Machine, MachineState as State } from "${from(within(shared, "machines.ts"))}";`,
-      `import { machineOnline, pcSession } from "${from(`${web}/lib/relay/pcSession.ts`)}";`,
+      `import type { Machine, MachineState as State } from ${from(within(shared, "machines.ts"))};`,
+      `import { machineOnline, pcSession } from ${from(`${web}/lib/relay/pcSession.ts`)};`,
       "declare const m: Machine, t: (s: string) => string;",
       "const get = <T, K extends keyof T>(obj: T, k: K) => obj[k];",
       "const enabled = machineOnline(m);",
@@ -1467,6 +1465,8 @@ const BUILT_PACKAGES = packageProjects(reachedProjects("tsconfig.build.json", (p
 const PACKAGE_PROJECTS = BUILT_PACKAGES.byFlavor;
 /** The options a project of the build adds to what it checks: it writes its declarations under .tsbuild/, never beside the sources. */
 const BUILD_OPTIONS = ["composite", "declaration", "emitDeclarationOnly", "noEmit", "outDir", "rootDir", "tsBuildInfoFile"];
+/** The type-checking flags the tsconfig-flags guard requires and records per project (its FLAGS): not this file's to refuse. */
+const CHECK_FLAGS = ["strict", "noUncheckedIndexedAccess", "verbatimModuleSyntax", "exactOptionalPropertyTypes"];
 const builds = (project: string, options: Record<string, unknown> = {}): void => {
   expect(referencesOf("tsconfig.build.json", build), `tsconfig.build.json lists ${project}: bun run typecheck builds it.`).toContain(project);
   expect([options["composite"], options["noEmit"], options["emitDeclarationOnly"], String(options["outDir"]).split("/").includes(".tsbuild")], `${project} is a composite project that writes only declarations, under .tsbuild/.`).toEqual([true, false, true, true]);
@@ -1590,7 +1590,7 @@ describe("the server typecheck", () => {
     expect(sorted(config.exclude), `tsconfig.server.json leaves out only test code (tests, fixtures, fakes, test helpers) and ${host}/main.ts, whose plugin and TUI entries reach browser code (${scripts}/plugin-link.ts imports packages/account, which is browser code): fix a server file's type errors instead of excluding it.`)
       .toEqual(sorted(LEFT_OUT));
     const options = config.compilerOptions ?? {};
-    expect([options["lib"], options["types"], Object.keys(options).filter((name) => !["lib", "types", ...BUILD_OPTIONS].includes(name))], "Server code runs on Bun: tsconfig.server.json names ES2022 and Bun's types alone, so a server file that uses document or window fails. Without a lib of its own it takes tsconfig.json's DOM.")
+    expect([options["lib"], options["types"], Object.keys(options).filter((name) => !["lib", "types", ...BUILD_OPTIONS, ...CHECK_FLAGS].includes(name))], "Server code runs on Bun: tsconfig.server.json names ES2022 and Bun's types alone, so a server file that uses document or window fails. Without a lib of its own it takes tsconfig.json's DOM.")
       .toEqual([["ES2022"], ["bun"], []]);
     builds("tsconfig.server.json", options);
     const references = referencesOf("tsconfig.server.json", config);
@@ -1702,6 +1702,7 @@ describe("demo transport", () => {
   const DEMO_404: Record<string, string> = {
     "/api/worktree/create-checked": "Only the terminal screen sends checkout mutations bound to a herdr-core identity.",
     "/api/worktree/remove-checked": "Only the terminal screen sends checkout mutations bound to a herdr-core identity.",
+    "/api/session/passive": "another Ovis server's roster read for a device that only watches (machine-api.ts); a browser never asks it",
     "/api/account/confirm": "a PC-local screen confirmation (the PC's own confirm page); a browser over the demo never answers one",
     "/api/account/confirm-page": "opens the PC's own confirm page for a key that waits: only with the release flag on, which the demo never is",
     "/api/account/forget": "a PC-local recovery act (ovis recover / the PC's screen); the demo's browser never asks for it",

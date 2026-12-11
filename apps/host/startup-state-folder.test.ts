@@ -300,3 +300,12 @@ it.skipIf(process.platform === "win32")("lets two servers that serve herdr share
   const second = await serve({ ...env, PORT: String(port + 1) }, { stay: true });
   expect({ first: first.listened, second: second.listened }).toEqual({ first: true, second: true });
 }, 90_000);
+
+it.skipIf(process.platform === "win32")("exits, writing nothing, when the fleet preview is on and another Ovis serving herdr-core holds the state folder", async () => {
+  const { env, state } = pc();
+  mkdirSync(state, { mode: 0o700 });
+  await holding(state);
+  const run = await serve({ ...env, OVIS_PREVIEW: "fleet" });
+  expect({ code: run.code, listened: run.listened, entries: readdirSync(state) }).toEqual({ code: 1, listened: false, entries: [] });
+  expect(run.stderr).toContain("Another Ovis owns this state directory");
+}, 90_000);

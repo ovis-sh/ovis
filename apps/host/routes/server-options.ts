@@ -35,6 +35,11 @@ export type ServerOptions = {
   token?: string;
   /** where VAPID keys and push subscriptions persist; tests pass a temp dir */
   stateDir?: string | undefined;
+  /**
+   * serve() checked and holds `stateDir` (claimStateFolder, or herdr-core's hold): createServer checks it no second time.
+   * Unset (a bridge, a test), createServer checks the folder itself before it writes there.
+   */
+  stateFolderClaimed?: boolean | undefined;
   siblingStateDir?: string | null;
   /** the built web client this server serves; unset, dist/ under OVIS_ASSETS or the checkout (static.ts). Tests pass a synthetic build. */
   distDir?: string;
@@ -87,6 +92,8 @@ export type ServerOptions = {
   bridgeOnly?: boolean;
   /** false: the panes' files are on another machine (apps/host/machine-entry.ts), so no route reads or makes files on this disk for them */
   localFiles?: boolean;
+  /** true: this server is an hc-only machine proxy (apps/host/machine-entry.ts) and does not expose `/ws/fap` */
+  fapDisabled?: boolean;
   /** with `localFiles: false`, the core that reads that machine's files there (herdr-core/machine-files.ts); without it they are all refused */
   machineFiles?: () => MachineHc;
   herdrProfiles?: () => Promise<HerdrMachineProfile[]>;

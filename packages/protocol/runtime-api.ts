@@ -73,7 +73,7 @@ export interface AgentTarget {
 }
 
 export interface PaneInfo {
-  agent?: string | null | undefined;
+  agent?: string | null;
   agent_session?: AgentSessionInfo | null;
   agent_status: AgentStatus;
   cwd?: string | null;
