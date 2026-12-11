@@ -107,6 +107,7 @@ describe("runtime types", () => {
     const found = (code: string) => generatedImports(from, code, known, packages).length;
     expect(found(`import type { PaneInfo } from "${relative}";`)).toBe(1);
     expect(found(`type Pane = import("${subpath}").PaneInfo;`)).toBe(1);
+    expect(found(`import type Legacy = require("${subpath}");\nexport type Pane = Legacy.PaneInfo;`)).toBe(1);
     expect(found(`export type { PaneInfo } from "${subpath}";`)).toBe(1);
     expect(found(`const types = await import("${relative}");`)).toBe(1);
     expect(found(`// "${subpath}" was where these came from\nexport type Pane = { pane_id: string };`)).toBe(0);
