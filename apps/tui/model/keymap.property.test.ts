@@ -340,6 +340,24 @@ function checkConfig(keys: Record<string, unknown>): void {
     check(Bun.deepEquals(row.bindings, expected), `${action}: the table is the resolver's minus the noted bindings`);
     for (const binding of bindings) check(notesFor(action, binding.text).length <= 1, `${action} "${binding.text}" has more than one note`);
   }
+  // no binding the config writes vanishes in silence, as herdr itself reads them (keys compared as written): each one
+  // herdr keeps is shown, or noted (a range digit by digit), or after a prefix nobody can type (its note is the prefix's)
+  const herdr = resolveAllHerdrKeys(keys);
+  for (const { action, bindings } of herdr.actions) {
+    if (!written(action)) continue;
+    const row = keymap.rows.find((r) => r.action === action && r.mode === "terminal")!;
+    for (const binding of bindings) {
+      if ((binding.prefixed && prefixUnreachable.length > 0) || notesFor(action, binding.text).length > 0) continue;
+      const shownChords = new Set(row.bindings.filter((b) => b.text === binding.text).flatMap((b) => b.chords.map(({ chord }) => chordId(chord))));
+      const silent = binding.chords.filter(({ chord }) => !shownChords.has(chordId(chord)) && notesFor(action, binding.text.replace("1..9", chord.key)).length === 0);
+      check(silent.length === 0, `${action} "${binding.text}" is written and kept by herdr, but neither shown nor noted`);
+    }
+  }
+  for (const { name, text, chord } of herdr.navigate) {
+    if (chord === null || !written(name)) continue;
+    const row = keymap.rows.find((r) => r.action === name && r.mode === "navigate")!;
+    check(notesFor(name, text).length > 0 || row.bindings.some((binding) => binding.chords.some((c) => chordId(c.chord) === chordId(chord))), `${name} "${text}" is written and kept by herdr, but neither shown nor noted`);
+  }
   const detachUnreachable = notes.some((note) => note.code === "detach_unreachable");
   const detachNoneKept = resolved.actions.find((a) => a.action === "detach")!.bindings.every((binding) => notesFor("detach", binding.text).length > 0);
   check(prefixUnreachable.length > 0
